@@ -78,7 +78,7 @@ What a server that starts does with each row (`attach`), so that a crash at any 
 
 - A local row offered to a run whose record has no outcome: the run is recovering, and reconnects within `lost` or ends as crashed.
 - A local row offered to a run that ended, or to the last server's headless run: settled if the run's record lists it (`acted`, `covered`, or the note row's `covers`), and removed; otherwise returned with the flag `crash` (an attempt may have been under way, so it is "possibly handled").
-- A row in both `queue/` and `queue/parked/`: the `queue/` row wins and the other file is removed.
+- A row in both `queue/` and `queue/parked/`: the `queue/` row wins, and the other file is never read again; it goes with that row's next park, unpark or removal, or with the 24-hour purge.
 - An ally row `settled`: the holder is told again (telling it twice is harmless), and the row goes once the inbox no longer lists the message.
 - An ally row `offered` to a run that is not live: settled if the run's record lists it, else returned.
 

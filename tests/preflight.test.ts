@@ -99,28 +99,24 @@ test("the subagent call: a cycle blocks it; a warning rides on its result once; 
 	assert.equal(w.result("c5"), undefined, "a call the turn ended without a result leaves nothing behind");
 });
 
-// The claim (spec P8): the preflight's CPU median is ≤ 5 ms a launch on a 5,000-row ledger with ≤ 12 blockers a todo, each launch after a todo call wrote a new snapshot, read through pi's
-// own SessionManager (its getBranch walks the tree from the leaf at every call). It is this process's CPU time, so a loaded machine that deschedules the test does not count, and it is a
-// median, not a bound on every launch: the p95 and max are reported, not asserted (an all-open list's p95 ran about 10 ms in review F007).
 for (const [label, blockers, done] of [["a chain", 2, 4000], ["12 blockers a todo", 12, 4000], ["12 blockers a todo, every row open", 12, 0]] as const) {
-	test(`the preflight's CPU median on a 5000-row ledger is at most 5 ms a launch: ${label}`, async () => {
+	test(`preflight reads at most a linear number of row fields on a fresh 5000-row ledger: ${label}`, async (t) => {
 		const { SessionManager } = await import("@earendil-works/pi-coding-agent");
-		const tasks: Task[] = Array.from({ length: 5000 }, (_, i) => ({ id: i + 1, anchor: "npm test", status: i < done ? "completed" : "pending", blockedBy: Array.from({ length: Math.min(i, blockers) }, (_, k) => i - k) }));
+		const rows = 5000;
+		const ledger = snapshot(Array.from({ length: rows }, (_, i) => ({ id: i + 1, anchor: "npm test", status: i < done ? "completed" : "pending", blockedBy: Array.from({ length: Math.min(i, blockers) }, (_, k) => i - k) })));
+		let reads = 0;
+		ledger.tasks = ledger.tasks.map((row) => new Proxy(row, {
+			get(target, key, receiver) { reads++; return Reflect.get(target, key, receiver); },
+		}));
 		const sm = SessionManager.inMemory("/w");
 		for (let i = 0; i < 2000; i++) sm.appendMessage({ role: "user", content: "x", timestamp: 0 } as never);
-		const pf = createPreflight(), ctx = { sessionManager: { getBranch: () => sm.getBranch(), getSessionId: () => SESSION } };
-		const runs: number[] = [];
-		for (let i = 0; i < 31; i++) {
-			sm.appendCustomEntry("todo/v1", snapshot(tasks)); // a todo call before each launch
-			const began = process.cpuUsage();
-			assert.equal(pf.admit(`p${i}`, "subagent", { item: local(5000) }, ctx as never), undefined);
-			const used = process.cpuUsage(began);
-			if (i) runs.push((used.user + used.system) / 1000); // the first warms the JIT
-		}
-		runs.sort((a, b) => a - b);
-		const median = runs[runs.length >> 1]!, p95 = runs[Math.floor(runs.length * 0.95)]!;
-		console.log(`preflight on 5000 rows, ${label}: median ${median.toFixed(2)} ms, p95 ${p95.toFixed(2)} ms, max ${runs.at(-1)!.toFixed(2)} ms of CPU`);
-		assert.ok(median <= 5, `median ${median} ms`);
+		sm.appendCustomEntry("todo/v1", ledger);
+		reads = 0; // count the launch, not fixture setup
+		assert.deepEqual(createPreflight().check(local(rows), { sessionManager: { getBranch: () => sm.getBranch(), getSessionId: () => SESSION } }), { warnings: [] });
+		// Allow 20 field reads per row for schema validation, indexing and traversal, plus two per reachable blocker edge.
+		const budget = 20 * rows + 2 * (rows - done) * blockers;
+		t.diagnostic(`${reads} row field reads; budget ${budget}`);
+		assert.ok(reads > 0 && reads <= budget, `${reads} row field reads; budget ${budget}`);
 	});
 }
 

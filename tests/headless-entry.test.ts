@@ -214,6 +214,23 @@ test("the head parks a notice to a workspace nobody is in: no service, no tab, n
 	assert.equal(world.kids.size, 2);
 });
 
+test("MIDRUN6: the head's notice parked again goes under the ask it was parked under: the copy that waits is replaced, and no ask is left open with nothing that carries it", async () => {
+	const s = await started();
+	const head = await world.expose!.head.ensure();
+	assert.equal((await ask(s, { cmd: "tower-event", workspace: head.workspace, text: "sweep", present: true })).ok, true);
+	const token = await claim(s, await kid());
+	const e = (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string };
+	await ask(s, { cmd: "run-taken", token, id: e.id });
+	const park = (message: string) => ask(s, { cmd: "run-tool", token, tool: "tower_send", args: { workspace: "Beta", message, reply: false } });
+	assert.match(String((await park("dirty worktree left")).text), /^parked at Beta as ask H1/);
+	assert.match(String((await park("dirty worktree left")).text), /^parked at Beta as ask H1/, "the same notice again: its ask");
+	const open = () => readAsks(world.slot, Date.now()).filter((a) => !a.closed).map((a) => a.id);
+	assert.deepEqual(open(), ["H1"]);
+	assert.deepEqual(readQueue(world.slot, "wB").map((q) => q.text.split("\n")[0]), ["[parked notice from the head (no one was here when it came) · ask H1]"]);
+	assert.match(String((await park("another notice")).text), /^parked at Beta as ask H2/, "another notice: an ask of its own");
+	assert.deepEqual(open(), ["H1", "H2"]);
+});
+
 test("what the boss addressed from the head's viewer comes back there: the run's start, each finished message as one line, its end; and every run's dialog is listed in the head's viewer, its own first", async () => {
 	const s = await started();
 	const head = await world.expose!.head.ensure();

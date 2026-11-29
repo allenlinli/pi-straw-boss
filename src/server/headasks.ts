@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fieldsOf } from "../header.ts";
@@ -40,7 +41,7 @@ export interface HeadAsk {
 	missed?: number;
 	/** `boss:<event id>`: the forward was the boss's instruction relayed. */
 	relay?: string;
-	/** The delivery id of the forward that opened it (docs/specs/2026-11-29-tower-delivery.md, (b)): the same forward again finds this ask and goes under it (MIDRUN4-F002). */
+	/** The delivery id of the forward that opened it (docs/specs/2026-11-29-tower-delivery.md, (b)): the same forward again finds this ask and goes under it (MIDRUN4-F002). A parked notice's is its key in the queue (`quietKey`). */
 	dlv?: string;
 	/**
 	 * The tries of that delivery, whichever call made them (MIDRUN6-F002b): how many began and have not ended (`pending`; one a server that went did not end stays counted, since it may have delivered), when one delivered it
@@ -105,6 +106,8 @@ export function groupsOf(asks: HeadAsk[]): Map<string, string> {
 	return out;
 }
 
+/** The key of the head's notice parked in a workspace nobody is in (towerstore.ts `appendQuiet` keeps one copy per key): the same notice parked again goes under the ask it was parked under (MIDRUN6). */
+export const quietKey = (message: string) => createHash("sha256").update(message).digest("hex").slice(0, 16);
 /** Every ask in the file, oldest first, open or not. */
 export const readAsks = (slot: Slot, _now: number): HeadAsk[] => load(slot).asks;
 /** The asks that are open now, oldest first. */

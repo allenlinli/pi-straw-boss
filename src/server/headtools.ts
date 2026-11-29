@@ -1,5 +1,6 @@
 import { isHead, isSub, parentOf } from "../herdr.ts";
 import { DELIVERY_UNKNOWN } from "./confirmsend.ts";
+import { quietKey } from "./headasks.ts";
 import { type CallExtra, runTool, sendOf, type ToolHost, type ToolResult, turnAct } from "./runtools.ts";
 
 // The tools of a head run (docs/specs/2026-11-04-head-tower.md, Tools and limits, Forwarding, and the answers): it lists the towers, reads the board, forwards to one workspace tower, keeps its memory, and sees the server. It has no
@@ -77,7 +78,8 @@ async function forward(host: HeadHost, args: Record<string, unknown>, extra: Cal
 	const relay = host.head.relay(extra.turn);
 	// A notice (no reply, not the boss's words) to a workspace nobody works in opens nothing: no service, no tab, no run. It waits there quietly for the next run, at most a day.
 	if (args.reply === false && !relay && (await host.head.parkable?.(target.workspace_id))) {
-		const parked = host.head.openAsk({ workspace: target.workspace_id, label: target.label, first: message, ...(supersedes ? { supersedes } : {}) });
+		// Its copy in the queue is kept by the notice's key, and so is its ask: the same notice parked again replaces the copy and goes under that ask (MIDRUN6).
+		const parked = host.head.openAsk({ workspace: target.workspace_id, label: target.label, first: message, ...(supersedes ? { supersedes } : {}), dlv: quietKey(message) });
 		host.head.park!({ workspace: target.workspace_id, label: target.label, message, ask: parked.id });
 		return { text: `parked at ${target.label} as ask ${parked.id}: nobody works there now, so no tower was opened; the next run there takes it (it is kept for 24 hours). Do not forward it again.`, details: { ask: parked.id, workspace: target.workspace_id, parked: true } };
 	}

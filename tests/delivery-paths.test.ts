@@ -6,8 +6,12 @@ import { fileURLToPath } from "node:url";
 import { fieldsOf } from "../src/header.ts";
 import { HEAD_TOWER_TOOLS, RUN_TOWER_TOOLS } from "../src/runallow.ts";
 import { headHost, type HeadPort, headTool } from "../src/server/headtools.ts";
-import { runTool, type ToolHost, TOOLS } from "../src/server/runtools.ts";
+import { callTowerParameters } from "../src/link/waitcall.ts";
+import { headSendParameters } from "../src/runhead.ts";
+import { towerReplyParameters } from "../src/runmode.ts";
+import { runTool, SEND_ARGS, type ToolHost, TOOLS } from "../src/server/runtools.ts";
 import { deliveryId } from "../src/server/towerseen.ts";
+import { towerSendParameters } from "../src/tools.ts";
 
 // The structure of the tower delivery design (docs/specs/2026-11-29-tower-delivery.md, (b) and (c)), held where a new path would be written: every read of a teammate's message content goes through the one trust gate, every tower
 // tool is listed with what it is (a read, an act, or a send), and every send of a run's tool to a session carries a delivery id, the same for a retry of the same send and another for any other (MIDRUN4-F001, F002, F010).
@@ -122,6 +126,36 @@ test("MIDRUN4-F010 (I4): each send of a run's tools that settles an event carrie
 		assert.match(String(one), /^[0-9a-f]{16}$/, `${name}: a delivery id`);
 		assert.equal(two, one, `${name}: the same send, the same id`);
 		assert.notEqual(three, one, `${name}: another send, another id`);
+	}
+});
+
+/** The schema of each tool `SEND_ARGS` names, as the model is given it: a tower run's `call_tower` (which may leave `why` out) on a computer with Straw Link (so `worker` is in it). */
+const SCHEMAS: Record<keyof typeof SEND_ARGS, { properties: Record<string, { type?: string; anyOf?: { const?: unknown }[] }> }> = { tower_send: towerSendParameters(), tower_reply: towerReplyParameters(), call_tower: callTowerParameters(true, true), head_tower_send: headSendParameters() };
+/** Each tool's send with one argument set: the base arguments of a send that settles the run's turn, the argument added. */
+const WITH: Record<keyof typeof SEND_ARGS, (h: ReturnType<typeof hostOf>, arg: Record<string, unknown>) => Promise<unknown>> = {
+	tower_send: (h, arg) => runTool(h.host, "local", "tower_send", { message: "A", workspace: "wB", ...arg }, { turn: TURN }),
+	tower_reply: (h, arg) => runTool(h.host, "local", "tower_reply", { to: MAIN.id, message: "A", ...arg }, { turn: TURN }),
+	call_tower: (h, arg) => runTool(h.host, "local", "call_tower", { message: "A", workspace: "wB", ...arg }, { turn: TURN }),
+	head_tower_send: (h, arg) => headTool(h.head, "tower_send", { workspace: "Beta", message: "A", ...arg }, { turn: TURN }),
+};
+/** Two values an argument can take, read off its schema: a boolean's two, the first two literals of a union, two ask ids for text. */
+const twoOf = (p: { type?: string; anyOf?: { const?: unknown }[] }): unknown[] => (p.type === "boolean" ? [false, true] : p.anyOf ? p.anyOf.slice(0, 2).map((x) => x.const) : p.type === "string" ? ["H1", "H2"] : []);
+
+test("MIDRUN5-F010 (I4): every argument of a settling send is named with what it is to the delivery id, read off the tool's schema, and each flag of the header is in the id", async () => {
+	for (const [tool, schema] of Object.entries(SCHEMAS) as [keyof typeof SEND_ARGS, (typeof SCHEMAS)[keyof typeof SEND_ARGS]][]) {
+		assert.deepEqual(Object.keys(SEND_ARGS[tool]).sort(), Object.keys(schema.properties).sort(), `${tool}: name each argument in SEND_ARGS (runtools.ts) as text, target, event, flag, or apart`);
+		for (const [arg, what] of Object.entries(SEND_ARGS[tool])) {
+			if (what !== "flag" && arg !== "basis") continue;
+			const values = twoOf(schema.properties[arg]!);
+			assert.equal(values.length, 2, `${tool}.${arg}: two values from its schema`);
+			const h = hostOf();
+			for (const value of values) await WITH[tool](h, { [arg]: value });
+			const [one, two] = h.ids;
+			assert.match(String(one), /^[0-9a-f]{16}$/, `${tool}.${arg}: a delivery id`);
+			// A flag of the header changes how the receiver handles the message: another value is another send. `basis` the server keeps: a retry that gives another is the same send.
+			if (what === "flag") assert.notEqual(two, one, `${tool}.${arg}: ${JSON.stringify(values)} are two sends, with two delivery ids`);
+			else assert.equal(two, one, `${tool}.${arg}: kept by the server, so the same send`);
+		}
 	}
 });
 

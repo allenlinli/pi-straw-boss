@@ -220,8 +220,22 @@ const sentTo = (details: unknown): string[] => ((details as { results?: { id: st
 const forwarded = (host: ToolHost, f: { fwd: string; from: string; to: string[]; text: string }) => void (f.to.length && (markDelivered(host.who.id, f.fwd), host.noteForward?.(f)));
 /** What an act settles: the event its turn began with, when the run took it and it is no car slip or waits-on call (only what names one settles it). */
 export const turnAct = (host: Pick<ToolHost, "took">, extra: CallExtra): string[] => ((t) => (t && !t.slip && !t.wait ? [t.id] : []))(host.took?.(extra.turn));
-/** What one send is, for its delivery id (runs.ts `deliveryOf`): its tool, its target, and its text. Two sends that differ in any have two ids; a retry of the same send has the same (MIDRUN4-F010). */
-export const sendOf = (tool: string, target: string, text: string) => `${tool}\n${target}\n${text}`;
+/**
+ * What one send is, for its delivery id (runs.ts `deliveryOf`): its tool, its target, its text, and the flags of its header that change how the receiver handles it, as the header carries them (`SEND_ARGS`). Two sends that
+ * differ in any have two ids; a retry of the same send has the same (MIDRUN4-F010, MIDRUN5-F010: a send that expects a reply is no retry of one that does not).
+ */
+export const sendOf = (tool: string, target: string, text: string, flags: Record<string, string | boolean | undefined> = {}) => `${tool}\n${target}\n${JSON.stringify(Object.entries(flags).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)))}\n${text}`;
+/**
+ * What each argument of a tool that sends a message settling an event is to that message's delivery id (MIDRUN5-F010). `text` and `target` are the send's own (`sendOf`), `event` names the event the id is of, and `flag`
+ * changes how the receiver handles the message, so the id carries it as the header does. `apart` never reaches the receiver under this id: the server keeps it (`basis`), or it sends by a path of its own (a device, a link wait,
+ * the head's ask, the boss's dialog), or the server's tool does not read it. tests/delivery-paths.test.ts reads each tool's schema: an argument not named here fails, and so does a `flag` whose change leaves the id as it was.
+ */
+export const SEND_ARGS = {
+	tower_send: { message: "text", workspace: "target", reply: "flag", forward: "event", basis: "apart", device: "apart", waitsOn: "apart", standing: "apart", for: "apart", inReplyTo: "apart", head: "apart" },
+	tower_reply: { to: "target", message: "text", reply: "flag", forward: "event", slip: "event", event: "event", basis: "apart" },
+	call_tower: { message: "text", workspace: "target", reply: "flag", why: "flag", waitsOn: "apart", linkWait: "apart", standing: "apart", boss: "apart", worker: "apart" },
+	head_tower_send: { workspace: "target", message: "text", reply: "flag", supersedes: "flag" },
+} as const satisfies Record<string, Record<string, "text" | "target" | "event" | "flag" | "apart">>;
 /** The target of a send to a workspace's tower as its id (`*`: every tower): its label, its id, or a sub workspace of it name one target, so the same send under another name keeps its delivery id. */
 const towerTarget = async (reach: Reach, workspace: string | undefined): Promise<string> => {
 	if (workspace === undefined) return "*";
@@ -451,7 +465,7 @@ async function openIntegrator(host: ToolHost, args: Record<string, unknown>, ext
 	const opened = await askOpener(host, slip, ally), named = opened.integrator ?? project ?? "";
 	// The route tables are the second witness that the main found is no device's (the first is its pane token, integrator.ts): a peer's main takes no project's slips, whatever name and kind it carries, in whichever workspace it was opened.
 	if ((host.openedAnywhere ?? host.openedFor)?.(opened.main) !== undefined) throw new Error(`The main that answers as the integrator of project ${named} (session ${opened.main}) was opened for a teammate's device, so no slip goes to it; a project's integrator is this computer's own. The boss closes it or renames it.`);
-	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...stamped, dlv: deliveryId(stamped.fwd, sendOf("tower_reply", opened.main, body)) }, true);
+	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...stamped, dlv: deliveryId(stamped.fwd, sendOf("tower_reply", opened.main, body, { reply: false })) }, true);
 	if (result.status !== "sent") throw new Error(`The integrator of project ${named} (session ${opened.main}) ${opened.repeated ? "runs" : "was opened"} but did not take the slip: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 	forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [opened.main], text: body });
 	const text = `${opened.repeated ? `The integrator of project ${named} already runs (session ${opened.main}); nothing opened.` : `Opened tab ${opened.tab} with the integrator of project ${named} (session ${opened.main}), this tower's own main.`} The slip of ${clean(event.from.name ?? event.from.id, 40)} was forwarded to it as it came, stamped with its sender. The sb server tells the sender what becomes of the car; relay nothing back.`;
@@ -558,9 +572,10 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			return json({ ...(await readBoard({ dir: host.boardDir, now: host.now(), net: await reach.read(), link, scope, workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) })), towers: await reach.status() });
 		}
 		case "call_tower": {
-			const would = turnAct(host, extra), dlv = would.length ? host.deliveryOf?.(would, sendOf("call_tower", await towerTarget(reach, opt(args, "workspace")), str(args, "message"))) : undefined;
-			const done = await reach.callTower(str(args, "message"), opt(args, "workspace"), args.reply !== false, opt(args, "why"), dlv ? { dlv } : {});
-			if (args.reply !== false) host.expect(String((done.details as { towerId: string }).towerId), host.label, str(args, "message"));
+			const reply = args.reply !== false, why = opt(args, "why"), would = turnAct(host, extra);
+			const dlv = would.length ? host.deliveryOf?.(would, sendOf("call_tower", await towerTarget(reach, opt(args, "workspace")), str(args, "message"), { reply, why })) : undefined;
+			const done = await reach.callTower(str(args, "message"), opt(args, "workspace"), reply, why, dlv ? { dlv } : {});
+			if (reply) host.expect(String((done.details as { towerId: string }).towerId), host.label, str(args, "message"));
 			return { ...done, settles: would };
 		}
 		case "tower_send": {
@@ -572,9 +587,9 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const stamped = await forwardOf(host, args), message = stamped?.body ?? str(args, "message");
 			// What the send settles is known before it goes, and it goes under the delivery id of that event: a forward to several sessions that reached only some is sent to all of them again by the next try, and a session
 			// that had it keeps one copy (docs/specs/2026-11-29-tower-delivery.md, (b)).
-			const would = stamped ? slipSettles(host, stamped.fwd) : turnAct(host, extra), send = stamped || would.length ? sendOf("tower_send", await towerTarget(reach, opt(args, "workspace")), message) : "";
+			const reply = args.reply === true, would = stamped ? slipSettles(host, stamped.fwd) : turnAct(host, extra), send = stamped || would.length ? sendOf("tower_send", await towerTarget(reach, opt(args, "workspace")), message, { reply }) : "";
 			const dlv = stamped ? deliveryId(stamped.fwd, send) : host.deliveryOf?.(would, send);
-			const done = await reach.towerSend(message, opt(args, "workspace"), args.reply === true, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) });
+			const done = await reach.towerSend(message, opt(args, "workspace"), reply, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) });
 			// A send to every tower that finds none answers "Broadcast to 0 session(s)": for a forward that is no forward (FWD-F001).
 			if (stamped && !sentTo(done.details).length) throw new Error(`forward ${stamped.fwd} reached no session: nothing was forwarded, since no other workspace has a tower or a joined session to hear it. Forward the slip with boss_open_main {role: "integrator"}, or name the workspace whose tower takes it`);
 			if (stamped) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: sentTo(done.details), text: message });
@@ -613,14 +628,14 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const stamped = await forwardOf(host, args, target.id), sent = stamped?.body ?? message;
 			// What the reply settles, known before it goes: the event it names, else its turn's (a waits-on call only for its raiser); it goes under that event's delivery id (docs/specs/2026-11-29-tower-delivery.md, (b), (d)).
 			const answers = answering ?? ((t) => (t && !t.slip && (!t.wait || t.from === target.id) ? t : undefined))(host.took?.(extra.turn));
-			const settles = stamped ? slipSettles(host, stamped.fwd) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent), dlv = stamped ? deliveryId(stamped.fwd, send) : host.deliveryOf?.(settles, send);
+			const reply = args.reply === true, settles = stamped ? slipSettles(host, stamped.fwd) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent, { reply }), dlv = stamped ? deliveryId(stamped.fwd, send) : host.deliveryOf?.(settles, send);
 			// A forward, and a reply that settles a slip, count only when the target itself took them (confirmsend.ts).
-			const result = await reach.post(target.id, sent, "tower_reply", "session", args.reply === true, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) }, stamped !== undefined || answered !== undefined);
+			const result = await reach.post(target.id, sent, "tower_reply", "session", reply, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) }, stamped !== undefined || answered !== undefined);
 			if (result.status !== "sent") throw new Error(`${shown} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 			if (answered) markHandled(host.who.id, answered.id);
 			if (stamped) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [target.id], text: sent });
 			host.decided?.(target.id, message, args.basis);
-			if (args.reply === true) host.expect(target.id, shown, message);
+			if (reply) host.expect(target.id, shown, message);
 			return { text: `Sent to ${shown}.${stamped ? " The slip went as its sender wrote it, from the event: nothing of your message was sent." : ""}`, details: { to: target.id, status: result.status }, settles };
 		}
 		case "boss_open_main": {

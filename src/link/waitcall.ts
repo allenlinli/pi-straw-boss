@@ -20,43 +20,46 @@ export const withMoment = <R extends { text: string }>(r: R, message: string, wh
 	return note ? { ...r, text: `${r.text} ${note}` } : r;
 };
 
-/** `bossAsk` (bossask.ts) draws a `boss` question in a local main's pane; without it (a tower run) the question goes to the tower in the message. */
-/** `workers`: Straw Link is set up here (`s.toolSet.link`), so `worker` is offered; elsewhere the parameter is left out of the always-on schema. */
-export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["callTower"], link: Pick<Link, "waitOp">, bossAsk?: BossAsk, workers = false): void {
+/** `call_tower`'s parameters: `towerCall` (a tower's call, which may leave `why` out), `workers` (Straw Link is set up, so `worker` is offered). The server's runtools.ts `SEND_ARGS` names what each is to a delivery id. */
+export const callTowerParameters = (towerCall: boolean, workers: boolean) => {
 	// A main says why it calls (required); a tower's call is a blocked one, so it may leave it out and the header says unspecified.
 	const whyType = Type.Union([Type.Literal("milestone"), Type.Literal("shared"), Type.Literal("blocked")]);
 	const whyField = towerCall ? Type.Optional(whyType) : whyType;
-	tool("call_tower", CALL_TOWER_DESCRIPTION,
-		Type.Object({
-			message: Type.String({ description: "Brief; reference details. Whole verbatim car slip/train: manifest if forwarded. linkWait note/done/declined goes verbatim to device." }),
-			why: whyField,
-			workspace: Type.Optional(Type.String({ description: "Other workspace ID or exact label." })),
-			reply: Type.Optional(Type.Boolean({ description: "Default true." })),
-			waitsOn: Type.Optional(Type.Object({
-				device: Type.String({ description: "Label, short id, or id." }),
-				owner: Type.Optional(Type.String({ description: "Owner there: main name or b:<16 hex>, max 40 chars." })),
-				what: Type.Optional(Type.String({ description: "Pending step, 1 line, max 200 bytes." })),
-				cancel: Type.Optional(Type.Boolean({ description: "With why milestone: withdraw your open wait." })),
-			}, { description: "why blocked: only that device can take the next step; tower forwards the wait." })),
-			linkWait: Type.Optional(Type.Object({
-				id: Type.String({ description: "L<n> from board_read, section waits." }),
-				state: Type.Union([Type.Literal("taken"), Type.Literal("note"), Type.Literal("done"), Type.Literal("declined"), Type.Literal("escalated")], { description: "taken: own it; note: send message, keep open; done/declined: send message, close; escalated (why blocked): leave to boss." }),
-			}, { description: "Answer a linked device's wait here (kind=link_wait)." })),
-			standing: Type.Optional(Type.Object({
-				device: Type.String({ description: "Label, short id, or id." }),
-				what: Type.Optional(Type.String({ description: "One line of at most 200 bytes; default the message's first line." })),
-			}, { description: "To that device's standing main, not your tower: question (why blocked) or notice (why milestone). A notice on a wait you hold from that device: linkWait note." })),
-			boss: bossParameter(),
-			...(workers ? { worker: Type.Optional(Type.Object({
-				device: Type.String(),
-				branch: Type.Optional(Type.String({ description: "New, or on origin (rework). Optional with resume (a cross-check)." })),
-				resume: Type.Optional(Type.String({ description: "A worker that ended: the full session id its receipt's Session line names; message is the follow-up. No base with it." })),
-				base: Type.Optional(Type.String({ description: "origin branch or 40-hex; default origin's default." })),
-				model: Type.Optional(Type.String({ description: "On that box's workers.models." })),
-				points: Type.Optional(Type.Number({ description: "0.25-10, default 1." })),
-				label: Type.Optional(Type.String()),
-			}, { description: "Instead of your tower: a worker on that teammate's box; message is its whole brief. Its final report or refusal comes back as a link_reply." })) } : {}),
-		}),
+	return Type.Object({
+		message: Type.String({ description: "Brief; reference details. Whole verbatim car slip/train: manifest if forwarded. linkWait note/done/declined goes verbatim to device." }),
+		why: whyField,
+		workspace: Type.Optional(Type.String({ description: "Other workspace ID or exact label." })),
+		reply: Type.Optional(Type.Boolean({ description: "Default true." })),
+		waitsOn: Type.Optional(Type.Object({
+			device: Type.String({ description: "Label, short id, or id." }),
+			owner: Type.Optional(Type.String({ description: "Owner there: main name or b:<16 hex>, max 40 chars." })),
+			what: Type.Optional(Type.String({ description: "Pending step, 1 line, max 200 bytes." })),
+			cancel: Type.Optional(Type.Boolean({ description: "With why milestone: withdraw your open wait." })),
+		}, { description: "why blocked: only that device can take the next step; tower forwards the wait." })),
+		linkWait: Type.Optional(Type.Object({
+			id: Type.String({ description: "L<n> from board_read, section waits." }),
+			state: Type.Union([Type.Literal("taken"), Type.Literal("note"), Type.Literal("done"), Type.Literal("declined"), Type.Literal("escalated")], { description: "taken: own it; note: send message, keep open; done/declined: send message, close; escalated (why blocked): leave to boss." }),
+		}, { description: "Answer a linked device's wait here (kind=link_wait)." })),
+		standing: Type.Optional(Type.Object({
+			device: Type.String({ description: "Label, short id, or id." }),
+			what: Type.Optional(Type.String({ description: "One line of at most 200 bytes; default the message's first line." })),
+		}, { description: "To that device's standing main, not your tower: question (why blocked) or notice (why milestone). A notice on a wait you hold from that device: linkWait note." })),
+		boss: bossParameter(),
+		...(workers ? { worker: Type.Optional(Type.Object({
+			device: Type.String(),
+			branch: Type.Optional(Type.String({ description: "New, or on origin (rework). Optional with resume (a cross-check)." })),
+			resume: Type.Optional(Type.String({ description: "A worker that ended: the full session id its receipt's Session line names; message is the follow-up. No base with it." })),
+			base: Type.Optional(Type.String({ description: "origin branch or 40-hex; default origin's default." })),
+			model: Type.Optional(Type.String({ description: "On that box's workers.models." })),
+			points: Type.Optional(Type.Number({ description: "0.25-10, default 1." })),
+			label: Type.Optional(Type.String()),
+		}, { description: "Instead of your tower: a worker on that teammate's box; message is its whole brief. Its final report or refusal comes back as a link_reply." })) } : {}),
+	});
+};
+/** `bossAsk` (bossask.ts) draws a `boss` question in a local main's pane; without it (a tower run) the question goes to the tower in the message. */
+/** `workers`: Straw Link is set up here (`s.toolSet.link`), so `worker` is offered; elsewhere the parameter is left out of the always-on schema. */
+export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["callTower"], link: Pick<Link, "waitOp">, bossAsk?: BossAsk, workers = false): void {
+	tool("call_tower", CALL_TOWER_DESCRIPTION, callTowerParameters(towerCall, workers),
 		async ({ waitsOn, linkWait, standing, boss, ...rest }, signal, ctx, id) => {
 			const { worker, ...call } = rest as typeof rest & { worker?: WorkerArg };
 			if ([waitsOn, linkWait, standing, boss, worker].filter(Boolean).length > 1) throw new Error("waitsOn, linkWait, standing, boss, and worker do not go together");

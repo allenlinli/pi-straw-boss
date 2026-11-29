@@ -75,6 +75,16 @@ type Command = { type: "steer"; text: string } | { type: "quit" } | { type: "con
 const NO_SUBAGENTS = "A tower run dispatches no subagents: one would outlive the run. Open a main for the work with boss_open_main, or route it to the main that owns it.";
 // The note of a tower_done made beside other calls is written before their results: on 2026-11-29 such a turn's forward failed and its tower_done ended the run as "forwarded" (`batch` below).
 const ALONE = "tower_done ends the run, so it goes alone: call it in a turn with no other tool call, once you have read what your other calls answered (a send, a forward or an open can fail, and your note must say what happened). Read those results now and act on them; then call tower_done again on its own.";
+/** `tower_reply`, a local and an ally run's (the server's runtools.ts `SEND_ARGS` names what each parameter is to a delivery id). */
+export const towerReplyParameters = () => Type.Object({
+	to: Type.String({ description: "The session's intercom name or session id." }),
+	message: Type.String({ description: "The answer, terse: what the session needs to know or do." }),
+	reply: Type.Optional(Type.Boolean({ description: "Whether you wait for an answer. Default false." })),
+	basis: Type.Optional(Type.String({ description: "Auto mode: when this answers a blocked call_tower, the memory id (S<n>, D<n>) or the boss event id you answer from; without a valid one the return list shows basis none." })),
+	forward: Type.Optional(Type.String({ description: FORWARD_DESCRIPTION })),
+	slip: Type.Optional(Type.String({ description: "The [event id: …] of a car slip this session sent you that does not go: the message tells it why. It settles that slip for tower_done (a reply without it settles none), and counts only once the session itself took it." })),
+	event: Type.Optional(Type.String({ description: "The [event id: …] of the message this reply answers, when it is not the one this turn began with. A reply settles that one event, never the sender's others." })),
+});
 const BLOCKED = "In a tower run, answer a local session with tower_reply (or tower_send to a tower): intercom would carry this run's own short-lived id, and the answer would reach a pi that has already exited.";
 /** The tower tools a local run registers (the same descriptions and schemas as a resident tower's, tools.ts), each now a client of the server. */
 const REGISTERED = new Set(["call_tower", "boss_server", "tower_list", "board_read", "tower_send", "boss_open_main", "boss_close_main", "boss_revive_main"]);
@@ -336,15 +346,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		if (claim!.kind !== "head") pi.registerTool({
 			name: "tower_reply", label: "tower_reply",
 			description: "Answer one local session (a main or a member) by its intercom name or session id. It goes out under the tower's header, as the tower identity, so the answer reaches the session that asked. In a run this replaces intercom send. Not for the head tower: it takes only tower_send with head: true and inReplyTo.",
-			parameters: Type.Object({
-				to: Type.String({ description: "The session's intercom name or session id." }),
-				message: Type.String({ description: "The answer, terse: what the session needs to know or do." }),
-				reply: Type.Optional(Type.Boolean({ description: "Whether you wait for an answer. Default false." })),
-				basis: Type.Optional(Type.String({ description: "Auto mode: when this answers a blocked call_tower, the memory id (S<n>, D<n>) or the boss event id you answer from; without a valid one the return list shows basis none." })),
-				forward: Type.Optional(Type.String({ description: FORWARD_DESCRIPTION })),
-				slip: Type.Optional(Type.String({ description: "The [event id: …] of a car slip this session sent you that does not go: the message tells it why. It settles that slip for tower_done (a reply without it settles none), and counts only once the session itself took it." })),
-				event: Type.Optional(Type.String({ description: "The [event id: …] of the message this reply answers, when it is not the one this turn began with. A reply settles that one event, never the sender's others." })),
-			}),
+			parameters: towerReplyParameters(),
 			execute: async (id, params) => {
 				const done = await tool("tower_reply", params, id);
 				return { content: [{ type: "text", text: done.text }], details: done.details };

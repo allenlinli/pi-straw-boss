@@ -242,6 +242,28 @@ test("MIDRUN4-F010 (I4): two sends of one turn with different text to the same t
 	assert.deepEqual(beta(), ["FE2 is cut", "and v8.19.0 is tagged"], "and Beta's tower keeps one copy of it");
 });
 
+test("MIDRUN5-F010 (I4): two sends of one turn with the same text to the same tower, one that expects a reply and one that does not, get delivery ids of their own, and Beta's tower queues both", async () => {
+	const s = await started();
+	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wB" })).ok, true);
+	r.world.sessions.push({ id: "sb-tower-wb", name: "tower · Beta" } as never);
+	towerClient().incoming(COORD, { id: "m1", content: { text: `${COORD.name}: is the FE2 cut done?` } } as never);
+	const run = await claimed(s, 1), turn = run.events[0]!.id;
+	const client = pipeToBeta(), send = client.send.bind(client);
+	let entered = 0, open!: () => void;
+	const both = new Promise<void>((resolve) => (open = resolve));
+	client.send = async (to, options) => {
+		if (to === "sb-tower-wb" && ++entered === 2) open();
+		if (to === "sb-tower-wb" && entered <= 2) await both;
+		return send(to, options);
+	};
+	const sent = await Promise.all([false, true].map((reply) => run.tool("tower_send", { workspace: "wB", message: "FE2 is cut", reply }, turn)));
+	assert.deepEqual(sent.map((x) => x.ok), [true, true], JSON.stringify(sent));
+	const ids = towerClient().sent.filter((m) => m.to === "sb-tower-wb").map((m) => fieldsOf(m.text)?.dlv);
+	assert.equal(new Set(ids).size, 2, `two delivery ids: ${ids.join(", ")}`);
+	await until(() => readQueue(r.world.slot, "wB").length >= 2, "both to reach Beta's queue");
+	assert.deepEqual(readQueue(r.world.slot, "wB").map((e) => fieldsOf(e.text)?.reply).sort(), ["expected", "none"], "the one that expects a reply among them");
+});
+
 test("MIDRUN4-F010: a tower that gets the same delivery id from one sender with other text queues it as new, and drops the same text again", async () => {
 	const s = await started();
 	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wB" })).ok, true);

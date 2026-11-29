@@ -83,7 +83,7 @@ async function forward(host: HeadHost, args: Record<string, unknown>, extra: Cal
 	const ensured = await host.head.ensureTower(target.workspace_id);
 	// The forward goes under the delivery id of what it settles (the turn's event) and of what it is, and a try of the same forward again (its answer lost, a restart before the run's ack) goes under the same id and the same ask, so
 	// the tower keeps one copy and the head one ask (MIDRUN4-F002, docs/specs/2026-11-29-tower-delivery.md (b)).
-	const dlv = host.deliveryOf?.(turnAct(host, extra), sendOf("head_forward", target.workspace_id, `${args.reply !== false}\n${supersedes ?? ""}\n${message}`));
+	const dlv = host.deliveryOf?.(turnAct(host, extra), sendOf("head_forward", target.workspace_id, message, { reply: args.reply !== false, supersedes }));
 	const boss = relay ? host.head.boss(extra.turn) : undefined, ask = host.head.openAsk({ workspace: target.workspace_id, label: target.label, first: message, ...(relay ? { relay } : {}), ...(boss ? { boss } : {}), ...(supersedes ? { supersedes } : {}), ...(dlv ? { dlv } : {}) });
 	// An ask an earlier try of this forward opened stays whatever this try does: that try may have been delivered. One this try opened is closed again only when this try cannot have reached the tower.
 	const sent = await host.reach.forward(ensured.id, message, { ask: ask.id, ...(relay ? { relay } : {}), ...(dlv ? { dlv } : {}) }, args.reply !== false).catch((cause: Error) => {

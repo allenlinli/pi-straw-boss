@@ -62,7 +62,7 @@ const NOT_NEW = new Set(["-d", "-D", "--delete", "-m", "-M", "--move", "-l", "--
  * folder git runs in by then. Only the word a simple command runs counts (past `A=b`, `env`, `sudo`, `command`), so `echo git branch x` creates nothing; a `cd` in a subshell ends with it; the string of `bash -c`,
  * `sh -lc` or `eval` is read as commands of its own. A script the command runs (`./make-branch.sh`) is not read: the gate judges the command line, as the removal guard does.
  */
-export interface Created { what: "worktree" | "branch"; repo: string; /** `herdr worktree create --workspace <id>`: Herdr makes the worktree of that workspace's repository, which the gate looks up (`repo` is then the caller's folder until it does). */ workspace?: string }
+export interface Created { what: "worktree" | "branch"; repo: string; /** `herdr worktree create` with no `--cwd`: Herdr makes the worktree of the repository of the workspace `--workspace` names, else of the one it has selected (`""`), which the gate looks up; `repo` is the caller's folder until it does. */ workspace?: string }
 export function createTargets(command: string, cwd: string, depth = 0): Created[] {
 	const out: Created[] = [];
 	const saved: string[] = [];
@@ -76,11 +76,11 @@ export function createTargets(command: string, cwd: string, depth = 0): Created[
 		if (depth < 3 && tool === "eval") out.push(...createTargets(t.slice(c + 1).join(" "), here, depth + 1));
 		if (tool !== "git" && tool !== "herdr") return;
 		const { at, sub: j } = gitAt(t, c + 1, here), sub = t[j], rest = t.slice(j + 1);
-		// Herdr picks the repository by its own flags (F006): `--cwd <dir>`, else the workspace `--workspace` names, else the caller's folder; git's options mean nothing to it.
+		// Herdr picks the repository by its own flags (F006): `--cwd <dir>`, else the workspace `--workspace` names, else the workspace it has selected (Herdr 0.9.5), never the caller's folder; git's options mean nothing to it.
 		const flag = (name: string) => ((i) => (i >= 0 ? rest[i + 1] : rest.find((w) => w.startsWith(`${name}=`))?.slice(name.length + 1)))(rest.indexOf(name));
 		if (tool === "herdr" && sub === "worktree" && rest[0] === "create") {
 			const dir = flag("--cwd"), ws = flag("--workspace");
-			out.push({ what: "worktree", repo: dir ? resolve(here, expand(dir)) : here, ...(!dir && ws ? { workspace: ws } : {}) });
+			out.push({ what: "worktree", repo: dir ? resolve(here, expand(dir)) : here, ...(!dir ? { workspace: ws ?? "" } : {}) });
 		} else if (sub === "worktree" && rest[0] === "add") out.push({ what: "worktree", repo: tool === "herdr" ? here : at });
 		else if (tool !== "git") return;
 		else if (sub === "branch" && (rest.some((w) => w === "-c" || w === "-C" || w === "--copy") || (rest.some((w) => !w.startsWith("-")) && !rest.some((w) => NOT_NEW.has(w) || w.startsWith("--format=") || w.startsWith("--sort="))))) out.push({ what: "branch", repo: at });
@@ -277,10 +277,11 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 	register();
 	pi.events?.on(READY_EVENT, (data) => { if (isObject(data) && data.v === 1) (ledger = true, register()); });
 	pi.events?.on(CHANGED_EVENT, (data) => { if (isObject(data) && data.v === 1) ledger = true; });
-	/** The repository of a Herdr workspace: its worktree's checkout, else the folder of its first pane; none when Herdr cannot say, and the call is not judged by it. */
+	/** The repository of a Herdr workspace (`""`: the one Herdr has selected, its one focused workspace): its worktree's checkout, else the folder of its first pane; none when Herdr cannot say. */
 	const workspaceRepo = async (id: string): Promise<string | undefined> => {
 		try {
-			const ws = (await workspaces(cfg.run)).find((w) => w.workspace_id === id || w.label === id);
+			const all = await workspaces(cfg.run), focused = all.filter((w) => w.focused);
+			const ws = id === "" ? (focused.length === 1 ? focused[0] : undefined) : all.find((w) => w.workspace_id === id || w.label === id);
 			return ws?.worktree?.checkout_path ?? (ws ? (await panes(cfg.run, ws.workspace_id)).find((p) => p.cwd)?.cwd : undefined);
 		} catch { return undefined; }
 	};
@@ -290,7 +291,10 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 		if (!isObject(input)) return undefined;
 		let reason: string | undefined;
 		if (event.toolName === "bash" && typeof input.command === "string") {
-			const made = (await Promise.all(createTargets(input.command, cwd).map(async (m) => (m.workspace === undefined ? [m] : ((repo) => (repo ? [{ ...m, repo }] : []))(await workspaceRepo(m.workspace)))))).flat();
+			const found = await Promise.all(createTargets(input.command, cwd).map(async (m) => (m.workspace === undefined ? m : ((repo) => (repo ? { ...m, repo } : { ...m, unknown: true }))(await workspaceRepo(m.workspace)))));
+			const made = found.filter((m) => !("unknown" in m)), unknown = found.find((m) => "unknown" in m);
+			// A worktree whose repository sb cannot tell (Herdr names no one workspace) is refused under the tower's topic, asking for the folder; a provisional topic lets it through as it lets all through.
+			if (unknown && d.topic(cwd)?.by === "tower") return { block: true, reason: `sb: cannot tell which repository this herdr worktree create makes its worktree in (${unknown.workspace ? `workspace ${unknown.workspace} has no checkout sb can see` : "Herdr has no one selected workspace"}). Repeat it with --cwd <the repository's folder>, so the topic gate can judge it.` };
 			if (made.length) reason = decide("bash", made.some((m) => m.what === "worktree") ? "worktree" : "branch", made.map((m) => m.repo), BASH_OVERRIDE.exec(input.command)?.[1], cwd, event.toolCallId);
 		} else if (event.toolName === "todo" && !ledger) reason = todoRefusal(input, cwd, undefined, event.toolCallId);
 		return reason ? { block: true, reason } : undefined;

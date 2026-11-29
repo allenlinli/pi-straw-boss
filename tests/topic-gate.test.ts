@@ -234,3 +234,15 @@ test("a provisional pass tells every repository of one call, on that call's resu
 	reg.check({ op: "create", params: { action: "create", subject: "y" }, before: [], after: [{ id: 2, subject: "y", metadata: { cwd: third } }], sessionId: "main-1", cwd: r.wt });
 	assert.ok(a.sent.some((m) => m.customType === "straw-boss-topic" && /this todo works in pi-third/.test(String(m.content))), "sent on its own");
 });
+
+// F006 (P2): with neither --cwd nor --workspace, Herdr makes the worktree of the workspace it has selected, not of the caller's folder; when sb cannot tell which, it asks for --cwd.
+test("herdr worktree create with no --cwd or --workspace is judged in Herdr's selected workspace, and refused with a request for --cwd when there is none", async () => {
+	const { a, r } = await sbMain();
+	assert.deepEqual(createTargets("herdr worktree create --branch x", r.wt), [{ what: "worktree", repo: r.wt, workspace: "" }]);
+	for (const w of world.herdr.workspaces) Object.assign(w, { focused: w.workspace_id === "wB" });
+	Object.assign(world.herdr.workspaces.find((w) => w.workspace_id === "wB")!, { worktree: { checkout_path: r.ttt } });
+	assert.match((await bash(a, "herdr worktree create --branch fix/x"))?.reason ?? "", /this worktree works in ttt/, "the selected workspace's checkout, though the caller is in pi-straw-boss");
+	for (const w of world.herdr.workspaces) Object.assign(w, { focused: false });
+	assert.match((await bash(a, "herdr worktree create --branch fix/x"))?.reason ?? "", /^sb: cannot tell which repository this herdr worktree create makes its worktree in \(Herdr has no one selected workspace\)\. Repeat it with --cwd/);
+	assert.equal(await bash(a, `herdr worktree create --cwd ${r.wt} --branch feat/y`), undefined, "with --cwd it is judged");
+});

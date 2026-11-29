@@ -1,0 +1,117 @@
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { clean, safeSession } from "./board.ts";
+import { fieldsOf, bodyOf } from "./header.ts";
+import type { Kit } from "./state.ts";
+
+// Owed replies (docs/specs/2026-11-30-topic-mains.md, Owed replies): an intercom ask that reached a main, or a message whose sb header says `reply=expected` (a tower's forward or handoff, any message marked reply), is
+// owed until the main answers it, its asker supersedes it, or 24 hours pass. sb reads them from the main's own branch (no store of its own), reminds the main once at the start of a turn of each one an earlier
+// turn ended without answering, and writes them to `<state>/owed/<session>.json` for the board and the tower's brief. pi-intercom tells no extension of an asker's cancel, so a cancelled ask lapses at 24 h.
+
+export const OWED_MS = 24 * 3600_000;
+export const OWED_MESSAGE = "straw-boss-owed";
+export interface Owed { id: string; from: { id: string; name?: string }; at: number; text: string; /** It came from a tower: a call_tower answers it. */ tower: boolean; /** An earlier turn ended with it unanswered. */ waited: boolean }
+
+type Json = Record<string, unknown>;
+const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+/** Whether `to` (a send's target as pi-intercom recorded it: a name, an id, an id prefix, or a label) names `from`. */
+const names = (to: string, from: Owed["from"]) => to === from.id || (from.name !== undefined && to.toLowerCase() === from.name.toLowerCase()) || (to.length >= 8 && from.id.startsWith(to)) || to.includes(`(${from.id.slice(0, 8)}`);
+
+/**
+ * The owed items of a branch, oldest first. An item clears when, after it, the branch has: pi-intercom's record of a send or reply to its sender (`intercom_sent`, by `replyTo` or by target), an `intercom`
+ * result that answered it (`details.replyTo`), for a tower's item any successful `call_tower`, or a later message from its asker that supersedes or retries it. Past `OWED_MS` it lapses.
+ */
+export function owedOf(entries: readonly unknown[], me: string, now: number): Owed[] {
+	const open = new Map<string, Owed>();
+	const clear = (pick: (o: Owed) => boolean) => { for (const [k, o] of open) if (pick(o)) open.delete(k); };
+	for (const e of entries) {
+		if (!isObject(e)) continue;
+		if (e.type === "custom_message" && e.customType === "intercom_message" && isObject(e.details) && isObject(e.details.message) && isObject(e.details.from)) {
+			const m = e.details.message, from = { id: str(e.details.from.id) ?? "", ...(str(e.details.from.name) ? { name: str(e.details.from.name)! } : {}) };
+			if (!from.id || from.id === me || typeof m.id !== "string") continue;
+			for (const old of [m.supersedes, m.retryOf]) if (typeof old === "string") open.delete(old);
+			const text = isObject(m.content) && typeof m.content.text === "string" ? m.content.text : "", head = fieldsOf(text);
+			// A handoff (a tower's open, a successor's) expects the done report the work ends with, which the opener tracks: reminding it every turn would only ask for an early one.
+			if ((m.expectsReply !== true && head?.reply !== "expected") || head?.kind === "handoff") continue;
+			const at = [m.receiverReceivedAt, m.injectedAt, m.timestamp].find((t): t is number => typeof t === "number" && Number.isFinite(t)) ?? now;
+			open.set(m.id, { id: m.id, from, at, text: clean(bodyOf(text), 120), tower: head?.role === "tower" || from.id.startsWith("sb-tower-") || from.id.startsWith("sb-head"), waited: false });
+			continue;
+		}
+		if (e.type === "custom" && e.customType === "intercom_sent" && isObject(e.data)) {
+			const reply = isObject(e.data.message) ? str(e.data.message.replyTo) : undefined, to = str(e.data.to);
+			clear((o) => o.id === reply || (to !== undefined && names(to, o.from)));
+			continue;
+		}
+		const m = e.type === "message" && isObject(e.message) ? e.message : undefined;
+		if (m?.role === "assistant") for (const o of open.values()) o.waited = true;
+		if (m?.role === "toolResult" && m.isError !== true) {
+			const reply = isObject(m.details) ? str(m.details.replyTo) : undefined;
+			if (m.toolName === "intercom" && reply) open.delete(reply);
+			if (m.toolName === "call_tower") clear((o) => o.tower);
+		}
+	}
+	return [...open.values()].filter((o) => now - o.at <= OWED_MS);
+}
+
+/** The reminder at the start of a turn: the items an earlier turn ended without answering. */
+export function reminder(items: readonly Owed[], now: number): string | undefined {
+	const due = items.filter((o) => o.waited);
+	if (!due.length) return undefined;
+	const age = (o: Owed) => `${Math.max(1, Math.round((now - o.at) / 60_000))} min ago`;
+	return [
+		`sb: you owe ${due.length === 1 ? "a reply" : `${due.length} replies`} to message${due.length === 1 ? "" : "s"} that asked for one:`,
+		...due.map((o) => `- ${clean(o.from.name ?? o.from.id, 40)} (${o.from.id.slice(0, 8)}), ${age(o)}: «${o.text}» (message ${o.id}): ${o.tower ? "answer with call_tower" : `answer with intercom reply (replyTo: "${o.id}")`}`),
+		"Answer each now, even to say you cannot; an ask lapses 24 h after it came.",
+	].join("\n");
+}
+
+export const owedDir = (stateDir: string) => join(stateDir, "owed");
+export interface OwedFile { v: 1; session: string; items: { from: string; at: number; text: string }[] }
+/** The owed items of every session that wrote some, by session. */
+export function readOwed(dir: string, now: number): Map<string, OwedFile["items"]> {
+	let names: string[] = [];
+	try { names = readdirSync(dir).filter((n) => n.endsWith(".json")); } catch { /* nothing owed */ }
+	return new Map(names.flatMap((n) => {
+		try {
+			const raw = JSON.parse(readFileSync(join(dir, n), "utf8")) as OwedFile;
+			if (raw?.v !== 1 || `${raw.session}.json` !== n || !Array.isArray(raw.items)) return [];
+			const items = raw.items.filter((i) => typeof i?.from === "string" && typeof i.at === "number" && typeof i.text === "string" && now - i.at <= OWED_MS).map((i) => ({ from: clean(i.from, 40), at: i.at, text: clean(i.text, 120) }));
+			return items.length ? [[raw.session, items] as const] : [];
+		} catch { return []; }
+	}));
+}
+function writeOwed(dir: string, session: string, items: readonly Owed[]): void {
+	if (!safeSession(session)) return;
+	const file = join(dir, `${session}.json`);
+	if (!items.length) return void rmSync(file, { force: true });
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const temp = `${file}.${process.pid}.tmp`;
+	writeFileSync(temp, `${JSON.stringify({ v: 1, session, items: items.map((o) => ({ from: o.from.name ?? o.from.id, at: o.at, text: o.text })) } satisfies OwedFile)}\n`, { mode: 0o600 });
+	renameSync(temp, file);
+}
+
+/** A main's owed replies: the reminder at `before_agent_start`, the file at each turn's end, and its removal at the end of the session. */
+export function registerOwed(kit: Kit, isMain: () => boolean): void {
+	const { pi, cfg, me, guiDir } = kit, dir = owedDir(guiDir);
+	let written = "", wrote: string | undefined;
+	const items = (ctx: unknown) => {
+		try { return owedOf((ctx as { sessionManager: { getBranch(): readonly unknown[] } }).sessionManager.getBranch(), me(), cfg.now()); } catch { return []; }
+	};
+	const publish = (list: readonly Owed[]) => {
+		const key = JSON.stringify(list.map((o) => o.id));
+		if (key === written || !me()) return;
+		try { writeOwed(dir, me(), list); written = key; wrote = me(); } catch { /* the next turn writes it */ }
+	};
+	pi.on("before_agent_start", (_event, ctx) => {
+		if (!isMain()) return undefined;
+		const list = items(ctx), text = reminder(list, cfg.now());
+		publish(list);
+		return text ? { message: { customType: OWED_MESSAGE, content: text, display: false } } : undefined;
+	});
+	pi.on("turn_end", (_event, ctx) => void (isMain() ? publish(items(ctx)) : wrote && publish([])));
+	pi.on("session_shutdown", (event) => {
+		if ((event as { reason?: string }).reason === "reload" || !wrote) return;
+		try { rmSync(join(dir, `${wrote}.json`), { force: true }); } catch { /* gone */ }
+	});
+}

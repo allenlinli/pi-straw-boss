@@ -655,6 +655,12 @@ export class Agent {
 		const { sb_order: _order, sb_mark: _mark, sb_indent: _indent, sb_name: _name, sb_duty: _duty, sb_tab: _tab, sb_main_tab: _mt, sb_member_tab: _bt, ...role } = this.world.herdr.pane(this.pane).tokens;
 		return role;
 	}
+	/** Fires one event and returns every answer the handlers gave, in order (pi collects the `message` of each `before_agent_start` handler). */
+	async fireAll(type: string, event: Record<string, unknown> = {}): Promise<unknown[]> {
+		const out: unknown[] = [];
+		for (const handler of this.handlers.get(type) ?? []) out.push(await handler({ type, ...event }, this.ctx));
+		return out.filter((x) => x !== undefined);
+	}
 	/** Fires one event and returns the last answer a handler gave (a tool_call's block, for instance). */
 	async fireResult(type: string, event: Record<string, unknown> = {}): Promise<unknown> {
 		let last: unknown;

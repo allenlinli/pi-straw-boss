@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { type Agent, World } from "./fakes.ts";
+import { stamp } from "../src/header.ts";
+import { OWED_MESSAGE, OWED_MS, owedDir, owedOf, reminder } from "../src/owed.ts";
+
+// Owed replies (docs/specs/2026-11-30-topic-mains.md, Owed replies; the night of 11/29 a main missed a reply it owed integ): an ask to a main, or a message marked reply=expected, is owed until the main answers it,
+// its asker supersedes it, or 24 hours pass; sb reminds the main at the start of its next turn, once per turn, and the board shows it.
+
+let world = new World();
+afterEach(async () => {
+	await world.stopAll();
+	world = new World();
+});
+const NOW = Date.UTC(2026, 10, 30, 2, 0);
+/** pi-intercom's custom message on the branch for one message that reached this session. */
+const incoming = (id: string, from: { id: string; name: string }, text: string, o: { expectsReply?: boolean; at?: number; supersedes?: string } = {}) =>
+	({ type: "custom_message", customType: "intercom_message", details: { from, message: { id, content: { text }, receiverReceivedAt: o.at ?? NOW - 60_000, ...(o.expectsReply ? { expectsReply: true } : {}), ...(o.supersedes ? { supersedes: o.supersedes } : {}) } } });
+const assistant = () => ({ type: "message", message: { role: "assistant", content: [{ type: "text", text: "working" }] } });
+const result = (toolName: string, details: Record<string, unknown> = {}, isError = false) => ({ type: "message", message: { role: "toolResult", toolName, toolCallId: "c", isError, details } });
+const sent = (to: string, replyTo?: string) => ({ type: "custom", customType: "intercom_sent", data: { to, message: { text: "done", ...(replyTo ? { replyTo } : {}) } } });
+const INTEG = { id: "integ-v3-0001", name: "integ v3" };
+const TOWER = { id: "sb-tower-wa", name: "tower" };
+const towerAsks = (text: string) => stamp({ from: { name: "tower", id: TOWER.id, role: "tower", workspace: "Alpha" }, kind: "tower_reply", scope: "session", to: [{ name: "main", id: "main-1", role: "main" }], reply: true }, text);
+
+test("an ask, and a message whose header says reply=expected, are owed; a plain message is not; each is due once a turn ended after it", () => {
+	const list = owedOf([incoming("m1", INTEG, "is MP-1 ready?", { expectsReply: true }), incoming("m2", TOWER, towerAsks("which branch?")), incoming("m3", INTEG, "fyi: landed")], "main-1", NOW);
+	assert.deepEqual(list.map((o) => [o.id, o.tower, o.waited, o.text]), [["m1", false, false, "is MP-1 ready?"], ["m2", true, false, "which branch?"]]);
+	assert.equal(reminder(list, NOW), undefined, "nothing is due in the turn the ask started");
+	const later = owedOf([incoming("m1", INTEG, "is MP-1 ready?", { expectsReply: true }), assistant()], "main-1", NOW);
+	assert.match(reminder(later, NOW)!, /^sb: you owe a reply to message that asked for one:\n- integ v3 \(integ-v3\), 1 min ago: «is MP-1 ready\?» \(message m1\): answer with intercom reply \(replyTo: "m1"\)\nAnswer each now/);
+});
+
+test("a reply clears it (pi-intercom's record by replyTo or by its sender, or an intercom result that names it); a tower's item clears with any call_tower; a superseded ask, and one past 24 h, are gone", () => {
+	const ask = incoming("m1", INTEG, "ready?", { expectsReply: true });
+	assert.deepEqual(owedOf([ask, assistant(), sent("someone", "m1")], "main-1", NOW), []);
+	assert.deepEqual(owedOf([ask, assistant(), sent("integ v3")], "main-1", NOW), []);
+	assert.deepEqual(owedOf([ask, result("intercom", { replyTo: "m1" })], "main-1", NOW), []);
+	assert.equal(owedOf([ask, result("intercom", { replyTo: "m1" }, true)], "main-1", NOW).length, 1, "a failed reply answers nothing");
+	assert.equal(owedOf([sent("integ v3", "m1"), ask], "main-1", NOW).length, 1, "a send before the ask answers nothing");
+	const tower = incoming("m2", TOWER, towerAsks("which branch?"));
+	assert.deepEqual(owedOf([tower, assistant(), result("call_tower")], "main-1", NOW), []);
+	assert.equal(owedOf([ask, result("call_tower")], "main-1", NOW).length, 1, "a call_tower answers no other session's ask");
+	assert.deepEqual(owedOf([ask, incoming("m1b", INTEG, "ready? (2)", { expectsReply: true, supersedes: "m1" })], "main-1", NOW).map((o) => o.id), ["m1b"]);
+	assert.deepEqual(owedOf([incoming("m0", INTEG, "old", { expectsReply: true, at: NOW - OWED_MS - 1 })], "main-1", NOW), []);
+	assert.deepEqual(owedOf([incoming("m4", { id: "main-1", name: "me" }, "mine", { expectsReply: true })], "main-1", NOW), [], "its own message is no ask to itself");
+	const handoff = stamp({ from: { name: "tower", id: TOWER.id, role: "tower" }, kind: "handoff", scope: "main", to: [{ name: "main", id: "main-1", role: "main" }], reply: true }, "Request, verbatim: fix it");
+	assert.deepEqual(owedOf([incoming("m5", TOWER, handoff), assistant()], "main-1", NOW), [], "a handoff's answer is the done report its opener tracks, not a reply owed each turn");
+});
+
+/** One turn of a main: the messages its `before_agent_start` handlers return, then the turn's end. */
+const turn = async (a: Agent) => {
+	const out = (await a.fireAll("before_agent_start", { prompt: "go", systemPromptOptions: { sections: {} } })) as { message?: { customType: string; content: string; display?: boolean } }[];
+	await a.fire("turn_end");
+	return out.flatMap((r) => (r.message?.customType === OWED_MESSAGE ? [r.message] : []));
+};
+
+test("a main is reminded at its next turn, once per turn, sees it on the board, and the reply clears it; the board line goes with it", async () => {
+	const a = world.agent({ id: "main-1", name: "sb main", pane: "wA:p1", tab: "wA:t1" });
+	await a.start();
+	await a.promote();
+	a.transcript.push(incoming("m1", INTEG, "is MP-5730 ready for ws01?", { expectsReply: true, at: Date.now() - 120_000 }) as never);
+	assert.deepEqual(await turn(a), [], "the turn the ask started has no reminder");
+	const file = join(owedDir(world.stateDir), "main-1.json");
+	assert.ok(existsSync(file), "the board's file is written at the turn's end");
+	const board = (await a.tool("board_read", { scope: "local" })).details as { local: { main: string; owed?: { from: string; text: string }[] }[] };
+	assert.deepEqual(board.local.find((r) => r.main === "sb main")?.owed?.map((o) => [o.from, o.text]), [["integ v3", "is MP-5730 ready for ws01?"]]);
+	a.transcript.push(assistant() as never);
+	const [first, ...more] = await turn(a);
+	assert.equal(more.length, 0, "one reminder message per turn");
+	assert.equal(first?.display, false);
+	assert.match(first!.content, /you owe a reply.*integ v3.*«is MP-5730 ready for ws01\?» \(message m1\)/s);
+	assert.equal((await turn(a)).length, 1, "the next turn reminds again while it is owed");
+	a.transcript.push(result("intercom", { replyTo: "m1" }) as never);
+	assert.deepEqual(await turn(a), [], "answered: no reminder");
+	assert.ok(!existsSync(file), "and nothing left on the board");
+	const member = world.agent({ id: "member-1", pane: "wA:p2", tab: "wA:t1" });
+	await member.start();
+	member.transcript.push(incoming("m9", INTEG, "you there?", { expectsReply: true }) as never, assistant() as never);
+	assert.deepEqual(await turn(member), [], "a member is not a main: no owed replies");
+});

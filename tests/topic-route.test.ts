@@ -5,7 +5,10 @@ import { type Running, until } from "./server-world.ts";
 import { callControl } from "../src/server/socket.ts";
 import { fieldsOf, stamp } from "../src/header.ts";
 import type { Session } from "../src/herdr.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { topicsDir, writeTopic } from "../src/topic.ts";
+import { owedDir } from "../src/owed.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
 
 // The route (docs/specs/2026-11-30-topic-mains.md, The route): a main hands work outside its topic to the tower with call_tower why route; at the tower's real intake, sb names the main whose topic covers the
@@ -72,13 +75,16 @@ test("a route no main's topic covers: the notice says to open one with boss_open
 	const sb = main("main-sb", "sb main", "wA:p1", "wA:t1"), evals = main("main-ev", "evals", "wA:p2", "wA:t2");
 	topic(sb.id, "sb", ["pi-straw-boss"]);
 	topic(evals.id, "evals", ["pi-evals"], "derived");
+	// What evals owes (owed.ts writes it at each turn's end): the brief counts it.
+	mkdirSync(owedDir(world.stateDir), { recursive: true });
+	writeFileSync(join(owedDir(world.stateDir), `${evals.id}.json`), JSON.stringify({ v: 1, session: evals.id, items: [{ from: "integ v3", at: Date.now() - 60_000, text: "ready?" }] }));
 	tower().incoming(sb, route(sb, "r2", "/w/anchorloop", "split the anchorloop playbooks"));
 	const events = await runEvents(s), [notice] = events;
 	assert.match(notice!, /No live main's topic covers it: open one with boss_open_main \(the request verbatim, sender main-sb, topic \{name, scope, repos: \["\/w\/anchorloop"\]\}\)/);
 	assert.match(notice!, /Widen sb main \(main-sb\)'s own topic with tower_topic instead only when it asks for that/);
 	// The run's own brief shows each main's topic, a provisional one flagged.
 	assert.match(events.brief, /main sb main \(main-sb\) [a-z]+; topic «sb» \(pi-straw-boss\)/);
-	assert.match(events.brief, /main evals \(main-ev\) [a-z]+; topic «evals» \(pi-evals\) \[provisional: derived\]/);
+	assert.match(events.brief, /main evals \(main-ev\) [a-z]+; topic «evals» \(pi-evals\) \[provisional: derived\]; owes 1 reply/);
 });
 
 test("the header carries route only with why route, and refuses a route that is no path or name", () => {

@@ -10,6 +10,7 @@ import type { Locale } from "../towerprompt/messages.ts";
 import { toolWord } from "./toolwords.ts";
 import { dirname, join } from "node:path";
 import { readTopics, type Topic, topicLine, topicsDir } from "../topic.ts";
+import { owedDir, readOwed } from "../owed.ts";
 import { capDir } from "../capacity.ts";
 import { holderName, readHold } from "../hold.ts";
 import { heldLine } from "../moments.ts";
@@ -22,7 +23,7 @@ const CAPS = { talk: 1400, who: 300, mains: 24, mainRow: 200, obligations: 10, d
 export const RUN_CAP_MINUTES = 20;
 
 /** The session a tab is led by, as the brief shows it. */
-export interface LeadRow { name: string; id: string; state: string; openedBy?: string; now?: string; open?: number; stale?: true; /** The main's kind (`sb_duty`), when it publishes one. */ kind?: string; /** Its topic in one line (topic.ts `topicLine`), a local brief only. */ topic?: string }
+export interface LeadRow { name: string; id: string; state: string; openedBy?: string; now?: string; open?: number; stale?: true; /** The main's kind (`sb_duty`), when it publishes one. */ kind?: string; /** Its topic in one line (topic.ts `topicLine`), a local brief only. */ topic?: string; /** How many replies it owes (owed.ts), a local brief only. */ owes?: number }
 /** `train`: the tab's train, which is no main (a tab has one or the other, never both; docs/specs/2026-11-07-train-workers.md §3.3). */
 export interface MainRow { tab: string; main?: LeadRow; train?: LeadRow; members: number }
 /** The word and the row a tab is shown by: its main, or its train. */
@@ -114,7 +115,7 @@ export function briefOf(i: BriefInput): { text: string; bookShown: number } {
 	const flags = [...i.flags, `A run ends after ${RUN_CAP_MINUTES} minutes.`].join("\n");
 	const mainLines = i.mains.map((m) => {
 		const lead = leadOf(m);
-		return lead ? `${m.tab}: ${lead.word} ${lead.row.name} (${lead.row.id.slice(0, 8)}) ${lead.row.state}${lead.row.openedBy ? `, opened by ${lead.row.openedBy}` : ""}${lead.row.topic ? `; topic ${lead.row.topic}` : ""}${lead.row.stale ? " [stale: idle, not updated for over 2 hours]" : ""}${lead.row.now ? `; now: ${lead.row.now}` : ""}${lead.row.open ? ` (${lead.row.open} open)` : ""}${m.members ? `; ${m.members} members` : ""}` : `${m.tab}: no main${m.members ? `; ${m.members} members` : ""}`;
+		return lead ? `${m.tab}: ${lead.word} ${lead.row.name} (${lead.row.id.slice(0, 8)}) ${lead.row.state}${lead.row.openedBy ? `, opened by ${lead.row.openedBy}` : ""}${lead.row.topic ? `; topic ${lead.row.topic}` : ""}${lead.row.owes ? `; owes ${lead.row.owes} repl${lead.row.owes === 1 ? "y" : "ies"}` : ""}${lead.row.stale ? " [stale: idle, not updated for over 2 hours]" : ""}${lead.row.now ? `; now: ${lead.row.now}` : ""}${lead.row.open ? ` (${lead.row.open} open)` : ""}${m.members ? `; ${m.members} members` : ""}` : `${m.tab}: no main${m.members ? `; ${m.members} members` : ""}`;
 	});
 	const mains = ["Mains you supervise:", ...(mainLines.length ? rowsOf(mainLines, CAPS.mains, CAPS.mainRow, 2400) : ["- none: no tab of this workspace has joined"])].join("\n")
 		+ (i.dead?.length ? `\n${["Mains that ended without a close (boss_revive_main revives a dead one):", ...rowsOf(i.dead, 6, 400, 1600)].join("\n")}` : "");
@@ -173,7 +174,7 @@ export async function gatherMains(d: GatherDeps): Promise<{ rows: MainRow[]; ope
 	const live: LiveMain[] = here.filter((m) => m.role === "main" || m.role === "train").map((m) => ({ session: m.s.id, ...(m.role === "train" ? { role: "train" as const } : {}), name: label(nameOf(m.s)), workspaceId: ws, workspace: label(d.workspace.label), tab: label(m.tab.label), state: sessionMark(m.s, paneOf(m.s)), commanding: commanding(sessionMark(m.s, paneOf(m.s)), children(paneOf(m.s)).map((r) => r.mark)) === "commanding", ...(m.duty ? { duty: m.duty } : {}), ...(paneOf(m.s)?.agent_status === "working" ? { paneWorking: true } : {}) }));
 	const board = joinLocal(readEntries(d.boardDir), live, d.now());
 	// A main's topic (docs/specs/2026-11-30-topic-mains.md) is this computer's own: a local brief shows it, never an ally run's.
-	const topics = d.within ? new Map<string, Topic>() : readTopics(topicsDir(dirname(d.boardDir)));
+	const topics = d.within ? new Map<string, Topic>() : readTopics(topicsDir(dirname(d.boardDir))), owed = d.within ? new Map<string, unknown[]>() : readOwed(owedDir(dirname(d.boardDir)), d.now());
 	const tabs = Object.values(Object.groupBy(here, (m) => m.tab.id));
 	const rows = tabs.map((group = []): MainRow => {
 		const [main, train] = [group.find((m) => m.role === "main"), group.find((m) => m.role === "train")];
@@ -182,7 +183,7 @@ export async function gatherMains(d: GatherDeps): Promise<{ rows: MainRow[]; ope
 		// An ally run sees what the sender's tower would be sent: an auto-filled entry as the main's name and done count only.
 		const entry = row && d.within && row.now !== undefined ? { ...row, ...forAllies({ now: row.now, items: row.items, src: row.src ?? "set", count: row.count, who: row.who }) } : row;
 		const pane = lead && paneOf(lead.s);
-		const shown = lead && { name: label(nameOf(lead.s)), id: lead.s.id, state: sessionMark(lead.s, pane), ...(lead.duty ? { kind: lead.duty } : {}), ...(pane?.tokens?.sb_opened_by ? { openedBy: label(pane.tokens.sb_opened_by) } : {}), ...(main && topics.has(lead.s.id) ? { topic: topicLine(topics.get(lead.s.id)!) } : {}), ...(entry?.now ? { now: entry.now } : {}), ...(entry ? { open: entry.items.filter((x) => !x.done).length } : {}), ...(entry?.stale ? { stale: true as const } : {}) };
+		const shown = lead && { name: label(nameOf(lead.s)), id: lead.s.id, state: sessionMark(lead.s, pane), ...(lead.duty ? { kind: lead.duty } : {}), ...(pane?.tokens?.sb_opened_by ? { openedBy: label(pane.tokens.sb_opened_by) } : {}), ...(main && topics.has(lead.s.id) ? { topic: topicLine(topics.get(lead.s.id)!) } : {}), ...(main && owed.get(lead.s.id)?.length ? { owes: owed.get(lead.s.id)!.length } : {}), ...(entry?.now ? { now: entry.now } : {}), ...(entry ? { open: entry.items.filter((x) => !x.done).length } : {}), ...(entry?.stale ? { stale: true as const } : {}) };
 		return {
 			tab: label(group[0]!.tab.label),
 			...(main ? { main: shown } : train ? { train: shown } : {}),

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -149,7 +149,9 @@ test("B5R3: idle and an empty message queue are read again at delivery: an event
 test("a refused claim ends the pi with the reason, and nothing is registered", async () => {
 	const srv = server();
 	srv.refuseClaim("this run was claimed already");
-	const r = await rig(srv);
+	const file = join(root, "claim.stderr");
+	const r = await rig(srv, { env: { STRAW_BOSS_CLAIM_LOG: file } });
+	assert.match(readFileSync(file, "utf8"), /after \d+ ms: this run was claimed already/);
 	assert.equal(r.shutdowns.length, 1);
 	assert.match(r.notes.join("\n"), /this run cannot start: this run was claimed already/);
 	assert.ok(!r.session.getAllTools().some((t) => t.name === "tower_done"));

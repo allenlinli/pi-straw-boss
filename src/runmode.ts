@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -604,7 +604,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		deciding = undefined;
 		if (mode === "run") return; // a /reload of a run: the claim is kept
 		const record = (globalThis as Record<symbol, { claim?: Claim; briefSent?: string } | undefined>)[KEPT], kept = record?.claim;
-		const flag = pi.getFlag("sb-run");
+		const flag = pi.getFlag("sb-run"), claimAt = cfg.now();
 		section = undefined;
 		briefSent = event.reason === "reload" ? record?.briefSent : undefined; // /reload keeps the brief already given
 		try {
@@ -626,6 +626,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 			mode = "run";
 			markRun();
 			ending = true;
+			if (flag && env.STRAW_BOSS_CLAIM_LOG) try { writeFileSync(env.STRAW_BOSS_CLAIM_LOG, `after ${cfg.now() - claimAt} ms: ${String((error as Error).message).slice(0, 500)}`, { mode: 0o600, flag: "wx" }); } catch { /* report to the session even if its log is unavailable */ }
 			tell(`Straw Boss: this run cannot start: ${(error as Error).message}`, "error");
 			return void context.shutdown();
 		}

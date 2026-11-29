@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
+import { writeFileSync } from "node:fs";
 import { readAsks } from "../src/server/headasks.ts";
 import { callControl } from "../src/server/socket.ts";
+import { readRun } from "../src/server/towerrunstore.ts";
 import { readQueue, readService } from "../src/server/towerstore.ts";
 import { type Running, until } from "./server-world.ts";
 import { type FakeKid, TowerWorld } from "./tower-world.ts";
@@ -34,6 +36,16 @@ const claim = async (s: Running, k: FakeKid) => {
 	assert.equal(got.ok, true, JSON.stringify(got));
 	return String(got.token);
 };
+test("a pre-claim exit records the child's claim failure", async () => {
+	const s = await started();
+	await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false });
+	await ask(s, { cmd: "tower-event", workspace: "wA", text: "hello" });
+	const k = await kid();
+	writeFileSync(k.env.STRAW_BOSS_CLAIM_LOG!, "after 15000 ms: server unavailable");
+	k.exit(0);
+	await until(() => !!readRun(world.slot, "wA", k.run)?.endedAt, "run recorded");
+	assert.equal(readRun(world.slot, "wA", k.run)?.detail, "exited before claiming: after 15000 ms: server unavailable");
+});
 const typed = () => world.herdr.typed.map((t) => t.text);
 
 test("ensure-tower with no view makes the service with no tab; with view it makes one tab and types into it once, with exec, and never again after the viewer polled", async () => {

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { Log } from "./log.ts";
 import { type ChildExit, newNonce, type PiPath, pruneStderr, runEnv, type RunChild, type Spawn, startChild, stderrFile } from "./runchild.ts";
 import { createRing, plain, type Ring } from "./runring.ts";
@@ -83,7 +84,7 @@ export function createKids(o: { port: KidsPort; log: Log; now: () => number; dia
 			const nonce = newNonce(), dir = o.port.dir(input.workspace);
 			pruneStderr(`${dir}/runs`, o.now());
 			const child = startChild({
-				pi: o.port.pi(), args: ["--mode", "rpc", ...input.args], cwd: input.cwd, env: runEnv(o.port.env, nonce, o.port.herdr), stderr: stderrFile(dir, input.run),
+				pi: o.port.pi(), args: ["--mode", "rpc", ...input.args], cwd: input.cwd, env: { ...runEnv(o.port.env, nonce, o.port.herdr), STRAW_BOSS_CLAIM_LOG: `${dir}/runs/${input.run}-claim.stderr` }, stderr: stderrFile(dir, input.run),
 				onRecord: (rec) => {
 					if (rec.type === "extension_ui_request") return onUi(input.run, input.workspace, rec);
 					const ev = rec.type === "message_update" ? (rec.assistantMessageEvent as { type?: unknown; delta?: unknown } | undefined) : undefined;
@@ -114,6 +115,9 @@ export function createKids(o: { port: KidsPort; log: Log; now: () => number; dia
 		/** Whether a claim's PID and nonce are the ones this child was started with. */
 		claimed: (run: string, pid: unknown, nonce: unknown) => { const k = kids.get(run); return Boolean(k && k.child.pid === pid && typeof nonce === "string" && nonce === k.nonce); },
 		has: (run: string) => kids.has(run),
+		claimFailure(workspace: string, run: string) {
+			try { return readFileSync(`${o.port.dir(workspace)}/runs/${run}-claim.stderr`, "utf8"); } catch { return undefined; }
+		},
 		gone: (run: string) => Boolean(kids.get(run)?.child.done),
 		/** Closes the child's stdin: pi shuts down once it settles. */
 		close: (run: string) => kids.get(run)?.child.close(),

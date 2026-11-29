@@ -1205,7 +1205,8 @@ export function createRuns(o: RunsOptions) {
 					const orphan = a.rec.hand === true && !a.polled && a.pending === undefined && a.closing === undefined;
 					const outcome = a.pending ?? (a.closing !== undefined ? "done" : orphan ? "quit" : "crashed");
 					if (outcome === "crashed" && diedWithHerdr(a)) continue;
-					await finish(a, outcome, outcome === "crashed" ? "pi exited without tower_done" : orphan ? "the pi left before its first poll" : a.why, a.left === true);
+					const crash = a.headless && !a.rec.claimed ? `exited before claiming: ${o.kids?.claimFailure(a.rec.workspace, a.rec.id) ?? a.why ?? "pi exited without reporting a reason"}` : "pi exited without tower_done";
+					await finish(a, outcome, outcome === "crashed" ? crash : orphan ? "the pi left before its first poll" : a.why, a.left === true);
 					continue;
 				}
 				if (a.recovering !== undefined) {
@@ -1310,7 +1311,7 @@ export function createRuns(o: RunsOptions) {
 
 	// --- claims -----------------------------------------------------------------------------------------------------------------------------------------------------
 
-	const refuse = (error: string): ClaimReply => ({ ok: false, error });
+	const refuse = (error: string): ClaimReply => { log.line("claim-refused", { reason: error }); return { ok: false, error }; };
 	/** Issues the run's token and its brief. */
 	const issue = async (a: Active, req: Record<string, unknown>, hand?: true): Promise<ClaimReply> => {
 		const svc = a.svc, ally = a.rec.kind === "ally";

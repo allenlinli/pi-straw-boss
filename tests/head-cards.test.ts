@@ -7,6 +7,7 @@ import { HEAD_REGISTERED_DESCRIPTION } from "../src/runhead.ts";
 import { answerAsk, closeAsk, endTry, noteAsk, noteToolCall, openAsk, openAsks, readAsks } from "../src/server/headasks.ts";
 import { headId } from "../src/server/record.ts";
 import { HEAD_TOOLS } from "../src/server/headbrief.ts";
+import { headAskLines } from "../src/server/headside.ts";
 import { headSeam, TEXTS } from "../src/server/headnet.ts";
 import type { Slot } from "../src/server/record.ts";
 import { callControl } from "../src/server/socket.ts";
@@ -54,6 +55,21 @@ test("MIDRUN6-F002b: the tries of one delivery share its ask: a try that fails f
 	openAsk(slot, T0, { workspace: "wB", label: "Beta", first: "a restart", dlv: "00000000000000ff", attempt: true });
 	assert.equal(endTry(slot, T0, gone.id, "failed"), false);
 	assert.equal(readAsks(slot, T0).find((x) => x.id === gone.id)?.pending, 1);
+});
+
+test("MIDRUN6: an ask whose delivery is unconfirmed says so on the page's row and in the head's brief, until a try delivers it, its tower takes it into a run, or an answer comes; it stays open its 24 hours", () => {
+	const slot = slotIn();
+	const unknownAsk = (dlv: string) => ((a) => (endTry(slot, T0, a.id, "unknown"), a))(openAsk(slot, T0, { workspace: "wB", label: "Beta", first: `nightly ${dlv}`, dlv, attempt: true }));
+	const [u, sent, read, answered] = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc", "dddddddddddddddd"].map(unknownAsk);
+	openAsk(slot, T0, { workspace: "wB", label: "Beta", first: `nightly ${sent!.dlv}`, dlv: sent!.dlv, attempt: true });
+	endTry(slot, T0, sent!.id, "sent");
+	noteAsk(slot, T0, { id: read!.id, workspace: "wB", what: "read" });
+	answerAsk(slot, T0, { id: answered!.id, workspace: "wB", text: "ran" });
+	const rows = headSeam(slot, () => T0 + MIN).asks(), lines = headAskLines(slot, T0 + MIN);
+	assert.deepEqual([u, sent, read, answered].map((a) => rows.find((r) => r.id === a!.id)!.unconfirmed), [true, undefined, undefined, undefined]);
+	assert.deepEqual([u, sent, read, answered].map((a) => lines.find((l) => l.id === a!.id)!.unconfirmed), [true, undefined, undefined, undefined]);
+	assert.equal(headAskLines(slot, T0 + 23 * HOUR).find((l) => l.id === u!.id)?.unconfirmed, true, "kept open its 24 hours");
+	assert.equal(headAskLines(slot, T0 + 25 * HOUR).find((l) => l.id === u!.id), undefined);
 });
 
 test("an ask keeps the whole message the head sent (cut at 1,500 characters) and, on the first ask of a relayed broadcast only, the boss's own words from the event the relay names", () => {

@@ -20,7 +20,7 @@ export interface HeadWorkspace {
 	tower: string;
 	rows: MainRow[];
 }
-export interface HeadAskLine { id: string; label: string; age: string; first: string; answer?: string }
+export interface HeadAskLine { id: string; label: string; age: string; first: string; answer?: string; /** No try is known to have delivered it, though one may have (headasks.ts `unconfirmedOf`). */ unconfirmed?: true }
 export interface HeadBriefInput {
 	identity: string;
 	/** `HH:MM` the run was woken, and whether the boss's word woke it (he is at the pane now). */
@@ -86,7 +86,7 @@ function headParts(i: HeadBriefInput) {
 	});
 	const wsLines = i.workspaces.flatMap((w) => [`- ${w.label} (${w.id})${w.folder ? `, ${w.folder}` : ""}: ${w.tower === "none" ? "no tower" : `tower ${w.tower}`}`, ...mains(w.rows).slice(0, 6).map((l) => cut(l, CAPS.row))]);
 	const workspaces = ["Workspaces now:", ...(wsLines.length ? rowsWithin(wsLines, CAPS.workspaces) : ["- none open: ask the boss to open the project's workspace"])].join("\n");
-	const askLines = i.asks.map((a) => `- ${a.id} ${a.label}, ${a.age}: ${cut(one(a.first), 120)}${a.answer ? ` → ${cut(one(a.answer), 100)}` : ""}`);
+	const askLines = i.asks.map((a) => `- ${a.id} ${a.label}, ${a.age}: ${cut(one(a.first), 120)}${a.answer ? ` → ${cut(one(a.answer), 100)}` : ""}${a.unconfirmed ? " [delivery unconfirmed: it may not have reached that tower; forward it again to make sure]" : ""}`);
 	const asks = askLines.length ? ["Open asks:", ...rowsWithin(askLines, CAPS.asks)].join("\n") : "";
 	const lapsed = i.lapsed?.length ? `Lapsed waits (the boss no longer sees them on the page): ${i.lapsed.join(", ")}. Resolve each with tower_memory resolve, or ask the boss again with a new due.` : "";
 	const note = i.note ? [`Handoff note from the last run (${i.note.age} ago):`, cut(i.note.text, CAPS.note)].join("\n") : "";

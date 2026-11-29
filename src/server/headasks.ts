@@ -108,6 +108,8 @@ export function groupsOf(asks: HeadAsk[]): Map<string, string> {
 
 /** The key of the head's notice parked in a workspace nobody is in (towerstore.ts `appendQuiet` keeps one copy per key): the same notice parked again goes under the ask it was parked under (MIDRUN6). */
 export const quietKey = (message: string) => createHash("sha256").update(message).digest("hex").slice(0, 16);
+/** Whether no try is known to have delivered the ask's forward though one may have (its outcome unknown): nothing since shows the tower has it, neither a delivered try, a run that took it, nor an answer (MIDRUN6). */
+export const unconfirmedOf = (a: HeadAsk): boolean => a.unconfirmed !== undefined && a.delivered === undefined && a.read === undefined && !a.answers.length;
 /** Every ask in the file, oldest first, open or not. */
 export const readAsks = (slot: Slot, _now: number): HeadAsk[] => load(slot).asks;
 /** The asks that are open now, oldest first. */

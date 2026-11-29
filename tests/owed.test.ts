@@ -33,7 +33,7 @@ test("an ask, and a message whose header says reply=expected, are owed; a plain 
 	assert.match(reminder(later, NOW)!, /^sb: you owe a reply to message that asked for one:\n- integ v3 \(integ-v3\), 1 min ago: «is MP-1 ready\?» \(message m1\): answer with intercom reply \(replyTo: "m1"\)\nAnswer each now/);
 });
 
-test("a reply clears it (pi-intercom's record by replyTo or by its sender, or an intercom result that names it); a tower's item clears with any call_tower; a superseded ask, and one past 24 h, are gone", () => {
+test("a reply clears it (pi-intercom's record by replyTo or by its sender, or an intercom result that names it); a tower's item clears with a call_tower to that tower; a superseded ask, and one past 24 h, are gone", () => {
 	const ask = incoming("m1", INTEG, "ready?", { expectsReply: true });
 	assert.deepEqual(owedOf([ask, assistant(), sent("someone", "m1")], "main-1", NOW), []);
 	assert.deepEqual(owedOf([ask, assistant(), sent("integ v3")], "main-1", NOW), []);
@@ -41,8 +41,10 @@ test("a reply clears it (pi-intercom's record by replyTo or by its sender, or an
 	assert.equal(owedOf([ask, result("intercom", { replyTo: "m1" }, true)], "main-1", NOW).length, 1, "a failed reply answers nothing");
 	assert.equal(owedOf([sent("integ v3", "m1"), ask], "main-1", NOW).length, 1, "a send before the ask answers nothing");
 	const tower = incoming("m2", TOWER, towerAsks("which branch?"));
-	assert.deepEqual(owedOf([tower, assistant(), result("call_tower")], "main-1", NOW), []);
-	assert.equal(owedOf([ask, result("call_tower")], "main-1", NOW).length, 1, "a call_tower answers no other session's ask");
+	assert.deepEqual(owedOf([tower, assistant(), result("call_tower", { towerId: TOWER.id })], "main-1", NOW), []);
+	assert.equal(owedOf([ask, result("call_tower", { towerId: TOWER.id })], "main-1", NOW).length, 1, "a call_tower answers no other session's ask");
+	// F011: by target only: a call to another workspace's tower does not answer this tower's item.
+	assert.equal(owedOf([tower, assistant(), result("call_tower", { towerId: "sb-tower-wb" })], "main-1", NOW).length, 1, "a call to another tower answers nothing here");
 	assert.deepEqual(owedOf([ask, incoming("m1b", INTEG, "ready? (2)", { expectsReply: true, supersedes: "m1" })], "main-1", NOW).map((o) => o.id), ["m1b"]);
 	assert.deepEqual(owedOf([incoming("m0", INTEG, "old", { expectsReply: true, at: NOW - OWED_MS - 1 })], "main-1", NOW), []);
 	assert.deepEqual(owedOf([incoming("m4", { id: "main-1", name: "me" }, "mine", { expectsReply: true })], "main-1", NOW), [], "its own message is no ask to itself");
@@ -80,4 +82,15 @@ test("a main is reminded at its next turn, once per turn, sees it on the board, 
 	await member.start();
 	member.transcript.push(incoming("m9", INTEG, "you there?", { expectsReply: true }) as never, assistant() as never);
 	assert.deepEqual(await turn(member), [], "a member is not a main: no owed replies");
+});
+
+// F011: pi-intercom refuses a replyTo for a message that was no native ask of its own, so the reminder names a way that reaches the asker.
+test("an sb message marked reply=expected is answered by a send to its sender, a native ask by intercom reply, a tower's by call_tower", () => {
+	const peer = stamp({ from: { name: "ttt main", id: "main-ttt1", role: "main", workspace: "Alpha" }, kind: "call_peer", scope: "peer", to: [{ name: "main", id: "main-1", role: "main" }], reply: true }, "can you look at the claim race?");
+	const list = owedOf([incoming("p1", { id: "main-ttt1", name: "ttt main" }, peer), incoming("n1", INTEG, "ready?", { expectsReply: true }), incoming("t1", TOWER, towerAsks("which branch?")), assistant()], "main-1", NOW);
+	assert.deepEqual(list.map((o) => [o.id, o.native, o.tower]), [["p1", false, false], ["n1", true, false], ["t1", false, true]]);
+	const text = reminder(list, NOW)!;
+	assert.match(text, /«can you look at the claim race\?» \(message p1\): answer with intercom send \(to: "main-ttt1"\)/);
+	assert.match(text, /\(message n1\): answer with intercom reply \(replyTo: "n1"\)/);
+	assert.match(text, /\(message t1\): answer with call_tower/);
 });

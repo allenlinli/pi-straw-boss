@@ -1,0 +1,50 @@
+import type { Pane, Session } from "./herdr.ts";
+import { nameOf, netMembers } from "./reach.ts";
+import { checkRepos, checkTopic, deriveTopic, readTopic, type Topic, topicLine, type TopicInput, writeTopic } from "./topic.ts";
+import { checkText } from "./board.ts";
+
+// The tower's records of topics (docs/specs/2026-11-30-topic-mains.md; the boss, relayed 2026-11-29: "the tower decides topics … only the tower may widen one"): `tower_topic` sets, confirms or widens the topic of a main
+// of its workspace, and `boss_open_main` records the topic of the main it opens. A pi tower and a tower run of the sb server share this body. No pi imports.
+
+export const TOWER_TOPIC_DESCRIPTION =
+	"Record a main's topic (its name, one-line scope, and the repos or app folders it owns), which sb holds it to: confirm a provisional one, reword it, or widen it when you route it new work or it asks. " +
+	"Only you widen a topic; a main can narrow its own. Tell the main with your reply.";
+
+export interface TowerTopicArgs { main: string; name?: string; scope?: string; repos?: string[]; why: string }
+export interface TowerTopicEnv { dir: string; net: { sessions: Session[]; ps: Pane[] }; workspace: string; tower: string; now: number; cwdOf?(session: Session): string | undefined }
+
+/** One live main of the tower's workspace by session id, an id prefix of 8 or more, or its name (any case); anything else is refused with the mains it could be. */
+export function mainOf(env: Pick<TowerTopicEnv, "net" | "workspace">, query: string): Session {
+	const mains = netMembers(env.net.sessions, env.net.ps).filter((m) => m.role === "main" && m.workspace.id === env.workspace).map((m) => m.s);
+	const q = query.trim(), low = q.toLowerCase();
+	const found = mains.filter((s) => s.id === q).length ? mains.filter((s) => s.id === q) : q.length >= 8 && mains.some((s) => s.id.startsWith(q)) ? mains.filter((s) => s.id.startsWith(q)) : mains.filter((s) => nameOf(s).toLowerCase() === low);
+	if (found.length === 1) return found[0]!;
+	const list = mains.map((s) => `${nameOf(s)} (${s.id.slice(0, 8)})`).join(", ") || "none";
+	throw new Error(`${found.length ? "Several mains of this workspace match" : "No main of this workspace matches"} ${JSON.stringify(q)}; its mains: ${list}`);
+}
+
+/** `tower_topic`: what is given replaces the part it names, the rest stays (a main with no topic yet is derived from its folder first); the record is the tower's. */
+export function towerTopic(env: TowerTopicEnv, args: TowerTopicArgs): { text: string; details: Topic & { widened: string[] } } {
+	const why = checkText("why", args.why, 200), main = mainOf(env, String(args.main ?? ""));
+	const cwd = env.cwdOf?.(main) ?? env.net.ps.find((p) => p.pane_id === main.herdrLocation?.paneId)?.cwd;
+	const before = readTopic(env.dir, main.id) ?? (cwd ? deriveTopic({ session: main.id, name: nameOf(main), cwd, now: env.now }) : undefined);
+	const input: TopicInput = { name: args.name ?? before?.name ?? nameOf(main), scope: args.scope ?? before?.scope, repos: args.repos ?? before?.repos };
+	if (input.scope === undefined || input.repos === undefined) throw new Error(`${nameOf(main)} has no topic yet and sb cannot see its folder: give scope and repos`);
+	const parts = checkTopic(input), widened = before ? parts.repos.filter((r) => !before.repos.includes(r)) : parts.repos;
+	const topic = writeTopic(env.dir, { v: 1, session: main.id, ...parts, by: "tower", at: env.now, tower: env.tower, why });
+	const verb = !before || before.by !== "tower" ? "Recorded" : widened.length ? "Widened" : "Changed";
+	return { text: `${verb} the topic of ${nameOf(main)} (${main.id.slice(0, 8)}): ${topicLine(topic)}. sb holds it to this topic from its next tool call; tell it with your reply.`, details: { ...topic, widened } };
+}
+
+/**
+ * The topic `boss_open_main` records for the main it opened: the one the call gives, else the tab label (or the workspace's) as the name and the folder the main opens in as its one repo. The handoff names it.
+ * Never for a train, an integrator, or a worker of a teammate's device: those keep their own rules.
+ */
+export function openedTopic(o: { dir: string; session: string; given?: TopicInput; label: string; cwd: string; tower: string; now: number }): Topic {
+	const derived = deriveTopic({ session: o.session, name: o.label, cwd: o.cwd, now: o.now });
+	const given = o.given ?? {};
+	const parts = checkTopic({ name: given.name ?? derived.name, scope: given.scope ?? `the request ${o.label} was opened for`, repos: given.repos === undefined ? derived.repos : checkRepos(given.repos) });
+	return writeTopic(o.dir, { v: 1, session: o.session, ...parts, by: "tower", at: o.now, tower: o.tower, why: "opened by the tower" });
+}
+/** The handoff's topic line. */
+export const topicHandoff = (t: Topic) => `Topic (recorded by the tower; sb refuses workers, worktrees and todos outside it, and boss_topic narrows it): ${topicLine(t)}: ${t.scope}`;

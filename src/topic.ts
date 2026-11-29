@@ -1,0 +1,181 @@
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { checkText, clean, safeSession } from "./board.ts";
+import { lex } from "./procs/guard.ts";
+import { checkoutOf, type Disk, physical, realDisk, under } from "./procs/worktree.ts";
+
+// A main's topic (docs/specs/2026-11-30-topic-mains.md): a short name, a one-line scope, and the repositories or app folders it owns. The tower records it (`by: "tower"`); a promotion proposes one, and sb derives
+// one once for a main that has none. One file per main in `<state>/topics/`. Pure work on the disk: no pi imports, so the server reads the same files.
+
+export const TOPIC = { name: 40, scope: 160, repos: 8, entry: 300 } as const;
+/** Who wrote the topic: a tower (settled), a session's own proposal at its promotion, or sb's derivation for a main that had none. */
+export type TopicBy = "tower" | "proposed" | "derived";
+export interface Topic { v: 1; session: string; name: string; scope: string; repos: string[]; by: TopicBy; at: number; /** The tower identity that recorded it. */ tower?: string; why?: string; /** When the main last narrowed or reworded it itself (boss_topic). */ narrowed?: number }
+/** What a caller gives: the three parts, each checked by `checkTopic`. */
+export interface TopicInput { name?: unknown; scope?: unknown; repos?: unknown }
+
+export const topicsDir = (stateDir: string) => join(stateDir, "topics");
+const expand = (path: string) => (path === "~" || path.startsWith("~/") ? homedir() + path.slice(1) : path);
+const BAD = /[\p{Cc}\p{Cf}]/u;
+
+/** One repos entry: an absolute path (`~` expands) or a repository's folder name with an optional app folder below it (`moldplan-center/apps/fe2`); anything else is refused. */
+export function checkEntry(raw: unknown, at: number): string {
+	if (typeof raw !== "string") throw new Error(`repos entry ${at} has to be text`);
+	const t = raw.trim();
+	if (!t || t.length > TOPIC.entry || BAD.test(t)) throw new Error(`repos entry ${at} has to be 1 to ${TOPIC.entry} characters with no control characters`);
+	const path = expand(t);
+	if (isAbsolute(path)) return resolve(path);
+	if (t.startsWith(".") || t.includes("\\") || !/^[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*$/.test(t)) throw new Error(`repos entry ${at} (${JSON.stringify(t)}) is neither an absolute path nor a repository name (name or name/app)`);
+	return t;
+}
+/** The three parts of a topic, checked: name 1 to 40 characters, scope 1 to 160, repos 1 to 8 entries (doubles folded). */
+export function checkTopic(input: TopicInput): Pick<Topic, "name" | "scope" | "repos"> {
+	const name = checkText("topic name", input.name, TOPIC.name), scope = checkText("topic scope", input.scope, TOPIC.scope);
+	return { name, scope, repos: checkRepos(input.repos) };
+}
+export function checkRepos(raw: unknown): string[] {
+	if (!Array.isArray(raw) || !raw.length) throw new Error(`topic repos has to be a list of 1 to ${TOPIC.repos} entries`);
+	const repos = [...new Set(raw.map((r, i) => checkEntry(r, i + 1)))];
+	if (repos.length > TOPIC.repos) throw new Error(`topic repos has ${repos.length} entries; at most ${TOPIC.repos} fit`);
+	return repos;
+}
+
+/** Where a path is as a repository: the checkout it is in, the repository that checkout belongs to (a linked worktree's main checkout), and the path inside it. None outside every git checkout. */
+export interface RepoAt { root: string; repo: string; rel: string }
+export function repoAt(path: string, disk: Disk = realDisk): RepoAt | undefined {
+	const p = physical(expand(path)), c = checkoutOf(p, disk);
+	if (c.kind === "none") return undefined;
+	// A linked worktree's `.git` names `<repo>/.git/worktrees/<name>`: three folders up is the repository.
+	const repo = c.kind === "linked" ? physical(resolve(c.root, c.gitdir, "..", "..", "..")) : c.root;
+	return { root: c.root, repo, rel: relative(c.root, p) };
+}
+const insideRel = (rel: string, base: string) => base === "" || rel === base || rel.startsWith(`${base}/`);
+
+/** Whether a topic entry covers `path`: the same repository and inside the entry's folder; a name, a repository of that folder name (and its app folder); a folder in no checkout, a path below it. */
+export function covers(entry: string, path: string, disk: Disk = realDisk): boolean {
+	const target = repoAt(path, disk);
+	if (isAbsolute(entry)) {
+		const e = repoAt(entry, disk);
+		if (!e) return under(physical(path), physical(entry));
+		return target !== undefined && target.repo === e.repo && insideRel(target.rel, e.rel);
+	}
+	if (!target) return false;
+	const [name, ...sub] = entry.split("/");
+	return basename(target.repo).toLowerCase() === name!.toLowerCase() && insideRel(target.rel, sub.join("/"));
+}
+export const topicCovers = (topic: Pick<Topic, "repos">, path: string, disk: Disk = realDisk) => topic.repos.some((e) => covers(e, path, disk));
+
+/** How an entry reads on the board and in a refusal: a path as its repository's folder name and app folder, a name as given. */
+export function entryName(entry: string, disk: Disk = realDisk): string {
+	if (!isAbsolute(entry)) return entry;
+	const at = repoAt(entry, disk);
+	return at ? [basename(at.repo), at.rel].filter(Boolean).join("/") : entry;
+}
+/** A target path as a refusal names it: its repository's folder name (and app folder when given), or the path. */
+export const targetName = (path: string, disk: Disk = realDisk) => ((at) => (at ? basename(at.repo) : path))(repoAt(path, disk));
+
+/**
+ * The paths a command or an anchor names: a word that starts with `/` or `~/`, and the word after `cd`, `pushd`, `-C`, `--prefix`, `--cwd`, or `--dir` (or `--prefix=…`), resolved against `cwd`.
+ * A relative word elsewhere is the caller's own folder. Best effort, as the removal guard's words are.
+ */
+export function pathsIn(text: string, cwd: string): string[] {
+	const words = lex(text, false).flatMap((t) => ("word" in t ? [t.word] : []));
+	const out = new Set<string>();
+	const add = (w: string | undefined) => {
+		if (!w || w.startsWith("$") || w.includes("://")) return;
+		const p = expand(w.replace(/[),;:'"`]+$/, ""));
+		if (p) out.add(resolve(cwd, p));
+	};
+	words.forEach((w, i) => {
+		const flag = /^(--prefix|--cwd|--dir)=(.+)$/.exec(w);
+		if (flag) return add(flag[2]);
+		if (w.startsWith("/") || w.startsWith("~/")) return add(w);
+		if (["cd", "pushd", "-C", "--prefix", "--cwd", "--dir"].includes(words[i - 1] ?? "") && w !== "-") add(w);
+	});
+	return [...out];
+}
+
+/**
+ * The topic of a main that has none (the migration, and a main promoted without one): its name (else `main of <tab>`), a scope that says sb derived it, and the repositories of its folder and of the paths its open
+ * todos already target. A folder in no checkout stands for itself.
+ */
+export function deriveTopic(o: { session: string; name?: string; tab?: string; cwd: string; paths?: readonly string[]; now: number }, disk: Disk = realDisk): Topic {
+	const name = clean(o.name, TOPIC.name) || clean(`main of ${o.tab || o.session.slice(0, 8)}`, TOPIC.name);
+	const repos: string[] = [];
+	for (const path of [o.cwd, ...(o.paths ?? [])]) {
+		const at = repoAt(path, disk), entry = at ? at.repo : path === o.cwd ? physical(o.cwd) : undefined;
+		if (entry && !repos.includes(entry) && repos.length < TOPIC.repos) repos.push(entry);
+	}
+	return { v: 1, session: o.session, name, scope: "provisional: derived by sb from this main's name, folder and open todos", repos, by: "derived", at: o.now };
+}
+
+const fileOf = (dir: string, session: string) => join(dir, `${session}.json`);
+/** The topic of `session`, or none: a file that fails the structure check is none. */
+export function readTopic(dir: string, session: string): Topic | undefined {
+	if (!safeSession(session)) return undefined;
+	try {
+		const raw = JSON.parse(readFileSync(fileOf(dir, session), "utf8")) as Record<string, unknown>;
+		if (raw?.v !== 1 || raw.session !== session || typeof raw.at !== "number" || (raw.by !== "tower" && raw.by !== "proposed" && raw.by !== "derived")) return undefined;
+		const parts = checkTopic(raw);
+		return { v: 1, session, ...parts, by: raw.by, at: raw.at, ...(typeof raw.tower === "string" ? { tower: clean(raw.tower, 128) } : {}), ...(typeof raw.why === "string" ? { why: clean(raw.why, 200) } : {}), ...(typeof raw.narrowed === "number" ? { narrowed: raw.narrowed } : {}) };
+	} catch {
+		return undefined;
+	}
+}
+/** Every topic in the folder that passes the check, by session. */
+export function readTopics(dir: string): Map<string, Topic> {
+	let names: string[] = [];
+	try { names = readdirSync(dir).filter((n) => n.endsWith(".json")); } catch { /* no topics yet */ }
+	return new Map(names.flatMap((n) => ((t) => (t ? [[t.session, t] as const] : []))(readTopic(dir, n.slice(0, -5)))));
+}
+/**
+ * Writes a topic atomically in a folder only this user opens. `exclusive` (sb's derivation) writes only where no file is, so it never replaces a tower's record that landed meanwhile; it returns the topic that stands.
+ */
+export function writeTopic(dir: string, topic: Topic, o: { exclusive?: boolean } = {}): Topic {
+	if (!safeSession(topic.session)) throw new Error("This session has no id a topic file can be named for");
+	const parts = checkTopic(topic), whole: Topic = { ...topic, ...parts };
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	try { chmodSync(dir, 0o700); } catch { /* a file system without modes */ }
+	const file = fileOf(dir, topic.session);
+	if (o.exclusive) {
+		try {
+			writeFileSync(file, `${JSON.stringify(whole)}\n`, { mode: 0o600, flag: "wx" });
+			return whole;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			return readTopic(dir, topic.session) ?? whole;
+		}
+	}
+	const temp = `${file}.${process.pid}.tmp`;
+	try {
+		writeFileSync(temp, `${JSON.stringify(whole)}\n`, { mode: 0o600 });
+		renameSync(temp, file);
+	} catch (error) {
+		rmSync(temp, { force: true });
+		throw error;
+	}
+	return whole;
+}
+/** Deletes the topic files of sessions that are not live and that nobody wrote for a week: the one write to another main's file, and it only removes what ran out. */
+export function purgeTopics(dir: string, live: ReadonlySet<string>, now: number): void {
+	for (const t of readTopics(dir).values()) if (!live.has(t.session) && now - Math.max(t.at, t.narrowed ?? 0) > 7 * 24 * 3600_000) rmSync(fileOf(dir, t.session), { force: true });
+}
+
+/** A main's own change (boss_topic): a new name or scope, and repos only within the ones it has; a repo it lacks is the tower's to add. Returns the topic, or the entries it would widen by. */
+export function narrowTopic(now: Topic, input: TopicInput, at: number, disk: Disk = realDisk): { topic: Topic } | { widens: string[] } {
+	const name = input.name === undefined ? now.name : checkText("topic name", input.name, TOPIC.name);
+	const scope = input.scope === undefined ? now.scope : checkText("topic scope", input.scope, TOPIC.scope);
+	const repos = input.repos === undefined ? now.repos : checkRepos(input.repos);
+	// An entry narrows when the topic already covers it: a path inside one of its folders, or a name one of its entries already names. Anything else would widen it.
+	const widens = repos.filter((r) => !now.repos.includes(r) && !(isAbsolute(r) ? topicCovers(now, r, disk) : now.repos.some((e) => !isAbsolute(e) && (r === e || r.startsWith(`${e}/`)))));
+	if (widens.length) return { widens };
+	return { topic: { ...now, name, scope, repos, narrowed: at } };
+}
+
+/** The topic as a board row and a brief show it: the name, the scope, the repos by name, and whether it is still provisional (not the tower's). */
+export function topicView(t: Topic, disk: Disk = realDisk): { name: string; scope: string; repos: string[]; provisional?: "derived" | "proposed" } {
+	return { name: t.name, scope: t.scope, repos: t.repos.map((r) => entryName(r, disk)), ...(t.by !== "tower" ? { provisional: t.by } : {}) };
+}
+/** One line: `«name» (repos a, b)`, with `[provisional]` when it is. */
+export const topicLine = (t: Topic, disk: Disk = realDisk) => `«${t.name}» (${topicView(t, disk).repos.join(", ")})${t.by !== "tower" ? ` [provisional: ${t.by}]` : ""}`;

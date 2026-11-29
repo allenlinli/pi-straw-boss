@@ -40,14 +40,16 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	const tools = [...a.tools.values()].filter((t) => t.name !== "ask_user_question" && active(t as { name: string; defaultActive?: boolean }));
 	assert.ok(a.active?.includes("call_peer"), "a main carries call_peer");
 	assert.ok(!a.tools.has("boss_status"), "folded into board_read");
-	const trimmed = tools.filter((t) => t.name !== "boss_server" && t.name !== "boss_watch" && t.name !== "boss_pair" && t.name !== "boss_wrap" && t.name !== "sb_doctor" && t.name !== "sb_ward").reduce((n, t) => n + size(t), 0);
+	const trimmed = tools.filter((t) => t.name !== "boss_server" && t.name !== "boss_watch" && t.name !== "boss_pair" && t.name !== "boss_wrap" && t.name !== "sb_doctor" && t.name !== "sb_ward" && t.name !== "boss_topic").reduce((n, t) => n + size(t), 0);
 	// The boss asks (docs/specs/2026-11-28-boss-asks.md; measured): call_tower's `boss.item`, the todo the question blocks, with no description (+26): trimmed 7,908 to 7,934 and all 11,962 to 11,988.
 	// With the quiet tower on top (both measured): trimmed 8,182 and all 12,232.
 	// The snoozable stale reminder (docs/specs/2026-11-28-stale-snooze.md; measured): board_set's `snooze` ({why, for?, watch?, todo?}, no descriptions: sb's notice says how) and a clause naming it (+206): trimmed 8,182 to 8,388 and all 12,232 to 12,438.
 	// Prompt trim (measured): 8,388 to 7,185 and 12,438 to 10,154, with the same tool set.
-	assert.ok(trimmed <= 7_185, `the trimmed tools hold ${trimmed} characters`);
+	// One main per topic (docs/specs/2026-11-30-topic-mains.md; measured): call_tower's `route` (its why and the path, +240) and boss_promote's proposed `topic` (+207): trimmed 7,185 to 7,631; boss_topic (489) is new and
+	// kept out of the trimmed set as the other new ones are: all 10,154 to 11,089.
+	assert.ok(trimmed <= 7_631, `the trimmed tools hold ${trimmed} characters`);
 	const all = tools.reduce((n, t) => n + size(t), 0);
-	assert.ok(all <= 10_154, `all of sb's tools hold ${all} characters`);
+	assert.ok(all <= 11_089, `all of sb's tools hold ${all} characters`);
 });
 
 test("the trimmed descriptions keep the sentences that carry a rule: board_set's privacy line, call_tower's three points, boss_wait_ask over ask_user_question", async () => {

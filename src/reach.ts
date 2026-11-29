@@ -19,6 +19,7 @@ import { towerRunsEnabled } from "./server/towerruns.ts";
 import { serverCli, VERSION } from "./server/version.ts";
 import { ensureTower } from "./towertab.ts";
 import { trustDir } from "./trust/files.ts";
+import { readTopic, topicLine, topicsDir } from "./topic.ts";
 
 const OUTBOX = "intercom:outbox-request", OUTBOX_RESULT = "intercom:outbox-result", SEND_MS = 30_000;
 /** When a failed send to a tower identity is tried again, counted from the first failure, and how often the identity is looked for meanwhile. */
@@ -177,12 +178,12 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		return { name: nameOf(mine) || s.ownName || me(), id: me(), role: role() ?? "session", ...(head ? { head: true } : {}), ...(head ? { workspace: "head" } : workspace ? { workspace: workspace.label } : {}) };
 	};
 	/** The message under its header, once for the whole audience: every recipient reads the same line, with the others named in it. */
-	const deliver = async (targets: Session[], message: string, kind: Kind, scope: string, reply: boolean, net: Net, origin?: string, why?: Why, extra: Pick<Stamp, "ask" | "relay" | "inReplyTo" | "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv"> = {}, confirm = false) => {
+	const deliver = async (targets: Session[], message: string, kind: Kind, scope: string, reply: boolean, net: Net, origin?: string, why?: Why, extra: Pick<Stamp, "ask" | "relay" | "inReplyTo" | "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route"> = {}, confirm = false) => {
 		const line = stamp({ from: selfParty(net), kind, scope, to: targets.map((x) => partyOf(x, net)), reply, ...(origin ?? s.remoteOrigin ? { origin: (origin ?? s.remoteOrigin)! } : {}), ...(why ? { why } : {}), ...extra }, message);
 		return Promise.all(targets.map(async (x) => ({ id: x.id, name: nameOf(x), ...(await send(x.id, line, true, confirm)) })));
 	};
 	/** One session by id, with a header. The result is intercom's. */
-	const post = async (to: string, message: string, kind: Kind, scope: string, reply: boolean, origin?: string, why?: Why, extra: Pick<Stamp, "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv"> = {}, confirm = false): Promise<SendResult> => {
+	const post = async (to: string, message: string, kind: Kind, scope: string, reply: boolean, origin?: string, why?: Why, extra: Pick<Stamp, "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route"> = {}, confirm = false): Promise<SendResult> => {
 		const net = await read();
 		const [result] = await deliver([net.sessions.find((x) => x.id === to) ?? { id: to }], message, kind, scope, reply, net, origin, why, extra, confirm);
 		return result!;
@@ -190,7 +191,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 	/**
 	 * `why` (D19) is milestone, shared, or blocked; a caller that gives none is sent as `unspecified`, which the tower wakes for as it does for `blocked`. A word outside the set is refused before anything is sent. A call the tower took is a `call_tower` event of the ledger (server/ledger.ts), its id intercom's request id without a retry's `~r<n>`.
 	 */
-	const callTower = async (message: string, workspace: string | undefined, reply = true, why?: string, extra: Pick<Stamp, "waitsOn" | "wait" | "dlv"> = {}) => {
+	const callTower = async (message: string, workspace: string | undefined, reply = true, why?: string, extra: Pick<Stamp, "waitsOn" | "wait" | "dlv" | "route"> = {}) => {
 		if (why !== undefined && !(WHYS as readonly string[]).includes(why)) throw new Error(`why is ${WHYS.join(", ")}, not ${JSON.stringify(why)}`);
 		const reason: Why = (why as Why | undefined) ?? "unspecified";
 		const tower = await openTower(workspace);
@@ -248,7 +249,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		const mine = net.all.find((w) => w.workspace_id === s.at.workspaceId);
 		const { bound, here } = scopeOf(within, net.ps);
 		const towers = stationsOf(net).filter((st) => bound(st.workspace.workspace_id)).map((st) => {
-			const tabs = Object.values(Object.groupBy(st.members.filter((m) => here(m.s)), (m) => m.tab.id)).map((group = []) => ({ label: L(group[0]!.tab.label), main: L(nameOf(group.find((m) => m.role === "main")?.s)) || null, kind: group.find((m) => m.role === "main")?.duty ?? null, ...(group.some((m) => m.role === "train") ? { train: L(nameOf(group.find((m) => m.role === "train")!.s)) } : {}), members: group.filter((m) => m.role === "member").map((m) => L(nameOf(m.s))) }));
+			const tabs = Object.values(Object.groupBy(st.members.filter((m) => here(m.s)), (m) => m.tab.id)).map((group = []) => ({ label: L(group[0]!.tab.label), main: L(nameOf(group.find((m) => m.role === "main")?.s)) || null, kind: group.find((m) => m.role === "main")?.duty ?? null, ...((t) => (t && !within ? { topic: topicLine(t) } : {}))(((m) => (m ? readTopic(topicsDir(guiDir), m.s.id) : undefined))(group.find((m) => m.role === "main"))), ...(group.some((m) => m.role === "train") ? { train: L(nameOf(group.find((m) => m.role === "train")!.s)) } : {}), members: group.filter((m) => m.role === "member").map((m) => L(nameOf(m.s))) }));
 			return { workspace: { id: st.workspace.workspace_id, label: L(st.workspace.label) }, self: st.self, reach: st.via, sessions: st.sessions.filter(here).map(mark), tabs };
 		});
 		const result = { me: { id: me(), role: role(), workspace: { id: s.at.workspaceId, label: L(mine?.label) } }, head: within ? null : headInfo(net.sessions, net.ps, net.all), towers };

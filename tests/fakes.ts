@@ -775,8 +775,9 @@ export class World {
 		this.herdr.onAgentStart = (pane) => void this.agent({ id: id(pane.workspace_id), name: `tower · ${pane.workspace_id}`, pane: pane.pane_id, env: { STRAW_BOSS_ROLE: "tower" } }).start();
 	}
 	/** A pi started in a tab the tower opened for a request: it runs with the role the tab was created with, and joins and promotes as `opensAsMain` says. */
-	autoMains(deps: Partial<Deps> = {}): void {
-		this.herdr.onAgentStart = (pane) => void this.agent({ id: `opened-${pane.pane_id}`, name: `main · ${pane.workspace_id}`, pane: pane.pane_id, env: { STRAW_BOSS_ROLE: pane.env?.find((e) => e.startsWith("STRAW_BOSS_ROLE="))?.slice(16) ?? "" }, deps }).start();
+	/** `idOf`: the opened pi's session id (default `opened-<pane id>`); a test of a file named for the session gives one a file can be named for. */
+	autoMains(deps: Partial<Deps> = {}, idOf: (pane: FakePane) => string = (pane) => `opened-${pane.pane_id}`): void {
+		this.herdr.onAgentStart = (pane) => void this.agent({ id: idOf(pane), name: `main · ${pane.workspace_id}`, pane: pane.pane_id, env: { STRAW_BOSS_ROLE: pane.env?.find((e) => e.startsWith("STRAW_BOSS_ROLE="))?.slice(16) ?? "" }, deps }).start();
 	}
 	activity(): number {
 		return this.herdr.calls.length + this.broker.events + this.agents.reduce((sum, a) => sum + a.entries.length, 0);

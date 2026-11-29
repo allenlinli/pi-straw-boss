@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { World } from "./fakes.ts";
+import { repos } from "./topic-fixture.ts";
+import { covers, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, topicCovers, topicsDir, writeTopic, type Topic } from "../src/topic.ts";
+import { routeCovered } from "../src/server/topicroute.ts";
+
+// A main's topic (docs/specs/2026-11-30-topic-mains.md): the store, the repository identity, the migration of a main without one, boss_topic (reword and narrow, never widen), and the tower's records
+// (tower_topic, boss_open_main's topic). The tower decides topics (the boss, relayed 2026-11-29); a promotion only proposes one.
+
+let world = new World();
+afterEach(async () => {
+	await world.stopAll();
+	world = new World();
+});
+const textOf = (r: { content: { type: string; text?: string }[] }) => r.content.map((c) => c.text).join("");
+
+test("a linked worktree is the repository it belongs to: an entry of the main checkout covers it, an app folder covers only itself, and a bare name covers the repository of that folder name", () => {
+	const r = repos();
+	assert.equal(repoAt(join(r.wt, "src"))?.repo, r.sb);
+	assert.equal(repoAt(join(r.wt, "src"))?.rel, "src");
+	assert.ok(covers(r.sb, join(r.wt, "src")), "the repository covers its worktree");
+	assert.ok(!covers(r.sb, r.ttt), "another repository is not covered");
+	assert.ok(covers(join(r.sb, "apps", "fe2"), join(r.sb, "apps", "fe2", "x")), "an app folder covers what is below it");
+	assert.ok(!covers(join(r.sb, "apps", "fe2"), join(r.sb, "src")), "and nothing else of its repository");
+	assert.ok(covers("pi-straw-boss", r.wt) && covers("ttt/apps/fe2", join(r.ttt, "apps", "fe2")) && !covers("ttt/apps/fe2", r.ttt), "names and name/app");
+	assert.ok(covers(r.plain, join(r.plain, "a")) && !covers(r.plain, r.sb), "a folder in no checkout covers what is below it");
+	assert.ok(routeCovered({ repos: [r.sb] }, "pi-straw-boss") && routeCovered({ repos: ["ttt"] }, r.ttt) && !routeCovered({ repos: ["ttt"] }, r.sb), "a route by name or by path");
+});
+
+test("the paths a command or an anchor names: absolute and ~ words, and the folder after cd, -C, --prefix and --dir; a relative word is the caller's own folder", () => {
+	assert.deepEqual(pathsIn("cd /w/ttt && npm test", "/here"), ["/w/ttt"]);
+	assert.deepEqual(pathsIn("git -C ../ttt status; npm --prefix=/w/x run check", "/w/sb"), ["/w/ttt", "/w/x"]);
+	assert.deepEqual(pathsIn("npm test -- tests/a.test.ts", "/w/sb"), []);
+	assert.deepEqual(pathsIn("curl https://x.example/a $HOME/y", "/w/sb"), []);
+});
+
+test("a derived topic keeps the repositories the main already works in: its folder and its open todos' anchors; a completed todo's do not count", () => {
+	const r = repos();
+	const t = deriveTopic({ session: "s1", name: "sb + ttt", cwd: r.wt, paths: [join(r.ttt, "src"), r.wt], now: 1 });
+	assert.deepEqual([t.by, t.name, t.repos], ["derived", "sb + ttt", [r.sb, r.ttt]]);
+	assert.match(t.scope, /provisional/);
+	assert.equal(deriveTopic({ session: "s1", tab: "work", cwd: r.plain, now: 1 }).name, "main of work");
+	assert.deepEqual(deriveTopic({ session: "s1", cwd: r.plain, now: 1 }).repos, [r.plain]);
+});
+
+test("the store: a topic file is named for its session, a derivation never replaces the tower's record, and a file that fails the check is none", () => {
+	const dir = topicsDir(mkdtempSync(join(tmpdir(), "sb-topics-")));
+	const tower: Topic = { v: 1, session: "s1", name: "sb", scope: "sb releases", repos: ["/w/sb"], by: "tower", at: 1, tower: "sb-tower-wa" };
+	writeTopic(dir, tower);
+	assert.deepEqual(writeTopic(dir, { ...tower, name: "derived", by: "derived" }, { exclusive: true }), tower, "the derivation finds the record and stands down");
+	assert.deepEqual(readTopic(dir, "s1"), tower);
+	writeFileSync(join(dir, "s2.json"), JSON.stringify({ ...tower, session: "s2", repos: [] }));
+	assert.equal(readTopic(dir, "s2"), undefined);
+	assert.throws(() => writeTopic(dir, { ...tower, name: "x".repeat(41) }), /at most 40/);
+	assert.throws(() => writeTopic(dir, { ...tower, repos: ["../up"] }), /neither an absolute path nor a repository name/);
+	assert.throws(() => writeTopic(dir, { ...tower, session: "a:b" }), /no id a topic file can be named for/);
+});
+
+test("narrowing keeps within the topic: a reworded name, an app folder of a repository it has, a subset; a repository it lacks is a widening, which it may not do", () => {
+	const r = repos(), t: Topic = { v: 1, session: "s1", name: "sb", scope: "sb", repos: [r.sb, "ttt"], by: "tower", at: 1 };
+	const narrowed = narrowTopic(t, { name: "sb tower", repos: [join(r.sb, "apps", "fe2"), "ttt"] }, 2);
+	assert.ok("topic" in narrowed && narrowed.topic.name === "sb tower" && narrowed.topic.narrowed === 2 && narrowed.topic.by === "tower");
+	assert.deepEqual(narrowTopic(t, { repos: [r.sb, join(r.root, "other")] }, 2), { widens: [join(r.root, "other")] });
+	assert.deepEqual(narrowTopic(t, { repos: ["evals"] }, 2), { widens: ["evals"] });
+	assert.ok(topicCovers(t, join(r.ttt, "x")), "a name entry covers its repository");
+});
+
+/** A promoted main of workspace Alpha working in `cwd`. */
+async function mainIn(cwd: string, id = "main-1", name = "sb main") {
+	const a = world.agent({ id, name, pane: "wA:p1", tab: "wA:t1" });
+	a.cwd = cwd;
+	await a.start();
+	await a.promote();
+	return a;
+}
+
+test("migration: a main with no topic keeps working; sb derives a provisional topic from its name and folder at its next turn, the board flags it, and boss_topic shows it", async () => {
+	const r = repos();
+	const a = await mainIn(r.wt);
+	assert.equal(readTopic(topicsDir(world.stateDir), "main-1"), undefined, "nothing before a turn");
+	await a.run();
+	const t = readTopic(topicsDir(world.stateDir), "main-1")!;
+	assert.deepEqual([t.by, t.name, t.repos], ["derived", "sb main", [r.sb]]);
+	const board = (await a.tool("board_read", { scope: "local" })).details as { local: { main: string; topic?: { name: string; repos: string[]; provisional?: string } }[] };
+	assert.deepEqual(board.local.find((x) => x.main === "sb main")?.topic, { name: "sb main", scope: t.scope, repos: ["pi-straw-boss"], provisional: "derived" });
+	assert.ok(a.active?.includes("boss_topic"), "boss_topic is active for a main");
+	assert.match(textOf(await a.tool("boss_topic", {})), /Your topic: «sb main» \(pi-straw-boss\) \[provisional: derived\].*call_tower why route/);
+});
+
+test("boss_topic rewords and narrows the topic, and refuses a widening with the call_tower args that ask the tower; a member has no topic", async () => {
+	const r = repos();
+	const a = await mainIn(r.wt);
+	await a.run();
+	assert.match(textOf(await a.tool("boss_topic", { name: "sb tower", scope: "tower and releases" })), /Your topic is now «sb tower» \(pi-straw-boss\).*: tower and releases/);
+	await assert.rejects(a.tool("boss_topic", { repos: [r.sb, r.ttt] }), (e: Error) => {
+		assert.match(e.message, /Only the tower widens a topic, and .*ttt is outside yours/);
+		assert.match(e.message, new RegExp(`call_tower \\{"why":"route","route":"${r.ttt}","reply":true`));
+		return true;
+	});
+	assert.deepEqual(readTopic(topicsDir(world.stateDir), "main-1")?.repos, [r.sb], "nothing widened");
+	const b = world.agent({ id: "member-1", name: "helper", pane: "wA:p2", tab: "wA:t1" });
+	await b.start();
+	await assert.rejects(b.tool("boss_topic", {}), /Only a tab's main has a topic/);
+});
+
+test("the tower records topics: tower_topic confirms a provisional one, widens it, and words what it did; another workspace's main is refused", async () => {
+	const r = repos();
+	const a = await mainIn(r.wt);
+	await a.run();
+	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+	await tower.start();
+	const confirmed = await tower.tool("tower_topic", { main: "sb main", why: "routed sb work" });
+	assert.match(textOf(confirmed), /Recorded the topic of sb main \(main-1\): «sb main» \(pi-straw-boss\)\./);
+	assert.equal(readTopic(topicsDir(world.stateDir), "main-1")?.by, "tower");
+	const widened = await tower.tool("tower_topic", { main: "main-1", repos: [r.sb, "ttt"], why: "route from main ttt-fix: the boss put ttt here" });
+	assert.match(textOf(widened), /Widened the topic of sb main/);
+	assert.deepEqual((widened.details as { widened: string[] }).widened, ["ttt"]);
+	assert.deepEqual(readTopic(topicsDir(world.stateDir), "main-1"), { v: 1, session: "main-1", name: "sb main", scope: readTopic(topicsDir(world.stateDir), "main-1")!.scope, repos: [r.sb, "ttt"], by: "tower", at: readTopic(topicsDir(world.stateDir), "main-1")!.at, tower: "tower-wA", why: "route from main ttt-fix: the boss put ttt here" });
+	await assert.rejects(tower.tool("tower_topic", { main: "nobody", why: "x" }), /No main of this workspace matches "nobody"; its mains: sb main \(main-1\)/);
+	const towers = (await tower.tool("tower_list")).details as { towers: { tabs: { main: string | null; topic?: string }[] }[] };
+	assert.equal(towers.towers.flatMap((t) => t.tabs).find((t) => t.main === "sb main")?.topic, "«sb main» (pi-straw-boss, ttt)");
+});
+
+test("a promotion proposes a topic, flagged provisional; it never replaces the tower's record", async () => {
+	const r = repos();
+	const a = world.agent({ id: "main-1", name: "evals", pane: "wA:p1", tab: "wA:t1" });
+	a.cwd = r.ttt;
+	await a.start();
+	const promoted = await a.tool("boss_promote", { topic: { name: "box 2 evals", scope: "evals on box 2", repos: [r.ttt] } });
+	assert.match(textOf(promoted), /Proposed topic «box 2 evals»: the tower records it/);
+	assert.deepEqual([readTopic(topicsDir(world.stateDir), "main-1")?.by, readTopic(topicsDir(world.stateDir), "main-1")?.name], ["proposed", "box 2 evals"]);
+});
+
+test("boss_open_main records the tower's topic for the main it opens, before the handoff, which names it; without one, the label and the folder it opens in", async () => {
+	world.autoMains({}, (pane) => `opened-${pane.pane_id.replace(/:/g, "-")}`);
+	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+	await tower.start();
+	const sender = world.agent({ id: "sender-1", name: "docs-main", pane: "wA:p1", tab: "wA:t1" });
+	await sender.start();
+	await sender.promote();
+	const r = repos();
+	const opened = await tower.tool("boss_open_main", { request: "fix ttt", sender: "docs-main", label: "ttt", topic: { name: "ttt fixes", scope: "ttt and pi-team-work", repos: [r.ttt, "pi-team-work"] } });
+	const id = (opened.details as { main: string }).main, t = readTopic(topicsDir(world.stateDir), id)!;
+	assert.deepEqual([t.by, t.name, t.scope, t.repos, t.tower], ["tower", "ttt fixes", "ttt and pi-team-work", [r.ttt, "pi-team-work"], "tower-wA"]);
+	const handoff = world.broker.delivered.find((d) => d.to === id)!.message;
+	assert.match(handoff, /Topic \(recorded by the tower; sb refuses workers, worktrees and todos outside it, and boss_topic narrows it\): «ttt fixes» \(ttt, pi-team-work\): ttt and pi-team-work\nRequest, verbatim:\nfix ttt$/);
+	const other = world.agent({ id: "sender-2", name: "other", pane: "wA:p2", tab: "wA:t2" });
+	await other.start();
+	await other.promote();
+	const plain = await tower.tool("boss_open_main", { request: "docs", sender: "other", label: "docs" });
+	const d = readTopic(topicsDir(world.stateDir), (plain.details as { main: string }).main)!;
+	assert.deepEqual([d.by, d.name, d.repos], ["tower", "docs", ["/w/alpha"]], "the label and the workspace's checkout");
+	await assert.rejects(tower.tool("boss_open_main", { request: "again", sender: "docs-main", topic: { repos: ["../x"] } }), /neither an absolute path nor a repository name/);
+});

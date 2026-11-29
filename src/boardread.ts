@@ -9,6 +9,7 @@ import { inside } from "./link/routing.ts";
 import type { Link } from "./link/runtime.ts";
 import { netMembers, nameOf } from "./reach.ts";
 import { bookSection } from "./server/logbook.ts";
+import { purgeTopics, readTopics, topicsDir, topicView } from "./topic.ts";
 
 // `board_read` (towers and mains): the local board joined with the live net, and the allies' boards from the link holder (docs/specs/2026-10-25-straw-link.md,
 // Work board, Reading). In a remote turn it shows only what the run's senders already receive.
@@ -52,7 +53,10 @@ export async function readBoard(o: BoardReadInput): Promise<Record<string, unkno
 		// Capacity (docs/specs/2026-11-24-capacity.md): the sb server's device row, its numbers on each main's row and in section `capacity`; its stale mark replaces the board's own.
 		// A snooze's reason (docs/specs/2026-11-28-stale-snooze.md) is the main's own words for this computer: `snoozed`, with its time as ISO, never in a remote turn.
 		const dev = readDevice(capDir(o.dir), o.now), cap = (s: string) => (({ snoozes, ...c }) => ({ ...c, ...(snoozes && !scope ? { snoozed: snoozes.map((x) => ({ ...(x.todo !== undefined ? { todo: x.todo } : {}), until: new Date(x.until).toISOString(), ...(x.watch !== undefined ? { watch: x.watch } : {}), why: x.why })) } : {}) }))(rowCap(dev, s, o.now));
-		out.local = rows.map((r) => ({ ...(r.role ? { role: r.role } : {}), workspace: r.workspace, tab: r.tab, main: r.main, kind: kinds.get(r.session) ?? null, state: r.state, ...(r.now ? { now: r.now } : {}), items: r.items, ...(r.updatedSecondsAgo !== undefined ? { updatedSecondsAgo: r.updatedSecondsAgo } : {}), ...((c) => ({ ...c, stale: c.stale ?? r.stale }))(cap(r.session)) })).map(({ stale, ...r }) => (stale ? { ...r, stale: true } : r));
+		// A main's topic (docs/specs/2026-11-30-topic-mains.md), `provisional` until a tower records it: this computer's own, never in a remote turn.
+		const live = new Set(o.net.sessions.map((s) => s.id)), topics = scope ? new Map() : (purgeTopics(topicsDir(dirname(o.dir)), live, o.now), readTopics(topicsDir(dirname(o.dir))));
+		const topicOf = (r: { session: string; role?: string }) => ((t) => (t && !r.role ? { topic: topicView(t) } : {}))(topics.get(r.session));
+		out.local = rows.map((r) => ({ ...(r.role ? { role: r.role } : {}), workspace: r.workspace, tab: r.tab, main: r.main, kind: kinds.get(r.session) ?? null, ...topicOf(r), state: r.state, ...(r.now ? { now: r.now } : {}), items: r.items, ...(r.updatedSecondsAgo !== undefined ? { updatedSecondsAgo: r.updatedSecondsAgo } : {}), ...((c) => ({ ...c, stale: c.stale ?? r.stale }))(cap(r.session)) })).map(({ stale, ...r }) => (stale ? { ...r, stale: true } : r));
 		if (dev) out.capacity = capSection(dev, o.now, new Set(rows.map((r) => r.session)));
 		Object.assign(out, holdSections(capDir(o.dir), o.now)); // device holds (docs/specs/2026-11-26-device-hold.md): `held` on a held box, `holds` on one that holds one
 		if (!scope && o.workspace) ((b) => b && (out.logbook = b))(bookSection(dirname(o.dir), o.workspace, o.now, o.slotDir ?? dirname(o.dir))); // the tower's logbook (docs/specs/2026-11-28-tower-quiet.md), the senders' own words

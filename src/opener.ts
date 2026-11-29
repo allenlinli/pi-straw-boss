@@ -15,6 +15,9 @@ import { waitPastTrust } from "./trust/wait.ts";
 import { reviveMain } from "./reviver.ts";
 import { type WorkerOpen, workerHandoff, workerResumeHandoff } from "./workerhandoff.ts";
 import type { Slip } from "./workerslip.ts";
+import { checkEntry, topicsDir, type TopicInput } from "./topic.ts";
+import { checkText } from "./board.ts";
+import { openedTopic, topicHandoff } from "./topictower.ts";
 export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest, successorPrompt } from "./reviver.ts";
 
 // The one thing a tower does besides routing: when no session owns a request, it opens a main for it (docs/how-it-works.md, "Opening a main").
@@ -78,7 +81,7 @@ export interface PeerSender { id: string; label: string; short: string }
 /**
  * `role`: "train" opens a train on an integrator's manifest (docs/specs/2026-11-07-train-workers.md §3.3); "integrator" finds the one integrator of `project` or opens it, on the car slip the request carries; anything else is refused.
  */
-export interface OpenRequest { request: string; sender: string; label?: string; peer?: PeerSender; role?: string; /** `role: "integrator"`: the project as the caller words it. The code reads the project from the checkout (appsconfig.ts `checkoutProject`), and another word is refused. */ project?: string; /** `role: "integrator"`, an ally run's: the folder its team binds on this computer, which the workspace's checkout must be inside. */ within?: string; /** `role: "integrator"`: only the refusals are wanted, and nothing opens. */ dry?: true; /** The new main's kind (docs/specs/2026-11-09-agent-kinds.md §6): `coordinator` or `standing`; an integrator comes only through `role: "integrator"`, and a train's kind is fixed. */ duty?: string; /** `role: "worker"`: what the server prepared (server/workeropen.ts); `request` is the brief. */ worker?: WorkerOpen; /** `role: "worker"` from an ally run: the slip the run's device sent and its ask (runtools.ts), which the server's door turns into `worker`. */ slip?: { spec: Slip; ask?: string } }
+export interface OpenRequest { request: string; sender: string; label?: string; peer?: PeerSender; role?: string; /** `role: "integrator"`: the project as the caller words it. The code reads the project from the checkout (appsconfig.ts `checkoutProject`), and another word is refused. */ project?: string; /** `role: "integrator"`, an ally run's: the folder its team binds on this computer, which the workspace's checkout must be inside. */ within?: string; /** `role: "integrator"`: only the refusals are wanted, and nothing opens. */ dry?: true; /** The new main's kind (docs/specs/2026-11-09-agent-kinds.md §6): `coordinator` or `standing`; an integrator comes only through `role: "integrator"`, and a train's kind is fixed. */ duty?: string; /** `role: "worker"`: what the server prepared (server/workeropen.ts); `request` is the brief. */ worker?: WorkerOpen; /** `role: "worker"` from an ally run: the slip the run's device sent and its ask (runtools.ts), which the server's door turns into `worker`. */ slip?: { spec: Slip; ask?: string }; /** A main's topic (docs/specs/2026-11-30-topic-mains.md): the tower records it for the main it opens, the label and the folder by default; not for a train, an integrator, or a worker. */ topic?: TopicInput }
 export interface Opened { tab: string; pane: string; main: string; sender: string; /** Nothing opened: an earlier open of the same request, or the project's integrator that already runs. */ repeated?: true; /** Set for a train: its project and code. */ train?: TrainId; /** Set for an integrator: its project. */ integrator?: string }
 
 /** The text the new main starts from: who asked, and what, with nothing summarised. A coordinator answers the sender and the tower that opened it, then waits to be closed; a standing main (`duty`) has no end, so it is told no close is coming. */
@@ -99,6 +102,22 @@ export const handoff = (workspace: string, sender: Pick<Session, "id" | "name">,
 		request,
 	].join("\n");
 };
+
+/** A handoff with its topic line before the verbatim request, so the request stays last. */
+const withTopic = (text: string, topic: ReturnType<typeof openedTopic> | undefined) => (topic ? text.replace("\nRequest, verbatim:\n", `\n${topicHandoff(topic)}\nRequest, verbatim:\n`) : text);
+/** The topic a caller gives, checked before anything opens: a main's only, each part it names within its limits. */
+function checkTopicInput(topic: TopicInput, role: string | undefined): void {
+	// A refusal here opens nothing and is not remembered, so the same request may come again with the topic fixed.
+	try {
+		if (role !== undefined) throw new Error(`topic is a main's: a ${role} keeps its own remit`);
+		if (topic.name !== undefined) checkText("topic name", topic.name, 40);
+		if (topic.scope !== undefined) checkText("topic scope", topic.scope, 160);
+		if (topic.repos !== undefined && (!Array.isArray(topic.repos) || !topic.repos.length || topic.repos.length > 8)) throw new Error("topic repos has to be a list of 1 to 8 entries");
+		if (Array.isArray(topic.repos)) topic.repos.forEach((r, i) => checkEntry(r, i + 1));
+	} catch (error) {
+		throw new OpenLimitError((error as Error).message);
+	}
+}
 
 /** The text a new train starts from: facts only (its prompt is the train's own). It reports to the tower, which opened it and closes it; it tells no coordinator anything itself. */
 export const trainHandoff = (workspace: string, sender: Pick<Session, "id" | "name">, request: string, tower: { id: string; name: string }, train: TrainId) =>
@@ -141,8 +160,9 @@ export function opener(env: OpenerEnv) {
 		const turn: { end?: () => void } = {};
 		try { return await openHeld(input, turn); } finally { turn.end?.(); }
 	};
-	const openHeld = async ({ request, sender: asked, label: asked_label, peer, role, project, within, dry, duty, worker }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
+	const openHeld = async ({ request, sender: asked, label: asked_label, peer, role, project, within, dry, duty, worker, topic }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
 		const { run, sleep } = env;
+		if (topic !== undefined) checkTopicInput(topic, role);
 		if (role === WORKER && (!peer || !worker || duty !== undefined)) throw new OpenLimitError("A worker is opened for a teammate's device by the sb server's ally door, with no duty");
 		if (role !== undefined && role !== TRAIN && role !== INTEGRATOR && role !== WORKER) throw new OpenLimitError(`role must be "train" or "integrator" when given, not ${JSON.stringify(role).slice(0, 40)}`);
 		// The kind the new main starts with (§6): it reaches the pi as `sb_open_duty`, consumed with `sb_open_main` (session.ts). A project's integrator is opened by the door alone, which keeps one per project.
@@ -275,7 +295,11 @@ export function opener(env: OpenerEnv) {
 			if (resumed && !main) throw new Error(`the pi in pane ${paneId} did not come back as session ${resumed.session.slice(0, 8)} within ${MAIN_WAIT_MS / 1000} s`);
 			if (resumed && (await panes(run)).some((p) => p.pane_id !== paneId && p.agent_session?.value === resumed.file)) throw new OpenLimitError("another pane runs this session file now; the resumed pi was closed, and that one keeps it");
 			if (!main) throw new Error(`The pi in pane ${paneId} did not become ${train ? "the train" : integ ? `the integrator of project ${integ} (a main of kind integrator)` : "the main agent"} of its tab within ${MAIN_WAIT_MS / 1000} s`);
-			const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? (resumed ? workerResumeHandoff(workspace.label, peer, { ...worker, resume: resumed }, request, env.tower()) : workerHandoff(workspace.label, peer, worker, request, env.tower())) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : handoff(workspace.label, sender, request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined));
+			// A main's topic is the tower's record from its first turn: written once it joined, before the request reaches it, and named in its handoff. One that cannot be written (no file can be named for the
+			// session id) loses the main nothing: it derives a provisional topic of its own, which the board flags.
+			let recorded: ReturnType<typeof openedTopic> | undefined;
+			if (!train && !integ && !worker && env.stateDir) try { recorded = openedTopic({ dir: topicsDir(env.stateDir), session: main.id, ...(topic ? { given: topic } : {}), label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now() }); } catch { recorded = undefined; }
+			const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? (resumed ? workerResumeHandoff(workspace.label, peer, { ...worker, resume: resumed }, request, env.tower()) : workerHandoff(workspace.label, peer, worker, request, env.tower())) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(handoff(workspace.label, sender, request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded));
 			if (sent.status !== "sent") throw new Error(`The new ${train ? "train" : integ ? "integrator" : "main"} ${main.name ?? main.id} did not take the ${integ ? "handoff" : "request"}: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
 			return { tab: tabId, pane: paneId, main: main.id, sender: sender.id, ...(train ? { train } : {}), ...(integ ? { integrator: integ } : {}) };
 		} catch (error) {

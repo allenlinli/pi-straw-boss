@@ -13,6 +13,7 @@ import { type LockDeps, takeLock, type Taken } from "./trainlock.ts";
 import { baseId, hashOf } from "./towerseen.ts";
 import { readExpects } from "./towerrunstore.ts";
 import { readLedger, type ServiceRecord } from "./towerstore.ts";
+import { routeNotice } from "./topicroute.ts";
 
 // The quiet gate of a tower identity's intake (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): a `call_tower` milestone is recorded in the logbook (logbook.ts) and wakes no run, unless
 // it answers the tower's own request (a main a tower opened, a session this tower asked); a `shared` heads-up is recorded and wakes a run only when it overlaps an open heads-up of another session (of any workspace
@@ -191,6 +192,15 @@ export function createGate(d: GateDeps) {
 		void answer(i, from, fields, e).catch(fail);
 		return true;
 	};
+	/** The route's notice, then the call queued; a net that cannot be read queues the call with a notice that says so, and the run reads the topics with board_read. */
+	const routed = async (i: Intake, from: Session, message: Incoming, route: string): Promise<boolean> => {
+		const ws = i.record.workspace, net = await netOf(i);
+		const text = net instanceof Error ? `sb route: ${fenced(from.name ?? from.id, 40)} (${from.id.slice(0, 8)}) hands off work in ${fenced(route, 200)}; sb could not read the net (${cutText(net.message, 80)}): board_read section towers shows each main's topic.` : routeNotice({ stateDir: d.slot.stateDir, net, workspace: ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, route });
+		d.notice(ws, text, `route:${ws}:${baseId(message.id)}`);
+		d.log("tower-gate-route", { workspace: ws, from: from.id });
+		i.queue();
+		return true;
+	};
 	return {
 		/**
 		 * False when the intake queues the message as before; else the gate's work on it, which ends once the call is recorded and queued or seen, true when the intake receipts it then: a retry of a call in flight
@@ -204,6 +214,13 @@ export function createGate(d: GateDeps) {
 			if (running) {
 				d.log("tower-dropped", { workspace: ws, from: from.id, why: "the same message id with other content" });
 				return Promise.resolve(false);
+			}
+			// A route call (docs/specs/2026-11-30-topic-mains.md) wakes a run as a blocked one does, after sb's notice of the mains whose topic covers its repository (topicroute.ts).
+			const head = fieldsOf(message.content.text);
+			if (head?.kind === "call_tower" && head.why === "route") {
+				const job = routed(i, from, message, head.route ?? "").finally(() => inflight.delete(key));
+				inflight.set(key, { hash, job });
+				return job;
 			}
 			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id) });
 			if (!sort.book) return false;

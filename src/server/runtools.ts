@@ -18,6 +18,9 @@ import { isSub, parentOf } from "../herdr.ts";
 import type { Kind, RunWho } from "./rungate.ts";
 import type { TakeResult } from "./allows.ts";
 import { randomBytes } from "node:crypto";
+import { dirname } from "node:path";
+import { topicsDir, type TopicInput } from "../topic.ts";
+import { towerTopic, type TowerTopicArgs } from "../topictower.ts";
 import { ASK_KEEP_MS, type AskEntry } from "./asks.ts";
 import { waitOwner, waitWhat } from "../link/kinds.ts";
 import type { LinkWaits } from "./linkwaits.ts";
@@ -176,7 +179,7 @@ async function refuseClose(host: ToolHost, query: string): Promise<string> {
 
 /** The tools an ally run may call at all; `call_tower`, `boss_server`, and `link_request` are refused by its kind. */
 const ALLY = new Set(["boss_status", "tower_list", "board_read", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "ally_escalate"]);
-export const TOOLS = ["boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate"] as const;
+export const TOOLS = ["boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate", "tower_topic"] as const;
 /** The tools an ally run's gate lets through without a confirm below `dispatch`: reading, writing to its sender (checked below), and `ally_escalate`, which writes no peer text into any session. */
 const FREE = new Set(["boss_status", "tower_list", "board_read", "ally_escalate"]);
 
@@ -233,7 +236,7 @@ export const sendOf = (tool: string, target: string, text: string, flags: Record
 export const SEND_ARGS = {
 	tower_send: { message: "text", workspace: "target", reply: "flag", forward: "event", basis: "apart", device: "apart", waitsOn: "apart", standing: "apart", for: "apart", inReplyTo: "apart", head: "apart" },
 	tower_reply: { to: "target", message: "text", reply: "flag", forward: "event", slip: "event", event: "event", basis: "apart" },
-	call_tower: { message: "text", workspace: "target", reply: "flag", why: "flag", waitsOn: "apart", linkWait: "apart", standing: "apart", boss: "apart", worker: "apart" },
+	call_tower: { message: "text", workspace: "target", reply: "flag", why: "flag", route: "flag", waitsOn: "apart", linkWait: "apart", standing: "apart", boss: "apart", worker: "apart" },
 	head_tower_send: { workspace: "target", message: "text", reply: "flag", supersedes: "flag" },
 } as const satisfies Record<string, Record<string, "text" | "target" | "event" | "flag" | "apart">>;
 /** The target of a send to a workspace's tower as its id (`*`: every tower): its label, its id, or a sub workspace of it name one target, so the same send under another name keeps its delivery id. */
@@ -573,7 +576,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 		}
 		case "call_tower": {
 			const reply = args.reply !== false, why = opt(args, "why"), would = turnAct(host, extra);
-			const dlv = would.length ? host.deliveryOf?.(would, sendOf("call_tower", await towerTarget(reach, opt(args, "workspace")), str(args, "message"), { reply, why })) : undefined;
+			const dlv = would.length ? host.deliveryOf?.(would, sendOf("call_tower", await towerTarget(reach, opt(args, "workspace")), str(args, "message"), { reply, why, route: opt(args, "route")?.trim() })) : undefined;
 			const done = await reach.callTower(str(args, "message"), opt(args, "workspace"), reply, why, dlv ? { dlv } : {});
 			if (reply) host.expect(String((done.details as { towerId: string }).towerId), host.label, str(args, "message"));
 			return { ...done, settles: would };
@@ -648,7 +651,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 				return { text: `${spec.resume ? "Resumed" : "Opened"} tab ${opened.tab} with worker ${spec.label} (session ${opened.main})${spec.branch ? ` on branch ${spec.branch}` : ""}. Its final report goes back to ${peer.label} by code, answering the device's ask; nothing more is yours to send for it. Close the message with tower_done.`, details: opened, settles: turnAct(host, extra) };
 			}
 			const sender = str(args, "sender", 300), peer = ally ? peerSender(host.who, sender) : undefined;
-			const opened = await host.open({ request: str(args, "request"), sender: peer?.id ?? sender, ...(peer ? { peer } : {}), ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "role") ? { role: opt(args, "role")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}) });
+			const opened = await host.open({ request: str(args, "request"), sender: peer?.id ?? sender, ...(peer ? { peer } : {}), ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "role") ? { role: opt(args, "role")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(!ally && typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
 			if (opened.train) return { text: opened.repeated ? `A train was already opened for this request (tab ${opened.tab}); nothing new opened.` : `Opened tab ${opened.tab} with ${trainLabel(opened.train.code)} (session ${opened.main}) and handed it the manifest. It reports to you; close it with boss_close_main after its milestone report.`, details: opened, settles: turnAct(host, extra) };
 			// A sender whose own opened main died (docs/specs/2026-11-23-tower-revive.md §3): the run hears of it, since a revive of that main is refused while this one runs (one per sender).
 			const died = !ally && !opened.repeated && host.dead ? (await host.dead().catch(() => [])).filter((r) => r.openedBy === opened.sender && r.verdict.state === "dead") : [];
@@ -685,6 +688,8 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const done = await host.memory(args);
 			return args.op === "read" ? done : { ...done, settles: turnAct(host, extra) };
 		}
+		case "tower_topic":
+			return { ...towerTopic({ dir: topicsDir(dirname(host.boardDir)), net: await host.reach.read(), workspace: host.who.workspace, tower: host.identity, now: host.now() }, args as unknown as TowerTopicArgs), settles: turnAct(host, extra) };
 		default: {
 			// boss_server
 			const action = args.action;

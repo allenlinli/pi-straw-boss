@@ -2,7 +2,7 @@ import { Type, type Static, type TSchema } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type Asked, type BossAsk, type BossQuestion, bossOf, bossParameter, withBoss } from "../bossask.ts";
 import { carriesSlip } from "../carslip.ts";
-import { BLOCKED_NOTE, CALL_TOWER_DESCRIPTION, SLIP_NOTE } from "../moments.ts";
+import { BLOCKED_NOTE, CALL_TOWER_DESCRIPTION, ROUTE_NOTE, SLIP_NOTE } from "../moments.ts";
 import type { Reach } from "../reach.ts";
 import { waitOwner, waitWhat } from "./kinds.ts";
 import { workerMessage, workerSpec } from "../workerslip.ts";
@@ -16,20 +16,21 @@ export type ToolCtx = Pick<ExtensionContext, "hasUI" | "ui">;
 type Tool = <P extends TSchema>(name: string, description: string, parameters: P, body: (params: Static<P>, signal?: AbortSignal, ctx?: ToolCtx, id?: string) => Promise<{ text: string; details?: unknown }>) => void;
 /** The result of a plain call with the note its moment needs (docs/specs/2026-11-26-just-in-time-prompts.md: main.md no longer carries it, so the result does). */
 export const withMoment = <R extends { text: string }>(r: R, message: string, why: string | undefined): R => {
-	const note = why === "blocked" ? BLOCKED_NOTE : why === "shared" && carriesSlip(message) ? SLIP_NOTE : undefined;
+	const note = why === "blocked" ? BLOCKED_NOTE : why === "route" ? ROUTE_NOTE : why === "shared" && carriesSlip(message) ? SLIP_NOTE : undefined;
 	return note ? { ...r, text: `${r.text} ${note}` } : r;
 };
 
 /** `call_tower`'s parameters: `towerCall` (a tower's call, which may leave `why` out), `workers` (Straw Link is set up, so `worker` is offered). The server's runtools.ts `SEND_ARGS` names what each is to a delivery id. */
 export const callTowerParameters = (towerCall: boolean, workers: boolean) => {
 	// A main says why it calls (required); a tower's call is a blocked one, so it may leave it out and the header says unspecified.
-	const whyType = Type.Union([Type.Literal("milestone"), Type.Literal("shared"), Type.Literal("blocked")]);
+	const whyType = Type.Union([Type.Literal("milestone"), Type.Literal("shared"), Type.Literal("blocked"), Type.Literal("route")]);
 	const whyField = towerCall ? Type.Optional(whyType) : whyType;
 	return Type.Object({
 		message: Type.String({ description: "Brief; reference details. Whole verbatim car slip/train: manifest if forwarded. linkWait note/done/declined goes verbatim to device." }),
 		why: whyField,
 		workspace: Type.Optional(Type.String({ description: "Other workspace ID or exact label." })),
 		reply: Type.Optional(Type.Boolean({ description: "Default true." })),
+		route: Type.Optional(Type.String({ description: "why route: the repo or app path the work is in." })),
 		waitsOn: Type.Optional(Type.Object({
 			device: Type.String({ description: "Label, short id, or id." }),
 			owner: Type.Optional(Type.String({ description: "Owner there: main name or b:<16 hex>, max 40 chars." })),
@@ -64,6 +65,8 @@ export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["
 			const { worker, ...call } = rest as typeof rest & { worker?: WorkerArg };
 			if ([waitsOn, linkWait, standing, boss, worker].filter(Boolean).length > 1) throw new Error("waitsOn, linkWait, standing, boss, and worker do not go together");
 			const m: Modes = { callTower, link, bossAsk };
+			if ((call.route !== undefined || call.why === "route") && [waitsOn, linkWait, standing, boss, worker].some(Boolean)) throw new Error("why route goes alone: no waitsOn, linkWait, standing, boss, or worker");
+			if (call.route !== undefined || call.why === "route") return routeMode(m, call);
 			if (boss) return bossMode(m, call, boss, signal, ctx, id);
 			if (standing) return standingMode(m, call, standing);
 			if (worker) return workerMode(m, call, worker);
@@ -75,9 +78,15 @@ export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["
 
 // The modes of a call: one function each, after the check that at most one of waitsOn, linkWait, standing, and boss is given.
 interface Modes { callTower: Reach["callTower"]; link: Pick<Link, "waitOp">; bossAsk?: BossAsk }
-interface Call { message: string; why?: "milestone" | "shared" | "blocked"; workspace?: string; reply?: boolean }
+interface Call { message: string; why?: "milestone" | "shared" | "blocked" | "route"; workspace?: string; reply?: boolean; route?: string }
 interface WaitsOn { device: string; owner?: string; what?: string; cancel?: boolean }
 interface WorkerArg { device: string; branch?: string; resume?: string; base?: string; model?: string; points?: number; label?: string }
+
+/** Work outside this main's topic (docs/specs/2026-11-30-topic-mains.md): the tower routes it to the main of that topic or opens one; the header carries the repository, which the sb server matches with the topics. */
+async function routeMode({ callTower }: Modes, { message, why, workspace, reply, route }: Call) {
+	if (why !== "route" || route === undefined || !route.trim()) throw new Error("why route names the repo or app path the work is in as route, and route goes with why route only");
+	return withMoment(await callTower(message, workspace, reply ?? false, why, { route: route.trim() }), message, why);
+}
 
 /** A call with none of them: to the tower, with the note its moment needs. */
 const plainMode = async ({ callTower }: Modes, { message, why, workspace, reply }: Call) => withMoment(await callTower(message, workspace, reply ?? true, why), message, why);

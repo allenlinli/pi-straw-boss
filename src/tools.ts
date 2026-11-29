@@ -32,6 +32,9 @@ import { trustDir } from "./trust/files.ts";
 import { slotOf } from "./server/record.ts";
 import { noteLedger } from "./server/ledger.ts";
 import { tabLabel } from "./tablabel.ts";
+import { topicsDir } from "./topic.ts";
+import { topicParameter, type Topics } from "./topicmain.ts";
+import { TOWER_TOPIC_DESCRIPTION, towerTopic } from "./topictower.ts";
 export { tabLabel };
 const arg = (description: string) => Type.Optional(Type.String({ description }));
 export const FORWARD_DESCRIPTION = "Tower run only, for a car slip: pass the ID from [event id: <id>] on the first line of the call_tower event (why=shared) that carried the slip. The code stamps the slip's sender (fwd and fwd-from); the integrator checks it against the slip's coordinator. Send the slip as it came.";
@@ -60,7 +63,7 @@ export const towerSendParameters = () => Type.Object({
 	forward: Type.Optional(Type.String({ description: FORWARD_DESCRIPTION })),
 });
 /** Every tool sb registers, all of them after the child return (index.ts): a role that lists one fails `/boss roles-check` (rolescheck.ts). tests/roles-check.test.ts pins it to the recorded registry. */
-export const PARENT_ONLY: readonly string[] = ["board_read", "board_set", "boss_auto", "boss_broadcast", "boss_close_main", "boss_duty", "boss_handover", "boss_open_main", "boss_pair", "boss_promote", "boss_rename", "boss_revive_main", "boss_server", "boss_wait_ask", "boss_watch", "boss_wrap", "call_peer", "call_tower", "ledger_sweep", "link_request", "sb_doctor", "sb_ward", "tower_done", "tower_list", "tower_memory", "tower_reply", "tower_send", "train_car"];
+export const PARENT_ONLY: readonly string[] = ["board_read", "board_set", "boss_auto", "boss_broadcast", "boss_close_main", "boss_duty", "boss_handover", "boss_open_main", "boss_pair", "boss_promote", "boss_rename", "boss_revive_main", "boss_server", "boss_topic", "boss_wait_ask", "boss_watch", "boss_wrap", "call_peer", "call_tower", "ledger_sweep", "link_request", "sb_doctor", "sb_ward", "tower_done", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "train_car"];
 /** `boss_revive_main` (docs/specs/2026-11-23-tower-revive.md §4): its description and parameters, the same for a tower session and a tower run (runmode.ts proxies the latter to the server). */
 export const REVIVE_DESCRIPTION = "List the mains and trains of this workspace that have a role record, with their state (live, dead, quit, restoring, stale, invalid), or revive a dead one: the same pi session comes back in a new tab as the same Straw Boss identity (its role, kind, name, board row, todos, and the waits it held), and it picks up its own subagents. Call it when a main_died notice names one and its work is not done, or when a request names a main that died. Revive a quit one only when a request names it. Refused, with the reason, for members, towers, mains opened for a teammate's device, a session a live pane runs, a second try of one death, and a session that died twice in a day after a revive.";
 export const reviveParameters = () => Type.Object({
@@ -76,7 +79,7 @@ export const closeParameters = () => Type.Object({
 	pane: Type.Optional(Type.String({ description: "A dead agent pane's Herdr id (as the list shows it, e.g. w1:p3)." })),
 });
 /** The tools the agent calls: what a joined session has (status, call_tower, broadcast, rename, promote), and the tower's boss_open_main. */
-export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, link, server, retryTower, towerCall, boardFill, capFill, pair, waitAsk, bossAsk }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { mainDuty: MainDuty; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; boardFill: BoardFill; /** The stale reminder's snoozes (capfill.ts). */ capFill: Pick<CapFill, "snooze">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4] }) {
+export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, link, server, retryTower, towerCall, boardFill, capFill, pair, waitAsk, bossAsk, topics }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { mainDuty: MainDuty; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; boardFill: BoardFill; /** The stale reminder's snoozes (capfill.ts). */ capFill: Pick<CapFill, "snooze">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4]; /** A promotion's topic proposal (topicmain.ts). */ topics?: Pick<Topics, "propose"> }) {
 	const tool = <P extends TSchema>(name: string, description: string, parameters: P, body: (params: Static<P>, signal?: AbortSignal, ctx?: ToolCtx, id?: string) => Promise<{ text: string; details?: unknown }>) =>
 		pi.registerTool({
 			name, label: name, description, parameters,
@@ -288,10 +291,11 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				});
 		},
 		addPromote() {
-			tool("boss_promote", "Become this tab's main agent when your work grows (several steps, workers, more than one app); refused when the tab has one.", Type.Object({}), async () => {
+			tool("boss_promote", "Become this tab's main agent when your work grows (several steps, workers, more than one app); refused when the tab has one. topic: your proposed topic; the tower records it.", Type.Object({ topic: Type.Optional(topicParameter()) }), async ({ topic }, _signal, ctx) => {
 				const { promoted, text } = await promote(false);
 				if (!promoted) throw new Error(text);
-				return { text, details: { role: role() } };
+				const proposed = topic ? topics?.propose(topic, (ctx as { cwd?: string } | undefined)?.cwd) : undefined;
+				return { text: proposed ? `${text} Proposed topic «${proposed.name}»: the tower records it when it routes you work.` : text, details: { role: role(), ...(proposed ? { topic: proposed } : {}) } };
 			});
 		},
 		// Tower only. The tower runs no commands: this is its one way to start work, in a new tab of its own workspace.
@@ -307,6 +311,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					branch: Type.Optional(Type.String({ description: "With role \"worker\", when the run took several worker slips: the branch of the one to open." })),
 					project: Type.Optional(Type.String({ description: "With role \"integrator\", optional: the code reads the project from the workspace's checkout (apps.json integration.project, else its repository's folder name), and another word is refused." })),
 					duty: Type.Optional(Type.Union([Type.Literal("coordinator"), Type.Literal("standing")], { description: "The new main's kind: \"standing\" for a request to mind one system or machine with no end; default coordinator. Not with a role: an integrator is of kind integrator, a train is a train." })),
+					topic: Type.Optional(Type.Object(topicParameter().properties, { description: "A main's topic, which you record and sb holds it to: name, one-line scope, repos (paths or repo names). Default: the label and the folder it opens in." })),
 				}),
 				async (input) => {
 					if (input.role === INTEGRATOR) throw new Error("role integrator works in a tower run of the sb server (the server holds the call_tower messages a slip came in, and forwards it)");
@@ -358,6 +363,9 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					if (forMain !== undefined || inReplyTo !== undefined) throw new Error("for and inReplyTo work in a tower run of the sb server (the run tools ask the server)");
 					return device === undefined ? towerSend(message, workspace, reply ?? false) : link.send({ device, text: message, reply: reply ?? false, ...(workspace !== undefined ? { workspace } : {}) });
 				});
+			tool("tower_topic", TOWER_TOPIC_DESCRIPTION,
+				Type.Object({ main: Type.String({ description: "A main of your workspace: name or session id." }), ...topicParameter().properties, why: Type.String({ description: "One line: why, e.g. the route it came with." }) }),
+				async (args) => towerTopic({ dir: topicsDir(guiDir), net: await read(), workspace: s.at.workspaceId, tower: me(), now: cfg.now() }, args));
 			tool("boss_close_main", CLOSE_DESCRIPTION, closeParameters(),
 				async ({ main, pane }) => {
 					if (main !== undefined && pane !== undefined) throw new Error("Give main or pane, not both");

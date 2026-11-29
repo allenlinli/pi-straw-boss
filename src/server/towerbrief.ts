@@ -205,7 +205,7 @@ export const withWaitLanguage = (lines: readonly string[], locale: Locale): stri
 export const LOCAL_TOOLS = [
 	`- tower_list: every workspace's tower and what it works on; ${toolWord("board_read")}: what each main works on now.`,
 	"- call_tower routes inside your workspace; tower_send writes to another tower or, with device, a teammate's tower; tower_reply answers one local session by id or name.",
-	"- boss_open_main opens a main for a request no session owns, with the topic you record for it; tower_topic records, confirms or widens a main's topic; boss_close_main closes one you opened, after its done report.",
+	"- boss_open_main opens a main for a request no session owns; boss_close_main closes one you opened, after its done report.", // its topic and tower_topic are the run prompt's (prompts/tower-run.md): this block keeps to its 900 characters
 	"- boss_server: the sb server's status, its log, and its restart.",
 	"- tower_memory keeps what outlives runs: you propose the boss's standing instructions and decisions (the boss confirms them) and keep your waits (add, resolve, drop); read lists it all.",
 	"- tower_done ends your run. A main's result comes back as a new event, so do not wait for it.",

@@ -11,6 +11,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { rig } from "./run-rig.ts";
 import { fakePi } from "./host-fake.ts";
 import { boardRows, boardText, mainsOfNet } from "../src/boardview.ts";
+import { render } from "../src/dashboard.ts";
 import { subagents } from "../src/netdata.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -70,7 +71,9 @@ for (const idle of [false, true]) test(idle ? "an idle resumed child starts a tu
 	if (!idle) { assert.equal(injected, 0, "no injection while the current step is held"); release.resolve(); }
 	await initial; await sent; assert.equal((await result).details.status, "delivered"); assert.equal(injected, 1);
 	assert.match(JSON.stringify(real.session.messages), /Check the units\.[\s\S]+corrected step/);
-	const [row] = subagents({ agent_session: { value: join(w.dir, "now_parent.jsonl") } } as never, [], Date.now()); assert.match(row!.note!, /steer/i, "shared GUI and dashboard activity row");
+	const [row] = subagents({ agent_session: { value: join(w.dir, "now_parent.jsonl") } } as never, [{ agent: "pi", agent_status: "blocked", agent_session: { value: run.sessionFile } }] as never, Date.now());
+	assert.equal(row!.note, "waiting on a question", "the GUI translates this exact note"); assert.ok(row!.steeredAt);
+	assert.match(render({ title: "work", mark: "waiting", head: false, rows: [row!] }, 0, 76, (_tone, s) => s).join("\n"), /waiting on a question.*steered/);
 	const main = { key: "parent", role: "main", name: "main", mark: "working", subs: [{ ...row, name: run.name }] };
 	const mains = mainsOfNet({ bases: [{ id: "base", label: "base", tabs: [{ label: "tab", units: [main] }] }] } as never);
 	assert.match(boardText(boardRows([], mains, Date.now()), Date.now()), /reader.*steer/i, "local work board names the steered child");

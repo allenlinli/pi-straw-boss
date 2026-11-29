@@ -46,6 +46,15 @@ test("the dossier of a session that is not live draws no working mark and no too
 	assert.ok(out[1]!.state.includes(m.using({ tool: "edit" })), out[1]!.state);
 });
 
+test("a waiting child's map card translates its status and shows its steer time separately", async t => {
+	const { fillUnit, unitEl } = await import("../gui/render.ts"), { getLocale, overwriteGetLocale } = await import("../gui/paraglide/runtime.js");
+	const original = getLocale(); overwriteGetLocale(() => "zh-TW"); t.after(() => overwriteGetLocale(() => original));
+	const el = unitEl() as unknown as El, at = "2026-11-29T10:00:00.000Z";
+	fillUnit(el as never, unit({ control: true, role: "subagent", mark: "waiting", note: "waiting on a question", steeredAt: at }) as never);
+	assert.equal(el.querySelector(".note")?.textContent, "等待回答");
+	assert.ok(el.find(x => x.textContent.includes(at) && x.textContent.includes("收到補充指示")).length);
+});
+
 test("the map card of a unit that is not live draws no working mark and no tool, and one that is live draws both", async () => {
 	const { fillUnit, unitEl } = await import("../gui/render.ts");
 	const drawn: { mark: string | undefined; note: string; label: string | null }[] = [];

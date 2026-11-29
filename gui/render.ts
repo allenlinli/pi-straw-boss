@@ -168,7 +168,7 @@ let trainNote = new Map<string, string>(), integrators = new Map<string, string>
 export const useYards = (notes: Map<string, string>, owners: Map<string, string>, waits = new Set<string>(), cars = new Map<string, CarCardView[]>()) => void ([trainNote, integrators, trainWait, carsOf] = [notes, owners, waits, cars]);
 // The yards' model (trains.ts: the counts, the chips, the wait words) is a chunk of its own, fetched with the first snapshot that carries yards; until it is here the chips and notes wait, and the map is drawn again as it arrives.
 let yardsModel: typeof import("./trains.ts") | undefined, loadingYards: Promise<void> | undefined;
-export const unitEl = () => html(`<div class="unit"><div class="card"><a class="hit"></a>${PLATE}<div class="meta"><span class="name"></span><span class="line"><em class="role"></em><span class="note"></span><span class="age"></span></span><span class="todo" hidden><b></b><span></span></span><button type="button" class="yard-open" hidden></button><ul class="cars" hidden></ul></div><button type="button" class="quit-btn" data-close="unit" hidden></button><span class="ticks" aria-hidden="true"></span></div><div class="subs"></div></div>`);
+export const unitEl = () => html(`<div class="unit"><div class="card"><a class="hit"></a>${PLATE}<div class="meta"><span class="name"></span><span class="line"><em class="role"></em><span class="note"></span><span class="age"></span></span><small class="steer" hidden></small><span class="todo" hidden><b></b><span></span></span><button type="button" class="yard-open" hidden></button><ul class="cars" hidden></ul></div><button type="button" class="quit-btn" data-close="unit" hidden></button><span class="ticks" aria-hidden="true"></span></div><div class="subs"></div></div>`);
 /** A card draws what the chat's live line and the dossier draw: a unit that is not live (an ended subagent) keeps no working mark and no tool (liveMark, liveNote). */
 export function fillUnit(el: HTMLElement, u: Omit<Unit, "id" | "key" | "control" | "role" | "subs"> & { key?: string; control?: boolean; role: Unit["role"] | "outpost"; subs?: Unit[] }) {
 	const ws = el.closest<HTMLElement>(".base")?.dataset.key, hit = el.querySelector(".hit")!, mk = liveMark(u, undefined, u.mark), note = closed(u) ? undefined : u.note;
@@ -181,6 +181,8 @@ export function fillUnit(el: HTMLElement, u: Omit<Unit, "id" | "key" | "control"
 	text(el, ".role", roleWord(u.role, u.duty, u.todo?.graph));
 	const line = (u.key && !closed(u) && trainNote.get(u.key)) || undefined, noteEl = el.querySelector<HTMLElement>(".note")!;
 	say(el, ".note", note, mk, line);
+	const steer = el.querySelector<HTMLElement>(".steer")!; steer.hidden = !u.steeredAt;
+	if (u.steeredAt) text(el, ".steer", m.board_child_steered({ name: u.name, at: u.steeredAt }));
 	// A train's note is the step and what it waits for: clipped to its card (two lines, style.css), so the whole line is its tooltip too; a train that waits says so whatever its pane's mark.
 	el.toggleAttribute("data-train-note", !!line);
 	el.toggleAttribute("data-train-wait", !!line && !!u.key && trainWait.has(u.key));

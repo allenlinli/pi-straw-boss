@@ -46,7 +46,7 @@ export function render({ title, mark, head, rows, gui, checking }: Snapshot, fra
 	const role = (kind?: string, duty?: Duty) => (duty && ((kind === "main" && isCoordinatorDuty(duty)) || (kind === "subagent" && isWorkerDuty(duty))) ? `${paint(DUTY_TONE[duty], KIND_MARK[duty])} ` : kind && ROLE[kind] ? `${paint(...ROLE[kind]!)} ` : "");
 	const cells = shown.map((r, i) => paint("border", prefix(i)) + (r.mark === "unknown" && !r.kind ? "" : `${glyph(r.mark)} `) + role(r.kind, r.duty) + r.text);
 	const [w1, w2] = [Math.max(...cells.map(visibleWidth), 0), Math.max(...shown.map((r) => r.kind?.length ?? 0))];
-	const line = (i: number) => `${pad(cells[i]!, w1)}  ${paint("muted", (shown[i]!.kind ?? "").padEnd(w2))}  ${paint("dim", shown[i]!.note ?? "")}`.trimEnd();
+	const line = (i: number) => `${pad(cells[i]!, w1)}  ${paint("muted", (shown[i]!.kind ?? "").padEnd(w2))}  ${paint("dim", [shown[i]!.note, shown[i]!.steeredAt && `steered ${shown[i]!.steeredAt}`].filter(Boolean).join(" · "))}`.trimEnd();
 	const section = (group: Row["group"], name: string, empty?: string) => {
 		const at = shown.flatMap((r, i) => (r.group === group ? [i] : []));
 		return at.length || empty ? [paint("muted", name), ...(at.length ? at.map(line) : [paint("dim", `  ${empty}`)])] : [];

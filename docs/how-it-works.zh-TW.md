@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ f3d8955e -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ cbd6cd88 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1322,7 +1322,7 @@ pi-straw-boss 自己當子代理的宿主，跑在 Maestro 引擎上（`@nubl/ma
 - **誰可以派工。** 任何 pi session：main、member、train，或從沒加入網的 session，有沒有 todo 都可以。沒帶 `item` 就派出去的 worker（臨時的 scout、計畫外的檢查）是一般的 worker：沒有任何地方會對它發出警告，它的顯示也和綁了 todo 的一樣。
 - **派工前檢查。** 帶 `item` 的 `subagent` 或 `boss_pair` 呼叫，會先看那一個 todo（[規格](specs/2026-11-28-todo-preflight.md)；老闆 2026-11-28），讀派工者分支上原始的 `todo/v1` 快照。那個 todo 所等待的 `blockedBy` 有循環時，呼叫被拒絕並寫出循環的路徑，因為那個 todo 永遠不會就緒。沒有 anchor、anchor 沒有指出可以執行的檢查（沒有指令，也沒有看得到的具體結果，例如 `tests pass`）、blocker 已刪除或不存在，以及 item 指不到清單裡的 todo 或指到已刪除的 todo，都只在呼叫結果上加一行警告。別的 session 的 `<session8>#<id>` 由那個 session 自己檢查。在 5,000 列、每個 todo 最多 12 個 blocker 的清單上，每次派工的 CPU 時間中位數不超過 5 毫秒；最慢的幾次會更久（每一列都未完成時，p95 接近 20 毫秒）。
 - **誰負責哪項檢查。** 呼叫 `subagent` 或 `subagent_resume` 時帶上 `item`，子代理就會在第一則訊息看到該項待辦的 `anchor`（舊版待辦用 `metadata.anchor`）。凡是 `blockedBy` 列有這項待辦的，檢查都由派工者負責。訊息會列出這些待辦的名稱和檢查內容；列不下時會註明還有幾項。沒帶 item，或待辦沒有 anchor 也沒有其他待辦依賴它，訊息就維持原樣。
-- **worker 顯示在哪裡。** 在 pi 裡，透過 `pi.events` 上的 `pi-herdr-agents:run-rows:v1`，事件名稱、內容與認領方式都照 pi-herdr-agents 的定義：pi-todo-ledger 把 run 畫在它的 todo 底下，沒有 todo 的畫在「其他 worker」群組。沒有被任何呈現者認領的列，顯示在編輯器上方的 Subagents 方框，一個 worker 一列：名稱 · 模型 · 狀態 · 時間。在 GUI 和看板上，worker 顯示在派它出去的 session 底下，分頁以外的 session 也一樣。
+- **worker 顯示在哪裡。** 在 pi 裡，透過 `pi.events` 上的 `pi-herdr-agents:run-rows:v1`，事件名稱、內容與認領方式都照 pi-herdr-agents 的定義：pi-todo-ledger 把 run 畫在它的 todo 底下，沒有 todo 的畫在「其他 worker」群組。沒有被任何呈現者認領的列，顯示在編輯器上方的 Subagents 方框，一個 worker 一列：名稱 · 模型 · 狀態 · 時間。worker 顯示在派工的 session 底下，分頁以外的 session 也一樣。另一個 main 呼叫 `subagent_resume` 時，子代理沿用原本的逐字稿，但 Herdr、看板和待辦清單都把這次執行列在接手的 main 底下。結果和停滯通知也送給它。原本 main 的待辦不會跟過來。恢復時可用 `item` 帶入自己待辦清單裡的檢查；只有當自己的清單裡恰有一項未刪除的待辦已經記下該 session 路徑，這次執行才會綁到那一項。
 - **todo 的 run 花了多少。** 綁定到 todo 的 run 結束時，pi-todo-ledger（0.10.0）把它的 tokens、費用、實際耗時、執行次數與模型記在那個 todo 上（`metadata.herdr.spend`），加總這個 todo 的所有 run 與每次備援嘗試；session 頁面在 todo 的細節那一行顯示總數，不顯示 session 路徑。Maestro 在每個結束上標明 run id，所以 sb 的 host 會為模型可能沒讀到的結束送出 `subagent:run-end`，ledger 只算一次。這些數字是從子代理的逐字稿估算的，不是帳單（[規格](specs/2026-11-28-todo-preflight.md#b-run-spend-on-the-todo)）。
 - **模型。** `<agent dir>/herdr-agents/config.json`（預設 `~/.pi/agent/herdr-agents/config.json`），也就是 pi-herdr-agents 讀的那個檔：`models.default`、`models.agents`、`models.tasks`、`models.tasksThinking`，以及 `status`、`supervision`、`panes`、`spawning` 各段。沒有這個檔時，套件的 `config.json.example` 提供模型以外的設定。手動編輯，然後 `/reload`。
 - **worker 失聯。** worker 的窗格關掉，或它的 pi 在回報前結束時，Maestro 會送出一則失敗結果。在模型讀到之前，Straw Boss 在裡面加一段，寫上 worker 的名稱、它的 session 檔與 `subagent_resume` 的呼叫方式，其他什麼都不做：下面的孤兒催報、接手、還原與復活是給 pi-herdr-agents 的 run 用的，對 sb 宿主的 run 一律讓開。

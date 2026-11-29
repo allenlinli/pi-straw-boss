@@ -328,12 +328,12 @@ export function createTowers(o: TowersOptions): Towers {
 			const from = { name: item.label, id: `link:${item.device}`, role: "tower" as const, ...(item.fromWorkspace ? { workspace: item.fromWorkspace } : {}) };
 			return stamp({ from, kind: "tower_send", scope: "tower", to: [mine], reply: item.replyExpected, remote: { device: item.label, short: item.short, team: item.teamName }, ...(item.awaitsReply ? { asks: item.awaitsReply } : {}) }, item.text);
 		},
-		async allyBrief({ run: rec, items, thread, woken }) {
+		async allyBrief({ run: rec, items: gated, thread: gatedThread, woken }) {
 			const ws = l.record.workspace, all = await workspaces(run), target = all.find((w) => w.workspace_id === ws);
 			if (!target || !l.client) throw new Error("the tower's workspace or its intercom connection is gone");
-			const first = items[0], device = rec.device ?? "";
-			const mains = await gatherMains({ run, now, sessions: () => l.client!.listSessions(), boardDir: join(slot.stateDir, "board"), workspace: target, ledger: [], within: { project: rec.team ? o.ally?.project(rec.team) : undefined } });
-			const note = lastNote(slot, ws, "ally", device), at = new Date(woken);
+			const device = rec.device ?? "", mains = await gatherMains({ run, now, sessions: () => l.client!.listSessions(), boardDir: join(slot.stateDir, "board"), workspace: target, ledger: [], within: { project: rec.team ? o.ally?.project(rec.team) : undefined } });
+			// What the device wrote is read through the gate after the last wait, at the level its sender stands at as the answer goes (MIDRUN5-F001).
+			const items = gated(), thread = gatedThread(), first = items[0], note = lastNote(slot, ws, "ally", device), at = new Date(woken);
 			const line = (text: string) => text.split("\n").find((x) => x.trim()) ?? "";
 			return {
 				text: buildAllyBrief({

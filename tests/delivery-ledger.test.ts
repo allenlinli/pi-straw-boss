@@ -126,6 +126,41 @@ test("F001 (I5): a message handed over at forward is not in the brief of the nex
 	await until(() => r.world.ally.takenIds.includes("x1"), "the message dropped");
 });
 
+test("MIDRUN5-F001 (I5): a sender who falls to reply while the claim's brief waits on Herdr is held to it: the claim's answer carries neither the message nor its thread row", async () => {
+	const s = await started();
+	r.world.runTimers = { wake: 1000 };
+	r.world.ally.level.set(DEV, "forward");
+	r.world.ally.add("x1", DEV, "PRIVATE-FIXTURE-123", { awaitsReply: "a".repeat(32), replyExpected: true });
+	r.world.ally.threads.set(DEV, [{ dir: "in", at: Date.now(), id: "x1", kind: "tower", text: "PRIVATE-THREAD-456" }]);
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	const first = await claimed(s, 1);
+	assert.deepEqual(first.events.map((e) => e.id), ["x1"]);
+	assert.equal((await ask(s, { cmd: "run-release", token: first.token, reason: "new" })).ok, true);
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	await until(() => r.runIds().length >= 2, "the device's next run to begin");
+	const id = r.runIds()[1]!, pi = r.world.pis.get(id)!;
+	await until(() => readRun(r.world.slot, "wA", id)?.pid, "the run's pid to be recorded");
+	// The claim gathers its brief at forward, and its sender falls to reply while the brief waits for Herdr's pane list.
+	const gate = Promise.withResolvers<void>(), entered = r.world.herdr.gated;
+	r.world.herdr.paneListGate = gate.promise;
+	try {
+		const pending = ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` });
+		await until(() => r.world.herdr.gated > entered, "the claim's brief to wait on Herdr");
+		r.world.ally.level.set(DEV, "reply");
+		r.world.herdr.paneListGate = undefined;
+		gate.resolve();
+		const got = await pending;
+		assert.equal(got.ok, true, JSON.stringify(got));
+		assert.doesNotMatch(String(got.brief), /PRIVATE-FIXTURE-123/, "the message");
+		assert.doesNotMatch(String(got.brief), /PRIVATE-THREAD-456/, "its thread row");
+		assert.deepEqual(await driven(s, id, got).take(), []);
+	} finally {
+		r.world.herdr.paneListGate = undefined;
+		gate.resolve();
+	}
+	await until(() => r.world.ally.takenIds.includes("x1"), "the message dropped");
+});
+
 /** The device's second ally run, claimed: x1 came back to it from a first run that took it at forward and ended without settling it. `lower` runs before the claim. */
 const secondAllyRun = async (s: Running, lower?: () => void) => {
 	r.world.runTimers = { wake: 1000 };

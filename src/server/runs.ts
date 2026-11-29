@@ -195,8 +195,11 @@ export interface ServiceRef {
 	shown?(ids: string[]): void;
 	/** Drops the digest lines a run's brief showed. */
 	clearDigest(keys: string[]): Promise<void>;
-	/** The brief for an ally run: the server builds it from the sender, what the sender may see, the device's last ally note, the run's asks, and the thread with the device. `items` and `thread` passed the trust gate (`itemsOf`, `threadOf`). */
-	allyBrief(input: { run: RunRecord; items: AllyItem[]; thread: ThreadRow[]; woken: number }): Promise<{ text: string }>;
+	/**
+	 * The brief for an ally run: the server builds it from the sender, what the sender may see, the device's last ally note, the run's asks, and the thread with the device. `items` and `thread` read them through the trust gate
+	 * (`itemsOf`, `threadOf`), and are called after the brief's last wait, as the text is built: a sender who fell below the level while the brief waited on Herdr is held to it in the claim's answer (MIDRUN5-F001).
+	 */
+	allyBrief(input: { run: RunRecord; items: () => AllyItem[]; thread: () => ThreadRow[]; woken: number }): Promise<{ text: string }>;
 	/** The message as an ally run reads it: the verified header the server writes, then the peer's text. */
 	allyLine(item: AllyItem): string;
 	/** A fresh standing pane for the service, the old one closed (Windows, after a pi in it was ended by force); the new pane's id, or undefined when it could not be made. */
@@ -1278,7 +1281,7 @@ export function createRuns(o: RunsOptions) {
 		const svc = a.svc, ally = a.rec.kind === "ally";
 		// What the pi that claims can take is its own to say, at each claim: a run of an older build says nothing and gets the whole brief in one text.
 		a.split = req.liveBrief === true;
-		const built: { text: string; live?: string; digestKeys: string[]; expired?: string[] } = ally ? { ...(await svc.ref.allyBrief({ run: a.rec, items: itemsOf(a, true), thread: threadOf(a), woken: a.started })), digestKeys: [], expired: [] } : await svc.ref.brief({ events: waitingOf(svc), woken: a.started, run: a.rec, split: a.split });
+		const built: { text: string; live?: string; digestKeys: string[]; expired?: string[] } = ally ? { ...(await svc.ref.allyBrief({ run: a.rec, items: () => itemsOf(a, true), thread: () => threadOf(a), woken: a.started })), digestKeys: [], expired: [] } : await svc.ref.brief({ events: waitingOf(svc), woken: a.started, run: a.rec, split: a.split });
 		a.digestKeys = built.digestKeys;
 		a.expired = built.expired?.length ? built.expired : undefined;
 		a.briefV = ally ? undefined : svc.ref.briefVersion?.(a.split);

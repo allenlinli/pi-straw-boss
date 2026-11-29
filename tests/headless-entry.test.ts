@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openAsks, readAsks } from "../src/server/headasks.ts";
+import { endTry, openAsk, openAsks, readAsks, unconfirmedOf } from "../src/server/headasks.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
 import { purgeQueues, readQueue, readService, towerDir } from "../src/server/towerstore.ts";
@@ -258,6 +258,23 @@ test("MIDRUN7: a notice parked again with a supersedes it was not parked with is
 	assert.deepEqual(openAsks(world.slot, clock.now()).map((a) => a.id), ["H1", "H2", "H3"]);
 	const tag = "[parked notice from the head (no one was here when it came) · ask";
 	assert.deepEqual(copies(), [`${tag} H1] / stop the deploy`, `${tag} H2] / deploy after the train`, `${tag} H3] / deploy after the train`], "one copy per ask");
+});
+
+test("MIDRUN7: a try a server before this one left under way ends unknown when this one starts: its ask is marked delivery unconfirmed, and a later try that fails for certain does not close it", async () => {
+	// The server went with the forward's try under way: what it sent may have reached the tower, and no outcome came back.
+	const left = openAsk(world.slot, Date.now(), { workspace: "wB", label: "Beta", first: "deploy after the train", dlv: "0123456789abcdef", attempt: true });
+	const done = openAsk(world.slot, Date.now(), { workspace: "wB", label: "Beta", first: "tag the release", dlv: "fedcba9876543210", attempt: true });
+	endTry(world.slot, Date.now(), done.id, "sent");
+	await started();
+	await world.expose!.head.ensure();
+	const of = (id: string) => readAsks(world.slot, Date.now()).find((a) => a.id === id)!;
+	assert.equal(of(left.id).pending, undefined, "the try a server before left under way is ended");
+	assert.equal(unconfirmedOf(of(left.id)), true, "as unknown: its ask says delivery unconfirmed");
+	assert.equal(unconfirmedOf(of(done.id)), false, "an ask a try delivered is not marked");
+	const again = openAsk(world.slot, Date.now(), { workspace: "wB", label: "Beta", first: "deploy after the train", dlv: "0123456789abcdef", attempt: true });
+	assert.equal(again.id, left.id, "the same forward again goes under it");
+	assert.equal(endTry(world.slot, Date.now(), again.id, "failed"), false, "a try that fails for certain does not close an ask that may have been delivered");
+	assert.deepEqual(openAsks(world.slot, Date.now()).map((a) => a.id), [left.id, done.id]);
 });
 
 test("MIDRUN7: the same notice parked again in its 23rd hour keeps its ask open 24 hours from then, as its copy is kept", async () => {

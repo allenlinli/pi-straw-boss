@@ -19,7 +19,7 @@ import type { IntercomModule } from "./intercom.ts";
 import type { Log } from "./log.ts";
 import { secretDir, type Slot, towerId, towerName } from "./record.ts";
 import { createHead, HEAD_ORDER, HEAD_TOKEN, type HeadEnsured } from "./head.ts";
-import { asked, checkSupersedes, endTry, isAct, noteToolCall, openAsk, openAsks, parkAsk } from "./headasks.ts";
+import { asked, checkSupersedes, endLeftTries, endTry, isAct, noteToolCall, openAsk, openAsks, parkAsk } from "./headasks.ts";
 import { headBrief, headIntake, relayOnlyFromHead, stateWord } from "./headside.ts";
 import type { Requester } from "../autostate.ts";
 import type { AutoMode } from "./automode.ts";
@@ -947,6 +947,7 @@ export function createTowers(o: TowersOptions): Towers {
 			error("convert", (cause as Error).message);
 		}
 		purgeQueues(slot, now());
+		try { const left = endLeftTries(slot, now()); if (left.length) log.line("head-tries-left", { asks: left.join(",") }); } catch (cause) { error("head-asks", (cause as Error).message); } // before a run of this server can forward (MIDRUN7)
 		const adopted = listServices(slot).map((record) => adopt(record));
 		log.line("towers-active", { services: adopted.length });
 		// The head tower's record is in `head/`, not in `tower/`.

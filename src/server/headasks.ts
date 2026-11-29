@@ -215,6 +215,16 @@ export function endTry(slot: Slot, now: number, id: string, outcome: "sent" | "u
 	save(slot, file);
 	return closes;
 }
+/**
+ * The tries a server before this one left under way (`pending`: it went before their outcome came back) end as unknown, each having perhaps delivered, so their asks are marked unconfirmed until something shows the tower has
+ * them (`unconfirmedOf`), and a try that fails for certain later does not close them (MIDRUN7). The towers' start calls it before any run of this server can try a forward. Returns the asks it ended tries of.
+ */
+export function endLeftTries(slot: Slot, now: number): string[] {
+	const file = load(slot), left = file.asks.filter((a) => a.pending);
+	for (const a of left) (delete a.pending, (a.unconfirmed ??= now));
+	if (left.length) save(slot, file);
+	return left.map((a) => a.id);
+}
 /** Marks an ask parked (see `parked`): its copy was written now, so its 24 hours count from now, as the copy's do (MIDRUN7). */
 export function parkAsk(slot: Slot, now: number, id: string): void {
 	const file = load(slot), ask = file.asks.find((a) => a.id === id);

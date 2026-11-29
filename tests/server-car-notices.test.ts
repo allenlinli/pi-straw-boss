@@ -200,7 +200,7 @@ test("each state of a car is told on its own: landed after received is a second 
 	await trainCar({ role: () => "train", train: () => ({ project: "acme", code: "2026-11-06-m" }), manifest: (c) => r.guard.manifestOf(c as never), client: w.train, home: w.root }, { car: "T-15", state: "landed", version: "1.2.0", commit: pushed }, r.ctx as never);
 	await sender.tick();
 	assert.equal(ic.to(COORD).length, 2);
-	assert.match(ic.to(COORD)[1]!.text, new RegExp(`\\] landed in 1\\.2\\.0, your commit is ${pushed}\\. Its task has landed: complete its todo\\.$`));
+	assert.match(ic.to(COORD)[1]!.text, new RegExp(`\\] landed in 1\\.2\\.0, your commit is ${pushed}\\. The car landed\\. Complete a car-landed todo; a deployment todo still needs deployment evidence\\.$`));
 	assert.equal(fieldsOf(ic.to(COORD)[1]!.text)!.role, "train");
 	assert.deepEqual(noticeSatisfied([w.book.read("acme")[0]!], ["T-15"], "landed"), []);
 });

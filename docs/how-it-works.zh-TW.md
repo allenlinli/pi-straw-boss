@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 65b1f491 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ b4b94242 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -749,7 +749,7 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 <details>
 <summary>細節</summary>
 
-**點數。** todo 的點數寫在 `metadata.points`（0 到 10；盒子的規則是後端 2、前端 1、不編譯的工作 0.5）。主智慧體使用中的點數，是它進行中、`owner` 為它此刻執行中 subagent 的 todo 點數總和（沒寫點數的算 1），再加上沒有任何這種 todo 指名的每個執行中 subagent 各 1 點；主智慧體本身不計點，沒有 todo 指名的運作中火車算 1 點。它可接的工作是 `blockedBy` 全部完成、owner 也沒在執行的 pending todo；其中最小的那張，是一個空位至少要容得下的點數。
+**點數。** 點數寫在 todo 本身的 `points` 欄位；sb 也讀得懂舊的 `metadata.points`（0 到 10；盒子的規則是後端 2、前端 1、不編譯的工作 0.5）。主智慧體使用中的點數，是它進行中、`owner` 為它此刻執行中 subagent 的 todo 點數總和（沒寫點數的算 1），再加上沒有任何這種 todo 指名的每個執行中 subagent 各 1 點；主智慧體本身不計點，沒有 todo 指名的運作中火車算 1 點。它可接的工作是 `blockedBy` 全部完成、owner 也沒在執行的 pending todo；其中最小的那張，是一個空位至少要容得下的點數。
 
 **檔案。** 主智慧體自己的 session 依它的 todo 清單（讀法和自動填入相同）與停機狀態寫 `<state dir>/capacity/<session>.json`，兩者任一變動就重寫，結束時刪除（`/reload` 不刪）。主要的 sb server 每分鐘一次、不經模型，把這些檔案和它看到正在執行的 subagent 合併，寫出裝置列 `capacity/_device.json`：點數、`config.json` 的 `capacity.budget`（沒設：照樣顯示數字，只是不標產能閒置）、1 分鐘負載平均與核心數、可接數與最小的可接點數、未完成的 todo 數、裝置是否無人值守，以及每個主智慧體的數字、停機與停滯標記。超過 5 分鐘的列不算讀數。
 
@@ -757,7 +757,7 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 **補給站。** 主塔台頁面把裝置列畫成托盤（`gui/supply.ts`、`docs/specs/2026-11-24-capacity-supply/spec.md`）：預算每 1 點一格，每個已部署的單位是一個橫跨它點數的方塊（名稱與點數來自裝置列的 `units`，只留在這台電腦上，從不進 `board_read`、連線、遠端輪次或 operate 切片），空格只在裝置被標為產能閒置時柔和閃動（減少動態或靜止時不動），加上可用格數，以及放待命工作的兵營；沒設預算時只畫已部署的方塊。摺疊行帶迷你格；每個主智慧體顯示它種類的徽記、它的單位方塊與可接件數（手機上是一行 `6 pts · 5 ready`，中文介面寫「6 點 · 可接 5 件」），額度停機旁有月亮，停滯的狀態字前有沙漏；最後是隊友裝置，在線或失聯，產能不明。鴉閣把它畫成燭火墓位、閣門、合上的棺木與盤旋的群鴉；Geek 保留純文字；禪完全不顯示。
 
-**放行。** sb 不以數量擋工作者。在有人值守的裝置上（有人在場：沒有無人值守的 policy 檔），什麼都不會擋下 `worker`，那裡的 `capacity.budget` 只用於看板、補給盤與產能通知。在設了 `capacity.budget` 的無人值守裝置上，只有當裝置列的點數（5 分鐘內的）、裝置上的保留量與這個 `worker` 子智慧體自己的權重都放得進預算，它才會出發：權重是主智慧體自己的 todo 中，`owner` 等於子智慧體 `name`（不分大小寫、去掉前後空白；沒有這樣的 todo，或它已完成時算 1）那一項的 `metadata.points`。出發時先寫下自己的保留（`capacity/_reserved/<id>.json`，一筆一個檔，寫好再改名就位，記下所屬的主智慧體與工作者名稱），再讀裝置列與加總，所以同一台裝置上同時派工的兩個主智慧體看得到彼此，被拒的那一筆什麼都不留。保留在出發結果回來後仍然算數，直到主智慧體讀到的裝置列顯示這個工作者正在該主智慧體底下執行（裝置列記著每個主智慧體取樣到的工作者，只存在本機），而且是在出發之後取樣的；讀到較舊裝置列的主智慧體仍然算它。出發失敗，或該輪結束時還沒有結果，保留立刻釋放；沒有任何裝置列顯示過的保留，在出發 10 分鐘後失效。裝置列沒有列出的主智慧體（另一個 Herdr slot，或還沒取樣到），以及沒有新的裝置列時的任何主智慧體，照樣在整台裝置上寫保留，並加上 pi-herdr-agents 登記中自己正在跑的工作者，因為沒有裝置列算到它們。預算在每次放行時從 `config.json` 讀取，所以改了不必重新啟動就生效；沒設就什麼都不擋（sb 自己沒有預設數字）。輕量、受 API 限制的工作者，它的 todo 可以只算 0.25 點。拒絕訊息：`sb: the device runs 1 of its 2 capacity points, 0.5 more held by launches it does not count yet: this worker needs 2. …`。隊友的 box 為它的控制者開啟的工作者（[見下](#為裝置開啟的工作者)）也通過同樣以 `capacity.budget` 計的放行，有人值守的裝置也一樣，而它的保留量算 box 自己的。
+**放行。** sb 不以數量擋工作者。在有人值守的裝置上（有人在場：沒有無人值守的 policy 檔），什麼都不會擋下 `worker`，那裡的 `capacity.budget` 只用於看板、補給盤與產能通知。在設了 `capacity.budget` 的無人值守裝置上，只有當裝置列的點數（5 分鐘內的）、裝置上的保留量與這個 `worker` 子智慧體自己的權重都放得進預算，它才會出發：權重是主智慧體自己的 todo 中，`owner` 等於子智慧體 `name`（不分大小寫、去掉前後空白；沒有這樣的 todo，或它已完成時算 1）那一項的點數。出發時先寫下自己的保留（`capacity/_reserved/<id>.json`，一筆一個檔，寫好再改名就位，記下所屬的主智慧體與工作者名稱），再讀裝置列與加總，所以同一台裝置上同時派工的兩個主智慧體看得到彼此，被拒的那一筆什麼都不留。保留在出發結果回來後仍然算數，直到主智慧體讀到的裝置列顯示這個工作者正在該主智慧體底下執行（裝置列記著每個主智慧體取樣到的工作者，只存在本機），而且是在出發之後取樣的；讀到較舊裝置列的主智慧體仍然算它。出發失敗，或該輪結束時還沒有結果，保留立刻釋放；沒有任何裝置列顯示過的保留，在出發 10 分鐘後失效。裝置列沒有列出的主智慧體（另一個 Herdr slot，或還沒取樣到），以及沒有新的裝置列時的任何主智慧體，照樣在整台裝置上寫保留，並加上 pi-herdr-agents 登記中自己正在跑的工作者，因為沒有裝置列算到它們。預算在每次放行時從 `config.json` 讀取，所以改了不必重新啟動就生效；沒設就什麼都不擋（sb 自己沒有預設數字）。輕量、受 API 限制的工作者，它的 todo 可以只算 0.25 點。拒絕訊息：`sb: the device runs 1 of its 2 capacity points, 0.5 more held by launches it does not count yet: this worker needs 2. …`。隊友的 box 為它的控制者開啟的工作者（[見下](#為裝置開啟的工作者)）也通過同樣以 `capacity.budget` 計的放行，有人值守的裝置也一樣，而它的保留量算 box 自己的。
 
 **停機接口。** 撞到模型額度而停下的主智慧體自己寫不了看板，所以由它 session 裡的擴充代為標記：pi-agent-basic 在 pi 的行程內事件匯流排發出 `straw-boss:pause`，`{ v: 1, state: "paused" | "resumed", reason: "quota", until?: <epoch ms>, detail?: <at most 120 characters> }`（`detail` 至多 120 字元）；sb 不 import basic 的任何東西，收到後把該主智慧體標成停機，直到收到 `resumed` 或該 session 開始新的一輪。`/reload` 保留這個標記，停機中的主智慧體永遠不算停滯。
 
@@ -1206,7 +1206,7 @@ e2e 和 UAT 在送出車廂單之前，在協調者自己的分支上進行，�
 
 ##### 車廂通知
 
-火車和整合員用 `train_car` 設定每個車廂的狀態（`received`、`returned`、`landed`、`dropped`）；sb server 對每個（車廂、狀態）以 `kind=car_notice` 送給協調者一則 intercom 通知，那一行後面接著協調者的下一步（received：等 landed 通知；returned：重做這個車廂再送新的車廂單；landed：把它的待辦標成完成；後面給塔台的 `blocked` 也帶著同一行；0.92.0，[規格](specs/2026-11-26-just-in-time-prompts.md)），在 30 秒、2 分鐘和 5 分鐘重試，記錄 `deliveredAt`，而協調者不在時，送給塔台一則 `blocked` 並記錄 `escalatedAt`。火車在每則 landed 通知都已送達或升級之前，不能通過 `land`。火車還在執行時，由它設定自己車廂的結果；火車不在了之後，整合員可以對它為那列火車收下的車廂設定 `returned`、`dropped` 或 `landed`。整合員自己結束的車廂，不論是在接收時或在火車之後，都沒有火車的步驟在等它的通知：整合員自己的 session 會等，而 sb server 若在通知送達之前重啟，它就帶著通知內容以 `blocked` 呼叫塔台。server 只在記憶體裡保留塔台的轉發紀錄，以及門為某張車廂單列出整合員的回答，兩者都不從磁碟讀回（那裡的檔案是火車寫得到的），所以 sb server 重啟後就沒有了。
+火車和整合員用 `train_car` 設定每個車廂的狀態（`received`、`returned`、`landed`、`dropped`）；sb server 對每個（車廂、狀態）以 `kind=car_notice` 送給協調者一則 intercom 通知，那一行後面接著協調者的下一步（received：等 landed 通知；returned：重做這個車廂再送新的車廂單；landed：待辦若以車廂併入為目標，就標成完成；若承諾部署，則另行驗證部署結果；後面給塔台的 `blocked` 也帶著同一行；0.92.0，[規格](specs/2026-11-26-just-in-time-prompts.md)），在 30 秒、2 分鐘和 5 分鐘重試，記錄 `deliveredAt`，而協調者不在時，送給塔台一則 `blocked` 並記錄 `escalatedAt`。火車在每則 landed 通知都已送達或升級之前，不能通過 `land`。火車還在執行時，由它設定自己車廂的結果；火車不在了之後，整合員可以對它為那列火車收下的車廂設定 `returned`、`dropped` 或 `landed`。整合員自己結束的車廂，不論是在接收時或在火車之後，都沒有火車的步驟在等它的通知：整合員自己的 session 會等，而 sb server 若在通知送達之前重啟，它就帶著通知內容以 `blocked` 呼叫塔台。server 只在記憶體裡保留塔台的轉發紀錄，以及門為某張車廂單列出整合員的回答，兩者都不從磁碟讀回（那裡的檔案是火車寫得到的），所以 sb server 重啟後就沒有了。
 
 <details>
 <summary>細節</summary>

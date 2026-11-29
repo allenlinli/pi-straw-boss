@@ -8,7 +8,7 @@ import { snapshotScan } from "./todo.ts";
 // waits on refuses, because that todo can never become ready and a worker on it starts work out of order.
 
 export interface Preflight { refusal?: string; warnings: string[] }
-type Raw = { id?: unknown; uid?: unknown; status?: unknown; anchor?: unknown; blockedBy?: unknown };
+type Raw = { id?: unknown; uid?: unknown; status?: unknown; anchor?: unknown; metadata?: { anchor?: unknown }; blockedBy?: unknown };
 
 /** Words that open a command line: an anchor that starts with one is runnable as written. */
 const COMMANDS = /^(?:npm|npx|pnpm|yarn|bun|bunx|node|deno|tsc|vitest|jest|go|cargo|make|just|uv|uvx|pytest|python3?|pip|dotnet|mvn|gradle|git|gh|glab|curl|bash|sh|zsh|rg|grep|ls|test|diff|jq|docker|kubectl|helm|terraform|ansible(?:-playbook)?|herdr|pi|sb|mpi|playwright|agent-browser|swift|xcodebuild|ruby|bundle|rake|php|composer|mix|elixir|ttt)\b/i;
@@ -87,9 +87,10 @@ export function preflightOf(snapshot: unknown, item: string, session: string): P
 	if (cycle) return { refusal: `sb preflight: todo #${id} waits on a blockedBy cycle (${cycle.map((n) => `#${n}`).join(" → ")}), so it never becomes ready: break the cycle with todo update removeBlockedBy, then launch again.`, warnings: [] };
 	const warnings: string[] = [];
 	if ((snapshot as { v?: unknown }).v === 1) {
-		const problem = anchorProblem(task.anchor);
+		const anchor = task.anchor ?? task.metadata?.anchor;
+		const problem = anchorProblem(anchor);
 		if (problem === "missing") warnings.push(`sb preflight: todo #${id} has no anchor. Set the check that shows it done with todo update anchor (a command, or what is seen), so the result can be judged against it.`);
-		else if (problem === "vague") warnings.push(`sb preflight: todo #${id}'s anchor ${quote(String(task.anchor).trim())} names no runnable check. Replace it with todo update anchor: a command to run, or what is seen when it is done.`);
+		else if (problem === "vague") warnings.push(`sb preflight: todo #${id}'s anchor ${quote(String(anchor).trim())} names no runnable check. Replace it with todo update anchor: a command to run, or what is seen when it is done.`);
 	}
 	const blockers = idsOf(task.blockedBy), deleted = blockers.filter((b) => x.byId.get(b)?.status === "deleted"), unknown = blockers.filter((b) => !x.byId.has(b));
 	if (deleted.length || unknown.length) {

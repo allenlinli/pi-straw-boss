@@ -2,9 +2,9 @@
 
 ## 1. Name the graph
 
-The page shows it beside your kind. Take the first case that matches:
+Pick the first match; it appears beside your kind:
 
-- **single-loop**: one bounded task for you or one subagent. Its plan is one todo whose `metadata.anchor` names its check.
+- **single-loop**: one bounded task for you or one subagent. Its plan is one todo whose `anchor` names its check.
 - **fan-out/fan-in**: independent branches run in subagents, and you integrate their results.
 - **orchestrator-worker**: several workers, each owning one app's task end to end, with dependency edges.
 
@@ -12,19 +12,23 @@ An independent review is a checkpoint, not a graph.
 
 ## 2. Write the plan as todos
 
-For fan-out and orchestrator-worker, one todo per task:
+Fan-out and orchestrator-worker: one todo per task.
 
-- `subject`: the required outcome.
+- `subject`: the promised outcome: branch ready, car landed, or deployed. Complete only on that outcome. Worker exit, passing check, reviewer done, car received and car landed are distinct facts.
 - `owner`: the subagent's name, or `self`.
-- `description`: the app, the worktree branch for a parallel writer, the anchor and who exercises it, and the exact artifact path a dependent will read.
-- `blockedBy`: the tasks whose output or landed change this one needs; the rest run in parallel, on an unattended device within its capacity budget. Serialize only on a real dependency or shared files.
-- `graph`: a graph name from section 1, exactly.
-- `metadata`: `{ "anchor": "...", "checkpoint": "own" | "<checkpoint todo id>", "points": <n> }`: its weight against the budget, as the boss or project weighs it (default 1; 0.25 for a light, API-bound worker).
+- `description`: app, parallel writer's worktree branch, anchor and tester, exact artifact path for dependents.
+- `blockedBy`: tasks supplying required output or landed changes. Run the rest within the unattended capacity budget. Serialize only on a real dependency or shared files.
+- `graph`: exact section 1 name.
+- `anchor`: the check. `points`: budget weight (boss or project rule; default 1, API-bound 0.25). `metadata.checkpoint`: `own` or checkpoint todo ID.
+
+```json
+{"subject":"Parser branch ready","anchor":"npm test","points":1,"metadata":{"checkpoint":"own"}}
+```
 - Defer: `metadata.until` (ISO) or `metadata.waitsOn` (person). Your monitor, loop, or `boss_watch` (until its first change) prevents stale notices.
 
 ## 3. Name the anchors
 
-Use the lightest check that reaches the change and can fail before it:
+Choose the lightest check that fails before the change:
 
 - **testing** (code): smallest red-first test. Run repo-wide suites, lint and type checks once at the shared checkpoint or before merge.<!-- integration --> In an `integration` app, see below.<!-- /integration -->
 - **pseudo-human**: operate the real interface; capture screenshots and measurements.
@@ -37,7 +41,7 @@ Tasks with one anchor share one checkpoint todo, `blockedBy` all contributors; w
 For `integration`, follow `integrating`'s Principle: before handoff clear P0/P1 review, test your change and run the project skill's `Light checks`. `Full gates` run once, by the integrator, on the integrated pre-dev head. Before sending the slip, run `integration.accept` on your branch per `## Acceptance`, get the boss's nod, write absolute paths in `accept:` and `evidence`, and use the main prompt's `train check`: `--accept <file> --app-accept <integration.accept> --slip <slip>` (`--accept none` for empty `integration.accept`); a `human` anchor is this acceptance, not the train's.
 
 <!-- /integration -->
-After a passing anchor, get one fresh-context reviewer for shared contracts, authorization or permission data, or migrations. Otherwise review your diff against the brief.
+After the anchor passes, follow anchorloop's Review rule: one fresh-context reviewer for shared contracts, authorization or permission data, migrations, security, or work carried by two or more workers. Otherwise review your diff against the brief.
 
 ## 4. Start
 

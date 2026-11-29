@@ -69,7 +69,7 @@ test("integration: main.md keeps the base rule and the slip's route; the slip's 
 	assert.equal(withMoment({ text: "Sent." }, "port 5432 for 1 h", "shared").text, "Sent.", "a plain heads-up gets no note");
 	assert.equal(withNext("received", "received: your car T-1 (aaaaaaaaaaaa) rides train 1106m; it departs next"), "received: your car T-1 (aaaaaaaaaaaa) rides train 1106m; it departs next. Its task has not landed yet: wait for the landed notice.");
 	assert.equal(withNext("returned", "returned: your car T-1 (aaaaaaaaaaaa): no accept."), "returned: your car T-1 (aaaaaaaaaaaa): no accept. Rework the car, then send a new car slip.");
-	assert.equal(withNext("landed", "landed in 1.2.0, your commit is abc"), "landed in 1.2.0, your commit is abc. Its task has landed: complete its todo.");
+	assert.equal(withNext("landed", "landed in 1.2.0, your commit is abc"), "landed in 1.2.0, your commit is abc. The car landed. Complete a car-landed todo; a deployment todo still needs deployment evidence.");
 	assert.equal(withNext("dropped", "dropped from train 1106m round 1: red; evidence /e"), "dropped from train 1106m round 1: red; evidence /e");
 	// A slip that reaches a main with integration off: the main is told once how to answer, since an outbox message cannot answer an ask.
 	const handlers: ((e: unknown, ctx: unknown) => void)[] = [], sent: unknown[][] = [];

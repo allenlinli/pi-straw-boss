@@ -33,7 +33,7 @@ export const NOTICE_NEXT: Record<CarState, string> = {
 	received: "Its task has not landed yet: wait for the landed notice.",
 	returned: "Rework the car, then send a new car slip.",
 	dropped: "",
-	landed: "Its task has landed: complete its todo.",
+	landed: "The car landed. Complete a car-landed todo; a deployment todo still needs deployment evidence.",
 };
 /** A car notice line with its next step, as the coordinator is sent it. */
 export const withNext = (state: CarState, line: string): string => (NOTICE_NEXT[state] ? `${line.replace(/[\s.]+$/, "")}. ${NOTICE_NEXT[state]}` : line);

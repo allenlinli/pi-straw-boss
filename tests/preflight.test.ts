@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { anchorProblem, createPreflight, preflightOf } from "../src/preflight.ts";
 
@@ -10,6 +11,21 @@ type Task = { id: number; subject?: string; status?: string; uid?: string; ancho
 const snapshot = (tasks: Task[]) => ({ v: 1, nextId: Math.max(0, ...tasks.map((t) => t.id)) + 1, tasks: tasks.map((t) => ({ subject: `t${t.id}`, status: "pending", ...t })) });
 const entry = (tasks: Task[]) => ({ type: "custom", customType: "todo/v1", data: snapshot(tasks) });
 const local = (id: number) => `0a1b2c3d#${id}`;
+
+test("the planning example binds a top-level anchor and points", () => {
+	const plan = readFileSync(new URL("../prompts/planning.md", import.meta.url), "utf8");
+	const example = plan.match(/```json\n([^`]+)\n```/);
+	assert.ok(example, "planning.md has a runnable todo example");
+	const task = JSON.parse(example[1]!);
+	assert.equal(typeof task.anchor, "string");
+	assert.equal(typeof task.points, "number");
+	assert.deepEqual(preflightOf(snapshot([{ ...task, id: 1 }]), local(1), SESSION), { warnings: [] });
+});
+
+test("a legacy metadata anchor passes preflight", () => {
+	const task = { id: 1, metadata: { anchor: "npm test" } };
+	assert.deepEqual(preflightOf(snapshot([task]), local(1), SESSION), { warnings: [] });
+});
 
 test("an anchor is missing, vague, or a runnable check: a command or a concrete observable", () => {
 	for (const a of [undefined, "", "   "]) assert.equal(anchorProblem(a), "missing", JSON.stringify(a));

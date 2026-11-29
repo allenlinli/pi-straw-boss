@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHeadlessKit } from "../src/server/kit.ts";
 import { type Channel, type Config, REGISTER } from "../src/state.ts";
-import { StubClient } from "./intercom-fakes.ts";
-import { until } from "./fakes.ts";
+import { FakeClient, StubClient } from "./intercom-fakes.ts";
+import { FakeBroker, FakeHerdr, until } from "./fakes.ts";
 
 const OUTBOX = "intercom:outbox-request", RESULT = "intercom:outbox-result";
 const NS = "straw-boss/tab/7762";
@@ -218,4 +218,17 @@ test("a confirmed send with no receipt counts only for a target whose endpoint e
 	await until(() => results.length === 1, "the result");
 	assert.deepEqual([results[0]?.status, results[0]?.code], ["failed", "unconfirmed"]);
 	assert.match(String(results[0]?.detail), /^Session integ-1 sent no receipt, and no endpoint epoch shows it is the same live session after the send/);
+});
+
+test("the test broker's client hears a receipt only from the client that took the message: a peer that takes no messages sends none (FWD-F007)", async () => {
+	const broker = new FakeBroker(new FakeHerdr()), a = new FakeClient(broker, "wA:p1"), b = new FakeClient(broker, "wA:p2");
+	await a.connect({ name: "a" } as never, "a-1");
+	await b.connect({ name: "b" } as never, "b-1");
+	broker.connect({ id: "raw-1", name: "raw", pane: "wA:p3", regs: new Map() });
+	const heard: [unknown, unknown][] = [];
+	a.onBrokerMessage((m) => void (m.type === "message_receipt" && heard.push([(m.from as { id: string }).id, (m.receipt as { messageId: string }).messageId])));
+	assert.equal((await a.send("raw-1", { text: "x", messageId: "to-raw" })).delivered, true);
+	assert.equal((await a.send("b-1", { text: "y", messageId: "to-b" })).delivered, true);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(heard, [["b-1", "to-b"]]);
 });

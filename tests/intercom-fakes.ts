@@ -84,7 +84,9 @@ export class FakeClient extends EventEmitter implements IntercomLike {
 	constructor(broker: FakeBroker, pane: string) {
 		super();
 		this.broker = broker;
-		this.peer = { id: "", name: "", pane, regs: new Map(), receive: (from, text, id) => void this.emit("message", from, { id, content: { text } }) };
+		// The receiving client confirms what it took, as a pi-intercom 0.19 session does: the broker passes its receipt on to the sender (`message_receipt` from the receiver), which confirmsend.ts reads.
+		const receipt = (to: string, messageId: string) => setImmediate(() => this.broker.sessions.get(to)?.tap?.({ type: "message_receipt", from: { id: this.peer.id, name: this.peer.name }, receipt: { messageId, status: "receiver_received", timestamp: Date.now() } }));
+		this.peer = { id: "", name: "", pane, regs: new Map(), receive: (from, text, id) => (this.emit("message", from, { id, content: { text } }), receipt(from.id, id)), tap: (message) => this.broker_(message) };
 	}
 	isConnected = () => this.connected;
 	/** A broker older than the extension bus answers no `extension-bus-v1`. */
@@ -121,10 +123,7 @@ export class FakeClient extends EventEmitter implements IntercomLike {
 		if (!target) return { id: options.messageId ?? "m", delivered: false, reason: `Session ${to} is not connected` };
 		this.broker.delivered.push({ from: this.peer.id, to, message: options.text, tokens: "" });
 		target.receive?.({ id: this.peer.id, name: this.peer.name }, options.text, options.messageId ?? "m");
-		// The receiver's receipt, which pi-intercom 0.19's broker passes on to the sender right after `delivered` (confirmsend.ts reads it).
-		const id = options.messageId ?? "m";
-		setImmediate(() => this.broker_({ type: "message_receipt", from: { id: to }, receipt: { messageId: id, status: "receiver_received", timestamp: Date.now() } }));
-		return { id, delivered: true };
+		return { id: options.messageId ?? "m", delivered: true };
 	}
 	updatePresence(updates: { name?: string }) {
 		if (updates.name !== undefined) this.peer.name = updates.name;

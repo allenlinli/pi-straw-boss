@@ -164,7 +164,9 @@ test("F002: a forward to several towers that reached only some is no forward; th
 	const sent = await next.tool("tower_send", { message: "the slip", forward: next.events[0]!.id }, next.events[0]!.id);
 	assert.equal(sent.ok, true, JSON.stringify(sent));
 	const toBeta = towerClient().sent.filter((m) => m.to === "sb-tower-wb" && fieldsOf(m.text)?.fwd === run.events[0]!.id).map((m) => fieldsOf(m.text)?.dlv);
-	assert.deepEqual(toBeta, [run.events[0]!.id, run.events[0]!.id], "Beta is sent it again under the same delivery id, which its dedupe keeps once (docs/specs/2026-11-29-tower-delivery.md, I4)");
+	assert.equal(toBeta.length, 2);
+	assert.deepEqual(toBeta, [toBeta[0], toBeta[0]], "Beta is sent it again under the same delivery id, which its dedupe keeps once (docs/specs/2026-11-29-tower-delivery.md, I4)");
+	assert.match(String(toBeta[0]), /^[0-9a-f]{16}$/);
 	assert.ok(slipsTo("sb-tower-wc") > tried, "the rest is");
 	assert.equal((await next.done("- forwarded MP-5924 to Beta and Gamma")).ok, true);
 });
@@ -368,7 +370,8 @@ test("F002: Deliver again is open while the parked event's old call may still de
 	gate.open();
 	assert.equal((await old).ok, true);
 	assert.equal(toBeta(), 2, "sent twice");
-	assert.deepEqual(client.sent.filter((m) => m.to === "sb-tower-wb" && fieldsOf(m.text)?.fwd === slip).map((m) => fieldsOf(m.text)?.dlv), [slip, slip]);
+	const ids = client.sent.filter((m) => m.to === "sb-tower-wb" && fieldsOf(m.text)?.fwd === slip).map((m) => fieldsOf(m.text)?.dlv);
+	assert.deepEqual(ids, [ids[0], ids[0]], "one delivery id: the same slip's forward to the same tower");
 	assert.equal([...readQueue(r.world.slot, "wB"), ...readQueue(r.world.slot, "wB", true)].filter((e) => fieldsOf(e.text)?.fwd === slip).length, 1, "Beta's tower keeps one copy");
 });
 

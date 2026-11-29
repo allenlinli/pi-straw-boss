@@ -22,6 +22,7 @@ import { waitOwner, waitWhat } from "../link/kinds.ts";
 import type { LinkWaits } from "./linkwaits.ts";
 import { markDelivered, markHandled, type Took, type WaitEvent } from "./runevents.ts";
 import { sendStanding } from "./standingsend.ts";
+import { deliveryId } from "./towerseen.ts";
 
 // The tower tools a run calls (docs/specs/2026-10-26-sb-backend.md, Tower tools in a run). In a run each tool is a thin client of the server: the run's extension sends `run-tool { token, tool, args }`,
 // and the server does the work as the workspace's tower identity (its reach, its opener, its control channel, the link holder), so the header of everything a run sends names the identity and replies
@@ -119,8 +120,8 @@ export interface ToolHost {
 	took?(id: unknown): Took | undefined;
 	/** The older copies of a car slip this run took, which a forward of it settles too (runevents.ts `copiesOf`). */
 	copiesOf?(id: string): string[];
-	/** The delivery id a send that settles these events carries: the first one the run took and has not settled yet, else none (runs.ts `deliveryOf`, docs/specs/2026-11-29-tower-delivery.md (b)). */
-	deliveryOf?(ids: readonly string[]): string | undefined;
+	/** The delivery id of one send that settles these events: the first one the run took, with what the send is (`send`: its tool, target and text), else none (runs.ts `deliveryOf`, docs/specs/2026-11-29-tower-delivery.md (b)). */
+	deliveryOf?(ids: readonly string[], send: string): string | undefined;
 	/** The events this run took from the head identity whose header carries the ask `ask` (runevents.ts `headEvents`): an answer to it settles them. */
 	headEvents?(ask: string): string[];
 	/** The mains and trains of this workspace with a role record, classified (revive.ts `gatherDead`), and the revive of one (opener.ts `revive`): a local run's only (docs/specs/2026-11-23-tower-revive.md §4). */
@@ -218,6 +219,8 @@ const sentTo = (details: unknown): string[] => ((details as { results?: { id: st
 const forwarded = (host: ToolHost, f: { fwd: string; from: string; to: string[]; text: string }) => void (f.to.length && (markDelivered(host.who.id, f.fwd), host.noteForward?.(f)));
 /** What an act settles: the event its turn began with, when the run took it and it is no car slip or waits-on call (only what names one settles it). */
 export const turnAct = (host: Pick<ToolHost, "took">, extra: CallExtra): string[] => ((t) => (t && !t.slip && !t.wait ? [t.id] : []))(host.took?.(extra.turn));
+/** What one send is, for its delivery id (runs.ts `deliveryOf`): its tool, its target, and its text. Two sends that differ in any have two ids; a retry of the same send has the same (MIDRUN4-F010). */
+export const sendOf = (tool: string, target: string, text: string) => `${tool}\n${target}\n${text}`;
 /** What a delivered forward of a car slip settles: its event, and the older copies of it the run took. */
 const slipSettles = (host: ToolHost, fwd: string): string[] => [fwd, ...(host.copiesOf?.(fwd) ?? [])];
 
@@ -441,7 +444,7 @@ async function openIntegrator(host: ToolHost, args: Record<string, unknown>, ext
 	const opened = await askOpener(host, slip, ally), named = opened.integrator ?? project ?? "";
 	// The route tables are the second witness that the main found is no device's (the first is its pane token, integrator.ts): a peer's main takes no project's slips, whatever name and kind it carries, in whichever workspace it was opened.
 	if ((host.openedAnywhere ?? host.openedFor)?.(opened.main) !== undefined) throw new Error(`The main that answers as the integrator of project ${named} (session ${opened.main}) was opened for a teammate's device, so no slip goes to it; a project's integrator is this computer's own. The boss closes it or renames it.`);
-	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...stamped, dlv: stamped.fwd }, true);
+	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...stamped, dlv: deliveryId(stamped.fwd, sendOf("tower_reply", opened.main, body)) }, true);
 	if (result.status !== "sent") throw new Error(`The integrator of project ${named} (session ${opened.main}) ${opened.repeated ? "runs" : "was opened"} but did not take the slip: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 	forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [opened.main], text: body });
 	const text = `${opened.repeated ? `The integrator of project ${named} already runs (session ${opened.main}); nothing opened.` : `Opened tab ${opened.tab} with the integrator of project ${named} (session ${opened.main}), this tower's own main.`} The slip of ${clean(event.from.name ?? event.from.id, 40)} was forwarded to it as it came, stamped with its sender. The sb server tells the sender what becomes of the car; relay nothing back.`;
@@ -548,7 +551,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			return json({ ...(await readBoard({ dir: host.boardDir, now: host.now(), net: await reach.read(), link, scope, workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) })), towers: await reach.status() });
 		}
 		case "call_tower": {
-			const would = turnAct(host, extra), dlv = host.deliveryOf?.(would);
+			const would = turnAct(host, extra), dlv = host.deliveryOf?.(would, sendOf("call_tower", opt(args, "workspace") ?? "", str(args, "message")));
 			const done = await reach.callTower(str(args, "message"), opt(args, "workspace"), args.reply !== false, opt(args, "why"), dlv ? { dlv } : {});
 			if (args.reply !== false) host.expect(String((done.details as { towerId: string }).towerId), host.label, str(args, "message"));
 			return { ...done, settles: would };
@@ -562,7 +565,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const stamped = await forwardOf(host, args), message = stamped?.body ?? str(args, "message");
 			// What the send settles is known before it goes, and it goes under the delivery id of that event: a forward to several sessions that reached only some is sent to all of them again by the next try, and a session
 			// that had it keeps one copy (docs/specs/2026-11-29-tower-delivery.md, (b)).
-			const would = stamped ? slipSettles(host, stamped.fwd) : turnAct(host, extra), dlv = stamped ? stamped.fwd : host.deliveryOf?.(would);
+			const would = stamped ? slipSettles(host, stamped.fwd) : turnAct(host, extra), send = sendOf("tower_send", opt(args, "workspace") ?? "*", message), dlv = stamped ? deliveryId(stamped.fwd, send) : host.deliveryOf?.(would, send);
 			const done = await reach.towerSend(message, opt(args, "workspace"), args.reply === true, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) });
 			// A send to every tower that finds none answers "Broadcast to 0 session(s)": for a forward that is no forward (FWD-F001).
 			if (stamped && !sentTo(done.details).length) throw new Error(`forward ${stamped.fwd} reached no session: nothing was forwarded, since no other workspace has a tower or a joined session to hear it. Forward the slip with boss_open_main {role: "integrator"}, or name the workspace whose tower takes it`);
@@ -602,7 +605,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const stamped = await forwardOf(host, args, target.id), sent = stamped?.body ?? message;
 			// What the reply settles, known before it goes: the event it names, else its turn's (a waits-on call only for its raiser); it goes under that event's delivery id (docs/specs/2026-11-29-tower-delivery.md, (b), (d)).
 			const answers = answering ?? ((t) => (t && !t.slip && (!t.wait || t.from === target.id) ? t : undefined))(host.took?.(extra.turn));
-			const settles = stamped ? slipSettles(host, stamped.fwd) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], dlv = stamped ? stamped.fwd : host.deliveryOf?.(settles);
+			const settles = stamped ? slipSettles(host, stamped.fwd) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent), dlv = stamped ? deliveryId(stamped.fwd, send) : host.deliveryOf?.(settles, send);
 			// A forward, and a reply that settles a slip, count only when the target itself took them (confirmsend.ts).
 			const result = await reach.post(target.id, sent, "tower_reply", "session", args.reply === true, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) }, stamped !== undefined || answered !== undefined);
 			if (result.status !== "sent") throw new Error(`${shown} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
@@ -708,7 +711,7 @@ async function answerHead(host: ToolHost, args: Record<string, unknown>): Promis
 	if (!id || !/^H\d{1,6}$/.test(id)) throw new Error("head needs inReplyTo, the ask id (H12) of the head tower's message you answer");
 	if (opt(args, "device") !== undefined || opt(args, "for") !== undefined) throw new Error("An answer to the head tower goes to the head tower alone: leave device and for out");
 	if (!host.headAsked?.(id)) throw new Error(`The head tower has no open ask ${id} to this workspace, so there is nothing to answer`);
-	const settles = host.headEvents?.(id) ?? [], dlv = host.deliveryOf?.(settles);
+	const settles = host.headEvents?.(id) ?? [], dlv = host.deliveryOf?.(settles, sendOf("head", id, message));
 	const sent = await host.reach.answerHead(message, id, dlv);
 	if (sent.status !== "sent") throw new Error(`The head tower did not take the answer: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
 	return { text: `Sent to the head tower as the answer to ${id}.`, details: { to: "head", ask: id, status: sent.status }, settles };

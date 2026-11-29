@@ -1,5 +1,5 @@
 import type { Requester } from "../autostate.ts";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, resolve, sep } from "node:path";
 import { fieldsOf } from "../header.ts";
@@ -14,6 +14,7 @@ import { type BossPointer, type ConversationInfo, readPointer, resumable, sessio
 import { herdrCode } from "./herdrcode.ts";
 import { createAllyLedger, lower, readDelivery } from "./allyledger.ts";
 import { createRunProcs } from "./runprocs.ts";
+import { deliveryId } from "./towerseen.ts";
 import { allyPaneGate, proofGate } from "./typegate.ts";
 import { nestedShells, programName, programProcs } from "./standing.ts";
 import { retryGate, runEndGate, tableGate } from "./typegate.ts";
@@ -1752,12 +1753,12 @@ export function createRuns(o: RunsOptions) {
 		pokeAllies: (identity: string) => { for (const s of services.values()) if (s.ref.record().id === identity) pokeAlly(s); },
 		claim, trust, paneRole, poll, taken, acted, callStarted, callEnded, done, present, release: releaseRun,
 		/**
-		 * The delivery id of a send that settles `ids` (docs/specs/2026-11-29-tower-delivery.md, (b)): the first of them the run took and has not settled yet, so a second answer in the same run is a new message and every try of the
-		 * same delivery, by this run or the next, after a park or a restart, carries the same id. A local event's id is 16 hex already; an ally message's is hashed to that.
+		 * The delivery id of one send that settles `ids` (docs/specs/2026-11-29-tower-delivery.md, (b)): the first of them the run took, with what the send is (`send`: its tool, its target, its text), so two sends of one event with
+		 * other text each have an id of their own (MIDRUN4-F010) and every try of the same send, by this run or the next, after a park or a restart, carries the same id. A send that settles nothing the run took carries none.
 		 */
-		deliveryOf(run: string, ids: readonly string[]): string | undefined {
-			const a = liveById(run) ?? heldRuns.get(run), settled = a ? settledOf(a.rec) : new Set<string>(), id = a && ids.find((x) => a.rec.events.includes(x) && !settled.has(x));
-			return id === undefined ? undefined : /^[0-9a-f]{16}$/.test(id) ? id : createHash("sha256").update(id).digest("hex").slice(0, 16);
+		deliveryOf(run: string, ids: readonly string[], send: string): string | undefined {
+			const a = liveById(run) ?? heldRuns.get(run), id = a && ids.find((x) => a.rec.events.includes(x));
+			return id === undefined ? undefined : deliveryId(id, send);
 		},
 		/** The ids of the events (an ally run's messages) a run took: a live one, or one held for a call under way (`callEnded`). */
 		takenIds: (run: string): readonly string[] => (liveById(run) ?? heldRuns.get(run))?.rec.events ?? [],

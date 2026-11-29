@@ -61,7 +61,7 @@ export async function headIntake(d: HeadIntakeDeps, client: IntercomLike, from: 
 	const verdict = headGate({ text, senderWorkspace: sender, isOpen: (workspace, id) => asked(d.slot, d.now(), workspace, id) });
 	if (!verdict.ok) return refuseHead(client, from, message, d.log, d.now);
 	try {
-		const seen = d.seen(), kept = seen.check(from.id, message.id, text);
+		const seen = d.seen(), checked = seen.check(from.id, message.id, text), kept = checked === "reused" ? (d.log.line("tower-dlv-reused", { workspace: d.record().workspace, from: from.id, why: "a delivery id it has, with other text: queued as new" }), "new" as const) : checked;
 		if (kept === "conflict") return d.log.line("tower-dropped", { workspace: d.record().workspace, from: from.id, why: "the same message id with other content" });
 		if (kept === "new") {
 			const written = appendEvent(d.slot, d.record(), { kind: "intercom", from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, text, at: new Date(d.now()).toISOString(), messageId: message.id });

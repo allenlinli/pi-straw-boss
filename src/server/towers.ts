@@ -450,7 +450,7 @@ export function createTowers(o: TowersOptions): Towers {
 			// Written to disk with a flush, then receipted, then remembered (towerseen.ts). The receipt `queued` goes only after the flush: the broker waits for it, and a sender whose message is not
 			// confirmed retries it, which the dedupe makes safe. No text reaches the log.
 			try {
-				const seen = (l.seen ??= openSeen(slot, l.record.workspace, now)), verdict = seen.check(from.id, message.id, message.content.text);
+				const seen = (l.seen ??= openSeen(slot, l.record.workspace, now)), checked = seen.check(from.id, message.id, message.content.text), verdict = checked === "reused" ? (log.line("tower-dlv-reused", { workspace: l.record.workspace, from: from.id, why: "a delivery id it has, with other text: queued as new" }), "new" as const) : checked;
 				if (verdict === "conflict") return log.line("tower-dropped", { workspace: l.record.workspace, from: from.id, why: "the same message id with other content" });
 				const ws = l.record.workspace, route = verdict === "new" ? routeOf(slot, ws, from.id, now()) : undefined, local = route && readExpects(slot, ws, now()).find((e) => e.to === from.id);
 				if (route?.kind === "opened" && raisedWait(message.content.text)) {
@@ -1266,7 +1266,7 @@ export function createTowers(o: TowersOptions): Towers {
 			allowRequest: (q: { toolCallId: string; lines: string[] }) => (!o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(o.allows.takeRunRequest({ run: who.id, ...q })) : o.allows.takeRequest({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
 			asks: o.asks ?? { open: () => { throw new Error("this server keeps no asks"); } },
 			forwardEvent: ev.forwardEvent, waitEvents: ev.waitEvents, allyMessages: () => runs.allyMessages(request.token), askedIn: (ask: string) => runs.askedIn(request.token, ask), ...(o.waits ? { waits: o.waits } : {}),
-			took: ev.took, copiesOf: ev.copiesOf, headEvents: ev.headEvents, deliveryOf: (ids: readonly string[]) => runs.deliveryOf(who.id, ids),
+			took: ev.took, copiesOf: ev.copiesOf, headEvents: ev.headEvents, deliveryOf: (ids: readonly string[], send: string) => runs.deliveryOf(who.id, ids, send),
 			// A reply that settles a blocked call_tower this run took, while auto mode is on, is listed for the return list with the basis it names (autotower.ts `basisOf`) or `none`.
 			decided: (to: string, gist: string, basis: unknown) => {
 				if (!o.auto?.view().on) return;

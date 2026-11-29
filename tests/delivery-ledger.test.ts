@@ -64,6 +64,8 @@ test("F002 (I4): a forward whose outcome a restart left unknown goes again under
 	};
 	void run.tool("tower_send", { workspace: "wB", forward: slip, message: "the slip" }, slip).catch(() => undefined);
 	await until(() => hung === 1 && atBeta(slip) === 1, "Beta to hold the slip while the forward's answer is lost");
+	const first = fieldsOf(towerClient().sent.find((m) => m.to === "sb-tower-wb" && fieldsOf(m.text)?.fwd === slip)!.text)?.dlv;
+	assert.match(String(first), /^[0-9a-f]{16}$/);
 	assert.equal((await ask(s, { cmd: "run-release", token: run.token, reason: "new" })).ok, true);
 	clock.advance(120_001);
 	await until(() => readQueue(r.world.slot, "wA", true).some((e) => e.id === slip), "the slip parked past the grace");
@@ -75,7 +77,7 @@ test("F002 (I4): a forward whose outcome a restart left unknown goes again under
 	assert.deepEqual(next.events.map((e) => e.id), [slip]);
 	const again = await next.tool("tower_send", { workspace: "wB", forward: slip, message: "the slip" }, slip);
 	assert.equal(again.ok, true, JSON.stringify(again));
-	assert.equal(fieldsOf(towerClient().sent.filter((m) => m.to === "sb-tower-wb").at(-1)!.text)?.dlv, slip, "the same delivery id: the slip's event");
+	assert.equal(fieldsOf(towerClient().sent.filter((m) => m.to === "sb-tower-wb").at(-1)!.text)?.dlv, first, "the same delivery id: the same slip's forward to the same tower");
 	assert.equal(atBeta(slip), 1, "Beta's tower dropped the second copy");
 	assert.deepEqual(readRun(r.world.slot, "wA", next.id)!.acted, [slip]);
 });
@@ -177,4 +179,41 @@ test("MIDRUN4-F003 (I6): a tower_send that names both a device and a forward is 
 	}
 	assert.deepEqual(r.world.linkCalls.filter((c) => c.body.op === "send"), [], "nothing went over the link");
 	assert.deepEqual(readRun(r.world.slot, "wA", run.id)!.acted, [], "no event settled, the turn's least of all");
+});
+
+test("MIDRUN4-F010 (I4): two sends of one turn with different text to the same tower each get a delivery id of their own, and Beta's tower queues both; the same send again keeps its id", async () => {
+	const s = await started();
+	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wB" })).ok, true);
+	r.world.sessions.push({ id: "sb-tower-wb", name: "tower · Beta" } as never);
+	towerClient().incoming(COORD, { id: "m1", content: { text: `${COORD.name}: is the FE2 cut done?` } } as never);
+	const run = await claimed(s, 1), turn = run.events[0]!.id;
+	// The two sends are under way together: each is held until the other has begun, as two calls of one turn that the model made at once.
+	const client = pipeToBeta(), send = client.send.bind(client);
+	let entered = 0, open!: () => void;
+	const both = new Promise<void>((resolve) => (open = resolve));
+	client.send = async (to, options) => {
+		if (to === "sb-tower-wb" && ++entered === 2) open();
+		if (to === "sb-tower-wb" && entered <= 2) await both;
+		return send(to, options);
+	};
+	const sent = await Promise.all(["FE2 is cut", "and v8.19.0 is tagged"].map((message) => run.tool("tower_send", { workspace: "wB", message }, turn)));
+	assert.deepEqual(sent.map((x) => x.ok), [true, true], JSON.stringify(sent));
+	const beta = () => [...readQueue(r.world.slot, "wB")].map((e) => e.text.slice(e.text.indexOf("] ") + 2)).sort();
+	assert.deepEqual(beta(), ["FE2 is cut", "and v8.19.0 is tagged"], "both reached Beta's queue");
+	const ids = towerClient().sent.filter((m) => m.to === "sb-tower-wb").map((m) => fieldsOf(m.text)?.dlv);
+	assert.equal(new Set(ids).size, 2, `two delivery ids: ${ids.join(", ")}`);
+	assert.equal((await run.tool("tower_send", { workspace: "wB", message: "FE2 is cut" }, turn)).ok, true);
+	assert.equal(fieldsOf(towerClient().sent.filter((m) => m.to === "sb-tower-wb").at(-1)!.text)?.dlv, ids[0], "the same send again: the same delivery id");
+	assert.deepEqual(beta(), ["FE2 is cut", "and v8.19.0 is tagged"], "and Beta's tower keeps one copy of it");
+});
+
+test("MIDRUN4-F010: a tower that gets the same delivery id from one sender with other text queues it as new, and drops the same text again", async () => {
+	const s = await started();
+	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wB" })).ok, true);
+	await until(() => r.world.client("sb-tower-wb"), "Beta's tower to register");
+	const old = { id: "sb-tower-wx", name: "tower · an older build" }, dlv = "0123456789abcdef";
+	const line = (text: string) => stamp({ from: { id: old.id, name: old.name, role: "tower" }, kind: "tower_send", scope: "tower", to: [{ id: "sb-tower-wb", name: "Beta", role: "tower" }], reply: false, dlv }, text);
+	for (const [id, text] of [["o1", "FE2 is cut"], ["o2", "and v8.19.0 is tagged"], ["o3", "and v8.19.0 is tagged"]] as const) r.world.client("sb-tower-wb")!.incoming(old as never, { id, content: { text: line(text) } } as never);
+	await until(() => readQueue(r.world.slot, "wB").length >= 2, "both texts queued");
+	assert.deepEqual(readQueue(r.world.slot, "wB").map((e) => e.messageId), ["o1", "o2"]);
 });

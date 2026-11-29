@@ -113,6 +113,8 @@ export interface ToolHost {
 	waits?: Pick<LinkWaits, "sent" | "escalate" | "handleOf" | "newId">;
 	/** An ally run's own messages from its device, with the ask each carries (runs.ts `allyMessages`). */
 	allyMessages?(): { id: string; text: string; ask?: string; expects?: boolean }[];
+	/** An ally run: the ids of the messages it took that carry the ask `ask` (runs.ts `askedIn`), which a send with that `inReplyTo` answers and so settles. */
+	askedIn?(ask: string): string[];
 	/** An event this run took, by its id (runevents.ts `took`): what a call that names one, or acts in the turn it began, settles. */
 	took?(id: unknown): Took | undefined;
 	/** The older copies of a car slip this run took, which a forward of it settles too (runevents.ts `copiesOf`). */
@@ -438,6 +440,8 @@ async function openIntegrator(host: ToolHost, args: Record<string, unknown>, ext
 async function towerSendDevice(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, forced?: string, ally = false): Promise<ToolResult> {
 	const message = str(args, "message"), inReplyTo = opt(args, "inReplyTo"), forWho = opt(args, "for");
 	if (inReplyTo !== undefined && (!ally || !(host.who.asks ?? []).includes(inReplyTo))) throw new Error("inReplyTo has to be the ask id of one of this run's messages (see its brief)");
+	// A send that names the ask it answers settles the messages that carry that ask, whichever message its turn began with (MIDRUN-F003); read now, while the run that took them is the call's.
+	const answers = inReplyTo === undefined ? undefined : (host.askedIn?.(inReplyTo) ?? []);
 	if (forWho !== undefined && ally) throw new Error("An ally run asks for no main");
 	if (args.standing !== undefined) return { ...(await standingSend(host, args, forced, ally)), settles: turnAct(host, extra) };
 	// An ask for a main expects a reply: `for` or `waitsOn` with reply left out sends one (BMWR-F009); only `reply: false` is refused.
@@ -464,7 +468,7 @@ async function towerSendDevice(host: ToolHost, args: Record<string, unknown>, ex
 	const answer = await host.link({ op: "send", device, text: message, reply, ...(opt(args, "workspace") ? { workspace: opt(args, "workspace") } : {}), ...(ask ? { awaitsReply: ask } : {}), ...(inReplyTo ? { inReplyTo } : {}), ...(wait ? { wait } : {}) });
 	if (!answer.ok) throw new Error(String(answer.error));
 	const details = (answer.details ?? {}) as { team?: string; device?: string; id?: string; asked?: boolean; waited?: boolean };
-	let text = String(answer.text), settles = event ? [] : turnAct(host, extra);
+	let text = String(answer.text), settles = event ? [] : (answers ?? turnAct(host, extra));
 	if (event && wait && target?.ok && details.team) {
 		const id = host.waits!.sent(host.who.workspace, { wait: wait.id, ...(ask && details.asked ? { ask } : {}), ...(details.id ? { envelope: details.id } : {}), device: String(target.id), team: details.team, label: String(target.label), short: String(target.short), raiser: main!, owner: wait.owner, what: wait.what, event: event.id, plain: details.waited !== true });
 		markHandled(host.who.id, event.id);

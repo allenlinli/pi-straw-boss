@@ -2148,6 +2148,13 @@ export function createRuns(o: RunsOptions) {
 			return itemsOf(a, true).flatMap((i) => (i.local && took.has(i.id) ? [{ id: i.id, from: i.local, text: i.text }] : []));
 		},
 		/** The device's own messages an ally run took, oldest first, with the ask each carries and whether it expects a reply: `ally_escalate` (docs/specs/2026-11-21-box-mac-waits.md §3) keeps the text for `board_read`, the one ask it answers, and tells a notice from a wait (D12). */
+		/** The messages an ally run took that carry the ask `ask` (its device's, or a local session's answer to it): a send with that `inReplyTo` settles them (runtools.ts `towerSendDevice`). */
+		askedIn(token: unknown, ask: string): string[] {
+			const a = of(token);
+			if (!a || a.ended || a.rec.kind !== "ally") return [];
+			const took = new Set(a.rec.events);
+			return itemsOf(a, true).flatMap((i) => (took.has(i.id) && i.awaitsReply === ask ? [i.id] : []));
+		},
 		allyMessages(token: unknown): { id: string; text: string; ask?: string; expects?: boolean }[] {
 			const a = of(token);
 			if (!a || a.ended || a.rec.kind !== "ally") return [];

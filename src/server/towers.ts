@@ -1265,7 +1265,7 @@ export function createTowers(o: TowersOptions): Towers {
 			allow: (q: { toolCallId: string; tool: string; args: unknown }) => (!o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(o.allows.takeRun({ run: who.id, ...q })) : o.allows.take({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
 			allowRequest: (q: { toolCallId: string; lines: string[] }) => (!o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(o.allows.takeRunRequest({ run: who.id, ...q })) : o.allows.takeRequest({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
 			asks: o.asks ?? { open: () => { throw new Error("this server keeps no asks"); } },
-			forwardEvent: ev.forwardEvent, waitEvents: ev.waitEvents, allyMessages: () => runs.allyMessages(request.token), ...(o.waits ? { waits: o.waits } : {}),
+			forwardEvent: ev.forwardEvent, waitEvents: ev.waitEvents, allyMessages: () => runs.allyMessages(request.token), askedIn: (ask: string) => runs.askedIn(request.token, ask), ...(o.waits ? { waits: o.waits } : {}),
 			took: ev.took, copiesOf: ev.copiesOf, forwards: { of: (event: string) => confirmedOf(slot, ws, event, now()), add: (event: string, to: readonly string[]) => addConfirmed(slot, ws, event, to, now()) },
 			// A reply that settles a blocked call_tower this run took, while auto mode is on, is listed for the return list with the basis it names (autotower.ts `basisOf`) or `none`.
 			decided: (to: string, gist: string, basis: unknown) => {
@@ -1357,8 +1357,8 @@ export function createTowers(o: TowersOptions): Towers {
 			const done = await runTool(host, who.kind, name, args, extra);
 			// What a tower did in the turn the head's message started is noted on the head's ask (headasks.ts `noteToolCall`).
 			if (who.kind === "local" && isAct(name) && typeof request.turn === "string") noteToolCall(slot, now(), ws, readQueue(slot, ws).find((e) => e.id === request.turn), { name, args, details: done.details });
-			// What the call says it settled of the events the run took: the run's end hands none of it to another run (runtools.ts `ToolResult.settles`, runs.ts `finish`). A reply also answers its target's waits-on calls for the guard.
-			if (who.kind === "local" && name === "tower_reply" && typeof (done.details as { to?: unknown })?.to === "string") ev.replied((done.details as { to: string }).to);
+			// What the call says it settled of the events the run took: the run's end hands none of it to another run (runtools.ts `ToolResult.settles`, runs.ts `finish`). A reply answers, for the guard too, the waits-on calls it settled.
+			if (who.kind === "local" && name === "tower_reply") ev.replied(done.settles ?? []);
 			runs.acted(who.id, done.settles ?? []);
 			// An ask the run escalated is the wait router's to answer (BMWR-F006): the run's end sends no receipt for it.
 			if (peer && name === "ally_escalate" && typeof (done.details as { ask?: unknown })?.ask === "string") answered.add(who.id, (done.details as { ask: string }).ask);

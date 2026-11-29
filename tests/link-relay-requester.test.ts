@@ -279,7 +279,8 @@ test("tower_done is refused while the run took a waits-on event it neither forwa
 		assert.equal(refused.ok, false, `${how}: refused first`);
 		assert.match(String(refused.error), new RegExp(`Event ${event.id} \\(call_tower from docs-main\\) waits on device abcdef: forward it with tower_send`));
 		if (how === "forward") assert.equal((await send({ device: undefined, waitsOn: { event: event.id } })).ok, true);
-		else assert.equal((await ask(world, s, { cmd: "run-tool", token, tool: "tower_reply", args: { to: "main-1", message: "the Mac merges it; I told its tower" } })).ok, true);
+		// The reply goes in the turn the waits-on call began (the run's extension sends that event's id with each call): it answers that call, not every waits-on call of its raiser (MIDRUN-F003).
+		else assert.equal((await ask(world, s, { cmd: "run-tool", token, tool: "tower_reply", args: { to: "main-1", message: "the Mac merges it; I told its tower" }, turn: event.id })).ok, true);
 		const ended = await ask(world, s, { cmd: "run-done", token, note: "forwarded the box's wait" });
 		assert.equal(ended.ok, true, `${how}: ${JSON.stringify(ended)}`);
 	}

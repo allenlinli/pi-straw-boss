@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fieldsOf } from "../src/header.ts";
+import { fieldsOf, stamp } from "../src/header.ts";
 import { readRun, type RunRecord, writeRun } from "../src/server/towerrunstore.ts";
 import { readQueue, towerDir } from "../src/server/towerstore.ts";
 import { fakeClock } from "./fake-clock.ts";
@@ -374,4 +374,37 @@ test("F002: once the parked event's old call has failed, Deliver again hands it 
 	assert.equal((await ask(s, { cmd: "tower-deliver", workspace: "wA", id: slip })).ok, true);
 	const next = await claimed(s, 2);
 	assert.deepEqual(next.events.filter((e) => e.kind === "intercom").map((e) => e.id), [slip]);
+});
+
+test("F003: an ally run's tower_send with inReplyTo settles the message that carries that ask, not the one its turn began with", async () => {
+	const s = await started();
+	const A = "1".repeat(32), B = "2".repeat(32);
+	r.world.ally.add("x1", DEV, "first request", { awaitsReply: A });
+	r.world.ally.add("x2", DEV, "an unrelated second request", { awaitsReply: B });
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	const run = await claimed(s, 1);
+	assert.deepEqual(run.events.map((e) => e.id), ["x1", "x2"]);
+	r.world.linkAnswers.set("send", () => ({ ok: true, text: "Sent to the device.", details: {} }));
+	const sent = await run.tool("tower_send", { device: DEV, message: "the answer to the first", inReplyTo: A }, "x2");
+	assert.equal(sent.ok, true, JSON.stringify(sent));
+	assert.deepEqual(readRun(r.world.slot, "wA", run.id)!.acted, ["x1"]);
+	assert.equal((await ask(s, { cmd: "run-release", token: run.token, reason: "new" })).ok, true);
+	await until(() => r.world.ally.takenIds.includes("x1"), "the answered message to go");
+	assert.deepEqual(r.world.ally.takenIds, ["x1"]);
+	assert.deepEqual(r.world.ally.waiting("sb-tower-wa").map((x) => x.id), ["x2"]);
+});
+
+const waitsFrom = (what: string) => stamp({ from: { id: COORD.id, name: COORD.name, role: "main", workspace: "Alpha" }, kind: "call_tower", scope: "tower", to: [{ id: "sb-tower-wa", name: "tower", role: "tower", workspace: "Alpha" }], reply: true, why: "blocked", waitsOn: { short: "abcdef", owner: "work-on", what } }, `waits on the Mac: ${what}`);
+
+test("F003: a tower_reply to a raiser settles, for the tower_done guard too, the one waits-on call it answers, not every waits-on call of that raiser", async () => {
+	const s = await started();
+	towerClient().incoming(COORD, { id: "m1", content: { text: waitsFrom("merge !13") } } as never);
+	towerClient().incoming(COORD, { id: "m2", content: { text: waitsFrom("deploy v2") } } as never);
+	const run = await claimed(s, 1);
+	const [one, two] = run.events;
+	assert.equal((await run.tool("tower_reply", { to: COORD.id, message: "the Mac merges !13" }, one!.id)).ok, true);
+	assert.deepEqual(readRun(r.world.slot, "wA", run.id)!.acted, [one!.id]);
+	const held = await run.done("- answered work-on's waits");
+	assert.equal(held.ok, false, JSON.stringify(held));
+	assert.match(String(held.error), new RegExp(`^Event ${two!.id} \\(call_tower from work-on\\) waits on device abcdef`));
 });

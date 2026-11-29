@@ -1,5 +1,6 @@
-import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { checkText, clean, safeSession } from "./board.ts";
 import { lex } from "./procs/guard.ts";
@@ -141,19 +142,47 @@ export const revOf = (t: Topic | undefined) => (t ? (t.rev ?? 0) : -1);
 /** A topic that changed between the read and the write: its writer reads it again. */
 export class TopicConflict extends Error {}
 const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-/** `fn` under the file's lock (a folder made beside it): writers of one topic go one at a time; a lock left over 5 s by a writer that died is taken over. */
-function locked<T>(file: string, fn: () => T): T {
-	const lock = `${file}.lock`;
+/** Whether the process `pid` still runs (a signal 0 reaches it, or exists but is not ours to signal). */
+const alive = (pid: number) => {
+	try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+};
+interface LockOwner { pid: number; token: string }
+const ownerOf = (lock: string): LockOwner | undefined => {
+	try {
+		const o = JSON.parse(readFileSync(join(lock, "owner"), "utf8")) as LockOwner;
+		return Number.isSafeInteger(o.pid) && o.pid > 0 && typeof o.token === "string" ? o : undefined;
+	} catch { return undefined; }
+};
+/**
+ * `fn` under the file's lock: a folder beside it, made whole with its owner (pid and a token of this call) in one rename, so a lock is never seen without its owner. Writers of one topic go one at a time. A lock is
+ * taken over only when its owner process has exited (review F009), never for its age, since a live writer can be paused for longer than any timeout; and it is released only while it is still this call's.
+ */
+export function withTopicLock<T>(file: string, fn: () => T): T {
+	const lock = `${file}.lock`, token = randomUUID(), owner = JSON.stringify({ pid: process.pid, token } satisfies LockOwner);
 	for (let i = 0; ; i++) {
-		try { mkdirSync(lock); break; } catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-			try { if (Date.now() - statSync(lock).mtimeMs > 5000) rmSync(lock, { recursive: true, force: true }); } catch { /* gone meanwhile */ }
-			if (i >= 200) throw new Error(`The topic file ${basename(file)} stays locked; try again`);
-			pause(10);
+		const made = `${lock}.${token}.new`;
+		mkdirSync(made, { mode: 0o700 });
+		writeFileSync(join(made, "owner"), owner, { mode: 0o600 });
+		try { renameSync(made, lock); break; } catch (error) {
+			rmSync(made, { recursive: true, force: true });
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "EEXIST" && code !== "ENOTEMPTY") throw error;
 		}
+		const held = ownerOf(lock);
+		if (held && !alive(held.pid)) {
+			// Its owner exited: move it aside under a name of its own (one taker wins the rename), then remove it.
+			const gone = `${lock}.${token}.gone`;
+			try { renameSync(lock, gone); rmSync(gone, { recursive: true, force: true }); } catch { /* another taker moved it first */ }
+			continue;
+		}
+		if (i >= 300) throw new Error(`The topic file ${basename(file)} stays locked by process ${held?.pid ?? "unknown"}; try again`);
+		pause(10);
 	}
-	try { return fn(); } finally { rmSync(lock, { recursive: true, force: true }); }
+	try { return fn(); } finally {
+		if (ownerOf(lock)?.token === token) rmSync(lock, { recursive: true, force: true });
+	}
 }
+const locked = withTopicLock;
 /**
  * Writes a topic in a folder only this user opens, so a reader sees the old file or the new one whole (F009). `exclusive` (sb's derivation) publishes a first record only where no file is, by a hard link of a whole
  * temporary file, so it never replaces a tower's record that landed meanwhile and is never seen half written; it returns the topic that stands. `expect` (an update) is the version its writer read (`revOf`): the

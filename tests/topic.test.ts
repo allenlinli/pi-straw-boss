@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
-import { covers, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, revOf, topicCovers, TopicConflict, topicsDir, writeTopic, type Topic } from "../src/topic.ts";
+import { covers, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, revOf, topicCovers, TopicConflict, topicsDir, withTopicLock, writeTopic, type Topic } from "../src/topic.ts";
 import { routeCovered, routeNotice } from "../src/server/topicroute.ts";
 
 // A main's topic (docs/specs/2026-11-30-topic-mains.md): the store, the repository identity, the migration of a main without one, boss_topic (reword and narrow, never widen), and the tower's records
@@ -243,7 +243,8 @@ test("a derivation that comes while a tower writes waits for its lock, then find
 	const dir = topicsDir(mkdtempSync(join(tmpdir(), "sb-topics-")));
 	mkdirSync(dir, { recursive: true });
 	const lock = join(dir, "s1.json.lock");
-	mkdirSync(lock); // the tower holds the lock: it read no record
+	mkdirSync(lock); // the tower holds the lock (its owner is this live process): it read no record
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "the tower's write" }));
 	const derived: Topic = { v: 1, session: "s1", name: "derived", scope: "derived", repos: ["/w/sb"], by: "derived", at: 1 };
 	const src = new URL("../src/topic.ts", import.meta.url).href;
 	// The child says when it calls writeTopic (on stderr), then calls it at once: no sleep; with the lock held it cannot publish.
@@ -262,4 +263,25 @@ test("a derivation that comes while a tower writes waits for its lock, then find
 	assert.equal(await done, 0);
 	assert.equal((JSON.parse(out) as Topic).by, "tower", "the derivation returned the record that stands");
 	assert.deepEqual(readTopic(dir, "s1"), tower, "and left it");
+});
+
+// F009 (P2): a lock is taken over only when its owner process has exited, never for its age (a live writer can be paused past any timeout), and released only while it is still the caller's.
+test("a topic lock of a live owner is never taken over however old, a dead owner's is, and a lock that changed hands is not released", async () => {
+	const dir = topicsDir(mkdtempSync(join(tmpdir(), "sb-topics-")));
+	mkdirSync(dir, { recursive: true });
+	const file = join(dir, "s1.json"), lock = `${file}.lock`;
+	const ownerOf = (l: string) => (JSON.parse(readFileSync(join(l, "owner"), "utf8")) as { token: string }).token;
+	const own = (pid: number, token: string) => (mkdirSync(lock, { recursive: true }), writeFileSync(join(lock, "owner"), JSON.stringify({ pid, token })));
+	own(process.pid, "a live writer"); // this test's own process: alive
+	utimesSync(lock, new Date(0), new Date(0)); // an hour-old lock, far past any timeout
+	assert.throws(() => withTopicLock(file, () => "taken"), /stays locked by process \d+/);
+	assert.equal(ownerOf(lock), "a live writer", "the live owner's lock stands");
+	rmSync(lock, { recursive: true });
+	const dead = spawn(process.execPath, ["-e", ""]);
+	await new Promise((resolve) => dead.on("exit", resolve));
+	own(dead.pid!, "a writer that died");
+	assert.equal(withTopicLock(file, () => "taken"), "taken", "a dead owner's lock is taken over");
+	assert.equal(existsSync(lock), false, "and released");
+	withTopicLock(file, () => own(process.pid, "someone who took it meanwhile"));
+	assert.equal(ownerOf(lock), "someone who took it meanwhile", "a lock no longer ours is left to its owner");
 });

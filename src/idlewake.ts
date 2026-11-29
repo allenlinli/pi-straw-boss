@@ -3,9 +3,7 @@ import { ARM_TEXT, HELD_ARM_TEXT } from "./moments.ts";
 import type { Kit } from "./state.ts";
 import type { Probe } from "./stillruns.ts";
 
-// An idle wake: a main idle `idleMs` gets one message per idle period, once nothing of it runs. Two of them: the idle nudge of a coordinator or integrator (wrapup.ts, docs/specs/2026-11-25-idle-wrap-up.md part 1), which
-// auto mode stops (the boss is away; its clock starts again when he is back), and the standing main's wake when nothing is armed (`armWake`, docs/specs/2026-11-26-standing-prompt.md; boss 2026-11-26
-// 「閒置喚醒的條件也應該不同」), which runs under auto mode too, since a standing main runs unattended. The clock is the session's own: it sees each turn start and end, so the turn a wake starts is not counted as
+// An idle wake: a main idle `idleMs` gets one message per idle period, once nothing of it runs. Coordinator, integrator, worker, and standing wakes run under auto mode too. The clock is the session's own: it sees each turn start and end, so the turn a wake starts is not counted as
 // new work (the server's minute look could not tell them apart).
 
 const LOOK_MS = 60_000;

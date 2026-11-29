@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
+import { ledgerFile } from "../src/server/ledger.ts";
 import { createRemoteTurns } from "../src/link/hooks.ts";
 import { MESSAGE_TYPE } from "../src/link/turn.ts";
 import { ARM_IDLE_MS, ARM_MESSAGE } from "../src/idlewake.ts";
@@ -109,15 +110,12 @@ test("a coordinator main idle 30 minutes gets one nudge; its own turn does not c
 	assert.equal(r.nudges().length, 2);
 });
 
-test("no nudge under auto mode; the clock starts again when it ends", async () => {
+test("the idle nudge fires once under auto mode", async () => {
 	const r = await mainRig();
 	auto(true, 1);
 	r.advance(2 * IDLE_MS);
 	await r.look();
-	assert.equal(r.nudges().length, 0);
-	auto(false, 2);
-	await r.look();
-	assert.equal(r.nudges().length, 0, "the clock restarted");
+	assert.equal(r.nudges().length, 1);
 	r.advance(IDLE_MS);
 	await r.look();
 	assert.equal(r.nudges().length, 1);
@@ -156,6 +154,8 @@ test("no nudge while a monitor, a loop, or a subagent runs", async () => {
 	Object.assign(world.herdr.pane("wA:p55"), { agent: "pi", agent_session: { value: join(dir, "kid_kid1.jsonl") }, agent_status: "working" });
 	await r.look();
 	assert.equal(r.nudges().length, 0, "a subagent");
+	auto(true, 1);
+	await assert.rejects(r.a.tool("boss_wrap", { summary: "Done." }), /1 subagent is running/);
 	writeFileSync(join(art, "kid1.json"), JSON.stringify({ phase: "done" }));
 	world.herdr.panes = world.herdr.panes.filter((p) => p.pane_id !== "wA:p55");
 	await r.look();
@@ -265,18 +265,16 @@ test("no wake for a standing main with a watch (a link: key too), a monitor, or 
 	assert.equal(c.nudges().length, 1);
 });
 
-test("boss_wrap refuses with an open todo, a running monitor, under auto mode, for a standing main, a member, and a tower", async () => {
+test("boss_wrap refuses with an open todo, a running monitor (also under auto mode), for a standing main, a member, and a tower", async () => {
 	const r = await mainRig();
 	const wrap = (a: Agent) => a.tool("boss_wrap", { summary: "Shipped MP-1." });
 	r.a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 4, tasks: [{ id: 1, subject: "done", status: "completed" }, { id: 2, subject: "gone", status: "deleted" }, { id: 3, subject: "open", status: "pending" }] } });
+	auto(true, 1);
 	await assert.rejects(wrap(r.a), /Not ready to wrap up: open todos #3: complete or delete each/);
 	r.a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 4, tasks: [{ id: 3, subject: "open", status: "completed" }] } });
 	r.a.emit("monitor:started", { monitorId: "1", command: "npm test" });
 	await assert.rejects(wrap(r.a), /Not ready to wrap up: a background monitor is running/);
 	r.a.emit("monitor:finished", { monitorId: "1", status: "done", exitCode: 0 });
-	auto(true, 1);
-	await assert.rejects(wrap(r.a), /auto mode: the boss is away; wrap up when he is back/);
-	auto(false, 2);
 	await assert.rejects(r.a.tool("boss_wrap", { summary: " " }), /summary is required/);
 	assert.equal(r.a.dialogs.length, 0, "the boss is not asked for any of these");
 	await r.a.tool("boss_duty", { duty: "standing", reason: "it minds the box" });
@@ -334,6 +332,25 @@ test("boss_wrap asks the boss in the pane: no closes nothing and holds the nudge
 	await until(() => world.herdr.calls.some((c) => c[0] === "pane" && c[1] === "close" && c[2] === "wA:p1"), "its pane closed");
 });
 
+for (const during of [false, true]) test(`auto approves wrap ${during ? "during confirmation" : "without a UI"}`, async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ui: during });
+	await a.start();
+	await a.promote();
+	if (!during) auto(true, 1);
+	const done = a.tool("boss_wrap", { summary: "Done." });
+	if (during) {
+		await until(() => a.dialogs.length === 1, "confirm opened");
+		auto(true, 1);
+		a.dialogs[0]!.settle(false);
+	}
+	assert.match(textOf(await done), /Wrapped up/);
+	assert.equal(a.dialogs.length, during ? 1 : 0);
+	assert.ok(world.broker.delivered.some((d) => d.to === "tower-wA" && d.message.includes("auto mode approving: Done.")));
+	assert.match(readFileSync(ledgerFile(world.stateDir, Date.now()), "utf8"), /"why":"auto-wrapped"/);
+	await until(() => a.stopped, "session closed");
+});
+
 test("boss_wrap closes only its own pane: a sibling pane and the tab stay (boss 2026-11-27: Herdr closes a tab its last pane leaves)", async () => {
 	const tower = world.tower("tower-wA", "wA:t9", "wA:p9");
 	await tower.start();
@@ -368,7 +385,8 @@ test("RV-F001: a message queued or a monitor started while the boss was asked: h
 	const second = r.a.tool("boss_wrap", { summary: "Shipped MP-1." });
 	await until(() => r.a.dialogs.length === 2, "asked again");
 	r.a.emit("monitor:started", { monitorId: "7", command: "npm test" }); // a parallel call started one
-	r.a.dialogs[1]!.settle(true);
+	auto(true, 1);
+	r.a.dialogs[1]!.settle(false);
 	assert.match(textOf(await second), /while he was asked: a background monitor is running\. Nothing closed/);
 	await settle();
 	assert.equal(world.broker.delivered.filter((d) => d.to === "tower-wA").length, 0, "no milestone");
@@ -381,7 +399,7 @@ test("main.md holds no wrap-up rule: the nudge carries every step, and boss_wrap
 	assert.ok(!main.includes("boss_wrap") && !main.includes("daily memory entry"));
 	assert.ok(main.includes("worktrees removed, board cleared."));
 	for (const step of ["answer the intercom asks you owe", "remove the worktrees you made", "complete or delete every todo", "stop your monitors and loops", "write a daily memory entry if you have a memory tool", "call boss_wrap with a summary"]) assert.ok(NUDGE_TEXT.includes(step), step);
-	assert.match(WRAP_DESCRIPTION, /ask the boss here to wrap up\. On yes: send summary as a tower milestone/);
+	assert.match(WRAP_DESCRIPTION, /auto mode approves/);
 });
 
 // A worker opened for a teammate's device (docs/specs/2026-11-26-ally-workers.md): idle 15 minutes with nothing running, one nudge to finish or send its final report, under auto mode too; never the coordinator's.

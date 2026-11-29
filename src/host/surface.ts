@@ -1,7 +1,10 @@
+import { resolve } from "node:path";
+import { Type } from "typebox";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { SubagentParams } from "@nubl/maestro/pi/subagents/catalog";
 import { createBriefChecks } from "./brief-checks.ts";
 import { RUN_END_EVENT, runEndOf } from "./run-end.ts";
+import { TOPIC_GATE_EVENT, type TopicGateQuery } from "../topicgate.ts";
 
 // sb's simple host (docs/how-it-works.md#the-subagent-host): Maestro registers its whole surface, and this API in front of Pi keeps only what the
 // boss chose, under the names and parameters prompts and skills already use: `subagent` (one task, auto-exit, the result as a message), `subagent_cancel`,
@@ -36,6 +39,8 @@ const REWORDED: Record<string, string> = {
 };
 
 interface Schema { properties?: Record<string, Record<string, unknown>>; required?: string[] }
+/** The one parameter sb adds to a launch: the boss's words that put work outside the main's topic here (topicgate.ts); it is stripped before Maestro. */
+const TOPIC_OVERRIDE = Type.Optional(Type.String({ description: "Only when the boss said to do work outside your topic here: his words, verbatim." }));
 
 /** The schema without the dropped parameters (the model never sees them), the rest as Maestro wrote it. Symbol keys (TypeBox's kind) are kept. */
 export function simpleSchema<T extends object>(schema: T, dropped: readonly string[]): T {
@@ -70,10 +75,11 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 		const dropped = Object.keys(DROPPED_PARAMS[tool.name] ?? {});
 		const launch = tool.name === "subagent", resume = tool.name === "subagent_resume", list = tool.name === "subagents_list";
 		// Resume has no Maestro item parameter. sb uses the launch item's schema for the brief, not to rebind the old run.
+		const kept = dropped.length ? simpleSchema(tool.parameters, dropped) : tool.parameters;
 		const parameters = resume ? {
 			...tool.parameters,
 			properties: { ...(tool.parameters as Schema).properties, item: { ...SubagentParams.properties.item, description: "Todo uid or <session8>#<id> supplying the checks for this follow-up." } },
-		} : dropped.length ? simpleSchema(tool.parameters, dropped) : tool.parameters;
+		} : launch ? { ...kept, properties: { ...(kept as Schema).properties, topicOverride: TOPIC_OVERRIDE } } : kept;
 		if (launch && !steerRegistered && !(process.env.PI_SUBAGENT_ID && process.env.PI_DENY_TOOLS?.split(",").some(n => n.trim() === "subagent_steer"))) { steerRegistered = true; deps.registerSteer?.(); }
 		const description = launch ? SUBAGENT_DESCRIPTION : resume ? RESUME_DESCRIPTION : list ? `${tool.description} See authenticated models and task-category shortlists here before choosing a model.` : tool.description;
 		let promptGuidelines = tool.promptGuidelines;
@@ -89,9 +95,15 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			const agent = (params as { agent?: unknown }).agent;
 			if (launch && typeof agent === "string" && agent && deps.persistentRole(agent, params as Record<string, unknown>))
 				throw new Error(`sb's subagent host runs in simple mode: role \`${agent}\` is defined as a persistent specialist, which it does not run. Launch it with a bare subagent and the role's instructions in the task, or use another role.`);
-			const input = params as Record<string, unknown>, key = launch ? "task" : "message";
+			const { topicOverride, ...input } = params as Record<string, unknown>, key = launch ? "task" : "message";
+			// The topic gate (docs/specs/2026-11-30-topic-mains.md): a main's extension refuses a writing launch outside its topic, here, after pi checked the call and before Maestro sees it; the override goes no further.
+			if (launch) {
+				const q: TopicGateQuery = { v: 1, ...(typeof agent === "string" && agent ? { agent } : {}), cwd: resolve(ctx.cwd, typeof input.cwd === "string" && input.cwd ? input.cwd : "."), home: ctx.cwd, ...(typeof topicOverride === "string" ? { override: topicOverride } : {}) };
+				pi.events.emit(TOPIC_GATE_EVENT, q);
+				if (q.refusal) throw new Error(q.refusal);
+			}
 			const block = typeof input.item === "string" && (launch || resume) ? checkBlock(input.item, ctx.sessionManager) : undefined;
-			const result = await tool.execute(id, block ? { ...input, [key]: input[key] ? `${input[key]}\n\n${block}` : block } : params, signal, onUpdate, ctx);
+			const result = await tool.execute(id, block ? { ...input, [key]: input[key] ? `${input[key]}\n\n${block}` : block } : input, signal, onUpdate, ctx);
 			if (!list || !modelCatalog || result.isError) return result;
 			return { ...result, content: [...result.content, { type: "text", text: modelCatalog }] };
 		};

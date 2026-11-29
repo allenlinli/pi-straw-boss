@@ -31,7 +31,10 @@ The simple mode has no persistent specialists (`subagent_send`, `subagent_stop`)
 | `solutionSpace` | One or two sentences on how open the work is (fix given, or causes still open). The child gets it as `PI_SUBAGENT_SOLUTION_SPACE`. |
 | `item` | The todo this launch works on (its uid or `<session8>#<id>`). Optional: a quick scout or check off the plan is launched without it, and that is a normal worker. |
 | `cwd` | The child's working directory. For a parallel writer, create the worktree yourself (`git worktree add`) and pass its path. |
+| `topicOverride` | Only when the boss said to do work outside your topic here: his words, verbatim, from his message in this session. |
 | `systemPrompt`, `skills`, `tools`, `fork`, `interactive` | As their descriptions say. |
+
+A tab's main is held to its topic (`boss_topic`): a writing launch (any role but `scout`, `reviewer`, `adversarial-reviewer`, `visual-tester`, or a research or review role; a bare launch writes) whose `cwd` is in a repository outside the topic is refused, and so are a `git worktree add` or a new branch there and a todo anchored there. The refusal gives the `call_tower` arguments (`why: "route"`, the repository as `route`) that hand the work to the tower, which routes it to that topic's main or opens one. Only the tower widens a topic. A tower, a train, an integrator, and a member are not held to one.
 
 Name coordinated children `<task>-<role>[-n]`, for example `login-api`.
 

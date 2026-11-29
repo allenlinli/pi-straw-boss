@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { type Agent, World } from "./fakes.ts";
+import { repos } from "./topic-fixture.ts";
+import { createTargets, LEDGER_TOPIC_GUARD, TOPIC_GATE_EVENT, type TopicGateQuery } from "../src/topicgate.ts";
+import { topicsDir, writeTopic } from "../src/topic.ts";
+import { GUARD_EVENT, type LedgerChange } from "../src/todoledger.ts";
+
+// The topic gate (docs/specs/2026-11-30-topic-mains.md, The gate): a main's writing subagent, the worktree or branch it creates, and a todo whose anchor or cwd is in a repository outside its topic are refused
+// with the call_tower args that hand the work to the tower; read-only work passes; an override passes only with the boss's own words, and is logged; a tower, a train, an integrator and a member are not gated.
+
+let world = new World();
+afterEach(async () => {
+	await world.stopAll();
+	world = new World();
+});
+type Block = { block?: boolean; reason?: string } | undefined;
+
+/** A promoted main in pi-straw-boss's worktree whose topic the tower recorded as pi-straw-boss. */
+async function sbMain(name = "sb main") {
+	const r = repos();
+	const a = world.agent({ id: "main-1", name, pane: "wA:p1", tab: "wA:t1" });
+	a.cwd = r.wt;
+	await a.start();
+	await a.promote();
+	writeTopic(topicsDir(world.stateDir), { v: 1, session: "main-1", name: "sb tower and releases", scope: "pi-straw-boss", repos: [r.sb], by: "tower", at: Date.now(), tower: "sb-tower-wa" });
+	return { a, r };
+}
+/** A launch as sb's host asks about it: the child's folder, and the launching session's own (`home`). */
+const launch = (a: Agent, q: Omit<TopicGateQuery, "v" | "home">) => ((query: TopicGateQuery) => (a.emit(TOPIC_GATE_EVENT, query), query.refusal))({ v: 1, ...q, ...(a.cwd ? { home: a.cwd } : {}) });
+const bash = (a: Agent, command: string) => a.fireResult("tool_call", { toolName: "bash", toolCallId: "b1", input: { command } }) as Promise<Block>;
+const todo = (a: Agent, input: Record<string, unknown>) => a.fireResult("tool_call", { toolName: "todo", toolCallId: "t1", input }) as Promise<Block>;
+const boss = (a: Agent, text: string) => a.transcript.push({ type: "message", message: { role: "user", content: [{ type: "text", text }] } });
+/** The call_tower line of a refusal, parsed. */
+const routeOf = (reason: string) => JSON.parse(/^call_tower (\{.*\})$/m.exec(reason)![1]!) as Record<string, unknown>;
+
+test("a worker launched outside the topic is refused with the topic, the place, and ready call_tower args (why route, the repository); a bare launch is a writing one", async () => {
+	const { a, r } = await sbMain();
+	const refusal = launch(a, { agent: "worker", cwd: join(r.ttt, "apps", "fe2") })!;
+	assert.match(refusal, /^sb: outside this main's topic\. Topic «sb tower and releases» covers pi-straw-boss; this worker subagent works in ttt \(.*\/ttt\/apps\/fe2\), so sb refused it\.$/m);
+	assert.deepEqual(routeOf(refusal), { why: "route", route: r.ttt, reply: false, message: "<the work, with the boss's words verbatim>" });
+	assert.match(refusal, /Only the tower widens a topic: to take ttt into yours, say so in that message\. If the boss said to do it here, repeat the call with topicOverride holding his words verbatim\./);
+	assert.match(launch(a, { cwd: r.ttt })!, /this bare subagent works in ttt/);
+	assert.match(launch(a, { agent: "planner", cwd: r.ttt })!, /this planner subagent/);
+});
+
+test("read-only work passes: a scout, a reviewer or a research role anywhere, and a worker inside the topic (its worktree is the repository) or in a folder of no repository", async () => {
+	const { a, r } = await sbMain();
+	for (const agent of ["scout", "reviewer", "adversarial-reviewer", "visual-tester", "web-research"]) assert.equal(launch(a, { agent, cwd: r.ttt }), undefined, agent);
+	assert.equal(launch(a, { agent: "worker", cwd: join(r.wt, "src") }), undefined);
+	assert.equal(launch(a, { agent: "worker", cwd: r.sb }), undefined);
+	assert.equal(launch(a, { agent: "worker", cwd: r.plain }), undefined, "no repository: not judged");
+});
+
+test("a worktree or branch created in another repository is refused at bash, with the route; one in the topic, and reads and status commands, pass", async () => {
+	const { a, r } = await sbMain();
+	const wt = await bash(a, `git -C ${r.ttt} worktree add ~/.herdr/worktrees/ttt/fix -b fix/claim`);
+	assert.equal(wt?.block, true);
+	assert.match(wt!.reason!, /this worktree works in ttt/);
+	assert.equal(routeOf(wt!.reason!).route, r.ttt);
+	assert.match(wt!.reason!, /repeat the call with a comment `# sb-topic-override: <his words>` at the end of the command\./);
+	for (const cmd of [`cd ${r.ttt} && git checkout -b feat/z`, `cd ${r.ttt}; git switch -c feat/z`, `git -C ${r.ttt} branch feat/z`]) assert.match((await bash(a, cmd))?.reason ?? "", /this branch works in ttt/, cmd);
+	for (const cmd of [`git worktree add ../feat-y -b feat/y`, `git -C ${r.ttt} status`, `git -C ${r.ttt} branch --list`, `git -C ${r.ttt} branch -d old`, `cd ${r.ttt} && git log --oneline -3 && git checkout main`, `ls ${r.ttt}`, `herdr worktree remove x`]) assert.equal(await bash(a, cmd), undefined, cmd);
+	assert.deepEqual(createTargets("cd /a && (git worktree add x); herdr worktree create --workspace w", "/h").map((t) => [t.what, t.repo]), [["worktree", "/a"], ["worktree", "/a"]]);
+});
+
+test("a todo whose anchor or cwd targets another repository is refused at rpiv-todo's tool_call; a read, an anchor in the topic, and an update without an anchor pass", async () => {
+	const { a, r } = await sbMain();
+	const one = await todo(a, { action: "create", subject: "fix ttt", anchor: `cd ${r.ttt} && npm test` });
+	assert.equal(one?.block, true);
+	assert.match(one!.reason!, /this todo works in ttt/);
+	assert.match(one!.reason!, /repeat the call with metadata\.topicOverride holding his words verbatim/);
+	assert.equal((await todo(a, { action: "create", tasks: [{ subject: "ok", anchor: "npm test" }, { subject: "ttt", metadata: { cwd: r.ttt } }] }))?.block, true, "a batch with one task outside");
+	assert.equal((await todo(a, { action: "update", id: 3, anchor: `npm --prefix ${r.ttt} test` }))?.block, true, "an update that re-anchors outside");
+	for (const input of [{ action: "list" }, { action: "create", subject: "sb", anchor: `npm --prefix ${r.wt} test` }, { action: "update", id: 1, status: "in_progress" }]) assert.equal(await todo(a, input), undefined, JSON.stringify(input));
+});
+
+test("beside pi-todo-ledger the gate is its change guard sb-topic (imports accepted): a create, an import's new tasks; once the ledger is known, the tool_call path stands down", async () => {
+	const { a, r } = await sbMain();
+	const reg = a.emitted.filter(([c]) => c === GUARD_EVENT).map(([, d]) => d as { id: string; imports?: boolean; check(c: LedgerChange): string | undefined }).find((g) => g.id === LEDGER_TOPIC_GUARD)!;
+	assert.equal(reg.imports, true);
+	const change = (params: Record<string, unknown>, after: unknown[] = [], before: unknown[] = []): LedgerChange => ({ op: "create", params, before, after, sessionId: "main-1", cwd: r.wt });
+	assert.match(reg.check(change({ action: "create", subject: "x", anchor: `cd ${r.ttt} && npm test` }))!, /this todo works in ttt/);
+	assert.equal(reg.check(change({ action: "create", subject: "x", anchor: "npm test" })), undefined);
+	const imported = change({ action: "import", path: "plan.json" }, [{ id: 1, subject: "old", status: "pending", anchor: `cd ${r.ttt}` }, { id: 2, subject: "new", status: "pending", anchor: `cd ${r.ttt}` }], [{ id: 1, subject: "old", status: "pending" }]);
+	assert.match(reg.check(imported)!, /this todo works in ttt/, "a flow append's new task");
+	assert.equal(await todo(a, { action: "create", subject: "fix ttt", anchor: `cd ${r.ttt} && npm test` }), undefined, "the ledger judges it, not tool_call");
+});
+
+test("an override passes only with words the boss wrote in this session, and is logged and told; words of its own are refused", async () => {
+	const { a, r } = await sbMain();
+	boss(a, "這輪 ttt 的 claim race 修正\n就在這裡做，不用轉。");
+	assert.equal(launch(a, { agent: "worker", cwd: r.ttt, override: "ttt 的 claim race 修正 就在這裡做" }), undefined);
+	assert.equal(await bash(a, `git -C ${r.ttt} worktree add ../fix -b fix/race # sb-topic-override: 就在這裡做，不用轉。`), undefined);
+	assert.equal(await todo(a, { action: "create", subject: "race", anchor: `cd ${r.ttt}`, metadata: { topicOverride: "就在這裡做" } }), undefined);
+	const log = readFileSync(join(topicsDir(world.stateDir), "overrides.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, string>);
+	assert.deepEqual(log.map((l) => [l.session, l.tool, l.repo, l.quote, l.topic]), [["main-1", "subagent", r.ttt, "ttt 的 claim race 修正 就在這裡做", "sb tower and releases"], ["main-1", "bash", r.ttt, "就在這裡做，不用轉。", "sb tower and releases"], ["main-1", "todo", r.ttt, "就在這裡做", "sb tower and releases"]]);
+	assert.ok(a.notices.some((n) => /passed on the boss's words «ttt 的 claim race/.test(n.text) && /\(logged\)/.test(n.text)));
+	const made = launch(a, { agent: "worker", cwd: r.ttt, override: "the boss said so" })!;
+	assert.match(made, /^sb: the topicOverride words are not in any of the boss's messages in this session; quote him verbatim/);
+	assert.match(launch(a, { agent: "worker", cwd: r.ttt, override: "做" })!, /not in any of the boss's messages/, "too short to be a quote");
+});
+
+test("towers, members, integrators and trains are not gated; a main without a tower's topic is gated by its provisional one and the refusal says so", async () => {
+	const r = repos();
+	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+	await tower.start();
+	assert.equal(launch(tower, { agent: "worker", cwd: r.ttt }), undefined, "tower");
+	const first = world.agent({ id: "main-0", pane: "wA:p1", tab: "wA:t1" });
+	await first.start();
+	await first.promote();
+	const member = world.agent({ id: "member-1", pane: "wA:p2", tab: "wA:t1" });
+	member.cwd = r.wt;
+	await member.start();
+	assert.equal(member.tokens.sb_role, "member");
+	assert.equal(launch(member, { agent: "worker", cwd: r.ttt }), undefined, "member");
+	assert.equal(await bash(member, `git -C ${r.ttt} worktree add ../x`), undefined, "member");
+	const integ = world.agent({ id: "integ-1", name: "integ FE2", pane: "wA:p3", tab: "wA:t3" });
+	integ.cwd = r.wt;
+	await integ.start();
+	await integ.promote();
+	await integ.run();
+	assert.equal(launch(integ, { agent: "worker", cwd: r.ttt }), undefined, "integrator");
+	const old = world.agent({ id: "main-9", name: "everything", pane: "wA:p4", tab: "wA:t4" });
+	old.cwd = r.wt;
+	await old.start();
+	await old.promote();
+	assert.match(launch(old, { agent: "worker", cwd: r.ttt })!, /Topic «everything» covers pi-straw-boss \(provisional: derived by sb\)/);
+});

@@ -58,6 +58,7 @@ import { createWrapUp } from "./wrapup.ts";
 import { createRotationClose } from "./rotclose.ts";
 import { registerDoctor } from "./doctorlive.ts";
 import { createTopics } from "./topicmain.ts";
+import { registerTopicGate } from "./topicgate.ts";
 
 export type { Deps } from "./state.ts";
 
@@ -103,6 +104,8 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const doctor = registerDoctor(pi, doctorDeps); // after the train's sign, which no session_start handler may come before
 		const mainDuty = createMainDuty(kit), topics = createTopics(kit, mainDuty), link = createLink(kit), briefing = createBriefing(kit, mainDuty), look = cfg.server ? createServerLook(kit, cfg.server) : undefined, runMode = createRunMode(kit, look, cfg.runSide, link), reach = createReach(kit, look), election = createElection(kit), presence = createPresence(kit, mainDuty), digest = createDigest(run, now);
 		lookAsk = look?.ask;
+		// The topic gate (docs/specs/2026-11-30-topic-mains.md): a tab's main only; a tower, a train, an integrator, a member, and a tower run keep their own rules.
+		registerTopicGate(kit, { topic: (cwd) => (kit.role() === "main" && !s.isTrain && !s.isTower && mainDuty.now() !== "integrator" && !runMode.active() ? topics.current(cwd) : undefined) });
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;
 		mainDuty.promptsOff(() => briefing.off());

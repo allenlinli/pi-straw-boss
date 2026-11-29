@@ -1,0 +1,168 @@
+import { appendFileSync, mkdirSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { lex } from "./procs/guard.ts";
+import { type Topic, pathsIn, repoAt, topicCovers, topicsDir, topicView } from "./topic.ts";
+import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
+import type { Kit } from "./state.ts";
+
+// The topic gate (docs/specs/2026-11-30-topic-mains.md, The gate): a main's writing subagent, a worktree or branch it creates, and a todo it creates whose anchor or cwd is in a repository outside its topic are
+// refused, with the call_tower args that hand the work to the tower. Read-only work passes; so does a call that quotes the boss's own words in its override field, which sb logs. Towers, trains, integrators and
+// members are never gated. The subagent's check comes from sb's host over the event bus (host/surface.ts), the worktree's at bash's tool_call, the todo's as pi-todo-ledger's change guard `sb-topic` (or at
+// rpiv-todo's tool_call): sb has no worktree helper of its own, and the ledger package keeps no rule of sb's.
+
+/** The host's question (v1): a launch's role, folder and override; the main's extension sets `refusal` synchronously when it refuses. */
+export const TOPIC_GATE_EVENT = "straw-boss:topic-gate";
+/** `cwd` is the child's folder, `home` the launching session's own (where a main with no topic yet has its topic derived from). */
+export interface TopicGateQuery { v: 1; agent?: string; cwd: string; home?: string; override?: string; refusal?: string }
+export const LEDGER_TOPIC_GUARD = "sb-topic";
+export const BASH_OVERRIDE = /#\s*sb-topic-override:\s*(.+)$/m;
+/** The roles that only read (and report): a launch of one passes wherever it reads. */
+const READ_ONLY = new Set(["scout", "reviewer", "adversarial-reviewer", "visual-tester"]);
+export const readOnlyRole = (agent: string | undefined) => agent !== undefined && (READ_ONLY.has(agent) || /scout|research|review/i.test(agent));
+
+const expand = (p: string) => (p === "~" || p.startsWith("~/") ? homedir() + p.slice(1) : p);
+const fold = (t: string) => t.replace(/\s+/gu, " ").trim();
+type Json = Record<string, unknown>;
+const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** What a bash command creates: each `git worktree add`, new branch (`git branch <name>`, `checkout -b`/`-B`, `switch -c`/`-C`), and `herdr worktree add`/`create`, with the folder git runs in by then. */
+export function createTargets(command: string, cwd: string): { what: "worktree" | "branch"; repo: string }[] {
+	const out: { what: "worktree" | "branch"; repo: string }[] = [];
+	let here = cwd, current: string[] = [];
+	const NOT_NEW = new Set(["-d", "-D", "--delete", "-m", "-M", "--move", "-l", "--list", "--show-current", "-a", "-r", "--all", "--remotes", "--contains", "--no-contains", "--merged", "--no-merged", "-u", "--set-upstream-to", "--unset-upstream", "--edit-description", "-v", "-vv", "--verbose", "--format", "--points-at", "--sort"]);
+	const run = () => {
+		const at = current.findIndex((w) => w.startsWith("#")), t = at < 0 ? current : current.slice(0, at); // a comment is no argument
+		current = [];
+		if ((t[0] === "cd" || t[0] === "pushd") && t[1] && t[1] !== "-") here = resolve(here, expand(t[1]));
+		for (let i = 0; i < t.length; i++) {
+			const tool = basename(t[i]!);
+			if (tool !== "git" && tool !== "herdr") continue;
+			let at = here, j = i + 1;
+			for (; j < t.length; j++) {
+				if (t[j] === "-C" && t[j + 1]) at = resolve(at, expand(t[++j]!));
+				else if ((t[j] === "-c" || t[j] === "--git-dir" || t[j] === "--work-tree") && t[j + 1]) j++;
+				else if (!t[j]!.startsWith("-")) break;
+			}
+			const sub = t[j], rest = t.slice(j + 1);
+			if (sub === "worktree" && (rest[0] === "add" || (tool === "herdr" && rest[0] === "create"))) out.push({ what: "worktree", repo: at });
+			else if (tool === "git" && sub === "branch" && rest.some((w) => !w.startsWith("-")) && !rest.some((w) => NOT_NEW.has(w) || w.startsWith("--format=") || w.startsWith("--sort="))) out.push({ what: "branch", repo: at });
+			else if (tool === "git" && sub === "checkout" && rest.some((w) => w === "-b" || w === "-B")) out.push({ what: "branch", repo: at });
+			else if (tool === "git" && sub === "switch" && rest.some((w) => w === "-c" || w === "-C" || w === "--create" || w === "--force-create")) out.push({ what: "branch", repo: at });
+			i = t.length;
+		}
+	};
+	for (const token of lex(command)) {
+		if ("word" in token) current.push(token.word);
+		else run();
+	}
+	run();
+	return out;
+}
+
+/** The paths the todos a change adds or re-anchors name: a create's task or batch, an update that sets an anchor, and an import's (or a flow append's) tasks that `after` adds. */
+export function todoTargets(params: Json, cwd: string, change?: Pick<LedgerChange, "before" | "after">): { paths: string[]; override?: string } {
+	const tasks: Json[] = [];
+	if (params.action === "create") tasks.push(...(Array.isArray(params.tasks) ? params.tasks.filter(isObject) : [params]));
+	else if (params.action === "update" && typeof params.anchor === "string") tasks.push(params);
+	else if ((params.action === "import" || params.flow !== undefined) && change) {
+		const had = new Set(change.before.filter(isObject).map((t) => t.id));
+		tasks.push(...change.after.filter((t): t is Json => isObject(t) && !had.has(t.id)));
+	}
+	const overrides = tasks.map((t) => (isObject(t.metadata) && typeof t.metadata.topicOverride === "string" ? t.metadata.topicOverride : undefined)).filter((o): o is string => o !== undefined);
+	const paths = tasks.flatMap((t) => [...(typeof t.anchor === "string" ? pathsIn(t.anchor, cwd) : []), ...(isObject(t.metadata) && typeof t.metadata.cwd === "string" ? [resolve(cwd, expand(t.metadata.cwd))] : [])]);
+	return { paths, ...(overrides.length ? { override: overrides[0]! } : {}) };
+}
+
+/** The boss's own words on the branch: the text of each `user` message, folded. */
+export function bossWords(entries: readonly unknown[]): string[] {
+	return entries.flatMap((e) => {
+		const m = isObject(e) && e.type === "message" && isObject(e.message) ? e.message : undefined;
+		if (m?.role !== "user") return [];
+		const c = m.content;
+		return [fold(typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => (isObject(p) && typeof p.text === "string" ? p.text : "")).join(" ") : "")];
+	}).filter(Boolean);
+}
+
+export interface Judged { refusal?: string; passed?: { repo: string; quote: string } }
+const FIELD = { subagent: "topicOverride", todo: "metadata.topicOverride", bash: "a comment `# sb-topic-override: <his words>` at the end of the command" } as const;
+export type GateTool = keyof typeof FIELD;
+
+/** The refusal of work in `target`, outside `topic`: the topic, the place, and the call_tower args that hand it on. */
+export function refusalText(topic: Topic, what: string, target: string, tool: GateTool): string {
+	const at = repoAt(target), repo = at ? basename(at.repo) : target, view = topicView(topic);
+	const route = JSON.stringify({ why: "route", route: at?.repo ?? target, reply: false, message: "<the work, with the boss's words verbatim>" });
+	return [
+		`sb: outside this main's topic. Topic «${topic.name}» covers ${view.repos.join(", ")}${view.provisional ? ` (provisional: ${view.provisional === "derived" ? "derived by sb" : "proposed, not yet recorded by the tower"})` : ""}; this ${what} works in ${repo} (${target}), so sb refused it.`,
+		"Hand it to the tower, which routes it to the main of that topic or opens one:",
+		`call_tower ${route}`,
+		`Only the tower widens a topic: to take ${repo} into yours, say so in that message. If the boss said to do it here, repeat the call with ${tool === "bash" ? FIELD.bash : `${FIELD[tool]} holding his words verbatim`}.`,
+	].join("\n");
+}
+
+/** The judgment: the first target outside the topic refuses, unless the override quotes the boss; a path in no git checkout is not judged. */
+export function judge(o: { topic: Topic | undefined; what: string; targets: readonly string[]; override?: string; tool: GateTool; boss: () => readonly string[] }): Judged {
+	if (!o.topic) return {};
+	const outside = o.targets.find((t) => repoAt(t) !== undefined && !topicCovers(o.topic!, t));
+	if (outside === undefined) return {};
+	if (o.override === undefined) return { refusal: refusalText(o.topic, o.what, outside, o.tool) };
+	const quote = fold(o.override);
+	if (quote.length < 4 || !o.boss().some((w) => w.includes(quote))) return { refusal: `sb: the ${o.tool === "bash" ? "sb-topic-override" : FIELD[o.tool]} words are not in any of the boss's messages in this session; quote him verbatim, or route the work with call_tower (why route).\n\n${refusalText(o.topic, o.what, outside, o.tool)}` };
+	return { passed: { repo: repoAt(outside)!.repo, quote } };
+}
+
+export interface GateDeps {
+	/** The topic this session is held to, or none: only a tab's main that is no train, no integrator, and no tower run is. */
+	topic(cwd?: string): Topic | undefined;
+}
+
+/** The gate's three hooks in a main's pi; the override log is `<state>/topics/overrides.jsonl`. */
+export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: TopicGateQuery): string | undefined } {
+	const { pi, cfg, s, me, guiDir, tell } = kit;
+	const log = (tool: GateTool, topic: Topic, passed: NonNullable<Judged["passed"]>) => {
+		try {
+			mkdirSync(topicsDir(guiDir), { recursive: true, mode: 0o700 });
+			appendFileSync(join(topicsDir(guiDir), "overrides.jsonl"), `${JSON.stringify({ at: new Date(cfg.now()).toISOString(), session: me(), name: pi.getSessionName() || s.ownName, topic: topic.name, tool, repo: passed.repo, quote: passed.quote })}\n`, { mode: 0o600 });
+		} catch { /* the pass stands; the tell below still says it */ }
+		tell(`Straw Boss: outside topic «${topic.name}», ${tool} in ${basename(passed.repo)} passed on the boss's words «${passed.quote.slice(0, 120)}» (logged).`, "warning");
+	};
+	/** `home`: the session's own folder (never a call's target: a main with no topic yet derives it from where it works). */
+	const decide = (tool: GateTool, what: string, targets: readonly string[], override: string | undefined, home: string | undefined): string | undefined => {
+		const topic = d.topic(home), out = judge({ topic, what, targets, ...(override !== undefined ? { override } : {}), tool, boss: () => bossWords(s.branch()) });
+		if (out.passed && topic) log(tool, topic, out.passed);
+		return out.refusal;
+	};
+	const judgeLaunch = (q: TopicGateQuery) => (readOnlyRole(q.agent) ? undefined : decide("subagent", `${q.agent ?? "bare"} subagent`, [q.cwd], q.override, q.home));
+	pi.events?.on(TOPIC_GATE_EVENT, (data) => {
+		const q = data as TopicGateQuery;
+		if (!isObject(q) || q.v !== 1 || typeof q.cwd !== "string" || (q.home !== undefined && typeof q.home !== "string")) return;
+		const refusal = judgeLaunch(q);
+		if (refusal) q.refusal = refusal;
+	});
+	// pi-todo-ledger's change guard, registered from sb's side on its own event (as the train guard is, trainguard.ts); beside rpiv-todo the tool_call below judges the call, until the ledger is known.
+	let ledger = false;
+	const todoRefusal = (params: Json, cwd: string, change?: LedgerChange) => {
+		const t = todoTargets(params, cwd, change);
+		return t.paths.length ? decide("todo", "todo", t.paths, t.override, cwd) : undefined;
+	};
+	const check = (change: LedgerChange) => {
+		ledger = true;
+		if (!isObject(change) || !isObject(change.params)) return "sb: the topic gate got a change it cannot read; try again";
+		return todoRefusal(change.params, typeof change.cwd === "string" ? change.cwd : cfg.cwd(), change);
+	};
+	const register = () => pi.events?.emit?.(GUARD_EVENT, { v: 1, id: LEDGER_TOPIC_GUARD, imports: true, check });
+	register();
+	pi.events?.on(READY_EVENT, (data) => { if (isObject(data) && data.v === 1) (ledger = true, register()); });
+	pi.events?.on(CHANGED_EVENT, (data) => { if (isObject(data) && data.v === 1) ledger = true; });
+	pi.on("tool_call", (event, ctx) => {
+		const input = event.input as Json, cwd = (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd();
+		if (!isObject(input)) return undefined;
+		let reason: string | undefined;
+		if (event.toolName === "bash" && typeof input.command === "string") {
+			const made = createTargets(input.command, cwd);
+			if (made.length) reason = decide("bash", made.some((m) => m.what === "worktree") ? "worktree" : "branch", made.map((m) => m.repo), BASH_OVERRIDE.exec(input.command)?.[1], cwd);
+		} else if (event.toolName === "todo" && !ledger) reason = todoRefusal(input, cwd);
+		return reason ? { block: true, reason } : undefined;
+	});
+	return { judgeLaunch };
+}

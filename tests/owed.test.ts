@@ -113,4 +113,6 @@ test("the scan goes on from where it stopped on the same branch, and starts over
 	assert.equal(first.open.size, 1, "the earlier scan is not changed by the next");
 	const other = [withId("x1", incoming("m3", INTEG, "other branch", { expectsReply: true })), withId("x2", assistant()), withId("x3", assistant())];
 	assert.deepEqual(owedList(scanOwed(other, "main-1", NOW, next), NOW).map((o) => o.id), ["m3"], "another branch is read whole");
+	// F012 (P3): what lapsed since the last scan is dropped when the scan goes on, not only hidden.
+	assert.equal(scanOwed([...b, withId("e5", assistant())], "main-1", NOW + OWED_MS, next).open.size, 0, "the lapsed m2 is gone from the scan");
 });

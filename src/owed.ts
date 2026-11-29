@@ -29,7 +29,8 @@ const idOf = (e: unknown) => (isObject(e) && typeof e.id === "string" ? e.id : u
  */
 export function scanOwed(entries: readonly unknown[], me: string, now: number, prior?: OwedScan): OwedScan {
 	const same = prior && prior.count <= entries.length && (prior.count === 0 || idOf(entries[prior.count - 1]) === prior.tip) && prior.tip !== undefined;
-	const open = same ? new Map([...prior.open].map(([k, o]) => [k, { ...o }])) : new Map<string, Owed & { seq: number }>();
+	// A resumed scan drops what lapsed since (review F012): an item past OWED_MS is never copied or walked again.
+	const open = same ? new Map([...prior.open].filter(([, o]) => now - o.at <= OWED_MS).map(([k, o]) => [k, { ...o }])) : new Map<string, Owed & { seq: number }>();
 	let last = same ? prior.last : -1;
 	const clear = (pick: (o: Owed) => boolean) => { for (const [k, o] of open) if (pick(o)) open.delete(k); };
 	for (let i = same ? prior.count : 0; i < entries.length; i++) {

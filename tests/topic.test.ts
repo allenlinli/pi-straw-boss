@@ -29,6 +29,10 @@ test("a linked worktree is the repository it belongs to: an entry of the main ch
 	assert.ok(covers("pi-straw-boss", r.wt) && covers("ttt/apps/fe2", join(r.ttt, "apps", "fe2")) && !covers("ttt/apps/fe2", r.ttt), "names and name/app");
 	assert.ok(covers(r.plain, join(r.plain, "a")) && !covers(r.plain, r.sb), "a folder in no checkout covers what is below it");
 	assert.ok(routeCovered({ repos: [r.sb] }, "pi-straw-boss") && routeCovered({ repos: ["ttt"] }, r.ttt) && !routeCovered({ repos: ["ttt"] }, r.sb), "a route by name or by path");
+	// F003: one way only, the topic covers the route: an app topic covers its app, never the whole repository, by name or by path.
+	assert.ok(routeCovered({ repos: ["ttt"] }, "ttt/apps/fe2") && routeCovered({ repos: [r.ttt] }, "ttt/apps/fe2"), "a repository covers its app");
+	assert.ok(!routeCovered({ repos: ["ttt/apps/fe2"] }, "ttt") && !routeCovered({ repos: [join(r.ttt, "apps", "fe2")] }, "ttt") && !routeCovered({ repos: [join(r.ttt, "apps", "fe2")] }, r.ttt), "an app topic does not cover the repository");
+	assert.ok(routeCovered({ repos: [join(r.ttt, "apps", "fe2")] }, "ttt/apps/fe2") && !routeCovered({ repos: ["ttt/apps/fe2"] }, "ttt/apps/web"), "the same app, and not another");
 });
 
 test("the paths a command or an anchor names: absolute and ~ words, and the folder after cd, -C, --prefix and --dir; a relative word is the caller's own folder", () => {

@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { checkText, clean, safeSession } from "./board.ts";
 import { lex } from "./procs/guard.ts";
 import { checkoutOf, type Disk, physical, realDisk, under } from "./procs/worktree.ts";
@@ -77,8 +77,10 @@ export function entryName(entry: string, disk: Disk = realDisk): string {
 	const at = repoAt(entry, disk);
 	return at ? [basename(at.repo), at.rel].filter(Boolean).join("/") : entry;
 }
-/** A target path as a refusal names it: its repository's folder name (and app folder when given), or the path. */
-export const targetName = (path: string, disk: Disk = realDisk) => ((at) => (at ? basename(at.repo) : path))(repoAt(path, disk));
+/** The folder a target is: the path, or the folder of a file. A refusal names it and routes it, its app folder kept (F003: never the whole repository). */
+export const placeOf = (path: string, disk: Disk = realDisk) => ((p) => (disk.kind(p) === "file" ? dirname(p) : p))(physical(expand(path)));
+/** A target path as a refusal names it: its repository's folder name and the folder inside it (`ttt/apps/fe2`), or the path when it is in no checkout. */
+export const targetName = (path: string, disk: Disk = realDisk) => ((at) => (at ? [basename(at.repo), at.rel].filter(Boolean).join("/") : path))(repoAt(placeOf(path, disk), disk));
 
 /**
  * The paths a command or an anchor names: a word that starts with `/` or `~/`, and the word after `cd`, `pushd`, `-C`, `--prefix`, `--cwd`, or `--dir` (or `--prefix=…`), resolved against `cwd`.

@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { lex } from "./procs/guard.ts";
-import { type Topic, pathsIn, repoAt, topicCovers, topicsDir, topicView } from "./topic.ts";
+import { type Topic, pathsIn, placeOf, repoAt, targetName, topicCovers, topicsDir, topicView } from "./topic.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import type { Kit } from "./state.ts";
 
@@ -90,8 +90,9 @@ export type GateTool = keyof typeof FIELD;
 
 /** The refusal of work in `target`, outside `topic`: the topic, the place, and the call_tower args that hand it on. */
 export function refusalText(topic: Topic, what: string, target: string, tool: GateTool): string {
-	const at = repoAt(target), repo = at ? basename(at.repo) : target, view = topicView(topic);
-	const route = JSON.stringify({ why: "route", route: at?.repo ?? target, reply: false, message: "<the work, with the boss's words verbatim>" });
+	// The place keeps its folder inside the repository (an app's), so the tower matches the main whose topic covers that folder, not the whole repository.
+	const repo = targetName(target), view = topicView(topic);
+	const route = JSON.stringify({ why: "route", route: placeOf(target), reply: false, message: "<the work, with the boss's words verbatim>" });
 	return [
 		`sb: outside this main's topic. Topic «${topic.name}» covers ${view.repos.join(", ")}${view.provisional ? ` (provisional: ${view.provisional === "derived" ? "derived by sb" : "proposed, not yet recorded by the tower"})` : ""}; this ${what} works in ${repo} (${target}), so sb refused it.`,
 		"Hand it to the tower, which routes it to the main of that topic or opens one:",

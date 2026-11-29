@@ -39,9 +39,10 @@ const routeOf = (reason: string) => JSON.parse(/^call_tower (\{.*\})$/m.exec(rea
 test("a worker launched outside the topic is refused with the topic, the place, and ready call_tower args (why route, the repository); a bare launch is a writing one", async () => {
 	const { a, r } = await sbMain();
 	const refusal = launch(a, { agent: "worker", cwd: join(r.ttt, "apps", "fe2") })!;
-	assert.match(refusal, /^sb: outside this main's topic\. Topic «sb tower and releases» covers pi-straw-boss; this worker subagent works in ttt \(.*\/ttt\/apps\/fe2\), so sb refused it\.$/m);
-	assert.deepEqual(routeOf(refusal), { why: "route", route: r.ttt, reply: false, message: "<the work, with the boss's words verbatim>" });
-	assert.match(refusal, /Only the tower widens a topic: to take ttt into yours, say so in that message\. If the boss said to do it here, repeat the call with topicOverride holding his words verbatim\./);
+	// F003: the app folder stays in the place and in the route, so the tower never reads it as the whole repository.
+	assert.match(refusal, /^sb: outside this main's topic\. Topic «sb tower and releases» covers pi-straw-boss; this worker subagent works in ttt\/apps\/fe2 \(.*\/ttt\/apps\/fe2\), so sb refused it\.$/m);
+	assert.deepEqual(routeOf(refusal), { why: "route", route: join(r.ttt, "apps", "fe2"), reply: false, message: "<the work, with the boss's words verbatim>" });
+	assert.match(refusal, /Only the tower widens a topic: to take ttt\/apps\/fe2 into yours, say so in that message\. If the boss said to do it here, repeat the call with topicOverride holding his words verbatim\./);
 	assert.match(launch(a, { cwd: r.ttt })!, /this bare subagent works in ttt/);
 	assert.match(launch(a, { agent: "planner", cwd: r.ttt })!, /this planner subagent/);
 });

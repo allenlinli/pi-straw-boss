@@ -9,12 +9,12 @@ import { entryName, holdsTopic, readTopics, type Topic, topicCovers, topicLine, 
 // hands the work on with tower_reply, widens a topic with tower_topic, or opens a main with boss_open_main and a topic. The run decides; this only reads the topics and the net. Kept out of towers.ts and towergate.ts.
 
 const expand = (p: string) => (p === "~" || p.startsWith("~/") ? homedir() + p.slice(1) : p);
-/** Whether a topic covers a route: a path by repository and folder, a name by the entries' names (the name, or an app folder below it, either way). */
+/** Whether a topic covers a route, one way only: a path by repository and folder, a name when an entry's name is the route's or a folder above it (an app topic never covers its whole repository). */
 export function routeCovered(topic: Pick<Topic, "repos">, route: string): boolean {
 	const path = expand(route.trim());
 	if (isAbsolute(path)) return topicCovers(topic, path);
 	const want = route.trim().toLowerCase();
-	return topic.repos.some((e) => ((n) => n === want || want.startsWith(`${n}/`) || n.startsWith(`${want}/`))(entryName(e).toLowerCase()));
+	return topic.repos.some((e) => ((n) => n === want || want.startsWith(`${n}/`))(entryName(e).toLowerCase()));
 }
 
 export interface RouteInput { stateDir: string; net: { sessions: Session[]; ps: Pane[] }; workspace: string; from: { id: string; name?: string }; route: string }

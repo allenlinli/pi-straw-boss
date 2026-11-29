@@ -907,6 +907,7 @@
 	"notice_server": "notice from the sb server",
 	"notice_timer": "wake-up call",
 	"boss_crash_flag": "A run that crashed may already have handled this: check before acting.",
+	"returned_flag": "A run took this before and ended without acting on it or leaving a handoff note: check what was done, then handle it.",
 	"notice_link_ask": "request from {from}",
 	"notice_link_reply": "reply to your ask from {from}",
 	"notice_link_answer": "answer from {from}",

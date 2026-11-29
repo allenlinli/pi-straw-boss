@@ -251,8 +251,11 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		const result = { me: { id: me(), role: role(), workspace: { id: s.at.workspaceId, label: L(mine?.label) } }, head: within ? null : headInfo(net.sessions, net.ps, net.all), towers };
 		return { text: JSON.stringify(result, null, 2), details: result };
 	};
-	/** One tower by workspace id or label (a sub workspace goes to its parent), or every other tower; a workspace without a tower is reached through its mains, else its members. */
-	const towerSend = async (message: string, workspace: string | undefined, reply = false, stamped: Pick<Stamp, "fwd" | "fwdFrom"> = {}) => {
+	/**
+	 * One tower by workspace id or label (a sub workspace goes to its parent), or every other tower; a workspace without a tower is reached through its mains, else its members. A forward names in `skip` the sessions that confirmed it
+	 * already, which are not sent it again, and hears in `sent` every session it is for and each one's result, before a recipient that did not take it fails the call (MIDRUN-F002).
+	 */
+	const towerSend = async (message: string, workspace: string | undefined, reply = false, stamped: Pick<Stamp, "fwd" | "fwdFrom"> = {}, o: { skip?: ReadonlySet<string>; sent?: (all: string[], results: { id: string; status: string }[]) => void } = {}) => {
 		const net = await read(), stations = reachable(net), notes = new Map<string, string>();
 		let chosen = stations;
 		if (workspace !== undefined) {
@@ -269,8 +272,10 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 				throw new Error(st?.self && st.via === "tower" ? "This session is the tower of that workspace" : `${target.label} has no tower and no joined session to hear a message`);
 			}
 		}
-		const targets = chosen.flatMap((st) => st.sessions.map((x) => (noTower(st) && notes.set(x.id, noTower(st)!), x)));
-		return report(await deliver(targets, message, "tower_send", workspace === undefined ? "towers" : "tower", reply, net, undefined, undefined, stamped, stamped.fwd !== undefined), notes, workspace === undefined ? "towers" : "tower");
+		const all = chosen.flatMap((st) => st.sessions.map((x) => (noTower(st) && notes.set(x.id, noTower(st)!), x))), targets = all.filter((x) => !o.skip?.has(x.id));
+		const results = targets.length ? await deliver(targets, message, "tower_send", workspace === undefined ? "towers" : "tower", reply, net, undefined, undefined, stamped, stamped.fwd !== undefined) : [];
+		o.sent?.(all.map((x) => x.id), results);
+		return report(results, notes, workspace === undefined ? "towers" : "tower");
 	};
 	const { forward, answerHead } = createHeadReach({ read, deliver });
 	/** A resident tower of this build hands its workspace to the sb server (docs/specs/2026-10-26-sb-backend.md, Migration from resident towers): the server takes this pane as the standing pane. */

@@ -5,12 +5,14 @@ export const eventIdMark = (id: string) => ` [event id: ${id}]`;
 /** Read only the first line. Old session entries have no suffix. */
 export const eventMarker = (line = "") => line.replace(/ \[event id: [0-9a-f]{16}\]$/, "");
 
-/** Strip the code-written boss header and crash flag, not words the boss wrote. */
-export function bossTurn(text: string | undefined): { body: string; crashed: boolean } | undefined {
+/** The flag line after the marker, when the line is one: a reader shows it as a flag of its own, never as the first line of the body (a header there would not be read, MIDRUN-F007). */
+export const flagOf = (line: string | undefined): "crash" | "returned" | undefined => (line === CRASH_FLAG ? "crash" : line === RETURNED_FLAG ? "returned" : undefined);
+/** Strip the code-written boss header and crash or return flag, not words the boss wrote. */
+export function bossTurn(text: string | undefined): { body: string; crashed: boolean; returned?: true } | undefined {
 	const lines = (text ?? "").split("\n");
 	if (eventMarker(lines[0]) !== BOSS_MARK) return undefined;
-	const crashed = lines[1] === CRASH_FLAG;
-	return { body: lines.slice(crashed ? 2 : 1).join("\n"), crashed };
+	const flag = flagOf(lines[1]);
+	return { body: lines.slice(flag ? 2 : 1).join("\n"), crashed: flag === "crash", ...(flag === "returned" ? { returned: true as const } : {}) };
 }
 
 /**

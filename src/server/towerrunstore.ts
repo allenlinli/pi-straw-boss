@@ -41,8 +41,15 @@ export interface RunRecord {
 	outcome?: Outcome;
 	/** The ids of the events the run took. */
 	events: string[];
-	/** The ones of them it acted on (runevents.ts `settles`): its end, whatever it was, hands none of them to another run. */
+	/**
+	 * The ones of them its tool calls settled, each by the call's own word (runtools.ts `ToolResult.settles`): its end, whatever it was, hands none of them to another run. A run of this build starts with `[]`; a record without it is
+	 * of a build before the acks (`legacyRecord`).
+	 */
 	acted?: string[];
+	/** The ones its `tower_done` note covers, kept before the server answered the call: a restart after that ends the run as done and hands none of them on (MIDRUN-F006). */
+	covered?: string[];
+	/** An ally run: the team and level each message was handed to it under (`taken`). One that goes back is offered again only while its sender stands at that level or higher in that team (MIDRUN-F001). */
+	stamps?: Record<string, { team: string; level: string }>;
 	/** An ally run: the ids of the inbox messages it was given at its start (at most 5); a message that comes later waits for the next run. */
 	admitted?: string[];
 	/** Claimed once: a second claim for the same run is refused (a server restart's reconnect is the one exception). */
@@ -82,6 +89,10 @@ export function writeRun(slot: Slot, run: RunRecord): void {
 	ensureDir(runsDir(slot, run.workspace));
 	writeDurable(join(runsDir(slot, run.workspace), `${safe(run.id)}.json`), run);
 }
+/** The events a run settled: what its calls settled and what its accepted `tower_done` covers, of the ones it took. */
+export const settledOf = (rec: Pick<RunRecord, "events" | "acted" | "covered">): Set<string> => new Set([...(rec.acted ?? []), ...(rec.covered ?? [])].filter((id) => rec.events.includes(id)));
+/** A record of a build before the acks: it says nothing of what its run settled, so the car slip guard's restart rule of 0.117.3 still holds for it (runevents.ts `unforwardedSlip`). */
+export const legacyRecord = (rec: Pick<RunRecord, "acted" | "covered">): boolean => rec.acted === undefined && rec.covered === undefined;
 export const readRun = (slot: Slot, workspace: string, id: string) => readJson<RunRecord>(join(runsDir(slot, workspace), `${safe(id)}.json`));
 /** Every run record of a workspace, oldest first (by start). */
 export function listRuns(slot: Slot, workspace: string): RunRecord[] {

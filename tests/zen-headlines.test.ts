@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BOSS_MARK } from "../src/eventmarks.ts";
+import { BOSS_MARK, RETURNED_FLAG } from "../src/eventmarks.ts";
 import type { Item } from "../src/items.ts";
 import { CLEAR, CLEAR_MS, createFade, FADE_MS, headLines, levelOf, REST, SHOWN, SHOWN_SMALL } from "../gui/headlines.ts";
 
@@ -31,6 +31,12 @@ test("the boss's turn, the head's final words, a forward, and an answer become l
 	]);
 	assert.equal(lines[0]!.at, Date.parse(at(1)));
 	assert.equal(new Set(lines.map((l) => l.id)).size, lines.length, "every line has an id of its own");
+});
+
+test("an answer that came back to a later head run, its return flag above the header, still says which tower answered (MIDRUN-F007)", () => {
+	const back = answer("n1", "MP Center", "H12", "Opened main for MP-4129.", 5);
+	const lines = headLines([bossEvent("u1", "Start MP-4129 for me", 1), { ...back, text: back.text!.replace("\n", `\n${RETURNED_FLAG}\n`) }]);
+	assert.deepEqual(lines.map((l) => [l.who, l.text]), [["boss", "Start MP-4129 for me"], ["note", "Answer from the MP Center tower"]]);
 });
 
 test("a plain user item is the boss's too, and the server's marker line is never part of his words", () => {

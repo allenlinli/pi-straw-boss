@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BOSS_MARK, CRASH_FLAG } from "../src/eventmarks.ts";
+import { BOSS_MARK, CRASH_FLAG, RETURNED_FLAG } from "../src/eventmarks.ts";
 import { type Item, toItem } from "../src/items.ts";
 import type { TowerService } from "../src/net.ts";
 import { El } from "./fake-dom.ts";
@@ -57,6 +57,16 @@ test("intercom, server notice, timer, and steer have their labels; the marker li
 	const flagged = drawn(tower(`[notice from the sb server]\n${CRASH_FLAG}\nA run crashed.`, { id: "q6", kind: "notice" }));
 	assert.equal(flagged.cls("boss-flag")[0]!.textContent, m.boss_crash_flag());
 	assert.ok(!flagged.text.includes(CRASH_FLAG) && !flagged.text.includes("[notice from the sb server]"));
+});
+
+test("an event that came back from a run that ended without acting on it shows the return flag, never the flag line as its text (MIDRUN-F007)", () => {
+	const id = "0123456789abcdef", mark = `[event id: ${id}]`;
+	const back = drawn(tower(`[intercom from docs-main (m1)] ${mark}\n${RETURNED_FLAG}\nBuild is green.`, { id, kind: "intercom", from: { id: "m1", name: "docs-main" } }));
+	assert.equal(back.article.find((el) => el.tag === "pre")[0]!.textContent, "Build is green.");
+	assert.equal(back.cls("boss-flag")[0]!.textContent, m.returned_flag());
+	const boss = drawn(tower(`${BOSS_MARK} ${mark}\n${RETURNED_FLAG}\nLook again.`, { id, kind: "boss" }));
+	assert.ok(boss.text.includes("Look again.") && !boss.text.includes(RETURNED_FLAG), boss.text);
+	assert.equal(boss.cls("boss-flag")[0]!.textContent, m.returned_flag());
 });
 
 test("queue event IDs on the first line are hidden without losing sender labels, body text, or crash flags", () => {

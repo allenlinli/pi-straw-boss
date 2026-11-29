@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { bodyOf, fieldsOf } from "../header.ts";
 import type { Pane, Session } from "../herdr.ts";
 import { nameOf } from "../reach.ts";
@@ -6,19 +8,19 @@ import { readWaits } from "./linkwaits.ts";
 import type { Slot } from "./record.ts";
 import type { RunWho } from "./rungate.ts";
 import { isManifest } from "./towergate.ts";
-import { type QueuedEvent, readQueue } from "./towerstore.ts";
+import { legacyRecord, readRun, settledOf } from "./towerrunstore.ts";
+import { ensureDir, KEEP_MS, type QueuedEvent, readQueue, towerDir, writeDurable } from "./towerstore.ts";
 
 // What a tower run took, as its tools read it (towers.ts `runToolFor`): the intercom events of the run's queue that the run took, each checked against the broker and Herdr before it binds anything. The header is the sender's own words
 // written by the sender's code, so the server reads fields, never text. Kept out of towers.ts, which carries a line budget.
 
 const phrase = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
-export interface RunEventsDeps { slot: Slot; ws: string; who: RunWho; label: string; read(): Promise<{ sessions: Session[]; ps: Pane[] }> }
+export interface RunEventsDeps { slot: Slot; ws: string; who: RunWho; label: string; read(): Promise<{ sessions: Session[]; ps: Pane[] }>; /** An ally run: the ids of its device's messages it took. */ ally?: () => readonly string[] }
 /**
- * The tools whose success in the turn an event started counts as acting on that event (the run's extension sends the event that started the turn with every call, runmode.ts `turnStarter`): a send or a reply, a main opened, closed
- * or revived, a call to another tower, an escalation, a request a teammate's box ran, a write to the tower's memory. Reading the board, the memory, a list, or a file is no act.
+ * An event the run took, as a tool call's acks read it (runtools.ts `turnAct`, `tower_reply`): its sender, and whether only what names it settles it, a car slip (a confirmed forward of it, a reply that names it) or a waits-on call (`waitsOn.event`,
+ * a reply to its raiser): never another act in its turn.
  */
-const ACTS = new Set(["tower_send", "tower_reply", "boss_open_main", "boss_close_main", "call_tower", "ally_escalate"]);
-const acting = (name: string, args: Record<string, unknown>) => ACTS.has(name) || (name === "tower_memory" && args.op !== "read") || (name === "boss_revive_main" && args.action === "revive") || (name === "link_request" && args.phase === "run");
+export interface Took { id: string; from?: string; slip: boolean; wait: boolean }
 /** A main's `call_tower` that waits on a teammate device (docs/specs/2026-11-21-box-mac-waits.md §2.1), as its header says. */
 export interface WaitEvent { id: string; from: { id: string; name?: string }; short: string; owner: string; what: string }
 
@@ -47,7 +49,7 @@ const slipCallOf = (e: { id: string; from?: { id: string; name?: string }; text:
 	return slips.length ? { id: e.id, from: e.from, app: slips[0]!.app, tickets: slips.flatMap((s) => s.tickets), heads: slips.map((s) => s.head), body: body.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trimEnd()).join("\n").trim() } : undefined;
 };
 
-/** A car slip or a waits-on call: settled only by what names it, as the tower_done guards count it (below), never by another act in its turn or a plain reply to its sender. */
+/** A car slip or a waits-on call (`Took`): the boss's being in a run does not settle it. */
 export const namedOnly = (e: Pick<QueuedEvent, "id" | "from" | "text">): boolean => slipCallOf(e) !== undefined || waitOf(e) !== undefined;
 /** The brief's lines for events that come back to a run: the ones a run that crashed may have handled, and the ones a run took and ended without acting on (runs.ts `finish`). */
 export function returnFlags(events: readonly Pick<QueuedEvent, "flag">[]): string[] {
@@ -95,22 +97,18 @@ export function runEvents(d: RunEventsDeps) {
 		/** The waits-on calls this run took: `tower_send` names one by id and takes device, owner, what, and the raiser from it. */
 		waitEvents: (): WaitEvent[] => taken().map(waitOf).filter((e) => e !== undefined),
 		replied,
-		/**
-		 * The events a tool call that succeeded settled, among the ones this run took: the run keeps them on its record (runs.ts `acted`), and its end hands none of them to another run, whatever the end. An act in the turn an event
-		 * started settles that event, and a `tower_reply` what its target sent; a car slip and a waits-on call are settled only as the tower_done guards count them: a forward its target confirmed (an older copy of that slip with it),
-		 * a reply that names the slip, `waitsOn.event`, a reply to the raiser. An ally run's events are its device's messages, which only an act in their own turn settles.
-		 */
-		settles: (name: string, args: Record<string, unknown>, turn: unknown, details: unknown): string[] => {
-			const to = name === "tower_reply" ? (details as { to?: unknown } | undefined)?.to : undefined;
-			if (typeof to === "string") replied(to);
-			if (d.who.kind === "ally") return typeof turn === "string" && acting(name, args) ? [turn] : [];
-			const took = taken(), run = d.who.id, sent = (id: string) => delivered.get(run)?.has(id) === true;
-			return took.flatMap((e, i) => {
-				const slip = slipCallOf(e);
-				if (slip) return sent(e.id) || handled.get(run)?.has(e.id) || took.slice(i + 1).some((x) => sent(x.id) && x.from?.id === e.from?.id && slipCallOf(x)?.body === slip.body) ? [e.id] : [];
-				if (waitOf(e)) return handled.get(run)?.has(e.id) ? [e.id] : [];
-				return (turn === e.id && acting(name, args)) || (to !== undefined && to === e.from?.id) ? [e.id] : [];
-			});
+		/** An event this run took (`Took`), by its id: for an ally run one of its device's messages that it took (`ally`). */
+		took: (id: unknown): Took | undefined => {
+			if (typeof id !== "string") return undefined;
+			if (d.who.kind === "ally") return d.ally?.().includes(id) ? { id, slip: false, wait: false } : undefined;
+			// One that a call under way past `callGrace` parked is still the run's (runs.ts `graceOut`): its record names it.
+			const e = readQueue(d.slot, d.ws).find((x) => x.id === id && x.taken?.run === d.who.id) ?? (readRun(d.slot, d.ws, d.who.id)?.events.includes(id) ? readQueue(d.slot, d.ws, true).find((x) => x.id === id) : undefined), intercom = e?.kind === "intercom";
+			return e && { id, ...(e.from ? { from: e.from.id } : {}), slip: intercom && slipCallOf(e) !== undefined, wait: intercom && waitOf(e) !== undefined };
+		},
+		/** The older copies of a car slip this run took, from its sender with its text: a forward of the slip settles them too, as the tower_done guard lets them go (`unforwardedSlip`, same-slip). */
+		copiesOf: (id: string): string[] => {
+			const slips = taken().flatMap((e) => ((c) => (c ? [c] : []))(slipCallOf(e))), at = slips.findIndex((c) => c.id === id), c = slips[at];
+			return c ? slips.slice(0, at).filter((x) => x.from.id === c.from.id && x.body === c.body).map((x) => x.id) : [];
 		},
 	};
 }
@@ -121,11 +119,11 @@ export function runEvents(d: RunEventsDeps) {
  * forward it for, and a run that cannot end is held twice for the run's whole time.
  */
 export function unforwardedWait(slot: Slot, ws: string, run: string, live?: ReadonlySet<string>, log?: (event: string, facts: Record<string, string>) => void): WaitEvent | undefined {
-	const done = handled.get(run), took = readQueue(slot, ws).filter((e) => e.taken?.run === run && e.kind === "intercom");
+	const done = handled.get(run), acted = ((r) => (r ? settledOf(r) : new Set<string>()))(readRun(slot, ws, run)), took = readQueue(slot, ws).filter((e) => e.taken?.run === run && e.kind === "intercom");
 	const recorded = new Set(readWaits(slot, ws).entries.flatMap((w) => (w.event ? [w.event] : [])));
 	const cancels = took.map((e) => ((f) => (f?.kind === "call_tower" && f["waits-on"] && f["waits-cancel"] === "yes" && e.from ? `${e.from.id}\n${f["waits-on"]}` : undefined))(fieldsOf(e.text)));
 	for (const [i, e] of took.entries()) {
-		const w = done?.has(e.id) ? undefined : waitOf(e);
+		const w = done?.has(e.id) || acted.has(e.id) ? undefined : waitOf(e);
 		if (!w) continue;
 		const withdrawn = cancels.slice(i + 1).includes(`${w.from.id}\n${w.short}`); // only a cancel after the wait withdraws it (BMWR2-F003)
 		const why = recorded.has(e.id) ? "recorded" : withdrawn ? "withdrawn" : live?.size && !live.has(w.from.id) ? "raiser-gone" : undefined;
@@ -139,15 +137,17 @@ export function unforwardedWait(slot: Slot, ws: string, run: string, live?: Read
 /**
  * The `tower_done` guard of a car slip (the forward loss of 2026-11-29: a run's forward failed and the tower_done of the same turn ended it as "forwarded"): the refusal for the first car slip the run took that the code neither delivered
  * (the door of `boss_open_main`, or a `tower_reply`/`tower_send` with `forward` that its target confirmed, confirmsend.ts) nor answered with a `tower_reply` to its sender that names it (`slip`). It lets go of one, logged, whose sender is no longer live (`live`, when
- * the broker answered), for which a newer copy from the same sender with the same text was delivered (a corrected slip is no copy, FWD-F002), or that the run took before this server started (`startedAt`): the marks live in memory.
+ * the broker answered), or for which a newer copy from the same sender with the same text was delivered (a corrected slip is no copy, FWD-F002). What the run's calls settled is on its record (`acted`, kept by runs.ts), so a restart
+ * forgets none of it; only a record of a build before that (no `acted`) lets go of a slip the run took before this server started (`startedAt`), whose marks lived in that server's memory (MIDRUN-F005).
  */
 export function unforwardedSlip(slot: Slot, ws: string, run: string, o: { live?: ReadonlySet<string>; startedAt?: number; log?: (event: string, facts: Record<string, string>) => void } = {}): string | undefined {
 	const took = readQueue(slot, ws).filter((e) => e.taken?.run === run && e.kind === "intercom").flatMap((e: QueuedEvent) => ((c) => (c ? [{ c, at: Date.parse(e.taken!.at) }] : []))(slipCallOf(e)));
-	const sent = (id: string) => delivered.get(run)?.has(id) === true, settled = (id: string) => sent(id) || handled.get(run)?.has(id) === true;
+	const sent = (id: string) => delivered.get(run)?.has(id) === true, settled = (id: string) => sent(id) || handled.get(run)?.has(id) === true, rec = readRun(slot, ws, run), acted = rec ? settledOf(rec) : new Set<string>();
 	for (const [i, { c, at }] of took.entries()) {
 		if (settled(c.id)) continue;
 		const copied = took.slice(i + 1).some(({ c: d }) => sent(d.id) && d.from.id === c.from.id && d.body === c.body);
-		const why = copied ? "same-slip" : o.live?.size && !o.live.has(c.from.id) ? "sender-gone" : o.startedAt !== undefined && at < o.startedAt ? "restart" : undefined;
+		if (!copied && acted.has(c.id)) continue;
+		const why = copied ? "same-slip" : o.live?.size && !o.live.has(c.from.id) ? "sender-gone" : (!rec || legacyRecord(rec)) && o.startedAt !== undefined && at < o.startedAt ? "restart" : undefined;
 		if (why) {
 			markHandled(run, c.id);
 			o.log?.("slip-guard-released", { workspace: ws, run, event: c.id, why });
@@ -158,4 +158,22 @@ export function unforwardedSlip(slot: Slot, ws: string, run: string, o: { live?:
 		return `Car slip ${c.tickets.map((t) => phrase(t, 40)).join(", ")} (${phrase(c.app, 40)}, head ${c.heads[0]!.slice(0, 12)}) from ${name} came in event ${c.id}, and no integrator took it from this run: forward it with boss_open_main {role: "integrator", request: the slip as it came, sender: "${c.from.id}"} (where the door names the integrators but opens none, with tower_reply to one of them and forward: "${c.id}"), or tell ${name} why it does not go with tower_reply {to: "${c.from.id}", slip: "${c.id}", message}, then call tower_done again`;
 	}
 	return undefined;
+}
+
+// The sessions that confirmed a forward of a car slip (MIDRUN-F002): a forward of the same event to several sessions that reached some of them is no forward, and the next one, in this run or the next, goes to the others only. `forwards.json` in the
+// service's folder, kept 24 h.
+const FORWARDS = "forwards.json";
+type Confirmed = { event: string; to: string; at: number };
+const readConfirmed = (slot: Slot, ws: string, now: number): Confirmed[] => {
+	try {
+		const found = (JSON.parse(readFileSync(join(towerDir(slot, ws), FORWARDS), "utf8")) as { entries?: Confirmed[] }).entries;
+		return Array.isArray(found) ? found.filter((e) => typeof e?.event === "string" && typeof e.to === "string" && typeof e.at === "number" && now - e.at <= KEEP_MS) : [];
+	} catch { return []; }
+};
+export const confirmedOf = (slot: Slot, ws: string, event: string, now: number): Set<string> => new Set(readConfirmed(slot, ws, now).filter((e) => e.event === event).map((e) => e.to));
+export function addConfirmed(slot: Slot, ws: string, event: string, to: readonly string[], now: number): void {
+	const kept = readConfirmed(slot, ws, now), had = new Set(kept.filter((e) => e.event === event).map((e) => e.to)), fresh = [...new Set(to)].filter((x) => !had.has(x));
+	if (!fresh.length) return;
+	ensureDir(towerDir(slot, ws));
+	writeDurable(join(towerDir(slot, ws), FORWARDS), { entries: [...kept, ...fresh.map((x) => ({ event, to: x, at: now }))] });
 }

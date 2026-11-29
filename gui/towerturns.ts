@@ -1,5 +1,5 @@
 import type { TowerService } from "../src/net.ts";
-import { BOSS_MARK, CRASH_FLAG, eventMarker } from "../src/eventmarks.ts";
+import { BOSS_MARK, eventMarker, flagOf } from "../src/eventmarks.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
 import { actionWhy } from "./towermodel.ts";
@@ -55,7 +55,7 @@ export function strawHeader(text: string | undefined): { fields: Record<string, 
 }
 
 /** One event of a tower's run as the comms say it: who it is from and what it carried, with the server's marker lines (and the crash flag after them) taken off. */
-export type Turn = { kind: "boss" | "intercom" | "server" | "timer"; body: string; crashed: boolean; from?: string } | { kind: "link"; what: "ask" | "reply" | "answer" | "message"; from: string; body: string; raw?: string };
+export type Turn = { kind: "boss" | "intercom" | "server" | "timer"; body: string; crashed: boolean; /** A run took it before and ended without acting on it (its flag line, taken off the body). */ returned?: true; from?: string } | { kind: "link"; what: "ask" | "reply" | "answer" | "message"; from: string; body: string; raw?: string };
 const MARKS = { intercom: (l: string) => l.startsWith("[intercom from ") && l.endsWith("]"), notice: (l: string) => l === "[notice from the sb server]", timer: (l: string) => l === "[your wakeAfter follow-up is due]" };
 
 /**
@@ -72,8 +72,8 @@ export function eventTurn(it: { type?: string; event?: string; text?: string; fr
 	if (it.type !== "straw-tower") return undefined;
 	if (it.event === "steer") return { kind: "server", body: text.replace(/^\[sb server\] /, ""), crashed: false };
 	const lines = text.split("\n"), marker = eventMarker(lines[0]), strip = (marked: boolean) => {
-		const crashed = marked && lines[1] === CRASH_FLAG;
-		return { body: marked ? lines.slice(crashed ? 2 : 1).join("\n") : text, crashed };
+		const flag = marked ? flagOf(lines[1]) : undefined;
+		return { body: marked ? lines.slice(flag ? 2 : 1).join("\n") : text, crashed: flag === "crash", ...(flag === "returned" ? { returned: true as const } : {}) };
 	};
 	switch (it.event) {
 		case "boss": return { kind: "boss", ...strip(marker === BOSS_MARK) };

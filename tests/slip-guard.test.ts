@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { bodyOf, fieldsOf } from "../src/header.ts";
 import { callControl } from "../src/server/socket.ts";
-import { readRun } from "../src/server/towerrunstore.ts";
+import { readRun, writeRun } from "../src/server/towerrunstore.ts";
 import { type Running, until } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
 import { SHA_B, slip } from "./train-fixtures.ts";
@@ -161,11 +161,14 @@ test("the hold lets go of an older copy of a slip whose newer copy was forwarded
 	assert.match(serverLog(), new RegExp(`slip-guard-released workspace=wA run=${twice.run.id} event=${twice.run.ids[0]} why=same-slip`));
 });
 
-test("a run that took its slip before this server started is not held: what it forwarded then is not known here", async () => {
+test("a run whose record is of a build before the acks, that took its slip before this server started, is not held: what it forwarded then is not known here", async () => {
+	// A record of this build says what the run's calls settled, so the server's start lets nothing go (tests/run-settle.test.ts, F005); one without `acted` says nothing, as before 0.117.3's fix.
 	const s = await started({ startedAt: Date.now() + 3_600_000 });
 	world.sessions = [{ ...COORD, herdrLocation: loc("wA:p1") as never }];
 	towerClient().incoming(COORD, { id: "m0", content: { text: callTower(COORD, slipA) } } as never);
 	const run = await claimed(s, 1);
+	const { acted: _acted, ...legacy } = readRun(world.slot, "wA", run.id)!;
+	writeRun(world.slot, legacy);
 	assert.equal((await run.done()).ok, true);
 	assert.match(serverLog(), new RegExp(`slip-guard-released workspace=wA run=${run.id} event=${run.ids[0]} why=restart`));
 });

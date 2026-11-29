@@ -343,6 +343,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 				basis: Type.Optional(Type.String({ description: "Auto mode: when this answers a blocked call_tower, the memory id (S<n>, D<n>) or the boss event id you answer from; without a valid one the return list shows basis none." })),
 				forward: Type.Optional(Type.String({ description: FORWARD_DESCRIPTION })),
 				slip: Type.Optional(Type.String({ description: "The [event id: …] of a car slip this session sent you that does not go: the message tells it why. It settles that slip for tower_done (a reply without it settles none), and counts only once the session itself took it." })),
+				event: Type.Optional(Type.String({ description: "The [event id: …] of the message this reply answers, when it is not the one this turn began with. A reply settles that one event, never the sender's others." })),
 			}),
 			execute: async (id, params) => {
 				const done = await tool("tower_reply", params, id);

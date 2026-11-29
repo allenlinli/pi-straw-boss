@@ -19,7 +19,7 @@ import { chain, isWrapper, leafOf, type Proc, type Procs, readProcs } from "./li
 import type { Log } from "./log.ts";
 import { noteEvent } from "./headasks.ts";
 import type { Slot } from "./record.ts";
-import { addNote, clearTimer, listRuns, pruneRuns, readNotes, readTimer, type Outcome, type RunRecord, writeRun, writeTimer } from "./towerrunstore.ts";
+import { addNote, clearTimer, listRuns, pruneRuns, readNotes, readTimer, type Outcome, type RunRecord, settledOf, writeRun, writeTimer } from "./towerrunstore.ts";
 import { addTold, appendEvent, dropParked, HEAD_KEY, parkEvent, type QueuedEvent, readQueue, readTold, removeEvent, type ServiceRecord, unparkEvent, updateEvent } from "./towerstore.ts";
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
 import { WATCH_KEY } from "./autowatch.ts";
@@ -71,8 +71,10 @@ export interface Timers {
 	/** The boss answers wait cards at the tower prompt (its polls say so): the service's wake is held this long after the last such poll, and `answerMax` after the first of a stretch at the most (docs/specs/2026-11-16-wait-cards-flow.md, A). */
 	answer: number;
 	answerMax: number;
+	/** A run that ended with a tool call under way holds the events that call may settle this long for it; then they are parked (MIDRUN-F002). */
+	callGrace: number;
 }
-export const TIMERS: Timers = { wake: 1000, hold: 30_000, claim: 60_000, watch: 2000, idleSteer: 60_000, idleEnd: 300_000, steerAt: 18 * 60_000, quitAt: RUN_CAP_MINUTES * 60_000, quitGrace: 10_000, signal: 5000, lost: 30_000, refuse: 60_000, loop: 600_000, restored: 120_000, stopGrace: 1500, bossAway: 10 * 60_000, bossMax: 4 * 3_600_000, answer: 10_000, answerMax: 5 * 60_000 };
+export const TIMERS: Timers = { wake: 1000, hold: 30_000, claim: 60_000, watch: 2000, idleSteer: 60_000, idleEnd: 300_000, steerAt: 18 * 60_000, quitAt: RUN_CAP_MINUTES * 60_000, quitGrace: 10_000, signal: 5000, lost: 30_000, refuse: 60_000, loop: 600_000, restored: 120_000, stopGrace: 1500, bossAway: 10 * 60_000, bossMax: 4 * 3_600_000, answer: 10_000, answerMax: 5 * 60_000, callGrace: 120_000 };
 /**
  * Windows ends nothing by force if it can help it: a pi ended with TerminateProcess leaves its pane's console in a mode where the next `agent start` there types a mangled command and times out (VM pass B6,
  * x6a-x6i; 0 of 5 starts failed after a graceful /quit, 5 of 5 after a kill). So the quit command, and Escape and /quit after it, get a longer wait before any signal, and a stopping server waits longer for its runs.
@@ -252,8 +254,12 @@ interface Active {
 	steeredIdle?: boolean;
 	/** The outcome the run gets when it is gone, if it is not `done`/`crashed` by its own course. */
 	pending?: Outcome;
-	/** The run's own `tower_done` kept its note, which covers what it took; a `done` the server made (the boss left the run) covers nothing. */
-	noted?: true;
+	/** The run's tool calls under way (towers.ts `runToolFor`): a run that ends with any holds the events they may settle until they answer (`callEnded`). */
+	calls?: number;
+	/** The run ended with calls under way: when, and the end of its events that waits for them (`finish`); `graced` once `callGrace` passed and they were parked. */
+	heldAt?: number;
+	settle?: () => Promise<void>;
+	graced?: true;
 	/** Why the server ended the run, said in the notice of its end (the sender left the roster, lost `dispatch`). */
 	why?: string;
 	/** An ally run the server ended because its sender left the team or lost `dispatch`: its messages leave the inbox as they always did, never offered to a run at another level. */
@@ -306,6 +312,9 @@ interface Active {
 }
 interface Svc {
 	ref: ServiceRef;
+	/** Messages of the link inbox an ally run settled (its record says so) that the server has still to hand back: no ally run is given one (MIDRUN-F004); and the ones an ended ally run holds for a call under way. */
+	allySettled?: Set<string>;
+	allyHeld?: Set<string>;
 	state: ServiceState;
 	run?: Active;
 	wake?: ReturnType<typeof setTimeout>;
@@ -432,6 +441,8 @@ export function createRuns(o: RunsOptions) {
 	let slots = 0, pendingTakeovers = 0, herdrLostAt: number | undefined, watcher: ReturnType<typeof setInterval> | undefined, stopped = false;
 	/** The messages handed back to the holder as taken, and when: the holder drops its inbox file under a lock, and a message it still lists for a moment is not given to another run (A6). */
 	const handedBack = new Map<string, number>();
+	/** Runs that ended with tool calls under way, by id, until those calls answer: what they settle is still kept on the run's record (`acted`). */
+	const heldRuns = new Map<string, Active>();
 	/** Panes that held a live run when Herdr went away, with when a resumed pi there stops being the old run. */
 	const restored = new Map<string, number>();
 	const error = (code: string, text: string) => log.line("error", { code, text: phrase(text, 300) });
@@ -518,7 +529,7 @@ export function createRuns(o: RunsOptions) {
 		svc.paneBusy = undefined;
 		svc.paneUnproven = undefined;
 		const id = newId(), woken = now();
-		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "local", pane: svc.ref.record().pane, agent: agentName(slot, svc.ref.workspace, id, isHeadSvc(svc) ? "head" : "tower"), startedAt: iso(woken), events: [] };
+		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "local", pane: svc.ref.record().pane, agent: agentName(slot, svc.ref.workspace, id, isHeadSvc(svc) ? "head" : "tower"), startedAt: iso(woken), events: [], acted: [] };
 		const active: Active = { rec, svc, commands: [], lastPoll: woken, started: woken, digestKeys: [], offered: new Map() };
 		// The service holds the run before the settings check: a pi the boss starts by hand meanwhile asks `pane-role` and is turned away, not given a run this one overwrites (B5R-F007).
 		svc.run = active;
@@ -754,8 +765,23 @@ export function createRuns(o: RunsOptions) {
 	const devicesWaiting = (svc: Svc): { device: string; items: AllyItem[] }[] => {
 		const groups = new Map<string, AllyItem[]>();
 		for (const [id, at] of handedBack) if (now() - at > t.loop) handedBack.delete(id);
-		for (const item of o.ally?.waiting(svc.ref.record().id) ?? []) if (!handedBack.has(item.id)) groups.set(item.device, [...(groups.get(item.device) ?? []), item]);
+		reconcileAllies(svc);
+		for (const item of o.ally?.waiting(svc.ref.record().id) ?? []) if (!kept(svc, item.id)) groups.set(item.device, [...(groups.get(item.device) ?? []), item]);
 		return [...groups].filter(([device]) => !svc.allies.has(device) && !heldDevice(svc, device)).map(([device, items]) => ({ device, items }));
+	};
+	/** A message no ally run is given: handed back, settled by a run of the last server and not handed back yet, or held by an ended run's call under way. */
+	const kept = (svc: Svc, id: string) => handedBack.has(id) || svc.allySettled?.has(id) === true || svc.allyHeld?.has(id) === true;
+	/** Hands back the messages the last server's ally runs settled that the inbox still lists, one call at a time each; one that fails is tried again at the next look at the inbox. It is kept from every ally run till then. */
+	const reconciling = new Set<string>();
+	const reconcileAllies = (svc: Svc) => {
+		const owed = svc.allySettled, identity = svc.ref.record().id;
+		if (!owed?.size || !o.ally) return;
+		const listed = new Set(o.ally.waiting(identity).map((x) => x.id));
+		for (const id of owed) {
+			if (!listed.has(id) || reconciling.has(id) || handedBack.has(id)) continue;
+			reconciling.add(id);
+			void handBack(id, identity).then(() => log.line("ally-reconciled", { workspace: svc.ref.workspace, id }), (cause: Error) => error("ally-reconcile", `${id}: ${cause.message}`)).finally(() => reconciling.delete(id));
+		}
 	};
 	/** Tells the holder a message is taken, and remembers it: no run is begun for it again, whatever the holder still lists. */
 	const handBack = async (id: string, identity: string) => {
@@ -784,7 +810,7 @@ export function createRuns(o: RunsOptions) {
 		if (svc.allies.has(device) || heldDevice(svc, device)) return;
 		const items = waiting.slice(0, ALLY_BATCH), id = newId(), woken = now();
 		slots++;
-		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "ally", device, deviceLabel: first.label, deviceShort: first.short, team: first.team, teamName: first.teamName, level: standing.level, pane: "", agent: agentName(slot, svc.ref.workspace, id, "ally"), startedAt: iso(woken), events: [], admitted: items.map((x) => x.id) };
+		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "ally", device, deviceLabel: first.label, deviceShort: first.short, team: first.team, teamName: first.teamName, level: standing.level, pane: "", agent: agentName(slot, svc.ref.workspace, id, "ally"), startedAt: iso(woken), events: [], acted: [], admitted: items.map((x) => x.id) };
 		const active: Active = { rec, svc, commands: [], lastPoll: woken, started: woken, digestKeys: [], offered: new Map() };
 		svc.allies.set(device, active);
 		try {
@@ -814,7 +840,7 @@ export function createRuns(o: RunsOptions) {
 		}
 		if (active.ended) return;
 		// The messages the run was admitted for are read again: one that another run took, or the holder dropped, while the checks above ran is not given out, and a run left with none starts no pane.
-		const left = new Set((o.ally?.waiting(identity) ?? []).filter((x) => !handedBack.has(x.id)).map((x) => x.id));
+		const left = new Set((o.ally?.waiting(identity) ?? []).filter((x) => !kept(svc, x.id)).map((x) => x.id));
 		rec.admitted = items.filter((x) => left.has(x.id)).map((x) => x.id);
 		if (!rec.admitted.length) {
 			slots--;
@@ -1080,29 +1106,19 @@ export function createRuns(o: RunsOptions) {
 		if (svc.run === a) svc.run = undefined;
 		const ally = a.rec.kind === "ally";
 		if (ally && a.rec.device && (outcome === "done" || outcome === "crashed" || outcome === "timeout" || outcome === "quit")) try { o.allyEnded?.({ run: a.rec.id, workspace: ws, device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}), outcome, asks: itemsOf(a, true).flatMap((i) => (!i.local && i.awaitsReply ? [i.awaitsReply] : [])) }); } catch (cause) { error("run-receipt", (cause as Error).message); }
-		const mine = ally ? [] : readQueue(slot, ws), taken = mine.filter((e) => e.taken?.run === a.rec.id);
-		const failed = outcome === "crashed" || outcome === "timeout", acted = new Set(a.rec.acted ?? []), own = outcome === "done" && a.noted === true && !keepTaken;
-		// An intercom event the run took goes back for the next run unless the run settled it (the lost slip of 2026-11-29, docs/how-it-works.md, Limits): it acted on it (`acted`, never handed to another run, whatever the end),
-		// its own tower_done note covers it, or the boss was in the run and so was told it there (a car slip or a waits-on call excepted: only what names it settles one). Any other event goes back only after a failed run, as before.
-		const back = (e: QueuedEvent) => (e.kind === "intercom" ? !acted.has(e.id) && !own && (failed || outcome === "herdr-restart" || keepTaken || !bossWasIn(a) || o.namedOnly?.(e) === true) : failed || outcome === "herdr-restart" || keepTaken);
-		// The device keeps its run until its messages are handed back: a run begun meanwhile would take them again (A6).
-		if (ally) await finishAlly(a, outcome, failed, keepTaken).finally(() => void (a.rec.device && svc.allies.get(a.rec.device) === a && svc.allies.delete(a.rec.device)));
-		for (const e of taken) {
-			try {
-				// The head's ledger (the watch's keys alone, RV5-F001): a notice a head run took to a good end is told; one it was quit, crashed or stopped with is not (AW-D20).
-				if (outcome === "done" && !keepTaken && e.kind === "notice" && e.messageId && e.messageId.startsWith(WATCH_KEY) && isHeadSvc(svc)) addTold(slot, e.messageId);
-				// A stale event goes with the run that held it, whatever its end (AW-D21).
-				const flag = failed ? "crash" : "returned";
-				if (e.drop || !back(e)) removeEvent(slot, ws, e);
-				else if (outcome === "herdr-restart" || keepTaken) updateEvent(slot, ws, { ...withoutTaken(e), flag: "crash" });
-				else if ((e.crashes ?? 0) + 1 >= 2) (parkEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag }), noticeOf(svc, { id: `parked-${e.id}`, level: "warning", kind: "late", text: `An event was parked after two runs ${failed ? "crashed with it" : "ended without acting on it"}: ${e.kind} ${e.from?.name ?? e.from?.id ?? ""}`.trim() }));
-				else updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag });
-			} catch (cause) { error("run-events", (cause as Error).message); }
-		}
-		// A stale event offered to this run and never taken goes with it too.
-		for (const e of mine.filter((x) => x.drop && !x.taken && a.offered.has(x.id))) {
-			try { removeEvent(slot, ws, e); } catch (cause) { error("run-events", (cause as Error).message); }
-		}
+		const failed = outcome === "crashed" || outcome === "timeout";
+		// What the run took goes back, or not, once no call of it is under way: a call that answers after the end may still settle an event, which then goes to no other run (MIDRUN-F002). Until then a local run's events stay
+		// marked as taken by it and an ally run's messages are held from its device's next run, so no run is offered them; `callGrace` later they are parked (`graceOut`). The device keeps its run until its messages are
+		// handed back or held: a run begun meanwhile would take them again (A6).
+		const settle = () => (ally ? allyEnd(a, outcome, failed, keepTaken) : localEnd(a, outcome, failed, keepTaken));
+		const hold = () => {
+			(a.heldAt = now()), (a.settle = settle), heldRuns.set(a.rec.id, a), ensureWatcher(); // the watch parks what waits too long (`graceOut`)
+			if (ally) for (const id of a.rec.events) (svc.allyHeld ??= new Set()).add(id);
+			log.line("run-held", { workspace: ws, run: a.rec.id, calls: a.calls ?? 0 });
+		};
+		if (ally) await closeAllyPane(a, outcome).then(() => (a.calls ? hold() : settle())).finally(() => void (a.rec.device && svc.allies.get(a.rec.device) === a && svc.allies.delete(a.rec.device)));
+		else if (a.calls) hold();
+		else await settle();
 		if (failed) {
 			try { addNote(slot, ws, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: `(${outcome === "timeout" ? "timed out" : "crashed"}: ${detail ?? outcome})` }); } catch (cause) { error("run-note", (cause as Error).message); }
 		}
@@ -1143,27 +1159,61 @@ export function createRuns(o: RunsOptions) {
 		release();
 		poke(svc);
 	}
-	/** The end of an ally run: the messages it took leave the inbox when it ended well; after a crash they stay for the next run, and two crashes with one message drop it. */
-	const poison = new Map<string, number>();
-	async function finishAlly(a: Active, outcome: Outcome, failed: boolean, keepTaken: boolean) {
-		const svc = a.svc, identity = svc.ref.record().id;
-		// The pane is closed once pi has exited: a pane that pi leaves returns to its shell and would stay (a started pi that is still there goes with it).
+	/**
+	 * The end of a local run's events. An intercom event it took goes back for the next run unless the run settled it (the lost slip of 2026-11-29, docs/how-it-works.md, Limits): a call of it said it settled it (`acted`) or its
+	 * accepted tower_done covers it (`covered`), whatever the end; or the boss was in the run and so was told it there (a car slip or a waits-on call excepted: only what names it settles one). Any other event goes back only after
+	 * a failed run, as before, unless the note covers it. With `grace`, a call of the ended run is still under way after `callGrace`: what would go back is parked, with a notice, and a late answer drops what it settled (`acted`).
+	 */
+	async function localEnd(a: Active, outcome: Outcome, failed: boolean, keepTaken: boolean, grace = false) {
+		const svc = a.svc, ws = svc.ref.workspace, mine = readQueue(slot, ws), taken = mine.filter((e) => e.taken?.run === a.rec.id), settled = settledOf(a.rec), covered = new Set(a.rec.covered ?? []);
+		const back = (e: QueuedEvent) => (e.kind === "intercom" ? !settled.has(e.id) && (failed || outcome === "herdr-restart" || keepTaken || !bossWasIn(a) || o.namedOnly?.(e) === true) : !covered.has(e.id) && (failed || outcome === "herdr-restart" || keepTaken));
+		const minutes = Math.round(t.callGrace / 60_000);
+		for (const e of taken) {
+			try {
+				// The head's ledger (the watch's keys alone, RV5-F001): a notice a head run took to a good end is told; one it was quit, crashed or stopped with is not (AW-D20).
+				if (outcome === "done" && !keepTaken && e.kind === "notice" && e.messageId && e.messageId.startsWith(WATCH_KEY) && isHeadSvc(svc)) addTold(slot, e.messageId);
+				// A stale event goes with the run that held it, whatever its end (AW-D21).
+				const flag = failed ? "crash" : "returned";
+				if (e.drop || !back(e)) removeEvent(slot, ws, e);
+				else if (grace) (parkEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag }), noticeOf(svc, { id: `parked-${e.id}`, level: "warning", kind: "late", text: `An event was parked: a tool call of the run that took it had not finished after ${minutes} minute${minutes === 1 ? "" : "s"}: ${e.kind} ${e.from?.name ?? e.from?.id ?? ""}`.trim() }));
+				else if (outcome === "herdr-restart" || keepTaken) updateEvent(slot, ws, { ...withoutTaken(e), flag: "crash" });
+				else if ((e.crashes ?? 0) + 1 >= 2) (parkEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag }), noticeOf(svc, { id: `parked-${e.id}`, level: "warning", kind: "late", text: `An event was parked after two runs ${failed ? "crashed with it" : "ended without acting on it"}: ${e.kind} ${e.from?.name ?? e.from?.id ?? ""}`.trim() }));
+				else updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag });
+			} catch (cause) { error("run-events", (cause as Error).message); }
+		}
+		// A stale event offered to this run and never taken goes with it too.
+		for (const e of mine.filter((x) => x.drop && !x.taken && a.offered.has(x.id))) {
+			try { removeEvent(slot, ws, e); } catch (cause) { error("run-events", (cause as Error).message); }
+		}
+	}
+	/** The pane of an ally run is closed once pi has exited: a pane that pi leaves returns to its shell and would stay (a started pi that is still there goes with it). */
+	async function closeAllyPane(a: Active, outcome: Outcome) {
+		const svc = a.svc;
 		// After a new Herdr came back the id may name a pane of the boss's own: the pane is closed and unmarked only when it is listed in the terminal the ally run's pane ran in (typegate.ts `proofGate`).
 		const ours = a.rec.pane ? await allyOurs(svc, a, outcome === "herdr-restart") : false;
-		if (ours) {
-			await clearOrder(o.run, [a.rec.pane]);
-			await o.run(["pane", "close", a.rec.pane]).catch(() => {});
-			// The panes of the device's siblings move up in the order, and the branch of the last one is drawn.
-			await markAllies(svc);
-		}
-		// A message the run acted on, or that its own tower_done covers, leaves the inbox whatever the end, and so do the messages of a sender whose run was ended for leaving the team or losing `dispatch`; one the run ended
-		// without acting on (a quit) stays for the next run, as after a crash (the lost slip of 2026-11-29).
-		const acted = new Set(a.rec.acted ?? []), own = outcome === "done" && a.noted === true && !keepTaken;
+		if (!ours) return;
+		await clearOrder(o.run, [a.rec.pane]);
+		await o.run(["pane", "close", a.rec.pane]).catch(() => {});
+		// The panes of the device's siblings move up in the order, and the branch of the last one is drawn.
+		await markAllies(svc);
+	}
+	/**
+	 * The end of an ally run's messages. One the run settled (a call said so, or its accepted tower_done covers it) leaves the inbox whatever the end, and so do the messages of a sender whose run was ended for leaving the team or losing
+	 * `dispatch`. One the run ended without acting on (a quit) stays for the next run, as after a crash (the lost slip of 2026-11-29), only while its sender stands in the team at the level it was handed over under (`stamps`): one
+	 * whose sender left or fell below that level goes, as every quit's did before (MIDRUN-F001). Two runs that ended with a message unsettled drop it. With `grace`, a call was still under way after `callGrace`: every message goes.
+	 */
+	const poison = new Map<string, number>();
+	async function allyEnd(a: Active, outcome: Outcome, failed: boolean, keepTaken: boolean, grace = false) {
+		const svc = a.svc, identity = svc.ref.record().id, settled = settledOf(a.rec), minutes = Math.round(t.callGrace / 60_000);
 		for (const id of a.rec.events) {
 			try {
-				if (acted.has(id) || own || a.revoked) {
+				if (settled.has(id) || a.revoked || (!failed && outcome !== "herdr-restart" && !keepTaken && lowered(a, id))) {
 					await handBack(id, identity);
 					poison.delete(id);
+				} else if (grace) {
+					await handBack(id, identity);
+					poison.delete(id);
+					noticeOf(svc, { id: `parked-${id}`, level: "warning", kind: "late", text: `A message from ${a.rec.device ?? "a device"} was dropped: a tool call of the ally run that took it had not finished after ${minutes} minute${minutes === 1 ? "" : "s"}` });
 				} else if (outcome === "herdr-restart" || keepTaken) continue;
 				else {
 					const n = (poison.get(id) ?? 0) + 1;
@@ -1175,8 +1225,42 @@ export function createRuns(o: RunsOptions) {
 					}
 				}
 			} catch (cause) { error("run-events", (cause as Error).message); }
+			svc.allyHeld?.delete(id);
 		}
 	}
+	/** Whether an ally run's message would reach the next run at a lower trust than it was handed over under: its sender left the team, fell below that level, or the holder cannot tell. */
+	const lowered = (a: Active, id: string) => {
+		const stamp = a.rec.stamps?.[id] ?? { team: a.rec.team ?? "", level: a.rec.level ?? "reply" };
+		const current = a.rec.device && o.ally?.known?.(stamp.team) !== false ? o.ally?.standing(a.rec.device, stamp.team) : undefined;
+		return !current || lower(stamp.level, current.level) !== stamp.level;
+	};
+	/** A call of a run that ended is still under way after `callGrace`: what it may settle is parked (a local run's) or dropped (an ally run's), and a late answer still keeps what it settled on the run's record. */
+	const graceOut = (a: Active) => {
+		a.graced = true;
+		a.settle = undefined;
+		log.line("run-held-parked", { workspace: a.rec.workspace, run: a.rec.id, calls: a.calls ?? 0 });
+		const outcome = a.rec.outcome ?? "quit", failed = outcome === "crashed" || outcome === "timeout";
+		void (a.rec.kind === "ally" ? allyEnd(a, outcome, failed, false, true) : localEnd(a, outcome, failed, false, true)).catch((cause: Error) => error("run-events", cause.message)).finally(() => poke(a.svc));
+	};
+	/** A live run by its id: a run the server watches, or one whose token it minted (`mint`, which the watcher leaves alone). */
+	const liveById = (run: string): Active | undefined => byRun.get(run) ?? [...byToken.values()].find((a) => a.rec.id === run && !a.ended);
+	/** A tool call of a run begins (towers.ts `runToolFor`): the run is the call's until it answers. */
+	const callStarted = (run: string): Active | undefined => {
+		const a = liveById(run);
+		if (!a || a.ended) return undefined;
+		a.calls = (a.calls ?? 0) + 1;
+		return a;
+	};
+	/** A tool call answered (it has kept what it settled, `acted`): a run that ended while it was under way ends its events now, when it was the last. */
+	const callEnded = (a: Active | undefined) => {
+		if (!a) return;
+		a.calls = Math.max(0, (a.calls ?? 1) - 1);
+		if (a.calls || !heldRuns.has(a.rec.id)) return;
+		heldRuns.delete(a.rec.id);
+		const settle = a.settle;
+		a.settle = undefined;
+		if (settle) void settle().catch((cause: Error) => error("run-events", cause.message)).finally(() => poke(a.svc));
+	};
 	const withoutTaken = (e: QueuedEvent): QueuedEvent => {
 		const { taken: _taken, ...rest } = e;
 		return rest;
@@ -1224,6 +1308,7 @@ export function createRuns(o: RunsOptions) {
 				}
 				log.line("run-slept", { ms: at - lastTick, runs: byRun.size });
 			}
+			for (const a of [...heldRuns.values()]) if (!a.graced && a.heldAt !== undefined && now() - a.heldAt >= t.callGrace) graceOut(a);
 			for (const a of [...byRun.values()]) {
 				if (a.ended) continue;
 				const age = now() - a.started - (a.slept ?? 0);
@@ -1330,7 +1415,7 @@ export function createRuns(o: RunsOptions) {
 					if (notice) Object.assign(notice, { retryAt: due, text: retryText(due) }); // same incident; keep its timestamp and diagnostics
 				}
 			}
-			if (!byRun.size && !held) (clearInterval(watcher), (watcher = undefined));
+			if (!byRun.size && !held && !heldRuns.size) (clearInterval(watcher), (watcher = undefined));
 		} finally {
 			// A watcher that stops forgets its last tick: the next one starts with a run that was not live in the time between.
 			lastTick = watcher ? now() : undefined;
@@ -1446,7 +1531,7 @@ export function createRuns(o: RunsOptions) {
 		const woken = now(), id = newId();
 		// The start time is the table's when a wrapper listed it, never the pi's own report (F004).
 		const started = via?.started ?? (typeof req.started === "string" ? req.started : undefined);
-		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "local", pane, agent: "hand", pid, ...(started ? { started } : {}), startedAt: iso(woken), events: [], hand: true, ...(via ? { via: [via.wrapper] } : {}) };
+		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "local", pane, agent: "hand", pid, ...(started ? { started } : {}), startedAt: iso(woken), events: [], acted: [], hand: true, ...(via ? { via: [via.wrapper] } : {}) };
 		const a: Active = { rec, svc, commands: [], lastPoll: woken, started: woken, digestKeys: [], offered: new Map() };
 		svc.run = a;
 		byRun.set(id, a);
@@ -1525,17 +1610,23 @@ export function createRuns(o: RunsOptions) {
 		if (a.rec.kind === "local") (updateEvent(slot, a.rec.workspace, { ...event, taken: { run: a.rec.id, at: iso(now()) } }), noteEvent(slot, now(), a.rec.workspace, event, "read"));
 		a.offered.delete(event.id);
 		a.rec.events.push(event.id);
+		// The team and level an ally run's message is handed over under: it goes back to a next run only at that level (`lowered`).
+		if (a.rec.kind === "ally") a.rec.stamps = { ...a.rec.stamps, [event.id]: { team: a.rec.team ?? "", level: standingOf(a)?.level ?? "reply" } };
 		writeRun(slot, a.rec);
 		if (a.rec.kind === "ally") o.ally?.delivered?.(event.id, a.rec.id);
 		if (event.kind === "boss") bossTurn(a);
 		return { ok: true as const };
 	}
-	/** What a tool call of the run settled (runevents.ts `settles`), kept on its record: its end hands none of it to another run, and a later server knows it too. Only an event the run took counts. */
-	function acted(token: unknown, ids: readonly string[]) {
-		const a = of(token), fresh = a && !a.ended ? ids.filter((id) => a.rec.events.includes(id) && !a.rec.acted?.includes(id)) : [];
+	/**
+	 * What a tool call of the run said it settled (runtools.ts `ToolResult.settles`), kept on its record by the run's id: its end hands none of it to another run, and a later server knows it too. Only an event the run took counts.
+	 * A call that answers after its run ended (a /new, a quit) still counts: the run is held for it (`callEnded`), and what it settled after `callGrace` parked it leaves the parked list.
+	 */
+	function acted(run: string, ids: readonly string[]) {
+		const a = liveById(run) ?? heldRuns.get(run), fresh = a ? [...new Set(ids)].filter((id) => a.rec.events.includes(id) && !a.rec.acted?.includes(id)) : [];
 		if (!a || !fresh.length) return;
 		a.rec.acted = [...(a.rec.acted ?? []), ...fresh];
 		try { writeRun(slot, a.rec); } catch (cause) { error("run-record", (cause as Error).message); }
+		if (a.graced && a.rec.kind === "local") for (const e of readQueue(slot, a.rec.workspace, true)) if (fresh.includes(e.id)) try { dropParked(slot, a.rec.workspace, e); } catch (cause) { error("run-events", (cause as Error).message); }
 	}
 	/** `tower_done`: refused while events are outstanding; otherwise the note is kept, the digest lines it showed are cleared, and the run is told to leave. */
 	async function done(req: Record<string, unknown>) {
@@ -1556,10 +1647,12 @@ export function createRuns(o: RunsOptions) {
 		if (waits) return { ok: false as const, error: `Event ${waits.id} (call_tower from ${waits.from.name ?? waits.from.id}) waits on device ${waits.short}: forward it with tower_send {device: "${waits.short}", message, waitsOn: {event: "${waits.id}"}}, or answer its raiser with tower_reply, then call tower_done again` };
 		const slip = a.rec.kind === "local" ? await o.unforwardedSlip?.(a.rec.id, a.rec.workspace) : undefined;
 		if (slip) return { ok: false as const, error: slip };
+		// What the note covers is on the run's record before the call is answered: a restart after this ends the run as done and hands none of it on (MIDRUN-F006).
+		try { writeRun(slot, { ...a.rec, covered: [...a.rec.events] }); } catch (cause) { return { ok: false as const, error: `the sb server could not keep what the note covers (${(cause as Error).message}): call tower_done again` }; }
+		a.rec.covered = [...a.rec.events];
 		addNote(slot, a.rec.workspace, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note });
 		if (a.rec.kind === "local") await a.svc.ref.clearDigest(a.digestKeys).catch(() => {});
 		if (wake !== undefined) schedule(a.svc, now() + wake * 60_000, iso(now()));
-		a.noted = true;
 		a.closing = now();
 		if (a.rec.kind === "local") a.svc.state = "closing";
 		a.commands.length = 0;
@@ -1698,20 +1791,26 @@ export function createRuns(o: RunsOptions) {
 			// A conversation of the last server is still the boss's: its time counts from its start (the boss's presence is memory only, and their next word tells it again).
 			const a: Active = { rec, svc, commands: [], lastPoll: now(), started: Date.parse(rec.startedAt) || now(), digestKeys: [], offered: new Map(), polled: true, recovering: now(), ...(rec.left ? { left: true, pending: "quit" as Outcome } : {}), ...(rec.conversation ? { boss: now(), bossSince: Date.parse(rec.startedAt) || now(), turns: ((p) => (p?.run === rec.id ? p.turns : rec.turns ?? rec.conversation!.turns))(readPointer(slot, ws)), ...(rec.fresh ? { fresh: true } : {}), ...(rec.deferred && rec.file && readPointer(slot, ws)?.run !== rec.id ? { pendingFile: rec.file } : {}) } : {}) };
 			if (rec.kind === "ally") rec.terminal ? (a.terminal = rec.terminal) : (a.unbound = true);
+			// Its tower_done was accepted before the last server went (`covered`): it is closing, and its pi's exit ends it as done (MIDRUN-F006).
+			if (rec.covered) a.closing = now();
 			if (rec.kind === "ally" && rec.device) svc.allies.set(rec.device, a);
 			else {
 				svc.run = svc.run ?? a;
-				svc.state = "running";
+				svc.state = rec.covered ? "closing" : "running";
 			}
 			byRun.set(rec.id, a);
 			slots++;
 			live.add(rec.id);
 		}
 		if (live.size || due !== undefined) ensureWatcher();
-		// Events a dead run held (the server was down when it ended): handled as a crash, but for those its record says it acted on, which go: no run is handed one twice.
+		// Events a dead run held (the server was down when it ended): handled as a crash, but for those its record says it settled, which go, as its end would have sent them (`localEnd`): no run is handed one twice.
 		for (const e of readQueue(slot, ws)) if (e.taken && !live.has(e.taken.run)) {
-			try { records.find((r) => r.id === e.taken!.run)?.acted?.includes(e.id) ? removeEvent(slot, ws, e) : updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }); } catch (cause) { error("run-events", (cause as Error).message); }
+			const rec = records.find((r) => r.id === e.taken!.run), settled = rec && (e.kind === "intercom" ? settledOf(rec).has(e.id) : rec.covered?.includes(e.id) === true);
+			try { settled ? removeEvent(slot, ws, e) : updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }); } catch (cause) { error("run-events", (cause as Error).message); }
 		}
+		// The link inbox's messages the last server's ally runs settled and had not handed back when it went: handed back before any ally run starts, and none is given to one meanwhile (MIDRUN-F004, `reconcileAllies`).
+		const owed = records.filter((r) => r.kind === "ally" && (r.outcome !== undefined || r.headless)).flatMap((r) => [...settledOf(r)]);
+		if (owed.length) (svc.allySettled = new Set(owed)), reconcileAllies(svc);
 		const timer = readTimer(slot, ws);
 		if (timer) schedule(svc, timer.at, timer.asked);
 		poke(svc);
@@ -1796,7 +1895,9 @@ export function createRuns(o: RunsOptions) {
 		},
 		/** Messages wait in the link inbox for the tower identity: the service of that identity starts ally runs for them. */
 		pokeAllies: (identity: string) => { for (const s of services.values()) if (s.ref.record().id === identity) pokeAlly(s); },
-		claim, trust, paneRole, poll, taken, acted, done, present, release: releaseRun,
+		claim, trust, paneRole, poll, taken, acted, callStarted, callEnded, done, present, release: releaseRun,
+		/** The ids of the events (an ally run's messages) a run took: a live one, or one held for a call under way (`callEnded`). */
+		takenIds: (run: string): readonly string[] => (liveById(run) ?? heldRuns.get(run))?.rec.events ?? [],
 		/** Writes the tokens of the service's ally panes again (the tower's publish, with its own `sb_order` as the key). */
 		markAllies: (workspace: string, towerKey?: string | null) => { const s = services.get(workspace); return s ? markAllies(s, towerKey) : Promise.resolve(); },
 		/** The run behind a token, or undefined. */
@@ -2053,7 +2154,7 @@ export function createRuns(o: RunsOptions) {
 		mint(workspace: string, who: { kind: "local" | "ally"; device?: string; level?: string; team?: string }): string {
 			const svc = services.get(workspace);
 			if (!svc) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
-			const rec: RunRecord = { id: newId(), workspace, kind: who.kind, ...(who.device ? { device: who.device } : {}), ...(who.level ? { level: who.level } : {}), ...(who.team ? { team: who.team } : {}), pane: svc.ref.record().pane, agent: "minted", startedAt: iso(now()), events: [] };
+			const rec: RunRecord = { id: newId(), workspace, kind: who.kind, ...(who.device ? { device: who.device } : {}), ...(who.level ? { level: who.level } : {}), ...(who.team ? { team: who.team } : {}), pane: svc.ref.record().pane, agent: "minted", startedAt: iso(now()), events: [], acted: [] };
 			const a: Active = { rec, svc, commands: [], lastPoll: now(), started: now(), digestKeys: [], offered: new Map(), token: randomBytes(24).toString("hex") };
 			byToken.set(a.token!, a);
 			return a.token!;

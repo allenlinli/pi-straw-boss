@@ -193,15 +193,17 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		return pics ? [card, pics] : [card];
 	}
 	const stamp = (it: Item) => h("time", null, clock(it.at));
+	/** The flag the server wrote above an event that came back: a run that crashed with it, or one that ended without acting on it. */
+	const flagNote = (f: { crashed?: boolean; returned?: boolean } | undefined) => (f?.crashed ? h("small", { class: "boss-flag" }, m.boss_crash_flag()) : f?.returned ? h("small", { class: "boss-flag" }, m.returned_flag()) : null);
 	/** The boss's own message: a YOU bubble. `raw` is the whole text, kept as the tooltip when the server's marker lines were taken off. */
-	const you = (it: Item, body: string, crashed: boolean | undefined, raw: string) => {
-		const bubble = h("div", { class: "bubble", title: raw }, crashed ? h("small", { class: "boss-flag" }, m.boss_crash_flag()) : null, ...plain(body), thumbs(it.id, it.images));
+	const you = (it: Item, body: string, flags: { crashed?: boolean; returned?: boolean } | undefined, raw: string) => {
+		const bubble = h("div", { class: "bubble", title: raw }, flagNote(flags), ...plain(body), thumbs(it.id, it.images));
 		return h("article", { class: "tx you" }, h("header", null, copyButton(() => body, () => bubble), stamp(it), h("b", null, noun("you")), icon("user")), bubble);
 	};
 	/** An incoming message: its label on one collapsed line, its text (and the crash flag, or the verified header folded behind "details") inside. */
-	const notice = (it: Item, label: (Node | string)[], body: string, more: { crashed?: boolean; raw?: string; from?: string } = {}) => {
+	const notice = (it: Item, label: (Node | string)[], body: string, more: { crashed?: boolean; returned?: boolean; raw?: string; from?: string } = {}) => {
 		const pre = h("pre", null, body), s = more.from ? senderOf(more.from) : undefined;
-		return h("article", { class: "tx sys" }, h("details", { class: "notice" }, h("summary", null, icon("comms", undefined, s && senderIn(net?.(), s.name, s.id)), h("em", null, m.incoming()), ...label, stamp(it)), more.crashed ? h("small", { class: "boss-flag" }, m.boss_crash_flag()) : null, pre, copyButton(() => body, () => pre), more.raw ? h("details", { class: "notice-raw" }, h("summary", null, m.notice_details()), h("pre", { class: "raw" }, more.raw)) : null));
+		return h("article", { class: "tx sys" }, h("details", { class: "notice" }, h("summary", null, icon("comms", undefined, s && senderIn(net?.(), s.name, s.id)), h("em", null, m.incoming()), ...label, stamp(it)), flagNote(more), pre, copyButton(() => body, () => pre), more.raw ? h("details", { class: "notice-raw" }, h("summary", null, m.notice_details()), h("pre", { class: "raw" }, more.raw)) : null));
 	};
 	/** A message from a session on this computer: its name (a link to it when the net lists it), its id, and where it comes from; a teammate's message through Straw Link says so too, so the two never read alike. */
 	const intercomLabel = (from: string | undefined): (Node | string)[] => {
@@ -233,7 +235,7 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 				const said = who().service ? heard(it.text) : undefined;
 				if (said) return notice(it, said.kind === "intercom" ? intercomLabel(said.from) : [said.kind === "server" ? m.notice_server() : m.notice_timer()], it.text ?? "", said.kind === "intercom" ? { from: said.from } : {});
 				const boss = who().service ? bossTurn(it.text) : undefined; // the server's marker line is not shown
-				return you(it, boss ? boss.body : (it.text ?? ""), boss?.crashed, boss ? (it.text ?? "") : "");
+				return you(it, boss ? boss.body : (it.text ?? ""), boss, boss ? (it.text ?? "") : "");
 			}
 			case "assistant": {
 				const me = who();
@@ -248,9 +250,9 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 				// A run's event is read by what the server sent it as, not by its text (towerturns.ts `eventTurn`); a message to an ally run or a main carries the verified header, folded.
 				// The boss's own message is a YOU bubble only in a run of a tower the sb server runs: that is the one writer of `kind: "boss"` (runmode.ts), so anywhere else the same entry is a message another party wrote into a session, and shows as one.
 				const turn = eventTurn(it);
-				if (turn?.kind === "boss" && who().service) return you(it, turn.body, turn.crashed, it.text ?? "");
+				if (turn?.kind === "boss" && who().service) return you(it, turn.body, turn, it.text ?? "");
 				if (bare() && (turn?.kind === "server" || turn?.kind === "timer")) return skipped(); // the sb server's own markers are protocol, not something the boss reads
-				if (turn && turn.kind !== "boss") return notice(it, turnLabel(turn), turn.body, turn.kind === "link" ? { raw: turn.raw } : { crashed: turn.crashed, ...(turn.kind === "intercom" ? { from: turn.from } : {}) });
+				if (turn && turn.kind !== "boss") return notice(it, turnLabel(turn), turn.body, turn.kind === "link" ? { raw: turn.raw } : { crashed: turn.crashed, ...(turn.returned ? { returned: true } : {}), ...(turn.kind === "intercom" ? { from: turn.from } : {}) });
 				return notice(it, [NOTICE[it.type ?? ""]?.() ?? it.type ?? m.notice(), " ", (it.from && link(it.from)) || (it.from ?? "")], it.text ?? "", { from: it.from });
 			}
 			case "divider": if (it.type === "chapter") return h("article", { class: "tx rule chapter" }, h("p", null, m.head_chapter({ date: it.at ? new Date(it.at).toLocaleDateString(getLocale(), { year: "numeric", month: "short", day: "numeric" }) : "", why: chapterWhy(it.code, it.text) })));

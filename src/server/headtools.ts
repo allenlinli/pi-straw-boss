@@ -1,5 +1,5 @@
 import { isHead, isSub, parentOf } from "../herdr.ts";
-import { type CallExtra, runTool, type ToolHost, type ToolResult } from "./runtools.ts";
+import { type CallExtra, runTool, type ToolHost, type ToolResult, turnAct } from "./runtools.ts";
 
 // The tools of a head run (docs/specs/2026-11-04-head-tower.md, Tools and limits, Forwarding, and the answers): it lists the towers, reads the board, forwards to one workspace tower, keeps its memory, and sees the server. It has no
 // broadcast, no `device`, no way to open a main or a tab, and no tool to answer a peer: the server refuses everything else by the run's kind, as the run's hook does.
@@ -51,10 +51,10 @@ export async function headTool(host: HeadHost, name: string, args: Record<string
 			const details = listed.details as { towers: { workspace: { id: string } }[] };
 			return json({ ...details, towers: details.towers.map((t) => ({ ...t, folder: folders.get(t.workspace.id) ?? null })) });
 		}
-		case "tower_send": return forward(host, args, extra);
+		case "tower_send": return { ...(await forward(host, args, extra)), settles: turnAct(host, extra) };
 		case "boss_auto": {
 			if (typeof args.on !== "boolean") throw new Error("on has to be true or false");
-			return host.head.auto(args.on);
+			return { ...(await host.head.auto(args.on)), settles: turnAct(host, extra) };
 		}
 		case "board_read": case "tower_memory": case "boss_server": return runTool(host, "local", name, args, extra);
 		default: throw new Error(`${name} is not available to the head tower: it lists, reads the board, forwards with tower_send, keeps its memory, switches auto mode on the boss's words with boss_auto, and sees the server`);

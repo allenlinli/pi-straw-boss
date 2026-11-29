@@ -51,7 +51,7 @@ import { type ConversationInfo, sessionsRoot } from "./bossconv.ts";
 import { addExpect, clearExpect, lastNote, listRuns, readExpects, readNotes, readTimer } from "./towerrunstore.ts";
 import { runTool, type ServerTools } from "./runtools.ts";
 import { LEDGER_KEY } from "./ledgersweep.ts";
-import { namedOnly, returnFlags, runEvents, unforwardedSlip, unforwardedWait } from "./runevents.ts";
+import { addConfirmed, confirmedOf, namedOnly, returnFlags, runEvents, unforwardedSlip, unforwardedWait } from "./runevents.ts";
 import { allyReceipts } from "./linkreceipts.ts";
 import type { LinkWaits } from "./linkwaits.ts";
 import { localeOf } from "../towerprompt/messages.ts";
@@ -1254,7 +1254,7 @@ export function createTowers(o: TowersOptions): Towers {
 		// What an ally run waits on or opens is its device's: the routes (allyroute.ts) send those sessions' answers to the device's next ally run, never to a local run, and its opened mains have a ledger of their own.
 		const peer: Peer | undefined = who.kind === "ally" && who.device && who.team ? { device: who.device, label: who.deviceLabel ?? who.device.slice(0, 6), short: who.deviceShort ?? who.device.slice(0, 6), team: who.team, teamName: who.teamName ?? who.team.slice(0, 6) } : undefined;
 		const route = (to: string, name: string, kind: "expect" | "opened", ask?: string, live?: ReadonlySet<string>, panes?: ReadonlySet<string>, pane?: string) => { try { addRoute(slot, ws, { ...peer!, to, name, kind, at: now(), ...(ask ? { ask } : {}), ...(pane ? { pane } : {}), ...(kind === "opened" && who.level ? { level: who.level } : {}) }, now(), live, panes); } catch (cause) { error("ally-route", (cause as Error).message); } };
-		const ev = runEvents({ slot, ws, who, label: l.record.label, read: () => l.reach!.read() }), { mainOf } = ev;
+		const ev = runEvents({ slot, ws, who, label: l.record.label, read: () => l.reach!.read(), ally: () => runs.takenIds(who.id) }), { mainOf } = ev;
 		const host = {
 			reach: l.reach!, open: peer ? async (request: Parameters<NonNullable<Live["open"]>>[0]) => { if (request.role === "worker") return workerDoor({ slot, ws, who, peer, request, answered, l, o, now, log, run }); const opened = await l.openAlly!(request); const net = await l.reach!.read().catch(() => undefined), live = net && new Set(net.sessions.map((x) => x.id)), panes = net && new Set(net.ps.map((p) => p.pane_id)); route(opened.main, "opened main", "opened", routedAsk(answered, who.id, who.asks ?? []), live, panes, opened.pane); return opened; } : l.open!, closeMain: (l.control ? async (query: string) => forgetClosed(ws, await l.control!.closeMain(query)) : undefined) as unknown as Control["closeMain"], now, boardDir: join(slot.stateDir, "board"), slotDir: slot.dir, label: l.record.label, ...(l.control && !peer ? { closePane: (pane: string) => l.control!.closePane(pane), deadPanes: () => l.control!.deadPanes() } : {}), stateDir: slot.stateDir, // a local run's dead panes (deadpane.ts); an ally run is refused them (runtools.ts)
 			link: async (body: Record<string, unknown>) => ((await o.link?.(body, l.record.id, true)) ?? { ok: false, code: "no_holder", error: "The link holder is not running in the sb server" }) as { ok: boolean; error?: string },
@@ -1266,6 +1266,7 @@ export function createTowers(o: TowersOptions): Towers {
 			allowRequest: (q: { toolCallId: string; lines: string[] }) => (!o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(o.allows.takeRunRequest({ run: who.id, ...q })) : o.allows.takeRequest({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
 			asks: o.asks ?? { open: () => { throw new Error("this server keeps no asks"); } },
 			forwardEvent: ev.forwardEvent, waitEvents: ev.waitEvents, allyMessages: () => runs.allyMessages(request.token), ...(o.waits ? { waits: o.waits } : {}),
+			took: ev.took, copiesOf: ev.copiesOf, forwards: { of: (event: string) => confirmedOf(slot, ws, event, now()), add: (event: string, to: readonly string[]) => addConfirmed(slot, ws, event, to, now()) },
 			// A reply that settles a blocked call_tower this run took, while auto mode is on, is listed for the return list with the basis it names (autotower.ts `basisOf`) or `none`.
 			decided: (to: string, gist: string, basis: unknown) => {
 				if (!o.auto?.view().on) return;
@@ -1321,6 +1322,8 @@ export function createTowers(o: TowersOptions): Towers {
 				},
 			} : {}),
 		};
+		// The call is under way until it answers: a run that ends meanwhile holds the events it may settle until then (runs.ts `callEnded`), and what it settles is kept by the run's id, whose token may be gone by then (MIDRUN-F002).
+		const call = runs.callStarted(who.id), extra = { ...(typeof request.toolCallId === "string" ? { toolCallId: request.toolCallId } : {}), ...(typeof request.turn === "string" ? { turn: request.turn } : {}) };
 		try {
 			if (who.kind === "head") {
 				const head = headHost(host, {
@@ -1348,14 +1351,15 @@ export function createTowers(o: TowersOptions): Towers {
 						return autoAnswer(on, o.auto.bossAuto(on, { ...(event ? { event } : {}), ...(typed ? { typed } : {}) }, { session: who.id }));
 					},
 				} satisfies HeadPort);
-				const done = await headTool(head, name, args, { ...(typeof request.toolCallId === "string" ? { toolCallId: request.toolCallId } : {}), ...(typeof request.turn === "string" ? { turn: request.turn } : {}) });
-				return (runs.acted(request.token, ev.settles(name, args, request.turn, done.details)), done);
+				const done = await headTool(head, name, args, extra);
+				return (runs.acted(who.id, done.settles ?? []), done);
 			}
-			const done = await runTool(host, who.kind, name, args, typeof request.toolCallId === "string" ? { toolCallId: request.toolCallId } : {});
+			const done = await runTool(host, who.kind, name, args, extra);
 			// What a tower did in the turn the head's message started is noted on the head's ask (headasks.ts `noteToolCall`).
 			if (who.kind === "local" && isAct(name) && typeof request.turn === "string") noteToolCall(slot, now(), ws, readQueue(slot, ws).find((e) => e.id === request.turn), { name, args, details: done.details });
-			// What the call settled of the events the run took (a reply also answers its target's waits-on calls): the run's end hands none of it to another run (runevents.ts `settles`, runs.ts `finish`).
-			runs.acted(request.token, ev.settles(name, args, request.turn, done.details));
+			// What the call says it settled of the events the run took: the run's end hands none of it to another run (runtools.ts `ToolResult.settles`, runs.ts `finish`). A reply also answers its target's waits-on calls for the guard.
+			if (who.kind === "local" && name === "tower_reply" && typeof (done.details as { to?: unknown })?.to === "string") ev.replied((done.details as { to: string }).to);
+			runs.acted(who.id, done.settles ?? []);
 			// An ask the run escalated is the wait router's to answer (BMWR-F006): the run's end sends no receipt for it.
 			if (peer && name === "ally_escalate" && typeof (done.details as { ask?: unknown })?.ask === "string") answered.add(who.id, (done.details as { ask: string }).ask);
 			// The ask a run answered is spent on the asking computer: a report of a main the run opened must not name it again.
@@ -1365,7 +1369,7 @@ export function createTowers(o: TowersOptions): Towers {
 			// The run was released while the call was under way (a /new, an end): nobody is left to read the failure, so the next run does.
 			if (!runs.runOf(request.token) && (who.kind === "local" || who.kind === "head")) runs.notice(ws, `${name} failed after your run ended: ${(cause as Error).message}`, `${name}:${phrase((cause as Error).message, 80)}`);
 			throw cause;
-		}
+		} finally { runs.callEnded(call); }
 	};
 
 	/**

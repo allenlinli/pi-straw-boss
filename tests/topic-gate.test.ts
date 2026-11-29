@@ -188,3 +188,15 @@ test("a todo update that moves its target is judged again, each task of a batch 
 	assert.match(moved ?? "", /this todo works in ttt/, "the ledger's change: before against after");
 	assert.equal(reg.check({ op: "update", params: { action: "update", id: 2, status: "completed" }, before: [{ id: 2, metadata: { cwd: r.ttt } }], after: [{ id: 2, status: "completed", metadata: { cwd: r.ttt } }], sessionId: "main-1", cwd: r.wt }), undefined, "nothing moved");
 });
+
+// F006 (P2): Herdr picks the repository of `worktree create` by its own flags, --cwd, else the workspace --workspace names; git's options mean nothing to it.
+test("herdr worktree create is judged in the repository Herdr picks: --cwd, else the named workspace's checkout", async () => {
+	const { a, r } = await sbMain();
+	assert.deepEqual(createTargets(`git -C ${r.sb} status && herdr worktree create --cwd ${r.ttt} --branch fix/x`, r.wt).map((t) => [t.what, t.repo]), [["worktree", r.ttt]]);
+	assert.deepEqual(createTargets("herdr worktree create --workspace=wB --branch x", r.wt), [{ what: "worktree", repo: r.wt, workspace: "wB" }]);
+	assert.match((await bash(a, `herdr worktree create --cwd ${r.ttt} --branch fix/x`))?.reason ?? "", /this worktree works in ttt/);
+	Object.assign(world.herdr.workspaces.find((w) => w.workspace_id === "wB")!, { worktree: { checkout_path: r.ttt } });
+	assert.match((await bash(a, "herdr worktree create --workspace wB --branch fix/x"))?.reason ?? "", /this worktree works in ttt/, "the workspace's checkout");
+	Object.assign(world.herdr.workspaces.find((w) => w.workspace_id === "wB")!, { worktree: { checkout_path: r.wt } });
+	assert.equal(await bash(a, "herdr worktree create --workspace wB --branch feat/y"), undefined, "a workspace of this topic's repository");
+});

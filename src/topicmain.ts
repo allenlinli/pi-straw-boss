@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import { safeSession } from "./board.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { deriveTopic, narrowTopic, pathsIn, readTopic, revOf, type Topic, TopicConflict, topicLine, type TopicInput, topicsDir, writeTopic } from "./topic.ts";
@@ -69,7 +70,8 @@ export function createTopics(kit: Kit, holds: () => boolean, settle: () => void 
 		current,
 		inherit(to) {
 			const now = current();
-			return now && to !== me() ? writeTopic(dir, { ...now, session: to }) : undefined;
+			// A session id no file can be named for holds no topic file at all (its own derivation stays in memory): nothing to hand over. Any other failure throws, which stops the handover.
+			return now && to !== me() && safeSession(to) ? writeTopic(dir, { ...now, session: to }) : undefined;
 		},
 		propose(input, cwd) {
 			if (!isMain() || !me()) return undefined;

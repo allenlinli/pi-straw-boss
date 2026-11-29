@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -220,4 +220,18 @@ test("a topic's first record is published whole by a link, and an update names t
 	assert.equal(readTopic(dir, "s1")?.by, "tower", "the tower's record stands");
 	assert.throws(() => writeTopic(dir, { ...base, session: "s2" }, { expect: 0 }), TopicConflict, "a version of a file that is not there");
 	assert.equal(writeTopic(dir, { ...tower, name: "sb tower" }, { expect: revOf(tower) }).rev, 2);
+});
+
+// F002 (P2): a topic that cannot be written for the successor stops the handover; the successor would otherwise guess its own.
+test("a handover whose topic cannot be written for the successor stops, closes the successor's pane, and says why", async () => {
+	const r = repos();
+	world.autoMains({}, (pane) => `opened-${pane.pane_id.replace(/:/g, "-")}`);
+	const a = await mainIn(r.wt, "main-1", "fe2 main");
+	writeTopic(topicsDir(world.stateDir), { v: 1, session: "main-1", name: "fe2", scope: "fe2", repos: [r.sb], by: "tower", at: Date.now() });
+	mkdirSync(join(topicsDir(world.stateDir), "opened-wA-p101.json"), { recursive: true }); // the successor's file cannot be written
+	const handoff = join(mkdtempSync(join(tmpdir(), "sb-topic-handoff-")), "handoff.md");
+	writeFileSync(handoff, "# Handoff\n");
+	await assert.rejects(a.tool("boss_handover", { handoff, reason: "rotate" }), /Your topic could not be handed to the successor \(.*\), so the handover stopped and its pane was closed; nothing was handed over/);
+	assert.equal(world.broker.delivered.filter((d) => d.to === "opened-wA-p101").length, 0, "no handoff reached it");
+	assert.ok(world.herdr.commands("pane", "close").some((c) => c.includes("wA:p101")), "its pane was closed");
 });

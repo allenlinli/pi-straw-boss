@@ -141,7 +141,7 @@ export interface SuccessorEnv {
 	sessions(): Promise<Session[]>;
 	send(to: string, message: string): Promise<{ status: string; code?: string; detail?: string }>;
 	trustDir?: string;
-	/** Hands the old main's topic to its successor (topicmain.ts `inherit`), once it joined and before the handoff reaches it, so its first turn is held to the topic the tower recorded and derives none. */
+	/** Hands the old main's topic to its successor (topicmain.ts `inherit`), once it joined and before the handoff reaches it, so its first turn is held to the topic the tower recorded and derives none; a throw stops the handover. */
 	inherit?(main: string): void;
 }
 export interface SuccessorRequest { from: { id: string; name: string }; handoff: string; todosPath?: string; reason: string; duty?: MainKind; openedBy?: string }
@@ -173,7 +173,8 @@ export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Pro
 			return tokens?.sb_role === "main" ? (await env.sessions()).find((s) => s.herdrLocation?.paneId === paneId && s.id !== r.from.id) : undefined;
 		}, MAIN_WAIT_MS, 500, env.trustDir ? { dir: env.trustDir, pane: paneId } : undefined);
 		if (!main) throw new Error(`The pi in pane ${paneId} did not become the main agent of its tab within ${MAIN_WAIT_MS / 1000} s`);
-		try { env.inherit?.(main.id); } catch { /* the successor derives a provisional topic of its own, which the board flags; the handover stands */ }
+		// A topic that cannot be written for the successor stops the handover (review F002): a successor without the tower's record would guess its own.
+		try { env.inherit?.(main.id); } catch (error) { throw new Error(`Your topic could not be handed to the successor (${(error as Error).message}), so the handover stopped and its pane was closed; nothing was handed over. Try again, or tell the tower.`); }
 		const sent = await env.send(main.id, successorPrompt(r));
 		if (sent.status !== "sent") throw new Error(`The successor ${main.name ?? main.id} did not take the handoff: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
 		return { tab: tabId, pane: paneId, main: main.id, name: r.from.name };

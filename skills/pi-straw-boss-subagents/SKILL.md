@@ -41,7 +41,7 @@ A worker launched with `item` is drawn under its todo by pi-todo-ledger; one lau
 
 ## Steer a running child
 
-Use `subagent_steer({ name: "login-api", message: "Keep the existing response fields." })` to correct the next step of a child you launched or resumed.
+Steering requires pi-intercom 0.19.0 or newer (the sb server still accepts 0.18.1). Use `subagent_steer({ name: "login-api", message: "Keep the existing response fields." })` to correct the next step of a child you launched or resumed.
 If two live runs have the same name, use the full `id` from the launch or resume result.
 A busy child takes the message at its next step; an idle child starts a turn.
 A steer does not change what a reviewer was already briefed on. If the review scope changed, give a fresh reviewer the revised brief.

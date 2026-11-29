@@ -63,7 +63,7 @@ export function registerSteer(pi: ExtensionAPI): void {
 			let outcome;
 			try { outcome = row.activityFile ? await sendSteer({ id: row.id, activityFile: row.activityFile, sessionFile: row.sessionFile }, message, signal) : "unconfirmed"; }
 			finally { off(); }
-			if (outcome === "unsupported") return answer("refused", "Steering requires pi-intercom 0.18.1 or later and a broker with extension bus support. No steer was sent.");
+			if (outcome === "unsupported") return answer("refused", "Steering requires an active pi-intercom 0.19.0 or newer and a broker with extension bus support. Update pi-intercom and /reload. No steer was sent.");
 			if (outcome === "delivered") return answer(outcome, `Delivered to ${JSON.stringify(target.name)} (${target.id}).`);
 			return outcome === "expired" || !live(target) ? ended() : answer("unconfirmed", "Unconfirmed: no injection receipt from the child. Check its activity before retrying.");
 		},

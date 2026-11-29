@@ -18,8 +18,10 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 // Real host registration and real pi injection/turns (offline faux model); in-memory broker and Maestro launch records.
 let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => { await cleanup?.(); cleanup = undefined; });
-async function world() {
+async function world(version = "0.19.0", pkg = "pi-intercom") {
 	const f = fakePi(`${root}src/host/index.ts`), dir = mkdtempSync(join(tmpdir(), "steer-")), entries: unknown[] = [];
+	writeFileSync(join(dir, "package.json"), JSON.stringify({ name: pkg, version }));
+	writeFileSync(join(dir, "index.ts"), ""); f.foreign(join(dir, "index.ts"), { tool: "intercom" });
 	Object.assign(f.ctx.sessionManager, { getEntries: () => entries, getSessionDir: () => dir, getSessionId: () => "parent", getSessionFile: () => join(dir, "now_parent.jsonl") });
 	createHost({ choice: () => ({ host: "sb", from: "test" }), root })(f.pi);
 	await f.emit("session_start");
@@ -38,7 +40,7 @@ async function world() {
 	return { add, call, f, dir, entries, runs };
 }
 
-async function connected(w: Awaited<ReturnType<typeof world>>, run: ReturnType<typeof w.add>, { legacy = false, supported = true } = {}) {
+async function connected(w: Awaited<ReturnType<typeof world>>, run: ReturnType<typeof w.add>, { legacy = false, supported = true, publishError = false } = {}) {
 	const child = fakePi("child");
 	const { steerInbox } = await import("../src/host/steer-bus.ts");
 	type Registration = { namespace: string; onReady(ch: unknown): void; onEvent(e: unknown): void };
@@ -49,13 +51,14 @@ async function connected(w: Awaited<ReturnType<typeof world>>, run: ReturnType<t
 		if (listeners.has(key)) throw new Error("namespace already registered");
 		listeners.set(key, r);
 		r.onReady({ snapshot: () => ({ connected: true, supported, owner: { sessionId: "child" } }), ...(!legacy && { unregister: () => listeners.delete(key) }), publish: (payload: unknown) => {
+			if (publishError) throw new Error("disconnected");
 			for (const [peer, listener] of listeners) if (peer !== key && r.namespace === listener.namespace) listener.onEvent({ type: "message", fromSessionId: key, payload });
 		} });
 	});
 	Object.assign(child.ctx.sessionManager, { getSessionFile: () => run.sessionFile });
 	steerInbox(child.pi, { PI_SUBAGENT_SESSION: run.sessionFile, PI_SUBAGENT_ID: run.id, PI_SUBAGENT_ACTIVITY_FILE: run.activityFile });
 	await child.emit("session_start");
-	return child;
+	return Object.assign(child, { listeners });
 }
 
 for (const idle of [false, true]) test(idle ? "an idle resumed child starts a turn" : "its own busy child gets a steer at its next step", async t => {
@@ -81,19 +84,34 @@ for (const idle of [false, true]) test(idle ? "an idle resumed child starts a tu
 	await child.emit("session_shutdown");
 });
 
-test("two consecutive steers are delivered on a channel without unregister", async () => {
-	const w = await world(), run = w.add(), child = await connected(w, run, { legacy: true });
-	const seen: unknown[] = [];
-	child.pi.sendMessage = message => { seen.push(message.content); void child.emit("message_start", { message: { ...message, role: "custom" } }); };
-	for (const text of ["First", "Second"]) assert.equal((await w.call({ id: run.id }, text)).details.status, "delivered", text);
-	assert.deepEqual(seen, ["First", "Second"]); await child.emit("session_shutdown");
+for (const [pkg, version] of [["pi-intercom", "0.18.1"], ["unknown", "0.19.0"]] as const) test(`${pkg} ${version} refuses steering before registration`, async () => {
+	const w = await world(version, pkg), run = w.add(); let registrations = 0;
+	w.f.pi.events.on("intercom:extension-register", () => registrations++);
+	const result = await w.call({ id: run.id });
+	assert.equal(registrations, 0); assert.equal(result.details.status, "refused"); assert.match(result.content[0]!.text, /0\.19\.0/);
+});
+test("a missing unregister latches steering off before a second registration", async () => {
+	const w = await world(), a = w.add(), b = w.add(), child = await connected(w, a, { legacy: true }); let registrations = 0;
+	w.f.pi.events.on("intercom:extension-register", () => registrations++);
+	child.pi.sendMessage = m => { child.sent.push(m); void child.emit("message_start", { message: { ...m, role: "custom" } }); };
+	for (const run of [a, b]) { const r = await w.call({ id: run.id }); assert.equal(r.details.status, "refused"); assert.match(r.content[0]!.text, /0\.19\.0.*\/reload/); }
+	assert.equal(registrations, 1); assert.deepEqual(child.sent, []); await child.emit("session_shutdown");
+});
+test("three distinct children leave zero parent namespaces after each delivery", async () => {
+	const w = await world();
+	for (let i = 0; i < 3; i++) {
+		const run = w.add(), child = await connected(w, run);
+		child.pi.sendMessage = m => { void child.emit("message_start", { message: { ...m, role: "custom" } }); };
+		assert.equal((await w.call({ id: run.id })).details.status, "delivered");
+		assert.equal(child.listeners.has("parent"), false); await child.emit("session_shutdown"); assert.equal(child.listeners.size, 0);
+	}
 });
 for (const mode of ["missing", "unsupported"]) test(`a ${mode} intercom extension bus is refused before delivery`, async t => {
 	const w = await world(), run = w.add(), child = mode === "unsupported" ? await connected(w, run, { supported: false }) : undefined;
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const result = await Promise.race([w.call({ id: run.id }), new Promise<undefined>(res => setImmediate(() => res(undefined)))]);
 	t.mock.timers.tick(10_000); await child?.emit("session_shutdown");
-	assert.equal(result?.details.status, "refused"); assert.match(result.content[0]!.text, /pi-intercom 0\.18\.1/); assert.deepEqual(child?.sent ?? [], []);
+	assert.equal(result?.details.status, "refused"); assert.match(result.content[0]!.text, /pi-intercom 0\.19\.0/); assert.deepEqual(child?.sent ?? [], []);
 });
 
 test("another main's child is refused, even when its launch entry is in a fork", async () => {
@@ -127,11 +145,16 @@ test("a request that expires before injection gives the resume call, not deliver
 	const outcome = w.call({ id: run.id }); await child.emit("session_shutdown");
 	const r = await outcome; assert.equal(r.details.status, "refused"); assert.deepEqual(r.details.resume, { sessionPath: run.sessionFile, name: run.name, message: "Check the units." });
 });
+test("a publish error releases the parent namespace", async () => {
+	const w = await world(), run = w.add(), child = await connected(w, run, { publishError: true });
+	assert.equal((await w.call({ id: run.id })).details.status, "unconfirmed");
+	assert.equal(child.listeners.has("parent"), false); await child.emit("session_shutdown");
+});
 test("no injection receipt within ten seconds is unconfirmed", async t => {
 	const w = await world(), run = w.add(), child = await connected(w, run); t.mock.timers.enable({ apis: ["setTimeout"] });
 	let settled = false; const result = w.call({ id: run.id }).then(r => { settled = true; return r; });
 	t.mock.timers.tick(9999); await new Promise(resolve => setImmediate(resolve)); assert.equal(settled, false, "being queued is not an injection receipt");
-	t.mock.timers.tick(1); assert.equal((await result).details.status, "unconfirmed"); await child.emit("session_shutdown");
+	t.mock.timers.tick(1); assert.equal((await result).details.status, "unconfirmed"); assert.equal(child.listeners.has("parent"), false); await child.emit("session_shutdown");
 });
 test("an ambiguous exact name lists both ids and sends nothing", async () => {
 	const w = await world(), a = w.add(), b = w.add();

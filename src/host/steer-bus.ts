@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { findPackageJSON } from "node:module";
+import { pathToFileURL } from "node:url";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { REGISTER } from "../state.ts";
@@ -22,21 +24,37 @@ const mailDir = (activity: string) => join(dirname(dirname(activity)), "subagent
 const letterPath = (dir: string, run: string, id: string) => join(dir, `${run}.${id}.req`);
 const namespace = (run: string) => `sb.steer.${run}`;
 
-// 0.18.1 cannot unregister a namespace. Keep its handle, not the previous request's callbacks or letter.
+// Registration itself consumes a slot. Inspect the active tool's own package, not a possibly different global install.
+function releasable(pi: ExtensionAPI): boolean {
+	try {
+		const path = pi.getActiveTools().includes("intercom") && pi.getAllTools().find(t => t.name === "intercom")?.sourceInfo.path;
+		if (!path) return false;
+		const file = findPackageJSON(pathToFileURL(realpathSync(path)));
+		if (!file) return false;
+		const { name, version } = JSON.parse(readFileSync(file, "utf8"));
+		const v = typeof version === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[\w.-]+)?$/.exec(version);
+		return name === "pi-intercom" && !!v && (+v[1]! > 0 || +v[2]! >= 19);
+	} catch { return false; }
+}
 export function steerSender(pi: ExtensionAPI) {
-	const channels = new Map<string, { ch: Channel; listeners: Set<(e: Event) => void> }>();
+	let broken = false;
+	const channels = new Map<string, { ch: Channel & { unregister(): void }; users: number; listeners: Set<(e: Event) => void> }>();
 	return (run: { id: string; activityFile: string; sessionFile: string }, message: string, signal?: AbortSignal) => {
 		if (!RUN.test(run.id) || signal?.aborted) return Promise.resolve("unconfirmed" as const);
+		if (broken || !releasable(pi)) return Promise.resolve("unsupported" as const);
 		let slot = channels.get(run.id);
 		if (!slot) {
 			const listeners = new Set<(e: Event) => void>();
-			pi.events.emit(REGISTER, { namespace: namespace(run.id), ownerEligible: false, onReady: (ch: Channel) => { if (typeof ch?.snapshot === "function" && typeof ch.publish === "function") channels.set(run.id, { ch, listeners }); }, onEvent: (event: Event) => { for (const f of listeners) f(event); } });
+			pi.events.emit(REGISTER, { namespace: namespace(run.id), ownerEligible: false, onReady: (ch: Channel) => { if (typeof ch?.unregister !== "function") { broken = true; return; }
+				if (typeof ch.snapshot !== "function" || typeof ch.publish !== "function") { ch.unregister(); return; }
+				channels.set(run.id, { ch: ch as Channel & { unregister(): void }, users: 0, listeners }); }, onEvent: (event: Event) => { for (const f of listeners) f(event); } });
 			slot = channels.get(run.id);
 		}
 		if (!slot) return Promise.resolve("unsupported" as const);
-		const { ch, listeners } = slot;
+		const active = slot, { ch, listeners } = active;
+		active.users++;
 		return sendSteer(ch, listeners, run, message, signal).finally(() => {
-			if (!listeners.size && ch.unregister && channels.get(run.id) === slot) { channels.delete(run.id); ch.unregister(); }
+			if (--active.users === 0) { channels.delete(run.id); ch.unregister(); }
 		});
 	};
 }

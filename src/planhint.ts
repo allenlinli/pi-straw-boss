@@ -11,8 +11,8 @@ import { snapshotOfBranch } from "./todo.ts";
 /** The block's last line: what the main does with it. */
 export const PLAN_HINT_END = "Set the `graph` field on these todos.";
 const OPENING = "sb: your open todos name no graph. From planning.md:";
-/** The text of planning.md §1 and §2 the block leaves out, to stay near 1.2 KB: what the page shows, the capacity details (capacity notices carry them), and deferring. Each must be there: a cut that no longer matches is a file error. */
-const DROPPED = ["The page shows it beside your kind. ", ", on an unattended device within its capacity budget", " (default 1; 0.25 for a light, API-bound worker)", /^- Defer: .*\n?/m, /\*\*/g];
+/** The text of planning.md §1 and §2 the block leaves out, to stay near 1.2 KB: the capacity details, the worked example, and deferring. Each must be there: a cut that no longer matches is a file error. */
+const DROPPED = [" Run the rest within the unattended capacity budget.", " (boss or project rule; default 1, API-bound 0.25)", /^```json\n[\s\S]*?^```\n?/m, /^- Defer: .*\n?/m, /\*\*/g];
 
 /** One `## <n>.` section of planning.md, without its heading; a missing one is a file error. */
 function section(text: string, n: number): string {

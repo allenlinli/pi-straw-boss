@@ -137,6 +137,8 @@ export interface ServiceStatus {
 
 /** One message of a teammate's device waiting in the link inbox for a tower identity the server runs (src/link/holder.ts `servedFor`): an ally run takes it. */
 export interface AllyItem { id: string; device: string; label: string; short: string; team: string; teamName: string; fromWorkspace: string; replyExpected: boolean; text: string; at: number; awaitsReply?: string; askedBy?: string; /** An answer a local session gave to what an ally run asked or opened (allyroute.ts), not a message from the device: the session that said it. */ local?: { id: string; name: string } }
+/** One message of a device's thread with this computer's towers: `in` from the device (its inbox id), `out` from this computer. */
+export interface ThreadRow { dir: "in" | "out"; at: number; id: string; kind: string; text: string }
 /** What the hub needs of the link holder to run allies (towers.ts builds it from the link service; main.ts gives it). */
 export interface AllyPort {
 	/** The messages waiting for the tower identity, oldest first. */
@@ -151,8 +153,8 @@ export interface AllyPort {
 	known?(team: string): boolean;
 	/** The project folder the device's team binds on this computer: the workspaces an ally run's sender may see lie inside it. */
 	project(team: string): string | undefined;
-	/** The last messages of the device's thread with this computer's towers (both directions, oldest first), for the brief. */
-	thread(device: string): { dir: "in" | "out"; at: number; kind: string; text: string }[];
+	/** The last messages of the device's thread with this computer's towers (both directions, oldest first), each with its message id: the brief reads them through the trust gate (allyledger.ts `visible`). */
+	thread(device: string): ThreadRow[];
 	/** A remote stop of one main (docs/specs/2026-11-07-link-remote-stop.md; absent in a world without a holder, where no stop is ever accepted): this device's id, whether `device` is an admin of `team`, a roster label, one notice told to one device alone, and a line for the holder's link.log. */
 	box?(): string | undefined;
 	/** This device's own label (a box's receipt names it, linkreceipts.ts). */
@@ -192,8 +194,8 @@ export interface ServiceRef {
 	shown?(ids: string[]): void;
 	/** Drops the digest lines a run's brief showed. */
 	clearDigest(keys: string[]): Promise<void>;
-	/** The brief for an ally run: the server builds it from the sender, what the sender may see, the device's last ally note, the run's asks, and the thread with the device. */
-	allyBrief(input: { run: RunRecord; items: AllyItem[]; woken: number }): Promise<{ text: string }>;
+	/** The brief for an ally run: the server builds it from the sender, what the sender may see, the device's last ally note, the run's asks, and the thread with the device. `items` and `thread` passed the trust gate (`itemsOf`, `threadOf`). */
+	allyBrief(input: { run: RunRecord; items: AllyItem[]; thread: ThreadRow[]; woken: number }): Promise<{ text: string }>;
 	/** The message as an ally run reads it: the verified header the server writes, then the peer's text. */
 	allyLine(item: AllyItem): string;
 	/** A fresh standing pane for the service, the old one closed (Windows, after a pi in it was ended by force); the new pane's id, or undefined when it could not be made. */
@@ -1275,7 +1277,7 @@ export function createRuns(o: RunsOptions) {
 		const svc = a.svc, ally = a.rec.kind === "ally";
 		// What the pi that claims can take is its own to say, at each claim: a run of an older build says nothing and gets the whole brief in one text.
 		a.split = req.liveBrief === true;
-		const built: { text: string; live?: string; digestKeys: string[]; expired?: string[] } = ally ? { ...(await svc.ref.allyBrief({ run: a.rec, items: itemsOf(a, true), woken: a.started })), digestKeys: [], expired: [] } : await svc.ref.brief({ events: waitingOf(svc), woken: a.started, run: a.rec, split: a.split });
+		const built: { text: string; live?: string; digestKeys: string[]; expired?: string[] } = ally ? { ...(await svc.ref.allyBrief({ run: a.rec, items: itemsOf(a, true), thread: threadOf(a), woken: a.started })), digestKeys: [], expired: [] } : await svc.ref.brief({ events: waitingOf(svc), woken: a.started, run: a.rec, split: a.split });
 		a.digestKeys = built.digestKeys;
 		a.expired = built.expired?.length ? built.expired : undefined;
 		a.briefV = ally ? undefined : svc.ref.briefVersion?.(a.split);
@@ -1396,6 +1398,8 @@ export function createRuns(o: RunsOptions) {
 		const given = new Set(a.rec.admitted ?? []), took = new Set(a.rec.events), identity = a.svc.ref.record().id;
 		return ledger.admit(a.svc.ref.workspace, identity, (o.ally?.waiting(identity) ?? []).filter((i) => i.device === a.rec.device && given.has(i.id) && (all || !took.has(i.id))), a.rec.id);
 	};
+	/** The device's thread for the run's brief, through the same gate: a message of the device the gate dropped, or would drop now, is not shown; what this computer sent is (allyledger.ts `visible`). */
+	const threadOf = (a: Active): ThreadRow[] => (a.rec.device && o.ally ? ledger.visible(a.svc.ref.workspace, a.rec.device, o.ally.thread(a.rec.device), a.rec.id) : []);
 	/** The events of an ally run, as the poll offers them: `link` events whose text the tower service wrote, with the sender's verified header. */
 	const allyEvents = (a: Active): QueuedEvent[] => itemsOf(a).map((i, n) => ({ id: i.id, seq: n, kind: "link" as const, from: { id: i.device, name: i.label }, text: o.ally ? allyText(a, i) : "", at: iso(i.at) }));
 	/** The line an ally run reads for a message: the verified header (device, team, the ask it carries) and the peer's text. */
@@ -1440,8 +1444,10 @@ export function createRuns(o: RunsOptions) {
 		if (req.idle !== true) return (a.idleSince = undefined, { ok: true as const });
 		// A draining server (a restart) offers nothing more: what is not taken waits for the next server.
 		if (stopped) return (a.idleSince ??= now(), { ok: true as const });
-		// An event offered and not yet taken is offered again (the run did not confirm it); then the next one waiting.
-		const again = [...a.offered.values()][0], next = again ?? (a.rec.kind === "ally" ? allyEvents(a).find((e) => !a.offered.has(e.id)) : waitingOf(a.svc, new Set(a.offered.keys()))[0]);
+		// An event offered and not yet taken is offered again (the run did not confirm it); then the next one waiting. An ally run's are read again through the gate (`itemsOf`): one its sender fell below since is not offered again.
+		const gated = a.rec.kind === "ally" ? allyEvents(a) : undefined;
+		if (gated) for (const id of [...a.offered.keys()]) if (!gated.some((e) => e.id === id)) a.offered.delete(id);
+		const again = gated ? gated.find((e) => a.offered.has(e.id)) : [...a.offered.values()][0], next = again ?? (gated ? gated.find((e) => !a.offered.has(e.id)) : waitingOf(a.svc, new Set(a.offered.keys()))[0]);
 		if (!next) return (a.idleSince ??= now(), { ok: true as const });
 		a.idleSince = undefined;
 		a.steeredIdle = false;

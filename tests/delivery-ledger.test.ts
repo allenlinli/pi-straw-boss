@@ -6,7 +6,7 @@ import { readRun } from "../src/server/towerrunstore.ts";
 import { readQueue } from "../src/server/towerstore.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { type Running, until } from "./server-world.ts";
-import { COORD, requeueRig, SLIP } from "./requeue-rig.ts";
+import { COORD, type Event, requeueRig, SLIP } from "./requeue-rig.ts";
 
 // The delivery design of docs/specs/2026-11-29-tower-delivery.md, on the paths the third review round found open: a forward whose outcome a restart left unknown is delivered again under the same delivery id, and the receiver keeps
 // one copy (MIDRUN-F002, I4); a local run's answer to the head settles the event that carries the ask it names (MIDRUN-F003, I6); and the brief of an ally run's claim shows no message its sender fell below the level of (MIDRUN-F001, I5).
@@ -121,5 +121,44 @@ test("F001 (I5): a message handed over at forward is not in the brief of the nex
 	await until(async () => ((got = await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })), got.ok && !got.wait), "the claim");
 	assert.doesNotMatch(String(got.brief), /PRIVATE-FIXTURE-123/);
 	assert.deepEqual(await driven(s, id, got).take(), []);
+	await until(() => r.world.ally.takenIds.includes("x1"), "the message dropped");
+});
+
+/** The device's second ally run, claimed: x1 came back to it from a first run that took it at forward and ended without settling it. `lower` runs before the claim. */
+const secondAllyRun = async (s: Running, lower?: () => void) => {
+	r.world.runTimers = { wake: 1000 };
+	r.world.ally.level.set(DEV, "forward");
+	r.world.ally.add("x1", DEV, "PRIVATE-FIXTURE-123", { awaitsReply: "a".repeat(32), replyExpected: true });
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	const first = await claimed(s, 1);
+	assert.deepEqual(first.events.map((e) => e.id), ["x1"]);
+	assert.equal((await ask(s, { cmd: "run-release", token: first.token, reason: "new" })).ok, true);
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	await until(() => r.runIds().length >= 2, "the device's next run to begin");
+	const id = r.runIds()[1]!, pi = r.world.pis.get(id)!;
+	await until(() => readRun(r.world.slot, "wA", id)?.pid, "the run's pid to be recorded");
+	lower?.();
+	let got: Record<string, unknown> & { ok: boolean } = { ok: false };
+	await until(async () => ((got = await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })), got.ok && !got.wait), "the claim");
+	return { id, got, run: driven(s, id, got) };
+};
+
+test("MIDRUN4-F001 (I5): the thread in the next run's brief shows no message its sender fell below the level of; the thread read goes through the gate", async () => {
+	const s = await started();
+	r.world.ally.threads.set(DEV, [{ dir: "in", at: Date.now(), id: "x1", kind: "tower", text: "PRIVATE-FIXTURE-123" }, { dir: "out", at: Date.now(), id: "o1", kind: "tower-reply", text: "OUR-OWN-ANSWER" }]);
+	const { got } = await secondAllyRun(s, () => r.world.ally.level.set(DEV, "reply"));
+	assert.doesNotMatch(String(got.brief), /PRIVATE-FIXTURE-123/, "the thread row of the dropped message");
+	assert.match(String(got.brief), /OUR-OWN-ANSWER/, "what this computer sent stays");
+	await until(() => r.world.ally.takenIds.includes("x1"), "the message dropped");
+});
+
+test("MIDRUN4-F001 (I5): a message the run's poll offered and the run did not confirm is not offered again once its sender fell below the level it came back under", async () => {
+	const s = await started();
+	const { run } = await secondAllyRun(s);
+	const offered = (await run.poll()).event as Event | undefined;
+	assert.equal(offered?.id, "x1");
+	r.world.ally.level.set(DEV, "reply");
+	const again = await run.poll();
+	assert.equal(again.event, undefined, JSON.stringify(again));
 	await until(() => r.world.ally.takenIds.includes("x1"), "the message dropped");
 });

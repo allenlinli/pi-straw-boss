@@ -116,7 +116,7 @@ test("an ally run's file is kept only when it is named for the pi session the ru
 test("the claim of an ally run answers its kind, level, sender, and an ally brief; the brief has the sender, the asks, and the thread, and no head tower or identity", async () => {
 	const { s } = await setup();
 	world.ally.add("m1", DEV1, "please check the build", { awaitsReply: "c".repeat(32), replyExpected: true });
-	world.ally.threads.set(DEV1, [{ dir: "in", at: Date.now() - 60_000, kind: "tower", text: "earlier question" }, { dir: "out", at: Date.now() - 30_000, kind: "tower", text: "earlier answer" }]);
+	world.ally.threads.set(DEV1, [{ dir: "in", at: Date.now() - 60_000, id: "t-in", kind: "tower", text: "earlier question" }, { dir: "out", at: Date.now() - 30_000, id: "t-out", kind: "tower", text: "earlier answer" }]);
 	world.expose?.allyWaiting("sb-tower-wa");
 	const got = await claimed(s, await nthRun());
 	assert.equal(got.kind, "ally");

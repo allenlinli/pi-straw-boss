@@ -50,6 +50,6 @@ export function allyPort(link: () => LinkService | undefined): AllyPort {
 			await holder.sendDialog(team, device, "notice", notice);
 		},
 		audit: (entry) => void link()?.store.log(entry),
-		thread: (device) => link()?.store.readThread(device).slice(-THREAD_ROWS).map((r) => ({ dir: r.dir, at: r.at, kind: r.kind, text: r.text })) ?? [],
+		thread: (device) => link()?.store.readThread(device).slice(-THREAD_ROWS).map((r) => ({ dir: r.dir, at: r.at, id: r.id, kind: r.kind, text: r.text })) ?? [],
 	};
 }

@@ -328,7 +328,7 @@ export function createTowers(o: TowersOptions): Towers {
 			const from = { name: item.label, id: `link:${item.device}`, role: "tower" as const, ...(item.fromWorkspace ? { workspace: item.fromWorkspace } : {}) };
 			return stamp({ from, kind: "tower_send", scope: "tower", to: [mine], reply: item.replyExpected, remote: { device: item.label, short: item.short, team: item.teamName }, ...(item.awaitsReply ? { asks: item.awaitsReply } : {}) }, item.text);
 		},
-		async allyBrief({ run: rec, items, woken }) {
+		async allyBrief({ run: rec, items, thread, woken }) {
 			const ws = l.record.workspace, all = await workspaces(run), target = all.find((w) => w.workspace_id === ws);
 			if (!target || !l.client) throw new Error("the tower's workspace or its intercom connection is gone");
 			const first = items[0], device = rec.device ?? "";
@@ -341,7 +341,7 @@ export function createTowers(o: TowersOptions): Towers {
 					workspace: ws, label: l.record.label, woken: `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`, seen: mains.rows,
 					...(note ? { note: { text: note.note, age: ageOf(now() - Date.parse(note.at)) } } : {}),
 					asks: items.filter((i) => i.awaitsReply || i.askedBy).map((i) => ({ ...(i.awaitsReply ? { id: i.awaitsReply } : {}), first: line(i.text), ...(i.askedBy ? { askedBy: i.askedBy } : {}) })),
-					thread: (o.ally?.thread(device) ?? []).map((m) => ({ dir: m.dir, kind: m.kind, text: m.text, age: ageOf(now() - m.at) })),
+					thread: thread.map((m) => ({ dir: m.dir, kind: m.kind, text: m.text, age: ageOf(now() - m.at) })),
 					tools: allyTools(rec.level ?? "reply"), ...((h) => (h ? { held: h } : {}))(heldFlag(slot.stateDir, now())[0]), ...(o.waits ? { board: (session: string) => ((h) => (h ? `b:${h}` : undefined))(o.waits!.handleOf(session)) } : {}),
 				}),
 			};

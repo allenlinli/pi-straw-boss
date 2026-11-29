@@ -2,8 +2,9 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
-import type { AllyItem, AllyPort } from "./runs.ts";
-import { ensureDir, KEEP_MS, safe, towerDir, writeDurable } from "./towerstore.ts";
+import { THREAD_MAX_AGE_MS } from "../link/store.ts";
+import type { AllyItem, AllyPort, ThreadRow } from "./runs.ts";
+import { ensureDir, safe, towerDir, writeDurable } from "./towerstore.ts";
 
 // The delivery ledger of the link inbox's messages (docs/specs/2026-11-29-tower-delivery.md, (a) Ally messages, and (c) the trust gate). The holder's inbox is not the server's to write, so each message a run was handed has a row of its own,
 // `tower/<ws>/deliveries/<id>.json`, written by rename before what it says takes effect: `offered` to a run (with the team and the level its sender stood at), `returned` (with how often), or `settled` (the holder is told after the row
@@ -56,7 +57,7 @@ export function createAllyLedger(d: AllyLedgerDeps) {
 	 * The trust gate (c): a message a run was handed before, under a team and level its sender no longer stands at, is dropped here, wherever its content would leave the server next. One the run itself holds (`run`) is its own: the
 	 * watch ends a run whose sender left or lost dispatch, and the run's hooks hold it to the lower level.
 	 */
-	const deliverable = (ws: string, identity: string, item: AllyItem, run?: string): boolean => {
+	const deliverable = (ws: string, identity: string, item: Pick<AllyItem, "id" | "device">, run?: string): boolean => {
 		const row = readDelivery(slot, ws, item.id);
 		if (!row || (row.state === "offered" && row.run === run)) return true;
 		if (row.state === "settled" || row.state === "offered") return false;
@@ -64,8 +65,19 @@ export function createAllyLedger(d: AllyLedgerDeps) {
 		void handBack(ws, identity, item.id, {}, true).then(() => d.log.line("ally-dropped", { workspace: ws, device: item.device, why: "below the level it was handed over under", n: 1 }), (cause: Error) => d.error("ally-drop", `${item.id}: ${cause.message}`));
 		return false;
 	};
+	/**
+	 * The device's thread rows run `run` may be shown (c): every row this computer sent, and a row of the device unless the gate dropped its message (a settled row with `dropped`) or would drop it now (handed over under a level
+	 * its sender fell below, or offered to another run). A message settled by a run is history and stays; one never handed over has no row and passes, as it does the gate. Reading changes nothing: the poll and the brief's items drop.
+	 */
+	const visible = (ws: string, device: string, rows: ThreadRow[], run?: string): ThreadRow[] => rows.filter((m) => {
+		if (m.dir !== "in") return true;
+		const row = readDelivery(slot, ws, m.id);
+		if (!row) return true;
+		if (row.state === "settled") return !row.dropped;
+		return (row.state !== "offered" || row.run === run) && !lowered(device, row);
+	});
 	return {
-		lowered, handBack, kept, deliverable,
+		lowered, handBack, kept, deliverable, visible,
 		/** The messages that may reach run `run` (or a run about to begin): not kept from it, and through the gate. */
 		admit: (ws: string, identity: string, items: AllyItem[], run?: string) => items.filter((i) => !kept(ws, i.id, run) && deliverable(ws, identity, i, run)),
 		/** The run took the message into its session: the row says so, with the level its sender stands at now, before the run is told. */
@@ -78,13 +90,14 @@ export function createAllyLedger(d: AllyLedgerDeps) {
 		},
 		/**
 		 * The look at the inbox: a settled row whose message is still listed is told again (one that failed, or a restart's). A row whose message the holder no longer lists goes once it is old enough that a listing that came back
-		 * empty for a moment cannot have hidden it: a settled one after `SETTLED_MS` (the holder drops its inbox file under a lock, A6), any other after a day (the inbox's own age).
+		 * empty for a moment cannot have hidden it: a row a run settled after `SETTLED_MS` (the holder drops its inbox file under a lock, A6). Any other (dropped, returned, offered) stays as long as the device's thread may still
+		 * show the message (`THREAD_MAX_AGE_MS`), so the thread's gate (`visible`) still knows it was dropped or handed over under a level.
 		 */
 		sweep: (ws: string, identity: string) => {
 			const listed = new Set((d.ally?.waiting(identity) ?? []).map((x) => x.id));
 			for (const row of listDeliveries(slot, ws)) {
 				if (!listed.has(row.id)) {
-					if (now() - (Date.parse(row.at) || 0) > (row.state === "settled" ? SETTLED_MS : KEEP_MS)) try { rmSync(fileOf(slot, ws, row.id), { force: true }); } catch { /* the next look */ }
+					if (now() - (Date.parse(row.at) || 0) > (row.state === "settled" && !row.dropped ? SETTLED_MS : THREAD_MAX_AGE_MS)) try { rmSync(fileOf(slot, ws, row.id), { force: true }); } catch { /* the next look */ }
 					continue;
 				}
 				if (row.state === "settled" && !asking.has(row.id)) void handBack(ws, identity, row.id).then(() => d.log.line("ally-reconciled", { workspace: ws, id: row.id }), (cause: Error) => d.error("ally-reconcile", `${row.id}: ${cause.message}`));

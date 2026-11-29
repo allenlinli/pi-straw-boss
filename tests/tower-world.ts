@@ -49,7 +49,7 @@ export class FakeAlly implements AllyPort {
 	gone = new Set<string>();
 	level = new Map<string, string>();
 	projects = new Map<string, string>();
-	threads = new Map<string, { dir: "in" | "out"; at: number; kind: string; text: string }[]>();
+	threads = new Map<string, { dir: "in" | "out"; at: number; id: string; kind: string; text: string }[]>();
 	/** The holder is slow to drop an item it was told is taken (its inbox file goes under a lock): the item stays listed. */
 	lingering = false;
 	waiting(identity: string) {

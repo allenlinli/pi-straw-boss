@@ -766,7 +766,7 @@ export function createRuns(o: RunsOptions) {
 		const groups = new Map<string, AllyItem[]>();
 		for (const [id, at] of handedBack) if (now() - at > t.loop) handedBack.delete(id);
 		reconcileAllies(svc);
-		for (const item of o.ally?.waiting(svc.ref.record().id) ?? []) if (!kept(svc, item.id)) groups.set(item.device, [...(groups.get(item.device) ?? []), item]);
+		for (const item of dropLowered(svc, (o.ally?.waiting(svc.ref.record().id) ?? []).filter((x) => !kept(svc, x.id)))) groups.set(item.device, [...(groups.get(item.device) ?? []), item]);
 		return [...groups].filter(([device]) => !svc.allies.has(device) && !heldDevice(svc, device)).map(([device, items]) => ({ device, items }));
 	};
 	/** A message no ally run is given: handed back, settled by a run of the last server and not handed back yet, or held by an ended run's call under way. */
@@ -787,7 +787,29 @@ export function createRuns(o: RunsOptions) {
 	const handBack = async (id: string, identity: string) => {
 		await o.ally?.taken(id, identity);
 		handedBack.set(id, now());
+		lastStamps.delete(id);
 	};
+	/** The team and level each message was last handed to an ally run under (`taken`; a restart reads them off the run records, `attach`): it reaches a later run only while its sender stands there or higher (MIDRUN-F001). */
+	const lastStamps = new Map<string, { team: string; level: string }>();
+	/** Whether a message handed over under `stamp` would now reach a run at a lower trust: its sender left that team, fell below that level, or the holder cannot tell. */
+	const lowerNow = (device: string | undefined, stamp: { team: string; level: string }) => {
+		const current = device && o.ally?.known?.(stamp.team) !== false ? o.ally?.standing(device, stamp.team) : undefined;
+		return !current || lower(stamp.level, current.level) !== stamp.level;
+	};
+	/**
+	 * The messages that may go to a run now, where each is handed over: one a run took before under a level its sender has fallen below since is dropped (handed back, as the end of that run would have dropped it), at the
+	 * inbox's look that begins a run and at the poll that gives it out, so a downgrade between a run's end and the next delivery reaches no run either.
+	 */
+	const dropping = new Set<string>();
+	const dropLowered = (svc: Svc, items: AllyItem[]): AllyItem[] => items.filter((item) => {
+		const stamp = lastStamps.get(item.id);
+		if (!stamp || !lowerNow(item.device, stamp)) return true;
+		if (!dropping.has(item.id) && !handedBack.has(item.id)) {
+			dropping.add(item.id);
+			void handBack(item.id, svc.ref.record().id).then(() => log.line("ally-dropped", { workspace: svc.ref.workspace, device: item.device, why: "below the level it was handed over under", n: 1 }), (cause: Error) => error("ally-drop", `${item.id}: ${cause.message}`)).finally(() => dropping.delete(item.id));
+		}
+		return false;
+	});
 	const beginAllies = async (svc: Svc) => {
 		for (const { device, items } of devicesWaiting(svc)) {
 			if (stopped || !o.enabled() || svc.refusedAt !== undefined && now() - svc.refusedAt < t.refuse) return;
@@ -1229,11 +1251,7 @@ export function createRuns(o: RunsOptions) {
 		}
 	}
 	/** Whether an ally run's message would reach the next run at a lower trust than it was handed over under: its sender left the team, fell below that level, or the holder cannot tell. */
-	const lowered = (a: Active, id: string) => {
-		const stamp = a.rec.stamps?.[id] ?? { team: a.rec.team ?? "", level: a.rec.level ?? "reply" };
-		const current = a.rec.device && o.ally?.known?.(stamp.team) !== false ? o.ally?.standing(a.rec.device, stamp.team) : undefined;
-		return !current || lower(stamp.level, current.level) !== stamp.level;
-	};
+	const lowered = (a: Active, id: string) => lowerNow(a.rec.device, a.rec.stamps?.[id] ?? { team: a.rec.team ?? "", level: a.rec.level ?? "reply" });
 	/** A call of a run that ended is still under way after `callGrace`: what it may settle is parked (a local run's) or dropped (an ally run's), and a late answer still keeps what it settled on the run's record. */
 	const graceOut = (a: Active) => {
 		a.graced = true;
@@ -1549,7 +1567,7 @@ export function createRuns(o: RunsOptions) {
 		return (o.ally?.waiting(a.svc.ref.record().id) ?? []).filter((i) => i.device === a.rec.device && given.has(i.id) && (all || !took.has(i.id)));
 	};
 	/** The events of an ally run, as the poll offers them: `link` events whose text the tower service wrote, with the sender's verified header. */
-	const allyEvents = (a: Active): QueuedEvent[] => itemsOf(a).map((i, n) => ({ id: i.id, seq: n, kind: "link" as const, from: { id: i.device, name: i.label }, text: o.ally ? allyText(a, i) : "", at: iso(i.at) }));
+	const allyEvents = (a: Active): QueuedEvent[] => dropLowered(a.svc, itemsOf(a)).map((i, n) => ({ id: i.id, seq: n, kind: "link" as const, from: { id: i.device, name: i.label }, text: o.ally ? allyText(a, i) : "", at: iso(i.at) }));
 	/** The line an ally run reads for a message: the verified header (device, team, the ask it carries) and the peer's text. */
 	const allyText = (a: Active, i: AllyItem): string => a.svc.ref.allyLine(i);
 	const unknown = { ok: false as const, error: "unknown_token" };
@@ -1611,7 +1629,8 @@ export function createRuns(o: RunsOptions) {
 		a.offered.delete(event.id);
 		a.rec.events.push(event.id);
 		// The team and level an ally run's message is handed over under: it goes back to a next run only at that level (`lowered`).
-		if (a.rec.kind === "ally") a.rec.stamps = { ...a.rec.stamps, [event.id]: { team: a.rec.team ?? "", level: standingOf(a)?.level ?? "reply" } };
+		const stamp = { team: a.rec.team ?? "", level: standingOf(a)?.level ?? "reply" };
+		if (a.rec.kind === "ally") (a.rec.stamps = { ...a.rec.stamps, [event.id]: stamp }), lastStamps.set(event.id, stamp);
 		writeRun(slot, a.rec);
 		if (a.rec.kind === "ally") o.ally?.delivered?.(event.id, a.rec.id);
 		if (event.kind === "boss") bossTurn(a);
@@ -1810,6 +1829,7 @@ export function createRuns(o: RunsOptions) {
 		}
 		// The link inbox's messages the last server's ally runs settled and had not handed back when it went: handed back before any ally run starts, and none is given to one meanwhile (MIDRUN-F004, `reconcileAllies`).
 		const owed = records.filter((r) => r.kind === "ally" && (r.outcome !== undefined || r.headless)).flatMap((r) => [...settledOf(r)]);
+		for (const r of records) if (r.kind === "ally") for (const [id, stamp] of Object.entries(r.stamps ?? {})) lastStamps.set(id, stamp);
 		if (owed.length) (svc.allySettled = new Set(owed)), reconcileAllies(svc);
 		const timer = readTimer(slot, ws);
 		if (timer) schedule(svc, timer.at, timer.asked);

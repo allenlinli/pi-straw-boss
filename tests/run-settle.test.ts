@@ -276,3 +276,53 @@ test("F004: a server that starts hands back the messages the last server's ally 
 	assert.equal(got.kind, "ally", JSON.stringify(got));
 	assert.deepEqual((await driven(s, k.run, got).take()).map((e: Event) => e.id), ["x2"]);
 });
+
+// --- Round 2 of the review (MIDRUN-F001, F002, F003, F006, F009) -------------------------------------------------------------------------------------------------
+
+test("F001: a message an ally run quit with goes to no later run once its sender fell below the level it was handed over under: the next look at the inbox drops it", async () => {
+	const s = await started();
+	r.world.ally.level.set(DEV, "dispatch");
+	r.world.ally.add("x1", DEV, "deploy it");
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	const run = await claimed(s, 1);
+	assert.deepEqual(run.events.map((e) => e.id), ["x1"]);
+	assert.equal((await ask(s, { cmd: "run-release", token: run.token, reason: "new" })).ok, true);
+	assert.equal(await outcomeOf(run.id), "quit");
+	assert.deepEqual(r.world.ally.takenIds, [], "still at dispatch when the run ended: it stays for the next run");
+	r.world.ally.level.set(DEV, "forward");
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	await until(() => r.runIds().length > 1 || r.world.ally.takenIds.includes("x1"), "the message to go, or a run to take it");
+	assert.equal(r.runIds().length, 1, "no run begun for it at forward");
+	assert.deepEqual(r.world.ally.takenIds, ["x1"]);
+});
+
+test("F001: a message an ally run quit with is not offered to the next run when its sender fell below that level after that run began", async () => {
+	const s = await started();
+	r.world.ally.level.set(DEV, "forward");
+	r.world.ally.add("x1", DEV, "send the docs on");
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	const first = await claimed(s, 1);
+	assert.equal((await ask(s, { cmd: "run-release", token: first.token, reason: "new" })).ok, true);
+	assert.equal(await outcomeOf(first.id), "quit");
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	await until(() => r.runIds().length >= 2, "the device's next run to begin");
+	r.world.ally.level.set(DEV, "reply");
+	const next = await claimed(s, 2);
+	assert.deepEqual(next.events.map((e) => e.id), [], "handed over at forward, not offered at reply");
+	await until(() => r.world.ally.takenIds.includes("x1"), "the message to be dropped");
+});
+
+test("F001: the level a message was handed over under outlives a server restart: a downgrade after it drops the message", async () => {
+	const s = await started();
+	r.world.ally.level.set(DEV, "dispatch");
+	r.world.ally.add("x1", DEV, "deploy it");
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	const run = await claimed(s, 1);
+	assert.equal((await ask(s, { cmd: "run-release", token: run.token, reason: "new" })).ok, true);
+	assert.equal(await outcomeOf(run.id), "quit");
+	await restart(s);
+	r.world.ally.level.set(DEV, "forward");
+	await until(() => (r.world.expose?.allyWaiting("sb-tower-wa"), r.runIds().length > 1 || r.world.ally.takenIds.includes("x1")), "the message to go, or a run to take it");
+	assert.equal(r.runIds().length, 1, "no run begun for it at forward");
+	assert.deepEqual(r.world.ally.takenIds, ["x1"]);
+});

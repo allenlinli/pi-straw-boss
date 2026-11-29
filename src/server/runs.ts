@@ -312,6 +312,7 @@ interface Svc {
 	timer?: ReturnType<typeof setTimeout>;
 	crashes: number[];
 	preclaimRetried?: true;
+	holdReported?: boolean;
 	recovery?: CrashRetry;
 	/** The last local start failed because the standing pane runs a program of the boss's (its names): a held service starts again when the pane is free (standing.ts). */
 	paneBusy?: string[];
@@ -361,6 +362,7 @@ export interface RunsOptions {
 	/** The `tower_done` guard of a local run's car slips: the refusal for a slip the run took that no integrator took from it and its sender was not told about (runevents.ts `unforwardedSlip`). */
 	unforwardedSlip?: (run: string, workspace: string) => Promise<string | undefined>;
 	/** Told of the ends and refusals above; absent on a computer that tells nobody. */
+	towerHealth?: (workspace: string, run: string, state: "held" | "recovered") => Promise<void>;
 	signal?: (s: RunSignal) => void | Promise<boolean | undefined>;
 	run: HerdrRun;
 	sleep: Sleep;
@@ -446,6 +448,11 @@ export function createRuns(o: RunsOptions) {
 	const waitingOf = (svc: Svc, offered: ReadonlySet<string> = new Set()): QueuedEvent[] =>
 		readQueue(slot, svc.ref.workspace).filter((e) => !e.taken && !e.drop && !offered.has(e.id)).sort((a, b) => (PRIORITY[a.kind] ?? 1) - (PRIORITY[b.kind] ?? 1) || a.seq - b.seq);
 	const recoveryOf = (svc: Svc, value?: CrashRetry) => { saveRecovery(slot, svc.ref.workspace, value); svc.recovery = value; };
+	const reportHealth = (svc: Svc, run: string, state: "held" | "recovered") => {
+		if (Boolean(svc.holdReported) === (state === "held")) return;
+		svc.holdReported = state === "held";
+		void o.towerHealth?.(svc.ref.workspace, run, state).catch(cause => error("tower-health", String(cause)));
+	};
 	const releaseRecovery = (svc: Svc) => { if (svc.recovery?.due !== undefined) recoveryOf(svc, { delay: svc.recovery.delay }); };
 	const noticeOf = (svc: Svc, n: Omit<Notice, "at">) => {
 		const hold = svc.state === "held" && n.id !== "loop" ? svc.notices.find(x => x.id === "loop") : undefined;
@@ -1089,6 +1096,7 @@ export function createRuns(o: RunsOptions) {
 			try { addNote(slot, ws, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: `(${outcome === "timeout" ? "timed out" : "crashed"}: ${detail ?? outcome})` }); } catch (cause) { error("run-note", (cause as Error).message); }
 		}
 		if (!ally) {
+			if (outcome === "done") reportHealth(svc, a.rec.id, "recovered");
 			if (outcome === "done" && svc.recovery) { recoveryOf(svc); svc.crashes = []; }
 			svc.lastRun = { endedAt: a.rec.endedAt, outcome };
 			svc.state = svc.state === "held" ? "held" : "standing";
@@ -1110,6 +1118,7 @@ export function createRuns(o: RunsOptions) {
 			if (svc.crashes.length >= LOOP_MAX || svc.recovery) {
 				svc.state = "held";
 				recoveryOf(svc, a.paneBlocked ? undefined : nextHold(now(), svc.recovery));
+				reportHealth(svc, a.rec.id, "held");
 				const retryAt = svc.recovery?.due;
 				if (retryAt !== undefined) ensureWatcher();
 				noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryAt !== undefined ? retryText(retryAt) : "The tower is held after repeated start failures; check the standing pane.", ...(retryAt !== undefined ? { retryAt } : {}) });
@@ -1653,7 +1662,7 @@ export function createRuns(o: RunsOptions) {
 		const prior = services.get(ref.workspace);
 		if (prior) return (prior.ref = ref, prior);
 		const recovery = readRecovery(slot, ref.workspace), due = recovery?.due;
-		const svc: Svc = { ref, recovery, state: due === undefined ? "standing" : "held", crashes: [], notices: [], allies: new Map(), allyCrashes: new Map() };
+		const svc: Svc = { ref, recovery, holdReported: !!recovery, state: due === undefined ? "standing" : "held", crashes: [], notices: [], allies: new Map(), allyCrashes: new Map() };
 		if (due !== undefined) noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryText(due), retryAt: due });
 		services.set(ref.workspace, svc);
 		const ws = ref.workspace, live = new Set<string>();

@@ -405,6 +405,17 @@ export function createTowers(o: TowersOptions): Towers {
 	};
 	const runs: Runs = createRuns({ slot, run, sleep, now, log, sessions: sessionsRoot(o.env), enabled: o.enabled, max: () => readTowerRuns(slot.stateDir).max, retryLoadLimit: () => readTowerRuns(slot.stateDir).retryLoadPerCore, trustDir: trustDir(slot.stateDir), model: () => towerModel(slot.stateDir), headModel: () => headModel(slot.stateDir), ...(allyPort ? { ally: allyPort } : {}), unforwarded: async (run, ws) => unforwardedWait(slot, ws, run, await o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), (event, facts) => log.line(event, facts)), unforwardedSlip: async (run, ws) => unforwardedSlip(slot, ws, run, { live: await o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), startedAt: o.startedAt, log: (event, facts) => log.line(event, facts) }),
 		kids: createKids({ port: { on: () => readTowerRuns(slot.stateDir).headless, pi: () => resolvePi(o.env, readTowerRuns(slot.stateDir).pi), env: o.env, herdr: slot.herdr, dir: (ws) => towerDir(slot, ws), ...o.kidsPort }, log, now }),
+		towerHealth: async (ws, runId, state) => {
+			const l = services.get(ws), h = headLive(), key = `tower-health:${runId}:${state}`;
+			const text = `Tower ${l?.record.label ?? ws} (${ws}) ${state === "held" ? "is held after repeated run failures. Its queue is kept." : "has recovered: a run finished successfully."}`;
+			if (!h || !runs.notice(h.record.workspace, text, key)) appendQuiet(slot, HEAD_KEY, { kind: "notice", text, at: new Date(now()).toISOString(), messageId: key });
+			if (!l?.control || !l.reach || l.stopped) return;
+			const net = await l.reach.read();
+			const mainPanes = new Set(net.ps.filter(p => p.workspace_id === ws && p.tokens?.sb_role === "main").map(p => p.pane_id));
+			await Promise.all(net.sessions.filter(s => s.herdrLocation?.workspace?.id === ws && mainPanes.has(s.herdrLocation.paneId ?? "")).map(async s => {
+				if (!await l.control!.notify(s.id, { text, key, state })) log.line("tower-health-not-taken", { workspace: ws, session: s.id, state });
+			}));
+		},
 		allyEnded: (end) => allyReceipts({ slot, now, unattended: () => o.unattended?.() === true, answered: (run, ask) => answered.has(run, ask), label: () => o.ally?.selfLabel?.() ?? "the box", log: (event, facts) => log.line(event, facts), send: (ws, device, text, inReplyTo) => o.link ? o.link({ op: "send", device, text, reply: false, inReplyTo }, services.get(ws)?.record.id ?? "", true) : Promise.reject(new Error("no link holder")) })(end), ...o.runs });
 
 	const gate = createGate({ slot, now, sleep, log: (event, facts) => log.line(event, facts), notice: (workspace, text, key) => runs.notice(workspace, text, key) });

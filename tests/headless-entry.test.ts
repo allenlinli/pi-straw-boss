@@ -56,6 +56,30 @@ test("only the first consecutive exit before claim is free", async () => {
 		assert.equal(world.expose!.runs.status("wA")?.crashes ?? 0, count);
 	}
 });
+test("with auto off the head and live workspace main hear the hold and successful recovery once", async () => {
+	const s = await started(), head = await world.expose!.head.ensure();
+	await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false });
+	world.herdr.addTab("wA:t8", "main", "wA:p8", "pi");
+	world.herdr.pane("wA:p8").tokens.sb_role = "main";
+	world.sessions.push({ id: "main-1", name: "main", herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t8", label: "main" }, paneId: "wA:p8" } });
+	await ask(s, { cmd: "tower-event", workspace: "wA", text: "hello" });
+	for (let i = 1; i <= 3; i++) { const k = await kid(i); await claim(s, k); k.exit(1); }
+	await until(() => world.expose!.runs.status("wA")?.state === "held", "hold");
+	const headLines = () => readQueue(world.slot, head.workspace).filter(e => e.messageId?.startsWith("tower-health:"));
+	const mainLines = () => world.client("sb-tower-wa")!.frames.map(f => f.payload as {to?: string; key?: string; state?: string}).filter(f => f?.to === "main-1" && f.key?.startsWith("tower-health:"));
+	await until(() => headLines().length === 1 && mainLines().length === 1, "both hold notices");
+	await ask(s, { cmd: "tower-retry", workspace: "wA" });
+	const next = () => [...world.kids.values()].find(k => !k.exited && readRun(world.slot, "wA", k.run));
+	await until(() => !!next(), "retry");
+	const k = next()!, token = await claim(s, k);
+	const event = (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string };
+	assert.equal((await ask(s, { cmd: "run-taken", token, id: event.id })).ok, true);
+	const done = await ask(s, { cmd: "run-done", token, note: "healthy" });
+	assert.equal(done.ok, true, JSON.stringify(done));
+	k.exit();
+	await until(() => mainLines().length === 2 && headLines().length === 2, "both recovery notices");
+	assert.deepEqual(mainLines().map(f => f.state), ["held", "recovered"]);
+});
 const typed = () => world.herdr.typed.map((t) => t.text);
 
 test("ensure-tower with no view makes the service with no tab; with view it makes one tab and types into it once, with exec, and never again after the viewer polled", async () => {

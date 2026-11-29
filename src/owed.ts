@@ -110,7 +110,8 @@ export function registerOwed(kit: Kit, isMain: () => boolean): void {
 	let written = "", wrote: string | undefined, scan: OwedScan | undefined;
 	// Each turn reads only what the branch gained since the last read (F012); a branch that changed under it (a /tree move, a compaction's new leaf) is read again whole.
 	const items = (ctx: unknown) => {
-		try { return owedList((scan = scanOwed((ctx as { sessionManager: { getBranch(): readonly unknown[] } }).sessionManager.getBranch(), me(), cfg.now(), scan)), cfg.now()); } catch { return []; }
+		const now = cfg.now();
+		try { return owedList((scan = scanOwed((ctx as { sessionManager: { getBranch(): readonly unknown[] } }).sessionManager.getBranch(), me(), now, scan)), now); } catch { return []; }
 	};
 	const publish = (list: readonly Owed[]) => {
 		const key = JSON.stringify(list.map((o) => o.id));

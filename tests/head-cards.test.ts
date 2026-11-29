@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { HEAD_REGISTERED_DESCRIPTION } from "../src/runhead.ts";
-import { answerAsk, closeAsk, noteAsk, noteToolCall, openAsk, readAsks } from "../src/server/headasks.ts";
+import { answerAsk, closeAsk, endTry, noteAsk, noteToolCall, openAsk, openAsks, readAsks } from "../src/server/headasks.ts";
 import { headId } from "../src/server/record.ts";
 import { HEAD_TOOLS } from "../src/server/headbrief.ts";
 import { headSeam, TEXTS } from "../src/server/headnet.ts";
@@ -23,6 +23,38 @@ const slotIn = () => ({ dir: mkdtempSync(join(tmpdir(), "psb-hc-")) }) as Slot;
 const SNAPSHOT_MAX = 190_659;
 const T0 = Date.parse("2026-11-07T06:00:00Z"), MIN = 60_000, HOUR = 3_600_000;
 const send = (slot: Slot, at: number, workspace: string, message: string, extra: { relay?: string; boss?: string; supersedes?: string } = {}) => openAsk(slot, at, { workspace, label: workspace.toUpperCase(), first: message, ...extra });
+
+test("MIDRUN6-F002b: the tries of one delivery share its ask: a try that fails for certain closes it only when no try is under way, none delivered it, and none ended unknown", () => {
+	const slot = slotIn(), dlv = "0123456789abcdef";
+	const tryOf = () => openAsk(slot, T0, { workspace: "wB", label: "Beta", first: "run the nightly check", dlv, attempt: true });
+	const open = () => openAsks(slot, T0 + MIN).map((a) => a.id);
+	// Two tries at once, both failing for certain: the first to end leaves the ask to the one still under way, the last closes it.
+	const a = tryOf(), b = tryOf();
+	assert.deepEqual([a.id, b.id, b.again], ["H1", "H1", true]);
+	assert.equal(endTry(slot, T0, a.id, "failed"), false);
+	assert.deepEqual(open(), ["H1"], "the other try is under way");
+	assert.equal(endTry(slot, T0, b.id, "failed"), true);
+	assert.deepEqual(open(), []);
+	// One delivered, the other fails after it, in either order: the ask stays.
+	for (const order of [["sent", "failed"], ["failed", "sent"]] as const) {
+		const d = order[0] === "sent" ? "1111111111111111" : "2222222222222222", x = openAsk(slot, T0, { workspace: "wB", label: "Beta", first: order.join(" "), dlv: d, attempt: true });
+		openAsk(slot, T0, { workspace: "wB", label: "Beta", first: order.join(" "), dlv: d, attempt: true });
+		for (const outcome of order) assert.equal(endTry(slot, T0, x.id, outcome), false, order.join(" then "));
+		assert.ok(open().includes(x.id), order.join(" then "));
+	}
+	// An unknown try may have delivered it: a later try that fails for certain leaves it open, marked.
+	const u = openAsk(slot, T0, { workspace: "wB", label: "Beta", first: "unknown first", dlv: "fedcba9876543210", attempt: true });
+	assert.equal(endTry(slot, T0, u.id, "unknown"), false);
+	openAsk(slot, T0, { workspace: "wB", label: "Beta", first: "unknown first", dlv: "fedcba9876543210", attempt: true });
+	assert.equal(endTry(slot, T0, u.id, "failed"), false);
+	assert.ok(open().includes(u.id));
+	assert.equal(readAsks(slot, T0).find((x) => x.id === u.id)?.unconfirmed, T0);
+	// A try a server that went never ended stays counted: a try of the next server that fails for certain does not close the ask.
+	const gone = openAsk(slot, T0, { workspace: "wB", label: "Beta", first: "a restart", dlv: "00000000000000ff", attempt: true });
+	openAsk(slot, T0, { workspace: "wB", label: "Beta", first: "a restart", dlv: "00000000000000ff", attempt: true });
+	assert.equal(endTry(slot, T0, gone.id, "failed"), false);
+	assert.equal(readAsks(slot, T0).find((x) => x.id === gone.id)?.pending, 1);
+});
 
 test("an ask keeps the whole message the head sent (cut at 1,500 characters) and, on the first ask of a relayed broadcast only, the boss's own words from the event the relay names", () => {
 	const slot = slotIn();

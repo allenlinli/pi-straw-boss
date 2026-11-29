@@ -97,7 +97,7 @@ const hostOf = () => {
 	} as unknown as ToolHost;
 	const asks: { id: string; dlv?: string }[] = [];
 	const head: HeadPort = {
-		ensureTower: async () => ({ id: "sb-tower-wb", opened: false }), closeAsk() {}, checkSupersedes() {}, relay: () => undefined, boss: () => undefined, auto: () => ({ text: "" }),
+		ensureTower: async () => ({ id: "sb-tower-wb", opened: false }), endTry: () => false, checkSupersedes() {}, relay: () => undefined, boss: () => undefined, auto: () => ({ text: "" }),
 		openAsk: (d) => ((had) => had ? { ...had, again: true as const } : (asks.push({ id: `H${asks.length + 1}`, ...(d.dlv ? { dlv: d.dlv } : {}) }), asks.at(-1)!))(d.dlv ? asks.find((a) => a.dlv === d.dlv) : undefined),
 	};
 	return { host, head: headHost(host, head), ids, asks };

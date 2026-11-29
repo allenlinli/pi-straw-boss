@@ -9,9 +9,10 @@ import { type CallExtra, runTool, sendOf, type ToolHost, type ToolResult, turnAc
 export interface HeadPort {
 	/** The tower of a workspace, opened when there is none (`ensure-tower`: the tab and its standing pane, no pi). */
 	ensureTower(workspace: string): Promise<{ id: string; opened: boolean }>;
-	/** Opens the ask `H<n>` for a forward, or answers the open one the same forward (`dlv`) opened before (`again`); `closeAsk` closes one it opened when nothing of the forward can have reached the tower. */
-	openAsk(d: { workspace: string; label: string; first: string; relay?: string; boss?: string; supersedes?: string; dlv?: string }): { id: string; again?: true };
-	closeAsk(id: string): void;
+	/** Opens the ask `H<n>` for a forward, or answers the open one the same forward (`dlv`) opened before (`again`); `attempt` counts a try of the delivery on it, which `endTry` ends (headasks.ts, MIDRUN6-F002b). */
+	openAsk(d: { workspace: string; label: string; first: string; relay?: string; boss?: string; supersedes?: string; dlv?: string; attempt?: true }): { id: string; again?: true };
+	/** A try ended: the ask closes only when the delivery failed as a whole (no try delivered, may have, or is still under way). True when it closed. */
+	endTry(id: string, outcome: "sent" | "unknown" | "failed"): boolean;
 	/** Throws for a `supersedes` that names no earlier ask of the file; asked before a tower is opened for the forward. */
 	checkSupersedes(id: string): void;
 	/** `boss:<event id>` when `turn` names a boss event this run took; the model never says it, the run's extension reports which taken event started the turn and the server checks it. */
@@ -62,7 +63,7 @@ export async function headTool(host: HeadHost, name: string, args: Record<string
 	}
 }
 
-/** One forward to one workspace's tower. The ask is opened before the send (its id is in the header) and closed again when the send fails. */
+/** One forward to one workspace's tower. The ask is opened before the send (its id is in the header) and closed again only when the forward failed as a whole. */
 async function forward(host: HeadHost, args: Record<string, unknown>, extra: CallExtra): Promise<ToolResult> {
 	for (const key of ["device", "for", "inReplyTo", "head", "forward", "waitsOn", "standing"]) if (args[key] !== undefined) throw new Error(`${key} is not for the head tower: it forwards to the towers of this computer, one workspace at a time`);
 	const workspace = str(args, "workspace", 300), message = str(args, "message", 12_000), net = await host.reach.read();
@@ -84,18 +85,12 @@ async function forward(host: HeadHost, args: Record<string, unknown>, extra: Cal
 	// The forward goes under the delivery id of what it settles (the turn's event) and of what it is, and a try of the same forward again (its answer lost, a restart before the run's ack) goes under the same id and the same ask, so
 	// the tower keeps one copy and the head one ask (MIDRUN4-F002, docs/specs/2026-11-29-tower-delivery.md (b)).
 	const dlv = host.deliveryOf?.(turnAct(host, extra), sendOf("head_forward", target.workspace_id, message, { reply: args.reply !== false, supersedes }));
-	const boss = relay ? host.head.boss(extra.turn) : undefined, ask = host.head.openAsk({ workspace: target.workspace_id, label: target.label, first: message, ...(relay ? { relay } : {}), ...(boss ? { boss } : {}), ...(supersedes ? { supersedes } : {}), ...(dlv ? { dlv } : {}) });
-	// An ask an earlier try of this forward opened stays whatever this try does: that try may have been delivered. One this try opened is closed again only when this try cannot have reached the tower.
-	const sent = await host.reach.forward(ensured.id, message, { ask: ask.id, ...(relay ? { relay } : {}), ...(dlv ? { dlv } : {}) }, args.reply !== false).catch((cause: Error) => {
-		if (!ask.again) host.head.closeAsk(ask.id);
-		throw cause;
-	});
-	if (sent.status !== "sent") {
-		// A try whose outcome is unknown may have reached the tower, which keeps that copy under this ask: the ask stays open, so the tower's answer to it is taken, and the same forward again goes under it (MIDRUN5-F002).
-		const unknown = sent.code === DELIVERY_UNKNOWN;
-		if (!ask.again && !unknown) host.head.closeAsk(ask.id);
-		throw new Error(`The tower of ${target.label} did not take the message: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim() + (unknown ? `. It may have reached it: ask ${ask.id} stays open, and the same forward again goes under it.` : ""));
-	}
+	const boss = relay ? host.head.boss(extra.turn) : undefined, ask = host.head.openAsk({ workspace: target.workspace_id, label: target.label, first: message, ...(relay ? { relay } : {}), ...(boss ? { boss } : {}), ...(supersedes ? { supersedes } : {}), ...(dlv ? { dlv } : {}), attempt: true });
+	// Every try of the delivery, this call's or a parallel one's, is counted on the ask, so a try that fails for certain closes it only when no try delivered it, may have (its outcome unknown: the tower keeps that copy under this ask), or
+	// is still under way; the ask a tower holds stays open for its answer, and the same forward again goes under it (MIDRUN5-F002, MIDRUN6-F002b).
+	const sent = await host.reach.forward(ensured.id, message, { ask: ask.id, ...(relay ? { relay } : {}), ...(dlv ? { dlv } : {}) }, args.reply !== false).catch((cause: Error) => (host.head.endTry(ask.id, "failed"), Promise.reject(cause)));
+	const outcome = sent.status === "sent" ? "sent" : sent.code === DELIVERY_UNKNOWN ? "unknown" : "failed", closed = host.head.endTry(ask.id, outcome);
+	if (outcome !== "sent") throw new Error(`The tower of ${target.label} did not take the message: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim() + (closed ? "" : outcome === "unknown" ? `. It may have reached it: ask ${ask.id} stays open, and the same forward again goes under it.` : `. Ask ${ask.id} stays open: another try of this forward reached the tower or may still, and the same forward again goes under it.`));
 	const via = target !== asked ? ` (${asked.label} is a sub workspace)` : "";
 	return { text: `sent to the tower of ${target.label}${via} as ask ${ask.id}${ensured.opened ? " (its tower was opened)" : ""}`, details: { ask: ask.id, workspace: target.workspace_id, towerId: ensured.id, opened: ensured.opened, ...(relay ? { relay } : {}), ...(supersedes ? { supersedes } : {}) } };
 }

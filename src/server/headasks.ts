@@ -42,6 +42,13 @@ export interface HeadAsk {
 	relay?: string;
 	/** The delivery id of the forward that opened it (docs/specs/2026-11-29-tower-delivery.md, (b)): the same forward again finds this ask and goes under it (MIDRUN4-F002). */
 	dlv?: string;
+	/**
+	 * The tries of that delivery, whichever call made them (MIDRUN6-F002b): how many began and have not ended (`pending`; one a server that went did not end stays counted, since it may have delivered), when one delivered it
+	 * (`delivered`), and when one ended with its outcome unknown (`unconfirmed`). A try that failed for certain closes the ask only when none is pending, none delivered, and none was unknown (`endTry`).
+	 */
+	pending?: number;
+	delivered?: number;
+	unconfirmed?: number;
 	/** The id of the first ask of the broadcast this one belongs to (docs/specs/2026-11-06-head-page-minimal.md); a file from before it has none, and `groupsOf` derives it. */
 	group?: string;
 	/** Headless runs: the forward was a notice to a workspace nobody was in, so it was parked in that workspace's queue as a quiet event and no run was woken (docs/specs/2026-11-23-f-entry.md §2.5). */
@@ -64,8 +71,9 @@ const valid = (a: unknown): a is HeadAsk => {
  * an `H<n>` for `supersedes`, a finite time for `read` and `acted`. A field of the wrong type is dropped and the ask stays.
  */
 function clean(a: HeadAsk): HeadAsk {
-	const { group, sent, boss, supersedes, read, acted, missed, closed, dlv, ...rest } = a;
-	return { ...rest, ...(typeof dlv === "string" && /^[0-9a-f]{16}$/.test(dlv) ? { dlv } : {}), ...(typeof group === "string" ? { group } : {}), ...(typeof sent === "string" ? { sent } : {}), ...(typeof boss === "string" ? { boss } : {}), ...(typeof supersedes === "string" && /^H\d+$/.test(supersedes) ? { supersedes } : {}), ...(typeof read === "number" && Number.isFinite(read) ? { read } : {}), ...(typeof acted === "number" && Number.isFinite(acted) ? { acted } : {}), ...(typeof missed === "number" && Number.isFinite(missed) ? { missed } : {}), ...(closed === true ? { closed } : {}) };
+	const { group, sent, boss, supersedes, read, acted, missed, closed, dlv, pending, delivered, unconfirmed, ...rest } = a;
+	const time = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+	return { ...rest, ...(typeof dlv === "string" && /^[0-9a-f]{16}$/.test(dlv) ? { dlv } : {}), ...(Number.isInteger(pending) && pending! > 0 ? { pending } : {}), ...(time(delivered) ? { delivered } : {}), ...(time(unconfirmed) ? { unconfirmed } : {}), ...(typeof group === "string" ? { group } : {}), ...(typeof sent === "string" ? { sent } : {}), ...(typeof boss === "string" ? { boss } : {}), ...(typeof supersedes === "string" && /^H\d+$/.test(supersedes) ? { supersedes } : {}), ...(typeof read === "number" && Number.isFinite(read) ? { read } : {}), ...(typeof acted === "number" && Number.isFinite(acted) ? { acted } : {}), ...(typeof missed === "number" && Number.isFinite(missed) ? { missed } : {}), ...(closed === true ? { closed } : {}) };
 }
 function load(slot: Slot): File {
 	try {
@@ -111,13 +119,16 @@ export const checkSupersedes = (slot: Slot, supersedes: string): void => refuseS
 /**
  * Opens an ask for a forward; the 41st open ask closes the oldest open one. `first` is the message: its first line and the whole of it (`sent`) are kept. `boss` is the boss's words (the first ask of a relayed broadcast keeps them),
  * `supersedes` the earlier ask this one corrects: it has to be an `H<n>` of the file and older than this ask, or the call throws and opens nothing. `dlv`: the forward's delivery id; an open ask of the workspace opened under it is
- * the same forward tried again, and is answered (`again`) instead of a new one (MIDRUN4-F002).
+ * the same forward tried again, and is answered (`again`) instead of a new one (MIDRUN4-F002). `attempt`: a try of the delivery begins, counted on the ask in the same write (`pending`), and `endTry` ends it (MIDRUN6-F002b).
  */
-export function openAsk(slot: Slot, now: number, d: { workspace: string; label: string; first: string; relay?: string; boss?: string; supersedes?: string; dlv?: string }): HeadAsk & { again?: true } {
+export function openAsk(slot: Slot, now: number, d: { workspace: string; label: string; first: string; relay?: string; boss?: string; supersedes?: string; dlv?: string; attempt?: true }): HeadAsk & { again?: true } {
 	const file = load(slot), id = `H${file.next}`, had = d.dlv ? file.asks.find((a) => a.dlv === d.dlv && a.workspace === d.workspace && isOpen(a, now)) : undefined;
-	if (had) return { ...had, again: true };
+	if (had) {
+		if (d.attempt) (had.pending = (had.pending ?? 0) + 1), save(slot, file);
+		return { ...had, again: true };
+	}
 	if (d.supersedes !== undefined) refuseSupersedes(file, d.supersedes);
-	const sent = cut(d.first), ask: HeadAsk = { id, workspace: d.workspace, label: d.label, at: now, last: now, first: line(d.first), ...(sent ? { sent } : {}), ...(d.relay ? { relay: d.relay } : {}), ...(d.supersedes ? { supersedes: d.supersedes } : {}), ...(d.dlv ? { dlv: d.dlv } : {}), answers: [] };
+	const sent = cut(d.first), ask: HeadAsk = { id, workspace: d.workspace, label: d.label, at: now, last: now, first: line(d.first), ...(sent ? { sent } : {}), ...(d.relay ? { relay: d.relay } : {}), ...(d.supersedes ? { supersedes: d.supersedes } : {}), ...(d.dlv ? { dlv: d.dlv } : {}), ...(d.attempt ? { pending: 1 } : {}), answers: [] };
 	ask.group = groupsOf([...file.asks, ask]).get(id)!;
 	const boss = ask.group === id ? cut(d.boss) : undefined;
 	if (boss) ask.boss = boss;
@@ -178,7 +189,23 @@ export function noteToolCall(slot: Slot, now: number, workspace: string, event: 
 		noteAsk(slot, now, { id, workspace, what: toHead ? "missed" : "acted" });
 	} catch { /* the ask is a convenience of the page */ }
 }
-/** Closes an ask: the forward it was opened for was not delivered. */
+/**
+ * A try of the delivery an ask was opened for ended (MIDRUN6-F002b): `sent` (it delivered), `unknown` (it may have), or `failed` (it cannot have). The ask closes only when the delivery failed as a whole: this try failed for certain, no
+ * other try is pending, and none delivered or was unknown, so an ask a parallel try delivered, or one that may still be delivered, stays open. Returns whether it closed it.
+ */
+export function endTry(slot: Slot, now: number, id: string, outcome: "sent" | "unknown" | "failed"): boolean {
+	const file = load(slot), ask = file.asks.find((a) => a.id === id);
+	if (!ask) return false;
+	const pending = Math.max(0, (ask.pending ?? 0) - 1);
+	if (pending) ask.pending = pending;
+	else delete ask.pending;
+	if (outcome === "sent") ask.delivered ??= now;
+	if (outcome === "unknown") ask.unconfirmed ??= now;
+	const closes = outcome === "failed" && !pending && ask.delivered === undefined && ask.unconfirmed === undefined;
+	if (closes) ask.closed = true;
+	save(slot, file);
+	return closes;
+}
 /** Marks an ask parked (see `parked`). */
 export function parkAsk(slot: Slot, now: number, id: string): void {
 	const file = load(slot), ask = file.asks.find((a) => a.id === id);
@@ -186,6 +213,7 @@ export function parkAsk(slot: Slot, now: number, id: string): void {
 	ask.parked = now;
 	save(slot, file);
 }
+/** Closes an ask. */
 export function closeAsk(slot: Slot, id: string): void {
 	const file = load(slot), ask = file.asks.find((a) => a.id === id);
 	if (!ask) return;

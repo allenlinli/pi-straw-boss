@@ -228,6 +228,39 @@ test("MIDRUN5-F002 (I4): a forward whose delivery is unknown keeps its ask open,
 	await until(() => readAsks(world.slot, Date.now()).find((a) => a.id === "H1")?.answers.length === 1, "the head to take Beta's answer to H1");
 });
 
+test("MIDRUN6-F002b (I4): two tries of one forward at once, the second delivered and the first failed for certain after it: the ask stays open, and the head takes the tower's answer to it", async () => {
+	const { s, head } = await setup();
+	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wB" })).ok, true);
+	const run = await bossRun(s, head.workspace, "send the nightly request");
+	const client = world.client("sb-head")!, beta = world.client("sb-tower-wb")!, send = client.send.bind(client);
+	// The first try's send (and its retries, under its request id) waits until the second try was delivered, then fails for certain.
+	let failing: string | undefined, delivered!: () => void;
+	const second = new Promise<void>((resolve) => (delivered = resolve));
+	client.send = async (to, options) => {
+		if (to !== "sb-tower-wb") return send(to, options);
+		const base = (options.messageId ?? "").replace(/~r\d+$/, "");
+		if (failing === undefined) (failing = base), await second;
+		if (base === failing) return { id: options.messageId ?? "m", delivered: false, reason: "no route", delivery: "failed" as const };
+		beta.incoming({ id: "sb-head", name: "head tower" } as never, { id: options.messageId ?? "m", content: { text: options.text } } as never);
+		const got = await send(to, options);
+		delivered();
+		return got;
+	};
+	const forward = () => tool(s, run.token, "tower_send", { workspace: "Beta", message: "run the nightly check" }, { turn: run.event });
+	const first = forward();
+	await until(() => failing !== undefined, "the first try to be under way");
+	const again = await forward();
+	assert.equal(again.ok, true, JSON.stringify(again));
+	assert.match(String(again.text), /as ask H1$/);
+	const failed = await first;
+	assert.equal(failed.ok, false, JSON.stringify(failed));
+	assert.deepEqual(openAsks(world.slot, Date.now()).map((a) => a.id), ["H1"], "a failed try closes no ask another try delivered");
+	await until(() => readQueue(world.slot, "wB").length >= 1, "Beta's tower to queue the forward");
+	assert.deepEqual(readQueue(world.slot, "wB").map((e) => fieldsOf(e.text)?.ask), ["H1"]);
+	client.incoming({ id: "sb-tower-wb", name: "tower · Beta" } as never, { id: "b1", content: { text: "[straw net from=\"tower · Beta\" id=sb-tower-wb role=tower workspace=Beta kind=tower_send scope=tower to=x reply=none in-reply-to=H1] the nightly check ran" } } as never);
+	await until(() => readAsks(world.slot, Date.now()).find((a) => a.id === "H1")?.answers.length === 1, "the head to take Beta's answer to H1");
+});
+
 test("MIDRUN4-F002 (I4): the head's forward of a boss turn goes under a delivery id, and the same forward again reuses its ask and its id, so the tower keeps one copy and the head one open ask", async () => {
 	const { s, head } = await setup();
 	const run = await bossRun(s, head.workspace);

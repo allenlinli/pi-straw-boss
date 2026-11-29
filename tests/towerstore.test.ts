@@ -190,6 +190,17 @@ test("MIDRUN-F002 (I1): a row an earlier build parked in queue/parked/ is read a
 	assert.deepEqual([...readQueue(slot, "wA"), ...readQueue(slot, "wA", true)].map((e) => e.id), [other.id], "the hidden old copy goes with its row, and does not come back as parked");
 });
 
+test("MIDRUN5-F011: Deliver again holds the waiting cap: the oldest other waiting rows go, never the row put back, and no parked row", () => {
+	const slot = slotIn(), svc = service();
+	for (const e of [appendEvent(slot, svc, event(0), 2), appendEvent(slot, svc, event(1), 2)]) parkEvent(slot, "wA", e);
+	for (let n = 2; n < 4; n++) appendEvent(slot, svc, event(n), 2);
+	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [2, 3]);
+	unparkEvent(slot, "wA", readQueue(slot, "wA", true)[0]!, 2);
+	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [0, 3], "the row put back, and the newest that waited");
+	assert.deepEqual(readQueue(slot, "wA", true).map((e) => e.seq), [1], "the other parked row stays");
+	assert.equal(queueLength(slot, "wA"), 2);
+});
+
 test("MIDRUN4-F011: the queue cap counts and drops waiting events only: a parked row is kept for Deliver again however many events come after it", () => {
 	const slot = slotIn(), svc = service();
 	for (let n = 0; n < 10; n++) appendEvent(slot, svc, event(n), 10);

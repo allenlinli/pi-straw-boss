@@ -196,11 +196,12 @@ export function parkEvent(slot: Slot, workspace: string, event: QueuedEvent): vo
 	writeDurable(join(queueDir(slot, workspace), nameOf(event)), { ...rest, parked: true });
 	dropLegacy(slot, workspace, event);
 }
-/** Puts a parked event back in the queue (Deliver again): one rewrite of its row, so a crash leaves it parked or queued, never neither. */
-export function unparkEvent(slot: Slot, workspace: string, event: QueuedEvent): void {
+/** Puts a parked event back in the queue (Deliver again): one rewrite of its row, so a crash leaves it parked or queued, never neither. It waits again, so the waiting cap holds for it as for an append (MIDRUN5-F011). */
+export function unparkEvent(slot: Slot, workspace: string, event: QueuedEvent, max = MAX_QUEUE): void {
 	const { taken: _taken, crashes: _crashes, parked: _parked, ...rest } = event;
 	writeDurable(join(queueDir(slot, workspace), nameOf(event)), rest);
 	dropLegacy(slot, workspace, event);
+	capWaiting(queueDir(slot, workspace), max, nameOf(event));
 }
 export const dropParked = removeEvent;
 /** The head's ledger of the notices a head run finished well (`told.json` in `head/`): the auto watch counts its notice as told only when its key is here (AW-D20). Newest last. */
@@ -230,6 +231,12 @@ const look = (dir: string) => {
 	known.set(dir, fresh);
 	return fresh;
 };
+/** The waiting cap: past `max` waiting rows the oldest go, never `keep` (the row just queued or put back) and never a parked one (MIDRUN4-F011, MIDRUN5-F011); the folder is read again, and what this process knows follows. */
+const capWaiting = (dir: string, max: number, keep: string) => {
+	const rows = rowsIn(dir), state = look(dir), others = rows.filter(([name, e]) => !e.parked && name !== keep), over = others.slice(0, Math.max(0, others.length + 1 - max));
+	for (const [name] of over) rmSync(join(dir, name), { force: true });
+	(state.count = rows.length - over.length), (state.parked = rows.length - others.length - 1);
+};
 /**
  * Queues one event: the sequence number is the service's next one (or past the newest file still there, since a reopened tower's service starts again at 0 beside a kept queue),
  * the file is flushed before the call returns, and the service record carries the next number. A queue past `max` waiting events drops its oldest waiting ones: a parked row is no part of the cap and is kept for Deliver again
@@ -246,11 +253,7 @@ export function appendEvent(slot: Slot, service: ServiceRecord, event: Omit<Queu
 	writeDurable(join(dir, nameOf(written)), written);
 	state.top = seq;
 	state.count++;
-	if (state.count - (state.parked ?? 0) > max) {
-		const rows = rowsIn(dir), waiting = rows.filter(([, e]) => !e.parked);
-		for (const [name] of waiting.slice(0, Math.max(0, waiting.length - max))) (rmSync(join(dir, name), { force: true }), state.count--);
-		state.parked = rows.length - waiting.length;
-	}
+	if (state.count - (state.parked ?? 0) > max) capWaiting(dir, max, nameOf(written));
 	service.seq = seq + 1;
 	writeDurable(join(towerDir(slot, service.workspace), SERVICE), service);
 	return written;

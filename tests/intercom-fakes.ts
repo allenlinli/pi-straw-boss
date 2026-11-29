@@ -29,9 +29,16 @@ export class StubClient extends EventEmitter implements IntercomLike {
 		this.emit("closed");
 	}
 	listSessions = async () => this.sessions;
+	/**
+	 * The receipt the broker passes on from the session it handed a delivered message to (pi-intercom's broker: `message_receipt` with `from` the receiver's info, right after `delivered`): from `to` itself unless
+	 * `receiptFrom` names another session (a successor the broker handed it to), and none at all with `receiptFrom: null` (a receiver that sends no receipts).
+	 */
+	receiptFrom: string | null | undefined;
 	async send(to: string, options: { text: string; messageId?: string; noWake?: boolean }) {
 		this.sent.push({ to, text: options.text, messageId: options.messageId, ...(options.noWake ? { noWake: true } : {}) });
-		return { id: options.messageId ?? "m", ...this.deliver };
+		const id = options.messageId ?? "m";
+		if (this.deliver.delivered && this.deliver.delivery !== "queued" && this.receiptFrom !== null) setImmediate(() => this.broker({ type: "message_receipt", from: { id: this.receiptFrom ?? to }, receipt: { messageId: id, status: "receiver_received", timestamp: Date.now() } }));
+		return { id, ...this.deliver };
 	}
 	/** The messages a cancel was asked for (pi-intercom's `cancelMessage`: the broker drops a queued one and says delivered). */
 	cancelled: string[] = [];

@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Session } from "../herdr.ts";
 import { type Channel, type Config, createKit, type Kit, REGISTER } from "../state.ts";
+import { confirmSend } from "./confirmsend.ts";
 
 // The sb server is no pi session, so the modules that run the net (membership, election, guard, presence, reach) get the two things they
 // ask pi-intercom's extension for from a raw `IntercomClient`: the channel of a registered namespace, and the outbox. Both mirror pi-intercom's own
@@ -37,12 +38,12 @@ export interface IntercomLike {
 type Event = Record<string, unknown> & { type: string };
 type Owner = { sessionId: string; epoch: string };
 interface Local { registration: { namespace: string; ownerEligible: boolean; onEvent(event: Event): void; onReady(channel: Channel): void }; owner?: Owner; state?: { revision: number; payload: unknown } }
-interface Outbox { version?: unknown; requestId?: unknown; extensionId?: unknown; extensionName?: unknown; to?: unknown; message?: unknown; /** `to` is a session id: that session or none (reach.ts `send`). */ exact?: unknown }
+interface Outbox { version?: unknown; requestId?: unknown; extensionId?: unknown; extensionName?: unknown; to?: unknown; message?: unknown; /** `to` is a session id: that session or none (reach.ts `send`); `confirm`: and it counts only when that session took it (confirmsend.ts). */ exact?: unknown; confirm?: unknown }
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 
 /** The kit of the sb server: `pi` is the event bus and nothing else (any other member throws), and `attach` points it at the broker connection, again after each reconnect. */
 export type HeadlessKit = Kit & { attach(client: IntercomLike): void; extensions(): { namespace: string; ownerEligible: boolean }[] };
-export function createHeadlessKit({ client, env, cfg, log = () => {} }: { client: IntercomLike; env: NodeJS.ProcessEnv; cfg: Config; log?: (text: string, level?: "info" | "warning" | "error") => void }): HeadlessKit {
+export function createHeadlessKit({ client, env, cfg, log = () => {}, receiptWait }: { client: IntercomLike; env: NodeJS.ProcessEnv; cfg: Config; log?: (text: string, level?: "info" | "warning" | "error") => void; /** confirmsend.ts's wait for a receipt not yet come. */ receiptWait?: (ms: number) => Promise<void> }): HeadlessKit {
 	const handlers = new Map<string, Set<(data: unknown) => void>>(), locals = new Map<string, Local>(), pending = new Set<string>(), used = new Set<string>();
 	let current = client, off: (() => void) | undefined;
 	const events = {
@@ -106,17 +107,15 @@ export function createHeadlessKit({ client, env, cfg, log = () => {} }: { client
 				if (!active.isConnected() || !active.sessionId) return settle(trace, "failed", { code: "session_unavailable", detail: "Intercom is not connected" });
 				const sessions = await active.listSessions();
 				// An exact request is for the session with that id: when it is gone no name or prefix stands in for it (FWD-F003); any other resolves as pi-intercom's outbox does.
-				const exact = r.exact === true, byId = sessions.find((x) => x.id === to), byName = byId || exact ? [] : sessions.filter((x) => x.name?.toLowerCase() === to.toLowerCase());
+				const exact = r.exact === true || r.confirm === true, byId = sessions.find((x) => x.id === to), byName = byId || exact ? [] : sessions.filter((x) => x.name?.toLowerCase() === to.toLowerCase());
 				const matches = byId ? [byId] : exact ? [] : byName.length ? byName : sessions.filter((x) => x.id.startsWith(to));
 				if (!matches.length) return settle(trace, "blocked", { code: "target_not_found", detail: `Session "${to}" is not currently connected.` });
 				if (matches.length > 1) return settle(trace, "blocked", { code: "target_ambiguous", detail: `Multiple sessions match "${to}".` });
 				if (matches[0]!.id === active.sessionId) return settle(trace, "blocked", { code: "self_target", detail: "Cannot message the current session." });
-				const sent = await active.send(matches[0]!.id, { messageId: requestId, text: message, provenance: { type: "extension_outbox", extensionId, extensionName, requestId } });
-				// The session went offline between the look and the send, and the broker only queued the message for it: an exact send fails, its queued copy withdrawn, so the caller is never told it arrived.
-				if (exact && sent.delivered && sent.delivery === "queued") {
-					const withdrawn = await (active.cancelMessage?.(sent.id) ?? Promise.resolve({ delivered: false })).then((x) => x.delivered, () => false);
-					return settle(trace, "failed", { code: "target_offline", messageId: sent.id, detail: `Session "${to}" went offline before delivery; the broker's queued copy ${withdrawn ? "was withdrawn" : "could not be withdrawn and may reach it when it reconnects"}` });
-				}
+				const send = () => active.send(matches[0]!.id, { messageId: requestId, text: message, provenance: { type: "extension_outbox", extensionId, extensionName, requestId } });
+				// A send that must be confirmed (a car slip's forward, a reply that settles one) counts only when that session took it; any other keeps the broker's mailbox, which delivers it when the session reconnects (FWD-F005).
+				if (r.confirm === true) return ((got) => settle(trace, got.status, { messageId: got.id, ...(got.code ? { code: got.code } : {}), ...(got.detail ? { detail: got.detail } : {}) }))(await confirmSend(active, matches[0]!, requestId, send, receiptWait));
+				const sent = await send();
 				settle(trace, sent.delivered ? "sent" : "failed", sent.delivered ? { messageId: sent.id } : { code: "delivery_failed", messageId: sent.id, detail: sent.reason ?? "Delivery failed" });
 			} catch (error) {
 				settle(trace, "failed", { code: "session_unavailable", detail: (error as Error).message });

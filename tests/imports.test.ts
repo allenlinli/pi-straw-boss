@@ -422,8 +422,8 @@ test("the TypeScript source stays within its size budgets", () => {
 	// 0.19.0 to 258 for the todo list: rpiv-todo's snapshots marked as the index reads them, and the newest one read for a reset or a change that adds one.
 	// for the steps a pipe skips); closing.ts 23 to 29, the wait for pi's exit in node on Windows, which has no sh.
 	// Unreleased (closed main): closing.ts 31 to 37, the pane marked `sb_closing` before the quit (so the net never shows it outside the net while pi shuts down); the lines above moved by 3.
-	// FWD-F003 (review of fix/forward-loss; measured): kit.ts 163 to 171 (+8: `cancelMessage` and its comment, the `exact` request field, the comment of the exact match, and the queued exact send withdrawn and failed with its comment).
-	assert.ok(count("src/server/kit.ts") <= 171, `src/server/kit.ts has ${count("src/server/kit.ts")} lines`); // the headless kit the sb server runs the net modules over, moved from src/agent
+	// FWD-F003/F005 (reviews of fix/forward-loss; measured): kit.ts 163 to 170 (+7: `cancelMessage` and its comment, the `exact` and `confirm` request fields, the comment of the exact match, the import of confirmsend.ts, and the confirmed send with its comment).
+	assert.ok(count("src/server/kit.ts") <= 170, `src/server/kit.ts has ${count("src/server/kit.ts")} lines`); // the headless kit the sb server runs the net modules over, moved from src/agent
 	// GUI fix pass 2 (sb server B6) to 263: the session file opened without following a symlink (GR-F004).
 	// The todo list through pi-todo-ledger's contract (2026-11-24, docs/specs/2026-11-24-todo-ledger.md; measured) to 266: its `todo/v1` entries marked as the index reads them, the newest valid one read first.
 	assert.ok(count("src/history.ts") <= 266, `src/history.ts has ${count("src/history.ts")} lines`);
@@ -474,7 +474,8 @@ test("the TypeScript source stays within its size budgets", () => {
 	// Zen under headless runs (2026-11-24, docs/specs/2026-11-24-zen-f.md ZF-3; measured): runmode.ts 650 to 651 (+1): a headless run's `boss_wait_ask` tells the server which wait card its dialog shows (`run-wait-shown`).
 	// Tower auto-close notice: the signed reply updates the pane footer; stale replies are ignored and shutdown clears it.
 	// The forward loss of 2026-11-29 (measured): runmode.ts 660 to 666 (+6: the ALONE refusal and its comment, `batch` and its comment, the `message_end` that records the last message's tool calls, and the tool_call rule that refuses a tower_done among other calls).
-	assert.ok(count("src/runmode.ts") <= 666, `src/runmode.ts has ${count("src/runmode.ts")} lines`);
+	// FWD-F004 (second review of fix/forward-loss; measured): runmode.ts 666 to 667 (+1: tower_reply's `slip`, the car slip a reply settles).
+	assert.ok(count("src/runmode.ts") <= 667, `src/runmode.ts has ${count("src/runmode.ts")} lines`);
 	// Todo #31: runallow.ts is the list of a local run's tools and the rule that refuses the rest and the paths of the state folder (the server passes it to pi, runmode.ts enforces it); it has its own figure; 63 to 75 for the path arguments by tool, the UNC refusal, and `refusedForRun` (R31 review).
 	assert.ok(count("src/runallow.ts") <= 81, `src/runallow.ts has ${count("src/runallow.ts")} lines`);
 	// T4: towercmd.ts is `/boss tower`'s subcommands (status, parked, retry, deliver, drop, leave, new, the tower prompt's words for them); it has its own figure.

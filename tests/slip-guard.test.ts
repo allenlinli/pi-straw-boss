@@ -101,7 +101,7 @@ test("a slip whose forward failed holds tower_done, naming the slip and the door
 	const held = await run.done();
 	assert.equal(held.ok, false, JSON.stringify(held));
 	assert.match(String(held.error), HELD(run.ids[0]!));
-	assert.match(String(held.error), /or tell docs-main with tower_reply why it does not go, then call tower_done again/);
+	assert.match(String(held.error), new RegExp(`or tell docs-main why it does not go with tower_reply \\{to: "${COORD.id}", slip: "${run.ids[0]}", message\\}, then call tower_done again$`));
 	assert.match(serverLog(), new RegExp(`slip-guard-held workspace=wA run=${run.id} event=${run.ids[0]}`));
 	const opened = await run.tool("boss_open_main", { ...DOOR, request: slipA, sender: COORD.id });
 	assert.equal(opened.ok, true, JSON.stringify(opened));
@@ -136,10 +136,10 @@ test("a tower_send forward of the slip to another workspace's tower hands it on:
 	assert.equal((await run.done()).ok, true);
 });
 
-test("telling the sender with tower_reply lets the run end without a forward", async () => {
+test("telling the sender with tower_reply that names the slip lets the run end without a forward", async () => {
 	const { run } = await tookSlip();
 	assert.match(String((await run.done()).error), HELD(run.ids[0]!));
-	const told = await run.tool("tower_reply", { to: COORD.id, message: "integration is off on this computer" });
+	const told = await run.tool("tower_reply", { to: COORD.id, slip: run.ids[0], message: "integration is off on this computer" });
 	assert.equal(told.ok, true, JSON.stringify(told));
 	assert.equal((await run.done()).ok, true);
 });
@@ -259,17 +259,50 @@ test("FWD-F002: an older copy is let go only for a newer copy with the same text
 	assert.equal((await run.tool("boss_open_main", { ...DOOR, request: corrected, sender: COORD.id })).ok, true);
 	assert.equal(fieldsOf(sentTo("opened-1").at(-1)!)!.fwd, run.ids[1]);
 	assert.match(String((await run.done()).error), HELD(run.ids[0]!));
-	assert.equal((await run.tool("tower_reply", { to: COORD.id, message: "your first slip of T-15 was replaced by the corrected one, which went to integ acme" })).ok, true);
+	assert.equal((await run.tool("tower_reply", { to: COORD.id, slip: run.ids[0], message: "your first slip of T-15 was replaced by the corrected one, which went to integ acme" })).ok, true);
 	assert.equal((await run.done()).ok, true);
 });
 
-test("FWD-F003: a reply the broker only queued (its session went offline after the look) fails, its queued copy is withdrawn, and it does not count as telling the sender", async () => {
+test("FWD-F003: a reply that names the slip and that the broker only queued (its session went offline after the look) fails, its queued copy is withdrawn, and it does not count as telling the sender", async () => {
 	const { run } = await tookSlip();
 	towerClient().deliver = { delivered: true, delivery: "queued" };
-	const told = await run.tool("tower_reply", { to: COORD.id, message: "integration is off on this computer" });
+	const told = await run.tool("tower_reply", { to: COORD.id, slip: run.ids[0], message: "integration is off on this computer" });
 	assert.equal(told.ok, false, JSON.stringify(told));
 	assert.match(String(told.error), new RegExp(`^docs-main did not take the message: failed target_offline Session "${COORD.id}" went offline before delivery; the broker's queued copy was withdrawn$`));
 	assert.equal(towerClient().cancelled.length, 1);
 	assert.match(towerClient().cancelled[0]!, /^straw-boss-sb-tower-wa-/);
+	assert.match(String((await run.done()).error), HELD(run.ids[0]!));
+});
+
+// Second review of fix/forward-loss (FWD-F003..F005).
+
+test("FWD-F004: a reply settles only the slip it names: a reply that names none settles nothing, and the sender's other slip still holds tower_done", async () => {
+	const slipB = slip({ coordinator: COORD.id, accept: "none", head: SHA_B, tickets: "T-16", branch: "fix/t-16" });
+	const { run } = await tookSlip([slipA, slipB]);
+	assert.equal((await run.tool("tower_reply", { to: COORD.id, message: "looking at your two cars" })).ok, true);
+	assert.match(String((await run.done()).error), HELD(run.ids[0]!), "a reply that names no slip settles none");
+	assert.equal((await run.tool("tower_reply", { to: COORD.id, slip: run.ids[0], message: "T-15 does not go: integration is off for web" })).ok, true);
+	const held = await run.done();
+	assert.equal(held.ok, false, JSON.stringify(held));
+	assert.match(String(held.error), new RegExp(`^Car slip T-16 \\(web, head b{12}\\) from docs-main came in event ${run.ids[1]}, and no integrator took it from this run`));
+});
+
+test("FWD-F004: a reply's slip must be a car slip this run took from that very session", async () => {
+	const { run } = await tookSlip();
+	world.sessions.push({ id: "other-main", name: "other", herdrLocation: loc("wA:p5") as never });
+	assert.match(String((await run.tool("tower_reply", { to: "other-main", slip: run.ids[0], message: "no" })).error), new RegExp(`^slip ${run.ids[0]} is no car slip that other sent this run`));
+	assert.match(String((await run.tool("tower_reply", { to: COORD.id, slip: "0123456789abcdef", message: "no" })).error), /^slip 0123456789abcdef is no car slip that docs-main sent this run/);
+	assert.match(String((await run.tool("tower_reply", { to: COORD.id, slip: run.ids[0], forward: run.ids[0], message: "no" })).error), /^Give slip or forward, not both/);
+	assert.match(String((await run.done()).error), HELD(run.ids[0]!));
+});
+
+test("FWD-F003: a forward the broker handed to another session (a successor of the same name and folder) is no forward: the door fails as redirected, and tower_done stays held", async () => {
+	const { run } = await tookSlip();
+	// The integrator opens and takes its handoff; then the slip's receipt comes from another session.
+	const client = towerClient(), send = client.send.bind(client);
+	client.send = async (to, options) => ((client.receiptFrom = fieldsOf(options.text)?.fwd ? "integ-successor" : undefined), send(to, options));
+	const moved = await run.tool("boss_open_main", { ...DOOR, request: slipA, sender: COORD.id });
+	assert.equal(moved.ok, false, JSON.stringify(moved));
+	assert.match(String(moved.error), /did not take the slip: failed redirected The broker handed it to session integ-successor, not to opened-1/);
 	assert.match(String((await run.done()).error), HELD(run.ids[0]!));
 });

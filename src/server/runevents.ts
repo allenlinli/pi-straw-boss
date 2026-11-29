@@ -75,8 +75,8 @@ export function runEvents(d: RunEventsDeps) {
 		},
 		/** The waits-on calls this run took: `tower_send` names one by id and takes device, owner, what, and the raiser from it. */
 		waitEvents: (): WaitEvent[] => taken().map(waitOf).filter((e) => e !== undefined),
-		/** A `tower_reply` to a raiser answers its waits-on events in this run, and to a coordinator its car slips (it was told why the slip does not go): the guards let the run end. */
-		replied: (to: string) => taken().flatMap((e) => (e.from?.id === to && (waitOf(e) || slipCallOf(e)) ? [e.id] : [])).forEach((id) => markHandled(d.who.id, id)),
+		/** A `tower_reply` to a raiser answers its waits-on events in this run: the guard lets the run end. A car slip is settled by a reply that names it (runtools.ts `slip`), one at a time (FWD-F004). */
+		replied: (to: string) => taken().flatMap((e) => (e.from?.id === to && waitOf(e) ? [e.id] : [])).forEach((id) => markHandled(d.who.id, id)),
 	};
 }
 
@@ -103,7 +103,7 @@ export function unforwardedWait(slot: Slot, ws: string, run: string, live?: Read
 
 /**
  * The `tower_done` guard of a car slip (the forward loss of 2026-11-29: a run's forward failed and the tower_done of the same turn ended it as "forwarded"): the refusal for the first car slip the run took that the code neither delivered
- * (the door of `boss_open_main`, or a `tower_reply`/`tower_send` with `forward` that some session confirmed) nor answered with a `tower_reply` to its sender. It lets go of one, logged, whose sender is no longer live (`live`, when
+ * (the door of `boss_open_main`, or a `tower_reply`/`tower_send` with `forward` that its target confirmed, confirmsend.ts) nor answered with a `tower_reply` to its sender that names it (`slip`). It lets go of one, logged, whose sender is no longer live (`live`, when
  * the broker answered), for which a newer copy from the same sender with the same text was delivered (a corrected slip is no copy, FWD-F002), or that the run took before this server started (`startedAt`): the marks live in memory.
  */
 export function unforwardedSlip(slot: Slot, ws: string, run: string, o: { live?: ReadonlySet<string>; startedAt?: number; log?: (event: string, facts: Record<string, string>) => void } = {}): string | undefined {
@@ -120,7 +120,7 @@ export function unforwardedSlip(slot: Slot, ws: string, run: string, o: { live?:
 		}
 		o.log?.("slip-guard-held", { workspace: ws, run, event: c.id });
 		const name = phrase(c.from.name ?? c.from.id, 40) || c.from.id;
-		return `Car slip ${c.tickets.map((t) => phrase(t, 40)).join(", ")} (${phrase(c.app, 40)}, head ${c.heads[0]!.slice(0, 12)}) from ${name} came in event ${c.id}, and no integrator took it from this run: forward it with boss_open_main {role: "integrator", request: the slip as it came, sender: "${c.from.id}"} (where the door names the integrators but opens none, with tower_reply to one of them and forward: "${c.id}"), or tell ${name} with tower_reply why it does not go, then call tower_done again`;
+		return `Car slip ${c.tickets.map((t) => phrase(t, 40)).join(", ")} (${phrase(c.app, 40)}, head ${c.heads[0]!.slice(0, 12)}) from ${name} came in event ${c.id}, and no integrator took it from this run: forward it with boss_open_main {role: "integrator", request: the slip as it came, sender: "${c.from.id}"} (where the door names the integrators but opens none, with tower_reply to one of them and forward: "${c.id}"), or tell ${name} why it does not go with tower_reply {to: "${c.from.id}", slip: "${c.id}", message}, then call tower_done again`;
 	}
 	return undefined;
 }

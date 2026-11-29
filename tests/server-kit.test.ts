@@ -7,8 +7,9 @@ import { until } from "./fakes.ts";
 
 const OUTBOX = "intercom:outbox-request", RESULT = "intercom:outbox-result";
 const NS = "straw-boss/tab/7762";
+// The wait for a receipt ends one event-loop turn later: the stub's receipt, scheduled in its send, comes first when one comes at all.
 const setup = () => {
-	const client = new StubClient(), kit = createHeadlessKit({ client, env: { PI_INTERCOM_SESSION_ID: "server-aaaa" }, cfg: {} as Config });
+	const client = new StubClient(), kit = createHeadlessKit({ client, env: { PI_INTERCOM_SESSION_ID: "server-aaaa" }, cfg: {} as Config, receiptWait: () => new Promise((resolve) => setImmediate(resolve)) });
 	kit.attach(client);
 	const events: Record<string, unknown>[] = [];
 	let channel!: Channel;
@@ -146,7 +147,7 @@ test("a broker without extension-bus-v1 is reported unsupported and gets no capa
 });
 
 // FWD-F003 (review of fix/forward-loss): the server's reach sends to a session id it read from the net, and the outbox must not take another session for it when that one is gone.
-test("an exact request goes to the session with that id and to no other: no name and no prefix stand in, and a send the broker only queued is withdrawn and fails", async () => {
+test("an exact request goes to the session with that id and to no other: no name and no prefix stand in; a queued one stays queued (FWD-F005)", async () => {
 	const { client, results, request } = setup();
 	client.sessions = [{ id: "server-aaaa", name: "me" }, { id: "sb-tower-w1x0", name: "Tower" }, { id: "pi-5678", name: "pi-1234" }];
 	request({ requestId: "by-name", to: "pi-1234", exact: true });
@@ -158,10 +159,39 @@ test("an exact request goes to the session with that id and to no other: no name
 	assert.deepEqual([by("by-prefix")?.status, by("by-prefix")?.code], ["blocked", "target_not_found"]);
 	assert.equal(by("by-id")?.status, "sent");
 	assert.deepEqual(client.sent.map((s) => s.to), ["pi-5678"]);
+	// A notice (wait_returned, link_wait) keeps the broker's mailbox: the session gets it when it reconnects.
 	client.deliver = { delivered: true, delivery: "queued" };
 	request({ requestId: "queued", to: "pi-5678", exact: true });
 	await until(() => results.length === 4, "the queued result");
+	assert.deepEqual([by("queued")?.status, by("queued")?.messageId], ["sent", "queued"]);
+	assert.deepEqual(client.cancelled, []);
+});
+
+test("a request that must be confirmed counts only when the session with that id took it: queued is withdrawn and fails, a receipt from another session is a redirect, and with no receipt the target must still be the same live session", async () => {
+	const { client, results, request } = setup();
+	client.sessions = [{ id: "server-aaaa", name: "me" }, { id: "integ-1", name: "integ acme", endpointEpoch: "e1" } as never, { id: "integ-2", name: "integ acme 2" }];
+	const by = (id: string) => results.find((r) => r.requestId === id);
+	const go = async (requestId: string, n: number) => (request({ requestId, to: "integ-1", exact: true, confirm: true }), await until(() => results.length === n, requestId));
+	await go("receipt", 1);
+	assert.deepEqual([by("receipt")?.status, by("receipt")?.messageId], ["sent", "receipt"]);
+	client.deliver = { delivered: true, delivery: "queued" };
+	await go("queued", 2);
 	assert.deepEqual([by("queued")?.status, by("queued")?.code, by("queued")?.messageId], ["failed", "target_offline", "queued"]);
-	assert.match(String(by("queued")?.detail), /^Session "pi-5678" went offline before delivery; the broker's queued copy was withdrawn$/);
+	assert.match(String(by("queued")?.detail), /^Session "integ-1" went offline before delivery; the broker's queued copy was withdrawn$/);
 	assert.deepEqual(client.cancelled, ["queued"]);
+	// pi-intercom's broker hands a message for a session that just left to the one live session of its name and folder: the receipt comes from that one.
+	client.deliver = { delivered: true };
+	client.receiptFrom = "integ-2";
+	await go("moved", 3);
+	assert.deepEqual([by("moved")?.status, by("moved")?.code], ["failed", "redirected"]);
+	assert.match(String(by("moved")?.detail), /^The broker handed it to session integ-2, not to integ-1: it did not reach the session it was for$/);
+	// A receiver that sends no receipts: the target is looked up again after the send.
+	client.receiptFrom = null;
+	await go("silent-live", 4);
+	assert.equal(by("silent-live")?.status, "sent");
+	const send = client.send.bind(client);
+	client.send = async (to, options) => ((client.sessions = client.sessions.filter((x) => x.id !== "integ-1")), send(to, options));
+	await go("silent-gone", 5);
+	assert.deepEqual([by("silent-gone")?.status, by("silent-gone")?.code], ["failed", "unconfirmed"]);
+	assert.match(String(by("silent-gone")?.detail), /^Session integ-1 sent no receipt and is no longer the same live session after the send: the broker may have handed the message to another session$/);
 });

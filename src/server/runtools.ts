@@ -136,6 +136,12 @@ function refuseHeld(host: ToolHost, net: Awaited<ReturnType<Reach["read"]>>, tar
 	const byToken = typeof token === "string" && token.startsWith("link:") ? token.replace(/^(link:)+/, "") : undefined;
 	for (const held of [byToken, host.openedFor?.(target.id)]) if (held !== undefined && held !== host.who.device) throw new Error(NO_TARGET);
 }
+const TO_TOWER = "An ally run may not write to a tower identity of this computer: it would carry a peer's text into a local run";
+/** An ally run's final target, checked in the reading it was picked from (FWD-F003): no tower identity, by the rules of the server's `isTower` (an `sb-tower-` id or a tower's pane, here in this reading; the server's own identities by id) and no main held for another device. */
+async function refuseFinal(host: ToolHost, net: Awaited<ReturnType<Reach["read"]>>, target: { id: string; herdrLocation?: { paneId?: string } }): Promise<void> {
+	if (/^sb-tower-/.test(target.id) || net.ps.find((p) => p.pane_id === target.herdrLocation?.paneId)?.tokens?.sb_role === "tower" || (await host.isTower(target.id))) throw new Error(TO_TOWER);
+	refuseHeld(host, net, target);
+}
 
 const NO_CLOSE = "boss_close_main has no such target: no main opened for this run's device has that name or id";
 
@@ -254,7 +260,7 @@ async function allyTool(host: ToolHost, name: string, args: Record<string, unkno
 	}
 	if (name === "tower_reply") {
 		const to = str(args, "to", 200);
-		if (await host.isTower(to)) throw new Error("An ally run may not write to a tower identity of this computer: it would carry a peer's text into a local run");
+		if (await host.isTower(to)) throw new Error(TO_TOWER);
 		await refuseTarget(host, to);
 	}
 	// rev-0803d-F002: a standing main is refused before the gate, so no one confirms a close the code refuses. A dead pane is no main opened for the device, and its list is the local tower's.
@@ -404,7 +410,7 @@ async function openIntegrator(host: ToolHost, args: Record<string, unknown>, all
 	const opened = await askOpener(host, slip, ally), named = opened.integrator ?? project ?? "";
 	// The route tables are the second witness that the main found is no device's (the first is its pane token, integrator.ts): a peer's main takes no project's slips, whatever name and kind it carries, in whichever workspace it was opened.
 	if ((host.openedAnywhere ?? host.openedFor)?.(opened.main) !== undefined) throw new Error(`The main that answers as the integrator of project ${named} (session ${opened.main}) was opened for a teammate's device, so no slip goes to it; a project's integrator is this computer's own. The boss closes it or renames it.`);
-	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, stamped);
+	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, stamped, true);
 	if (result.status !== "sent") throw new Error(`The integrator of project ${named} (session ${opened.main}) ${opened.repeated ? "runs" : "was opened"} but did not take the slip: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 	forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [opened.main], text: body });
 	const text = `${opened.repeated ? `The integrator of project ${named} already runs (session ${opened.main}); nothing opened.` : `Opened tab ${opened.tab} with the integrator of project ${named} (session ${opened.main}), this tower's own main.`} The slip of ${clean(event.from.name ?? event.from.id, 40)} was forwarded to it as it came, stamped with its sender. The sb server tells the sender what becomes of the car; relay nothing back.`;
@@ -525,7 +531,9 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			return done;
 		}
 		case "tower_reply": {
-			const to = str(args, "to", 200), message = str(args, "message", 16_384);
+			const to = str(args, "to", 200), message = str(args, "message", 16_384), slipId = opt(args, "slip");
+			if (slipId !== undefined && args.forward !== undefined) throw new Error("Give slip or forward, not both: forward sends the slip on, slip tells its sender why it does not go");
+			if (slipId !== undefined && ally) throw new Error("An ally run answers no car slip: slip is for the tower runs of this computer");
 			// An ally run's target is checked again after the Allow (the session may have changed in between), in the reading it is picked from (`refuseHeld` below).
 			const net = await reach.read();
 			const exact = net.sessions.filter((s) => s.id === to || s.name === to);
@@ -539,13 +547,18 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			if (kept) throw new Error(kept);
 			if (named.length !== 1) throw new Error(`${named.length ? "Several sessions are named" : "No live session is named or has the id"} "${to}"`);
 			const target = named[0]!, shown = clean(target.name ?? target.id, 40);
-			if (ally) refuseHeld(host, net, target);
+			if (ally) await refuseFinal(host, net, target);
+			// A reply that tells a coordinator why its slip does not go names that slip (the event id), and settles that one alone for the run's tower_done (FWD-F004).
+			const answered = slipId === undefined ? undefined : host.forwardEvent?.(slipId);
+			if (slipId !== undefined && (!answered || answered.from !== target.id || !slipsInText(bodyOf(answered.text)).length)) throw new Error(`slip ${slipId.slice(0, 40)} is no car slip that ${shown} sent this run: give the [event id: …] of a call_tower (why=shared) with a car slip that ${shown} sent`);
 			// The head's gate takes a `tower_send` that names its ask, never a `tower_reply`: say so here, before anything is sent, instead of leaving the run to read a refused receipt (or none) as an answer given.
 			if (!ally && target.id === headIdOf(net.all)) throw new Error("Not delivered: the head tower takes no tower_reply. Answer it with tower_send {head: true, inReplyTo: \"H<n>\", message} (H<n> is the ask id in the header of its message).");
 			// The server stamps `origin=remote:<device id>` on what an ally run sends to a local session, so the receiver knows a peer's text started it.
 			const stamped = await forwardOf(host, args, target.id), sent = stamped?.body ?? message;
-			const result = await reach.post(target.id, sent, "tower_reply", "session", args.reply === true, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {});
+			// A forward, and a reply that settles a slip, count only when the target itself took them (confirmsend.ts).
+			const result = await reach.post(target.id, sent, "tower_reply", "session", args.reply === true, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}, stamped !== undefined || answered !== undefined);
 			if (result.status !== "sent") throw new Error(`${shown} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
+			if (answered) markHandled(host.who.id, answered.id);
 			if (stamped) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [target.id], text: sent });
 			host.decided?.(target.id, message, args.basis);
 			if (args.reply === true) host.expect(target.id, shown, message);

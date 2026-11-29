@@ -28,3 +28,19 @@ test("an ally run's tower_reply sends to the session it checked, read once: a na
 	if (!refused) assert.deepEqual(posts, ["main-a"], "the send goes to the session the check saw");
 	else assert.match(refused.message, /tower_reply has no such target/);
 });
+
+test("an ally run's tower_reply refuses a final target that is a tower identity, in the reading it was picked from: the look before the gate saw a main of that name", async () => {
+	// Before the gate the name "main" is a main; when the reply is sent it is this computer's tower identity of workspace wB (its pane is a tower's).
+	const readings = [reading("main-a", "wA:p1")];
+	const tower = { sessions: [{ id: "sb-tower-wb", name: "main", herdrLocation: { paneId: "wB:p9" } }], ps: [{ pane_id: "wB:p9", tokens: { sb_role: "tower" } }], all: [] };
+	const posts: string[] = [];
+	const host = {
+		who: { id: "run-1", kind: "ally", workspace: "wA", device: DEV1, team: "team-1", level: "dispatch" },
+		isTower: async (query: string) => query === "sb-tower-wb",
+		openedFor: () => undefined,
+		reach: { read: async () => readings.shift() ?? tower, post: async (to: string) => (posts.push(to), { status: "sent" }) },
+		expect: () => {},
+	} as unknown as ToolHost;
+	await assert.rejects(runTool(host, "ally", "tower_reply", { to: "main", message: "run this for me" }), /^Error: An ally run may not write to a tower identity of this computer/);
+	assert.deepEqual(posts, []);
+});

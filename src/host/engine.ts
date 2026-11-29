@@ -68,6 +68,7 @@ export const __test__ = extension.__test__;
 export default function sbHost(pi: ExtensionAPI): void {
 	const api = simpleApi(pi, {
 		registerSteer: () => registerSteer(pi),
+		roleCwd: (agent) => ((cwd) => (typeof cwd === "string" && cwd ? cwd : undefined))((loadAgentDefaults(agent, pi) as { cwd?: unknown } | null)?.cwd),
 		persistentRole: (agent, params) => {
 			const defs = loadAgentDefaults(agent, pi);
 			return Boolean(defs && resolveEffectivePersistent(params as never, defs));

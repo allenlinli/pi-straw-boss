@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { closeSync, openSync, readSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { SubagentParams } from "@nubl/maestro/pi/subagents/catalog";
@@ -62,8 +64,33 @@ export function droppedParamError(tool: string, params: unknown): string | undef
 
 export interface SimpleDeps {
 	registerSteer?(): void;
+	/** The `cwd` a role's own definition names (its frontmatter), which Maestro uses when the launch gives none: the topic gate judges the folder the child really starts in. */
+	roleCwd?(agent: string): string | undefined;
 	/** Whether a role's own definition makes its child persistent (`persistent: true` in its frontmatter): such a role is refused too. */
 	persistentRole(agent: string, params: Record<string, unknown>): boolean;
+}
+
+/**
+ * The folder a launch's child starts in, as Maestro resolves it (adapters/pi/launch.js `resolveLaunchRequest`): the call's `cwd`, else the role's, a relative call `cwd` against the folder pi was started in and a
+ * relative role `cwd` against the agent folder; with neither, the parent's own.
+ */
+export function launchCwd(params: { cwd?: unknown }, roleCwd: string | undefined, parentCwd: string): string {
+	const given = typeof params.cwd === "string" && params.cwd ? params.cwd : undefined, raw = given ?? roleCwd;
+	if (!raw) return parentCwd;
+	const base = given === undefined ? (process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent")) : process.cwd();
+	return isAbsolute(raw) ? raw : resolve(base, raw);
+}
+/** The folder a resumed child runs in: the `cwd` of its session file's header (its first line); none when the file cannot be read. */
+export function resumeCwd(sessionPath: unknown): string | undefined {
+	if (typeof sessionPath !== "string" || !sessionPath) return undefined;
+	try {
+		const fd = openSync(sessionPath, "r"), buf = Buffer.alloc(16_384);
+		try {
+			const line = buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString("utf8").split("\n")[0]!;
+			const head = JSON.parse(line) as { type?: string; cwd?: unknown };
+			return head.type === "session" && typeof head.cwd === "string" && head.cwd ? head.cwd : undefined;
+		} finally { closeSync(fd); }
+	} catch { return undefined; }
 }
 
 /** The API Maestro registers through: drops the tools and commands above, refuses the dropped parameters before Maestro sees the call, and tells each run's end (run-end.ts). */
@@ -78,7 +105,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 		const kept = dropped.length ? simpleSchema(tool.parameters, dropped) : tool.parameters;
 		const parameters = resume ? {
 			...tool.parameters,
-			properties: { ...(tool.parameters as Schema).properties, item: { ...SubagentParams.properties.item, description: "Todo uid or <session8>#<id> supplying the checks for this follow-up." } },
+			properties: { ...(tool.parameters as Schema).properties, item: { ...SubagentParams.properties.item, description: "Todo uid or <session8>#<id> supplying the checks for this follow-up." }, topicOverride: TOPIC_OVERRIDE },
 		} : launch ? { ...kept, properties: { ...(kept as Schema).properties, topicOverride: TOPIC_OVERRIDE } } : kept;
 		if (launch && !steerRegistered && !(process.env.PI_SUBAGENT_ID && process.env.PI_DENY_TOOLS?.split(",").some(n => n.trim() === "subagent_steer"))) { steerRegistered = true; deps.registerSteer?.(); }
 		const description = launch ? SUBAGENT_DESCRIPTION : resume ? RESUME_DESCRIPTION : list ? `${tool.description} See authenticated models and task-category shortlists here before choosing a model.` : tool.description;
@@ -97,8 +124,11 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 				throw new Error(`sb's subagent host runs in simple mode: role \`${agent}\` is defined as a persistent specialist, which it does not run. Launch it with a bare subagent and the role's instructions in the task, or use another role.`);
 			const { topicOverride, ...input } = params as Record<string, unknown>, key = launch ? "task" : "message";
 			// The topic gate (docs/specs/2026-11-30-topic-mains.md): a main's extension refuses a writing launch outside its topic, here, after pi checked the call and before Maestro sees it; the override goes no further.
-			if (launch) {
-				const q: TopicGateQuery = { v: 1, ...(typeof agent === "string" && agent ? { agent } : {}), cwd: resolve(ctx.cwd, typeof input.cwd === "string" && input.cwd ? input.cwd : "."), home: ctx.cwd, ...(typeof topicOverride === "string" ? { override: topicOverride } : {}) };
+			// It judges the folder the child starts in (F007): the call's cwd, else its role's, as Maestro resolves them; a resume is judged again under the topic of now, in the folder its session file names, as a
+			// launch of no known role (the file does not say which).
+			const cwd = launch ? launchCwd(input, typeof agent === "string" && agent ? deps.roleCwd?.(agent) : undefined, ctx.cwd) : resume ? resumeCwd(input.sessionPath) : undefined;
+			if (cwd !== undefined) {
+				const q: TopicGateQuery = { v: 1, ...(launch && typeof agent === "string" && agent ? { agent } : {}), ...(resume ? { resumed: true } : {}), cwd, home: ctx.cwd, ...(typeof topicOverride === "string" ? { override: topicOverride } : {}) };
 				pi.events.emit(TOPIC_GATE_EVENT, q);
 				if (q.refusal) throw new Error(q.refusal);
 			}

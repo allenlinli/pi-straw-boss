@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createHost } from "../src/host/index.ts";
-import { simpleApi } from "../src/host/surface.ts";
+import { launchCwd, simpleApi } from "../src/host/surface.ts";
 import { hostState } from "../src/host/state.ts";
 import type { Kit } from "../src/state.ts";
 import type { Topic } from "../src/topic.ts";
@@ -56,4 +56,27 @@ test("the surface hands Maestro the launch without topicOverride, after the gate
 	const ok = (await tool.execute("c2", { name: "x", task: "t", agent: "worker", cwd: r.ttt, topicOverride: "ttt 的修正就在這裡做" }, undefined, undefined, f.ctx)) as { content: { text: string }[] };
 	assert.equal(ok.content[0]!.text, "launched");
 	assert.deepEqual(seen, [{ name: "x", task: "t", agent: "worker", cwd: r.ttt }], "only the passed launch reached the engine, and without the override");
+});
+
+// F007: the gate judges the folder the child really starts in: a role's own cwd when the call gives none, and a resume's session file's folder, judged again under the topic of now.
+test("a launch with no cwd is judged in its role's folder, and a resume in the folder its session file names", async () => {
+	const r = repos(), f = fakePi(`${ROOT}src/host/index.ts`);
+	Object.assign(f.ctx, { cwd: r.wt });
+	gate(f.pi, r.wt, { v: 1, session: "main-1", name: "sb", scope: "sb", repos: [r.sb], by: "tower", at: 1 });
+	const seen: string[] = [];
+	const api = simpleApi(f.pi, { persistentRole: () => false, roleCwd: (agent) => (agent === "ttt-builder" ? r.ttt : undefined) });
+	const engine = (name: string, props: string[]) => api.registerTool({ name, label: name, description: "x", parameters: { type: "object", properties: Object.fromEntries(props.map((p) => [p, {}])) }, execute: async () => (seen.push(name), { content: [{ type: "text", text: "ok" }], details: undefined }) } as unknown as ToolDefinition);
+	engine("subagent", ["name", "task", "agent", "cwd"]);
+	engine("subagent_resume", ["sessionPath", "message"]);
+	const launch = f.tools.findLast((t) => t.name === "subagent")!.tool!, resume = f.tools.findLast((t) => t.name === "subagent_resume")!.tool!;
+	await assert.rejects(Promise.resolve().then(() => launch.execute("c1", { name: "b", task: "t", agent: "ttt-builder" }, undefined, undefined, f.ctx)), /this ttt-builder subagent works in ttt/);
+	await launch.execute("c2", { name: "w", task: "t", agent: "worker" }, undefined, undefined, f.ctx);
+	const file = join(mkdtempSync(join(tmpdir(), "sb-resume-")), "child.jsonl");
+	writeFileSync(file, `${JSON.stringify({ type: "session", version: 3, id: "child", cwd: r.ttt })}\n`);
+	await assert.rejects(Promise.resolve().then(() => resume.execute("c3", { sessionPath: file, message: "go on" }, undefined, undefined, f.ctx)), /this resumed subagent works in ttt/);
+	writeFileSync(file, `${JSON.stringify({ type: "session", version: 3, id: "child", cwd: r.wt })}\n`);
+	await resume.execute("c4", { sessionPath: file, message: "go on" }, undefined, undefined, f.ctx);
+	assert.deepEqual(seen, ["subagent", "subagent_resume"], "only the launch and the resume inside the topic reached the engine");
+	assert.equal(launchCwd({ cwd: "x" }, r.ttt, "/p"), resolve(process.cwd(), "x"), "a call's relative cwd is read against the folder pi started in, as Maestro reads it");
+	assert.equal(launchCwd({}, undefined, "/p"), "/p");
 });

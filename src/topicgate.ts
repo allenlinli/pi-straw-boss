@@ -14,7 +14,7 @@ import type { Kit } from "./state.ts";
 /** The host's question (v1): a launch's role, folder and override; the main's extension sets `refusal` synchronously when it refuses. */
 export const TOPIC_GATE_EVENT = "straw-boss:topic-gate";
 /** `cwd` is the child's folder, `home` the launching session's own (where a main with no topic yet has its topic derived from). */
-export interface TopicGateQuery { v: 1; agent?: string; cwd: string; home?: string; override?: string; refusal?: string }
+export interface TopicGateQuery { v: 1; agent?: string; cwd: string; home?: string; override?: string; refusal?: string; /** A `subagent_resume`: the child of an ended run, judged again under the topic of now. */ resumed?: true }
 export const LEDGER_TOPIC_GUARD = "sb-topic";
 export const BASH_OVERRIDE = /#\s*sb-topic-override:\s*(.+)$/m;
 /** The roles that only read (and report): a launch of one passes wherever it reads. */
@@ -171,10 +171,10 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 		if (out.passed && topic) log(tool, topic, out.passed);
 		return out.refusal;
 	};
-	const judgeLaunch = (q: TopicGateQuery) => (readOnlyRole(q.agent) ? undefined : decide("subagent", `${q.agent ?? "bare"} subagent`, [q.cwd], q.override, q.home));
+	const judgeLaunch = (q: TopicGateQuery) => (readOnlyRole(q.agent) ? undefined : decide("subagent", q.resumed ? "resumed subagent" : `${q.agent ?? "bare"} subagent`, [q.cwd], q.override, q.home));
 	pi.events?.on(TOPIC_GATE_EVENT, (data) => {
 		const q = data as TopicGateQuery;
-		if (!isObject(q) || q.v !== 1 || typeof q.cwd !== "string" || (q.home !== undefined && typeof q.home !== "string")) return;
+		if (!isObject(q) || q.v !== 1 || typeof q.cwd !== "string" || (q.home !== undefined && typeof q.home !== "string") || (q.resumed !== undefined && q.resumed !== true)) return;
 		const refusal = judgeLaunch(q);
 		if (refusal) q.refusal = refusal;
 	});

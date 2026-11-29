@@ -40,6 +40,8 @@ export interface HeadAsk {
 	missed?: number;
 	/** `boss:<event id>`: the forward was the boss's instruction relayed. */
 	relay?: string;
+	/** The delivery id of the forward that opened it (docs/specs/2026-11-29-tower-delivery.md, (b)): the same forward again finds this ask and goes under it (MIDRUN4-F002). */
+	dlv?: string;
 	/** The id of the first ask of the broadcast this one belongs to (docs/specs/2026-11-06-head-page-minimal.md); a file from before it has none, and `groupsOf` derives it. */
 	group?: string;
 	/** Headless runs: the forward was a notice to a workspace nobody was in, so it was parked in that workspace's queue as a quiet event and no run was woken (docs/specs/2026-11-23-f-entry.md §2.5). */
@@ -62,8 +64,8 @@ const valid = (a: unknown): a is HeadAsk => {
  * an `H<n>` for `supersedes`, a finite time for `read` and `acted`. A field of the wrong type is dropped and the ask stays.
  */
 function clean(a: HeadAsk): HeadAsk {
-	const { group, sent, boss, supersedes, read, acted, missed, closed, ...rest } = a;
-	return { ...rest, ...(typeof group === "string" ? { group } : {}), ...(typeof sent === "string" ? { sent } : {}), ...(typeof boss === "string" ? { boss } : {}), ...(typeof supersedes === "string" && /^H\d+$/.test(supersedes) ? { supersedes } : {}), ...(typeof read === "number" && Number.isFinite(read) ? { read } : {}), ...(typeof acted === "number" && Number.isFinite(acted) ? { acted } : {}), ...(typeof missed === "number" && Number.isFinite(missed) ? { missed } : {}), ...(closed === true ? { closed } : {}) };
+	const { group, sent, boss, supersedes, read, acted, missed, closed, dlv, ...rest } = a;
+	return { ...rest, ...(typeof dlv === "string" && /^[0-9a-f]{16}$/.test(dlv) ? { dlv } : {}), ...(typeof group === "string" ? { group } : {}), ...(typeof sent === "string" ? { sent } : {}), ...(typeof boss === "string" ? { boss } : {}), ...(typeof supersedes === "string" && /^H\d+$/.test(supersedes) ? { supersedes } : {}), ...(typeof read === "number" && Number.isFinite(read) ? { read } : {}), ...(typeof acted === "number" && Number.isFinite(acted) ? { acted } : {}), ...(typeof missed === "number" && Number.isFinite(missed) ? { missed } : {}), ...(closed === true ? { closed } : {}) };
 }
 function load(slot: Slot): File {
 	try {
@@ -108,12 +110,14 @@ export const checkSupersedes = (slot: Slot, supersedes: string): void => refuseS
 
 /**
  * Opens an ask for a forward; the 41st open ask closes the oldest open one. `first` is the message: its first line and the whole of it (`sent`) are kept. `boss` is the boss's words (the first ask of a relayed broadcast keeps them),
- * `supersedes` the earlier ask this one corrects: it has to be an `H<n>` of the file and older than this ask, or the call throws and opens nothing.
+ * `supersedes` the earlier ask this one corrects: it has to be an `H<n>` of the file and older than this ask, or the call throws and opens nothing. `dlv`: the forward's delivery id; an open ask of the workspace opened under it is
+ * the same forward tried again, and is answered (`again`) instead of a new one (MIDRUN4-F002).
  */
-export function openAsk(slot: Slot, now: number, d: { workspace: string; label: string; first: string; relay?: string; boss?: string; supersedes?: string }): HeadAsk {
-	const file = load(slot), id = `H${file.next}`;
+export function openAsk(slot: Slot, now: number, d: { workspace: string; label: string; first: string; relay?: string; boss?: string; supersedes?: string; dlv?: string }): HeadAsk & { again?: true } {
+	const file = load(slot), id = `H${file.next}`, had = d.dlv ? file.asks.find((a) => a.dlv === d.dlv && a.workspace === d.workspace && isOpen(a, now)) : undefined;
+	if (had) return { ...had, again: true };
 	if (d.supersedes !== undefined) refuseSupersedes(file, d.supersedes);
-	const sent = cut(d.first), ask: HeadAsk = { id, workspace: d.workspace, label: d.label, at: now, last: now, first: line(d.first), ...(sent ? { sent } : {}), ...(d.relay ? { relay: d.relay } : {}), ...(d.supersedes ? { supersedes: d.supersedes } : {}), answers: [] };
+	const sent = cut(d.first), ask: HeadAsk = { id, workspace: d.workspace, label: d.label, at: now, last: now, first: line(d.first), ...(sent ? { sent } : {}), ...(d.relay ? { relay: d.relay } : {}), ...(d.supersedes ? { supersedes: d.supersedes } : {}), ...(d.dlv ? { dlv: d.dlv } : {}), answers: [] };
 	ask.group = groupsOf([...file.asks, ask]).get(id)!;
 	const boss = ask.group === id ? cut(d.boss) : undefined;
 	if (boss) ask.boss = boss;

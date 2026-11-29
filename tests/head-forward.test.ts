@@ -4,6 +4,7 @@ import { fieldsOf } from "../src/header.ts";
 import { openAsk, readAsks } from "../src/server/headasks.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
+import { readQueue } from "../src/server/towerstore.ts";
 import { type Running, until } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
 
@@ -196,4 +197,32 @@ test("the head's header names the head and nothing else does: a workspace tower'
 	const after = (await tool(s, token, "tower_list")).details as { head: { id: string; state: string } | null; towers: { workspace: { id: string } }[] };
 	assert.equal(after.head?.id, "sb-head");
 	assert.deepEqual(after.towers.map((t) => t.workspace.id), ["wA", "wB"]);
+});
+
+test("MIDRUN4-F002 (I4): the head's forward of a boss turn goes under a delivery id, and the same forward again reuses its ask and its id, so the tower keeps one copy and the head one open ask", async () => {
+	const { s, head } = await setup();
+	const run = await bossRun(s, head.workspace);
+	const first = await tool(s, run.token, "tower_send", { workspace: "Beta", message: "run the nightly check" }, { turn: run.event });
+	assert.equal(first.ok, true, JSON.stringify(first));
+	// What the head sent reaches Beta's tower as the broker hands it on (a test world's clients only record their sends).
+	const pipe = () => {
+		const m = sentBy("sb-head").at(-1)!;
+		world.client("sb-tower-wb")!.incoming({ id: "sb-head", name: "head tower" } as never, { id: `h${sentBy("sb-head").length}`, content: { text: m.text } } as never);
+	};
+	pipe();
+	// The answer of the first call was lost (a restart before the run's ack): the same forward is made again.
+	const again = await tool(s, run.token, "tower_send", { workspace: "Beta", message: "run the nightly check" }, { turn: run.event });
+	assert.equal(again.ok, true, JSON.stringify(again));
+	pipe();
+	const [one, two] = sentBy("sb-head").filter((m) => m.to === "sb-tower-wb").map((m) => fieldsOf(m.text)!);
+	assert.match(String(one?.dlv), /^[0-9a-f]{16}$/, "the forward carries a delivery id");
+	assert.deepEqual([two?.dlv, two?.ask], [one?.dlv, one?.ask], "the same delivery id and the same ask");
+	assert.deepEqual(readAsks(world.slot, Date.now()).map((a) => a.id), ["H1"]);
+	await until(() => readQueue(world.slot, "wB").length >= 1, "Beta's tower to queue the forward");
+	assert.equal(readQueue(world.slot, "wB").filter((e) => e.from?.id === "sb-head").length, 1, "Beta's tower keeps one copy");
+	// Another message in the same turn is another forward: its own id and its own ask.
+	assert.equal((await tool(s, run.token, "tower_send", { workspace: "Beta", message: "and report the result" }, { turn: run.event })).ok, true);
+	const three = fieldsOf(sentBy("sb-head").at(-1)!.text)!;
+	assert.notEqual(three.dlv, one?.dlv);
+	assert.equal(three.ask, "H2");
 });

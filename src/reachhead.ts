@@ -23,7 +23,7 @@ export const headInfo = (sessions: Session[], ps: Pane[], all: Workspace[]) => {
 export function createHeadReach({ read, deliver }: Seams) {
 	return {
 		/** The head tower's forward to one workspace tower (headtools.ts): the message under the head's header with its ask and, when the boss's own turn made it, the relay. */
-		async forward(towerId: string, message: string, extra: { ask: string; relay?: string }, reply = true): Promise<Sent> {
+		async forward(towerId: string, message: string, extra: { ask: string; relay?: string; dlv?: string }, reply = true): Promise<Sent> {
 			const net = await read(), session = net.sessions.find((x) => x.id === towerId);
 			if (!session) throw new Error("That tower is not registered with pi-intercom yet; try again in a moment");
 			const [result] = await deliver([session], message, "tower_send", "tower", reply, net, undefined, undefined, extra);

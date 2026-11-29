@@ -2,7 +2,7 @@ import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@nubl/maestro/pi/subagents/state";
-import { runEndOf } from "./run-end.ts";
+import { RUN_END_EVENT, type RunEnd, runEndOf } from "./run-end.ts";
 import { steerSender } from "./steer-bus.ts";
 
 interface Launch { id: string; name: string; file: string; scripts: string }
@@ -28,11 +28,12 @@ function lastEndFile(ctx: ExtensionContext, target: Launch): string | undefined 
 		if (e.type !== "custom_message") continue;
 		const end = runEndOf(e);
 		if (end?.id !== target.id) continue;
-		const file = end.attempts?.findLast(a => a.sessionFile)?.sessionFile ?? end.sessionFile;
+		const file = finalFile(end);
 		if (file) return file;
 	}
 	return undefined;
 }
+const finalFile = (end: RunEnd) => end.attempts?.findLast(a => a.sessionFile)?.sessionFile ?? end.sessionFile;
 const answer = (status: "delivered" | "unconfirmed" | "refused", text: string, resume?: { sessionPath: string; name: string; message: string }) => ({ content: [{ type: "text" as const, text }], details: { status, ...(resume && { resume }) } });
 
 export function registerSteer(pi: ExtensionAPI): void {
@@ -49,12 +50,19 @@ export function registerSteer(pi: ExtensionAPI): void {
 			let hits = matches(current); if (!hits.length) hits = matches(owned);
 			if (hits.length !== 1) return answer("refused", hits.length ? `Ambiguous name; use an id: ${candidates(hits)}` : `No such child of this session. Running children: ${candidates(current)}`);
 			const target = hits[0]!, row = live(target);
+			let eventFile: string | undefined;
 			const ended = () => {
-				const resume = { sessionPath: lastEndFile(ctx, target) ?? record(target)?.sessionFile ?? row?.sessionFile ?? target.file, name: target.name, message };
+				const resume = { sessionPath: eventFile ?? lastEndFile(ctx, target) ?? record(target)?.sessionFile ?? row?.sessionFile ?? target.file, name: target.name, message };
 				return answer("refused", `This run ended or is no longer available. Once its pane has stopped, use subagent_resume ${JSON.stringify(resume)}.`, resume);
 			};
 			if (!row) return ended();
-			const outcome = row.activityFile ? await sendSteer({ id: row.id, activityFile: row.activityFile, sessionFile: row.sessionFile }, message, signal) : "unconfirmed";
+			const off = pi.events.on(RUN_END_EVENT, raw => {
+				const end = raw as RunEnd;
+				if (end?.id === target.id) eventFile = finalFile(end);
+			});
+			let outcome;
+			try { outcome = row.activityFile ? await sendSteer({ id: row.id, activityFile: row.activityFile, sessionFile: row.sessionFile }, message, signal) : "unconfirmed"; }
+			finally { off(); }
 			if (outcome === "unsupported") return answer("refused", "Steering requires pi-intercom 0.18.1 or later and a broker with extension bus support. No steer was sent.");
 			if (outcome === "delivered") return answer(outcome, `Delivered to ${JSON.stringify(target.name)} (${target.id}).`);
 			return outcome === "expired" || !live(target) ? ended() : answer("unconfirmed", "Unconfirmed: no injection receipt from the child. Check its activity before retrying.");

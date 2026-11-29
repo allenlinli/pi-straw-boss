@@ -35,7 +35,7 @@ async function world() {
 		return { id, name, sessionFile, activityFile };
 	};
 	const call = (args: { id?: string; name?: string }, message = "Check the units.") => tool.execute("call", { ...args, message }, undefined, undefined, f.ctx) as Promise<{ details: { status: string; resume?: unknown }; content: { text: string }[] }>;
-	return { add, call, f, dir, entries };
+	return { add, call, f, dir, entries, runs };
 }
 
 async function connected(w: Awaited<ReturnType<typeof world>>, run: ReturnType<typeof w.add>, { legacy = false, supported = true } = {}) {
@@ -111,6 +111,15 @@ for (const kind of ["subagent_result", "subagent_ping"]) test(`${kind} after mod
 		{ type: "custom_message", customType: kind, details: { id: other.id, name: run.name, sessionFile: other.sessionFile } });
 	const r = await w.call({ id: run.id });
 	assert.deepEqual(r.details.resume, { sessionPath: last, name: run.name, message: "Check the units." });
+});
+
+test("pending steer resumes the final fallback before the end message is recorded", async () => {
+	const w = await world(), run = w.add(), child = await connected(w, run), last = join(w.dir, "fallback.jsonl");
+	const result = w.call({ id: run.id });
+	w.runs.delete(run.id);
+	w.f.pi.events.emit("subagent:run-end", { v: 1, id: run.id, kind: "result", attempts: [{ sessionFile: run.sessionFile }, { sessionFile: last }] });
+	await child.emit("session_shutdown");
+	assert.deepEqual((await result).details.resume, { sessionPath: last, name: run.name, message: "Check the units." });
 });
 
 test("a request that expires before injection gives the resume call, not delivery", async () => {

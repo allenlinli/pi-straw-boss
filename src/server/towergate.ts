@@ -30,7 +30,7 @@ const ROUTED = ["waits-on", "ask", "relay", "in-reply-to", "fwd", "origin", "rem
  * `code:` key. A `train:` line with words after it and no such key is a train's own heads-up (`train: 2026-11-28-a deploying ws01`), not a manifest.
  */
 const TRAIN_LINE = /^[ \t>*-]*["']?train["']?[ \t]*:/im, TRAIN_BLOCK = /^[ \t>*-]*["']?train["']?[ \t]*:[ \t]*(?:\{.*)?$/im, MANIFEST_KEY = /^[ \t>*-]*["']?(?:project|code)["']?[ \t]*[:=]/im;
-const isManifest = (body: string) => TRAIN_BLOCK.test(body) || (TRAIN_LINE.test(body) && MANIFEST_KEY.test(body));
+export const isManifest = (body: string) => TRAIN_BLOCK.test(body) || (TRAIN_LINE.test(body) && MANIFEST_KEY.test(body));
 /**
  * The handover notice of a Straw Boss before `handed-to` (closemain.ts `handedNotice`, the same words since 0.99.0, which box 2 runs): a plain milestone to the code that reads only its header. Its words name the
  * session that steps down, which must be the sender's own.

@@ -191,6 +191,8 @@ async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: str
 	return { fwd: event.id, fwdFrom: event.from, body: bodyOf(event.text) };
 }
 const sentTo = (details: unknown): string[] => ((details as { results?: { id: string; status: string }[] } | undefined)?.results ?? []).filter((r) => r.status === "sent").map((r) => r.id);
+/** A forward the code stamped and its receiver took: the car book keeps it, and the run's car slip guard counts its event as forwarded (runevents.ts `unforwardedSlip`). */
+const forwarded = (host: ToolHost, f: { fwd: string; from: string; to: string[]; text: string }) => (markHandled(host.who.id, f.fwd), host.noteForward?.(f));
 
 export interface CallExtra { toolCallId?: string; /** The id of the taken event that started the run's current turn, as the run's extension reports it (the head's relay); the server checks it. */ turn?: string }
 
@@ -401,7 +403,7 @@ async function openIntegrator(host: ToolHost, args: Record<string, unknown>, all
 	if ((host.openedAnywhere ?? host.openedFor)?.(opened.main) !== undefined) throw new Error(`The main that answers as the integrator of project ${named} (session ${opened.main}) was opened for a teammate's device, so no slip goes to it; a project's integrator is this computer's own. The boss closes it or renames it.`);
 	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, stamped);
 	if (result.status !== "sent") throw new Error(`The integrator of project ${named} (session ${opened.main}) ${opened.repeated ? "runs" : "was opened"} but did not take the slip: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
-	host.noteForward?.({ fwd: stamped.fwd, from: stamped.fwdFrom, to: [opened.main], text: body });
+	forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [opened.main], text: body });
 	const text = `${opened.repeated ? `The integrator of project ${named} already runs (session ${opened.main}); nothing opened.` : `Opened tab ${opened.tab} with the integrator of project ${named} (session ${opened.main}), this tower's own main.`} The slip of ${clean(event.from.name ?? event.from.id, 40)} was forwarded to it as it came, stamped with its sender. The sb server tells the sender what becomes of the car; relay nothing back.`;
 	return { text, details: { ...opened, fwd: stamped.fwd } };
 }
@@ -513,7 +515,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			if (opt(args, "for") !== undefined || opt(args, "inReplyTo") !== undefined) throw new Error("for and inReplyTo go with a device");
 			const stamped = await forwardOf(host, args), message = stamped?.body ?? str(args, "message");
 			const done = await reach.towerSend(message, opt(args, "workspace"), args.reply === true, stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {});
-			if (stamped) host.noteForward?.({ fwd: stamped.fwd, from: stamped.fwdFrom, to: sentTo(done.details), text: message });
+			if (stamped) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: sentTo(done.details), text: message });
 			for (const id of sentTo(done.details)) host.decided?.(id, message, args.basis);
 			return done;
 		}
@@ -522,7 +524,12 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			// An ally run's target is checked again after the Allow: the session may have changed in between.
 			if (ally) await refuseTarget(host, to);
 			const net = await reach.read();
-			const named = net.sessions.filter((s) => s.id === to || s.name === to);
+			const exact = net.sessions.filter((s) => s.id === to || s.name === to);
+			// The brief names a main by the first 8 characters of its session id (`integ acme (01a21df7)`), and a run answers with that: a local run's id prefix of 8 or more is the one live session whose id starts with it, as
+			// pi-intercom resolves a send. An ally run names its target exactly, the one `refuseTarget` checked.
+			const prefixed = exact.length || ally || to.length < 8 ? [] : net.sessions.filter((s) => s.id.startsWith(to));
+			if (prefixed.length > 1) throw new Error(`Several live sessions have an id that starts with "${to}": give the whole id`);
+			const named = prefixed.length ? prefixed : exact;
 			// A dead main of this workspace keeps the reply for its revive handoff, and the run hears how to bring it back (an ally run's text is never kept for a local session).
 			const kept = named.length === 0 && !ally ? await host.missed?.(to, message) : undefined;
 			if (kept) throw new Error(kept);
@@ -534,7 +541,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const stamped = await forwardOf(host, args, target.id), sent = stamped?.body ?? message;
 			const result = await reach.post(target.id, sent, "tower_reply", "session", args.reply === true, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {});
 			if (result.status !== "sent") throw new Error(`${shown} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
-			if (stamped) host.noteForward?.({ fwd: stamped.fwd, from: stamped.fwdFrom, to: [target.id], text: sent });
+			if (stamped) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [target.id], text: sent });
 			host.decided?.(target.id, message, args.basis);
 			if (args.reply === true) host.expect(target.id, shown, message);
 			return { text: `Sent to ${shown}.${stamped ? " The slip went as its sender wrote it, from the event: nothing of your message was sent." : ""}`, details: { to: target.id, status: result.status } };

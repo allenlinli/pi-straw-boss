@@ -73,6 +73,8 @@ interface Event { id: string; kind: string; text: string; from?: { id: string; n
 type Command = { type: "steer"; text: string } | { type: "quit" } | { type: "confirmed"; dialogId: string; allow: boolean };
 
 const NO_SUBAGENTS = "A tower run dispatches no subagents: one would outlive the run. Open a main for the work with boss_open_main, or route it to the main that owns it.";
+// The note of a tower_done made beside other calls is written before their results: on 2026-11-29 such a turn's forward failed and its tower_done ended the run as "forwarded" (`batch` below).
+const ALONE = "tower_done ends the run, so it goes alone: call it in a turn with no other tool call, once you have read what your other calls answered (a send, a forward or an open can fail, and your note must say what happened). Read those results now and act on them; then call tower_done again on its own.";
 const BLOCKED = "In a tower run, answer a local session with tower_reply (or tower_send to a tower): intercom would carry this run's own short-lived id, and the answer would reach a pi that has already exited.";
 /** The tower tools a local run registers (the same descriptions and schemas as a resident tower's, tools.ts), each now a client of the server. */
 const REGISTERED = new Set(["call_tower", "boss_server", "tower_list", "board_read", "tower_send", "boss_open_main", "boss_close_main", "boss_revive_main"]);
@@ -107,6 +109,8 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	let timer: ReturnType<typeof setInterval> | undefined, polling = false, ending = false, closing = false;
 	// The turn a message was sent for has not begun, or one is under way: the run is not idle for the server until it settles.
 	let inTurn = false, triggered: number | undefined, outOfReach: number | undefined;
+	// The tool call ids of the model's last message: a tower_done among others is refused (ALONE).
+	let batch: string[] = [];
 	// The server's event a sent message is for, and the one that started the turn under way: only an event's own message starts a turn that carries it (a steer, the boss's typing, or a notice does not).
 	let startedBy: string | undefined, turnStarter: string | undefined;
 	// The line the boss typed at this pane, the way an event starts a turn: set at the idle `input`, moved at `agent_start`, cleared at `agent_settled`, and numbered per run, so the server counts each typed line once (auto mode, §2).
@@ -341,7 +345,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		});
 		pi.registerTool({
 			name: "tower_done", label: "tower_done",
-			description: "End this run. Call it when nothing is left for you, with a handoff note for your next run (what you routed, what waits for whom, what to check): one item per line, 1 to 1,200 characters. wakeAfter (5 to 240 minutes) asks for a follow-up run at that time; a later one replaces an earlier one. Refused while events are still for you: they come to you at your next idle moment.",
+			description: "End this run. Call it alone (no other tool call in the same turn), when nothing is left for you and you have read what your other calls answered, with a handoff note for your next run (what you routed, what waits for whom, what to check): one item per line, 1 to 1,200 characters. wakeAfter (5 to 240 minutes) asks for a follow-up run at that time; a later one replaces an earlier one. Refused while events are still for you (they come to you at your next idle moment), and while a car slip you took is neither forwarded nor answered to its sender.",
 			parameters: Type.Object({
 				note: Type.String({ description: "The handoff note: one item per line, 1 to 1,200 characters." }),
 				wakeAfter: Type.Optional(Type.Number({ description: "Minutes until a follow-up run, 5 to 240. Local runs only." })),
@@ -501,11 +505,13 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	});
 	pi.on("agent_start", () => void ((inTurn = true), (triggered = undefined), (turnStarter = startedBy), (startedBy = undefined), (turnTyped = startedTyped), (startedTyped = undefined)));
 	pi.on("agent_settled", () => void ((inTurn = false), (bossTurn = false), (turnStarter = undefined), (turnTyped = undefined), flushQuit()));
+	pi.on("message_end", (event) => void (mode === "run" && event.message.role === "assistant" && (batch = event.message.content.flatMap((c) => (c.type === "toolCall" ? [c.id] : [])))));
 	pi.on("tool_call", (event, context) => {
 		if (mode !== "run") return;
 		if (event.toolName === "intercom") return { block: true, reason: BLOCKED };
 		// A subagent would outlive the run (a pane and a process left behind after tower_done): a run routes work through the mains it opens.
 		if (event.toolName === "subagent" || event.toolName === "subagent_resume") return { block: true, reason: NO_SUBAGENTS };
+		if (event.toolName === "tower_done" && batch.some((id) => id !== event.toolCallId)) return { block: true, reason: ALONE };
 		// A local run is started with `--tools` naming what it may call (runallow.ts), so a tool off the list is not registered at all; this refuses it again for the case an extension turned it back on, and refuses a path of the state folder or a secret folder.
 		// An ally run is held to the path denial alone (not the list) at every trust level. A hand run (the boss's own pi in the standing pane, with the tools the boss chose) is held to the local run's list and the path denial in a turn
 		// the boss did not start: an event of a peer or the board reaches it while the boss is silent. The boss's own turns are not held. An ally run's bash can still name a guarded path in a command (docs/how-it-works.md, Not covered).

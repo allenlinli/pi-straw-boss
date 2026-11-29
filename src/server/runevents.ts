@@ -1,10 +1,12 @@
-import { fieldsOf } from "../header.ts";
+import { bodyOf, fieldsOf } from "../header.ts";
 import type { Pane, Session } from "../herdr.ts";
 import { nameOf } from "../reach.ts";
+import { slipsInText } from "../train/cars.ts";
 import { readWaits } from "./linkwaits.ts";
 import type { Slot } from "./record.ts";
 import type { RunWho } from "./rungate.ts";
-import { readQueue } from "./towerstore.ts";
+import { isManifest } from "./towergate.ts";
+import { type QueuedEvent, readQueue } from "./towerstore.ts";
 
 // What a tower run took, as its tools read it (towers.ts `runToolFor`): the intercom events of the run's queue that the run took, each checked against the broker and Herdr before it binds anything. The header is the sender's own words
 // written by the sender's code, so the server reads fields, never text. Kept out of towers.ts, which carries a line budget.
@@ -23,6 +25,14 @@ export const markHandled = (run: string, event: string) => {
 const waitOf = (e: { id: string; from?: { id: string; name?: string }; text: string }): WaitEvent | undefined => {
 	const f = fieldsOf(e.text);
 	return f?.kind === "call_tower" && f["waits-on"] && f["waits-cancel"] !== "yes" && e.from ? { id: e.id, from: e.from, short: f["waits-on"], owner: f["waits-owner"] ?? "", what: f["waits-what"] ?? "" } : undefined;
+};
+/** A coordinator's car slip: a `call_tower` (why=shared) whose text carries a slip the integrator's door opens (runtools.ts `slipOf`), and no train manifest (whose slips are sb's own, towergate.ts). */
+interface SlipCall { id: string; from: { id: string; name?: string }; app: string; tickets: string[]; heads: string[] }
+const slipCallOf = (e: { id: string; from?: { id: string; name?: string }; text: string }): SlipCall | undefined => {
+	const f = fieldsOf(e.text), body = bodyOf(e.text);
+	if (f?.kind !== "call_tower" || f.why !== "shared" || !e.from || isManifest(body)) return undefined;
+	const slips = slipsInText(body);
+	return slips.length ? { id: e.id, from: e.from, app: slips[0]!.app, tickets: slips.flatMap((s) => s.tickets), heads: slips.map((s) => s.head) } : undefined;
 };
 
 export function runEvents(d: RunEventsDeps) {
@@ -59,8 +69,8 @@ export function runEvents(d: RunEventsDeps) {
 		},
 		/** The waits-on calls this run took: `tower_send` names one by id and takes device, owner, what, and the raiser from it. */
 		waitEvents: (): WaitEvent[] => taken().map(waitOf).filter((e) => e !== undefined),
-		/** A `tower_reply` to a raiser answers its waits-on events in this run: the guard lets the run end. */
-		replied: (to: string) => taken().flatMap((e) => (e.from?.id === to && waitOf(e) ? [e.id] : [])).forEach((id) => markHandled(d.who.id, id)),
+		/** A `tower_reply` to a raiser answers its waits-on events in this run, and to a coordinator its car slips (it was told why the slip does not go): the guards let the run end. */
+		replied: (to: string) => taken().flatMap((e) => (e.from?.id === to && (waitOf(e) || slipCallOf(e)) ? [e.id] : [])).forEach((id) => markHandled(d.who.id, id)),
 	};
 }
 
@@ -81,6 +91,30 @@ export function unforwardedWait(slot: Slot, ws: string, run: string, live?: Read
 		if (!why) return w;
 		markHandled(run, e.id);
 		log?.("wait-guard-released", { workspace: ws, run, event: e.id, why });
+	}
+	return undefined;
+}
+
+/**
+ * The `tower_done` guard of a car slip (the forward loss of 2026-11-29: a run's forward failed and the tower_done of the same turn ended it as "forwarded"): the refusal for the first car slip the run took that the code neither forwarded
+ * (the door of `boss_open_main`, or a `tower_reply`/`tower_send` with `forward`, whose send the receiver confirmed) nor answered with a `tower_reply` to its sender. It lets go of one, logged, whose sender is no longer live
+ * (`live`, when the broker answered), whose newer copy from the same sender with the same heads was forwarded, or that the run took before this server started (`startedAt`): the marks of what was forwarded live in memory.
+ */
+export function unforwardedSlip(slot: Slot, ws: string, run: string, o: { live?: ReadonlySet<string>; startedAt?: number; log?: (event: string, facts: Record<string, string>) => void } = {}): string | undefined {
+	const took = readQueue(slot, ws).filter((e) => e.taken?.run === run && e.kind === "intercom").flatMap((e: QueuedEvent) => ((c) => (c ? [{ c, at: Date.parse(e.taken!.at) }] : []))(slipCallOf(e)));
+	const done = () => handled.get(run), sent = took.filter(({ c }) => done()?.has(c.id)).map(({ c }) => c);
+	for (const { c, at } of took) {
+		if (done()?.has(c.id)) continue;
+		const same = sent.some((s) => s.from.id === c.from.id && c.heads.every((h) => s.heads.includes(h)));
+		const why = same ? "same-slip" : o.live?.size && !o.live.has(c.from.id) ? "sender-gone" : o.startedAt !== undefined && at < o.startedAt ? "restart" : undefined;
+		if (why) {
+			markHandled(run, c.id);
+			o.log?.("slip-guard-released", { workspace: ws, run, event: c.id, why });
+			continue;
+		}
+		o.log?.("slip-guard-held", { workspace: ws, run, event: c.id });
+		const name = phrase(c.from.name ?? c.from.id, 40) || c.from.id;
+		return `Car slip ${c.tickets.map((t) => phrase(t, 40)).join(", ")} (${phrase(c.app, 40)}, head ${c.heads[0]!.slice(0, 12)}) from ${name} came in event ${c.id}, and no integrator took it from this run: forward it with boss_open_main {role: "integrator", request: the slip as it came, sender: "${c.from.id}"} (where the door names the integrators but opens none, with tower_reply to one of them and forward: "${c.id}"), or tell ${name} with tower_reply why it does not go, then call tower_done again`;
 	}
 	return undefined;
 }

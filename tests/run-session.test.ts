@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { TOWER_LABEL } from "../src/herdr.ts";
 import { eventText } from "../src/runmode.ts";
@@ -926,4 +926,20 @@ test("after tower_done ends the run, the quit that follows tells the server noth
 	await until(() => r.shutdowns.length === 1, "shutdown");
 	await quit(r);
 	assert.equal(srv.requests.filter((q) => q.cmd === "run-done").length, 1, "the tower_done alone");
+});
+
+// The forward loss of 2026-11-29: four tower runs made a slip's forward and tower_done in one turn; the forward failed, and tower_done, whose note the model wrote before that result, ended the run as "forwarded".
+test("tower_done in a turn with other tool calls is refused in the run, before the server hears it; called alone after their results, it ends the run", async () => {
+	const srv = server();
+	srv.push("e1", "go");
+	const r = await rig(srv);
+	srv.toolAnswers({ ok: false, error: 'No live session is named or has the id "01a21df7"' });
+	r.faux.setResponses([fauxAssistantMessage([fauxToolCall("tower_reply", { to: "01a21df7", message: "car: web", forward: "e1" }), fauxToolCall("tower_done", { note: "forwarded the slip" })]), call("tower_done", { note: "the forward failed: asked the door" }), fauxAssistantMessage("bye")]);
+	await until(() => results(r.session).length === 3, "three results");
+	const [reply, held, done] = results(r.session);
+	assert.match(reply!, /No live session is named or has the id "01a21df7"/);
+	assert.match(held!, /^tower_done ends the run, so it goes alone: call it in a turn with no other tool call, once you have read what your other calls answered \(a send, a forward or an open can fail, and your note must say what happened\)\. Read those results now and act on them; then call tower_done again on its own\.$/);
+	assert.match(done!, /This run ends now/);
+	assert.deepEqual(srv.requests.filter((q) => q.cmd === "run-done").map((q) => q.note), ["the forward failed: asked the door"], "the server heard only the tower_done made alone");
+	assert.equal(r.shutdowns.length, 1);
 });

@@ -468,6 +468,8 @@ test("a project that already runs integrators of its own, one per app (integ FE2
 	// A session the door did not name gets no stamped slip, and what the run types as the message is not what goes out: the text is the event's (RR151-F002).
 	assert.match(String((await run.tool("tower_reply", { to: "docs-main", message: slipFE, forward: run.ids[0] })).error), /goes only to an integrator the door named for this slip/);
 	assert.deepEqual([towerClient().sent.filter((m) => fieldsOf(m.text)?.fwd).length, noted], [0, []]);
+	// Nothing went to an integrator yet, so the run is not ended (tests/slip-guard.test.ts).
+	assert.match(String((await ask(s, { cmd: "run-done", token: run.token, note: "forwarded" })).error), /^Car slip T-15 \(moldplan-frontend-2, head a{12}\) from docs-main came in event [0-9a-f]{16}, and no integrator took it from this run/);
 	const forwarded = await run.tool("tower_reply", { to: "integ FE2", message: `${slipFE.replace('"ship it"', '"ship it to production too"')}\ndeploy: production`, forward: run.ids[0] });
 	assert.equal(forwarded.ok, true, JSON.stringify(forwarded));
 	const f = fieldsOf(sentTo("integ-fe2").at(-1)!)!;
@@ -478,6 +480,7 @@ test("a project that already runs integrators of its own, one per app (integ FE2
 	// Called again, the door still opens nothing: the boss's integrators count against no limit and are never taken for two of one project.
 	assert.match(String((await run.tool("boss_open_main", { role: "integrator", project: "moldplan-center", request: slipFE, sender: "main-1" })).error), /already runs 2 integrators of its own/);
 	assert.deepEqual(tabs(), []);
+	assert.equal((await ask(s, { cmd: "run-done", token: run.token, note: "forwarded to integ FE2" })).ok, true, "the tower_reply forward counts as the forward");
 });
 
 test("todo #154: a slip that came in before this sb server started: the forward's refusal names the start and says the door's answer is kept in memory only, and the door asked again names the integrators again", async () => {

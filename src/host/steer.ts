@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@nubl/maestro/pi/subagents/state";
+import { runEndOf } from "./run-end.ts";
 import { steerSender } from "./steer-bus.ts";
 
 interface Launch { id: string; name: string; file: string; scripts: string }
@@ -19,6 +20,19 @@ function launches(ctx: ExtensionContext): Launch[] {
 	}
 	return [...owned.values()];
 }
+// The launch proves ownership; only an end bearing that same run id can supersede its initial transcript.
+function lastEndFile(ctx: ExtensionContext, target: Launch): string | undefined {
+	const entries = ctx.sessionManager.getEntries();
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const e = entries[i]!;
+		if (e.type !== "custom_message") continue;
+		const end = runEndOf(e);
+		if (end?.id !== target.id) continue;
+		const file = end.attempts?.findLast(a => a.sessionFile)?.sessionFile ?? end.sessionFile;
+		if (file) return file;
+	}
+	return undefined;
+}
 const answer = (status: "delivered" | "unconfirmed" | "refused", text: string, resume?: { sessionPath: string; name: string; message: string }) => ({ content: [{ type: "text" as const, text }], details: { status, ...(resume && { resume }) } });
 
 export function registerSteer(pi: ExtensionAPI): void {
@@ -27,14 +41,18 @@ export function registerSteer(pi: ExtensionAPI): void {
 		parameters: Type.Object({ name: Type.Optional(Type.String()), id: Type.Optional(Type.String()), message: Type.String({ minLength: 1 }) }),
 		async execute(_call, { name, id, message }, signal, _update, ctx) {
 			const owned = launches(ctx), runs = readGlobalSlot<SubagentRuntime>(RUNTIME_KEY)?.runningSubagents;
-			const live = (r: Launch) => { const row = runs?.get(r.id); return row?.launchScriptFile && dirname(row.launchScriptFile) === r.scripts && row.name === r.name && !row.cancelState && !row.persistent && row.activity?.phase !== "done" && ["starting", "running"].includes(row.lifecycle.process.kind) ? row : undefined; };
+			const record = (r: Launch) => { const row = runs?.get(r.id); return row?.launchScriptFile && dirname(row.launchScriptFile) === r.scripts && row.name === r.name ? row : undefined; };
+			const live = (r: Launch) => { const row = record(r); return row && !row.cancelState && !row.persistent && row.activity?.phase !== "done" && ["starting", "running"].includes(row.lifecycle.process.kind) ? row : undefined; };
 			const candidates = (rs: Launch[]) => rs.map(r => `${JSON.stringify(r.name)} (${r.id})`).join(", ") || "none";
 			const current = owned.filter(live), matches = (rows: Launch[]) => rows.filter(r => id !== undefined ? r.id === id : r.name === name);
 			if ((id === undefined) === (name === undefined) || !message.trim()) return answer("refused", `Give exactly one full name or run id and a nonempty message. Running children: ${candidates(current)}`);
 			let hits = matches(current); if (!hits.length) hits = matches(owned);
 			if (hits.length !== 1) return answer("refused", hits.length ? `Ambiguous name; use an id: ${candidates(hits)}` : `No such child of this session. Running children: ${candidates(current)}`);
-			const target = hits[0]!, row = live(target), resume = { sessionPath: row?.sessionFile ?? target.file, name: target.name, message };
-			const ended = () => answer("refused", `This run ended or is no longer available. Once its pane has stopped, use subagent_resume ${JSON.stringify(resume)}.`, resume);
+			const target = hits[0]!, row = live(target);
+			const ended = () => {
+				const resume = { sessionPath: lastEndFile(ctx, target) ?? record(target)?.sessionFile ?? row?.sessionFile ?? target.file, name: target.name, message };
+				return answer("refused", `This run ended or is no longer available. Once its pane has stopped, use subagent_resume ${JSON.stringify(resume)}.`, resume);
+			};
 			if (!row) return ended();
 			const outcome = row.activityFile ? await sendSteer({ id: row.id, activityFile: row.activityFile, sessionFile: row.sessionFile }, message, signal) : "unconfirmed";
 			if (outcome === "unsupported") return answer("refused", "Steering requires pi-intercom 0.18.1 or later and a broker with extension bus support. No steer was sent.");

@@ -34,7 +34,7 @@ async function world() {
 		return { id, name, sessionFile, activityFile };
 	};
 	const call = (args: { id?: string; name?: string }, message = "Check the units.") => tool.execute("call", { ...args, message }, undefined, undefined, f.ctx) as Promise<{ details: { status: string; resume?: unknown }; content: { text: string }[] }>;
-	return { add, call, f, dir };
+	return { add, call, f, dir, entries };
 }
 
 async function connected(w: Awaited<ReturnType<typeof world>>, run: ReturnType<typeof w.add>, { legacy = false, supported = true } = {}) {
@@ -100,6 +100,15 @@ test("an ended child returns exact resume arguments", async () => {
 	const w = await world(), child = w.add("old", { ended: true }); const r = await w.call({ id: child.id });
 	assert.equal(r.details.status, "refused"); assert.deepEqual(r.details.resume, { name: child.name, sessionPath: child.sessionFile, message: "Check the units." }); assert.match(r.content[0]!.text, /subagent_resume/);
 });
+for (const kind of ["subagent_result", "subagent_ping"]) test(`${kind} after model fallback resumes the last attempt of this run`, async () => {
+	const w = await world(), run = w.add("reader", { ended: true }), other = w.add("reader", { ended: true });
+	const last = join(w.dir, `now_${randomUUID()}.jsonl`);
+	w.entries.push({ type: "custom_message", customType: kind, details: { id: run.id, name: run.name, attempts: [{ sessionFile: run.sessionFile }, { sessionFile: last }], ...(kind === "subagent_ping" && { sessionFile: last }) } },
+		{ type: "custom_message", customType: kind, details: { id: other.id, name: run.name, sessionFile: other.sessionFile } });
+	const r = await w.call({ id: run.id });
+	assert.deepEqual(r.details.resume, { sessionPath: last, name: run.name, message: "Check the units." });
+});
+
 test("a request that expires before injection gives the resume call, not delivery", async () => {
 	const w = await world(), run = w.add(), child = await connected(w, run);
 	const outcome = w.call({ id: run.id }); await child.emit("session_shutdown");

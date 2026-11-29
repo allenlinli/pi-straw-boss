@@ -57,6 +57,7 @@ const KINDS: Record<string, readonly ("read" | "act" | "send" | "link")[]> = {
 	boss_status: ["read"], tower_list: ["read"], board_read: ["read"], boss_server: ["read", "act"], tower_memory: ["read", "act"], boss_close_main: ["read", "act"], boss_revive_main: ["read", "act"], link_request: ["act"], ally_escalate: ["act"],
 	call_tower: ["send"], tower_reply: ["send"], tower_send: ["send", "link"], boss_open_main: ["act", "send"],
 	tower_done: ["act"], boss_wait_ask: ["act"], boss_auto: ["act"], ledger_sweep: ["act"],
+	tower_topic: ["act"], // a main's topic file (docs/specs/2026-11-30-topic-mains.md), no message
 };
 
 test("MIDRUN4-F010: every tower tool of a run is named with what it does, and every send of a run's tool to a session carries a delivery id", () => {
@@ -131,7 +132,8 @@ const SCHEMAS: Record<keyof typeof SEND_ARGS, { properties: Record<string, { typ
 const WITH: Record<keyof typeof SEND_ARGS, (h: ReturnType<typeof hostOf>, arg: Record<string, unknown>) => Promise<unknown>> = {
 	tower_send: (h, arg) => runTool(h.host, "local", "tower_send", { message: "A", workspace: "wB", ...arg }, { turn: TURN }),
 	tower_reply: (h, arg) => runTool(h.host, "local", "tower_reply", { to: MAIN.id, message: "A", ...arg }, { turn: TURN }),
-	call_tower: (h, arg) => runTool(h.host, "local", "call_tower", { message: "A", workspace: "wB", ...arg }, { turn: TURN }),
+	// `route` goes with why route only (docs/specs/2026-11-30-topic-mains.md), so its two values are sent as route calls.
+	call_tower: (h, arg) => runTool(h.host, "local", "call_tower", { message: "A", workspace: "wB", ...("route" in arg ? { why: "route" } : {}), ...arg }, { turn: TURN }),
 	head_tower_send: (h, arg) => headTool(h.head, "tower_send", { workspace: "Beta", message: "A", ...arg }, { turn: TURN }),
 };
 /** Two values an argument can take, read off its schema: a boolean's two, the first two literals of a union, two ask ids for text. */

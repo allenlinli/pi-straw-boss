@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -234,4 +235,31 @@ test("a handover whose topic cannot be written for the successor stops, closes t
 	await assert.rejects(a.tool("boss_handover", { handoff, reason: "rotate" }), /Your topic could not be handed to the successor \(.*\), so the handover stopped and its pane was closed; nothing was handed over/);
 	assert.equal(world.broker.delivered.filter((d) => d.to === "opened-wA-p101").length, 0, "no handoff reached it");
 	assert.ok(world.herdr.commands("pane", "close").some((c) => c.includes("wA:p101")), "its pane was closed");
+});
+
+// F009 (P2): the first record takes the same lock as an update. A tower that holds the lock (it read "no record" and is about to write) is never overtaken by a derivation: the derivation waits, then finds the
+// tower's record and stands down.
+test("a derivation that comes while a tower writes waits for its lock, then finds the tower's record and leaves it", async () => {
+	const dir = topicsDir(mkdtempSync(join(tmpdir(), "sb-topics-")));
+	mkdirSync(dir, { recursive: true });
+	const lock = join(dir, "s1.json.lock");
+	mkdirSync(lock); // the tower holds the lock: it read no record
+	const derived: Topic = { v: 1, session: "s1", name: "derived", scope: "derived", repos: ["/w/sb"], by: "derived", at: 1 };
+	const src = new URL("../src/topic.ts", import.meta.url).href;
+	// The child says when it calls writeTopic (on stderr), then calls it at once: no sleep; with the lock held it cannot publish.
+	const child = spawn(process.execPath, ["--input-type=module", "-e", `import { writeTopic } from ${JSON.stringify(src)}; process.stderr.write("calling\\n"); const t = writeTopic(${JSON.stringify(dir)}, ${JSON.stringify(derived)}, { exclusive: true }); process.stdout.write(JSON.stringify(t));`], { stdio: ["ignore", "pipe", "pipe"] });
+	let out = "";
+	child.stdout.on("data", (b) => (out += b));
+	const done = new Promise<number | null>((resolve) => child.on("exit", resolve));
+	await new Promise<void>((resolve) => child.stderr.on("data", (b) => String(b).includes("calling") && resolve()));
+	// A child that ends while the lock is held published without it. Only that failure needs the wait: the outcome below holds whenever the child runs, so a slow machine can miss the failure, never fake one.
+	const ended = await Promise.race([done.then(() => true), new Promise<false>((resolve) => setTimeout(() => resolve(false), 1000).unref())]);
+	assert.equal(ended, false, "the derivation waits for the lock the tower holds");
+	assert.equal(readTopic(dir, "s1"), undefined, "nothing published while the tower holds the lock");
+	const tower: Topic = { ...derived, name: "sb", scope: "sb", by: "tower", tower: "sb-tower-wa" };
+	writeFileSync(join(dir, "s1.json"), `${JSON.stringify(tower)}\n`); // the tower's rename, in its lock
+	rmSync(lock, { recursive: true });
+	assert.equal(await done, 0);
+	assert.equal((JSON.parse(out) as Topic).by, "tower", "the derivation returned the record that stands");
+	assert.deepEqual(readTopic(dir, "s1"), tower, "and left it");
 });

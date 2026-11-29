@@ -166,7 +166,10 @@ export function writeTopic(dir: string, topic: Topic, o: { exclusive?: boolean; 
 	try { chmodSync(dir, 0o700); } catch { /* a file system without modes */ }
 	const file = fileOf(dir, topic.session), temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
 	const put = (whole: Topic) => writeFileSync(temp, `${JSON.stringify(whole)}\n`, { mode: 0o600 });
-	if (o.exclusive) {
+	// The first record goes under the same lock as every update (review F009): a tower that read "no record" and writes in the lock is never overtaken by a derivation landing before its rename.
+	if (o.exclusive) return locked(file, () => {
+		const now = readTopic(dir, topic.session);
+		if (now) return now;
 		const whole: Topic = { ...rest, ...parts };
 		try {
 			put(whole);
@@ -178,7 +181,7 @@ export function writeTopic(dir: string, topic: Topic, o: { exclusive?: boolean; 
 		} finally {
 			rmSync(temp, { force: true });
 		}
-	}
+	});
 	return locked(file, () => {
 		const now = readTopic(dir, topic.session);
 		if (o.expect !== undefined && revOf(now) !== o.expect) throw new TopicConflict(`The topic of ${topic.session.slice(0, 8)} changed meanwhile${now ? ` (now ${now.by === "tower" ? "the tower's record" : now.by}, «${now.name}»)` : ""}: read it again and retry`);

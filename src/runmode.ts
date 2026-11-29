@@ -35,7 +35,7 @@ import { createTools, FORWARD_DESCRIPTION, LINK_REQUEST_DESCRIPTION, linkRequest
 type Answer = { ok: boolean; error?: string; [key: string]: unknown };
 export interface RunSideDeps {
 	/** Replaces the control socket: one request to the sb server, answered (a test hands the run the server of its world). */
-	ask?: (request: Record<string, unknown>) => Promise<Answer>;
+	ask?: (request: Record<string, unknown>, deadline?: number) => Promise<Answer>;
 	/** How often a run polls, how long its claim is held, how long the server may stay out of reach (no answer, or a refusal) before the run gives up, how long a trigger may take to start the turn, and how long a pi in a tower-glyph tab waits for a server. */
 	pollMs?: number;
 	claimWaitMs?: number;
@@ -49,7 +49,7 @@ export interface RunSideDeps {
 	exitWaitMs?: number;
 }
 export const MESSAGE = "straw-tower";
-const POLL_MS = 1000, CLAIM_WAIT_MS = 10_000, LOST_MS = 30_000, TURN_START_MS = 15_000, GLYPH_WAIT_MS = 30_000;
+const POLL_MS = 1000, CLAIM_WAIT_MS = 35_000, LOST_MS = 30_000, TURN_START_MS = 15_000, GLYPH_WAIT_MS = 30_000;
 /** The boss's words in the run's session are told to the server at most this often: its silence is judged in minutes. */
 const BOSS_SIGN_MS = 15_000;
 /** How long the boss's last words at this pane count as his being there: the server's `bossAway` (runs.ts), the idle span a run waits for his silence. */
@@ -128,10 +128,10 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 
 	// Every request goes through the session's look at the server (server-look.ts), which passes the record through the owner gate before it is trusted or a secret is sent to its socket (R13-F003):
 	// a run never reads the record itself. It starts nothing: a run of a server that is gone has nothing to run for.
-	const ask = deps.ask ?? (async (request: Record<string, unknown>): Promise<Answer> => {
+	const ask = deps.ask ?? (async (request: Record<string, unknown>, deadline?: number): Promise<Answer> => {
 		if (!look) throw new Error("this session has no look at the sb server");
 		// A ledger sweep, and a headless run's approval (the boss has the gate's ten minutes), take longer than the look's 30 s.
-		return look.ask(request, { start: "never", ...((claim?.kind === "head" && request.cmd === "run-tool" && request.tool === "ledger_sweep") || request.cmd === "run-approve" ? { timeoutMs: 11 * 60_000 } : {}) });
+		return look.ask(request, { start: "never", deadline, ...((claim?.kind === "head" && request.cmd === "run-tool" && request.tool === "ledger_sweep") || request.cmd === "run-approve" ? { timeoutMs: 11 * 60_000 } : {}) });
 	});
 	const sleep = (ms: number) => cfg.sleep(ms);
 
@@ -178,17 +178,22 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 
 	/** The claim of the run id this pi was started with; held answers are asked again each second for `claimWaitMs`. Rejects with the server's reason. */
 	async function claimRun(runId: string): Promise<Claim> {
-		const end = cfg.now() + claimWaitMs, started = startOf(process.pid);
-		for (;;) {
-			const answer = await ask({ cmd: "claim", runId, pane: env.HERDR_PANE_ID ?? "", pid: process.pid, liveBrief: true, ...(started ? { started } : {}), ...(env.STRAW_BOSS_RUN_NONCE ? { nonce: env.STRAW_BOSS_RUN_NONCE } : {}) }); // `liveBrief`: this build takes a brief in two texts; an older server ignores the word and answers one
-			if (!answer.ok) throw new Error(String(answer.error ?? "the claim was refused"));
-			if (!answer.wait) {
+		const cutoff = !claim && Number(env.STRAW_BOSS_CLAIM_UNTIL), end = Math.min(cfg.now() + claimWaitMs, cutoff && Number.isFinite(cutoff) ? cutoff : Infinity), started = startOf(process.pid);
+		let reason = "the sb server did not settle the claim in time";
+		while (cfg.now() < end) {
+			const answer = await ask({ cmd: "claim", runId, pane: env.HERDR_PANE_ID ?? "", pid: process.pid, liveBrief: true, ...(started ? { started } : {}), ...(env.STRAW_BOSS_RUN_NONCE ? { nonce: env.STRAW_BOSS_RUN_NONCE } : {}) }, end); // `liveBrief`: this build takes a brief in two texts; an older server ignores the word and answers one
+			if (!answer.ok) {
+				reason = String(answer.error ?? "the claim was refused");
+				if (!answer.retryHello) throw new Error(reason);
+			} else if (!answer.wait) {
 				// SAFETY: a claim answered `ok` and not `wait` carries the Claim fields (runs.ts, ClaimReply).
 				return answer as unknown as Claim;
 			}
-			if (cfg.now() >= end) throw new Error("the sb server did not settle the claim in time");
-			await sleep(1000);
+			else reason = "the sb server did not settle the claim in time";
+			const left = end - cfg.now();
+			if (left > 0) await sleep(Math.min(left, 1000));
 		}
+		throw new Error(reason);
 	}
 	function residentTower(context: ExtensionContext): boolean {
 		try { return context.sessionManager.getBranch().some((e) => e.type === "custom" && e.customType === ENTRY && (e.data as { tower?: unknown } | undefined)?.tower === true); } catch { return false; }
@@ -236,7 +241,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		// up to 30 s for a live server and for its takeover (docs/specs/2026-10-26-sb-backend.md, Local runs, step 2).
 		const glyph = !marked && mine !== undefined && (await tabs(cfg.run, workspace).catch(() => [])).some((t) => t.tab_id === mine.tab_id && t.label === TOWER_LABEL);
 		if (!marked && !glyph) return { role: "none" };
-		const end = cfg.now() + (glyph ? glyphWaitMs : claimWaitMs), started = startOf(process.pid);
+		const end = cfg.now() + (glyph ? glyphWaitMs : deps.claimWaitMs ?? 10_000), started = startOf(process.pid);
 		for (;;) {
 			const answer = await ask({ cmd: "pane-role", pane, pid: process.pid, liveBrief: true, ...(started ? { started } : {}), ...(file ? { file } : {}), ...(ally ? { ally: true } : {}) }).catch(() => undefined);
 			// No server to ask: a marked pane's pi is what it was before; one in a tower tab keeps asking until its wait is over.

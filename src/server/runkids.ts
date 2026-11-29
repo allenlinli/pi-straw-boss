@@ -80,11 +80,11 @@ export function createKids(o: { port: KidsPort; log: Log; now: () => number; dia
 	return {
 		on: () => o.port.on(),
 		/** Starts a run's pi. Returns its PID and the nonce its claim must carry; throws when pi is not found or does not start. `onExit` is told once, when it has gone. */
-		start(input: { run: string; workspace: string; kind: string; args: string[]; cwd: string; onExit: (exit: ChildExit) => void }) {
+		start(input: { run: string; workspace: string; kind: string; args: string[]; cwd: string; claimUntil?: number; onExit: (exit: ChildExit) => void }) {
 			const nonce = newNonce(), dir = o.port.dir(input.workspace);
 			pruneStderr(`${dir}/runs`, o.now());
 			const child = startChild({
-				pi: o.port.pi(), args: ["--mode", "rpc", ...input.args], cwd: input.cwd, env: { ...runEnv(o.port.env, nonce, o.port.herdr), STRAW_BOSS_CLAIM_LOG: `${dir}/runs/${input.run}-claim.stderr` }, stderr: stderrFile(dir, input.run),
+				pi: o.port.pi(), args: ["--mode", "rpc", ...input.args], cwd: input.cwd, env: { ...runEnv(o.port.env, nonce, o.port.herdr), STRAW_BOSS_CLAIM_LOG: `${dir}/runs/${input.run}-claim.stderr`, ...(input.claimUntil !== undefined ? { STRAW_BOSS_CLAIM_UNTIL: String(input.claimUntil) } : {}) }, stderr: stderrFile(dir, input.run),
 				onRecord: (rec) => {
 					if (rec.type === "extension_ui_request") return onUi(input.run, input.workspace, rec);
 					const ev = rec.type === "message_update" ? (rec.assistantMessageEvent as { type?: unknown; delta?: unknown } | undefined) : undefined;

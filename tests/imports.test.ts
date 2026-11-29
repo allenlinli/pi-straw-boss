@@ -476,7 +476,7 @@ test("the TypeScript source stays within its size budgets", () => {
 	// Tower auto-close notice: the signed reply updates the pane footer; stale replies are ignored and shutdown clears it.
 	// The forward loss of 2026-11-29 (measured): runmode.ts 660 to 666 (+6: the ALONE refusal and its comment, `batch` and its comment, the `message_end` that records the last message's tool calls, and the tool_call rule that refuses a tower_done among other calls).
 	// FWD-F004 (second review of fix/forward-loss; measured): runmode.ts 666 to 667 (+1: tower_reply's `slip`, the car slip a reply settles).
-	assert.ok(count("src/runmode.ts") <= 667, `src/runmode.ts has ${count("src/runmode.ts")} lines`);
+	assert.ok(count("src/runmode.ts") <= 673 /* bounded claim retries and the failure record */, `src/runmode.ts has ${count("src/runmode.ts")} lines`);
 	// Todo #31: runallow.ts is the list of a local run's tools and the rule that refuses the rest and the paths of the state folder (the server passes it to pi, runmode.ts enforces it); it has its own figure; 63 to 75 for the path arguments by tool, the UNC refusal, and `refusedForRun` (R31 review).
 	assert.ok(count("src/runallow.ts") <= 81, `src/runallow.ts has ${count("src/runallow.ts")} lines`);
 	// T4: towercmd.ts is `/boss tower`'s subcommands (status, parked, retry, deliver, drop, leave, new, the tower prompt's words for them); it has its own figure.

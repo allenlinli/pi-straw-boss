@@ -21,6 +21,7 @@ export function registerRunTrust(pi: ExtensionAPI, ask: Ask, env: NodeJS.Process
 			return undecided; // a broken trust.json: pi reports it itself
 		}
 		const answer = await ask({ cmd: "run-trust", runId, pid: process.pid, nonce: env.STRAW_BOSS_RUN_NONCE, cwd: event.cwd }).catch(() => undefined);
+		if (answer?.ok && typeof answer.claimUntil === "number") env.STRAW_BOSS_CLAIM_UNTIL = String(answer.claimUntil); // the server excludes time spent in its dialog
 		return answer?.ok === true && answer.trusted === true ? { trusted: "yes" as const } : undecided;
 	});
 }

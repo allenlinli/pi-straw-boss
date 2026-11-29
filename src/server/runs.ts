@@ -298,6 +298,7 @@ interface Active {
 	refreshing?: boolean;
 	/** A headless run: the server's child, claimed by PID and nonce, with no pane (runkids.ts). */
 	headless?: true;
+	claimWaited?: number;
 }
 interface Svc {
 	ref: ServiceRef;
@@ -693,19 +694,20 @@ export function createRuns(o: RunsOptions) {
 		return ["--name", name, "--sb-run", active.rec.id, ...(active.rec.kind === "local" ? ["--tools", (head ? HEAD_RUN_TOOLS : LOCAL_RUN_TOOLS).join(",")] : []), ...(model ? ["--model", model] : [])];
 	};
 	/** Starts a headless run's pi as the server's child (runkids.ts) and waits for its claim; a start that fails ends the run as crashed. Nothing here touches a pane. */
+	const claimUntil = (a: Active) => now() + t.claim - (a.claimWaited ?? 0) - Math.min(5000, Math.ceil(t.claim / 10));
 	const launchKid = async (active: Active, args: string[]) => {
 		const { rec, svc } = active, kids = o.kids!;
 		active.headless = true;
 		rec.headless = true;
 		try {
-			const got = kids.start({ run: rec.id, workspace: rec.workspace, kind: headRun(active) ? "head" : rec.kind, args, cwd: await svc.ref.cwd(), onExit: (exit) => kidExit(active, exit) });
+			const got = kids.start({ run: rec.id, workspace: rec.workspace, kind: headRun(active) ? "head" : rec.kind, args, cwd: await svc.ref.cwd(), claimUntil: claimUntil(active), onExit: (exit) => kidExit(active, exit) });
 			rec.pid = got.pid;
 			writeRun(slot, rec);
 			// The claim window does not count while the run's pi waits on a dialog before its claim (pi's project-trust question, runtrust.ts): the boss has its minute to answer.
-			let waited = 0;
-			while (!active.token && !active.ended && waited <= t.claim) {
+			active.claimWaited = 0;
+			while (!active.token && !active.ended && active.claimWaited <= t.claim) {
 				await o.sleep(200);
-				if (!kids.dialogs().some((d) => d.run === rec.id)) waited += 200;
+				if (!kids.dialogs().some((d) => d.run === rec.id)) active.claimWaited += 200;
 			}
 			const claimed = active.token || active.ended;
 			if (!claimed) throw new Error(`pi did not claim the run within ${t.claim / 1000} s`);
@@ -1311,7 +1313,6 @@ export function createRuns(o: RunsOptions) {
 
 	// --- claims -----------------------------------------------------------------------------------------------------------------------------------------------------
 
-	const refuse = (error: string): ClaimReply => { log.line("claim-refused", { reason: error }); return { ok: false, error }; };
 	/** Issues the run's token and its brief. */
 	const issue = async (a: Active, req: Record<string, unknown>, hand?: true): Promise<ClaimReply> => {
 		const svc = a.svc, ally = a.rec.kind === "ally";
@@ -1358,17 +1359,18 @@ export function createRuns(o: RunsOptions) {
 	 * pi's project-trust question in a headless run, before its claim (trust/runtrust.ts): RPC mode has no prompt of its own, so the run's extension asks here with the PID and nonce its claim will carry, and the
 	 * server shows it as the run's dialog, which only the boss answers (a viewer's typed key, this computer's page). True on his yes; the claim window does not count while it waits (`launchKid`).
 	 */
-	async function trust(req: Record<string, unknown>): Promise<{ ok: boolean; error?: string; trusted?: boolean }> {
+	async function trust(req: Record<string, unknown>): Promise<{ ok: boolean; error?: string; trusted?: boolean; claimUntil?: number }> {
 		const runId = phrase(req.runId, 64), a = byRun.get(runId), cwd = typeof req.cwd === "string" ? req.cwd.slice(0, 4096) : "";
-		if (!a || a.ended || !a.headless || a.token || !o.kids?.claimed(runId, req.pid, req.nonce)) return refuse("only a headless run's own pi asks this, with its PID and nonce, before its claim");
+		if (!a || a.ended || !a.headless || a.token || !o.kids?.claimed(runId, req.pid, req.nonce)) return { ok: false, error: "only a headless run's own pi asks this, with its PID and nonce, before its claim" };
 		const trusted = await o.kids.confirm({ run: runId, workspace: a.rec.workspace, id: "trust", title: `Trust the project folder of ${a.svc.ref.record().label} for this tower run?`, message: `${cwd}\n\nIts .pi settings, extensions, skills, and prompts load only if you trust it. Yes trusts it for this run only; no leaves them unloaded.`, ms: DIALOG_MS });
 		log.line("run-trust", { run: runId, workspace: a.rec.workspace, trusted });
-		return { ok: true, trusted };
+		return { ok: true, trusted, claimUntil: claimUntil(a) };
 	}
 
 	/** `--sb-run`: the pi the server started claims its run. */
 	async function claim(req: ClaimRequest): Promise<ClaimReply> {
 		const runId = phrase(req.runId, 64), pane = phrase(req.pane, 64), pid = req.pid, started = typeof req.started === "string" ? req.started : undefined;
+		const refuse = (error: string): ClaimReply => { log.line("claim-refused", { run: byRun.get(runId)?.rec.id ?? "unknown", reason: error }); return { ok: false, error }; };
 		if (!runId || typeof pid !== "number" || !Number.isInteger(pid)) return refuse("a claim needs the run id, the pane, and the PID");
 		const kid = byRun.get(runId);
 		// A headless run claims with the PID the server spawned and the nonce it was given; no pane, and no Herdr takeover holds it.

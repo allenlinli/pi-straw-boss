@@ -146,6 +146,47 @@ test("B5R3: idle and an empty message queue are read again at delivery: an event
 	assert.match(texts, /EVENT-ONE/);
 });
 
+for (const hello of [true, false]) test(`a ${hello ? "missed hello" : "held claim"} can claim after 12 seconds`, async () => {
+	const srv = server(), inner = srv.ask;
+	let now = 0, attempts = 0;
+	srv.ask = async q => {
+		if (q.cmd === "claim" && ++attempts <= 2) {
+			now += 6000;
+			return hello ? { ok: false, retryHello: true, error: "no hello" } : { ok: true, wait: true };
+		}
+		return inner(q);
+	};
+	const r = await rig(srv, { defaultClaimWindow: true, now: () => now });
+	assert.equal(r.shutdowns.length, 0);
+	assert.equal(attempts, 3);
+});
+
+test("a slow pi uses only the remaining launch window", async () => {
+	const srv = server(), inner = srv.ask;
+	let now = 50_000, attempts = 0;
+	srv.ask = async q => {
+		if (q.cmd !== "claim") return inner(q);
+		attempts++; now += 1000;
+		return { ok: true, wait: true };
+	};
+	const r = await rig(srv, { defaultClaimWindow: true, now: () => now, env: { STRAW_BOSS_CLAIM_UNTIL: "55000" } });
+	assert.equal(r.shutdowns.length, 1);
+	assert.equal(attempts, 5);
+});
+
+test("an unanswered hello stops at the claim deadline and leaves the last reason", async () => {
+	const srv = server(), inner = srv.ask, file = join(root, "claim.stderr");
+	let now = 0, attempts = 0;
+	srv.ask = async q => {
+		if (q.cmd !== "claim") return inner(q);
+		now += 5000;
+		return { ok: false, retryHello: true, error: `hello timeout ${++attempts}` };
+	};
+	const r = await rig(srv, { defaultClaimWindow: true, now: () => now, env: { STRAW_BOSS_CLAIM_LOG: file } });
+	assert.equal(r.shutdowns.length, 1);
+	assert.equal(readFileSync(file, "utf8"), "after 35000 ms: hello timeout 7");
+});
+
 test("a refused claim ends the pi with the reason, and nothing is registered", async () => {
 	const srv = server();
 	srv.refuseClaim("this run was claimed already");

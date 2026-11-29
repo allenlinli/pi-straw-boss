@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileOf } from "../src/server/record.ts";
 import { afterEach, beforeEach, test } from "node:test";
 import { type FakeKid, TowerWorld } from "./tower-world.ts";
 import { type Running, until } from "./server-world.ts";
 import { callControl } from "../src/server/socket.ts";
 import { listRuns, readRun } from "../src/server/towerrunstore.ts";
-import { readQueue } from "../src/server/towerstore.ts";
+import { readQueue, towerDir } from "../src/server/towerstore.ts";
 import { lfSplitter, runEnv, shimTarget, stdinRecord } from "../src/server/runchild.ts";
 
 // Headless tower runs (docs/specs/2026-11-23-lite-b2-d-e-f.md §4.8, test 1; behind `towerRuns.headless`): every run is a `pi --mode rpc` child of the server, claimed by its PID and nonce with no pane. The world's spawn
@@ -47,13 +49,15 @@ test("a headless run is pi in RPC mode as the server's child: no pane, no Herdr 
 	assert.deepEqual(world.herdr.commands("agent", "start"), [], "no pi started in a pane");
 	assert.deepEqual(world.herdr.commands("tab", "create"), [], "and no tab made for the service or the run");
 	assert.match(k.nonce, /^[0-9a-f]{32}$/);
-	assert.equal(Object.keys(k.env).filter((key) => /^(HERDR_|PI_SUBAGENT_|PI_INTERCOM_SESSION_ID$)/.test(key) && key !== "HERDR_SOCKET_PATH" || (key.startsWith("STRAW_BOSS_") && key !== "STRAW_BOSS_RUN_NONCE")).length, 0, "none of the server's own, Herdr's pane, or a subagent's names");
+	assert.equal(k.env.STRAW_BOSS_CLAIM_LOG, `${towerDir(world.slot, "wA")}/runs/${k.run}-claim.stderr`);
+	assert.equal(Object.keys(k.env).filter((key) => /^(HERDR_|PI_SUBAGENT_|PI_INTERCOM_SESSION_ID$)/.test(key) && key !== "HERDR_SOCKET_PATH" || (key.startsWith("STRAW_BOSS_") && !["STRAW_BOSS_RUN_NONCE", "STRAW_BOSS_CLAIM_LOG", "STRAW_BOSS_CLAIM_UNTIL"].includes(key))).length, 0, "none of the server's own, Herdr's pane, or a subagent's names");
 	assert.equal(k.env.HERDR_SOCKET_PATH, world.slot.herdr, "the server's own Herdr socket, so the run finds its server's folder");
 	assert.match(String((await claim(s, k, { pid: k.pid + 1 })).error), /PID or the nonce/, "a claim from another process is refused");
 	assert.match(String((await claim(s, k, { nonce: "0".repeat(32) })).error), /PID or the nonce/, "a claim without the nonce is refused");
 	const got = await claim(s, k);
 	assert.equal(got.ok, true, JSON.stringify(got));
 	assert.match(String((await claim(s, k)).error), /claimed already/, "a second claim is refused");
+	assert.match(readFileSync(fileOf(world.slot, "log"), "utf8"), new RegExp(`claim-refused.*${k.run}.*claimed already`));
 	const rec = readRun(world.slot, "wA", k.run)!;
 	assert.equal(rec.headless, true);
 	assert.equal(rec.pid, k.pid);

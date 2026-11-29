@@ -1,5 +1,5 @@
 import { appendFileSync, mkdirSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { lex } from "./procs/guard.ts";
 import { type Topic, pathsIn, placeOf, repoAt, targetName, topicCovers, topicsDir, topicView } from "./topic.ts";
@@ -26,35 +26,68 @@ const fold = (t: string) => t.replace(/\s+/gu, " ").trim();
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** What a bash command creates: each `git worktree add`, new branch (`git branch <name>`, `checkout -b`/`-B`, `switch -c`/`-C`), and `herdr worktree add`/`create`, with the folder git runs in by then. */
-export function createTargets(command: string, cwd: string): { what: "worktree" | "branch"; repo: string }[] {
+/** The words that run the next word as the command (`env A=b git …`, `sudo git …`, `command git …`): skipped, with their own options and assignments, to find the command a simple command runs. */
+const WRAPPERS = new Set(["env", "sudo", "command", "exec", "time", "nohup", "nice", "builtin"]);
+const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const REDIRECT = /^\d*(?:>>?|<{1,3}|&>>?|>&)/;
+/** The index of the word a simple command runs: past its assignments (`A=b`), redirections, and the wrappers above with their options. */
+function commandAt(t: readonly string[]): number {
+	let i = 0;
+	for (;;) {
+		while (i < t.length && (ASSIGN.test(t[i]!) || REDIRECT.test(t[i]!))) i += /^\d*(?:>>?|<{1,3}|&>>?|>&)$/.test(t[i]!) ? 2 : 1;
+		if (i >= t.length || !WRAPPERS.has(basename(t[i]!))) return i;
+		for (i++; i < t.length && t[i]!.startsWith("-"); i++) if (["-u", "-n", "-p", "-g"].includes(t[i]!)) i++;
+	}
+}
+/** The folder git works in, given its options: `-C <dir>` (each one relative to the last), `--work-tree`, and `--git-dir` (a `.git` folder's checkout is its parent). */
+function gitAt(t: readonly string[], from: number, here: string): { at: string; sub: number } {
+	let at = here, j = from;
+	for (; j < t.length; j++) {
+		const w = t[j]!, eq = /^--(git-dir|work-tree)=(.+)$/.exec(w);
+		const dir = (p: string, git: boolean) => ((d) => (git && basename(d) === ".git" ? dirname(d) : d))(resolve(at, expand(p)));
+		if (w === "-C" && t[j + 1]) at = resolve(at, expand(t[++j]!));
+		else if (eq) at = dir(eq[2]!, eq[1] === "git-dir");
+		else if ((w === "--git-dir" || w === "--work-tree") && t[j + 1]) at = dir(t[++j]!, w === "--git-dir");
+		else if (w === "-c" && t[j + 1]) j++;
+		else if (!w.startsWith("-")) break;
+	}
+	return { at, sub: j };
+}
+const NOT_NEW = new Set(["-d", "-D", "--delete", "-m", "-M", "--move", "-l", "--list", "--show-current", "-a", "-r", "--all", "--remotes", "--contains", "--no-contains", "--merged", "--no-merged", "-u", "--set-upstream-to", "--unset-upstream", "--edit-description", "-v", "-vv", "--verbose", "--format", "--points-at", "--sort"]);
+
+/**
+ * What a bash command creates: each `git worktree add`, new branch (`git branch <name>` and `-c`/`-C` copies, `checkout -b`/`-B`/`--orphan`, `switch -c`/`-C`/`--orphan`), and `herdr worktree add`/`create`, with the
+ * folder git runs in by then. Only the word a simple command runs counts (past `A=b`, `env`, `sudo`, `command`), so `echo git branch x` creates nothing; a `cd` in a subshell ends with it; the string of `bash -c`,
+ * `sh -lc` or `eval` is read as commands of its own. A script the command runs (`./make-branch.sh`) is not read: the gate judges the command line, as the removal guard does.
+ */
+export function createTargets(command: string, cwd: string, depth = 0): { what: "worktree" | "branch"; repo: string }[] {
 	const out: { what: "worktree" | "branch"; repo: string }[] = [];
-	let here = cwd, current: string[] = [];
-	const NOT_NEW = new Set(["-d", "-D", "--delete", "-m", "-M", "--move", "-l", "--list", "--show-current", "-a", "-r", "--all", "--remotes", "--contains", "--no-contains", "--merged", "--no-merged", "-u", "--set-upstream-to", "--unset-upstream", "--edit-description", "-v", "-vv", "--verbose", "--format", "--points-at", "--sort"]);
+	const saved: string[] = [];
+	let here = cwd, current: string[] = [], tick = false;
 	const run = () => {
-		const at = current.findIndex((w) => w.startsWith("#")), t = at < 0 ? current : current.slice(0, at); // a comment is no argument
+		const t = current;
 		current = [];
-		if ((t[0] === "cd" || t[0] === "pushd") && t[1] && t[1] !== "-") here = resolve(here, expand(t[1]));
-		for (let i = 0; i < t.length; i++) {
-			const tool = basename(t[i]!);
-			if (tool !== "git" && tool !== "herdr") continue;
-			let at = here, j = i + 1;
-			for (; j < t.length; j++) {
-				if (t[j] === "-C" && t[j + 1]) at = resolve(at, expand(t[++j]!));
-				else if ((t[j] === "-c" || t[j] === "--git-dir" || t[j] === "--work-tree") && t[j + 1]) j++;
-				else if (!t[j]!.startsWith("-")) break;
-			}
-			const sub = t[j], rest = t.slice(j + 1);
-			if (sub === "worktree" && (rest[0] === "add" || (tool === "herdr" && rest[0] === "create"))) out.push({ what: "worktree", repo: at });
-			else if (tool === "git" && sub === "branch" && rest.some((w) => !w.startsWith("-")) && !rest.some((w) => NOT_NEW.has(w) || w.startsWith("--format=") || w.startsWith("--sort="))) out.push({ what: "branch", repo: at });
-			else if (tool === "git" && sub === "checkout" && rest.some((w) => w === "-b" || w === "-B")) out.push({ what: "branch", repo: at });
-			else if (tool === "git" && sub === "switch" && rest.some((w) => w === "-c" || w === "-C" || w === "--create" || w === "--force-create")) out.push({ what: "branch", repo: at });
-			i = t.length;
-		}
+		const c = commandAt(t), tool = t[c] === undefined ? "" : basename(t[c]!);
+		if ((tool === "cd" || tool === "pushd") && t[c + 1] && t[c + 1] !== "-") here = resolve(here, expand(t[c + 1]!));
+		if (depth < 3 && ["bash", "sh", "zsh", "dash"].includes(tool)) t.forEach((w, at) => at > c && /^-[A-Za-z]*c$/.test(t[at - 1] ?? "") && out.push(...createTargets(w, here, depth + 1)));
+		if (depth < 3 && tool === "eval") out.push(...createTargets(t.slice(c + 1).join(" "), here, depth + 1));
+		if (tool !== "git" && tool !== "herdr") return;
+		const { at, sub: j } = gitAt(t, c + 1, here), sub = t[j], rest = t.slice(j + 1);
+		if (sub === "worktree" && (rest[0] === "add" || (tool === "herdr" && rest[0] === "create"))) out.push({ what: "worktree", repo: at });
+		else if (tool !== "git") return;
+		else if (sub === "branch" && (rest.some((w) => w === "-c" || w === "-C" || w === "--copy") || (rest.some((w) => !w.startsWith("-")) && !rest.some((w) => NOT_NEW.has(w) || w.startsWith("--format=") || w.startsWith("--sort="))))) out.push({ what: "branch", repo: at });
+		else if (sub === "checkout" && rest.some((w) => w === "-b" || w === "-B" || w === "--orphan")) out.push({ what: "branch", repo: at });
+		else if (sub === "switch" && rest.some((w) => w === "-c" || w === "-C" || w === "--create" || w === "--force-create" || w === "--orphan" || /^--(?:create|force-create|orphan)=/.test(w))) out.push({ what: "branch", repo: at });
 	};
 	for (const token of lex(command)) {
-		if ("word" in token) current.push(token.word);
-		else run();
+		if ("word" in token) {
+			current.push(token.word);
+			continue;
+		}
+		run();
+		if (token.op === "(" || token.op === "$(") saved.push(here);
+		else if (token.op === ")") here = saved.pop() ?? here;
+		else if (token.op === "`") (tick ? (here = saved.pop() ?? here) : saved.push(here), (tick = !tick));
 	}
 	run();
 	return out;

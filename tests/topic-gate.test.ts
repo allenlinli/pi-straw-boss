@@ -168,3 +168,16 @@ test("a worktree the main added counts as its work in flight, by the repository 
 	assert.deepEqual(boundPaths(entries, r.wt, now), [r.ttt]);
 	assert.deepEqual(boundPaths(entries, r.wt, now + 25 * 3600_000), [], "a day later it no longer counts");
 });
+
+// F006: only the word a simple command runs counts, a subshell's cd ends with it, a shell string is read, and the common branch forms are known; a script the command runs is not read.
+test("bash: the command a simple command runs, a subshell's folder, a shell string, and the other branch forms", () => {
+	const r = repos(), at = (cmd: string) => createTargets(cmd, r.wt).map((t) => [t.what, t.repo]);
+	assert.deepEqual(at(`cd ${r.ttt} && echo git checkout -b x; printf '%s' git branch y`), [], "an argument that reads git is no git");
+	assert.deepEqual(at(`(cd ${r.ttt} && git status); git checkout -b feat/z`), [["branch", r.wt]], "the subshell's cd ended with it");
+	assert.deepEqual(at(`env GIT_TRACE=1 git -C ${r.ttt} switch --orphan z`), [["branch", r.ttt]]);
+	assert.deepEqual(at(`sudo -u me git -C ${r.ttt} checkout --orphan z`), [["branch", r.ttt]]);
+	assert.deepEqual(at(`bash -c "cd ${r.ttt} && git checkout -b z"`), [["branch", r.ttt]], "a shell string");
+	assert.deepEqual(at(`git --git-dir=${r.ttt}/.git branch z`), [["branch", r.ttt]], "a git dir names its checkout");
+	assert.deepEqual(at(`git -C ${r.ttt} branch -c main copy`), [["branch", r.ttt]], "a copy is a new branch");
+	assert.deepEqual(at(`cd ${r.ttt} && ./scripts/make-branch.sh z`), [], "a script is not read");
+});

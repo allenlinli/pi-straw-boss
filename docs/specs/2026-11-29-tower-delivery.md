@@ -68,7 +68,7 @@ Its ledger row is `tower/<ws>/deliveries/<id>.json`, one file per message, writt
 | returned | `state: "returned"`, `returns + 1`, the run cleared, the team and level kept | the run's end without a settle, a restart's recovery |
 | dropped | `state: "settled"` with `dropped` | the trust gate, a sender that left the team, a second return |
 
-A settled row is removed once the holder no longer lists the message and the row is ten minutes old; any other row whose message is no longer listed goes after a day, the inbox's own age.
+A row a run settled is removed once the holder no longer lists the message and the row is ten minutes old; any other row (dropped, returned, offered) whose message is no longer listed goes after 7 days, the age of the device's thread, so the thread's gate still knows the message was dropped or handed over under a level (MIDRUN4-F001).
 A look at the inbox that lists nothing for a moment therefore forgets neither a settle nor a level.
 Until a settled row goes, no ally run is given the message, which is what the in-memory `handedBack` map, `allySettled` and `allyHeld` sets, and the run records' `stamps` did before; they are gone.
 The returns count is on the row, so it survives a restart, which the in-memory `poison` map did not.
@@ -88,27 +88,30 @@ What a server that starts does with each row (`attach`), so that a crash at any 
 ### The delivery id
 
 The header field `dlv=<16 hex>` carries it.
-A send that would settle event `E`, which the run has not settled yet, carries `dlv=E`:
+A send that would settle event `E` carries `dlv = sha256(E, what the send is)`, cut to 16 hex, where what the send is is its tool, its target (a workspace by its id, a session by its id, the head's ask), and its text (`towerseen.ts` `deliveryId`, `runtools.ts` `sendOf`):
 
-- a forward of a car slip (`tower_send` or `tower_reply` with `forward`, the integrator's door): `E` is the slip's event, the `fwd` it already names;
+- a forward of a car slip (`tower_send` or `tower_reply` with `forward`, the integrator's door): `E` is the slip's event, the `fwd` it already names, and the text is the slip's own;
 - a `tower_reply`, a `tower_send` to towers, a `call_tower`, or an answer to the head (`tower_send {head: true}`) that settles `E`;
-- an ally run's `tower_reply` to a session of this computer: the message's id, hashed to 16 hex.
+- the head's forward to a workspace tower (`headtools.ts`), which settles the turn's event; its ask keeps the id, and the same forward again goes under that open ask instead of a new one (MIDRUN4-F002);
+- an ally run's `tower_reply` to a session of this computer, with `E` the message's id.
 
-An event's id never changes, so a retry by the next run, after a return, a park, **Deliver again**, or a restart, carries the same id without anything stored for it.
-A send that settles nothing, or settles only events the run settled already, carries no `dlv`: a second answer to the same requester in the same run is a new message, not a duplicate.
-Two sends of one run that both settle the same unsettled event and go to the same session carry the same id, and the receiver keeps the first; this is the one cost of the rule.
+An event's id never changes, so a retry of the same send by the next run, after a return, a park, **Deliver again**, or a restart, carries the same id without anything stored for it.
+Any other send of the same event, a second answer of the same run among them, has its own id, so two sends of one turn with other text are two messages to the receiver (MIDRUN4-F010).
+A send that settles nothing carries no `dlv`.
+A `tower_send` that names two deliveries (`forward` with `device`, `head`, `waitsOn`, `standing`, `for` or `inReplyTo`; `head` with `device`, `waitsOn`, `standing` or `for`) is refused before anything is read or sent, so a named delivery is never sent as another or settled as the turn's (MIDRUN4-F003).
 
 ### The receivers
 
 Every receiver of these sends runs sb.
 
 - **Tower identities and the head tower** are the sb server's own intercom clients (`towers.ts` `wire`, `headside.ts` `headIntake`).
-  Their dedupe ledger, `seen.jsonl` (`towerseen.ts`), keeps a row per `(sender, dlv)` beside the row per message id.
-  A message whose `(sender, dlv)` is there is "seen": it is not queued again and still gets its `queued` receipt, so the sender's confirm counts it as delivered.
+  Their dedupe ledger, `seen.jsonl` (`towerseen.ts`), keeps a row per `(sender, dlv, text)` beside the row per message id, the text being the hash of what follows the header.
+  A message whose `(sender, dlv, text)` is there is "seen": it is not queued again and still gets its `queued` receipt, so the sender's confirm counts it as delivered.
+  The same `(sender, dlv)` with other text is no second try (a sender's bug, or a build that gave every send of an event the event's id): it is queued as new, with a `tower-dlv-reused` log line.
   Rows are kept 48 hours and 5,000 per workspace, as the message rows are, and the queue seeds them at start.
 - **Mains and every other pi session** load sb's extension: `src/index.ts` registers it in every pi of this computer but a subagent child, and the tower's mains and integrators are tabs' mains.
   pi-intercom injects each message as an `intercom_message` custom message, and offers no inbound hook.
-  sb's `deliveryseen.ts` therefore reads the session's context before each model call (`context`): the first message with a given `(sender, dlv)` is kept, and a later one with another broker message id is replaced, for the model, by one line saying it is a duplicate delivery of a message above, with nothing to do.
+  sb's `deliveryseen.ts` therefore reads the session's context before each model call (`context`): the first message with a given `(sender, dlv, text)` is kept, and a later one with another broker message id is replaced, for the model, by one line saying it is a duplicate delivery of a message above, with nothing to do; one with other text is kept as it came.
   The first carrier of each pair is recorded in the session (`appendEntry("sb-delivery")`) so a compaction that drops it from the context does not make the next copy new.
   Rows are kept 24 hours and 500 per session.
 
@@ -121,7 +124,8 @@ A duplicate that arrives while the first copy is still being worked on is still 
 
 - **Deliver again is always open.**
   The refusal while an old call may still deliver (round 3) lived in memory and was lost with a restart (F002).
-  It is gone: the old call's late delivery and the next run's both carry the event's id, and the receiver keeps one.
+  It is gone: the old call's late delivery and the next run's forward of the same slip carry the same id, and the receiver keeps one.
+  A parked row is no part of the queue's cap (`MAX_QUEUE` counts waiting rows only), so it stays for **Deliver again** until the 24-hour purge (MIDRUN4-F011).
 - **A forward to several sessions sends to all of them again.**
   The confirmed-recipients file of round 1 (`forwards.json`) and `towerSend`'s `skip` are gone: a session that had the forward drops the second copy, and its receipt makes the forward complete.
 
@@ -129,10 +133,10 @@ A duplicate that arrives while the first copy is still being worked on is still 
 
 `deliverable(svc, item)` is the one gate for an ally message's content.
 It drops (hands back) a message whose ledger row says it was handed over under a team and level its sender no longer stands at, or whose holder cannot tell who is in the team; a message with no row has never been handed over and passes.
-It runs where the content leaves the server, all through `itemsOf` and `devicesWaiting`:
+It runs where the content leaves the server, all through `itemsOf`, `threadOf` and `devicesWaiting`, and `tests/delivery-paths.test.ts` fails a read of the inbox or the thread that does not go through it:
 
-- the run's brief (`issue`, `allyBrief`), the gap of round 3 (F001);
-- the poll's handout (`allyEvents`);
+- the run's brief (`issue`, `allyBrief`), the gap of round 3 (F001), and the device's thread in it (`threadOf`, the ledger's `visible`): a row of a message the gate dropped, or would drop now, is not shown (MIDRUN4-F001);
+- the poll's handout (`allyEvents`), and its offer again of a message the run did not confirm (MIDRUN4-F001);
 - what a run's tools read of its messages: the integrator's door (`allyAnswers`), `ally_escalate` (`allyMessages`), `askedIn`, and the asks of `runOf`;
 - redelivery: the look at the inbox that begins a run (`devicesWaiting`) and the run's own read of what it was admitted for.
 
@@ -171,7 +175,7 @@ Once another run took the event, the late settle is kept on the old run's record
 | I2 | A settled event reaches no other run. | The settle is on the run record before the row is removed or the holder told; recovery reads the record. | `attach` ignoring `acted`: the restart test hands the acted event on. |
 | I3 | An undelivered event is never lost by a run's end. | Every end returns what is not settled; only `settles`, `covered` or a drop remove a row. | A quit removing what it took: the lost-slip test. |
 | I4 | A receiver keeps one copy per delivery id. | `dlv` on every settling send; `(sender, dlv)` rows in `towerseen.ts` and `deliveryseen.ts`. | `check` ignoring `dlv`: the restart-while-parked test queues the slip twice; the extension test shows both copies. |
-| I5 | No ally message content reaches a run at a lower trust than it was handed over under. | `deliverable` in `itemsOf` and `devicesWaiting`, which every content path reads. | The gate removed from `itemsOf`: the brief test shows the message. |
+| I5 | No ally message content reaches a run at a lower trust than it was handed over under. | `deliverable` in `itemsOf` and `devicesWaiting`, and `visible` in `threadOf`, which every content path reads; a structure test holds every read of the port to them. | The gate removed from `itemsOf`: the brief test shows the message. |
 | I6 | Only what a call names settles, and a named event is never replaced by the turn's. | `settles` computed per tool from its arguments; the server keeps nothing else. | `answerHead` settling the turn: the head `inReplyTo` test settles B. |
 | I7 | An event a call may still settle goes to no other run while that call lives, and to the next run, flagged, once it cannot. | The in-flight state (the row offered to an ended run) and the grace; a restart ends every call. | The hold removed: the reply-under-way test hands the event on. |
 
@@ -196,5 +200,5 @@ Once another run took the event, the late settle is kept on the old run's record
   A retry of such a send after an unknown outcome may reach the device twice.
   The holders' protocol is shared with released builds, so its dedupe is a change of its own.
 - **Receivers of older builds** (a pi whose sb predates `deliveryseen.ts`, a tower of an older server) show a duplicate as before.
-- **Two settling sends of one run to the same session in parallel** share a delivery id, and the receiver keeps the first (see (b)).
+- **A retry the next run words differently** is another send with another id: its receiver gets both. Only a send whose text is the event's own (a forward) or that the run repeats as it was is deduped.
 - The headless tower with `pane: ""` that does not re-seat after a restart is a separate gap, outside this record.

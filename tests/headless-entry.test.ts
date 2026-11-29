@@ -46,6 +46,16 @@ test("a pre-claim exit records the child's claim failure", async () => {
 	await until(() => !!readRun(world.slot, "wA", k.run)?.endedAt, "run recorded");
 	assert.equal(readRun(world.slot, "wA", k.run)?.detail, "exited before claiming: after 15000 ms: server unavailable");
 });
+test("only the first consecutive exit before claim is free", async () => {
+	const s = await started();
+	await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false });
+	await ask(s, { cmd: "tower-event", workspace: "wA", text: "hello" });
+	for (const [n, count] of [[1, 0], [2, 1], [3, 2]] as const) {
+		(await kid(n)).exit(0);
+		await kid(n + 1);
+		assert.equal(world.expose!.runs.status("wA")?.crashes ?? 0, count);
+	}
+});
 const typed = () => world.herdr.typed.map((t) => t.text);
 
 test("ensure-tower with no view makes the service with no tab; with view it makes one tab and types into it once, with exec, and never again after the viewer polled", async () => {

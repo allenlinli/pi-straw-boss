@@ -311,6 +311,7 @@ interface Svc {
 	watched?: boolean;
 	timer?: ReturnType<typeof setTimeout>;
 	crashes: number[];
+	preclaimRetried?: true;
 	recovery?: CrashRetry;
 	/** The last local start failed because the standing pane runs a program of the boss's (its names): a held service starts again when the pane is free (standing.ts). */
 	paneBusy?: string[];
@@ -1057,6 +1058,7 @@ export function createRuns(o: RunsOptions) {
 		try { writeRun(slot, a.rec); pruneRuns(slot, ws); } catch (cause) { error("run-record", (cause as Error).message); }
 		if (a.token) byToken.delete(a.token);
 		byRun.delete(a.rec.id);
+		const exitedUnclaimed = a.headless && !a.rec.claimed && o.kids!.gone(a.rec.id);
 		if (a.headless) (o.kids!.kill(a.rec.id), o.kids!.forget(a.rec.id));
 		for (const [dialogId, run] of confirms) if (run === a.rec.id) confirms.delete(dialogId);
 		slots = Math.max(0, slots - 1);
@@ -1100,6 +1102,8 @@ export function createRuns(o: RunsOptions) {
 				noticeOf(svc, { id: `ally-loop-${device}`, level: "error", kind: "loop", text: `${LOOP_MAX} ally runs for one device crashed or timed out in ${Math.round(t.loop / 60_000)} minutes, so that device's messages wait. They wake again when the window has passed.` });
 				log.line("run-loop", { workspace: ws, device, kind: "ally" });
 			}
+		} else if (failed && exitedUnclaimed && !svc.preclaimRetried) {
+			svc.preclaimRetried = true; // poke below retries after the ordinary wake delay; no event was taken
 		} else if (failed) {
 			const cutoff = now() - t.loop;
 			svc.crashes = [...svc.crashes.filter((x) => x > cutoff), now()];
@@ -1338,6 +1342,7 @@ export function createRuns(o: RunsOptions) {
 		if (!ally) {
 			svc.state = "running";
 			svc.paneUnproven = undefined;
+			svc.preclaimRetried = undefined;
 			releaseRecovery(svc);
 			svc.notices = svc.notices.filter(n => n.id !== "start" && n.id !== "loop");
 		}

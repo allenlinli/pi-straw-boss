@@ -1,6 +1,6 @@
 import type { Pane, Session } from "./herdr.ts";
 import { nameOf, netMembers } from "./reach.ts";
-import { checkRepos, checkTopic, deriveTopic, holdsTopic, readTopic, revOf, type Topic, topicLine, type TopicInput, writeTopic } from "./topic.ts";
+import { checkEntry, checkRepos, checkTopic, deriveTopic, holdsTopic, readTopic, revOf, type Topic, topicLine, type TopicInput, writeTopic } from "./topic.ts";
 import { checkText } from "./board.ts";
 
 // The tower's records of topics (docs/specs/2026-11-30-topic-mains.md; the boss, relayed 2026-11-29: "the tower decides topics … only the tower may widen one"): `tower_topic` sets, confirms or widens the topic of a main
@@ -51,3 +51,18 @@ export function openedTopic(o: { dir: string; session: string; given?: TopicInpu
 }
 /** The handoff's topic line. */
 export const topicHandoff = (t: Topic) => `Topic (recorded by the tower; sb refuses workers, worktrees and todos outside it, and boss_topic narrows it): ${topicLine(t)}: ${t.scope}`;
+/** A handoff with its topic line before the verbatim request, so the request stays last. */
+export const withTopic = (text: string, topic: Topic | undefined) => (topic ? text.replace("\nRequest, verbatim:\n", `\n${topicHandoff(topic)}\nRequest, verbatim:\n`) : text);
+/** What is wrong with the topic a caller gives the opener (opener.ts), checked before anything opens: a main's only, each part it names within its limits. */
+export function topicProblem(topic: TopicInput, role: string | undefined): string | undefined {
+	try {
+		if (role !== undefined) throw new Error(`topic is a main's: a ${role} keeps its own remit`);
+		if (topic.name !== undefined) checkText("topic name", topic.name, 40);
+		if (topic.scope !== undefined) checkText("topic scope", topic.scope, 160);
+		if (topic.repos !== undefined && (!Array.isArray(topic.repos) || !topic.repos.length || topic.repos.length > 8)) throw new Error("topic repos has to be a list of 1 to 8 entries");
+		if (Array.isArray(topic.repos)) topic.repos.forEach((r, i) => checkEntry(r, i + 1));
+		return undefined;
+	} catch (error) {
+		return (error as Error).message;
+	}
+}

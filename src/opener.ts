@@ -15,9 +15,8 @@ import { waitPastTrust } from "./trust/wait.ts";
 import { reviveMain } from "./reviver.ts";
 import { type WorkerOpen, workerHandoff, workerResumeHandoff } from "./workerhandoff.ts";
 import type { Slip } from "./workerslip.ts";
-import { checkEntry, topicsDir, type TopicInput } from "./topic.ts";
-import { checkText } from "./board.ts";
-import { openedTopic, topicHandoff } from "./topictower.ts";
+import { topicsDir, type TopicInput } from "./topic.ts";
+import { openedTopic, topicProblem, withTopic } from "./topictower.ts";
 export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest, successorPrompt } from "./reviver.ts";
 
 // The one thing a tower does besides routing: when no session owns a request, it opens a main for it (docs/how-it-works.md, "Opening a main").
@@ -103,21 +102,6 @@ export const handoff = (workspace: string, sender: Pick<Session, "id" | "name">,
 	].join("\n");
 };
 
-/** A handoff with its topic line before the verbatim request, so the request stays last. */
-const withTopic = (text: string, topic: ReturnType<typeof openedTopic> | undefined) => (topic ? text.replace("\nRequest, verbatim:\n", `\n${topicHandoff(topic)}\nRequest, verbatim:\n`) : text);
-/** The topic a caller gives, checked before anything opens: a main's only, each part it names within its limits. */
-function checkTopicInput(topic: TopicInput, role: string | undefined): void {
-	// A refusal here opens nothing and is not remembered, so the same request may come again with the topic fixed.
-	try {
-		if (role !== undefined) throw new Error(`topic is a main's: a ${role} keeps its own remit`);
-		if (topic.name !== undefined) checkText("topic name", topic.name, 40);
-		if (topic.scope !== undefined) checkText("topic scope", topic.scope, 160);
-		if (topic.repos !== undefined && (!Array.isArray(topic.repos) || !topic.repos.length || topic.repos.length > 8)) throw new Error("topic repos has to be a list of 1 to 8 entries");
-		if (Array.isArray(topic.repos)) topic.repos.forEach((r, i) => checkEntry(r, i + 1));
-	} catch (error) {
-		throw new OpenLimitError((error as Error).message);
-	}
-}
 
 /** The text a new train starts from: facts only (its prompt is the train's own). It reports to the tower, which opened it and closes it; it tells no coordinator anything itself. */
 export const trainHandoff = (workspace: string, sender: Pick<Session, "id" | "name">, request: string, tower: { id: string; name: string }, train: TrainId) =>
@@ -162,7 +146,8 @@ export function opener(env: OpenerEnv) {
 	};
 	const openHeld = async ({ request, sender: asked, label: asked_label, peer, role, project, within, dry, duty, worker, topic }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
 		const { run, sleep } = env;
-		if (topic !== undefined) checkTopicInput(topic, role);
+		const badTopic = topic === undefined ? undefined : topicProblem(topic, role); // opens nothing and is not remembered, so the request may come again fixed
+		if (badTopic) throw new OpenLimitError(badTopic);
 		if (role === WORKER && (!peer || !worker || duty !== undefined)) throw new OpenLimitError("A worker is opened for a teammate's device by the sb server's ally door, with no duty");
 		if (role !== undefined && role !== TRAIN && role !== INTEGRATOR && role !== WORKER) throw new OpenLimitError(`role must be "train" or "integrator" when given, not ${JSON.stringify(role).slice(0, 40)}`);
 		// The kind the new main starts with (§6): it reaches the pi as `sb_open_duty`, consumed with `sb_open_main` (session.ts). A project's integrator is opened by the door alone, which keeps one per project.

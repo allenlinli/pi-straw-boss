@@ -95,6 +95,8 @@ export function refusalText(topic: Topic, what: string, target: string, tool: Ga
 	const route = JSON.stringify({ why: "route", route: placeOf(target), reply: false, message: "<the work, with the boss's words verbatim>" });
 	return [
 		`sb: outside this main's topic. Topic «${topic.name}» covers ${view.repos.join(", ")}${view.provisional ? ` (provisional: ${view.provisional === "derived" ? "derived by sb" : "proposed, not yet recorded by the tower"})` : ""}; this ${what} works in ${repo} (${target}), so sb refused it.`,
+		// F001: a derivation sees the main's folder, its todos and its last day's launches and worktrees, not everything it owns; the tower settles what it could not see.
+		...(view.provisional ? [`This topic is provisional: sb derived it from what it could see. If ${repo} is already this main's work, ask the tower to confirm your topic with it, in the message of the call below.`] : []),
 		"Hand it to the tower, which routes it to the main of that topic or opens one:",
 		`call_tower ${route}`,
 		`Only the tower widens a topic: to take ${repo} into yours, say so in that message. If the boss said to do it here, repeat the call with ${tool === "bash" ? FIELD.bash : `${FIELD[tool]} holding his words verbatim`}.`,
@@ -102,9 +104,10 @@ export function refusalText(topic: Topic, what: string, target: string, tool: Ga
 }
 
 /** The judgment: the first target outside the topic refuses, unless the override quotes the boss; a path in no git checkout is not judged. */
-export function judge(o: { topic: Topic | undefined; what: string; targets: readonly string[]; override?: string; tool: GateTool; boss: () => readonly string[] }): Judged {
+export function judge(o: { topic: Topic | undefined; what: string; targets: readonly string[]; override?: string; tool: GateTool; boss: () => readonly string[]; /** The folders of the main's work in flight (topicmain.ts `boundPaths`): their repositories pass while the topic is provisional. */ bound?: () => readonly string[] }): Judged {
 	if (!o.topic) return {};
-	const outside = o.targets.find((t) => repoAt(t) !== undefined && !topicCovers(o.topic!, t));
+	const held = o.topic.by === "tower" ? [] : [...new Set((o.bound?.() ?? []).flatMap((p) => ((at) => (at ? [at.repo] : []))(repoAt(p))))];
+	const outside = o.targets.find((t) => repoAt(t) !== undefined && !topicCovers(o.topic!, t) && !held.includes(repoAt(t)!.repo));
 	if (outside === undefined) return {};
 	if (o.override === undefined) return { refusal: refusalText(o.topic, o.what, outside, o.tool) };
 	const quote = fold(o.override);
@@ -115,6 +118,8 @@ export function judge(o: { topic: Topic | undefined; what: string; targets: read
 export interface GateDeps {
 	/** The topic this session is held to, or none: only a tab's main that is no train, no integrator, and no tower run is. */
 	topic(cwd?: string): Topic | undefined;
+	/** The folders of the main's work in flight, which a provisional topic lets through (F001). */
+	bound?(cwd?: string): string[];
 }
 
 /** The gate's three hooks in a main's pi; the override log is `<state>/topics/overrides.jsonl`. */
@@ -129,7 +134,7 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 	};
 	/** `home`: the session's own folder (never a call's target: a main with no topic yet derives it from where it works). */
 	const decide = (tool: GateTool, what: string, targets: readonly string[], override: string | undefined, home: string | undefined): string | undefined => {
-		const topic = d.topic(home), out = judge({ topic, what, targets, ...(override !== undefined ? { override } : {}), tool, boss: () => bossWords(s.branch()) });
+		const topic = d.topic(home), out = judge({ topic, what, targets, ...(override !== undefined ? { override } : {}), tool, boss: () => bossWords(s.branch()), bound: () => d.bound?.(home) ?? [] });
 		if (out.passed && topic) log(tool, topic, out.passed);
 		return out.refusal;
 	};

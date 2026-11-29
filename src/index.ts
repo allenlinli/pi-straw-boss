@@ -107,7 +107,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		lookAsk = look?.ask;
 		// The topic gate (docs/specs/2026-11-30-topic-mains.md): a tab's main only; a tower, a train, an integrator, a member, and a tower run keep their own rules.
 		registerOwed(kit, () => kit.role() === "main" && !runMode.active()); // owed replies (same spec): reminded at the next turn, shown on the board
-		registerTopicGate(kit, { topic: (cwd) => topics.current(cwd) }); // topics.current is none for whoever holds no topic
+		registerTopicGate(kit, { topic: (cwd) => topics.current(cwd), bound: (cwd) => topics.bound(cwd) }); // topics.current is none for whoever holds no topic
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;
 		mainDuty.promptsOff(() => briefing.off());

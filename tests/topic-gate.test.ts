@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type Agent, World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
+import { boundPaths } from "../src/topicmain.ts";
 import { createTargets, LEDGER_TOPIC_GUARD, TOPIC_GATE_EVENT, type TopicGateQuery } from "../src/topicgate.ts";
-import { topicsDir, writeTopic } from "../src/topic.ts";
+import { readTopic, topicsDir, writeTopic } from "../src/topic.ts";
 import { GUARD_EVENT, type LedgerChange } from "../src/todoledger.ts";
 
 // The topic gate (docs/specs/2026-11-30-topic-mains.md, The gate): a main's writing subagent, the worktree or branch it creates, and a todo whose anchor or cwd is in a repository outside its topic are refused
@@ -129,4 +130,41 @@ test("towers, members, integrators and trains are not gated; a main without a to
 	await old.start();
 	await old.promote();
 	assert.match(launch(old, { agent: "worker", cwd: r.ttt })!, /Topic «everything» covers pi-straw-boss \(provisional: derived by sb\)/);
+});
+
+// F001: a migration never locks out work the main already has in flight; what sb could not see, it asks the tower to confirm.
+test("a main's launches and worktrees of the last day are its work: kept in a derived topic, let through while the topic is provisional, and a provisional refusal asks the tower to confirm", async () => {
+	const r = repos(), now = Date.now();
+	const evals = join(r.root, "pi-evals");
+	mkdirSync(join(evals, ".git"), { recursive: true });
+	const call = (id: string, name: string, args: Record<string, unknown>, at: number, error = false) => [
+		{ type: "message", timestamp: new Date(at).toISOString(), message: { role: "assistant", timestamp: at, content: [{ type: "toolCall", id, name, arguments: args }] } },
+		{ type: "message", timestamp: new Date(at).toISOString(), message: { role: "toolResult", toolCallId: id, toolName: name, isError: error, content: [{ type: "text", text: error ? "refused" : "ok" }] } },
+	];
+	const a = world.agent({ id: "main-1", name: "sb + ttt", pane: "wA:p1", tab: "wA:t1" });
+	a.cwd = r.wt;
+	a.transcript.push(...call("c1", "subagent", { agent: "worker", cwd: join(r.ttt, "apps", "fe2"), task: "fix" }, now - 3600_000));
+	a.transcript.push(...call("c2", "subagent", { agent: "worker", cwd: evals, task: "old" }, now - 25 * 3600_000), ...call("c3", "subagent", { agent: "worker", cwd: evals, task: "refused" }, now - 60_000, true));
+	await a.start();
+	await a.promote();
+	await a.run();
+	const t = readTopic(topicsDir(world.stateDir), "main-1")!;
+	assert.deepEqual([t.by, t.repos], ["derived", [r.sb, r.ttt]], "the launch of an hour ago counts; one of yesterday and a refused one do not");
+	// A proposal that left ttt out: the launch in flight still passes until the tower confirms.
+	writeTopic(topicsDir(world.stateDir), { ...t, repos: [r.sb], by: "proposed" });
+	assert.equal(launch(a, { agent: "worker", cwd: r.ttt }), undefined, "work in flight passes a provisional topic");
+	const refusal = launch(a, { agent: "worker", cwd: evals })!;
+	assert.match(refusal, /\(provisional: proposed, not yet recorded by the tower\)/);
+	assert.match(refusal, /This topic is provisional: sb derived it from what it could see\. If pi-evals is already this main's work, ask the tower to confirm your topic with it/);
+	assert.equal(routeOf(refusal).route, evals);
+	// The tower's record settles it: work in flight outside it is refused like any other.
+	writeTopic(topicsDir(world.stateDir), { ...t, repos: [r.sb], by: "tower" });
+	assert.doesNotMatch(launch(a, { agent: "worker", cwd: r.ttt })!, /provisional/);
+});
+
+test("a worktree the main added counts as its work in flight, by the repository git ran in", () => {
+	const r = repos(), now = Date.now();
+	const entries = [{ type: "message", message: { role: "assistant", timestamp: now, content: [{ type: "toolCall", id: "b1", name: "bash", arguments: { command: `git -C ${r.ttt} worktree add ~/.herdr/worktrees/ttt/feat-y -b feat/y` } }] } }];
+	assert.deepEqual(boundPaths(entries, r.wt, now), [r.ttt]);
+	assert.deepEqual(boundPaths(entries, r.wt, now + 25 * 3600_000), [], "a day later it no longer counts");
 });

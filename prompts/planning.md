@@ -40,7 +40,7 @@ Choose the lightest check that fails before the change:
 Contributors record green runs by SHA. The checkpoint reuses only runs tied to the tree it accepts; a child's report alone cannot complete it.
 
 <!-- integration -->
-Sending a car slip counts as a handoff. For `integration`, follow `integrating`'s Principle: before handoff clear P0/P1 review, test your change and run the project skill's `Light checks`. `Full gates` run once, by the integrator, on the integrated pre-dev head. Before sending the slip, run `integration.accept` on your branch per `## Acceptance`, get the boss's nod, write absolute paths in `accept:` and `evidence`, and use the main prompt's `train check`: `--accept <file> --app-accept <integration.accept> --slip <slip>` (`--accept none` for empty `integration.accept`); a `human` anchor is this acceptance, not the train's.
+Car slip = handoff. Follow `integrating`'s Principle: before handoff clear P0/P1 review, test your change and run the project skill's `Light checks`. `Full gates` run once, by the integrator, on the integrated pre-dev head. Before sending the slip, run `integration.accept` on your branch per `## Acceptance`, get the boss's nod, write absolute paths in `accept:` and `evidence`, and use the main prompt's `train check`: `--accept <file> --app-accept <integration.accept> --slip <slip>` (`--accept none` for empty `integration.accept`); a `human` anchor is this acceptance, not the train's.
 
 <!-- /integration -->
 After the anchor passes, follow anchorloop's Review rule: one fresh-context reviewer for shared contracts, authorization or permission data, migrations, security, or work carried by two or more workers. Otherwise review your diff against the brief.

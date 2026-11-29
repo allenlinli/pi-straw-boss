@@ -575,9 +575,11 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			return json({ ...(await readBoard({ dir: host.boardDir, now: host.now(), net: await reach.read(), link, scope, workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) })), towers: await reach.status() });
 		}
 		case "call_tower": {
-			const reply = args.reply !== false, why = opt(args, "why"), would = turnAct(host, extra);
-			const dlv = would.length ? host.deliveryOf?.(would, sendOf("call_tower", await towerTarget(reach, opt(args, "workspace")), str(args, "message"), { reply, why, route: opt(args, "route")?.trim() })) : undefined;
-			const done = await reach.callTower(str(args, "message"), opt(args, "workspace"), reply, why, dlv ? { dlv } : {});
+			// A route call (docs/specs/2026-11-30-topic-mains.md) carries its repository in the header: the proxy keeps `route` and checks it as the pi tool does (link/waitcall.ts routeMode); it is a flag of the delivery id.
+			const reply = args.reply !== false, why = opt(args, "why"), route = opt(args, "route")?.trim(), would = turnAct(host, extra);
+			if ((route !== undefined) !== (why === "route")) throw new Error("why route names the repo or app path the work is in as route, and route goes with why route only");
+			const dlv = would.length ? host.deliveryOf?.(would, sendOf("call_tower", await towerTarget(reach, opt(args, "workspace")), str(args, "message"), { reply, why, route })) : undefined;
+			const done = await reach.callTower(str(args, "message"), opt(args, "workspace"), reply, why, { ...(dlv ? { dlv } : {}), ...(route !== undefined ? { route } : {}) });
 			if (reply) host.expect(String((done.details as { towerId: string }).towerId), host.label, str(args, "message"));
 			return { ...done, settles: would };
 		}

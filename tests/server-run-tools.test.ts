@@ -262,3 +262,17 @@ test("view: the GUI's reading of a service is its state, its waiting events as q
 	assert.equal(during.file, "/s/run.jsonl");
 	assert.deepEqual(during.queue.map((q) => q.as), ["followUp"], "once the run is up, what is left waits for the next run");
 });
+
+// F010: the run's call_tower is a client of the server, and the server's proxy kept no route, so a route call from a run failed at its header.
+test("a run's call_tower with why route reaches the other tower with route in its header; a route without why route is refused", async () => {
+	const s = await started();
+	// Beta's tower: the live session its workspace's `tower` token names.
+	world.herdr.workspaces.find((w) => w.workspace_id === "wB")!.tokens = { tower: "tower-wb" };
+	world.sessions.push({ id: "tower-wb", name: "tower" } as never);
+	const token = await localToken(s);
+	const sent = await tool(s, token, "call_tower", { message: "split the anchorloop playbooks", why: "route", route: "/w/anchorloop", workspace: "wB", reply: false });
+	assert.equal(sent.ok, true, JSON.stringify(sent));
+	const got = world.client("sb-tower-wa")!.sent.find((m) => m.text.includes("split the anchorloop playbooks"));
+	assert.match(String(got?.text), /why=route route="?\/w\/anchorloop"?/);
+	assert.match(String((await tool(s, token, "call_tower", { message: "x", why: "blocked", route: "ttt", workspace: "wB" })).error), /route goes with why route only/);
+});

@@ -19,7 +19,7 @@ import { chain, isWrapper, leafOf, type Proc, type Procs, readProcs } from "./li
 import type { Log } from "./log.ts";
 import { noteEvent } from "./headasks.ts";
 import type { Slot } from "./record.ts";
-import { addNote, clearTimer, listRuns, pruneRuns, readNotes, readTimer, type Outcome, type RunRecord, settledOf, writeRun, writeTimer } from "./towerrunstore.ts";
+import { addNote, clearTimer, listRuns, pruneRuns, readNotes, readTimer, type Outcome, type RunRecord, settledOf, withCovers, writeRun, writeTimer } from "./towerrunstore.ts";
 import { addTold, appendEvent, dropParked, HEAD_KEY, parkEvent, type QueuedEvent, readQueue, readTold, removeEvent, type ServiceRecord, unparkEvent, updateEvent } from "./towerstore.ts";
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
 import { WATCH_KEY } from "./autowatch.ts";
@@ -1666,10 +1666,12 @@ export function createRuns(o: RunsOptions) {
 		if (waits) return { ok: false as const, error: `Event ${waits.id} (call_tower from ${waits.from.name ?? waits.from.id}) waits on device ${waits.short}: forward it with tower_send {device: "${waits.short}", message, waitsOn: {event: "${waits.id}"}}, or answer its raiser with tower_reply, then call tower_done again` };
 		const slip = a.rec.kind === "local" ? await o.unforwardedSlip?.(a.rec.id, a.rec.workspace) : undefined;
 		if (slip) return { ok: false as const, error: slip };
-		// What the note covers is on the run's record before the call is answered: a restart after this ends the run as done and hands none of it on (MIDRUN-F006).
-		try { writeRun(slot, { ...a.rec, covered: [...a.rec.events] }); } catch (cause) { return { ok: false as const, error: `the sb server could not keep what the note covers (${(cause as Error).message}): call tower_done again` }; }
-		a.rec.covered = [...a.rec.events];
-		addNote(slot, a.rec.workspace, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note });
+		// The note and what it covers are one row, written before the call is answered (MIDRUN-F006): a note that could not be written covers nothing, and the run's end hands its events on as it would without it. The record
+		// keeps a copy, and a restart that finds the copy missing reads the row (`withCovers`), so it ends the run as done and hands none of them on.
+		const covers = [...a.rec.events];
+		try { addNote(slot, a.rec.workspace, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note, covers }); } catch (cause) { return { ok: false as const, error: `the sb server could not keep the handoff note (${(cause as Error).message}): call tower_done again` }; }
+		a.rec.covered = covers;
+		try { writeRun(slot, a.rec); } catch (cause) { error("run-record", (cause as Error).message); }
 		if (a.rec.kind === "local") await a.svc.ref.clearDigest(a.digestKeys).catch(() => {});
 		if (wake !== undefined) schedule(a.svc, now() + wake * 60_000, iso(now()));
 		a.closing = now();
@@ -1799,7 +1801,7 @@ export function createRuns(o: RunsOptions) {
 		const svc: Svc = { ref, recovery, holdReported: !!recovery, state: due === undefined ? "standing" : "held", crashes: [], notices: [], allies: new Map(), allyCrashes: new Map() };
 		if (due !== undefined) noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryText(due), retryAt: due });
 		services.set(ref.workspace, svc);
-		const ws = ref.workspace, live = new Set<string>(), records = listRuns(slot, ws);
+		const ws = ref.workspace, live = new Set<string>(), records = withCovers(slot, ws, listRuns(slot, ws));
 		for (const rec of records.filter((r) => !r.outcome)) {
 			// A headless run was the last server's child: it drained or died with it, and nothing reconnects (its claim is refused). Its events follow the crash flag rule below.
 			if (rec.headless) {

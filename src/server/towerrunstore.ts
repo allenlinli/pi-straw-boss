@@ -46,7 +46,10 @@ export interface RunRecord {
 	 * of a build before the acks (`legacyRecord`).
 	 */
 	acted?: string[];
-	/** The ones its `tower_done` note covers, kept before the server answered the call: a restart after that ends the run as done and hands none of them on (MIDRUN-F006). */
+	/**
+	 * The ones its `tower_done` note covers, a copy of the note's own row (`NoteRow.covers`), kept before the server answered the call: a restart after that ends the run as done and hands none of them on (MIDRUN-F006). A record
+	 * that lost the copy reads it off the row (`withCovers`).
+	 */
 	covered?: string[];
 	/** An ally run: the team and level each message was handed to it under (`taken`). One that goes back is offered again only while its sender stands at that level or higher in that team (MIDRUN-F001). */
 	stamps?: Record<string, { team: string; level: string }>;
@@ -73,7 +76,15 @@ export interface RunRecord {
 	/** A short word on why it ended (the quit failed, the pane vanished). */
 	detail?: string;
 }
-export interface NoteRow { kind: "local" | "ally"; device?: string; run: string; at: string; note: string }
+export interface NoteRow {
+	kind: "local" | "ally";
+	device?: string;
+	run: string;
+	at: string;
+	note: string;
+	/** A `tower_done` note: the events of the run it covers, in the one row that commits both (MIDRUN-F006). A note that could not be written covers nothing. */
+	covers?: string[];
+}
 
 const runsDir = (slot: Slot, workspace: string) => join(towerDir(slot, workspace), "runs");
 const readJson = <T>(file: string): T | undefined => {
@@ -117,6 +128,7 @@ export function readNotes(slot: Slot, workspace: string): NoteRow[] {
 		return readFileSync(notesFile(slot, workspace), "utf8").split("\n").flatMap((line) => {
 			try {
 				const row = JSON.parse(line) as NoteRow;
+				if (row?.covers !== undefined && !(Array.isArray(row.covers) && row.covers.every((x) => typeof x === "string"))) delete row.covers;
 				return typeof row?.note === "string" && (row.kind === "local" || row.kind === "ally") ? [row] : [];
 			} catch { return []; }
 		});
@@ -130,6 +142,11 @@ export function addNote(slot: Slot, workspace: string, row: NoteRow): void {
 	if (mine.length <= KEEP_NOTES) return void appendFileSync(notesFile(slot, workspace), `${JSON.stringify(row)}\n`, { mode: 0o600 });
 	const drop = new Set(mine.slice(0, mine.length - KEEP_NOTES));
 	writeDurableText(notesFile(slot, workspace), all.filter((r) => !drop.has(r)).map((r) => JSON.stringify(r)).join("\n") + "\n");
+}
+/** The run records with what each one's `tower_done` note covers: a record that lost its copy (`covered`) gets it back from the note's row, which is the commit of both (MIDRUN-F006). */
+export function withCovers(slot: Slot, workspace: string, records: RunRecord[]): RunRecord[] {
+	const covers = new Map(readNotes(slot, workspace).flatMap((n) => (n.covers ? [[n.run, n.covers] as const] : [])));
+	return records.map((r) => (r.covered === undefined && covers.has(r.id) ? { ...r, covered: [...covers.get(r.id)!] } : r));
 }
 /** The last note of a kind (for an ally, of a device). */
 export const lastNote = (slot: Slot, workspace: string, kind: "local" | "ally", device?: string) => readNotes(slot, workspace).filter((r) => r.kind === kind && r.device === device).at(-1);

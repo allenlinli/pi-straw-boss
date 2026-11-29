@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fieldsOf, stamp } from "../src/header.ts";
@@ -407,4 +407,30 @@ test("F003: a tower_reply to a raiser settles, for the tower_done guard too, the
 	const held = await run.done("- answered work-on's waits");
 	assert.equal(held.ok, false, JSON.stringify(held));
 	assert.match(String(held.error), new RegExp(`^Event ${two!.id} \\(call_tower from work-on\\) waits on device abcdef`));
+});
+
+test("F006: a tower_done whose note could not be written covers nothing: the error leaves no covered, and the event goes back at the run's end", async () => {
+	const s = await started();
+	towerClient().incoming(RM, { id: "m1", content: { text: NEWS } } as never);
+	const run = await claimed(s, 1);
+	mkdirSync(join(towerDir(r.world.slot, "wA"), "notes.jsonl"));
+	const failed = await run.done("- RM's news needs nobody");
+	assert.equal(failed.ok, false, JSON.stringify(failed));
+	assert.equal(readRun(r.world.slot, "wA", run.id)!.covered, undefined);
+	assert.equal((await ask(s, { cmd: "run-release", token: run.token, reason: "new" })).ok, true);
+	assert.equal(await outcomeOf(run.id), "quit");
+	assert.deepEqual(queued().map((e) => [e.text, e.flag]), [[NEWS, "returned"]]);
+});
+
+test("F006: what a tower_done's note covers is in the note's own row: a restart over a run record that lost it still ends the run as done", async () => {
+	const s = await started();
+	towerClient().incoming(RM, { id: "m1", content: { text: NEWS } } as never);
+	const run = await claimed(s, 1);
+	assert.equal((await run.done("- RM's news needs nobody")).ok, true);
+	const { covered: _covered, ...lost } = readRun(r.world.slot, "wA", run.id)!;
+	writeFileSync(join(towerDir(r.world.slot, "wA"), "runs", `${run.id}.json`), JSON.stringify(lost));
+	await restart(s);
+	exit(run.id);
+	assert.equal(await outcomeOf(run.id), "done");
+	assert.deepEqual(queued(), []);
 });

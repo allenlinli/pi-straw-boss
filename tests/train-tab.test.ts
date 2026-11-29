@@ -100,6 +100,13 @@ test("a train that dispatches a subagent is not promoted, and says nothing about
 	assert.deepEqual(train.notices.filter((n) => n.level === "warning"), []);
 });
 
+test("a train may steer a child it dispatched without becoming main", async () => {
+	const { pane, train } = await withTrain();
+	assert.equal(train.tokens.sb_role, "train");
+	assert.equal(await train.fireResult("tool_call", { toolName: "subagent_steer", toolCallId: "steer", input: { name: "reviewer", message: "Check the units." } }), undefined);
+	assert.equal(train.tokens.sb_role, "train"); assert.equal(mainOf(pane.tab_id), undefined);
+});
+
 test("a train is never renamed: boss_rename is refused in the role, and the tab keeps its label", async () => {
 	const { pane, train } = await withTrain();
 	await assert.rejects(train.tool("boss_rename", { name: "my work" }), /A train is named by its code/);

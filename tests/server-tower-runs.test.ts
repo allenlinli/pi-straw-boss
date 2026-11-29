@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { fakeClock } from "./fake-clock.ts";
 import { TowerWorld } from "./tower-world.ts";
 import { type Running, sleep, until } from "./server-world.ts";
+import { guiNamespace } from "../src/bridgewire.ts";
 import { LOCAL_RUN_TOOLS } from "../src/runallow.ts";
 import { callControl } from "../src/server/socket.ts";
 import { fileOf } from "../src/server/record.ts";
@@ -283,7 +284,7 @@ test("crash recovery keeps the queue above the configured load, retries at the t
 	assert.match(readFileSync(fileOf(world.slot, "log"), "utf8"), /run-loop-retry.*auto/);
 });
 
-test("a registered main retries only its own held tower; the server refuses a run token, member and foreign workspace", async () => {
+test("a registered main retries only its own held tower from a verified local turn; a remote turn cannot retry", async () => {
 	const { s } = await setup({ startOf: p => `T-${p}` });
 	const pane = world.herdr.addPane("wA:p71", "wA:t1");
 	pane.tokens.sb_role = "main";
@@ -291,15 +292,27 @@ test("a registered main retries only its own held tower; the server refuses a ru
 	world.sessions.push({ ...from, herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "work" }, paneId: pane.pane_id } });
 	const reg = await ask(s, { cmd: "cars-register", session: from.id, pid: 271, started: "T-271", pane: pane.pane_id });
 	assert.equal(reg.ok, true, String(reg.error));
-	const req = { cmd: "main-tower-retry", secret: reg.secret };
+	const req = { cmd: "main-tower-retry", secret: reg.secret, turn: crypto.randomUUID() };
 	await crashLoop(s);
 	pane.tokens.sb_role = "member";
 	assert.equal((await ask(s, req)).ok, false);
 	pane.tokens.sb_role = "main";
 	assert.equal((await ask(s, { ...req, workspace: "wB" })).ok, false);
 	assert.equal(world.expose!.runs.status("wA")!.state, "held");
-	assert.equal((await ask(s, req)).ok, true);
-	assert.match(readFileSync(fileOf(world.slot, "log"), "utf8"), /run-loop-retry.*main-1/);
+	assert.equal((await ask(s, { ...req, source: "local" })).ok, false, "no verified local call");
+	const broker = world.clients[0]!, namespace = guiNamespace(broker.sessionId!);
+	broker.broker({ type: "extension_owner", namespace, ownerId: broker.sessionId!, ownerEpoch: "e" });
+	const send = (payload: Record<string, unknown>) => broker.broker({ type: "extension_message", namespace, fromSessionId: from.id, payload });
+	send({ version: 1, type: "dialogs", bridgeId: "B", pane: pane.pane_id, file: null, dialogs: [], closed: [] });
+	for (const local of [false, true]) {
+		broker.frames.length = 0;
+		const result = ask(s, req);
+		await until(() => broker.frames.some(f => (f.payload as {type?: string})?.type === "retry-turn"), "server challenges registered session");
+		const challenge = broker.frames.at(-1)!.payload as { reqId: string };
+		send({ version: 1, type: "retry-turn-result", bridgeId: "B", reqId: challenge.reqId, local });
+		assert.equal((await result).ok, local);
+	}
+	assert.match(readFileSync(fileOf(world.slot, "log"), "utf8"), new RegExp(`run-loop-retry.*main-1.*${req.turn}`));
 	const token = await claimed(s, await nthRun(4));
 	assert.match(String((await ask(s, { ...req, token })).error), /run token may not ask for main-tower-retry/);
 });

@@ -101,7 +101,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		for (const w of [...watchers]) try { w(); } catch { /* a subscriber must not break the relay */ }
 	};
 	let bound = new Map<string, { from: string; b: Dialogs }>(), targets = new Map<string, Target>(), reach = new Map<string, { from: string; bridgeId: string }>(), placed = new Map<string, string>();
-	const bridges = new Map<string, Dialogs>(), waiting = new Map<string, (ack?: Ack) => void>(), done = new Map<string, { key: string; at: number; sent: Sent }>(), probes = new Map<string, (e?: Editor) => void>(), lists = new Map<string, (c?: Cmd[]) => void>(), pulls = new Map<string, (p?: Pull) => void>();
+	const bridges = new Map<string, Dialogs>(), waiting = new Map<string, (ack?: Ack) => void>(), done = new Map<string, { key: string; at: number; sent: Sent }>(), retries = new Map<string, (local?: boolean) => void>(), probes = new Map<string, (e?: Editor) => void>(), lists = new Map<string, (c?: Cmd[]) => void>(), pulls = new Map<string, (p?: Pull) => void>();
 	const closes = new Map<string, (r?: Pick<CloseResult, "accepted" | "reason">) => void>(), checks = new Map<string, (r?: { reason?: string }) => void>();
 	const caps = createCaps(), forms = new Map<string, (r?: FormReply) => void>();
 	/** The gates and approvals each bridge has open (the last lists), so a close with `allow` can be told what it allowed. */
@@ -147,6 +147,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		const todo = msg.type === "dialogs" && todoOk(msg.todo) ? { done: msg.todo.done, total: msg.todo.total, ...(msg.todo.now && { now: msg.todo.now }), ...(msg.todo.graph && { graph: msg.todo.graph }), ...(msg.todo.doing !== undefined && { doing: msg.todo.doing }), ...(msg.todo.doingUid && { doingUid: msg.todo.doingUid }), ...(msg.todo.runs && { runs: msg.todo.runs.map(({ id, run, uid }) => ({ id, run, ...(uid && { uid }) })) }), ...(msg.todo.steps && { steps: msg.todo.steps.map(({ id, kind, status, name, round, outcome }) => ({ id, kind, status, ...(name !== undefined && { name }), ...(round !== undefined && { round }), ...(outcome && { outcome }) })) }) } : undefined;
 		if (closed && str(msg.pane) && (msg.file === null || str(msg.file)) && Array.isArray(msg.dialogs) && msg.dialogs.every(valid)) (noteAllows(from, msg), bridges.set(from, { ...msg, ...(docs ? { documents: docs } : { documents: [], docsCut: true as const }), queued, monitors, todo }), changed());
 		if (msg.type === "ack") waiting.get([from, msg.bridgeId, msg.id, msg.answerId].join("\n"))?.(msg);
+		if (msg.type === "retry-turn-result") retries.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(msg.local === true);
 		if (msg.type === "probe-result") probes.get([from, msg.bridgeId, msg.probeId].join("\n"))?.(checkProbe({ ...msg }));
 		if (msg.type === "pull-result" && str(msg.reqId)) pulls.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(checkPull({ ...msg }));
 		if (msg.type === "commands-result" && str(msg.reqId)) lists.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(checkCommands(msg.commands));
@@ -163,9 +164,9 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		}
 	};
 	/** One question to the bridge bound to `key`'s pane and file (this session's answers in-process): undefined with no such bridge or no answer within `ms`, or with `again` sent once more at `ms` under the same id and waited on that much longer (the first answer to either send is taken). */
-	const request = async <T>(key: string, map: Map<string, (x?: T) => void>, mine: () => T | undefined | Promise<T | undefined>, msg: (id: string) => Record<string, unknown>, ms = PROBE_MS, again = 0): Promise<T | undefined> => {
-		const t = reach.get(key);
-		if (!t || !active) return undefined;
+	const request = async <T>(key: string, map: Map<string, (x?: T) => void>, mine: () => T | undefined | Promise<T | undefined>, msg: (id: string) => Record<string, unknown>, ms = PROBE_MS, again = 0, direct?: { from: string; bridgeId: string }): Promise<T | undefined> => {
+		const t = direct ?? reach.get(key);
+		if (!t || !(active || (direct && tracking))) return undefined;
 		if (t.from === me) return mine();
 		const id = randomUUID(), k = [t.from, t.bridgeId, id].join("\n"), got = wait(map, k, ms + again);
 		const ask = () => {
@@ -200,7 +201,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		return d.busy ? terminal("An answer is on its way; check the terminal.") : { ...rest, answer };
 	};
 	const hub: LocalHub & {
-		readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; target(key: string): Target | undefined;
+		localRetry(session: string, turn: string): Promise<boolean>; readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; target(key: string): Target | undefined;
 		has(key: string, owner: string, at?: { pane?: string; file?: string }): boolean; replay(answerId: string, key: string): Sent | undefined; ended(key: string, dialog: string, answerId: string): Sent | undefined; send(key: string, t: Target, a: Answer): Promise<Sent>;
 		probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; pull(key: string, step: "begin" | "finish", ref?: string): Promise<Pull | undefined>; commands(key: string, prefix: string): Promise<Cmd[] | undefined>; close(key: string, keepPane: boolean, ifStashable?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; stashCheck(key: string): Promise<{ reason?: string } | undefined>; doc(cap: string): { key: string; doc: Doc } | undefined; form(cap: string, answerId: string, fields: Fields, answer?: BlockAnswer): Promise<FormResult | undefined>;
 	} = {
@@ -243,7 +244,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 			change = () => {};
 			[bridges, bound, targets, reach, placed, shelves, gates].forEach((m) => m.clear());
 			caps.clear(); // a capability lives as long as its server
-			[...waiting.values(), ...probes.values(), ...lists.values(), ...pulls.values(), ...forms.values(), ...closes.values(), ...checks.values()].forEach((w) => w());
+			[...waiting.values(), ...retries.values(), ...probes.values(), ...lists.values(), ...pulls.values(), ...forms.values(), ...closes.values(), ...checks.values()].forEach((w) => w());
 			// What was relayed is gone with the page's state: the bridges are asked for their open dialogs again, so a gate still open is known when it closes.
 			if (tracking) sync();
 		},
@@ -299,6 +300,10 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 			return sent;
 		},
 		/** What the session's editor would submit; undefined for no answer, which is not `unknown` (docs/specs/2026-11-21-operate-probe.md). A turn or a loaded machine can hold the bridge past a second, so it is asked again at 1 s and waited on 3 s more (4 s at most, well inside the link's 20 s and Herdr's 15 s); a probe only reads, so the resend changes nothing there. */
+		async localRetry(from, turn) {
+			const b = bridges.get(from);
+			return !!b && await request("", retries, () => false, reqId => ({ type: "retry-turn", reqId, turn }), PROBE_MS + PROBE_AGAIN_MS, 0, { from, bridgeId: b.bridgeId }) === true;
+		},
 		probe: (key, nonce, flags) => request(key, probes, () => checkProbe({ ...local.probe(nonce, flags) }), (probeId) => ({ type: "probe", probeId, ...(nonce && { nonce }), ...(flags && { flags: true }) }), PROBE_MS, PROBE_AGAIN_MS),
 		/**
 		 * One step of taking the session's queue back (pull.ts): `begin` carries the page's `take` id, `finish` the ticket. The bridge may spend 1.5 s on `finish`

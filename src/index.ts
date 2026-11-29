@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { retryTurns } from "./retryturn.ts";
 import { startBridge } from "./bridge.ts";
 import { interceptUi } from "./intercept.ts";
 import { registerDeclined } from "./declined.ts";
@@ -79,7 +80,8 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		// Closing is this session's own: the GUI asks its bridge, /boss close asks here, and only a session that runs this extension can (not a subagent).
 		let closeSelf: ((keepPane: boolean) => string | undefined) | undefined;
 		// Dialogs go to the GUI in the sb server, whose gui.json (in this session's slot of the state directory) names its intercom session; no hub runs in a session.
-		const bridge = startBridge(pi, { env, dir: slotOf(guiDir, env).dir, local: () => undefined, close: (keep) => (closeSelf ? closeSelf(keep) : "A subagent is closed by the session that launched it.") });
+		const retry = retryTurns();
+		const bridge = startBridge(pi, { verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined, close: (keep) => (closeSelf ? closeSelf(keep) : "A subagent is closed by the session that launched it.") });
 		// Auto mode (auto.ts) is registered first of the guards and holds in every pi in Herdr, subagents included: it follows auto.json, refuses what would wait for the boss, and reaches the server through the session's look, or a plain ask where it has none.
 		const declined = registerDeclined(pi); // a cancel with no words may be a slipped Esc (declined.ts), subagents included
 		let lookAsk: Ask | undefined, runKind: (() => string | undefined) | undefined; // the session's look at the server and its run's kind, assigned below once the session is no subagent
@@ -116,7 +118,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const pair = createBossPair(kit, { ask: cfg.ask ?? look?.ask, remote: () => Boolean(link.remoteScope()) }); // boss_pair and board_read's review threads (bosspair.ts)
 		const capFill = createCapFill(kit); // a main's capacity facts for the board, and its snoozes (capfill.ts)
 		const boardFill = createBoardFill(kit);
-		const tools = createTools(kit, { ...reach, mainDuty, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), link, server: look, retryTower: () => ward.owned({ cmd: "main-tower-retry" }), boardFill, capFill, pair, waitAsk: () => mainWaitAsk(kit, { ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto }), bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }) });
+		const tools = createTools(kit, { ...reach, mainDuty, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), boardFill, capFill, pair, waitAsk: () => mainWaitAsk(kit, { ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto }), bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }) });
 		const netTools = () => (tools.addNetTools(), doctor.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
 		closeSelf = createClosing(kit);

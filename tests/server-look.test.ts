@@ -61,7 +61,9 @@ test("boss_server retry-tower asks as the registered main, not a member or the b
 	await main.start(); await member.start(); await main.promote();
 	await assert.rejects(member.tool("boss_server", { action: "retry-tower" }), /main/i);
 	assert.match(text(await main.tool("boss_server", { action: "retry-tower" })), /wA/);
-	assert.deepEqual(requests.find(r => r.cmd === "main-tower-retry"), { cmd: "main-tower-retry", secret: "this-main" });
+	const retry = requests.find(r => r.cmd === "main-tower-retry");
+	assert.match(String(retry?.turn), /^[0-9a-f-]{36}$/);
+	assert.deepEqual(retry, { cmd: "main-tower-retry", turn: retry!.turn, secret: "this-main" });
 });
 
 test("an interactive session in Herdr starts the server at session start, and the first pi of the day brings it up", async () => {

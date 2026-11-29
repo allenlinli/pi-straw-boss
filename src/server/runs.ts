@@ -1851,12 +1851,12 @@ export function createRuns(o: RunsOptions) {
 		},
 		busyPids: (workspace: string): number[] => services.get(workspace)?.busyPids ?? [],
 		/** Retry on the crash-loop notice. */
-		retry(workspace: string, who?: { by: "auto" } | { by: "main"; session: string }) {
+		retry(workspace: string, who?: { by: "auto" } | { by: "main"; session: string; turn: string }) {
 			const svc = services.get(workspace);
 			if (!svc) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
 			if (who && (svc.state !== "held" || svc.recovery?.due === undefined)) throw new Error("This tower is not held by a crash loop");
 			if (svc.recovery?.due !== undefined) {
-				log.line("run-loop-retry", { workspace, by: who?.by ?? "boss", ...(who?.by === "main" ? { session: who.session } : {}) });
+				log.line("run-loop-retry", { workspace, by: who?.by ?? "boss", ...(who?.by === "main" ? { session: who.session, turn: who.turn } : {}) });
 				delete svc.recovery.due;
 			}
 			const wasBusy = svc.paneBusy !== undefined;

@@ -562,7 +562,9 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				const owner = await cars?.book.sessionOf(request.secret);
 				if (typeof owner === "string") throw new Error(owner);
 				if (owner?.role !== "main" || !owner.workspace || request.workspace !== undefined) throw new Error("Only a registered main may retry its own tower; do not name a workspace");
-				t.runs.retry(owner.workspace, { by: "main", session: owner.session });
+				const turn = request.turn;
+				if (typeof turn !== "string" || !/^[0-9a-f-]{36}$/.test(turn) || !await guiHost?.dialogs().hub.localRetry(owner.session, turn)) throw new Error("No verified local retry from this main's turn");
+				t.runs.retry(owner.workspace, { by: "main", session: owner.session, turn });
 				return { workspace: owner.workspace };
 			});
 			case "tower-retry": return workspace ? answer(async (t) => (t.runs.retry(workspace), {})) : Promise.resolve({ ok: false, error: "tower-retry needs a workspace" });

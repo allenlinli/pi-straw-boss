@@ -1,6 +1,6 @@
-/** The marker and optional crash flag a tower run writes before the event body (`eventText` in runmode.ts); the GUI and head recap read them back. The head's brief opens with its own `BRIEF_MARK` and is not an event. */
+/** The marker and optional crash or return flag a tower run writes before the event body (`eventText` in runmode.ts); the GUI and head recap read them back. The head's brief opens with its own `BRIEF_MARK` and is not an event. */
 export const BOSS_MARK = "[the boss writes to you from the GUI or /boss tower; this is an instruction]";
-export const CRASH_FLAG = "[possibly handled by a run that crashed: check before acting]", BRIEF_MARK = "[brief from the sb server]";
+export const CRASH_FLAG = "[possibly handled by a run that crashed: check before acting]", RETURNED_FLAG = "[a run took this before you and ended without acting on it or a handoff note: check what was done, then handle it]", BRIEF_MARK = "[brief from the sb server]";
 export const eventIdMark = (id: string) => ` [event id: ${id}]`;
 /** Read only the first line. Old session entries have no suffix. */
 export const eventMarker = (line = "") => line.replace(/ \[event id: [0-9a-f]{16}\]$/, "");

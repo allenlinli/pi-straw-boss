@@ -252,8 +252,12 @@ interface Active {
 	steeredIdle?: boolean;
 	/** The outcome the run gets when it is gone, if it is not `done`/`crashed` by its own course. */
 	pending?: Outcome;
+	/** The run's own `tower_done` kept its note, which covers what it took; a `done` the server made (the boss left the run) covers nothing. */
+	noted?: true;
 	/** Why the server ended the run, said in the notice of its end (the sender left the roster, lost `dispatch`). */
 	why?: string;
+	/** An ally run the server ended because its sender left the team or lost `dispatch`: its messages leave the inbox as they always did, never offered to a run at another level. */
+	revoked?: true;
 	/** An ally run claimed at `dispatch` was seen with its device short of it at the last tick: the next tick that sees it too ends the run. */
 	lowSeen?: boolean;
 	terminating?: number;
@@ -361,6 +365,8 @@ export interface RunsOptions {
 	unforwarded?: (run: string, workspace: string) => Promise<{ id: string; from: { id: string; name?: string }; short: string } | undefined>;
 	/** The `tower_done` guard of a local run's car slips: the refusal for a slip the run took that no integrator took from it and its sender was not told about (runevents.ts `unforwardedSlip`). */
 	unforwardedSlip?: (run: string, workspace: string) => Promise<string | undefined>;
+	/** An intercom event settled only by what names it (a car slip, a waits-on call; runevents.ts `namedOnly`): the boss's being in the run does not settle it. Absent: none is. */
+	namedOnly?: (e: QueuedEvent) => boolean;
 	/** Told of the ends and refusals above; absent on a computer that tells nobody. */
 	towerHealth?: (workspace: string, run: string, state: "held" | "recovered") => Promise<void>;
 	signal?: (s: RunSignal) => void | Promise<boolean | undefined>;
@@ -439,6 +445,8 @@ export function createRuns(o: RunsOptions) {
 	/** Whether a run of that id is held and has not ended. */
 	const liveRun = (id: string) => Boolean(byRun.get(id) && !byRun.get(id)!.ended);
 	const headRun = (a: Active) => a.rec.kind === "local" && isHeadSvc(a.svc);
+	/** The boss was in the run at some time (a conversation, a hand run, their words or their wake): what it took was told to them there. A server restart forgets a presence its record does not keep. */
+	const bossWasIn = (a: Active) => a.bossSince !== undefined || a.rec.conversation !== undefined || a.rec.bossIn !== undefined || a.rec.hand === true;
 	/** Runs start headless now (`towerRuns.headless`); a run keeps the way it started. */
 	const headlessOn = () => Boolean(o.kids?.on());
 
@@ -1073,7 +1081,10 @@ export function createRuns(o: RunsOptions) {
 		const ally = a.rec.kind === "ally";
 		if (ally && a.rec.device && (outcome === "done" || outcome === "crashed" || outcome === "timeout" || outcome === "quit")) try { o.allyEnded?.({ run: a.rec.id, workspace: ws, device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}), outcome, asks: itemsOf(a, true).flatMap((i) => (!i.local && i.awaitsReply ? [i.awaitsReply] : [])) }); } catch (cause) { error("run-receipt", (cause as Error).message); }
 		const mine = ally ? [] : readQueue(slot, ws), taken = mine.filter((e) => e.taken?.run === a.rec.id);
-		const failed = outcome === "crashed" || outcome === "timeout";
+		const failed = outcome === "crashed" || outcome === "timeout", acted = new Set(a.rec.acted ?? []), own = outcome === "done" && a.noted === true && !keepTaken;
+		// An intercom event the run took goes back for the next run unless the run settled it (the lost slip of 2026-11-29, docs/how-it-works.md, Limits): it acted on it (`acted`, never handed to another run, whatever the end),
+		// its own tower_done note covers it, or the boss was in the run and so was told it there (a car slip or a waits-on call excepted: only what names it settles one). Any other event goes back only after a failed run, as before.
+		const back = (e: QueuedEvent) => (e.kind === "intercom" ? !acted.has(e.id) && !own && (failed || outcome === "herdr-restart" || keepTaken || !bossWasIn(a) || o.namedOnly?.(e) === true) : failed || outcome === "herdr-restart" || keepTaken);
 		// The device keeps its run until its messages are handed back: a run begun meanwhile would take them again (A6).
 		if (ally) await finishAlly(a, outcome, failed, keepTaken).finally(() => void (a.rec.device && svc.allies.get(a.rec.device) === a && svc.allies.delete(a.rec.device)));
 		for (const e of taken) {
@@ -1081,11 +1092,11 @@ export function createRuns(o: RunsOptions) {
 				// The head's ledger (the watch's keys alone, RV5-F001): a notice a head run took to a good end is told; one it was quit, crashed or stopped with is not (AW-D20).
 				if (outcome === "done" && !keepTaken && e.kind === "notice" && e.messageId && e.messageId.startsWith(WATCH_KEY) && isHeadSvc(svc)) addTold(slot, e.messageId);
 				// A stale event goes with the run that held it, whatever its end (AW-D21).
-				if (e.drop) removeEvent(slot, ws, e);
-				else if (!failed && outcome !== "herdr-restart" && !keepTaken) removeEvent(slot, ws, e);
+				const flag = failed ? "crash" : "returned";
+				if (e.drop || !back(e)) removeEvent(slot, ws, e);
 				else if (outcome === "herdr-restart" || keepTaken) updateEvent(slot, ws, { ...withoutTaken(e), flag: "crash" });
-				else if ((e.crashes ?? 0) + 1 >= 2) (parkEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }), noticeOf(svc, { id: `parked-${e.id}`, level: "warning", kind: "late", text: `An event was parked after two runs crashed with it: ${e.kind} ${e.from?.name ?? e.from?.id ?? ""}`.trim() }));
-				else updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" });
+				else if ((e.crashes ?? 0) + 1 >= 2) (parkEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag }), noticeOf(svc, { id: `parked-${e.id}`, level: "warning", kind: "late", text: `An event was parked after two runs ${failed ? "crashed with it" : "ended without acting on it"}: ${e.kind} ${e.from?.name ?? e.from?.id ?? ""}`.trim() }));
+				else updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag });
 			} catch (cause) { error("run-events", (cause as Error).message); }
 		}
 		// A stale event offered to this run and never taken goes with it too.
@@ -1145,9 +1156,12 @@ export function createRuns(o: RunsOptions) {
 			// The panes of the device's siblings move up in the order, and the branch of the last one is drawn.
 			await markAllies(svc);
 		}
+		// A message the run acted on, or that its own tower_done covers, leaves the inbox whatever the end, and so do the messages of a sender whose run was ended for leaving the team or losing `dispatch`; one the run ended
+		// without acting on (a quit) stays for the next run, as after a crash (the lost slip of 2026-11-29).
+		const acted = new Set(a.rec.acted ?? []), own = outcome === "done" && a.noted === true && !keepTaken;
 		for (const id of a.rec.events) {
 			try {
-				if (!failed && outcome !== "herdr-restart" && !keepTaken) {
+				if (acted.has(id) || own || a.revoked) {
 					await handBack(id, identity);
 					poison.delete(id);
 				} else if (outcome === "herdr-restart" || keepTaken) continue;
@@ -1157,7 +1171,7 @@ export function createRuns(o: RunsOptions) {
 					if (n >= 2) {
 						await handBack(id, identity);
 						poison.delete(id);
-						noticeOf(svc, { id: `parked-${id}`, level: "warning", kind: "late", text: `A message from ${a.rec.device ?? "a device"} was dropped after two ally runs crashed with it` });
+						noticeOf(svc, { id: `parked-${id}`, level: "warning", kind: "late", text: `A message from ${a.rec.device ?? "a device"} was dropped after two ally runs ${failed ? "crashed with it" : "ended without acting on it"}` });
 					}
 				}
 			} catch (cause) { error("run-events", (cause as Error).message); }
@@ -1248,7 +1262,7 @@ export function createRuns(o: RunsOptions) {
 				if (!a.token) continue;
 				if (a.rec.kind === "ally" && !standingOf(a)) {
 					log.line("ally-ended", { workspace: a.rec.workspace, run: a.rec.id, why: "the sender left the roster" });
-					a.why = "the sender left the team";
+					(a.why = "the sender left the team"), (a.revoked = true);
 					terminate(a, "quit");
 					continue;
 				}
@@ -1257,7 +1271,7 @@ export function createRuns(o: RunsOptions) {
 				const low = a.rec.kind === "ally" && a.rec.level === "dispatch" && o.ally?.known?.(a.rec.team ?? "") !== false && standingOf(a)?.level !== "dispatch";
 				if (low && a.lowSeen) {
 					log.line("ally-ended", { workspace: a.rec.workspace, run: a.rec.id, why: "the sender lost dispatch" });
-					a.why = "the sender lost dispatch";
+					(a.why = "the sender lost dispatch"), (a.revoked = true);
 					terminate(a, "quit");
 					continue;
 				}
@@ -1516,6 +1530,13 @@ export function createRuns(o: RunsOptions) {
 		if (event.kind === "boss") bossTurn(a);
 		return { ok: true as const };
 	}
+	/** What a tool call of the run settled (runevents.ts `settles`), kept on its record: its end hands none of it to another run, and a later server knows it too. Only an event the run took counts. */
+	function acted(token: unknown, ids: readonly string[]) {
+		const a = of(token), fresh = a && !a.ended ? ids.filter((id) => a.rec.events.includes(id) && !a.rec.acted?.includes(id)) : [];
+		if (!a || !fresh.length) return;
+		a.rec.acted = [...(a.rec.acted ?? []), ...fresh];
+		try { writeRun(slot, a.rec); } catch (cause) { error("run-record", (cause as Error).message); }
+	}
 	/** `tower_done`: refused while events are outstanding; otherwise the note is kept, the digest lines it showed are cleared, and the run is told to leave. */
 	async function done(req: Record<string, unknown>) {
 		const a = of(req.token);
@@ -1538,6 +1559,7 @@ export function createRuns(o: RunsOptions) {
 		addNote(slot, a.rec.workspace, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note });
 		if (a.rec.kind === "local") await a.svc.ref.clearDigest(a.digestKeys).catch(() => {});
 		if (wake !== undefined) schedule(a.svc, now() + wake * 60_000, iso(now()));
+		a.noted = true;
 		a.closing = now();
 		if (a.rec.kind === "local") a.svc.state = "closing";
 		a.commands.length = 0;
@@ -1665,8 +1687,8 @@ export function createRuns(o: RunsOptions) {
 		const svc: Svc = { ref, recovery, holdReported: !!recovery, state: due === undefined ? "standing" : "held", crashes: [], notices: [], allies: new Map(), allyCrashes: new Map() };
 		if (due !== undefined) noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryText(due), retryAt: due });
 		services.set(ref.workspace, svc);
-		const ws = ref.workspace, live = new Set<string>();
-		for (const rec of listRuns(slot, ws).filter((r) => !r.outcome)) {
+		const ws = ref.workspace, live = new Set<string>(), records = listRuns(slot, ws);
+		for (const rec of records.filter((r) => !r.outcome)) {
 			// A headless run was the last server's child: it drained or died with it, and nothing reconnects (its claim is refused). Its events follow the crash flag rule below.
 			if (rec.headless) {
 				try { writeRun(slot, { ...rec, outcome: "quit", endedAt: iso(now()), detail: "the sb server that started it went away" }); } catch (cause) { error("run-record", (cause as Error).message); }
@@ -1686,9 +1708,9 @@ export function createRuns(o: RunsOptions) {
 			live.add(rec.id);
 		}
 		if (live.size || due !== undefined) ensureWatcher();
-		// Events a dead run held (the server was down when it ended): handled as a crash.
+		// Events a dead run held (the server was down when it ended): handled as a crash, but for those its record says it acted on, which go: no run is handed one twice.
 		for (const e of readQueue(slot, ws)) if (e.taken && !live.has(e.taken.run)) {
-			try { updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }); } catch (cause) { error("run-events", (cause as Error).message); }
+			try { records.find((r) => r.id === e.taken!.run)?.acted?.includes(e.id) ? removeEvent(slot, ws, e) : updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }); } catch (cause) { error("run-events", (cause as Error).message); }
 		}
 		const timer = readTimer(slot, ws);
 		if (timer) schedule(svc, timer.at, timer.asked);
@@ -1774,7 +1796,7 @@ export function createRuns(o: RunsOptions) {
 		},
 		/** Messages wait in the link inbox for the tower identity: the service of that identity starts ally runs for them. */
 		pokeAllies: (identity: string) => { for (const s of services.values()) if (s.ref.record().id === identity) pokeAlly(s); },
-		claim, trust, paneRole, poll, taken, done, present, release: releaseRun,
+		claim, trust, paneRole, poll, taken, acted, done, present, release: releaseRun,
 		/** Writes the tokens of the service's ally panes again (the tower's publish, with its own `sb_order` as the key). */
 		markAllies: (workspace: string, towerKey?: string | null) => { const s = services.get(workspace); return s ? markAllies(s, towerKey) : Promise.resolve(); },
 		/** The run behind a token, or undefined. */
@@ -1783,7 +1805,7 @@ export function createRuns(o: RunsOptions) {
 			if (a && !a.ended && a.rec.kind === "ally") {
 				// A sender that left the roster ends the run now, not at the next tick; the level is the lower of the claimed one and the device's now.
 				const standing = standingOf(a);
-				if (!standing) (a.why ??= "the sender left the team", terminate(a, "quit"));
+				if (!standing) (a.why ??= "the sender left the team", (a.revoked = true), terminate(a, "quit"));
 				return { id: a.rec.id, workspace: a.rec.workspace, kind: "ally", ...(standing ? { level: standing.level } : { gone: true as const }), ...(a.rec.device ? { device: a.rec.device } : {}), ...(a.rec.deviceLabel ? { deviceLabel: a.rec.deviceLabel } : {}), ...(a.rec.deviceShort ? { deviceShort: a.rec.deviceShort } : {}), ...(a.rec.team ? { team: a.rec.team } : {}), ...(a.rec.teamName ? { teamName: a.rec.teamName } : {}), pane: a.rec.pane, ...(a.headless ? { headless: true as const } : {}), asks: itemsOf(a, true).flatMap((i) => (i.awaitsReply ? [i.awaitsReply] : [])) };
 			}
 			return a && !a.ended ? { id: a.rec.id, workspace: a.rec.workspace, kind: headRun(a) ? "head" : a.rec.kind, ...(a.rec.level ? { level: a.rec.level } : {}), ...(a.rec.device ? { device: a.rec.device } : {}), ...(a.rec.deviceLabel ? { deviceLabel: a.rec.deviceLabel } : {}), ...(a.rec.team ? { team: a.rec.team } : {}), pane: a.rec.pane, ...(a.headless ? { headless: true as const } : {}), asks: itemsOf(a, true).flatMap((i) => (i.awaitsReply ? [i.awaitsReply] : [])) } : undefined;

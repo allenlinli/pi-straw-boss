@@ -54,10 +54,10 @@ export interface QueuedEvent {
 	messageId?: string;
 	/** The run that has it in its session; it stays here until that run ends well, so a crash can give it back. */
 	taken?: { run: string; at: string };
-	/** Runs that crashed or timed out holding it: two park it. */
+	/** Runs that ended holding it unsettled (crashed, timed out, or ended without acting on it; runs.ts `finish`): two park it. */
 	crashes?: number;
-	/** `crash` once a run that had it died: the next brief says so. */
-	flag?: "crash";
+	/** `crash` once a run that had it died, `returned` once a run that took it ended without acting on it or a note: the next brief says so. */
+	flag?: "crash" | "returned";
 	/** A boss event that is a press of a wait card: the comms draw it as the boss's button, not as typed words (docs/specs/2026-11-07-wait-cards.md). */
 	press?: true;
 	/** A boss event the standing pane's own prompt posted: the boss wrote it at this tower's pane (the GUI's composer and another pi name none), so the run may show him a wait card there (runmode.ts, `boss_wait_ask`). */

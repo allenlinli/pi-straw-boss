@@ -51,7 +51,7 @@ import { type ConversationInfo, sessionsRoot } from "./bossconv.ts";
 import { addExpect, clearExpect, lastNote, listRuns, readExpects, readNotes, readTimer } from "./towerrunstore.ts";
 import { runTool, type ServerTools } from "./runtools.ts";
 import { LEDGER_KEY } from "./ledgersweep.ts";
-import { runEvents, unforwardedSlip, unforwardedWait } from "./runevents.ts";
+import { namedOnly, returnFlags, runEvents, unforwardedSlip, unforwardedWait } from "./runevents.ts";
 import { allyReceipts } from "./linkreceipts.ts";
 import type { LinkWaits } from "./linkwaits.ts";
 import { localeOf } from "../towerprompt/messages.ts";
@@ -354,7 +354,7 @@ export function createTowers(o: TowersOptions): Towers {
 			const lines = await digest.peek(ws).catch(() => []), note = lastNote(slot, ws, "local"), timer = readTimer(slot, ws), book = unreadOf(readBook(slot.dir, now()), ws);
 			const counts: Record<string, number> = {};
 			for (const e of events) counts[e.kind] = (counts[e.kind] ?? 0) + 1;
-			const crashed = events.filter((e) => e.flag === "crash"), oldest = events.map((e) => now() - Date.parse(e.at)).filter(Number.isFinite).sort((a, b) => b - a)[0];
+			const oldest = events.map((e) => now() - Date.parse(e.at)).filter(Number.isFinite).sort((a, b) => b - a)[0];
 			const at = new Date(woken);
 			// The boss's standing instructions and decisions and the open waits (towermemory.ts): a local brief only, never an ally's. An expired wait is shown once.
 			const kept = readMemory(slot, ws, now()), section = memorySection(kept.memory, now(), kept.problem);
@@ -365,7 +365,7 @@ export function createTowers(o: TowersOptions): Towers {
 				memory: section.text, mains: mains.rows, dead: deadWatch.rows(ws).map((r) => rowLine(r, now())), obligations: [...mains.opened, ...(o.asks?.openOf(ws) ?? []).map((a) => `an ask for the main ${a.forName} is open (sent ${ageOf(now() - a.at)} ago): its answer goes to that main, not to you`), ...readExpects(slot, ws, now()).map((e) => `waiting for a reply from ${e.name} (asked ${ageOf(now() - e.at)} ago): ${e.first}`), ...(timer && timer.at <= now() ? ["your wakeAfter follow-up is due"] : [])], digest: lines.map((x) => x.line), book: book.map((e) => entryLine(e, now())),
 				...(note ? { note: { text: note.note, age: ageOf(now() - Date.parse(note.at)) } } : {}),
 				flags: [
-					...(crashed.length ? [`${crashed.length} event${crashed.length > 1 ? "s were" : " was"} possibly handled by a run that crashed: check before acting.`] : []),
+					...returnFlags(events),
 					...(oldest !== undefined && oldest > 10 * 60_000 ? [`The oldest event waiting is ${ageOf(oldest)} old.`] : []), ...heldFlag(slot.stateDir, now()),
 				],
 				tools: localTools(localeOf(o.env, slot.stateDir)),
@@ -403,7 +403,7 @@ export function createTowers(o: TowersOptions): Towers {
 		const rows = notes.map((n) => `- ${ageOf(now() - Date.parse(n.at))} ago${spoke(n.run) ? ` (the boss spoke in this run ${ageOf(now() - Date.parse(spoke(n.run)!))} ago, so what they said is in that run's session, not in yours)` : ""}: that run's own handoff note, not the boss's words: «${phrase(n.note.split("\n")[0], 340).replace(/[«»]/g, "")}»`);
 		return { line, since: rows };
 	};
-	const runs: Runs = createRuns({ slot, run, sleep, now, log, sessions: sessionsRoot(o.env), enabled: o.enabled, max: () => readTowerRuns(slot.stateDir).max, retryLoadLimit: () => readTowerRuns(slot.stateDir).retryLoadPerCore, trustDir: trustDir(slot.stateDir), model: () => towerModel(slot.stateDir), headModel: () => headModel(slot.stateDir), ...(allyPort ? { ally: allyPort } : {}), unforwarded: async (run, ws) => unforwardedWait(slot, ws, run, await o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), (event, facts) => log.line(event, facts)), unforwardedSlip: async (run, ws) => unforwardedSlip(slot, ws, run, { live: await o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), startedAt: o.startedAt, log: (event, facts) => log.line(event, facts) }),
+	const runs: Runs = createRuns({ slot, run, sleep, now, log, sessions: sessionsRoot(o.env), enabled: o.enabled, max: () => readTowerRuns(slot.stateDir).max, retryLoadLimit: () => readTowerRuns(slot.stateDir).retryLoadPerCore, trustDir: trustDir(slot.stateDir), model: () => towerModel(slot.stateDir), headModel: () => headModel(slot.stateDir), ...(allyPort ? { ally: allyPort } : {}), unforwarded: async (run, ws) => unforwardedWait(slot, ws, run, await o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), (event, facts) => log.line(event, facts)), unforwardedSlip: async (run, ws) => unforwardedSlip(slot, ws, run, { live: await o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), startedAt: o.startedAt, log: (event, facts) => log.line(event, facts) }), namedOnly,
 		kids: createKids({ port: { on: () => readTowerRuns(slot.stateDir).headless, pi: () => resolvePi(o.env, readTowerRuns(slot.stateDir).pi), env: o.env, herdr: slot.herdr, dir: (ws) => towerDir(slot, ws), ...o.kidsPort }, log, now }),
 		towerHealth: async (ws, runId, state) => {
 			const l = services.get(ws), h = headLive(), key = `tower-health:${runId}:${state}`;
@@ -1348,15 +1348,17 @@ export function createTowers(o: TowersOptions): Towers {
 						return autoAnswer(on, o.auto.bossAuto(on, { ...(event ? { event } : {}), ...(typed ? { typed } : {}) }, { session: who.id }));
 					},
 				} satisfies HeadPort);
-				return await headTool(head, name, args, { ...(typeof request.toolCallId === "string" ? { toolCallId: request.toolCallId } : {}), ...(typeof request.turn === "string" ? { turn: request.turn } : {}) });
+				const done = await headTool(head, name, args, { ...(typeof request.toolCallId === "string" ? { toolCallId: request.toolCallId } : {}), ...(typeof request.turn === "string" ? { turn: request.turn } : {}) });
+				return (runs.acted(request.token, ev.settles(name, args, request.turn, done.details)), done);
 			}
 			const done = await runTool(host, who.kind, name, args, typeof request.toolCallId === "string" ? { toolCallId: request.toolCallId } : {});
 			// What a tower did in the turn the head's message started is noted on the head's ask (headasks.ts `noteToolCall`).
 			if (who.kind === "local" && isAct(name) && typeof request.turn === "string") noteToolCall(slot, now(), ws, readQueue(slot, ws).find((e) => e.id === request.turn), { name, args, details: done.details });
-			// The ask a run answered is spent on the asking computer: a report of a main the run opened must not name it again.
-			if (who.kind === "local" && name === "tower_reply" && typeof (done.details as { to?: unknown })?.to === "string") ev.replied((done.details as { to: string }).to);
+			// What the call settled of the events the run took (a reply also answers its target's waits-on calls): the run's end hands none of it to another run (runevents.ts `settles`, runs.ts `finish`).
+			runs.acted(request.token, ev.settles(name, args, request.turn, done.details));
 			// An ask the run escalated is the wait router's to answer (BMWR-F006): the run's end sends no receipt for it.
 			if (peer && name === "ally_escalate" && typeof (done.details as { ask?: unknown })?.ask === "string") answered.add(who.id, (done.details as { ask: string }).ask);
+			// The ask a run answered is spent on the asking computer: a report of a main the run opened must not name it again.
 			if (peer && name === "tower_send" && typeof args.inReplyTo === "string") try { answered.add(who.id, args.inReplyTo); dropAsk(slot, ws, peer.device, args.inReplyTo, now()); } catch (cause) { error("ally-route", (cause as Error).message); }
 			return done;
 		} catch (cause) {

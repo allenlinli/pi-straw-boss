@@ -430,7 +430,8 @@ test("a run idle with nothing pending and no tower_done gets one steer, then is 
 	// The watcher notices the exit at one of its ticks (real I/O on a timer): a process that the machine starved for seconds needs more than the default five.
 	await until(() => readRun(world.slot, "wA", id)?.outcome === "quit", "the outcome", 20_000);
 	assert.equal(readNotes(world.slot, "wA").at(-1)!.note, "(ended without a note)");
-	assert.deepEqual(readQueue(world.slot, "wA"), [], "it handled its events: nothing returns");
+	// Taking an event is no handling of it (the lost slip of 2026-11-29, tests/run-requeue.test.ts): one the run did not act on, with no note of its own, goes back for the next run.
+	assert.deepEqual(readQueue(world.slot, "wA").map((e) => [e.text, e.taken, e.flag]), [["quick", undefined, "returned"]]);
 });
 
 test("the computer slept: a clock step longer than `lost` between two watcher ticks does not end a live run as lost, since no run could poll in it; a run that is silent in steps shorter than that still is", async () => {

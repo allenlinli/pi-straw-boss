@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { BOSS_MARK, BRIEF_MARK, CRASH_FLAG, cleanLabel, eventIdMark } from "./eventmarks.ts";
+import { BOSS_MARK, BRIEF_MARK, CRASH_FLAG, cleanLabel, eventIdMark, RETURNED_FLAG } from "./eventmarks.ts";
 import { panes, type Place, TOWER_LABEL, tabs, workspaces } from "./herdr.ts";
 import { createHereMark } from "./heremark.ts";
 import { every } from "./lanface.ts";
@@ -90,7 +90,7 @@ const text = (v: unknown) => (typeof v === "string" ? v : "");
 export function eventText(e: Pick<Event, "id" | "kind" | "text" | "flag" | "from">): string {
 	// Ally runs already get the verified header (device, team, and the ask it carries) before the peer's text.
 	if (e.kind === "link") return e.text;
-	const tail = `${eventIdMark(e.id)}${e.flag === "crash" ? `\n${CRASH_FLAG}` : ""}\n${e.text}`;
+	const tail = `${eventIdMark(e.id)}${e.flag === "crash" ? `\n${CRASH_FLAG}` : e.flag === "returned" ? `\n${RETURNED_FLAG}` : ""}\n${e.text}`;
 	if (e.kind === "boss") return `${BOSS_MARK}${tail}`;
 	if (e.kind === "notice") return `[notice from the sb server]${tail}`;
 	if (e.kind === "timer") return `[your wakeAfter follow-up is due]${tail}`;

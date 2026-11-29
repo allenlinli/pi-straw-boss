@@ -41,6 +41,8 @@ export interface RunRecord {
 	outcome?: Outcome;
 	/** The ids of the events the run took. */
 	events: string[];
+	/** The ones of them it acted on (runevents.ts `settles`): its end, whatever it was, hands none of them to another run. */
+	acted?: string[];
 	/** An ally run: the ids of the inbox messages it was given at its start (at most 5); a message that comes later waits for the next run. */
 	admitted?: string[];
 	/** Claimed once: a second claim for the same run is refused (a server restart's reconnect is the one exception). */

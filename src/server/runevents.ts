@@ -13,6 +13,12 @@ import { type QueuedEvent, readQueue } from "./towerstore.ts";
 
 const phrase = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
 export interface RunEventsDeps { slot: Slot; ws: string; who: RunWho; label: string; read(): Promise<{ sessions: Session[]; ps: Pane[] }> }
+/**
+ * The tools whose success in the turn an event started counts as acting on that event (the run's extension sends the event that started the turn with every call, runmode.ts `turnStarter`): a send or a reply, a main opened, closed
+ * or revived, a call to another tower, an escalation, a request a teammate's box ran, a write to the tower's memory. Reading the board, the memory, a list, or a file is no act.
+ */
+const ACTS = new Set(["tower_send", "tower_reply", "boss_open_main", "boss_close_main", "call_tower", "ally_escalate"]);
+const acting = (name: string, args: Record<string, unknown>) => ACTS.has(name) || (name === "tower_memory" && args.op !== "read") || (name === "boss_revive_main" && args.action === "revive") || (name === "link_request" && args.phase === "run");
 /** A main's `call_tower` that waits on a teammate device (docs/specs/2026-11-21-box-mac-waits.md §2.1), as its header says. */
 export interface WaitEvent { id: string; from: { id: string; name?: string }; short: string; owner: string; what: string }
 
@@ -41,8 +47,21 @@ const slipCallOf = (e: { id: string; from?: { id: string; name?: string }; text:
 	return slips.length ? { id: e.id, from: e.from, app: slips[0]!.app, tickets: slips.flatMap((s) => s.tickets), heads: slips.map((s) => s.head), body: body.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trimEnd()).join("\n").trim() } : undefined;
 };
 
+/** A car slip or a waits-on call: settled only by what names it, as the tower_done guards count it (below), never by another act in its turn or a plain reply to its sender. */
+export const namedOnly = (e: Pick<QueuedEvent, "id" | "from" | "text">): boolean => slipCallOf(e) !== undefined || waitOf(e) !== undefined;
+/** The brief's lines for events that come back to a run: the ones a run that crashed may have handled, and the ones a run took and ended without acting on (runs.ts `finish`). */
+export function returnFlags(events: readonly Pick<QueuedEvent, "flag">[]): string[] {
+	const n = (flag: string) => events.filter((e) => e.flag === flag).length, crashed = n("crash"), returned = n("returned");
+	return [
+		...(crashed ? [`${crashed} event${crashed > 1 ? "s were" : " was"} possibly handled by a run that crashed: check before acting.`] : []),
+		...(returned ? [`${returned} event${returned > 1 ? "s" : ""} came back from a run that ended without acting on ${returned > 1 ? "them" : "it"} or a handoff note: check what was done, then handle ${returned > 1 ? "them" : "it"}.`] : []),
+	];
+}
+
 export function runEvents(d: RunEventsDeps) {
 	const taken = () => readQueue(d.slot, d.ws).filter((e) => e.taken?.run === d.who.id && e.kind === "intercom" && e.from);
+	/** A `tower_reply` to a raiser answers its waits-on events in this run: the guard lets the run end. A car slip is settled by a reply that names it (runtools.ts `slip`), one at a time (FWD-F004). */
+	const replied = (to: string) => taken().flatMap((e) => (e.from?.id === to && waitOf(e) ? [e.id] : [])).forEach((id) => markHandled(d.who.id, id));
 	/**
 	 * The sessions that sent this run a `call_tower` expecting an answer, among the events the run took: the header is the sender's own words, so each is checked against the broker and Herdr's pane token before it binds anything.
 	 * An asker may be a main of any workspace on this computer; that is the only way a main outside this workspace becomes a target.
@@ -75,8 +94,24 @@ export function runEvents(d: RunEventsDeps) {
 		},
 		/** The waits-on calls this run took: `tower_send` names one by id and takes device, owner, what, and the raiser from it. */
 		waitEvents: (): WaitEvent[] => taken().map(waitOf).filter((e) => e !== undefined),
-		/** A `tower_reply` to a raiser answers its waits-on events in this run: the guard lets the run end. A car slip is settled by a reply that names it (runtools.ts `slip`), one at a time (FWD-F004). */
-		replied: (to: string) => taken().flatMap((e) => (e.from?.id === to && waitOf(e) ? [e.id] : [])).forEach((id) => markHandled(d.who.id, id)),
+		replied,
+		/**
+		 * The events a tool call that succeeded settled, among the ones this run took: the run keeps them on its record (runs.ts `acted`), and its end hands none of them to another run, whatever the end. An act in the turn an event
+		 * started settles that event, and a `tower_reply` what its target sent; a car slip and a waits-on call are settled only as the tower_done guards count them: a forward its target confirmed (an older copy of that slip with it),
+		 * a reply that names the slip, `waitsOn.event`, a reply to the raiser. An ally run's events are its device's messages, which only an act in their own turn settles.
+		 */
+		settles: (name: string, args: Record<string, unknown>, turn: unknown, details: unknown): string[] => {
+			const to = name === "tower_reply" ? (details as { to?: unknown } | undefined)?.to : undefined;
+			if (typeof to === "string") replied(to);
+			if (d.who.kind === "ally") return typeof turn === "string" && acting(name, args) ? [turn] : [];
+			const took = taken(), run = d.who.id, sent = (id: string) => delivered.get(run)?.has(id) === true;
+			return took.flatMap((e, i) => {
+				const slip = slipCallOf(e);
+				if (slip) return sent(e.id) || handled.get(run)?.has(e.id) || took.slice(i + 1).some((x) => sent(x.id) && x.from?.id === e.from?.id && slipCallOf(x)?.body === slip.body) ? [e.id] : [];
+				if (waitOf(e)) return handled.get(run)?.has(e.id) ? [e.id] : [];
+				return (turn === e.id && acting(name, args)) || (to !== undefined && to === e.from?.id) ? [e.id] : [];
+			});
+		},
 	};
 }
 

@@ -91,7 +91,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 				throw new Error(`sb's subagent host runs in simple mode: role \`${agent}\` is defined as a persistent specialist, which it does not run. Launch it with a bare subagent and the role's instructions in the task, or use another role.`);
 			const input = params as Record<string, unknown>, key = launch ? "task" : "message";
 			const block = typeof input.item === "string" && (launch || resume) ? checkBlock(input.item, ctx.sessionManager) : undefined;
-			const result = await tool.execute(id, block ? { ...params, [key]: input[key] ? `${input[key]}\n\n${block}` : block } : params, signal, onUpdate, ctx);
+			const result = await tool.execute(id, block ? { ...input, [key]: input[key] ? `${input[key]}\n\n${block}` : block } : params, signal, onUpdate, ctx);
 			if (!list || !modelCatalog || result.isError) return result;
 			return { ...result, content: [...result.content, { type: "text", text: modelCatalog }] };
 		};

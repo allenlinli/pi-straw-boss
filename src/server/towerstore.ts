@@ -215,8 +215,8 @@ export function addTold(slot: Slot, key: string): void {
 }
 /** The events that wait (taken ones too), the parked ones apart. */
 export const queueLength = (slot: Slot, workspace: string): number => readQueue(slot, workspace).length;
-/** Per queue folder, what this process knows of it: the newest sequence number and the count, so an append reads the folder once, not at every event. */
-const known = new Map<string, { top: number; count: number }>();
+/** Per queue folder, what this process knows of it: the newest sequence number, the count of rows, and the parked ones its last drop counted, so an append reads the folder once, not at every event. */
+const known = new Map<string, { top: number; count: number; parked?: number }>();
 const look = (dir: string) => {
 	const found = known.get(dir);
 	if (found && statSync(dir, { throwIfNoEntry: false })) return found;
@@ -226,13 +226,14 @@ const look = (dir: string) => {
 		count++;
 		top = Math.max(top, Number.isFinite(seqOf(name)) ? seqOf(name) : -1);
 	}
-	const fresh = { top, count };
+	const fresh: { top: number; count: number; parked?: number } = { top, count };
 	known.set(dir, fresh);
 	return fresh;
 };
 /**
  * Queues one event: the sequence number is the service's next one (or past the newest file still there, since a reopened tower's service starts again at 0 beside a kept queue),
- * the file is flushed before the call returns, and the service record carries the next number. A queue past `max` events drops its oldest. Returns the event as written.
+ * the file is flushed before the call returns, and the service record carries the next number. A queue past `max` waiting events drops its oldest waiting ones: a parked row is no part of the cap and is kept for Deliver again
+ * until the 24-hour purge (MIDRUN4-F011). Returns the event as written.
  */
 export function appendEvent(slot: Slot, service: ServiceRecord, event: Omit<QueuedEvent, "seq" | "id">, max = MAX_QUEUE): QueuedEvent {
 	const dir = queueDir(slot, service.workspace);
@@ -245,9 +246,10 @@ export function appendEvent(slot: Slot, service: ServiceRecord, event: Omit<Queu
 	writeDurable(join(dir, nameOf(written)), written);
 	state.top = seq;
 	state.count++;
-	for (const name of state.count > max ? readdirSync(dir).filter((n) => n.endsWith(".json")).sort().slice(0, state.count - max) : []) {
-		rmSync(join(dir, name), { force: true });
-		state.count--;
+	if (state.count - (state.parked ?? 0) > max) {
+		const rows = rowsIn(dir), waiting = rows.filter(([, e]) => !e.parked);
+		for (const [name] of waiting.slice(0, Math.max(0, waiting.length - max))) (rmSync(join(dir, name), { force: true }), state.count--);
+		state.parked = rows.length - waiting.length;
 	}
 	service.seq = seq + 1;
 	writeDurable(join(towerDir(slot, service.workspace), SERVICE), service);

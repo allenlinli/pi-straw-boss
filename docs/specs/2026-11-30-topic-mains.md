@@ -1,0 +1,127 @@
+# One main per topic: topic identity, the topic gate, and owed replies
+
+Status: built on `feat/topic-mains` (base 0.120.0, `03a7330f`), not released; ships as 0.122.0. Step 1 of the boss's design 「sb：用主題管理 main，主題之間經由塔台溝通」 (2026-11-29): items 1 (topic identity), 2 (the tool-layer gate and the hand-off to the tower) and 4 (owed replies).
+
+## Why
+
+A long-lived main kept taking new topics, and its context piled up: one coordinator held sb, anchorloop, ttt, evals and bridge work in one session (153 MB, many compactions) and missed a reply it owed. sb only had a soft line in `prompts/planning.md` §5 ("Another project: use `call_tower` with its `workspace` to open a main there"), split by project rather than topic, and nothing enforced it. The boss's direction: manage mains by **topic**, and let topics talk **through the tower**; fix it in the process, not by a one-off cleanup.
+
+## Decisions
+
+- **The tower decides topics** (the boss, relayed 2026-11-29: "the tower decides topics. It sets a main's topic when it opens or routes to it, and only the tower may widen one, at a main's request or when it routes new work. The boss and `boss_open_main` callers may propose a topic, but the tower records it."). sb records a topic as the tower's (`by: "tower"`) only through the tower's own tools: `boss_open_main` and the new `tower_topic`. Anything else is a proposal or a derivation, flagged on the board until the tower records one.
+- **A main narrows, never widens.** `boss_topic` lets a main reword its name or scope and drop repos; a repo it does not already have is refused with the `call_tower` args that ask the tower to widen it.
+- **The gate refuses, it does not warn** (the boss chose 「照做，先做第一步」 over 「把關先只提醒、不拒絕」).
+- **A new `why: route`** for `call_tower`, rather than `blocked`: a `blocked` main waits on someone; a `route` call hands work away and goes on. It wakes a tower run at once (as `blocked` does), and the sb server adds a notice naming the main whose topic covers the route's repo, or saying none does.
+- **The gate applies to a main only**, never to a tower, a train, an integrator (kind `integrator`) or a member, which keep their rules. A main opened for a teammate's device (kind `worker`) is a main and is gated like one.
+
+## Data model
+
+One file per main: `<state>/topics/<session id>.json`, in the state folder (beside `board/`), written atomically, mode 0600:
+
+```json
+{ "v": 1, "session": "01a21d65-…", "name": "sb tower and releases", "scope": "pi-straw-boss: tower, server, releases",
+  "repos": ["/Users/weihung/projects/pi-straw-boss"], "by": "tower", "at": 1795800000000, "tower": "sb-tower-w15X", "why": "opened for a route from main ttt" }
+```
+
+| Field | Rule |
+|---|---|
+| `name` | 1 to 40 characters, no control or format characters (the board's `checkText`). |
+| `scope` | 1 to 160 characters, one line. |
+| `repos` | 1 to 8 entries. An absolute path (`~` expands), a bare repository name (`pi-straw-boss`), or a name with an app folder (`moldplan-center/apps/fe2`). |
+| `by` | `tower` (recorded by a tower), `proposed` (`boss_promote`'s `topic`), or `derived` (sb's migration). Only `tower` is settled; the board and the tower's views flag the other two as provisional. |
+| `tower`, `why` | Who recorded it and why (a tower's record only). |
+| `narrowed` | When the main last narrowed or reworded it (`boss_topic`). |
+
+**Repository identity.** A path resolves to its checkout with `checkoutOf` (`src/procs/worktree.ts`), and a linked worktree to the main checkout its `gitdir` points into (`<repo>/.git/worktrees/<name>` gives `<repo>`), so `~/.herdr/worktrees/pi-straw-boss/feat-x` and `~/projects/pi-straw-boss` are one repository. An entry covers a path when both resolve to the same repository and the path is inside the entry's folder (the repository root covers the whole repository; an app folder covers itself). A bare name covers a repository of that folder name; `name/sub` its app folder. A path in no git checkout (`/tmp/x`) is no repository: the gate does not judge it.
+
+**Defaults and migration.** A main with no file gets one derived once (`by: "derived"`, written with an exclusive create so it never replaces the tower's): its name is the session's name (else `main of <tab>`), its scope says it was derived, and its repos are the repository of its folder plus those its open todos already target (each anchor's paths and `metadata.cwd`). So a main from before 0.122.0 keeps every repository it is working in, and the board flags its topic provisional until the tower records one. `boss_open_main` without `topic` records the tower's default: the tab label as the name and the repository of the folder the main opens in.
+
+## Who sets it
+
+| Who | How | `by` |
+|---|---|---|
+| A tower opening a main | `boss_open_main` `topic: {name, scope, repos}` (or the default above), written after the new main joined and before the handoff, which names it | `tower` |
+| A tower routing work or asked to widen | `tower_topic {main, name?, scope?, repos?, why}`: sets, confirms, or widens a main of its workspace | `tower` |
+| A session promoting itself | `boss_promote` `topic` (optional): a proposal; a tower's record is never replaced by one | `proposed` |
+| The main itself | `boss_topic {name?, scope?, repos?}`: rewording or narrowing only | unchanged |
+| sb | the migration above, once | `derived` |
+
+## Where the topic shows
+
+- `board_read`: each local row of a main carries `topic` (`name`, `scope`, `repos` by folder name, `provisional` when not the tower's), and `owed` (below). Never in a remote turn.
+- The tower run's brief: each main's line names its topic, `[provisional]` when it is one, and `owes N replies`.
+- `tower_list`: each tab's `topic`.
+- The main's own handoff from `boss_open_main`: `Topic: <name>: <scope> (repos …)`.
+
+## The gate: where it hooks in
+
+| Gated call | Hook | Read-only that passes | Override field |
+|---|---|---|---|
+| A writing `subagent` launch: any role but the read-only ones, a bare launch included | sb's subagent host (`src/host/surface.ts`) asks the main's extension over the event bus (`straw-boss:topic-gate`) in the tool's `execute`, after pi validated the call and after `session.ts` promoted a member that launches; the main's answer is a refusal or none. The host adds the optional `topicOverride` parameter and strips it before Maestro sees the call. | `scout`, `reviewer`, `adversarial-reviewer`, `visual-tester`, and a role whose name says scout, research or review | `topicOverride` |
+| A worktree or branch: `git worktree add`, `git branch <new>`, `git checkout -b`/`-B`, `git switch -c`/`-C`, `herdr worktree create` | `bash` `tool_call` in the main (sb has no worktree helper: its host refuses Maestro's `worktree` and says to run `git worktree add`). The repository is the one git runs in (`-C`, a `cd` before it, else the session's folder), not the new worktree's path. | every other git command, every read | `# sb-topic-override: <the boss's words>` as a comment in the command |
+| A todo whose anchor or `metadata.cwd` targets another repository: `create` (one or a batch), an `update` that sets an anchor, and an `import` or flow append (the tasks `after` adds) | pi-todo-ledger's change guard `sb-topic` (`todo:guard`, v1, `imports: true`), registered from sb's side on the ledger's own event; beside rpiv-todo, the `tool_call` of `todo` (it stands down once the ledger is known, as the train guard does). The gate does not live in the ledger package. | reads (`list`, `get`), updates that set no anchor | `metadata.topicOverride` |
+
+A path in an anchor is a word that starts with `/` or `~/`, or follows `cd`, `-C`, `--prefix`, `--cwd` or `--dir`; a relative path is the main's own folder. Only paths inside a git checkout count.
+
+**Override.** The field must hold at least 4 characters that appear verbatim (whitespace folded) in one of the boss's own messages on the main's branch (a `user` message): the main cannot invent the boss's words. A call with an empty field, or words not found, is refused with that reason. A pass is logged as one line of `<state>/topics/overrides.jsonl` (`at`, `session`, `name`, `tool`, `repo`, `quote`) and told in the main's pane.
+
+**What the gate never touches:** towers (resident and runs), trains, integrators, members, subagents (they load no gate), `subagent_resume` (it continues a child the gate already passed), reads and status commands.
+
+## Refusal texts
+
+The three refusals share one form (`<what>` and `<field>` vary):
+
+```
+sb: outside this main's topic. Topic «sb tower and releases» covers pi-straw-boss; this <worker subagent | worktree | branch | todo> works in ttt (/Users/weihung/projects/ttt), so sb refused it.
+Hand it to the tower, which routes it to the main of that topic or opens one:
+call_tower {"why":"route","route":"/Users/weihung/projects/ttt","reply":false,"message":"<the work, with the boss's words verbatim>"}
+Only the tower widens a topic: to take ttt into yours, say so in that message. If the boss said to do it here, repeat the call with <field> holding his words verbatim.
+```
+
+A bad override: `sb: the topicOverride words are not in any of the boss's messages in this session; quote him verbatim, or route the work with call_tower (why route).` A provisional topic says so in the first line (`Topic «…» (provisional: derived by sb)`), so the main knows the tower can record it.
+
+## The route
+
+`call_tower` takes `why: "route"` and `route` (the repository or app path the work is in; required with `route`, refused with any other `why`). The header carries `why=route route=<path>`. In the sb server, the tower gate (`src/server/towergate.ts`) queues a route call as it queues a `blocked` one, and first posts an sb notice to the run (`src/server/topicroute.ts`): the live mains of the workspace whose topic covers the path (`main X (session …), topic «…»: hand it there with tower_reply`), or, with none, `no main's topic covers <repo>: open one with boss_open_main and topic {name, scope, repos: ["<path>"]}`, and, when the sender's own topic covers it (a widen request), says so. The run decides: it routes with `tower_reply`, widens with `tower_topic`, or opens with `boss_open_main`. A resident tower (`towerRuns` off) gets the call with no notice and reads the topics in `board_read` and `tower_list`.
+
+## Owed replies
+
+**What is owed.** sb reads the main's own branch (pure, no store of its own: it survives `/reload`, a restore, and a compaction that keeps the entries): each pi-intercom message (`custom_message` `intercom_message`) that arrived for the main and
+
+- is an intercom `ask` (`details.message.expectsReply`), or
+- carries sb's header with `reply=expected` (a tower's forward or handoff that expects a reply, any message marked `reply`).
+
+**What clears it.** A later successful call of the main on the same branch:
+
+- `intercom` `reply` or `send` whose result names it (`details.replyTo`), or `send`/`ask` to its sender (by id, an id prefix of 8 or more, or name);
+- for an item whose header says `role=tower`: any successful `call_tower`, which is how a main answers a tower;
+- a later message from the asker that supersedes or retries it (`supersedes`, `retryOf`);
+- 24 hours after it arrived.
+
+pi-intercom 0.19.0 tells no extension when an asker cancels an ask (its `message_control` stays inside the extension), so an ask cancelled that way stays owed until it is answered or lapses; this is a contract gap for pi-intercom, recorded here, not worked around.
+
+**The reminder.** At `before_agent_start` (the start of the main's next turn), sb adds one message for the items that were owed when an earlier turn ended (an item with an assistant message after it on the branch): who asked, when, and the first 120 characters of what. One message per turn at most, so an item is reminded at most once per turn for its life; an item that arrived for this turn is not reminded in it. The message is not shown in the pane (`display: false`), as the tower digest is not.
+
+**On the board.** At each turn end the main writes `<state>/owed/<session id>.json` (`{ v, session, items: [{ from, at, text }] }`, removed when nothing is owed and at quit); `board_read` shows `owed` on the main's row and the tower brief `owes N replies`.
+
+## Prompts
+
+- `planning.md` §5: "Another project: use `call_tower` …" becomes a sentence naming the gate (outside your topic, sb refuses the worker, worktree or todo; `call_tower` `why: route` hands it to the tower). `planhint.ts` sends §5 on an insert, so the planhint tests run on it.
+- `main.md`: one line on the topic (what it is, `boss_topic` narrows, the tower widens, owed replies are reminded).
+- `tower-run.md` and `tower.md`: route by topic, record topics with `boss_open_main` `topic` and `tower_topic`; widen only at a main's request or when routing new work.
+
+## Out of scope (later steps of the design)
+
+- Item 3: topics talk only through the tower (no direct main-to-main dispatch, cross-topic dependencies through `blocked`/`shared` recorded on both sides). `call_peer` and intercom between mains stay as they are.
+- Item 5: `boss_split` (handing todos, branches, worktrees, monitors, owed replies and running children to a new main) and closing a finished topic beyond `boss_wrap`.
+- Item 6: rotation metrics (compactions, overrides, owed reminders) and their thresholds.
+- Gating subagents of another host (pi-herdr-agents): the gate is in sb's own host, the default.
+- Matching work to a topic by its words: the gate compares repositories and app folders only.
+
+## Tests
+
+- `tests/topic.test.ts`: the store, the repository identity (a linked worktree is its repository), coverage, the derivation, the migration of a main without a topic (provisional, flagged on the board), `boss_topic` narrowing and its refused widening, `tower_topic`.
+- `tests/topic-gate.test.ts`: each refusal (worker subagent, worktree, branch, todo on both the ledger and the `tool_call` path) with its `call_tower` args; read-only roles, reads and status commands pass; an override with the boss's words passes and is logged, one without them is refused; towers, trains, integrators and members are not gated.
+- `tests/topic-host.test.ts`: through sb's real subagent host and Maestro engine (`createHost`), a worker launch outside the topic is refused before Maestro, a scout passes, and `topicOverride` is stripped.
+- `tests/topic-route.test.ts`: a `route` call through a real tower intake (`server-world.ts`) wakes a run with the notice naming the matching main, or saying none matches; `boss_open_main` with `topic` records it for the opened main and names it in the handoff.
+- `tests/owed.test.ts`: an ask is owed, reminded once at the next turn, shown on the board, and cleared by the reply; a tower's `reply=expected` item cleared by `call_tower`; 24 h lapse; no reminder for the turn's own message.

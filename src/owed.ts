@@ -23,7 +23,7 @@ export interface OwedScan { open: Map<string, Owed & { seq: number }>; last: num
 const idOf = (e: unknown) => (isObject(e) && typeof e.id === "string" ? e.id : undefined);
 
 /**
- * The owed items of a branch. An item clears when, after it, the branch has: pi-intercom's record of a send or reply to its sender (`intercom_sent`, by `replyTo` or by target), an `intercom` result that answered it
+ * The owed items of a branch. An item clears when, after it, the branch has: pi-intercom's record of a send or reply to its sender (`intercom_sent`: its `replyTo` only, and without one an sb message of its target, never a native ask), an `intercom` result that answered it
  * (`details.replyTo`), for a tower's item a successful `call_tower` to that tower (`details.towerId`), or a later message from its asker that supersedes or retries it; a reply to one sender never clears another's
  * (F011). Past `OWED_MS` it lapses. `prior` is the last scan of the same branch: when the branch still holds what it read, only the entries after it are read; else the whole branch is read again.
  */
@@ -49,7 +49,9 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 		}
 		if (e.type === "custom" && e.customType === "intercom_sent" && isObject(e.data)) {
 			const reply = isObject(e.data.message) ? str(e.data.message.replyTo) : undefined, to = str(e.data.to);
-			clear((o) => o.id === reply || (to !== undefined && names(to, o.from)));
+			// A reply names the one it answers and clears that one only; a send with none answers an sb message of its target, never a native ask, which pi-intercom answers by its id (review F011).
+			if (reply !== undefined) open.delete(reply);
+			else if (to !== undefined) clear((o) => !o.native && names(to, o.from));
 			continue;
 		}
 		const m = e.type === "message" && isObject(e.message) ? e.message : undefined;

@@ -33,10 +33,15 @@ test("an ask, and a message whose header says reply=expected, are owed; a plain 
 	assert.match(reminder(later, NOW)!, /^sb: you owe a reply to message that asked for one:\n- integ v3 \(integ-v3\), 1 min ago: «is MP-1 ready\?» \(message m1\): answer with intercom reply \(replyTo: "m1"\)\nAnswer each now/);
 });
 
-test("a reply clears it (pi-intercom's record by replyTo or by its sender, or an intercom result that names it); a tower's item clears with a call_tower to that tower; a superseded ask, and one past 24 h, are gone", () => {
+test("a reply clears it (pi-intercom's record by replyTo, an sb message by a send to its sender, or an intercom result that names it); a tower's item clears with a call_tower to that tower; a superseded ask, and one past 24 h, are gone", () => {
 	const ask = incoming("m1", INTEG, "ready?", { expectsReply: true });
 	assert.deepEqual(owedOf([ask, assistant(), sent("someone", "m1")], "main-1", NOW), []);
-	assert.deepEqual(owedOf([ask, assistant(), sent("integ v3")], "main-1", NOW), []);
+	// F011 (P2): a send with no replyTo does not answer a native ask; a replyTo answers that one ask only, not the sender's other.
+	assert.equal(owedOf([ask, assistant(), sent("integ v3")], "main-1", NOW).length, 1, "a send to the asker is no reply to its ask");
+	const second = incoming("m1c", INTEG, "and MP-2?", { expectsReply: true });
+	assert.deepEqual(owedOf([ask, second, assistant(), sent("integ v3", "m1")], "main-1", NOW).map((o) => o.id), ["m1c"], "the reply to the first leaves the second");
+	const peer = stamp({ from: { name: "integ v3", id: INTEG.id, role: "main" }, kind: "call_peer", scope: "peer", to: [{ name: "main", id: "main-1", role: "main" }], reply: true }, "look at this?");
+	assert.deepEqual(owedOf([incoming("p1", INTEG, peer), assistant(), sent("integ v3")], "main-1", NOW), [], "a send to its sender answers an sb message");
 	assert.deepEqual(owedOf([ask, result("intercom", { replyTo: "m1" })], "main-1", NOW), []);
 	assert.equal(owedOf([ask, result("intercom", { replyTo: "m1" }, true)], "main-1", NOW).length, 1, "a failed reply answers nothing");
 	assert.equal(owedOf([sent("integ v3", "m1"), ask], "main-1", NOW).length, 1, "a send before the ask answers nothing");

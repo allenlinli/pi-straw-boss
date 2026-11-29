@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, u
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { appendEvent, bindDir, parkEvent, removeEvent, unparkEvent, deleteService, HEAD_KEY, headDir, KEEP_MS, listServices, MAX_QUEUE, purgeAll, purgeQueues, putLedger, queueLength, readLedger, readQueue, readService, type ServiceRecord, towerDir, unbindDir, writeService } from "../src/server/towerstore.ts";
+import { appendEvent, bindDir, parkEvent, removeEvent, unparkEvent, updateEvent, deleteService, HEAD_KEY, headDir, KEEP_MS, listServices, MAX_QUEUE, purgeAll, purgeQueues, putLedger, queueLength, readLedger, readQueue, readService, type ServiceRecord, towerDir, unbindDir, writeService } from "../src/server/towerstore.ts";
 import type { Slot } from "../src/server/record.ts";
 
 const slotIn = () => ({ dir: mkdtempSync(join(tmpdir(), "psb-tq-")) }) as Slot;
@@ -188,6 +188,20 @@ test("MIDRUN-F002 (I1): a row an earlier build parked in queue/parked/ is read a
 	assert.deepEqual(readdirSync(parked).filter((n) => n.includes(other.id)), [], "the old file goes after the new row is written");
 	removeEvent(slot, "wA", written);
 	assert.deepEqual([...readQueue(slot, "wA"), ...readQueue(slot, "wA", true)].map((e) => e.id), [other.id], "the hidden old copy goes with its row, and does not come back as parked");
+});
+
+test("MIDRUN6-F011b: the cap drops neither a row a run holds nor one Deliver again put back: Deliver again on a full queue, then a new event, leave both", () => {
+	const slot = slotIn(), svc = service();
+	const held = appendEvent(slot, svc, event(0), 2);
+	updateEvent(slot, "wA", { ...held, taken: { run: "r1", at: new Date().toISOString() } });
+	parkEvent(slot, "wA", appendEvent(slot, svc, event(1), 2));
+	appendEvent(slot, svc, event(2), 2);
+	unparkEvent(slot, "wA", readQueue(slot, "wA", true)[0]!, 2);
+	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [0, 1], "the run still holds 0; 2 goes for the row put back");
+	appendEvent(slot, svc, event(3), 2);
+	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [0, 1, 3], "a new event drops neither: the queue holds more than the cap until one of them goes");
+	appendEvent(slot, svc, event(4), 2);
+	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [0, 1, 4], "an event nobody holds still goes, the oldest first");
 });
 
 test("MIDRUN5-F011: Deliver again holds the waiting cap: the oldest other waiting rows go, never the row put back, and no parked row", () => {

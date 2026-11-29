@@ -58,6 +58,8 @@ export interface QueuedEvent {
 	crashes?: number;
 	/** Parked (two returns, or a call still under way past the grace): it is offered to no run; Deliver again clears it in the same row (docs/specs/2026-11-29-tower-delivery.md). */
 	parked?: true;
+	/** Put back by Deliver again: the boss asked for it, so the queue's cap never drops it (MIDRUN6-F011b). */
+	again?: true;
 	/** `crash` once a run that had it died, `returned` once a run that took it ended without acting on it or a note: the next brief says so. */
 	flag?: "crash" | "returned";
 	/** A boss event that is a press of a wait card: the comms draw it as the boss's button, not as typed words (docs/specs/2026-11-07-wait-cards.md). */
@@ -196,10 +198,10 @@ export function parkEvent(slot: Slot, workspace: string, event: QueuedEvent): vo
 	writeDurable(join(queueDir(slot, workspace), nameOf(event)), { ...rest, parked: true });
 	dropLegacy(slot, workspace, event);
 }
-/** Puts a parked event back in the queue (Deliver again): one rewrite of its row, so a crash leaves it parked or queued, never neither. It waits again, so the waiting cap holds for it as for an append (MIDRUN5-F011). */
+/** Puts a parked event back in the queue (Deliver again): one rewrite of its row, so a crash leaves it parked or queued, never neither. It waits again, and the waiting cap holds as for an append (MIDRUN5-F011). */
 export function unparkEvent(slot: Slot, workspace: string, event: QueuedEvent, max = MAX_QUEUE): void {
 	const { taken: _taken, crashes: _crashes, parked: _parked, ...rest } = event;
-	writeDurable(join(queueDir(slot, workspace), nameOf(event)), rest);
+	writeDurable(join(queueDir(slot, workspace), nameOf(event)), { ...rest, again: true });
 	dropLegacy(slot, workspace, event);
 	capWaiting(queueDir(slot, workspace), max, nameOf(event));
 }
@@ -231,11 +233,11 @@ const look = (dir: string) => {
 	known.set(dir, fresh);
 	return fresh;
 };
-/** The waiting cap: past `max` waiting rows the oldest go, never `keep` (the row just queued or put back) and never a parked one (MIDRUN4-F011, MIDRUN5-F011); the folder is read again, and what this process knows follows. */
+/** The waiting cap: past `max` waiting rows the oldest go, never `keep` (the row just queued or put back), a parked row, one a run holds, or one Deliver again put back; with only those left the queue holds more until one goes (MIDRUN6-F011b). */
 const capWaiting = (dir: string, max: number, keep: string) => {
-	const rows = rowsIn(dir), state = look(dir), others = rows.filter(([name, e]) => !e.parked && name !== keep), over = others.slice(0, Math.max(0, others.length + 1 - max));
+	const rows = rowsIn(dir), state = look(dir), waiting = rows.filter(([, e]) => !e.parked), over = waiting.filter(([name, e]) => name !== keep && !e.taken && !e.again).slice(0, Math.max(0, waiting.length - max));
 	for (const [name] of over) rmSync(join(dir, name), { force: true });
-	(state.count = rows.length - over.length), (state.parked = rows.length - others.length - 1);
+	(state.count = rows.length - over.length), (state.parked = rows.length - waiting.length);
 };
 /**
  * Queues one event: the sequence number is the service's next one (or past the newest file still there, since a reopened tower's service starts again at 0 beside a kept queue),

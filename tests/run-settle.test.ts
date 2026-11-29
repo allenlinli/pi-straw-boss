@@ -434,3 +434,35 @@ test("F006: what a tower_done's note covers is in the note's own row: a restart 
 	assert.equal(await outcomeOf(run.id), "done");
 	assert.deepEqual(queued(), []);
 });
+
+test("F009: an ally run's send that answers while the run's end closes its pane still settles its message: the device's next run is not given it", async () => {
+	const close = deferred();
+	let closing = "", closed = false;
+	const runFor = r.world.herdr.runFor.bind(r.world.herdr);
+	r.world.herdr.runFor = (self) => {
+		const base = runFor(self);
+		return async (args) => {
+			if (args[0] === "pane" && args[1] === "close" && closing && args[2] === closing) (closed = true, await close.p);
+			return base(args);
+		};
+	};
+	const s = await started();
+	r.world.ally.add("x1", DEV, "is the build green?");
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	const run = await claimed(s, 1);
+	closing = r.world.pis.get(run.id)!.pane;
+	const link = deferred();
+	let entered = 0;
+	r.world.linkAnswers.set("send", async () => (entered++, await link.p, { ok: true, text: "Sent to the device.", details: {} }));
+	const send = run.tool("tower_send", { device: DEV, message: "green" }, "x1");
+	await until(() => entered > 0, "the send to be under way");
+	const leaving = ask(s, { cmd: "run-release", token: run.token, reason: "new" });
+	await until(() => closed, "the end to be closing the pane");
+	link.open();
+	assert.equal((await send).ok, true);
+	assert.deepEqual(readRun(r.world.slot, "wA", run.id)!.acted, ["x1"], "the ack is kept while the pane closes");
+	close.open();
+	assert.equal((await leaving).ok, true);
+	await until(() => r.world.ally.takenIds.includes("x1"), "the settled message handed back");
+	assert.equal(r.runIds().length, 1);
+});

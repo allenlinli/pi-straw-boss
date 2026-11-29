@@ -1122,6 +1122,8 @@ export function createRuns(o: RunsOptions) {
 		if (a.token) byToken.delete(a.token);
 		byRun.delete(a.rec.id);
 		const exitedUnclaimed = a.headless && !a.rec.claimed && o.kids!.gone(a.rec.id);
+		// A call under way keeps the run findable by its id from here, before the first wait (an ally run's pane close): what it settles then is kept (`acted`), not lost between the token and `hold` (MIDRUN-F009).
+		if (a.calls) heldRuns.set(a.rec.id, a);
 		if (a.headless) (o.kids!.kill(a.rec.id), o.kids!.forget(a.rec.id));
 		for (const [dialogId, run] of confirms) if (run === a.rec.id) confirms.delete(dialogId);
 		slots = Math.max(0, slots - 1);

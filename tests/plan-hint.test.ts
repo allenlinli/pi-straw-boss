@@ -85,7 +85,8 @@ test("a create during existing work carries §5 once per boss input, independent
 		assert.equal(w.todo(create, [running]), undefined, "the todo created by this call does not count");
 		const block = w.todo(create, [running, plain(2)])?.[0];
 		assert.ok(block?.includes("boss_rename"));
-		assert.ok(block?.includes("sb refuses its worker, worktree, or todo; send it with `call_tower` `why: route`"), "§5 names the topic gate"); // docs/specs/2026-11-30-topic-mains.md
+		assert.ok(block?.includes("once the tower records your topic, sb refuses its worker, worktree, or todo; while it is provisional, sb lets them through and tells you to ask the tower to confirm"), "§5 names the topic gate as it is"); // docs/specs/2026-11-30-topic-mains.md
+		assert.ok(block?.includes("`call_tower` `why: route`"), "and how to send the work");
 		assert.ok(Buffer.byteLength(block!) <= 1200);
 		w.input("extension");
 		assert.equal(w.todo(create, [running, plain(2), plain(3)]), undefined);

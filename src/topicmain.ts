@@ -8,7 +8,7 @@ import { deriveTopic, narrowTopic, pathsIn, readTopic, revOf, type Topic, TopicC
 // or narrow it, and a promotion's proposal. Only the tower widens one (topictower.ts).
 
 export const BOSS_TOPIC_DESCRIPTION =
-	"Your topic: the name, one-line scope, and repos or app folders sb holds this main to; sb refuses workers, worktrees and todos outside it. No arguments shows it. name or scope rewords it; repos narrows it to entries it already covers. " +
+	"Your topic: the name, one-line scope, and repos or app folders sb holds this main to. Once the tower records it, sb refuses workers, worktrees and todos outside it; while it is provisional, sb lets them through and tells you to ask the tower to confirm. No arguments shows it. name or scope rewords it; repos narrows it to entries it already covers. " +
 	"Only the tower widens a topic: for work outside it, call_tower why route.";
 /** The three parts of a topic; their limits (40, 160, 8 entries) are the code's to check and word (topic.ts). */
 export const topicParameter = () => Type.Object({

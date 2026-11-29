@@ -106,7 +106,8 @@ test("the main plans from planning.md: graph, todos with owners and blockedBy, s
 	// 2026-11-23 (lite main): the graph is no longer a gate and the cap is main.md's: 670/699 to the measured 502/626.
 	// 2026-11-24 (capacity, measured): 502/626 to 528/652: parallel up to the capacity budget, serialize only on a real dependency, `points` in the todo metadata.
 	// Standalone checkpoint criteria and SHA-bound evidence: measured +44 words in both modes.
-	for (const off of [false, true]) assert.ok(words(strip(plan, off)) <= (off ? 639 : 727), `planning.md has ${words(strip(plan, off))} words with integration ${off ? "off" : "on"} including the worker brief`);
+	// One main per topic, review round 4 (docs/specs/2026-11-30-topic-mains.md; measured): §5 says when sb refuses (once the tower records the topic) and what it does while the topic is provisional: 639/727 to 660/750.
+	for (const off of [false, true]) assert.ok(words(strip(plan, off)) <= (off ? 660 : 750), `planning.md has ${words(strip(plan, off))} words with integration ${off ? "off" : "on"} including the worker brief`);
 });
 
 // D18 and D19 (docs/specs/2026-10-26-sb-backend.md, Decisions): coordination goes through the tower, and a main calls it at three points only. main.md goes from 332 to about 425 words for that rule; the "who owns it" clause of `blocked` takes it to about 445.

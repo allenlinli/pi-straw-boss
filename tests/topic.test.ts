@@ -93,6 +93,7 @@ test("migration: a main with no topic keeps working; sb derives a provisional to
 	const board = (await a.tool("board_read", { scope: "local" })).details as { local: { main: string; topic?: { name: string; repos: string[]; provisional?: string } }[] };
 	assert.deepEqual(board.local.find((x) => x.main === "sb main")?.topic, { name: "sb main", scope: t.scope, repos: ["pi-straw-boss"], provisional: "derived" });
 	assert.ok(a.active?.includes("boss_topic"), "boss_topic is active for a main");
+	assert.match(a.tools.get("boss_topic")!.description, /Once the tower records it, sb refuses workers, worktrees and todos outside it; while it is provisional, sb lets them through and tells you to ask the tower to confirm\./, "the description says when sb refuses");
 	assert.match(textOf(await a.tool("boss_topic", {})), /Your topic: «sb main» \(pi-straw-boss\) \[provisional: derived\].*call_tower why route/);
 });
 

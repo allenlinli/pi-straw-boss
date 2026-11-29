@@ -46,10 +46,10 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// The snoozable stale reminder (docs/specs/2026-11-28-stale-snooze.md; measured): board_set's `snooze` ({why, for?, watch?, todo?}, no descriptions: sb's notice says how) and a clause naming it (+206): trimmed 8,182 to 8,388 and all 12,232 to 12,438.
 	// Prompt trim (measured): 8,388 to 7,185 and 12,438 to 10,154, with the same tool set.
 	// One main per topic (docs/specs/2026-11-30-topic-mains.md; measured): call_tower's `route` (its why and the path, +240) and boss_promote's proposed `topic` (+207): trimmed 7,185 to 7,631; boss_topic (489) is new and
-	// kept out of the trimmed set as the other new ones are: all 10,154 to 11,089.
+	// kept out of the trimmed set as the other new ones are: all 10,154 to 11,089. Review round 4 (measured): boss_topic says when sb refuses and what it does while the topic is provisional (+65): all 11,089 to 11,154.
 	assert.ok(trimmed <= 7_631, `the trimmed tools hold ${trimmed} characters`);
 	const all = tools.reduce((n, t) => n + size(t), 0);
-	assert.ok(all <= 11_089, `all of sb's tools hold ${all} characters`);
+	assert.ok(all <= 11_154, `all of sb's tools hold ${all} characters`);
 });
 
 test("the trimmed descriptions keep the sentences that carry a rule: board_set's privacy line, call_tower's three points, boss_wait_ask over ask_user_question", async () => {

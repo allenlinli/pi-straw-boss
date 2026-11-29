@@ -53,7 +53,7 @@ Brief workers in English: goal, required behavior, context, reasons with their c
 
 ## 5. When the boss adds work mid-plan
 
-- Inside your topic: add a todo here and quote the boss verbatim in `description`. Outside it: sb refuses its worker, worktree, or todo; send it with `call_tower` `why: route`.
+- Inside your topic: add a todo here and quote the boss verbatim in `description`. Outside it: once the tower records your topic, sb refuses its worker, worktree, or todo; while it is provisional, sb lets them through and tells you to ask the tower to confirm. Send outside work with `call_tower` `why: route`.
 - Finish your current step at a safe boundary, then take the insert first. Leave displaced work pending with a note; do not delete it.
 - Keep dispatched workers running. Stop or redirect one only for shared files or if the new request invalidates its brief. For shared files, set `blockedBy` and name the worktree in `description`.
 - Tell the boss in one line where the insert went; don't ask for confirmation. Use `boss_rename` if the tab's focus changes.

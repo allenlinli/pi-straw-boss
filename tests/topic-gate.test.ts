@@ -181,3 +181,19 @@ test("bash: the command a simple command runs, a subshell's folder, a shell stri
 	assert.deepEqual(at(`git -C ${r.ttt} branch -c main copy`), [["branch", r.ttt]], "a copy is a new branch");
 	assert.deepEqual(at(`cd ${r.ttt} && ./scripts/make-branch.sh z`), [], "a script is not read");
 });
+
+// F008: a todo is judged on its own, when an update moves it (its cwd, or an anchor read in its cwd), and with its own override.
+test("a todo update that moves its target is judged again, each task of a batch with its own override, and one that does not move is not", async () => {
+	const { a, r } = await sbMain();
+	a.transcript.push({ type: "custom", customType: "rpiv-todo-state", data: { nextId: 3, tasks: [{ id: 1, subject: "sb", status: "pending", anchor: "npm test", metadata: { cwd: r.wt } }, { id: 2, subject: "ttt (boss)", status: "pending", metadata: { cwd: r.ttt } }] } } as never);
+	assert.match((await todo(a, { action: "update", id: 1, metadata: { cwd: r.ttt } }))?.reason ?? "", /this todo works in ttt/, "its cwd moved");
+	assert.match((await todo(a, { action: "update", id: 1, anchor: "cd ../ttt && npm test", metadata: { cwd: join(r.root, "pi-straw-boss") } }))?.reason ?? "", /this todo works in ttt/, "an anchor read in its cwd");
+	assert.equal(await todo(a, { action: "update", id: 2, anchor: "npm test" }), undefined, "a todo whose targets did not move is not judged again");
+	boss(a, "ttt 的那一項就在這裡做");
+	const batch = await todo(a, { action: "create", tasks: [{ subject: "ttt", metadata: { cwd: r.ttt, topicOverride: "ttt 的那一項就在這裡做" } }, { subject: "evals", metadata: { cwd: r.ttt } }] });
+	assert.match(batch?.reason ?? "", /this todo works in ttt/, "the second task has no override of its own");
+	const reg = a.emitted.filter(([c]) => c === GUARD_EVENT).map(([, d]) => d as { check(c: LedgerChange): string | undefined; id: string }).find((g) => g.id === LEDGER_TOPIC_GUARD)!;
+	const moved = reg.check({ op: "update", params: { action: "update", id: 1, metadata: { cwd: r.ttt } }, before: [{ id: 1, anchor: "npm test", metadata: { cwd: r.wt } }], after: [{ id: 1, anchor: "npm test", metadata: { cwd: r.ttt } }], sessionId: "main-1", cwd: r.wt });
+	assert.match(moved ?? "", /this todo works in ttt/, "the ledger's change: before against after");
+	assert.equal(reg.check({ op: "update", params: { action: "update", id: 2, status: "completed" }, before: [{ id: 2, metadata: { cwd: r.ttt } }], after: [{ id: 2, status: "completed", metadata: { cwd: r.ttt } }], sessionId: "main-1", cwd: r.wt }), undefined, "nothing moved");
+});

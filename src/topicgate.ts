@@ -5,6 +5,7 @@ import { lex } from "./procs/guard.ts";
 import { type Topic, pathsIn, placeOf, repoAt, targetName, topicCovers, topicsDir, topicView } from "./topic.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import type { Kit } from "./state.ts";
+import { snapshotOfBranch } from "./todo.ts";
 
 // The topic gate (docs/specs/2026-11-30-topic-mains.md, The gate): a main's writing subagent, a worktree or branch it creates, and a todo it creates whose anchor or cwd is in a repository outside its topic are
 // refused, with the call_tower args that hand the work to the tower. Read-only work passes; so does a call that quotes the boss's own words in its override field, which sb logs. Towers, trains, integrators and
@@ -93,18 +94,37 @@ export function createTargets(command: string, cwd: string, depth = 0): { what: 
 	return out;
 }
 
-/** The paths the todos a change adds or re-anchors name: a create's task or batch, an update that sets an anchor, and an import's (or a flow append's) tasks that `after` adds. */
-export function todoTargets(params: Json, cwd: string, change?: Pick<LedgerChange, "before" | "after">): { paths: string[]; override?: string } {
-	const tasks: Json[] = [];
-	if (params.action === "create") tasks.push(...(Array.isArray(params.tasks) ? params.tasks.filter(isObject) : [params]));
-	else if (params.action === "update" && typeof params.anchor === "string") tasks.push(params);
-	else if ((params.action === "import" || params.flow !== undefined) && change) {
-		const had = new Set(change.before.filter(isObject).map((t) => t.id));
-		tasks.push(...change.after.filter((t): t is Json => isObject(t) && !had.has(t.id)));
+/** The folders a task targets: its `metadata.cwd`, and the paths its anchor names, read in that folder (else the main's). */
+export function taskTargets(t: Json, cwd: string): string[] {
+	const meta = isObject(t.metadata) ? t.metadata : {}, at = typeof meta.cwd === "string" && meta.cwd ? resolve(cwd, expand(meta.cwd)) : undefined;
+	return [...new Set([...(typeof t.anchor === "string" ? pathsIn(t.anchor, at ?? cwd) : []), ...(at ? [at] : [])])];
+}
+const overrideOf = (t: Json) => (isObject(t.metadata) && typeof t.metadata.topicOverride === "string" ? t.metadata.topicOverride : undefined);
+/** An update applied to the task it changes, as the todo tools apply it: a new anchor replaces the old, and `metadata` merges key by key, a null dropping its key. */
+function updated(old: Json | undefined, params: Json): Json {
+	const meta: Json = { ...(old && isObject(old.metadata) ? old.metadata : {}) };
+	if (isObject(params.metadata)) for (const [k, v] of Object.entries(params.metadata)) v === null ? delete meta[k] : (meta[k] = v);
+	return { ...(old ?? {}), ...(typeof params.anchor === "string" ? { anchor: params.anchor } : {}), metadata: meta };
+}
+/**
+ * The todos a change points somewhere new, each on its own (F008): a task's targets that it did not have before, with its own override. With the ledger's change, every task of `after` against its `before` (a create,
+ * a batch, an update, an import's or a flow's tasks); without it, the call's own tasks, an update against the task as the branch has it (`known`). A todo whose targets did not move is not judged again.
+ */
+export function todoTargets(params: Json, cwd: string, change?: Pick<LedgerChange, "before" | "after">, known: readonly unknown[] = []): { paths: string[]; override?: string }[] {
+	const item = (now: Json, before: Json | undefined) => {
+		const had = new Set(before ? taskTargets(before, cwd) : []), paths = taskTargets(now, cwd).filter((p) => !had.has(p)), override = overrideOf(now);
+		return { paths, ...(override !== undefined ? { override } : {}) };
+	};
+	if (change && change.after.length) {
+		const was = new Map(change.before.filter(isObject).map((t) => [t.id, t] as const));
+		return change.after.filter(isObject).map((t) => item(t, was.get(t.id))).filter((i) => i.paths.length);
 	}
-	const overrides = tasks.map((t) => (isObject(t.metadata) && typeof t.metadata.topicOverride === "string" ? t.metadata.topicOverride : undefined)).filter((o): o is string => o !== undefined);
-	const paths = tasks.flatMap((t) => [...(typeof t.anchor === "string" ? pathsIn(t.anchor, cwd) : []), ...(isObject(t.metadata) && typeof t.metadata.cwd === "string" ? [resolve(cwd, expand(t.metadata.cwd))] : [])]);
-	return { paths, ...(overrides.length ? { override: overrides[0]! } : {}) };
+	if (params.action === "create") return (Array.isArray(params.tasks) ? params.tasks.filter(isObject) : [params]).map((t) => item(t, undefined)).filter((i) => i.paths.length);
+	if (params.action === "update" && (typeof params.anchor === "string" || isObject(params.metadata))) {
+		const old = known.filter(isObject).find((t) => t.id === params.id);
+		return [item(updated(old, params), old)].filter((i) => i.paths.length);
+	}
+	return [];
 }
 
 /** The boss's own words on the branch: the text of each `user` message, folded. */
@@ -180,9 +200,14 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 	});
 	// pi-todo-ledger's change guard, registered from sb's side on its own event (as the train guard is, trainguard.ts); beside rpiv-todo the tool_call below judges the call, until the ledger is known.
 	let ledger = false;
+	// Each todo on its own, with its own override: the first one refused is the answer (F008).
 	const todoRefusal = (params: Json, cwd: string, change?: LedgerChange) => {
-		const t = todoTargets(params, cwd, change);
-		return t.paths.length ? decide("todo", "todo", t.paths, t.override, cwd) : undefined;
+		const snap = change ? undefined : snapshotOfBranch(s.branch()), known = isObject(snap) && Array.isArray(snap.tasks) ? snap.tasks : [];
+		for (const t of todoTargets(params, cwd, change, known)) {
+			const refusal = decide("todo", "todo", t.paths, t.override, cwd);
+			if (refusal) return refusal;
+		}
+		return undefined;
 	};
 	const check = (change: LedgerChange) => {
 		ledger = true;

@@ -10,7 +10,7 @@ The main agent is your entry point: it plans the work, dispatches subagents, che
 
 - **One task, one tab.** For a new piece of work, open a new Herdr tab, start pi there, and give it the task as you would give any pi. When the work grows (several steps, dispatching subagents, or more than one app), that pi becomes the tab's main agent by itself. Type `/boss` in it to make it the main at once.
 - **You do not need to talk to the tower.** The tower coordinates the mains of a workspace and never asks you anything; `/boss tower <prompt>` is there for the rare time you want to tell it something. When a main is stuck on a decision only you can make, it reaches you as a question in that main's tab or as a wait card in the [browser view](/pi-straw-boss/docs/guide/browser-view/).
-- **Leave subagents and members alone.** The main that launched a subagent speaks for it and reports its result to you. Writing to a subagent directly bypasses the main that checks its work.
+- **Leave subagents and members alone.** The main that launched a subagent speaks for it and reports its result to you. If you spot a mistake while a child works, tell the main: it can use `subagent_steer` to correct that child's next step without restarting it. Once the run ends, the main uses `subagent_resume` instead.
 - **Answer from where you are.** Questions that agents wait on show in their own tab, in `/boss gui`, and in `/boss answer`. Answer each in one place; the others clear.
 
 ```mermaid

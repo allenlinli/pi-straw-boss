@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { writeFileSync } from "node:fs";
-import { readAsks } from "../src/server/headasks.ts";
+import { readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { openAsks, readAsks } from "../src/server/headasks.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
-import { readQueue, readService } from "../src/server/towerstore.ts";
+import { purgeQueues, readQueue, readService, towerDir } from "../src/server/towerstore.ts";
+import { fakeClock } from "./fake-clock.ts";
 import { type Running, until } from "./server-world.ts";
 import { type FakeKid, TowerWorld } from "./tower-world.ts";
 
@@ -229,6 +231,47 @@ test("MIDRUN6: the head's notice parked again goes under the ask it was parked u
 	assert.deepEqual(readQueue(world.slot, "wB").map((q) => q.text.split("\n")[0]), ["[parked notice from the head (no one was here when it came) · ask H1]"]);
 	assert.match(String((await park("another notice")).text), /^parked at Beta as ask H2/, "another notice: an ask of its own");
 	assert.deepEqual(open(), ["H1", "H2"]);
+});
+
+/** The head's run, claimed, with a parked notice to Beta as its tool (`supersedes` when given). The tower's clock is the test's, so the asks' 24 hours move only when the test moves them, and so is the runs', so no run idles out meanwhile. */
+const headParker = async () => {
+	const clock = (world.towerClock = fakeClock());
+	world.runClock = fakeClock();
+	const s = await started(), head = await world.expose!.head.ensure();
+	assert.equal((await ask(s, { cmd: "tower-event", workspace: head.workspace, text: "sweep", present: true })).ok, true);
+	const token = await claim(s, await kid());
+	const e = (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string };
+	await ask(s, { cmd: "run-taken", token, id: e.id });
+	const park = async (message: string, supersedes?: string) => String((await ask(s, { cmd: "run-tool", token, tool: "tower_send", args: { workspace: "Beta", message, reply: false, ...(supersedes ? { supersedes } : {}) } })).text);
+	const copies = () => readQueue(world.slot, "wB").map((q) => q.text.split("\n").slice(0, 2).join(" / "));
+	return { clock, park, copies };
+};
+
+test("MIDRUN7: a notice parked again with a supersedes it was not parked with is another notice: an ask and a copy of its own, the correction on the ask, and the first ask still carried by its copy", async () => {
+	const { park, copies, clock } = await headParker();
+	assert.match(await park("stop the deploy"), /^parked at Beta as ask H1/);
+	assert.match(await park("deploy after the train"), /^parked at Beta as ask H2/);
+	assert.match(await park("deploy after the train"), /^parked at Beta as ask H2/, "the same notice again: its ask");
+	assert.match(await park("deploy after the train", "H1"), /^parked at Beta as ask H3/, "the same text now correcting H1: not a retry of H2");
+	assert.equal(readAsks(world.slot, clock.now()).find((a) => a.id === "H3")?.supersedes, "H1");
+	assert.match(await park("deploy after the train", "H1"), /^parked at Beta as ask H3/, "the correction again: its ask");
+	assert.deepEqual(openAsks(world.slot, clock.now()).map((a) => a.id), ["H1", "H2", "H3"]);
+	const tag = "[parked notice from the head (no one was here when it came) · ask";
+	assert.deepEqual(copies(), [`${tag} H1] / stop the deploy`, `${tag} H2] / deploy after the train`, `${tag} H3] / deploy after the train`], "one copy per ask");
+});
+
+test("MIDRUN7: the same notice parked again in its 23rd hour keeps its ask open 24 hours from then, as its copy is kept", async () => {
+	const { park, copies, clock } = await headParker();
+	assert.match(await park("dirty worktree left"), /^parked at Beta as ask H1/);
+	// The copy's 24 hours are its file's age (towerstore.ts `purgeQueues`): this one is 23 hours old, as the ask is.
+	const dir = join(towerDir(world.slot, "wB"), "queue"), aged = (Date.now() - 23 * 3_600_000) / 1000;
+	for (const f of readdirSync(dir).filter((f) => f.endsWith(".json"))) utimesSync(join(dir, f), aged, aged);
+	clock.advance(23 * 3_600_000);
+	assert.match(await park("dirty worktree left"), /^parked at Beta as ask H1/);
+	clock.advance(2 * 3_600_000);
+	assert.deepEqual(openAsks(world.slot, clock.now()).map((a) => a.id), ["H1"], "25 hours after the first park, 2 after the second: the ask is open");
+	purgeQueues(world.slot, Date.now() + 2 * 3_600_000);
+	assert.deepEqual(copies(), ["[parked notice from the head (no one was here when it came) · ask H1] / dirty worktree left"], "and its copy waits");
 });
 
 test("what the boss addressed from the head's viewer comes back there: the run's start, each finished message as one line, its end; and every run's dialog is listed in the head's viewer, its own first", async () => {

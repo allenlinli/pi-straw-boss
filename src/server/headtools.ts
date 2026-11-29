@@ -22,7 +22,7 @@ export interface HeadPort {
 	boss(turn: string | undefined): string | undefined;
 	/** Headless runs (docs/specs/2026-11-23-f-entry.md §2.5, FE-1): whether a notice to this workspace is parked rather than delivered (no service, nobody joined there), and the parking itself. Absent: never parked. */
 	parkable?(workspace: string): Promise<boolean>;
-	park?(d: { workspace: string; label: string; message: string; ask: string }): void;
+	park?(d: { workspace: string; label: string; message: string; ask: string; key: string }): void;
 	/** `boss_auto`: switches auto mode on or off only on the boss's own matching words in this turn, which the server reads itself (automode.ts `bossAuto`); throws when it refuses. */
 	auto(on: boolean): ToolResult;
 }
@@ -78,9 +78,9 @@ async function forward(host: HeadHost, args: Record<string, unknown>, extra: Cal
 	const relay = host.head.relay(extra.turn);
 	// A notice (no reply, not the boss's words) to a workspace nobody works in opens nothing: no service, no tab, no run. It waits there quietly for the next run, at most a day.
 	if (args.reply === false && !relay && (await host.head.parkable?.(target.workspace_id))) {
-		// Its copy in the queue is kept by the notice's key, and so is its ask: the same notice parked again replaces the copy and goes under that ask (MIDRUN6).
-		const parked = host.head.openAsk({ workspace: target.workspace_id, label: target.label, first: message, ...(supersedes ? { supersedes } : {}), dlv: quietKey(message) });
-		host.head.park!({ workspace: target.workspace_id, label: target.label, message, ask: parked.id });
+		// Its copy in the queue is kept by the notice's key, and so is its ask: the same notice parked again replaces the copy and goes under that ask, whose 24 hours start again with the copy's (MIDRUN6, MIDRUN7).
+		const key = quietKey(message, supersedes), parked = host.head.openAsk({ workspace: target.workspace_id, label: target.label, first: message, ...(supersedes ? { supersedes } : {}), dlv: key.dlv });
+		host.head.park!({ workspace: target.workspace_id, label: target.label, message, ask: parked.id, key: key.queue });
 		return { text: `parked at ${target.label} as ask ${parked.id}: nobody works there now, so no tower was opened; the next run there takes it (it is kept for 24 hours). Do not forward it again.`, details: { ask: parked.id, workspace: target.workspace_id, parked: true } };
 	}
 	const ensured = await host.head.ensureTower(target.workspace_id);

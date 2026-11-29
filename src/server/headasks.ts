@@ -106,8 +106,12 @@ export function groupsOf(asks: HeadAsk[]): Map<string, string> {
 	return out;
 }
 
-/** The key of the head's notice parked in a workspace nobody is in (towerstore.ts `appendQuiet` keeps one copy per key): the same notice parked again goes under the ask it was parked under (MIDRUN6). */
-export const quietKey = (message: string) => createHash("sha256").update(message).digest("hex").slice(0, 16);
+/**
+ * The keys of the head's notice parked in a workspace nobody is in: its copy's in the queue (towerstore.ts `appendQuiet` keeps one copy per key) and its ask's (`dlv`), one made from the other, so the same notice parked again with the same
+ * `supersedes` goes under the ask it was parked under, and one with another `supersedes` is another notice, with an ask and a copy of its own (MIDRUN6, MIDRUN7). A notice with none keeps the queue key a server before them gave it.
+ */
+const hash16 = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+export const quietKey = (message: string, supersedes?: string): { queue: string; dlv: string } => ((queue) => ({ queue, dlv: hash16(queue) }))(`quiet:${hash16(message)}${supersedes ? `:${supersedes}` : ""}`);
 /** Whether no try is known to have delivered the ask's forward though one may have (its outcome unknown): nothing since shows the tower has it, neither a delivered try, a run that took it, nor an answer (MIDRUN6). */
 export const unconfirmedOf = (a: HeadAsk): boolean => a.unconfirmed !== undefined && a.delivered === undefined && a.read === undefined && !a.answers.length;
 /** Every ask in the file, oldest first, open or not. */
@@ -211,11 +215,11 @@ export function endTry(slot: Slot, now: number, id: string, outcome: "sent" | "u
 	save(slot, file);
 	return closes;
 }
-/** Marks an ask parked (see `parked`). */
+/** Marks an ask parked (see `parked`): its copy was written now, so its 24 hours count from now, as the copy's do (MIDRUN7). */
 export function parkAsk(slot: Slot, now: number, id: string): void {
 	const file = load(slot), ask = file.asks.find((a) => a.id === id);
 	if (!ask) return;
-	ask.parked = now;
+	ask.parked = ask.last = now;
 	save(slot, file);
 }
 /** Closes an ask. */

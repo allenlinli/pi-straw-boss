@@ -19,7 +19,7 @@ import type { IntercomModule } from "./intercom.ts";
 import type { Log } from "./log.ts";
 import { secretDir, type Slot, towerId, towerName } from "./record.ts";
 import { createHead, HEAD_ORDER, HEAD_TOKEN, type HeadEnsured } from "./head.ts";
-import { asked, checkSupersedes, endTry, isAct, noteToolCall, openAsk, openAsks, parkAsk, quietKey } from "./headasks.ts";
+import { asked, checkSupersedes, endTry, isAct, noteToolCall, openAsk, openAsks, parkAsk } from "./headasks.ts";
 import { headBrief, headIntake, relayOnlyFromHead, stateWord } from "./headside.ts";
 import type { Requester } from "../autostate.ts";
 import type { AutoMode } from "./automode.ts";
@@ -1333,7 +1333,7 @@ export function createTowers(o: TowersOptions): Towers {
 					openAsk: (d) => openAsk(slot, now(), d), endTry: (id, outcome) => endTry(slot, now(), id, outcome), checkSupersedes: (id) => checkSupersedes(slot, id),
 					parkable: async (ws) => headless() && !(services.get(ws) && !services.get(ws)!.stopped) && !(await panes(run, ws)).some((p) => isSessionRole(p.tokens?.sb_role)),
 					park: (d) => {
-						appendQuiet(slot, d.workspace, { kind: "notice", from: { id: headLive()?.record.id ?? "head", name: "the head tower" }, text: `[parked notice from the head (no one was here when it came) · ask ${d.ask}]\n${d.message}`, at: new Date(now()).toISOString(), messageId: `quiet:${quietKey(d.message)}` });
+						appendQuiet(slot, d.workspace, { kind: "notice", from: { id: headLive()?.record.id ?? "head", name: "the head tower" }, text: `[parked notice from the head (no one was here when it came) · ask ${d.ask}]\n${d.message}`, at: new Date(now()).toISOString(), messageId: d.key });
 						parkAsk(slot, now(), d.ask);
 						log.line("head-parked", { workspace: d.workspace, ask: d.ask });
 					},

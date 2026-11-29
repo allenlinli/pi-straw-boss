@@ -128,7 +128,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			// launch of no known role (the file does not say which).
 			const cwd = launch ? launchCwd(input, typeof agent === "string" && agent ? deps.roleCwd?.(agent) : undefined, ctx.cwd) : resume ? resumeCwd(input.sessionPath) : undefined;
 			if (cwd !== undefined) {
-				const q: TopicGateQuery = { v: 1, ...(launch && typeof agent === "string" && agent ? { agent } : {}), ...(resume ? { resumed: true } : {}), cwd, home: ctx.cwd, ...(typeof topicOverride === "string" ? { override: topicOverride } : {}) };
+				const q: TopicGateQuery = { v: 1, ...(launch && typeof agent === "string" && agent ? { agent } : {}), ...(resume ? { resumed: true } : {}), callId: id, cwd, home: ctx.cwd, ...(typeof topicOverride === "string" ? { override: topicOverride } : {}) };
 				pi.events.emit(TOPIC_GATE_EVENT, q);
 				if (q.refusal) throw new Error(q.refusal);
 			}

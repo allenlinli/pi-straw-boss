@@ -16,7 +16,7 @@ import { panes, workspaces } from "./herdr.ts";
 /** The host's question (v1): a launch's role, folder and override; the main's extension sets `refusal` synchronously when it refuses. */
 export const TOPIC_GATE_EVENT = "straw-boss:topic-gate";
 /** `cwd` is the child's folder, `home` the launching session's own (where a main with no topic yet has its topic derived from). */
-export interface TopicGateQuery { v: 1; agent?: string; cwd: string; home?: string; override?: string; refusal?: string; /** A `subagent_resume`: the child of an ended run, judged again under the topic of now. */ resumed?: true }
+export interface TopicGateQuery { v: 1; agent?: string; cwd: string; home?: string; override?: string; refusal?: string; /** A `subagent_resume`: the child of an ended run, judged again under the topic of now. */ resumed?: true; /** The tool call's id, which a notice of the pass is appended to the result of. */ callId?: string }
 export const LEDGER_TOPIC_GUARD = "sb-topic";
 export const BASH_OVERRIDE = /#\s*sb-topic-override:\s*(.+)$/m;
 /** The roles that only read (and report): a launch of one passes wherever it reads. */
@@ -144,7 +144,7 @@ export function bossWords(entries: readonly unknown[]): string[] {
 	}).filter(Boolean);
 }
 
-export interface Judged { refusal?: string; passed?: { repo: string; quote: string }; /** A target outside a provisional topic, which passes (F001). */ provisional?: string }
+export interface Judged { refusal?: string; passed?: { repo: string; quote: string }; /** The targets outside a provisional topic, one per repository, which pass (F001). */ provisional?: string[] }
 const FIELD = { subagent: "topicOverride", todo: "metadata.topicOverride", bash: "a comment `# sb-topic-override: <his words>` at the end of the command" } as const;
 export type GateTool = keyof typeof FIELD;
 
@@ -184,7 +184,11 @@ export function judge(o: { topic: Topic | undefined; what: string; targets: read
 	if (!o.topic) return {};
 	const outside = o.targets.find((t) => repoAt(t) !== undefined && !topicCovers(o.topic!, t));
 	if (outside === undefined) return {};
-	if (o.topic.by !== "tower") return { provisional: outside };
+	if (o.topic.by !== "tower") {
+		// Every repository outside it, not only the first (review F001): each is logged and told.
+		const seen = new Set<string>(), all = o.targets.filter((t) => ((at) => at !== undefined && !topicCovers(o.topic!, t) && !seen.has(at.repo) && (seen.add(at.repo), true))(repoAt(t)));
+		return { provisional: all };
+	}
 	if (o.override === undefined) return { refusal: refusalText(o.topic, o.what, outside, o.tool) };
 	const quote = fold(o.override);
 	if (quote.length < 4 || !o.boss().some((w) => w.includes(quote))) return { refusal: `sb: the ${o.tool === "bash" ? "sb-topic-override" : FIELD[o.tool]} words are not in any of the boss's messages in this session; quote him verbatim, or route the work with call_tower (why route).\n\n${refusalText(o.topic, o.what, outside, o.tool)}` };
@@ -209,33 +213,46 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 		append({ topic: topic.name, tool, repo: passed.repo, quote: passed.quote });
 		tell(`Straw Boss: outside topic «${topic.name}», ${tool} in ${basename(passed.repo)} passed on the boss's words «${passed.quote.slice(0, 120)}» (logged).`, "warning");
 	};
-	// A pass outside a provisional topic: logged each time, and told to the model once per repository, appended to the result of the call that passed (by its id, else the next result of that tool).
-	const told = new Set<string>(), notices = new Map<string, string>();
-	const provisional = (tool: GateTool, topic: Topic, what: string, target: string, key: string) => {
-		const repo = repoAt(target)!.repo;
-		append({ topic: topic.name, tool, repo, provisional: topic.by });
-		if (told.has(repo)) return;
-		told.add(repo);
-		notices.set(key, provisionalText(topic, what, target));
+	// A pass outside a provisional topic: logged each time, and told to the model once per repository, appended to the result of the very call that passed (review F001: by its id). A call the gate cannot tie
+	// to one id (a ledger change no running call matches) gets its notice as a message of its own instead, never on the result of a later call.
+	const told = new Set<string>(), notices = new Map<string, string[]>(), running = new Map<string, { tool: string; input: string }>();
+	const tell1 = (key: string | undefined, text: string) => {
+		if (key !== undefined && running.has(key)) return void notices.set(key, [...(notices.get(key) ?? []), text]);
+		pi.sendMessage({ customType: "straw-boss-topic", content: text, display: true }, { deliverAs: "steer" });
 	};
-	/** `home`: the session's own folder (never a call's target: a main with no topic yet derives it from where it works); `key`: the call's id, or its tool's name where the gate has no id. */
-	const decide = (tool: GateTool, what: string, targets: readonly string[], override: string | undefined, home: string | undefined, key: string): string | undefined => {
+	const provisional = (tool: GateTool, topic: Topic, what: string, targets: readonly string[], key: string | undefined) => {
+		for (const target of targets) {
+			const repo = repoAt(target)!.repo;
+			append({ topic: topic.name, tool, repo, provisional: topic.by });
+			if (told.has(repo)) continue;
+			told.add(repo);
+			tell1(key, provisionalText(topic, what, target));
+		}
+	};
+	/** The running call a change or a launch came from: the one of these tools whose input is `input`, else the only one running; none when that cannot be told. */
+	const callOf = (tools: readonly string[], input?: unknown): string | undefined => {
+		const mine = [...running].filter(([, c]) => tools.includes(c.tool)), want = input === undefined ? undefined : JSON.stringify(input);
+		const same = want === undefined ? [] : mine.filter(([, c]) => c.input === want);
+		return same.length === 1 ? same[0]![0] : mine.length === 1 ? mine[0]![0] : undefined;
+	};
+	/** `home`: the session's own folder (never a call's target: a main with no topic yet derives it from where it works); `key`: the id of the call that is judged. */
+	const decide = (tool: GateTool, what: string, targets: readonly string[], override: string | undefined, home: string | undefined, key: string | undefined): string | undefined => {
 		const topic = d.topic(home), out = judge({ topic, what, targets, ...(override !== undefined ? { override } : {}), tool, boss: () => bossWords(s.branch()) });
 		if (out.passed && topic) log(tool, topic, out.passed);
 		if (out.provisional && topic) provisional(tool, topic, what, out.provisional, key);
 		return out.refusal;
 	};
 	pi.on("tool_result", (event) => {
-		const key = notices.has(event.toolCallId) ? event.toolCallId : notices.has(event.toolName) ? event.toolName : undefined;
-		if (key === undefined) return undefined;
-		const text = notices.get(key)!;
-		notices.delete(key);
-		return { content: [...event.content, { type: "text" as const, text }] };
+		running.delete(event.toolCallId);
+		const texts = notices.get(event.toolCallId);
+		if (!texts) return undefined;
+		notices.delete(event.toolCallId);
+		return { content: [...event.content, ...texts.map((text) => ({ type: "text" as const, text }))] };
 	});
-	const judgeLaunch = (q: TopicGateQuery) => (readOnlyRole(q.agent) ? undefined : decide("subagent", q.resumed ? "resumed subagent" : `${q.agent ?? "bare"} subagent`, [q.cwd], q.override, q.home, q.resumed ? "subagent_resume" : "subagent"));
+	const judgeLaunch = (q: TopicGateQuery) => (readOnlyRole(q.agent) ? undefined : decide("subagent", q.resumed ? "resumed subagent" : `${q.agent ?? "bare"} subagent`, [q.cwd], q.override, q.home, q.callId ?? callOf([q.resumed ? "subagent_resume" : "subagent"])));
 	pi.events?.on(TOPIC_GATE_EVENT, (data) => {
 		const q = data as TopicGateQuery;
-		if (!isObject(q) || q.v !== 1 || typeof q.cwd !== "string" || (q.home !== undefined && typeof q.home !== "string") || (q.resumed !== undefined && q.resumed !== true)) return;
+		if (!isObject(q) || q.v !== 1 || typeof q.cwd !== "string" || (q.home !== undefined && typeof q.home !== "string") || (q.resumed !== undefined && q.resumed !== true) || (q.callId !== undefined && typeof q.callId !== "string")) return;
 		const refusal = judgeLaunch(q);
 		if (refusal) q.refusal = refusal;
 	});
@@ -245,7 +262,7 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 	const todoRefusal = (params: Json, cwd: string, change?: LedgerChange, id?: string) => {
 		const snap = change ? undefined : snapshotOfBranch(s.branch()), known = isObject(snap) && Array.isArray(snap.tasks) ? snap.tasks : [];
 		for (const t of todoTargets(params, cwd, change, known)) {
-			const refusal = decide("todo", "todo", t.paths, t.override, cwd, id ?? "todo");
+			const refusal = decide("todo", "todo", t.paths, t.override, cwd, id);
 			if (refusal) return refusal;
 		}
 		return undefined;
@@ -253,7 +270,8 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 	const check = (change: LedgerChange) => {
 		ledger = true;
 		if (!isObject(change) || !isObject(change.params)) return "sb: the topic gate got a change it cannot read; try again";
-		return todoRefusal(change.params, typeof change.cwd === "string" ? change.cwd : cfg.cwd(), change);
+		// The call that made the change: the running todo or flow call whose input is the change's params, else the only one running (review F001: a flow's notice never lands on a later todo's result).
+		return todoRefusal(change.params, typeof change.cwd === "string" ? change.cwd : cfg.cwd(), change, callOf(["todo", "flow"], change.params));
 	};
 	const register = () => pi.events?.emit?.(GUARD_EVENT, { v: 1, id: LEDGER_TOPIC_GUARD, imports: true, check });
 	register();
@@ -268,6 +286,7 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 	};
 	pi.on("tool_call", async (event, ctx) => {
 		const input = event.input as Json, cwd = (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd();
+		running.set(event.toolCallId, { tool: event.toolName, input: JSON.stringify(input) });
 		if (!isObject(input)) return undefined;
 		let reason: string | undefined;
 		if (event.toolName === "bash" && typeof input.command === "string") {

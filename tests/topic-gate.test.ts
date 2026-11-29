@@ -143,13 +143,16 @@ test("outside a provisional topic work passes, logged, with one notice per repos
 	await a.promote();
 	await a.run();
 	assert.equal(readTopic(topicsDir(world.stateDir), "main-1")?.by, "derived");
-	assert.equal(launch(a, { agent: "worker", cwd: join(r.ttt, "apps", "fe2") }), undefined, "a launch outside a derived topic passes");
 	const result = (toolName: string, toolCallId: string) => a.fireResult("tool_result", { toolName, toolCallId, input: {}, content: [{ type: "text", text: "ok" }], isError: false }) as Promise<{ content: { text: string }[] } | undefined>;
+	const call = (toolName: string, toolCallId: string, input: Record<string, unknown> = {}) => a.fireResult("tool_call", { toolName, toolCallId, input });
+	await call("subagent", "s1");
+	assert.equal(launch(a, { agent: "worker", cwd: join(r.ttt, "apps", "fe2"), callId: "s1" }), undefined, "a launch outside a derived topic passes");
 	const told = (await result("subagent", "s1"))!.content.map((c) => c.text);
 	assert.equal(told[0], "ok");
 	assert.match(told[1]!, /^sb: this worker subagent works in ttt\/apps\/fe2 \(.*\), outside this main's provisional topic «sb \+ ttt» \(pi-straw-boss; derived by sb\)\. sb let it through: it refuses only against a topic the tower recorded\./);
 	assert.deepEqual(routeOf(told[1]!), { why: "route", route: join(r.ttt, "apps", "fe2"), reply: true, message: "confirm my topic with ttt/apps/fe2, or route this work: <the work, with the boss's words verbatim>" });
-	assert.equal(launch(a, { agent: "worker", cwd: r.ttt }), undefined);
+	await call("subagent", "s2");
+	assert.equal(launch(a, { agent: "worker", cwd: r.ttt, callId: "s2" }), undefined);
 	assert.equal(await result("subagent", "s2"), undefined, "once per repository");
 	assert.equal(await bash(a, `git -C ${evals} worktree add ../x`), undefined, "a worktree outside it passes too");
 	assert.match((await result("bash", "b1"))!.content[1]!.text, /this worktree works in pi-evals/, "told by the call's id");
@@ -199,4 +202,35 @@ test("herdr worktree create is judged in the repository Herdr picks: --cwd, else
 	assert.match((await bash(a, "herdr worktree create --workspace wB --branch fix/x"))?.reason ?? "", /this worktree works in ttt/, "the workspace's checkout");
 	Object.assign(world.herdr.workspaces.find((w) => w.workspace_id === "wB")!, { worktree: { checkout_path: r.wt } });
 	assert.equal(await bash(a, "herdr worktree create --workspace wB --branch feat/y"), undefined, "a workspace of this topic's repository");
+});
+
+// F001 (P2): one bash call outside two repositories tells both, and a notice goes on the result of the very call that passed: a flow's never lands on a later todo's.
+test("a provisional pass tells every repository of one call, on that call's result only", async () => {
+	const r = repos();
+	const evals = join(r.root, "pi-evals");
+	mkdirSync(join(evals, ".git"), { recursive: true });
+	const a = world.agent({ id: "main-1", name: "sb", pane: "wA:p1", tab: "wA:t1" });
+	a.cwd = r.wt;
+	await a.start();
+	await a.promote();
+	await a.run();
+	const result = (toolName: string, toolCallId: string) => a.fireResult("tool_result", { toolName, toolCallId, input: {}, content: [{ type: "text", text: "ok" }], isError: false }) as Promise<{ content: { text: string }[] } | undefined>;
+	assert.equal(await a.fireResult("tool_call", { toolName: "bash", toolCallId: "b1", input: { command: `git -C ${r.ttt} branch fix/a && git -C ${evals} branch fix/b` } }), undefined);
+	const both = (await result("bash", "b1"))!.content.slice(1).map((c) => c.text);
+	assert.equal(both.length, 2);
+	assert.match(both[0]!, /this branch works in ttt /);
+	assert.match(both[1]!, /this branch works in pi-evals /);
+	const reg = a.emitted.filter(([c]) => c === GUARD_EVENT).map(([, d]) => d as { check(c: LedgerChange): string | undefined; id: string }).find((g) => g.id === LEDGER_TOPIC_GUARD)!;
+	const other = join(r.root, "pi-other");
+	mkdirSync(join(other, ".git"), { recursive: true });
+	await a.fireResult("tool_call", { toolName: "flow", toolCallId: "f1", input: { name: "ship", params: {} } });
+	assert.equal(reg.check({ op: "create", params: { action: "create", tasks: [{ subject: "x" }] }, before: [], after: [{ id: 1, subject: "x", metadata: { cwd: other } }], sessionId: "main-1", cwd: r.wt }), undefined);
+	await a.fireResult("tool_call", { toolName: "todo", toolCallId: "t9", input: { action: "list" } });
+	assert.equal(await result("todo", "t9"), undefined, "a later todo's result carries nothing of the flow's");
+	assert.match((await result("flow", "f1"))!.content[1]!.text, /this todo works in pi-other/, "the flow's own result does");
+	// A change no running call can be tied to: its notice is a message of its own.
+	const third = join(r.root, "pi-third");
+	mkdirSync(join(third, ".git"), { recursive: true });
+	reg.check({ op: "create", params: { action: "create", subject: "y" }, before: [], after: [{ id: 2, subject: "y", metadata: { cwd: third } }], sessionId: "main-1", cwd: r.wt });
+	assert.ok(a.sent.some((m) => m.customType === "straw-boss-topic" && /this todo works in pi-third/.test(String(m.content))), "sent on its own");
 });

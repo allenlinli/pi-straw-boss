@@ -45,6 +45,7 @@ async function connected(w: Awaited<ReturnType<typeof world>>, run: ReturnType<t
 	const listeners = new Map<string, Registration>();
 	for (const [key, pi] of [["child", child.pi], ["parent", w.f.pi]] as const) pi.events.on("intercom:extension-register", raw => {
 		const r = raw as Registration;
+		if (r.namespace !== `sb.steer.${run.id}`) return;
 		if (listeners.has(key)) throw new Error("namespace already registered");
 		listeners.set(key, r);
 		r.onReady({ snapshot: () => ({ connected: true, supported, owner: { sessionId: "child" } }), ...(!legacy && { unregister: () => listeners.delete(key) }), publish: (payload: unknown) => {
@@ -124,6 +125,17 @@ test("no injection receipt within ten seconds is unconfirmed", async t => {
 	t.mock.timers.tick(1); assert.equal((await result).details.status, "unconfirmed"); await child.emit("session_shutdown");
 });
 test("an ambiguous exact name lists both ids and sends nothing", async () => {
-	const w = await world(), a = w.add(), b = w.add(); const r = await w.call({ name: a.name });
+	const w = await world(), a = w.add(), b = w.add();
+	const children = [await connected(w, a), await connected(w, b)], targets: unknown[] = [];
+	w.f.pi.events.on("intercom:extension-register", raw => targets.push(raw));
+	const r = await w.call({ name: a.name });
 	assert.equal(r.details.status, "refused"); for (const id of [a.id, b.id]) assert.match(r.content[0]!.text, new RegExp(id));
+	assert.equal(targets.length, 0); assert.deepEqual(children.map(c => c.sent.length), [0, 0]);
+	// Positive controls: either inbox would have received a request addressed to its id.
+	for (const [i, run] of [a, b].entries()) {
+		const c = children[i]!; c.pi.sendMessage = m => { c.sent.push(m.content); void c.emit("message_start", { message: { ...m, role: "custom" } }); };
+		assert.equal((await w.call({ id: run.id })).details.status, "delivered");
+	}
+	assert.deepEqual(children.map(c => c.sent.length), [1, 1]);
+	for (const c of children) await c.emit("session_shutdown");
 });

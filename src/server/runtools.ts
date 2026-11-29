@@ -14,6 +14,7 @@ import { clean } from "../board.ts";
 import type { Reach } from "../reach.ts";
 import { trainLabel } from "../trainrole.ts";
 import { headIdOf } from "../reachhead.ts";
+import { isSub, parentOf } from "../herdr.ts";
 import type { Kind, RunWho } from "./rungate.ts";
 import type { TakeResult } from "./allows.ts";
 import { randomBytes } from "node:crypto";
@@ -221,6 +222,12 @@ const forwarded = (host: ToolHost, f: { fwd: string; from: string; to: string[];
 export const turnAct = (host: Pick<ToolHost, "took">, extra: CallExtra): string[] => ((t) => (t && !t.slip && !t.wait ? [t.id] : []))(host.took?.(extra.turn));
 /** What one send is, for its delivery id (runs.ts `deliveryOf`): its tool, its target, and its text. Two sends that differ in any have two ids; a retry of the same send has the same (MIDRUN4-F010). */
 export const sendOf = (tool: string, target: string, text: string) => `${tool}\n${target}\n${text}`;
+/** The target of a send to a workspace's tower as its id (`*`: every tower): its label, its id, or a sub workspace of it name one target, so the same send under another name keeps its delivery id. */
+const towerTarget = async (reach: Reach, workspace: string | undefined): Promise<string> => {
+	if (workspace === undefined) return "*";
+	const all = (await reach.read()).all, found = all.filter((w) => w.workspace_id === workspace || w.label === workspace);
+	return (found.length === 1 ? (isSub(found[0]!) ? parentOf(all, found[0]!)?.workspace_id : found[0]!.workspace_id) : undefined) ?? workspace;
+};
 /** What a delivered forward of a car slip settles: its event, and the older copies of it the run took. */
 const slipSettles = (host: ToolHost, fwd: string): string[] => [fwd, ...(host.copiesOf?.(fwd) ?? [])];
 
@@ -551,7 +558,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			return json({ ...(await readBoard({ dir: host.boardDir, now: host.now(), net: await reach.read(), link, scope, workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) })), towers: await reach.status() });
 		}
 		case "call_tower": {
-			const would = turnAct(host, extra), dlv = host.deliveryOf?.(would, sendOf("call_tower", opt(args, "workspace") ?? "", str(args, "message")));
+			const would = turnAct(host, extra), dlv = would.length ? host.deliveryOf?.(would, sendOf("call_tower", await towerTarget(reach, opt(args, "workspace")), str(args, "message"))) : undefined;
 			const done = await reach.callTower(str(args, "message"), opt(args, "workspace"), args.reply !== false, opt(args, "why"), dlv ? { dlv } : {});
 			if (args.reply !== false) host.expect(String((done.details as { towerId: string }).towerId), host.label, str(args, "message"));
 			return { ...done, settles: would };
@@ -565,7 +572,8 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const stamped = await forwardOf(host, args), message = stamped?.body ?? str(args, "message");
 			// What the send settles is known before it goes, and it goes under the delivery id of that event: a forward to several sessions that reached only some is sent to all of them again by the next try, and a session
 			// that had it keeps one copy (docs/specs/2026-11-29-tower-delivery.md, (b)).
-			const would = stamped ? slipSettles(host, stamped.fwd) : turnAct(host, extra), send = sendOf("tower_send", opt(args, "workspace") ?? "*", message), dlv = stamped ? deliveryId(stamped.fwd, send) : host.deliveryOf?.(would, send);
+			const would = stamped ? slipSettles(host, stamped.fwd) : turnAct(host, extra), send = stamped || would.length ? sendOf("tower_send", await towerTarget(reach, opt(args, "workspace")), message) : "";
+			const dlv = stamped ? deliveryId(stamped.fwd, send) : host.deliveryOf?.(would, send);
 			const done = await reach.towerSend(message, opt(args, "workspace"), args.reply === true, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) });
 			// A send to every tower that finds none answers "Broadcast to 0 session(s)": for a forward that is no forward (FWD-F001).
 			if (stamped && !sentTo(done.details).length) throw new Error(`forward ${stamped.fwd} reached no session: nothing was forwarded, since no other workspace has a tower or a joined session to hear it. Forward the slip with boss_open_main {role: "integrator"}, or name the workspace whose tower takes it`);

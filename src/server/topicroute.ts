@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import { clean } from "../board.ts";
 import type { Pane, Session } from "../herdr.ts";
 import { nameOf, netMembers } from "../reach.ts";
-import { entryName, readTopics, type Topic, topicCovers, topicLine, topicsDir } from "../topic.ts";
+import { entryName, holdsTopic, readTopics, type Topic, topicCovers, topicLine, topicsDir } from "../topic.ts";
 
 // A `route` call at the tower's intake (docs/specs/2026-11-30-topic-mains.md, The route): before the call wakes a run, sb names the live mains whose topic covers the route's repository, or says none does, so the run
 // hands the work on with tower_reply, widens a topic with tower_topic, or opens a main with boss_open_main and a topic. The run decides; this only reads the topics and the net. Kept out of towers.ts and towergate.ts.
@@ -21,7 +21,7 @@ export interface RouteInput { stateDir: string; net: { sessions: Session[]; ps: 
 
 /** The sb notice of a route call: who covers it here and elsewhere on this computer, or what to open. */
 export function routeNotice(i: RouteInput): string {
-	const topics = readTopics(topicsDir(i.stateDir)), mains = netMembers(i.net.sessions, i.net.ps).filter((m) => m.role === "main");
+	const topics = readTopics(topicsDir(i.stateDir)), mains = netMembers(i.net.sessions, i.net.ps).filter(holdsTopic);
 	const who = `${clean(i.from.name ?? i.from.id, 40)} (${i.from.id.slice(0, 8)})`, route = clean(i.route, 200);
 	const own = topics.get(i.from.id), line = (m: (typeof mains)[number]) => `${clean(nameOf(m.s), 40)} (session ${m.s.id}), topic ${topicLine(topics.get(m.s.id)!)}`;
 	const covering = mains.filter((m) => m.s.id !== i.from.id && topics.has(m.s.id) && routeCovered(topics.get(m.s.id)!, i.route));

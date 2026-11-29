@@ -1,6 +1,6 @@
 import type { Pane, Session } from "./herdr.ts";
 import { nameOf, netMembers } from "./reach.ts";
-import { checkRepos, checkTopic, deriveTopic, readTopic, type Topic, topicLine, type TopicInput, writeTopic } from "./topic.ts";
+import { checkRepos, checkTopic, deriveTopic, holdsTopic, readTopic, type Topic, topicLine, type TopicInput, writeTopic } from "./topic.ts";
 import { checkText } from "./board.ts";
 
 // The tower's records of topics (docs/specs/2026-11-30-topic-mains.md; the boss, relayed 2026-11-29: "the tower decides topics … only the tower may widen one"): `tower_topic` sets, confirms or widens the topic of a main
@@ -15,8 +15,10 @@ export interface TowerTopicEnv { dir: string; net: { sessions: Session[]; ps: Pa
 
 /** One live main of the tower's workspace by session id, an id prefix of 8 or more, or its name (any case); anything else is refused with the mains it could be. */
 export function mainOf(env: Pick<TowerTopicEnv, "net" | "workspace">, query: string): Session {
-	const mains = netMembers(env.net.sessions, env.net.ps).filter((m) => m.role === "main" && m.workspace.id === env.workspace).map((m) => m.s);
+	const here = netMembers(env.net.sessions, env.net.ps).filter((m) => m.role === "main" && m.workspace.id === env.workspace), mains = here.filter(holdsTopic).map((m) => m.s);
 	const q = query.trim(), low = q.toLowerCase();
+	const integ = here.find((m) => !holdsTopic(m) && (m.s.id === q || (q.length >= 8 && m.s.id.startsWith(q)) || nameOf(m.s).toLowerCase() === low));
+	if (integ) throw new Error(`${nameOf(integ.s)} (${integ.s.id.slice(0, 8)}) is an integrator: its remit is its project's merge train, and it has no topic`);
 	const found = mains.filter((s) => s.id === q).length ? mains.filter((s) => s.id === q) : q.length >= 8 && mains.some((s) => s.id.startsWith(q)) ? mains.filter((s) => s.id.startsWith(q)) : mains.filter((s) => nameOf(s).toLowerCase() === low);
 	if (found.length === 1) return found[0]!;
 	const list = mains.map((s) => `${nameOf(s)} (${s.id.slice(0, 8)})`).join(", ") || "none";

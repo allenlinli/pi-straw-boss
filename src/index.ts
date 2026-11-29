@@ -103,11 +103,11 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		registerDeliverySeen(pi); // after the train's sign: a second delivery of a tower's send reads as one line, not as the message again (deliveryseen.ts)
 		auto.attach(); // the follow of auto.json and its transition come after it
 		const doctor = registerDoctor(pi, doctorDeps); // after the train's sign, which no session_start handler may come before
-		const mainDuty = createMainDuty(kit), topics = createTopics(kit, mainDuty), link = createLink(kit), briefing = createBriefing(kit, mainDuty), look = cfg.server ? createServerLook(kit, cfg.server) : undefined, runMode = createRunMode(kit, look, cfg.runSide, link), reach = createReach(kit, look), election = createElection(kit), presence = createPresence(kit, mainDuty), digest = createDigest(run, now);
+		const mainDuty = createMainDuty(kit), topics = createTopics(kit, () => kit.role() === "main" && !s.isTrain && !s.isTower && mainDuty.now() !== "integrator" && !runMode.active(), () => void (kit.role() === "main" && !runMode.active() && mainDuty.migrate(pi.getSessionName()))), link = createLink(kit), briefing = createBriefing(kit, mainDuty), look = cfg.server ? createServerLook(kit, cfg.server) : undefined, runMode = createRunMode(kit, look, cfg.runSide, link), reach = createReach(kit, look), election = createElection(kit), presence = createPresence(kit, mainDuty), digest = createDigest(run, now);
 		lookAsk = look?.ask;
 		// The topic gate (docs/specs/2026-11-30-topic-mains.md): a tab's main only; a tower, a train, an integrator, a member, and a tower run keep their own rules.
 		registerOwed(kit, () => kit.role() === "main" && !runMode.active()); // owed replies (same spec): reminded at the next turn, shown on the board
-		registerTopicGate(kit, { topic: (cwd) => (kit.role() === "main" && !s.isTrain && !s.isTower && mainDuty.now() !== "integrator" && !runMode.active() ? topics.current(cwd) : undefined) });
+		registerTopicGate(kit, { topic: (cwd) => topics.current(cwd) }); // topics.current is none for whoever holds no topic
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;
 		mainDuty.promptsOff(() => briefing.off());

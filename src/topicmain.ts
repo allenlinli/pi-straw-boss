@@ -1,5 +1,4 @@
 import { Type } from "typebox";
-import type { MainDuty } from "./mainduty.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { deriveTopic, narrowTopic, pathsIn, readTopic, type Topic, topicLine, type TopicInput, topicsDir, writeTopic } from "./topic.ts";
@@ -36,11 +35,15 @@ export interface Topics {
 	addTool(): void;
 }
 
-export function createTopics(kit: Kit, mainDuty: Pick<MainDuty, "now">): Topics {
-	const { pi, cfg, s, me, role, guiDir } = kit, dir = topicsDir(guiDir);
+/**
+ * `holds`: whether this session holds a topic now (index.ts, with topic.ts `holdsTopic`): a tab's main that is no integrator, no train, no tower, and not a tower run. `settle` runs first at a turn's start: the
+ * kind's migration by name (mainduty.ts), so an `integ <project>` main is an integrator before anything is derived for it.
+ */
+export function createTopics(kit: Kit, holds: () => boolean, settle: () => void = () => {}): Topics {
+	const { pi, cfg, s, me, guiDir } = kit, dir = topicsDir(guiDir);
 	let cwdNow: string | undefined, registered = false;
 	const cwdOf = (cwd?: string) => cwd ?? cwdNow ?? cfg.cwd();
-	const isMain = () => role() === "main" && !s.isTrain;
+	const isMain = holds;
 	const current = (cwd?: string): Topic | undefined => {
 		if (!isMain() || !me()) return undefined;
 		const found = readTopic(dir, me());
@@ -54,9 +57,10 @@ export function createTopics(kit: Kit, mainDuty: Pick<MainDuty, "now">): Topics 
 	// boss_topic is registered at the join with the other net tools and active only while the session is a main (as sb_ward, wardtool.ts).
 	pi.on("before_agent_start", (_event, ctx) => {
 		cwdNow = (ctx as { cwd?: string } | undefined)?.cwd ?? cwdNow;
+		settle();
 		if (isMain()) current();
 		if (!registered) return;
-		const active = pi.getActiveTools(), want = isMain() && !s.isTower ? [...new Set([...active, "boss_topic"])] : active.filter((name) => name !== "boss_topic");
+		const active = pi.getActiveTools(), want = isMain() ? [...new Set([...active, "boss_topic"])] : active.filter((name) => name !== "boss_topic");
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 	return {
@@ -74,8 +78,7 @@ export function createTopics(kit: Kit, mainDuty: Pick<MainDuty, "now">): Topics 
 			pi.registerTool({
 				name: "boss_topic", label: "boss_topic", description: BOSS_TOPIC_DESCRIPTION, parameters: topicParameter(), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
-					if (!isMain()) throw new Error("Only a tab's main has a topic; a member, a train, or a tower does not");
-					if (mainDuty.now() === "integrator") throw new Error("An integrator's remit is its project's merge train: it has no topic to change");
+					if (!isMain()) throw new Error("Only a tab's main has a topic; an integrator (its remit is its project's merge train), a member, a train, or a tower does not");
 					const now = current(ctx?.cwd)!;
 					const text = (t: Topic) => `${topicLine(t)}: ${t.scope}`;
 					if (params.name === undefined && params.scope === undefined && params.repos === undefined) return { content: [{ type: "text", text: `Your topic: ${text(now)}${now.by === "tower" ? "" : ". The tower records a provisional topic when it routes you work; ask it with call_tower why route to confirm or widen it."}` }], details: now };

@@ -6,7 +6,7 @@ import { afterEach, test } from "node:test";
 import { World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
 import { covers, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, topicCovers, topicsDir, writeTopic, type Topic } from "../src/topic.ts";
-import { routeCovered } from "../src/server/topicroute.ts";
+import { routeCovered, routeNotice } from "../src/server/topicroute.ts";
 
 // A main's topic (docs/specs/2026-11-30-topic-mains.md): the store, the repository identity, the migration of a main without one, boss_topic (reword and narrow, never widen), and the tower's records
 // (tower_topic, boss_open_main's topic). The tower decides topics (the boss, relayed 2026-11-29); a promotion only proposes one.
@@ -155,4 +155,29 @@ test("boss_open_main records the tower's topic for the main it opens, before the
 	const d = readTopic(topicsDir(world.stateDir), (plain.details as { main: string }).main)!;
 	assert.deepEqual([d.by, d.name, d.repos], ["tower", "docs", ["/w/alpha"]], "the label and the workspace's checkout");
 	await assert.rejects(tower.tool("boss_open_main", { request: "again", sender: "docs-main", topic: { repos: ["../x"] } }), /neither an absolute path nor a repository name/);
+});
+
+// F005: one predicate (topic.ts holdsTopic) on every side: an integrator gets no topic derived, none shown, none recorded by tower_topic, and is no route's candidate.
+test("an integrator holds no topic: none derived at its turn, none on the board, boss_topic and tower_topic refuse it, and a route never names it", async () => {
+	const r = repos();
+	const integ = await mainIn(r.wt, "integ-1", "integ FE2");
+	await integ.run();
+	await world.quiet();
+	assert.equal(world.herdr.pane("wA:p1").tokens.sb_duty, "integrator", "the name migrated it to an integrator");
+	assert.equal(readTopic(topicsDir(world.stateDir), "integ-1"), undefined, "no topic derived");
+	await assert.rejects(integ.tool("boss_topic", {}), /an integrator/);
+	assert.ok(!integ.active?.includes("boss_topic"), "boss_topic is not active for it");
+	// A topic file left from before (an older sb derived one): never shown, never a candidate.
+	writeTopic(topicsDir(world.stateDir), { v: 1, session: "integ-1", name: "integ FE2", scope: "x", repos: [r.ttt], by: "derived", at: Date.now() });
+	const board = (await integ.tool("board_read", { scope: "local" })).details as { local: { main: string; topic?: unknown }[] };
+	assert.equal(board.local.find((x) => x.main === "integ FE2")?.topic, undefined, "the board shows no topic for it");
+	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+	await tower.start();
+	await assert.rejects(tower.tool("tower_topic", { main: "integ FE2", why: "x" }), /integ FE2 \(integ-1\) is an integrator: .* it has no topic/);
+	const towers = (await tower.tool("tower_list")).details as { towers: { tabs: { main: string | null; topic?: string }[] }[] };
+	assert.equal(towers.towers.flatMap((t) => t.tabs).find((t) => t.main === "integ FE2")?.topic, undefined, "tower_list shows none");
+	const at = (id: string, pane: string) => ({ id, name: id, herdrLocation: { status: "idle", workspace: { id: "wA", label: "Alpha" }, tab: { id: `t-${pane}`, label: id }, paneId: pane } });
+	const net = { sessions: [at("integ-1", "p3")] as never[], ps: [{ pane_id: "p3", tokens: { sb_role: "main", sb_duty: "integrator" } }] as never[] };
+	const notice = routeNotice({ stateDir: world.stateDir, net, workspace: "wA", from: { id: "main-x", name: "x" }, route: r.ttt });
+	assert.match(notice, /No live main's topic covers it/, notice);
 });

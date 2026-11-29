@@ -9,7 +9,7 @@ import { inside } from "./link/routing.ts";
 import type { Link } from "./link/runtime.ts";
 import { netMembers, nameOf } from "./reach.ts";
 import { bookSection } from "./server/logbook.ts";
-import { purgeTopics, readTopics, topicsDir, topicView } from "./topic.ts";
+import { holdsTopic, purgeTopics, readTopics, topicsDir, topicView } from "./topic.ts";
 import { owedDir, readOwed } from "./owed.ts";
 
 // `board_read` (towers and mains): the local board joined with the live net, and the allies' boards from the link holder (docs/specs/2026-10-25-straw-link.md,
@@ -56,7 +56,7 @@ export async function readBoard(o: BoardReadInput): Promise<Record<string, unkno
 		const dev = readDevice(capDir(o.dir), o.now), cap = (s: string) => (({ snoozes, ...c }) => ({ ...c, ...(snoozes && !scope ? { snoozed: snoozes.map((x) => ({ ...(x.todo !== undefined ? { todo: x.todo } : {}), until: new Date(x.until).toISOString(), ...(x.watch !== undefined ? { watch: x.watch } : {}), why: x.why })) } : {}) }))(rowCap(dev, s, o.now));
 		// A main's topic (docs/specs/2026-11-30-topic-mains.md), `provisional` until a tower records it: this computer's own, never in a remote turn.
 		const live = new Set(o.net.sessions.map((s) => s.id)), topics = scope ? new Map() : (purgeTopics(topicsDir(dirname(o.dir)), live, o.now), readTopics(topicsDir(dirname(o.dir))));
-		const topicOf = (r: { session: string; role?: string }) => ((t) => (t && !r.role ? { topic: topicView(t) } : {}))(topics.get(r.session));
+		const topicOf = (r: { session: string; role?: string }) => ((t) => (t && holdsTopic({ role: r.role ?? "main", duty: kinds.get(r.session) ?? null }) ? { topic: topicView(t) } : {}))(topics.get(r.session));
 		// The replies a main owes (owed.ts): who asked, when, and the first words; this computer's own, never in a remote turn.
 		const owed = scope ? new Map() : readOwed(owedDir(dirname(o.dir)), o.now), owedOf = (r: { session: string }) => ((list) => (list?.length ? { owed: list.map((i: { from: string; at: number; text: string }) => ({ from: i.from, at: new Date(i.at).toISOString(), text: i.text })) } : {}))(owed.get(r.session));
 		out.local = rows.map((r) => ({ ...(r.role ? { role: r.role } : {}), workspace: r.workspace, tab: r.tab, main: r.main, kind: kinds.get(r.session) ?? null, ...topicOf(r), ...owedOf(r), state: r.state, ...(r.now ? { now: r.now } : {}), items: r.items, ...(r.updatedSecondsAgo !== undefined ? { updatedSecondsAgo: r.updatedSecondsAgo } : {}), ...((c) => ({ ...c, stale: c.stale ?? r.stale }))(cap(r.session)) })).map(({ stale, ...r }) => (stale ? { ...r, stale: true } : r));

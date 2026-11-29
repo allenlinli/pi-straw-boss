@@ -19,7 +19,7 @@ import { towerRunsEnabled } from "./server/towerruns.ts";
 import { serverCli, VERSION } from "./server/version.ts";
 import { ensureTower } from "./towertab.ts";
 import { trustDir } from "./trust/files.ts";
-import { readTopic, topicLine, topicsDir } from "./topic.ts";
+import { holdsTopic, readTopic, topicLine, topicsDir } from "./topic.ts";
 
 const OUTBOX = "intercom:outbox-request", OUTBOX_RESULT = "intercom:outbox-result", SEND_MS = 30_000;
 /** When a failed send to a tower identity is tried again, counted from the first failure, and how often the identity is looked for meanwhile. */
@@ -249,7 +249,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		const mine = net.all.find((w) => w.workspace_id === s.at.workspaceId);
 		const { bound, here } = scopeOf(within, net.ps);
 		const towers = stationsOf(net).filter((st) => bound(st.workspace.workspace_id)).map((st) => {
-			const tabs = Object.values(Object.groupBy(st.members.filter((m) => here(m.s)), (m) => m.tab.id)).map((group = []) => ({ label: L(group[0]!.tab.label), main: L(nameOf(group.find((m) => m.role === "main")?.s)) || null, kind: group.find((m) => m.role === "main")?.duty ?? null, ...((t) => (t && !within ? { topic: topicLine(t) } : {}))(((m) => (m ? readTopic(topicsDir(guiDir), m.s.id) : undefined))(group.find((m) => m.role === "main"))), ...(group.some((m) => m.role === "train") ? { train: L(nameOf(group.find((m) => m.role === "train")!.s)) } : {}), members: group.filter((m) => m.role === "member").map((m) => L(nameOf(m.s))) }));
+			const tabs = Object.values(Object.groupBy(st.members.filter((m) => here(m.s)), (m) => m.tab.id)).map((group = []) => ({ label: L(group[0]!.tab.label), main: L(nameOf(group.find((m) => m.role === "main")?.s)) || null, kind: group.find((m) => m.role === "main")?.duty ?? null, ...((t) => (t && !within ? { topic: topicLine(t) } : {}))(((m) => (m && holdsTopic(m) ? readTopic(topicsDir(guiDir), m.s.id) : undefined))(group.find((m) => m.role === "main"))), ...(group.some((m) => m.role === "train") ? { train: L(nameOf(group.find((m) => m.role === "train")!.s)) } : {}), members: group.filter((m) => m.role === "member").map((m) => L(nameOf(m.s))) }));
 			return { workspace: { id: st.workspace.workspace_id, label: L(st.workspace.label) }, self: st.self, reach: st.via, sessions: st.sessions.filter(here).map(mark), tabs };
 		});
 		const result = { me: { id: me(), role: role(), workspace: { id: s.at.workspaceId, label: L(mine?.label) } }, head: within ? null : headInfo(net.sessions, net.ps, net.all), towers };

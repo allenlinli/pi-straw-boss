@@ -16,6 +16,11 @@ export interface Topic { v: 1; session: string; name: string; scope: string; rep
 export interface TopicInput { name?: unknown; scope?: unknown; repos?: unknown }
 
 export const topicsDir = (stateDir: string) => join(stateDir, "topics");
+/**
+ * Who holds a topic, on every side (docs/specs/2026-11-30-topic-mains.md, Who holds one): a session in the net as a main whose kind is not integrator. A tower, a train, a member and an integrator hold none, so none
+ * of them gets a topic derived, shown, recorded by tower_topic, or named as a route's candidate. A main's own pi adds what only it knows (no train, no tower run).
+ */
+export const holdsTopic = (m: { role?: string | null; duty?: string | null }) => m.role === "main" && m.duty !== "integrator";
 const expand = (path: string) => (path === "~" || path.startsWith("~/") ? homedir() + path.slice(1) : path);
 const BAD = /[\p{Cc}\p{Cf}]/u;
 

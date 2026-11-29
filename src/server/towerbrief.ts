@@ -9,7 +9,7 @@ import { inside } from "../link/routing.ts";
 import type { Locale } from "../towerprompt/messages.ts";
 import { toolWord } from "./toolwords.ts";
 import { dirname, join } from "node:path";
-import { readTopics, type Topic, topicLine, topicsDir } from "../topic.ts";
+import { holdsTopic, readTopics, type Topic, topicLine, topicsDir } from "../topic.ts";
 import { owedDir, readOwed } from "../owed.ts";
 import { capDir } from "../capacity.ts";
 import { holderName, readHold } from "../hold.ts";
@@ -183,7 +183,7 @@ export async function gatherMains(d: GatherDeps): Promise<{ rows: MainRow[]; ope
 		// An ally run sees what the sender's tower would be sent: an auto-filled entry as the main's name and done count only.
 		const entry = row && d.within && row.now !== undefined ? { ...row, ...forAllies({ now: row.now, items: row.items, src: row.src ?? "set", count: row.count, who: row.who }) } : row;
 		const pane = lead && paneOf(lead.s);
-		const shown = lead && { name: label(nameOf(lead.s)), id: lead.s.id, state: sessionMark(lead.s, pane), ...(lead.duty ? { kind: lead.duty } : {}), ...(pane?.tokens?.sb_opened_by ? { openedBy: label(pane.tokens.sb_opened_by) } : {}), ...(main && topics.has(lead.s.id) ? { topic: topicLine(topics.get(lead.s.id)!) } : {}), ...(main && owed.get(lead.s.id)?.length ? { owes: owed.get(lead.s.id)!.length } : {}), ...(entry?.now ? { now: entry.now } : {}), ...(entry ? { open: entry.items.filter((x) => !x.done).length } : {}), ...(entry?.stale ? { stale: true as const } : {}) };
+		const shown = lead && { name: label(nameOf(lead.s)), id: lead.s.id, state: sessionMark(lead.s, pane), ...(lead.duty ? { kind: lead.duty } : {}), ...(pane?.tokens?.sb_opened_by ? { openedBy: label(pane.tokens.sb_opened_by) } : {}), ...(main && holdsTopic(main) && topics.has(lead.s.id) ? { topic: topicLine(topics.get(lead.s.id)!) } : {}), ...(main && owed.get(lead.s.id)?.length ? { owes: owed.get(lead.s.id)!.length } : {}), ...(entry?.now ? { now: entry.now } : {}), ...(entry ? { open: entry.items.filter((x) => !x.done).length } : {}), ...(entry?.stale ? { stale: true as const } : {}) };
 		return {
 			tab: label(group[0]!.tab.label),
 			...(main ? { main: shown } : train ? { train: shown } : {}),

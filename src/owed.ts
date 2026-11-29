@@ -10,7 +10,7 @@ import type { Kit } from "./state.ts";
 
 export const OWED_MS = 24 * 3600_000;
 export const OWED_MESSAGE = "straw-boss-owed";
-export interface Owed { id: string; from: { id: string; name?: string }; at: number; text: string; /** It came from a tower: a call_tower to that tower answers it. */ tower: boolean; /** A native intercom ask (pi-intercom's `expectsReply`), which `intercom reply` answers; else an sb message marked reply=expected, which pi-intercom has no reply for. */ native: boolean; /** An earlier turn ended with it unanswered. */ waited: boolean }
+export interface Owed { id: string; from: { id: string; name?: string }; at: number; text: string; /** An sb message of a tower: a call_tower to that tower answers it. A native ask is never one, even from a tower: pi-intercom answers it by its id. */ tower: boolean; /** A native intercom ask (pi-intercom's `expectsReply`), which `intercom reply` answers; else an sb message marked reply=expected, which pi-intercom has no reply for. */ native: boolean; /** An earlier turn ended with it unanswered. */ waited: boolean }
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -45,7 +45,7 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 			if ((m.expectsReply !== true && head?.reply !== "expected") || head?.kind === "handoff") continue;
 			const at = [m.receiverReceivedAt, m.injectedAt, m.timestamp].find((t): t is number => typeof t === "number" && Number.isFinite(t)) ?? now;
 			if (now - at > OWED_MS) continue; // lapsed already: never held, never walked again
-			open.set(m.id, { id: m.id, from, at, text: clean(bodyOf(text), 120), tower: head?.role === "tower" || from.id.startsWith("sb-tower-") || from.id.startsWith("sb-head"), native: m.expectsReply === true, waited: false, seq: i });
+			open.set(m.id, { id: m.id, from, at, text: clean(bodyOf(text), 120), tower: m.expectsReply !== true && (head?.role === "tower" || from.id.startsWith("sb-tower-") || from.id.startsWith("sb-head")), native: m.expectsReply === true, waited: false, seq: i });
 			continue;
 		}
 		if (e.type === "custom" && e.customType === "intercom_sent" && isObject(e.data)) {
@@ -58,8 +58,9 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 		const m = e.type === "message" && isObject(e.message) ? e.message : undefined;
 		if (m?.role === "assistant") last = i;
 		if (m?.role === "toolResult" && m.isError !== true) {
-			const details = isObject(m.details) ? m.details : {}, reply = str(details.replyTo), tower = str(details.towerId);
-			if (m.toolName === "intercom" && reply) open.delete(reply);
+			// Only a call that succeeded answers (review F011): pi-intercom's refusal carries `details.error` (and may name the replyTo it refused), an undelivered send `delivered: false`.
+			const details = isObject(m.details) ? m.details : {}, reply = str(details.replyTo), tower = str(details.towerId), failed = details.error === true || details.delivered === false;
+			if (m.toolName === "intercom" && reply && !failed) open.delete(reply);
 			if (m.toolName === "call_tower" && tower) clear((o) => o.tower && o.from.id === tower);
 		}
 	}
@@ -77,7 +78,7 @@ export function reminder(items: readonly Owed[], now: number): string | undefine
 	return [
 		`sb: you owe ${due.length === 1 ? "a reply" : `${due.length} replies`} to message${due.length === 1 ? "" : "s"} that asked for one:`,
 		// F011: the way that reaches the asker. pi-intercom refuses a replyTo for a message that was no ask of its own, so an sb message marked reply=expected is answered by a send to its sender.
-		...due.map((o) => `- ${clean(o.from.name ?? o.from.id, 40)} (${o.from.id.slice(0, 8)}), ${age(o)}: «${o.text}» (message ${o.id}): ${o.tower ? "answer with call_tower" : o.native ? `answer with intercom reply (replyTo: "${o.id}")` : `answer with intercom send (to: "${o.from.id}")`}`),
+		...due.map((o) => `- ${clean(o.from.name ?? o.from.id, 40)} (${o.from.id.slice(0, 8)}), ${age(o)}: «${o.text}» (message ${o.id}): ${o.native ? `answer with intercom reply (replyTo: "${o.id}")` : o.tower ? "answer with call_tower" : `answer with intercom send (to: "${o.from.id}")`}`),
 		"Answer each now, even to say you cannot; an ask lapses 24 h after it came.",
 	].join("\n");
 }

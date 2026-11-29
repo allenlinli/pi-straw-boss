@@ -116,3 +116,16 @@ test("the scan goes on from where it stopped on the same branch, and starts over
 	// F012 (P3): what lapsed since the last scan is dropped when the scan goes on, not only hidden.
 	assert.equal(scanOwed([...b, withId("e5", assistant())], "main-1", NOW + OWED_MS, next).open.size, 0, "the lapsed m2 is gone from the scan");
 });
+
+// F011 (P2): only a call that succeeded answers, and a native ask, even a tower's, is answered by an intercom reply to its id, never by call_tower.
+test("a refused reply answers nothing, and a tower's native ask is answered by intercom reply to its id alone", () => {
+	const ask = incoming("m1", INTEG, "ready?", { expectsReply: true });
+	assert.equal(owedOf([ask, assistant(), result("intercom", { error: true, replyTo: "m1" })], "main-1", NOW).length, 1, "pi-intercom's refusal names the replyTo it refused");
+	assert.equal(owedOf([ask, assistant(), result("intercom", { delivered: false, replyTo: "m1" })], "main-1", NOW).length, 1, "an undelivered reply");
+	const towerAsk = incoming("t1", TOWER, "which branch?", { expectsReply: true });
+	const [item] = owedOf([towerAsk, assistant()], "main-1", NOW);
+	assert.deepEqual([item!.native, item!.tower], [true, false]);
+	assert.match(reminder([item!], NOW)!, /\(message t1\): answer with intercom reply \(replyTo: "t1"\)/);
+	assert.equal(owedOf([towerAsk, assistant(), result("call_tower", { towerId: TOWER.id })], "main-1", NOW).length, 1, "a call_tower does not answer the tower's native ask");
+	assert.deepEqual(owedOf([towerAsk, assistant(), result("intercom", { replyTo: "t1" })], "main-1", NOW), [], "its id does");
+});

@@ -1,8 +1,7 @@
 import { closeSync, openSync, readSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { Type } from "typebox";
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, getAgentDir, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { SubagentParams } from "@nubl/maestro/pi/subagents/catalog";
 import { createBriefChecks } from "./brief-checks.ts";
 import { RUN_END_EVENT, runEndOf } from "./run-end.ts";
@@ -71,14 +70,15 @@ export interface SimpleDeps {
 }
 
 /**
- * The folder a launch's child starts in, as Maestro resolves it (adapters/pi/launch.js `resolveLaunchRequest`): the call's `cwd`, else the role's, a relative call `cwd` against the folder pi was started in and a
- * relative role `cwd` against the agent folder; with neither, the parent's own.
+ * The folder a launch's child starts in, the rule of Maestro's `resolveLaunchRequest` (adapters/pi/launch.js) step for step (review F007): the call's `cwd` when it gives one, an empty one included, else the role's;
+ * an empty or missing folder is the parent's own; a relative call `cwd` is read against the folder pi was started in, a relative role `cwd` against pi's agent folder (`getAgentDir`, which expands a `~` in
+ * PI_CODING_AGENT_DIR, as Maestro's `getAgentConfigDir` does).
  */
-export function launchCwd(params: { cwd?: unknown }, roleCwd: string | undefined, parentCwd: string): string {
-	const given = typeof params.cwd === "string" && params.cwd ? params.cwd : undefined, raw = given ?? roleCwd;
+export function launchCwd(params: { cwd?: unknown }, roleCwd: string | undefined, parentCwd: string, agentDir: () => string = getAgentDir): string {
+	const given = typeof params.cwd === "string" ? params.cwd : undefined, raw = given ?? roleCwd;
 	if (!raw) return parentCwd;
-	const base = given === undefined ? (process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent")) : process.cwd();
-	return isAbsolute(raw) ? raw : resolve(base, raw);
+	if (isAbsolute(raw)) return raw;
+	return join(given === undefined ? agentDir() : process.cwd(), raw);
 }
 /** The folder a resumed child runs in: the `cwd` of its session file's header (its first line); none when the file cannot be read. */
 export function resumeCwd(sessionPath: unknown): string | undefined {

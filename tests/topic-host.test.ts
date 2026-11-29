@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -79,4 +79,15 @@ test("a launch with no cwd is judged in its role's folder, and a resume in the f
 	assert.deepEqual(seen, ["subagent", "subagent_resume"], "only the launch and the resume inside the topic reached the engine");
 	assert.equal(launchCwd({ cwd: "x" }, r.ttt, "/p"), resolve(process.cwd(), "x"), "a call's relative cwd is read against the folder pi started in, as Maestro reads it");
 	assert.equal(launchCwd({}, undefined, "/p"), "/p");
+});
+
+// F007 (P2): one rule with Maestro's: an empty call cwd is the parent's folder (not the role's), and a relative role cwd is read in pi's agent folder, its ~ expanded.
+test("the launch folder follows Maestro's rule: an empty cwd is the parent's, a role's relative cwd is in the agent folder", () => {
+	assert.equal(launchCwd({ cwd: "" }, "/role/dir", "/parent"), "/parent", "an empty cwd is given: the role's is not used");
+	assert.equal(launchCwd({}, "/role/dir", "/parent"), "/role/dir");
+	assert.equal(launchCwd({}, "work/x", "/parent", () => "/agent"), "/agent/work/x");
+	const was = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = "~/agent-here";
+	try { assert.equal(launchCwd({}, "work/x", "/parent"), join(homedir(), "agent-here", "work", "x"), "the agent folder's ~ is expanded, as pi's getAgentDir does"); }
+	finally { if (was === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = was; }
 });

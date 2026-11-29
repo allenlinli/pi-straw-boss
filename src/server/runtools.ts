@@ -221,6 +221,19 @@ export const turnAct = (host: Pick<ToolHost, "took">, extra: CallExtra): string[
 /** What a delivered forward of a car slip settles: its event, and the older copies of it the run took. */
 const slipSettles = (host: ToolHost, fwd: string): string[] => [fwd, ...(host.copiesOf?.(fwd) ?? [])];
 
+/**
+ * The arguments of `tower_send` that name a delivery of their own, with those they cannot go with: a call that gives two is refused before anything is read or sent, so a named delivery is never sent as another (a slip as plain text
+ * to a device) and never settles as the turn's event (MIDRUN4-F003). `device` goes with `waitsOn` and `standing`, which name what is sent to it.
+ */
+const ALONE: Record<string, readonly string[]> = { forward: ["device", "head", "waitsOn", "standing", "for", "inReplyTo"], head: ["device", "waitsOn", "standing", "for"] };
+const given = (v: unknown) => v !== undefined && v !== null && v !== false;
+export function refuseTogether(args: Record<string, unknown>): void {
+	for (const [key, others] of Object.entries(ALONE)) {
+		const clash = given(args[key]) ? others.find((x) => given(args[x])) : undefined;
+		if (clash) throw new Error(`Give ${key} or ${clash}, not both: ${key === "forward" ? "forward sends a car slip on as it came, to this computer's towers or an integrator, and goes with nothing that names another delivery" : "head answers the head tower's ask and goes to it alone"}. Nothing was sent.`);
+	}
+}
+
 export interface CallExtra { toolCallId?: string; /** The id of the taken event that started the run's current turn, as the run's extension reports it (the head's relay); the server checks it. */ turn?: string }
 
 export async function runTool(host: ToolHost, kind: Kind, name: string, args: Record<string, unknown>, extra: CallExtra = {}): Promise<ToolResult> {
@@ -541,6 +554,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			return { ...done, settles: would };
 		}
 		case "tower_send": {
+			refuseTogether(args);
 			if (args.head === true) return answerHead(host, args);
 			if (opt(args, "device") !== undefined || args.waitsOn !== undefined) return towerSendDevice(host, args, extra);
 			if (args.standing !== undefined) throw new Error("standing goes to a teammate device: name it with device"); // WR3C-F001: never to this computer's towers

@@ -63,7 +63,7 @@ export async function headTool(host: HeadHost, name: string, args: Record<string
 
 /** One forward to one workspace's tower. The ask is opened before the send (its id is in the header) and closed again when the send fails. */
 async function forward(host: HeadHost, args: Record<string, unknown>, extra: CallExtra): Promise<ToolResult> {
-	for (const key of ["device", "for", "inReplyTo", "head"]) if (args[key] !== undefined) throw new Error(`${key} is not for the head tower: it forwards to the towers of this computer, one workspace at a time`);
+	for (const key of ["device", "for", "inReplyTo", "head", "forward", "waitsOn", "standing"]) if (args[key] !== undefined) throw new Error(`${key} is not for the head tower: it forwards to the towers of this computer, one workspace at a time`);
 	const workspace = str(args, "workspace", 300), message = str(args, "message", 12_000), net = await host.reach.read();
 	const found = net.all.filter((w) => w.workspace_id === workspace || w.label === workspace);
 	if (found.length !== 1) throw new Error(`${found.length ? "Several workspaces match" : "No workspace matches"} "${workspace}". Workspaces: ${net.all.filter((w) => !isHead(w)).map((w) => `${w.workspace_id} (${w.label})`).join(", ")}`);

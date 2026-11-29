@@ -162,3 +162,19 @@ test("MIDRUN4-F001 (I5): a message the run's poll offered and the run did not co
 	assert.equal(again.event, undefined, JSON.stringify(again));
 	await until(() => r.world.ally.takenIds.includes("x1"), "the message dropped");
 });
+
+test("MIDRUN4-F003 (I6): a tower_send that names both a device and a forward is refused before anything is sent, and settles neither the slip nor its turn's event", async () => {
+	const s = await started();
+	r.world.linkAnswers.set("send", () => ({ ok: true, text: "sent over Straw Link", details: {} }));
+	towerClient().incoming(COORD, { id: "m1", content: { text: SLIP } } as never);
+	towerClient().incoming(COORD, { id: "m2", content: { text: `${COORD.name} news: FE2 is cut` } } as never);
+	const run = await claimed(s, 1), [slip, news] = run.events;
+	assert.ok(slip && news, JSON.stringify(run.events));
+	for (const args of [{ device: "abcdef", forward: slip.id, message: "plain text" }, { head: true, inReplyTo: "H1", forward: slip.id, message: "x" }, { waitsOn: { event: news.id }, forward: slip.id, message: "x" }, { standing: "notice", device: "abcdef", forward: slip.id, message: "x" }]) {
+		const got = await run.tool("tower_send", args, news.id);
+		assert.equal(got.ok, false, JSON.stringify(args));
+		assert.match(String(got.error), /forward/, JSON.stringify(got));
+	}
+	assert.deepEqual(r.world.linkCalls.filter((c) => c.body.op === "send"), [], "nothing went over the link");
+	assert.deepEqual(readRun(r.world.slot, "wA", run.id)!.acted, [], "no event settled, the turn's least of all");
+});

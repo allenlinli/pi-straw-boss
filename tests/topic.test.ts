@@ -185,3 +185,23 @@ test("an integrator holds no topic: none derived at its turn, none on the board,
 	const notice = routeNotice({ stateDir: world.stateDir, net, workspace: "wA", from: { id: "main-x", name: "x" }, route: r.ttt });
 	assert.match(notice, /No live main's topic covers it/, notice);
 });
+
+// F002: a rotation keeps the topic the tower recorded; the successor derives none of its own from the folder it opens in.
+test("boss_handover hands the recorded topic to the successor before the handoff, with its scope, app folder, by and tower kept", async () => {
+	const r = repos();
+	world.autoMains({}, (pane) => `opened-${pane.pane_id.replace(/:/g, "-")}`);
+	const a = await mainIn(r.wt, "main-1", "fe2 main");
+	const recorded: Topic = { v: 1, session: "main-1", name: "fe2 + ttt", scope: "fe2 screens and ttt claims", repos: [join(r.sb, "apps", "fe2"), "ttt"], by: "tower", at: Date.now() - 1000, tower: "sb-tower-wa", why: "routed" };
+	writeTopic(topicsDir(world.stateDir), recorded);
+	const handoff = join(mkdtempSync(join(tmpdir(), "sb-topic-handoff-")), "handoff.md");
+	writeFileSync(handoff, "# Handoff\n");
+	const seen = new Map<string, Topic | undefined>();
+	const deliver = world.broker.outbox.bind(world.broker);
+	world.broker.outbox = (from, request) => (seen.has(request.to) || seen.set(request.to, readTopic(topicsDir(world.stateDir), request.to)), deliver(from, request));
+	const result = await a.tool("boss_handover", { handoff, reason: "rotate" });
+	const next = (result.details as { main: string }).main;
+	assert.deepEqual(seen.get(next), { ...recorded, session: next }, "the topic was the successor's before the handoff reached it");
+	const successor = world.agents.find((x) => x.id === next)!;
+	await successor.run();
+	assert.deepEqual(readTopic(topicsDir(world.stateDir), next), { ...recorded, session: next }, "its first turn derives nothing over it");
+});

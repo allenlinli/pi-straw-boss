@@ -58,6 +58,8 @@ export interface Topics {
 	current(cwd?: string): Topic | undefined;
 	/** The folders of the main's work in flight (`boundPaths`), which a provisional topic lets through. */
 	bound(cwd?: string): string[];
+	/** Hands this main's topic to its successor (`boss_handover`): the same record, its scope, repos, `by` and tower kept, under the successor's session id. */
+	inherit(to: string): Topic | undefined;
 	/** A promotion's topic: a proposal, which never replaces the tower's record. */
 	propose(input: TopicInput, cwd?: string): Topic | undefined;
 	addTool(): void;
@@ -94,6 +96,10 @@ export function createTopics(kit: Kit, holds: () => boolean, settle: () => void 
 	return {
 		current,
 		bound: (cwd) => boundPaths(s.branch(), cwdOf(cwd), cfg.now()),
+		inherit(to) {
+			const now = current();
+			return now && to !== me() ? writeTopic(dir, { ...now, session: to }) : undefined;
+		},
 		propose(input, cwd) {
 			if (!isMain() || !me()) return undefined;
 			const now = readTopic(dir, me());

@@ -141,6 +141,8 @@ export interface SuccessorEnv {
 	sessions(): Promise<Session[]>;
 	send(to: string, message: string): Promise<{ status: string; code?: string; detail?: string }>;
 	trustDir?: string;
+	/** Hands the old main's topic to its successor (topicmain.ts `inherit`), once it joined and before the handoff reaches it, so its first turn is held to the topic the tower recorded and derives none. */
+	inherit?(main: string): void;
 }
 export interface SuccessorRequest { from: { id: string; name: string }; handoff: string; todosPath?: string; reason: string; duty?: MainKind; openedBy?: string }
 export interface Successor { tab: string; pane: string; main: string; name: string }
@@ -171,6 +173,7 @@ export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Pro
 			return tokens?.sb_role === "main" ? (await env.sessions()).find((s) => s.herdrLocation?.paneId === paneId && s.id !== r.from.id) : undefined;
 		}, MAIN_WAIT_MS, 500, env.trustDir ? { dir: env.trustDir, pane: paneId } : undefined);
 		if (!main) throw new Error(`The pi in pane ${paneId} did not become the main agent of its tab within ${MAIN_WAIT_MS / 1000} s`);
+		try { env.inherit?.(main.id); } catch { /* the successor derives a provisional topic of its own, which the board flags; the handover stands */ }
 		const sent = await env.send(main.id, successorPrompt(r));
 		if (sent.status !== "sent") throw new Error(`The successor ${main.name ?? main.id} did not take the handoff: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
 		return { tab: tabId, pane: paneId, main: main.id, name: r.from.name };

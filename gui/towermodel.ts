@@ -79,9 +79,11 @@ function noticeText(n: TowerService["notices"][number], o?: Opts): string {
 /** The service's notices (a refused settings check, a crash loop) and its parked events, each with its buttons. A notice about a parked event is its parked row's, so it is not drawn twice. */
 export function noticeRows(service: TowerService | undefined, o?: Opts, now = Date.now()): Row[] {
 	const notices = service?.notices ?? [];
+	const retry = service?.state === "held" ? { id: "held", level: "error" as const, text: m.tower_state_held({}, o) }
+		: service?.state === "standing" && service.paneRetry ? { id: "pane-retry", level: "warning" as const, text: m.mark_standing({}, o) } : undefined;
 	return [
-		...(service?.state === "held" && !notices.some(n => n.id === "loop" || n.id === "start") ? [{ id: "held", level: "error" as const, text: m.tower_state_held({}, o), actions: ["retry" as const] }] : []),
-		...notices.filter((n) => !n.id.startsWith("parked-")).map((n): Row => ({ id: n.id, level: n.level, text: noticeText(n, o), actions: (n.kind === "loop" && n.id === "loop") || (n.kind === "start" && n.id === "start") ? ["retry"] : [] })),
+		...(retry ? [{ ...retry, actions: ["retry" as const] }] : []),
+		...notices.filter((n) => !n.id.startsWith("parked-")).map((n): Row => ({ id: n.id, level: n.level, text: noticeText(n, o), actions: [] })),
 		...(service?.memory?.bossWaits ?? []).filter((w) => !w.state).map((w): Row => ({ id: `wait-${w.id}`, level: "warning", text: waitLine(w, now, o), wait: w.id, entry: w, actions: ["answer", "dismiss"] })),
 		...(service?.memory?.proposals ?? []).map((p): Row => ({ id: `proposal-${p.id}`, level: "warning", text: proposalText(p, o), proposal: p.id, rev: service!.memory!.rev, actions: ["confirm", "reject"] })),
 		...(service?.memory?.problem ? [{ id: "memory-unreadable", level: "warning" as const, text: service.memory.problem, actions: [] }] : []),

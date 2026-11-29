@@ -304,7 +304,8 @@ test("VM 3c win32: a nested shell in the standing pane: Herdr's refusal becomes 
 	for (const o of [undefined, { locale: "zh-TW" }] as const) {
 		const rows = noticeRows(service as never, o as never).filter((r) => r.id === "start");
 		assert.equal(rows.length, 1);
-		assert.deepEqual(rows[0]!.actions, ["retry"]);
+		assert.deepEqual(rows[0]!.actions, []);
+		assert.deepEqual(noticeRows(service as never, o as never).flatMap(r => r.actions), ["retry"]);
 		if (o) assert.ok(!/press Retry|nested shell/.test(rows[0]!.text) && /[\u4e00-\u9fff]/.test(rows[0]!.text), "translated");
 		else assert.equal(rows[0]!.text, NOT_AT_SHELL);
 	}
@@ -589,7 +590,7 @@ test("RV13-B win32: the hold ends by the two-look proof with an event waiting an
 	assert.equal(typedPrompts(), 1, "F10: nothing typed into node 8888");
 });
 
-test("RV13-F003: the proveEmpty notices carry a Retry the GUI shows, and their text is translated", async () => {
+test("RV13-F003: the proveEmpty notice explains why nothing was typed, in the page's language", async () => {
 	const { noticeRows } = await import("../gui/towermodel.ts");
 	const s = await winFirst();
 	world.procTable = undefined;
@@ -599,7 +600,8 @@ test("RV13-F003: the proveEmpty notices carry a Retry the GUI shows, and their t
 	for (const o of [undefined, { locale: "zh-TW" }] as const) {
 		const rows = noticeRows(service as never, o as never).filter((r) => r.id === "start");
 		assert.equal(rows.length, 1);
-		assert.deepEqual(rows[0]!.actions, ["retry"]);
+		assert.deepEqual(rows[0]!.actions, []);
+		assert.deepEqual(noticeRows(service as never, o as never).flatMap(r => r.actions), ["retry"], "a failed pane check can still be retried without holding incoming work");
 		if (o) assert.ok(!/press Retry/.test(rows[0]!.text), "translated");
 	}
 });

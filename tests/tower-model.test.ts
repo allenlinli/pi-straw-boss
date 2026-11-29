@@ -68,7 +68,7 @@ test("the queue is a count with its plural, and nothing when empty", () => {
 	assert.equal(queueChip(undefined), undefined);
 });
 
-test("the notices of the service are the page's own words; a parked event has its two buttons; a crash loop its Retry", () => {
+test("the notices of the service are the page's own words; a parked event has its two buttons; a crash notice is not a Retry button", () => {
 	const rows = noticeRows(svc({
 		notices: [
 			{ id: "loop", level: "error", kind: "loop", text: "3 runs crashed or timed out in 10 minutes, so the tower stops waking.", at: 1 },
@@ -81,7 +81,7 @@ test("the notices of the service are the page's own words; a parked event has it
 	}));
 	assert.deepEqual(rows.map((r) => r.id), ["loop", "settings", "start-r9", "x", "parked-e1", "parked-e2"], "the parked notice is not shown twice");
 	assert.match(rows[0]!.text, /^Runs crashed or timed out again and again/);
-	assert.deepEqual(rows[0]!.actions, ["retry"]);
+	assert.deepEqual(rows[0]!.actions, []);
 	assert.equal(rows[1]!.text, "A run could not start: pi settings in /a/b/.pi/settings.json refused: untrusted");
 	assert.equal(rows[3]!.text, "kept as the server wrote it");
 	assert.equal(rows[4]!.text, "Parked: intercom from docs-main: roll it back");

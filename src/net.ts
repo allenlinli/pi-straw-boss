@@ -51,6 +51,7 @@ export interface TowerService {
 	/** The tower's memory in counts (src/server/towermemory.ts): the standing instructions, decisions, and waits the panel opens. */
 	memory?: MemorySummary;
 	state: "standing" | "waking" | "running" | "closing" | "held";
+	paneRetry?: true;
 	queued: number;
 	run?: { id: string; kind: "local" | "ally"; startedAt: string };
 	/** The live local run is a boss conversation (the hand copy of runs.ts `ConversationStatus`; times are epoch milliseconds). */

@@ -120,7 +120,7 @@ const memory = shape({ rev: int(0, 1e9), standing: int(0, 1e6), decisions: int(0
 const conversation = shape({ since: str(64), resumed: bool, turns: int(0, 1e9), idle: bool, idleMs: num, capAt: num }, { why: str(200), idleAt: num, closing: yes });
 const service: P<TowerService> = shape(
 	{ state: lit(...TOWER_STATES), queued: int(0, 1e6), allyRuns: list(shape({ id: str(64), device: str(64), label: str(80), startedAt: str(64) }, { key }), 50), notices: list(shape({ id: str(64), level: lit("info", "warning", "error"), kind: str(64), text: str(1000, true), at: num }, { detail: str(1000, true), retryAt: num }), 50), parked: list(shape({ id: str(64), kind: str(64), first: str(64) }, { from: str(80) }), 50) },
-	{ memory, run: shape({ id: str(64), kind: lit("local", "ally"), startedAt: str(64) }), conversation, bossIn: shape({ id: str(64), since: str(64) }), localRuns: list(shape({ id: str(64), kind: lit("conversation", "event"), startedAt: str(64) }, { resumed: bool, why: str(200), endedAt: str(64), outcome: str(200), note: str(600, true), key }), 50), lastRun: shape({ endedAt: str(64), outcome: str(200) }), crashes: int(0, 1e6) },
+	{ memory, paneRetry: yes, run: shape({ id: str(64), kind: lit("local", "ally"), startedAt: str(64) }), conversation, bossIn: shape({ id: str(64), since: str(64) }), localRuns: list(shape({ id: str(64), kind: lit("conversation", "event"), startedAt: str(64) }, { resumed: bool, why: str(200), endedAt: str(64), outcome: str(200), note: str(600, true), key }), 50), lastRun: shape({ endedAt: str(64), outcome: str(200) }), crashes: int(0, 1e6) },
 );
 
 /** A train's project and code (`sb_train`): the pair must read back as a token, so nothing path-like or free text passes. */

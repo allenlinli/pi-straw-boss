@@ -120,6 +120,7 @@ export interface Notice { id: string; level: "info" | "warning" | "error"; kind:
 /** What the GUI and `status` show of a service's runs. */
 export interface ServiceStatus {
 	state: ServiceState;
+	paneRetry?: true;
 	queued: number;
 	run?: { id: string; kind: "local" | "ally"; startedAt: string };
 	/** The live local run is a boss conversation (bossconv.ts): how it began, and when it ends if the boss goes quiet. */
@@ -313,7 +314,7 @@ interface Svc {
 	/** The last local start failed because the standing pane runs a program of the boss's (its names): a held service starts again when the pane is free (standing.ts). */
 	paneBusy?: string[];
 	/** Windows: the last local start failed without pi starting, so the pane is not known to be empty, whatever `paneBusy` says (the program may not have been found: the process table did not answer, a nested shell, another Herdr code). Only a read of the process table that succeeds and finds no program clears it (`proveEmpty`); `paneBusy` empty never does. */
-	paneUnproven?: boolean;
+	paneUnproven?: true | "unreadable";
 	/** `proveEmpty` is reading the process table for this service. */
 	proving?: boolean;
 	/** And the PIDs of those programs (a start that fails on Windows is retried by itself only once these are gone). */
@@ -583,7 +584,10 @@ export function createRuns(o: RunsOptions) {
 			const scan = await scanBelow(svc.ref.record().pane, newId()).catch(() => undefined), found = scan?.programs;
 			if (stopped || retryGate({ win, run: Boolean(svc.run), queued: waitingOf(svc).length > 0, wasBusy: false }) !== "prove") return; // a run is about to take the pane: its start decides (the gate's rule, asked again after the read)
 			const proof = tableGate(found, scan?.prompt === true);
-			if (proof === "unreadable") return void noticeOf(svc, { id: "start", level: "warning", kind: "start", text: "The tower could not check the standing pane for a program of yours, so it types nothing there; press Retry when it is free" });
+			if (proof === "unreadable") {
+				svc.paneUnproven = "unreadable";
+				return void noticeOf(svc, { id: "start", level: "warning", kind: "start", text: "The tower could not check the standing pane for a program of yours, so it types nothing there; press Retry when it is free" });
+			}
 			const busy = [...new Set((found ?? []).map(programName))];
 			if (proof === "program") {
 				svc.paneBusy = busy;
@@ -591,8 +595,8 @@ export function createRuns(o: RunsOptions) {
 				svc.state = "held";
 				return void noticeOf(svc, { id: "start", level: "warning", kind: "start", text: `The tower types nothing in the standing pane: ${busyText(busy)}` });
 			}
-			if (proof === "prompt") return;
 			svc.paneUnproven = undefined;
+			if (proof === "prompt") return;
 			svc.ref.freed({ keepParked: true });
 		} finally {
 			svc.proving = false;
@@ -1331,6 +1335,7 @@ export function createRuns(o: RunsOptions) {
 		// A run that claims ends the notices of a start that failed before: they would offer Retry over a pane that works.
 		if (!ally) {
 			svc.state = "running";
+			svc.paneUnproven = undefined;
 			releaseRecovery(svc);
 			svc.notices = svc.notices.filter(n => n.id !== "start" && n.id !== "loop");
 		}
@@ -1921,6 +1926,7 @@ export function createRuns(o: RunsOptions) {
 			const run = svc.run, recent = svc.crashes.filter((x) => x > now() - t.loop).length;
 			return {
 				state: svc.state,
+				...(svc.state === "standing" && svc.paneUnproven === "unreadable" ? { paneRetry: true as const } : {}),
 				queued: waitingOf(svc, new Set(run?.offered.keys() ?? [])).length,
 				...(run ? { run: { id: run.rec.id, kind: run.rec.kind, startedAt: run.rec.startedAt } } : {}),
 				...(run && !run.ended && run.rec.conversation ? { conversation: conversationStatus(run) } : {}),

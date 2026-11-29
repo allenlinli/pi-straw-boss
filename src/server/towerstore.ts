@@ -56,6 +56,8 @@ export interface QueuedEvent {
 	taken?: { run: string; at: string };
 	/** Runs that ended holding it unsettled (crashed, timed out, or ended without acting on it; runs.ts `finish`): two park it. */
 	crashes?: number;
+	/** Parked (two returns, or a call still under way past the grace): it is offered to no run; Deliver again clears it in the same row (docs/specs/2026-11-29-tower-delivery.md). */
+	parked?: true;
 	/** `crash` once a run that had it died, `returned` once a run that took it ended without acting on it or a note: the next brief says so. */
 	flag?: "crash" | "returned";
 	/** A boss event that is a press of a wait card: the comms draw it as the boss's button, not as typed words (docs/specs/2026-11-07-wait-cards.md). */
@@ -158,45 +160,49 @@ const PAD = 10;
 const seqOf = (name: string) => Number(/^(\d+)-/.exec(name)?.[1] ?? NaN);
 const parkedDir = (slot: Slot, workspace: string) => join(queueDir(slot, workspace), "parked");
 const nameOf = (event: Pick<QueuedEvent, "seq" | "id">) => `${String(event.seq).padStart(PAD, "0")}-${event.id}.json`;
-/** The queued events of a workspace, oldest first; with `parked`, the ones a crash parked instead (`queue/parked/`). */
-export function readQueue(slot: Slot, workspace: string, parked = false): QueuedEvent[] {
-	const dir = parked ? parkedDir(slot, workspace) : queueDir(slot, workspace);
+const rowsIn = (dir: string): [string, QueuedEvent][] => {
 	let names: string[] = [];
 	try {
 		names = readdirSync(dir).filter((name) => name.endsWith(".json")).sort();
 	} catch { /* empty */ }
-	return names.flatMap((name) => {
-		const event = readJson<QueuedEvent>(join(dir, name));
-		return event && typeof event.text === "string" ? [event] : [];
-	});
+	return names.flatMap((name) => ((event) => (event && typeof event.text === "string" ? [[name, event] as [string, QueuedEvent]] : []))(readJson<QueuedEvent>(join(dir, name))));
+};
+/**
+ * The queued events of a workspace, oldest first; with `parked`, the parked ones instead. A parked event is a row of `queue/` with `parked` set, so parking and unparking are one rename each (docs/specs/2026-11-29-tower-delivery.md, I1);
+ * `queue/parked/` holds the rows an earlier build parked, read as parked, and the row of `queue/` wins where both have one (a crash between an earlier build's two steps, or after a transition here wrote the new row).
+ */
+export function readQueue(slot: Slot, workspace: string, parked = false): QueuedEvent[] {
+	const rows = rowsIn(queueDir(slot, workspace));
+	if (!parked) return rows.flatMap(([, e]) => (e.parked ? [] : [e]));
+	const here = new Set(rows.map(([name]) => name));
+	return [...rows.flatMap(([, e]) => (e.parked ? [e] : [])), ...rowsIn(parkedDir(slot, workspace)).flatMap(([name, e]) => (here.has(name) ? [] : [{ ...e, parked: true as const }]))].sort((a, b) => a.seq - b.seq);
 }
 /** Writes an event's file again (its `taken` mark, a crash count), flushed. */
 export function updateEvent(slot: Slot, workspace: string, event: QueuedEvent): void {
 	writeDurable(join(queueDir(slot, workspace), nameOf(event)), event);
 }
+/** An earlier build's parked copy goes only after the row that replaces it is written (I1), and with the row: it would read as parked again. */
+const dropLegacy = (slot: Slot, workspace: string, event: Pick<QueuedEvent, "seq" | "id">) => rmSync(join(parkedDir(slot, workspace), nameOf(event)), { force: true });
 /** Removes an event that is done (or dropped). */
 export function removeEvent(slot: Slot, workspace: string, event: Pick<QueuedEvent, "seq" | "id">): void {
 	rmSync(join(queueDir(slot, workspace), nameOf(event)), { force: true });
+	dropLegacy(slot, workspace, event);
 	const state = known.get(queueDir(slot, workspace));
 	if (state && state.count > 0) state.count--;
 }
-/** Moves an event to `queue/parked/`: it is no longer offered. */
+/** Parks an event in its own row: it is no longer offered. */
 export function parkEvent(slot: Slot, workspace: string, event: QueuedEvent): void {
-	ensureDir(parkedDir(slot, workspace));
-	writeDurable(join(parkedDir(slot, workspace), nameOf(event)), event);
-	removeEvent(slot, workspace, event);
+	const { taken: _taken, ...rest } = event;
+	writeDurable(join(queueDir(slot, workspace), nameOf(event)), { ...rest, parked: true });
+	dropLegacy(slot, workspace, event);
 }
-/** Puts a parked event back in the queue (Deliver again). */
+/** Puts a parked event back in the queue (Deliver again): one rewrite of its row, so a crash leaves it parked or queued, never neither. */
 export function unparkEvent(slot: Slot, workspace: string, event: QueuedEvent): void {
-	rmSync(join(parkedDir(slot, workspace), nameOf(event)), { force: true });
-	const { taken: _taken, crashes: _crashes, ...rest } = event;
+	const { taken: _taken, crashes: _crashes, parked: _parked, ...rest } = event;
 	writeDurable(join(queueDir(slot, workspace), nameOf(event)), rest);
-	const state = known.get(queueDir(slot, workspace));
-	if (state) state.count++;
+	dropLegacy(slot, workspace, event);
 }
-export function dropParked(slot: Slot, workspace: string, event: Pick<QueuedEvent, "seq" | "id">): void {
-	rmSync(join(parkedDir(slot, workspace), nameOf(event)), { force: true });
-}
+export const dropParked = removeEvent;
 /** The head's ledger of the notices a head run finished well (`told.json` in `head/`): the auto watch counts its notice as told only when its key is here (AW-D20). Newest last. */
 const TOLD = "told.json", TOLD_KEPT = 50;
 export function readTold(slot: Slot): string[] {
@@ -207,13 +213,8 @@ export function addTold(slot: Slot, key: string): void {
 	ensureDir(headDir(slot));
 	writeDurable(join(headDir(slot), TOLD), [...readTold(slot).filter((k) => k !== key), key].slice(-TOLD_KEPT));
 }
-export function queueLength(slot: Slot, workspace: string): number {
-	try {
-		return readdirSync(queueDir(slot, workspace)).filter((name) => name.endsWith(".json")).length;
-	} catch {
-		return 0;
-	}
-}
+/** The events that wait (taken ones too), the parked ones apart. */
+export const queueLength = (slot: Slot, workspace: string): number => readQueue(slot, workspace).length;
 /** Per queue folder, what this process knows of it: the newest sequence number and the count, so an append reads the folder once, not at every event. */
 const known = new Map<string, { top: number; count: number }>();
 const look = (dir: string) => {

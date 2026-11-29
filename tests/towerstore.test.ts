@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { appendEvent, bindDir, deleteService, HEAD_KEY, headDir, KEEP_MS, listServices, MAX_QUEUE, purgeAll, purgeQueues, putLedger, queueLength, readLedger, readQueue, readService, type ServiceRecord, towerDir, unbindDir, writeService } from "../src/server/towerstore.ts";
+import { appendEvent, bindDir, parkEvent, removeEvent, unparkEvent, deleteService, HEAD_KEY, headDir, KEEP_MS, listServices, MAX_QUEUE, purgeAll, purgeQueues, putLedger, queueLength, readLedger, readQueue, readService, type ServiceRecord, towerDir, unbindDir, writeService } from "../src/server/towerstore.ts";
 import type { Slot } from "../src/server/record.ts";
 
 const slotIn = () => ({ dir: mkdtempSync(join(tmpdir(), "psb-tq-")) }) as Slot;
@@ -154,4 +154,38 @@ test("HH1 (H3's way in): towerDir(HEAD_KEY) is head/ with nothing bound, and a b
 	appendEvent(slot, { ...head(), workspace: HEAD_KEY }, event(1));
 	assert.equal(queueLength(slot, HEAD_KEY), 1);
 	assert.equal(existsSync(join(headDir(slot), "queue")), true);
+});
+
+test("MIDRUN-F002 (I1, docs/specs/2026-11-29-tower-delivery.md): an unpark that cannot write leaves the event parked; it is never removed before its new row is written", () => {
+	const slot = slotIn(), svc = service(), written = appendEvent(slot, svc, event(1));
+	parkEvent(slot, "wA", { ...written, crashes: 2, flag: "returned" });
+	assert.deepEqual(readQueue(slot, "wA").map((e) => e.id), []);
+	assert.deepEqual(readQueue(slot, "wA", true).map((e) => e.id), [written.id]);
+	const queue = join(towerDir(slot, "wA"), "queue");
+	chmodSync(queue, 0o500); // the write of the unparked row fails, as a crash before its rename would leave it
+	try {
+		assert.throws(() => unparkEvent(slot, "wA", readQueue(slot, "wA", true)[0]!));
+	} finally {
+		chmodSync(queue, 0o700);
+	}
+	assert.deepEqual([...readQueue(slot, "wA"), ...readQueue(slot, "wA", true)].map((e) => e.id), [written.id], "the event is still there, parked");
+	unparkEvent(slot, "wA", readQueue(slot, "wA", true)[0]!);
+	assert.deepEqual(readQueue(slot, "wA").map((e) => [e.id, e.crashes]), [[written.id, undefined]]);
+	assert.deepEqual(readQueue(slot, "wA", true), []);
+});
+
+test("MIDRUN-F002 (I1): a row an earlier build parked in queue/parked/ is read as parked, and the same id in queue/ wins over it", () => {
+	const slot = slotIn(), svc = service(), written = appendEvent(slot, svc, event(1));
+	const parked = join(towerDir(slot, "wA"), "queue", "parked");
+	mkdirSync(parked, { recursive: true });
+	const other = { ...written, id: "f".repeat(16), seq: 7, text: "parked by 0.119" };
+	writeFileSync(join(parked, `${String(other.seq).padStart(10, "0")}-${other.id}.json`), JSON.stringify(other));
+	writeFileSync(join(parked, `${String(written.seq).padStart(10, "0")}-${written.id}.json`), JSON.stringify(written));
+	assert.deepEqual(readQueue(slot, "wA").map((e) => e.id), [written.id], "a crash mid-unpark left both: the queued row wins");
+	assert.deepEqual(readQueue(slot, "wA", true).map((e) => e.id), [other.id]);
+	unparkEvent(slot, "wA", readQueue(slot, "wA", true)[0]!);
+	assert.deepEqual(readQueue(slot, "wA").map((e) => e.id).sort(), [other.id, written.id].sort());
+	assert.deepEqual(readdirSync(parked).filter((n) => n.includes(other.id)), [], "the old file goes after the new row is written");
+	removeEvent(slot, "wA", written);
+	assert.deepEqual([...readQueue(slot, "wA"), ...readQueue(slot, "wA", true)].map((e) => e.id), [other.id], "the hidden old copy goes with its row, and does not come back as parked");
 });

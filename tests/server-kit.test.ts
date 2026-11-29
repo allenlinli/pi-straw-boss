@@ -195,3 +195,27 @@ test("a request that must be confirmed counts only when the session with that id
 	assert.deepEqual([by("silent-gone")?.status, by("silent-gone")?.code], ["failed", "unconfirmed"]);
 	assert.match(String(by("silent-gone")?.detail), /^Session integ-1 sent no receipt and is no longer the same live session after the send: the broker may have handed the message to another session$/);
 });
+
+// FWD-F006 (third review of fix/forward-loss): the check after a missing receipt.
+test("a confirmed send with no receipt in time reads the receipts again after its look at the net: one from another session that came during the look is a redirect", async () => {
+	const { client, results, request } = setup();
+	client.sessions = [{ id: "server-aaaa", name: "me" }, { id: "integ-1", name: "integ acme", endpointEpoch: "e1" } as never];
+	client.receiptFrom = null;
+	const list = client.listSessions;
+	// The successor's receipt comes while the server looks at the net, after the wait for a receipt ended.
+	client.listSessions = async () => (client.broker({ type: "message_receipt", from: { id: "integ-2" }, receipt: { messageId: "late", status: "receiver_received", timestamp: Date.now() } }), list());
+	request({ requestId: "late", to: "integ-1", exact: true, confirm: true });
+	await until(() => results.length === 1, "the result");
+	assert.deepEqual([results[0]?.status, results[0]?.code], ["failed", "redirected"]);
+	assert.match(String(results[0]?.detail), /^The broker handed it to session integ-2, not to integ-1/);
+});
+
+test("a confirmed send with no receipt counts only for a target whose endpoint epoch is known and the same after the send: a live id with no epoch is unconfirmed", async () => {
+	const { client, results, request } = setup();
+	client.sessions = [{ id: "server-aaaa", name: "me" }, { id: "integ-1", name: "integ acme" }];
+	client.receiptFrom = null;
+	request({ requestId: "no-epoch", to: "integ-1", exact: true, confirm: true });
+	await until(() => results.length === 1, "the result");
+	assert.deepEqual([results[0]?.status, results[0]?.code], ["failed", "unconfirmed"]);
+	assert.match(String(results[0]?.detail), /^Session integ-1 sent no receipt, and no endpoint epoch shows it is the same live session after the send/);
+});

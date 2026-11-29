@@ -18,7 +18,7 @@ const epochOf = (session: unknown) => (session as { endpointEpoch?: unknown } | 
 /**
  * `send` (the client's send of request `requestId` to `target`, the session the outbox picked) counted only when `target` itself took it. A message the broker only queued (the session left before the send) is
  * withdrawn and fails; a receipt from any other session is a redirect and fails; with no receipt at all (a receiver of an older pi-intercom sends none) the target must still be the same live session after the send,
- * by its id and its endpoint epoch when the list gives one. What remains open is a docs/how-it-works.md known limit: a redirected message has reached that other session, and a receiver without receipts is
+ * by its id and its endpoint epoch (none known is unconfirmed), and the receipts are read again after that look (FWD-F006). What remains open is a docs/how-it-works.md known limit: a redirected message has reached that other session, and a receiver without receipts is
  * trusted on the look after the send.
  */
 export async function confirmSend(active: IntercomLike, target: { id: string }, requestId: string, send: () => Promise<Sent>, sleep: (ms: number) => Promise<void> = receiptSleep): Promise<Confirmed> {
@@ -35,13 +35,23 @@ export async function confirmSend(active: IntercomLike, target: { id: string }, 
 			const withdrawn = await (active.cancelMessage?.(sent.id) ?? Promise.resolve({ delivered: false })).then((x) => x.delivered, () => false);
 			return { id: sent.id, status: "failed", code: "target_offline", detail: `Session "${target.id}" went offline before delivery; the broker's queued copy ${withdrawn ? "was withdrawn" : "could not be withdrawn and may reach it when it reconnects"}` };
 		}
+		const heardFrom = (): Confirmed | undefined => {
+			const other = from.find((x) => x !== target.id);
+			if (other) return { id: sent.id, status: "failed", code: "redirected", detail: `The broker handed it to session ${other}, not to ${target.id}: it did not reach the session it was for` };
+			return from.length ? { id: sent.id, status: "sent" } : undefined;
+		};
 		if (!from.length) await Promise.race([sleep(RECEIPT_MS), new Promise<void>((resolve) => (heard = resolve))]);
-		const other = from.find((x) => x !== target.id);
-		if (other) return { id: sent.id, status: "failed", code: "redirected", detail: `The broker handed it to session ${other}, not to ${target.id}: it did not reach the session it was for` };
-		if (from.length) return { id: sent.id, status: "sent" };
+		const early = heardFrom();
+		if (early) return early;
 		const now = (await active.listSessions().catch(() => [])).find((x) => x.id === target.id);
-		if (now && (epochOf(target) === undefined || epochOf(now) === epochOf(target))) return { id: sent.id, status: "sent" };
-		return { id: sent.id, status: "failed", code: "unconfirmed", detail: `Session ${target.id} sent no receipt and is no longer the same live session after the send: the broker may have handed the message to another session` };
+		// A receipt that came during the look counts as much as one before it: one from another session is a redirect (FWD-F006).
+		const late = heardFrom();
+		if (late) return late;
+		const gone = `Session ${target.id} sent no receipt and is no longer the same live session after the send: the broker may have handed the message to another session`;
+		if (!now) return { id: sent.id, status: "failed", code: "unconfirmed", detail: gone };
+		// A live id alone proves nothing: a successor may carry it. The broker gives every session an endpoint epoch when it registers; without one on both sides nothing shows it is the same session.
+		if (epochOf(target) === undefined || epochOf(now) === undefined) return { id: sent.id, status: "failed", code: "unconfirmed", detail: `Session ${target.id} sent no receipt, and no endpoint epoch shows it is the same live session after the send: the broker may have handed the message to another session` };
+		return epochOf(now) === epochOf(target) ? { id: sent.id, status: "sent" } : { id: sent.id, status: "failed", code: "unconfirmed", detail: gone };
 	} finally {
 		off();
 	}

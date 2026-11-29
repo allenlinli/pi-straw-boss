@@ -2070,6 +2070,9 @@ export function createRuns(o: RunsOptions) {
 		deliverAgain(workspace: string, id: string) {
 			const svc = services.get(workspace), e = readQueue(slot, workspace, true).find((x) => x.id === id);
 			if (!svc || !e) throw new Error("No such parked event");
+			// One parked past `callGrace` with a call of its run under way stays parked till that call ends: the call may still deliver it, and a second delivery would send it twice, which the receiving session cannot tell
+			// from two slips (MIDRUN-F002). The call's success drops it (`acted`); its failure leaves it here for this button.
+			if ([...heldRuns.values()].some((a) => a.rec.workspace === workspace && a.rec.events.includes(id))) throw new Error("A tool call of the run that took this event is still under way and may still deliver it: Deliver again works once that call has ended");
 			unparkEvent(slot, workspace, e);
 			svc.notices = svc.notices.filter((n) => n.id !== `parked-${id}`);
 			poke(svc);

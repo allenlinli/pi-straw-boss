@@ -326,3 +326,52 @@ test("F001: the level a message was handed over under outlives a server restart:
 	assert.equal(r.runIds().length, 1, "no run begun for it at forward");
 	assert.deepEqual(r.world.ally.takenIds, ["x1"]);
 });
+
+/** wA's run forwards the car slip to Beta's tower; the forward's first send waits at `gate`. */
+const slipToBeta = async () => {
+	const clock = (r.world.runClock = fakeClock());
+	r.world.runTimers = { callGrace: 120_000 };
+	const s = await started();
+	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wB" })).ok, true);
+	r.world.sessions.push({ id: "sb-tower-wb", name: "tower · Beta" } as never);
+	towerClient().incoming(COORD, { id: "m1", content: { text: SLIP } } as never);
+	const run = await claimed(s, 1), slip = run.events[0]!.id;
+	const gate = deferred(), client = towerClient(), send = client.send.bind(client), seen = { entered: 0, fail: false };
+	client.send = async (to, options) => {
+		if (to === "sb-tower-wb" && fieldsOf(options.text)?.fwd === slip) {
+			if (++seen.entered === 1) await gate.p;
+			if (seen.fail) return (client.sent.push({ to, text: options.text }), { id: options.messageId ?? "m", delivered: false, reason: "Receiver did not confirm receipt within 5000ms", delivery: "unknown" as const });
+		}
+		return send(to, options);
+	};
+	const old = run.tool("tower_send", { workspace: "wB", forward: slip, message: "the slip" }, slip);
+	await until(() => seen.entered === 1, "the forward to be under way");
+	assert.equal((await ask(s, { cmd: "run-release", token: run.token, reason: "new" })).ok, true);
+	clock.advance(120_001);
+	await until(() => readQueue(r.world.slot, "wA", true).some((e) => e.id === slip), "the slip parked past the grace");
+	const toBeta = () => client.sent.filter((m) => m.to === "sb-tower-wb" && fieldsOf(m.text)?.fwd === slip).length;
+	return { s, slip, gate, seen, old, toBeta };
+};
+
+test("F002: Deliver again is refused while the parked event's old call may still deliver it; the call's success then takes it off the parked list, and the slip went once", async () => {
+	const { s, slip, gate, old, toBeta } = await slipToBeta();
+	const again = await ask(s, { cmd: "tower-deliver", workspace: "wA", id: slip });
+	assert.equal(again.ok, false, JSON.stringify(again));
+	assert.match(String(again.error), /still under way/);
+	assert.deepEqual(queued(), [], "not handed to another run");
+	gate.open();
+	assert.equal((await old).ok, true);
+	await until(() => readQueue(r.world.slot, "wA", true).length === 0, "the late forward to settle the parked slip");
+	assert.equal(toBeta(), 1, "Beta's tower got the slip once");
+	assert.equal(r.runIds().length, 1);
+});
+
+test("F002: once the parked event's old call has failed, Deliver again hands it to the next run", async () => {
+	const { s, slip, gate, seen, old } = await slipToBeta();
+	seen.fail = true;
+	gate.open();
+	assert.equal((await old).ok, false);
+	assert.equal((await ask(s, { cmd: "tower-deliver", workspace: "wA", id: slip })).ok, true);
+	const next = await claimed(s, 2);
+	assert.deepEqual(next.events.filter((e) => e.kind === "intercom").map((e) => e.id), [slip]);
+});

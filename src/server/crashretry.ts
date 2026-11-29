@@ -1,3 +1,7 @@
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type { Slot } from "./record.ts";
+import { ensureDir, towerDir, writeDurable } from "./towerstore.ts";
 import { availableParallelism, loadavg } from "node:os";
 
 const MINUTE = 60_000;
@@ -6,6 +10,18 @@ export const systemLoadPerCore = () => loadavg()[0]! / availableParallelism();
 
 /** Kept until the first successful local run. A failed probe re-holds after one crash, even outside the original crash window. */
 export interface CrashRetry { delay: number; due?: number }
+const file = (slot: Slot, ws: string) => join(towerDir(slot, ws), "crash-retry.json");
+export function readRecovery(slot: Slot, ws: string): CrashRetry | undefined {
+	let text: string;
+	try { text = readFileSync(file(slot, ws), "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return; throw e; }
+	const r = JSON.parse(text) as CrashRetry;
+	if (![5, 10, 20, 30].some(m => r?.delay === m * MINUTE) || (r.due !== undefined && !Number.isSafeInteger(r.due))) throw new Error("Invalid tower crash retry state");
+	return r;
+}
+export function saveRecovery(slot: Slot, ws: string, recovery?: CrashRetry) {
+	if (recovery) { ensureDir(towerDir(slot, ws)); writeDurable(file(slot, ws), recovery); }
+	else rmSync(file(slot, ws), { force: true });
+}
 export const nextHold = (now: number, previous?: CrashRetry): CrashRetry => {
 	const delay = Math.min(previous ? previous.delay * 2 : 5 * MINUTE, 30 * MINUTE);
 	return { delay, due: now + delay };

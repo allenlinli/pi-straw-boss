@@ -251,6 +251,30 @@ const crashLoop = async (s: Running) => {
 	await until(() => world.expose!.runs.status("wA")?.notices.some(n => n.id === "loop"), "loop notice");
 };
 
+test("restart mid-backoff restores the original deadline, load gate and backoff stage", async () => {
+	const minute = 60_000, clock = (world.runClock = fakeClock());
+	const { s } = await setup();
+	await crashLoop(s);
+	const due = () => world.expose!.runs.status("wA")?.notices.find(n => n.id === "loop")?.retryAt;
+	const deadline = due()!;
+	clock.advance(2 * minute);
+	await s.handle.shutdown(0);
+	await s.handle.done;
+	world.clients.length = 0;
+	world.loadPerCore = 3;
+	const again = await started();
+	await until(() => world.expose!.runs.status("wA"), "reattach tower");
+	assert.equal(due(), deadline);
+	assert.equal(world.expose!.runs.status("wA")?.state, "held");
+	clock.advance(3 * minute);
+	await until(() => due() === deadline + minute, "postpone on high load");
+	assert.equal(world.pis.size, 3);
+	world.loadPerCore = 0;
+	clock.advance(minute);
+	await crashRun(again, 4);
+	assert.equal(due(), clock.now() + 10 * minute);
+});
+
 test("crash recovery keeps the queue above the configured load, retries at the threshold, doubles up to 30 minutes and resets on success", async () => {
 	const minute = 60_000, clock = (world.runClock = fakeClock());
 	writeFileSync(join(world.stateDir, "config.json"), JSON.stringify({ towerRuns: { retryLoadPerCore: 1.5 } }));

@@ -26,7 +26,7 @@ import { WATCH_KEY } from "./autowatch.ts";
 import { HEAD_RUN_TOOLS, LOCAL_RUN_TOOLS } from "../runallow.ts";
 import { appendChapter, headResume, recapOf } from "./headchapters.ts";
 import type { RunWho } from "./rungate.ts";
-import { checkLoadAgain, type CrashRetry, DEFAULT_RETRY_LOAD, nextHold, retryText, systemLoadPerCore } from "./crashretry.ts";
+import { checkLoadAgain, type CrashRetry, DEFAULT_RETRY_LOAD, nextHold, readRecovery, saveRecovery, retryText, systemLoadPerCore } from "./crashretry.ts";
 import { DIALOG_MS, type Kids } from "./runkids.ts";
 import type { ChildExit } from "./runchild.ts";
 import { BOOK_KEY } from "./logbook.ts";
@@ -442,6 +442,8 @@ export function createRuns(o: RunsOptions) {
 	/** Events waiting for a run: not taken, not offered, not stale (`drop`), a timer only when due; the boss first, then in the order the server received them. */
 	const waitingOf = (svc: Svc, offered: ReadonlySet<string> = new Set()): QueuedEvent[] =>
 		readQueue(slot, svc.ref.workspace).filter((e) => !e.taken && !e.drop && !offered.has(e.id)).sort((a, b) => (PRIORITY[a.kind] ?? 1) - (PRIORITY[b.kind] ?? 1) || a.seq - b.seq);
+	const recoveryOf = (svc: Svc, value?: CrashRetry) => { saveRecovery(slot, svc.ref.workspace, value); svc.recovery = value; };
+	const releaseRecovery = (svc: Svc) => { if (svc.recovery?.due !== undefined) recoveryOf(svc, { delay: svc.recovery.delay }); };
 	const noticeOf = (svc: Svc, n: Omit<Notice, "at">) => {
 		const hold = svc.state === "held" && n.id !== "loop" ? svc.notices.find(x => x.id === "loop") : undefined;
 		const rest = svc.notices.filter(x => x !== hold && x.id !== n.id);
@@ -1079,7 +1081,7 @@ export function createRuns(o: RunsOptions) {
 			try { addNote(slot, ws, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: `(${outcome === "timeout" ? "timed out" : "crashed"}: ${detail ?? outcome})` }); } catch (cause) { error("run-note", (cause as Error).message); }
 		}
 		if (!ally) {
-			if (outcome === "done" && svc.recovery) { svc.recovery = undefined; svc.crashes = []; }
+			if (outcome === "done" && svc.recovery) { recoveryOf(svc); svc.crashes = []; }
 			svc.lastRun = { endedAt: a.rec.endedAt, outcome };
 			svc.state = svc.state === "held" ? "held" : "standing";
 			if (!a.headless) svc.ref.freed(runEndGate(Boolean(a.unstarted)));
@@ -1097,7 +1099,7 @@ export function createRuns(o: RunsOptions) {
 			svc.crashes = [...svc.crashes.filter((x) => x > cutoff), now()];
 			if (svc.crashes.length >= LOOP_MAX || svc.recovery) {
 				svc.state = "held";
-				svc.recovery = a.paneBlocked ? undefined : nextHold(now(), svc.recovery);
+				recoveryOf(svc, a.paneBlocked ? undefined : nextHold(now(), svc.recovery));
 				const retryAt = svc.recovery?.due;
 				if (retryAt !== undefined) ensureWatcher();
 				noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryAt !== undefined ? retryText(retryAt) : "The tower is held after repeated start failures; check the standing pane.", ...(retryAt !== undefined ? { retryAt } : {}) });
@@ -1288,9 +1290,10 @@ export function createRuns(o: RunsOptions) {
 				if (now() < recovery.due) continue;
 				if (o.enabled() && (o.loadPerCore ?? systemLoadPerCore)() <= (o.retryLoadLimit?.() ?? DEFAULT_RETRY_LOAD)) api.retry(svc.ref.workspace, { by: "auto" });
 				else {
-					recovery.due = checkLoadAgain(now());
+					const due = checkLoadAgain(now());
+					recoveryOf(svc, { delay: recovery.delay, due });
 					const notice = svc.notices.find(n => n.id === "loop");
-					if (notice) Object.assign(notice, { retryAt: recovery.due, text: retryText(recovery.due) }); // same incident; keep its timestamp and diagnostics
+					if (notice) Object.assign(notice, { retryAt: due, text: retryText(due) }); // same incident; keep its timestamp and diagnostics
 				}
 			}
 			if (!byRun.size && !held) (clearInterval(watcher), (watcher = undefined));
@@ -1328,7 +1331,7 @@ export function createRuns(o: RunsOptions) {
 		// A run that claims ends the notices of a start that failed before: they would offer Retry over a pane that works.
 		if (!ally) {
 			svc.state = "running";
-			if (svc.recovery) delete svc.recovery.due;
+			releaseRecovery(svc);
 			svc.notices = svc.notices.filter(n => n.id !== "start" && n.id !== "loop");
 		}
 		// A pi the boss started by hand is a run they are in; so is the run a boss event from the tower prompt wakes (they are at the pane).
@@ -1636,7 +1639,9 @@ export function createRuns(o: RunsOptions) {
 	function attach(ref: ServiceRef): Svc {
 		const prior = services.get(ref.workspace);
 		if (prior) return (prior.ref = ref, prior);
-		const svc: Svc = { ref, state: "standing", crashes: [], notices: [], allies: new Map(), allyCrashes: new Map() };
+		const recovery = readRecovery(slot, ref.workspace), due = recovery?.due;
+		const svc: Svc = { ref, recovery, state: due === undefined ? "standing" : "held", crashes: [], notices: [], allies: new Map(), allyCrashes: new Map() };
+		if (due !== undefined) noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryText(due), retryAt: due });
 		services.set(ref.workspace, svc);
 		const ws = ref.workspace, live = new Set<string>();
 		for (const rec of listRuns(slot, ws).filter((r) => !r.outcome)) {
@@ -1658,7 +1663,7 @@ export function createRuns(o: RunsOptions) {
 			slots++;
 			live.add(rec.id);
 		}
-		if (live.size) ensureWatcher();
+		if (live.size || due !== undefined) ensureWatcher();
 		// Events a dead run held (the server was down when it ended): handled as a crash.
 		for (const e of readQueue(slot, ws)) if (e.taken && !live.has(e.taken.run)) {
 			try { updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }); } catch (cause) { error("run-events", (cause as Error).message); }
@@ -1785,7 +1790,7 @@ export function createRuns(o: RunsOptions) {
 			const svc = services.get(workspace);
 			if (!svc) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
 			const written = append(slot, svc.ref.record(), { kind: "boss", from: { id: "boss", name: from }, text, at: iso(now()), ...(opts.press ? { press: true as const } : {}), ...(opts.door ? { door: opts.door } : {}), ...(opts.requester ? { requester: opts.requester } : {}) });
-			if (svc.recovery) delete svc.recovery.due;
+			releaseRecovery(svc);
 			if (svc.state === "held") (svc.state = svc.run ? "running" : "standing", (svc.crashes = []), (svc.paneBusy = undefined), (svc.notices = svc.notices.filter((n) => n.id !== "loop" && n.id !== "start")));
 			// At the tower prompt the boss is at the pane: the run this wakes is one they are in, from its claim (or from now, when a run is live already).
 			if (opts.present) {
@@ -1857,7 +1862,7 @@ export function createRuns(o: RunsOptions) {
 			if (who && (svc.state !== "held" || svc.recovery?.due === undefined)) throw new Error("This tower is not held by a crash loop");
 			if (svc.recovery?.due !== undefined) {
 				log.line("run-loop-retry", { workspace, by: who?.by ?? "boss", ...(who?.by === "main" ? { session: who.session, turn: who.turn } : {}) });
-				delete svc.recovery.due;
+				releaseRecovery(svc);
 			}
 			const wasBusy = svc.paneBusy !== undefined;
 			svc.crashes = [];

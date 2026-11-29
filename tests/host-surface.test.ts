@@ -30,7 +30,7 @@ test("the real engine registers subagent, subagent_cancel, subagent_resume, suba
 	const props = Object.keys((w.tool("subagent").parameters as { properties: object }).properties);
 	for (const kept of ["name", "task", "agent", "model", "thinking", "cwd", "item", "solutionSpace"]) assert.ok(props.includes(kept), kept);
 	for (const dropped of Object.keys(DROPPED_PARAMS.subagent!)) assert.ok(!props.includes(dropped), dropped);
-	assert.deepEqual(Object.keys((w.tool("subagent_resume").parameters as { properties: object }).properties).sort(), ["autoExit", "message", "name", "sessionPath"]);
+	assert.deepEqual(Object.keys((w.tool("subagent_resume").parameters as { properties: object }).properties).sort(), ["autoExit", "item", "message", "name", "sessionPath"]);
 	assert.doesNotMatch(w.tool("subagent").description ?? "", /worktree|Core|persistent/i);
 });
 

@@ -35,6 +35,9 @@ The simple mode has no persistent specialists (`subagent_send`, `subagent_stop`)
 
 Name coordinated children `<task>-<role>[-n]`, for example `login-api`.
 
+State which checkpoints you keep in each brief. With `item`, sb appends the todo's check to the child's task and lists the checks you keep from todos directly blocked by it.
+Unless the child's own check requires a full suite, whole-project type-check or build, run those yourself on the joined changes.
+
 ## Where workers show
 
 A worker launched with `item` is drawn under its todo by pi-todo-ledger; one launched without it is drawn in the ledger's group of other workers. Without a ledger, they show in the built-in Subagents box above the editor: one row each, name · model · state · time. The sb GUI and board show every worker under the session that launched it.
@@ -53,7 +56,7 @@ For an ended run or an expired delivery, use the `subagent_resume` arguments in 
 ## Cancel, resume, list
 
 - `subagent_cancel({ id | name })` ends a running child. Its intent is recorded first, so no fallback model starts; one `cancelled` result follows. `confirmed`: done; `requested`: the launch is still settling; `unconfirmed`: retry or report. Never close a pane or kill a process by hand to cancel.
-- `subagent_resume({ sessionPath, name?, message?, autoExit? })` continues a finished, failed or cancelled child in a new pane: answer its `caller_ping`, or send follow-up work. It keeps the stored model and tools.
+- `subagent_resume({ sessionPath, name?, message?, autoExit?, item? })` continues a finished, failed or cancelled child in a new pane: answer its `caller_ping`, or send follow-up work. It keeps the stored model and tools. Pass `item` to include the checks from your current ledger in this follow-up.
 - `subagents_list` lists the roles you can launch and where each comes from.
 
 ## A worker ended without a result

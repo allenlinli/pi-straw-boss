@@ -28,9 +28,9 @@ Fan-out and orchestrator-worker: one todo per task.
 
 ## 3. Name the anchors
 
-Choose the lightest check that fails before the change:
+Pick the lightest check that fails today:
 
-- **testing** (code): smallest red-first test. Run repo-wide suites, lint and type checks once at the shared checkpoint or before merge.<!-- integration --> In an `integration` app, see below.<!-- /integration -->
+- **testing** (code): smallest red-first test. Run repo-wide checks once at the shared checkpoint or before merge.<!-- integration --> In an `integration` app, see below.<!-- /integration -->
 - **pseudo-human**: operate the real interface; capture screenshots and measurements.
 - **human**: the boss tests or judges feel, wording or a business rule.
 - **adversarial-review**: fresh-context challenge against requirements for read-only work without an executable check.
@@ -43,13 +43,13 @@ Contributors record green runs by SHA. The checkpoint reuses only runs tied to t
 Car slip = handoff. Follow `integrating`'s Principle: before handoff clear P0/P1 review, test your change and run the project skill's `Light checks`. `Full gates` run once, by the integrator, on the integrated pre-dev head. Before sending the slip, run `integration.accept` on your branch per `## Acceptance`, get the boss's nod, write absolute paths in `accept:` and `evidence`, and use the main prompt's `train check`: `--accept <file> --app-accept <integration.accept> --slip <slip>` (`--accept none` for empty `integration.accept`); a `human` anchor is this acceptance, not the train's.
 
 <!-- /integration -->
-After the anchor passes, apply the Review rule: one fresh-context reviewer for shared contracts, authorization or permission data, migrations, security, or work carried by two or more workers. Otherwise review your diff against the brief.
+After the anchor passes, use one fresh-context reviewer for shared contracts, authorization or permission data, migrations, security, or work carried by two or more workers. Otherwise review your diff against the brief.
 
 ## 4. Start
 
 Dispatch and revise todos without asking the boss to confirm the plan. Before offering choices, read the owning app's instructions and its UI and architecture rules; exclude forbidden options and quote the rule that settles the design in the brief. Ask via question tool before blocked work: a requirement is unclear or contradicts the architecture, or you need authorization (shared merge, deploy).
 
-Brief workers in English: goal, required behavior, context, reasons with their cause, scope, what others own, Reality anchor (acceptance check), and the boss's authorizations quoted verbatim. Leave diagnosis and code location to the worker. End with: "When you need a decision these authorizations do not cover, or a rule you follow says to ask first, call `caller_ping` and stop." Take pings to the boss; answer with `subagent_resume`.
+Brief workers in English: goal, required behavior, context, reasons with their cause, scope, what others own, Reality anchor (acceptance check), and the boss's authorizations quoted verbatim. Name the checkpoints you keep in each brief; with `item`, sb lists join anchors automatically. Workers diagnose and locate the change. End with: "When you need a decision these authorizations do not cover, or a rule you follow says to ask first, call `caller_ping` and stop." Take pings to the boss; answer with `subagent_resume`.
 
 ## 5. When the boss adds work mid-plan
 

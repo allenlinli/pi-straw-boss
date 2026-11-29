@@ -1,4 +1,6 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { SubagentParams } from "@nubl/maestro/pi/subagents/catalog";
+import { createBriefChecks } from "./brief-checks.ts";
 import { RUN_END_EVENT, runEndOf } from "./run-end.ts";
 
 // sb's simple host (docs/how-it-works.md#the-subagent-host): Maestro registers its whole surface, and this API in front of Pi keeps only what the
@@ -61,13 +63,19 @@ export interface SimpleDeps {
 
 /** The API Maestro registers through: drops the tools and commands above, refuses the dropped parameters before Maestro sees the call, and tells each run's end (run-end.ts). */
 export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
+	const checkBlock = createBriefChecks();
 	let modelCatalog: string | undefined, steerRegistered = false;
 	const registerTool = (tool: ToolDefinition) => {
 		if (DROPPED_TOOLS.includes(tool.name)) return;
 		const dropped = Object.keys(DROPPED_PARAMS[tool.name] ?? {});
-		const launch = tool.name === "subagent", list = tool.name === "subagents_list";
+		const launch = tool.name === "subagent", resume = tool.name === "subagent_resume", list = tool.name === "subagents_list";
+		// Resume has no Maestro item parameter. sb uses the launch item's schema for the brief, not to rebind the old run.
+		const parameters = resume ? {
+			...tool.parameters,
+			properties: { ...(tool.parameters as Schema).properties, item: { ...SubagentParams.properties.item, description: "Todo uid or <session8>#<id> supplying the checks for this follow-up." } },
+		} : dropped.length ? simpleSchema(tool.parameters, dropped) : tool.parameters;
 		if (launch && !steerRegistered && !(process.env.PI_SUBAGENT_ID && process.env.PI_DENY_TOOLS?.split(",").some(n => n.trim() === "subagent_steer"))) { steerRegistered = true; deps.registerSteer?.(); }
-		const description = launch ? SUBAGENT_DESCRIPTION : tool.name === "subagent_resume" ? RESUME_DESCRIPTION : list ? `${tool.description} See authenticated models and task-category shortlists here before choosing a model.` : tool.description;
+		const description = launch ? SUBAGENT_DESCRIPTION : resume ? RESUME_DESCRIPTION : list ? `${tool.description} See authenticated models and task-category shortlists here before choosing a model.` : tool.description;
 		let promptGuidelines = tool.promptGuidelines;
 		if (launch && promptGuidelines?.length) {
 			// Maestro's buildSubagentRoutingGuidelines puts the catalog last. session_start re-registers this tool with the scoped catalog.
@@ -79,13 +87,15 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			const refusal = droppedParamError(tool.name, params);
 			if (refusal) throw new Error(refusal);
 			const agent = (params as { agent?: unknown }).agent;
-			if (tool.name === "subagent" && typeof agent === "string" && agent && deps.persistentRole(agent, params as Record<string, unknown>))
+			if (launch && typeof agent === "string" && agent && deps.persistentRole(agent, params as Record<string, unknown>))
 				throw new Error(`sb's subagent host runs in simple mode: role \`${agent}\` is defined as a persistent specialist, which it does not run. Launch it with a bare subagent and the role's instructions in the task, or use another role.`);
-			const result = await tool.execute(id, params, signal, onUpdate, ctx);
+			const input = params as Record<string, unknown>, key = launch ? "task" : "message";
+			const block = typeof input.item === "string" && (launch || resume) ? checkBlock(input.item, ctx.sessionManager) : undefined;
+			const result = await tool.execute(id, block ? { ...params, [key]: input[key] ? `${input[key]}\n\n${block}` : block } : params, signal, onUpdate, ctx);
 			if (!list || !modelCatalog || result.isError) return result;
 			return { ...result, content: [...result.content, { type: "text", text: modelCatalog }] };
 		};
-		pi.registerTool({ ...tool, description, promptGuidelines, ...(dropped.length ? { parameters: simpleSchema(tool.parameters, dropped) } : {}), execute } as ToolDefinition);
+		pi.registerTool({ ...tool, description, promptGuidelines, parameters, execute } as ToolDefinition);
 	};
 	const registerCommand: ExtensionAPI["registerCommand"] = (name, options) => {
 		if (DROPPED_COMMANDS.includes(name)) return;

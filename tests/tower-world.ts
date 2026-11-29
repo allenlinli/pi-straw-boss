@@ -8,6 +8,7 @@ import type { Session } from "../src/herdr.ts";
 import type { Towers } from "../src/server/towers.ts";
 import { createAllows } from "../src/server/allows.ts";
 import type { Proc } from "../src/server/lineage.ts";
+import { sealInbox } from "../src/server/allyledger.ts";
 import type { AllyItem, AllyPort, Timers } from "../src/server/runs.ts";
 import type { StandingTimers } from "../src/server/standing.ts";
 import type { StowTimers } from "../src/server/towerstow.ts";
@@ -52,6 +53,8 @@ export class FakeAlly implements AllyPort {
 	threads = new Map<string, { dir: "in" | "out"; at: number; id: string; kind: string; text: string }[]>();
 	/** The holder is slow to drop an item it was told is taken (its inbox file goes under a lock): the item stays listed. */
 	lingering = false;
+	/** What the server reads, sealed as allyport.ts seals the holder's: `waiting` and `thread` below, looked up at each read (a test may replace one). */
+	inbox = sealInbox({ waiting: (identity) => this.waiting(identity), thread: (device) => this.thread(device) });
 	waiting(identity: string) {
 		return identity === this.identity ? this.items.filter((i) => this.lingering || !this.takenIds.includes(i.id)) : [];
 	}

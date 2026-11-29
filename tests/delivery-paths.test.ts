@@ -5,6 +5,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { fieldsOf } from "../src/header.ts";
 import { HEAD_TOWER_TOOLS, RUN_TOWER_TOOLS } from "../src/runallow.ts";
+import * as allyLedger from "../src/server/allyledger.ts";
+import { sealInbox } from "../src/server/allyledger.ts";
+import type { AllyPort } from "../src/server/runs.ts";
 import { headHost, type HeadPort, headTool } from "../src/server/headtools.ts";
 import { callTowerParameters } from "../src/link/waitcall.ts";
 import { headSendParameters } from "../src/runhead.ts";
@@ -13,44 +16,37 @@ import { runTool, SEND_ARGS, type ToolHost, TOOLS } from "../src/server/runtools
 import { deliveryId } from "../src/server/towerseen.ts";
 import { towerSendParameters } from "../src/tools.ts";
 
-// The structure of the tower delivery design (docs/specs/2026-11-29-tower-delivery.md, (b) and (c)), held where a new path would be written: every read of a teammate's message content goes through the one trust gate, every tower
-// tool is listed with what it is (a read, an act, or a send), and every send of a run's tool to a session carries a delivery id, the same for a retry of the same send and another for any other (MIDRUN4-F001, F002, F010).
-// A path that bypasses the gate or the id fails here, before a review has to find it.
+// The structure of the tower delivery design (docs/specs/2026-11-29-tower-delivery.md, (b) and (c)), held where a new path would be written: what a teammate's message says reaches the server sealed and only the delivery ledger opens
+// it, behind the one trust gate (by type and by object, so an alias of the port cannot read it either: MIDRUN5); every tower tool is listed with what it is (a read, an act, or a send); every send of a run's tool to a session carries a
+// delivery id, the same for a retry of the same send and another for any other, and every argument of a settling send is named with what it is to that id (MIDRUN4-F001, F002, F010, MIDRUN5-F010).
+// A path that bypasses the gate or the id fails here (or at npm run check), before a review has to find it.
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const filesIn = (dir: string): string[] => readdirSync(join(root, dir)).flatMap((n) => (statSync(join(root, dir, n)).isDirectory() ? filesIn(join(dir, n)) : n.endsWith(".ts") ? [join(dir, n)] : []));
 const lines = (file: string) => readFileSync(join(root, file), "utf8").split("\n");
 
-/**
- * Where the content of the link inbox and of a device's thread is read from the ally port (`ally.waiting`, `ally.thread`), and why each is no bypass of the gate. A read that hands content on is wrapped in the gate on its line
- * (`ledger.admit`, `ledger.visible`, allyledger.ts); one that keeps ids only says so (`.map((x) => x.id)`); the port itself passes the reads on to the run hub. A new read fails until it goes through the gate.
- */
-const READS: Record<string, { gate: RegExp; why: string }[]> = {
-	"src/server/runs.ts": [
-		{ gate: /ledger\.admit\(ws, identity, o\.ally\?\.waiting\(identity\)/, why: "devicesWaiting: the look that begins a run" },
-		{ gate: /o\.ally\?\.waiting\(identity\).*\.map\(\(x\) => x\.id\)/, why: "beginAlly: the ids it was admitted for, read again" },
-		{ gate: /ledger\.admit\(a\.svc\.ref\.workspace, identity, \(o\.ally\?\.waiting\(identity\)/, why: "itemsOf: the brief's items, the poll, the tools, the asks" },
-		{ gate: /ledger\.visible\(a\.svc\.ref\.workspace, a\.rec\.device, o\.ally\.thread\(a\.rec\.device\)/, why: "threadOf: the brief's thread" },
-	],
-	"src/server/allyledger.ts": [{ gate: /d\.ally\?\.waiting\(identity\).*\.map\(\(x\) => x\.id\)/, why: "sweep: the ids the holder lists" }],
-	"src/server/towers.ts": [
-		{ gate: /thread: \(device\) => o\.ally!\.thread\(device\),/, why: "the port the run hub reads through" },
-		{ gate: /return \[\.\.\.o\.ally!\.waiting\(identity\), \.\.\.answers\]/, why: "the port the run hub reads through" },
-	],
-};
-const READ = /\bally[!?]?\.(waiting|thread)\(/;
+/** The holder's two sources of what a teammate's message says (link/holder.ts `servedFor`, link/store.ts `readThread`), outside the link modules themselves: allyport.ts reads them and seals what it read at once. */
+const SOURCES = /\.(servedFor|readThread)\(/;
 
-test("MIDRUN4-F001 (I5): every read of a teammate's message content from the ally port goes through the trust gate, or keeps ids only", () => {
-	const found = new Map<string, string[]>();
-	for (const file of filesIn("src")) for (const line of lines(file)) if (READ.test(line)) found.set(file, [...(found.get(file) ?? []), line.trim()]);
-	assert.deepEqual([...found.keys()].sort(), Object.keys(READS).sort(), "a file reads the ally port that the list does not name: route it through ledger.admit or ledger.visible (allyledger.ts)");
-	for (const [file, reads] of found) {
-		const allowed = READS[file]!;
-		assert.equal(reads.length, allowed.length, `${file} reads the ally port ${reads.length} times, the list names ${allowed.length}: ${reads.join("\n")}`);
-		for (const line of reads) assert.ok(allowed.some((a) => a.gate.test(line)), `${file}: a read of the ally port that is not through the gate: ${line}`);
-	}
-	// What the holder lists reaches the port only through allyport.ts, which maps each message once, its id kept.
-	assert.match(lines("src/server/allyport.ts").join("\n"), /thread: \(device\) => .*\(\{ dir: r\.dir, at: r\.at, id: r\.id,/);
+test("MIDRUN4-F001, MIDRUN5 (I5): what a teammate's message says reaches the server sealed, and only the delivery ledger opens it, behind the trust gate", () => {
+	// By type: the port has no read of the inbox or the thread, through any alias of it (npm run check fails a line below once one is there).
+	const port = {} as AllyPort, alias = port;
+	// @ts-expect-error the port carries the inbox sealed, with no read of its own
+	void (() => alias.waiting("sb-tower-wa"));
+	// @ts-expect-error nor of a device's thread
+	void (() => alias.thread("d1"));
+	// @ts-expect-error and a sealed inbox has nothing to call
+	void (() => alias.inbox.waiting("sb-tower-wa"));
+	// By object: a sealed inbox holds its brand and nothing else, so no alias reaches the reads it seals; the raw inboxes are kept in allyledger.ts alone, which exports no way to open one.
+	const sealed = sealInbox({ waiting: () => [], thread: () => [] });
+	assert.deepEqual(Reflect.ownKeys(sealed), ["sealed"]);
+	assert.ok(Object.isFrozen(sealed));
+	assert.deepEqual(Object.entries(allyLedger).filter(([, v]) => v instanceof WeakMap || v instanceof Map).map(([k]) => k), [], "no map of raw inboxes is exported");
+	assert.equal("unseal" in allyLedger, false);
+	// By source: the holder's inbox and thread are read only where allyport.ts seals them.
+	const sources = filesIn("src").filter((f) => !f.startsWith("src/link/")).flatMap((file) => lines(file).filter((l) => SOURCES.test(l)).map(() => file));
+	assert.deepEqual(sources, ["src/server/allyport.ts", "src/server/allyport.ts"], "a read of the holder's inbox or thread outside allyport.ts: seal it there (allyledger.ts sealInbox)");
+	assert.match(lines("src/server/allyport.ts").join("\n"), /inbox: sealInbox\(\{\n\t\t\twaiting\(identity\)/);
 });
 
 /**
@@ -167,5 +163,5 @@ test("MIDRUN4-F002 (I4): the head's forward tried again goes under its first ask
 });
 
 test("the relative paths the structure test reads exist", () => {
-	for (const file of [...Object.keys(READS), "src/server/allyport.ts", "src/server/runtools.ts", "src/server/headtools.ts"]) assert.ok(statSync(join(root, file)).isFile(), relative(root, join(root, file)));
+	for (const file of ["src/server/allyledger.ts", "src/server/allyport.ts", "src/server/runtools.ts", "src/server/headtools.ts"]) assert.ok(statSync(join(root, file)).isFile(), relative(root, join(root, file)));
 });

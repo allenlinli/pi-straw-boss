@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { THREAD_MAX_AGE_MS } from "../src/link/store.ts";
-import { createAllyLedger, readDelivery, writeDelivery } from "../src/server/allyledger.ts";
+import { createAllyLedger, readDelivery, sealInbox, writeDelivery } from "../src/server/allyledger.ts";
 import type { Slot } from "../src/server/record.ts";
 import type { AllyItem, AllyPort } from "../src/server/runs.ts";
 
@@ -15,7 +15,7 @@ const item = (id: string, device = "d1"): AllyItem => ({ id, device, label: "Mac
 const world = () => {
 	const slot = { dir: mkdtempSync(join(tmpdir(), "psb-al-")) } as Slot, inbox: AllyItem[] = [], taken: string[] = [], level = new Map<string, string>();
 	let clock = 1_000_000;
-	const ally = { waiting: () => inbox.filter((i) => !taken.includes(i.id)), taken: async (id: string) => void taken.push(id), standing: (device: string) => ({ level: level.get(device) ?? "reply" }), project: () => undefined, thread: () => [], allyLine: () => "" } as unknown as AllyPort;
+	const ally = { inbox: sealInbox({ waiting: () => inbox.filter((i) => !taken.includes(i.id)), thread: () => [] }), taken: async (id: string) => void taken.push(id), standing: (device: string) => ({ level: level.get(device) ?? "reply" }), project: () => undefined, allyLine: () => "" } as unknown as AllyPort;
 	const ledger = createAllyLedger({ slot, ally, now: () => clock, log: { line() {} } as never, error() {} });
 	return { slot, inbox, taken, level, ledger, listed: () => inbox.filter((i) => !taken.includes(i.id)), advance: (ms: number) => void (clock += ms) };
 };

@@ -9,6 +9,17 @@ import { ensureDir, safe, towerDir, writeDurable } from "./towerstore.ts";
 // The delivery ledger of the link inbox's messages (docs/specs/2026-11-29-tower-delivery.md, (a) Ally messages, and (c) the trust gate). The holder's inbox is not the server's to write, so each message a run was handed has a row of its own,
 // `tower/<ws>/deliveries/<id>.json`, written by rename before what it says takes effect: `offered` to a run (with the team and the level its sender stood at), `returned` (with how often), or `settled` (the holder is told after the row
 // says so). A settled row stays until the holder no longer lists the message, so no run is given it meanwhile. `deliverable` is the one gate for a message's content: every read of it for a run passes it.
+// The inbox reaches the server sealed (`sealInbox`): a module that holds it hands it on and cannot read it. Only this module opens it, in `items`, `listed`, and `thread`, each behind the gate (MIDRUN5, structure).
+
+/** The link inbox and a device's thread as the holder lists them, unfiltered: allyport.ts makes them from the holder, and seals them at once. */
+export interface RawInbox { waiting(identity: string): AllyItem[]; thread(device: string): ThreadRow[] }
+/** A raw inbox, sealed: nothing on it can be read or called. */
+export interface AllyInbox { readonly sealed: "ally inbox" }
+const unsealed = new WeakMap<AllyInbox, RawInbox>(), NONE: RawInbox = { waiting: () => [], thread: () => [] };
+const unseal = (inbox: AllyInbox | undefined): RawInbox => (inbox && unsealed.get(inbox)) ?? NONE;
+export const sealInbox = (raw: RawInbox): AllyInbox => ((box) => (unsealed.set(box, raw), box))(Object.freeze({ sealed: "ally inbox" as const }));
+/** A sealed inbox with more messages beside the holder's, oldest first (towers.ts: the answers local sessions gave to what a device's runs asked), sealed again. */
+export const joinInbox = (inbox: AllyInbox, more: (identity: string) => AllyItem[]): AllyInbox => sealInbox({ waiting: (identity) => [...unseal(inbox).waiting(identity), ...more(identity)].sort((a, b) => a.at - b.at), thread: (device) => unseal(inbox).thread(device) });
 
 const LEVELS = ["reply", "forward", "dispatch"], SETTLED_MS = 10 * 60_000;
 /** The lower of two trust levels (an unknown one counts as `reply`). */
@@ -35,7 +46,7 @@ export function writeDelivery(slot: Slot, ws: string, row: DeliveryRow): void {
 
 export interface AllyLedgerDeps { slot: Slot; ally?: AllyPort; now: () => number; log: Log; error(code: string, text: string): void }
 export function createAllyLedger(d: AllyLedgerDeps) {
-	const { slot, now } = d, iso = () => new Date(now()).toISOString();
+	const { slot, now } = d, iso = () => new Date(now()).toISOString(), raw = () => unseal(d.ally?.inbox);
 	/** The hand-backs under way: a look at the inbox while one waits on the holder does not ask it again. */
 	const asking = new Set<string>();
 	/** Whether a message's sender would now reach a run at a lower trust than `row` was handed over under: it left that team, fell below that level, or the holder cannot tell. */
@@ -76,10 +87,14 @@ export function createAllyLedger(d: AllyLedgerDeps) {
 		if (row.state === "settled") return !row.dropped;
 		return (row.state !== "offered" || row.run === run) && !lowered(device, row);
 	});
+	/** The messages that may reach run `run` (or a run about to begin): not kept from it, and through the gate. */
+	const admit = (ws: string, identity: string, items: AllyItem[], run?: string) => items.filter((i) => !kept(ws, i.id, run) && deliverable(ws, identity, i, run));
 	return {
-		lowered, handBack, kept, deliverable, visible,
-		/** The messages that may reach run `run` (or a run about to begin): not kept from it, and through the gate. */
-		admit: (ws: string, identity: string, items: AllyItem[], run?: string) => items.filter((i) => !kept(ws, i.id, run) && deliverable(ws, identity, i, run)),
+		lowered, handBack, kept, deliverable, visible, admit,
+		/** The reads of the sealed inbox, each behind the gate: the messages for `identity` that `pick` names and run `run` may be given (`admit`); the ids it lists, no text; the device's thread as `run` may see it (`visible`). */
+		items: (ws: string, identity: string, pick: (i: AllyItem) => boolean, run?: string) => admit(ws, identity, raw().waiting(identity).filter(pick), run),
+		listed: (identity: string): string[] => raw().waiting(identity).map((x) => x.id),
+		thread: (ws: string, device: string, run?: string) => visible(ws, device, raw().thread(device), run),
 		/** The run took the message into its session: the row says so, with the level its sender stands at now, before the run is told. */
 		offered: (ws: string, id: string, o: { run: string; device?: string; team: string; level: string }) => writeDelivery(slot, ws, { returns: readDelivery(slot, ws, id)?.returns ?? 0, ...o, id, state: "offered", at: iso() }),
 		/** The run ended without settling it: back for the device's next run, `count`ed toward the two returns that drop it, its team and level kept. Returns how often it came back. */
@@ -94,7 +109,7 @@ export function createAllyLedger(d: AllyLedgerDeps) {
 		 * show the message (`THREAD_MAX_AGE_MS`), so the thread's gate (`visible`) still knows it was dropped or handed over under a level.
 		 */
 		sweep: (ws: string, identity: string) => {
-			const listed = new Set((d.ally?.waiting(identity) ?? []).map((x) => x.id));
+			const listed = new Set(raw().waiting(identity).map((x) => x.id));
 			for (const row of listDeliveries(slot, ws)) {
 				if (!listed.has(row.id)) {
 					if (now() - (Date.parse(row.at) || 0) > (row.state === "settled" && !row.dropped ? SETTLED_MS : THREAD_MAX_AGE_MS)) try { rmSync(fileOf(slot, ws, row.id), { force: true }); } catch { /* the next look */ }

@@ -46,6 +46,7 @@ import { gatherDead, noteMissed, rowLine, sessionsDir } from "../revive.ts";
 import { isOpen, readWaits } from "./linkwaits.ts";
 import { createUnitStop, kindOfPane, type MainFact } from "./unitstop.ts";
 import type { UnitStopInput } from "../link/holder.ts";
+import { joinInbox } from "./allyledger.ts";
 import { type AllyItem, type AllyPort, createRuns, type Runs, type RunsOptions, type ServiceRef, type ServiceStatus } from "./runs.ts";
 import { type ConversationInfo, sessionsRoot } from "./bossconv.ts";
 import { addExpect, clearExpect, lastNote, listRuns, readExpects, readNotes, readTimer } from "./towerrunstore.ts";
@@ -379,12 +380,8 @@ export function createTowers(o: TowersOptions): Towers {
 	const allyPort: AllyPort | undefined = o.ally && {
 		standing: (device, team) => o.ally!.standing(device, team),
 		project: (team) => o.ally!.project(team),
-		thread: (device) => o.ally!.thread(device),
 		known: (team) => o.ally!.known?.(team) ?? true,
-		waiting: (identity) => {
-			const ws = workspaceOf(identity), answers: AllyItem[] = ws ? readAnswers(slot, ws, now()).map((a) => ({ id: `${LOCAL}${a.id}`, device: a.device, label: a.label, short: a.short, team: a.team, teamName: a.teamName, fromWorkspace: "", replyExpected: false, text: a.text, at: a.at, local: a.from, ...(a.ask ? { awaitsReply: a.ask } : {}) })) : [];
-			return [...o.ally!.waiting(identity), ...answers].sort((a, b) => a.at - b.at);
-		},
+		inbox: joinInbox(o.ally.inbox, (identity) => ((ws) => (ws ? readAnswers(slot, ws, now()).map((a): AllyItem => ({ id: `${LOCAL}${a.id}`, device: a.device, label: a.label, short: a.short, team: a.team, teamName: a.teamName, fromWorkspace: "", replyExpected: false, text: a.text, at: a.at, local: a.from, ...(a.ask ? { awaitsReply: a.ask } : {}) })) : []))(workspaceOf(identity))),
 		delivered: (id, run) => { if (!id.startsWith(LOCAL)) o.ally!.delivered?.(id, run); },
 		taken: async (id, identity) => {
 			const ws = workspaceOf(identity);

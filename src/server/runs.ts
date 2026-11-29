@@ -12,7 +12,7 @@ import { waitPastTrust } from "../trust/wait.ts";
 import type { MemorySummary, TowerView } from "../net.ts";
 import { type BossPointer, type ConversationInfo, readPointer, resumable, sessionsRoot, underRoot, writePointer } from "./bossconv.ts";
 import { herdrCode } from "./herdrcode.ts";
-import { createAllyLedger, lower, readDelivery } from "./allyledger.ts";
+import { type AllyInbox, createAllyLedger, lower, readDelivery } from "./allyledger.ts";
 import { createRunProcs } from "./runprocs.ts";
 import { deliveryId } from "./towerseen.ts";
 import { allyPaneGate, proofGate } from "./typegate.ts";
@@ -142,8 +142,11 @@ export interface AllyItem { id: string; device: string; label: string; short: st
 export interface ThreadRow { dir: "in" | "out"; at: number; id: string; kind: string; text: string }
 /** What the hub needs of the link holder to run allies (towers.ts builds it from the link service; main.ts gives it). */
 export interface AllyPort {
-	/** The messages waiting for the tower identity, oldest first. */
-	waiting(identity: string): AllyItem[];
+	/**
+	 * The messages waiting for each tower identity, oldest first, and the last messages of each device's thread with this computer's towers (both directions, oldest first, each with its message id), sealed (allyledger.ts
+	 * `sealInbox`): only the delivery ledger reads them, each read behind the trust gate (`items`, `listed`, `thread`), so no other path can hand their text on (docs/specs/2026-11-29-tower-delivery.md (c)).
+	 */
+	inbox: AllyInbox;
 	/** The message is in a run's session (or dropped): it leaves the inbox. */
 	taken(id: string, identity: string): Promise<void>;
 	/** The ally run `run` took the message into its session (the holder's `link.log` names the run beside the sender, never the text). */
@@ -154,8 +157,6 @@ export interface AllyPort {
 	known?(team: string): boolean;
 	/** The project folder the device's team binds on this computer: the workspaces an ally run's sender may see lie inside it. */
 	project(team: string): string | undefined;
-	/** The last messages of the device's thread with this computer's towers (both directions, oldest first), each with its message id: the brief reads them through the trust gate (allyledger.ts `visible`). */
-	thread(device: string): ThreadRow[];
 	/** A remote stop of one main (docs/specs/2026-11-07-link-remote-stop.md; absent in a world without a holder, where no stop is ever accepted): this device's id, whether `device` is an admin of `team`, a roster label, one notice told to one device alone, and a line for the holder's link.log. */
 	box?(): string | undefined;
 	/** This device's own label (a box's receipt names it, linkreceipts.ts). */
@@ -764,7 +765,7 @@ export function createRuns(o: RunsOptions) {
 	const devicesWaiting = (svc: Svc): { device: string; items: AllyItem[] }[] => {
 		const groups = new Map<string, AllyItem[]>(), ws = svc.ref.workspace, identity = svc.ref.record().id;
 		ledger.sweep(ws, identity);
-		for (const item of ledger.admit(ws, identity, o.ally?.waiting(identity) ?? [])) groups.set(item.device, [...(groups.get(item.device) ?? []), item]);
+		for (const item of ledger.items(ws, identity, () => true)) groups.set(item.device, [...(groups.get(item.device) ?? []), item]);
 		return [...groups].filter(([device]) => !svc.allies.has(device) && !heldDevice(svc, device)).map(([device, items]) => ({ device, items }));
 	};
 	/** A message no ally run is given: settled and still listed, or offered to a run (one that ended holds it for a call under way). */
@@ -823,7 +824,7 @@ export function createRuns(o: RunsOptions) {
 		}
 		if (active.ended) return;
 		// The messages the run was admitted for are read again: one that another run took, or the holder dropped, while the checks above ran is not given out, and a run left with none starts no pane.
-		const left = new Set((o.ally?.waiting(identity) ?? []).filter((x) => !kept(svc, x.id)).map((x) => x.id));
+		const left = new Set(ledger.listed(identity).filter((x) => !kept(svc, x)));
 		rec.admitted = items.filter((x) => left.has(x.id)).map((x) => x.id);
 		if (!rec.admitted.length) {
 			slots--;
@@ -1400,10 +1401,10 @@ export function createRuns(o: RunsOptions) {
 	 */
 	const itemsOf = (a: Active, all = false): AllyItem[] => {
 		const given = new Set(a.rec.admitted ?? []), took = new Set(a.rec.events), identity = a.svc.ref.record().id;
-		return ledger.admit(a.svc.ref.workspace, identity, (o.ally?.waiting(identity) ?? []).filter((i) => i.device === a.rec.device && given.has(i.id) && (all || !took.has(i.id))), a.rec.id);
+		return ledger.items(a.svc.ref.workspace, identity, (i) => i.device === a.rec.device && given.has(i.id) && (all || !took.has(i.id)), a.rec.id);
 	};
 	/** The device's thread for the run's brief, through the same gate: a message of the device the gate dropped, or would drop now, is not shown; what this computer sent is (allyledger.ts `visible`). */
-	const threadOf = (a: Active): ThreadRow[] => (a.rec.device && o.ally ? ledger.visible(a.svc.ref.workspace, a.rec.device, o.ally.thread(a.rec.device), a.rec.id) : []);
+	const threadOf = (a: Active): ThreadRow[] => (a.rec.device ? ledger.thread(a.svc.ref.workspace, a.rec.device, a.rec.id) : []);
 	/** The events of an ally run, as the poll offers them: `link` events whose text the tower service wrote, with the sender's verified header. */
 	const allyEvents = (a: Active): QueuedEvent[] => itemsOf(a).map((i, n) => ({ id: i.id, seq: n, kind: "link" as const, from: { id: i.device, name: i.label }, text: o.ally ? allyText(a, i) : "", at: iso(i.at) }));
 	/** The line an ally run reads for a message: the verified header (device, team, the ask it carries) and the peer's text. */

@@ -1,4 +1,5 @@
 import type { LinkService } from "../link/service.ts";
+import { sealInbox } from "./allyledger.ts";
 import type { AllyItem, AllyPort } from "./runs.ts";
 
 // What the tower service takes from the link holder to run allies (docs/specs/2026-10-26-sb-backend.md, Ally runs): the messages that wait in the inbox for a tower identity the server runs, their leaving the
@@ -7,15 +8,19 @@ import type { AllyItem, AllyPort } from "./runs.ts";
 const THREAD_ROWS = 6;
 export function allyPort(link: () => LinkService | undefined): AllyPort {
 	return {
-		waiting(identity) {
-			const service = link(), holder = service?.holder;
-			if (!service || !holder?.active) return [];
-			const teams = service.config().teams;
-			return holder.servedFor(identity).map((i): AllyItem => ({
-				id: i.id, device: i.from, label: i.fromLabel, short: i.fromShort, team: i.team, teamName: teams.get(i.team)?.name ?? i.team.slice(0, 6), fromWorkspace: i.fromWorkspace, replyExpected: i.replyExpected, text: i.text, at: i.received,
-				...(i.awaitsReply ? { awaitsReply: i.awaitsReply } : {}), ...(i.askedBy ? { askedBy: i.askedBy } : {}),
-			}));
-		},
+		// What the inbox and the thread say is sealed here, where it is read from the holder: only the delivery ledger's gate opens it (allyledger.ts).
+		inbox: sealInbox({
+			waiting(identity) {
+				const service = link(), holder = service?.holder;
+				if (!service || !holder?.active) return [];
+				const teams = service.config().teams;
+				return holder.servedFor(identity).map((i): AllyItem => ({
+					id: i.id, device: i.from, label: i.fromLabel, short: i.fromShort, team: i.team, teamName: teams.get(i.team)?.name ?? i.team.slice(0, 6), fromWorkspace: i.fromWorkspace, replyExpected: i.replyExpected, text: i.text, at: i.received,
+					...(i.awaitsReply ? { awaitsReply: i.awaitsReply } : {}), ...(i.askedBy ? { askedBy: i.askedBy } : {}),
+				}));
+			},
+			thread: (device) => link()?.store.readThread(device).slice(-THREAD_ROWS).map((r) => ({ dir: r.dir, at: r.at, id: r.id, kind: r.kind, text: r.text })) ?? [],
+		}),
 		async taken(id, identity) {
 			await link()?.holder?.taken(id, identity);
 		},
@@ -50,6 +55,5 @@ export function allyPort(link: () => LinkService | undefined): AllyPort {
 			await holder.sendDialog(team, device, "notice", notice);
 		},
 		audit: (entry) => void link()?.store.log(entry),
-		thread: (device) => link()?.store.readThread(device).slice(-THREAD_ROWS).map((r) => ({ dir: r.dir, at: r.at, id: r.id, kind: r.kind, text: r.text })) ?? [],
 	};
 }

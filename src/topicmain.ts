@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { resolve } from "node:path";
-import { deriveTopic, narrowTopic, pathsIn, readTopic, type Topic, topicLine, type TopicInput, topicsDir, writeTopic } from "./topic.ts";
+import { deriveTopic, narrowTopic, pathsIn, readTopic, revOf, type Topic, TopicConflict, topicLine, type TopicInput, topicsDir, writeTopic } from "./topic.ts";
 import { createTargets } from "./topicgate.ts";
 
 // A main's own side of its topic (docs/specs/2026-11-30-topic-mains.md): the topic sb holds it to (the tower's record, a proposal, or the one sb derives once for a main that has none), `boss_topic` to show, reword
@@ -105,7 +105,9 @@ export function createTopics(kit: Kit, holds: () => boolean, settle: () => void 
 			const now = readTopic(dir, me());
 			if (now?.by === "tower") return now;
 			const base = deriveTopic({ session: me(), name: pi.getSessionName() || s.ownName, tab: s.info.tab, cwd: cwdOf(cwd), now: cfg.now() });
-			return writeTopic(dir, { ...base, name: (input.name as string | undefined) ?? base.name, scope: (input.scope as string | undefined) ?? "proposed at the promotion", repos: (input.repos as string[] | undefined) ?? base.repos, by: "proposed" });
+			// The version it read: a tower's record that lands meanwhile stands, and the proposal gives way to it.
+			try { return writeTopic(dir, { ...base, name: (input.name as string | undefined) ?? base.name, scope: (input.scope as string | undefined) ?? "proposed at the promotion", repos: (input.repos as string[] | undefined) ?? base.repos, by: "proposed" }, { expect: revOf(now) }); }
+			catch (error) { if (error instanceof TopicConflict) return readTopic(dir, me()); throw error; }
 		},
 		addTool() {
 			if (registered) return;
@@ -119,7 +121,7 @@ export function createTopics(kit: Kit, holds: () => boolean, settle: () => void 
 					if (params.name === undefined && params.scope === undefined && params.repos === undefined) return { content: [{ type: "text", text: `Your topic: ${text(now)}${now.by === "tower" ? "" : ". The tower records a provisional topic when it routes you work; ask it with call_tower why route to confirm or widen it."}` }], details: now };
 					const out = narrowTopic(now, params, cfg.now());
 					if ("widens" in out) throw new Error(`Only the tower widens a topic, and ${out.widens.join(", ")} is outside yours. Ask it: call_tower {"why":"route","route":${JSON.stringify(out.widens[0])},"reply":true,"message":"widen my topic to take ${out.widens.join(", ")}: <why>"}`);
-					const written = writeTopic(dir, out.topic);
+					const written = writeTopic(dir, out.topic, { expect: revOf(now) }); // refused when the tower wrote meanwhile: read it again
 					return { content: [{ type: "text", text: `Your topic is now ${text(written)}.` }], details: written };
 				},
 			});

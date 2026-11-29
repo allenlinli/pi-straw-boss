@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
-import { covers, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, topicCovers, topicsDir, writeTopic, type Topic } from "../src/topic.ts";
+import { covers, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, revOf, topicCovers, TopicConflict, topicsDir, writeTopic, type Topic } from "../src/topic.ts";
 import { routeCovered, routeNotice } from "../src/server/topicroute.ts";
 
 // A main's topic (docs/specs/2026-11-30-topic-mains.md): the store, the repository identity, the migration of a main without one, boss_topic (reword and narrow, never widen), and the tower's records
@@ -123,7 +123,7 @@ test("the tower records topics: tower_topic confirms a provisional one, widens i
 	const widened = await tower.tool("tower_topic", { main: "main-1", repos: [r.sb, "ttt"], why: "route from main ttt-fix: the boss put ttt here" });
 	assert.match(textOf(widened), /Widened the topic of sb main/);
 	assert.deepEqual((widened.details as { widened: string[] }).widened, ["ttt"]);
-	assert.deepEqual(readTopic(topicsDir(world.stateDir), "main-1"), { v: 1, session: "main-1", name: "sb main", scope: readTopic(topicsDir(world.stateDir), "main-1")!.scope, repos: [r.sb, "ttt"], by: "tower", at: readTopic(topicsDir(world.stateDir), "main-1")!.at, tower: "tower-wA", why: "route from main ttt-fix: the boss put ttt here" });
+	assert.deepEqual(readTopic(topicsDir(world.stateDir), "main-1"), { v: 1, session: "main-1", name: "sb main", scope: readTopic(topicsDir(world.stateDir), "main-1")!.scope, repos: [r.sb, "ttt"], by: "tower", at: readTopic(topicsDir(world.stateDir), "main-1")!.at, tower: "tower-wA", why: "route from main ttt-fix: the boss put ttt here", rev: 2 }, "the third write of its file");
 	await assert.rejects(tower.tool("tower_topic", { main: "nobody", why: "x" }), /No main of this workspace matches "nobody"; its mains: sb main \(main-1\)/);
 	const towers = (await tower.tool("tower_list")).details as { towers: { tabs: { main: string | null; topic?: string }[] }[] };
 	assert.equal(towers.towers.flatMap((t) => t.tabs).find((t) => t.main === "sb main")?.topic, "«sb main» (pi-straw-boss, ttt)");
@@ -204,4 +204,20 @@ test("boss_handover hands the recorded topic to the successor before the handoff
 	const successor = world.agents.find((x) => x.id === next)!;
 	await successor.run();
 	assert.deepEqual(readTopic(topicsDir(world.stateDir), next), { ...recorded, session: next }, "its first turn derives nothing over it");
+});
+
+// F009: a first record is published whole or not at all, and an update that read an older version is refused, so a proposal or a narrowing never writes over a tower's record that landed meanwhile.
+test("a topic's first record is published whole by a link, and an update names the version it read", () => {
+	const dir = topicsDir(mkdtempSync(join(tmpdir(), "sb-topics-")));
+	const base: Topic = { v: 1, session: "s1", name: "sb", scope: "sb", repos: ["/w/sb"], by: "derived", at: 1 };
+	const first = writeTopic(dir, base, { exclusive: true });
+	assert.equal(revOf(readTopic(dir, "s1")), 0);
+	assert.deepEqual(readdirSync(dir), ["s1.json"], "no temporary file left, and the file was never written in place");
+	assert.equal(statSync(join(dir, "s1.json")).nlink, 1, "the link's temporary name is gone");
+	const tower = writeTopic(dir, { ...base, by: "tower", tower: "sb-tower-wa" }, { expect: revOf(first) });
+	assert.equal(tower.rev, 1);
+	assert.throws(() => writeTopic(dir, { ...first, name: "narrowed" }, { expect: revOf(first) }), (e: Error) => e instanceof TopicConflict && /changed meanwhile \(now the tower's record, «sb»\)/.test(e.message));
+	assert.equal(readTopic(dir, "s1")?.by, "tower", "the tower's record stands");
+	assert.throws(() => writeTopic(dir, { ...base, session: "s2" }, { expect: 0 }), TopicConflict, "a version of a file that is not there");
+	assert.equal(writeTopic(dir, { ...tower, name: "sb tower" }, { expect: revOf(tower) }).rev, 2);
 });

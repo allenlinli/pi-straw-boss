@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { checkText, clean, safeSession } from "./board.ts";
@@ -11,7 +11,7 @@ import { checkoutOf, type Disk, physical, realDisk, under } from "./procs/worktr
 export const TOPIC = { name: 40, scope: 160, repos: 8, entry: 300 } as const;
 /** Who wrote the topic: a tower (settled), a session's own proposal at its promotion, or sb's derivation for a main that had none. */
 export type TopicBy = "tower" | "proposed" | "derived";
-export interface Topic { v: 1; session: string; name: string; scope: string; repos: string[]; by: TopicBy; at: number; /** The tower identity that recorded it. */ tower?: string; why?: string; /** When the main last narrowed or reworded it itself (boss_topic). */ narrowed?: number }
+export interface Topic { v: 1; session: string; name: string; scope: string; repos: string[]; by: TopicBy; at: number; /** The tower identity that recorded it. */ tower?: string; why?: string; /** When the main last narrowed or reworded it itself (boss_topic). */ narrowed?: number; /** How many times the file was written over (0 the first record): an update names the one it read (F009). */ rev?: number }
 /** What a caller gives: the three parts, each checked by `checkTopic`. */
 export interface TopicInput { name?: unknown; scope?: unknown; repos?: unknown }
 
@@ -125,7 +125,7 @@ export function readTopic(dir: string, session: string): Topic | undefined {
 		const raw = JSON.parse(readFileSync(fileOf(dir, session), "utf8")) as Record<string, unknown>;
 		if (raw?.v !== 1 || raw.session !== session || typeof raw.at !== "number" || (raw.by !== "tower" && raw.by !== "proposed" && raw.by !== "derived")) return undefined;
 		const parts = checkTopic(raw);
-		return { v: 1, session, ...parts, by: raw.by, at: raw.at, ...(typeof raw.tower === "string" ? { tower: clean(raw.tower, 128) } : {}), ...(typeof raw.why === "string" ? { why: clean(raw.why, 200) } : {}), ...(typeof raw.narrowed === "number" ? { narrowed: raw.narrowed } : {}) };
+		return { v: 1, session, ...parts, by: raw.by, at: raw.at, ...(typeof raw.tower === "string" ? { tower: clean(raw.tower, 128) } : {}), ...(typeof raw.why === "string" ? { why: clean(raw.why, 200) } : {}), ...(typeof raw.narrowed === "number" ? { narrowed: raw.narrowed } : {}), ...(Number.isSafeInteger(raw.rev) && (raw.rev as number) > 0 ? { rev: raw.rev as number } : {}) };
 	} catch {
 		return undefined;
 	}
@@ -136,33 +136,62 @@ export function readTopics(dir: string): Map<string, Topic> {
 	try { names = readdirSync(dir).filter((n) => n.endsWith(".json")); } catch { /* no topics yet */ }
 	return new Map(names.flatMap((n) => ((t) => (t ? [[t.session, t] as const] : []))(readTopic(dir, n.slice(0, -5)))));
 }
+/** The version of a topic as read: its `rev`, 0 for a first record, -1 for none. An update names it, and is refused when the file moved on meanwhile. */
+export const revOf = (t: Topic | undefined) => (t ? (t.rev ?? 0) : -1);
+/** A topic that changed between the read and the write: its writer reads it again. */
+export class TopicConflict extends Error {}
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** `fn` under the file's lock (a folder made beside it): writers of one topic go one at a time; a lock left over 5 s by a writer that died is taken over. */
+function locked<T>(file: string, fn: () => T): T {
+	const lock = `${file}.lock`;
+	for (let i = 0; ; i++) {
+		try { mkdirSync(lock); break; } catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			try { if (Date.now() - statSync(lock).mtimeMs > 5000) rmSync(lock, { recursive: true, force: true }); } catch { /* gone meanwhile */ }
+			if (i >= 200) throw new Error(`The topic file ${basename(file)} stays locked; try again`);
+			pause(10);
+		}
+	}
+	try { return fn(); } finally { rmSync(lock, { recursive: true, force: true }); }
+}
 /**
- * Writes a topic atomically in a folder only this user opens. `exclusive` (sb's derivation) writes only where no file is, so it never replaces a tower's record that landed meanwhile; it returns the topic that stands.
+ * Writes a topic in a folder only this user opens, so a reader sees the old file or the new one whole (F009). `exclusive` (sb's derivation) publishes a first record only where no file is, by a hard link of a whole
+ * temporary file, so it never replaces a tower's record that landed meanwhile and is never seen half written; it returns the topic that stands. `expect` (an update) is the version its writer read (`revOf`): the
+ * write is refused with a TopicConflict when the file moved on meanwhile. Without either, the write replaces what is there.
  */
-export function writeTopic(dir: string, topic: Topic, o: { exclusive?: boolean } = {}): Topic {
+export function writeTopic(dir: string, topic: Topic, o: { exclusive?: boolean; expect?: number } = {}): Topic {
 	if (!safeSession(topic.session)) throw new Error("This session has no id a topic file can be named for");
-	const parts = checkTopic(topic), whole: Topic = { ...topic, ...parts };
+	const parts = checkTopic(topic), { rev: _rev, ...rest } = topic;
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	try { chmodSync(dir, 0o700); } catch { /* a file system without modes */ }
-	const file = fileOf(dir, topic.session);
+	const file = fileOf(dir, topic.session), temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+	const put = (whole: Topic) => writeFileSync(temp, `${JSON.stringify(whole)}\n`, { mode: 0o600 });
 	if (o.exclusive) {
+		const whole: Topic = { ...rest, ...parts };
 		try {
-			writeFileSync(file, `${JSON.stringify(whole)}\n`, { mode: 0o600, flag: "wx" });
+			put(whole);
+			linkSync(temp, file);
 			return whole;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 			return readTopic(dir, topic.session) ?? whole;
+		} finally {
+			rmSync(temp, { force: true });
 		}
 	}
-	const temp = `${file}.${process.pid}.tmp`;
-	try {
-		writeFileSync(temp, `${JSON.stringify(whole)}\n`, { mode: 0o600 });
-		renameSync(temp, file);
-	} catch (error) {
-		rmSync(temp, { force: true });
-		throw error;
-	}
-	return whole;
+	return locked(file, () => {
+		const now = readTopic(dir, topic.session);
+		if (o.expect !== undefined && revOf(now) !== o.expect) throw new TopicConflict(`The topic of ${topic.session.slice(0, 8)} changed meanwhile${now ? ` (now ${now.by === "tower" ? "the tower's record" : now.by}, «${now.name}»)` : ""}: read it again and retry`);
+		const whole: Topic = { ...rest, ...parts, ...(now ? { rev: revOf(now) + 1 } : {}) };
+		try {
+			put(whole);
+			renameSync(temp, file);
+		} catch (error) {
+			rmSync(temp, { force: true });
+			throw error;
+		}
+		return whole;
+	});
 }
 /** Deletes the topic files of sessions that are not live and that nobody wrote for a week: the one write to another main's file, and it only removes what ran out. */
 export function purgeTopics(dir: string, live: ReadonlySet<string>, now: number): void {

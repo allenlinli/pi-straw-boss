@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type Agent, World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
-import { boundPaths } from "../src/topicmain.ts";
 import { createTargets, LEDGER_TOPIC_GUARD, TOPIC_GATE_EVENT, type TopicGateQuery } from "../src/topicgate.ts";
 import { readTopic, topicsDir, writeTopic } from "../src/topic.ts";
 import { GUARD_EVENT, type LedgerChange } from "../src/todoledger.ts";
@@ -105,7 +104,7 @@ test("an override passes only with words the boss wrote in this session, and is 
 	assert.match(launch(a, { agent: "worker", cwd: r.ttt, override: "做" })!, /not in any of the boss's messages/, "too short to be a quote");
 });
 
-test("towers, members, integrators and trains are not gated; a main without a tower's topic is gated by its provisional one and the refusal says so", async () => {
+test("towers, members, integrators and trains are not gated; a main without a tower's topic is not refused by its provisional one", async () => {
 	const r = repos();
 	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
 	await tower.start();
@@ -129,44 +128,36 @@ test("towers, members, integrators and trains are not gated; a main without a to
 	old.cwd = r.wt;
 	await old.start();
 	await old.promote();
-	assert.match(launch(old, { agent: "worker", cwd: r.ttt })!, /Topic «everything» covers pi-straw-boss \(provisional: derived by sb\)/);
+	assert.equal(launch(old, { agent: "worker", cwd: r.ttt }), undefined, "a derived topic is a guess: sb refuses only against the tower's record");
 });
 
-// F001: a migration never locks out work the main already has in flight; what sb could not see, it asks the tower to confirm.
-test("a main's launches and worktrees of the last day are its work: kept in a derived topic, let through while the topic is provisional, and a provisional refusal asks the tower to confirm", async () => {
-	const r = repos(), now = Date.now();
+// F001 (the parent's decision, 2026-11-30: stop guessing): sb refuses only against a topic the tower recorded. Outside a derived or proposed topic the work passes, is logged, and the main is told once per
+// repository to ask the tower to confirm, with the route args; the tower's record turns that into a refusal.
+test("outside a provisional topic work passes, logged, with one notice per repository asking the tower to confirm; the tower's record refuses it", async () => {
+	const r = repos();
 	const evals = join(r.root, "pi-evals");
 	mkdirSync(join(evals, ".git"), { recursive: true });
-	const call = (id: string, name: string, args: Record<string, unknown>, at: number, error = false) => [
-		{ type: "message", timestamp: new Date(at).toISOString(), message: { role: "assistant", timestamp: at, content: [{ type: "toolCall", id, name, arguments: args }] } },
-		{ type: "message", timestamp: new Date(at).toISOString(), message: { role: "toolResult", toolCallId: id, toolName: name, isError: error, content: [{ type: "text", text: error ? "refused" : "ok" }] } },
-	];
 	const a = world.agent({ id: "main-1", name: "sb + ttt", pane: "wA:p1", tab: "wA:t1" });
 	a.cwd = r.wt;
-	a.transcript.push(...call("c1", "subagent", { agent: "worker", cwd: join(r.ttt, "apps", "fe2"), task: "fix" }, now - 3600_000));
-	a.transcript.push(...call("c2", "subagent", { agent: "worker", cwd: evals, task: "old" }, now - 25 * 3600_000), ...call("c3", "subagent", { agent: "worker", cwd: evals, task: "refused" }, now - 60_000, true));
 	await a.start();
 	await a.promote();
 	await a.run();
-	const t = readTopic(topicsDir(world.stateDir), "main-1")!;
-	assert.deepEqual([t.by, t.repos], ["derived", [r.sb, r.ttt]], "the launch of an hour ago counts; one of yesterday and a refused one do not");
-	// A proposal that left ttt out: the launch in flight still passes until the tower confirms.
-	writeTopic(topicsDir(world.stateDir), { ...t, repos: [r.sb], by: "proposed" });
-	assert.equal(launch(a, { agent: "worker", cwd: r.ttt }), undefined, "work in flight passes a provisional topic");
-	const refusal = launch(a, { agent: "worker", cwd: evals })!;
-	assert.match(refusal, /\(provisional: proposed, not yet recorded by the tower\)/);
-	assert.match(refusal, /This topic is provisional: sb derived it from what it could see\. If pi-evals is already this main's work, ask the tower to confirm your topic with it/);
-	assert.equal(routeOf(refusal).route, evals);
-	// The tower's record settles it: work in flight outside it is refused like any other.
-	writeTopic(topicsDir(world.stateDir), { ...t, repos: [r.sb], by: "tower" });
-	assert.doesNotMatch(launch(a, { agent: "worker", cwd: r.ttt })!, /provisional/);
-});
-
-test("a worktree the main added counts as its work in flight, by the repository git ran in", () => {
-	const r = repos(), now = Date.now();
-	const entries = [{ type: "message", message: { role: "assistant", timestamp: now, content: [{ type: "toolCall", id: "b1", name: "bash", arguments: { command: `git -C ${r.ttt} worktree add ~/.herdr/worktrees/ttt/feat-y -b feat/y` } }] } }];
-	assert.deepEqual(boundPaths(entries, r.wt, now), [r.ttt]);
-	assert.deepEqual(boundPaths(entries, r.wt, now + 25 * 3600_000), [], "a day later it no longer counts");
+	assert.equal(readTopic(topicsDir(world.stateDir), "main-1")?.by, "derived");
+	assert.equal(launch(a, { agent: "worker", cwd: join(r.ttt, "apps", "fe2") }), undefined, "a launch outside a derived topic passes");
+	const result = (toolName: string, toolCallId: string) => a.fireResult("tool_result", { toolName, toolCallId, input: {}, content: [{ type: "text", text: "ok" }], isError: false }) as Promise<{ content: { text: string }[] } | undefined>;
+	const told = (await result("subagent", "s1"))!.content.map((c) => c.text);
+	assert.equal(told[0], "ok");
+	assert.match(told[1]!, /^sb: this worker subagent works in ttt\/apps\/fe2 \(.*\), outside this main's provisional topic «sb \+ ttt» \(pi-straw-boss; derived by sb\)\. sb let it through: it refuses only against a topic the tower recorded\./);
+	assert.deepEqual(routeOf(told[1]!), { why: "route", route: join(r.ttt, "apps", "fe2"), reply: true, message: "confirm my topic with ttt/apps/fe2, or route this work: <the work, with the boss's words verbatim>" });
+	assert.equal(launch(a, { agent: "worker", cwd: r.ttt }), undefined);
+	assert.equal(await result("subagent", "s2"), undefined, "once per repository");
+	assert.equal(await bash(a, `git -C ${evals} worktree add ../x`), undefined, "a worktree outside it passes too");
+	assert.match((await result("bash", "b1"))!.content[1]!.text, /this worktree works in pi-evals/, "told by the call's id");
+	const log = readFileSync(join(topicsDir(world.stateDir), "overrides.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+	assert.deepEqual(log.map((l) => [l.tool, l.repo, l.provisional]), [["subagent", r.ttt, "derived"], ["subagent", r.ttt, "derived"], ["bash", evals, "derived"]], "every pass is logged");
+	// The tower's record settles it.
+	writeTopic(topicsDir(world.stateDir), { ...readTopic(topicsDir(world.stateDir), "main-1")!, by: "tower" });
+	assert.match(launch(a, { agent: "worker", cwd: r.ttt })!, /^sb: outside this main's topic\. Topic «sb \+ ttt» covers pi-straw-boss; this worker subagent works in ttt/);
 });
 
 // F006: only the word a simple command runs counts, a subshell's cd ends with it, a shell string is read, and the common branch forms are known; a script the command runs is not read.

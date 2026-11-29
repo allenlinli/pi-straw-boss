@@ -1,9 +1,7 @@
 import { Type } from "typebox";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
-import { resolve } from "node:path";
 import { deriveTopic, narrowTopic, pathsIn, readTopic, revOf, type Topic, TopicConflict, topicLine, type TopicInput, topicsDir, writeTopic } from "./topic.ts";
-import { createTargets } from "./topicgate.ts";
 
 // A main's own side of its topic (docs/specs/2026-11-30-topic-mains.md): the topic sb holds it to (the tower's record, a proposal, or the one sb derives once for a main that has none), `boss_topic` to show, reword
 // or narrow it, and a promotion's proposal. Only the tower widens one (topictower.ts).
@@ -29,35 +27,9 @@ export function todoPaths(entries: readonly unknown[], cwd: string): string[] {
 	]);
 }
 
-/** How long a launch or a worktree of the main's counts as its work in flight. */
-export const BOUND_MS = 24 * 3600_000;
-/**
- * The folders the main's own work already runs in (F001): each `subagent` it launched and each worktree it added (`git worktree add`, `herdr worktree add`) in the last 24 hours, the call taken (its result no
- * error, so a refused launch never counts). A derivation keeps them, and while the topic is provisional the gate lets work in their repositories through: a main's work in flight is never locked out before the
- * tower confirms its topic.
- */
-export function boundPaths(entries: readonly unknown[], cwd: string, now: number): string[] {
-	const failed = new Set<string>(), calls: { id: string; name: string; args: Json; at: number }[] = [];
-	for (const e of entries) {
-		const m = isObject(e) && e.type === "message" && isObject(e.message) ? e.message : undefined;
-		if (!m) continue;
-		if (m.role === "toolResult" && m.isError === true && typeof m.toolCallId === "string") failed.add(m.toolCallId);
-		if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
-		const at = typeof m.timestamp === "number" ? m.timestamp : isObject(e) && typeof e.timestamp === "string" ? Date.parse(e.timestamp) : NaN;
-		for (const c of m.content) if (isObject(c) && c.type === "toolCall" && typeof c.id === "string" && typeof c.name === "string" && isObject(c.arguments)) calls.push({ id: c.id, name: c.name, args: c.arguments, at });
-	}
-	return calls.filter((c) => !failed.has(c.id) && Number.isFinite(c.at) && now - c.at <= BOUND_MS).flatMap((c) => {
-		if (c.name === "subagent") return typeof c.args.cwd === "string" && c.args.cwd ? [resolve(cwd, c.args.cwd)] : [];
-		if (c.name !== "bash" || typeof c.args.command !== "string") return [];
-		return createTargets(c.args.command, cwd).filter((t) => t.what === "worktree").map((t) => t.repo);
-	});
-}
-
 export interface Topics {
 	/** The topic of this main now, derived and written once when it has none; none for a session that is no main. */
 	current(cwd?: string): Topic | undefined;
-	/** The folders of the main's work in flight (`boundPaths`), which a provisional topic lets through. */
-	bound(cwd?: string): string[];
 	/** Hands this main's topic to its successor (`boss_handover`): the same record, its scope, repos, `by` and tower kept, under the successor's session id. */
 	inherit(to: string): Topic | undefined;
 	/** A promotion's topic: a proposal, which never replaces the tower's record. */
@@ -80,7 +52,7 @@ export function createTopics(kit: Kit, holds: () => boolean, settle: () => void 
 		if (found) return found;
 		const at = cwdOf(cwd);
 		// The migration: a main of an older sb, or one promoted with no topic, gets one derived once, with the repositories it works in already; a tower's record that lands meanwhile stands (exclusive write).
-		const derived = deriveTopic({ session: me(), name: pi.getSessionName() || s.ownName, tab: s.info.tab, cwd: at, paths: [...todoPaths(s.branch(), at), ...boundPaths(s.branch(), at, cfg.now())], now: cfg.now() });
+		const derived = deriveTopic({ session: me(), name: pi.getSessionName() || s.ownName, tab: s.info.tab, cwd: at, paths: todoPaths(s.branch(), at), now: cfg.now() });
 		try { return writeTopic(dir, derived, { exclusive: true }); } catch { return derived; }
 	};
 	// The derivation runs where the main works: at the start of each of its turns, so the board shows a provisional topic before any gate asks.
@@ -95,7 +67,6 @@ export function createTopics(kit: Kit, holds: () => boolean, settle: () => void 
 	});
 	return {
 		current,
-		bound: (cwd) => boundPaths(s.branch(), cwdOf(cwd), cfg.now()),
 		inherit(to) {
 			const now = current();
 			return now && to !== me() ? writeTopic(dir, { ...now, session: to }) : undefined;

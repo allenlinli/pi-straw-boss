@@ -137,7 +137,7 @@ export function bossWords(entries: readonly unknown[]): string[] {
 	}).filter(Boolean);
 }
 
-export interface Judged { refusal?: string; passed?: { repo: string; quote: string } }
+export interface Judged { refusal?: string; passed?: { repo: string; quote: string }; /** A target outside a provisional topic, which passes (F001). */ provisional?: string }
 const FIELD = { subagent: "topicOverride", todo: "metadata.topicOverride", bash: "a comment `# sb-topic-override: <his words>` at the end of the command" } as const;
 export type GateTool = keyof typeof FIELD;
 
@@ -147,21 +147,37 @@ export function refusalText(topic: Topic, what: string, target: string, tool: Ga
 	const repo = targetName(target), view = topicView(topic);
 	const route = JSON.stringify({ why: "route", route: placeOf(target), reply: false, message: "<the work, with the boss's words verbatim>" });
 	return [
-		`sb: outside this main's topic. Topic «${topic.name}» covers ${view.repos.join(", ")}${view.provisional ? ` (provisional: ${view.provisional === "derived" ? "derived by sb" : "proposed, not yet recorded by the tower"})` : ""}; this ${what} works in ${repo} (${target}), so sb refused it.`,
-		// F001: a derivation sees the main's folder, its todos and its last day's launches and worktrees, not everything it owns; the tower settles what it could not see.
-		...(view.provisional ? [`This topic is provisional: sb derived it from what it could see. If ${repo} is already this main's work, ask the tower to confirm your topic with it, in the message of the call below.`] : []),
+		`sb: outside this main's topic. Topic «${topic.name}» covers ${view.repos.join(", ")}; this ${what} works in ${repo} (${target}), so sb refused it.`,
 		"Hand it to the tower, which routes it to the main of that topic or opens one:",
 		`call_tower ${route}`,
 		`Only the tower widens a topic: to take ${repo} into yours, say so in that message. If the boss said to do it here, repeat the call with ${tool === "bash" ? FIELD.bash : `${FIELD[tool]} holding his words verbatim`}.`,
 	].join("\n");
 }
 
-/** The judgment: the first target outside the topic refuses, unless the override quotes the boss; a path in no git checkout is not judged. */
-export function judge(o: { topic: Topic | undefined; what: string; targets: readonly string[]; override?: string; tool: GateTool; boss: () => readonly string[]; /** The folders of the main's work in flight (topicmain.ts `boundPaths`): their repositories pass while the topic is provisional. */ bound?: () => readonly string[] }): Judged {
+/**
+ * What a provisional topic says of work outside it (F001, the parent's decision of 2026-11-30: stop guessing): the call passes, and sb tells the main once per repository that the tower has not recorded its topic,
+ * with the call_tower args that ask it to confirm the topic or route the work.
+ */
+export function provisionalText(topic: Topic, what: string, target: string): string {
+	const repo = targetName(target), view = topicView(topic);
+	const route = JSON.stringify({ why: "route", route: placeOf(target), reply: true, message: `confirm my topic with ${repo}, or route this work: <the work, with the boss's words verbatim>` });
+	return [
+		`sb: this ${what} works in ${repo} (${target}), outside this main's provisional topic «${topic.name}» (${view.repos.join(", ")}; ${view.provisional === "proposed" ? "proposed, not yet recorded by the tower" : "derived by sb"}). sb let it through: it refuses only against a topic the tower recorded.`,
+		"Ask the tower to confirm your topic with it, or to route the work to the main of that topic:",
+		`call_tower ${route}`,
+		`sb tells you this once for ${repo}.`,
+	].join("\n");
+}
+
+/**
+ * The judgment: the first target outside the topic refuses when the tower recorded the topic (a successor's inherited record too), unless the override quotes the boss; outside a provisional topic it passes with
+ * `provisional` (the place), since a derivation or a proposal is a guess. A path in no git checkout is not judged.
+ */
+export function judge(o: { topic: Topic | undefined; what: string; targets: readonly string[]; override?: string; tool: GateTool; boss: () => readonly string[] }): Judged {
 	if (!o.topic) return {};
-	const held = o.topic.by === "tower" ? [] : [...new Set((o.bound?.() ?? []).flatMap((p) => ((at) => (at ? [at.repo] : []))(repoAt(p))))];
-	const outside = o.targets.find((t) => repoAt(t) !== undefined && !topicCovers(o.topic!, t) && !held.includes(repoAt(t)!.repo));
+	const outside = o.targets.find((t) => repoAt(t) !== undefined && !topicCovers(o.topic!, t));
 	if (outside === undefined) return {};
+	if (o.topic.by !== "tower") return { provisional: outside };
 	if (o.override === undefined) return { refusal: refusalText(o.topic, o.what, outside, o.tool) };
 	const quote = fold(o.override);
 	if (quote.length < 4 || !o.boss().some((w) => w.includes(quote))) return { refusal: `sb: the ${o.tool === "bash" ? "sb-topic-override" : FIELD[o.tool]} words are not in any of the boss's messages in this session; quote him verbatim, or route the work with call_tower (why route).\n\n${refusalText(o.topic, o.what, outside, o.tool)}` };
@@ -171,27 +187,45 @@ export function judge(o: { topic: Topic | undefined; what: string; targets: read
 export interface GateDeps {
 	/** The topic this session is held to, or none: only a tab's main that is no train, no integrator, and no tower run is. */
 	topic(cwd?: string): Topic | undefined;
-	/** The folders of the main's work in flight, which a provisional topic lets through (F001). */
-	bound?(cwd?: string): string[];
 }
 
 /** The gate's three hooks in a main's pi; the override log is `<state>/topics/overrides.jsonl`. */
 export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: TopicGateQuery): string | undefined } {
 	const { pi, cfg, s, me, guiDir, tell } = kit;
-	const log = (tool: GateTool, topic: Topic, passed: NonNullable<Judged["passed"]>) => {
+	const append = (row: Json) => {
 		try {
 			mkdirSync(topicsDir(guiDir), { recursive: true, mode: 0o700 });
-			appendFileSync(join(topicsDir(guiDir), "overrides.jsonl"), `${JSON.stringify({ at: new Date(cfg.now()).toISOString(), session: me(), name: pi.getSessionName() || s.ownName, topic: topic.name, tool, repo: passed.repo, quote: passed.quote })}\n`, { mode: 0o600 });
-		} catch { /* the pass stands; the tell below still says it */ }
+			appendFileSync(join(topicsDir(guiDir), "overrides.jsonl"), `${JSON.stringify({ at: new Date(cfg.now()).toISOString(), session: me(), name: pi.getSessionName() || s.ownName, ...row })}\n`, { mode: 0o600 });
+		} catch { /* the pass stands; the tell still says it */ }
+	};
+	const log = (tool: GateTool, topic: Topic, passed: NonNullable<Judged["passed"]>) => {
+		append({ topic: topic.name, tool, repo: passed.repo, quote: passed.quote });
 		tell(`Straw Boss: outside topic «${topic.name}», ${tool} in ${basename(passed.repo)} passed on the boss's words «${passed.quote.slice(0, 120)}» (logged).`, "warning");
 	};
-	/** `home`: the session's own folder (never a call's target: a main with no topic yet derives it from where it works). */
-	const decide = (tool: GateTool, what: string, targets: readonly string[], override: string | undefined, home: string | undefined): string | undefined => {
-		const topic = d.topic(home), out = judge({ topic, what, targets, ...(override !== undefined ? { override } : {}), tool, boss: () => bossWords(s.branch()), bound: () => d.bound?.(home) ?? [] });
+	// A pass outside a provisional topic: logged each time, and told to the model once per repository, appended to the result of the call that passed (by its id, else the next result of that tool).
+	const told = new Set<string>(), notices = new Map<string, string>();
+	const provisional = (tool: GateTool, topic: Topic, what: string, target: string, key: string) => {
+		const repo = repoAt(target)!.repo;
+		append({ topic: topic.name, tool, repo, provisional: topic.by });
+		if (told.has(repo)) return;
+		told.add(repo);
+		notices.set(key, provisionalText(topic, what, target));
+	};
+	/** `home`: the session's own folder (never a call's target: a main with no topic yet derives it from where it works); `key`: the call's id, or its tool's name where the gate has no id. */
+	const decide = (tool: GateTool, what: string, targets: readonly string[], override: string | undefined, home: string | undefined, key: string): string | undefined => {
+		const topic = d.topic(home), out = judge({ topic, what, targets, ...(override !== undefined ? { override } : {}), tool, boss: () => bossWords(s.branch()) });
 		if (out.passed && topic) log(tool, topic, out.passed);
+		if (out.provisional && topic) provisional(tool, topic, what, out.provisional, key);
 		return out.refusal;
 	};
-	const judgeLaunch = (q: TopicGateQuery) => (readOnlyRole(q.agent) ? undefined : decide("subagent", q.resumed ? "resumed subagent" : `${q.agent ?? "bare"} subagent`, [q.cwd], q.override, q.home));
+	pi.on("tool_result", (event) => {
+		const key = notices.has(event.toolCallId) ? event.toolCallId : notices.has(event.toolName) ? event.toolName : undefined;
+		if (key === undefined) return undefined;
+		const text = notices.get(key)!;
+		notices.delete(key);
+		return { content: [...event.content, { type: "text" as const, text }] };
+	});
+	const judgeLaunch = (q: TopicGateQuery) => (readOnlyRole(q.agent) ? undefined : decide("subagent", q.resumed ? "resumed subagent" : `${q.agent ?? "bare"} subagent`, [q.cwd], q.override, q.home, q.resumed ? "subagent_resume" : "subagent"));
 	pi.events?.on(TOPIC_GATE_EVENT, (data) => {
 		const q = data as TopicGateQuery;
 		if (!isObject(q) || q.v !== 1 || typeof q.cwd !== "string" || (q.home !== undefined && typeof q.home !== "string") || (q.resumed !== undefined && q.resumed !== true)) return;
@@ -201,10 +235,10 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 	// pi-todo-ledger's change guard, registered from sb's side on its own event (as the train guard is, trainguard.ts); beside rpiv-todo the tool_call below judges the call, until the ledger is known.
 	let ledger = false;
 	// Each todo on its own, with its own override: the first one refused is the answer (F008).
-	const todoRefusal = (params: Json, cwd: string, change?: LedgerChange) => {
+	const todoRefusal = (params: Json, cwd: string, change?: LedgerChange, id?: string) => {
 		const snap = change ? undefined : snapshotOfBranch(s.branch()), known = isObject(snap) && Array.isArray(snap.tasks) ? snap.tasks : [];
 		for (const t of todoTargets(params, cwd, change, known)) {
-			const refusal = decide("todo", "todo", t.paths, t.override, cwd);
+			const refusal = decide("todo", "todo", t.paths, t.override, cwd, id ?? "todo");
 			if (refusal) return refusal;
 		}
 		return undefined;
@@ -224,8 +258,8 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 		let reason: string | undefined;
 		if (event.toolName === "bash" && typeof input.command === "string") {
 			const made = createTargets(input.command, cwd);
-			if (made.length) reason = decide("bash", made.some((m) => m.what === "worktree") ? "worktree" : "branch", made.map((m) => m.repo), BASH_OVERRIDE.exec(input.command)?.[1], cwd);
-		} else if (event.toolName === "todo" && !ledger) reason = todoRefusal(input, cwd);
+			if (made.length) reason = decide("bash", made.some((m) => m.what === "worktree") ? "worktree" : "branch", made.map((m) => m.repo), BASH_OVERRIDE.exec(input.command)?.[1], cwd, event.toolCallId);
+		} else if (event.toolName === "todo" && !ledger) reason = todoRefusal(input, cwd, undefined, event.toolCallId);
 		return reason ? { block: true, reason } : undefined;
 	});
 	return { judgeLaunch };

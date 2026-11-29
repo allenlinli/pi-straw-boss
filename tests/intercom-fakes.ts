@@ -33,6 +33,12 @@ export class StubClient extends EventEmitter implements IntercomLike {
 		this.sent.push({ to, text: options.text, messageId: options.messageId, ...(options.noWake ? { noWake: true } : {}) });
 		return { id: options.messageId ?? "m", ...this.deliver };
 	}
+	/** The messages a cancel was asked for (pi-intercom's `cancelMessage`: the broker drops a queued one and says delivered). */
+	cancelled: string[] = [];
+	async cancelMessage(messageId: string) {
+		this.cancelled.push(messageId);
+		return { id: messageId, delivered: true };
+	}
 	updatePresence = (updates: { name?: string }) => void this.frames.push({ type: "presence", ...updates });
 	updateExtensionCapabilities = (extensions: { namespace: string; ownerEligible: boolean }[]) => void this.capabilities.push(extensions);
 	sendExtensionMessage = (message: Record<string, unknown>) => void this.frames.push(message);

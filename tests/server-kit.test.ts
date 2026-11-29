@@ -144,3 +144,24 @@ test("a broker without extension-bus-v1 is reported unsupported and gets no capa
 	assert.equal(channel.snapshot().supported, false);
 	assert.deepEqual(events, [{ type: "connection", connected: true, supported: false }]);
 });
+
+// FWD-F003 (review of fix/forward-loss): the server's reach sends to a session id it read from the net, and the outbox must not take another session for it when that one is gone.
+test("an exact request goes to the session with that id and to no other: no name and no prefix stand in, and a send the broker only queued is withdrawn and fails", async () => {
+	const { client, results, request } = setup();
+	client.sessions = [{ id: "server-aaaa", name: "me" }, { id: "sb-tower-w1x0", name: "Tower" }, { id: "pi-5678", name: "pi-1234" }];
+	request({ requestId: "by-name", to: "pi-1234", exact: true });
+	request({ requestId: "by-prefix", to: "sb-tower-w1", exact: true });
+	request({ requestId: "by-id", to: "pi-5678", exact: true });
+	await until(() => results.length === 3, "three results");
+	const by = (id: string) => results.find((r) => r.requestId === id);
+	assert.deepEqual([by("by-name")?.status, by("by-name")?.code], ["blocked", "target_not_found"]);
+	assert.deepEqual([by("by-prefix")?.status, by("by-prefix")?.code], ["blocked", "target_not_found"]);
+	assert.equal(by("by-id")?.status, "sent");
+	assert.deepEqual(client.sent.map((s) => s.to), ["pi-5678"]);
+	client.deliver = { delivered: true, delivery: "queued" };
+	request({ requestId: "queued", to: "pi-5678", exact: true });
+	await until(() => results.length === 4, "the queued result");
+	assert.deepEqual([by("queued")?.status, by("queued")?.code, by("queued")?.messageId], ["failed", "target_offline", "queued"]);
+	assert.match(String(by("queued")?.detail), /^Session "pi-5678" went offline before delivery; the broker's queued copy was withdrawn$/);
+	assert.deepEqual(client.cancelled, ["queued"]);
+});

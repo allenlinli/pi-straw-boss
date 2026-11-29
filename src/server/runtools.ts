@@ -20,7 +20,7 @@ import { randomBytes } from "node:crypto";
 import { ASK_KEEP_MS, type AskEntry } from "./asks.ts";
 import { waitOwner, waitWhat } from "../link/kinds.ts";
 import type { LinkWaits } from "./linkwaits.ts";
-import { markHandled, type WaitEvent } from "./runevents.ts";
+import { markDelivered, markHandled, type WaitEvent } from "./runevents.ts";
 import { sendStanding } from "./standingsend.ts";
 
 // The tower tools a run calls (docs/specs/2026-10-26-sb-backend.md, Tower tools in a run). In a run each tool is a thin client of the server: the run's extension sends `run-tool { token, tool, args }`,
@@ -128,10 +128,13 @@ const NO_TARGET = "tower_reply has no such target: no session of this computer t
  */
 async function refuseTarget(host: ToolHost, query: string): Promise<void> {
 	const net = await host.reach.read(), named = net.sessions.filter((s) => s.id === query || s.name === query);
-	if (named.length !== 1) return;
-	const token = net.ps.find((p) => p.pane_id === named[0]!.herdrLocation?.paneId)?.tokens?.sb_opened_by;
+	if (named.length === 1) refuseHeld(host, net, named[0]!);
+}
+/** `refuseTarget`'s two witnesses for the one session picked, in the reading it was picked from: the send then goes to that session's id and to no other (FWD-F003). */
+function refuseHeld(host: ToolHost, net: Awaited<ReturnType<Reach["read"]>>, target: { id: string; herdrLocation?: { paneId?: string } }): void {
+	const token = net.ps.find((p) => p.pane_id === target.herdrLocation?.paneId)?.tokens?.sb_opened_by;
 	const byToken = typeof token === "string" && token.startsWith("link:") ? token.replace(/^(link:)+/, "") : undefined;
-	for (const held of [byToken, host.openedFor?.(named[0]!.id)]) if (held !== undefined && held !== host.who.device) throw new Error(NO_TARGET);
+	for (const held of [byToken, host.openedFor?.(target.id)]) if (held !== undefined && held !== host.who.device) throw new Error(NO_TARGET);
 }
 
 const NO_CLOSE = "boss_close_main has no such target: no main opened for this run's device has that name or id";
@@ -191,8 +194,8 @@ async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: str
 	return { fwd: event.id, fwdFrom: event.from, body: bodyOf(event.text) };
 }
 const sentTo = (details: unknown): string[] => ((details as { results?: { id: string; status: string }[] } | undefined)?.results ?? []).filter((r) => r.status === "sent").map((r) => r.id);
-/** A forward the code stamped and its receiver took: the car book keeps it, and the run's car slip guard counts its event as forwarded (runevents.ts `unforwardedSlip`). */
-const forwarded = (host: ToolHost, f: { fwd: string; from: string; to: string[]; text: string }) => (markHandled(host.who.id, f.fwd), host.noteForward?.(f));
+/** A forward the code stamped and the sessions in `to` confirmed: the car book keeps it, and the run's car slip guard counts its event as delivered (runevents.ts `unforwardedSlip`); one that reached nobody counts for nothing. */
+const forwarded = (host: ToolHost, f: { fwd: string; from: string; to: string[]; text: string }) => void (f.to.length && (markDelivered(host.who.id, f.fwd), host.noteForward?.(f)));
 
 export interface CallExtra { toolCallId?: string; /** The id of the taken event that started the run's current turn, as the run's extension reports it (the head's relay); the server checks it. */ turn?: string }
 
@@ -515,14 +518,15 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			if (opt(args, "for") !== undefined || opt(args, "inReplyTo") !== undefined) throw new Error("for and inReplyTo go with a device");
 			const stamped = await forwardOf(host, args), message = stamped?.body ?? str(args, "message");
 			const done = await reach.towerSend(message, opt(args, "workspace"), args.reply === true, stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {});
+			// A send to every tower that finds none answers "Broadcast to 0 session(s)": for a forward that is no forward (FWD-F001).
+			if (stamped && !sentTo(done.details).length) throw new Error(`forward ${stamped.fwd} reached no session: nothing was forwarded, since no other workspace has a tower or a joined session to hear it. Forward the slip with boss_open_main {role: "integrator"}, or name the workspace whose tower takes it`);
 			if (stamped) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: sentTo(done.details), text: message });
 			for (const id of sentTo(done.details)) host.decided?.(id, message, args.basis);
 			return done;
 		}
 		case "tower_reply": {
 			const to = str(args, "to", 200), message = str(args, "message", 16_384);
-			// An ally run's target is checked again after the Allow: the session may have changed in between.
-			if (ally) await refuseTarget(host, to);
+			// An ally run's target is checked again after the Allow (the session may have changed in between), in the reading it is picked from (`refuseHeld` below).
 			const net = await reach.read();
 			const exact = net.sessions.filter((s) => s.id === to || s.name === to);
 			// The brief names a main by the first 8 characters of its session id (`integ acme (01a21df7)`), and a run answers with that: a local run's id prefix of 8 or more is the one live session whose id starts with it, as
@@ -535,6 +539,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			if (kept) throw new Error(kept);
 			if (named.length !== 1) throw new Error(`${named.length ? "Several sessions are named" : "No live session is named or has the id"} "${to}"`);
 			const target = named[0]!, shown = clean(target.name ?? target.id, 40);
+			if (ally) refuseHeld(host, net, target);
 			// The head's gate takes a `tower_send` that names its ask, never a `tower_reply`: say so here, before anything is sent, instead of leaving the run to read a refused receipt (or none) as an answer given.
 			if (!ally && target.id === headIdOf(net.all)) throw new Error("Not delivered: the head tower takes no tower_reply. Answer it with tower_send {head: true, inReplyTo: \"H<n>\", message} (H<n> is the ask id in the header of its message).");
 			// The server stamps `origin=remote:<device id>` on what an ally run sends to a local session, so the receiver knows a peer's text started it.

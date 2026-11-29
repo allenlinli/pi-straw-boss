@@ -422,7 +422,8 @@ test("the TypeScript source stays within its size budgets", () => {
 	// 0.19.0 to 258 for the todo list: rpiv-todo's snapshots marked as the index reads them, and the newest one read for a reset or a change that adds one.
 	// for the steps a pipe skips); closing.ts 23 to 29, the wait for pi's exit in node on Windows, which has no sh.
 	// Unreleased (closed main): closing.ts 31 to 37, the pane marked `sb_closing` before the quit (so the net never shows it outside the net while pi shuts down); the lines above moved by 3.
-	assert.ok(count("src/server/kit.ts") <= 163, `src/server/kit.ts has ${count("src/server/kit.ts")} lines`); // the headless kit the sb server runs the net modules over, moved from src/agent
+	// FWD-F003 (review of fix/forward-loss; measured): kit.ts 163 to 171 (+8: `cancelMessage` and its comment, the `exact` request field, the comment of the exact match, and the queued exact send withdrawn and failed with its comment).
+	assert.ok(count("src/server/kit.ts") <= 171, `src/server/kit.ts has ${count("src/server/kit.ts")} lines`); // the headless kit the sb server runs the net modules over, moved from src/agent
 	// GUI fix pass 2 (sb server B6) to 263: the session file opened without following a symlink (GR-F004).
 	// The todo list through pi-todo-ledger's contract (2026-11-24, docs/specs/2026-11-24-todo-ledger.md; measured) to 266: its `todo/v1` entries marked as the index reads them, the newest valid one read first.
 	assert.ok(count("src/history.ts") <= 266, `src/history.ts has ${count("src/history.ts")} lines`);

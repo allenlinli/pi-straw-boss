@@ -27,6 +27,8 @@ export interface IntercomLike {
 	sendExtensionMessage(message: Record<string, unknown>): void;
 	/** Tells the broker (and the sender) what became of a message: only a receiver registered with `acknowledgesReceipts` is waited for (the sb server's tower identities). */
 	sendMessageReceipt?(receipt: { messageId: string; status: "queued" | "receiver_received" | "injected" | "acknowledged" | "expired"; timestamp: number; detail?: string }): void;
+	/** Withdraws a message the broker holds in its mailbox for a session that is not connected (it answers delivered when it dropped it). */
+	cancelMessage?(messageId: string): Promise<{ id: string; delivered: boolean }>;
 	onBrokerMessage(handler: (message: Broker) => void): () => void;
 	on(event: "message", listener: (from: Session, message: Incoming) => void): unknown;
 	on(event: "disconnected" | "error", listener: (error: Error) => void): unknown;
@@ -35,7 +37,7 @@ export interface IntercomLike {
 type Event = Record<string, unknown> & { type: string };
 type Owner = { sessionId: string; epoch: string };
 interface Local { registration: { namespace: string; ownerEligible: boolean; onEvent(event: Event): void; onReady(channel: Channel): void }; owner?: Owner; state?: { revision: number; payload: unknown } }
-interface Outbox { version?: unknown; requestId?: unknown; extensionId?: unknown; extensionName?: unknown; to?: unknown; message?: unknown }
+interface Outbox { version?: unknown; requestId?: unknown; extensionId?: unknown; extensionName?: unknown; to?: unknown; message?: unknown; /** `to` is a session id: that session or none (reach.ts `send`). */ exact?: unknown }
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 
 /** The kit of the sb server: `pi` is the event bus and nothing else (any other member throws), and `attach` points it at the broker connection, again after each reconnect. */
@@ -103,12 +105,18 @@ export function createHeadlessKit({ client, env, cfg, log = () => {} }: { client
 			try {
 				if (!active.isConnected() || !active.sessionId) return settle(trace, "failed", { code: "session_unavailable", detail: "Intercom is not connected" });
 				const sessions = await active.listSessions();
-				const byId = sessions.find((x) => x.id === to), byName = byId ? [] : sessions.filter((x) => x.name?.toLowerCase() === to.toLowerCase());
-				const matches = byId ? [byId] : byName.length ? byName : sessions.filter((x) => x.id.startsWith(to));
+				// An exact request is for the session with that id: when it is gone no name or prefix stands in for it (FWD-F003); any other resolves as pi-intercom's outbox does.
+				const exact = r.exact === true, byId = sessions.find((x) => x.id === to), byName = byId || exact ? [] : sessions.filter((x) => x.name?.toLowerCase() === to.toLowerCase());
+				const matches = byId ? [byId] : exact ? [] : byName.length ? byName : sessions.filter((x) => x.id.startsWith(to));
 				if (!matches.length) return settle(trace, "blocked", { code: "target_not_found", detail: `Session "${to}" is not currently connected.` });
 				if (matches.length > 1) return settle(trace, "blocked", { code: "target_ambiguous", detail: `Multiple sessions match "${to}".` });
 				if (matches[0]!.id === active.sessionId) return settle(trace, "blocked", { code: "self_target", detail: "Cannot message the current session." });
 				const sent = await active.send(matches[0]!.id, { messageId: requestId, text: message, provenance: { type: "extension_outbox", extensionId, extensionName, requestId } });
+				// The session went offline between the look and the send, and the broker only queued the message for it: an exact send fails, its queued copy withdrawn, so the caller is never told it arrived.
+				if (exact && sent.delivered && sent.delivery === "queued") {
+					const withdrawn = await (active.cancelMessage?.(sent.id) ?? Promise.resolve({ delivered: false })).then((x) => x.delivered, () => false);
+					return settle(trace, "failed", { code: "target_offline", messageId: sent.id, detail: `Session "${to}" went offline before delivery; the broker's queued copy ${withdrawn ? "was withdrawn" : "could not be withdrawn and may reach it when it reconnects"}` });
+				}
 				settle(trace, sent.delivered ? "sent" : "failed", sent.delivered ? { messageId: sent.id } : { code: "delivery_failed", messageId: sent.id, detail: sent.reason ?? "Delivery failed" });
 			} catch (error) {
 				settle(trace, "failed", { code: "session_unavailable", detail: (error as Error).message });

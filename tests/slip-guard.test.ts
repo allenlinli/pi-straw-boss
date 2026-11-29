@@ -218,3 +218,58 @@ test("an ally run's tower_reply still names its target exactly: an id prefix fin
 	assert.match(String(got.error), /No live session is named or has the id "01a21df7"/);
 	assert.equal(sentTo("01a21df7-0c04-757d-b1ef-7a4c62fb1cb4").length, 0);
 });
+
+// Review of fix/forward-loss (FWD-F001..F003).
+
+test("FWD-F001: a tower_send forward that reaches no session is no forward: the tool fails, and tower_done stays held", async () => {
+	const { run } = await tookSlip();
+	// No other workspace has a tower or a joined session: before the fix the answer was "Broadcast to 0 session(s)", and the slip counted as forwarded.
+	const sent = await run.tool("tower_send", { message: slipA, forward: run.ids[0] });
+	assert.equal(sent.ok, false, JSON.stringify(sent));
+	assert.match(String(sent.error), new RegExp(`^forward ${run.ids[0]} reached no session: nothing was forwarded`));
+	assert.match(String((await run.done()).error), HELD(run.ids[0]!));
+});
+
+test("FWD-F002: a corrected slip with the same head that comes after the first was forwarded is no copy of it: it holds tower_done until it goes out itself", async () => {
+	const { s, run } = await tookSlip();
+	assert.equal((await run.tool("boss_open_main", { ...DOOR, request: slipA, sender: COORD.id })).ok, true);
+	// The coordinator corrects the slip's auth and sends it again, same car and head; this run takes it too.
+	const corrected = slip({ coordinator: COORD.id, accept: "none", auth: '"ship it, corrected 11/29"' });
+	towerClient().incoming(COORD, { id: "m9", content: { text: callTower(COORD, corrected) } } as never);
+	let second: string | undefined;
+	await until(async () => {
+		const event = (await ask(s, { cmd: "run-poll", token: run.token, idle: true })).event as { id: string } | undefined;
+		if (event) (assert.equal((await ask(s, { cmd: "run-taken", token: run.token, id: event.id })).ok, true), (second = event.id));
+		return second !== undefined;
+	}, "the corrected slip taken");
+	const held = await run.done();
+	assert.equal(held.ok, false, JSON.stringify(held));
+	assert.match(String(held.error), HELD(second!));
+	assert.doesNotMatch(serverLog(), /why=same-slip/);
+	// The door forwards the newest slip of that sender and head: the corrected one.
+	assert.equal((await run.tool("boss_open_main", { ...DOOR, request: corrected, sender: COORD.id })).ok, true);
+	assert.equal(bodyOf(sentTo("opened-1").at(-1)!), corrected);
+	assert.equal((await run.done()).ok, true);
+});
+
+test("FWD-F002: an older copy is let go only for a newer copy with the same text that went out: a newer corrected one leaves it held until its sender is told", async () => {
+	// Two copies, the newer one corrected: the door forwards the newer, and the older (another text) still holds until its sender is told.
+	const corrected = slip({ coordinator: COORD.id, accept: "none", auth: '"ship it, corrected 11/29"' });
+	const { run } = await tookSlip([slipA, corrected]);
+	assert.equal((await run.tool("boss_open_main", { ...DOOR, request: corrected, sender: COORD.id })).ok, true);
+	assert.equal(fieldsOf(sentTo("opened-1").at(-1)!)!.fwd, run.ids[1]);
+	assert.match(String((await run.done()).error), HELD(run.ids[0]!));
+	assert.equal((await run.tool("tower_reply", { to: COORD.id, message: "your first slip of T-15 was replaced by the corrected one, which went to integ acme" })).ok, true);
+	assert.equal((await run.done()).ok, true);
+});
+
+test("FWD-F003: a reply the broker only queued (its session went offline after the look) fails, its queued copy is withdrawn, and it does not count as telling the sender", async () => {
+	const { run } = await tookSlip();
+	towerClient().deliver = { delivered: true, delivery: "queued" };
+	const told = await run.tool("tower_reply", { to: COORD.id, message: "integration is off on this computer" });
+	assert.equal(told.ok, false, JSON.stringify(told));
+	assert.match(String(told.error), new RegExp(`^docs-main did not take the message: failed target_offline Session "${COORD.id}" went offline before delivery; the broker's queued copy was withdrawn$`));
+	assert.equal(towerClient().cancelled.length, 1);
+	assert.match(towerClient().cancelled[0]!, /^straw-boss-sb-tower-wa-/);
+	assert.match(String((await run.done()).error), HELD(run.ids[0]!));
+});

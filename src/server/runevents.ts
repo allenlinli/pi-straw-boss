@@ -22,17 +22,23 @@ export const markHandled = (run: string, event: string) => {
 	handled.set(run, (handled.get(run) ?? new Set()).add(event));
 	for (const key of handled.keys()) if (handled.size > 200) handled.delete(key); else break;
 };
+/** The car slip events each run's forwards delivered (runtools.ts `forwarded`: a stamped send some session confirmed), apart from the ones it answered or let go (`handled`): only a delivered copy stands in for another (FWD-F002). */
+const delivered = new Map<string, Set<string>>();
+export const markDelivered = (run: string, event: string) => {
+	delivered.set(run, (delivered.get(run) ?? new Set()).add(event));
+	for (const key of delivered.keys()) if (delivered.size > 200) delivered.delete(key); else break;
+};
 const waitOf = (e: { id: string; from?: { id: string; name?: string }; text: string }): WaitEvent | undefined => {
 	const f = fieldsOf(e.text);
 	return f?.kind === "call_tower" && f["waits-on"] && f["waits-cancel"] !== "yes" && e.from ? { id: e.id, from: e.from, short: f["waits-on"], owner: f["waits-owner"] ?? "", what: f["waits-what"] ?? "" } : undefined;
 };
 /** A coordinator's car slip: a `call_tower` (why=shared) whose text carries a slip the integrator's door opens (runtools.ts `slipOf`), and no train manifest (whose slips are sb's own, towergate.ts). */
-interface SlipCall { id: string; from: { id: string; name?: string }; app: string; tickets: string[]; heads: string[] }
+interface SlipCall { id: string; from: { id: string; name?: string }; app: string; tickets: string[]; heads: string[]; /** The text as a copy is compared: line ends and trailing blanks aside. */ body: string }
 const slipCallOf = (e: { id: string; from?: { id: string; name?: string }; text: string }): SlipCall | undefined => {
 	const f = fieldsOf(e.text), body = bodyOf(e.text);
 	if (f?.kind !== "call_tower" || f.why !== "shared" || !e.from || isManifest(body)) return undefined;
 	const slips = slipsInText(body);
-	return slips.length ? { id: e.id, from: e.from, app: slips[0]!.app, tickets: slips.flatMap((s) => s.tickets), heads: slips.map((s) => s.head) } : undefined;
+	return slips.length ? { id: e.id, from: e.from, app: slips[0]!.app, tickets: slips.flatMap((s) => s.tickets), heads: slips.map((s) => s.head), body: body.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trimEnd()).join("\n").trim() } : undefined;
 };
 
 export function runEvents(d: RunEventsDeps) {
@@ -96,17 +102,17 @@ export function unforwardedWait(slot: Slot, ws: string, run: string, live?: Read
 }
 
 /**
- * The `tower_done` guard of a car slip (the forward loss of 2026-11-29: a run's forward failed and the tower_done of the same turn ended it as "forwarded"): the refusal for the first car slip the run took that the code neither forwarded
- * (the door of `boss_open_main`, or a `tower_reply`/`tower_send` with `forward`, whose send the receiver confirmed) nor answered with a `tower_reply` to its sender. It lets go of one, logged, whose sender is no longer live
- * (`live`, when the broker answered), whose newer copy from the same sender with the same heads was forwarded, or that the run took before this server started (`startedAt`): the marks of what was forwarded live in memory.
+ * The `tower_done` guard of a car slip (the forward loss of 2026-11-29: a run's forward failed and the tower_done of the same turn ended it as "forwarded"): the refusal for the first car slip the run took that the code neither delivered
+ * (the door of `boss_open_main`, or a `tower_reply`/`tower_send` with `forward` that some session confirmed) nor answered with a `tower_reply` to its sender. It lets go of one, logged, whose sender is no longer live (`live`, when
+ * the broker answered), for which a newer copy from the same sender with the same text was delivered (a corrected slip is no copy, FWD-F002), or that the run took before this server started (`startedAt`): the marks live in memory.
  */
 export function unforwardedSlip(slot: Slot, ws: string, run: string, o: { live?: ReadonlySet<string>; startedAt?: number; log?: (event: string, facts: Record<string, string>) => void } = {}): string | undefined {
 	const took = readQueue(slot, ws).filter((e) => e.taken?.run === run && e.kind === "intercom").flatMap((e: QueuedEvent) => ((c) => (c ? [{ c, at: Date.parse(e.taken!.at) }] : []))(slipCallOf(e)));
-	const done = () => handled.get(run), sent = took.filter(({ c }) => done()?.has(c.id)).map(({ c }) => c);
-	for (const { c, at } of took) {
-		if (done()?.has(c.id)) continue;
-		const same = sent.some((s) => s.from.id === c.from.id && c.heads.every((h) => s.heads.includes(h)));
-		const why = same ? "same-slip" : o.live?.size && !o.live.has(c.from.id) ? "sender-gone" : o.startedAt !== undefined && at < o.startedAt ? "restart" : undefined;
+	const sent = (id: string) => delivered.get(run)?.has(id) === true, settled = (id: string) => sent(id) || handled.get(run)?.has(id) === true;
+	for (const [i, { c, at }] of took.entries()) {
+		if (settled(c.id)) continue;
+		const copied = took.slice(i + 1).some(({ c: d }) => sent(d.id) && d.from.id === c.from.id && d.body === c.body);
+		const why = copied ? "same-slip" : o.live?.size && !o.live.has(c.from.id) ? "sender-gone" : o.startedAt !== undefined && at < o.startedAt ? "restart" : undefined;
 		if (why) {
 			markHandled(run, c.id);
 			o.log?.("slip-guard-released", { workspace: ws, run, event: c.id, why });

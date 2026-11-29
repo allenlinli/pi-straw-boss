@@ -3,13 +3,13 @@ import { join } from "node:path";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
 import type { AllyItem, AllyPort } from "./runs.ts";
-import { ensureDir, safe, towerDir, writeDurable } from "./towerstore.ts";
+import { ensureDir, KEEP_MS, safe, towerDir, writeDurable } from "./towerstore.ts";
 
 // The delivery ledger of the link inbox's messages (docs/specs/2026-11-29-tower-delivery.md, (a) Ally messages, and (c) the trust gate). The holder's inbox is not the server's to write, so each message a run was handed has a row of its own,
 // `tower/<ws>/deliveries/<id>.json`, written by rename before what it says takes effect: `offered` to a run (with the team and the level its sender stood at), `returned` (with how often), or `settled` (the holder is told after the row
 // says so). A settled row stays until the holder no longer lists the message, so no run is given it meanwhile. `deliverable` is the one gate for a message's content: every read of it for a run passes it.
 
-const LEVELS = ["reply", "forward", "dispatch"];
+const LEVELS = ["reply", "forward", "dispatch"], SETTLED_MS = 10 * 60_000;
 /** The lower of two trust levels (an unknown one counts as `reply`). */
 export const lower = (a: string, b: string) => LEVELS[Math.min(Math.max(LEVELS.indexOf(a), 0), Math.max(LEVELS.indexOf(b), 0))]!;
 export interface DeliveryRow { id: string; state: "offered" | "returned" | "settled"; run?: string; device?: string; team: string; level: string; returns: number; at: string; dropped?: true }
@@ -76,11 +76,17 @@ export function createAllyLedger(d: AllyLedgerDeps) {
 			writeDelivery(slot, ws, { team: "", level: "reply", ...was, id, state: "returned", returns, at: iso(), run: undefined });
 			return returns;
 		},
-		/** The look at the inbox: a settled row whose message is still listed is told again (one that failed, or a restart's), and a row whose message the holder no longer lists goes. */
+		/**
+		 * The look at the inbox: a settled row whose message is still listed is told again (one that failed, or a restart's). A row whose message the holder no longer lists goes once it is old enough that a listing that came back
+		 * empty for a moment cannot have hidden it: a settled one after `SETTLED_MS` (the holder drops its inbox file under a lock, A6), any other after a day (the inbox's own age).
+		 */
 		sweep: (ws: string, identity: string) => {
 			const listed = new Set((d.ally?.waiting(identity) ?? []).map((x) => x.id));
 			for (const row of listDeliveries(slot, ws)) {
-				if (!listed.has(row.id)) { try { rmSync(fileOf(slot, ws, row.id), { force: true }); } catch { /* the next look */ } continue; }
+				if (!listed.has(row.id)) {
+					if (now() - (Date.parse(row.at) || 0) > (row.state === "settled" ? SETTLED_MS : KEEP_MS)) try { rmSync(fileOf(slot, ws, row.id), { force: true }); } catch { /* the next look */ }
+					continue;
+				}
 				if (row.state === "settled" && !asking.has(row.id)) void handBack(ws, identity, row.id).then(() => d.log.line("ally-reconciled", { workspace: ws, id: row.id }), (cause: Error) => d.error("ally-reconcile", `${row.id}: ${cause.message}`));
 			}
 		},

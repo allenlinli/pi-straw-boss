@@ -12,8 +12,8 @@ interface Row { from: string; dlv: string; message: string; at: number }
 const key = (r: Pick<Row, "from" | "dlv">) => `${r.from}\n${r.dlv}`;
 /** The sender, delivery id, and broker message id of an injected intercom message that carries one. */
 export function carrier(m: unknown): Omit<Row, "at"> | undefined {
-	const x = m as { role?: unknown; customType?: unknown; details?: { from?: { id?: unknown }; bodyText?: unknown; message?: { id?: unknown; content?: { text?: unknown } } } } | null;
-	if (x?.role !== "custom" || x.customType !== "intercom_message") return undefined;
+	const x = m as { customType?: unknown; details?: { from?: { id?: unknown }; bodyText?: unknown; message?: { id?: unknown; content?: { text?: unknown } } } } | null;
+	if (x?.customType !== "intercom_message") return undefined;
 	const text = x.details?.message?.content?.text ?? x.details?.bodyText, from = x.details?.from?.id, message = x.details?.message?.id;
 	const dlv = typeof text === "string" ? fieldsOf(text)?.dlv : undefined;
 	return dlv && DLV.test(dlv) && typeof from === "string" && typeof message === "string" ? { from, dlv, message } : undefined;

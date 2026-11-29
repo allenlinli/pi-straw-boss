@@ -68,8 +68,9 @@ Its ledger row is `tower/<ws>/deliveries/<id>.json`, one file per message, writt
 | returned | `state: "returned"`, `returns + 1`, the run cleared, the team and level kept | the run's end without a settle, a restart's recovery |
 | dropped | `state: "settled"` with `dropped` | the trust gate, a sender that left the team, a second return |
 
-A settled row is removed once the holder no longer lists the message.
-Until then no ally run is given the message, which is what the in-memory `handedBack` map, `allySettled` and `allyHeld` sets, and the run records' `stamps` did before; they are gone.
+A settled row is removed once the holder no longer lists the message and the row is ten minutes old; any other row whose message is no longer listed goes after a day, the inbox's own age.
+A look at the inbox that lists nothing for a moment therefore forgets neither a settle nor a level.
+Until a settled row goes, no ally run is given the message, which is what the in-memory `handedBack` map, `allySettled` and `allyHeld` sets, and the run records' `stamps` did before; they are gone.
 The returns count is on the row, so it survives a restart, which the in-memory `poison` map did not.
 
 ### Recovery

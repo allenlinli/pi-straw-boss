@@ -113,6 +113,21 @@ test("an outbox request that cannot go says why: no such session, several, itsel
 	assert.deepEqual([by("closed")?.status, by("closed")?.code], ["failed", "session_unavailable"]);
 });
 
+test("MIDRUN5-F002: a send whose outcome pi-intercom does not know, or that threw once the client had it, fails as delivery_unknown, apart from one that failed for certain", async () => {
+	const { client, results, request } = setup();
+	client.sessions = [{ id: "server-aaaa" }, { id: "b-1", name: "ok" }];
+	client.deliver = { delivered: false, reason: "Receiver did not confirm receipt within 5000ms", delivery: "unknown" };
+	request({ requestId: "lost", to: "ok" });
+	await until(() => results.length === 1, "the lost receipt");
+	client.deliver = { delivered: false, reason: "no route", delivery: "failed" };
+	request({ requestId: "refused", to: "ok" });
+	await until(() => results.length === 2, "the refusal");
+	client.send = async () => { throw new Error("Send timeout"); };
+	request({ requestId: "timeout", to: "ok" });
+	await until(() => results.length === 3, "the timeout");
+	assert.deepEqual(results.map((r) => [r.requestId, r.status, r.code, r.detail]), [["lost", "failed", "delivery_unknown", "Receiver did not confirm receipt within 5000ms"], ["refused", "failed", "delivery_failed", "no route"], ["timeout", "failed", "delivery_unknown", "Send timeout"]]);
+});
+
 test("a dropped connection tells every namespace it is gone and fails what was in flight; the reconnection registers the capabilities again", async () => {
 	const { client, kit, events, results, request } = setup();
 	client.sessions = [{ id: "server-aaaa" }, { id: "tower-1", name: "t" }];

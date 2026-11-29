@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Session } from "../herdr.ts";
 import { type Channel, type Config, createKit, type Kit, REGISTER } from "../state.ts";
-import { confirmSend } from "./confirmsend.ts";
+import { confirmSend, failedCode } from "./confirmsend.ts";
 
 // The sb server is no pi session, so the modules that run the net (membership, election, guard, presence, reach) get the two things they
 // ask pi-intercom's extension for from a raw `IntercomClient`: the channel of a registered namespace, and the outbox. Both mirror pi-intercom's own
@@ -22,7 +22,7 @@ export interface IntercomLike {
 	connect(session: Registration, sessionId?: string): Promise<void>;
 	disconnect(): Promise<void>;
 	listSessions(options?: { timeoutMs?: number }): Promise<Session[]>;
-	send(to: string, options: { text: string; messageId?: string; provenance?: unknown; /** pi-intercom 0.18.1: the receiver reads it on its next turn instead of starting one. */ noWake?: boolean }): Promise<{ id: string; delivered: boolean; reason?: string; code?: string; /** pi-intercom 0.18.1: `socket_delivered` when the session's connection took it, `queued` when the broker holds it for a session that is not connected; `failed` and `unknown` come with `delivered: false`. */ delivery?: "socket_delivered" | "queued" | "failed" | "unknown" }>;
+	send(to: string, options: { text: string; messageId?: string; provenance?: unknown; /** pi-intercom 0.18.1: the receiver reads it on its next turn instead of starting one. */ noWake?: boolean }): Promise<{ id: string; delivered: boolean; reason?: string; code?: string; /** pi-intercom 0.18.1: `socket_delivered` when the session's connection took it, `queued` when the broker holds it for a session that is not connected; `failed` and `unknown` come with `delivered: false`. */ delivery?: "socket_delivered" | "queued" | "failed" | "unknown"; /** False when the broker cannot say whether the session got it. */ outcomeKnown?: boolean }>;
 	updatePresence(updates: { name?: string; status?: string }): void;
 	updateExtensionCapabilities(extensions: { namespace: string; ownerEligible: boolean }[]): void;
 	sendExtensionMessage(message: Record<string, unknown>): void;
@@ -112,11 +112,12 @@ export function createHeadlessKit({ client, env, cfg, log = () => {}, receiptWai
 				if (!matches.length) return settle(trace, "blocked", { code: "target_not_found", detail: `Session "${to}" is not currently connected.` });
 				if (matches.length > 1) return settle(trace, "blocked", { code: "target_ambiguous", detail: `Multiple sessions match "${to}".` });
 				if (matches[0]!.id === active.sessionId) return settle(trace, "blocked", { code: "self_target", detail: "Cannot message the current session." });
-				const send = () => active.send(matches[0]!.id, { messageId: requestId, text: message, provenance: { type: "extension_outbox", extensionId, extensionName, requestId } });
+				// A send that throws once the client has it (its timeout, a connection that closed under it) may have reached the session: its outcome is unknown (confirmsend.ts `failedCode`, MIDRUN5-F002).
+				const send = () => active.send(matches[0]!.id, { messageId: requestId, text: message, provenance: { type: "extension_outbox", extensionId, extensionName, requestId } }).catch((error: Error) => ({ id: requestId, delivered: false, reason: error.message, delivery: "unknown" as const }));
 				// A send that must be confirmed (a car slip's forward, a reply that settles one) counts only when that session took it; any other keeps the broker's mailbox, which delivers it when the session reconnects (FWD-F005).
 				if (r.confirm === true) return ((got) => settle(trace, got.status, { messageId: got.id, ...(got.code ? { code: got.code } : {}), ...(got.detail ? { detail: got.detail } : {}) }))(await confirmSend(active, matches[0]!, requestId, send, receiptWait));
 				const sent = await send();
-				settle(trace, sent.delivered ? "sent" : "failed", sent.delivered ? { messageId: sent.id } : { code: "delivery_failed", messageId: sent.id, detail: sent.reason ?? "Delivery failed" });
+				settle(trace, sent.delivered ? "sent" : "failed", sent.delivered ? { messageId: sent.id } : { code: failedCode(sent), messageId: sent.id, detail: sent.reason ?? "Delivery failed" });
 			} catch (error) {
 				settle(trace, "failed", { code: "session_unavailable", detail: (error as Error).message });
 			}

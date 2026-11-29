@@ -9,7 +9,7 @@ import type { Kit } from "../src/state.ts";
 // it already used; the tower service's dedupe makes a retry safe.
 
 interface Scripted { to: string; message: string; requestId: string }
-function world(results: ("sent" | "failed" | "blocked" | "rejected")[], live: (slept: number[]) => boolean = () => false, limits: { retryCapMs?: number } = {}) {
+function world(results: ("sent" | "failed" | "blocked" | "rejected" | "unknown")[], live: (slept: number[]) => boolean = () => false, limits: { retryCapMs?: number } = {}) {
 	const handlers = new Set<(data: unknown) => void>(), sends: Scripted[] = [], slept: number[] = [];
 	const events = {
 		on: (channel: string, handler: (data: unknown) => void) => (channel === "intercom:outbox-result" ? (handlers.add(handler), () => handlers.delete(handler)) : () => {}),
@@ -18,7 +18,9 @@ function world(results: ("sent" | "failed" | "blocked" | "rejected")[], live: (s
 			const request = data as Scripted;
 			sends.push(request);
 			const status = results[Math.min(sends.length - 1, results.length - 1)]!;
-			queueMicrotask(() => [...handlers].forEach((h) => h({ requestId: request.requestId, status, ...(status === "failed" ? { code: "delivery_failed", detail: "Session x is not connected" } : {}) })));
+			// `unknown`: the outbox could not say whether the session got it (kit.ts: a lost receipt), a failure of its own code.
+			const answer = status === "unknown" ? { status: "failed", code: "delivery_unknown", detail: "receipt lost" } : { status, ...(status === "failed" ? { code: "delivery_failed", detail: "Session x is not connected" } : {}) };
+			queueMicrotask(() => [...handlers].forEach((h) => h({ requestId: request.requestId, ...answer })));
 		},
 	};
 	const kit = {
@@ -45,6 +47,15 @@ test("at most 4 retries, at 2, 5, 10 and 20 s after the first failure (inside th
 	assert.equal(sends.length, 5);
 	assert.deepEqual(sends.map((s) => s.requestId.match(/~r(\d)$/)?.[1] ?? "0"), ["0", "1", "2", "3", "4"]);
 	assert.equal(slept.reduce((a, b) => a + b, 0), 20_000, "the last retry is at 20 s");
+});
+
+test("MIDRUN5-F002: a send one of whose tries had an unknown outcome is unknown, whatever a later try said; one a later try delivered is sent", async () => {
+	const gone = world(["unknown", "blocked"]);
+	const result = await gone.reach.send("sb-tower-wa", "hello");
+	assert.deepEqual([result.status, result.code], ["failed", "delivery_unknown"], "the first try may have reached the tower before it went");
+	assert.equal(gone.sends.length, 5);
+	assert.equal((await world(["unknown", "sent"]).reach.send("sb-tower-wa", "hello")).status, "sent");
+	assert.deepEqual(((r) => [r.status, r.code])(await world(["failed"]).reach.send("sb-tower-wa", "hello")), ["failed", "delivery_failed"], "no try unknown: the last failure is the answer");
 });
 
 test("a retry comes as soon as the identity is live again", async () => {

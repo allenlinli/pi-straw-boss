@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { fieldsOf } from "../src/header.ts";
-import { openAsk, readAsks } from "../src/server/headasks.ts";
+import { openAsk, openAsks, readAsks } from "../src/server/headasks.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
 import { readQueue } from "../src/server/towerstore.ts";
@@ -197,6 +197,35 @@ test("the head's header names the head and nothing else does: a workspace tower'
 	const after = (await tool(s, token, "tower_list")).details as { head: { id: string; state: string } | null; towers: { workspace: { id: string } }[] };
 	assert.equal(after.head?.id, "sb-head");
 	assert.deepEqual(after.towers.map((t) => t.workspace.id), ["wA", "wB"]);
+});
+
+test("MIDRUN5-F002 (I4): a forward whose delivery is unknown keeps its ask open, and the same forward again goes under it: the tower keeps that ask's copy, and the head takes its answer", async () => {
+	const { s, head } = await setup();
+	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wB" })).ok, true);
+	const run = await bossRun(s, head.workspace, "send the nightly request");
+	const client = world.client("sb-head")!, beta = world.client("sb-tower-wb")!, send = client.send.bind(client);
+	// The broker hands the forward to Beta's tower, and the receipt back to the head is lost: pi-intercom says the outcome is unknown.
+	let lost = true;
+	client.send = async (to, options) => {
+		if (to !== "sb-tower-wb") return send(to, options);
+		beta.incoming({ id: "sb-head", name: "head tower" } as never, { id: options.messageId ?? "m", content: { text: options.text } } as never);
+		return lost ? { id: options.messageId ?? "m", delivered: false, reason: "receipt lost", delivery: "unknown" } : send(to, options);
+	};
+	const forward = () => tool(s, run.token, "tower_send", { workspace: "Beta", message: "run the nightly check" }, { turn: run.event });
+	const failed = await forward();
+	assert.equal(failed.ok, false);
+	assert.match(String(failed.error), /may have reached it: ask H1 stays open/, String(failed.error));
+	assert.deepEqual(openAsks(world.slot, Date.now()).map((a) => a.id), ["H1"], "the ask stays open while the outcome is unknown");
+	lost = false;
+	const again = await forward();
+	assert.equal(again.ok, true, JSON.stringify(again));
+	assert.match(String(again.text), /as ask H1$/);
+	await until(() => readQueue(world.slot, "wB").length >= 1, "Beta's tower to queue the forward");
+	assert.deepEqual(readQueue(world.slot, "wB").map((e) => fieldsOf(e.text)?.ask), ["H1"], "Beta's tower keeps one copy, under H1");
+	assert.deepEqual(openAsks(world.slot, Date.now()).map((a) => a.id), ["H1"], "and the head one open ask");
+	// Beta's tower answers the ask it holds, and the head's gate takes it.
+	client.incoming({ id: "sb-tower-wb", name: "tower · Beta" } as never, { id: "b1", content: { text: "[straw net from=\"tower · Beta\" id=sb-tower-wb role=tower workspace=Beta kind=tower_send scope=tower to=x reply=none in-reply-to=H1] the nightly check ran" } } as never);
+	await until(() => readAsks(world.slot, Date.now()).find((a) => a.id === "H1")?.answers.length === 1, "the head to take Beta's answer to H1");
 });
 
 test("MIDRUN4-F002 (I4): the head's forward of a boss turn goes under a delivery id, and the same forward again reuses its ask and its id, so the tower keeps one copy and the head one open ask", async () => {

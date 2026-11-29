@@ -12,6 +12,7 @@ import { type Ctx, makeCtx } from "./server/client.ts";
 import { slotOf, towerId } from "./server/record.ts";
 import { noteLedger } from "./server/ledger.ts";
 import { ensureTowerVia, STOPPED, type TowerAnswer } from "./server/towerclient.ts";
+import { DELIVERY_UNKNOWN } from "./server/confirmsend.ts";
 
 export { STOPPED };
 import { towerRunsEnabled } from "./server/towerruns.ts";
@@ -51,7 +52,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 				resolve(result);
 			};
 			const off = pi.events.on(OUTBOX_RESULT, (data) => (data as SendResult).requestId === requestId && done(data as SendResult));
-			const timeout = setTimeout(() => done({ status: "failed", detail: `no result within ${SEND_MS / 1000} s` }), SEND_MS);
+			const timeout = setTimeout(() => done({ status: "failed", code: DELIVERY_UNKNOWN, detail: `no result within ${SEND_MS / 1000} s` }), SEND_MS);
 			pi.events.emit(OUTBOX, { version: 1, requestId, extensionId: "pi-straw-boss", extensionName: "Pi Straw Boss", to, message, ...(exact ? { exact: true } : {}), ...(confirm ? { confirm: true } : {}) });
 		});
 	const live = async (id: string) => {
@@ -70,7 +71,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		// pi-intercom keeps a message id per sender session and refuses it again with other content, and a restarted pi keeps its session id: the id carries this process's own nonce.
 		const requestId = `straw-boss-${me()}-${nonce}-${++requests}`;
 		const began = limits.retryCapMs === undefined ? 0 : cfg.now(), capped = () => limits.retryCapMs !== undefined && cfg.now() - began >= limits.retryCapMs;
-		let result = await sendOnce(to, message, requestId, exact, confirm);
+		let result = await sendOnce(to, message, requestId, exact, confirm), unknown = result.code === DELIVERY_UNKNOWN;
 		if (!to.startsWith("sb-tower-") && !to.startsWith("sb-head")) return result;
 		// `retryCapMs` (the server's reach, for a run's tool, whose request is held 30 s) stops the retries once that much time has gone, so the tool never fails while a resend is still under way (B5R-F008).
 		for (let n = 1, waited = 0; n <= TOWER_RETRY_AT.length && (result.status === "failed" || result.status === "blocked") && !capped(); n++) {
@@ -83,8 +84,10 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 			}
 			if (capped()) break;
 			result = await sendOnce(to, message, `${requestId}~r${n}`, exact, confirm);
+			unknown ||= result.code === DELIVERY_UNKNOWN;
 		}
-		return result;
+		// A try whose outcome is unknown may have reached the tower, so the send's is unknown too, whatever a later try said (a tower gone meanwhile): its sender keeps what it holds for it (MIDRUN5-F002).
+		return unknown && result.status !== "sent" ? { ...result, status: "failed", code: DELIVERY_UNKNOWN } : result;
 	};
 	/**
 	 * The tower of this workspace, or of another by id or label. A missing tower is opened only in this workspace: by /boss tower, by a main, or by the guard's rule. With

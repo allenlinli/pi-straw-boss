@@ -118,7 +118,7 @@ test("a forward the integrator's connection did not confirm is no forward: the d
 	client.send = async (to, options) => (fieldsOf(options.text)?.fwd && !confirm ? (client.sent.push({ to, text: options.text }), { id: options.messageId ?? "m", delivered: false, reason: "Receiver did not confirm receipt within 5000ms", delivery: "unknown" as const }) : send(to, options));
 	const failed = await run.tool("boss_open_main", { ...DOOR, request: slipA, sender: COORD.id });
 	assert.equal(failed.ok, false, JSON.stringify(failed));
-	assert.match(String(failed.error), /did not take the slip: failed delivery_failed Receiver did not confirm receipt/);
+	assert.match(String(failed.error), /did not take the slip: failed delivery_unknown Receiver did not confirm receipt/);
 	assert.match(String((await run.done()).error), HELD(run.ids[0]!));
 	confirm = true;
 	assert.equal((await run.tool("boss_open_main", { ...DOOR, request: slipA, sender: COORD.id })).ok, true);

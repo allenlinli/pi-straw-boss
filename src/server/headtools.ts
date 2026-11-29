@@ -1,4 +1,5 @@
 import { isHead, isSub, parentOf } from "../herdr.ts";
+import { DELIVERY_UNKNOWN } from "./confirmsend.ts";
 import { type CallExtra, runTool, sendOf, type ToolHost, type ToolResult, turnAct } from "./runtools.ts";
 
 // The tools of a head run (docs/specs/2026-11-04-head-tower.md, Tools and limits, Forwarding, and the answers): it lists the towers, reads the board, forwards to one workspace tower, keeps its memory, and sees the server. It has no
@@ -8,7 +9,7 @@ import { type CallExtra, runTool, sendOf, type ToolHost, type ToolResult, turnAc
 export interface HeadPort {
 	/** The tower of a workspace, opened when there is none (`ensure-tower`: the tab and its standing pane, no pi). */
 	ensureTower(workspace: string): Promise<{ id: string; opened: boolean }>;
-	/** Opens the ask `H<n>` for a forward, or answers the open one the same forward (`dlv`) opened before (`again`); closes one it opened again when the delivery failed. */
+	/** Opens the ask `H<n>` for a forward, or answers the open one the same forward (`dlv`) opened before (`again`); `closeAsk` closes one it opened when nothing of the forward can have reached the tower. */
 	openAsk(d: { workspace: string; label: string; first: string; relay?: string; boss?: string; supersedes?: string; dlv?: string }): { id: string; again?: true };
 	closeAsk(id: string): void;
 	/** Throws for a `supersedes` that names no earlier ask of the file; asked before a tower is opened for the forward. */
@@ -84,13 +85,16 @@ async function forward(host: HeadHost, args: Record<string, unknown>, extra: Cal
 	// the tower keeps one copy and the head one ask (MIDRUN4-F002, docs/specs/2026-11-29-tower-delivery.md (b)).
 	const dlv = host.deliveryOf?.(turnAct(host, extra), sendOf("head_forward", target.workspace_id, `${args.reply !== false}\n${supersedes ?? ""}\n${message}`));
 	const boss = relay ? host.head.boss(extra.turn) : undefined, ask = host.head.openAsk({ workspace: target.workspace_id, label: target.label, first: message, ...(relay ? { relay } : {}), ...(boss ? { boss } : {}), ...(supersedes ? { supersedes } : {}), ...(dlv ? { dlv } : {}) });
-	try {
-		const sent = await host.reach.forward(ensured.id, message, { ask: ask.id, ...(relay ? { relay } : {}), ...(dlv ? { dlv } : {}) }, args.reply !== false);
-		if (sent.status !== "sent") throw new Error(`The tower of ${target.label} did not take the message: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
-	} catch (cause) {
-		// An ask an earlier try of this forward opened stays: that try may have been delivered.
+	// An ask an earlier try of this forward opened stays whatever this try does: that try may have been delivered. One this try opened is closed again only when this try cannot have reached the tower.
+	const sent = await host.reach.forward(ensured.id, message, { ask: ask.id, ...(relay ? { relay } : {}), ...(dlv ? { dlv } : {}) }, args.reply !== false).catch((cause: Error) => {
 		if (!ask.again) host.head.closeAsk(ask.id);
 		throw cause;
+	});
+	if (sent.status !== "sent") {
+		// A try whose outcome is unknown may have reached the tower, which keeps that copy under this ask: the ask stays open, so the tower's answer to it is taken, and the same forward again goes under it (MIDRUN5-F002).
+		const unknown = sent.code === DELIVERY_UNKNOWN;
+		if (!ask.again && !unknown) host.head.closeAsk(ask.id);
+		throw new Error(`The tower of ${target.label} did not take the message: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim() + (unknown ? `. It may have reached it: ask ${ask.id} stays open, and the same forward again goes under it.` : ""));
 	}
 	const via = target !== asked ? ` (${asked.label} is a sub workspace)` : "";
 	return { text: `sent to the tower of ${target.label}${via} as ask ${ask.id}${ensured.opened ? " (its tower was opened)" : ""}`, details: { ask: ask.id, workspace: target.workspace_id, towerId: ensured.id, opened: ensured.opened, ...(relay ? { relay } : {}), ...(supersedes ? { supersedes } : {}) } };

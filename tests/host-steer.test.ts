@@ -37,14 +37,16 @@ async function world() {
 	return { add, call, f, dir };
 }
 
-async function connected(w: Awaited<ReturnType<typeof world>>, run: ReturnType<typeof w.add>) {
+async function connected(w: Awaited<ReturnType<typeof world>>, run: ReturnType<typeof w.add>, { legacy = false, supported = true } = {}) {
 	const child = fakePi("child");
 	const { steerInbox } = await import("../src/host/steer-bus.ts");
 	type Registration = { namespace: string; onReady(ch: unknown): void; onEvent(e: unknown): void };
 	const listeners = new Map<string, Registration>();
 	for (const [key, pi] of [["child", child.pi], ["parent", w.f.pi]] as const) pi.events.on("intercom:extension-register", raw => {
-		const r = raw as Registration; listeners.set(key, r);
-		r.onReady({ snapshot: () => ({ connected: true, supported: true, owner: { sessionId: "child" } }), unregister: () => listeners.delete(key), publish: (payload: unknown) => {
+		const r = raw as Registration;
+		if (listeners.has(key)) throw new Error("namespace already registered");
+		listeners.set(key, r);
+		r.onReady({ snapshot: () => ({ connected: true, supported, owner: { sessionId: "child" } }), ...(!legacy && { unregister: () => listeners.delete(key) }), publish: (payload: unknown) => {
 			for (const [peer, listener] of listeners) if (peer !== key && r.namespace === listener.namespace) listener.onEvent({ type: "message", fromSessionId: key, payload });
 		} });
 	});
@@ -73,6 +75,21 @@ for (const idle of [false, true]) test(idle ? "an idle resumed child starts a tu
 	const mains = mainsOfNet({ bases: [{ id: "base", label: "base", tabs: [{ label: "tab", units: [main] }] }] } as never);
 	assert.match(boardText(boardRows([], mains, Date.now()), Date.now()), /reader.*steer/i, "local work board names the steered child");
 	await child.emit("session_shutdown");
+});
+
+test("two consecutive steers are delivered on a channel without unregister", async () => {
+	const w = await world(), run = w.add(), child = await connected(w, run, { legacy: true });
+	const seen: unknown[] = [];
+	child.pi.sendMessage = message => { seen.push(message.content); void child.emit("message_start", { message: { ...message, role: "custom" } }); };
+	for (const text of ["First", "Second"]) assert.equal((await w.call({ id: run.id }, text)).details.status, "delivered", text);
+	assert.deepEqual(seen, ["First", "Second"]); await child.emit("session_shutdown");
+});
+for (const mode of ["missing", "unsupported"]) test(`a ${mode} intercom extension bus is refused before delivery`, async t => {
+	const w = await world(), run = w.add(), child = mode === "unsupported" ? await connected(w, run, { supported: false }) : undefined;
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const result = await Promise.race([w.call({ id: run.id }), new Promise<undefined>(res => setImmediate(() => res(undefined)))]);
+	t.mock.timers.tick(10_000); await child?.emit("session_shutdown");
+	assert.equal(result?.details.status, "refused"); assert.match(result.content[0]!.text, /pi-intercom 0\.18\.1/); assert.deepEqual(child?.sent ?? [], []);
 });
 
 test("another main's child is refused, even when its launch entry is in a fork", async () => {

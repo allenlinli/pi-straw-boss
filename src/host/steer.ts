@@ -2,7 +2,7 @@ import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@nubl/maestro/pi/subagents/state";
-import { sendSteer } from "./steer-bus.ts";
+import { steerSender } from "./steer-bus.ts";
 
 interface Launch { id: string; name: string; file: string; scripts: string }
 /** A replacement pi can retain Maestro's process-wide running map, and a fork can copy another session's tool results. Require the launch acknowledgement
@@ -22,6 +22,7 @@ function launches(ctx: ExtensionContext): Launch[] {
 const answer = (status: "delivered" | "unconfirmed" | "refused", text: string, resume?: { sessionPath: string; name: string; message: string }) => ({ content: [{ type: "text" as const, text }], details: { status, ...(resume && { resume }) } });
 
 export function registerSteer(pi: ExtensionAPI): void {
+	const sendSteer = steerSender(pi);
 	pi.registerTool({ name: "subagent_steer", label: "Steer a running child", description: "Give a running child that you launched or resumed a correction, by exact name or run id. A busy child takes it at the next step; an idle child starts a turn. Do not resend an unconfirmed steer blindly.",
 		parameters: Type.Object({ name: Type.Optional(Type.String()), id: Type.Optional(Type.String()), message: Type.String({ minLength: 1 }) }),
 		async execute(_call, { name, id, message }, signal, _update, ctx) {
@@ -35,7 +36,8 @@ export function registerSteer(pi: ExtensionAPI): void {
 			const target = hits[0]!, row = live(target), resume = { sessionPath: row?.sessionFile ?? target.file, name: target.name, message };
 			const ended = () => answer("refused", `This run ended or is no longer available. Once its pane has stopped, use subagent_resume ${JSON.stringify(resume)}.`, resume);
 			if (!row) return ended();
-			const outcome = row.activityFile ? await sendSteer(pi, { id: row.id, activityFile: row.activityFile, sessionFile: row.sessionFile }, message, signal) : "unconfirmed";
+			const outcome = row.activityFile ? await sendSteer({ id: row.id, activityFile: row.activityFile, sessionFile: row.sessionFile }, message, signal) : "unconfirmed";
+			if (outcome === "unsupported") return answer("refused", "Steering requires pi-intercom 0.18.1 or later and a broker with extension bus support. No steer was sent.");
 			if (outcome === "delivered") return answer(outcome, `Delivered to ${JSON.stringify(target.name)} (${target.id}).`);
 			return outcome === "expired" || !live(target) ? ended() : answer("unconfirmed", "Unconfirmed: no injection receipt from the child. Check its activity before retrying.");
 		},

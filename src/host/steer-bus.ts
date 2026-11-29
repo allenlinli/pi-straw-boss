@@ -22,36 +22,54 @@ const mailDir = (activity: string) => join(dirname(dirname(activity)), "subagent
 const letterPath = (dir: string, run: string, id: string) => join(dir, `${run}.${id}.req`);
 const namespace = (run: string) => `sb.steer.${run}`;
 
-export function sendSteer(pi: ExtensionAPI, run: { id: string; activityFile: string; sessionFile: string }, message: string, signal?: AbortSignal): Promise<Status> {
-	if (!RUN.test(run.id) || signal?.aborted) return Promise.resolve("unconfirmed");
+// 0.18.1 cannot unregister a namespace. Keep its handle, not the previous request's callbacks or letter.
+export function steerSender(pi: ExtensionAPI) {
+	const channels = new Map<string, { ch: Channel; listeners: Set<(e: Event) => void> }>();
+	return (run: { id: string; activityFile: string; sessionFile: string }, message: string, signal?: AbortSignal) => {
+		if (!RUN.test(run.id) || signal?.aborted) return Promise.resolve("unconfirmed" as const);
+		let slot = channels.get(run.id);
+		if (!slot) {
+			const listeners = new Set<(e: Event) => void>();
+			pi.events.emit(REGISTER, { namespace: namespace(run.id), ownerEligible: false, onReady: (ch: Channel) => { if (typeof ch?.snapshot === "function" && typeof ch.publish === "function") channels.set(run.id, { ch, listeners }); }, onEvent: (event: Event) => { for (const f of listeners) f(event); } });
+			slot = channels.get(run.id);
+		}
+		if (!slot) return Promise.resolve("unsupported" as const);
+		const { ch, listeners } = slot;
+		return sendSteer(ch, listeners, run, message, signal).finally(() => {
+			if (!listeners.size && ch.unregister && channels.get(run.id) === slot) { channels.delete(run.id); ch.unregister(); }
+		});
+	};
+}
+
+function sendSteer(ch: Channel, listeners: Set<(e: Event) => void>, run: { id: string; activityFile: string; sessionFile: string }, message: string, signal?: AbortSignal): Promise<Status | "unsupported"> {
 	const dir = mailDir(run.activityFile), id = randomUUID(), receipt = randomUUID(), path = letterPath(dir, run.id, id);
 	return new Promise(resolveStatus => {
-		let ch: Channel | undefined, requested = false, done = false;
-		const finish = (status: Status) => {
+		let requested = false, done = false;
+		const finish = (status: Status | "unsupported") => {
 			if (done) return;
-			done = true; clearTimeout(timer); signal?.removeEventListener("abort", abort); take(path); resolveStatus(status); ch?.unregister?.();
+			done = true; clearTimeout(timer); signal?.removeEventListener("abort", abort); listeners.delete(handle); take(path); resolveStatus(status);
 		};
 		const abort = () => finish("unconfirmed"), until = Date.now() + WAIT, timer = setTimeout(abort, WAIT);
 		const offer = () => {
-			const snap = ch?.snapshot();
-			if (!done && !requested && snap?.connected && snap.supported && snap.owner) {
+			const snap = ch.snapshot();
+			if (!requested && snap.connected && !snap.supported) return finish("unsupported");
+			if (!done && !requested && snap.connected && snap.supported && snap.owner) {
 				requested = true;
 				try {
 					mkdirSync(dir, { recursive: true, mode: 0o700 });
 					writeFileSync(path, JSON.stringify({ receipt, message, session: run.sessionFile, until } satisfies Letter), { flag: "wx", mode: 0o600 });
-					ch!.publish({ id }, { audience: "owner" });
+					ch.publish({ id }, { audience: "owner" });
 				} catch { abort(); }
 			}
 		};
-		try {
-			signal?.addEventListener("abort", abort, { once: true });
-			pi.events.emit(REGISTER, { namespace: namespace(run.id), ownerEligible: false, onReady: (c: Channel) => { ch = c; offer(); }, onEvent: (e: Event) => {
-				if (e.type !== "message") return offer();
-				const p = e.payload;
-				if (p?.id === id && p.receipt === receipt && (p.status === "delivered" || p.status === "expired")) finish(p.status);
-			} });
-			if (!ch) abort(); // no pi-intercom in this process
-		} catch { abort(); }
+		const handle = (e: Event) => {
+			if (e.type !== "message") return offer();
+			const p = e.payload;
+			if (p?.id === id && p.receipt === receipt && (p.status === "delivered" || p.status === "expired")) finish(p.status);
+		};
+		signal?.addEventListener("abort", abort, { once: true });
+		listeners.add(handle);
+		try { offer(); } catch { abort(); }
 	});
 }
 

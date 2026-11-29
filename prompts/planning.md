@@ -35,7 +35,9 @@ Choose the lightest check that fails before the change:
 - **human**: the boss tests or judges feel, wording or a business rule.
 - **adversarial-review**: fresh-context challenge against requirements for read-only work without an executable check.
 
-Tasks with one anchor share one checkpoint todo, `blockedBy` all contributors; workers hand it evidence. Keep distinct or cheaper local checks in place.
+**Required checkpoints** (anchorloop's Delegation rule): wherever two or more contributors join; before every merge, deploy, publish or handoff (including a car slip); and at every Review trigger below.
+**Placement:** Give each checkpoint one todo, `blockedBy` its contributors. Run its own `anchor` on the joined tree.
+Contributors record green runs by SHA. The checkpoint reuses only runs tied to the tree it accepts; a child's report alone cannot complete it.
 
 <!-- integration -->
 For `integration`, follow `integrating`'s Principle: before handoff clear P0/P1 review, test your change and run the project skill's `Light checks`. `Full gates` run once, by the integrator, on the integrated pre-dev head. Before sending the slip, run `integration.accept` on your branch per `## Acceptance`, get the boss's nod, write absolute paths in `accept:` and `evidence`, and use the main prompt's `train check`: `--accept <file> --app-accept <integration.accept> --slip <slip>` (`--accept none` for empty `integration.accept`); a `human` anchor is this acceptance, not the train's.

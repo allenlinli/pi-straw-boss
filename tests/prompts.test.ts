@@ -97,13 +97,14 @@ test("the main plans from planning.md: graph, todos with owners and blockedBy, s
 	assert.doesNotMatch(main, /confirmation/);
 	const plan = readFileSync(`${PROMPT_DIR}/planning.md`, "utf8");
 	assert.match(plan, /^# Planning work/);
-	for (const term of ["single-loop", "fan-out", "orchestrator-worker", "`owner`", "`blockedBy`", "share one checkpoint", "without asking the boss to confirm the plan", "contradicts the architecture"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
+	for (const term of ["single-loop", "fan-out", "orchestrator-worker", "`owner`", "`blockedBy`", "anchorloop's Delegation rule", "two or more contributors join", "before every merge, deploy, publish or handoff (including a car slip)", "every Review trigger", "one todo, `blockedBy` its contributors", "its own `anchor` on the joined tree", "record green runs by SHA", "only runs tied to the tree it accepts", "child's report alone cannot complete it", "without asking the boss to confirm the plan", "contradicts the architecture"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
 	assert.doesNotMatch(plan, /Start only on their confirmation/);
 	// 2026-11-02 audit (a coordinator offered the boss a page-local design that the app's rules forbade, and a single-loop task opened no anchor loop): +45 words, 20 cut, budget 650 to 670.
 	for (const term of ["Its plan is one todo whose `anchor` names its check", "branch ready, car landed, or deployed", "authorization or permission data, migrations, security, or work carried by two or more workers", "read the owning app's instructions", "quote the rule that settles the design in the brief"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
 	// 2026-11-23 (lite main): the graph is no longer a gate and the cap is main.md's: 670/699 to the measured 502/626.
 	// 2026-11-24 (capacity, measured): 502/626 to 528/652: parallel up to the capacity budget, serialize only on a real dependency, `points` in the todo metadata.
-	for (const off of [false, true]) assert.ok(words(strip(plan, off)) <= (off ? 595 : 683), `planning.md has ${words(strip(plan, off))} words with integration ${off ? "off" : "on"} including the worker brief`);
+	// Standalone checkpoint criteria and SHA-bound evidence: measured +44 words in both modes.
+	for (const off of [false, true]) assert.ok(words(strip(plan, off)) <= (off ? 639 : 727), `planning.md has ${words(strip(plan, off))} words with integration ${off ? "off" : "on"} including the worker brief`);
 });
 
 // D18 and D19 (docs/specs/2026-10-26-sb-backend.md, Decisions): coordination goes through the tower, and a main calls it at three points only. main.md goes from 332 to about 425 words for that rule; the "who owns it" clause of `blocked` takes it to about 445.

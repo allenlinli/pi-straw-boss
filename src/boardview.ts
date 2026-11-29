@@ -18,6 +18,7 @@ type Keyed = { key: string; subs: Keyed[] };
  * (as `board_read`); `clearable`: the row is `ended` or `stale`, which is all the Clear button needs (and the server decides again at the click, from its own reading); `open`: see below. A live main with no line is a row with its name and tab only.
  */
 export interface BoardViewRow {
+	steers?: LiveMain["steers"];
 	session: string;
 	workspace: string;
 	tab: string;
@@ -58,7 +59,7 @@ export const MAX_ENDED = 100;
 /** The live mains of the net snapshot the server already built (units of this computer's own bases; a box this computer operates is another computer's board). */
 export function mainsOfNet(net: Pick<Net, "bases">): LiveMain[] {
 	return net.bases.filter((b) => !b.box).flatMap((b) => b.tabs.flatMap((t) => t.units.filter((u) => u.role === "main" || u.role === "train").map((u): LiveMain => ({
-		session: u.key, ...(u.role === "train" ? { role: "train" as const } : {}), name: clean(u.name, 40), workspaceId: b.id, workspace: clean(b.label, 40), tab: clean(t.label, 40), state: u.mark, commanding: u.mark === "commanding", ...(u.role === "main" && isCoordinatorDuty(u.duty) ? { duty: u.duty } : {}),
+		session: u.key, steers: u.subs.flatMap(s => s.steeredAt ? [{ name: s.name, at: s.steeredAt }] : []), ...(u.role === "train" ? { role: "train" as const } : {}), name: clean(u.name, 40), workspaceId: b.id, workspace: clean(b.label, 40), tab: clean(t.label, 40), state: u.mark, commanding: u.mark === "commanding", ...(u.role === "main" && isCoordinatorDuty(u.duty) ? { duty: u.duty } : {}),
 	}))));
 }
 
@@ -71,12 +72,13 @@ export function openSessions(net: Pick<Net, "bases">): Set<string> {
 
 /** The rows: every live main in net order (the entry it wrote, if any), then the ended entries, newest first. `open`: the sessions that are open; an ended row among them is marked `open`. `dev`: the device row, whose numbers and stale mark the live rows take (Clear keeps the board's own rule). */
 export function boardRows(entries: Entry[], mains: LiveMain[], now: number, open: ReadonlySet<string> = new Set(), dev?: DeviceCap): BoardViewRow[] {
+	const steers = new Map(mains.filter(m => m.steers?.length).map(m => [m.session, m.steers]));
 	const written = new Map(entries.map((e) => [e.session, e.updated])), plans = new Map(entries.flatMap((e) => (e.plan ? [[e.session, e.plan] as const] : []))), all = joinLocal(entries, mains, now, { keepEnded: true });
 	const live = all.filter((r) => r.state !== "ended"), ended = all.filter((r) => r.state === "ended").sort((a, b) => (written.get(b.session) ?? 0) - (written.get(a.session) ?? 0)).slice(0, MAX_ENDED);
 	return [...live, ...ended].map((r): BoardViewRow => {
 		const updated = r.now === undefined ? undefined : written.get(r.session), plan = r.now === undefined ? undefined : plans.get(r.session), { stale, ...cap } = rowCap(dev, r.session, now), mr = dev?.mains.find((x) => x.session === r.session), until = mr?.paused?.until, units = unitsOf(mr?.units);
 		return {
-			session: r.session, workspace: r.workspace, tab: r.tab, main: r.main || r.who || "", ...(r.role ? { role: r.role } : {}), state: r.state, ...(r.now !== undefined ? { now: r.now } : {}), items: r.items, ...(plan ? { plan } : {}),
+			session: r.session, ...(steers.has(r.session) && { steers: steers.get(r.session) }), workspace: r.workspace, tab: r.tab, main: r.main || r.who || "", ...(r.role ? { role: r.role } : {}), state: r.state, ...(r.now !== undefined ? { now: r.now } : {}), items: r.items, ...(plan ? { plan } : {}),
 			...(r.src ? { src: r.src } : {}), ...(r.count ? { count: r.count } : {}), ...(updated !== undefined ? { updated } : {}), ...((stale ?? r.stale) ? { stale: true as const } : {}), ...(r.state === "ended" || r.stale ? { clearable: true as const } : {}), ...(r.state === "ended" && open.has(r.session) ? { open: true as const } : {}), ...cap, ...(until !== undefined ? { pausedUntil: until } : {}), ...(units ? { units } : {}),
 		};
 	});
@@ -144,7 +146,7 @@ export function boardText(rows: BoardViewRow[], now: number, dev?: DeviceCap, ho
 	const head = `Work board: ${plural(rows.length - bare, "line")}${notes.length ? ` (${notes.join(", ")})` : ""}`;
 	const lines = rows.map((r) => {
 		const count = doneCount(r);
-		return [[r.workspace, r.tab].filter(Boolean).join(" › "), r.main || r.session.slice(0, 8), ...(r.role ? ["train"] : []), r.open ? "not a main" : r.state, r.now ?? "no line", ...(count ? [`${count.done}/${count.total}`] : []), ...(r.updated !== undefined ? [agoText(now - r.updated)] : []), ...(r.points !== undefined ? [`${r.points} pts`] : []), ...(r.ready ? [`${r.ready} ready`] : []), ...(r.paused ? [r.paused] : []), ...(r.snoozes ?? []).map((s) => snoozeLine(s, now)), ...(r.stale ? ["stale"] : [])].filter(Boolean).join(" · ");
+		return [[r.workspace, r.tab].filter(Boolean).join(" › "), r.main || r.session.slice(0, 8), ...(r.role ? ["train"] : []), r.open ? "not a main" : r.state, r.now ?? "no line", ...(r.steers ?? []).map(s => `${s.name} steered ${s.at}`), ...(count ? [`${count.done}/${count.total}`] : []), ...(r.updated !== undefined ? [agoText(now - r.updated)] : []), ...(r.points !== undefined ? [`${r.points} pts`] : []), ...(r.ready ? [`${r.ready} ready`] : []), ...(r.paused ? [r.paused] : []), ...(r.snoozes ?? []).map((s) => snoozeLine(s, now)), ...(r.stale ? ["stale"] : [])].filter(Boolean).join(" · ");
 	});
 	return [head, ...(dev ? [capLine(dev, now)] : []), ...holds, ...lines].join("\n"); // `holds`: a device hold's lines (hold.ts `holdLines`)
 }

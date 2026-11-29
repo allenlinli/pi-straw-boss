@@ -342,6 +342,11 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	const cap = createWorkerCap(deviceRoom(guiDir, me, attended)), preflight = createPreflight(pi); // a launch's todo warnings ride on its result (preflight.ts)
 	pi.on("turn_end", () => cap.settle());
 	pi.on("tool_call", async (event, ctx) => {
+		if (event.toolName === "subagent_steer") {
+			await checked;
+			if (runMode.mode !== "normal" || s.isTower || role() === "member" || s.remoteOrigin) return { block: true, reason: "A tower, member, tower run or remote turn cannot steer a child." };
+			return; // Steering an existing run never promotes its caller or reserves another worker slot.
+		}
 		if (!SUBAGENT_TOOLS.includes(event.toolName) || runMode.active()) return;
 		if (event.toolName === "subagent") { const refused = preflight.admit(event.toolCallId, event.toolName, event.input, ctx); if (refused) return refused; } // its todo is looked at in every session, one barred from the net too (preflight.ts)
 		// Two pis on one session file corrupt it: a run whose session a live pane runs (its own pane, a restore, or another launcher's resume) is not resumed (docs/specs/2026-11-23-tower-revive.md §6).

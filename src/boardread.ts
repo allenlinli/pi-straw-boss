@@ -28,8 +28,8 @@ export interface BoardReadInput {
 /** The live mains and trains of the net as the join needs them; `label` cleans (or scrubs) the texts the net holds. */
 export function liveMains(net: BoardReadInput["net"], now: number, label: (text: string) => string): LiveMain[] {
 	return netMembers(net.sessions, net.ps).filter((m) => m.role === "main" || m.role === "train").map((m): LiveMain => {
-		const pane = net.ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId);
-		return { session: m.s.id, ...(m.role === "train" ? { role: "train" as const } : {}), name: label(nameOf(m.s)), workspaceId: m.workspace.id, workspace: label(m.workspace.label), tab: label(m.tab.label), state: sessionMark(m.s, pane), commanding: commanding(sessionMark(m.s, pane), subagents(pane, net.ps, now).map((r) => r.mark)) === "commanding", ...(m.duty ? { duty: m.duty } : {}), ...(pane?.agent_status === "working" ? { paneWorking: true } : {}), ...(pane?.cwd ? { cwd: pane.cwd } : {}) };
+		const pane = net.ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), subs = subagents(pane, net.ps, now);
+		return { session: m.s.id, steers: subs.flatMap(s => s.steeredAt ? [{ name: label(s.text), at: s.steeredAt }] : []), ...(m.role === "train" ? { role: "train" as const } : {}), name: label(nameOf(m.s)), workspaceId: m.workspace.id, workspace: label(m.workspace.label), tab: label(m.tab.label), state: sessionMark(m.s, pane), commanding: commanding(sessionMark(m.s, pane), subs.map((r) => r.mark)) === "commanding", ...(m.duty ? { duty: m.duty } : {}), ...(pane?.agent_status === "working" ? { paneWorking: true } : {}), ...(pane?.cwd ? { cwd: pane.cwd } : {}) };
 	});
 }
 

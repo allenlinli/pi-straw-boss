@@ -14,7 +14,7 @@ import type { Pane, Session } from "./herdr.ts";
 export type Mark = "working" | "waiting" | "idle" | "done" | "error" | "unknown" | "commanding";
 /** One line of the tree. `net` rows are tab (0) > session (1) > subagent (2); `towers` rows are flat. */
 /** `ended`: a subagent whose run is over (pi-herdr-agents recorded it done, or its pane is gone or back at a shell); its parent has the result. */
-export interface Row { group: "net" | "towers"; depth: number; mark: Mark; text: string; /** A subagent's full name as pi-herdr-agents launched it (`PI_SUBAGENT_NAME`), when its row shows another (the script's file name): what a todo's `owner` holds. */ alias?: string; kind?: string; note?: string; workspace?: string; id?: string; file?: string; pane?: string; ended?: boolean; finished?: boolean; /** A subagent's kind (D16): the agent role its launch script names, or a main's `sb_duty` (dashboard.ts). */ duty?: Duty }
+export interface Row { group: "net" | "towers"; depth: number; mark: Mark; text: string; /** A subagent's full name as pi-herdr-agents launched it (`PI_SUBAGENT_NAME`), when its row shows another (the script's file name): what a todo's `owner` holds. */ alias?: string; steeredAt?: string; kind?: string; note?: string; workspace?: string; id?: string; file?: string; pane?: string; ended?: boolean; finished?: boolean; /** A subagent's kind (D16): the agent role its launch script names, or a main's `sb_duty` (dashboard.ts). */ duty?: Duty }
 
 const HERDR_MARK: Record<string, Mark> = { working: "working", blocked: "waiting", idle: "idle", done: "done" };
 const RECENT_MS = 10 * 60_000;
@@ -210,7 +210,7 @@ const shape = (cands: Candidate[], limit: number): Row[] => cands.map(({ row }) 
 function candidates(parent: Pane | undefined, all: Pane[], now: number): Candidate[] {
 	const file = parent?.agent_session?.value;
 	if (!file) return [];
-	const dir = artifacts(file), scriptDir = join(dir, "subagent-scripts"), launched = listed(scriptDir).filter((f) => f.endsWith(".sh"));
+	const dir = artifacts(file), scriptDir = join(dir, "subagent-scripts"), launched = listed(scriptDir).filter((f) => f.endsWith(".sh")), steerDir = join(dir, "subagent-steers"), steered = new Set(listed(steerDir));
 	const folder = scriptsOf(scriptDir, launched), read = (f: string) => scriptRead(folder, join(scriptDir, f));
 	// A first launch's script is named `<name>-<id>.sh`; a resume's is `<name>-resume-<ts>.sh` and names a new id inside only (pi-herdr-agents launch-resume.ts), so it is found by what it carries.
 	// Only the resumes are read for that, once while the folder lists the same names.
@@ -259,9 +259,10 @@ function candidates(parent: Pane | undefined, all: Pane[], now: number): Candida
 			// Only a pi pane's session file is the child's transcript; a reused pane running another agent is not read.
 			const file = (pane?.agent === "pi" ? pane.agent_session?.value : undefined) ?? launch?.session;
 			const name = pane?.label || (found?.name ?? id.slice(0, 8));
+			const stamp = steered.has(`${id}.json`) && readJson(join(steerDir, `${id}.json`))?.at, lastSteer = typeof stamp === "number" && Number.isFinite(new Date(stamp).getTime()) ? new Date(stamp).toISOString() : undefined;
 			const doing = activity.toolActive ? String(activity.toolName) : String(activity.phase ?? "");
 			const ended = pane?.agent !== "pi" || recordedDone, duty = dutyOfAgent(agentOfSession(file) ?? launch?.agent ?? firstLaunchAgent(file));
-			return { at, resumed: found?.script.includes("-resume-") ?? false, launch: `${dir}/${id}`, row: { group: "net" as const, depth: 2, mark, text: name, ...(launch?.name && launch.name !== name ? { alias: launch.name } : {}), kind: "subagent", ...(duty ? { duty } : {}), workspace: pane?.workspace_id, id, file, pane: pane?.agent === "pi" ? pane.pane_id : undefined, ...(ended && { ended }), ...(recordedDone && { finished: true }), note: { working: doing, waiting: "waiting on a question", done: "finished" }[mark as "working"] } };
+			return { at, resumed: found?.script.includes("-resume-") ?? false, launch: `${dir}/${id}`, row: { group: "net" as const, depth: 2, mark, text: name, ...(launch?.name && launch.name !== name ? { alias: launch.name } : {}), kind: "subagent", ...(duty ? { duty } : {}), workspace: pane?.workspace_id, id, file, pane: pane?.agent === "pi" ? pane.pane_id : undefined, ...(typeof lastSteer === "string" && { steeredAt: lastSteer }), ...(ended && { ended }), ...(recordedDone && { finished: true }), note: [{ working: doing, waiting: "waiting on a question", done: "finished" }[mark as "working"], typeof lastSteer === "string" && `steered ${lastSteer}`].filter(Boolean).join(" · ") || undefined } };
 		});
 	return rows;
 }

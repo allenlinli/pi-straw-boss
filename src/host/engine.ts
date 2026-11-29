@@ -14,6 +14,7 @@ import { registerMessageRenderers } from "./renderers.ts";
 import { toolRenderers } from "./tool-renderers.ts";
 import { stampedLoad, stampedOnFailure, type StampSources } from "./load-stamp.ts";
 import { simpleApi } from "./surface.ts";
+import { registerSteer } from "./steer.ts";
 import { createNudger, readNudgeSettings, sharedNudgeStore } from "./nudge.ts";
 import { localeOf } from "../locale.ts";
 
@@ -66,6 +67,7 @@ export const __test__ = extension.__test__;
 /** Loads Maestro through the simple surface (surface.ts) on `pi`, which is the late API of the host entry. */
 export default function sbHost(pi: ExtensionAPI): void {
 	const api = simpleApi(pi, {
+		registerSteer: () => registerSteer(pi),
 		persistentRole: (agent, params) => {
 			const defs = loadAgentDefaults(agent, pi);
 			return Boolean(defs && resolveEffectivePersistent(params as never, defs));

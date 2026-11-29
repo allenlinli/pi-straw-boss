@@ -38,6 +38,17 @@ test("a member whose tab already has a main is not promoted by a subagent call, 
 	assert.deepEqual(b.notices, [], "a refusal is silent for the automatic path");
 });
 
+test("steering never promotes a member, and a tower cannot steer", async () => {
+	const main = world.agent({ id: "a", pane: "wA:p1", tab: "wA:t1" }), member = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1" }), tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+	await main.start(); await main.promote(); await member.start(); await tower.start();
+	for (const actor of [member, tower]) {
+		const refusal = await actor.fireResult("tool_call", { toolName: "subagent_steer", toolCallId: "steer", input: {} }) as { block?: boolean };
+		assert.equal(refusal?.block, true, JSON.stringify(actor.tokens));
+	}
+	assert.equal(member.tokens.sb_role, "member");
+	assert.equal(await main.fireResult("tool_call", { toolName: "subagent_steer", toolCallId: "steer", input: {} }), undefined);
+});
+
 test("resuming a subagent promotes like dispatching one, and a tab that has a main refuses it the same way", async () => {
 	const a = world.agent({ id: "a", pane: "wA:p1", tab: "wA:t1" });
 	const b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1" });

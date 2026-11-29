@@ -36,7 +36,7 @@ export function describeHost(state = hostState()): string {
 	switch (state.state) {
 		case "off": return `off (${state.from})`;
 		case "pending": return "selected, waiting for session start";
-		case "active": return "active: sb registered subagent, subagent_cancel, subagent_resume and subagents_list";
+		case "active": return "active: sb registered subagent, subagent_cancel, subagent_resume, subagent_steer and subagents_list";
 		case "stood-down": return `stood down: ${state.why}`;
 		case "failed": return `failed to load: ${state.error}`;
 	}

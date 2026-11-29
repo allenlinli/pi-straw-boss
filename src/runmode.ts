@@ -511,7 +511,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		if (mode !== "run") return;
 		if (event.toolName === "intercom") return { block: true, reason: BLOCKED };
 		// A subagent would outlive the run (a pane and a process left behind after tower_done): a run routes work through the mains it opens.
-		if (event.toolName === "subagent" || event.toolName === "subagent_resume") return { block: true, reason: NO_SUBAGENTS };
+		if (event.toolName === "subagent" || event.toolName === "subagent_resume" || event.toolName === "subagent_steer") return { block: true, reason: NO_SUBAGENTS };
 		if (event.toolName === "tower_done" && batch.some((id) => id !== event.toolCallId)) return { block: true, reason: ALONE };
 		// A local run is started with `--tools` naming what it may call (runallow.ts), so a tool off the list is not registered at all; this refuses it again for the case an extension turned it back on, and refuses a path of the state folder or a secret folder.
 		// An ally run is held to the path denial alone (not the list) at every trust level. A hand run (the boss's own pi in the standing pane, with the tools the boss chose) is held to the local run's list and the path denial in a turn

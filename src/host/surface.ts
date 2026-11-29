@@ -54,17 +54,19 @@ export function droppedParamError(tool: string, params: unknown): string | undef
 }
 
 export interface SimpleDeps {
+	registerSteer?(): void;
 	/** Whether a role's own definition makes its child persistent (`persistent: true` in its frontmatter): such a role is refused too. */
 	persistentRole(agent: string, params: Record<string, unknown>): boolean;
 }
 
 /** The API Maestro registers through: drops the tools and commands above, refuses the dropped parameters before Maestro sees the call, and tells each run's end (run-end.ts). */
 export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
-	let modelCatalog: string | undefined;
+	let modelCatalog: string | undefined, steerRegistered = false;
 	const registerTool = (tool: ToolDefinition) => {
 		if (DROPPED_TOOLS.includes(tool.name)) return;
 		const dropped = Object.keys(DROPPED_PARAMS[tool.name] ?? {});
 		const launch = tool.name === "subagent", list = tool.name === "subagents_list";
+		if (launch && !steerRegistered && !(process.env.PI_SUBAGENT_ID && process.env.PI_DENY_TOOLS?.split(",").some(n => n.trim() === "subagent_steer"))) { steerRegistered = true; deps.registerSteer?.(); }
 		const description = launch ? SUBAGENT_DESCRIPTION : tool.name === "subagent_resume" ? RESUME_DESCRIPTION : list ? `${tool.description} See authenticated models and task-category shortlists here before choosing a model.` : tool.description;
 		let promptGuidelines = tool.promptGuidelines;
 		if (launch && promptGuidelines?.length) {

@@ -8,7 +8,7 @@ import { DROPPED_PARAMS, droppedParamError } from "../src/host/surface.ts";
 import { hostState } from "../src/host/state.ts";
 import { fakePi } from "./host-fake.ts";
 
-// The simple surface (surface.ts) over the real Maestro engine: the four kept tools under their names and parameters, `/subagent`, and nothing of
+// The simple surface (surface.ts) over the real Maestro engine: the kept tools under their names and parameters, `/subagent`, and nothing of
 // persistent specialists, interrupts, worktrees, accept checks or the task-model writer. A call that passes a dropped parameter is refused clearly.
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -23,9 +23,9 @@ async function loaded(scopedModels?: { model: { provider: string; id: string; re
 	return { ...f, tool };
 }
 
-test("the real engine registers subagent, subagent_cancel, subagent_resume and subagents_list, and /subagent, and nothing else of Maestro's", async () => {
+test("the real engine registers subagent, subagent_cancel, subagent_resume, subagent_steer and subagents_list, and /subagent, and nothing else of Maestro's", async () => {
 	const w = await loaded();
-	assert.deepEqual([...new Set(w.tools.map((t) => t.name))].sort(), ["subagent", "subagent_cancel", "subagent_resume", "subagents_list"]);
+	assert.deepEqual([...new Set(w.tools.map((t) => t.name))].sort(), ["subagent", "subagent_cancel", "subagent_resume", "subagent_steer", "subagents_list"]);
 	assert.deepEqual(w.commands.map((c) => c.name), ["subagent"]);
 	const props = Object.keys((w.tool("subagent").parameters as { properties: object }).properties);
 	for (const kept of ["name", "task", "agent", "model", "thinking", "cwd", "item", "solutionSpace"]) assert.ok(props.includes(kept), kept);

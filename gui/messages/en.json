@@ -1446,6 +1446,7 @@
 	"board_ago": "{age} ago",
 	"board_done": "{done}/{total} done",
 	"board_ask": "Ask for a sitrep",
+	"board_child_steered": "{name} received a steer at {at}",
 	"board_ask_title": "Ask {name} how far its work has got; read the answer in its session",
 	"board_asked": "Asked",
 	"board_clear": "Clear",

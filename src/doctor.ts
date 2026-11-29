@@ -17,7 +17,7 @@ export const TOOL_PACKAGE: Readonly<Record<string, string>> = {
 };
 const DISPATCH = ["subagent", "subagent_cancel", "subagent_send", "subagent_resume", "subagent_interrupt", "subagents_list"];
 /** The tools of sb's own simple host (src/host/surface.ts), its child protocol too: pi-straw-boss owns them when its host registered. */
-const SB_DISPATCH = ["subagent", "subagent_cancel", "subagent_resume", "subagents_list"];
+const SB_DISPATCH = ["subagent", "subagent_cancel", "subagent_resume", "subagent_steer", "subagents_list"];
 const SB_CHILD = ["caller_ping", "subagent_done"];
 const SHARED = ["intercom", "todo", "MonitorCreate"];
 /** What each role must have active. pi-herdr-agents gives every session in a pane the same tools, so a member, a train and an unjoined session need what a main does; a tower runs
@@ -131,6 +131,7 @@ const sbExpected = (role: DoctorRole) => (role === "tower" ? EXPECTED_TOOLS.towe
 export function diagnose(f: DoctorFacts): DoctorReport {
 	const owner = hostOwner(f), sb = owner === "pi-straw-boss";
 	const installed = new Set([...f.packages, ...(sb ? ["pi-straw-boss"] : [])]), denied = new Set(f.role === "child" ? f.denied ?? [] : []);
+	if (sb && denied.has("subagent")) denied.add("subagent_steer"); // the host registers steer only where Maestro registers launch
 	const packageOf = (name: string) => (sb && (SB_DISPATCH.includes(name) || SB_CHILD.includes(name)) ? "pi-straw-boss" : TOOL_PACKAGE[name]!);
 	const byName = new Map(f.tools.map((t) => [t.name, t]));
 	const active = f.active ? new Set(f.active) : undefined;
@@ -157,7 +158,7 @@ export function diagnose(f: DoctorFacts): DoctorReport {
 	const errors = [...(f.errors ?? [])];
 	const host = { owner, ...(f.host?.state || f.host ? { line: describeHost(f.host?.state) } : {}), ...(f.host?.maestro ? { maestro: f.host.maestro } : {}) };
 	// The sb server needs pi-intercom (its sessions, the net, the GUI); the subagent host does not. A plain npm install brings no pi-intercom.
-	const intercom = f.host && !f.packages.includes("pi-intercom") && !f.tools.some((t) => t.name === "intercom") ? "pi-intercom is not installed: the sb server, the net and the GUI need it (pi install npm:pi-intercom); the subagent host works without it." : undefined;
+	const intercom = f.host && !f.packages.includes("pi-intercom") && !f.tools.some((t) => t.name === "intercom") ? "pi-intercom is not installed: the sb server, net, GUI and subagent steering need it (pi install npm:pi-intercom); launching a subagent does not." : undefined;
 	const base = { role: f.role, expected, missing, loaded, silent, stamp, stale, pi: f.pi, provider: f.provider, model: f.model, errors, host, ...(intercom ? { intercom } : {}) };
 	const list = (ts: { name: string }[]) => ts.map((t) => t.name).join(", ");
 	const unregistered = missing.filter((t) => t.state === "unregistered"), inactive = missing.filter((t) => t.state === "inactive");

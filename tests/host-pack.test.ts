@@ -23,7 +23,7 @@ test("npm pack lists the host's entry, its child entry at its fixed path, the co
 	assert.ok(!files.some((f) => f.includes("herdr-core")), "no Core provider");
 });
 
-test("the host loads from the packed files alone and registers its four tools", { timeout: 120_000 }, async () => {
+test("the host loads from the packed files alone and registers its five tools", { timeout: 120_000 }, async () => {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "sb-packed-")));
 	try {
 		for (const f of packed()) {
@@ -38,7 +38,7 @@ test("the host loads from the packed files alone and registers its four tools", 
 		createHost({ choice: () => ({ host: "sb", from: "default" }), root: dir })(f.pi);
 		await f.emit("session_start");
 		assert.equal(hostState()?.state, "active", JSON.stringify(hostState()));
-		assert.deepEqual([...new Set(f.tools.map((t) => t.name))].sort(), ["subagent", "subagent_cancel", "subagent_resume", "subagents_list"]);
+		assert.deepEqual([...new Set(f.tools.map((t) => t.name))].sort(), ["subagent", "subagent_cancel", "subagent_resume", "subagent_steer", "subagents_list"]);
 		const stamp = (globalThis as Record<symbol, { wrapperRoot?: string; failed?: string } | undefined>)[Symbol.for("pi-herdr-agents/load-stamp")];
 		assert.equal(stamp?.wrapperRoot, dir, "the load stamp names the packed copy");
 		assert.equal(stamp?.failed, undefined);

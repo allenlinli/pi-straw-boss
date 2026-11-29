@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type Agent, World } from "./fakes.ts";
 import { stamp } from "../src/header.ts";
-import { OWED_MESSAGE, OWED_MS, owedDir, owedOf, reminder } from "../src/owed.ts";
+import { OWED_MESSAGE, OWED_MS, owedDir, owedList, owedOf, reminder, scanOwed } from "../src/owed.ts";
 
 // Owed replies (docs/specs/2026-11-30-topic-mains.md, Owed replies; the night of 11/29 a main missed a reply it owed integ): an ask to a main, or a message marked reply=expected, is owed until the main answers it,
 // its asker supersedes it, or 24 hours pass; sb reminds the main at the start of its next turn, once per turn, and the board shows it.
@@ -93,4 +93,19 @@ test("an sb message marked reply=expected is answered by a send to its sender, a
 	assert.match(text, /«can you look at the claim race\?» \(message p1\): answer with intercom send \(to: "main-ttt1"\)/);
 	assert.match(text, /\(message n1\): answer with intercom reply \(replyTo: "n1"\)/);
 	assert.match(text, /\(message t1\): answer with call_tower/);
+});
+
+// F012: a turn reads only what the branch gained since the last read; a branch that changed under it is read again whole.
+test("the scan goes on from where it stopped on the same branch, and starts over on another", () => {
+	const withId = <T extends object>(id: string, e: T) => ({ id, ...e });
+	const a = [withId("e1", incoming("m1", INTEG, "ready?", { expectsReply: true })), withId("e2", assistant())];
+	const first = scanOwed(a, "main-1", NOW);
+	assert.equal(first.count, 2);
+	const b = [...a, withId("e3", incoming("m2", INTEG, "and MP-2?", { expectsReply: true })), withId("e4", result("intercom", { replyTo: "m1" }))];
+	const next = scanOwed(b, "main-1", NOW, first);
+	assert.deepEqual(owedList(next, NOW), owedOf(b, "main-1", NOW), "the same answer as a whole read");
+	assert.deepEqual(owedList(next, NOW).map((o) => [o.id, o.waited]), [["m2", false]]);
+	assert.equal(first.open.size, 1, "the earlier scan is not changed by the next");
+	const other = [withId("x1", incoming("m3", INTEG, "other branch", { expectsReply: true })), withId("x2", assistant()), withId("x3", assistant())];
+	assert.deepEqual(owedList(scanOwed(other, "main-1", NOW, next), NOW).map((o) => o.id), ["m3"], "another branch is read whole");
 });

@@ -18,15 +18,22 @@ const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 /** Whether `to` (a send's target as pi-intercom recorded it: a name, an id, an id prefix, or a label) names `from`. */
 const names = (to: string, from: Owed["from"]) => to === from.id || (from.name !== undefined && to.toLowerCase() === from.name.toLowerCase()) || (to.length >= 8 && from.id.startsWith(to)) || to.includes(`(${from.id.slice(0, 8)}`);
 
+/** A scan of a branch, kept between turns (F012): the open items with the place each came at, the place of the last assistant message, how many entries it read, and the id of the last one. */
+export interface OwedScan { open: Map<string, Owed & { seq: number }>; last: number; count: number; tip?: string }
+const idOf = (e: unknown) => (isObject(e) && typeof e.id === "string" ? e.id : undefined);
+
 /**
- * The owed items of a branch, oldest first. An item clears when, after it, the branch has: pi-intercom's record of a send or reply to its sender (`intercom_sent`, by `replyTo` or by target), an `intercom`
- * result that answered it (`details.replyTo`), for a tower's item a successful `call_tower` to that tower (`details.towerId`), or a later message from its asker that supersedes or retries it; a reply to one sender
- * never clears another's (F011). Past `OWED_MS` it lapses.
+ * The owed items of a branch. An item clears when, after it, the branch has: pi-intercom's record of a send or reply to its sender (`intercom_sent`, by `replyTo` or by target), an `intercom` result that answered it
+ * (`details.replyTo`), for a tower's item a successful `call_tower` to that tower (`details.towerId`), or a later message from its asker that supersedes or retries it; a reply to one sender never clears another's
+ * (F011). Past `OWED_MS` it lapses. `prior` is the last scan of the same branch: when the branch still holds what it read, only the entries after it are read; else the whole branch is read again.
  */
-export function owedOf(entries: readonly unknown[], me: string, now: number): Owed[] {
-	const open = new Map<string, Owed>();
+export function scanOwed(entries: readonly unknown[], me: string, now: number, prior?: OwedScan): OwedScan {
+	const same = prior && prior.count <= entries.length && (prior.count === 0 || idOf(entries[prior.count - 1]) === prior.tip) && prior.tip !== undefined;
+	const open = same ? new Map([...prior.open].map(([k, o]) => [k, { ...o }])) : new Map<string, Owed & { seq: number }>();
+	let last = same ? prior.last : -1;
 	const clear = (pick: (o: Owed) => boolean) => { for (const [k, o] of open) if (pick(o)) open.delete(k); };
-	for (const e of entries) {
+	for (let i = same ? prior.count : 0; i < entries.length; i++) {
+		const e = entries[i];
 		if (!isObject(e)) continue;
 		if (e.type === "custom_message" && e.customType === "intercom_message" && isObject(e.details) && isObject(e.details.message) && isObject(e.details.from)) {
 			const m = e.details.message, from = { id: str(e.details.from.id) ?? "", ...(str(e.details.from.name) ? { name: str(e.details.from.name)! } : {}) };
@@ -36,7 +43,8 @@ export function owedOf(entries: readonly unknown[], me: string, now: number): Ow
 			// A handoff (a tower's open, a successor's) expects the done report the work ends with, which the opener tracks: reminding it every turn would only ask for an early one.
 			if ((m.expectsReply !== true && head?.reply !== "expected") || head?.kind === "handoff") continue;
 			const at = [m.receiverReceivedAt, m.injectedAt, m.timestamp].find((t): t is number => typeof t === "number" && Number.isFinite(t)) ?? now;
-			open.set(m.id, { id: m.id, from, at, text: clean(bodyOf(text), 120), tower: head?.role === "tower" || from.id.startsWith("sb-tower-") || from.id.startsWith("sb-head"), native: m.expectsReply === true, waited: false });
+			if (now - at > OWED_MS) continue; // lapsed already: never held, never walked again
+			open.set(m.id, { id: m.id, from, at, text: clean(bodyOf(text), 120), tower: head?.role === "tower" || from.id.startsWith("sb-tower-") || from.id.startsWith("sb-head"), native: m.expectsReply === true, waited: false, seq: i });
 			continue;
 		}
 		if (e.type === "custom" && e.customType === "intercom_sent" && isObject(e.data)) {
@@ -45,15 +53,18 @@ export function owedOf(entries: readonly unknown[], me: string, now: number): Ow
 			continue;
 		}
 		const m = e.type === "message" && isObject(e.message) ? e.message : undefined;
-		if (m?.role === "assistant") for (const o of open.values()) o.waited = true;
+		if (m?.role === "assistant") last = i;
 		if (m?.role === "toolResult" && m.isError !== true) {
 			const details = isObject(m.details) ? m.details : {}, reply = str(details.replyTo), tower = str(details.towerId);
 			if (m.toolName === "intercom" && reply) open.delete(reply);
 			if (m.toolName === "call_tower" && tower) clear((o) => o.tower && o.from.id === tower);
 		}
 	}
-	return [...open.values()].filter((o) => now - o.at <= OWED_MS);
+	return { open, last, count: entries.length, ...(idOf(entries.at(-1)) ? { tip: idOf(entries.at(-1))! } : {}) };
 }
+/** The items of a scan, oldest first: those still within `OWED_MS`, each `waited` when an assistant message came after it. */
+export const owedList = (scan: OwedScan, now: number): Owed[] => [...scan.open.values()].filter((o) => now - o.at <= OWED_MS).map(({ seq, ...o }) => ({ ...o, waited: scan.last > seq }));
+export const owedOf = (entries: readonly unknown[], me: string, now: number): Owed[] => owedList(scanOwed(entries, me, now), now);
 
 /** The reminder at the start of a turn: the items an earlier turn ended without answering. */
 export function reminder(items: readonly Owed[], now: number): string | undefined {
@@ -96,9 +107,10 @@ function writeOwed(dir: string, session: string, items: readonly Owed[]): void {
 /** A main's owed replies: the reminder at `before_agent_start`, the file at each turn's end, and its removal at the end of the session. */
 export function registerOwed(kit: Kit, isMain: () => boolean): void {
 	const { pi, cfg, me, guiDir } = kit, dir = owedDir(guiDir);
-	let written = "", wrote: string | undefined;
+	let written = "", wrote: string | undefined, scan: OwedScan | undefined;
+	// Each turn reads only what the branch gained since the last read (F012); a branch that changed under it (a /tree move, a compaction's new leaf) is read again whole.
 	const items = (ctx: unknown) => {
-		try { return owedOf((ctx as { sessionManager: { getBranch(): readonly unknown[] } }).sessionManager.getBranch(), me(), cfg.now()); } catch { return []; }
+		try { return owedList((scan = scanOwed((ctx as { sessionManager: { getBranch(): readonly unknown[] } }).sessionManager.getBranch(), me(), cfg.now(), scan)), cfg.now()); } catch { return []; }
 	};
 	const publish = (list: readonly Owed[]) => {
 		const key = JSON.stringify(list.map((o) => o.id));

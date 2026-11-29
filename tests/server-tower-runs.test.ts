@@ -951,10 +951,13 @@ test("the boss quitting their run (run-done left) ends it as done, not crashed: 
 });
 
 test("a run the server is already ending ignores a left: the outcome stays the server's", async () => {
+	const clock = (world.runClock = fakeClock());
 	world.runTimers = { lost: 150, quitGrace: 60, signal: 60 };
 	const { s } = await setup();
 	const a = await woken(s, { present: true });
-	await sleep(400); // no polls for longer than `lost`: the server ends the run
+	await watcherTicks();
+	clock.advance(151); // past lost, but not a sleep gap; let the watcher observe the silent run
+	await watcherTicks();
 	assert.equal(((await poll(s, a.token)).command as { type: string } | undefined)?.type, "quit", "the server is ending it");
 	const left = await ask(s, { cmd: "run-done", token: a.token, note: "n", left: true });
 	assert.equal(left.ok, true);

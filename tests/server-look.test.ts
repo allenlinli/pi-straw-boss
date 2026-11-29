@@ -50,6 +50,20 @@ const confirm = async (agent: Agent, answer: boolean) => {
 	return dialog;
 };
 
+test("boss_server retry-tower asks as the registered main, not a member or the boss", async () => {
+	const requests: Record<string, unknown>[] = [];
+	world.ask = async req => {
+		requests.push(req);
+		return req.cmd === "cars-register" ? { ok: true, secret: "this-main" } : req.cmd === "main-tower-retry" ? { ok: true, workspace: "wA" } : { ok: false, error: "not available" };
+	};
+	world.tower("tower-wA", "wA:t7", "wA:p7");
+	const main = session(), member = session("a2");
+	await main.start(); await member.start(); await main.promote();
+	await assert.rejects(member.tool("boss_server", { action: "retry-tower" }), /main/i);
+	assert.match(text(await main.tool("boss_server", { action: "retry-tower" })), /wA/);
+	assert.deepEqual(requests.find(r => r.cmd === "main-tower-retry"), { cmd: "main-tower-retry", secret: "this-main" });
+});
+
 test("an interactive session in Herdr starts the server at session start, and the first pi of the day brings it up", async () => {
 	const a = session();
 	await a.start();

@@ -558,6 +558,13 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			case "tower-memory": return workspace && typeof request.json === "object" && request.json !== null ? answer(async (t) => ({ ...(await t.memory(workspace, request.json as Record<string, unknown>, doorOf(request.via))) })) : Promise.resolve({ ok: false, error: "tower-memory needs a workspace and a request" });
 			// The boss's open wait cards, every tower's and the head's or one's (waitlist.ts): `/boss wait` and the tower prompt's picker. A run's token never gets here (rungate.ts).
 			case "boss-waits": return answer(async (t) => ({ ...t.waitList(workspace, text(request.own)) }));
+			case "main-tower-retry": return answer(async t => {
+				const owner = await cars?.book.sessionOf(request.secret);
+				if (typeof owner === "string") throw new Error(owner);
+				if (owner?.role !== "main" || !owner.workspace || request.workspace !== undefined) throw new Error("Only a registered main may retry its own tower; do not name a workspace");
+				t.runs.retry(owner.workspace, { by: "main", session: owner.session });
+				return { workspace: owner.workspace };
+			});
 			case "tower-retry": return workspace ? answer(async (t) => (t.runs.retry(workspace), {})) : Promise.resolve({ ok: false, error: "tower-retry needs a workspace" });
 			// The boss conversation (runs.ts `leave`, `fresh`): `/boss tower leave|new` and the GUI's Leave and New are these two; a run token never gets here (rungate.ts).
 			case "tower-leave": return workspace ? answer(async (t) => ({ ...(await t.runs.leave(workspace)) })) : Promise.resolve({ ok: false, error: "tower-leave needs a workspace" });

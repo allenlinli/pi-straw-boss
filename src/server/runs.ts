@@ -26,6 +26,7 @@ import { WATCH_KEY } from "./autowatch.ts";
 import { HEAD_RUN_TOOLS, LOCAL_RUN_TOOLS } from "../runallow.ts";
 import { appendChapter, headResume, recapOf } from "./headchapters.ts";
 import type { RunWho } from "./rungate.ts";
+import { checkLoadAgain, type CrashRetry, DEFAULT_RETRY_LOAD, nextHold, retryText, systemLoadPerCore } from "./crashretry.ts";
 import { DIALOG_MS, type Kids } from "./runkids.ts";
 import type { ChildExit } from "./runchild.ts";
 import { BOOK_KEY } from "./logbook.ts";
@@ -115,7 +116,7 @@ export interface ConversationStatus {
 export interface LocalRunRow { id: string; kind: "conversation" | "event"; resumed?: boolean; why?: string; startedAt: string; endedAt?: string; outcome?: Outcome; /** The first line of its handoff note. */ note?: string }
 export const RUNS_SHOWN = 6;
 export type ServiceState = "standing" | "waking" | "running" | "closing" | "held";
-export interface Notice { id: string; level: "info" | "warning" | "error"; kind: "settings" | "loop" | "start" | "late"; text: string; at: number; detail?: string }
+export interface Notice { id: string; level: "info" | "warning" | "error"; kind: "settings" | "loop" | "start" | "late"; text: string; at: number; detail?: string; retryAt?: number }
 /** What the GUI and `status` show of a service's runs. */
 export interface ServiceStatus {
 	state: ServiceState;
@@ -236,6 +237,7 @@ interface Active {
 	polled?: true;
 	/** A local run whose `agent start` did not complete (Herdr refused it or it timed out): its pane may hold a program of the boss's, so it is not marked a fresh shell when the run ends (RV10-F002). */
 	unstarted?: true;
+	paneBlocked?: boolean;
 	/** An ally run: the terminal its pane ran in when it was split off (Herdr lists it), the proof that the pane is still that one after a Herdr came back. */
 	terminal?: string;
 	/** An ally run recovered after a server restart whose record names no terminal: nothing proves its pane is still the one the split made, so it is treated as one a Herdr restart may have come between (RVSEAT5-F002). */
@@ -307,6 +309,7 @@ interface Svc {
 	watched?: boolean;
 	timer?: ReturnType<typeof setTimeout>;
 	crashes: number[];
+	recovery?: CrashRetry;
 	/** The last local start failed because the standing pane runs a program of the boss's (its names): a held service starts again when the pane is free (standing.ts). */
 	paneBusy?: string[];
 	/** Windows: the last local start failed without pi starting, so the pane is not known to be empty, whatever `paneBusy` says (the program may not have been found: the process table did not answer, a nested shell, another Herdr code). Only a read of the process table that succeeds and finds no program clears it (`proveEmpty`); `paneBusy` empty never does. */
@@ -361,6 +364,8 @@ export interface RunsOptions {
 	now: () => number;
 	log: Log;
 	enabled(): boolean;
+	loadPerCore?(): number;
+	retryLoadLimit?(): number;
 	max(): number;
 	/** `<state dir>/trust`, where a pi that waits on a trust question leaves its request. */
 	trustDir?: string;
@@ -438,7 +443,9 @@ export function createRuns(o: RunsOptions) {
 	const waitingOf = (svc: Svc, offered: ReadonlySet<string> = new Set()): QueuedEvent[] =>
 		readQueue(slot, svc.ref.workspace).filter((e) => !e.taken && !e.drop && !offered.has(e.id)).sort((a, b) => (PRIORITY[a.kind] ?? 1) - (PRIORITY[b.kind] ?? 1) || a.seq - b.seq);
 	const noticeOf = (svc: Svc, n: Omit<Notice, "at">) => {
-		svc.notices = [...svc.notices.filter((x) => x.id !== n.id), { ...n, at: now() }].slice(-10);
+		const hold = svc.state === "held" && n.id !== "loop" ? svc.notices.find(x => x.id === "loop") : undefined;
+		const rest = svc.notices.filter(x => x !== hold && x.id !== n.id);
+		svc.notices = [...(hold ? [hold] : []), ...rest.slice(hold ? -8 : -9), { ...n, at: now() }];
 	};
 
 	// --- wake -------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -659,6 +666,7 @@ export function createRuns(o: RunsOptions) {
 				svc.busyPids = busy.length ? programs.flatMap((p) => (typeof p.pid === "number" ? [p.pid] : [])) : undefined;
 				// Herdr refused the start as busy, no program of the boss's is named, and a nested shell (cmd, git-bash) is seen in the pane: it is no program to name, and the notice says so, not Herdr's raw error.
 				const nested = !started && rec.kind === "local" && !busy.length && nestedSeen && herdrCode(cause) === "agent_pane_busy";
+				active.paneBlocked = busy.length > 0 || (!started && herdrCode(cause) === "agent_pane_busy");
 				noticeOf(svc, { id: "start", level: "warning", kind: "start", text: nested ? NOT_AT_SHELL : `A run could not start: ${busy.length ? busyText(busy) : (cause as Error).message}` });
 				terminate(active, "crashed");
 				// The tick does not type /quit into a pane whose pi never claimed: what the pane holds of this run is ended below.
@@ -1071,6 +1079,7 @@ export function createRuns(o: RunsOptions) {
 			try { addNote(slot, ws, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: `(${outcome === "timeout" ? "timed out" : "crashed"}: ${detail ?? outcome})` }); } catch (cause) { error("run-note", (cause as Error).message); }
 		}
 		if (!ally) {
+			if (outcome === "done" && svc.recovery) { svc.recovery = undefined; svc.crashes = []; }
 			svc.lastRun = { endedAt: a.rec.endedAt, outcome };
 			svc.state = svc.state === "held" ? "held" : "standing";
 			if (!a.headless) svc.ref.freed(runEndGate(Boolean(a.unstarted)));
@@ -1086,11 +1095,15 @@ export function createRuns(o: RunsOptions) {
 		} else if (failed) {
 			const cutoff = now() - t.loop;
 			svc.crashes = [...svc.crashes.filter((x) => x > cutoff), now()];
-			if (svc.crashes.length >= LOOP_MAX) {
+			if (svc.crashes.length >= LOOP_MAX || svc.recovery) {
 				svc.state = "held";
-				const tail = a.headless ? "" : await o.run(["pane", "read", a.rec.pane, "--lines", "20"]).then((x) => x.trim().split("\n").slice(-20).join("\n"), () => "");
-				noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: `${LOOP_MAX} runs crashed or timed out in ${Math.round(t.loop / 60_000)} minutes, so the tower stops waking. The queue is kept; Retry, or a message from the boss, wakes it again.`, ...(tail ? { detail: tail } : {}) });
-				log.line("run-loop", { workspace: ws });
+				svc.recovery = a.paneBlocked ? undefined : nextHold(now(), svc.recovery);
+				const retryAt = svc.recovery?.due;
+				if (retryAt !== undefined) ensureWatcher();
+				noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryAt !== undefined ? retryText(retryAt) : "The tower is held after repeated start failures; check the standing pane.", ...(retryAt !== undefined ? { retryAt } : {}) });
+				const notice = svc.notices.at(-1)!; // update only this notice if a Retry races the pane read
+				log.line("run-loop", { workspace: ws, ...(retryAt !== undefined ? { retryAt } : {}) });
+				if (!a.headless) notice.detail = await o.run(["pane", "read", a.rec.pane, "--lines", "20"]).then(x => x.trim().split("\n").slice(-20).join("\n") || undefined, () => undefined);
 			}
 		}
 		// Windows: a pane whose pi was ended by force is not used again. The service is told before it can wake a run (the pane renews at once, and the wake finds the identity not live until the new pane has registered).
@@ -1267,7 +1280,20 @@ export function createRuns(o: RunsOptions) {
 					}
 				}
 			}
-			if (!byRun.size) (clearInterval(watcher), (watcher = undefined));
+			let held = false;
+			for (const svc of services.values()) {
+				const recovery = svc.recovery;
+				if (stopped || svc.run || svc.state !== "held" || recovery?.due === undefined) continue;
+				held = true;
+				if (now() < recovery.due) continue;
+				if (o.enabled() && (o.loadPerCore ?? systemLoadPerCore)() <= (o.retryLoadLimit?.() ?? DEFAULT_RETRY_LOAD)) api.retry(svc.ref.workspace, { by: "auto" });
+				else {
+					recovery.due = checkLoadAgain(now());
+					const notice = svc.notices.find(n => n.id === "loop");
+					if (notice) Object.assign(notice, { retryAt: recovery.due, text: retryText(recovery.due) }); // same incident; keep its timestamp and diagnostics
+				}
+			}
+			if (!byRun.size && !held) (clearInterval(watcher), (watcher = undefined));
 		} finally {
 			// A watcher that stops forgets its last tick: the next one starts with a run that was not live in the time between.
 			lastTick = watcher ? now() : undefined;
@@ -1300,7 +1326,11 @@ export function createRuns(o: RunsOptions) {
 		writeRun(slot, a.rec);
 		byToken.set(a.token, a);
 		// A run that claims ends the notices of a start that failed before: they would offer Retry over a pane that works.
-		if (!ally) (svc.state = "running", (svc.notices = svc.notices.filter((n) => n.id !== "start")));
+		if (!ally) {
+			svc.state = "running";
+			if (svc.recovery) delete svc.recovery.due;
+			svc.notices = svc.notices.filter(n => n.id !== "start" && n.id !== "loop");
+		}
 		// A pi the boss started by hand is a run they are in; so is the run a boss event from the tower prompt wakes (they are at the pane).
 		if (!ally && (hand || a.rec.conversation || bossWake(svc))) {
 			a.boss = now();
@@ -1755,6 +1785,7 @@ export function createRuns(o: RunsOptions) {
 			const svc = services.get(workspace);
 			if (!svc) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
 			const written = append(slot, svc.ref.record(), { kind: "boss", from: { id: "boss", name: from }, text, at: iso(now()), ...(opts.press ? { press: true as const } : {}), ...(opts.door ? { door: opts.door } : {}), ...(opts.requester ? { requester: opts.requester } : {}) });
+			if (svc.recovery) delete svc.recovery.due;
 			if (svc.state === "held") (svc.state = svc.run ? "running" : "standing", (svc.crashes = []), (svc.paneBusy = undefined), (svc.notices = svc.notices.filter((n) => n.id !== "loop" && n.id !== "start")));
 			// At the tower prompt the boss is at the pane: the run this wakes is one they are in, from its claim (or from now, when a run is live already).
 			if (opts.present) {
@@ -1820,9 +1851,14 @@ export function createRuns(o: RunsOptions) {
 		},
 		busyPids: (workspace: string): number[] => services.get(workspace)?.busyPids ?? [],
 		/** Retry on the crash-loop notice. */
-		retry(workspace: string) {
+		retry(workspace: string, who?: { by: "auto" } | { by: "main"; session: string }) {
 			const svc = services.get(workspace);
 			if (!svc) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
+			if (who && (svc.state !== "held" || svc.recovery?.due === undefined)) throw new Error("This tower is not held by a crash loop");
+			if (svc.recovery?.due !== undefined) {
+				log.line("run-loop-retry", { workspace, by: who?.by ?? "boss", ...(who?.by === "main" ? { session: who.session } : {}) });
+				delete svc.recovery.due;
+			}
 			const wasBusy = svc.paneBusy !== undefined;
 			svc.crashes = [];
 			svc.paneBusy = undefined;

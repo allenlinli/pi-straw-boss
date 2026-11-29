@@ -3771,6 +3771,8 @@ MCP 工具（`mcp__*`）是「不註冊」的例外：pi 在 `--tools` 之下仍
 
 當機會把它的事件退回佇列，並標記 `possibly handled by a run that crashed: check before acting`；被兩個都當機或逾時的執行取走的事件會被擱置（卡片顯示**重新送達**與**捨棄**）；10 分鐘內三個當機或逾時的執行會暫停服務（卡片顯示**重試**）。**隨 Herdr 一起死掉的 pi 不算當機。** Herdr 停止時會帶走它各個 pane 的行程。
 
+塔台因連續當機而暫停時，訊息留在佇列，5 分鐘後重試。如果又當機或逾時，依序等 10、20、30 分鐘，之後每次等 30 分鐘；成功完成一次執行，等待時間就回到 5 分鐘。通知會顯示下次重試的本機時間。server 用最近 1 分鐘的平均負載除以可用核心數；結果不超過 `config.json` 的 `towerRuns.retryLoadPerCore`（預設 `2`）才重試，超過就等 1 分鐘再檢查。Windows 上 Node 回報的平均負載為零，因此只看等待時間。主 session 可用 `boss_server { action: "retry-tower" }` 立即重試自己工作區的塔台；成員和塔台 run 都不能代為重試。server 日誌會記下是哪個主 session 要求重試，或是由 server 自動重試。
+
 server 對 Herdr socket 的監看會說出一個曾經回答過的 server 何時停止（`herdrLost`；記錄行 `herdr-lost` 帶有它的時間，在一次乾淨的停止仍以 `crashed` 結束執行時，用來和執行的 `run-end` 比對），而進行中的接管在它的 look 完成時，讓每個存活的執行以 `herdr-restart` 結束；期間被看見消失的 pi（或在停止後 30 秒內，這是執行可以沉默的時間）等著那個，而且兩者都不計入暫停。Herdr 還在時被看見消失的 pi，只有在下一個 tick 也看見它消失時才是當機，因為 socket 可能在 pane 的行程之後片刻才關閉。
 
 隊友 run 也一樣，它的訊息隨後留在收件匣，等下一個執行。常駐 pane 裡跑著老闆的程式（不是 shell、不是塔台 prompt）時啟動失敗，是 pane 自己造成的：它們的東西一概不關（而且不是 Herdr 的 `timeout` 碼的啟動不會得到新 pane），這個 run像任何當機一樣計入迴圈，那一則啟動通知會指出程式的名稱（它的可執行檔檔名，不含路徑或引數；在 Windows 上，Herdr 的前景清單只顯示 shell，所以在 Herdr 回答 `agent_pane_busy` 時，會到行程表裡 pane 的 shell 底下去找這個程式），而暫停的服務在 pane 的前景回到它的 shell 之後會自己再啟動，如同按**重試**或老闆說一句話時一樣。

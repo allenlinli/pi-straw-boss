@@ -238,6 +238,72 @@ test("a run that exits without tower_done crashed: its taken events return flagg
 	assert.deepEqual(readQueue(world.slot, "wA", true), []);
 });
 
+const crashRun = async (s: Running, n: number) => {
+	const id = await nthRun(n);
+	await claimed(s, id); // leave the event untaken, queued for the next attempt
+	exit(id);
+	await until(() => readRun(world.slot, "wA", id)?.outcome === "crashed", `crash ${n}`);
+};
+const crashLoop = async (s: Running) => {
+	tower().incoming(from, msg("pending", "keep this"));
+	for (let n = 1; n <= 3; n++) await crashRun(s, n);
+	await until(() => world.expose!.runs.status("wA")?.notices.some(n => n.id === "loop"), "loop notice");
+};
+
+test("crash recovery keeps the queue above the configured load, retries at the threshold, doubles up to 30 minutes and resets on success", async () => {
+	const minute = 60_000, clock = (world.runClock = fakeClock());
+	writeFileSync(join(world.stateDir, "config.json"), JSON.stringify({ towerRuns: { retryLoadPerCore: 1.5 } }));
+	world.loadPerCore = 1.51; // below the default, above the configured limit
+	const { s } = await setup();
+	const status = () => world.expose!.runs.status("wA")!;
+	const due = () => status().notices.find(n => n.id === "loop")?.retryAt;
+	await crashLoop(s);
+	assert.equal(due(), clock.now() + 5 * minute);
+	assert.match(status().notices.find(n => n.id === "loop")!.text, /retrying at \d\d:\d\d/i);
+	clock.advance(5 * minute);
+	await until(() => due() === clock.now() + minute, "over threshold: try the load again in one minute");
+	assert.equal(status().state, "held");
+	assert.equal(status().queued, 1);
+	assert.equal(world.pis.size, 3);
+	world.loadPerCore = 1.5;
+	clock.advance(minute);
+	for (const [index, minutes] of [10, 20, 30, 30].entries()) {
+		await crashRun(s, index + 4);
+		assert.equal(due(), clock.now() + minutes * minute, "one failed probe immediately re-holds");
+		clock.advance(minutes * minute);
+	}
+	const id = await nthRun(8), token = await claimed(s, id);
+	assert.deepEqual((await drain(s, token)).map(e => e.text), ["keep this"]);
+	assert.equal((await ask(s, { cmd: "run-done", token, note: "healthy" })).ok, true);
+	exit(id);
+	await until(() => readRun(world.slot, "wA", id)?.outcome === "done", "success");
+	tower().incoming(from, msg("again", "next incident"));
+	for (let n = 9; n <= 11; n++) await crashRun(s, n);
+	assert.equal(due(), clock.now() + 5 * minute, "new incident starts at five minutes");
+	assert.match(readFileSync(fileOf(world.slot, "log"), "utf8"), /run-loop-retry.*auto/);
+});
+
+test("a registered main retries only its own held tower; the server refuses a run token, member and foreign workspace", async () => {
+	const { s } = await setup({ startOf: p => `T-${p}` });
+	const pane = world.herdr.addPane("wA:p71", "wA:t1");
+	pane.tokens.sb_role = "main";
+	pane.processes = [{ pid: 271, name: "pi" }];
+	world.sessions.push({ ...from, herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "work" }, paneId: pane.pane_id } });
+	const reg = await ask(s, { cmd: "cars-register", session: from.id, pid: 271, started: "T-271", pane: pane.pane_id });
+	assert.equal(reg.ok, true, String(reg.error));
+	const req = { cmd: "main-tower-retry", secret: reg.secret };
+	await crashLoop(s);
+	pane.tokens.sb_role = "member";
+	assert.equal((await ask(s, req)).ok, false);
+	pane.tokens.sb_role = "main";
+	assert.equal((await ask(s, { ...req, workspace: "wB" })).ok, false);
+	assert.equal(world.expose!.runs.status("wA")!.state, "held");
+	assert.equal((await ask(s, req)).ok, true);
+	assert.match(readFileSync(fileOf(world.slot, "log"), "utf8"), /run-loop-retry.*main-1/);
+	const token = await claimed(s, await nthRun(4));
+	assert.match(String((await ask(s, { ...req, token })).error), /run token may not ask for main-tower-retry/);
+});
+
 test("a boss event wakes a service the loop held, and Retry does too", async () => {
 	const { s } = await setup();
 	for (let n = 1; n <= 3; n++) {
@@ -798,7 +864,7 @@ test("B5R4-N1: a stop after tower_done does not bring the handled event back", a
 });
 
 test("a config.json that cannot be parsed keeps the service on, is told once as an error (log and the status's lastError), and a missing file is no error (RV6-F009)", async () => {
-	assert.deepEqual(readTowerRuns(join(world.stateDir, "nowhere")), { enabled: true, max: 4, headless: false }, "no file: the default, with nothing to tell (headless runs off)");
+	assert.deepEqual(readTowerRuns(join(world.stateDir, "nowhere")), { enabled: true, max: 4, retryLoadPerCore: 2, headless: false }, "no file: the default, with nothing to tell (headless runs off)");
 	writeFileSync(join(world.stateDir, "config.json"), '{ "towerRuns": { "enabled": false, ');
 	const parsed = readTowerRuns(world.stateDir);
 	assert.equal(parsed.enabled, true);

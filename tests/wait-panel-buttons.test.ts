@@ -26,6 +26,17 @@ const rig = async (ws: string, key: string, waits: BossWait[] = [LEGACY]) => {
 };
 const settle = () => new Promise((done) => setTimeout(done, 5));
 
+test("a held tower card keeps Retry when the loop notice has not arrived or has rolled off", async () => {
+	const r = await rig("wA", "tower", []), box = r.box as unknown as HTMLElement;
+	const held: TowerService = { ...service([]), state: "held", queued: 9 };
+	fillNotices(box, "wA", held, "tower");
+	assert.ok(r.by(m.tower_notice_retry()), "held state alone renders the button");
+	held.notices.push({ id: "loop", kind: "loop", level: "error", text: "held", at: 1, retryAt: new Date(2026, 10, 29, 14, 5).getTime() });
+	fillNotices(box, "wA", held, "tower");
+	assert.equal(r.buttons().filter(b => b.textContent === m.tower_notice_retry()).length, 1);
+	assert.match(r.box.textContent, /14:05/);
+});
+
 test("a wait row is the card folded to one line with no press beside it; a tap on the line unfolds the panel with its acts", async () => {
 	const r = await rig("wA", "sb-tower-wa", [CARD]);
 	const card = r.box.find((el) => el.classes.has("wait-card"))[0]!;

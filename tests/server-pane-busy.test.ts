@@ -129,6 +129,7 @@ test("win32, the VM's shape (the foreground lists the shell alone): a hold cause
 	assert.equal(starts(), 3, "one start per run");
 	assert.deepEqual(held.notices.filter((n) => n.kind === "start").map((n) => n.text), ["A run could not start: the standing pane is busy with node.exe; the tower starts again when it has ended, or on Retry"], "one notice, naming the program (not the console host)");
 	assert.equal(held.notices.filter((n) => n.kind === "loop").length, 1);
+	assert.ok(held.notices.every(n => !("retryAt" in n)), "the pane-free check, not the load timer, owns this hold");
 	const before = starts();
 	await sleep(400);
 	assert.equal(starts(), before, "held while the program runs");

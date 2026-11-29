@@ -153,6 +153,7 @@ export class TowerWorld extends ServerWorld {
 	/** What the runs told the unattended device's reporter (runs.ts `RunSignal`). */
 	signals: import("../src/server/runs.ts").RunSignal[] = [];
 	runTimers: Partial<Timers> = {};
+	loadPerCore = 0;
 	standingTimers: Partial<StandingTimers> = {};
 	/** The stow look's timers (towerstow.ts): by default a tower's pane stands an hour before it closes, so the tests of other things never see it go; a test of the stow shortens them. */
 	stowTimers: Partial<StowTimers> = { idleMs: 3_600_000 };
@@ -241,7 +242,7 @@ export class TowerWorld extends ServerWorld {
 					...(this.kidPlatform ? { platform: this.kidPlatform } : {}),
 				},
 				runs: {
-					timers: { ...FAST_RUNS, ...this.runTimers }, ...(this.runClock ? { now: this.runClock.now } : {}), alive: (pid) => (this.aliveCalls++, this.aliveHook?.(pid), this.live.has(pid)), procs: async (runId) => (this.procReads++, await this.procGate?.(runId), this.procTable), startOf: (pid) => (this.startCalls++, `T-${pid}`), kill: (pid, signal) => void this.kills.push([pid, signal]),
+					loadPerCore: () => this.loadPerCore, timers: { ...FAST_RUNS, ...this.runTimers }, ...(this.runClock ? { now: this.runClock.now } : {}), alive: (pid) => (this.aliveCalls++, this.aliveHook?.(pid), this.live.has(pid)), procs: async (runId) => (this.procReads++, await this.procGate?.(runId), this.procTable), startOf: (pid) => (this.startCalls++, `T-${pid}`), kill: (pid, signal) => void this.kills.push([pid, signal]),
 					signal: (sig) => void this.signals.push(sig),
 					settings: async () => { this.settingsCalls++; await this.settingsHold; if (this.settingsError) throw this.settingsError; },
 					...(this.runMax ? { max: () => this.runMax! } : {}),

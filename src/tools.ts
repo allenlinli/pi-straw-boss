@@ -62,7 +62,7 @@ export const closeParameters = () => Type.Object({
 	pane: Type.Optional(Type.String({ description: "A dead agent pane's Herdr id (as the list shows it, e.g. w1:p3)." })),
 });
 /** The tools the agent calls: what a joined session has (status, call_tower, broadcast, rename, promote), and the tower's boss_open_main. */
-export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, link, server, towerCall, boardFill, capFill, pair, waitAsk, bossAsk }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { mainDuty: MainDuty; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; link: Link; server?: ServerLook; towerCall?: boolean; boardFill: BoardFill; /** The stale reminder's snoozes (capfill.ts). */ capFill: Pick<CapFill, "snooze">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4] }) {
+export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, link, server, retryTower, towerCall, boardFill, capFill, pair, waitAsk, bossAsk }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { mainDuty: MainDuty; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; boardFill: BoardFill; /** The stale reminder's snoozes (capfill.ts). */ capFill: Pick<CapFill, "snooze">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4] }) {
 	const tool = <P extends TSchema>(name: string, description: string, parameters: P, body: (params: Static<P>, signal?: AbortSignal, ctx?: ToolCtx, id?: string) => Promise<{ text: string; details?: unknown }>) =>
 		pi.registerTool({
 			name, label: name, description, parameters,
@@ -114,13 +114,17 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				}),
 				({ message, scope, reply }) => broadcast(message, scope ?? "workspace", reply ?? false));
 			// The sb server's state, its log, and its restart: for the agent that has to debug it. Refused in a remote turn at every level (link/hooks.ts), as link_request is.
-			if (server) tool("boss_server", "Inspect or restart the sb backend. status (even when down): state, PID, version, uptime, last restart/error and log path. logs: no message text or secrets. restart (starts if down): logs your name and reason; once/minute, refused after an intentional boss stop. Old GUI URLs stop working; /boss gui gives the new one.",
+			if (server) tool("boss_server", (retryTower ? "retry-tower: main retries its own crash-held tower. " : "") + "status works even if down; logs omit secrets and message text. restart logs caller and reason, once/minute; refused after a boss stop or during a train. Reopen with /boss gui.",
 				Type.Object({
-					action: Type.Union([Type.Literal("status"), Type.Literal("logs"), Type.Literal("restart")]),
+					action: retryTower ? Type.Union([Type.Literal("status"), Type.Literal("logs"), Type.Literal("restart"), Type.Literal("retry-tower")]) : Type.Union([Type.Literal("status"), Type.Literal("logs"), Type.Literal("restart")]),
 					lines: Type.Optional(Type.Number({ description: "logs: line count (max/default 200)." })),
 					reason: Type.Optional(Type.String({ description: "restart: reason, 1 line, 1–200 chars." })),
 				}),
 				async ({ action, lines, reason }) => {
+					if (action === "retry-tower") {
+						if (!retryTower || role() !== "main" || s.isTower || s.remoteOrigin || link.remoteScope()) throw new Error("Only the local main may retry its own tower");
+						const done = await retryTower(); return { text: `Retried the tower of ${done.workspace}.`, details: done };
+					}
 					if (action === "status") {
 						const result = await server.status();
 						return { text: JSON.stringify(result, null, 2), details: result };

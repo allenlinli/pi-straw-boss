@@ -72,14 +72,16 @@ function noticeText(n: TowerService["notices"][number], o?: Opts): string {
 	if (n.kind === "start" && n.text === UNCHECKED) return m.tower_notice_unchecked({}, o);
 	if (n.kind === "start" && n.text === NOT_AT_SHELL) return m.tower_notice_not_at_shell({}, o);
 	if (n.kind === "start" && n.text.startsWith(NOTHING_TYPED)) return m.tower_notice_nothing_typed({ reason: n.text.slice(NOTHING_TYPED.length) }, o);
-	if (n.kind === "loop") return m.tower_notice_loop({}, o);
+	if (n.kind === "loop" && n.id === "loop") return n.retryAt === undefined ? m.tower_notice_loop({}, o) : m.tower_notice_retry_at({ time: clock(n.retryAt) }, o);
 	if (n.kind === "late" && n.text.startsWith(LATE)) return m.tower_notice_late({ what: n.text.slice(LATE.length) }, o);
 	return n.text;
 }
 /** The service's notices (a refused settings check, a crash loop) and its parked events, each with its buttons. A notice about a parked event is its parked row's, so it is not drawn twice. */
 export function noticeRows(service: TowerService | undefined, o?: Opts, now = Date.now()): Row[] {
+	const notices = service?.notices ?? [];
 	return [
-		...(service?.notices ?? []).filter((n) => !n.id.startsWith("parked-")).map((n): Row => ({ id: n.id, level: n.level, text: noticeText(n, o), actions: n.kind === "loop" || (n.kind === "start" && n.id === "start") ? ["retry"] : [] })),
+		...(service?.state === "held" && !notices.some(n => n.id === "loop" || n.id === "start") ? [{ id: "held", level: "error" as const, text: m.tower_state_held({}, o), actions: ["retry" as const] }] : []),
+		...notices.filter((n) => !n.id.startsWith("parked-")).map((n): Row => ({ id: n.id, level: n.level, text: noticeText(n, o), actions: (n.kind === "loop" && n.id === "loop") || (n.kind === "start" && n.id === "start") ? ["retry"] : [] })),
 		...(service?.memory?.bossWaits ?? []).filter((w) => !w.state).map((w): Row => ({ id: `wait-${w.id}`, level: "warning", text: waitLine(w, now, o), wait: w.id, entry: w, actions: ["answer", "dismiss"] })),
 		...(service?.memory?.proposals ?? []).map((p): Row => ({ id: `proposal-${p.id}`, level: "warning", text: proposalText(p, o), proposal: p.id, rev: service!.memory!.rev, actions: ["confirm", "reject"] })),
 		...(service?.memory?.problem ? [{ id: "memory-unreadable", level: "warning" as const, text: service.memory.problem, actions: [] }] : []),

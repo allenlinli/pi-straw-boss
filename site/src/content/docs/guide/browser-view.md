@@ -51,6 +51,13 @@ The page answers `ask_user_question`, `robot_hand`, pi-code's hook confirmation,
 Other dialogs show read-only, and `secret_drop` always takes its secret in the terminal, never on a page.
 An answer that leaves its next step in a terminal (robot_hand's prompt and pane choices) shows a small card to finish it, with a link to the full terminal for ssh and vim.
 
+### When a tower crashes repeatedly
+
+The tower card keeps its **Retry** button while the tower is held.
+You can leave its messages queued: the notice shows when the server will try again if the machine's load permits.
+Press **Retry** to try now instead, or let a main in that workspace call `boss_server { action: "retry-tower" }`.
+If the notice names a program in the standing pane, let that program finish; the tower resumes when the pane is free.
+
 ### A tower's wait for you
 
 It is a card, not a line of text. It says what happened, what you do, where (a link to open, or a command to copy; sb never runs one), what happens after, and which session raised it.

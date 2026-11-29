@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fieldsOf, stamp } from "../src/header.ts";
+import { openAsk } from "../src/server/headasks.ts";
+import { readRun } from "../src/server/towerrunstore.ts";
+import { readQueue } from "../src/server/towerstore.ts";
+import { fakeClock } from "./fake-clock.ts";
+import { type Running, until } from "./server-world.ts";
+import { COORD, requeueRig, SLIP } from "./requeue-rig.ts";
+
+// The delivery design of docs/specs/2026-11-29-tower-delivery.md, on the paths the third review round found open: a forward whose outcome a restart left unknown is delivered again under the same delivery id, and the receiver keeps
+// one copy (MIDRUN-F002, I4); and a local run's answer to the head settles the event that carries the ask it names (MIDRUN-F003, I6).
+
+const r = requeueRig();
+const { ask, towerClient, withCars, started, claimed, driven, queued } = r;
+const DEV = "a".repeat(26);
+
+/** What wA's tower sends to Beta's tower reaches Beta's tower identity, as the broker hands it on: a test world's clients only record their sends. */
+const pipeToBeta = () => {
+	const client = towerClient(), send = client.send.bind(client);
+	client.send = async (to, options) => {
+		const got = await send(to, options);
+		if (to === "sb-tower-wb") r.world.client("sb-tower-wb")?.incoming({ id: "sb-tower-wa", name: "tower · Alpha" } as never, { id: options.messageId ?? "m", content: { text: options.text } } as never);
+		return got;
+	};
+	return client;
+};
+/** The copies of slip `id` Beta's tower holds, waiting, taken, or parked. */
+const atBeta = (id: string) => [...readQueue(r.world.slot, "wB"), ...readQueue(r.world.slot, "wB", true)].filter((e) => fieldsOf(e.text)?.fwd === id).length;
+/** The nth run of wA (Beta's tower wakes runs of its own), claimed, with the events waiting for it taken. */
+const claimedA = async (s: Running, n: number) => {
+	const mine = () => r.runIds().filter((id) => readRun(r.world.slot, "wA", id));
+	await until(() => mine().length >= n && readRun(r.world.slot, "wA", mine()[n - 1]!)?.pid, `wA's run ${n} to start`);
+	const id = mine()[n - 1]!, pi = r.world.pis.get(id)!;
+	let got: Record<string, unknown> & { ok: boolean } = { ok: false };
+	await until(async () => ((got = await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })), got.ok && !got.wait), "the claim");
+	const run = driven(s, id, got);
+	return { ...run, events: await run.take() };
+};
+const restart = async (s: Running) => {
+	await s.handle.shutdown(0);
+	await s.handle.done;
+	r.world.clients.length = 0;
+	const next = await r.world.start(withCars());
+	await next.handle.ready;
+	return next;
+};
+
+test("F002 (I4): a forward whose outcome a restart left unknown goes again under the same delivery id after Deliver again, and Beta's tower keeps one copy", async () => {
+	const clock = (r.world.runClock = fakeClock());
+	r.world.runTimers = { callGrace: 120_000 };
+	const s = await started();
+	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wB" })).ok, true);
+	r.world.sessions.push({ id: "sb-tower-wb", name: "tower · Beta" } as never);
+	towerClient().incoming(COORD, { id: "m1", content: { text: SLIP } } as never);
+	const run = await claimed(s, 1), slip = run.events[0]!.id;
+	// The first forward reaches Beta, and its answer never comes back to the run: the call hangs until the server goes.
+	const client = pipeToBeta(), send = client.send.bind(client);
+	let hung = 0;
+	client.send = async (to, options) => {
+		const got = await send(to, options);
+		if (to === "sb-tower-wb" && fieldsOf(options.text)?.fwd === slip && ++hung === 1) await new Promise(() => {});
+		return got;
+	};
+	void run.tool("tower_send", { workspace: "wB", forward: slip, message: "the slip" }, slip).catch(() => undefined);
+	await until(() => hung === 1 && atBeta(slip) === 1, "Beta to hold the slip while the forward's answer is lost");
+	assert.equal((await ask(s, { cmd: "run-release", token: run.token, reason: "new" })).ok, true);
+	clock.advance(120_001);
+	await until(() => readQueue(r.world.slot, "wA", true).some((e) => e.id === slip), "the slip parked past the grace");
+	const s2 = await restart(s);
+	assert.equal((await ask(s2, { cmd: "tower-deliver", workspace: "wA", id: slip })).ok, true);
+	await until(() => r.world.client("sb-tower-wb"), "Beta's tower to register again");
+	pipeToBeta();
+	const next = await claimedA(s2, 2);
+	assert.deepEqual(next.events.map((e) => e.id), [slip]);
+	const again = await next.tool("tower_send", { workspace: "wB", forward: slip, message: "the slip" }, slip);
+	assert.equal(again.ok, true, JSON.stringify(again));
+	assert.equal(fieldsOf(towerClient().sent.filter((m) => m.to === "sb-tower-wb").at(-1)!.text)?.dlv, slip, "the same delivery id: the slip's event");
+	assert.equal(atBeta(slip), 1, "Beta's tower dropped the second copy");
+	assert.deepEqual(readRun(r.world.slot, "wA", next.id)!.acted, [slip]);
+});
+
+test("F003 (I6): a local run's tower_send {head: true, inReplyTo: A} in the turn of B settles the head's event that carries A, never B", async () => {
+	const s = await started();
+	// The sessions the broker lists are the clients that are connected, so the head's answer finds the head identity.
+	const mains = r.world.sessions, w = r.world;
+	Object.defineProperty(w, "sessions", { configurable: true, get: () => [...mains, ...w.clients.filter((c) => c.registered && c.connected).map((c) => {
+		const p = w.herdr.panes.find((x) => x.pane_id === c.registered!.herdrPaneId), ws = w.herdr.workspaces.find((x) => x.workspace_id === p?.workspace_id), tab = w.herdr.tabs.find((x) => x.tab_id === p?.tab_id);
+		return { id: c.sessionId, name: c.registered!.name, herdrLocation: { status: "ok", workspace: { id: ws?.workspace_id, label: ws?.label }, tab: { id: tab?.tab_id, label: tab?.label }, paneId: p?.pane_id } };
+	})] });
+	await w.expose!.head.ensure();
+	const a = openAsk(w.slot, Date.now(), { workspace: "wA", label: "Alpha", first: "first" }), b = openAsk(w.slot, Date.now(), { workspace: "wA", label: "Alpha", first: "second" });
+	const head = "sb-head";
+	for (const q of [a, b]) towerClient().incoming({ id: head, name: "head tower" } as never, { id: `m-${q.id}`, content: { text: stamp({ from: { id: head, name: "head tower", role: "tower", head: true }, kind: "tower_send", scope: "tower", to: [{ id: "sb-tower-wa", name: "Alpha", role: "tower" }], reply: true, ask: q.id }, q.first) } } as never);
+	const run = await claimed(s, 1);
+	const [first, second] = run.events;
+	assert.ok(first && second, JSON.stringify(run.events));
+	const answer = await run.tool("tower_send", { head: true, inReplyTo: a.id, message: "the answer to the first only" }, second.id);
+	assert.equal(answer.ok, true, JSON.stringify(answer));
+	assert.deepEqual(readRun(r.world.slot, "wA", run.id)!.acted, [first.id]);
+	assert.equal((await ask(s, { cmd: "run-release", token: run.token, reason: "new" })).ok, true);
+	await until(() => readRun(r.world.slot, "wA", run.id)?.outcome, "the run to end");
+	assert.deepEqual(queued().map((e) => [e.id, e.flag]), [[second.id, "returned"]], "B goes back for the next run");
+});

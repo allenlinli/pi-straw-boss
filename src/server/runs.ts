@@ -1,5 +1,5 @@
 import type { Requester } from "../autostate.ts";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, resolve, sep } from "node:path";
 import { fieldsOf } from "../header.ts";
@@ -1795,6 +1795,14 @@ export function createRuns(o: RunsOptions) {
 		/** Messages wait in the link inbox for the tower identity: the service of that identity starts ally runs for them. */
 		pokeAllies: (identity: string) => { for (const s of services.values()) if (s.ref.record().id === identity) pokeAlly(s); },
 		claim, trust, paneRole, poll, taken, acted, callStarted, callEnded, done, present, release: releaseRun,
+		/**
+		 * The delivery id of a send that settles `ids` (docs/specs/2026-11-29-tower-delivery.md, (b)): the first of them the run took and has not settled yet, so a second answer in the same run is a new message and every try of the
+		 * same delivery, by this run or the next, after a park or a restart, carries the same id. A local event's id is 16 hex already; an ally message's is hashed to that.
+		 */
+		deliveryOf(run: string, ids: readonly string[]): string | undefined {
+			const a = liveById(run) ?? heldRuns.get(run), settled = a ? settledOf(a.rec) : new Set<string>(), id = a && ids.find((x) => a.rec.events.includes(x) && !settled.has(x));
+			return id === undefined ? undefined : /^[0-9a-f]{16}$/.test(id) ? id : createHash("sha256").update(id).digest("hex").slice(0, 16);
+		},
 		/** The ids of the events (an ally run's messages) a run took: a live one, or one held for a call under way (`callEnded`). */
 		takenIds: (run: string): readonly string[] => (liveById(run) ?? heldRuns.get(run))?.rec.events ?? [],
 		/** Writes the tokens of the service's ally panes again (the tower's publish, with its own `sb_order` as the key). */
@@ -1949,9 +1957,7 @@ export function createRuns(o: RunsOptions) {
 		deliverAgain(workspace: string, id: string) {
 			const svc = services.get(workspace), e = readQueue(slot, workspace, true).find((x) => x.id === id);
 			if (!svc || !e) throw new Error("No such parked event");
-			// One parked past `callGrace` with a call of its run under way stays parked till that call ends: the call may still deliver it, and a second delivery would send it twice, which the receiving session cannot tell
-			// from two slips (MIDRUN-F002). The call's success drops it (`acted`); its failure leaves it here for this button.
-			if ([...heldRuns.values()].some((a) => a.rec.workspace === workspace && a.rec.events.includes(id))) throw new Error("A tool call of the run that took this event is still under way and may still deliver it: Deliver again works once that call has ended");
+			// Open whatever an old call of the run that took it may still do: every send that settles the event carries its delivery id, and the receiver keeps one copy (docs/specs/2026-11-29-tower-delivery.md, I4).
 			unparkEvent(slot, workspace, e);
 			svc.notices = svc.notices.filter((n) => n.id !== `parked-${id}`);
 			poke(svc);

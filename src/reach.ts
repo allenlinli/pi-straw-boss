@@ -174,12 +174,12 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		return { name: nameOf(mine) || s.ownName || me(), id: me(), role: role() ?? "session", ...(head ? { head: true } : {}), ...(head ? { workspace: "head" } : workspace ? { workspace: workspace.label } : {}) };
 	};
 	/** The message under its header, once for the whole audience: every recipient reads the same line, with the others named in it. */
-	const deliver = async (targets: Session[], message: string, kind: Kind, scope: string, reply: boolean, net: Net, origin?: string, why?: Why, extra: Pick<Stamp, "ask" | "relay" | "inReplyTo" | "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo"> = {}, confirm = false) => {
+	const deliver = async (targets: Session[], message: string, kind: Kind, scope: string, reply: boolean, net: Net, origin?: string, why?: Why, extra: Pick<Stamp, "ask" | "relay" | "inReplyTo" | "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv"> = {}, confirm = false) => {
 		const line = stamp({ from: selfParty(net), kind, scope, to: targets.map((x) => partyOf(x, net)), reply, ...(origin ?? s.remoteOrigin ? { origin: (origin ?? s.remoteOrigin)! } : {}), ...(why ? { why } : {}), ...extra }, message);
 		return Promise.all(targets.map(async (x) => ({ id: x.id, name: nameOf(x), ...(await send(x.id, line, true, confirm)) })));
 	};
 	/** One session by id, with a header. The result is intercom's. */
-	const post = async (to: string, message: string, kind: Kind, scope: string, reply: boolean, origin?: string, why?: Why, extra: Pick<Stamp, "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo"> = {}, confirm = false): Promise<SendResult> => {
+	const post = async (to: string, message: string, kind: Kind, scope: string, reply: boolean, origin?: string, why?: Why, extra: Pick<Stamp, "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv"> = {}, confirm = false): Promise<SendResult> => {
 		const net = await read();
 		const [result] = await deliver([net.sessions.find((x) => x.id === to) ?? { id: to }], message, kind, scope, reply, net, origin, why, extra, confirm);
 		return result!;
@@ -187,7 +187,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 	/**
 	 * `why` (D19) is milestone, shared, or blocked; a caller that gives none is sent as `unspecified`, which the tower wakes for as it does for `blocked`. A word outside the set is refused before anything is sent. A call the tower took is a `call_tower` event of the ledger (server/ledger.ts), its id intercom's request id without a retry's `~r<n>`.
 	 */
-	const callTower = async (message: string, workspace: string | undefined, reply = true, why?: string, extra: Pick<Stamp, "waitsOn" | "wait"> = {}) => {
+	const callTower = async (message: string, workspace: string | undefined, reply = true, why?: string, extra: Pick<Stamp, "waitsOn" | "wait" | "dlv"> = {}) => {
 		if (why !== undefined && !(WHYS as readonly string[]).includes(why)) throw new Error(`why is ${WHYS.join(", ")}, not ${JSON.stringify(why)}`);
 		const reason: Why = (why as Why | undefined) ?? "unspecified";
 		const tower = await openTower(workspace);
@@ -251,11 +251,8 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		const result = { me: { id: me(), role: role(), workspace: { id: s.at.workspaceId, label: L(mine?.label) } }, head: within ? null : headInfo(net.sessions, net.ps, net.all), towers };
 		return { text: JSON.stringify(result, null, 2), details: result };
 	};
-	/**
-	 * One tower by workspace id or label (a sub workspace goes to its parent), or every other tower; a workspace without a tower is reached through its mains, else its members. A forward names in `skip` the sessions that confirmed it
-	 * already, which are not sent it again, and hears in `sent` every session it is for and each one's result, before a recipient that did not take it fails the call (MIDRUN-F002).
-	 */
-	const towerSend = async (message: string, workspace: string | undefined, reply = false, stamped: Pick<Stamp, "fwd" | "fwdFrom"> = {}, o: { skip?: ReadonlySet<string>; sent?: (all: string[], results: { id: string; status: string }[]) => void } = {}) => {
+	/** One tower by workspace id or label (a sub workspace goes to its parent), or every other tower; a workspace without a tower is reached through its mains, else its members. */
+	const towerSend = async (message: string, workspace: string | undefined, reply = false, stamped: Pick<Stamp, "fwd" | "fwdFrom" | "dlv"> = {}) => {
 		const net = await read(), stations = reachable(net), notes = new Map<string, string>();
 		let chosen = stations;
 		if (workspace !== undefined) {
@@ -272,10 +269,8 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 				throw new Error(st?.self && st.via === "tower" ? "This session is the tower of that workspace" : `${target.label} has no tower and no joined session to hear a message`);
 			}
 		}
-		const all = chosen.flatMap((st) => st.sessions.map((x) => (noTower(st) && notes.set(x.id, noTower(st)!), x))), targets = all.filter((x) => !o.skip?.has(x.id));
-		const results = targets.length ? await deliver(targets, message, "tower_send", workspace === undefined ? "towers" : "tower", reply, net, undefined, undefined, stamped, stamped.fwd !== undefined) : [];
-		o.sent?.(all.map((x) => x.id), results);
-		return report(results, notes, workspace === undefined ? "towers" : "tower");
+		const targets = chosen.flatMap((st) => st.sessions.map((x) => (noTower(st) && notes.set(x.id, noTower(st)!), x)));
+		return report(await deliver(targets, message, "tower_send", workspace === undefined ? "towers" : "tower", reply, net, undefined, undefined, stamped, stamped.fwd !== undefined), notes, workspace === undefined ? "towers" : "tower");
 	};
 	const { forward, answerHead } = createHeadReach({ read, deliver });
 	/** A resident tower of this build hands its workspace to the sb server (docs/specs/2026-10-26-sb-backend.md, Migration from resident towers): the server takes this pane as the standing pane. */

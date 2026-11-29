@@ -137,7 +137,7 @@ test("F002: a call still under way past the grace parks the events it may settle
 	assert.deepEqual(readRun(r.world.slot, "wA", run.id)!.acted, [run.events[0]!.id]);
 });
 
-test("F002: a forward to several towers that reached only some is no forward; the next run's forward sends it to the rest only", async () => {
+test("F002: a forward to several towers that reached only some is no forward; the next run's forward goes to all again under the slip's delivery id, so the tower that had it keeps one copy", async () => {
 	const clock = (r.world.runClock = fakeClock());
 	const s = await started();
 	r.world.herdr.workspaces.push({ workspace_id: "wC", label: "Gamma", tokens: {} });
@@ -162,7 +162,8 @@ test("F002: a forward to several towers that reached only some is no forward; th
 	const next = await claimed(s, 2);
 	const sent = await next.tool("tower_send", { message: "the slip", forward: next.events[0]!.id }, next.events[0]!.id);
 	assert.equal(sent.ok, true, JSON.stringify(sent));
-	assert.equal(slipsTo("sb-tower-wb"), 1, "the tower that confirmed it already is not sent it again");
+	const toBeta = towerClient().sent.filter((m) => m.to === "sb-tower-wb" && fieldsOf(m.text)?.fwd === run.events[0]!.id).map((m) => fieldsOf(m.text)?.dlv);
+	assert.deepEqual(toBeta, [run.events[0]!.id, run.events[0]!.id], "Beta is sent it again under the same delivery id, which its dedupe keeps once (docs/specs/2026-11-29-tower-delivery.md, I4)");
 	assert.ok(slipsTo("sb-tower-wc") > tried, "the rest is");
 	assert.equal((await next.done("- forwarded MP-5924 to Beta and Gamma")).ok, true);
 });
@@ -342,7 +343,10 @@ const slipToBeta = async () => {
 			if (++seen.entered === 1) await gate.p;
 			if (seen.fail) return (client.sent.push({ to, text: options.text }), { id: options.messageId ?? "m", delivered: false, reason: "Receiver did not confirm receipt within 5000ms", delivery: "unknown" as const });
 		}
-		return send(to, options);
+		const got = await send(to, options);
+		// What reaches Beta's tower identity is handed to it, as the broker does: a test world's clients only record their sends.
+		if (to === "sb-tower-wb") r.world.client("sb-tower-wb")?.incoming({ id: "sb-tower-wa", name: "tower · Alpha" } as never, { id: options.messageId ?? "m", content: { text: options.text } } as never);
+		return got;
 	};
 	const old = run.tool("tower_send", { workspace: "wB", forward: slip, message: "the slip" }, slip);
 	await until(() => seen.entered === 1, "the forward to be under way");
@@ -353,17 +357,17 @@ const slipToBeta = async () => {
 	return { s, slip, gate, seen, old, toBeta };
 };
 
-test("F002: Deliver again is refused while the parked event's old call may still deliver it; the call's success then takes it off the parked list, and the slip went once", async () => {
-	const { s, slip, gate, old, toBeta } = await slipToBeta();
-	const again = await ask(s, { cmd: "tower-deliver", workspace: "wA", id: slip });
-	assert.equal(again.ok, false, JSON.stringify(again));
-	assert.match(String(again.error), /still under way/);
-	assert.deepEqual(queued(), [], "not handed to another run");
+test("F002: Deliver again is open while the parked event's old call may still deliver it: the next run's forward and the old call's late one carry the slip's delivery id, so Beta's tower keeps one copy", async () => {
+	const { s, slip, gate, old, toBeta } = await slipToBeta(), client = towerClient();
+	assert.equal((await ask(s, { cmd: "tower-deliver", workspace: "wA", id: slip })).ok, true);
+	const next = await claimed(s, 2);
+	assert.deepEqual(next.events.map((e) => e.id), [slip]);
+	assert.equal((await next.tool("tower_send", { workspace: "wB", forward: slip, message: "the slip" }, slip)).ok, true);
 	gate.open();
 	assert.equal((await old).ok, true);
-	await until(() => readQueue(r.world.slot, "wA", true).length === 0, "the late forward to settle the parked slip");
-	assert.equal(toBeta(), 1, "Beta's tower got the slip once");
-	assert.equal(r.runIds().length, 1);
+	assert.equal(toBeta(), 2, "sent twice");
+	assert.deepEqual(client.sent.filter((m) => m.to === "sb-tower-wb" && fieldsOf(m.text)?.fwd === slip).map((m) => fieldsOf(m.text)?.dlv), [slip, slip]);
+	assert.equal([...readQueue(r.world.slot, "wB"), ...readQueue(r.world.slot, "wB", true)].filter((e) => fieldsOf(e.text)?.fwd === slip).length, 1, "Beta's tower keeps one copy");
 });
 
 test("F002: once the parked event's old call has failed, Deliver again hands it to the next run", async () => {

@@ -1,15 +1,13 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { bodyOf, fieldsOf } from "../header.ts";
 import type { Pane, Session } from "../herdr.ts";
 import { nameOf } from "../reach.ts";
 import { slipsInText } from "../train/cars.ts";
 import { readWaits } from "./linkwaits.ts";
-import type { Slot } from "./record.ts";
+import { headId, type Slot } from "./record.ts";
 import type { RunWho } from "./rungate.ts";
 import { isManifest } from "./towergate.ts";
 import { legacyRecord, readRun, settledOf } from "./towerrunstore.ts";
-import { ensureDir, KEEP_MS, type QueuedEvent, readQueue, towerDir, writeDurable } from "./towerstore.ts";
+import { type QueuedEvent, readQueue } from "./towerstore.ts";
 
 // What a tower run took, as its tools read it (towers.ts `runToolFor`): the intercom events of the run's queue that the run took, each checked against the broker and Herdr before it binds anything. The header is the sender's own words
 // written by the sender's code, so the server reads fields, never text. Kept out of towers.ts, which carries a line budget.
@@ -108,6 +106,8 @@ export function runEvents(d: RunEventsDeps) {
 			const e = readQueue(d.slot, d.ws).find((x) => x.id === id && x.taken?.run === d.who.id) ?? (readRun(d.slot, d.ws, d.who.id)?.events.includes(id) ? readQueue(d.slot, d.ws, true).find((x) => x.id === id) : undefined), intercom = e?.kind === "intercom";
 			return e && { id, ...(e.from ? { from: e.from.id } : {}), slip: intercom && slipCallOf(e) !== undefined, wait: intercom && waitOf(e) !== undefined };
 		},
+		/** The events this run took from the head identity whose header carries the ask `ask`: `tower_send {head: true, inReplyTo}` settles exactly these (MIDRUN-F003). */
+		headEvents: (ask: string): string[] => taken().flatMap((e) => (e.from!.id === headId(d.slot) && fieldsOf(e.text)?.ask === ask ? [e.id] : [])),
 		/** The older copies of a car slip this run took, from its sender with its text: a forward of the slip settles them too, as the tower_done guard lets them go (`unforwardedSlip`, same-slip). */
 		copiesOf: (id: string): string[] => {
 			const slips = taken().flatMap((e) => ((c) => (c ? [c] : []))(slipCallOf(e))), at = slips.findIndex((c) => c.id === id), c = slips[at];
@@ -161,22 +161,4 @@ export function unforwardedSlip(slot: Slot, ws: string, run: string, o: { live?:
 		return `Car slip ${c.tickets.map((t) => phrase(t, 40)).join(", ")} (${phrase(c.app, 40)}, head ${c.heads[0]!.slice(0, 12)}) from ${name} came in event ${c.id}, and no integrator took it from this run: forward it with boss_open_main {role: "integrator", request: the slip as it came, sender: "${c.from.id}"} (where the door names the integrators but opens none, with tower_reply to one of them and forward: "${c.id}"), or tell ${name} why it does not go with tower_reply {to: "${c.from.id}", slip: "${c.id}", message}, then call tower_done again`;
 	}
 	return undefined;
-}
-
-// The sessions that confirmed a forward of a car slip (MIDRUN-F002): a forward of the same event to several sessions that reached some of them is no forward, and the next one, in this run or the next, goes to the others only. `forwards.json` in the
-// service's folder, kept 24 h.
-const FORWARDS = "forwards.json";
-type Confirmed = { event: string; to: string; at: number };
-const readConfirmed = (slot: Slot, ws: string, now: number): Confirmed[] => {
-	try {
-		const found = (JSON.parse(readFileSync(join(towerDir(slot, ws), FORWARDS), "utf8")) as { entries?: Confirmed[] }).entries;
-		return Array.isArray(found) ? found.filter((e) => typeof e?.event === "string" && typeof e.to === "string" && typeof e.at === "number" && now - e.at <= KEEP_MS) : [];
-	} catch { return []; }
-};
-export const confirmedOf = (slot: Slot, ws: string, event: string, now: number): Set<string> => new Set(readConfirmed(slot, ws, now).filter((e) => e.event === event).map((e) => e.to));
-export function addConfirmed(slot: Slot, ws: string, event: string, to: readonly string[], now: number): void {
-	const kept = readConfirmed(slot, ws, now), had = new Set(kept.filter((e) => e.event === event).map((e) => e.to)), fresh = [...new Set(to)].filter((x) => !had.has(x));
-	if (!fresh.length) return;
-	ensureDir(towerDir(slot, ws));
-	writeDurable(join(towerDir(slot, ws), FORWARDS), { entries: [...kept, ...fresh.map((x) => ({ event, to: x, at: now }))] });
 }

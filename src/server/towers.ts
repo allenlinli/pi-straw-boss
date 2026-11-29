@@ -51,7 +51,7 @@ import { type ConversationInfo, sessionsRoot } from "./bossconv.ts";
 import { addExpect, clearExpect, lastNote, listRuns, readExpects, readNotes, readTimer } from "./towerrunstore.ts";
 import { runTool, type ServerTools } from "./runtools.ts";
 import { LEDGER_KEY } from "./ledgersweep.ts";
-import { addConfirmed, confirmedOf, namedOnly, returnFlags, runEvents, unforwardedSlip, unforwardedWait } from "./runevents.ts";
+import { namedOnly, returnFlags, runEvents, unforwardedSlip, unforwardedWait } from "./runevents.ts";
 import { allyReceipts } from "./linkreceipts.ts";
 import type { LinkWaits } from "./linkwaits.ts";
 import { localeOf } from "../towerprompt/messages.ts";
@@ -1266,7 +1266,7 @@ export function createTowers(o: TowersOptions): Towers {
 			allowRequest: (q: { toolCallId: string; lines: string[] }) => (!o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(o.allows.takeRunRequest({ run: who.id, ...q })) : o.allows.takeRequest({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
 			asks: o.asks ?? { open: () => { throw new Error("this server keeps no asks"); } },
 			forwardEvent: ev.forwardEvent, waitEvents: ev.waitEvents, allyMessages: () => runs.allyMessages(request.token), askedIn: (ask: string) => runs.askedIn(request.token, ask), ...(o.waits ? { waits: o.waits } : {}),
-			took: ev.took, copiesOf: ev.copiesOf, forwards: { of: (event: string) => confirmedOf(slot, ws, event, now()), add: (event: string, to: readonly string[]) => addConfirmed(slot, ws, event, to, now()) },
+			took: ev.took, copiesOf: ev.copiesOf, headEvents: ev.headEvents, deliveryOf: (ids: readonly string[]) => runs.deliveryOf(who.id, ids),
 			// A reply that settles a blocked call_tower this run took, while auto mode is on, is listed for the return list with the basis it names (autotower.ts `basisOf`) or `none`.
 			decided: (to: string, gist: string, basis: unknown) => {
 				if (!o.auto?.view().on) return;

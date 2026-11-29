@@ -4,6 +4,7 @@ import { retryTurns } from "./retryturn.ts";
 import { startBridge } from "./bridge.ts";
 import { interceptUi } from "./intercept.ts";
 import { registerDeclined } from "./declined.ts";
+import { registerDeliverySeen } from "./deliveryseen.ts";
 import { createAuto } from "./auto.ts";
 import type { Ask } from "./host.ts";
 import { serverAsk } from "./autoask.ts";
@@ -93,6 +94,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell };
 		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), auto.attach()); // a child records its role for the net (childkind.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
+		registerDeliverySeen(pi); // a second delivery of a tower's send reads as one line, not as the message again (deliveryseen.ts)
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it
 		const roles = createRoles(kit);
 		registerTrainSigns(kit, roles); // first of the session_start handlers: the sign of a train is held before any of them awaits

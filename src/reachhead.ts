@@ -9,7 +9,7 @@ type Sent = SendResult & { name: string };
 interface Net { sessions: Session[]; all: Workspace[] }
 interface Seams {
 	read(): Promise<Net>;
-	deliver(targets: Session[], message: string, kind: Kind, scope: string, reply: boolean, net: Net, origin?: string, why?: Why, extra?: Pick<Stamp, "ask" | "relay" | "inReplyTo">): Promise<Sent[]>;
+	deliver(targets: Session[], message: string, kind: Kind, scope: string, reply: boolean, net: Net, origin?: string, why?: Why, extra?: Pick<Stamp, "ask" | "relay" | "inReplyTo" | "dlv">): Promise<Sent[]>;
 }
 
 /** The head tower's identity: the value of its workspace's `sb_head` token. A workspace or pane that merely says `head` makes no session the head. */
@@ -30,10 +30,10 @@ export function createHeadReach({ read, deliver }: Seams) {
 			return result!;
 		},
 		/** A workspace tower's answer to one of the head's asks: it goes to the head identity under the tower's header with `in-reply-to`. */
-		async answerHead(message: string, inReplyTo: string): Promise<Sent> {
+		async answerHead(message: string, inReplyTo: string, dlv?: string): Promise<Sent> {
 			const net = await read(), id = headIdOf(net.all), session = net.sessions.find((x) => x.id === id);
 			if (!session) throw new Error("The head tower is not open, so nothing can be answered to it");
-			const [result] = await deliver([session], message, "tower_send", "tower", false, net, undefined, undefined, { inReplyTo });
+			const [result] = await deliver([session], message, "tower_send", "tower", false, net, undefined, undefined, { inReplyTo, ...(dlv ? { dlv } : {}) });
 			return result!;
 		},
 	};

@@ -119,8 +119,10 @@ export interface ToolHost {
 	took?(id: unknown): Took | undefined;
 	/** The older copies of a car slip this run took, which a forward of it settles too (runevents.ts `copiesOf`). */
 	copiesOf?(id: string): string[];
-	/** The sessions that confirmed a forward of an event (runevents.ts `confirmedOf`, kept on disk): a forward again goes to the others only (MIDRUN-F002). */
-	forwards?: { of(event: string): ReadonlySet<string>; add(event: string, to: readonly string[]): void };
+	/** The delivery id a send that settles these events carries: the first one the run took and has not settled yet, else none (runs.ts `deliveryOf`, docs/specs/2026-11-29-tower-delivery.md (b)). */
+	deliveryOf?(ids: readonly string[]): string | undefined;
+	/** The events this run took from the head identity whose header carries the ask `ask` (runevents.ts `headEvents`): an answer to it settles them. */
+	headEvents?(ask: string): string[];
 	/** The mains and trains of this workspace with a role record, classified (revive.ts `gatherDead`), and the revive of one (opener.ts `revive`): a local run's only (docs/specs/2026-11-23-tower-revive.md §4). */
 	dead?(): Promise<DeadRow[]>;
 	revive?(request: ReviveRequest): Promise<Revived>;
@@ -213,7 +215,7 @@ async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: str
 }
 const sentTo = (details: unknown): string[] => ((details as { results?: { id: string; status: string }[] } | undefined)?.results ?? []).filter((r) => r.status === "sent").map((r) => r.id);
 /** A forward the code stamped and the sessions in `to` confirmed: the car book keeps it, and the run's car slip guard counts its event as delivered (runevents.ts `unforwardedSlip`); one that reached nobody counts for nothing. */
-const forwarded = (host: ToolHost, f: { fwd: string; from: string; to: string[]; text: string }) => void (f.to.length && (host.forwards?.add(f.fwd, f.to), markDelivered(host.who.id, f.fwd), host.noteForward?.(f)));
+const forwarded = (host: ToolHost, f: { fwd: string; from: string; to: string[]; text: string }) => void (f.to.length && (markDelivered(host.who.id, f.fwd), host.noteForward?.(f)));
 /** What an act settles: the event its turn began with, when the run took it and it is no car slip or waits-on call (only what names one settles it). */
 export const turnAct = (host: Pick<ToolHost, "took">, extra: CallExtra): string[] => ((t) => (t && !t.slip && !t.wait ? [t.id] : []))(host.took?.(extra.turn));
 /** What a delivered forward of a car slip settles: its event, and the older copies of it the run took. */
@@ -426,7 +428,7 @@ async function openIntegrator(host: ToolHost, args: Record<string, unknown>, ext
 	const opened = await askOpener(host, slip, ally), named = opened.integrator ?? project ?? "";
 	// The route tables are the second witness that the main found is no device's (the first is its pane token, integrator.ts): a peer's main takes no project's slips, whatever name and kind it carries, in whichever workspace it was opened.
 	if ((host.openedAnywhere ?? host.openedFor)?.(opened.main) !== undefined) throw new Error(`The main that answers as the integrator of project ${named} (session ${opened.main}) was opened for a teammate's device, so no slip goes to it; a project's integrator is this computer's own. The boss closes it or renames it.`);
-	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, stamped, true);
+	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...stamped, dlv: stamped.fwd }, true);
 	if (result.status !== "sent") throw new Error(`The integrator of project ${named} (session ${opened.main}) ${opened.repeated ? "runs" : "was opened"} but did not take the slip: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 	forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [opened.main], text: body });
 	const text = `${opened.repeated ? `The integrator of project ${named} already runs (session ${opened.main}); nothing opened.` : `Opened tab ${opened.tab} with the integrator of project ${named} (session ${opened.main}), this tower's own main.`} The slip of ${clean(event.from.name ?? event.from.id, 40)} was forwarded to it as it came, stamped with its sender. The sb server tells the sender what becomes of the car; relay nothing back.`;
@@ -533,29 +535,26 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			return json({ ...(await readBoard({ dir: host.boardDir, now: host.now(), net: await reach.read(), link, scope, workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) })), towers: await reach.status() });
 		}
 		case "call_tower": {
-			const done = await reach.callTower(str(args, "message"), opt(args, "workspace"), args.reply !== false, opt(args, "why"));
+			const would = turnAct(host, extra), dlv = host.deliveryOf?.(would);
+			const done = await reach.callTower(str(args, "message"), opt(args, "workspace"), args.reply !== false, opt(args, "why"), dlv ? { dlv } : {});
 			if (args.reply !== false) host.expect(String((done.details as { towerId: string }).towerId), host.label, str(args, "message"));
-			return { ...done, settles: turnAct(host, extra) };
+			return { ...done, settles: would };
 		}
 		case "tower_send": {
-			if (args.head === true) return { ...(await answerHead(host, args)), settles: turnAct(host, extra) };
+			if (args.head === true) return answerHead(host, args);
 			if (opt(args, "device") !== undefined || args.waitsOn !== undefined) return towerSendDevice(host, args, extra);
 			if (args.standing !== undefined) throw new Error("standing goes to a teammate device: name it with device"); // WR3C-F001: never to this computer's towers
 			if (opt(args, "for") !== undefined || opt(args, "inReplyTo") !== undefined) throw new Error("for and inReplyTo go with a device");
 			const stamped = await forwardOf(host, args), message = stamped?.body ?? str(args, "message");
-			// A forward goes once to each session: the ones that confirmed it already (in this run, or a run before it that reached only some, MIDRUN-F002) are not sent it again, and each that confirms now is kept at once, before
-			// a recipient that did not confirm fails the call.
-			const prior = stamped ? (host.forwards?.of(stamped.fwd) ?? new Set<string>()) : new Set<string>();
-			let targets: readonly string[] = [];
-			const done = await reach.towerSend(message, opt(args, "workspace"), args.reply === true, stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}, {
-				skip: prior,
-				sent: (all, results) => ((targets = all), stamped && host.forwards?.add(stamped.fwd, results.filter((r) => r.status === "sent").map((r) => r.id))),
-			});
+			// What the send settles is known before it goes, and it goes under the delivery id of that event: a forward to several sessions that reached only some is sent to all of them again by the next try, and a session
+			// that had it keeps one copy (docs/specs/2026-11-29-tower-delivery.md, (b)).
+			const would = stamped ? slipSettles(host, stamped.fwd) : turnAct(host, extra), dlv = stamped ? stamped.fwd : host.deliveryOf?.(would);
+			const done = await reach.towerSend(message, opt(args, "workspace"), args.reply === true, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) });
 			// A send to every tower that finds none answers "Broadcast to 0 session(s)": for a forward that is no forward (FWD-F001).
-			if (stamped && !targets.length) throw new Error(`forward ${stamped.fwd} reached no session: nothing was forwarded, since no other workspace has a tower or a joined session to hear it. Forward the slip with boss_open_main {role: "integrator"}, or name the workspace whose tower takes it`);
-			if (stamped) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [...new Set([...targets.filter((t) => prior.has(t)), ...sentTo(done.details)])], text: message });
+			if (stamped && !sentTo(done.details).length) throw new Error(`forward ${stamped.fwd} reached no session: nothing was forwarded, since no other workspace has a tower or a joined session to hear it. Forward the slip with boss_open_main {role: "integrator"}, or name the workspace whose tower takes it`);
+			if (stamped) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: sentTo(done.details), text: message });
 			for (const id of sentTo(done.details)) host.decided?.(id, message, args.basis);
-			return { ...done, settles: stamped ? slipSettles(host, stamped.fwd) : sentTo(done.details).length ? turnAct(host, extra) : [] };
+			return { ...done, settles: sentTo(done.details).length ? would : [] };
 		}
 		case "tower_reply": {
 			const to = str(args, "to", 200), message = str(args, "message", 16_384), slipId = opt(args, "slip"), eventId = opt(args, "event");
@@ -587,15 +586,16 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			if (!ally && target.id === headIdOf(net.all)) throw new Error("Not delivered: the head tower takes no tower_reply. Answer it with tower_send {head: true, inReplyTo: \"H<n>\", message} (H<n> is the ask id in the header of its message).");
 			// The server stamps `origin=remote:<device id>` on what an ally run sends to a local session, so the receiver knows a peer's text started it.
 			const stamped = await forwardOf(host, args, target.id), sent = stamped?.body ?? message;
+			// What the reply settles, known before it goes: the event it names, else its turn's (a waits-on call only for its raiser); it goes under that event's delivery id (docs/specs/2026-11-29-tower-delivery.md, (b), (d)).
+			const answers = answering ?? ((t) => (t && !t.slip && (!t.wait || t.from === target.id) ? t : undefined))(host.took?.(extra.turn));
+			const settles = stamped ? slipSettles(host, stamped.fwd) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], dlv = stamped ? stamped.fwd : host.deliveryOf?.(settles);
 			// A forward, and a reply that settles a slip, count only when the target itself took them (confirmsend.ts).
-			const result = await reach.post(target.id, sent, "tower_reply", "session", args.reply === true, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}, stamped !== undefined || answered !== undefined);
+			const result = await reach.post(target.id, sent, "tower_reply", "session", args.reply === true, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) }, stamped !== undefined || answered !== undefined);
 			if (result.status !== "sent") throw new Error(`${shown} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 			if (answered) markHandled(host.who.id, answered.id);
 			if (stamped) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [target.id], text: sent });
 			host.decided?.(target.id, message, args.basis);
 			if (args.reply === true) host.expect(target.id, shown, message);
-			const answers = answering ?? ((t) => (t && !t.slip && (!t.wait || t.from === target.id) ? t : undefined))(host.took?.(extra.turn));
-			const settles = stamped ? slipSettles(host, stamped.fwd) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [];
 			return { text: `Sent to ${shown}.${stamped ? " The slip went as its sender wrote it, from the event: nothing of your message was sent." : ""}`, details: { to: target.id, status: result.status }, settles };
 		}
 		case "boss_open_main": {
@@ -685,15 +685,19 @@ async function reviveTool(host: ToolHost, args: Record<string, unknown>): Promis
 	}
 }
 
-/** A tower's answer to the head tower's ask: only to an open ask the head made to this tower's workspace; the head's gate checks the same again. */
+/**
+ * A tower's answer to the head tower's ask: only to an open ask the head made to this tower's workspace; the head's gate checks the same again. It settles the events the run took from the head that carry that ask, never the event its
+ * turn began with (MIDRUN-F003, docs/specs/2026-11-29-tower-delivery.md (d)), and goes under the first one's delivery id.
+ */
 async function answerHead(host: ToolHost, args: Record<string, unknown>): Promise<ToolResult> {
 	const id = opt(args, "inReplyTo"), message = str(args, "message", 12_000);
 	if (!id || !/^H\d{1,6}$/.test(id)) throw new Error("head needs inReplyTo, the ask id (H12) of the head tower's message you answer");
 	if (opt(args, "device") !== undefined || opt(args, "for") !== undefined) throw new Error("An answer to the head tower goes to the head tower alone: leave device and for out");
 	if (!host.headAsked?.(id)) throw new Error(`The head tower has no open ask ${id} to this workspace, so there is nothing to answer`);
-	const sent = await host.reach.answerHead(message, id);
+	const settles = host.headEvents?.(id) ?? [], dlv = host.deliveryOf?.(settles);
+	const sent = await host.reach.answerHead(message, id, dlv);
 	if (sent.status !== "sent") throw new Error(`The head tower did not take the answer: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
-	return { text: `Sent to the head tower as the answer to ${id}.`, details: { to: "head", ask: id, status: sent.status } };
+	return { text: `Sent to the head tower as the answer to ${id}.`, details: { to: "head", ask: id, status: sent.status }, settles };
 }
 
 /**

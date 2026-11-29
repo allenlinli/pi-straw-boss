@@ -212,7 +212,7 @@ test("the tower registers its tab channel as not owner-eligible, writes both tok
 	await tower.start();
 	assert.deepEqual(world.broker.registrations.map((r) => [r.id, r.namespace.split("/").slice(0, 2).join("/"), r.ownerEligible]), [["tower-wA", "straw-boss/tab", false], ["tower-wA", "straw-boss/control", false]], "its tab channel, and the control channel a main it opened answers on");
 	assert.deepEqual([tower.tokens, world.herdr.workspace("wA").tokens], [{ sb_role: "tower" }, { tower: "tower-wA" }]);
-	assert.deepEqual([...tower.tools.keys()].sort(), ["board_read", "boss_broadcast", "boss_close_main", "boss_open_main", "boss_revive_main", "call_tower", "sb_doctor", "tower_list", "tower_send"]); // no link_request: no Straw Link is set up here (docs/specs/2026-11-23-lite-main.md §4)
+	assert.deepEqual([...tower.tools.keys()].sort(), ["board_read", "boss_broadcast", "boss_close_main", "boss_open_main", "boss_revive_main", "call_tower", "sb_doctor", "tower_list", "tower_send", "tower_topic"]); // tower_topic (docs/specs/2026-11-30-topic-mains.md): the tower records its mains' topics; no link_request: no Straw Link is set up here (docs/specs/2026-11-23-lite-main.md §4)
 	assert.deepEqual(tower.entries, [{ customType: "straw-boss", data: { tower: true, workspaceId: "wA" } }]);
 	assert.match((await tower.run())["straw-boss"]!, /^You are the tower of Herdr workspace Alpha;/);
 
@@ -369,15 +369,18 @@ test("towers of different workspaces start under different lowercase Herdr agent
 
 const headerOf = (message: string) => /^\[straw net [^\]]*\]/.exec(message)?.[0] ?? "";
 
-test("D19: call_tower requires why (milestone, shared, or blocked) in pi's tool, and the header carries it", async () => {
+test("D19: call_tower requires why (milestone, shared, blocked, or route) in pi's tool, and the header carries it, with a route call's repository", async () => {
 	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
 	await tower.start();
 	const a = await main();
 	const schema = a.tools.get("call_tower")!.parameters as { required?: string[]; properties: Record<string, { anyOf?: { const: string }[] }> };
 	assert.ok(schema.required?.includes("why"), "why is required");
-	assert.deepEqual(schema.properties.why!.anyOf?.map((x) => x.const), ["milestone", "shared", "blocked"]);
+	assert.deepEqual(schema.properties.why!.anyOf?.map((x) => x.const), ["milestone", "shared", "blocked", "route"]);
 	for (const why of ["milestone", "shared", "blocked"]) await a.tool("call_tower", { message: `m ${why}`, why, reply: why !== "milestone" });
 	assert.deepEqual(world.broker.delivered.map((d) => /reply=(\w+) why=(\w+)\]$/.exec(headerOf(d.message))?.slice(1)), [["none", "milestone"], ["expected", "shared"], ["expected", "blocked"]]);
+	// A route call (docs/specs/2026-11-30-topic-mains.md) names the repository or app its work is in, after why.
+	await a.tool("call_tower", { message: "m route", why: "route", route: "ttt/apps/fe2", reply: false });
+	assert.match(headerOf(world.broker.delivered.at(-1)!.message), /reply=none why=route route=ttt\/apps\/fe2\]$/);
 });
 
 test("D19: a call_tower without why (an older caller, a run's tool) is sent with why=unspecified, and a word outside the set is refused", async () => {

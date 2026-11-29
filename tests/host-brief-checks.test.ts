@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createHost } from "../src/host/index.ts";
@@ -62,7 +62,7 @@ test("the real launch and resume commands give the child's first message the cur
 	const dir = mkdtempSync(join(process.env.HOME!, "brief-")), file = join(dir, "parent.jsonl");
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	writeFileSync(file, JSON.stringify({ type: "session", version: 3, id: session, cwd: dir }) + "\n");
-	let message = "", childSession = "", rows = pair;
+	let message = "", childSession = "", activityFile = "", parent = session, rows = pair;
 	const p = HerdrSurfaceProvider.prototype;
 	t.mock.method(p, "isAvailable", () => true); t.mock.method(p, "createSurface", async () => "test-pane");
 	t.mock.method(p, "waitForShellReady", async () => {}); t.mock.method(p, "closeSurface", async () => {});
@@ -71,25 +71,30 @@ test("the real launch and resume commands give the child's first message the cur
 		const arg = /'@([^']+\.md)'/.exec(command); assert.ok(arg, command);
 		message = readFileSync(arg[1]!, "utf8");
 		childSession = /--session '([^']+)'/.exec(command)![1]!;
+		activityFile = /PI_SUBAGENT_ACTIVITY_FILE='([^']+)'/.exec(command)![1]!;
 		throw new Error("captured first message");
 	});
 	const model = { id: "test", provider: "local", reasoning: false };
 	Object.assign(f.ctx, { cwd: dir, model, modelRegistry: { getAvailable: () => [model], getAll: () => [model], find: () => model } });
-	Object.assign(f.ctx.sessionManager, { getSessionId: () => session, getSessionDir: () => dir, getSessionFile: () => file, getBranch: () => [entry(rows)] });
+	Object.assign(f.ctx.sessionManager, { getSessionId: () => parent, getSessionDir: () => dir, getSessionFile: () => file, getBranch: () => [entry(rows)] });
 	createHost({ choice: () => ({ host: "sb", from: "test" }), root })(f.pi);
 	await f.emit("session_start");
-	for (const tool of ["subagent", "subagent_resume"] as const) {
+	for (const [i, tool] of (["subagent", "subagent_resume", "subagent_resume", "subagent_resume"] as const).entries()) {
 		const fresh = tool === "subagent", instruction = fresh ? "Make the change." : "Check the fix.";
 		if (!fresh) {
 			// The intercepted pane did not start pi to create its header. Resume the actual launch policy from the first call.
 			writeFileSync(childSession, JSON.stringify({ type: "session", version: 3, id: "child", cwd: dir }) + "\n");
-			rows = pair.map(row => row.id === 2 ? { ...row, anchor: "npm run build" } : row);
+			if (i === 2) parent = "abcdef12-7654-4567-abcd-123456789012";
+			rows = pair.map(row => row.id === 2 ? { ...row, anchor: `join for ${parent}` } : row);
 		}
 		const params = fresh ? { task: instruction } : { sessionPath: childSession, message: instruction };
+		const item = i === 2 ? undefined : `${parent.slice(0, 8)}#1`;
 		message = "";
 		const def = f.tools.findLast(r => r.name === tool)!.tool!;
-		await assert.rejects(async () => def.execute("call", { ...params, name: "brief", item: uid }, undefined, undefined, f.ctx), /captured first message/);
+		await assert.rejects(async () => def.execute("call", { ...params, name: "brief", item }, undefined, undefined, f.ctx), /captured first message/);
 		assert.ok(message.includes(instruction));
-		await t.test(`${tool} first-message artifact`, () => assert.ok(message.includes(`Your check: ${own}`) && message.includes(`Release checkpoint: ${rows[1]!.anchor}`) && message.includes(rule), message));
+		assert.equal(dirname(activityFile), join(dir, "artifacts", parent, "subagent-activity"), "the run the host supervises belongs to the current caller");
+		if (!item) { assert.equal(message, instruction, "a cross-parent resume does not carry the old item's checks"); continue; }
+		await t.test(`${tool} first-message artifact (${parent})`, () => assert.ok(message.includes(`Your check: ${own}`) && message.includes(`Release checkpoint: ${rows[1]!.anchor}`) && message.includes(rule), message));
 	}
 });

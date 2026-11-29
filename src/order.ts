@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { subagents } from "./netdata.ts";
+import { subagentsOfAll } from "./netdata.ts";
 import { isCode, isName, shortCode } from "./train/spec.ts";
 import { type CoordinatorDuty, isCoordinatorDuty } from "./duty.ts";
 import { ALLY_MARK, ARROW, type HerdrRun, type HerdrTab, type HerdrWorld, isHead, isSub, KIND_MARK, MARK, type Pane, type Place, report, type Workspace, worldOf } from "./herdr.ts";
@@ -61,13 +61,13 @@ const clean = (text: string) => Array.from(text.replace(/[\u0000-\u001f\u007f-\u
  * The tokens of the live subagents below a session, each keyed after its launcher, at any depth. Subagents that finished have no pane to mark;
  * a pane already marked on the way down (a cycle in the launch records) is not marked again, which also ends the descent.
  */
-export function descendants(parent: Pane | undefined, key: string, name: string, ps: Pane[], now: number, seen = new Set<string>(parent ? [parent.pane_id] : [])): Kid[] {
+export function descendants(parent: Pane | undefined, key: string, name: string, ps: Pane[], now: number, seen = new Set<string>(parent ? [parent.pane_id] : []), children = subagentsOfAll(ps, now, MAX_KIDS, true)): Kid[] {
 	if (!parent) return [];
-	return subagents(parent, ps, now, MAX_KIDS).flatMap((row, i, rows) => {
+	return children(parent).flatMap((row, i, rows) => {
 		if (!row.pane || seen.has(row.pane)) return [];
 		seen.add(row.pane);
 		const order = `${key}.${part(i)}`, indent = rows.slice(i + 1).some((r) => r.pane && !seen.has(r.pane)) ? INDENT.more : INDENT.last;
-		return [{ pane: row.pane, order, mark: row.duty ? KIND_MARK[row.duty] : `${ARROW} ${short(name)}`, indent, name: short(row.text) }, ...descendants(ps.find((p) => p.pane_id === row.pane), order, row.text, ps, now, seen)];
+		return [{ pane: row.pane, order, mark: row.duty ? KIND_MARK[row.duty] : `${ARROW} ${short(name)}`, indent, name: short(row.text) }, ...descendants(ps.find((p) => p.pane_id === row.pane), order, row.text, ps, now, seen, children)];
 	});
 }
 
@@ -75,13 +75,13 @@ export function descendants(parent: Pane | undefined, key: string, name: string,
  * Whether a subagent below a session has no pi pane to mark yet: it launched (its activity file is there) but Herdr shows no pi on its session file, as at
  * pi's trust prompt. One whose activity says it is done is not waited for, so the wait ends with it, not 10 minutes later. Reads the records `descendants` reads.
  */
-export function unplaced(parent: Pane | undefined, ps: Pane[], now: number, seen = new Set<string>(parent ? [parent.pane_id] : [])): boolean {
+export function unplaced(parent: Pane | undefined, ps: Pane[], now: number, seen = new Set<string>(parent ? [parent.pane_id] : []), children = subagentsOfAll(ps, now, MAX_KIDS, true)): boolean {
 	if (!parent) return false;
-	return subagents(parent, ps, now, MAX_KIDS).some((row) => {
+	return children(parent).some((row) => {
 		if (!row.pane) return !row.finished;
 		if (seen.has(row.pane)) return false;
 		seen.add(row.pane);
-		return unplaced(ps.find((p) => p.pane_id === row.pane), ps, now, seen);
+		return unplaced(ps.find((p) => p.pane_id === row.pane), ps, now, seen, children);
 	});
 }
 
@@ -110,10 +110,12 @@ export async function netTokens(run: HerdrRun, place: Place, role: "tower" | "ma
 	const pane = ps.find((p) => p.pane_id === place.paneId);
 	const mine: Who = { ...(role === "train" && who.code !== undefined && isCode(who.code) && isName(who.project) ? { code: who.code, project: who.project } : {}), ...(role === "main" && who.integrator ? { integrator: true } : {}), ...(role === "main" && who.duty ? { duty: who.duty } : {}), ...(role === "member" && pane && integratorTab(pane, ps) ? { integrator: true } : {}) };
 	const key = pane && orderKey(role, pane, ps, all, tabList, mine);
-	const joined = new Set(ps.filter((p) => p.tokens?.sb_role).map((p) => p.pane_id));
+	const children = subagentsOfAll(ps, now, MAX_KIDS, true);
+	// Never clear another publisher's pane: a former child may now belong to a resumer, even before it has sb tokens.
+	const joined = new Set(ps.filter((p) => p.tokens?.sb_role || p.tokens?.piha_delegated_v1 === "live").map((p) => p.pane_id));
 	const tab = tabList.find((t) => t.tab_id === pane?.tab_id)?.label || null;
 	const labels = { sb_main_tab: role === "main" ? tab : null, sb_tab: role === "member" ? tab : null, sb_member_tab: null };
-	return { own: { sb_order: key ?? null, sb_mark: markOf(role, mine), sb_indent: null, sb_name: null, sb_step: role === "train" && key && who.step ? clean(who.step) || null : null, ...labels }, kids: key ? descendants(pane, key, name, ps, now) : [], joined, waiting: Boolean(key) && unplaced(pane, ps, now) };
+	return { own: { sb_order: key ?? null, sb_mark: markOf(role, mine), sb_indent: null, sb_name: null, sb_step: role === "train" && key && who.step ? clean(who.step) || null : null, ...labels }, kids: key ? descendants(pane, key, name, ps, now, undefined, children) : [], joined, waiting: Boolean(key) && unplaced(pane, ps, now, undefined, children) };
 }
 
 /**

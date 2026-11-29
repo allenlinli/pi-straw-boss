@@ -55,12 +55,13 @@ const listings = new Map<string, { mtime: bigint; readAt: number; names: string[
  * A parent's launch scripts, kept per scripts folder so one parent with many launches cannot evict another's (review R0790-F001): the scripts read, and the
  * resumes by the child id they carry, both kept while the folder lists the same names. Only a resume's script is read to find a child; a first launch is found by its name.
  */
-interface Scripts { names: string[]; reads: Map<string, Launch & { mtimeMs: number }>; resumes?: Map<string, { script: string; launch: Launch }> }
+interface Resume { script: string; launch: Launch; started: number }
+interface Scripts { names: string[]; reads: Map<string, Launch & { mtimeMs: number }>; resumes?: Map<string, Resume> }
 const folders = new Map<string, Scripts>();
 /** How many launch scripts were read from disk: the cost tests/kinds-net.test.ts bounds for a parent with many old launches. */
 export const scriptReads = { count: 0 };
 /** What a launch script says: the child's id, its session file, the agent role of a first launch (a resume names none), whether it is a persistent specialist, and its full name. */
-interface Launch { id?: string; session?: string; persistent: boolean; agent?: string; name?: string }
+interface Launch { id?: string; session?: string; surface?: string; persistent: boolean; agent?: string; name?: string }
 const SUFFIX = /^(.*)-[0-9a-f]{1,8}-[0-9a-f]{1,8}-[0-9a-f]{1,4}$/;
 
 /** The child ids a pane's session file can belong to: `ownFile` read from the file's side, so one pass over the panes replaces a match per child and pane. */
@@ -117,7 +118,7 @@ function scriptRead(folder: Scripts, path: string): Launch | undefined {
 		const { mtimeMs } = statSync(path), cached = folder.reads.get(path);
 		if (cached?.mtimeMs === mtimeMs) return cached;
 		scriptReads.count++;
-		const text = readFileSync(path, "utf8"), read = { mtimeMs, id: text.match(/\bPI_SUBAGENT_ID='([^']+)'/)?.[1], session: text.match(/PI_SUBAGENT_SESSION='([^']+)'/)?.[1], persistent: /\bPI_SUBAGENT_PERSISTENT=1\b/.test(text), agent: text.match(/\bPI_SUBAGENT_AGENT='([^']+)'/)?.[1], name: text.match(/\bPI_SUBAGENT_NAME='((?:[^']|'\\'')+)'/)?.[1]?.replaceAll("'\\''", "'").slice(0, 120) };
+		const text = readFileSync(path, "utf8"), read = { mtimeMs, surface: /^# Surface: (\S+)$/m.exec(text)?.[1], id: text.match(/\bPI_SUBAGENT_ID='([^']+)'/)?.[1], session: text.match(/PI_SUBAGENT_SESSION='([^']+)'/)?.[1], persistent: /\bPI_SUBAGENT_PERSISTENT=1\b/.test(text), agent: text.match(/\bPI_SUBAGENT_AGENT='([^']+)'/)?.[1], name: text.match(/\bPI_SUBAGENT_NAME='((?:[^']|'\\'')+)'/)?.[1]?.replaceAll("'\\''", "'").slice(0, 120) };
 		folder.reads.set(path, read);
 		return read;
 	} catch {
@@ -168,7 +169,7 @@ export function agentOfSession(file: string | undefined): string | undefined {
 const paneOfSession = (all: Pane[], file: string | undefined) => (file ? all.find((p) => p.agent === "pi" && p.agent_session?.value === file) : undefined);
 
 /** One launch of a parent: its row, when its activity file last moved, whether it is a resume's, and which launch it is (its parent's artifacts folder and its id). */
-interface Candidate { at: number; resumed: boolean; launch: string; row: Row }
+interface Candidate { at: number; resumeAt: number; launch: string; row: Row }
 
 /** The subagents a pi session launched: live ones, plus those that finished in the last 10 minutes. The dashboard shows the first `limit`. */
 export function subagents(parent: Pane | undefined, all: Pane[], now: number, limit = MAX_CHILDREN): Row[] {
@@ -177,27 +178,30 @@ export function subagents(parent: Pane | undefined, all: Pane[], now: number, li
 
 /**
  * The subagents of every parent of one reading of Herdr, a session file shown once across them. When another parent resumes a child, the resume lives in its folder under a new id, and the original parent still holds the
- * first launch, recorded done beside a pane that runs on: `subagents` alone showed it `done` next to the resumer's running row. Of the launches of one session file the newest activity wins, a resume on a tie, as within one
- * parent (R0790-F002), and the loser goes before the parent's `limit`. Two panes on one session file hold the same launches, which do not compete. Read once, on the first call, over every pane with a session file.
+ * first launch, recorded done beside a pane that runs on: `subagents` alone showed it `done` next to the resumer's running row. Of the runs of one session file the latest resume wins, even if an earlier run touched its activity later, as within one
+ * parent (R0790-F002), and the loser goes before the parent's `limit`. Two panes on one session file hold the same launches, which do not compete. Join every pane's candidates once, when first asked about a parent with children.
  */
-export function subagentsOfAll(all: Pane[], now: number, limit = MAX_CHILDREN): (parent: Pane | undefined) => Row[] {
+export function subagentsOfAll(all: Pane[], now: number, limit = MAX_CHILDREN, displaySurfaces = false): (parent: Pane | undefined) => Row[] {
 	let kept: Map<string, Row[]> | undefined;
 	return (parent) => {
 		if (!parent?.agent_session?.value) return [];
 		if (!kept) {
-			const parents = all.filter((p) => p.agent_session?.value), per = parents.map((p) => candidates(p, all, now)), winners = winnersOf(per.flat());
+			// Token refreshes normally ask about a single main or tower. With no children of its own, it need not scan the other sessions' histories.
+			const own = candidates(parent, all, now, displaySurfaces);
+			if (!own.length) return [];
+			const parents = all.filter((p) => p.agent_session?.value), per = parents.map((p) => p === parent ? own : candidates(p, all, now, displaySurfaces)), winners = winnersOf(per.flat());
 			kept = new Map(parents.map((p, i) => [p.pane_id, shape(settle(per[i]!, winners), limit)]));
 		}
 		return kept.get(parent.pane_id) ?? subagents(parent, all, now, limit); // a parent the reading does not hold is read alone
 	};
 }
 
-/** Per session file, the launch with the newest activity (the first on a tie, a resume before a launch). */
+/** A resume's script is stamped when its new run is acquired. Activity time is only a tiebreaker, never the identity of the current run. */
 function winnersOf(cands: Candidate[]): Map<string, Candidate> {
 	const newest = new Map<string, Candidate>();
 	for (const c of cands) {
 		const held = c.row.file === undefined ? undefined : newest.get(c.row.file);
-		if (c.row.file !== undefined && (!held || c.at > held.at || (c.at === held.at && c.resumed && !held.resumed))) newest.set(c.row.file, c);
+		if (c.row.file !== undefined && (!held || c.resumeAt > held.resumeAt || (c.resumeAt === held.resumeAt && c.at > held.at))) newest.set(c.row.file, c);
 	}
 	return newest;
 }
@@ -207,28 +211,35 @@ const settle = (cands: Candidate[], winners = winnersOf(cands)) => cands.filter(
 const shape = (cands: Candidate[], limit: number): Row[] => cands.map(({ row }) => row).sort((a, b) => Number(a.mark === "done") - Number(b.mark === "done") || a.text.localeCompare(b.text)).slice(0, limit);
 
 /** Every launch of a session that a pane runs or that was active in the last 10 minutes. */
-function candidates(parent: Pane | undefined, all: Pane[], now: number): Candidate[] {
+function candidates(parent: Pane | undefined, all: Pane[], now: number, displaySurfaces = false): Candidate[] {
 	const file = parent?.agent_session?.value;
 	if (!file) return [];
 	const dir = artifacts(file), scriptDir = join(dir, "subagent-scripts"), launched = listed(scriptDir).filter((f) => f.endsWith(".sh")), steerDir = join(dir, "subagent-steers"), steered = new Set(listed(steerDir));
 	const folder = scriptsOf(scriptDir, launched), read = (f: string) => scriptRead(folder, join(scriptDir, f));
 	// A first launch's script is named `<name>-<id>.sh`; a resume's is `<name>-resume-<ts>.sh` and names a new id inside only (pi-herdr-agents launch-resume.ts), so it is found by what it carries.
 	// Only the resumes are read for that, once while the folder lists the same names.
-	const resumeOf = (id: string) => {
+	const resumeIndex = () => {
 		if (!folder.resumes) {
-			const index = new Map<string, { script: string; launch: Launch }>();
+			const index = new Map<string, Resume>();
 			let whole = true;
-			for (const f of launched) if (/-resume-[^-]*\.sh$/.test(f)) { const launch = read(f); if (launch?.id) index.has(launch.id) || index.set(launch.id, { script: f, launch }); else whole = false; }
+			for (const f of launched) {
+				const stamp = /-resume-(\d+)\.sh$/.exec(f);
+				if (!stamp) continue;
+				const launch = read(f);
+				if (!launch?.id || !launch.session) whole = false;
+				else if (!f.endsWith(`-${launch.id}.sh`)) index.set(launch.id, { script: f, launch, started: Number(stamp[1]) });
+			}
 			// A script that names no id yet is still being written (R0790-D001): the index is not kept, so the next read looks again.
 			if (whole) folder.resumes = index;
-			else return index.get(id);
+			else return index;
 		}
-		return folder.resumes.get(id);
+		return folder.resumes;
 	};
+	const resumes = resumeIndex();
 	const launchOf = (id: string) => {
 		const own = launched.find((f) => f.endsWith(`-${id}.sh`));
 		if (own) return { script: own, name: own.slice(0, -`-${id}.sh`.length), launch: read(own) };
-		const resume = resumeOf(id);
+		const resume = resumes.get(id);
 		return resume && { script: resume.script, name: resume.script.replace(/-resume-[^-]*\.sh$/, ""), launch: resume.launch };
 	};
 	// Before the child's first turn its session file holds no role yet: the first launch's script stands in, found by the id the session file's name carries (`ownFile`).
@@ -240,17 +251,28 @@ function candidates(parent: Pane | undefined, all: Pane[], now: number): Candida
 		return undefined;
 	};
 	// A child is kept when a pane runs it or it was active in the last 10 minutes; its launch script is read only then, so a parent's old launches cost a stat each.
-	const rows = listed(join(dir, "subagent-activity"))
-		.flatMap((name) => {
-			const id = name.replace(/\.json$/, ""), path = join(dir, "subagent-activity", name);
-			try {
-				const at = statSync(path).mtimeMs, pane = paneOfChild(all, id) ?? paneOfSession(all, resumeOf(id)?.launch.session);
-				return pane || now - at < RECENT_MS ? [{ id, path, at, pane, found: launchOf(id) }] : [];
-			} catch {
-				return []; // the activity file went away since the directory was listed
-			}
+	const activityDir = join(dir, "subagent-activity"), ids = new Set(listed(activityDir).map(name => name.replace(/\.json$/, "")));
+	if (!resumes.size && !ids.size) return [];
+	const surfaces = resumes.size ? new Map(all.map(p => [p.pane_id, p])) : undefined;
+	const liveResume = (launch: Launch) => {
+		const p = launch.surface ? surfaces?.get(launch.surface) : undefined;
+		return p?.agent === "pi" && (p.agent_session?.value === launch.session || (displaySurfaces && !p.agent_session?.value && p.tokens?.piha_delegated_v1 === "live")) ? p : undefined;
+	};
+	// Display tokens can precede session detection. Control and transcript readers still require Herdr's session path; a label or a marker cannot grant access.
+	for (const [id, { launch, started }] of resumes) if (!ids.has(id) && (liveResume(launch) || (displaySurfaces && now - started < RECENT_MS))) ids.add(id);
+	const rows = [...ids]
+		.flatMap(id => {
+			const path = join(activityDir, `${id}.json`), resume = resumes.get(id), launch = resume?.launch;
+			const matched = launch?.surface ? liveResume(launch) : paneOfChild(all, id) ?? paneOfSession(all, launch?.session);
+			let at: number;
+			try { at = statSync(path).mtimeMs; } catch { if (!resume) return []; at = resume.started; }
+			if (!matched && now - at >= RECENT_MS) return []; // avoid reading old launches
+			const found = launchOf(id), surface = found?.launch?.surface;
+			// The old transcript's filename still names A's run. Its launch script did not acquire B's pane.
+			const pane = surface && matched?.tokens?.piha_delegated_v1 === "live" && matched.pane_id !== surface ? undefined : matched;
+			return pane || now - at < RECENT_MS ? [{ id, path, at, pane, found, resumeAt: resume?.started ?? -1 }] : [];
 		})
-		.map(({ id, path, at, found, pane }) => {
+		.map(({ id, path, at, found, pane, resumeAt }) => {
 			const activity = readJson(path), launch = found?.launch;
 			// A child whose pane is gone, or back at a shell prompt, has finished.
 			const live: Mark = pane?.agent === "pi" ? markOf(pane.agent_status) : "done";
@@ -262,7 +284,7 @@ function candidates(parent: Pane | undefined, all: Pane[], now: number): Candida
 			const stamp = steered.has(`${id}.json`) && readJson(join(steerDir, `${id}.json`))?.at, lastSteer = typeof stamp === "number" && Number.isFinite(new Date(stamp).getTime()) ? new Date(stamp).toISOString() : undefined;
 			const doing = activity.toolActive ? String(activity.toolName) : String(activity.phase ?? "");
 			const ended = pane?.agent !== "pi" || recordedDone, duty = dutyOfAgent(agentOfSession(file) ?? launch?.agent ?? firstLaunchAgent(file));
-			return { at, resumed: found?.script.includes("-resume-") ?? false, launch: `${dir}/${id}`, row: { group: "net" as const, depth: 2, mark, text: name, ...(launch?.name && launch.name !== name ? { alias: launch.name } : {}), kind: "subagent", ...(duty ? { duty } : {}), workspace: pane?.workspace_id, id, file, pane: pane?.agent === "pi" ? pane.pane_id : undefined, ...(typeof lastSteer === "string" && { steeredAt: lastSteer }), ...(ended && { ended }), ...(recordedDone && { finished: true }), note: { working: doing, waiting: "waiting on a question", done: "finished" }[mark as "working"] } };
+			return { at, resumeAt, launch: `${dir}/${id}`, row: { group: "net" as const, depth: 2, mark, text: name, ...(launch?.name && launch.name !== name ? { alias: launch.name } : {}), kind: "subagent", ...(duty ? { duty } : {}), workspace: pane?.workspace_id, id, file, pane: pane?.agent === "pi" ? pane.pane_id : undefined, ...(typeof lastSteer === "string" && { steeredAt: lastSteer }), ...(ended && { ended }), ...(recordedDone && { finished: true }), note: { working: doing, waiting: "waiting on a question", done: "finished" }[mark as "working"] } };
 		});
 	return rows;
 }

@@ -126,7 +126,11 @@ export function createPresence(kit: Kit, mainDuty: MainDuty) {
 		async clear({ keepTrain = false }: { keepTrain?: boolean } = {}) {
 			written = undefined;
 			await report(run, "pane", s.at.paneId, { ...(keepTrain ? {} : { sb_role: null, sb_opened_by: null, sb_train: null, sb_duty: null }), sb_order: null, sb_mark: null, sb_indent: null, sb_name: null, sb_step: null, sb_tab: null, sb_main_tab: null, sb_member_tab: null }).catch(() => {});
-			await clearOrder(run, [...s.kids]);
+			if (s.kids.size) {
+				// A shutdown, like a refresh, must not undo a newer parent's marks. If Herdr cannot answer, let the tokens expire.
+				const net = await netTokens(run, s.at, role() ?? "member", s.ownName ?? "", Date.now(), world).catch(() => undefined);
+				if (net) await clearOrder(run, [...s.kids].filter(id => !net.joined.has(id) || net.kids.some(k => k.pane === id)));
+			}
 		},
 	};
 }

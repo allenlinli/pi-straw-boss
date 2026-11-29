@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { writeEntry } from "../src/board.ts";
-import { readBoard } from "../src/boardread.ts";
+import { liveMains, readBoard } from "../src/boardread.ts";
 import type { Pane, Session } from "../src/herdr.ts";
 import { agentOfSession, scriptReads, subagents, subagentsOfAll } from "../src/netdata.ts";
+import { descendants, INDENT, markKids, netTokens } from "../src/order.ts";
 import { World } from "./fakes.ts";
 
 // docs/specs/2026-11-09-agent-kinds.md §8, Phase 2 "The role read": a child records its role in its session file at its first turn, and the net links a resumed child (new id, a
@@ -15,6 +16,7 @@ import { World } from "./fakes.ts";
 const scratch = mkdtempSync(join(tmpdir(), "psb-kinds-net-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const sessions = join(scratch, "sessions");
+mkdirSync(sessions);
 const pane = (id: string, extra: Partial<Pane> = {}): Pane => ({ pane_id: id, tab_id: "wA:t1", workspace_id: "wA", agent: "pi", ...extra });
 const kidFile = (id: string) => join(sessions, `2026-11-13T00-00-01-000Z_${id}-1a2b3c4d-5e6f7a8b-9c0d.jsonl`);
 const header = (id: string) => JSON.stringify({ type: "session", version: 3, id, timestamp: "2026-11-13T00:00:01.000Z", cwd: "/x" });
@@ -215,7 +217,7 @@ function resumedAcross(tag: string, at: { first: number; second: number }) {
 }
 const ofFile = (rows: ReturnType<typeof subagents>, file: string) => rows.filter((r) => r.file === file);
 
-test("a session file resumed by another parent shows once across parents: the launch with the newest activity wins, and the old parent no longer shows it as done", () => {
+test("a session file resumed by another parent shows once across parents: the old parent no longer shows it as done", () => {
 	const { file, first, second, all } = resumedAcross("xp1", { first: 300, second: 5 });
 	const now = Date.now();
 	// Alone, each parent still sees its own launch: the original shows it ended (recorded done beside a pane that runs on), the resumer shows it working.
@@ -226,13 +228,64 @@ test("a session file resumed by another parent shows once across parents: the la
 	assert.deepEqual(ofFile(kids(second), file).map((r) => [r.id, r.mark, r.text, r.duty]), [["xp1r", "working", "fix", "worker"]]);
 });
 
-test("across parents the newer activity wins whichever parent it is, and on a tie the resume", () => {
+test("the resume owns the file even if the original run's activity was touched later or at the same time", () => {
 	const older = resumedAcross("xp2", { first: 5, second: 300 }), now = Date.now();
 	const kids = subagentsOfAll(older.all, now);
-	assert.deepEqual(ofFile(kids(older.first), older.file).map((r) => r.id), ["xp2o"], "the original's launch is the newest: the resumer's older launch is the one hidden");
-	assert.deepEqual(ofFile(kids(older.second), older.file), []);
+	assert.deepEqual(ofFile(kids(older.first), older.file), []);
+	assert.deepEqual(ofFile(kids(older.second), older.file).map(r => r.id), ["xp2r"]);
 	const tie = resumedAcross("xp3", { first: 60, second: 60 }), kidsTie = subagentsOfAll(tie.all, now);
 	assert.deepEqual([ofFile(kidsTie(tie.first), tie.file).length, ofFile(kidsTie(tie.second), tie.file).map((r) => r.id)], [0, ["xp3r"]], "a tie goes to the resume");
+});
+
+for (const same of [false, true]) test(`a ${same ? "same" : "cross"}-main resume publishes only the new run's pane under the resumer`, async () => {
+	const tag = same ? "same" : "cross", file = kidFile(tag), old = pane("wA:old", { agent_session: { value: file } });
+	const origin = { id: tag, scriptName: `first-${tag}.sh`, session: file, name: "first", phase: "done" };
+	const a = artifacts(`${tag}A`, [origin]);
+	const b = artifacts(same ? `${tag}A` : `${tag}B`, [...(same ? [origin] : []), { id: `${tag}new`, scriptName: "next-resume-2000.sh", session: file, name: "next" }]);
+	const live = { ...old, pane_id: "wA:new", agent_status: "working", tokens: { piha_delegated_v1: "live" } };
+	const ps = [...(same ? [] : [a]), b, live];
+	// A late activity write by the old run cannot reclaim its transcript from the new one.
+	const late = Date.now() / 1000 + 5;
+	utimesSync(join(sessions, "artifacts", `${tag}A`, "subagent-activity", `${tag}.json`), late, late);
+	const now = Date.now(), kids = subagentsOfAll(ps, now);
+	assert.deepEqual(kids(b).map(r => [r.id, r.mark]), [[`${tag}new`, "working"]]);
+	if (!same) assert.deepEqual(descendants(a, "A", "A", ps, now), []);
+	assert.deepEqual(descendants(b, "B", "B", ps, now).map(k => [k.pane, k.order, k.name, k.indent]), [[live.pane_id, "B.000", "next", INDENT.last]]);
+});
+
+test("the board takes the resumer's steer and commanding state, not the old run's", () => {
+	const { first, second, all } = resumedAcross("board", { first: 10, second: 5 });
+	const ps = [first, second].map((p, i) => ({ ...p, tokens: { sb_role: "main" }, tab_id: `wA:t${i}` }));
+	const members = ps.map((p, i) => ({ id: `board${i}`, name: `main${i}`, status: "idle", herdrLocation: { status: "current", paneId: p.pane_id, workspace: { id: "wA", label: "Alpha" }, tab: { id: p.tab_id, label: p.tab_id } } }) as Session);
+	const steers = join(sessions, "artifacts", "boarda", "subagent-steers");
+	mkdirSync(steers);
+	writeFileSync(join(steers, "boardo.json"), JSON.stringify({ at: 123 }));
+	const mains = liveMains({ sessions: members, ps: [...ps, all[2]!] }, Date.now(), s => s);
+	assert.deepEqual(mains.map(m => [m.name, m.commanding, m.steers]), [["main0", false, []], ["main1", true, []]]);
+});
+
+test("a delegated resume pane without sb tokens or session metadata gets its resumer's labels, which the old main cannot clear", async () => {
+	const { file, first, second, all } = resumedAcross("labels", { first: 15, second: 1 });
+	const live = all[2]!;
+	delete live.agent_session;
+	live.tokens = { piha_delegated_v1: "live" };
+	const script = join(sessions, "artifacts", "labelsb", "subagent-scripts", "fix-resume-1731456000100.sh");
+	writeFileSync(script, `# Surface: ${live.pane_id}\n${readFileSync(script, "utf8")}`);
+	const reports: string[][] = [], run = async (args: string[]) => { reports.push(args); return ""; };
+	const world = async () => ({ panes: all, workspaces: [{ workspace_id: "wA", label: "workspace" }], tabs: [{ tab_id: "wA:t1", workspace_id: "wA" }] });
+	const net = (p: Pane) => netTokens(run, { workspaceId: "wA", tabId: p.tab_id, paneId: p.pane_id }, "main", p.pane_id, Date.now(), world);
+	const b = await net(second);
+	assert.equal(subagentsOfAll(all, Date.now())(second)[0]?.pane, undefined, "display-only evidence cannot enable a control");
+	await markKids(run, b.kids, new Set(), b.joined);
+	assert.ok(reports.some(args => args.includes(`sb_order=${b.own.sb_order}.000`) && args.includes("sb_name=fix") && args.includes(`sb_indent=${INDENT.last}`)));
+	const a = await net(first);
+	reports.length = 0;
+	await markKids(run, a.kids, new Set([live.pane_id]), a.joined);
+	assert.deepEqual(reports, []);
+	rmSync(join(sessions, "artifacts", "labelsb", "subagent-activity", "labelsr.json"));
+	assert.deepEqual((await net(second)).kids, b.kids, "a new pane can precede its child's first activity write");
+	live.agent_session = { value: `${file}.other` };
+	assert.deepEqual((await net(second)).kids, [], "the script cannot claim a pane with a different session");
 });
 
 test("two panes of one parent's session file show its children twice, as before: only different launches of one session file compete", () => {

@@ -3,7 +3,7 @@ import { allyLabel } from "./boardauto.ts";
 import { clean, forAllies, joinLocal, type LiveMain, purge, readEntries } from "./board.ts";
 import { capDir, capSection, readDevice, rowCap } from "./capacity.ts";
 import { holdSections } from "./hold.ts";
-import { commanding, sessionMark, subagents } from "./netdata.ts";
+import { commanding, sessionMark, subagentsOfAll } from "./netdata.ts";
 import type { Pane, Session } from "./herdr.ts";
 import { inside } from "./link/routing.ts";
 import type { Link } from "./link/runtime.ts";
@@ -27,8 +27,9 @@ export interface BoardReadInput {
 
 /** The live mains and trains of the net as the join needs them; `label` cleans (or scrubs) the texts the net holds. */
 export function liveMains(net: BoardReadInput["net"], now: number, label: (text: string) => string): LiveMain[] {
+	const children = subagentsOfAll(net.ps, now);
 	return netMembers(net.sessions, net.ps).filter((m) => m.role === "main" || m.role === "train").map((m): LiveMain => {
-		const pane = net.ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), subs = subagents(pane, net.ps, now);
+		const pane = net.ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), subs = children(pane);
 		return { session: m.s.id, steers: subs.flatMap(s => s.steeredAt ? [{ name: label(s.text), at: s.steeredAt }] : []), ...(m.role === "train" ? { role: "train" as const } : {}), name: label(nameOf(m.s)), workspaceId: m.workspace.id, workspace: label(m.workspace.label), tab: label(m.tab.label), state: sessionMark(m.s, pane), commanding: commanding(sessionMark(m.s, pane), subs.map((r) => r.mark)) === "commanding", ...(m.duty ? { duty: m.duty } : {}), ...(pane?.agent_status === "working" ? { paneWorking: true } : {}), ...(pane?.cwd ? { cwd: pane.cwd } : {}) };
 	});
 }

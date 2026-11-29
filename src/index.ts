@@ -94,10 +94,10 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell };
 		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), auto.attach()); // a child records its role for the net (childkind.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
-		registerDeliverySeen(pi); // a second delivery of a tower's send reads as one line, not as the message again (deliveryseen.ts)
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it
 		const roles = createRoles(kit);
 		registerTrainSigns(kit, roles); // first of the session_start handlers: the sign of a train is held before any of them awaits
+		registerDeliverySeen(pi); // after the train's sign: a second delivery of a tower's send reads as one line, not as the message again (deliveryseen.ts)
 		auto.attach(); // the follow of auto.json and its transition come after it
 		const doctor = registerDoctor(pi, doctorDeps); // after the train's sign, which no session_start handler may come before
 		const mainDuty = createMainDuty(kit), link = createLink(kit), briefing = createBriefing(kit, mainDuty), look = cfg.server ? createServerLook(kit, cfg.server) : undefined, runMode = createRunMode(kit, look, cfg.runSide, link), reach = createReach(kit, look), election = createElection(kit), presence = createPresence(kit, mainDuty), digest = createDigest(run, now);

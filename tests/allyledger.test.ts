@@ -71,3 +71,13 @@ test("MIDRUN4-F001 (I5): the thread shows no row of a message the gate dropped, 
 	assert.equal(readDelivery(w.slot, "wA", "settled"), undefined, "a settle goes once the inbox no longer lists it");
 	assert.deepEqual(shown(), ["in:settled", "in:mine", "in:never", "out:lowered"], "the dropped row is kept, so its message stays hidden");
 });
+
+test("MIDRUN6 (I5): the pick of the ledger's items is handed a message's id and device, never what it says: only the gate's answer carries the text", () => {
+	const w = world();
+	w.inbox.push(item("x1"));
+	const seen: unknown[] = [];
+	assert.deepEqual(w.ledger.items("wA", "sb-tower-wa", (i) => (seen.push(i), true)).map((i) => i.text), ["message x1"]);
+	assert.deepEqual(seen, [{ id: "x1", device: "d1" }]);
+	// @ts-expect-error the pick's message has no text to read
+	w.ledger.items("wA", "sb-tower-wa", (i) => i.text === "");
+});

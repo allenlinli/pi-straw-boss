@@ -13,6 +13,8 @@ import { ensureDir, safe, towerDir, writeDurable } from "./towerstore.ts";
 
 /** The link inbox and a device's thread as the holder lists them, unfiltered: allyport.ts makes them from the holder, and seals them at once. */
 export interface RawInbox { waiting(identity: string): AllyItem[]; thread(device: string): ThreadRow[] }
+/** What a reader of the ledger's `items` picks a message by: which it is and whose, nothing it says. */
+export type Picked = Pick<AllyItem, "id" | "device">;
 /** A raw inbox, sealed: nothing on it can be read or called. */
 export interface AllyInbox { readonly sealed: "ally inbox" }
 const unsealed = new WeakMap<AllyInbox, RawInbox>(), NONE: RawInbox = { waiting: () => [], thread: () => [] };
@@ -91,8 +93,11 @@ export function createAllyLedger(d: AllyLedgerDeps) {
 	const admit = (ws: string, identity: string, items: AllyItem[], run?: string) => items.filter((i) => !kept(ws, i.id, run) && deliverable(ws, identity, i, run));
 	return {
 		lowered, handBack, kept, deliverable, visible, admit,
-		/** The reads of the sealed inbox, each behind the gate: the messages for `identity` that `pick` names and run `run` may be given (`admit`); the ids it lists, no text; the device's thread as `run` may see it (`visible`). */
-		items: (ws: string, identity: string, pick: (i: AllyItem) => boolean, run?: string) => admit(ws, identity, raw().waiting(identity).filter(pick), run),
+		/**
+		 * The reads of the sealed inbox, each behind the gate: the messages for `identity` that `pick` names and run `run` may be given (`admit`), `pick` handed each one's id and device alone, so nothing it says leaves before the gate
+		 * decided (MIDRUN6); the ids it lists, no text; the device's thread as `run` may see it (`visible`).
+		 */
+		items: (ws: string, identity: string, pick: (i: Picked) => boolean, run?: string) => admit(ws, identity, raw().waiting(identity).filter((i) => pick({ id: i.id, device: i.device })), run),
 		listed: (identity: string): string[] => raw().waiting(identity).map((x) => x.id),
 		thread: (ws: string, device: string, run?: string) => visible(ws, device, raw().thread(device), run),
 		/** The run took the message into its session: the row says so, with the level its sender stands at now, before the run is told. */

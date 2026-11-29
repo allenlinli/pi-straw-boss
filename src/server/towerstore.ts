@@ -305,7 +305,7 @@ export function purgeAll(slot: Slot): number {
 		names = readdirSync(towersDir(slot));
 	} catch { /* none */ }
 	for (const dir of [...names.map((name) => join(towersDir(slot), name)), headDir(slot)]) {
-		for (const entry of ["queue", "runs", SERVICE, OPENED, "notes.jsonl", "expects.json", "timer.json", "seen.jsonl", "forwards.json", TOLD, ...ALLY_FILES]) {
+		for (const entry of ["queue", "runs", SERVICE, OPENED, "notes.jsonl", "expects.json", "timer.json", "seen.jsonl", "deliveries", TOLD, ...ALLY_FILES]) {
 			const path = join(dir, entry), stat = statSync(path, { throwIfNoEntry: false });
 			if (!stat) continue;
 			gone += stat.isDirectory() ? countFiles(path) : 1;

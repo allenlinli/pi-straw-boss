@@ -12,6 +12,7 @@ import { waitPastTrust } from "../trust/wait.ts";
 import type { MemorySummary, TowerView } from "../net.ts";
 import { type BossPointer, type ConversationInfo, readPointer, resumable, sessionsRoot, underRoot, writePointer } from "./bossconv.ts";
 import { herdrCode } from "./herdrcode.ts";
+import { createAllyLedger, lower, readDelivery } from "./allyledger.ts";
 import { createRunProcs } from "./runprocs.ts";
 import { allyPaneGate, proofGate } from "./typegate.ts";
 import { nestedShells, programName, programProcs } from "./standing.ts";
@@ -86,9 +87,6 @@ export const runsStopMs = (platform: NodeJS.Platform = process.platform) => runT
 const LOOP_MAX = 3;
 /** How many programs a "pane is busy" notice names; the rest is counted. */
 const NAMED_MAX = 3;
-const LEVELS = ["reply", "forward", "dispatch"];
-/** The lower of two trust levels (an unknown one counts as `reply`). */
-const lower = (a: string, b: string) => LEVELS[Math.min(Math.max(LEVELS.indexOf(a), 0), Math.max(LEVELS.indexOf(b), 0))]!;
 /** The most messages an ally run is given at its start; the rest wait for the next run. */
 const ALLY_BATCH = 5;
 /** How long after the boss wrote at the tower prompt the run it woke still counts as the one they are in (a run waits for a free slot, a settings check, and its claim). */
@@ -309,9 +307,6 @@ interface Active {
 }
 interface Svc {
 	ref: ServiceRef;
-	/** Messages of the link inbox an ally run settled (its record says so) that the server has still to hand back: no ally run is given one (MIDRUN-F004); and the ones an ended ally run holds for a call under way. */
-	allySettled?: Set<string>;
-	allyHeld?: Set<string>;
 	state: ServiceState;
 	run?: Active;
 	wake?: ReturnType<typeof setTimeout>;
@@ -436,8 +431,6 @@ export function createRuns(o: RunsOptions) {
 	/** The `forward` confirms an ally run waits for: dialog id → run id, and for a headless run the call it is for (the Allow the device's yes gives, allows.ts `noteRun`). */
 	const confirms = new Map<string, string>(), confirmCalls = new Map<string, { toolCallId: string; tool: string; args: unknown }>();
 	let slots = 0, pendingTakeovers = 0, herdrLostAt: number | undefined, watcher: ReturnType<typeof setInterval> | undefined, stopped = false;
-	/** The messages handed back to the holder as taken, and when: the holder drops its inbox file under a lock, and a message it still lists for a moment is not given to another run (A6). */
-	const handedBack = new Map<string, number>();
 	/** Runs that ended with tool calls under way, by id, until those calls answer: what they settle is still kept on the run's record (`acted`). */
 	const heldRuns = new Map<string, Active>();
 	/** Panes that held a live run when Herdr went away, with when a resumed pi there stops being the old run. */
@@ -758,55 +751,20 @@ export function createRuns(o: RunsOptions) {
 		svc.allyWake.unref();
 	};
 	const heldDevice = (svc: Svc, device: string) => (svc.allyCrashes.get(device) ?? []).filter((x) => x > now() - t.loop).length >= LOOP_MAX;
-	/** The devices with messages waiting that have no ally run and are not held by a crash loop, oldest message first. */
+	/**
+	 * The devices with messages waiting that have no ally run and are not held by a crash loop, oldest message first. The look sweeps the delivery ledger first (allyledger.ts): what a run settled is told to the holder again where it
+	 * still lists it, and a message that came back is offered only through the trust gate, so a downgrade after a run's end drops it here (docs/specs/2026-11-29-tower-delivery.md, (c)).
+	 */
 	const devicesWaiting = (svc: Svc): { device: string; items: AllyItem[] }[] => {
-		const groups = new Map<string, AllyItem[]>();
-		for (const [id, at] of handedBack) if (now() - at > t.loop) handedBack.delete(id);
-		reconcileAllies(svc);
-		for (const item of dropLowered(svc, (o.ally?.waiting(svc.ref.record().id) ?? []).filter((x) => !kept(svc, x.id)))) groups.set(item.device, [...(groups.get(item.device) ?? []), item]);
+		const groups = new Map<string, AllyItem[]>(), ws = svc.ref.workspace, identity = svc.ref.record().id;
+		ledger.sweep(ws, identity);
+		for (const item of ledger.admit(ws, identity, o.ally?.waiting(identity) ?? [])) groups.set(item.device, [...(groups.get(item.device) ?? []), item]);
 		return [...groups].filter(([device]) => !svc.allies.has(device) && !heldDevice(svc, device)).map(([device, items]) => ({ device, items }));
 	};
-	/** A message no ally run is given: handed back, settled by a run of the last server and not handed back yet, or held by an ended run's call under way. */
-	const kept = (svc: Svc, id: string) => handedBack.has(id) || svc.allySettled?.has(id) === true || svc.allyHeld?.has(id) === true;
-	/** Hands back the messages the last server's ally runs settled that the inbox still lists, one call at a time each; one that fails is tried again at the next look at the inbox. It is kept from every ally run till then. */
-	const reconciling = new Set<string>();
-	const reconcileAllies = (svc: Svc) => {
-		const owed = svc.allySettled, identity = svc.ref.record().id;
-		if (!owed?.size || !o.ally) return;
-		const listed = new Set(o.ally.waiting(identity).map((x) => x.id));
-		for (const id of owed) {
-			if (!listed.has(id) || reconciling.has(id) || handedBack.has(id)) continue;
-			reconciling.add(id);
-			void handBack(id, identity).then(() => log.line("ally-reconciled", { workspace: svc.ref.workspace, id }), (cause: Error) => error("ally-reconcile", `${id}: ${cause.message}`)).finally(() => reconciling.delete(id));
-		}
-	};
-	/** Tells the holder a message is taken, and remembers it: no run is begun for it again, whatever the holder still lists. */
-	const handBack = async (id: string, identity: string) => {
-		await o.ally?.taken(id, identity);
-		handedBack.set(id, now());
-		lastStamps.delete(id);
-	};
-	/** The team and level each message was last handed to an ally run under (`taken`; a restart reads them off the run records, `attach`): it reaches a later run only while its sender stands there or higher (MIDRUN-F001). */
-	const lastStamps = new Map<string, { team: string; level: string }>();
-	/** Whether a message handed over under `stamp` would now reach a run at a lower trust: its sender left that team, fell below that level, or the holder cannot tell. */
-	const lowerNow = (device: string | undefined, stamp: { team: string; level: string }) => {
-		const current = device && o.ally?.known?.(stamp.team) !== false ? o.ally?.standing(device, stamp.team) : undefined;
-		return !current || lower(stamp.level, current.level) !== stamp.level;
-	};
-	/**
-	 * The messages that may go to a run now, where each is handed over: one a run took before under a level its sender has fallen below since is dropped (handed back, as the end of that run would have dropped it), at the
-	 * inbox's look that begins a run and at the poll that gives it out, so a downgrade between a run's end and the next delivery reaches no run either.
-	 */
-	const dropping = new Set<string>();
-	const dropLowered = (svc: Svc, items: AllyItem[]): AllyItem[] => items.filter((item) => {
-		const stamp = lastStamps.get(item.id);
-		if (!stamp || !lowerNow(item.device, stamp)) return true;
-		if (!dropping.has(item.id) && !handedBack.has(item.id)) {
-			dropping.add(item.id);
-			void handBack(item.id, svc.ref.record().id).then(() => log.line("ally-dropped", { workspace: svc.ref.workspace, device: item.device, why: "below the level it was handed over under", n: 1 }), (cause: Error) => error("ally-drop", `${item.id}: ${cause.message}`)).finally(() => dropping.delete(item.id));
-		}
-		return false;
-	});
+	/** A message no ally run is given: settled and still listed, or offered to a run (one that ended holds it for a call under way). */
+	const kept = (svc: Svc, id: string) => ledger.kept(svc.ref.workspace, id);
+	/** The message leaves the inbox; `dropped` when no run settled it (a downgrade, a sender that left, two returns). */
+	const handBack = (svc: Svc, id: string, dropped = false) => ledger.handBack(svc.ref.workspace, svc.ref.record().id, id, {}, dropped);
 	const beginAllies = async (svc: Svc) => {
 		for (const { device, items } of devicesWaiting(svc)) {
 			if (stopped || !o.enabled() || svc.refusedAt !== undefined && now() - svc.refusedAt < t.refuse) return;
@@ -821,7 +779,7 @@ export function createRuns(o: RunsOptions) {
 		const standing = o.ally!.standing(device, first.team);
 		if (!standing) {
 			// The sender left the roster (or the team): its messages are dropped, as a tower of the previous build drops them.
-			for (const item of waiting) await handBack(item.id, identity).catch(() => {});
+			for (const item of waiting) await handBack(svc, item.id, true).catch(() => {});
 			log.line("ally-dropped", { workspace: svc.ref.workspace, device, why: "not a member", n: waiting.length });
 			return;
 		}
@@ -926,6 +884,8 @@ export function createRuns(o: RunsOptions) {
 	/** A Herdr agent name is lowercase, up to 32 characters, and unique per run. */
 	const agentName = (s: Slot, workspace: string, id: string, prefix = "tower") => `${prefix}-${s.primary ? "" : `${s.slot8}-`}${workspace.toLowerCase().replace(/[^a-z0-9_-]/g, "")}-${id.slice(0, 8)}`.slice(0, 32).replace(/[-_]+$/, "");
 	const { paneInfo, foreground, scanBelow, pidsOf, procOf, piByName, resolve, wrapperOf, reap } = createRunProcs({ run: o.run, procs, sleep: o.sleep, now, alive, startOf, startedLater, remember: !o.startOf, kill, log });
+	/** The delivery ledger of the link inbox's messages and its trust gate (allyledger.ts). */
+	const ledger = createAllyLedger({ slot, ...(o.ally ? { ally: o.ally } : {}), now, log, error: (code, text) => error(code, text) });
 
 	// --- the end of a run ---------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -1012,7 +972,6 @@ export function createRuns(o: RunsOptions) {
 		const settle = () => (ally ? allyEnd(a, outcome, failed, keepTaken) : localEnd(a, outcome, failed, keepTaken));
 		const hold = () => {
 			(a.heldAt = now()), (a.settle = settle), heldRuns.set(a.rec.id, a), ensureWatcher(); // the watch parks what waits too long (`graceOut`)
-			if (ally) for (const id of a.rec.events) (svc.allyHeld ??= new Set()).add(id);
 			log.line("run-held", { workspace: ws, run: a.rec.id, calls: a.calls ?? 0 });
 		};
 		if (ally) await closeAllyPane(a, outcome).then(() => (a.calls ? hold() : settle())).finally(() => void (a.rec.device && svc.allies.get(a.rec.device) === a && svc.allies.delete(a.rec.device)));
@@ -1097,38 +1056,29 @@ export function createRuns(o: RunsOptions) {
 		await markAllies(svc);
 	}
 	/**
-	 * The end of an ally run's messages. One the run settled (a call said so, or its accepted tower_done covers it) leaves the inbox whatever the end, and so do the messages of a sender whose run was ended for leaving the team or losing
-	 * `dispatch`. One the run ended without acting on (a quit) stays for the next run, as after a crash (the lost slip of 2026-11-29), only while its sender stands in the team at the level it was handed over under (`stamps`): one
-	 * whose sender left or fell below that level goes, as every quit's did before (MIDRUN-F001). Two runs that ended with a message unsettled drop it. With `grace`, a call was still under way after `callGrace`: every message goes.
+	 * The end of an ally run's messages, written to the delivery ledger (allyledger.ts). One the run settled (a call said so, or its accepted tower_done covers it) leaves the inbox whatever the end, and so do the messages of a sender whose
+	 * run was ended for leaving the team or losing `dispatch`. One the run ended without settling (a quit) is returned for the next run, as after a crash, only while its sender stands in the team at the level it was handed over
+	 * under (the trust gate, which the next delivery applies again); one whose sender left or fell below that level goes, as every quit's did before. Two ends that returned it drop it, a restart included. With `grace`, a call
+	 * was still under way after `callGrace`: every message goes.
 	 */
-	const poison = new Map<string, number>();
 	async function allyEnd(a: Active, outcome: Outcome, failed: boolean, keepTaken: boolean, grace = false) {
-		const svc = a.svc, identity = svc.ref.record().id, settled = settledOf(a.rec), minutes = Math.round(t.callGrace / 60_000);
+		const svc = a.svc, ws = svc.ref.workspace, settled = settledOf(a.rec), minutes = Math.round(t.callGrace / 60_000);
 		for (const id of a.rec.events) {
 			try {
-				if (settled.has(id) || a.revoked || (!failed && outcome !== "herdr-restart" && !keepTaken && lowered(a, id))) {
-					await handBack(id, identity);
-					poison.delete(id);
-				} else if (grace) {
-					await handBack(id, identity);
-					poison.delete(id);
+				if (settled.has(id) || a.revoked || (!failed && outcome !== "herdr-restart" && !keepTaken && lowered(a, id))) await handBack(svc, id, !settled.has(id));
+				else if (grace) {
+					await handBack(svc, id, true);
 					noticeOf(svc, { id: `parked-${id}`, level: "warning", kind: "late", text: `A message from ${a.rec.device ?? "a device"} was dropped: a tool call of the ally run that took it had not finished after ${minutes} minute${minutes === 1 ? "" : "s"}` });
-				} else if (outcome === "herdr-restart" || keepTaken) continue;
-				else {
-					const n = (poison.get(id) ?? 0) + 1;
-					poison.set(id, n);
-					if (n >= 2) {
-						await handBack(id, identity);
-						poison.delete(id);
-						noticeOf(svc, { id: `parked-${id}`, level: "warning", kind: "late", text: `A message from ${a.rec.device ?? "a device"} was dropped after two ally runs ${failed ? "crashed with it" : "ended without acting on it"}` });
-					}
+				} else if (outcome === "herdr-restart" || keepTaken) ledger.returned(ws, id, false);
+				else if (ledger.returned(ws, id, true) >= 2) {
+					await handBack(svc, id, true);
+					noticeOf(svc, { id: `parked-${id}`, level: "warning", kind: "late", text: `A message from ${a.rec.device ?? "a device"} was dropped after two ally runs ${failed ? "crashed with it" : "ended without acting on it"}` });
 				}
 			} catch (cause) { error("run-events", (cause as Error).message); }
-			svc.allyHeld?.delete(id);
 		}
 	}
 	/** Whether an ally run's message would reach the next run at a lower trust than it was handed over under: its sender left the team, fell below that level, or the holder cannot tell. */
-	const lowered = (a: Active, id: string) => lowerNow(a.rec.device, a.rec.stamps?.[id] ?? { team: a.rec.team ?? "", level: a.rec.level ?? "reply" });
+	const lowered = (a: Active, id: string) => ledger.lowered(a.rec.device, readDelivery(slot, a.svc.ref.workspace, id) ?? { team: a.rec.team ?? "", level: a.rec.level ?? "reply" });
 	/** A call of a run that ended is still under way after `callGrace`: what it may settle is parked (a local run's) or dropped (an ally run's), and a late answer still keeps what it settled on the run's record. */
 	const graceOut = (a: Active) => {
 		a.graced = true;
@@ -1438,13 +1388,16 @@ export function createRuns(o: RunsOptions) {
 	// --- the run's requests -------------------------------------------------------------------------------------------------------------------------------------------
 
 	const of = (token: unknown): Active | undefined => (typeof token === "string" ? byToken.get(token) : undefined);
-	/** The messages an ally run was given at its start that it has not taken yet, oldest first (read from the inbox each time, so a server restart loses none). */
+	/**
+	 * The messages an ally run was given at its start that it has not taken yet (`all`: and the ones it took), oldest first, read from the inbox each time, so a server restart loses none. This is the one read of their content for a run
+	 * (its brief, its poll, its tools, its asks), so each passes the trust gate here (docs/specs/2026-11-29-tower-delivery.md, (c)): one a run took before under a level its sender has fallen below since is dropped, never shown.
+	 */
 	const itemsOf = (a: Active, all = false): AllyItem[] => {
-		const given = new Set(a.rec.admitted ?? []), took = new Set(a.rec.events);
-		return (o.ally?.waiting(a.svc.ref.record().id) ?? []).filter((i) => i.device === a.rec.device && given.has(i.id) && (all || !took.has(i.id)));
+		const given = new Set(a.rec.admitted ?? []), took = new Set(a.rec.events), identity = a.svc.ref.record().id;
+		return ledger.admit(a.svc.ref.workspace, identity, (o.ally?.waiting(identity) ?? []).filter((i) => i.device === a.rec.device && given.has(i.id) && (all || !took.has(i.id))), a.rec.id);
 	};
 	/** The events of an ally run, as the poll offers them: `link` events whose text the tower service wrote, with the sender's verified header. */
-	const allyEvents = (a: Active): QueuedEvent[] => dropLowered(a.svc, itemsOf(a)).map((i, n) => ({ id: i.id, seq: n, kind: "link" as const, from: { id: i.device, name: i.label }, text: o.ally ? allyText(a, i) : "", at: iso(i.at) }));
+	const allyEvents = (a: Active): QueuedEvent[] => itemsOf(a).map((i, n) => ({ id: i.id, seq: n, kind: "link" as const, from: { id: i.device, name: i.label }, text: o.ally ? allyText(a, i) : "", at: iso(i.at) }));
 	/** The line an ally run reads for a message: the verified header (device, team, the ask it carries) and the peer's text. */
 	const allyText = (a: Active, i: AllyItem): string => a.svc.ref.allyLine(i);
 	const unknown = { ok: false as const, error: "unknown_token" };
@@ -1505,9 +1458,8 @@ export function createRuns(o: RunsOptions) {
 		if (a.rec.kind === "local") (updateEvent(slot, a.rec.workspace, { ...event, taken: { run: a.rec.id, at: iso(now()) } }), noteEvent(slot, now(), a.rec.workspace, event, "read"));
 		a.offered.delete(event.id);
 		a.rec.events.push(event.id);
-		// The team and level an ally run's message is handed over under: it goes back to a next run only at that level (`lowered`).
-		const stamp = { team: a.rec.team ?? "", level: standingOf(a)?.level ?? "reply" };
-		if (a.rec.kind === "ally") (a.rec.stamps = { ...a.rec.stamps, [event.id]: stamp }), lastStamps.set(event.id, stamp);
+		// An ally run's message: its ledger row says which run has it and the team and level it was handed over under, before the run is told (the trust gate reads them for every later delivery).
+		if (a.rec.kind === "ally") ledger.offered(a.rec.workspace, event.id, { run: a.rec.id, ...(a.rec.device ? { device: a.rec.device } : {}), team: a.rec.team ?? "", level: standingOf(a)?.level ?? "reply" });
 		writeRun(slot, a.rec);
 		if (a.rec.kind === "ally") o.ally?.delivered?.(event.id, a.rec.id);
 		if (event.kind === "boss") bossTurn(a);
@@ -1706,10 +1658,8 @@ export function createRuns(o: RunsOptions) {
 			const rec = records.find((r) => r.id === e.taken!.run), settled = rec && (e.kind === "intercom" ? settledOf(rec).has(e.id) : rec.covered?.includes(e.id) === true);
 			try { settled ? removeEvent(slot, ws, e) : updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }); } catch (cause) { error("run-events", (cause as Error).message); }
 		}
-		// The link inbox's messages the last server's ally runs settled and had not handed back when it went: handed back before any ally run starts, and none is given to one meanwhile (MIDRUN-F004, `reconcileAllies`).
-		const owed = records.filter((r) => r.kind === "ally" && (r.outcome !== undefined || r.headless)).flatMap((r) => [...settledOf(r)]);
-		for (const r of records) if (r.kind === "ally") for (const [id, stamp] of Object.entries(r.stamps ?? {})) lastStamps.set(id, stamp);
-		if (owed.length) (svc.allySettled = new Set(owed)), reconcileAllies(svc);
+		// The link inbox's messages the last server's ally runs held: a row offered to a run that is not live now is settled if its record says so, and handed back before any ally run starts, else returned (allyledger.ts `recover`).
+		ledger.recover(ws, ref.record().id, live, (run, id) => ((rec) => Boolean(rec && settledOf(rec).has(id)))(records.find((r) => r.id === run)));
 		const timer = readTimer(slot, ws);
 		if (timer) schedule(svc, timer.at, timer.asked);
 		poke(svc);

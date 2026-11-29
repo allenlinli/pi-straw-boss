@@ -51,8 +51,6 @@ export interface RunRecord {
 	 * that lost the copy reads it off the row (`withCovers`).
 	 */
 	covered?: string[];
-	/** An ally run: the team and level each message was handed to it under (`taken`). One that goes back is offered again only while its sender stands at that level or higher in that team (MIDRUN-F001). */
-	stamps?: Record<string, { team: string; level: string }>;
 	/** An ally run: the ids of the inbox messages it was given at its start (at most 5); a message that comes later waits for the next run. */
 	admitted?: string[];
 	/** Claimed once: a second claim for the same run is refused (a server restart's reconnect is the one exception). */

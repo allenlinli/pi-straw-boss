@@ -9,7 +9,7 @@ import { type Running, until } from "./server-world.ts";
 import { COORD, requeueRig, SLIP } from "./requeue-rig.ts";
 
 // The delivery design of docs/specs/2026-11-29-tower-delivery.md, on the paths the third review round found open: a forward whose outcome a restart left unknown is delivered again under the same delivery id, and the receiver keeps
-// one copy (MIDRUN-F002, I4); and a local run's answer to the head settles the event that carries the ask it names (MIDRUN-F003, I6).
+// one copy (MIDRUN-F002, I4); a local run's answer to the head settles the event that carries the ask it names (MIDRUN-F003, I6); and the brief of an ally run's claim shows no message its sender fell below the level of (MIDRUN-F001, I5).
 
 const r = requeueRig();
 const { ask, towerClient, withCars, started, claimed, driven, queued } = r;
@@ -101,4 +101,25 @@ test("F003 (I6): a local run's tower_send {head: true, inReplyTo: A} in the turn
 	assert.equal((await ask(s, { cmd: "run-release", token: run.token, reason: "new" })).ok, true);
 	await until(() => readRun(r.world.slot, "wA", run.id)?.outcome, "the run to end");
 	assert.deepEqual(queued().map((e) => [e.id, e.flag]), [[second.id, "returned"]], "B goes back for the next run");
+});
+
+test("F001 (I5): a message handed over at forward is not in the brief of the next run's claim after its sender fell to reply", async () => {
+	const s = await started();
+	r.world.runTimers = { wake: 1000 };
+	r.world.ally.level.set(DEV, "forward");
+	r.world.ally.add("x1", DEV, "PRIVATE-FIXTURE-123", { awaitsReply: "a".repeat(32), replyExpected: true });
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	const first = await claimed(s, 1);
+	assert.deepEqual(first.events.map((e) => e.id), ["x1"]);
+	assert.equal((await ask(s, { cmd: "run-release", token: first.token, reason: "new" })).ok, true);
+	r.world.expose?.allyWaiting("sb-tower-wa");
+	await until(() => r.runIds().length >= 2, "the device's next run to begin");
+	r.world.ally.level.set(DEV, "reply");
+	const id = r.runIds()[1]!, pi = r.world.pis.get(id)!;
+	await until(() => readRun(r.world.slot, "wA", id)?.pid, "the run's pid to be recorded");
+	let got: Record<string, unknown> & { ok: boolean } = { ok: false };
+	await until(async () => ((got = await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })), got.ok && !got.wait), "the claim");
+	assert.doesNotMatch(String(got.brief), /PRIVATE-FIXTURE-123/);
+	assert.deepEqual(await driven(s, id, got).take(), []);
+	await until(() => r.world.ally.takenIds.includes("x1"), "the message dropped");
 });

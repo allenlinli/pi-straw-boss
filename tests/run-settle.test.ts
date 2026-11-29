@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fieldsOf, stamp } from "../src/header.ts";
+import { writeDelivery } from "../src/server/allyledger.ts";
 import { readRun, type RunRecord, writeRun } from "../src/server/towerrunstore.ts";
 import { readQueue, towerDir } from "../src/server/towerstore.ts";
 import { fakeClock } from "./fake-clock.ts";
@@ -258,13 +259,14 @@ test("F002: an ally run's send still under way when it ends keeps its message fr
 });
 
 test("F004: a server that starts hands back the messages the last server's ally runs settled before it starts an ally run: the device's next run gets only the one left", async () => {
-	// The last server's headless ally run took both messages and settled x1 (its record says so); the server went before the run's end handed x1 back.
+	// The last server's headless ally run took both messages and settled x1 (its record says so); the server went before the run's end handed x1 back. The delivery ledger has both rows offered to that run (allyledger.ts).
 	r.world.setFlag(true, undefined, true);
 	r.world.ally.level.set(DEV, "dispatch");
 	r.world.ally.add("x1", DEV, "is the build green?");
 	r.world.ally.add("x2", DEV, "and the docs?");
 	const old = { id: "0123456789abcdef", workspace: "wA", kind: "ally", device: DEV, team: "team-1", teamName: "Team One", level: "dispatch", pane: "", agent: "sb-ally-old", headless: true, startedAt: new Date(Date.now() - 60_000).toISOString(), events: ["x1", "x2"], acted: ["x1"], admitted: ["x1", "x2"] } as const;
 	writeRun(r.world.slot, { ...old, events: [...old.events], acted: [...old.acted], admitted: [...old.admitted] });
+	for (const id of old.events) writeDelivery(r.world.slot, "wA", { id, state: "offered", run: old.id, device: DEV, team: "team-1", level: "dispatch", returns: 0, at: old.startedAt });
 	const s = await r.world.start(withCars());
 	await s.handle.ready;
 	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false })).ok, true);

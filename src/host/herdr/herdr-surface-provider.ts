@@ -20,7 +20,6 @@ import {
 	createHerdrSurfaceSplit,
 	createHerdrWorktree,
 	focusHerdrWorkspace,
-	reportOpenedPrimaryWorkspace as reportHerdrOpenedPrimaryWorkspace,
 	listHerdrWorktrees,
 	readHerdrScreenAsync,
 	removeHerdrWorktree,
@@ -29,6 +28,9 @@ import {
 	sendHerdrCommand,
 	sendHerdrKeys,
 } from "./herdr.ts";
+import {
+	reportOpenedPrimaryWorkspace as reportHerdrOpenedPrimaryWorkspace,
+} from "./herdr-primary.ts";
 import {
 	getHerdrPaneProcessInfoAsync,
 	inspectHerdrPane,

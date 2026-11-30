@@ -37,7 +37,7 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 	const onEvent = (channel: Channel, event: Event) => {
 		if (event.type === "message" && event.payload?.type === "claim" && event.fromSessionId) {
 			const [from, force, succeeds] = [event.fromSessionId, Boolean(event.payload.force), typeof event.payload.succeeds === "string" ? event.payload.succeeds : undefined];
-			s.queue = s.queue.then(() => election.claim(channel, from, force, succeeds));
+			s.queue = s.queue.then(() => election.claim(channel, from, force, succeeds ? () => succeeds : undefined));
 		}
 		if (channel !== s.c) return;
 		// Ownership moved away: what this session pinned as owner is no longer its to defend.
@@ -127,7 +127,7 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		if (s.isMain) return { promoted: true, text: `You are already the main agent of tab ${s.info.tab}.` };
 		const refused = () => ({ promoted: false, text: `Tab ${s.info.tab} already has a main agent, ${s.info.main}. Stay a member: you may dispatch your own subagents, but tell ${s.info.main} first with call_peer (to: main) what you will do and which resources you will use.` });
 		if (!force && s.mainId && s.mainId !== succeeds) return refused();
-		if (s.c.snapshot().owner?.sessionId === me()) await (s.queue = s.queue.then(() => election.claim(s.c, me(), force, succeeds)));
+		if (s.c.snapshot().owner?.sessionId === me()) await (s.queue = s.queue.then(() => election.claim(s.c, me(), force, succeeds ? () => succeeds : undefined)));
 		else s.c.publish({ type: "claim", force, ...(succeeds ? { succeeds } : {}) }, { audience: "owner" });
 		if (!(await waitFor(sleep, () => s.isMain, CLAIM_MS))) {
 			await sync();

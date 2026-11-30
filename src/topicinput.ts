@@ -8,8 +8,10 @@ import { wasInjected } from "./topicpending.ts";
 /** The transcript cannot tell who supplied a user message. Pi tags sendUserMessage inputs and fires input before template expansion, but a preceding input handler can already have rewritten event.text, and a CLI prompt defaults to interactive too. */
 export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string): () => string[] {
 	const dir = join(state, "typed"), words = new Set<string>();
-	let file: string | undefined, off: (() => void) | undefined, draft: string | undefined;
-	const clear = () => { off?.(); off = undefined; draft = undefined; file = undefined; words.clear(); };
+	// One candidate per submit, not per keystroke: compaction can defer pi's input events until several more prompts have been submitted. Each event consumes just its matching candidate.
+	const submitted: string[] = [];
+	let file: string | undefined, off: (() => void) | undefined, generation = 0;
+	const clear = () => { off?.(); off = undefined; generation++; submitted.length = 0; file = undefined; words.clear(); };
 	pi.on("session_shutdown", clear);
 	pi.on("session_start", (_event, ctx) => {
 		clear();
@@ -23,25 +25,36 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string)
 		} catch { /* no private record, no prior quotes */ }
 		if (ctx.mode !== "tui") return;
 		off = ctx.ui.onTerminalInput?.((key) => {
-			draft = undefined;
 			const kb = getKeybindings();
 			if (kb.matches(key, "tui.input.submit") || kb.matches(key, "app.message.followUp")) {
 				try {
-					const text = ctx.ui.getEditorText();
-					if (text && !wasInjected(state, [ctx.sessionManager.getSessionFile(), pane && `pane:${pane}`], text)) draft = text;
+					const text = ctx.ui.getEditorText(), raw = text.trim(), at = generation;
+					if (!raw || raw.startsWith("!") || wasInjected(state, [ctx.sessionManager.getSessionFile(), pane && `pane:${pane}`], raw)) return;
+					// Only skills and prompt templates continue to input; extension and built-in commands are dispatched before it.
+					if (raw.startsWith("/")) {
+						const cmd = raw.slice(1).split(/\s/, 1)[0], source = pi.getCommands().find((c) => c.name === cmd)?.source;
+						if (source !== "prompt" && source !== "skill") return;
+					}
+					queueMicrotask(() => { // pi clears the editor on submit, including when it queues during compaction. A key taken by a dialog is not a submit.
+						try { if (generation === at && ctx.ui.getEditorText() === "") submitted.push(text); } catch { /* replaced UI: no witness */ }
+					});
 				} catch { /* unreadable editor: do not attest or interfere with the key */ }
 			}
 		});
 	});
-	pi.on("input", (event, ctx) => {
+	pi.on("input", async (event, ctx) => {
 		if (event.source !== "interactive" || ctx.mode !== "tui") return;
-		const submitted = draft;
-		draft = undefined;
-		if (!file || !submitted || !event.text || submitted.trim() !== event.text || words.has(submitted)) return;
+		const at = generation;
+		await Promise.resolve(); // the submitting key's synchronous editor handler has now returned
+		if (!file || generation !== at || !event.text) return;
+		const i = submitted.findIndex((s) => s.trim() === event.text);
+		if (i < 0) return;
+		const raw = submitted.splice(i, 1)[0]!;
+		if (words.has(raw)) return;
 		try {
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
-			appendFileSync(file, `${JSON.stringify(submitted)}\n`, { mode: 0o600 });
-			words.add(submitted);
+			appendFileSync(file, `${JSON.stringify(raw)}\n`, { mode: 0o600 });
+			words.add(raw);
 		} catch { /* do not attest a submission that could not be recorded */ }
 	});
 	return () => [...words];

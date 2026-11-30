@@ -34,7 +34,7 @@ async function sbMain(name = "sb main", id = "main-1", entries?: Agent["entries"
 		await a.fire("input", { source: "interactive", text: input });
 		userMessage(a, expanded);
 	};
-	return { a, r, boss };
+	return { a, r, boss, submit };
 }
 /** A launch as sb's host asks about it: the child's folder, and the launching session's own (`home`). */
 const launch = (a: Agent, q: Omit<TopicGateQuery, "v" | "home">) => ((query: TopicGateQuery) => (a.emit(TOPIC_GATE_EVENT, query), query.refusal))({ v: 1, ...q, ...(a.cwd ? { home: a.cwd } : {}) });
@@ -142,6 +142,7 @@ test("Straw Net's real composer send and working follow-up are refused even thou
 
 test("only the terminal prompt, not a template body, earlier input transform, or interactive startup argument, can vouch for a quote", async () => {
 	const { a, r, boss } = await sbMain(), check = (override: string) => launch(a, { agent: "worker", cwd: r.ttt, override });
+	world.commands.push({ name: "work", source: "prompt" });
 	await boss("/work user argument", "/work user argument", "process ttt outside the topic");
 	assert.equal(check("user argument"), undefined);
 	assert.match(check("outside the topic") ?? "passed", /not in any of the boss's messages/);
@@ -149,6 +150,23 @@ test("only the terminal prompt, not a template body, earlier input transform, or
 	assert.match(check("another extension") ?? "passed", /not in any of the boss's messages/);
 	await a.fire("input", { source: "interactive", text: "initial CLI argument" });
 	assert.match(check("initial CLI argument") ?? "passed", /not in any of the boss's messages/);
+});
+
+test("each submitted prompt keeps its own source while compaction delays the input events", async () => {
+	const { a, r, submit } = await sbMain(), first = "first queued prompt", second = "second queued prompt";
+	const check = (override: string) => launch(a, { cwd: r.ttt, override });
+	submit(first);
+	submit(second);
+	assert.match(check(first) ?? "passed", /not in any of the boss's messages/, "keypress alone is not an input");
+	for (const text of [first, second]) {
+		await a.fire("input", { source: "interactive", text });
+		assert.equal(check(text), undefined, text);
+	}
+	world.commands.push({ name: "boss", source: "extension" }, { name: "boss", source: "prompt" });
+	const slash = "/boss an argument to an extension command";
+	submit(slash); // pi dispatches the registered command instead of an input event.
+	await a.fire("input", { source: "interactive", text: slash }); // unrelated later event, not this command
+	assert.match(check("an argument to an extension command") ?? "passed", /not in any of the boss's messages/);
 });
 
 test("a session custom entry alone cannot authorize a quote", async () => {

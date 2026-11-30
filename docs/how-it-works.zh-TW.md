@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 2e457396 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 4972d0d8 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -896,7 +896,7 @@ sb server 把它啟動的 pane 清單（每個 pane 附它的資料夾）留在�
 
 **把關。** 只針對分頁的主智慧體（絕不包括塔台、火車、整合員或成員，塔台執行裡也不算），塔台記下主題之後，sb 拒絕三件事；在暫定（推導或提議）的主題之外，同樣的呼叫會通過，每次通過都記錄下來，並且每個 repository 只在呼叫的結果裡告訴主智慧體一次，請塔台確認主題，附上 `call_tower` 參數。子代理實際啟動的位置（呼叫的 `cwd`，空字串代表主智慧體的資料夾，否則是角色自己的，照 Maestro 自己的規則）在主題之外某個 repository 裡的寫入型 `subagent`，以及 session 檔寫著這種資料夾的 `subagent_resume`：除了 `scout`、`reviewer`、`adversarial-reviewer`、`visual-tester`，以及名稱表明是偵察、研究或審查的角色之外，所有角色都算，不帶角色的派工也算；sb 的子代理宿主在工具呼叫之內、Maestro 看到它之前，經由事件匯流排詢問主智慧體。在這種 repository 裡執行的 `git worktree add`、`git branch <new>`、`git checkout -b`、`git switch -c`（以及 `--orphan`）或 `herdr worktree create`（看 Herdr 選的 repository：`--cwd`，否則是 `--workspace` 的 checkout，再否則是它選取的工作區的；sb 判斷不出時要求帶 `--cwd`），在 `bash` 的 `tool_call` 擋下：只看一個簡單指令實際執行的那個字，子 shell 裡的 `cd` 隨子 shell 結束，`bash -c` 的字串也會讀，但指令執行的腳本不讀。`anchor` 或 `metadata.cwd` 指向這種 repository 的待辦，在一次變更把它指到新地方時逐項檢查（建立一筆、一批、更新、匯入的任務），由 pi-todo-ledger 的變更守衛 `sb-topic` 擋下，沒有 ledger 時則在 rpiv-todo 的 `tool_call` 擋下。拒絕訊息會寫出主題和位置（保留 app 資料夾），最後附上一行現成的 `call_tower`（`why: route`，那個資料夾放在 `route`）。
 
-**放行。** 老闆說過就在這裡做時，再呼叫一次，把他的原話放進 `topicOverride`（派工）、`metadata.topicOverride`（待辦），或一個 `# sb-topic-override: <his words>` 註解（指令）。引文必須出自老闆在這個 session 的終端機親自送出的提示。例如他輸入 `/work fix the tests`，「fix the tests」可以引用，範本展開後才出現的字不算。intercom、Straw Net 或擴充套件代送的內容都不算；pi 對話紀錄裡的自訂條目也不算。sb 在 `<state>/typed/` 留存自己的紀錄。同一個作業系統帳號執行的程式若刻意修改這份檔案，這項檢查無法防止。若原話是在更新前輸入的，請再輸入一次。sb 把每次放行記到 `<state>/topics/overrides.jsonl`，並在面板裡說明。
+**放行。** 老闆說過就在這裡做時，再呼叫一次，把他的原話放進 `topicOverride`（派工）、`metadata.topicOverride`（待辦），或一個 `# sb-topic-override: <his words>` 註解（指令）。引文必須出自老闆在這個 session 的終端機親自送出的提示。例如他輸入 `/work fix the tests`，「fix the tests」可以引用，範本展開後才出現的字不算。壓縮對話時排隊送出的提示仍可引用。`/boss` 這類擴充指令的參數不算，因為 pi 會先執行指令，不會把它當作提示送出。intercom、Straw Net 或擴充套件代送的內容都不算；pi 對話紀錄裡的自訂條目也不算。sb 在 `<state>/typed/` 留存自己的紀錄。同一個作業系統帳號執行的程式若刻意修改這份檔案，這項檢查無法防止。若原話是在更新前輸入的，請再輸入一次。sb 把每次放行記到 `<state>/topics/overrides.jsonl`，並在面板裡說明。
 
 **轉交。** 帶 `why: route` 和 `route`（repository 或 app 的路徑）的 `call_tower` 會在標頭裡帶 `why=route route=<path>`，主智慧體和塔台執行發出的都一樣。sb server 的塔台執行會像 `blocked` 一樣立刻醒來，並先收到一則 sb 通知：寫出主題涵蓋那個路徑、仍存活的主智慧體（單向：app 的主題永遠不涵蓋整個 repository），讓它用 `tower_reply` 把工作交過去；或是寫明沒有任何主智慧體涵蓋，讓它用 `boss_open_main` 加上 `topic` 開一個。常駐塔台收到這則呼叫，但沒有通知。
 

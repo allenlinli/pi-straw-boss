@@ -19,6 +19,7 @@ import { HERE_ONLY } from "./link/request.ts";
 import { ALLY_ESCALATE_DESCRIPTION, allyEscalateParameters } from "./link/waitcall.ts";
 import type { ServerLook } from "./server-look.ts";
 import { towerRunsEnabled } from "./server/towerruns.ts";
+import { systemLoadPerCore, underLoad } from "./server/load.ts";
 import { markRun } from "./runmark.ts";
 import { registerBossAuto, registerHeadSend, registerLedgerSweep } from "./runhead.ts";
 import { refusedForRun } from "./runallow.ts";
@@ -47,6 +48,7 @@ export interface RunSideDeps {
 	startOf?: (pid: number) => string | undefined;
 	/** How long a quit waits for a pane-role answer still in flight, so that a hand claim it carries is released instead of left to the server's watcher. */
 	exitWaitMs?: number;
+	/** The load per core: the claim's wait and `lostMs` stretch with it, as the server's own waits do (load.ts). */ loadPerCore?: () => number;
 }
 export const MESSAGE = "straw-tower";
 const POLL_MS = 1000, CLAIM_WAIT_MS = 35_000, LOST_MS = 30_000, TURN_START_MS = 15_000, GLYPH_WAIT_MS = 30_000;
@@ -112,7 +114,7 @@ export function eventText(e: Pick<Event, "id" | "kind" | "text" | "flag" | "from
 export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunSideDeps = {}, link?: Link) {
 	const { pi, cfg, s, guiDir, tell } = kit;
 	const { env } = cfg;
-	const { pollMs = POLL_MS, claimWaitMs = CLAIM_WAIT_MS, lostMs = LOST_MS, startMs = TURN_START_MS, glyphWaitMs = GLYPH_WAIT_MS, towerAskMs = 2500, startOf = processStart, exitWaitMs = 2000 } = deps;
+	const { pollMs = POLL_MS, claimWaitMs = CLAIM_WAIT_MS, lostMs = LOST_MS, startMs = TURN_START_MS, glyphWaitMs = GLYPH_WAIT_MS, towerAskMs = 2500, startOf = processStart, exitWaitMs = 2000, loadPerCore = systemLoadPerCore } = deps;
 	pi.registerFlag("sb-run", { description: "The id of the tower run this pi was started for (set by the sb server; do not pass it by hand)", type: "string" });
 
 	let mode: "unknown" | "run" | "normal" = "unknown", claim: Claim | undefined, ctx: ExtensionContext | undefined;
@@ -188,7 +190,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 
 	/** The claim of the run id this pi was started with; held answers are asked again each second for `claimWaitMs`. Rejects with the server's reason. */
 	async function claimRun(runId: string): Promise<Claim> {
-		const cutoff = !claim && Number(env.STRAW_BOSS_CLAIM_UNTIL), end = Math.min(cfg.now() + claimWaitMs, cutoff && Number.isFinite(cutoff) ? cutoff : Infinity), started = startOf(process.pid);
+		const cutoff = !claim && Number(env.STRAW_BOSS_CLAIM_UNTIL), end = Math.min(cfg.now() + underLoad(claimWaitMs, loadPerCore()), cutoff && Number.isFinite(cutoff) ? cutoff : Infinity), started = startOf(process.pid);
 		let reason = "the sb server did not settle the claim in time";
 		while (cfg.now() < end) {
 			const answer = await ask({ cmd: "claim", runId, pane: env.HERDR_PANE_ID ?? "", pid: process.pid, liveBrief: true, ...(started ? { started } : {}), ...(env.STRAW_BOSS_RUN_NONCE ? { nonce: env.STRAW_BOSS_RUN_NONCE } : {}) }, end); // `liveBrief`: this build takes a brief in two texts; an older server ignores the word and answers one
@@ -457,7 +459,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	/** The server did not answer, or refused: the run waits for it (a restart takes up to 30 s) and ends when `lostMs` has passed without an answer. */
 	function unreachable(why: string) {
 		outOfReach ??= cfg.now();
-		if (cfg.now() - outOfReach <= lostMs) return;
+		if (cfg.now() - outOfReach <= underLoad(lostMs, loadPerCore())) return;
 		// A turn the boss is in (a hand run, or their words in the run) is not cut: it waits for idle as before. pi keeps a shutdown until its next idle moment, and a model call can last many minutes: an orphaned run in the middle of a turn aborts it first (B6 VM F9).
 		if (!ending && !(claim?.hand || bossTyped)) try { if (ctx && !ctx.isIdle()) ctx.abort(); } catch { /* the session is already gone */ }
 		end(`the sb server has been out of reach for ${Math.round(lostMs / 1000)} s; this run ends: ${why}`);

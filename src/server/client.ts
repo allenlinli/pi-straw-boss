@@ -187,6 +187,7 @@ export interface Probe {
 	unread?: boolean;
 	/** The start time that confirmed the record was read by this very call (Windows: the wait for a cold cache), so it is as fresh as a signal needs and is not forgotten and read again (R13c-F001). */
 	startRead?: boolean;
+	/** The process runs and its hello timed out (a server answering late, under load): nothing was sent, so a look may ask again (hellopatience.ts). */ slow?: true;
 	hello: Reply | undefined;
 }
 /** Whether the process that wrote the record still runs: its pid is alive and started when the record says (a pid reused after a crash started later). */
@@ -205,7 +206,7 @@ const startWithin = (ctx: Ctx, pid: number, ms: number, deadline: number | undef
 	return Promise.race([ctx.startedLater(pid).catch(() => undefined), ctx.sleep(within(ctx, deadline, ms), stop.signal).then(() => undefined)]).finally(() => stop.abort());
 };
 /** A server counts as live when its PID is alive, started at the recorded time, and answers hello on the control socket within 2 s: a PID alone is not enough. */
-export async function probe(ctx: Ctx, deadline?: number, startKnownElsewhere = false): Promise<Probe> {
+export async function probe(ctx: Ctx, deadline?: number, startKnownElsewhere = false, helloMs = HELLO_MS): Promise<Probe> {
 	const record = await trusted(ctx, deadline);
 	// A record with no socket is a start that has not got far enough to listen (`markStarting`): there is nothing to ask.
 	if (!record || !record.socket || !ctx.alive(record.pid)) {
@@ -215,7 +216,7 @@ export async function probe(ctx: Ctx, deadline?: number, startKnownElsewhere = f
 	}
 	// The hello comes first: a server that answers it with the secret and its pid is that server, and no start time has to be asked for (on Windows that is a PowerShell start for a process that
 	// is not this one: `stop` and `status` made one each; VM pass 5, F13). The start time is looked at only when it did not answer.
-	const { hello, denied, failure } = await helloWhy(record.socket, record.secret, within(ctx, deadline, HELLO_MS));
+	const { hello, denied, failure } = await helloWhy(record.socket, record.secret, within(ctx, deadline, helloMs));
 	const live = Boolean(hello && hello.pid === record.pid);
 	if (live) return { record, live, runs: true, hello };
 	if (!runsAs(ctx, record, startKnownElsewhere)) return { record, live: false, runs: false, hello: undefined };
@@ -243,7 +244,7 @@ export async function probe(ctx: Ctx, deadline?: number, startKnownElsewhere = f
 			if (when === undefined) (unknown = true, confirmed = false);
 			else (confirmed = when === record.started, read = true);
 		}
-		return { record, live: false, runs: confirmed || unknown, hello: undefined, ...(legacy ? { legacy: true } : {}), ...(unknown ? { unread: true } : {}), ...(read && confirmed ? { startRead: true } : {}) };
+		return { record, live: false, runs: confirmed || unknown, hello: undefined, ...(legacy ? { legacy: true } : {}), ...(unknown ? { unread: true } : {}), ...(read && confirmed ? { startRead: true } : {}), ...(failure === "timeout" && (confirmed || unknown) ? { slow: true as const } : {}) };
 	}
 	// Refused for lack of permission: a running server that cannot be reached, told as that and never as gone (F11). Only POSITIVE evidence that the process under the pid is not the one the record names
 	// makes it gone (R8-F004: a pipe name is free when its server is gone, and something else can refuse there): a start time that is known and different. The time is waited for, a few seconds at most;

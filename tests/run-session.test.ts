@@ -187,6 +187,19 @@ test("an unanswered hello stops at the claim deadline and leaves the last reason
 	assert.equal(readFileSync(file, "utf8"), "after 35000 ms: hello timeout 7");
 });
 
+test("under load the claim waits longer for an unanswered hello: 35 s times the load per core, at most four times", async () => {
+	const srv = server(), inner = srv.ask, file = join(root, "claim.stderr");
+	let now = 0, attempts = 0;
+	srv.ask = async q => {
+		if (q.cmd !== "claim") return inner(q);
+		now += 5000;
+		return { ok: false, retryHello: true, error: `hello timeout ${++attempts}` };
+	};
+	const r = await rig(srv, { defaultClaimWindow: true, now: () => now, load: 3, env: { STRAW_BOSS_CLAIM_LOG: file } });
+	assert.equal(r.shutdowns.length, 1);
+	assert.equal(readFileSync(file, "utf8"), "after 105000 ms: hello timeout 21");
+});
+
 test("a refused claim ends the pi with the reason, and nothing is registered", async () => {
 	const srv = server();
 	srv.refuseClaim("this run was claimed already");
@@ -376,6 +389,23 @@ test("R-F003: a run whose server does not answer (or only refuses) for lostMs en
 	assert.equal(r.shutdowns.length, 0, "back within lostMs: the run stays");
 	down = true;
 	await until(() => r.shutdowns.length === 1, "the run to give up", 3000);
+	assert.match(r.notes.join("\n"), /out of reach/);
+});
+
+test("under load a run waits longer for a server out of reach: lostMs times the load per core", async () => {
+	const srv = server(), inner = srv.ask.bind(srv);
+	let down = false, failed = 0, now = 1_000_000;
+	srv.ask = async (request: Request): Promise<Answer> => (request.cmd === "run-poll" && down ? (failed++, { ok: false, error: "no server" }) : inner(request));
+	const r = await rig(srv, { now: () => now, load: 3 });
+	await until(() => srv.requests.some((q) => q.cmd === "run-poll"), "a poll");
+	down = true;
+	const more = async (n: number) => { const target = failed + n; await until(() => failed >= target, `${n} more failed polls`); };
+	await more(2); // out of reach from the first of them, at `now`
+	now += 600; // twice the rig's lostMs (300 ms), under three times it
+	await more(3);
+	assert.equal(r.shutdowns.length, 0, "inside lostMs times the load the run stays");
+	now += 400;
+	await until(() => r.shutdowns.length === 1, "the run to give up");
 	assert.match(r.notes.join("\n"), /out of reach/);
 });
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import {
 	type Ctx, decide, describe, ensure, heldText, lockWaitFor, makeCtx, probe, restart, RESTART_EVERY_MS, passGate, ServerError, stop, trusted, unreachableText,
 } from "./server/client.ts";
-import { callControl } from "./server/socket.ts";
+import { type Patience, patience } from "./server/hellopatience.ts";
 import { tailLog } from "./server/log.ts";
 import { setNote } from "./server/winprep.ts";
 import { fileOf, slotOf } from "./server/record.ts";
@@ -25,7 +25,7 @@ const MAX_LOG_LINES = 200;
 const STOP_WARNING = "Every workspace then loses its live tower, and mains are demoted 15 s later. The server stays down until /boss server or `cli.mjs up` starts it again.";
 
 /** Replaces what the look reaches the machine with, for tests. */
-export interface ServerLookDeps { ctx?: Partial<Ctx>; cli?: string; /** The trains that run on this computer (restartguard.ts); tests replace it. */ trains?: (stateDir: string) => RunningTrain[]; /** The package folder whose package.json holds the version of the package on disk. */ root?: string; /** Told each look as it starts, so a test can wait for the looks in flight before it removes the folder they work in. */ track?: (done: Promise<void>) => void }
+export interface ServerLookDeps { ctx?: Partial<Ctx>; /** The hello windows and the load (hellopatience.ts). */ patience?: Patience; cli?: string; /** The trains that run on this computer (restartguard.ts); tests replace it. */ trains?: (stateDir: string) => RunningTrain[]; /** The package folder whose package.json holds the version of the package on disk. */ root?: string; /** Told each look as it starts, so a test can wait for the looks in flight before it removes the folder they work in. */ track?: (done: Promise<void>) => void }
 
 export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: ServerLookDeps) {
 	const told = new Set<string>();
@@ -199,11 +199,11 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 	};
 	/**
 	 * One request to the live server over its control socket, for the GUI commands (host.ts). `start` says what an absent server gets: the boss's own command starts it (and clears a stop
-	 * on purpose), an automatic ask starts it only when the rules allow, and `never` leaves it down (`error: "no server"`). The server's own refusals come back as its reply.
+	 * on purpose), an automatic ask starts it only when the rules allow, and `never` leaves it down (`error: "no server"`). The server's own refusals come back as its reply. A server whose hello comes late is asked again (hellopatience.ts).
 	 */
 	async function ask(request: Record<string, unknown>, { start, timeoutMs = 30_000, deadline }: { start: "boss" | "auto" | "never"; timeoutMs?: number; deadline?: number }): Promise<{ ok: boolean; error?: string; [key: string]: unknown }> {
-		const ctx = ctxFor();
-		let seen = await probe(ctx, deadline);
+		const ctx = ctxFor(), patient = patience(ctx, request, { timeoutMs, ...(deadline === undefined ? {} : { deadline }), ...deps.patience });
+		let seen = await patient.probe();
 		if (!seen.live && !seen.denied && start !== "never") {
 			try {
 				const done = await ensure(ctx, { boss: start === "boss", lockWaitMs: lockWaitFor(ctx) });
@@ -215,13 +215,9 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 		}
 		if (seen.denied && seen.record) return { ok: false, error: unreachableText(seen.record) };
 		// Running and left alone (R13d): not "no server", and the words say what to do.
-		if (!seen.live && seen.runs && seen.record) return { ok: false, error: heldText(ctx, seen), ...(request.cmd === "claim" ? { retryHello: true } : {}) };
-		if (!seen.live || !seen.record) return { ok: false, error: "no server", ...(request.cmd === "claim" ? { retryHello: true } : {}) };
-		try {
-			return (await callControl(seen.record.socket, seen.record.secret, { ...request, cmd: String(request.cmd) }, deadline === undefined ? timeoutMs : Math.max(1, Math.min(timeoutMs, deadline - ctx.now())))).reply ?? { ok: false, error: "the sb server gave no answer" };
-		} catch (error) {
-			return { ok: false, error: (error as Error).message };
-		}
+		if (!seen.live && seen.runs && seen.record) return { ok: false, error: heldText(ctx, seen), ...patient.retryHello };
+		if (!seen.live || !seen.record) return { ok: false, error: "no server", ...patient.retryHello };
+		return patient.send(seen.record);
 	}
 	return {
 		...api,

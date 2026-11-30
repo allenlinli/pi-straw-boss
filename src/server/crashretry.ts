@@ -2,11 +2,11 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Slot } from "./record.ts";
 import { ensureDir, towerDir, writeDurable } from "./towerstore.ts";
-import { availableParallelism, loadavg } from "node:os";
+import { systemLoadPerCore } from "./load.ts";
 
 const MINUTE = 60_000;
 export const DEFAULT_RETRY_LOAD = 2;
-export const systemLoadPerCore = () => loadavg()[0]! / availableParallelism();
+export { systemLoadPerCore };
 
 /** Kept until the first successful local run. A failed probe re-holds after one crash, even outside the original crash window. */
 export interface CrashRetry { delay: number; due?: number }

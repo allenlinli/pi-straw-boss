@@ -3,6 +3,7 @@ import { chmodSync, lstatSync, mkdirSync, rmSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileOf, type Slot } from "./record.ts";
+import { underLoad } from "./load.ts";
 
 // The server's control socket (docs/specs/2026-10-26-sb-backend.md, The control socket): a Unix socket in the slot's folder, or on Windows a named pipe. Both are
 // lines of JSON. A pipe's default ACL lets other local accounts connect and its name can be listed, and a freed name or a stale socket path can be taken by something else,
@@ -70,9 +71,10 @@ export interface ListenOptions {
 	idleMs?: number;
 	platform?: NodeJS.Platform;
 	now?: () => number;
+	/** How long a connection has to prove itself, read at each connection: 5 s, longer under load (load.ts), where a hello answered late left the client's proof past a fixed 5 s ("no proof", 2026-11-30). */ proofMs?: () => number;
 }
 
-export function listenControl({ endpoint, secret, hello, handle, refused, idleMs = IDLE_MS, platform = process.platform, now = Date.now }: ListenOptions): Promise<Control> {
+export function listenControl({ endpoint, secret, hello, handle, refused, idleMs = IDLE_MS, platform = process.platform, now = Date.now, proofMs = () => underLoad(HELLO_MS) }: ListenOptions): Promise<Control> {
 	const sockets = new Set<Socket>();
 	let lastTold = -Infinity;
 	const refuse = (conn: Socket, why: string, destroy = true) => {
@@ -90,7 +92,7 @@ export function listenControl({ endpoint, secret, hello, handle, refused, idleMs
 		let buffer = "", state: "new" | "challenged" | "authed" | "closed" = "new", clientNonce = "", work: Promise<void> = Promise.resolve(), inFlight = 0;
 		conn.setEncoding("utf8").setTimeout(idleMs, () => inFlight === 0 && conn.destroy());
 		const serverNonce = randomBytes(16).toString("hex");
-		const wait = setTimeout(() => state !== "authed" && refuse(conn, "no proof"), HELLO_MS);
+		const wait = setTimeout(() => state !== "authed" && refuse(conn, "no proof"), proofMs());
 		wait.unref();
 		conn.on("close", () => clearTimeout(wait));
 		conn.on("data", (chunk: string) => {
@@ -198,7 +200,7 @@ export class ControlError extends Error {
  * peer closed the connection without an answer or did not prove itself (nothing was written but the hello), `protocol` when it says it speaks another handshake, `timeout`. A failure with `sent`
  * set came after the request was written.
  */
-export function callControl(endpoint: string, secret: string, request: Request | undefined, timeoutMs = 10_000): Promise<{ hello: Reply; reply?: Reply }> {
+export function callControl(endpoint: string, secret: string, request: Request | undefined, timeoutMs = 10_000, helloMs = HELLO_MS): Promise<{ hello: Reply; reply?: Reply }> {
 	return new Promise((resolve, reject) => {
 		const want = request ? 2 : 1, got: Reply[] = [];
 		let buffer = "", done = false, sent = false, proven = false, lines = 0;
@@ -213,7 +215,7 @@ export function callControl(endpoint: string, secret: string, request: Request |
 			else resolve({ hello: got[0]!, ...(got[1] ? { reply: got[1] } : {}) });
 		};
 		// Until the answer has proved itself, a peer that says nothing is given the hello's few seconds and not the command's whole wait (a squatter that never answers is no reason to wait a minute).
-		const early = setTimeout(() => finish(new ControlError("timeout", `nothing answered the hello within ${Math.min(timeoutMs, HELLO_MS) / 1000} s`)), Math.min(timeoutMs, HELLO_MS));
+		const early = setTimeout(() => finish(new ControlError("timeout", `nothing answered the hello within ${Math.min(timeoutMs, helloMs) / 1000} s`)), Math.min(timeoutMs, helloMs));
 		early.unref();
 		conn.on("connect", () => conn.write(`${JSON.stringify({ cmd: "hello", v: PROTOCOL, nonce: clientNonce })}\n`));
 		conn.on("data", (chunk: string) => {
@@ -262,7 +264,7 @@ export function callControl(endpoint: string, secret: string, request: Request |
 /** Like `helloOf`, and says when the endpoint refused this process for lack of permission (`denied`: not "no server"). */
 export async function helloWhy(endpoint: string, secret: string, ms = 2000): Promise<{ hello?: Reply; denied: boolean; failure?: ControlFailure }> {
 	try {
-		return { hello: (await callControl(endpoint, secret, undefined, ms)).hello, denied: false };
+		return { hello: (await callControl(endpoint, secret, undefined, ms, ms)).hello, denied: false };
 	} catch (error) {
 		const failure = error instanceof ControlError ? error.failure : undefined;
 		return { denied: failure === "denied", ...(failure ? { failure } : {}) };

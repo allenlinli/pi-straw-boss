@@ -91,4 +91,3 @@ export const forkReminder = (f: Fork, handoff: string) => `sb: you are the main 
 /** The milestone of the import: each old id and its new one. No done report: the main works on them now. */
 export const forkMilestone = (f: Fork, ids: readonly { from: number; to: number }[]) =>
 	`sb fork: imported ${ids.length} todo${ids.length === 1 ? "" : "s"} of fork ${short(f.id)} from ${who(f)}: ${ids.map((m) => `#${m.from}→#${m.to}`).join(", ")}; topic «${f.topic.name}». No done report: this main works on them now.`;
-

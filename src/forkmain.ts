@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { Type } from "typebox";
 import { checkText, clean } from "./board.ts";
 import { advanceFork, createFork, crossings, dropFork, type Fork, FORK_IDS, forkRepos, forksDir, handoffPath, type LiveFacts, liveRefusal, readFork, readForks, runningChildren, stepAt, uncovered } from "./fork.ts";
@@ -68,10 +68,12 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		const path = isObject(out.result?.details) && typeof out.result.details.movePath === "string" ? out.result.details.movePath : undefined;
 		return failed(out) || !path ? { refusal: textOf(out) || "the todo tool gave no move file" } : { path };
 	};
-	/** The fork's handoff file, from the tasks its move file holds. */
+	/** The fork's handoff file, from the tasks its move file holds: written aside and renamed into place, so it is whole or the one before (fork-review-F007). */
 	const writeHandoff = (f: Fork) => {
 		const tasks = ((JSON.parse(readFileSync(f.movePath!, "utf8")) as { tasks?: unknown }).tasks as unknown[]).filter(isObject);
-		writeFileSync(handoffPath(dir, f.id), forkHandoff(f, tasks, f.topic), { mode: 0o600 });
+		const file = handoffPath(dir, f.id), temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+		writeFileSync(temp, forkHandoff(f, tasks, f.topic), { mode: 0o600 });
+		renameSync(temp, file);
 	};
 	/** Asks the tower to open the fork's main (`why=fork fork=<id>`); the record counts the ask. */
 	const ask = async (f: Fork): Promise<{ fork: Fork; refusal?: string }> => {
@@ -108,7 +110,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 			if ("refusal" in out) throw new Error(`Fork ${short(to)}: its move file could not be rebuilt (${clean(out.refusal, 300)}); nothing changed`);
 			f = advanceFork(dir, to, "moved", { movePath: out.path, ...(typeof moveId === "string" ? { moveId } : {}) }) ?? f;
 		}
-		if (!existsSync(handoffPath(dir, to))) writeHandoff(f);
+		writeHandoff(f); // again from the move file, whatever an earlier stop left
 		const live = (await d.read()).sessions.some((x) => x.id === to);
 		if (stepAt(f.step) >= stepAt("opened") && live) return { text: `Fork ${short(to)}: its main (session ${to}) is live and imports the todos; nothing more to do here.`, details: f };
 		const what = lost ? "its move committed and its result was lost" : stepAt(f.step) >= stepAt("opened") ? "its main is not live" : "the tower has not opened its main yet";

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -197,6 +197,16 @@ async function joinedUnsent(id: string, r: { sb: string }, moves: string, ledger
 	await world.quiet();
 	return a;
 }
+
+test("a fork's handoff file is whole: it is written aside and renamed into place, and a pickup writes it again from the move file", async () => {
+	const { m } = await setup();
+	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })).details as { id: string }).id, file = join(forks(), `${id}.md`);
+	const whole = readFileSync(file, "utf8");
+	assert.deepEqual(readdirSync(forks()).filter((n) => n.includes(".tmp")), [], "no temporary file left");
+	writeFileSync(file, whole.slice(0, 40)); // as a write cut short would leave it (fork-review-F007)
+	await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
+	assert.equal(readFileSync(file, "utf8"), whole, "the pickup wrote it whole again");
+});
 
 test("only a fork of this main, with all its ids and its own move, is picked up: a plain move's tombstones, a part of a fork, and another main's fork are refused", async () => {
 	const { r, m } = await setup();

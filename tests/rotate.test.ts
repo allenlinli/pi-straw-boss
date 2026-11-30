@@ -317,3 +317,18 @@ test("F002: the command runs every refusal again right before newSession: a hand
 		world = new World();
 	});
 });
+
+test("F003: the todo list the new session imports is the one at the turn's end, not the one at the call", async () => {
+	const { m, handoff, runtime } = await main();
+	await m.call("todo", { action: "create", tasks: [{ subject: "spec" }, { subject: "code" }] });
+	await m.tool("boss_rotate", { handoff, reason: "rotate" });
+	// Later in the same turn, after the call.
+	await m.call("todo", { action: "update", id: 2, status: "completed" });
+	await m.call("todo", { action: "create", tasks: [{ subject: "follow-up" }] });
+	const [command, token] = String(m.userSent.at(-1)!.content).slice(1).split(" ");
+	await m.commands.get(command!)!.handler(token!, ctxOf(m));
+	await world.quiet();
+	const path = handoff.replace(/\.md$/, ".todos.json");
+	assert.ok(told(runtime.next()!)[0]!.content.includes(JSON.stringify({ action: "import", path })));
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).tasks.map((x: { subject: string; status: string }) => [x.subject, x.status]), [["spec", "pending"], ["code", "completed"], ["follow-up", "pending"]]);
+});

@@ -39,7 +39,7 @@ export interface RotateDeps {
 	topics: { current(): Topic | undefined };
 	forks: { ready(ctx?: unknown): Promise<{ forks: Fork[]; kept: string[] }>; pass(forks: readonly Fork[], to: string): { went: Fork[]; kept: string[] } };
 }
-interface Scheduled { token: string; handoff: string; reason: string; todosPath?: string; forks: Fork[]; kept: string[] }
+interface Scheduled { token: string; handoff: string; reason: string; forks: Fork[]; kept: string[] }
 type Ctx = { hasPendingMessages?(): boolean; cwd?: string; ui?: { notify?(text: string, level?: string): void } };
 type CommandCtx = Ctx & { waitForIdle?(): Promise<void>; newSession?(o: { parentSession?: string; setup?: (sm: SessionWriter) => Promise<void> }): Promise<{ cancelled: boolean }> };
 /** What `setup` gets: pi's session manager of the new session, before anything of it is flushed. */
@@ -99,7 +99,7 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 	};
 
 	/** `setup` of pi's newSession: the old session is torn down, so only the plain data gathered before is used; every write is its own, and one that fails is named in the first message. */
-	function handOn(sm: SessionWriter, p: Scheduled, o: { from: string; file?: string; name: string; pane: string; tab: string; workspace: string; duty?: MainKind; openedBy?: string; topic?: Topic; owed: ReturnType<typeof owedOf>; now: number }) {
+	function handOn(sm: SessionWriter, p: Scheduled & { todosPath?: string }, o: { from: string; file?: string; name: string; pane: string; tab: string; workspace: string; duty?: MainKind; openedBy?: string; topic?: Topic; owed: ReturnType<typeof owedOf>; now: number }) {
 		const to = sm.getSessionId(), problems: string[] = [];
 		const step = (what: string, write: () => unknown) => { try { write(); } catch (error) { problems.push(`${what} (${clean((error as Error).message, 160)})`); } };
 		if (o.topic) step("your topic", () => writeTopic(topicsDir(guiDir), { ...o.topic!, session: to }));
@@ -126,10 +126,13 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		const no = await refusal(c, p.handoff); // after the last await: nothing below awaits before newSession
 		if (no) return stay(no.replace(/^Not rotated: /, ""));
 		// Plain data only from here: pi's teardown ends this session's pi, its context, and its intercom id before `setup` runs.
+		// The list is exported again now, at the turn's end (rotate review F003): what the turn changed after the call goes with it, and a write that fails leaves no file to import (handovertodo.ts).
+		let todosPath: string | undefined;
+		try { const t = writeHandoverTodos(p.handoff, snapshotOfBranch(s.branch())); todosPath = t.path ?? undefined; } catch { /* no file: the new session recreates the todos from the handoff */ }
 		const now = cfg.now(), from = me(), o = { from, ...(s.file ? { file: s.file } : {}), name: pi.getSessionName() || s.ownName || from.slice(0, 8), pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), owed: owedOf(s.branch(), from, now), now };
 		const topic = d.topics.current();
 		try {
-			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async (sm) => handOn(sm, p, { ...o, ...(topic ? { topic } : {}) }) });
+			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async (sm) => handOn(sm, { ...p, ...(todosPath ? { todosPath } : {}) }, { ...o, ...(topic ? { topic } : {}) }) });
 			if (out?.cancelled) stay("pi cancelled the new session (an extension's session_before_switch refused it)");
 		} catch (error) {
 			if (!torn) return stay(`pi could not start the new session: ${clean((error as Error).message, 200)}`);
@@ -172,9 +175,9 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 					try { todos = writeHandoverTodos(path, snapshotOfBranch(s.branch())); } catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
 					const made = await d.forks.ready(ctx);
 					// A schedule that pi never ran (the line went nowhere) is replaced: the newest call is the one that counts.
-					const p: Scheduled = (scheduled = { token: randomUUID(), handoff: path, reason: why, ...(todos.written ? { todosPath: todos.path } : {}), forks: made.forks, kept: made.kept });
+					const p: Scheduled = (scheduled = { token: randomUUID(), handoff: path, reason: why, forks: made.forks, kept: made.kept });
 					pi.sendUserMessage(`/${ROTATE_COMMAND} ${p.token}`, { expandPromptTemplates: true });
-					const what = todos.written ? `Wrote ${todos.count} tasks to ${todos.path}, which its first message says to import.` : `No todos file written (0 tasks exported): ${todos.reason}.`;
+					const what = todos.written ? `Wrote ${todos.count} tasks to ${todos.path}; sb writes the list again when the turn ends, and the first message says to import that.` : `No todos file written (0 tasks exported): ${todos.reason}.`;
 					return { content: [{ type: "text" as const, text: `sb rotates this session once this turn ends, so end your turn now and start nothing more (a monitor, loop, watch or subagent stops it): pi starts a fresh session in this pane under your name and kind, with your topic, forks and owed replies, and its first message names ${path}. ${what}${made.kept.length ? ` ${made.kept.join(" ")}` : ""}` }], details: { scheduled: true, todos } };
 				},
 			});

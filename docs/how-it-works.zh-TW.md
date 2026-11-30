@@ -1065,7 +1065,7 @@ Straw Boss 每次啟動塔台時，都會把它當作 `--model` 傳給 pi，並�
 
 從 0.126.0 起，只想換一個乾淨上下文的 main 用 `boss_rotate` 在自己的窗格裡輪替 session：pi 在那裡開一個新 session，就像 `/new`，窗格、分頁、名稱、種類與主題都不變，看板那一列換成新的 session id 回來（[規格](specs/2026-11-30-boss-rotate.md)）。適合在一個主題做完時用，或上下文亂了但待辦還清楚時用；`boss_handover` 則是在另一個分頁開出接班者。
 和交接一樣，main 先只帶 `reason` 呼叫 `boss_rotate`：sb 什麼都不啟動，只列出要用 `team_work handoff` 交接的未完成工單。帶交接檔的呼叫若有綁定的工單是這個 session 還沒看過的，會帶著那份清單被拒絕，所以提醒一定先於輪替。
-sb 把待辦清單寫在交接檔旁（`handoff.md` → `handoff.todos.json`），新 session 的第一則訊息會請它先匯入，再讀交接檔。
+sb 把待辦清單寫在交接檔旁（`handoff.md` → `handoff.todos.json`），輪次結束時再寫一次，所以是最後的清單；新 session 的第一則訊息會請它先匯入，再讀交接檔。
 
 <details>
 <summary>細節</summary>

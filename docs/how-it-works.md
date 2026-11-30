@@ -1065,7 +1065,7 @@ If the todo tool has no `import` action or refuses the import, the successor rec
 
 Since 0.126.0 a main that wants a fresh context and nothing else rotates its session in its own pane with `boss_rotate`: pi starts a new session there, as `/new` does, and the pane, the tab, the name, the kind, and the topic stay, and its board row comes back under the new session id ([spec](specs/2026-11-30-boss-rotate.md)). Use it at a topic's end, or when the context is messy and the todos are clean; `boss_handover` opens a successor in a tab of its own.
 As for a handover, the main first calls `boss_rotate` with `reason` alone: sb starts nothing and lists the unfinished tickets to hand off with `team_work handoff`. A call with the handoff that names a bound ticket this session was not shown yet is refused with that list, so the reminder always comes before the rotation.
-sb writes the todo list beside the handoff (`handoff.md` → `handoff.todos.json`), and the new session's first message says to import it, then to read the handoff.
+sb writes the todo list beside the handoff (`handoff.md` → `handoff.todos.json`), again when the turn ends so the list is the final one, and the new session's first message says to import it, then to read the handoff.
 
 <details>
 <summary>Details</summary>

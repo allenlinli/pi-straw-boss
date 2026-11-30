@@ -80,7 +80,7 @@ Refusal starts once the tower records the topic.
 
 A path in an anchor is a word that starts with `/` or `~/`, or follows `cd`, `-C`, `--prefix`, `--cwd` or `--dir`; a relative path is the main's own folder. Only paths inside a git checkout count.
 
-**Override.** The field must hold at least 4 characters that appear verbatim (whitespace folded) in one of the boss's own messages on the main's branch (a `user` message): the main cannot invent the boss's words. A call with an empty field, or words not found, is refused with that reason. A pass is logged as one line of `<state>/topics/overrides.jsonl` (`at`, `session`, `name`, `tool`, `repo`, `quote`) and told in the main's pane.
+**Override.** The field must quote at least 4 characters from one prompt the boss submitted in this pi session's terminal, with whitespace folded. On submit or follow-up, sb reads the editor text. Only a matching `interactive` input event, before pi expands skills and prompt templates, earns a `straw-boss-topic-input` custom entry with the raw text and pi session ID. The gate reads those entries on the current branch and checks the ID: reload keeps the evidence, a fork cannot inherit it. Intercom deliveries, straw-net traffic, RPC, `sendUserMessage` and template bodies do not count. A `user` transcript entry alone proves nothing, even in sessions that predate this check. An absent match gets the existing refusal. A pass is logged as one line of `<state>/topics/overrides.jsonl` (`at`, `session`, `name`, `tool`, `repo`, `quote`) and told in the main's pane.
 
 **What the gate never touches:** towers (resident and runs), trains, integrators, members, subagents (they load no gate), reads and status commands.
 

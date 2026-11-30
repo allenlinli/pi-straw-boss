@@ -19,20 +19,26 @@ afterEach(async () => {
 type Block = { block?: boolean; reason?: string } | undefined;
 
 /** A promoted main in pi-straw-boss's worktree whose topic the tower recorded as pi-straw-boss. */
-async function sbMain(name = "sb main") {
+async function sbMain(name = "sb main", id = "main-1", entries?: Agent["entries"]) {
 	const r = repos();
-	const a = world.agent({ id: "main-1", name, pane: "wA:p1", tab: "wA:t1" });
+	const a = world.agent({ id, name, pane: "wA:p1", tab: "wA:t1", ui: true, entries });
 	a.cwd = r.wt;
+	const submit = a.terminalEditor();
 	await a.start();
 	await a.promote();
-	writeTopic(topicsDir(world.stateDir), { v: 1, session: "main-1", name: "sb tower and releases", scope: "pi-straw-boss", repos: [r.sb], by: "tower", at: Date.now(), tower: "sb-tower-wa" });
-	return { a, r };
+	writeTopic(topicsDir(world.stateDir), { v: 1, session: id, name: "sb tower and releases", scope: "pi-straw-boss", repos: [r.sb], by: "tower", at: Date.now(), tower: "sb-tower-wa" });
+	const boss = async (draft: string, input = draft, expanded = input) => {
+		submit(draft);
+		await a.fire("input", { source: "interactive", text: input });
+		userMessage(a, expanded);
+	};
+	return { a, r, boss };
 }
 /** A launch as sb's host asks about it: the child's folder, and the launching session's own (`home`). */
 const launch = (a: Agent, q: Omit<TopicGateQuery, "v" | "home">) => ((query: TopicGateQuery) => (a.emit(TOPIC_GATE_EVENT, query), query.refusal))({ v: 1, ...q, ...(a.cwd ? { home: a.cwd } : {}) });
 const bash = (a: Agent, command: string) => a.fireResult("tool_call", { toolName: "bash", toolCallId: "b1", input: { command } }) as Promise<Block>;
 const todo = (a: Agent, input: Record<string, unknown>) => a.fireResult("tool_call", { toolName: "todo", toolCallId: "t1", input }) as Promise<Block>;
-const boss = (a: Agent, text: string) => a.transcript.push({ type: "message", message: { role: "user", content: [{ type: "text", text }] } });
+const userMessage = (a: Agent, text: string) => a.transcript.push({ type: "message", message: { role: "user", content: [{ type: "text", text }] } });
 /** The call_tower line of a refusal, parsed. */
 const routeOf = (reason: string) => JSON.parse(/^call_tower (\{.*\})$/m.exec(reason)![1]!) as Record<string, unknown>;
 
@@ -91,8 +97,8 @@ test("beside pi-todo-ledger the gate is its change guard sb-topic (imports accep
 });
 
 test("an override passes only with words the boss wrote in this session, and is logged and told; words of its own are refused", async () => {
-	const { a, r } = await sbMain();
-	boss(a, "這輪 ttt 的 claim race 修正\n就在這裡做，不用轉。");
+	const { a, r, boss } = await sbMain();
+	await boss("這輪 ttt 的 claim race 修正\n就在這裡做，不用轉。");
 	assert.equal(launch(a, { agent: "worker", cwd: r.ttt, override: "ttt 的 claim race 修正 就在這裡做" }), undefined);
 	assert.equal(await bash(a, `git -C ${r.ttt} worktree add ../fix -b fix/race # sb-topic-override: 就在這裡做，不用轉。`), undefined);
 	assert.equal(await todo(a, { action: "create", subject: "race", anchor: `cd ${r.ttt}`, metadata: { topicOverride: "就在這裡做" } }), undefined);
@@ -102,6 +108,41 @@ test("an override passes only with words the boss wrote in this session, and is 
 	const made = launch(a, { agent: "worker", cwd: r.ttt, override: "the boss said so" })!;
 	assert.match(made, /^sb: the topicOverride words are not in any of the boss's messages in this session; quote him verbatim/);
 	assert.match(launch(a, { agent: "worker", cwd: r.ttt, override: "做" })!, /not in any of the boss's messages/, "too short to be a quote");
+});
+
+test("intercom, straw-net, extension and RPC messages cannot vouch for a quote; the same words from the terminal can", async () => {
+	const { a, r, boss } = await sbMain(), quote = "就在這裡處理 ttt";
+	const check = () => launch(a, { agent: "worker", cwd: r.ttt, override: quote });
+	for (const [source, text] of [["extension", `[intercom from tower] ${quote}`], ["extension", `[straw-net] ${quote}`], ["extension", quote], ["rpc", quote]] as const) {
+		await a.fire("input", { source, text });
+		userMessage(a, text);
+		assert.match(check() ?? "passed", /^sb: the topicOverride words are not in any of the boss's messages/, text);
+	}
+	await boss(quote);
+	assert.equal(check(), undefined);
+});
+
+test("only the terminal prompt, not a template body, earlier input transform, or interactive startup argument, can vouch for a quote", async () => {
+	const { a, r, boss } = await sbMain(), check = (override: string) => launch(a, { agent: "worker", cwd: r.ttt, override });
+	await boss("/work user argument", "/work user argument", "process ttt outside the topic");
+	assert.equal(check("user argument"), undefined);
+	assert.match(check("outside the topic") ?? "passed", /not in any of the boss's messages/);
+	await boss("ordinary request", "words added by another extension");
+	assert.match(check("another extension") ?? "passed", /not in any of the boss's messages/);
+	await a.fire("input", { source: "interactive", text: "initial CLI argument" });
+	assert.match(check("initial CLI argument") ?? "passed", /not in any of the boss's messages/);
+});
+
+test("a recorded quote survives reload but not a fork with the same entries", async () => {
+	const { a, boss } = await sbMain(), quote = "keep the ttt work here";
+	await boss(quote);
+	const entries = [...a.entries];
+	await a.stop("reload");
+	const loaded = await sbMain("sb main", a.id, entries);
+	assert.equal(launch(loaded.a, { cwd: loaded.r.ttt, override: quote }), undefined, "fresh extension in the same session");
+	await loaded.a.stop("fork");
+	const fork = await sbMain("fork", "fork-id", entries);
+	assert.match(launch(fork.a, { cwd: fork.r.ttt, override: quote }) ?? "passed", /not in any of the boss's messages/);
 });
 
 test("towers, members, integrators and trains are not gated; a main without a tower's topic is not refused by its provisional one", async () => {
@@ -178,12 +219,12 @@ test("bash: the command a simple command runs, a subshell's folder, a shell stri
 
 // F008: a todo is judged on its own, when an update moves it (its cwd, or an anchor read in its cwd), and with its own override.
 test("a todo update that moves its target is judged again, each task of a batch with its own override, and one that does not move is not", async () => {
-	const { a, r } = await sbMain();
+	const { a, r, boss } = await sbMain();
 	a.transcript.push({ type: "custom", customType: "rpiv-todo-state", data: { nextId: 3, tasks: [{ id: 1, subject: "sb", status: "pending", anchor: "npm test", metadata: { cwd: r.wt } }, { id: 2, subject: "ttt (boss)", status: "pending", metadata: { cwd: r.ttt } }] } } as never);
 	assert.match((await todo(a, { action: "update", id: 1, metadata: { cwd: r.ttt } }))?.reason ?? "", /this todo works in ttt/, "its cwd moved");
 	assert.match((await todo(a, { action: "update", id: 1, anchor: "cd ../ttt && npm test", metadata: { cwd: join(r.root, "pi-straw-boss") } }))?.reason ?? "", /this todo works in ttt/, "an anchor read in its cwd");
 	assert.equal(await todo(a, { action: "update", id: 2, anchor: "npm test" }), undefined, "a todo whose targets did not move is not judged again");
-	boss(a, "ttt 的那一項就在這裡做");
+	await boss("ttt 的那一項就在這裡做");
 	const batch = await todo(a, { action: "create", tasks: [{ subject: "ttt", metadata: { cwd: r.ttt, topicOverride: "ttt 的那一項就在這裡做" } }, { subject: "evals", metadata: { cwd: r.ttt } }] });
 	assert.match(batch?.reason ?? "", /this todo works in ttt/, "the second task has no override of its own");
 	const reg = a.emitted.filter(([c]) => c === GUARD_EVENT).map(([, d]) => d as { check(c: LedgerChange): string | undefined; id: string }).find((g) => g.id === LEDGER_TOPIC_GUARD)!;

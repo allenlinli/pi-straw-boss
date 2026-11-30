@@ -557,6 +557,14 @@ export class Agent {
 	/** What this session emitted on its event bus, in order: a test reads what an extension said to the others. */
 	readonly emitted: [string, unknown][] = [];
 	private ctx: unknown;
+	/** Opt this session into the TUI terminal-input seam. Submit shows the draft to listeners before pi clears its editor. */
+	terminalEditor() {
+		let draft = "";
+		const listeners = new Set<(key: string) => unknown>();
+		Object.assign(this.ctx as object, { mode: "tui" });
+		Object.assign(this.ui, { getEditorText: () => draft, onTerminalInput: (fn: (key: string) => unknown) => (listeners.add(fn), () => listeners.delete(fn)) });
+		return (text: string) => { draft = text; for (const fn of listeners) fn("\r"); draft = ""; };
+	}
 
 	world: World;
 	constructor(world: World, options: AgentOptions) {

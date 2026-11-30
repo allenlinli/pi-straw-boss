@@ -7,6 +7,7 @@ import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./to
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { panes, workspaces } from "./herdr.ts";
+import { recordTopicInput } from "./topicinput.ts";
 
 // The topic gate (docs/specs/2026-11-30-topic-mains.md, The gate): a main's writing subagent, a worktree or branch it creates, and a todo it creates whose anchor or cwd is in a repository outside its topic are
 // refused, with the call_tower args that hand the work to the tower. Read-only work passes; so does a call that quotes the boss's own words in its override field, which sb logs. Towers, trains, integrators and
@@ -134,16 +135,6 @@ export function todoTargets(params: Json, cwd: string, change?: Pick<LedgerChang
 	return [];
 }
 
-/** The boss's own words on the branch: the text of each `user` message, folded. */
-export function bossWords(entries: readonly unknown[]): string[] {
-	return entries.flatMap((e) => {
-		const m = isObject(e) && e.type === "message" && isObject(e.message) ? e.message : undefined;
-		if (m?.role !== "user") return [];
-		const c = m.content;
-		return [fold(typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => (isObject(p) && typeof p.text === "string" ? p.text : "")).join(" ") : "")];
-	}).filter(Boolean);
-}
-
 export interface Judged { refusal?: string; passed?: { repo: string; quote: string }; /** The targets outside a provisional topic, one per repository, which pass (F001). */ provisional?: string[] }
 const FIELD = { subagent: "topicOverride", todo: "metadata.topicOverride", bash: "a comment `# sb-topic-override: <his words>` at the end of the command" } as const;
 export type GateTool = keyof typeof FIELD;
@@ -191,7 +182,7 @@ export function judge(o: { topic: Topic | undefined; what: string; targets: read
 	}
 	if (o.override === undefined) return { refusal: refusalText(o.topic, o.what, outside, o.tool) };
 	const quote = fold(o.override);
-	if (quote.length < 4 || !o.boss().some((w) => w.includes(quote))) return { refusal: `sb: the ${o.tool === "bash" ? "sb-topic-override" : FIELD[o.tool]} words are not in any of the boss's messages in this session; quote him verbatim, or route the work with call_tower (why route).\n\n${refusalText(o.topic, o.what, outside, o.tool)}` };
+	if (quote.length < 4 || !o.boss().some((w) => fold(w).includes(quote))) return { refusal: `sb: the ${o.tool === "bash" ? "sb-topic-override" : FIELD[o.tool]} words are not in any of the boss's messages in this session; quote him verbatim, or route the work with call_tower (why route).\n\n${refusalText(o.topic, o.what, outside, o.tool)}` };
 	return { passed: { repo: repoAt(outside)!.repo, quote } };
 }
 
@@ -203,6 +194,7 @@ export interface GateDeps {
 /** The gate's three hooks in a main's pi; the override log is `<state>/topics/overrides.jsonl`. */
 export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: TopicGateQuery): string | undefined } {
 	const { pi, cfg, s, me, guiDir, tell } = kit;
+	const boss = recordTopicInput(pi);
 	const append = (row: Json) => {
 		try {
 			mkdirSync(topicsDir(guiDir), { recursive: true, mode: 0o700 });
@@ -237,7 +229,7 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 	};
 	/** `home`: the session's own folder (never a call's target: a main with no topic yet derives it from where it works); `key`: the id of the call that is judged. */
 	const decide = (tool: GateTool, what: string, targets: readonly string[], override: string | undefined, home: string | undefined, key: string | undefined): string | undefined => {
-		const topic = d.topic(home), out = judge({ topic, what, targets, ...(override !== undefined ? { override } : {}), tool, boss: () => bossWords(s.branch()) });
+		const topic = d.topic(home), out = judge({ topic, what, targets, ...(override !== undefined ? { override } : {}), tool, boss });
 		if (out.passed && topic) log(tool, topic, out.passed);
 		if (out.provisional && topic) provisional(tool, topic, what, out.provisional, key);
 		return out.refusal;

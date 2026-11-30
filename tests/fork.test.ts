@@ -10,6 +10,7 @@ import { readEntries } from "../src/board.ts";
 import { owedOf } from "../src/owed.ts";
 import { sortCall } from "../src/server/towergate.ts";
 import { readTopic, topicsDir } from "../src/topic.ts";
+import { createFork } from "../src/fork.ts";
 
 // boss_fork (docs/specs/2026-11-30-boss-fork.md; the boss, 2026-11-30: 「fork ，可以把自己的一部分工作從現在的 topic 拉出，交給一個獨立的 main agent 處理 … 伴隨移動自己部分 todos 過去（已經派工的 todo 必須等結束）」):
 // a main moves named todos to a session id sb reserves, the tower opens the main under that id with the topic it records, and that main imports them. pi-todo-ledger is the fake of ledger-fake.ts, by its contract.
@@ -217,6 +218,54 @@ test("the replies a main owes move with the fork: the source is no longer remind
 	await target.call("todo", { action: "import", path: record(id).movePath!, append: true });
 	await world.quiet();
 	assert.deepEqual(owedOf(branch(target), id, Date.now()).map((o) => [o.id, o.from.id, o.native]), [["msg-1", "asker-1", false]], "the new main owes it, answered by a send");
+});
+
+test("the replies a fork takes are handed over once per fork wherever a stop came: the source marks them when it picks the fork up, and the new main takes them before its import counts", async () => {
+	const { r, tower, m } = await setup();
+	const reply = { id: "msg-1", from: { id: "asker-1", name: "asker" }, at: Date.now(), text: "when does the fork land?", tower: false };
+	m.transcript.push({ type: "custom_message", customType: "intercom_message", details: { from: reply.from, message: { id: reply.id, expectsReply: true, content: { text: reply.text }, timestamp: reply.at } } });
+	// The source stopped after its move committed and before it marked the replies it handed over (fork-review-F003).
+	const id = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+	createFork(forks(), { v: 1, id, source: { id: "main-1", name: "sb work", workspace: "wA", cwd: r.sb }, ids: [2, 3], tasks: [{ id: 2, subject: "fork code" }, { id: 3, subject: "fork tests" }], topic: { name: "boss fork", scope: TOPIC.scope, repos: [r.sb] }, why: "split", replies: [reply], step: "reserved", at: Date.now(), asks: 0 });
+	assert.equal((await m.call("todo", { action: "move", ids: [2, 3], to: id })).isError, false);
+	assert.deepEqual(owedOf(branch(m), "main-1", Date.now()).map((o) => o.id), ["msg-1"], "still owed here: the stop came before the mark");
+	await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
+	assert.deepEqual(owedOf(branch(m), "main-1", Date.now()), [], "the pickup marks it handed over");
+	await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
+	const marks = (a: Agent, key: string) => a.entries.filter((e) => e.customType === "straw-boss-fork" && (e.data as Record<string, unknown>)[key] === id).length;
+	assert.equal(marks(m, "fork"), 1, "one mark per fork");
+	// The new main imports, and the result of its import is lost after its take-over mark was written.
+	await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA").at(-1)!) });
+	const target = world.agents.find((a) => a.id === id)!;
+	assert.match(textOf(await target.tool("todo", { action: "import", path: record(id).movePath!, append: true })), /Appended 2 tasks/);
+	target.entries.push({ customType: "straw-boss-fork", data: { v: 1, received: id, owes: [reply] } });
+	assert.equal(record(id).step, "opened");
+	await target.fireAll("before_agent_start", { messageType: "user", prompt: "go", systemPromptOptions: { sections: {} } });
+	await world.quiet();
+	assert.equal(record(id).step, "imported", "found in receivedMoves");
+	assert.equal(marks(target, "received"), 1, "taken over once");
+	assert.deepEqual(owedOf(branch(target), id, Date.now()).map((o) => o.id), ["msg-1"]);
+	assert.equal(world.broker.delivered.filter((d) => d.from === id && /why=milestone fork=/.test(d.message)).length, 1, "one milestone");
+});
+
+test("a new main whose import counted takes the replies first, and when its milestone did not go it tells the tower at its next turn, once", async () => {
+	const { tower, m } = await setup();
+	m.transcript.push({ type: "custom_message", customType: "intercom_message", details: { from: { id: "asker-1", name: "asker" }, message: { id: "msg-1", expectsReply: true, content: { text: "ready?" }, timestamp: Date.now() } } });
+	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split", replies: ["msg-1"] })).details as { id: string }).id;
+	await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) });
+	const target = world.agents.find((a) => a.id === id)!;
+	world.broker.failing.add("tower-wA"); // the milestone does not go
+	assert.equal((await target.call("todo", { action: "import", path: record(id).movePath!, append: true })).isError, false);
+	await world.quiet();
+	world.broker.failing.delete("tower-wA");
+	assert.deepEqual(owedOf(branch(target), id, Date.now()).map((o) => o.id), ["msg-1"], "taken over before the import counted");
+	assert.equal(world.broker.delivered.filter((d) => d.from === id && /why=milestone fork=/.test(d.message)).length, 0);
+	await target.fireAll("before_agent_start", { messageType: "user", prompt: "go", systemPromptOptions: { sections: {} } });
+	await world.quiet();
+	assert.equal(world.broker.delivered.filter((d) => d.from === id && /why=milestone fork=/.test(d.message)).length, 1, "told at the next turn");
+	await target.fireAll("before_agent_start", { messageType: "user", prompt: "go on", systemPromptOptions: { sections: {} } });
+	await world.quiet();
+	assert.equal(world.broker.delivered.filter((d) => d.from === id && /why=milestone fork=/.test(d.message)).length, 1, "and once");
 });
 
 test("the topic covers the moved todos: boss_fork refuses a proposal that misses one, and the tower's open refuses a topic that does", async () => {

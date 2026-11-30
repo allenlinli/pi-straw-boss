@@ -103,6 +103,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		const had = Boolean(f);
 		f ??= createFork(dir, { v: 1, id: to, source: { id: me(), name: nameOf(), workspace: s.at?.workspaceId ?? "", cwd }, ids: [...ids].sort((a, b) => a - b), tasks: moved.map((t) => ({ id: t.id as number, ...(typeof t.uid === "string" ? { uid: t.uid } : {}), subject: String(t.subject) })), topic: checkTopic({ ...params.topic, repos: params.topic.repos ?? forkRepos(moved, cwd) }), why: checkText("why", params.why, 200), replies: [], step: "moved", at: cfg.now(), asks: 0, ...(typeof tomb.moveId === "string" ? { moveId: tomb.moveId } : {}) });
 		if (f.step === "imported") return { text: `Fork ${short(to)} is done: main ${to} holds the todos as ${(f.imported?.ids ?? []).map((m) => `#${m.to}`).join(", ")}.`, details: f };
+		mark(f, "fork", () => ({ owed: f!.replies.map((r) => r.id) })); // a stop after the move and before this mark left them owed here (fork-review-F003)
 		const lost = !f.movePath || !existsSync(f.movePath);
 		if (lost) {
 			const out = await move(ctx, ids, to, false); // the ledger rebuilds the file from its tombstones, with no second move
@@ -125,7 +126,8 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		}
 		// The new main's side: a fork made for this session that is not imported yet.
 		const f = me() ? readFork(dir, me()) : undefined;
-		if (!f || f.step === "imported" || !f.movePath) return undefined;
+		if (f?.step === "imported") return void (await told(f));
+		if (!f || !f.movePath) return undefined;
 		const entries = (ctx as { sessionManager?: { getBranch(): readonly unknown[] } } | undefined)?.sessionManager?.getBranch() ?? s.branch(), list = ledgerList(entries);
 		if (f.moveId && list?.receivedMoves?.includes(f.moveId)) return void (await imported(f, list.tasks)); // an import a crash kept from being marked
 		// The turn the handoff starts carries the import call itself; every other turn before the import is reminded, the first of a main whose handoff never came too (fork-review-F001).
@@ -137,10 +139,25 @@ export function createForks(kit: Kit, d: ForkDeps) {
 	async function imported(f: Fork, tasks: readonly unknown[]): Promise<void> {
 		const ids = tasks.flatMap((t) => (isObject(t) && isObject(t.origin) && t.origin.session === f.source.id && f.ids.includes(t.origin.id as number) && t.status !== "deleted" ? [{ from: t.origin.id as number, to: t.id as number }] : [])).sort((a, b) => a.from - b.from);
 		if (!ids.length) return;
+		// The replies are this main's before the import counts (fork-review-F003): a stop between the two finds the import in receivedMoves and the mark already on the branch.
+		if (f.replies.length) mark(f, "received", () => ({ owes: f.replies }));
 		const done = advanceFork(dir, f.id, "imported", { imported: { at: cfg.now(), ids } }) ?? f;
 		if (f.movePath) rmSync(f.movePath, { force: true });
-		if (f.replies.length) pi.appendEntry(FORK_ENTRY, { v: 1, received: f.id, owes: f.replies });
-		await d.callTower(forkMilestone(done, ids), undefined, false, "milestone", { fork: f.id }).catch((error: Error) => tell(`Straw Boss: the tower was not told of fork ${short(f.id)}'s import (${error.message}); the record says it is done`, "warning"));
+		await told(done);
+	}
+	/** The tower's milestone of an import, once: a record that says the import counted and the tower was not told yet is told at the next turn's start. */
+	const told = async (f: Fork) => {
+		if (!f.imported || f.imported.told) return;
+		try {
+			await d.callTower(forkMilestone(f, f.imported.ids), undefined, false, "milestone", { fork: f.id });
+			advanceFork(dir, f.id, "imported", { imported: { ...f.imported, told: cfg.now() } });
+		} catch (error) {
+			tell(`Straw Boss: the tower was not told of fork ${short(f.id)}'s import (${(error as Error).message}); sb tells it at the next turn`, "warning");
+		}
+	};
+	/** A fork's mark on this branch (`straw-boss-fork`): `fork` on the source (the replies it handed away), `received` on the new main (those it took); written once per fork id, so a pickup after a stop adds none twice. */
+	function mark(f: Fork, key: "fork" | "received", data: () => Json): void {
+		if (!s.branch().some((e) => isObject(e) && e.customType === FORK_ENTRY && isObject(e.data) && e.data[key] === f.id)) pi.appendEntry(FORK_ENTRY, { v: 1, [key]: f.id, ...data() });
 	}
 	pi.on("tool_result", async (event, ctx) => {
 		const input = event.input as Json | undefined;
@@ -200,7 +217,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 							throw new Error(`The move was refused: ${clean(out.refusal, 600)}${committed() ? `. It committed: call boss_fork again with the same ids to pick up fork ${short(id)}` : "; nothing moved"}`);
 						}
 						const moveId = ledgerList(s.branch())?.tasks.find((t) => t.id === ids[0] && isObject(t.moved))?.moved as Json | undefined;
-						pi.appendEntry(FORK_ENTRY, { v: 1, fork: id, owed: replies.map((r) => r.id) }); // the replies that moved leave this main's owed list, with the move
+						mark(f, "fork", () => ({ owed: replies.map((r) => r.id) })); // the replies that moved leave this main's owed list, with the move
 						f = advanceFork(dir, id, "moved", { movePath: out.path, ...(typeof moveId?.moveId === "string" ? { moveId: moveId.moveId } : {}) }) ?? f;
 						writeHandoff(f);
 						d.refresh();

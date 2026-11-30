@@ -31,7 +31,7 @@ export interface Fork {
 	moveId?: string;
 	movePath?: string;
 	opened?: { tab: string; pane: string; at: number; tower: string };
-	imported?: { at: number; ids: { from: number; to: number }[] };
+	imported?: { at: number; ids: { from: number; to: number }[]; /** When the tower took the milestone of the import. */ told?: number };
 }
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);

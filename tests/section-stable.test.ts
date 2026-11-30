@@ -279,7 +279,8 @@ test("a member's section names neither its tab's main nor the tower: it is the s
 });
 
 test("the role prompts a session renders name only this session's own facts: no placeholder for another session's name or state", () => {
-	const allowed = new Set(["tab", "duty", "workspace", "head", "dir", "state", "cli"]);
+	// ticketClose is this session's own fact: whether it has the team_work tool.
+	const allowed = new Set(["tab", "duty", "workspace", "head", "dir", "state", "cli", "ticketClose"]);
 	for (const file of readdirSync(PROMPT_DIR).filter((f) => f.endsWith(".md"))) {
 		for (const [, key] of readFileSync(`${PROMPT_DIR}/${file}`, "utf8").matchAll(/\{\{(\w+)\}\}/g)) assert.ok(allowed.has(key!), `${file} uses {{${key}}}`);
 	}

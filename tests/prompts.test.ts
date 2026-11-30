@@ -55,7 +55,8 @@ const BUDGETS: Record<string, number> = { "main.md": 188, "tower.md": 540, "memb
 // main.md on 316 to 324 and off 180 to 188 ("Topic: `boss_topic`; work outside it: `call_tower` `why: route`.").
 const ON_BUDGETS: Record<string, number> = { "main.md": 324, "tower.md": 610 };
 // 2026-11-08 (todo #125 task 5, TP-F004): `{{cli}}` is the command that runs cli.mjs.
-const PLACEHOLDERS = new Set(["tab", "workspace", "main", "tower", "head", "dir", "state", "cli", "duty"]);
+// ticketClose: the integrator's close line, rendered at session start only when this session has the team_work tool.
+const PLACEHOLDERS = new Set(["tab", "workspace", "main", "tower", "head", "dir", "state", "cli", "duty", "ticketClose"]);
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 test("every role prompt stays within its word budget", () => {

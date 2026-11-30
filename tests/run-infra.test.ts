@@ -228,3 +228,44 @@ test("F001: a run the boss was in is never a failure outside its work: their lea
 	assert.equal(readRun(world.slot, "wA", run)?.outcome, "quit");
 	assert.doesNotMatch(log(), /run-backoff/);
 });
+
+// --- the scope of a backoff (review F002) ---------------------------------------------------------------------------------------------------------------------------------
+
+const DEV1 = "a".repeat(26);
+/** A pane run (local or ally) that takes what it is offered and then either ends well or idles after a failed model call until the server ends it; it is over when this returns. */
+const paneRun = async (s: Running, n: number, end: "done" | "failed") => {
+	await until(() => world.pis.size >= n, `run ${n} to start`);
+	const run = [...world.pis.keys()][n - 1]!, pi = world.pis.get(run)!;
+	await until(() => readRun(world.slot, "wA", run)?.pid, "the run's pid");
+	const token = String((await ask(s, { cmd: "claim", runId: run, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })).token);
+	for (let event = (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string } | undefined; event; event = (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string } | undefined)
+		assert.equal((await ask(s, { cmd: "run-taken", token, id: event.id })).ok, true);
+	if (end === "done") assert.equal((await ask(s, { cmd: "run-done", token, note: "handled" })).ok, true);
+	else for (let i = 0; i < 200; i++) {
+		if (((await ask(s, { cmd: "run-poll", token, idle: true, modelFailed: true })).command as { type?: string } | undefined)?.type === "quit") break;
+		await sleep(20);
+	}
+	world.live.delete(pi.pid);
+	await until(() => readRun(world.slot, "wA", run)?.endedAt, `run ${n}'s end`);
+	return run;
+};
+
+test("F002: the local tower and each teammate's device back off on their own: an ally run's end neither clears nor adds to the local count, nor waits for it", async () => {
+	world.setFlag(true);
+	world.runTimers = { backoff: 60_000, idleSteer: 60, idleEnd: 60 };
+	const s = await world.start();
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	world.client("sb-tower-wa")!.incoming(from, { id: "m1", content: { text: "one" } });
+	const local = await paneRun(s, 1, "failed");
+	assert.match(log(), new RegExp(`run-backoff .*run=${local} cause=model n=1`));
+	world.ally.add("a1", DEV1, "hello from afar");
+	world.ally.level.set(DEV1, "forward");
+	world.expose?.allyWaiting("sb-tower-wa");
+	await paneRun(s, 2, "done"); // the local backoff's minute does not hold the device's run
+	assert.equal(status().notices.filter((n) => n.id === "backoff").length, 1, "the local backoff stands after the ally run's good end");
+	world.ally.add("a2", DEV1, "again");
+	world.expose?.allyWaiting("sb-tower-wa");
+	const ally = await paneRun(s, 3, "failed");
+	assert.match(log(), new RegExp(`run-backoff .*run=${ally} cause=model n=1`), "the device's first, not the tower's second");
+});

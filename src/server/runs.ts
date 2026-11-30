@@ -335,8 +335,9 @@ interface Svc {
 	watched?: boolean;
 	timer?: ReturnType<typeof setTimeout>;
 	crashes: number[];
-	/** Runs that failed in a row for reasons outside their work, and when the next may start (runinfra.ts). */
+	/** Local runs that failed in a row for reasons outside their work, and when the next may start (runinfra.ts); each teammate device's ally runs have their own, by notice id (`backoff-<device>`). */
 	backoff?: Backoff;
+	allyBackoffs: Map<string, Backoff>;
 	holdReported?: boolean;
 	recovery?: CrashRetry;
 	/** The last local start failed because the standing pane runs a program of the boss's (its names): a held service starts again when the pane is free (standing.ts). */
@@ -488,6 +489,16 @@ export function createRuns(o: RunsOptions) {
 		const hold = svc.state === "held" && n.id !== "loop" ? svc.notices.find(x => x.id === "loop") : undefined;
 		const rest = svc.notices.filter(x => x !== hold && x.id !== n.id);
 		svc.notices = [...(hold ? [hold] : []), ...rest.slice(hold ? -8 : -9), { ...n, at: now() }];
+	};
+	/** The backoff a run's end reads and sets (runinfra.ts): the local tower's, or its teammate device's; only a run of the same scope moves it. The scope is its notice's id. */
+	const scopeOf = (a: Active) => (a.rec.kind === "ally" ? `backoff-${a.rec.device ?? "?"}` : "backoff");
+	const backoffOf = (svc: Svc, scope: string) => (scope === "backoff" ? svc.backoff : svc.allyBackoffs.get(scope));
+	const setBackoff = (svc: Svc, scope: string, b?: Backoff) => {
+		if (scope === "backoff") svc.backoff = b;
+		else if (b) svc.allyBackoffs.set(scope, b);
+		else svc.allyBackoffs.delete(scope);
+		svc.notices = svc.notices.filter((n) => n.id !== scope);
+		if (b) noticeOf(svc, { id: scope, level: "warning", kind: "start", text: backoffText(b), retryAt: b.until });
 	};
 
 	// --- wake -------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -768,10 +779,14 @@ export function createRuns(o: RunsOptions) {
 
 	/** A message a teammate's device sent waits for an ally run: one run per device, started in a pane split off the tower's tab, with the messages that wait when it starts (5 at most, oldest first). */
 	const pokeAlly = (svc: Svc) => {
-		if (stopped || svc.allyWake || !o.ally || !o.enabled() || !devicesWaiting(svc).length) return;
-		svc.allyWake = setTimeout(() => ((svc.allyWake = undefined), void beginAllies(svc).catch((cause: Error) => error("ally-begin", cause.message))), Math.max(t.wake, (svc.backoff?.until ?? 0) - now()));
+		if (stopped || svc.allyWake || !o.ally || !o.enabled()) return;
+		const waiting = devicesWaiting(svc);
+		if (!waiting.length) return;
+		// A device whose runs failed outside their work waits out its own backoff (runinfra.ts): the local tower's and the other devices' do not hold it.
+		svc.allyWake = setTimeout(() => ((svc.allyWake = undefined), void beginAllies(svc).catch((cause: Error) => error("ally-begin", cause.message))), Math.max(t.wake, Math.min(...waiting.map((w) => allyDue(svc, w.device))) - now()));
 		svc.allyWake.unref();
 	};
+	const allyDue = (svc: Svc, device: string) => svc.allyBackoffs.get(`backoff-${device}`)?.until ?? 0;
 	const heldDevice = (svc: Svc, device: string) => (svc.allyCrashes.get(device) ?? []).filter((x) => x > now() - t.loop).length >= LOOP_MAX;
 	/**
 	 * The devices with messages waiting that have no ally run and are not held by a crash loop, oldest message first. The look sweeps the delivery ledger first (allyledger.ts): what a run settled is told to the holder again where it
@@ -788,13 +803,19 @@ export function createRuns(o: RunsOptions) {
 	/** The message leaves the inbox; `dropped` when no run settled it (a downgrade, a sender that left, two returns). */
 	const handBack = (svc: Svc, id: string, dropped = false) => ledger.handBack(svc.ref.workspace, svc.ref.record().id, id, {}, dropped);
 	const beginAllies = async (svc: Svc) => {
+		let later = false;
 		for (const { device, items } of devicesWaiting(svc)) {
+			if (allyDue(svc, device) > now()) {
+				later = true;
+				continue;
+			}
 			if (stopped || !o.enabled() || svc.refusedAt !== undefined && now() - svc.refusedAt < t.refuse) return;
 			if (!svc.ref.live()) return; // the identity registers first; the service pokes again when it is live
 			if (!svc.ref.record().pane && (!headlessOn() || svc.ref.viewer?.())) return void svc.ref.seat?.("ally"); // the ally pane is split off the standing pane (or the headless viewer comes back), which is made first
 			if (slots >= o.max()) return void blocked.add(svc);
 			await beginAlly(svc, device, items).catch((cause: Error) => error("ally-begin", cause.message));
 		}
+		if (later) pokeAlly(svc);
 	};
 	const beginAlly = async (svc: Svc, device: string, waiting: AllyItem[]) => {
 		const identity = svc.ref.record().id, first = waiting[0]!;
@@ -983,7 +1004,7 @@ export function createRuns(o: RunsOptions) {
 		// idle), unless the boss was in it: a quit of theirs, or the end after they left, is never such a failure.
 		const idleEnd = outcome === "quit" && a.idleEnded === true && !bossWasIn(a);
 		const cause = ((outcome === "crashed" || outcome === "timeout") && (a.headless || a.rec.claimed)) || idleEnd ? infraCause({ unclaimed: Boolean(a.headless && !a.rec.claimed), ...(a.reached === undefined ? {} : { reached: a.reached }), modelFailed: a.modelFailed === true || (a.headless === true && o.kids!.modelFailed(a.rec.id)), silentMs: now() - a.lastPoll, lostMs: t.lost, loadPerCore: load(), loadLimit: loadLimit() }) : undefined;
-		const backoff = cause && nextBackoff(now(), cause, t.backoff, svc.backoff);
+		const scope = scopeOf(a), backoff = cause && nextBackoff(now(), cause, t.backoff, backoffOf(svc, scope));
 		if (backoff) keepTaken = true;
 		// A call under way keeps the run findable by its id from here, before the first wait (an ally run's pane close): what it settles then is kept (`acted`), not lost between the token and `hold` (MIDRUN-F009).
 		if (a.calls) heldRuns.set(a.rec.id, a);
@@ -1008,7 +1029,7 @@ export function createRuns(o: RunsOptions) {
 		if (failed) {
 			try { addNote(slot, ws, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: `(${outcome === "timeout" ? "timed out" : "crashed"}: ${detail ?? outcome})` }); } catch (cause) { error("run-note", (cause as Error).message); }
 		}
-		if (!failed && !backoff && svc.backoff) (svc.backoff = undefined, (svc.notices = svc.notices.filter((n) => n.id !== "backoff")));
+		if (!failed && !backoff && backoffOf(svc, scope)) setBackoff(svc, scope);
 		if (!ally) {
 			if (outcome === "done") reportHealth(svc, a.rec.id, "recovered");
 			if (outcome === "done" && svc.recovery) { recoveryOf(svc); svc.crashes = []; }
@@ -1018,8 +1039,7 @@ export function createRuns(o: RunsOptions) {
 		}
 		log.line("run-end", { workspace: ws, run: a.rec.id, kind: a.rec.kind, outcome, ...(detail ? { detail: phrase(detail, 120) } : {}) });
 		if (backoff) {
-			svc.backoff = backoff;
-			noticeOf(svc, { id: "backoff", level: "warning", kind: "start", text: backoffText(backoff), retryAt: backoff.until });
+			setBackoff(svc, scope, backoff);
 			log.line("run-backoff", { workspace: ws, run: a.rec.id, cause, n: backoff.n, retryAt: backoff.until });
 		} else if (failed && ally) {
 			const device = a.rec.device ?? "?", cutoff = now() - t.loop, list = [...(svc.allyCrashes.get(device) ?? []).filter((x) => x > cutoff), now()];
@@ -1666,7 +1686,7 @@ export function createRuns(o: RunsOptions) {
 		const prior = services.get(ref.workspace);
 		if (prior) return (prior.ref = ref, prior);
 		const recovery = readRecovery(slot, ref.workspace), due = recovery?.due;
-		const svc: Svc = { ref, recovery, holdReported: !!recovery, state: due === undefined ? "standing" : "held", crashes: [], notices: [], allies: new Map(), allyCrashes: new Map() };
+		const svc: Svc = { ref, recovery, holdReported: !!recovery, state: due === undefined ? "standing" : "held", crashes: [], notices: [], allies: new Map(), allyCrashes: new Map(), allyBackoffs: new Map() };
 		if (due !== undefined) noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryText(due), retryAt: due });
 		services.set(ref.workspace, svc);
 		const ws = ref.workspace, live = new Set<string>(), records = withCovers(slot, ws, listRuns(slot, ws));

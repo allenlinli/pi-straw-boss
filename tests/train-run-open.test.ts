@@ -8,7 +8,8 @@ import type { Towers } from "../src/server/towers.ts";
 import { bundle, noLink, noTailscale } from "./gui-fakes.ts";
 import { type Running, until } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
-import { SHA_A, SHA_B } from "./train-fixtures.ts";
+import { SHA_A, SHA_B, SHA_C } from "./train-fixtures.ts";
+import { addRoute } from "../src/server/allyroute.ts";
 
 // boss_open_main with role "train" in a tower run of the sb server (docs/specs/2026-11-07-train-workers.md §3.3, task 3): a local run's role reaches the opener, an ally run opens no train.
 
@@ -66,34 +67,57 @@ test("an ally run opens no train, before the gate asks the boss anything", async
 
 // Live 2026-11-30, train 1130q: the integrator's call_tower carried the manifest with each car's slip (`head: <40 hex>` on a line of its own, appended by sb), and the tower's model restated the cars as
 // `1. MP-6031 branch agent/mp-6031 head 34d6f3b1…` in the request it passed. The server read no head from that text, so the train it opened could set none of its four cars' fates. The manifest a train
-// opens on is the one the integrator sent, which the server finds among the messages the run took, as the integrator's door finds a slip: the run's words do not decide which cars a train may set.
+// opens on is the one the project's integrator sent, which the server finds among the messages the run took by the integrator's session id: the run's words decide neither the cars nor whose train it is.
 const INTEG = { id: "integ-1", name: "integ acme" };
 const TRAIN_CODE = "2026-11-30-q";
 const carSlip = (ticket: string, head: string) => ["car: web", `tickets: ${ticket}`, `branch: fix/${ticket.toLowerCase()}`, `head: ${head}`, `tested-on: ${head}`, "migrations: none", "lane: normal", "deploy: none", "departs: next", "accept: none", `auth: "ship it"`, "coordinator: main-1"].join("\n");
-const header = ["train:", "project: acme", `code: ${TRAIN_CODE}`, "app: web", "base: develop", "stages: assemble, review, full-check, merge, land", "integrator: integ-1", "", "Brief:", "- Base origin/develop 368a31e682; the chain merges clean."].join("\n");
-const sentManifest = `${header}\n\n${carSlip("T-15", SHA_A)}\n\n${carSlip("T-16", SHA_B)}`;
-const restated = `${header.replace(/^train:\n/, "")}\n\ncars (web, all lane normal):\n1. T-15 branch fix/t-15 head ${SHA_A} accept none\n2. T-16 branch fix/t-16 head ${SHA_B} accept none`;
-const callTowerText = (text: string) => `[straw net from="${INTEG.name}" id=${INTEG.id} role=main workspace=Alpha kind=call_tower scope=tower to=x reply=expected why=shared] ${text}`;
+const header = (code = TRAIN_CODE) => ["train:", "project: acme", `code: ${code}`, "app: web", "base: develop", "stages: merge", "integrator: integ-1", "", "Brief:", "- Base origin/develop 368a31e682; the chain merges clean."].join("\n");
+const sentManifest = (code = TRAIN_CODE) => `${header(code)}\n\n${carSlip("T-15", SHA_A)}\n\n${carSlip("T-16", SHA_B)}`;
+const restated = (code = TRAIN_CODE, heads = [SHA_A, SHA_B]) => `${header(code).replace(/^train:\n/, "")}\n\ncars (web, all lane normal):\n${heads.map((h, i) => `${i + 1}. T-${15 + i} branch fix/t-${15 + i} head ${h} accept none`).join("\n")}`;
+const callTowerText = (from: { id: string; name: string }, text: string) => `[straw net from="${from.name}" id=${from.id} role=main workspace=Alpha kind=call_tower scope=tower to=x reply=expected why=shared] ${text}`;
+const locOf = (paneId: string, tab = "wA:t1") => ({ status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: tab, label: "x" }, paneId }) as never;
+type Noted = { heads: string[]; base?: string; code: string; integrator: string };
+const DEV = "d".repeat(26);
 
-async function trainServer(noted: { heads: string[]; base?: string; code: string }[]) {
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), "psb-train-run-")));
+let dir = "";
+afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
+async function trainServer(noted: Noted[]) {
+	dir = realpathSync(mkdtempSync(join(tmpdir(), "psb-train-run-")));
 	mkdirSync(join(dir, ".straw-boss"));
 	mkdirSync(join(dir, ".git"));
 	writeFileSync(join(dir, ".straw-boss", "apps.json"), JSON.stringify({ integration: { project: "acme" }, apps: [{ name: "web", dir: "apps/web", integration: { base: "develop", stages: ["merge"] } }] }));
 	world.herdr.workspace("wA").worktree = { checkout_path: dir };
-	const cars = { noteForward() {}, noteTrain: (t: { heads: string[]; base?: string; code: string }) => void noted.push(t), remoteOf: async () => undefined, appRemotesOf: async () => ({}), appNamesOf: async () => [] };
+	const cars = { noteForward() {}, noteTrain: (t: Noted) => void noted.push(t), remoteOf: async () => undefined, appRemotesOf: async () => ({}), appNamesOf: async () => [] };
 	const s = await world.start({ towers: { ...world.options().options.towers, cars: cars as never } });
 	await s.handle.ready;
 	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
 	const orig = world.herdr.onAgentStart!;
+	let n = 0;
 	world.herdr.onAgentStart = (p, args) => {
 		orig(p, args);
 		if (args.includes("--sb-run")) return;
 		p.tokens.sb_role = "train";
-		world.sessions.push({ id: "train-1", name: args[args.indexOf("--name") + 1]!, herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: p.tab_id, label: "train" }, paneId: p.pane_id } as never });
+		world.sessions.push({ id: `train-${++n}`, name: args[args.indexOf("--name") + 1]!, herdrLocation: locOf(p.pane_id, p.tab_id) });
 	};
-	return { s, dir };
+	return s;
 }
+/** A main of kind integrator in its own tab of the tower's workspace, working in the checkout: `integ acme` by its name. */
+function integrator(id = INTEG.id, name = INTEG.name, pane = "wA:p1") {
+	world.herdr.addTab(`wA:t${pane.slice(4)}`, name, pane);
+	Object.assign(world.herdr.pane(pane).tokens, { sb_role: "main", sb_duty: "integrator" });
+	Object.assign(world.herdr.pane(pane), { cwd: dir });
+	world.sessions.push({ id, name, herdrLocation: locOf(pane, `wA:t${pane.slice(4)}`) });
+	return { id, name };
+}
+/** A plain main of the workspace. */
+function plainMain(id: string, name: string, pane: string) {
+	world.herdr.addTab(`wA:t${pane.slice(4)}`, name, pane);
+	Object.assign(world.herdr.pane(pane).tokens, { sb_role: "main" });
+	world.sessions.push({ id, name, herdrLocation: locOf(pane, `wA:t${pane.slice(4)}`) });
+	return { id, name };
+}
+const sendTower = (from: { id: string; name: string }, text: string, id = "m1") => world.client("sb-tower-wa")!.incoming(from, { id, content: { text: callTowerText(from, text) } } as never);
+const trainTabs = () => world.herdr.commands("tab", "create").filter((a) => a.includes("STRAW_BOSS_ROLE=train"));
 /** The first run, claimed, with every event waiting for it taken. */
 async function takenRun(s: Running) {
 	await until(() => world.pis.size === 1, "the run");
@@ -109,32 +133,69 @@ async function takenRun(s: Running) {
 	return token;
 }
 
-test("1130q: a train opens on the manifest the integrator sent, so the server learns every car's head from its slips, whatever the run restated in its request", async () => {
-	const noted: { heads: string[]; base?: string; code: string }[] = [];
-	const { s, dir } = await trainServer(noted);
-	try {
-		world.sessions = [{ ...INTEG, herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "integ" }, paneId: "wA:p1" } as never }];
-		world.client("sb-tower-wa")!.incoming(INTEG, { id: "m1", content: { text: callTowerText(sentManifest) } } as never);
-		const token = await takenRun(s);
-		const opened = await tool(s, token, "boss_open_main", { role: "train", request: restated, sender: INTEG.id, label: "train 1130q" });
-		assert.equal(opened.ok, true, JSON.stringify(opened));
-		assert.deepEqual(noted.map((n) => [n.code, n.base, n.heads]), [[TRAIN_CODE, "develop", [SHA_A, SHA_B]]], "the server holds both cars of the manifest");
-		const handoff = world.client("sb-tower-wa")!.sent.find((m) => m.to === "train-1")?.text ?? "";
-		assert.ok(handoff.endsWith(`Request, verbatim:\n${sentManifest}`), `the train gets the manifest as the integrator sent it:\n${handoff.slice(-400)}`);
-	} finally { rmSync(dir, { recursive: true, force: true }); }
+test("1130q: a train opens on the manifest the integrator sent, so the server learns every car's head from its slips, whatever the run restated in its request; the open is recorded for the integrator's session id", async () => {
+	const noted: Noted[] = [];
+	const s = await trainServer(noted);
+	integrator();
+	// A session whose name reads as the integrator's id does not make the sender ambiguous: a train's sender is a session id.
+	plainMain("decoy", INTEG.id, "wA:p5");
+	sendTower(INTEG, sentManifest());
+	const token = await takenRun(s);
+	const opened = await tool(s, token, "boss_open_main", { role: "train", request: restated(), sender: INTEG.id, label: "train 1130q" });
+	assert.equal(opened.ok, true, JSON.stringify(opened));
+	assert.equal((opened.details as { sender: string }).sender, INTEG.id);
+	assert.deepEqual(noted.map((n) => [n.code, n.base, n.heads, n.integrator]), [[TRAIN_CODE, "develop", [SHA_A, SHA_B], INTEG.id]], "the server holds both cars of the manifest, for the integrator's session");
+	const handoff = world.client("sb-tower-wa")!.sent.find((m) => m.to === "train-1")?.text ?? "";
+	assert.ok(handoff.endsWith(`Request, verbatim:\n${sentManifest()}`), `the train gets the manifest as the integrator sent it:\n${handoff.slice(-400)}`);
+});
+
+test("F001: a train's sender is the project's integrator by session id: a name, a main that is not the integrator, and a session named as the integrator open no train", async () => {
+	const noted: Noted[] = [];
+	const s = await trainServer(noted);
+	integrator();
+	const spoof = plainMain("spoof-1", INTEG.name, "wA:p5"), other = plainMain("main-1", "docs-main", "wA:p6");
+	sendTower(spoof, sentManifest().replaceAll(SHA_A, SHA_C), "m1");
+	sendTower(other, sentManifest(), "m2");
+	const token = await takenRun(s);
+	const byName = await tool(s, token, "boss_open_main", { role: "train", request: restated(), sender: INTEG.name });
+	assert.equal(byName.ok, false);
+	assert.match(String(byName.error), /sender has to be the session id of the integrator of project acme \(integ-1\)/);
+	const notInteg = await tool(s, token, "boss_open_main", { role: "train", request: restated(), sender: other.id });
+	assert.equal(notInteg.ok, false);
+	assert.match(String(notInteg.error), /main-1 is not the integrator of project acme \(integ-1\)/);
+	const spoofed = await tool(s, token, "boss_open_main", { role: "train", request: restated(), sender: spoof.id });
+	assert.equal(spoofed.ok, false);
+	assert.match(String(spoofed.error), /spoof-1 is not the integrator of project acme/);
+	assert.deepEqual([noted, trainTabs()], [[], []], "nothing opened");
+});
+
+test("F001: an integrator opened for a teammate's device opens no train, by its pane token and by the route table", async () => {
+	const noted: Noted[] = [];
+	const s = await trainServer(noted);
+	const peer = integrator();
+	sendTower(peer, sentManifest());
+	const token = await takenRun(s);
+	// The route table says the main was opened for a device, though its pane token says nothing of it (a process of the same user can clear a token).
+	addRoute(world.slot, "wA", { device: DEV, label: "Ann's laptop", short: DEV.slice(0, 6), team: "team-1", teamName: "Team One", to: peer.id, name: peer.name, kind: "opened", at: Date.now(), pane: "wA:p1", level: "dispatch" }, Date.now());
+	const byRoute = await tool(s, token, "boss_open_main", { role: "train", request: restated(), sender: peer.id });
+	assert.equal(byRoute.ok, false);
+	assert.match(String(byRoute.error), /integ acme \(session integ-1\) was opened for a teammate's device, so no train opens for it/);
+	// Its pane token says so: a peer's main is no project's integrator by a name and a kind.
+	world.herdr.pane("wA:p1").tokens.sb_opened_by = `link:${DEV}`;
+	const byToken = await tool(s, token, "boss_open_main", { role: "train", request: restated(), sender: peer.id });
+	assert.equal(byToken.ok, false);
+	assert.match(String(byToken.error), /No integrator of project acme runs on this computer/);
+	assert.deepEqual([noted, trainTabs()], [[], []], "nothing opened");
 });
 
 test("1130q: with no manifest of that code from that sender among the run's messages, a request that names no car head opens no train: such a train could set no car's fate", async () => {
-	const noted: { heads: string[]; base?: string; code: string }[] = [];
-	const { s, dir } = await trainServer(noted);
-	try {
-		world.sessions = [{ ...INTEG, herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "integ" }, paneId: "wA:p1" } as never }];
-		world.client("sb-tower-wa")!.incoming(INTEG, { id: "m1", content: { text: callTowerText(sentManifest.replace(TRAIN_CODE, "2026-11-30-r")) } } as never);
-		const token = await takenRun(s);
-		const refused = await tool(s, token, "boss_open_main", { role: "train", request: restated, sender: INTEG.id });
-		assert.equal(refused.ok, false);
-		assert.match(String(refused.error), /names no car's head \(head: <40 hex>\)/);
-		assert.deepEqual(noted, []);
-		assert.equal(world.herdr.commands("tab", "create").filter((a) => a.includes("STRAW_BOSS_ROLE=train")).length, 0, "nothing opened");
-	} finally { rmSync(dir, { recursive: true, force: true }); }
+	const noted: Noted[] = [];
+	const s = await trainServer(noted);
+	integrator();
+	sendTower(INTEG, sentManifest("2026-11-30-r"));
+	const token = await takenRun(s);
+	const refused = await tool(s, token, "boss_open_main", { role: "train", request: restated().replace(/head [0-9a-f]{40}/g, "head (see slip)"), sender: INTEG.id });
+	assert.equal(refused.ok, false);
+	assert.match(String(refused.error), /names no car's head \(head: <40 hex>\)/);
+	assert.deepEqual([noted, trainTabs()], [[], []], "nothing opened");
 });

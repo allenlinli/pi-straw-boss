@@ -178,7 +178,9 @@ export function opener(env: OpenerEnv) {
 		let sender: Pick<Session, "id" | "name">;
 		if (peer) sender = { id: asked, name: peer.label };
 		else {
-			const matches = (await env.sessions()).filter((s) => s.id === asked || s.name === asked);
+			// A train is opened for its integrator's session, which a tower run of the sb server resolved by id (server/runtools.ts `trainOpenOf`): a session whose name reads as that id does not stand in for it.
+			const all = await env.sessions(), byId = all.filter((s) => s.id === asked);
+			const matches = role === TRAIN && byId.length === 1 ? byId : all.filter((s) => s.id === asked || s.name === asked);
 			if (matches.length !== 1) throw new Error(`${matches.length ? "Several sessions are named" : "No live session is named or has the id"} "${asked}", so the new main could not report back to it`);
 			sender = matches[0]!;
 			// The integrators' marker is the opener's own (below): a main opened for a session whose id reads as one would be taken for a project's integrator.

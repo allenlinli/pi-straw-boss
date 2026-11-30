@@ -2,7 +2,10 @@ import { asBoss } from "./autoscope.ts";
 import type { Here } from "./heremark.ts";
 import { terminalOnlyOpts } from "./intercept.ts";
 import { type Lang, matchWorkspaces, memoryWords, type ViewEntry, type ViewFrom } from "./memorycmd.ts";
-import { type Act, actsOf, cardTitle, type Listed, type Nav, pending, rowsOf, rowText, type Tower, towerWord, WORDS } from "./waitview.ts";
+import { confirmSkip, pickAct, readText } from "./waitpick.ts";
+import type { AskQuestion, Tabs } from "./waitquestion.ts";
+export { waitUi } from "./waitquestion.ts";
+import { type Act, type Listed, type Nav, pending, rowsOf, rowText, type Tower, towerWord, WORDS } from "./waitview.ts";
 
 // `/boss wait` (docs/specs/2026-11-10-wait-cards-tui.md, §2): the boss picks an open wait card from a list in the terminal, then an act, and nobody types or remembers a `W<n>`. It is the picker of the same presses
 // `/boss memory done|choose|decline|restate W<n>` makes (one `tower-memory { op: "press" }` each, the server's own checks and refusals), over the cards `boss-waits` lists (waitlist.ts). The same code runs in an ordinary pi (boss.ts)
@@ -14,6 +17,7 @@ import { type Act, actsOf, cardTitle, type Listed, type Nav, pending, rowsOf, ro
 
 /** The dialogs of a pi session (`ctx.ui`): this command draws every one terminal-only. */
 export interface WaitUi {
+	question?: AskQuestion;
 	select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
 	input(title: string, placeholder?: string, opts?: { signal?: AbortSignal }): Promise<string | undefined>;
 	confirm(title: string, message: string, opts?: { signal?: AbortSignal }): Promise<boolean>;
@@ -90,7 +94,7 @@ export async function read(d: Pick<WaitCmdDeps, "ask" | "own">, only: string | u
  */
 async function picker(d: WaitCmdDeps, only: string | undefined): Promise<void> {
 	const w = WORDS[d.lang], opts = terminalOnlyOpts(), answered = new Set<string>();
-	let from: { key: string; at: number } | undefined;
+	let from: { key: string; at: number } | undefined, tab: string | undefined, list = false;
 	for (;;) {
 		const { auto, rows } = await read(d, only);
 		if (!rows.length) return from ? undefined : d.tell(w.none);
@@ -99,14 +103,21 @@ async function picker(d: WaitCmdDeps, only: string | undefined): Promise<void> {
 		if (from) {
 			at = nextOf(rows, from, waits);
 			if (at < 0) return;
-		} else if (rows.length > 1) {
+		} else if (tab) {
+			at = rows.findIndex((r) => keyOf(r) === tab); tab = undefined;
+			if (at < 0) { list = true; continue; }
+		} else if (rows.length > 1 && (!d.ui.question || list)) {
 			const labels = rows.map((r, i) => rowText(d.lang, d.now(), i + 1, r.tower, r.wait)), pick = await d.ui.select(w.title(rows.length), labels, opts);
 			at = pick === undefined ? -1 : labels.indexOf(pick);
 			if (at < 0) return;
 		}
+		list = false;
 		const row = rows[at]!, single = rows.length === 1;
-		const end = await card(d, auto, row.tower, row.wait, { ...(single ? {} : { all: true }), ...(rows.some((r, i) => i !== at && waits(r)) ? { next: true } : {}) }, opts);
+		const end = await card(d, auto, row.tower, row.wait, { ...(single ? {} : { all: true }), ...(rows.some((r, i) => i !== at && waits(r)) ? { next: true } : {}) }, opts, d.ui.question ? tabsOf(rows, at) : undefined);
 		from = undefined;
+		if (end.kind === "tab") { const target = rows[end.at]; if (!target) return; tab = keyOf(target); continue; }
+		if (end.kind === "cancelled") return;
+		list = true;
 		if (end.kind === "switched" || (single && end.kind !== "kept" && end.kind !== "refused")) return;
 		if (end.kind === "pressed" || end.kind === "replied") answered.add(keyOf(row));
 		if (end.kind === "pressed" || end.kind === "replied" || end.kind === "next") from = { key: keyOf(row), at };
@@ -123,29 +134,31 @@ export function nextOf(rows: Row[], from: { key: string; at: number }, waits: (r
 }
 
 /** How a card's dialog ended: a press that went through (`json` is the request), one the server refused, a reply the tower took, a skip or a reply not gone through with (`kept`), Escape or the way back (`left`), the next card, or a switch to the raiser's tab. */
+export const tabsOf = (rows: Row[], at: number): Tabs => ({ labels: rows.map((r) => `${r.wait.id} · ${r.tower.label}`), at });
 export type CardEnd =
+	| { kind: "tab"; at: number } | { kind: "cancelled" }
 	| { kind: "pressed"; json: Record<string, unknown>; body?: Record<string, unknown> } | { kind: "refused"; why: string } | { kind: "replied"; text: string; marked: boolean }
 	| { kind: "kept" } | { kind: "left" } | { kind: "next" } | { kind: "switched" };
 export type CardDeps = Pick<WaitCmdDeps, "lang" | "tell" | "ask" | "memory" | "ui" | "workspaces" | "tabs" | "focus">;
 
 /** One card: its acts, one chosen and carried out. The caller decides where its end leads. */
-export async function card(d: CardDeps, auto: boolean, tower: Tower, e: ViewEntry, nav: Nav, opts: { signal?: AbortSignal }): Promise<CardEnd> {
-	const w = WORDS[d.lang], acts = actsOf(d.lang, auto, tower, e, nav), labels = acts.map((a) => a.label);
-	const pick = await d.ui.select(cardTitle(d.lang, auto, tower, e), labels, opts);
-	const chosen = pick === undefined ? undefined : acts[labels.indexOf(pick)]?.act;
+export async function card(d: CardDeps, auto: boolean, tower: Tower, e: ViewEntry, nav: Nav, opts: { signal?: AbortSignal }, tabs?: Tabs): Promise<CardEnd> {
+	const w = WORDS[d.lang], { chosen, text: reply, tab } = await pickAct(d.ui, d.lang, auto, tower, e, nav, opts, tabs);
+	if (tab !== undefined) return { kind: "tab", at: tab };
+	if (!chosen && d.ui.question) return { kind: "cancelled" };
 	if (!chosen || chosen.kind === "back") return { kind: "left" };
 	switch (chosen.kind) {
 		case "next": return { kind: "next" };
 		case "switch": return await switchTo(d, chosen.from), { kind: "switched" };
 		case "press": return press(d, tower, e, chosen);
 		case "skip": {
-			const reason = await d.ui.input(w.reason, undefined, opts);
+			const reason = await readText(d.ui, d.lang, e.id, w.reason, true, opts);
 			if (reason === undefined) return { kind: "kept" };
-			if (!(await d.ui.confirm(w.skipTitle, w.skipBody(towerWord(d.lang, tower), e.card?.from?.name), opts))) return { kind: "kept" };
+			if (!(await confirmSkip(d.ui, d.lang, tower, e, reason, opts))) return { kind: "kept" };
 			return press(d, tower, e, { kind: "press", json: { op: "press", id: e.id, act: "decline", ...(reason.trim() ? { reason: reason.trim() } : {}) }, what: memoryWords(d.lang).didDecline });
 		}
 		case "reply": {
-			const text = (await d.ui.input(w.replyTitle(towerWord(d.lang, tower)), undefined, opts))?.trim();
+			const text = (reply ?? await readText(d.ui, d.lang, e.id, w.replyTitle(towerWord(d.lang, tower)), false, opts))?.trim();
 			if (!text) return { kind: "kept" };
 			try {
 				const r = await d.ask(tower.head ? { cmd: "head-event", text, answers: e.id } : { cmd: "tower-event", workspace: tower.workspace, text, present: true, answers: e.id });

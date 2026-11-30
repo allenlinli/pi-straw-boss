@@ -6,7 +6,7 @@ import { focusTower } from "./towerview.ts";
 import { tabs, workspaces } from "./herdr.ts";
 import { localeCommand, localeOf } from "./locale.ts";
 import { runMemoryCommand } from "./memorycmd.ts";
-import { runWaitCommand } from "./waitcmd.ts";
+import { runWaitCommand, waitUi } from "./waitcmd.ts";
 import { headAlias, parseTowerArgs, parseTowerLine, runTowerCommand, sayToTower, type TowerCmdDeps, towerUsage } from "./towercmd.ts";
 import { towerRunsEnabled } from "./server/towerruns.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -58,7 +58,7 @@ export function registerBoss(kit: Kit, { runMode, host, membership, reach, close
 	// `/boss wait` (waitcmd.ts): the picker of the same presses, over the cards `boss-waits` lists. Its dialogs are terminal-only, under the boss mark and the here mark; an event it sends names this pane as its sender.
 	const waitCommand = (args: string, ctx: ExtensionContext) => server
 		? runWaitCommand(args, {
-			lang: localeOf(cfg.env, guiDir), interactive: ctx.hasUI, own: s.at?.workspaceId, tell, memory: memoryAsk, workspaces: () => workspaces(cfg.run), ui: ctx.ui, here: host.here, now: cfg.now,
+			lang: localeOf(cfg.env, guiDir), interactive: ctx.hasUI, own: s.at?.workspaceId, tell, memory: memoryAsk, workspaces: () => workspaces(cfg.run), ui: waitUi(pi, ctx), here: host.here, now: cfg.now,
 			ask: async (request) => ({ ...(await server.ask(request.cmd === "tower-event" || request.cmd === "head-event" ? { ...request, ...sender() } : request, { start: "never" })) }),
 			tabs: (workspace) => tabs(cfg.run, workspace), focus: async (tab) => void (await cfg.run(["tab", "focus", tab])),
 		})

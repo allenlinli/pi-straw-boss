@@ -661,7 +661,8 @@ test("the TypeScript source stays within its size budgets", () => {
 	// MIDRUN-F007 (review of fix/midrun-event-requeue; measured) 4856 to 4858: eventmarks.ts's `flagOf`, which reads the return flag off an event as the crash flag is read.
 	// Tower delivery (docs/specs/2026-11-29-tower-delivery.md; measured) 4860 to 4862: header.ts's `dlv` (its check and its field), index.ts's registration of deliveryseen.ts, which has its own figure above.
 	// One main per topic (docs/specs/2026-11-30-topic-mains.md; measured) 4883 to 4889 (the cap; +10 on main's 4879): index.ts's wiring of the topic gate, boss_topic and the owed replies (+6), reviver.ts handing the topic to a handover's successor (+4), runallow.ts and runmode.ts naming tower_topic; the new modules have figures of their own (above).
-	assert.ok(rest <= 4889 /* +21: one-shot retry intent and extension wiring */, `the rest of src has ${rest} lines`);
+	// Terminal wait questionnaires: the local question component, its mapping to recorded acts, and per-card tabs (measured).
+	assert.ok(rest <= 5057, `the rest of src has ${rest} lines`);
 	// Unreleased (settings check, probe): settings.ts is the lstat gate, the child's program (refuses a link it cannot follow, stats before opening; review SR5), and its runner (160); it no longer walks links. settings.ts 92 (new: the look before pi starts in a folder), raised 92 to 135 for the link walk (every hop of .pi and settings.json, refusing /proc, /dev, /sys; review SP-R001).
 	// Unreleased raised trust/ask.ts from 182 to 183 (RC3-F001): the recorded server's start time is read when the handler registers.
 	// Unreleased raised trust/ask.ts from 183 to 201 (RC4-F001, F002): `warmServerStart` (the early read only for a live server that reads trust requests) and `guiUp` (what the handler's `up` asks) are exported for their tests, and `registerTrust` takes the terminal it answers on.

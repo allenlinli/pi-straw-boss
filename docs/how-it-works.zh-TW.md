@@ -904,6 +904,25 @@ sb server 把它啟動的 pane 清單（每個 pane 附它的資料夾）留在�
 
 </details>
 
+### 把主智慧體的工作分出去
+
+從 0.125.0 起，工作開始分成兩包的主智慧體，可以用 `boss_fork` 把其中一部分交給一個新的主智慧體：它點名的待辦移到 sb 預留的 session id，塔台用這個 id 開出主智慧體並記下主題，再由那個主智慧體匯入這些待辦（[規格](specs/2026-11-30-boss-fork.md)）。子智慧體還在跑的待辦留在原處，等結果回來再說。
+
+<details>
+<summary>細節</summary>
+
+**呼叫。** `boss_fork {ids, topic: {name, scope, repos?}, why, replies?}` 給持有主題的分頁主智慧體用；塔台、火車、整合員、成員、隊友裝置開出的主智慧體，以及隊友的回合都會被拒絕。待辦清單必須是 pi-todo-ledger 的（0.12.0 以上），因為只有它能移動任務。只要有待辦綁著還在跑的子智慧體，sb 就拒絕整個呼叫，並點名每個待辦和子智慧體：綁著的意思是它的某個 `metadata.herdr` run id，或它的 `owner`，是這個行程裡 pi-subagents 登記中的一個 run。橫跨這批待辦的未完成相依也會被拒絕（兩端都放進來，或先完成其中一個）；另一端已完成或已刪除的相依邊則直接拿掉。`repos` 預設是這些待辦指向的 repository。`replies` 列出這批工作會回答的欠回覆。
+
+**步驟。** sb 替一個隨機的 session id 寫下 `<state>/forks/<id>.json`，再透過 `ctx.executeTool` 用 `todo move` 移動待辦，所以每一道把關都會審這次移動。它依移走的待辦寫出交接檔 `<state>/forks/<id>.md`（每個待辦的錨點、`metadata.cwd`、負責人、最後一筆驗證紀錄與相依；每個資料夾的 checkout、worktree 與分支；要轉過去的回覆），並送給塔台一則 `call_tower`，標頭寫著 `why=fork fork=<id>`。塔台用帶 `fork` 的 `boss_open_main` 開主智慧體：紀錄必須已經移動，來源必須是 sender，主題（預設是提議的那個）必須涵蓋移走的待辦所指向的每個位置。主智慧體用 `pi --session-id <id>` 在來源的資料夾裡開啟，分頁以主題命名，第一則訊息要它先匯入、再做別的。它的 `todo import`（`append: true`）成功時，它的 sb 記下每個舊 id 與新 id，刪掉移動檔，接下跟著移過來的回覆，並送給塔台一則里程碑（`why=milestone fork=<id>`），塔台的把關只記錄它，不喚醒執行。
+
+**中途停下。** 每一步都寫在磁碟上，也不會往回走。用同樣的 ids 再呼叫 `boss_fork`，就從上次停下的地方接著做。移動結果遺失時，它再問一次 ledger，ledger 從墓碑重建移動檔、不會移動第二次，sb 也重建紀錄。沒有主智慧體接下這次分出，或它的主智慧體不在了，就再問一次塔台；帶 `fork` 的 `boss_open_main` 會開同一個 session id，pi 從它的日誌接續。還沒匯入的新主智慧體從第二輪起每輪都會被提醒，結果遺失的匯入則從快照的 `receivedMoves` 找回來。待辦絕不會同時出現在兩份清單裡：來源留著 `update` 改不了的墓碑，而且只有預留的 session 能匯入那個檔案。
+
+**移動時的把關。** 除非每一道變更把關都用 `moves: true` 表明接受，pi-todo-ledger 會拒絕移動；sb 的三道把關都表明了。`sb-fork` 拒絕移動子智慧體還在跑的待辦，不管是誰呼叫 `todo move`。火車把關 `sb-train` 拒絕火車裡的任何移動，拒絕主智慧體裡會帶走或改動火車待辦（`metadata.sb`）的移動，並且只就附加的任務審查附加匯入。主題把關 `sb-topic` 讓移動通過，因為移動不會讓任何待辦指向新的地方，附加的任務則依接收者的主題審查。
+
+**留下的東西。** 監控、迴圈、`boss_watch` 的監看，以及還在跑的子智慧體都留在來源，交接檔也會這樣寫。
+
+</details>
+
 ### pi 在資料夾裡啟動之前：設定檢查
 
 pi 1.4.0 在啟動時讀取 `<folder>/.pi/settings.json`，整份讀、沒有大小限制，在任何擴充載入之前，也在信任問題之前（`dist/main.js` 裡以預設信任專案的 `SettingsManager.create(cwd, agentDir)`；上游 issue [earendil-works/pi#11421](https://github.com/earendil-works/pi/issues/11421)）。指向 `/dev/zero` 的連結會讓 pi 無限增長，`/dev/stdin` 或 FIFO 會讓它永遠卡住，而巨大的檔案會被整份讀進來。沒有任何擴充能介入，所以由啟動 pi 的人先看：Straw Boss 在為新的 pi 建立任何東西之前做這件事（`src/trust/settings.ts`）。

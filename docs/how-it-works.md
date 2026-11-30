@@ -904,6 +904,25 @@ Since 0.124.0 each main carries a topic: a short name, a one-line scope, and the
 
 </details>
 
+### Forking a main's work
+
+Since 0.125.0 a main whose work splits into two packages hands part of it to a new main with `boss_fork`: the todos it names move to a session id sb reserves, the tower opens a main under that id with the topic it records, and that main imports them ([spec](specs/2026-11-30-boss-fork.md)). A todo whose subagent still runs stays until its result is in.
+
+<details>
+<summary>Details</summary>
+
+**The call.** `boss_fork {ids, topic: {name, scope, repos?}, why, replies?}` is for a tab's main that holds a topic; a tower, a train, an integrator, a member, a main a teammate's device opened, and a teammate's turn are refused. The list must be pi-todo-ledger's (0.12.0 or later), since only it moves tasks. sb refuses the whole call, and names each todo and child, when a todo is bound to a subagent that still runs: one of its `metadata.herdr` run ids, or its `owner`, is a run in pi-subagents' registry of the process. It refuses an open dependency that crosses the batch (include both ends, or finish one); an edge whose other end is completed or deleted is dropped. `repos` defaults to the repositories the todos target. `replies` names owed replies the moved work answers.
+
+**The steps.** sb writes `<state>/forks/<id>.json` for a random session id and moves the todos with `todo move` through `ctx.executeTool`, so every guard judges the move. It writes the handoff `<state>/forks/<id>.md` from the moved todos (each one's anchor, `metadata.cwd`, owner, last evidence, and dependencies; each folder's checkout, worktree, and branch; the replies) and sends the tower a `call_tower` whose header says `why=fork fork=<id>`. The tower calls `boss_open_main` with `fork`: the record must be moved and its source must be the sender, and the topic (the proposal by default) must cover every target of the moved todos. The main opens in the source's folder with `pi --session-id <id>`, its tab named for the topic, and its first message says to import before anything else. When its `todo import` (`append: true`) succeeds, its sb records each old and new id, removes the move file, takes over the replies that moved, and sends the tower a milestone (`why=milestone fork=<id>`), which the tower's gate records without waking a run.
+
+**Stopping halfway.** Each step is on disk, and no step goes back. `boss_fork` with the same ids picks up where the last call stopped. After a lost move result it asks the ledger again, which rebuilds the move file from its tombstones without a second move, and sb rebuilds the record. When no main took the fork, or its main is gone, it asks the tower again; `boss_open_main` with `fork` opens the same session id, and pi resumes its journal. A new main that has not imported is reminded at each turn after its first, and an import whose result was lost is found in the snapshot's `receivedMoves`. The todos are never in two lists: the source keeps tombstones that `update` cannot change, and only the reserved session can import the file.
+
+**The guards on a move.** pi-todo-ledger refuses a move unless every change guard opted in with `moves: true`, and sb's three guards do. `sb-fork` refuses a move of a todo whose child still runs, whoever calls `todo move`. The train guard `sb-train` refuses any move in a train, refuses a move in a main that takes or changes a train todo (`metadata.sb`), and judges an append import on the tasks it appends. The topic gate `sb-topic` lets a move pass, since it gives no todo a new target, and judges the appended tasks against the receiver's topic.
+
+**What stays.** Monitors, loops, `boss_watch` watches, and running children stay with the source, and the handoff says so.
+
+</details>
+
 ### Before pi starts in a folder: the settings check
 
 pi 1.4.0 reads `<folder>/.pi/settings.json` at startup, whole and with no size limit, before any extension loads and before the trust question (`SettingsManager.create(cwd, agentDir)` with the project trusted by default, in `dist/main.js`; upstream issue [earendil-works/pi#11421](https://github.com/earendil-works/pi/issues/11421)). A link to `/dev/zero` makes pi grow without bound, `/dev/stdin` or a FIFO blocks it for good, and a huge file is read whole. No extension can step in, so whoever starts pi looks first: Straw Boss does it before it creates anything for a new pi (`src/trust/settings.ts`).

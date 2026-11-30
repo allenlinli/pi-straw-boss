@@ -528,8 +528,8 @@ export function createRuns(o: RunsOptions) {
 		// A queue that holds only parked notices wakes nothing: the next run woken by any other event takes them.
 		if (!waiting.some((e) => !e.quiet)) return;
 		const holds = holdable(svc), at = now(), first = Math.min(...waiting.filter(holds).map((e) => Date.parse(e.at)).filter(Number.isFinite), at);
-		// After runs that failed outside their work the wake waits out the backoff (runinfra.ts), unless the boss wrote.
-		const held = heldUntil(svc), due = Math.max(waiting.some((e) => !holds(e)) ? at + t.wake : Math.max(at + t.wake, first + t.hold), held, waiting.some((e) => e.kind === "boss") ? 0 : svc.backoff?.until ?? 0);
+		// After runs that failed outside their work the wake waits out the backoff (runinfra.ts), whatever waits: a boss message that came after it began has lifted it (`boss`).
+		const held = heldUntil(svc), due = Math.max(waiting.some((e) => !holds(e)) ? at + t.wake : Math.max(at + t.wake, first + t.hold), held, svc.backoff?.until ?? 0);
 		// A wake that is due no later is kept, unless the boss's answering now holds it past its time.
 		if (svc.wake && svc.wakeAt! <= due && svc.wakeAt! >= held) return;
 		clearTimeout(svc.wake);
@@ -1853,6 +1853,8 @@ export function createRuns(o: RunsOptions) {
 			const written = append(slot, svc.ref.record(), { kind: "boss", from: { id: "boss", name: from }, text, at: iso(now()), ...(opts.press ? { press: true as const } : {}), ...(opts.door ? { door: opts.door } : {}), ...(opts.requester ? { requester: opts.requester } : {}) });
 			releaseRecovery(svc);
 			if (svc.state === "held") (svc.state = svc.run ? "running" : "standing", (svc.crashes = []), (svc.paneBusy = undefined), (svc.notices = svc.notices.filter((n) => n.id !== "loop" && n.id !== "start")));
+			// A new message of the boss's lifts the backoff under way, once (runinfra.ts); the failures in a row still count, and one already queued lifts none.
+			if (svc.backoff) svc.backoff = { ...svc.backoff, until: 0 };
 			// At the tower prompt the boss is at the pane: the run this wakes is one they are in, from its claim (or from now, when a run is live already).
 			if (opts.present) {
 				svc.bossAt = now();

@@ -269,3 +269,28 @@ test("F002: the local tower and each teammate's device back off on their own: an
 	const ally = await paneRun(s, 3, "failed");
 	assert.match(log(), new RegExp(`run-backoff .*run=${ally} cause=model n=1`), "the device's first, not the tower's second");
 });
+
+// --- what lifts a backoff (review F003) ------------------------------------------------------------------------------------------------------------------------------------
+
+test("F003: a boss message already in the queue does not skip the backoff; one that comes after it began lifts it once", async () => {
+	world.setFlag(true, undefined, true);
+	world.runTimers = { backoff: 60_000 };
+	const s = await world.start();
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false });
+	await until(() => world.client("sb-tower-wa"), "the tower identity");
+	world.expose!.runs.boss("wA", "do it");
+	const first = await kid(1);
+	first.exit(0);
+	await ended(first);
+	assert.match(log(), /run-backoff .*cause=unclaimed n=1/);
+	await sleep(400);
+	assert.equal(world.kids.size, 1, "the queued boss message waits out the backoff with the rest");
+	world.expose!.runs.boss("wA", "now, please");
+	const second = await kid(2);
+	second.exit(0);
+	await ended(second);
+	assert.match(log(), /run-backoff .*cause=unclaimed n=2/, "the failures in a row still count");
+	await sleep(400);
+	assert.equal(world.kids.size, 2, "the old messages do not lift the next backoff");
+});

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { hasTeamWork } from "./teamwork.ts";
 import { roleView } from "./briefview.ts";
 import type { MainDuty } from "./mainduty.ts";
 import { cliCommand } from "./server/version.ts";
@@ -9,7 +10,6 @@ import { type PromptSet, promptSet } from "./trainswitch.ts";
 const LABEL_GRACE_MS = 10_000;
 const LOCATION_LABELS = ["tab", "workspace"] as const;
 const PROMPTS = ["main", "tower", "member", "member-no-main", "train", "integrator", "standing", "worker"];
-
 /** What a run was briefed with: the role and a main's kind. A plan's graph is no part of it (docs/specs/2026-11-23-lite-main.md §1): the dispatch rules are main.md's, for a coordinator and an integrator; a standing main has a prompt of its own. */
 interface Briefed { name: string | undefined; duty: string }
 /** A steer's `details`: what it tells, and what it was written against (`null`: it replaces the whole role prompt, whatever the model held; every steer since 0.83.0 is one); it signs the role prompt it carries (`sig`). */
@@ -44,7 +44,7 @@ export function createBriefing({ pi, cfg, s, role, guiDir, tell }: Kit, mainDuty
 		const now = cfg.now();
 		return now >= (labelDeadline ??= now + LABEL_GRACE_MS);
 	};
-	const compose = ({ name, duty }: Briefed, parts = name ? partsOf(name, duty) : []) => parts.map((part) => prompts[part]).join("\n\n").replace(/\{\{(\w+)\}\}/g, (_, key: string) => ({ dir: files ? files.dir : cfg.promptDir, state: guiDir, cli: cliCommand(), ...(labels ?? labelsOf()), duty } as Record<string, string | undefined>)[key] || "none yet");
+	const compose = ({ name, duty }: Briefed, parts = name ? partsOf(name, duty) : []) => parts.map((part) => prompts[part]).join("\n\n").replace(/\{\{(\w+)\}\}/g, (_, key: string) => key === "ticketClose" ? (hasTeamWork(pi) ? "After a train lands, call `team_work close` once per work order from its writer session: pass one merged ticket from that order and `mergedSha`. " : "") : ({ dir: files ? files.dir : cfg.promptDir, state: guiDir, cli: cliCommand(), ...(labels ?? labelsOf()), duty } as Record<string, string | undefined>)[key] || "none yet");
 	// A compaction that retries no turn gets the message stored, not steered: a steer queued then would make pi continue a run that had ended (runmode.ts does the same with a run's brief).
 	let quiet = false;
 	// A stored message is in the transcript at the turn's end, and pi reports it to no extension: it is told as it is sent. So is a steer sent while pi is idle (awaiting `agent_settled` handlers, or after a run

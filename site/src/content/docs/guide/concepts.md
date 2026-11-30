@@ -41,9 +41,9 @@ The `/boss` commands and tools that move between these roles are in [Commands](/
 
 ### Handing off a tracker ticket
 
-Keep the subject prefix that `team_work start` gives a todo, for example `MP-123: Fix the totals`.
+Keep the ticket ID in the todo’s `metadata.ticket` field. You can change the subject without breaking the link.
 Before writing its handoff file, the main calls `boss_handover` with just `reason`. For a fork, `boss_fork` checks only the todos it moved.
-Both remind the outgoing main to call `team_work handoff` for unfinished tickets; mentioning a ticket in a note doesn't make it part of the handoff.
+When `team_work` is registered, both remind the outgoing main to call `team_work handoff` for unfinished tickets; mentioning a ticket in a note doesn't make it part of the handoff.
 The tracker gets a comment only if you confirm it in `team_work`.
 
 ### When the tower opens

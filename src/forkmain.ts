@@ -79,7 +79,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		const file = handoffPath(dir, f.id), temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
 		writeFileSync(temp, forkHandoff(f, tasks, f.topic), { mode: 0o600 });
 		renameSync(temp, file);
-		return ticketHandoff(tasks);
+		return ticketHandoff(pi, tasks);
 	};
 	/** Asks the tower to open the fork's main (`why=fork fork=<id>`); the record counts the ask. */
 	const ask = async (f: Fork): Promise<{ fork: Fork; refusal?: string }> => {

@@ -1046,7 +1046,7 @@ A `quit` main is revived only when a request names it. Revives and opens share t
 ### A main's own handover
 
 A main that rotates its session opens its successor itself with `boss_handover`: no `/new`, and nothing for the boss to do. The successor opens in the same workspace under the old main's name and kind. Its first prompt names the handoff file.
-Before writing the file, the old main calls `boss_handover` with `reason` alone: sb opens nothing and lists the unfinished tickets to hand off with `team_work handoff`. It recognizes the subject prefix `KEY-123: ` from `team_work start` (uppercase letter, then uppercase letters or digits for the key); a mention elsewhere does not count. `boss_fork` gives the same reminder for the tasks it moved. sb does not post to the tracker.
+Before writing the file, the old main calls `boss_handover` with `reason` alone: sb opens nothing and lists the unfinished tickets to hand off with `team_work handoff`. A todo is bound to a ticket only by a non-empty string in `metadata.ticket`; optional `metadata.ticketSource` names the tracker. The subject is ignored. Without a registered `team_work` tool, sb omits both handoff reminders and the integrator’s instruction to close a work order. `boss_fork` gives the same reminder for the tasks it moved. sb does not post to the tracker.
 When the main saves a todo list beside the handoff (`handoff.md` → `handoff.todos.json`), the prompt says to import it first. This keeps task ids, dependencies and evidence, including completed tasks; only deleted tasks are left out.
 If the todo tool has no `import` action or refuses the import, the successor recreates the tasks from the handoff text instead. If the old main cannot write the list, the successor still gets the handoff.
 

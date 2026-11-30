@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
 import { repos } from "./topic-fixture.ts";
 
-async function source(t: TestContext) {
+async function source(t: TestContext, installed = true) {
 	const w = new World();
 	t.after(() => w.stopAll());
 	w.autoMains();
 	const m = w.agent({ id: "source", name: "source", pane: "wA:p1", tab: "wA:t1" });
 	m.cwd = repos().sb;
 	attachLedger(m, join(w.stateDir, "moves"));
+	if (installed) m.tools.set("team_work", { ...m.tools.get("todo")!, name: "team_work" });
 	await m.start();
 	await m.promote();
 	await m.run();
@@ -22,8 +23,8 @@ const textOf = (r: { content: { type: string; text?: string }[] }) => r.content.
 
 for (const bound of [true, false]) test(`handover before writing a handoff: ${bound ? "name each open ticket once" : "no reminder for unbound work"}`, async (t) => {
 	const { w, m } = await source(t);
-	const subject = bound ? "MP-123: implement feature" : "investigate a regression after MP-123";
-	await m.tool("todo", { action: "create", tasks: [{ subject }, { subject }, { subject: "MP-777: settled" }, { subject: "MP-888: abandoned" }, { subject: "local work", metadata: { note: "see MP-999" } }] });
+	const task = bound ? { subject: "implement feature", metadata: { ticket: "MP-123", ticketSource: "linear" } } : { subject: "MP-123: implement feature" };
+	await m.tool("todo", { action: "create", tasks: [task, task, { subject: "settled", metadata: { ticket: "MP-777" } }, { subject: "abandoned", metadata: { ticket: "MP-888" } }, { subject: "local work", metadata: { note: "see MP-999" } }] });
 	await m.tool("todo", { action: "update", id: 3, status: "completed" });
 	await m.tool("todo", { action: "update", id: 4, status: "deleted" });
 	const params = { reason: "rotate" };
@@ -44,7 +45,7 @@ for (const bound of [true, false]) test(`handover before writing a handoff: ${bo
 
 test("fork reminds the source only for tickets it actually moved, including recovery", async (t) => {
 	const { m } = await source(t);
-	await m.tool("todo", { action: "create", tasks: [{ subject: "MP-11: keep here" }, { subject: "MP-22: move" }, { subject: "see MP-33 in release notes" }] });
+	await m.tool("todo", { action: "create", tasks: [{ subject: "keep here", metadata: { ticket: "MP-11" } }, { subject: "move", metadata: { ticket: "MP-22" } }, { subject: "see MP-33 in release notes" }] });
 	const fork = (ids: number[]) => m.tool("boss_fork", { ids, topic: { name: "docs", scope: "guides" }, why: "split work" });
 	for (const result of [await fork([2]), await fork([2])]) {
 		const advice = textOf(result);
@@ -55,8 +56,18 @@ test("fork reminds the source only for tickets it actually moved, including reco
 	assert.doesNotMatch(textOf(await fork([3])), /team_work/);
 });
 
-test("integrator closes once per work order after landing, using one merged ticket and the merge SHA", () => {
-	const prompt = readFileSync(new URL("../prompts/integrator.md", import.meta.url), "utf8");
-	assert.match(prompt, /after .*lands[^\n]*team_work close` once per (?:work )?order[^\n]*one merged ticket[^\n]*`mergedSha`/i);
-	assert.doesNotMatch(prompt, /anchorloop|car slip/i);
+test("uninstalled: handover and fork omit ticket reminders", async (t) => {
+	const { m } = await source(t, false);
+	await m.tool("todo", { action: "create", tasks: [{ subject: "MP-22: move", metadata: { ticket: "MP-22" } }, { subject: "other" }] });
+	assert.doesNotMatch(textOf(await m.tool("boss_handover", { reason: "rotate" })), /team_work/);
+	assert.doesNotMatch(textOf(await m.tool("boss_fork", { ids: [1], topic: { name: "docs", scope: "guides" }, why: "split" })), /team_work/);
+});
+
+for (const installed of [false, true]) test(`integrator close instruction: registered=${installed}`, async (t) => {
+	const { m } = await source(t, installed);
+	await m.tool("boss_duty", { duty: "integrator", reason: "manage trains" });
+	const prompt = String(m.sent.at(-1)?.content).split("After a train lands");
+	assert.equal(prompt.length, installed ? 2 : 1);
+	if (installed) assert.match(prompt[1], /team_work close` once per work order[^\n]*one merged ticket[^\n]*`mergedSha`/);
+	else assert.doesNotMatch(prompt[0], /team_work close/);
 });

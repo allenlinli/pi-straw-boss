@@ -323,6 +323,8 @@ interface Active {
 	/** The run's last poll said its model's last call failed (runmode.ts); and the server ended it for idleness (`idleEnd`): such a run that did nothing failed outside its work too (runinfra.ts). */
 	modelFailed?: boolean;
 	idleEnded?: true;
+	/** The load per core when the watcher found the run lost: its end reads it (runinfra.ts), not the load or the silence at the end, which a pi that exits on its own also has. */
+	lostAtLoad?: number;
 }
 interface Svc {
 	ref: ServiceRef;
@@ -1003,7 +1005,7 @@ export function createRuns(o: RunsOptions) {
 		// never claimed keeps the pane's own rules (a program of the boss's there holds the service: typegate.ts). A run the server ended for idleness is asked too (its model may have failed and left it
 		// idle), unless the boss was in it: a quit of theirs, or the end after they left, is never such a failure.
 		const idleEnd = outcome === "quit" && a.idleEnded === true && !bossWasIn(a);
-		const cause = ((outcome === "crashed" || outcome === "timeout") && (a.headless || a.rec.claimed)) || idleEnd ? infraCause({ unclaimed: Boolean(a.headless && !a.rec.claimed), ...(a.reached === undefined ? {} : { reached: a.reached }), modelFailed: a.modelFailed === true || (a.headless === true && o.kids!.modelFailed(a.rec.id)), silentMs: now() - a.lastPoll, lostMs: t.lost, loadPerCore: load(), loadLimit: loadLimit() }) : undefined;
+		const cause = ((outcome === "crashed" || outcome === "timeout") && (a.headless || a.rec.claimed)) || idleEnd ? infraCause({ unclaimed: Boolean(a.headless && !a.rec.claimed), ...(a.reached === undefined ? {} : { reached: a.reached }), modelFailed: a.modelFailed === true || (a.headless === true && o.kids!.modelFailed(a.rec.id)), ...(a.lostAtLoad === undefined ? {} : { lostAtLoad: a.lostAtLoad }), loadLimit: loadLimit() }) : undefined;
 		const scope = scopeOf(a), backoff = cause && nextBackoff(now(), cause, t.backoff, backoffOf(svc, scope));
 		if (backoff) keepTaken = true;
 		// A call under way keeps the run findable by its id from here, before the first wait (an ally run's pane close): what it settles then is kept (`acted`), not lost between the token and `hold` (MIDRUN-F009).
@@ -1260,8 +1262,10 @@ export function createRuns(o: RunsOptions) {
 				}
 				a.lowSeen = low;
 				// A poll that comes late under load is waited for longer (load.ts): the run may only be waiting on a server that answers late.
-				if (now() - a.lastPoll > underLoad(t.lost, load())) {
-					log.line("run-lost", { run: a.rec.id });
+				const perCore = load();
+				if (now() - a.lastPoll > underLoad(t.lost, perCore)) {
+					a.lostAtLoad = perCore;
+					log.line("run-lost", { run: a.rec.id, load: Math.round(perCore * 100) / 100 });
 					terminate(a, "crashed");
 					// A headless pi that stopped polling hangs: it is killed now (its group, or taskkill /T /F on Windows), and its exit ends the run.
 					if (a.headless) (a.escalated = a.terminating, (a.signalled = true), o.kids!.kill(a.rec.id));

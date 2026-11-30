@@ -24,14 +24,13 @@ const ask = (r: Running, cmd: Record<string, unknown>) => callControl(r.handle.e
 const log = () => readFileSync(fileOf(world.slot, "log"), "utf8");
 const status = () => world.expose!.runs.status("wA")!;
 
-const facts = (over: Partial<RunFacts> = {}): RunFacts => ({ unclaimed: false, reached: 0, silentMs: 1000, lostMs: 30_000, loadPerCore: 0.5, loadLimit: 2, ...over });
+const facts = (over: Partial<RunFacts> = {}): RunFacts => ({ unclaimed: false, reached: 0, loadLimit: 2, ...over });
 test("the causes outside a run's work: a pi that never claimed, a run the server could not hear over the load limit, a model call that failed before any call", () => {
 	assert.equal(infraCause(facts({ unclaimed: true, reached: 3 })), "unclaimed");
-	assert.equal(infraCause(facts({ reached: 4, silentMs: 30_000, loadPerCore: 4.1 })), "busy");
-	assert.equal(infraCause(facts({ reached: 4, silentMs: 30_000, loadPerCore: 2 })), undefined, "silent at the load limit: the run's own");
-	assert.equal(infraCause(facts({ reached: 4, silentMs: 29_999, loadPerCore: 5 })), undefined, "heard lately: the run's own");
+	assert.equal(infraCause(facts({ reached: 4, lostAtLoad: 4.1 })), "busy", "the watcher found it lost over the load limit");
+	assert.equal(infraCause(facts({ reached: 4, lostAtLoad: 2 })), undefined, "lost at the load limit: the run's own");
+	assert.equal(infraCause(facts({ reached: 4 })), undefined, "not found lost (it exited on its own, however long it was silent): the run's own");
 	assert.equal(infraCause(facts()), undefined, "a run that only ran long to the cap counts");
-	assert.equal(infraCause(facts({ modelFailed: true, silentMs: 0 })), "model", "its provider kept failing until the cap");
 	assert.equal(infraCause(facts({ modelFailed: true })), "model");
 	assert.equal(infraCause(facts({ modelFailed: true, reached: 1 })), undefined, "a call reached the server: it began its work");
 	assert.equal(infraCause(facts()), undefined, "a pi that exited with nothing said of its model counts");
@@ -323,4 +322,32 @@ test("F004: an event the run settled never goes back when the run is lost, whate
 	await until(() => readRun(world.slot, "wA", run)?.outcome === "crashed", "the lost run's end");
 	assert.match(log(), /run-backoff .*cause=busy/);
 	assert.deepEqual(readQueue(world.slot, "wA").map((e) => [e.id, e.flag, e.crashes]), [[other, "crash", undefined]], "the settled boss message is gone; the other keeps its id");
+});
+
+// --- what makes a silent run the server's doing (review F006) ------------------------------------------------------------------------------------------------------------
+
+test("F006: a pi that exits on its own while the server still waits for its poll is a crash, even over the load limit: only the watcher's verdict of lost, with the load at that moment, is not", async () => {
+	const clock = (world.runClock = fakeClock());
+	world.loadPerCore = 3;
+	world.setFlag(true);
+	const s = await world.start();
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	world.client("sb-tower-wa")!.incoming(from, { id: "m1", content: { text: "one" } });
+	await until(() => world.pis.size === 1, "the run to start");
+	const id = [...world.pis.keys()][0]!, pi = world.pis.get(id)!;
+	await until(() => readRun(world.slot, "wA", id)?.pid, "the run's pid");
+	const token = String((await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })).token);
+	await take(s, token);
+	// 100 s without a poll: past the 60 s `lost` of FAST_RUNS, short of the 180 s the server waits at 3 per core.
+	for (let i = 0; i < 4; i++) {
+		const ticks = world.aliveCalls;
+		clock.advance(25_000);
+		await until(() => world.aliveCalls >= ticks + 2, "two watcher ticks", 20_000);
+	}
+	assert.doesNotMatch(log(), new RegExp(`run-lost run=${id}`), "not lost yet");
+	world.live.delete(pi.pid);
+	await until(() => readRun(world.slot, "wA", id)?.outcome === "crashed", "the exit's end");
+	assert.equal(status().crashes, 1, "its own exit counts");
+	assert.doesNotMatch(log(), /run-backoff/);
 });

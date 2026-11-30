@@ -2,8 +2,8 @@
 // slow sb server, and pis that never claimed, held three towers and the head in ten minutes. Such a failure returns the run's events as a Herdr restart does (flagged, not counted), the service
 // waits a growing while before the next run, and the crash rules (three in ten minutes hold the service, two park an event) count only runs that began their work and then failed.
 
-/** `unclaimed`: the run's pi never claimed it (its hello or claim timed out, or it did not start in time). `busy`: the server heard no poll of the run for its lost time while the computer was over its
- * load limit, so the run could not reach a server that answered late. `model`: no call of the run reached the server and its last model call ended in an error, whether its pi then exited, ran to the cap or
+/** `unclaimed`: the run's pi never claimed it (its hello or claim timed out, or it did not start in time). `busy`: the server's watcher found the run lost (no poll for its lost time) while the computer was over
+ * its load limit, so the run could not reach a server that answered late. `model`: no call of the run reached the server and its last model call ended in an error, whether its pi then exited, ran to the cap or
  * idled until the server ended it (a provider that failed; a run that only ran long counts). */
 export type InfraCause = "unclaimed" | "busy" | "model";
 /** Failures of this kind in a row that cost nothing; the next one counts as a crash, so a start that always fails cannot loop for ever. */
@@ -16,16 +16,15 @@ export interface RunFacts {
 	reached?: number;
 	/** The run's model call failed (its last assistant message ended in an error), as the headless child's stream said. */
 	modelFailed?: boolean;
-	/** How long the server had heard no poll of the run when it ended, and the time after which a silent run is lost. */
-	silentMs: number;
-	lostMs: number;
-	loadPerCore: number;
+	/** The load per core when the server's watcher found the run lost (no poll for its lost time, stretched by the load); undefined when it did not, however long the run was silent before it ended
+	 * on its own (review F006). */
+	lostAtLoad?: number;
 	loadLimit: number;
 }
 /** Why a failed run was not its own doing; undefined when it counts as a crash. */
 export function infraCause(f: RunFacts): InfraCause | undefined {
 	if (f.unclaimed) return "unclaimed";
-	if (f.silentMs >= f.lostMs && f.loadPerCore > f.loadLimit) return "busy";
+	if (f.lostAtLoad !== undefined && f.lostAtLoad > f.loadLimit) return "busy";
 	if (f.reached === 0 && f.modelFailed === true) return "model";
 	return undefined;
 }

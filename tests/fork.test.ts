@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -404,6 +404,46 @@ test("a handover whose handoff did not reach the successor leaves the forks with
 	world.herdr.onAgentStart = start;
 	const next = ((await m.tool("boss_handover", { handoff, reason: "rotate" })).details as { main: string }).main;
 	assert.equal((record(id).source as { id: string }).id, next, "the next handover hands it on");
+});
+
+/** A handover of main-1 with a handoff file of its own; the successor's session id. */
+const handOver = async (m: Agent) => {
+	const handoff = join(mkdtempSync(join(tmpdir(), "sb-fork-handover-")), "handoff.md");
+	writeFileSync(handoff, "# Handoff\n");
+	const handed = await m.tool("boss_handover", { handoff, reason: "rotate" });
+	await world.quiet();
+	return { next: (handed.details as { main: string }).main, text: textOf(handed) };
+};
+
+test("a handover recovers a fork whose move committed while its record still said reserved, from the old main's tombstones, before the successor takes it", async () => {
+	const { r, m } = await setup();
+	const id = "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b";
+	reserved(id, r.sb);
+	assert.equal((await m.call("todo", { action: "move", ids: [2, 3], to: id })).isError, false); // the move committed; its result was lost (fork-review-F009)
+	const { next, text } = await handOver(m);
+	assert.equal(record(id).step, "moved", "recovered before the handover");
+	assert.ok(record(id).movePath && existsSync(record(id).movePath!), "its move file is there");
+	assert.equal((record(id).source as { id: string }).id, next);
+	assert.match(text, new RegExp(`fork ${id.slice(0, 8)} \\(#2, #3\\) went to your successor`));
+	const successor = world.agents.find((a) => a.id === next)!;
+	assert.match(textOf(await successor.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })), new RegExp(`^Picked up fork ${id.slice(0, 8)}: the tower has not opened its main yet; asked the tower again`));
+});
+
+test("a handover leaves a reservation whose move never committed with the old main", async () => {
+	const { r, m } = await setup();
+	const id = "3f4a5b6c-7d8e-4f9a-8b1c-2d3e4f5a6b7c";
+	reserved(id, r.sb);
+	await handOver(m);
+	assert.deepEqual([record(id).step, (record(id).source as { id: string }).id], ["reserved", "main-1"], "nothing moved, nothing handed on");
+});
+
+test("a handover rebuilds a fork's lost move file from the old main's tombstones before the successor takes it, since the successor's list holds none", async () => {
+	const { m } = await setup();
+	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })).details as { id: string }).id, path = record(id).movePath!;
+	rmSync(path);
+	const { next } = await handOver(m);
+	assert.ok(existsSync(path), "rebuilt");
+	assert.equal((record(id).source as { id: string }).id, next);
 });
 
 test("an integrator, a tower, a train, a member and a device's worker cannot fork", async () => {

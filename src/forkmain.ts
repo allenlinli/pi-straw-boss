@@ -104,18 +104,25 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		return undefined;
 	};
 	/** Fork `f` of this main, which stopped after its move committed: rebuild what is missing (the move file, the handoff, the mark of the replies) and ask the tower again unless its main is live. */
-	async function resume(ctx: Nested, f: Fork, ids: number[], tombs: Json[]) {
+	/** Makes fork `f` whole on this main's side: the mark of the replies it handed away, its move file (the ledger rebuilds it from the tombstones, with no second move) and `moved` step, and its handoff file. */
+	async function restore(ctx: Nested, f: Fork, ids: number[], tombs: Json[]): Promise<{ fork: Fork; lost: boolean }> {
 		const to = f.id, moveId = (tombs[0]?.moved as Json | undefined)?.moveId;
-		if (f.step === "imported") return { text: `Fork ${short(to)} is done: main ${to} holds the todos as ${(f.imported?.ids ?? []).map((m) => `#${m.to}`).join(", ")}.`, details: f };
 		forkMark(kit, f, "fork", () => ({ owed: f.replies.map((r) => r.id) })); // a stop after the move and before this mark left them owed here (fork-review-F003)
 		const lost = !f.movePath || !existsSync(f.movePath);
 		if (lost && !tombs.length) throw new Error(`Fork ${short(to)}: its move file is gone, and this list holds none of its tombstones to rebuild it from (they stayed with session ${f.origin ?? f.source.id}); nothing changed`);
 		if (lost) {
-			const out = await move(ctx, ids, to, false); // the ledger rebuilds the file from its tombstones, with no second move
+			if (typeof ctx?.executeTool !== "function") throw new Error(`Fork ${short(to)}: its move file is gone, and this pi cannot run the todo tool from a tool to rebuild it`);
+			const out = await move(ctx, ids, to, false);
 			if ("refusal" in out) throw new Error(`Fork ${short(to)}: its move file could not be rebuilt (${clean(out.refusal, 300)}); nothing changed`);
 			f = advanceFork(dir, to, "moved", { movePath: out.path, ...(typeof moveId === "string" ? { moveId } : {}) }) ?? f;
 		}
 		writeHandoff(f); // again from the move file, whatever an earlier stop left
+		return { fork: f, lost };
+	}
+	async function resume(ctx: Nested, given: Fork, ids: number[], tombs: Json[]) {
+		const to = given.id;
+		if (given.step === "imported") return { text: `Fork ${short(to)} is done: main ${to} holds the todos as ${(given.imported?.ids ?? []).map((m) => `#${m.to}`).join(", ")}.`, details: given };
+		const { fork: f, lost } = await restore(ctx, given, ids, tombs);
 		const live = (await d.read()).sessions.some((x) => x.id === to);
 		if (stepAt(f.step) >= stepAt("opened") && live) return { text: `Fork ${short(to)}: its main (session ${to}) is live and imports the todos; nothing more to do here.`, details: f };
 		const what = lost ? "its move committed and its result was lost" : stepAt(f.step) >= stepAt("opened") ? "its main is not live" : "the tower has not opened its main yet";
@@ -131,8 +138,25 @@ export function createForks(kit: Kit, d: ForkDeps) {
 	});
 	return {
 		/** Hands this main's forks that are still open to its successor (boss_handover; the boss, 2026-11-30: 「讓接班的 main 接管」): each record names the successor as its source, and keeps where the todos moved from. */
-		inherit(to: string) {
-			for (const f of readForks(dir, cfg.now())) if (f.source.id === me() && f.step !== "imported") advanceFork(dir, f.id, f.step, { source: { ...f.source, id: to }, origin: f.origin ?? f.source.id });
+		async inherit(to: string, ctx?: unknown): Promise<string> {
+			const list = ledgerList(s.branch())?.tasks ?? [], went: string[] = [], kept: string[] = [];
+			for (const f of readForks(dir, cfg.now())) {
+				if (f.source.id !== me() || f.step === "imported" || busy.has(f.id)) continue;
+				const tombs = list.filter((t) => isObject(t.moved) && t.moved.to === f.id), named = `fork ${short(f.id)} (${f.ids.map((n) => `#${n}`).join(", ")})`;
+				if (f.step === "reserved" && !tombs.length) continue; // its move never committed: nothing of it to hand on (fork-review-F009)
+				try {
+					// A committed batch is made whole from this main's tombstones first, which the successor's list does not hold (fork-review-F009).
+					if (tombs.length && tombs.map((t) => t.id as number).sort((a, b) => a - b).join() !== f.ids.join()) throw new Error(`its tombstones here are ${tombs.map((t) => `#${String(t.id)}`).join(", ")}, not the fork's`);
+					const refusal = tombs.length ? proofOf(f, f.id, f.ids, tombs) : undefined;
+					if (refusal) throw new Error(refusal);
+					const { fork } = await restore(ctx as Nested, f, f.ids, tombs);
+					advanceFork(dir, f.id, fork.step, { source: { ...fork.source, id: to }, origin: fork.origin ?? fork.source.id });
+					went.push(named);
+				} catch (error) {
+					kept.push(`${named} stayed with you: ${clean((error as Error).message, 200)}.`);
+				}
+			}
+			return [...(went.length ? [`${went.join(", ")} went to your successor: tell it to call boss_fork with the same ids to pick ${went.length === 1 ? "it" : "them"} up.`] : []), ...kept].join(" ");
 		},
 		addTool() {
 			if (registered) return;

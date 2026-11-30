@@ -55,8 +55,8 @@ test("fork reminds the source only for tickets it actually moved, including reco
 	assert.doesNotMatch(textOf(await fork([3])), /team_work/);
 });
 
-test("integrator closes only merged tickets after landing", () => {
+test("integrator closes once per work order after landing, using one merged ticket and the merge SHA", () => {
 	const prompt = readFileSync(new URL("../prompts/integrator.md", import.meta.url), "utf8");
-	assert.match(prompt, /after .*lands[^\n]*team_work close/i);
+	assert.match(prompt, /after .*lands[^\n]*team_work close` once per (?:work )?order[^\n]*one merged ticket[^\n]*`mergedSha`/i);
 	assert.doesNotMatch(prompt, /anchorloop|car slip/i);
 });

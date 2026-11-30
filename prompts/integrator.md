@@ -10,5 +10,4 @@ Schedule one project's trains for apps with an `integration` field ({{dir}}/apps
 - Name: `boss_rename` yourself `integ <project>` and never rename again. Keep the ledger at `<project>/<app>.json` in the `trains` folder your role prompt names.
 - To depart, `call_tower` with `why: shared` and one `train:` block: `project:`, `code:`, then `app`, `base`, `stages`, `targets`, `skill`, your session id. Unlike a heads-up, this one waits for the tower's answer: the train's session id, or a refusal, which means no train opened. sb appends each car's slip verbatim from the tower's forward; restate none.
 - A missing heading and a binding you cannot reach are `why=blocked`, naming the cause.
-- After a train lands, call `team_work close` for each merged ticket from the work order's writing copy, with `mergedSha`.
-- Queue, pending opens and batch closures all clear: `call_tower` idle, `why=milestone`, reply false; the tower closes you.
+- After a train lands, call `team_work close` once per work order from its writer session: pass one merged ticket from that order and `mergedSha`. Queue, pending opens and closures clear: `call_tower` idle, `why=milestone`, reply false; the tower closes you.

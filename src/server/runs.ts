@@ -503,6 +503,12 @@ export function createRuns(o: RunsOptions) {
 		svc.notices = svc.notices.filter((n) => n.id !== scope);
 		if (b) noticeOf(svc, { id: scope, level: "warning", kind: "start", text: backoffText(b), retryAt: b.until, cause: b.cause, n: b.n });
 	};
+	/** A new boss message or a Retry ends the local tower's wait: the failures in a row still count, and the notice that named the wait's end goes (re-review F007). */
+	const liftBackoff = (svc: Svc) => {
+		if (!svc.backoff) return;
+		svc.backoff = { ...svc.backoff, until: 0 };
+		svc.notices = svc.notices.filter((n) => n.id !== "backoff");
+	};
 
 	// --- wake -------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -1867,7 +1873,7 @@ export function createRuns(o: RunsOptions) {
 			releaseRecovery(svc);
 			if (svc.state === "held") (svc.state = svc.run ? "running" : "standing", (svc.crashes = []), (svc.paneBusy = undefined), (svc.notices = svc.notices.filter((n) => n.id !== "loop" && n.id !== "start")));
 			// A new message of the boss's lifts the backoff under way, once (runinfra.ts); the failures in a row still count, and one already queued lifts none.
-			if (svc.backoff) svc.backoff = { ...svc.backoff, until: 0 };
+			liftBackoff(svc);
 			// At the tower prompt the boss is at the pane: the run this wakes is one they are in, from its claim (or from now, when a run is live already).
 			if (opts.present) {
 				svc.bossAt = now();
@@ -1942,7 +1948,7 @@ export function createRuns(o: RunsOptions) {
 			}
 			const wasBusy = svc.paneBusy !== undefined;
 			svc.crashes = [];
-			if (svc.backoff) svc.backoff = { ...svc.backoff, until: 0 }; // a Retry does not wait out the backoff; the failures in a row still count
+			liftBackoff(svc); // a Retry does not wait out the backoff; the failures in a row still count
 			svc.paneBusy = undefined;
 			svc.notices = svc.notices.filter((n) => n.id !== "loop" && n.id !== "start");
 			if (svc.state === "held") svc.state = "standing";

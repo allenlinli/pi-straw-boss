@@ -400,3 +400,26 @@ test("re-review F002: a device waiting out its backoff does not hold another dev
 	const second = await paneRun(s, 2, "done");
 	assert.equal(readRun(world.slot, "wA", second)?.device, DEV2);
 });
+
+test("re-review F007: a new boss message, or Retry, lifts the backoff and takes its notice down, which would name a time that no longer holds; the count goes on", async () => {
+	world.setFlag(true, undefined, true);
+	world.runTimers = { backoff: 60_000 };
+	const s = await world.start();
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false });
+	await until(() => world.client("sb-tower-wa"), "the tower identity");
+	world.expose!.runs.boss("wA", "do it");
+	for (const [n, lift] of [[1, () => world.expose!.runs.boss("wA", "now, please")], [2, () => ask(s, { cmd: "tower-retry", workspace: "wA" })]] as const) {
+		const k = await kid(n);
+		k.exit(0);
+		await ended(k);
+		assert.equal(status().notices.filter((x) => x.id === "backoff").length, 1, `backoff ${n} has its notice`);
+		await lift();
+		await kid(n + 1);
+		assert.equal(status().notices.some((x) => x.id === "backoff"), false, `lift ${n}: no notice of a wait that is over`);
+	}
+	const third = await kid(3);
+	third.exit(0);
+	await ended(third);
+	assert.match(log(), /run-backoff .*cause=unclaimed n=3/, "the failures in a row still count");
+});

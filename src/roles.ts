@@ -87,9 +87,10 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 	const dir = rolesDir(guiDir);
 	const path = (file: string) => recordPath(guiDir, file);
 	const load = (record: string, quiet = false): RoleRecord | undefined => loadRecord(record, quiet ? undefined : (why) => tell(`Straw Boss: could not read this session's role record: ${why}`, "warning"));
+	// A record marked rotated (boss_rotate) is lineage only, for its wait cards (rotationmarks.ts): its session gave the pane to the one it rotated to, so it holds, claims, and restores nothing (rotate review F004).
 	const within = (here: Here): RoleRecord | undefined => {
 		const record = s.file ? load(path(s.file)) : undefined;
-		return record && here.paneId === record.pane && here.tabId === record.tab && here.workspaceId === record.workspace ? record : undefined;
+		return record && record.handedOver?.rotated !== true && here.paneId === record.pane && here.tabId === record.tab && here.workspaceId === record.workspace ? record : undefined;
 	};
 	/** The newest main record of a tab. A tab has one, but a demoted main's record from before the one-record rule may be left beside it. */
 	const mainOf = (tab: string, workspace: string): RoleRecord | undefined => {
@@ -97,7 +98,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 		try {
 			names = readdirSync(dir).filter((name) => name.endsWith(".json"));
 		} catch { /* no records */ }
-		const mains = names.flatMap((name) => load(join(dir, name), true) ?? []).filter((r) => r.role === "main" && r.tab === tab && r.workspace === workspace);
+		const mains = names.flatMap((name) => load(join(dir, name), true) ?? []).filter((r) => r.role === "main" && r.tab === tab && r.workspace === workspace && r.handedOver?.rotated !== true);
 		return mains.sort((a, b) => b.at - a.at)[0];
 	};
 	const forget = () => {

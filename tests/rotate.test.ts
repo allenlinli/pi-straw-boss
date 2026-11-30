@@ -332,3 +332,18 @@ test("F003: the todo list the new session imports is the one at the turn's end, 
 	assert.ok(told(runtime.next()!)[0]!.content.includes(JSON.stringify({ action: "import", path })));
 	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).tasks.map((x: { subject: string; status: string }) => [x.subject, x.status]), [["spec", "pending"], ["code", "completed"], ["follow-up", "pending"]]);
 });
+
+test("F004: a record marked rotated is lineage only: never the tab's main record, never held, never a restore's", async () => {
+	const { createRoles } = await import("../src/roles.ts");
+	const root = mkdtempSync(join(tmpdir(), "psb-rotate-r-")), old = "/s/2026-11-30T00-00-00-000Z_main-1.jsonl", now = "/s/2026-11-30T01-00-00-000Z_main-2.jsonl";
+	const put = (file: string, rec: Record<string, unknown>) => (mkdirSync(dirname(recordPath(root, file)), { recursive: true }), writeFileSync(recordPath(root, file), JSON.stringify({ role: "main", pane: "wA:p1", tab: "wA:t1", workspace: "wA", terminal: "term-1", file, ...rec })));
+	put(now, { at: 100 });
+	put(old, { at: 200, handedOver: { at: 150, to: "main-2", rotated: true } }); // newer by its own clock: a rotation's mark must still not win the tab
+	const kit = (file: string) => ({ cfg: { now: () => 300 }, s: { file, at: { paneId: "wA:p1", tabId: "wA:t1", workspaceId: "wA" }, saved: {} }, guiDir: root, tell() {} }) as never;
+	assert.equal(createRoles(kit(now)).mainOf("wA:t1", "wA")?.file, now, "the tab's main record is the live one");
+	const here = { paneId: "wA:p1", tabId: "wA:t1", workspaceId: "wA", terminalId: "term-2" };
+	assert.equal(createRoles(kit(now)).held(here), "main", "the rotated-into session takes its pane back after a restore");
+	assert.equal(createRoles(kit(old)).held(here), undefined, "the session that rotated away never does");
+	assert.equal(createRoles(kit(old)).claimed(here), undefined);
+	assert.equal(rotatedTo(root, "main-1"), "main-2", "and the mark still leads its wait cards on");
+});

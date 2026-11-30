@@ -91,3 +91,14 @@ export const forkReminder = (f: Fork, handoff: string) => `sb: you are the main 
 /** The milestone of the import: each old id and its new one. No done report: the main works on them now. */
 export const forkMilestone = (f: Fork, ids: readonly { from: number; to: number }[]) =>
 	`sb fork: imported ${ids.length} todo${ids.length === 1 ? "" : "s"} of fork ${short(f.id)} from ${who(f)}: ${ids.map((m) => `#${m.from}→#${m.to}`).join(", ")}; topic «${f.topic.name}». No done report: this main works on them now.`;
+
+/** The call that picks up fork `f` (its record's own topic and why, which a pickup keeps). */
+export const pickCall = (f: Fork) => `boss_fork ${JSON.stringify({ ids: f.ids, topic: f.topic, why: f.why })}`;
+/** A fork a successor took over: its id, its todos with their ids in the list they moved from, and the call that picks it up. */
+const taken = (f: Fork) => `fork ${f.id} (todos ${f.tasks.map((t) => `#${t.id} «${clean(t.subject, 60)}»`).join(", ")} of session ${f.origin ?? f.source.id})${f.step === "asked" ? ", which the tower was asked to open" : ""}: ${pickCall(f)}`;
+/** The notice the old main sends its successor once it took the handoff: the forks that are its own now, and how to pick each up. */
+export const forkTaken = (from: { name: string; id: string }, forks: readonly Fork[]) =>
+	`sb fork: main «${clean(from.name, 40)}» (session ${from.id}) handed you ${forks.length === 1 ? "a fork" : `${forks.length} forks`} with its handover; each one's todos wait for a main the tower opens. ${forks.map(taken).join("; ")}. Call each boss_fork now: sb asks the tower and reminds you at each turn until the tower opened its main.`;
+/** The reminder at a successor's turn while a fork it took over has no main yet. */
+export const forkTakenReminder = (forks: readonly Fork[]) =>
+	`sb: ${forks.length === 1 ? "a fork" : `${forks.length} forks`} you took over at your handover ${forks.length === 1 ? "has" : "have"} no main yet: ${forks.map(taken).join("; ")}. Call boss_fork with those ids to ask the tower (again); this reminder ends once the tower opened its main.`;

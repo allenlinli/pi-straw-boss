@@ -415,6 +415,26 @@ const handOver = async (m: Agent) => {
 	return { next: (handed.details as { main: string }).main, text: textOf(handed) };
 };
 
+test("a successor is told directly which forks it took over and how to pick them up, and reminded at each turn until each fork's main is opened", async () => {
+	const { tower, m } = await setup();
+	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })).details as { id: string }).id;
+	const { next } = await handOver(m);
+	const successor = world.agents.find((a) => a.id === next)!;
+	const told = world.broker.delivered.filter((d) => d.to === next && d.from === "main-1" && /sb fork:/.test(d.message));
+	assert.equal(told.length, 1, "one notice, from the old main");
+	const call = `boss_fork {"ids":[2,3],"topic":${JSON.stringify(record(id).topic)},"why":"split"}`;
+	assert.ok(bare(told[0]!.message).includes(`fork ${id} (todos #2 «fork code», #3 «fork tests» of session main-1)`), bare(told[0]!.message));
+	assert.ok(bare(told[0]!.message).includes(call), "the call that picks it up");
+	const turn = async () => ((await successor.fireAll("before_agent_start", { messageType: "user", prompt: "go", systemPromptOptions: { sections: {} } })) as { message?: { customType: string; content: string } }[]).filter((x) => x.message?.customType === "straw-boss-fork");
+	const [first] = await turn();
+	assert.ok(first?.message!.content.includes(`fork ${id} (todos #2 «fork code», #3 «fork tests» of session main-1)`) && first.message!.content.includes(call), "reminded at its turn");
+	await successor.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
+	assert.equal((await turn()).length, 1, "still reminded while the tower has not opened its main");
+	await tower.tool("boss_open_main", { fork: id, sender: next, request: bare(request("tower-wA").at(-1)!) });
+	assert.equal(record(id).step, "opened");
+	assert.deepEqual(await turn(), [], "no reminder once its main is opened");
+});
+
 test("a handover recovers a fork whose move committed while its record still said reserved, from the old main's tombstones, before the successor takes it", async () => {
 	const { r, m } = await setup();
 	const id = "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b";
@@ -424,7 +444,7 @@ test("a handover recovers a fork whose move committed while its record still sai
 	assert.equal(record(id).step, "moved", "recovered before the handover");
 	assert.ok(record(id).movePath && existsSync(record(id).movePath!), "its move file is there");
 	assert.equal((record(id).source as { id: string }).id, next);
-	assert.match(text, new RegExp(`fork ${id.slice(0, 8)} \\(#2, #3\\) went to your successor`));
+	assert.match(text, new RegExp(`fork ${id.slice(0, 8)} \\(#2, #3\\) went to your successor, which sb told how to pick them up`));
 	const successor = world.agents.find((a) => a.id === next)!;
 	assert.match(textOf(await successor.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })), new RegExp(`^Picked up fork ${id.slice(0, 8)}: the tower has not opened its main yet; asked the tower again`));
 });

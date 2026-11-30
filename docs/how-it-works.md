@@ -921,7 +921,7 @@ Since 0.125.0 a main whose work splits into two packages hands part of it to a n
 
 **What stays.** Monitors, loops, `boss_watch` watches, and running children stay with the source, and the handoff says so.
 
-**A handover.** The boss, 2026-11-30: 「讓接班的 main 接管」. Once the successor took its handoff, `boss_handover` gives it every fork the old main started that is not imported yet; a handoff that does not arrive hands none on. Each fork is first made whole from the old main's tombstones (its move file and `moved` step, as a pickup would), and a reservation whose move never committed stays. The record names the successor as its source and keeps the session the todos moved from. The successor picks a fork up with `boss_fork` and the same ids by its record alone, since a handover exports no deleted todo, and the tower opens the fork's main for it.
+**A handover.** The boss, 2026-11-30: 「讓接班的 main 接管」. Once the successor took its handoff, `boss_handover` gives it every fork the old main started that is not imported yet; a handoff that does not arrive hands none on. Each fork is first made whole from the old main's tombstones (its move file and `moved` step, as a pickup would), and a reservation whose move never committed stays. The record names the successor as its source and keeps the session the todos moved from. The old main tells the successor directly which forks it took over (each fork's id, its todos' ids in the old list, and the `boss_fork` call that picks it up), and the successor's sb reminds it at each turn until each fork's main is opened. The successor picks a fork up with `boss_fork` and the same ids by its record alone, since a handover exports no deleted todo, and the tower opens the fork's main for it.
 
 </details>
 

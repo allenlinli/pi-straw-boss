@@ -5,8 +5,8 @@ import { checkText, clean } from "./board.ts";
 import { advanceFork, createFork, crossings, dropFork, type Fork, FORK_IDS, forkRepos, forksDir, handoffPath, type LiveFacts, liveRefusal, readFork, readForks, runningChildren, stepAt, uncovered } from "./fork.ts";
 import { panes } from "./herdr.ts";
 import { subagents } from "./netdata.ts";
-import { forkMark, importRefusal, ledgerList } from "./forkimport.ts";
-import { forkHandoff, forkRequest } from "./forktext.ts";
+import { FORK_MESSAGE, forkMark, importRefusal, ledgerList } from "./forkimport.ts";
+import { forkHandoff, forkRequest, forkTaken, forkTakenReminder } from "./forktext.ts";
 import { owedOf } from "./owed.ts";
 import type { Reach } from "./reach.ts";
 import type { Kit } from "./state.ts";
@@ -51,7 +51,7 @@ export function registerForkGuard(kit: Kit): void {
 	pi.events?.on(READY_EVENT, (data) => { if (isObject(data) && data.v === 1) register(); });
 }
 
-export interface ForkDeps { holds(): boolean; duty(): string | undefined; remote(): boolean; callTower: Reach["callTower"]; read: Reach["read"]; refresh(): void }
+export interface ForkDeps { holds(): boolean; duty(): string | undefined; remote(): boolean; callTower: Reach["callTower"]; read: Reach["read"]; post: Reach["post"]; refresh(): void }
 
 export function createForks(kit: Kit, d: ForkDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit, dir = forksDir(guiDir);
@@ -132,14 +132,18 @@ export function createForks(kit: Kit, d: ForkDeps) {
 	}
 
 	pi.on("before_agent_start", () => {
-		if (!registered) return;
-		const active = pi.getActiveTools(), want = d.holds() ? [...new Set([...active, "boss_fork"])] : active.filter((n) => n !== "boss_fork");
-		if (want.length !== active.length) pi.setActiveTools(want);
+		if (registered) {
+			const active = pi.getActiveTools(), want = d.holds() ? [...new Set([...active, "boss_fork"])] : active.filter((n) => n !== "boss_fork");
+			if (want.length !== active.length) pi.setActiveTools(want);
+		}
+		// A successor's forks it took over at its handover, until the tower opened each one's main.
+		const taken = d.holds() && me() ? readForks(dir, cfg.now()).filter((f) => f.source.id === me() && f.origin !== undefined && stepAt(f.step) < stepAt("opened")) : [];
+		return taken.length ? { message: { customType: FORK_MESSAGE, content: forkTakenReminder(taken), display: false } } : undefined;
 	});
 	return {
 		/** Hands this main's forks that are still open to its successor (boss_handover; the boss, 2026-11-30: 「讓接班的 main 接管」): each record names the successor as its source, and keeps where the todos moved from. */
 		async inherit(to: string, ctx?: unknown): Promise<string> {
-			const list = ledgerList(s.branch())?.tasks ?? [], went: string[] = [], kept: string[] = [];
+			const list = ledgerList(s.branch())?.tasks ?? [], went: Fork[] = [], kept: string[] = [];
 			for (const f of readForks(dir, cfg.now())) {
 				if (f.source.id !== me() || f.step === "imported" || busy.has(f.id)) continue;
 				const tombs = list.filter((t) => isObject(t.moved) && t.moved.to === f.id), named = `fork ${short(f.id)} (${f.ids.map((n) => `#${n}`).join(", ")})`;
@@ -150,13 +154,15 @@ export function createForks(kit: Kit, d: ForkDeps) {
 					const refusal = tombs.length ? proofOf(f, f.id, f.ids, tombs) : undefined;
 					if (refusal) throw new Error(refusal);
 					const { fork } = await restore(ctx as Nested, f, f.ids, tombs);
-					advanceFork(dir, f.id, fork.step, { source: { ...fork.source, id: to }, origin: fork.origin ?? fork.source.id });
-					went.push(named);
+					went.push(advanceFork(dir, f.id, fork.step, { source: { ...fork.source, id: to }, origin: fork.origin ?? fork.source.id }) ?? fork);
 				} catch (error) {
 					kept.push(`${named} stayed with you: ${clean((error as Error).message, 200)}.`);
 				}
 			}
-			return [...(went.length ? [`${went.join(", ")} went to your successor: tell it to call boss_fork with the same ids to pick ${went.length === 1 ? "it" : "them"} up.`] : []), ...kept].join(" ");
+			// The successor hears of them from this main at once; its own sb reminds it at each turn until each one's main is opened.
+			const sent = went.length ? await d.post(to, forkTaken({ name: nameOf(), id: me() }, went), "handoff", "main", false).then((r) => r.status === "sent", () => false) : false;
+			const names = went.map((f) => `fork ${short(f.id)} (${f.ids.map((n) => `#${n}`).join(", ")})`).join(", ");
+			return [...(went.length ? [`${names} went to your successor, ${sent ? "which sb told how to pick them up" : "which sb could not tell now; its sb reminds it at each turn"}.`] : []), ...kept].join(" ");
 		},
 		addTool() {
 			if (registered) return;

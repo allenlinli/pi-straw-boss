@@ -163,6 +163,35 @@ for (const kind of ["delayed", "tab-expanded", "mixed", "retyped", "cleared", "p
 	await boss(next); assert.equal(launch(a, { cwd: r.ttt, override: next }), undefined);
 });
 
+// Independent control clients share the same destination. Hold each actual Herdr send until the test resolves or rejects it; no timeouts stand in for event ordering.
+for (const kind of ["clear", "submit", "overlap", "failure"] as const) test(`in-flight editor send: ${kind} cannot retire the taint before the last call settles`, async () => {
+	const { a, r, submit, boss } = await sbMain(), check = (text: string) => launch(a, { cwd: r.ttt, override: text });
+	const send = async (text: string) => {
+		const entered = Promise.withResolvers<void>(), held = Promise.withResolvers<void>();
+		const control = createControl({ stateDir: world.stateDir, csrf: "test", canonical: (f) => f, lookup: () => ({ key: a.id, role: "main", base: "base", name: "main", file: a.file, pane: a.pane, live: true }), call: async (method) => {
+			if (method === "pane.get") return { pane: { pane_id: a.pane, agent: "pi", agent_status: "working", agent_session: { value: a.file } } };
+			assert.equal(method, "agent.prompt"); entered.resolve(); await held.promise;
+			submit.key(text, text); // the injection reaches the editor only after the test permits it
+		} });
+		const done = control.run(["sessions", a.id, "input"], { as: "send", text }, { remote: false, secure: false });
+		await entered.promise;
+		return { held, done };
+	};
+	const late = "the pending terminal write", first = await send(late);
+	const second = kind === "overlap" ? await send("another send reaches the editor first") : undefined;
+	try {
+		if (second) { second.held.resolve(); assert.equal((await second.done).status, 200); }
+		if (kind === "clear") { submit.key("x", "existing draft"); submit.key("\x03", ""); await Promise.resolve(); }
+		else { const before = "submission during the write"; await boss(before); assert.match(check(before) ?? "passed", /not in any of the boss's messages/); }
+		if (kind === "overlap") { const during = "still one writer outstanding"; await boss(during); assert.match(check(during) ?? "passed", /not in any of the boss's messages/); }
+		if (kind === "failure") first.held.reject(new Error("unknown delivery outcome")); else first.held.resolve();
+		assert.equal((await first.done).status === 200, kind !== "failure");
+		// Even a failed call may have delivered. The previous submit/clear was before resolution and cannot count for this one.
+		await boss(late); assert.match(check(late) ?? "passed", /not in any of the boss's messages/);
+		await boss(late); assert.equal(check(late), undefined, "submitted after resolution, then retyped");
+	} finally { first.held.resolve(); second?.held.resolve(); await Promise.all([first.done, second?.done]); }
+});
+
 test("only the terminal prompt, not a template body, earlier input transform, or interactive startup argument, can vouch for a quote", async () => {
 	const { a, r, boss } = await sbMain(), check = (override: string) => launch(a, { agent: "worker", cwd: r.ttt, override });
 	world.commands.push({ name: "work", source: "prompt" });

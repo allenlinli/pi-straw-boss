@@ -9,7 +9,7 @@ import { type Cmd, listCommands, MAX_PREFIX } from "./commands.ts";
 import type { Queued } from "./net.ts";
 import { type Editor, probeEditor } from "./probe.ts";
 import { bindingReport } from "./bindings.ts";
-import { draftReader, taintDraft } from "./topicpending.ts";
+import { draftReader, writeDraft } from "./topicpending.ts";
 import { dequeueKey } from "./dequeuebind.ts";
 import { joined, MAX_PULL, type Pull, pulled } from "./pull.ts";
 import { type Monitor, trackMonitors } from "./monitors.ts";
@@ -154,12 +154,12 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	};
 	/** One step of taking the queue back (pull.ts). The editor's text is read and set through ctx.ui, which a session without a UI (print mode) lacks. */
 	const text = (): string | undefined => { try { const t = ui?.hasUI ? ui.ui.getEditorText() : undefined; return typeof t === "string" ? t : undefined; } catch { return undefined; } };
-	const setDraft = (next: string) => {
+	const setDraft = async (next: string) => {
 		const pane = env.HERDR_PANE_ID && `pane:${env.HERDR_PANE_ID}`, target = file() ?? pane;
-		if (next && target) taintDraft(dir, target);
+		const write = () => ui!.ui.setEditorText(next);
+		if (target) await writeDraft(dir, target, write); else write();
 		const cleared = !next && draftReader(dir, [file(), pane])();
-		ui!.ui.setEditorText(next);
-		if (cleared && text() === "") cleared();
+		if (typeof cleared === "function" && text() === "") cleared();
 	};
 	const pull = async (step: "begin" | "finish", ref?: string, deadline?: number): Promise<Pull> => {
 		if (step === "begin") {
@@ -183,13 +183,13 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		const now = text(), got = now === undefined ? undefined : pulled(t.before, now, t.expected);
 		if (!got) return { reason: "no_editor" };
 		if ("reason" in got) {
-			if (got.restore !== undefined) try { setDraft(got.restore); } catch {} // pi forgot a pasted block's content; the draft is whole again
+			if (got.restore !== undefined) try { await setDraft(got.restore); } catch {} // pi forgot a pasted block's content; the draft is whole again
 			return { reason: got.reason };
 		}
 		if ("empty" in got) return got;
 		if (Buffer.byteLength(JSON.stringify(got.text)) > MAX_PULL) return { reason: "too_large" }; // stays in pi's editor
 		if (Date.now() > (deadline ?? Infinity) - PULL_MARGIN_MS) return { reason: "not_cleared" }; // nobody is waiting for the answer any more: it stays in the editor
-		try { setDraft(t.before); } catch { return { reason: "not_cleared" }; } // handing it over while it stays in the editor would send it twice
+		try { await setDraft(t.before); } catch { return { reason: "not_cleared" }; } // handing it over while it stays in the editor would send it twice
 		if (t.take) taken = { take: t.take, text: got.text, at: Date.now() };
 		return { text: got.text };
 	};

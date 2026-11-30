@@ -7,7 +7,7 @@ import { HerdrError, type HerdrCall, type Pane } from "./herdr.ts";
 import { defaultDequeue, keyLabel } from "./dequeuekey.ts";
 import { createKeys } from "./keys.ts";
 import { createRuns } from "./runs.ts";
-import { taintDraft } from "./topicpending.ts";
+import { writeDraft } from "./topicpending.ts";
 import type { Asked } from "./gui.ts";
 import type { Overlay } from "./lan/faces.ts";
 import { linkRequest as linkRequestOwner } from "./owners.ts";
@@ -415,10 +415,9 @@ export function createControl({ stateDir, auto, asks, board, bridge, lan, overla
 				if (pane.agent_status === "blocked") throw no(409, "blocked", "It is waiting on a dialog; answer it in the terminal.");
 				if (guarded) guardOverlay(found, remote); // right before the write: the composer's text and Enter would answer the overlay
 				if (operate) await foremost(foreground, pane.pane_id, key, alive);
-				taintDraft(stateDir, found.file!); // before Herdr types either form of submit
-				return json.as === "followUp" && pane.agent_status === "working"
+				return writeDraft(stateDir, found.file!, () => json.as === "followUp" && pane.agent_status === "working"
 					? call("pane.send_input", { pane_id: pane.pane_id, text, keys: ["alt+enter"] }, 15_000)
-					: call("agent.prompt", { target: pane.pane_id, text }, 15_000);
+					: call("agent.prompt", { target: pane.pane_id, text }, 15_000));
 			};
 		} else if (action === "keys") {
 			if (busy.has(key)) return no(429, "busy", "Another input to this session is still on its way.");
@@ -433,8 +432,7 @@ export function createControl({ stateDir, auto, asks, board, bridge, lan, overla
 					if (remote && asked.key !== "esc" && (await requested(key, found))) throw no(403, "local_only", LINK_LOCAL);
 					if (remote && asked.key !== "esc") guardOverlay(found); // and the overlay's mark, looked at last with nothing awaited before the write
 					if (operate) await foremost(foreground, found.pane!, key, alive); // and, for an operate session, pi's hold of the terminal
-					taintDraft(stateDir, found.file!); // navigation, completion and history keys can change the draft too
-					await call(method, params, 15_000);
+					await writeDraft(stateDir, found.file!, () => call(method, params, 15_000)); // navigation, completion and history keys can change the draft too
 				}
 				pad.sent(key, plan);
 			};
@@ -461,8 +459,7 @@ export function createControl({ stateDir, auto, asks, board, bridge, lan, overla
 					if (remote && (await requested(key, found))) throw no(403, "local_only", LINK_LOCAL); // as in keys: a link_request may have opened since the guard looked
 					if (remote) guardOverlay(found);
 					if (operate) await foremost(foreground, found.pane!, key, alive);
-					taintDraft(stateDir, found.file!);
-					await call(method, params, 15_000);
+					await writeDraft(stateDir, found.file!, () => call(method, params, 15_000));
 				}
 				const done = await answers.pull(key, "finish", begun.ticket);
 				if (!done) throw no(504, "unsure", "The session did not answer in time. The messages are in the terminal's editor, or the session keeps them for a few minutes: use Fetch again on the page to get them.");
@@ -488,8 +485,8 @@ export function createControl({ stateDir, auto, asks, board, bridge, lan, overla
 				const picked = "choice" in checked ? target.answer.select?.choices[checked.choice] : undefined, next = picked?.next, tag = picked?.tagged ? answerId : undefined;
 				if (operate && next === "pane") throw no(403, OPERATE_REFUSED, "An answer that opens a pane (it runs a shell) is not given from here.", { why: "route" }); // decision 8: nothing of a pane crosses
 				const noted = next === "pane" ? await grants?.before(at.pane_id) : undefined;
-				if (next === "terminal") taintDraft(stateDir, found.file!); // the answer owner can place a command in the editor
-				const sent = await answers.send(key, target, { id: dialog, answerId, digest, ...checked, ...(remote ? { remote: true as const } : {}) }); // `remote`: a paired device, which the boss question records as the phone (docs/specs/2026-11-28-boss-asks.md)
+				const answer = () => answers.send(key, target, { id: dialog, answerId, digest, ...checked, ...(remote ? { remote: true as const } : {}) }); // `remote`: a paired device, which the boss question records as the phone (docs/specs/2026-11-28-boss-asks.md)
+				const sent = await (next === "terminal" ? writeDraft(stateDir, found.file!, answer) : answer()); // the answer owner can place a command in the editor
 				if (sent.body.outcome === "accepted" && next) sent.body.then = await thenOf(grants, next, key, at.pane_id, noted, tag); // on the stored object, so Check again replays it with the same `then`
 				// The command the answer put in the prompt may run in one tap (runs.ts): the page is told, and the grant waits for its Enter.
 				if (sent.body.outcome === "accepted" && next === "terminal" && runs.issue(key, answerId, target.answer.select?.copy)) (sent.body.then as { run?: true }).run = true;

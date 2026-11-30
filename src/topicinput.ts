@@ -32,13 +32,14 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string)
 				// A draft can be cleared between keys. Retire only marks previously seen on it, not the mark for the new key about to arrive.
 				if (observed && ctx.ui.getEditorText() === "") { observed(); observed = undefined; }
 				const clearTaint = taint();
+				if (clearTaint === "inflight") { observed = undefined; return; } // no observation during a send can retire its future applied mark
 				if (clearTaint) {
 					// Look after pi handles the key: an empty editor *before* a panel paste is not evidence the resulting draft is clean.
 					const hadDraft = ctx.ui.getEditorText() !== "";
 					if (hadDraft) observed = clearTaint;
 					queueMicrotask(() => {
 						if (generation !== at) return;
-						try { if (ctx.ui.getEditorText() !== "") observed = clearTaint; else if (hadDraft) clearTaint(); } catch { /* retain the mark */ }
+						try { if (ctx.ui.getEditorText() !== "") observed = clearTaint; else clearTaint(); } catch { /* retain the mark */ }
 					});
 					return; // nothing in this draft counts, not even words the boss added himself
 				}

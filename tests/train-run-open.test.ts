@@ -10,6 +10,7 @@ import { type Running, until } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
 import { SHA_A, SHA_B, SHA_C } from "./train-fixtures.ts";
 import { addRoute } from "../src/server/allyroute.ts";
+import { readRun } from "../src/server/towerrunstore.ts";
 
 // boss_open_main with role "train" in a tower run of the sb server (docs/specs/2026-11-07-train-workers.md §3.3, task 3): a local run's role reaches the opener, an ally run opens no train.
 
@@ -118,10 +119,11 @@ function plainMain(id: string, name: string, pane: string) {
 }
 const sendTower = (from: { id: string; name: string }, text: string, id = "m1") => world.client("sb-tower-wa")!.incoming(from, { id, content: { text: callTowerText(from, text) } } as never);
 const trainTabs = () => world.herdr.commands("tab", "create").filter((a) => a.includes("STRAW_BOSS_ROLE=train"));
-/** The first run, claimed, with every event waiting for it taken. */
-async function takenRun(s: Running) {
-	await until(() => world.pis.size === 1, "the run");
-	const [id, pi] = [...world.pis.entries()][0]!;
+/** The nth run (the first by default), claimed, with every event waiting for it taken. */
+async function takenRun(s: Running, n = 1) {
+	const runs = () => [...world.pis.entries()].filter(([k]) => /^[0-9a-f]{16}$/.test(k));
+	await until(() => runs().length >= n, `run ${n}`);
+	const [id, pi] = runs()[n - 1]!;
 	let got: Reply | undefined;
 	await until(async () => ((got = await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })), got.ok && !got.wait), "the claim");
 	const token = String(got!.token);
@@ -188,14 +190,40 @@ test("F001: an integrator opened for a teammate's device opens no train, by its 
 	assert.deepEqual([noted, trainTabs()], [[], []], "nothing opened");
 });
 
-test("1130q: with no manifest of that code from that sender among the run's messages, a request that names no car head opens no train: such a train could set no car's fate", async () => {
+test("F002: with no manifest of that code from the integrator among the run's messages, no train opens, whatever heads the run's request names", async () => {
 	const noted: Noted[] = [];
 	const s = await trainServer(noted);
 	integrator();
 	sendTower(INTEG, sentManifest("2026-11-30-r"));
 	const token = await takenRun(s);
-	const refused = await tool(s, token, "boss_open_main", { role: "train", request: restated().replace(/head [0-9a-f]{40}/g, "head (see slip)"), sender: INTEG.id });
+	const refused = await tool(s, token, "boss_open_main", { role: "train", request: restated(), sender: INTEG.id });
 	assert.equal(refused.ok, false);
-	assert.match(String(refused.error), /names no car's head \(head: <40 hex>\)/);
+	assert.match(String(refused.error), /No call_tower \(why=shared\) this run took from integ acme \(session integ-1\) carries the manifest of train 2026-11-30-q of project acme.*Ask integ acme to send the tower its train: manifest again with call_tower \(why=shared\)/s);
 	assert.deepEqual([noted, trainTabs()], [[], []], "nothing opened");
+});
+
+test("F002: a reopen goes on the manifest the server kept from the first open: the run's text, in the same run or the next, opens nothing new and adds no car", async () => {
+	const noted: Noted[] = [];
+	const s = await trainServer(noted);
+	integrator();
+	sendTower(INTEG, sentManifest());
+	const first = await takenRun(s);
+	assert.equal((await tool(s, first, "boss_open_main", { role: "train", request: restated(), sender: INTEG.id })).ok, true);
+	const again = await tool(s, first, "boss_open_main", { role: "train", request: restated(TRAIN_CODE, [SHA_C]), sender: INTEG.id });
+	assert.equal(again.ok, true, JSON.stringify(again));
+	assert.equal((again.details as { repeated?: true }).repeated, true);
+	// The next run took no manifest at all: what the run passes still opens nothing new.
+	assert.equal((await ask(s, { cmd: "run-done", token: first, note: "train 1130q opened" })).ok, true);
+	const [id, pi] = [...world.pis.entries()].find(([k]) => /^[0-9a-f]{16}$/.test(k))!;
+	world.live.delete(pi.pid);
+	await until(() => readRun(world.slot, "wA", id)?.outcome, "the first run to end");
+	const other = plainMain("main-1", "docs-main", "wA:p6");
+	world.client("sb-tower-wa")!.incoming(other, { id: "m2", content: { text: "go" } });
+	const next = await takenRun(s, 2);
+	const later = await tool(s, next, "boss_open_main", { role: "train", request: restated(TRAIN_CODE, [SHA_C]), sender: INTEG.id });
+	assert.equal(later.ok, true, JSON.stringify(later));
+	assert.equal((later.details as { repeated?: true }).repeated, true);
+	assert.equal(trainTabs().length, 1, "one train");
+	assert.ok(noted.every((n) => n.heads.join() === [SHA_A, SHA_B].join()), JSON.stringify(noted.map((n) => n.heads)));
+	assert.equal(world.client("sb-tower-wa")!.sent.filter((m) => m.to === "train-1").length, 1, "the train was handed its manifest once");
 });

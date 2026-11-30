@@ -445,10 +445,10 @@ async function slipOf(host: ToolHost, args: Record<string, unknown>, ally: boole
  * Whose train it is and the manifest it opens on. A train is opened for the project's one integrator on this computer (integrator.ts `liveIntegrator`, the project read from the manifest), named by its session id and
  * never by a name, and not for a main opened for a teammate's device (its pane token or a route table, as the slip door checks). The manifest is that integrator's own `call_tower` (why=shared) this run took, the newest whose
  * `train:` manifest has the request's project and code, as it came (sb appended each car's slip to it, `head:` lines included). The server reads the cars a train may set from that text at the open (trainnote.ts), so the run's
- * restating of it decides nothing: on 2026-11-30 a run passed train 1130q's cars as `1. MP-6031 branch … head 34d6f3b1…`, the server read no head, and the train could set none of its cars. With no such message the run's request goes
- * on as before, but one that names no `head:` opens no train.
+ * restating of it decides nothing: on 2026-11-30 a run passed train 1130q's cars as `1. MP-6031 branch … head 34d6f3b1…`, the server read no head, and the train could set none of its cars. Without that message no train opens: a run's
+ * text never authorizes one. A reopen of a code (the opener's ledger answers it) goes on the manifest this server kept from the first open (`openedManifests`), never on a run's text, whether or not the message is still there.
  */
-async function trainOpenOf(host: ToolHost, args: Record<string, unknown>): Promise<{ request: string; sender: string }> {
+async function trainOpenOf(host: ToolHost, args: Record<string, unknown>): Promise<{ request: string; sender: string; keep?: () => void }> {
 	const request = str(args, "request"), asked = trainFromRequest(request), sender = str(args, "sender", 300);
 	// A request the opener refuses (no project or code) goes on to it, which words the refusal.
 	if ("refusal" in asked) return { request, sender };
@@ -461,15 +461,19 @@ async function trainOpenOf(host: ToolHost, args: Record<string, unknown>): Promi
 		throw new Error(`${clean(sender, 40)} is not the integrator of project ${asked.project} (${integ.id}): a train is opened for its integrator's session alone, on the manifest it sent.`);
 	}
 	if (deviceToken(net, integ.id) !== undefined || (host.openedAnywhere ?? host.openedFor)?.(integ.id) !== undefined) throw new Error(`${named} was opened for a teammate's device, so no train opens for it: a project's integrator is this computer's own.`);
+	const key = `${host.stateDir ?? ""}\n${host.identity}\n${asked.project}/${asked.code}`, kept = openedManifests.get(key);
+	if (kept && kept.integrator === integ.id) return { request: kept.text, sender: integ.id };
 	const event = [...(host.slipEvents?.() ?? [])].reverse().find((e) => {
 		if (e.from.id !== integ.id) return false;
 		const sent = trainFromRequest(bodyOf(e.text));
 		return !("refusal" in sent) && sent.project === asked.project && sent.code === asked.code;
 	});
-	if (event) return { request: bodyOf(event.text), sender: integ.id };
-	if (!headsIn(request).length) throw new Error(`No call_tower (why=shared) this run took from ${named} carries the manifest of train ${asked.code} of project ${asked.project}, and the request names no car's head (head: <40 hex>): the sb server lets a train set only the cars whose heads its manifest names, so such a train could set none. Open the train on the integrator's manifest verbatim.`);
-	return { request, sender: integ.id };
+	if (!event) throw new Error(`No call_tower (why=shared) this run took from ${named} carries the manifest of train ${asked.code} of project ${asked.project}, and this server opened no train of that code for it: a train opens only on the manifest its integrator sent, as it came, never on a run's text. Ask ${clean(integ.name ?? integ.id, 40)} to send the tower its train: manifest again with call_tower (why=shared), then open the train on that message.`);
+	const text = bodyOf(event.text);
+	return { request: text, sender: integ.id, keep: () => void (openedManifests.size > 500 && openedManifests.clear(), openedManifests.set(key, { integrator: integ.id, text })) };
 }
+/** The manifest each train a run opened went on, by the server's state folder, the tower's identity, and `<project>/<code>`: a reopen of the code goes on it (`trainOpenOf`). Kept for the server's life, in memory, as the opener's ledger is. */
+const openedManifests = new Map<string, { integrator: string; text: string }>();
 
 /**
  * The opener asked for the slip's integrator, or with `dry` only for its refusals: an ally run below `dispatch` asks so before the gate, so a call the opener refuses spends no Allow (RR151-F005).
@@ -687,7 +691,10 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const sender = str(args, "sender", 300), peer = ally ? peerSender(host.who, sender) : undefined;
 			const train = !ally && args.role === TRAIN ? await trainOpenOf(host, args) : undefined, request = train?.request ?? str(args, "request");
 			const opened = await host.open({ request, sender: peer?.id ?? train?.sender ?? sender, ...(!ally && args.fork !== undefined ? { fork: str(args, "fork", 128) } : {}), ...(peer ? { peer } : {}), ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "role") ? { role: opt(args, "role")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(!ally && typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
-			if (opened.train) return { text: opened.repeated ? `A train was already opened for this request (tab ${opened.tab}); nothing new opened.` : `Opened tab ${opened.tab} with ${trainLabel(opened.train.code)} (session ${opened.main}) and handed it the manifest. It reports to you; close it with boss_close_main after its milestone report.`, details: opened, settles: turnAct(host, extra) };
+			if (opened.train) {
+				train?.keep?.();
+				return { text: opened.repeated ? `A train was already opened for this request (tab ${opened.tab}); nothing new opened.` : `Opened tab ${opened.tab} with ${trainLabel(opened.train.code)} (session ${opened.main}) and handed it the manifest. It reports to you; close it with boss_close_main after its milestone report.`, details: opened, settles: turnAct(host, extra) };
+			}
 			// A sender whose own opened main died (docs/specs/2026-11-23-tower-revive.md §3): the run hears of it, since a revive of that main is refused while this one runs (one per sender).
 			const died = !ally && !opened.repeated && host.dead ? (await host.dead().catch(() => [])).filter((r) => r.openedBy === opened.sender && r.verdict.state === "dead") : [];
 			const hint = died.map((r) => ` Note: ${clean(sender, 40)}'s main ${clean(r.name ?? r.session.slice(0, 8), 40)} (session ${r.session.slice(0, 8)}) died ${r.ageMs === undefined ? "earlier" : `${Math.round(r.ageMs / 60_000)} min ago`}; boss_revive_main revives it, once this main is closed (a sender gets one at a time).`).join("");

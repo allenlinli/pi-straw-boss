@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CarBook, type Look, type PaneFacts } from "../src/server/carbook.ts";
 import { type Cars, carsReply, runGit } from "../src/server/carops.ts";
+import { carStore } from "../src/server/carstore.ts";
 import { createCarClient } from "../src/traincar.ts";
 import { slipBlock } from "./train-guard-rig.ts";
 import { CODE, SHA_A } from "./train-fixtures.ts";
@@ -15,7 +16,8 @@ export const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c"
 /** The start time Herdr's process list would give a pid: the processes of this world start at a time of their own. */
 export const startOf = (pid: number) => `start-${pid}`;
 
-export function carWorld() {
+/** `store`: the book keeps its saved copy in the server's folder (todo #189), as the server's does; left out, it keeps everything in memory (a restart that restores nothing). */
+export function carWorld(o: { store?: boolean } = {}) {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "sb-car-")));
 	// `checkout` is the tower workspace's checkout (where the server reads the project's remote at the open), `work` the train's own clone.
 	const stateDir = join(root, "state"), dir = join(root, "server"), work = join(root, "work"), checkout = join(root, "checkout");
@@ -36,6 +38,7 @@ export function carWorld() {
 		startOf, secret: () => `secret-${++counter}`, log: (event: string, facts: Record<string, unknown>) => void logs.push(`${event} ${JSON.stringify(facts)}`),
 		// The integrator's workspace is the tower's: its checkout is where the check at `received` reads the remote and the app's base (nothing is read while `repo()` and `appBase()` have not made them).
 		checkoutOf: async () => checkout,
+		...(o.store ? { store: carStore(dir) } : {}),
 	};
 	const book = new CarBook(deps as never);
 	const cars = { book } as Cars;
@@ -51,10 +54,10 @@ export function carWorld() {
 		root, stateDir, dir, work, checkout, book, cars, call, looks, panes, herdr, logs, existing, client, deps, rewrites,
 		integ: client(INTEG, 111, "wA:p1"), train: client(TRAIN, 222, "wA:p2"),
 		tick: (ms: number) => void (clock += ms), now: () => clock,
-		/** The server opened train CODE for the train session, with its base, on a manifest that lists `heads`; the tower's checkout is read at the open. */
-		opened: async (base: string | null = "develop", heads: string[] = [SHA_A]) => { const url = await book.remoteOf(checkout); book.noteTrain({ project: "acme", code: CODE, session: TRAIN, pane: "wA:p2", integrator: INTEG, ...(base ? { base } : {}), heads, ...(url ? { url } : {}) }); },
+		/** The server (the book it holds now) opened train CODE for the train session, with its base, on a manifest that lists `heads`; the tower's checkout is read at the open. */
+		opened: async (base: string | null = "develop", heads: string[] = [SHA_A]) => { const url = await cars.book.remoteOf(checkout); cars.book.noteTrain({ project: "acme", code: CODE, session: TRAIN, pane: "wA:p2", integrator: INTEG, ...(base ? { base } : {}), heads, ...(url ? { url } : {}) }); },
 		/** The tower forwarded this head to the integrator on behalf of `from`. */
-		forwarded: (from = COORD, head = SHA_A) => book.noteForward({ fwd: "e".repeat(16), from, to: [INTEG], text: slipBlock({ head }) }),
+		forwarded: (from = COORD, head = SHA_A) => cars.book.noteForward({ fwd: "e".repeat(16), from, to: [INTEG], text: slipBlock({ head }) }),
 		/** The session's pi ended: the broker no longer lists it and Herdr no longer lists its pane. */
 		gone: (session: string) => { const pane = looks.get(session)?.pane; looks.delete(session); if (pane) panes.delete(pane); },
 		done: () => rmSync(root, { recursive: true, force: true }),

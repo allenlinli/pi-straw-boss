@@ -8,6 +8,7 @@ import { panes, workspaces } from "../herdr.ts";
 import { trainFromToken } from "../trainrole.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
 import { CarNotices } from "./carnotices.ts";
+import { carStore } from "./carstore.ts";
 import { type Slot, towerId } from "./record.ts";
 import { trainyardSeam } from "./trainyard.ts";
 import type { CarFact } from "../train/carfacts.ts";
@@ -117,8 +118,11 @@ export function startCars(o: StartCars): Cars {
 		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), git: runGit, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
 		// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base.
 		checkoutOf: async (seen) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd,
-		startOf: o.startOf, onChange: () => notices?.kick(), ...o.over,
+		startOf: o.startOf, onChange: () => notices?.kick(),
+		// The book's saved copy in the server's own folder (todo #189): a restart keeps the forwards, the cars and the trains it opened, each checked again at the start.
+		store: carStore(o.slot.dir), ...o.over,
 	});
+	o.stops.push(() => book.flush());
 	notices = new CarNotices({ book, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log });
 	notices.start();
 	o.stops.push(() => notices?.stop());

@@ -2,7 +2,6 @@
 import { spawn, execFileSync } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
-import { isString } from "@nubl/maestro/core/config/type-guards";
 import { Deadline } from "@nubl/maestro/core/deadline";
 import { gitEnvironment } from "@nubl/maestro/core/git-environment";
 import { resolveExe } from "../../exe.mjs";
@@ -88,25 +87,12 @@ export function parseHerdrJson(value: string) {
 	}
 }
 
-export type HerdrExecForTest = (
-	args: string[],
-	timeout?: number,
-	mode?: "sync" | "async",
-) => string | Promise<string>;
-let herdrExecForTest: HerdrExecForTest | undefined;
-
 /** Only synchronous screen diagnostics in integration harnesses use this. */
 export function herdrExec(
 	args: string[],
 	timeout = HERDR_RPC_TIMEOUT_MS,
 ): string {
 	Deadline.after(timeout);
-	if (herdrExecForTest) {
-		const result = herdrExecForTest(args, timeout, "sync");
-		if (!isString(result))
-			throw new Error("Synchronous Herdr test exec returned a Promise");
-		return result;
-	}
 	const bin = herdrBin();
 	return execFileSync(bin, args, {
 		stdio: "pipe",
@@ -140,17 +126,6 @@ export async function herdrExecAsync(
 	timeout = HERDR_RPC_TIMEOUT_MS,
 ): Promise<string> {
 	const deadline = Deadline.after(timeout);
-	if (herdrExecForTest) {
-		const output = await herdrExecForTest(args, timeout, "async");
-		if (deadline.expired())
-			throw new HerdrClientError(
-				"timeout",
-				"Herdr client answered after its deadline",
-				output,
-				"",
-			);
-		return output;
-	}
 	const remaining = deadline.remainingMs();
 	let bin: string;
 	try {
@@ -236,13 +211,4 @@ export async function herdrExecAsync(
 			resolve(Buffer.concat(output).toString("utf8"));
 		});
 	});
-}
-
-/** Install a test exec (or restore the previous one) and return the one it replaced. */
-export function swapHerdrExecForTest(
-	next: HerdrExecForTest | undefined,
-): HerdrExecForTest | undefined {
-	const previous = herdrExecForTest;
-	herdrExecForTest = next;
-	return previous;
 }

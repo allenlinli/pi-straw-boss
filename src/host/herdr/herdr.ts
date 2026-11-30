@@ -39,8 +39,6 @@ import {
 	HERDR_RECONCILE_TIMEOUT_MS,
 	HERDR_COSMETIC_TIMEOUT_MS,
 	parseHerdrJson,
-	swapHerdrExecForTest,
-	type HerdrExecForTest,
 } from "./herdr-cli.ts";
 import {
 	isHerdrShellReady,
@@ -1186,45 +1184,3 @@ export async function renameHerdrWorkspace(title: string): Promise<void> {
 export async function focusHerdrWorkspace(workspaceId: string): Promise<void> {
 	await herdrExecAsync(["workspace", "focus", workspaceId]);
 }
-
-async function withMockHerdrExec<T>(
-	mock: HerdrExecForTest,
-	run: () => Promise<T> | T,
-): Promise<T> {
-	await placement.tail;
-	const previous = swapHerdrExecForTest(mock);
-	agentsTabs.clear();
-	placement.retained.clear();
-	try {
-		return await run();
-	} finally {
-		await placement.tail;
-		swapHerdrExecForTest(previous);
-		agentsTabs.clear();
-		placement.retained.clear();
-	}
-}
-
-export const __herdrTest__ = {
-	withPlacement,
-	chooseGroupedWorkspace,
-	buildCurrentPaneArgs,
-	buildTabCreateArgs,
-	buildPaneSplitArgs,
-	buildWorktreeCreateArgs,
-	buildWorktreeRemoveArgs,
-	parseHerdrJson,
-	extractHerdrPaneId,
-	extractHerdrRootPaneId,
-	extractHerdrWorktree,
-	parseHerdrWorktreeList,
-	parseHerdrPaneList,
-	parsePaneGetOutput,
-	parsePaneGetError,
-	parseHerdrPaneSnapshot,
-	parsePaneProcessInfo,
-	isHerdrShellReady,
-	withMockHerdrExec,
-	canonicalPath,
-	sameCheckoutPath,
-};

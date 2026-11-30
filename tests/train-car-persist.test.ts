@@ -4,12 +4,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { createReturnWatch, type ReturnWait } from "../src/carwait.ts";
-import { fieldsOf } from "../src/header.ts";
 import { CarBook } from "../src/server/carbook.ts";
-import { savedOf } from "../src/server/carkeep.ts";
-import { CarNotices, type Intercom } from "../src/server/carnotices.ts";
+import { MAX_HELD_ROWS, MAX_RESTART_READ, savedOf } from "../src/server/carkeep.ts";
+import type { Intercom } from "../src/server/carnotices.ts";
 import { startCars } from "../src/server/carops.ts";
-import { MAX_RESTART_RECIPIENTS, RestartTeller } from "../src/server/carresend.ts";
 import { bookPath, carStore, keyPath, type SavedBook } from "../src/server/carstore.ts";
 import { type CarView, noticeSatisfied, receivedTold } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
@@ -17,17 +15,17 @@ import { carWorld, type CarWorld, COORD, INTEG, repo, startOf, TRAIN } from "./t
 import { CODE, SHA_A, SHA_B, SHA_C } from "./train-fixtures.ts";
 import { cleanup, forwardEntry, slipBlock } from "./train-guard-rig.ts";
 
-// The car book's saved copy (todo #189, review round 3): a restart produces a resend list, not restored trust. The start sends each coordinator of a car held before it (received and not ended, or forwarded and not set yet) one notice listing its
-// slips to send again, oldest first, and each integrator one notice that those cars show as unconfirmed until then. Nothing is forwarded by the server, and nothing in the copy authorizes anything: a car shows its saved states as history,
-// `unconfirmed (restart)`, its notices are pending, and no `dropped` or `landed` comes back. The coordinator's resend and the tower's forward set everything again. A copy that is corrupt, whose seal does not match, or that is no regular file
-// loads as an empty book, and the copy keeps under one byte cap read and write share.
+// The car book's saved copy (todo #189, review round 4): a restart keeps only a private resend list, pulled, never pushed. Nothing is sent at the start. The car slips the server held before it (received and not ended, or forwarded and not set
+// yet) are listed only to the session they name, in the `restart` section of `cars-read` (`train_car state=restart`): the coordinator (the forward's sender, never the slip's own field) and the integrator; any other session gets none. The
+// tower's brief carries one count line and no car data. Nothing in the copy authorizes anything: a car shows its saved states as history, `unconfirmed (restart)`, its notices are pending, and no `dropped` or `landed` comes back. The
+// coordinator's resend and the tower's forward set everything again. A copy that is corrupt, whose seal does not match, or that is no regular file loads as an empty book, and the copy keeps under one byte cap read and write share.
 
 const worlds: CarWorld[] = [];
 const world = () => { const w = carWorld({ store: true }); worlds.push(w); return w; };
 afterEach(() => (worlds.splice(0).forEach((w) => w.done()), cleanup()));
 
 type Reply = { ok: boolean; error?: string; [k: string]: unknown } | undefined;
-const COORD2 = "sess-coord-2", SERVER = "sb-server-00000000";
+const COORD2 = "sess-coord-2", STRANGER = "sess-other-1";
 const integratorDeps = (w: CarWorld): CarToolDeps => ({ role: () => "main", train: () => undefined, manifest: () => undefined, client: w.integ, home: w.root });
 const integratorCtx = (...entries: unknown[]): CarCtx => ({ cwd: "/", sessionManager: { getBranch: () => entries } });
 const received = (car = "T-15") => ({ car, state: "received", train: CODE, departs: "next train", project: "acme" }) satisfies CarParams;
@@ -37,22 +35,23 @@ const states = (views: readonly CarView[]) => views.map((v) => `${v.file.car.tic
 const logged = (w: CarWorld, event: string) => w.logs.filter((l) => l.startsWith(`${event} `));
 const B_SLIP = slipBlock({ tickets: "T-16", head: SHA_B, branch: "fix/t-16" });
 const C_SLIP = slipBlock({ tickets: "T-17", head: SHA_C, branch: "fix/t-17", coordinator: COORD2 });
-
-class FakeIntercom implements Intercom {
-	sessions: { id: string }[] = [{ id: COORD }, { id: COORD2 }, { id: INTEG }];
-	sent: { to: string; text: string; messageId?: string }[] = [];
-	listSessions = async () => this.sessions as never;
-	send = async (to: string, options: { text: string; messageId?: string }) => (this.sent.push({ to, text: options.text, ...(options.messageId ? { messageId: options.messageId } : {}) }), { id: options.messageId ?? "m", delivered: true, delivery: "socket_delivered" as const });
-	to(id: string) { return this.sent.filter((s) => s.to === id); }
+/** A main session of the world (a coordinator, or one that coordinates nothing), as Herdr and the broker list it, and its car client. */
+function main(w: CarWorld, session: string, pid: number) {
+	const pane = `wA:p${pid}`;
+	w.looks.set(session, { id: session, name: session, role: "main", pane, workspace: "wA", cwd: w.work, foreground: [pid] });
+	w.panes.set(pane, { role: "main" });
+	return w.client(session, pid, pane);
 }
-/** The sb server starts again on the same folder: a new book on the same store, Herdr and git, and a sender of its notices on a fake broker. */
-async function restart(w: CarWorld, ic = new FakeIntercom()) {
+const lines = (section: { entries: { app: string; tickets: string[]; head: string; coordinator: string; integrator: string; state: string }[] } | undefined) =>
+	section?.entries.map((e) => `${e.tickets[0]} ${e.head.slice(0, 4)} ${e.coordinator}->${e.integrator} ${e.state}`) ?? [];
+
+/** The sb server starts again on the same folder: a new book on the same store, Herdr and git. */
+async function restart(w: CarWorld) {
 	const book = new CarBook({ ...w.deps, secret: () => `secret-restart-${Math.random()}` } as never);
 	w.cars.book = book;
 	(w as { book: CarBook }).book = book;
 	await book.restored;
-	const sender = new CarNotices({ book, now: w.now, intercom: () => ic, tower: (ws) => `sb-tower-${ws.toLowerCase()}`, restart: new RestartTeller({ notices: book.restartNotices(), server: SERVER, now: w.now }) });
-	return { book, ic, sender };
+	return { book };
 }
 /** B's slip is forwarded to the integrator first and not set; a minute later the integrator receives T-15 (head A) for train CODE; a minute after that a second coordinator's T-17 (head C) is forwarded. */
 async function riding() {
@@ -73,7 +72,7 @@ function forged(w: CarWorld): SavedBook {
 	const at = new Date(w.now()).toISOString(), by = { role: "main" as const, name: "integ acme", session: INTEG };
 	return {
 		v: 3, savedAt: at,
-		forwards: [{ fwd: "f".repeat(16), from: COORD, to: [INTEG], at: w.now(), slips: [{ app: "web", tickets: ["T-16"], head: SHA_B, coordinator: COORD }] }],
+		forwards: [{ fwd: "f".repeat(16), from: COORD, to: [INTEG], at: w.now(), slips: [{ app: "web", tickets: ["T-16"], head: SHA_B }] }],
 		cars: [{
 			project: "acme", key: `web-${SHA_A.slice(0, 12)}.json`,
 			file: { v: 1, project: "acme", app: "web", car: { tickets: ["T-15"], branch: "fix/t-15", head: SHA_A }, coordinator: COORD, states: [{ state: "received", at, by, train: CODE, departs: "next" }, { state: "landed", at, by: { role: "train", name: "train", session: TRAIN }, version: "1.0.0", commit: SHA_B }] },
@@ -82,71 +81,85 @@ function forged(w: CarWorld): SavedBook {
 	};
 }
 
-test("todo #189 R3: a restart sends each coordinator one resend list of its slips held before it, oldest first, and each integrator one notice that they show unconfirmed until then; both go once, stamped from the sb server", async () => {
+test("todo #189 R4: only the session a held slip names reads it, in the restart section of cars-read, oldest first: its coordinator and its integrator; any other session gets none", async () => {
 	const { w } = await riding();
-	const { ic, sender } = await restart(w);
-	await sender.tick();
-	const [coord] = ic.to(COORD), [coord2] = ic.to(COORD2), [integ] = ic.to(INTEG);
-	assert.deepEqual([ic.to(COORD).length, ic.to(COORD2).length, ic.to(INTEG).length, ic.sent.length], [1, 1, 1, 3]);
-	for (const sent of ic.sent) {
-		const fields = fieldsOf(sent.text)!;
-		assert.deepEqual([fields.kind, fields.id, fields.scope, fields.reply, fields.fwd], ["car_notice", SERVER, "session", "none", undefined], "a notice of the sb server, never a forward");
-	}
-	assert.match(coord!.text, /sb restarted at \S+; these 2 car slips were held before it and must be resent in this order:/);
-	assert.match(coord!.text, /1\. web \| tickets: T-16 \| head bbbbbbbbbbbb \| for sess-integ-1 \(forwarded/);
-	assert.match(coord!.text, /2\. web \| tickets: T-15 \| head aaaaaaaaaaaa \| for sess-integ-1 \(received/);
-	assert.ok(coord!.text.indexOf("T-16") < coord!.text.indexOf("T-15"), "oldest first");
-	assert.match(coord2!.text, /these 1 car slips[^]*1\. web \| tickets: T-17 \| head cccccccccccc \| for sess-integ-1/);
-	assert.match(integ!.text, /3 cars you held before the restart will be resent by their coordinators; they show as unconfirmed until then/);
-	assert.ok(integ!.text.indexOf("T-16") < integ!.text.indexOf("T-15") && integ!.text.indexOf("T-15") < integ!.text.indexOf("T-17"));
-	await sender.tick();
-	assert.equal(ic.sent.length, 3, "each goes once");
-});
-
-test("todo #189 R3: nothing is forwarded automatically; the coordinator's resend and the tower's forward set the car again, and a train is the book's again only through its open", async () => {
-	const { w } = await riding();
-	const { book, ic, sender } = await restart(w);
-	await sender.tick();
-	assert.equal(book.forwardOf(SHA_A, INTEG), undefined, "no forward comes from disk");
-	assert.equal(book.forwardOf(SHA_B, INTEG), undefined);
-	assert.ok(ic.sent.every((s) => fieldsOf(s.text)?.kind === "car_notice"), "the server sends notices only");
-	await assert.rejects(w.integ.set({ state: "returned", car: { project: "acme", app: "web", head: SHA_B }, fields: { reason: "x" } }), /no forward by a tower carries head [^]*sent each coordinator the list of its slips to send again/);
-	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received (restart)"]);
-	// The coordinator sends T-15's slip again, the tower forwards it, and the integrator receives it again: the car is the book's, its history goes.
+	await restart(w);
+	const coord = main(w, COORD, 333), coord2 = main(w, COORD2, 444), stranger = main(w, STRANGER, 555);
+	const mine = await coord.restart();
+	assert.deepEqual(lines(mine), [`T-16 bbbb ${COORD}->${INTEG} forwarded`, `T-15 aaaa ${COORD}->${INTEG} received`], "oldest first");
+	assert.match(mine!.note, /resend list[^]*not facts/);
+	assert.deepEqual(mine!.entries[1], { app: "web", tickets: ["T-15"], head: SHA_A, coordinator: COORD, integrator: INTEG, at: new Date(Date.parse("2026-11-07T08:01:00Z")).toISOString(), state: "received", project: "acme" });
+	assert.deepEqual(lines(await coord2.restart()), [`T-17 cccc ${COORD2}->${INTEG} forwarded`]);
+	assert.deepEqual(lines(await w.integ.restart()), [`T-16 bbbb ${COORD}->${INTEG} forwarded`, `T-15 aaaa ${COORD}->${INTEG} received`, `T-17 cccc ${COORD2}->${INTEG} forwarded`]);
+	assert.equal(await stranger.restart(), undefined, "a session no slip names gets no section");
+	// The tool reads the same list, as a resend list; a project read carries none (the guard's reads stay as they were).
+	const out = await trainCar({ role: () => "main", train: () => undefined, manifest: () => undefined, client: coord, home: w.root }, { state: "restart" }, integratorCtx());
+	assert.match(out.text, /^2 car slips the sb server held before its restart name you[^]*1\. web \| tickets: T-16 \| head bbbbbbbbbbbb \| coordinator sess-coord-1 \| integrator sess-integ-1 \(forwarded [^)]+\)\n2\. web \| tickets: T-15[^]*send each slip you coordinate to the tower again/);
+	assert.match((await trainCar({ role: () => "main", train: () => undefined, manifest: () => undefined, client: stranger, home: w.root }, { state: "restart" }, integratorCtx())).text, /^No car slip the sb server held before its restart names this session\./);
+	assert.equal(((await w.call({ cmd: "cars-read", project: "acme", secret: await w.integ.ensure() })) as { restart?: unknown }).restart, undefined);
+	// Once the coordinator sends T-15 again and the integrator receives it from the tower's new forward, it leaves the list.
 	w.forwarded();
-	const out = await trainCar(integratorDeps(w), received(), integratorCtx(forwardEntry(COORD)));
-	assert.match(out.text, /^Car T-15 is received\./);
+	await trainCar(integratorDeps(w), received(), integratorCtx(forwardEntry(COORD)));
+	assert.deepEqual(lines(await coord.restart()), [`T-16 bbbb ${COORD}->${INTEG} forwarded`]);
 	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received"]);
-	assert.equal(book.pending().length, 1, "its received notice is sent again");
-	// The train sets nothing until the tower notes its open again, and a repeated open reads no remote, so landed waits (F006).
-	const shell = (await register(w, TRAIN, 222, "wA:p2"))?.secret;
-	assert.match(String((await set(w, shell, "returned", SHA_A, { reason: "x" }))?.error), /this server did not open train .*opens it again/);
-	book.noteTrain({ project: "acme", code: CODE, session: TRAIN, pane: "wA:p2", integrator: INTEG, base: "develop", heads: [SHA_A, SHA_B] });
-	assert.match(String((await set(w, shell, "landed", SHA_A, { version: "1", commit: SHA_B }))?.error), /remote of project acme was not read/);
-	assert.equal((await set(w, shell, "returned", SHA_A, { reason: "unit red" }))?.ok, true);
 });
 
-test("todo #189 R3: a forged copy can change only the text of a list: no forward, no train, no notice, no landed, its cars unconfirmed, a recipient that is no session id dropped, and the recipients capped", async () => {
+test("todo #189 R4: a forwarded slip's coordinator is the forward's sender (fwd-from), never the slip's own coordinator field", async () => {
 	const w = world();
-	const saved = forged(w);
-	saved.forwards.push({ fwd: "a".repeat(16), from: COORD, to: ["not a session"], at: w.now(), slips: [{ app: "web", tickets: ["T-19"], head: "9".repeat(40) }] });
+	repo(w);
+	w.book.noteForward({ fwd: "a".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ tickets: "T-18", head: SHA_C, coordinator: COORD2 }) });
+	w.book.flush();
+	await restart(w);
+	const coord = main(w, COORD, 333), coord2 = main(w, COORD2, 444);
+	assert.deepEqual(lines(await coord.restart()), [`T-18 cccc ${COORD}->${INTEG} forwarded`]);
+	assert.equal(await coord2.restart(), undefined);
+	// A copy that carries a coordinator field on its slip changes nothing either.
+	const saved = carStore(w.dir).load().book as SavedBook;
+	saved.forwards = [{ fwd: "b".repeat(16), from: COORD, to: [INTEG], at: w.now(), slips: [{ app: "web", tickets: ["T-19"], head: SHA_B, coordinator: COORD2 } as never] }];
 	carStore(w.dir).save(saved);
-	const { book, ic, sender } = await restart(w);
+	await restart(w);
+	assert.deepEqual(lines(await coord.restart()), [`T-19 bbbb ${COORD}->${INTEG} forwarded`]);
+	assert.equal(await coord2.restart(), undefined);
+});
+
+test("todo #189 R4: nothing is sent at the start: no notice, no forward; the start logs one line and the tower's brief gets one count line with no car data", async () => {
+	const { w } = await riding();
+	const sent: string[] = [], stops: (() => void)[] = [];
+	const ic: Intercom = { listSessions: async () => [{ id: COORD }, { id: COORD2 }, { id: INTEG }] as never, send: async (to) => (sent.push(to), { id: "m", delivered: true, delivery: "socket_delivered" as const }) };
+	const cars = startCars({ slot: { stateDir: w.stateDir, dir: w.dir, herdr: "/nowhere", primary: true, hash: "0".repeat(16), slot8: "0".repeat(8) }, run: async () => "{}", now: w.now, client: () => ic as never, startOf, log: (event, facts) => void w.logs.push(`${event} ${JSON.stringify(facts)}`), stops, over: { look: w.deps.look, paneOf: w.deps.paneOf, git: w.deps.git, exists: w.deps.exists } as never });
+	try {
+		await cars.notices.tick();
+		assert.deepEqual(sent, [], "nothing goes out");
+		assert.equal(cars.book.forwardOf(SHA_B, INTEG), undefined, "and nothing is forwarded");
+		assert.equal(cars.book.forwardOf(SHA_A, INTEG), undefined);
+		assert.equal(logged(w, "cars-store-restored").length, 1);
+		assert.match(logged(w, "cars-store-restored")[0]!, /"slips":3/);
+		const hint = cars.book.restartHint();
+		assert.equal(hint.length, 1);
+		assert.match(hint[0]!, /^3 held car slips from before the sb server's restart at \S+; their coordinators can list them with train_car state=restart/);
+		assert.doesNotMatch(hint[0]!, /T-1|aaaa|bbbb|cccc|sess-/, "no car data");
+	} finally { stops.forEach((stop) => stop()); }
+	const { book } = await restart(w);
+	const coord = main(w, COORD, 333);
+	await coord.restart();
+	assert.equal(book.restartHint().length, 1, "a read changes nothing");
+	w.forwarded();
+	await trainCar(integratorDeps(w), received(), integratorCtx(forwardEntry(COORD)));
+	assert.match(book.restartHint()[0]!, /^2 held car slips/);
+});
+
+test("todo #189 R4: a forged copy can change only the text of a private list: no forward, no train, no notice, no landed, its cars unconfirmed", async () => {
+	const w = world();
+	carStore(w.dir).save(forged(w));
+	const { book } = await restart(w);
 	assert.equal(book.forwardOf(SHA_B, INTEG), undefined);
 	assert.equal(book.forwardOf(SHA_A, INTEG), undefined);
 	assert.equal(book.trainOf("acme", CODE), undefined, "no train's open comes from disk");
 	assert.deepEqual(book.read("acme"), [], "nothing is in the book as a fact");
 	assert.deepEqual(book.pending(), [], "no notice of a car state is sent from disk");
-	const notices = book.restartNotices();
-	assert.deepEqual(notices.map((n) => `${n.role}:${n.to}`), [`coordinator:${COORD}`, `integrator:${INTEG}`], "only session ids are told");
-	assert.match(logged(w, "cars-restore-dropped").join("\n"), /recipient «not a session» is not a session id/);
-	// The landed car is not listed (it ended), the forwarded B is.
-	assert.match(notices.find((n) => n.to === COORD)!.text, /these 1 car slips[^]*T-16/);
-	assert.doesNotMatch(notices.find((n) => n.to === COORD)!.text, /T-15/);
-	await sender.tick();
-	assert.ok(ic.sent.every((s) => fieldsOf(s.text)?.kind === "car_notice" && fieldsOf(s.text)?.fwd === undefined));
-	const integ = await w.integ.ensure();
-	assert.match(String((await set(w, integ, "returned", SHA_B, { reason: "x" }))?.error), /no forward by a tower carries head/);
+	// The landed car is not listed (it ended), the forwarded B is, to its coordinator only.
+	assert.deepEqual(lines(await main(w, COORD, 333).restart()), [`T-16 bbbb ${COORD}->${INTEG} forwarded`]);
+	await assert.rejects(w.integ.set({ state: "returned", car: { project: "acme", app: "web", head: SHA_B }, fields: { reason: "x" } }), /no forward by a tower carries head [^]*train_car state=restart/);
 	const shell = (await register(w, TRAIN, 222, "wA:p2"))?.secret;
 	assert.match(String((await set(w, shell, "returned", SHA_A, { reason: "x" }))?.error), /this server did not open train/);
 	const views = await w.integ.read("acme");
@@ -155,12 +168,20 @@ test("todo #189 R3: a forged copy can change only the text of a list: no forward
 	assert.equal(views[0]!.notice?.states.received?.attempts.length, 1, "its attempts stay as history");
 	assert.equal(views[0]!.notice?.states.landed, undefined);
 	for (const words of [noticeSatisfied(views, ["T-15"], "landed"), receivedTold(views, { app: "web", head: SHA_A, ticket: "T-15" })]) assert.match(words.join(), /car T-15 is unconfirmed \(restart\)/);
-	// A copy that names any number of sessions is told to at most the cap of each role.
-	for (let i = 0; i < MAX_RESTART_RECIPIENTS + 10; i++) saved.forwards.push({ fwd: i.toString(16).padStart(16, "0"), from: `sess-c-${i}`, to: [`sess-i-${i}`], at: w.now() - i, slips: [{ app: "web", tickets: [`X-${i}`], head: "8".repeat(40) }] });
-	carStore(w.dir).save(saved);
-	const many = (await restart(w)).book.restartNotices();
-	assert.deepEqual([many.filter((n) => n.role === "coordinator").length, many.filter((n) => n.role === "integrator").length], [MAX_RESTART_RECIPIENTS, MAX_RESTART_RECIPIENTS]);
-	assert.match(logged(w, "cars-restart-capped").join("\n"), /"role":"coordinator","left":11[^]*"role":"integrator","left":11/);
+});
+
+test("todo #189 R4: the bounds hold: the rows a copy expands to are capped and the rest counted, and a read lists at most its cap with the rest counted", async () => {
+	const w = world();
+	const at = w.now(), forwards = Array.from({ length: 60 }, (_, i) => ({ fwd: i.toString(16).padStart(16, "0"), from: COORD, to: Array.from({ length: 20 }, (_, k) => (k ? `sess-i-${k}` : INTEG)), at: at - 60 + i, slips: Array.from({ length: 20 }, (_, j) => ({ app: "web", tickets: [`X-${i}-${j}`], head: (i * 20 + j + 1).toString(16).padStart(40, "0") })) }));
+	carStore(w.dir).save({ v: 3, savedAt: new Date(at).toISOString(), forwards, cars: [] });
+	const { book } = await restart(w);
+	const total = 60 * 20 * 20;
+	assert.match(logged(w, "cars-store-restored")[0]!, new RegExp(`"slips":${MAX_HELD_ROWS},"omitted":${total - MAX_HELD_ROWS}`));
+	const mine = await main(w, COORD, 333).restart();
+	assert.equal(mine!.entries.length, MAX_RESTART_READ);
+	assert.equal(mine!.omitted, MAX_HELD_ROWS - MAX_RESTART_READ);
+	assert.equal(mine!.entries[0]!.tickets[0], "X-0-0", "oldest first");
+	assert.match(book.restartHint()[0]!, new RegExp(`^${MAX_HELD_ROWS} held car slips`));
 });
 
 test("todo #189 R3 (F005): a FIFO at the copy's path or the key's does not hang the start: the file is opened without blocking and refused as no regular file", async () => {
@@ -182,9 +203,10 @@ test("todo #189 R3 (F005): a FIFO at the copy's path or the key's does not hang 
 	rmSync(bookPath(w.dir));
 	spawnSync("mkfifo", [bookPath(w.dir)]);
 	const { book } = await restart(w);
-	assert.deepEqual([book.read("acme"), book.restartNotices()], [[], []]);
+	assert.deepEqual([book.read("acme"), book.restartHint()], [[], []]);
 	assert.match(logged(w, "cars-store-refused").join("\n"), /not a regular file/);
 });
+
 
 test("todo #189 R2 (F004): the integrator's wait sees an unconfirmed car and keeps waiting for it alone; a car the book does not hold at all is still handed to the tower", async () => {
 	const at = "2026-11-07T08:00:00.000Z", by = { role: "main" as const, name: "integ", session: INTEG };
@@ -201,6 +223,7 @@ test("todo #189 R2 (F004): the integrator's wait sees an unconfirmed car and kee
 	await watch.tick();
 	assert.equal(calls.length, 1, "and not handed while it is unconfirmed");
 });
+
 
 test("todo #189 R2 (F005): one byte cap holds for the write and the read: the save keeps the newest records that fit, a copy over it is never written, and a file or key over it is refused without being read whole", async () => {
 	const w = world();
@@ -221,6 +244,7 @@ test("todo #189 R2 (F005): one byte cap holds for the write and the read: the sa
 	assert.match(String(store.load().refused), /no seal key/);
 });
 
+
 test("todo #189 R2 (F005): the book reclaims what aged out of its memory: an ended car three days after its end, a forward a day after it was made, a train three days after its open with no car of its own", async () => {
 	const { w } = await riding();
 	const shell = (await register(w, TRAIN, 222, "wA:p2"))?.secret;
@@ -239,12 +263,13 @@ test("todo #189 R2 (F005): the book reclaims what aged out of its memory: an end
 	assert.deepEqual([saved.cars.length, saved.forwards.map((f) => f.fwd)], [0, ["b".repeat(16)]]);
 });
 
+
 test("todo #189 R2: a tampered or corrupt copy loads as an empty book with a log line and no list, and the next save writes a good one", async () => {
 	const { w } = await riding();
 	const file = bookPath(w.dir), text = readFileSync(file, "utf8");
 	writeFileSync(file, text.replaceAll(COORD, "sess-coord-9"));
 	let { book } = await restart(w);
-	assert.deepEqual([book.restartNotices().length, (await w.integ.read("acme")).length], [0, 0]);
+	assert.deepEqual([book.restartHint().length, (await w.integ.read("acme")).length], [0, 0]);
 	assert.match(logged(w, "cars-store-refused").join("\n"), /seal/);
 	for (const junk of ["{not json", "", "null", '{"v":3,"mac":"00","book":"{"}', '{"v":1}', "\u0000\u0001"]) {
 		writeFileSync(file, junk);
@@ -256,6 +281,7 @@ test("todo #189 R2: a tampered or corrupt copy loads as an empty book with a log
 	book.flush();
 	assert.ok(carStore(w.dir).load().book, "the next save is a good copy");
 });
+
 
 test("todo #189 R2: the copy is private and whole (folder 700, file 600, no temp file), a missing one is no refusal, and the journal under the trainboard is never read back", async () => {
 	const { w } = await riding();
@@ -276,14 +302,3 @@ test("todo #189 R2: the copy is private and whole (folder 700, file 600, no temp
 	assert.deepEqual(logged(fresh, "cars-store-refused"), []);
 });
 
-test("todo #189 R3: the server's start wires the list to its notice sender, stamped from its own intercom id, and nothing else goes out", async () => {
-	const { w } = await riding();
-	const ic = new FakeIntercom(), stops: (() => void)[] = [];
-	const cars = startCars({ slot: { stateDir: w.stateDir, dir: w.dir, herdr: "/nowhere", primary: true, hash: "0".repeat(16), slot8: "0".repeat(8) }, run: async () => "{}", now: w.now, client: () => ic as never, startOf, log: () => undefined, stops, over: { look: w.deps.look, paneOf: w.deps.paneOf, git: w.deps.git, exists: w.deps.exists } as never });
-	try {
-		await cars.notices.tick();
-		assert.deepEqual(ic.sent.map((s) => s.to).sort(), [COORD, COORD2, INTEG]);
-		assert.ok(ic.sent.every((s) => fieldsOf(s.text)?.id === SERVER && fieldsOf(s.text)?.from === "straw boss"));
-		assert.equal(cars.book.forwardOf(SHA_B, INTEG), undefined);
-	} finally { stops.forEach((stop) => stop()); }
-});

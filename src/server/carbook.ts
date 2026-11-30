@@ -5,11 +5,10 @@ import { isAbsolute, join, parse } from "node:path";
 import { manifestBlocks } from "../train/accept.ts";
 import { carsDir, trainboardDir } from "../train/board.ts";
 import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/appsconfig.ts";
-import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
+import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { writePrivate } from "../trainboard.ts";
-import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, restoredOf, savedOf, TRAIN_KEEP_MS, type Unconfirmed } from "./carkeep.ts";
-import { type RestartNotice, restartNotices } from "./carresend.ts";
+import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, restartEntries, restoredOf, savedOf, TRAIN_KEEP_MS, type Unconfirmed } from "./carkeep.ts";
 import type { BookStore, Loaded, SavedForward } from "./carstore.ts";
 
 // The server's book of cars (docs/specs/2026-11-07-train-workers.md §5.5, §24; todo #125 task 5a). Every car state is set here, and every check that rests on a state or a notice asks here. The train's shell runs as the same user as pi and this server: it can
@@ -26,10 +25,10 @@ import type { BookStore, Loaded, SavedForward } from "./carstore.ts";
 //     received once that car's train is gone, or put those words in the notice of a car the tower forwarded to the integrator it registered as.
 //   - A per-session secret that `register` hands the pi process, once. It is defense in depth, not proof: a registration is not replaced while its process lives, the start time of the process is required, and nothing above depends on it.
 // The car files and notice records under the trainboard are a display journal for the yard (they are written here, never read here): a train can write there. The book's own saved copy (todo #189, carstore.ts) is another file, in the server's
-// own folder, and a restart makes a resend list of it, never restored trust: a process of the same user can write it and read its key, so a start takes nothing from it as a fact (carkeep.ts). Its cars come back as history,
-// `unconfirmed (restart)`, on which nothing rests, and its forwards as slips held, never as forwards. The start sends each coordinator the list of its slips to send again and each integrator the list of its cars that will come again
-// (carresend.ts); the coordinator's resend and the tower's forward set everything again. Train opens do not come back: a train is this book's again when the tower opens it again. So a forward made before the start is gone, and the integrator's
-// refusal says so (todo #154): for as long as such a forward would have been kept, it names the server's start and the way back, which is the fact again (the coordinator sends the slip, the tower forwards it).
+// own folder, and a restart keeps only a private resend list of it, never restored trust: a process of the same user can write it and read its key, so a start takes nothing from it as a fact and sends nothing (carkeep.ts). Its cars come back as
+// history, `unconfirmed (restart)`, on which nothing rests, and its forwards as slips held, never as forwards. A session a held car or slip names (its coordinator, the forward's sender, or its integrator) reads it in the `restart` section of
+// `cars-read` (`restartFor`); nobody else does. The coordinator's resend and the tower's forward set everything again. Train opens do not come back: a train is this book's again when the tower opens it again. So a forward made before the start
+// is gone, and the integrator's refusal says so (todo #154): for as long as such a forward would have been kept, it names the server's start and the way back, which is the fact again (the coordinator sends the slip, the tower forwards it).
 
 const KEEP_MS = FORWARD_KEEP_MS, MAX_FILES = 256;
 const BASE_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
@@ -273,8 +272,6 @@ export class CarBook {
 	private readonly unconfirmed = new Map<string, Unconfirmed>();
 	/** The slips a start took back as held (one slip to one integrator each): saved again until a live forward or a car of the same head reaches that integrator, or a day after the forward. They grant nothing. */
 	private held: SavedForward[] = [];
-	/** The resend list the start made (carresend.ts), which the car notices' sender delivers. */
-	private resend: RestartNotice[] = [];
 	private saveQueued = false;
 	/** The last failure to write the saved copy, logged once until a write succeeds. */
 	private writeFailed: string | undefined;
@@ -294,7 +291,7 @@ export class CarBook {
 		} catch (error) { this.d.log?.("cars-journal", { error: (error as Error).message.slice(0, 200) }); }
 	}
 
-	// ---- the saved copy (todo #189): carstore.ts writes and reads the file, carkeep.ts says what is saved and what a start makes of it, carresend.ts the resend list. A restart produces a resend list, not restored trust.
+	// ---- the saved copy (todo #189): carstore.ts writes and reads the file, carkeep.ts says what is saved and what a start makes of it: a private resend list, not restored trust.
 
 	/** Takes back what the saved copy holds: its cars as history (`unconfirmed`), its forwards as slips held, and the resend list made of both. Never throws: a copy that fails is logged, and the book starts empty. */
 	private restore(): Promise<void> {
@@ -314,17 +311,36 @@ export class CarBook {
 		for (const d of got.dropped) this.d.log?.("cars-restore-dropped", { what: d.what.slice(0, 120), why: d.why.slice(0, 300) });
 		for (const life of got.lives) this.unconfirmed.set(`${life.project}\0${life.key}`, life);
 		this.held = got.held;
-		const list = restartNotices(this.since, got.listed);
-		this.resend = list.notices;
-		for (const c of list.capped) this.d.log?.("cars-restart-capped", { role: c.role, left: c.left });
 		this.kept = { kind: "restored" };
-		this.d.log?.("cars-store-restored", { cars: got.lives.length, held: got.held.length, listed: got.listed.length, notices: list.notices.length, dropped: got.dropped.length });
+		// One line, and nothing sent: the sessions the resend list names read it themselves (`restartFor`), and the tower's brief counts it (`restartHint`).
+		this.d.log?.("cars-store-restored", { cars: got.lives.length, slips: restartEntries(this.unconfirmed.values(), this.held, this.reached()).length, omitted: got.omitted, dropped: got.dropped.length });
 		// The copy is written again at once, without what was dropped or has aged out.
 		this.dirty();
 		return Promise.resolve();
 	}
-	/** The resend list the start made of the saved copy: one notice to each coordinator and each integrator it names (carresend.ts). Text only: nothing rests on it. */
-	restartNotices(): readonly RestartNotice[] { return this.resend; }
+	/**
+	 * The `restart` section of `cars-read` (todo #189): the lines of the resend list that name the registered caller, by the session id the broker gives it, as its coordinator or its integrator, oldest first and at most `MAX_RESTART_READ`;
+	 * undefined when none does. Text for the caller to act on, never a fact: nothing rests on it.
+	 */
+	async restartFor(secret: unknown): Promise<RestartSection | undefined> {
+		const { setter } = await this.who(secret), me = setter.session;
+		const mine = restartEntries(this.unconfirmed.values(), this.held, this.reached()).filter((e) => e.coordinator === me || e.integrator === me);
+		if (!mine.length) return undefined;
+		const note = `A resend list from the sb server's saved copy, not facts: the car slips it held before its restart at ${iso(this.since)} that name you. The coordinator sends each slip to the tower again (call_tower why=shared), the tower forwards it again, and the integrator sets the car from that forward.`;
+		return { note, entries: mine.slice(0, MAX_RESTART_READ), ...(mine.length > MAX_RESTART_READ ? { omitted: mine.length - MAX_RESTART_READ } : {}) };
+	}
+	/** The tower brief's one line while the resend list has any line: how many, and the read that lists them; no car data. */
+	restartHint(): string[] {
+		const n = restartEntries(this.unconfirmed.values(), this.held, this.reached()).length;
+		return n ? [`${n} held car slips from before the sb server's restart at ${iso(this.since)}; their coordinators can list them with train_car state=restart (a private resend list, not facts), send them to you again, and you forward them again.`] : [];
+	}
+	/** `<head>\0<integrator>` of each forward the tower made in this server's life and each car of the book: what took the place of a slip or a car a start took back. */
+	private reached(): Set<string> {
+		const out = new Set<string>();
+		for (const f of this.forwards) for (const x of f.slips) for (const to of f.to) out.add(`${x.head}\0${to}`);
+		for (const lives of this.cars.values()) for (const h of lives.values()) out.add(`${h.file.car.head}\0${h.file.states[0]?.by.session}`);
+		return out;
+	}
 	/** The history a start took back of the cars of a project this session set first, or of a train's own cars: what a reader sees as `unconfirmed (restart)` while the book holds no life of that car (F004). */
 	private unconfirmedFor(project: string, match: (u: Unconfirmed) => boolean): CarView[] {
 		const live = new Set([...(this.cars.get(project)?.values() ?? [])].map((h) => `${h.file.app}\0${h.file.car.head}`));
@@ -336,7 +352,7 @@ export class CarBook {
 	 */
 	private reclaim(now: number): void {
 		this.forwards = this.forwards.filter((f) => liveForward(f, now));
-		const reached = new Set([...this.forwards.flatMap((f) => f.slips.flatMap((x) => f.to.map((to) => `${x.head}\0${to}`))), ...[...this.cars.values()].flatMap((lives) => [...lives.values()].map((h) => `${h.file.car.head}\0${h.file.states[0]?.by.session}`))]);
+		const reached = this.reached();
 		this.held = this.held.filter((f) => liveForward(f, now) && !reached.has(`${f.slips[0]?.head}\0${f.to[0]}`));
 		const rode = new Set<string>();
 		for (const [project, lives] of this.cars) {
@@ -457,14 +473,14 @@ export class CarBook {
 	trainOf(project: string, code: string): TrainRecord | undefined { return this.trains.get(`${project}/${code}`); }
 	/**
 	 * What the refusal of a forward this book does not hold adds while a forward made before the server's start would still be kept (todo #154; live, 0.75.0: a slip forwarded 8 minutes before an install restarted the server could be neither received nor
-	 * returned, and the refusal named no cause). Since todo #189 a start that took back its saved copy sent each coordinator the list of its slips to send again, so this says so; else that the start may have lost the forward (it had no copy or
-	 * refused it). The tower's forward to this server is the fact, so the way back is that forward again. After `KEEP_MS` no earlier forward would count, and nothing is added.
+	 * returned, and the refusal named no cause). Since todo #189 a start that took back its saved copy keeps a private resend list, which the coordinator reads with `train_car state=restart`, so this says so; else that the start may have lost
+	 * the forward (it had no copy or refused it). The tower's forward to this server is the fact, so the way back is that forward again. After `KEEP_MS` no earlier forward would count, and nothing is added.
 	 */
 	private restartWord(): string {
 		const k = this.kept, way = ": ask the car's coordinator to send its slip to the tower again (call_tower why=shared); the tower forwards it again, and then the state is set.", at = iso(this.since);
 		if (this.d.now() - this.since >= KEEP_MS) return "";
 		if (k.kind === "memory") return ` The sb server started at ${at} and keeps a tower's forwards in memory only, so a forward made before that is gone with the restart${way}`;
-		if (k.kind === "restored") return ` The sb server started at ${at} and holds no forward made before that: it sent each coordinator the list of its slips to send again (a car of such a slip shows unconfirmed (restart) until then)${way}`;
+		if (k.kind === "restored") return ` The sb server started at ${at} and holds no forward made before that; the slips it held then are a private resend list their coordinator reads with train_car state=restart (a car of such a slip shows unconfirmed (restart) until then)${way}`;
 		return ` The sb server started at ${at} and ${k.kind === "refused" ? `could not restore its saved book (${k.reason})` : "found no saved book of forwards"}, so a forward made before that may be gone${way}`;
 	}
 

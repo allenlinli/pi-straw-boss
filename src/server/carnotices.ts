@@ -4,7 +4,6 @@ import { stamp } from "../header.ts";
 import { withNext } from "../moments.ts";
 import { type Attempt, type CarState, RETRY_MS, stateLine, type StateEntry, type StateNotice } from "../train/cars.ts";
 import type { CarBook } from "./carbook.ts";
-import type { RestartTeller } from "./carresend.ts";
 
 // The sb server's sender of car notices (docs/specs/2026-11-07-train-workers.md §5.5, D14): for every car state without a told notice it sends one intercom message to the coordinator's session id under a `car_notice` header, writes what the broker
 // answered, tries again at 30 s, 2 min and 5 min, and when the coordinator is not live, or the retries are spent, tells the tower of the setter's workspace once with a `blocked` call. The records are keyed by (car, state), so a state is sent once while the
@@ -25,8 +24,6 @@ export interface NoticeDeps {
 	/** The tower identity's session id of a Herdr workspace. */
 	tower(workspace: string): string;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
-	/** The resend list a start made of the book's saved copy (todo #189, carresend.ts), sent on the same tick and broker. */
-	restart?: Pick<RestartTeller, "tick">;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -65,8 +62,6 @@ export class CarNotices {
 				this.again = false;
 				for (const item of this.d.book.pending()) await this.step(item);
 			} while (this.again);
-			const intercom = this.d.intercom();
-			if (intercom && this.d.restart) await this.d.restart.tick(intercom);
 		} finally { this.busy = false; }
 	}
 

@@ -138,7 +138,7 @@ export interface TowersOptions {
 	/** The asks the towers made for their mains. */
 	asks?: Asks;
 	/** The car book (carbook.ts): a forward the tower stamps and a train it opens are noted there, for the checks of the server to rest on. */
-	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf">;
+	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "restartHint">>;
 	/** Auto mode (automode.ts): the head's `boss_auto` acts through it. Absent on a secondary server. */
 	auto?: Pick<AutoMode, "view" | "decided" | "bossAuto" | "onSwitch">;
 	/** Hands the service to a test as soon as it is built. */
@@ -368,7 +368,7 @@ export function createTowers(o: TowersOptions): Towers {
 				...(note ? { note: { text: note.note, age: ageOf(now() - Date.parse(note.at)) } } : {}),
 				flags: [
 					...returnFlags(events),
-					...(oldest !== undefined && oldest > 10 * 60_000 ? [`The oldest event waiting is ${ageOf(oldest)} old.`] : []), ...heldFlag(slot.stateDir, now()),
+					...(oldest !== undefined && oldest > 10 * 60_000 ? [`The oldest event waiting is ${ageOf(oldest)} old.`] : []), ...heldFlag(slot.stateDir, now()), ...(o.cars?.restartHint?.() ?? []), // the count of the resend list a restart kept (todo #189), no car data
 				],
 				tools: localTools(localeOf(o.env, slot.stateDir)),
 			});

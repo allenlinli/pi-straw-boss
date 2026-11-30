@@ -230,7 +230,7 @@ test("A3: a restart is refused while a train runs (its board live and its writer
 	const err: string[] = [];
 	const go = (...argv: string[]) => run(["restart", ...argv], { out: () => {}, err: (t) => err.push(t), stateDir });
 	assert.equal(await go("--reason", "roll 0.80.17"), 1);
-	assert.match(err.join(""), /^sb: a train runs on this computer: acme 2026-11-05-c \(pid \d+\)\. After a restart the train cannot land, and the car slips the server holds come back only as a resend list to their coordinators, unconfirmed until they are resent; .*give --force with --reason to restart anyway/);
+	assert.match(err.join(""), /^sb: a train runs on this computer: acme 2026-11-05-c \(pid \d+\)\. After a restart the train cannot land, and the car slips the server holds come back only as a private resend list their coordinators read \(train_car state=restart\), unconfirmed until they are resent; .*give --force with --reason to restart anyway/);
 	err.length = 0;
 	assert.equal(await go("--force"), 2);
 	assert.match(err.join(""), /--force needs --reason/);

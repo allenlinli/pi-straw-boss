@@ -3,7 +3,7 @@ import type { Log } from "./log.ts";
 import { writerAlive } from "./traingate.ts";
 
 // Whether a restart would cut a train (0.80.17, A3): the server keeps which train it opened in memory only, so a train live across a restart cannot land (its land step is refused, "this server did not open train …", and an open again reads
-// no remote; boss 2026-11-30), and the car slips the server holds come back only as a resend list to their coordinators, unconfirmed until they are resent (0.128.0, carresend.ts). A manual restart is refused while a train runs, unless the boss's own command asks or `cli.mjs restart --force` gives a reason; the automatic upgrade waits for a later look instead.
+// no remote; boss 2026-11-30), and the car slips the server holds come back only as a private resend list their coordinators read (train_car state=restart), unconfirmed until they are resent (0.128.0, carkeep.ts). A manual restart is refused while a train runs, unless the boss's own command asks or `cli.mjs restart --force` gives a reason; the automatic upgrade waits for a later look instead.
 
 export interface RunningTrain { project: string; code: string; pid: number }
 
@@ -23,7 +23,7 @@ export function runningTrains(stateDir: string, deps: { now?: () => number; aliv
 export function trainsRefusal(trains: readonly RunningTrain[], how: string): string | undefined {
 	if (!trains.length) return undefined;
 	const list = trains.map((t) => `${t.project} ${t.code} (pid ${t.pid})`).join(", ");
-	return `sb: ${trains.length === 1 ? "a train runs" : `${trains.length} trains run`} on this computer: ${list}. After a restart the train cannot land, and the car slips the server holds come back only as a resend list to their coordinators, unconfirmed until they are resent; wait until it ends (cli.mjs train status --state live), or ${how}`;
+	return `sb: ${trains.length === 1 ? "a train runs" : `${trains.length} trains run`} on this computer: ${list}. After a restart the train cannot land, and the car slips the server holds come back only as a private resend list their coordinators read (train_car state=restart), unconfirmed until they are resent; wait until it ends (cli.mjs train status --state live), or ${how}`;
 }
 
 const deferred = new Map<string, string>();

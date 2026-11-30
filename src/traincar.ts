@@ -10,7 +10,7 @@ import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { parseSlip, slipLines } from "./train/accept.ts";
 import { hasIntegrationApp } from "./train/appsconfig.ts";
-import { CAR_STATES, type CarState, type CarView, coordinatorWord, forwardsOf, noticeText, type TerminalState, unconfirmedWord, validateStateFields } from "./train/cars.ts";
+import { CAR_STATES, type CarState, type CarView, coordinatorWord, forwardsOf, noticeText, type RestartSection, type TerminalState, unconfirmedWord, validateStateFields } from "./train/cars.ts";
 import { isName, isObject, type Json } from "./train/spec.ts";
 import { type Manifest, rowsOfSnapshot, slipBlocks, type TrainGuard } from "./trainguard.ts";
 import type { TrainId } from "./trainrole.ts";
@@ -86,6 +86,16 @@ export function createCarClient(d: CarClientDeps) {
 		inflight.set(key, run);
 		return run;
 	}
+	/** `cars-read`, registering again once when a server that started again knew no secret. */
+	async function readCars(what: { project?: string }): Promise<Reply> {
+		for (let attempt = 0; ; attempt++) {
+			const secret = await ensure();
+			const reply = await d.call({ cmd: "cars-read", ...what, secret });
+			if (reply?.ok && Array.isArray(reply.cars)) return reply;
+			if (attempt === 0 && reply && /not from a registered session/.test(String(reply.error))) { drop(secret); continue; }
+			throw failure(reply, "reading the cars");
+		}
+	}
 	return {
 		ensure,
 		/** Registers if it has not (the extension tries early, before a shell can: see carbook.ts). Resolves quietly when it cannot. */
@@ -114,15 +124,9 @@ export function createCarClient(d: CarClientDeps) {
 			return this.register();
 		},
 		/** The cars of a project the server shows this session (the guard's source): a train's own, the integrator's own. */
-		async read(project: string): Promise<CarView[]> {
-			for (let attempt = 0; ; attempt++) {
-				const secret = await ensure();
-				const reply = await d.call({ cmd: "cars-read", project, secret });
-				if (reply?.ok && Array.isArray(reply.cars)) return reply.cars as CarView[];
-				if (attempt === 0 && reply && /not from a registered session/.test(String(reply.error))) { drop(secret); continue; }
-				throw failure(reply, "reading the cars");
-			}
-		},
+		async read(project: string): Promise<CarView[]> { return (await readCars({ project })).cars as CarView[]; },
+		/** The lines of the resend list of the slips the server held before its restart that name this session (todo #189): `cars-read` with no project. */
+		async restart(): Promise<RestartSection | undefined> { return (await readCars({})).restart as RestartSection | undefined; },
 	};
 }
 export type CarClient = ReturnType<typeof createCarClient>;
@@ -135,12 +139,12 @@ export interface CarToolDeps {
 	train(): TrainId | undefined;
 	manifest(ctx: CarCtx): Manifest | undefined;
 	/** `read` is the train's way to a car its manifest text lacks: the cars the server holds for it. */
-	client: Pick<CarClient, "set" | "read">;
+	client: Pick<CarClient, "set" | "read" | "restart">;
 	home: string;
 	/** The integrator's wait for the notice of a car it returned at receipt or ended after its train was gone (carwait.ts, #13): no step of a train waits for that notice, so the session does. */
 	returns?: Pick<ReturnWatch, "add">;
 }
-export interface CarParams { car: string; state: CarState; app?: string; head?: string; project?: string; train?: string; departs?: string; reason?: string; round?: number; evidence?: string; version?: string; commit?: string }
+export interface CarParams { car?: string; state: CarState | "restart"; app?: string; head?: string; project?: string; train?: string; departs?: string; reason?: string; round?: number; evidence?: string; version?: string; commit?: string }
 const FIELD_KEYS = ["train", "departs", "reason", "round", "evidence", "version", "commit"] as const;
 
 /** The slip blocks of a forwarded message body: a `car: <app> | tickets: …` that follows the tower's own words starts a block of its own line. */
@@ -166,6 +170,7 @@ const assembles = (rows: ReturnType<typeof rowsOfSnapshot>["rows"]) => rows.flat
 export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx): Promise<{ text: string; details: unknown }> {
 	const role = deps.role();
 	if (!role) throw new Error("sb: train_car is for a train and for the integrator; this session is neither");
+	if (params.state === "restart") return restartList(await deps.client.restart());
 	const state = params.state;
 	if (!(CAR_STATES as readonly string[]).includes(state)) throw new Error(`sb: state "${String(state)}" is not one of ${CAR_STATES.join(", ")}`);
 	if (typeof params.car !== "string" || !params.car.trim()) throw new Error("sb: car is the car's first ticket (the first of the slip's tickets:, not its car:, which names the app)");
@@ -221,6 +226,14 @@ export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx
 	const waits = waiting ? "this session waits for that and calls the tower itself if the sb server loses the notice" : `${state === "received" ? "the train todo" : state === "landed" ? "the land step" : "the assemble that removes it"} waits for that${state === "received" ? " before the manifest goes to the tower" : ""}`;
 	const text = `Car ${ticket} is ${state}. sb tells its coordinator (${told}) by session id and confirms the delivery; ${waits}. You send no notice yourself.${answer.unchecked ? ` Received unchecked: ${answer.unchecked}.` : ""}`;
 	return { text, details: { car: ticket, ...answer } };
+}
+
+/** `train_car state=restart` (todo #189): the resend list as the server gave it to this session, a list to act on and never a fact. */
+function restartList(section: RestartSection | undefined): { text: string; details: unknown } {
+	if (!section) return { text: "No car slip the sb server held before its restart names this session.", details: { restart: [] } };
+	const lines = section.entries.map((e, i) => `${i + 1}. ${e.app} | tickets: ${e.tickets.join(", ")} | head ${e.head.slice(0, 12)} | coordinator ${e.coordinator} | integrator ${e.integrator} (${e.state} ${e.at})`);
+	const head = `${section.entries.length + (section.omitted ?? 0)} car slips the sb server held before its restart name you, oldest first. ${section.note}`;
+	return { text: [head, ...lines, ...(section.omitted ? [`(+${section.omitted} more)`] : []), "If you are their coordinator, send each slip you coordinate to the tower again in this order; nothing in this list is a fact."].join("\n"), details: { restart: section } };
 }
 
 /** The notice line when the server's answer carries none: what the coordinator is sent, from the fields given. */
@@ -279,8 +292,8 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 			name: "train_car", label: "train_car",
 			description: "Set what became of a car: the sb server tells the car's coordinator by session id and confirms the delivery, and the step that depends on it waits for that. For a train (returned with reason, dropped with round, reason and evidence, landed with version and commit) and the integrator (at receipt: received with train and departs, or returned with reason; and of a car it received, once the train it was received for is gone: returned, dropped or landed; while that train runs, the train sets its cars' fates). A car whose ticket is on two cars is named with app or head. Never send a coordinator a notice yourself.",
 			parameters: Type.Object({
-				car: Type.String({ description: "The car's first ticket: the first of the slip's tickets:, not the slip's car: (which names the car's app)." }),
-				state: Type.Union(CAR_STATES.map((x) => Type.Literal(x))),
+				car: Type.Optional(Type.String({ description: "The car's first ticket: the first of the slip's tickets:, not the slip's car: (which names the car's app). Every state needs it; restart does not." })),
+				state: Type.Union([...CAR_STATES.map((x) => Type.Literal(x)), Type.Literal("restart")], { description: "A car's state to set, or restart: list the car slips the sb server held before its last restart that name you (a private resend list, not facts)." }),
 				app: Type.Optional(Type.String({ description: "The car's app (the slip's car:), when its ticket is on two cars." })),
 				head: Type.Optional(Type.String({ description: "The car's head (the slip's head:, 40 hex), when its ticket is on two cars." })),
 				project: Type.Optional(Type.String({ description: "Integrator only, when no train todo names the project yet." })),

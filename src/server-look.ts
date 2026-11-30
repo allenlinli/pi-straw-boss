@@ -234,7 +234,7 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 			}
 			if (sub === "restart") {
 				const downgrade = /(^|\s)--downgrade(?=\s|$)/.test(rest), reason = rest.replace(/(^|\s)--downgrade(?=\s|$)/g, " ").trim() || "restart from /boss server restart";
-				const running = trains(ctxFor()), cutting = running.length ? ` A train runs (${running.map((t) => `${t.project} ${t.code}`).join(", ")}): it cannot land after the restart, and the car slips the server holds come back only as a resend list to their coordinators, unconfirmed until they are resent.` : "";
+				const running = trains(ctxFor()), cutting = running.length ? ` A train runs (${running.map((t) => `${t.project} ${t.code}`).join(", ")}): it cannot land after the restart, and the car slips the server holds come back only as a private resend list their coordinators read (train_car state=restart), unconfirmed until they are resent.` : "";
 				const message = (downgrade ? "This starts the server from this session's pi-straw-boss, which is OLDER than the server's. Its GUI keeps its address only if that older package keeps the GUI token too (a build with D27); an older one draws a new address at its start and unpairs every phone (reopen it with /boss gui)." : "The GUI keeps its address (open pages, the desk shell, and paired phones reconnect by themselves) unless a port is taken; runs and dialogs carry on.") + cutting;
 				if (!(await ask(downgrade ? "Restart the sb server from an older package?" : "Restart the sb server?", message))) return tell("The sb server was not restarted.");
 				const done = await api.restart(reason, { boss: true, downgrade });

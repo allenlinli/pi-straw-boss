@@ -8,9 +8,8 @@ import { panes, workspaces } from "../herdr.ts";
 import { trainFromToken } from "../trainrole.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
 import { CarNotices } from "./carnotices.ts";
-import { RestartTeller } from "./carresend.ts";
 import { carStore } from "./carstore.ts";
-import { serverId, type Slot, towerId } from "./record.ts";
+import { type Slot, towerId } from "./record.ts";
 import { trainyardSeam } from "./trainyard.ts";
 import type { CarFact } from "../train/carfacts.ts";
 import type { Reply, Request } from "./socket.ts";
@@ -58,7 +57,9 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 		case "cars-rows":
 			if (typeof request.session !== "string" || !/^[\w.:-]{1,128}$/.test(request.session)) return Promise.resolve({ ok: false, error: "sb: cars-rows needs a session id" });
 			return Promise.resolve({ ok: true, cars: cars.rows?.(request.session) ?? [] });
+		// With no project, the read is the session's own resend list of the slips the server held before its restart (todo #189), and nothing else.
 		case "cars-read":
+			if (request.project === undefined) return cars.book.restartFor(request.secret).then((restart) => ({ ok: true, cars: [], ...(restart ? { restart } : {}) }), reply);
 			return cars.book.readFor({ secret: request.secret, project: request.project }).then((list) => ({ ok: true, cars: list }), reply);
 		default:
 			return Promise.resolve({ ok: false, error: `unknown command ${request.cmd}` });
@@ -120,12 +121,11 @@ export function startCars(o: StartCars): Cars {
 		// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base.
 		checkoutOf: async (seen) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd,
 		startOf: o.startOf, onChange: () => notices?.kick(),
-		// The book's saved copy in the server's own folder (todo #189): a restart makes a resend list of it, never restored trust; the sender below delivers the list as notices of this server.
+		// The book's saved copy in the server's own folder (todo #189): a restart keeps only a private resend list of it, which the sessions it names read (`cars-read` with no project); nothing is sent.
 		store: carStore(o.slot.dir), ...o.over,
 	});
 	o.stops.push(() => book.flush());
-	const restart = new RestartTeller({ notices: book.restartNotices(), server: serverId(o.slot), now: o.now, log: o.log });
-	notices = new CarNotices({ book, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, restart });
+	notices = new CarNotices({ book, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log });
 	notices.start();
 	o.stops.push(() => notices?.stop());
 	const yards = trainyardSeam({ env: process.env, stateDir: o.slot.stateDir, now: o.now, book: () => book });

@@ -240,7 +240,11 @@ const toldRefusals = (found: CarView, ticket: string, state: CarState): string[]
 /** A car file with its notice record: what the server answers for a car (`cars-read`). `unconfirmed`: history a restart of the sb server took back from its saved copy, on which nothing rests (todo #189). */
 export interface CarView { file: CarFile; notice?: NoticeRecord; unconfirmed?: "restart" }
 /** The word for a car the server shows only as unconfirmed history: a wait, never a missing or a passing state (todo #189, F004). */
-export const unconfirmedWord = (ticket: string) => `sb: car ${ticket} is unconfirmed (restart): the sb server restarted and holds its states as history only, until its integrator sets the car again from the tower's forward the server sends again; wait for that`;
+export const unconfirmedWord = (ticket: string) => `sb: car ${ticket} is unconfirmed (restart): the sb server restarted and holds its states as history only, until its coordinator sends the slip to the tower again (train_car state=restart lists the slips held) and the integrator sets the car from the tower's new forward; wait for that`;
+/** A car slip the sb server held before its restart, from its saved copy (todo #189): a line of a resend list, never a fact. `coordinator` is the forward's sender, `integrator` the session it went to, `at` since when it was held. */
+export interface RestartEntry { app: string; tickets: string[]; head: string; coordinator: string; integrator: string; at: string; state: "received" | "forwarded"; project?: string }
+/** The `restart` section of `cars-read`: the entries that name the reader, oldest first, and how many more there are. */
+export interface RestartSection { note: string; entries: RestartEntry[]; omitted?: number }
 
 /** The lives of one car (an app and a head) among the views, and the current one: a car sent again after it was returned or dropped has a view for each life (#14), and the life whose state is newest is the one it lives now. Unconfirmed history is no life. */
 export const livesOf = (cars: readonly CarView[], app: string, head: string): CarView[] => cars.filter((c) => c.file.app === app && c.file.car.head === head);

@@ -360,7 +360,7 @@ test("0.80.17 A3: boss_server restart is refused while a train runs, naming it; 
 	const run = a.command("server restart roll now");
 	const dialog = await confirm(a, true);
 	await run;
-	assert.match(String(dialog.second), /A train runs \(acme 2026-11-07-a\): it cannot land after the restart, and the car slips the server holds come back only as a resend list to their coordinators, unconfirmed until they are resent\./);
+	assert.match(String(dialog.second), /A train runs \(acme 2026-11-07-a\): it cannot land after the restart, and the car slips the server holds come back only as a private resend list their coordinators read \(train_car state=restart\), unconfirmed until they are resent\./);
 	assert.notEqual(sw.record()?.pid, before);
 });
 

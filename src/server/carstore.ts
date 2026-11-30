@@ -6,12 +6,12 @@ import { isObject } from "../train/spec.ts";
 import { writePrivate } from "../trainboard.ts";
 
 // The saved copy of the server's book of cars (todo #189): `carbook/book.json` in the server's own folder (mode 700, the file 600), written whole by rename. It keeps what a restart would lose (the slips the tower forwarded and the cars' states and
-// notices) so the start can make a resend list of it, never the trust: a process of the same user can write the file and read the key, so the book takes nothing from it as a fact (carkeep.ts says what comes back, and how). The seal (an
+// notices) as a private resend list, never the trust: a process of the same user can write the file and read the key, so the book takes nothing from it as a fact (carkeep.ts says what comes back, and how). The seal (an
 // HMAC-SHA-256 under `carbook/seal.key`) only tells a copy this server wrote whole from one that was cut short, mixed up or edited by hand; such a copy, one of another version, one over the cap, or a path that is no regular file is refused
 // whole, and the book starts empty. One byte cap holds for the write and the read, and both files are opened without blocking (a FIFO there never holds the start).
 
-/** A slip as a resend list names it: its app, tickets and head, and the coordinator it names. */
-export interface SavedSlip { app: string; tickets: string[]; head: string; coordinator?: string }
+/** A slip as a resend list names it: its app, tickets and head (its coordinator is the forward's sender). */
+export interface SavedSlip { app: string; tickets: string[]; head: string }
 /** A forward as it is saved: the stamp's two fields (the event and the session that sent it to the tower), the sessions it went to, when, and its slips. */
 export interface SavedForward { fwd: string; from: string; to: string[]; at: number; slips: SavedSlip[] }
 /** One life of a car: its key in the book (`<file name>` or `<file name>#<n>`), its car file and its notice record. */

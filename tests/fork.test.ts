@@ -232,12 +232,18 @@ test("only a fork of this main, with all its ids and its own move, is picked up:
 	await assert.rejects(m.tool("boss_fork", { ids: [8], topic: TOPIC, why: "adopt" }), /#8 moved to session 9c0d1e2f with move [0-9a-f]{8}, and fork 9c0d1e2f recorded move not-this; nothing changed/);
 });
 
-test("a new main that joined before the opener recorded its topic and sent its handoff is finished in its own pane, and reminded to import at every turn until then", async () => {
+test("a new main that joined before the opener recorded its topic and sent its handoff imports nothing until the tower's topic is on disk, then is finished in its own pane and reminded to import", async () => {
 	const { r, tower, m, ledgers, moves } = await setup();
 	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })).details as { id: string }).id;
 	const target = await joinedUnsent(id, r, moves, ledgers);
 	const turn = async () => (await target.fireAll("before_agent_start", { prompt: "what now?", systemPromptOptions: { sections: {} } })) as { message?: { customType: string; content: string } }[];
-	assert.ok((await turn()).some((x) => x.message?.customType === "straw-boss-fork"), "its first turn, which carries no handoff, says to import");
+	// A turn another message starts, before the tower recorded the topic (fork-review-F001): no reminder, and the import itself is refused, so the todos never land under a provisional topic.
+	assert.ok(!(await turn()).some((x) => x.message?.customType === "straw-boss-fork"), "no reminder before the tower's topic");
+	const early = await target.call("todo", { action: "import", path: record(id).movePath!, append: true });
+	assert.equal(early.isError, true);
+	assert.match(textOf(early.result), /guard sb-fork refused: sb: these todos are fork [0-9a-f]{8}'s, and the tower has not recorded this main's topic yet/);
+	assert.deepEqual(ledgers.get(id)!.state.tasks, [], "nothing imported");
+	assert.notEqual(record(id).step, "imported");
 	const again = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
 	assert.match(textOf(again), /^Picked up fork [0-9a-f]{8}: the tower has not opened its main yet; asked the tower again/);
 	const tabs = world.herdr.commands("tab", "create").length;
@@ -250,6 +256,10 @@ test("a new main that joined before the opener recorded its topic and sent its h
 	const repeated = await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA").at(-1)!) });
 	assert.equal((repeated.details as { repeated?: boolean }).repeated, true, "a complete open is not done again");
 	assert.equal(world.broker.delivered.filter((d) => d.to === id && d.message.includes("forked part of its work")).length, 1, "one handoff");
+	assert.ok((await turn()).some((x) => x.message?.customType === "straw-boss-fork"), "with its topic on disk, a turn that does not carry the handoff says to import");
+	assert.equal((await target.call("todo", { action: "import", path: record(id).movePath!, append: true })).isError, false);
+	await world.quiet();
+	assert.equal(record(id).step, "imported");
 });
 
 test("the replies a main owes move with the fork: the source is no longer reminded of them, and the new main owes them", async () => {

@@ -4,7 +4,8 @@ import { advanceFork, type Fork, FORK_ENTRY, forksDir, handoffPath, readFork } f
 import { forkMilestone, forkReminder } from "./forktext.ts";
 import type { Reach } from "./reach.ts";
 import type { Kit } from "./state.ts";
-import { v1Of } from "./todoledger.ts";
+import { type LedgerChange, v1Of } from "./todoledger.ts";
+import { readTopic, topicsDir } from "./topic.ts";
 
 // A fork's new main (docs/specs/2026-11-30-boss-fork.md): the import seen (its record, the replies it takes, the tower's milestone), the reminder while it has not imported, and the marks a fork leaves on a branch,
 // which both sides write.
@@ -27,6 +28,17 @@ export function forkMark({ pi, s }: Pick<Kit, "pi" | "s">, f: Fork, key: "fork" 
 	if (!s.branch().some((e) => isObject(e) && e.customType === FORK_ENTRY && isObject(e.data) && e.data[key] === f.id)) pi.appendEntry(FORK_ENTRY, { v: 1, [key]: f.id, ...data() });
 }
 
+/** Whether this session's fork may be imported (fork-review-F001): the tower's topic for it is on disk, which the open writes before the handoff. The reminder and the import share it. */
+export const importReady = (guiDir: string, f: Fork) => readTopic(topicsDir(guiDir), f.id)?.by === "tower";
+/** The refusal of an append import that brings this session's fork in before the tower recorded its topic (the guard sb-fork, forkmain.ts): its tasks are known by their origin, so a copy of the move file is caught too. */
+export function importRefusal({ guiDir, me }: Pick<Kit, "guiDir" | "me">, change: LedgerChange): string | undefined {
+	const f = me() ? readFork(forksDir(guiDir), me()) : undefined;
+	if (!f || f.step === "imported" || importReady(guiDir, f) || !Array.isArray(change.after)) return undefined;
+	const had = new Set((Array.isArray(change.before) ? change.before : []).map((t) => (isObject(t) ? t.id : undefined)));
+	const ours = change.after.some((t) => isObject(t) && !had.has(t.id) && isObject(t.origin) && t.origin.session === (f.origin ?? f.source.id) && f.ids.includes(t.origin.id as number));
+	return ours ? `sb: these todos are fork ${short(f.id)}'s, and the tower has not recorded this main's topic yet: wait for its handoff, which comes once it has; nothing was imported` : undefined;
+}
+
 export function registerForkImport(kit: Kit, d: { callTower: Reach["callTower"] }): void {
 	const { pi, cfg, s, me, guiDir, tell } = kit, dir = forksDir(guiDir);
 	pi.on("before_agent_start", async (event, ctx) => {
@@ -34,6 +46,7 @@ export function registerForkImport(kit: Kit, d: { callTower: Reach["callTower"] 
 		const f = me() ? readFork(dir, me()) : undefined;
 		if (f?.step === "imported") return void (await told(f));
 		if (!f || !f.movePath) return undefined;
+		if (!importReady(guiDir, f)) return undefined; // the open writes the topic first, then sends the handoff (fork-review-F001)
 		const entries = (ctx as { sessionManager?: { getBranch(): readonly unknown[] } } | undefined)?.sessionManager?.getBranch() ?? s.branch(), list = ledgerList(entries);
 		if (f.moveId && list?.receivedMoves?.includes(f.moveId)) return void (await imported(f, list.tasks)); // an import a crash kept from being marked
 		// The turn the handoff starts carries the import call itself; every other turn before the import is reminded, the first of a main whose handoff never came too (fork-review-F001).

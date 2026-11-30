@@ -5,7 +5,7 @@ import { checkText, clean } from "./board.ts";
 import { advanceFork, createFork, crossings, dropFork, type Fork, FORK_IDS, forkRepos, forksDir, handoffPath, type LiveFacts, liveRefusal, readFork, readForks, runningChildren, stepAt, uncovered } from "./fork.ts";
 import { panes } from "./herdr.ts";
 import { subagents } from "./netdata.ts";
-import { forkMark, ledgerList } from "./forkimport.ts";
+import { forkMark, importRefusal, ledgerList } from "./forkimport.ts";
 import { forkHandoff, forkRequest } from "./forktext.ts";
 import { owedOf } from "./owed.ts";
 import type { Reach } from "./reach.ts";
@@ -41,7 +41,11 @@ export async function liveFacts({ cfg, s }: Pick<Kit, "cfg" | "s">): Promise<Liv
 /** The ledger guard `sb-fork` (`moves: true`): a move whose batch holds a todo whose child still runs, or may, is refused, whoever calls `todo move`. Registered in every session that runs sb outside a subagent. */
 export function registerForkGuard(kit: Kit): void {
 	const { pi } = kit;
-	const check = async (change: LedgerChange) => (change?.op === "move" && isObject(change.params) && Array.isArray(change.params.ids) && Array.isArray(change.before) ? liveRefusal(change.before, change.params.ids as number[], "move it", await liveFacts(kit)) : undefined);
+	const check = async (change: LedgerChange) => {
+		if (!isObject(change?.params)) return undefined;
+		if (change.op === "create" && change.params.action === "import" && change.params.append === true) return importRefusal(kit, change); // a fork's todos land with the tower's topic
+		return change.op === "move" && Array.isArray(change.params.ids) && Array.isArray(change.before) ? liveRefusal(change.before, change.params.ids as number[], "move it", await liveFacts(kit)) : undefined;
+	};
 	const register = () => pi.events?.emit?.(GUARD_EVENT, { v: 1, id: "sb-fork", imports: true, moves: true, check });
 	register();
 	pi.events?.on(READY_EVENT, (data) => { if (isObject(data) && data.v === 1) register(); });

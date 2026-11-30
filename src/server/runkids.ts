@@ -28,7 +28,7 @@ export interface KidsPort {
 export interface Dialog { key: string; run: string; workspace: string; method: string; title: string; message?: string; options?: string[]; at: number; approval?: true; /** The run's kind: `local`, `head`, or `ally`. */ kind?: string; /** The wait card a run's `boss_wait_ask` shows with this dialog (the run said so before drawing it: `waitShown`). */ wait?: { workspace: string; id: string } }
 type Held = Dialog & { timer: ReturnType<typeof setTimeout>; settle?: (yes: boolean) => void };
 /** `writing`: the text of the assistant message the run is writing now, for the page's `live` (a local or head run's only: an ally run is a teammate's, read-only in its own comms). */
-interface Kid { child: RunChild; nonce: string; workspace: string; kind: string; exit?: ChildExit; writing: string; /** The wait card the run's `boss_wait_ask` shows now: its dialogs carry it. */ showing?: { workspace: string; id: string } }
+interface Kid { child: RunChild; nonce: string; workspace: string; kind: string; exit?: ChildExit; writing: string; /** The wait card the run's `boss_wait_ask` shows now: its dialogs carry it. */ showing?: { workspace: string; id: string }; /** The run's last assistant message ended in an error (a model or provider failure, runinfra.ts). */ modelFailed?: boolean }
 /** How long a server restart gives its headless runs to settle (decision F-5). */
 export const DRAIN_MS = 60_000;
 /** How long a run's dialog waits for the boss before it is cancelled. */
@@ -90,6 +90,8 @@ export function createKids(o: { port: KidsPort; log: Log; now: () => number; dia
 					const ev = rec.type === "message_update" ? (rec.assistantMessageEvent as { type?: unknown; delta?: unknown } | undefined) : undefined;
 					if (ev?.type === "text_delta" && typeof ev.delta === "string") kid.writing = (kid.writing + ev.delta).slice(-8000);
 					else if (rec.type === "message_end" || rec.type === "agent_settled") kid.writing = "";
+					const ended = rec.type === "message_end" ? (rec.message as { role?: unknown; stopReason?: unknown } | undefined) : undefined;
+					if (ended?.role === "assistant") kid.modelFailed = ended.stopReason === "error";
 					const said = ring(input.workspace).record(rec), f = follows.get(input.workspace);
 					// A tower the boss addressed from the head's viewer: each finished message of its run is one line there (docs/specs/2026-11-23-f-entry.md §2.6).
 					if (said && f) ring(f.head).add(`[${f.label}] ${said.slice(0, 160)}`);
@@ -119,6 +121,8 @@ export function createKids(o: { port: KidsPort; log: Log; now: () => number; dia
 			try { return readFileSync(`${o.port.dir(workspace)}/runs/${run}-claim.stderr`, "utf8"); } catch { return undefined; }
 		},
 		gone: (run: string) => Boolean(kids.get(run)?.child.done),
+		/** Whether the run's last model call failed (its last assistant message ended in an error). */
+		modelFailed: (run: string) => kids.get(run)?.modelFailed === true,
 		/** Closes the child's stdin: pi shuts down once it settles. */
 		close: (run: string) => kids.get(run)?.child.close(),
 		kill: (run: string) => kids.get(run)?.child.kill(),

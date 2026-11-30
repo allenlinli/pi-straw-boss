@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, test } from "node:test";
+import { noticeRows } from "../gui/towermodel.ts";
+import { fileOf } from "../src/server/record.ts";
+import { backoffText, INFRA_FREE, infraCause, nextBackoff, type RunFacts } from "../src/server/runinfra.ts";
+import { callControl } from "../src/server/socket.ts";
+import { readRun } from "../src/server/towerrunstore.ts";
+import { readQueue } from "../src/server/towerstore.ts";
+import { fakeClock } from "./fake-clock.ts";
+import { type Running, sleep, until } from "./server-world.ts";
+import { type FakeKid, TowerWorld } from "./tower-world.ts";
+
+// Failures outside a run's work are no crashes of the tower (src/server/runinfra.ts, docs/how-it-works.md, Failures outside a run). On 2026-11-30 (load 4 to 5.5 per core) 15 runs the server could not hear
+// and 3 pis that never claimed counted as crashes and held three towers and the head in ten minutes. Such a failure returns the run's events uncounted and backs the service off; only a run that began its
+// work and then failed counts.
+
+let world: TowerWorld;
+beforeEach(() => void (world = new TowerWorld()));
+afterEach(() => world.close());
+
+type Reply = Record<string, unknown> & { ok: boolean; error?: string };
+const ask = (r: Running, cmd: Record<string, unknown>) => callControl(r.handle.endpoint, world.record()!.secret, cmd as { cmd: string }, 15_000).then((x) => x.reply as Reply);
+const log = () => readFileSync(fileOf(world.slot, "log"), "utf8");
+const status = () => world.expose!.runs.status("wA")!;
+
+const facts = (over: Partial<RunFacts> = {}): RunFacts => ({ unclaimed: false, reached: 0, silentMs: 1000, lostMs: 30_000, loadPerCore: 0.5, loadLimit: 2, ...over });
+test("the causes outside a run's work: a pi that never claimed, a run the server could not hear over the load limit, a model call that failed before any call", () => {
+	assert.equal(infraCause(facts({ unclaimed: true, reached: 3 })), "unclaimed");
+	assert.equal(infraCause(facts({ reached: 4, silentMs: 30_000, loadPerCore: 4.1 })), "busy");
+	assert.equal(infraCause(facts({ reached: 4, silentMs: 30_000, loadPerCore: 2 })), undefined, "silent at the load limit: the run's own");
+	assert.equal(infraCause(facts({ reached: 4, silentMs: 29_999, loadPerCore: 5 })), undefined, "heard lately: the run's own");
+	assert.equal(infraCause(facts()), undefined, "a run that only ran long to the cap counts");
+	assert.equal(infraCause(facts({ modelFailed: true, silentMs: 0 })), "model", "its provider kept failing until the cap");
+	assert.equal(infraCause(facts({ modelFailed: true })), "model");
+	assert.equal(infraCause(facts({ modelFailed: true, reached: 1 })), undefined, "a call reached the server: it began its work");
+	assert.equal(infraCause(facts()), undefined, "a pi that exited with nothing said of its model counts");
+	assert.equal(infraCause(facts({ reached: undefined, modelFailed: true })), undefined, "a run taken back after a restart is not known to have done nothing");
+});
+
+test("the backoff doubles from its first wait, at most 16 times it, and the one after five in a row counts as a crash", () => {
+	let b = nextBackoff(0, "busy", 30_000);
+	const waits: number[] = [];
+	for (let n = 1; n <= INFRA_FREE; n++) (waits.push(b!.until), (b = n < INFRA_FREE ? nextBackoff(0, "busy", 30_000, b) : b));
+	assert.deepEqual(waits, [30_000, 60_000, 120_000, 240_000, 480_000]);
+	assert.equal(nextBackoff(0, "busy", 30_000, { n: INFRA_FREE, cause: "busy", until: 0 }), undefined);
+	assert.match(backoffText({ n: 2, cause: "unclaimed", until: Date.now() }), /^A run failed for a reason outside its work: its pi did not claim the run in time\. Its events are kept; the next run starts at \d\d:\d\d \(2 of 5/);
+});
+
+test("the GUI says the backoff notice in the page's language, with the time of the next run", () => {
+	const rows = noticeRows({ state: "standing", queued: 1, allyRuns: [], notices: [{ id: "backoff", level: "warning", kind: "start", text: "A run failed for a reason outside its work: x", at: 0, retryAt: Date.UTC(2026, 10, 30, 14, 5) }], parked: [] } as never, { locale: "en" });
+	assert.match(rows[0]!.text, /^A run failed for a reason outside its work, so it does not count as a crash\. The queue is kept; the next run starts at \d\d:\d\d\.$/);
+});
+
+// --- headless runs: a pi that never claimed, a model that never answered -------------------------------------------------------------------------------------------
+
+const headless = async () => {
+	world.setFlag(true, undefined, true);
+	world.runTimers = { backoff: 20 };
+	const s = await world.start();
+	await s.handle.ready;
+	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false })).ok, true);
+	await until(() => world.client("sb-tower-wa"), "the tower identity");
+	assert.equal((await ask(s, { cmd: "tower-event", workspace: "wA", text: "hello" })).ok, true);
+	return s;
+};
+const kid = async (n = 1): Promise<FakeKid> => {
+	await until(() => world.kids.size >= n, `headless run ${n} to spawn`);
+	return [...world.kids.values()][n - 1]!;
+};
+const claim = async (s: Running, k: FakeKid) => {
+	const got = await ask(s, { cmd: "claim", runId: k.run, pane: "", pid: k.pid, nonce: k.nonce, liveBrief: true });
+	assert.equal(got.ok, true, JSON.stringify(got));
+	return String(got.token);
+};
+const take = async (s: Running, token: string) => {
+	const event = (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string };
+	assert.equal((await ask(s, { cmd: "run-taken", token, id: event.id })).ok, true);
+	return event.id;
+};
+const ended = (k: FakeKid) => until(() => readRun(world.slot, "wA", k.run)?.endedAt, `run ${k.run} recorded as ended`);
+
+test("five pis in a row that exit before they claim cost nothing: each backs the tower off twice as long, and the sixth counts as a crash", async () => {
+	await headless();
+	for (let n = 1; n <= INFRA_FREE; n++) {
+		const k = await kid(n);
+		k.exit(0);
+		await ended(k);
+		assert.equal(status().crashes, undefined, `exit ${n} is not counted`);
+		const notice = status().notices.find((x) => x.id === "backoff");
+		assert.match(notice?.text ?? "", new RegExp(`its pi did not claim the run in time.*\\(${n} of ${INFRA_FREE} in a row`));
+	}
+	assert.equal([...log().matchAll(/run-backoff .*cause=unclaimed n=(\d)/g)].map((m) => m[1]).join(","), "1,2,3,4,5");
+	const sixth = await kid(INFRA_FREE + 1);
+	sixth.exit(0);
+	await ended(sixth);
+	assert.equal(status().crashes, 1, "the sixth in a row counts");
+});
+
+test("a run whose model failed before any call of it reached the server is not counted, and its event goes back unflagged by count; one that made a call counts", async () => {
+	const s = await headless();
+	const first = await kid(1), t1 = await claim(s, first), id = await take(s, t1);
+	first.say({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "529 overloaded" } });
+	first.exit(1);
+	await ended(first);
+	assert.equal(status().crashes, undefined);
+	assert.deepEqual(readQueue(world.slot, "wA").map((e) => [e.id, e.flag, e.crashes]), [[id, "crash", undefined]], "back for the next run, flagged, its count untouched");
+	assert.match(log(), /run-backoff .*cause=model n=1/);
+	const second = await kid(2), t2 = await claim(s, second);
+	await take(s, t2);
+	await ask(s, { cmd: "run-tool", token: t2, tool: "tower_list", args: {} }); // a call that reached the server, whatever it answered
+	second.say({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "529 overloaded" } });
+	second.exit(1);
+	await ended(second);
+	assert.equal(status().crashes, 1, "it began its work: a crash");
+});
+
+// --- pane runs: a run the server could not hear ------------------------------------------------------------------------------------------------------------------------
+
+const from = { id: "main-1", name: "docs-main" };
+/** A run that took its event and then went silent (its polls failed against a server that answered late) until the server ended it as lost, at `load` per core; its record once it is over. */
+const silentRun = async (load: number) => {
+	const clock = (world.runClock = fakeClock());
+	world.loadPerCore = load;
+	world.setFlag(true);
+	const s = await world.start();
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	world.client("sb-tower-wa")!.incoming(from, { id: "m1", content: { text: "one" } });
+	await until(() => world.pis.size === 1, "the run to start");
+	const id = [...world.pis.keys()][0]!, pi = world.pis.get(id)!;
+	await until(() => readRun(world.slot, "wA", id)?.pid, "the run's pid");
+	const token = String((await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })).token);
+	await take(s, token);
+	// Awake time in steps shorter than `lost` (60 s in FAST_RUNS), each seen by the watcher, so no step reads as the computer asleep; no poll comes.
+	for (let i = 0; i < 12 && !log().includes(`run-lost run=${id}`); i++) {
+		const ticks = world.aliveCalls;
+		clock.advance(25_000);
+		await until(() => world.aliveCalls >= ticks + 2, "two watcher ticks", 20_000);
+	}
+	assert.match(log(), new RegExp(`run-lost run=${id}`));
+	world.live.delete(pi.pid);
+	await until(() => readRun(world.slot, "wA", id)?.outcome === "crashed", "the lost run's end");
+	return { s, id, clock };
+};
+
+test("a run the server could not hear while the computer was over its load limit is not counted; its event goes back uncounted and the tower backs off", async () => {
+	const { clock } = await silentRun(3);
+	assert.ok(clock.elapsed() >= 180_000, "under load the server waited 60 s times 3 for a poll");
+	assert.equal(status().crashes, undefined);
+	assert.deepEqual(readQueue(world.slot, "wA").map((e) => [e.flag, e.crashes]), [["crash", undefined]]);
+	assert.match(log(), /run-backoff .*cause=busy n=1/);
+	assert.equal(status().notices.find((n) => n.id === "backoff")?.level, "warning");
+});
+
+test("a run the server could not hear at a calm load is a crash, as before", async () => {
+	await silentRun(0);
+	assert.equal(status().crashes, 1);
+	assert.deepEqual(readQueue(world.slot, "wA").map((e) => [e.flag, e.crashes]), [["crash", 1]]);
+	assert.doesNotMatch(log(), /run-backoff/);
+});
+
+test("the backoff holds the next wake until its time; a run that ends well clears it", async () => {
+	const { s, clock } = await silentRun(3);
+	world.loadPerCore = 0;
+	await sleep(300); // a window for a wake that must not come: the wake reads the runs' clock, which stands
+	assert.equal(world.pis.size, 1, "no run before the backoff's time (100 ms of the runs' clock in FAST_RUNS)");
+	clock.advance(150);
+	await until(() => world.pis.size === 2, "the next run after the backoff");
+	const id = [...world.pis.keys()][1]!, pi = world.pis.get(id)!;
+	await until(() => readRun(world.slot, "wA", id)?.pid, "the run's pid");
+	const token = String((await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })).token);
+	await take(s, token);
+	assert.equal((await ask(s, { cmd: "run-done", token, note: "handled" })).ok, true);
+	world.live.delete(pi.pid);
+	await until(() => readRun(world.slot, "wA", id)?.outcome === "done", "done");
+	assert.equal(status().notices.some((n) => n.id === "backoff"), false, "the notice goes with the backoff");
+});

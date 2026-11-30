@@ -78,6 +78,7 @@ function noticeText(n: TowerService["notices"][number], o?: Opts): string {
 	}
 	if (n.kind === "loop" && n.retryAt === undefined && n.text === "The tower is held after repeated start failures; check the standing pane.") return m.tower_notice_start_hold({}, o);
 	if (n.kind === "loop" && n.id === "loop") return n.retryAt === undefined ? m.tower_notice_loop({}, o) : m.tower_notice_retry_at({ time: clock(n.retryAt) }, o);
+	if (n.kind === "start" && n.id === "backoff" && n.retryAt !== undefined) return m.tower_notice_backoff({ time: clock(n.retryAt) }, o); // src/server/runinfra.ts
 	if (n.kind === "late" && n.text.startsWith(LATE)) return m.tower_notice_late({ what: n.text.slice(LATE.length) }, o);
 	return n.text;
 }

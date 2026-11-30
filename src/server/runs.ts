@@ -30,6 +30,8 @@ import { HEAD_RUN_TOOLS, LOCAL_RUN_TOOLS } from "../runallow.ts";
 import { appendChapter, headResume, recapOf } from "./headchapters.ts";
 import type { RunWho } from "./rungate.ts";
 import { checkLoadAgain, type CrashRetry, DEFAULT_RETRY_LOAD, nextHold, readRecovery, saveRecovery, retryText, systemLoadPerCore } from "./crashretry.ts";
+import { type Backoff, backoffText, infraCause, nextBackoff } from "./runinfra.ts";
+import { underLoad } from "./load.ts";
 import { DIALOG_MS, type Kids } from "./runkids.ts";
 import type { ChildExit } from "./runchild.ts";
 import { BOOK_KEY } from "./logbook.ts";
@@ -76,8 +78,10 @@ export interface Timers {
 	answerMax: number;
 	/** A run that ended with a tool call under way holds the events that call may settle this long for it; then they are parked (MIDRUN-F002). */
 	callGrace: number;
+	/** The first wait after a run that failed for a reason outside its work (runinfra.ts), doubled at each one in a row. */
+	backoff: number;
 }
-export const TIMERS: Timers = { wake: 1000, hold: 30_000, claim: 60_000, watch: 2000, idleSteer: 60_000, idleEnd: 300_000, steerAt: 18 * 60_000, quitAt: RUN_CAP_MINUTES * 60_000, quitGrace: 10_000, signal: 5000, lost: 30_000, refuse: 60_000, loop: 600_000, restored: 120_000, stopGrace: 1500, bossAway: 10 * 60_000, bossMax: 4 * 3_600_000, answer: 10_000, answerMax: 5 * 60_000, callGrace: 120_000 };
+export const TIMERS: Timers = { wake: 1000, hold: 30_000, claim: 60_000, watch: 2000, idleSteer: 60_000, idleEnd: 300_000, steerAt: 18 * 60_000, quitAt: RUN_CAP_MINUTES * 60_000, quitGrace: 10_000, signal: 5000, lost: 30_000, refuse: 60_000, loop: 600_000, restored: 120_000, stopGrace: 1500, bossAway: 10 * 60_000, bossMax: 4 * 3_600_000, answer: 10_000, answerMax: 5 * 60_000, callGrace: 120_000, backoff: 30_000 };
 /**
  * Windows ends nothing by force if it can help it: a pi ended with TerminateProcess leaves its pane's console in a mode where the next `agent start` there types a mangled command and times out (VM pass B6,
  * x6a-x6i; 0 of 5 starts failed after a graceful /quit, 5 of 5 after a kill). So the quit command, and Escape and /quit after it, get a longer wait before any signal, and a stopping server waits longer for its runs.
@@ -312,6 +316,10 @@ interface Active {
 	/** A headless run: the server's child, claimed by PID and nonce, with no pane (runkids.ts). */
 	headless?: true;
 	claimWaited?: number;
+	/** The claim window of a headless run, stretched by the load at its start (load.ts). */
+	claimMs?: number;
+	/** The run's calls that reached the server (its tools and tower_done): a run none of whose calls did, and whose model call failed, failed outside its work (runinfra.ts). */
+	reached?: number;
 }
 interface Svc {
 	ref: ServiceRef;
@@ -324,7 +332,8 @@ interface Svc {
 	watched?: boolean;
 	timer?: ReturnType<typeof setTimeout>;
 	crashes: number[];
-	preclaimRetried?: true;
+	/** Runs that failed in a row for reasons outside their work, and when the next may start (runinfra.ts). */
+	backoff?: Backoff;
 	holdReported?: boolean;
 	recovery?: CrashRetry;
 	/** The last local start failed because the standing pane runs a program of the boss's (its names): a held service starts again when the pane is free (standing.ts). */
@@ -435,6 +444,7 @@ export function createRuns(o: RunsOptions) {
 	const startedLater = o.startedLater ?? (o.startOf ? (pid: number) => Promise.resolve(startOf(pid)) : processStartedLater);
 	const procs = o.procs ?? readProcs();
 	const newId = o.newId ?? (() => randomBytes(8).toString("hex"));
+	const load = o.loadPerCore ?? systemLoadPerCore, loadLimit = () => o.retryLoadLimit?.() ?? DEFAULT_RETRY_LOAD;
 	const services = new Map<string, Svc>(), byToken = new Map<string, Active>(), byRun = new Map<string, Active>(), blocked = new Set<Svc>();
 	/** The `forward` confirms an ally run waits for: dialog id → run id, and for a headless run the call it is for (the Allow the device's yes gives, allows.ts `noteRun`). */
 	const confirms = new Map<string, string>(), confirmCalls = new Map<string, { toolCallId: string; tool: string; args: unknown }>();
@@ -504,7 +514,8 @@ export function createRuns(o: RunsOptions) {
 		// A queue that holds only parked notices wakes nothing: the next run woken by any other event takes them.
 		if (!waiting.some((e) => !e.quiet)) return;
 		const holds = holdable(svc), at = now(), first = Math.min(...waiting.filter(holds).map((e) => Date.parse(e.at)).filter(Number.isFinite), at);
-		const held = heldUntil(svc), due = Math.max(waiting.some((e) => !holds(e)) ? at + t.wake : Math.max(at + t.wake, first + t.hold), held);
+		// After runs that failed outside their work the wake waits out the backoff (runinfra.ts), unless the boss wrote.
+		const held = heldUntil(svc), due = Math.max(waiting.some((e) => !holds(e)) ? at + t.wake : Math.max(at + t.wake, first + t.hold), held, waiting.some((e) => e.kind === "boss") ? 0 : svc.backoff?.until ?? 0);
 		// A wake that is due no later is kept, unless the boss's answering now holds it past its time.
 		if (svc.wake && svc.wakeAt! <= due && svc.wakeAt! >= held) return;
 		clearTimeout(svc.wake);
@@ -528,7 +539,7 @@ export function createRuns(o: RunsOptions) {
 		svc.paneUnproven = undefined;
 		const id = newId(), woken = now();
 		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "local", pane: svc.ref.record().pane, agent: agentName(slot, svc.ref.workspace, id, isHeadSvc(svc) ? "head" : "tower"), startedAt: iso(woken), events: [], acted: [] };
-		const active: Active = { rec, svc, commands: [], lastPoll: woken, started: woken, digestKeys: [], offered: new Map() };
+		const active: Active = { rec, svc, commands: [], lastPoll: woken, started: woken, digestKeys: [], offered: new Map(), reached: 0 };
 		// The service holds the run before the settings check: a pi the boss starts by hand meanwhile asks `pane-role` and is turned away, not given a run this one overwrites (B5R-F007).
 		svc.run = active;
 		try {
@@ -719,9 +730,9 @@ export function createRuns(o: RunsOptions) {
 		return ["--name", name, "--sb-run", active.rec.id, ...(active.rec.kind === "local" ? ["--tools", (head ? HEAD_RUN_TOOLS : LOCAL_RUN_TOOLS).join(",")] : []), ...(model ? ["--model", model] : [])];
 	};
 	/** Starts a headless run's pi as the server's child (runkids.ts) and waits for its claim; a start that fails ends the run as crashed. Nothing here touches a pane. */
-	const claimUntil = (a: Active) => now() + t.claim - (a.claimWaited ?? 0) - Math.min(5000, Math.ceil(t.claim / 10));
+	const claimUntil = (a: Active) => now() + (a.claimMs ?? t.claim) - (a.claimWaited ?? 0) - Math.min(5000, Math.ceil(t.claim / 10));
 	const launchKid = async (active: Active, args: string[]) => {
-		const { rec, svc } = active, kids = o.kids!;
+		const { rec, svc } = active, kids = o.kids!, claimMs = (active.claimMs = underLoad(t.claim, load()));
 		active.headless = true;
 		rec.headless = true;
 		try {
@@ -730,12 +741,12 @@ export function createRuns(o: RunsOptions) {
 			writeRun(slot, rec);
 			// The claim window does not count while the run's pi waits on a dialog before its claim (pi's project-trust question, runtrust.ts): the boss has its minute to answer.
 			active.claimWaited = 0;
-			while (!active.token && !active.ended && active.claimWaited <= t.claim) {
+			while (!active.token && !active.ended && active.claimWaited <= claimMs) {
 				await o.sleep(200);
 				if (!kids.dialogs().some((d) => d.run === rec.id)) active.claimWaited += 200;
 			}
 			const claimed = active.token || active.ended;
-			if (!claimed) throw new Error(`pi did not claim the run within ${t.claim / 1000} s`);
+			if (!claimed) throw new Error(`pi did not claim the run within ${claimMs / 1000} s`);
 		} catch (cause) {
 			if (active.ended) return;
 			error("run-start", `${rec.id}: ${(cause as Error).message}`);
@@ -755,7 +766,7 @@ export function createRuns(o: RunsOptions) {
 	/** A message a teammate's device sent waits for an ally run: one run per device, started in a pane split off the tower's tab, with the messages that wait when it starts (5 at most, oldest first). */
 	const pokeAlly = (svc: Svc) => {
 		if (stopped || svc.allyWake || !o.ally || !o.enabled() || !devicesWaiting(svc).length) return;
-		svc.allyWake = setTimeout(() => ((svc.allyWake = undefined), void beginAllies(svc).catch((cause: Error) => error("ally-begin", cause.message))), t.wake);
+		svc.allyWake = setTimeout(() => ((svc.allyWake = undefined), void beginAllies(svc).catch((cause: Error) => error("ally-begin", cause.message))), Math.max(t.wake, (svc.backoff?.until ?? 0) - now()));
 		svc.allyWake.unref();
 	};
 	const heldDevice = (svc: Svc, device: string) => (svc.allyCrashes.get(device) ?? []).filter((x) => x > now() - t.loop).length >= LOOP_MAX;
@@ -796,7 +807,7 @@ export function createRuns(o: RunsOptions) {
 		const items = waiting.slice(0, ALLY_BATCH), id = newId(), woken = now();
 		slots++;
 		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "ally", device, deviceLabel: first.label, deviceShort: first.short, team: first.team, teamName: first.teamName, level: standing.level, pane: "", agent: agentName(slot, svc.ref.workspace, id, "ally"), startedAt: iso(woken), events: [], acted: [], admitted: items.map((x) => x.id) };
-		const active: Active = { rec, svc, commands: [], lastPoll: woken, started: woken, digestKeys: [], offered: new Map() };
+		const active: Active = { rec, svc, commands: [], lastPoll: woken, started: woken, digestKeys: [], offered: new Map(), reached: 0 };
 		svc.allies.set(device, active);
 		try {
 			await settings([await svc.ref.cwd()]);
@@ -964,7 +975,11 @@ export function createRuns(o: RunsOptions) {
 		try { writeRun(slot, a.rec); pruneRuns(slot, ws); } catch (cause) { error("run-record", (cause as Error).message); }
 		if (a.token) byToken.delete(a.token);
 		byRun.delete(a.rec.id);
-		const exitedUnclaimed = a.headless && !a.rec.claimed && o.kids!.gone(a.rec.id);
+		// A failure outside the run's work (runinfra.ts) returns its events as a Herdr restart does, flagged and not counted, and the service backs off instead of counting a crash. A start in a pane that
+		// never claimed keeps the pane's own rules (a program of the boss's there holds the service: typegate.ts).
+		const cause = (outcome === "crashed" || outcome === "timeout") && (a.headless || a.rec.claimed) ? infraCause({ unclaimed: Boolean(a.headless && !a.rec.claimed), ...(a.reached === undefined ? {} : { reached: a.reached }), modelFailed: a.headless ? o.kids!.modelFailed(a.rec.id) : false, silentMs: now() - a.lastPoll, lostMs: t.lost, loadPerCore: load(), loadLimit: loadLimit() }) : undefined;
+		const backoff = cause && nextBackoff(now(), cause, t.backoff, svc.backoff);
+		if (backoff) keepTaken = true;
 		// A call under way keeps the run findable by its id from here, before the first wait (an ally run's pane close): what it settles then is kept (`acted`), not lost between the token and `hold` (MIDRUN-F009).
 		if (a.calls) heldRuns.set(a.rec.id, a);
 		if (a.headless) (o.kids!.kill(a.rec.id), o.kids!.forget(a.rec.id));
@@ -988,6 +1003,7 @@ export function createRuns(o: RunsOptions) {
 		if (failed) {
 			try { addNote(slot, ws, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: `(${outcome === "timeout" ? "timed out" : "crashed"}: ${detail ?? outcome})` }); } catch (cause) { error("run-note", (cause as Error).message); }
 		}
+		if (!failed && svc.backoff) (svc.backoff = undefined, (svc.notices = svc.notices.filter((n) => n.id !== "backoff")));
 		if (!ally) {
 			if (outcome === "done") reportHealth(svc, a.rec.id, "recovered");
 			if (outcome === "done" && svc.recovery) { recoveryOf(svc); svc.crashes = []; }
@@ -996,15 +1012,17 @@ export function createRuns(o: RunsOptions) {
 			if (!a.headless) svc.ref.freed(runEndGate(Boolean(a.unstarted)));
 		}
 		log.line("run-end", { workspace: ws, run: a.rec.id, kind: a.rec.kind, outcome, ...(detail ? { detail: phrase(detail, 120) } : {}) });
-		if (failed && ally) {
+		if (backoff) {
+			svc.backoff = backoff;
+			noticeOf(svc, { id: "backoff", level: "warning", kind: "start", text: backoffText(backoff), retryAt: backoff.until });
+			log.line("run-backoff", { workspace: ws, run: a.rec.id, cause, n: backoff.n, retryAt: backoff.until });
+		} else if (failed && ally) {
 			const device = a.rec.device ?? "?", cutoff = now() - t.loop, list = [...(svc.allyCrashes.get(device) ?? []).filter((x) => x > cutoff), now()];
 			svc.allyCrashes.set(device, list);
 			if (list.length >= LOOP_MAX) {
 				noticeOf(svc, { id: `ally-loop-${device}`, level: "error", kind: "loop", text: `${LOOP_MAX} ally runs for one device crashed or timed out in ${Math.round(t.loop / 60_000)} minutes, so that device's messages wait. They wake again when the window has passed.` });
 				log.line("run-loop", { workspace: ws, device, kind: "ally" });
 			}
-		} else if (failed && exitedUnclaimed && !svc.preclaimRetried) {
-			svc.preclaimRetried = true; // poke below retries after the ordinary wake delay; no event was taken
 		} else if (failed) {
 			const cutoff = now() - t.loop;
 			svc.crashes = [...svc.crashes.filter((x) => x > cutoff), now()];
@@ -1102,6 +1120,7 @@ export function createRuns(o: RunsOptions) {
 		const a = liveById(run);
 		if (!a || a.ended) return undefined;
 		a.calls = (a.calls ?? 0) + 1;
+		a.reached = (a.reached ?? 0) + 1;
 		return a;
 	};
 	/** A tool call answered (it has kept what it settled, `acted`): a run that ended while it was under way ends its events now, when it was the last. */
@@ -1214,7 +1233,8 @@ export function createRuns(o: RunsOptions) {
 					continue;
 				}
 				a.lowSeen = low;
-				if (now() - a.lastPoll > t.lost) {
+				// A poll that comes late under load is waited for longer (load.ts): the run may only be waiting on a server that answers late.
+				if (now() - a.lastPoll > underLoad(t.lost, load())) {
 					log.line("run-lost", { run: a.rec.id });
 					terminate(a, "crashed");
 					// A headless pi that stopped polling hangs: it is killed now (its group, or taskkill /T /F on Windows), and its exit ends the run.
@@ -1260,7 +1280,7 @@ export function createRuns(o: RunsOptions) {
 				if (stopped || svc.run || svc.state !== "held" || recovery?.due === undefined) continue;
 				held = true;
 				if (now() < recovery.due) continue;
-				if (o.enabled() && (o.loadPerCore ?? systemLoadPerCore)() <= (o.retryLoadLimit?.() ?? DEFAULT_RETRY_LOAD)) api.retry(svc.ref.workspace, { by: "auto" });
+				if (o.enabled() && load() <= loadLimit()) api.retry(svc.ref.workspace, { by: "auto" });
 				else {
 					const due = checkLoadAgain(now());
 					recoveryOf(svc, { delay: recovery.delay, due });
@@ -1303,7 +1323,6 @@ export function createRuns(o: RunsOptions) {
 		if (!ally) {
 			svc.state = "running";
 			svc.paneUnproven = undefined;
-			svc.preclaimRetried = undefined;
 			releaseRecovery(svc);
 			svc.notices = svc.notices.filter(n => n.id !== "start" && n.id !== "loop");
 		}
@@ -1492,6 +1511,7 @@ export function createRuns(o: RunsOptions) {
 	async function done(req: Record<string, unknown>) {
 		const a = of(req.token);
 		if (!a || a.ended) return unknown;
+		a.reached = (a.reached ?? 0) + 1;
 		if (a.closing !== undefined) return { ok: true as const };
 		if (req.left === true) return bossLeft(a);
 		// The boss is in this run: it is not the model's to end. It answers them, and the run ends when they quit it or are silent for `bossAway` (the idle wrap-up then asks for the note).
@@ -1880,6 +1900,7 @@ export function createRuns(o: RunsOptions) {
 			}
 			const wasBusy = svc.paneBusy !== undefined;
 			svc.crashes = [];
+			if (svc.backoff) svc.backoff = { ...svc.backoff, until: 0 }; // a Retry does not wait out the backoff; the failures in a row still count
 			svc.paneBusy = undefined;
 			svc.notices = svc.notices.filter((n) => n.id !== "loop" && n.id !== "start");
 			if (svc.state === "held") svc.state = "standing";

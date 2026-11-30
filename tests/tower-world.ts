@@ -118,7 +118,7 @@ export class FakeAlly implements AllyPort {
 // Runs: Herdr's `agent start` makes a pi process (a fake PID in the pane's process list) that the test claims and drives over the control socket (`pi`), and the run timers are short.
 
 /** Short run timers: a wake after 40 ms, the watcher every 20 ms. A test overrides what it is about. */
-export const FAST_RUNS: Partial<Timers> = { wake: 40, claim: 3000, watch: 20, idleSteer: 60_000, idleEnd: 300_000, steerAt: 600_000, quitAt: 1_200_000, quitGrace: 200, signal: 100, lost: 60_000, refuse: 150, loop: 60_000, restored: 400, stopGrace: 300 };
+export const FAST_RUNS: Partial<Timers> = { wake: 40, claim: 3000, watch: 20, backoff: 100, idleSteer: 60_000, idleEnd: 300_000, steerAt: 600_000, quitAt: 1_200_000, quitGrace: 200, signal: 100, lost: 60_000, refuse: 150, loop: 60_000, restored: 400, stopGrace: 300 };
 
 /** Short timers for the standing pane: a look every 30 ms, a prompt counts as there for 400 ms after its poll, a typed command is waited for 250 ms and then for twice as long, up to 1 s. A test overrides what it is about. */
 export const FAST_STANDING: Partial<StandingTimers> = { intervalMs: 30, presentMs: 400, launchMs: 250, launchMaxMs: 1000, leaveMs: 400, exitMs: 400, settleMs: 20, refreshMs: 60_000 };

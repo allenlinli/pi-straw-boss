@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { Type } from "typebox";
 import { checkText, clean } from "./board.ts";
-import { advanceFork, createFork, crossings, dropFork, type Fork, FORK_IDS, forkRepos, forksDir, handoffPath, type LiveFacts, liveRefusal, readFork, readForks, runningChildren, stepAt, uncovered } from "./fork.ts";
+import { advanceFork, createFork, crossings, dropFork, type Fork, FORK_IDS, forkRepos, forksDir, handoffPath, type LiveFacts, liveRefusal, readFork, readForks, runningChildren, stepAt, uncovered, handFork } from "./fork.ts";
 import { panes } from "./herdr.ts";
 import { subagents } from "./netdata.ts";
 import { FORK_MESSAGE, forkMark, importRefusal, ledgerList } from "./forkimport.ts";
@@ -161,11 +161,14 @@ export function createForks(kit: Kit, d: ForkDeps) {
 			}
 			return { forks, kept };
 		},
-		/** Names `to` as the source of each fork `ready` made whole, keeping the session the todos moved from (no pi call: a rotation's `setup` runs it after the old session's teardown). */
+		/** Names `to` as the source of each fork `ready` made whole, each checked again under its lock (fork.ts `handFork`); `went` holds only the records rewritten (no pi call: a rotation's `setup` runs it after the old session's teardown). */
 		pass(forks: readonly Fork[], to: string): { went: Fork[]; kept: string[] } {
 			const went: Fork[] = [], kept: string[] = [];
 			for (const fork of forks) {
-				try { went.push(advanceFork(dir, fork.id, fork.step, { source: { ...fork.source, id: to }, origin: fork.origin ?? fork.source.id }) ?? fork); } catch (error) { kept.push(`fork ${short(fork.id)} stayed with session ${fork.source.id}: ${clean((error as Error).message, 200)}.`); }
+				let out: Fork | string;
+				try { out = handFork(dir, fork.id, fork.source.id, to); } catch (error) { out = clean((error as Error).message, 200); }
+				if (typeof out === "string") kept.push(`fork ${short(fork.id)} was not handed on: ${out}.`);
+				else went.push(out);
 			}
 			return { went, kept };
 		},

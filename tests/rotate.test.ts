@@ -347,3 +347,27 @@ test("F004: a record marked rotated is lineage only: never the tab's main record
 	assert.equal(createRoles(kit(old)).claimed(here), undefined);
 	assert.equal(rotatedTo(root, "main-1"), "main-2", "and the mark still leads its wait cards on");
 });
+
+test("F005: forks pass to the new session only when, under the fork's lock, the record is still there, not imported, and still the old main's; only those rewritten are reported", async () => {
+	const { advanceFork, dropFork } = await import("../src/fork.ts");
+	const { m, handoff, runtime } = await main();
+	await m.call("todo", { action: "create", tasks: [{ subject: "spec" }, { subject: "a" }, { subject: "b" }, { subject: "c" }, { subject: "d" }] });
+	const fork = async (id: number) => ((await m.tool("boss_fork", { ids: [id], topic: { name: `fork ${id}`, scope: "the fork code" }, why: "split" })).details as { id: string }).id;
+	const [imported, gone, theirs, kept] = [await fork(2), await fork(3), await fork(4), await fork(5)];
+	await m.tool("boss_rotate", { handoff, reason: "rotate" });
+	// Between the call and the command: one fork's main imported it, one record was removed, one changed owner.
+	advanceFork(forksDir(world.stateDir), imported, "imported", { imported: { at: Date.now(), ids: [{ from: 2, to: 1 }] } });
+	dropFork(forksDir(world.stateDir), gone);
+	const t = readFork(forksDir(world.stateDir), theirs)!;
+	advanceFork(forksDir(world.stateDir), theirs, t.step, { source: { ...t.source, id: "someone-else" } });
+	const [command, token] = String(m.userSent.at(-1)!.content).slice(1).split(" ");
+	await m.commands.get(command!)!.handler(token!, ctxOf(m));
+	await world.quiet();
+	const dir = forksDir(world.stateDir), first = told(runtime.next()!)[0]!.content;
+	assert.equal(readFork(dir, imported)!.source.id, "main-1", "an imported fork is not rewritten");
+	assert.equal(readFork(dir, gone), undefined, "a removed record is not written back");
+	assert.equal(readFork(dir, theirs)!.source.id, "someone-else", "another main's fork stays its own");
+	assert.equal(readFork(dir, kept)!.source.id, NEXT);
+	assert.ok(first.includes(`fork ${kept}`), "the one rewritten is reported");
+	for (const id of [imported, gone, theirs]) assert.ok(!first.includes(`fork ${id} (todos`), `fork ${id.slice(0, 8)} is not reported as taken`);
+});

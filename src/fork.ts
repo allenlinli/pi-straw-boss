@@ -76,6 +76,21 @@ export function advanceFork(dir: string, id: string, step: ForkStep, patch: Part
 		return whole;
 	});
 }
+/**
+ * Fork `id` handed from main `from` to `to` (a handover or a rotation), under its lock: only while the record is there, not imported, and still names `from` as its source; it keeps the session the todos moved from.
+ * The record as written, or why it was left (rotate review F005).
+ */
+export function handFork(dir: string, id: string, from: string, to: string): Fork | string {
+	return locked(dir, id, () => {
+		const now = readFork(dir, id);
+		if (!now) return "its record is gone";
+		if (now.step === "imported") return "its main imported it already";
+		if (now.source.id !== from) return `it is session ${now.source.id}'s now`;
+		const whole: Fork = { ...now, source: { ...now.source, id: to }, origin: now.origin ?? now.source.id };
+		put(dir, whole);
+		return whole;
+	});
+}
 /** Removes a fork's record and handoff: a reserved fork whose move committed nothing, or an imported one a week on. */
 export function dropFork(dir: string, id: string): void {
 	if (!safeSession(id)) return;

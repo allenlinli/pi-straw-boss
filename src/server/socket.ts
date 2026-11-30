@@ -200,7 +200,7 @@ export class ControlError extends Error {
  * peer closed the connection without an answer or did not prove itself (nothing was written but the hello), `protocol` when it says it speaks another handshake, `timeout`. A failure with `sent`
  * set came after the request was written.
  */
-export function callControl(endpoint: string, secret: string, request: Request | undefined, timeoutMs = 10_000, helloMs = HELLO_MS): Promise<{ hello: Reply; reply?: Reply }> {
+export function callControl(endpoint: string, secret: string, request: Request | undefined, timeoutMs = 10_000, helloMs = HELLO_MS, sendBy?: { at: number; now: () => number }): Promise<{ hello: Reply; reply?: Reply }> {
 	return new Promise((resolve, reject) => {
 		const want = request ? 2 : 1, got: Reply[] = [];
 		let buffer = "", done = false, sent = false, proven = false, lines = 0;
@@ -243,6 +243,8 @@ export function callControl(endpoint: string, secret: string, request: Request |
 					if (!serverNonce || frame.v !== PROTOCOL || !secretMatches(frame.proof, proofOf(secret, "server", clientNonce, serverNonce))) return finish(new ControlError("refused", "the answer does not prove that its sender knows the secret"));
 					proven = true;
 					clearTimeout(early);
+					// `sendBy`: the time the request must go by, read right before the write (a challenge after it, ahead of any timer here, sends nothing: hellopatience.ts, re-review F005).
+					if (request && sendBy && sendBy.now() > sendBy.at) return finish(new ControlError("timeout", "the server answered its hello after the time to send the request"));
 					sent = Boolean(request);
 					conn.write(`${JSON.stringify({ cmd: "auth", proof: proofOf(secret, "client", clientNonce, serverNonce) })}\n${request ? `${JSON.stringify(request)}\n` : ""}`);
 					continue;

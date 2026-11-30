@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
 import { createServerLook, type ServerLookDeps } from "../src/server-look.ts";
 import { loadFactor, underLoad } from "../src/server/load.ts";
 import { fileOf, type ServerRecord, secretDir, writeRecord } from "../src/server/record.ts";
-import { endpointFor, PROTOCOL, proofOf } from "../src/server/socket.ts";
+import { callControl, ControlError, endpointFor, PROTOCOL, proofOf } from "../src/server/socket.ts";
 import type { Kit } from "../src/state.ts";
 import { ServerWorld } from "./server-world.ts";
 
@@ -58,10 +59,10 @@ async function lateServer(delay: (n: number) => number | undefined, replyMs = 0)
 	return { requests, connections: () => connections };
 }
 /** A session's look at the server of `lateServer`, with the windows and the load a test names. */
-function look(patience: NonNullable<ServerLookDeps["patience"]>) {
+function look(patience: NonNullable<ServerLookDeps["patience"]>, now?: () => number) {
 	const { slot: _slot, version: _version, by: _by, env: _env, cli: _cli, now: _now, log: _log, ...rest } = sw.ctx();
 	const kit = { pi: { on() {}, getSessionName: () => "test" }, cfg: { env: sw.env, version: "0.44.0", now: Date.now, stateDir: sw.stateDir, adoptMs: 60_000 }, s: {}, guiDir: sw.stateDir, me: () => "me", tell: () => {} } as unknown as Kit;
-	return createServerLook(kit, { cli: "/fake/cli.mjs", ctx: { ...rest, alive: () => true, startOf: () => "T-RUN" }, patience: { load: () => 0, ...patience } });
+	return createServerLook(kit, { cli: "/fake/cli.mjs", ctx: { ...rest, alive: () => true, startOf: () => "T-RUN", ...(now ? { now } : {}) }, patience: { load: () => 0, ...patience } });
 }
 
 test("the load factor is the load per core, at least 1 and at most 4, and 1 where Node reports none", () => {
@@ -121,4 +122,22 @@ test("once sent, a command keeps its own time for the reply, past the time befor
 	const answer = await look({ probeMs: 250, helloMs: 300, patienceMs: 100 }).ask({ cmd: "status" }, { start: "never", timeoutMs: 5000 });
 	assert.deepEqual(answer, { ok: true, echo: "status" });
 	assert.deepEqual(srv.requests, ["status"]);
+});
+
+// Re-review F005: the time before sending is checked on the socket itself, right before the request is written: a challenge that comes after it, and before any timer of this side has fired,
+// sends nothing. The clocks are injected: the reply is not late by the wall's time, only by the look's.
+test("a challenge that comes after the time to send: the socket writes no request (an injected clock)", async () => {
+	const srv = await lateServer(() => undefined), record = JSON.parse(readFileSync(fileOf(sw.slot, "record"), "utf8")) as ServerRecord;
+	await assert.rejects(callControl(record.socket, record.secret, { cmd: "run-poll" }, 5000, 5000, { at: 1000, now: () => 1001 }), (e: unknown) => e instanceof ControlError && e.failure === "timeout" && !e.sent);
+	assert.deepEqual(srv.requests, [], "nothing written past the time");
+	assert.deepEqual((await callControl(record.socket, record.secret, { cmd: "run-poll" }, 5000, 5000, { at: 1000, now: () => 1000 })).reply, { ok: true, echo: "run-poll" }, "at the time itself it goes");
+});
+
+test("a look whose request's challenge comes after its time before sending sends nothing: the clock moves on while the server is about to answer", async () => {
+	let offset = 0;
+	// The request's own connection (the second): its clock passes the time before sending while the challenge is on its way.
+	const srv = await lateServer((n) => (n === 2 ? ((offset = 60_000), undefined) : undefined));
+	const answer = await look({ probeMs: 250, helloMs: 300, patienceMs: 1000 }, () => Date.now() + offset).ask({ cmd: "run-poll", token: "T" }, { start: "never" });
+	assert.equal(answer.ok, false, JSON.stringify(answer));
+	assert.deepEqual(srv.requests, []);
 });

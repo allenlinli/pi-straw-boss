@@ -40,7 +40,7 @@ export function patience(ctx: Ctx, request: Record<string, unknown>, o: { timeou
 				const ms = o.deadline === undefined ? o.timeoutMs : Math.max(1, Math.min(o.timeoutMs, o.deadline - ctx.now())), budget = left();
 				if (budget <= 0) return { answer: { ok: false, error: `the sb server (pid ${record.pid}) did not answer hello before the request's time to reach it ran out`, ...retryHello } };
 				try {
-					return { answer: (await callControl(record.socket, record.secret, { ...request, cmd: String(request.cmd) }, ms, Math.min(helloMs, budget))).reply ?? { ok: false, error: "the sb server gave no answer" } };
+					return { answer: (await callControl(record.socket, record.secret, { ...request, cmd: String(request.cmd) }, ms, Math.min(helloMs, budget), { at: presend, now: ctx.now })).reply ?? { ok: false, error: "the sb server gave no answer" } };
 				} catch (error) {
 					const late = error instanceof ControlError && error.failure === "timeout" && !error.sent;
 					return { answer: { ok: false, error: (error as Error).message, ...(late ? retryHello : {}) }, ...(late ? { late: true as const } : {}) };

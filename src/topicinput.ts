@@ -48,11 +48,8 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string)
 				try {
 					const text = ctx.ui.getEditorText(), raw = text.trim();
 					if (!raw || raw.startsWith("!")) return;
-					// Only skills and prompt templates continue to input; extension and built-in commands are dispatched before it.
-					if (raw.startsWith("/")) {
-						const cmd = raw.slice(1).split(/\s/, 1)[0], source = pi.getCommands().find((c) => c.name === cmd)?.source;
-						if (source !== "prompt" && source !== "skill") return;
-					}
+					// pi dispatches extension commands by the name before the first literal space. Its TUI handles built-ins before input, but passes unknown slash lines through: require the actual input event instead of guessing from the prefix.
+					if (raw.startsWith("/") && pi.getCommands().some((c) => c.source === "extension" && c.name === raw.slice(1).split(" ", 1)[0])) return;
 					queueMicrotask(() => { // pi clears the editor on submit, including when it queues during compaction. A key taken by a dialog is not a submit.
 						try { if (generation === at && ctx.ui.getEditorText() === "") submitted.push(text); } catch { /* replaced UI: no witness */ }
 					});

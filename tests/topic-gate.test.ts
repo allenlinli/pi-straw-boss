@@ -192,6 +192,19 @@ test("each submitted prompt keeps its own source while compaction delays the inp
 	assert.match(check("an argument to an extension command") ?? "passed", /not in any of the boss's messages/);
 });
 
+test("a slash line pi dispatches is not a prompt; an unregistered slash line pi forwards is", async () => {
+	const { a, r, submit, boss } = await sbMain(), check = (override: string) => launch(a, { cwd: r.ttt, override });
+	submit("/settings"); // pi handled the built-in in the TUI; it never emits input.
+	assert.match(check("/settings") ?? "passed", /not in any of the boss's messages/);
+	for (const text of ["/x an ordinary prompt", "/settings with extra text"]) {
+		await boss(text); // the TUI intercepts /settings only on an exact match
+		assert.equal(check(text), undefined, text);
+	}
+	world.commands.push({ name: "boss", source: "extension" });
+	await boss("/boss\nnot a command argument"); // pi splits the extension command name on a literal space only
+	assert.equal(check("not a command argument"), undefined);
+});
+
 test("a session custom entry alone cannot authorize a quote", async () => {
 	const text = "fixture quote without a terminal submission", id = "main-1";
 	const { a, r } = await sbMain("sb main", id, [{ customType: "straw-boss-topic-input", data: { session: id, text } }]);

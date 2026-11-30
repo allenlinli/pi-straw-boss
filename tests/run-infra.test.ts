@@ -214,6 +214,7 @@ const idleAfterFailure = async (how: "headless" | "pane", boss = false) => {
 		if ((got.command as { type?: string } | undefined)?.type === "quit") break;
 		await sleep(20);
 	}
+	if (how === "pane") await ask(s, { cmd: "run-done", token, left: true }); // what runmode.ts sends at the quit the server ordered (session_shutdown)
 	gone();
 	await until(() => readRun(world.slot, "wA", run)?.endedAt, "the run's end");
 	return { id, run };
@@ -247,9 +248,12 @@ const paneRun = async (s: Running, n: number, end: "done" | "failed") => {
 	for (let event = (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string } | undefined; event; event = (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string } | undefined)
 		assert.equal((await ask(s, { cmd: "run-taken", token, id: event.id })).ok, true);
 	if (end === "done") assert.equal((await ask(s, { cmd: "run-done", token, note: "handled" })).ok, true);
-	else for (let i = 0; i < 200; i++) {
-		if (((await ask(s, { cmd: "run-poll", token, idle: true, modelFailed: true })).command as { type?: string } | undefined)?.type === "quit") break;
-		await sleep(20);
+	else {
+		for (let i = 0; i < 200; i++) {
+			if (((await ask(s, { cmd: "run-poll", token, idle: true, modelFailed: true })).command as { type?: string } | undefined)?.type === "quit") break;
+			await sleep(20);
+		}
+		await ask(s, { cmd: "run-done", token, left: true }); // runmode.ts's notice at the quit the server ordered
 	}
 	world.live.delete(pi.pid);
 	await until(() => readRun(world.slot, "wA", run)?.endedAt, `run ${n}'s end`);
@@ -357,4 +361,23 @@ test("F006: a pi that exits on its own while the server still waits for its poll
 	await until(() => readRun(world.slot, "wA", id)?.outcome === "crashed", "the exit's end");
 	assert.equal(status().crashes, 1, "its own exit counts");
 	assert.doesNotMatch(log(), /run-backoff/);
+});
+
+// --- the exemption used up (re-review F001) ---------------------------------------------------------------------------------------------------------------------------------
+
+test("re-review F001: seven runs in a row whose model failed and that idled until the server ended them: five back off, the sixth and the seventh are crashes, and the count never starts over", async () => {
+	world.setFlag(true);
+	world.runTimers = { backoff: 10, idleSteer: 40, idleEnd: 40 };
+	const s = await world.start();
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	world.client("sb-tower-wa")!.incoming(from, { id: "m1", content: { text: "one" } });
+	const seen: string[] = [];
+	for (let n = 1; n <= 7; n++) {
+		const run = await paneRun(s, n, "failed");
+		const line = [...log().matchAll(new RegExp(`run-backoff .*run=${run} .*n=(\\d)`, "g"))][0];
+		seen.push(line ? `backoff ${line[1]}` : `crashes ${status().crashes ?? 0}`);
+		if (n === 6) assert.equal(status().crashes, 1, "the sixth books one crash");
+	}
+	assert.deepEqual(seen, ["backoff 1", "backoff 2", "backoff 3", "backoff 4", "backoff 5", "crashes 1", "crashes 2"]);
 });

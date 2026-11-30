@@ -1016,7 +1016,8 @@ export function createRuns(o: RunsOptions) {
 		if (svc.run === a) svc.run = undefined;
 		const ally = a.rec.kind === "ally";
 		if (ally && a.rec.device && (outcome === "done" || outcome === "crashed" || outcome === "timeout" || outcome === "quit")) try { o.allyEnded?.({ run: a.rec.id, workspace: ws, device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}), outcome, asks: itemsOf(a, true).flatMap((i) => (!i.local && i.awaitsReply ? [i.awaitsReply] : [])) }); } catch (cause) { error("run-receipt", (cause as Error).message); }
-		const failed = outcome === "crashed" || outcome === "timeout";
+		// A failure outside the run's work past the free ones in a row is a crash, an idle end too: a quit would clear the count and start it over (re-review F001).
+		const failed = outcome === "crashed" || outcome === "timeout" || (cause !== undefined && !backoff);
 		// What the run took goes back, or not, once no call of it is under way: a call that answers after the end may still settle an event, which then goes to no other run (MIDRUN-F002). Until then a local run's events stay
 		// marked as taken by it and an ally run's messages are held from its device's next run, so no run is offered them; `callGrace` later they are parked (`graceOut`). The device keeps its run until its messages are
 		// handed back or held: a run begun meanwhile would take them again (A6).
@@ -1029,7 +1030,7 @@ export function createRuns(o: RunsOptions) {
 		else if (a.calls) hold();
 		else await settle();
 		if (failed) {
-			try { addNote(slot, ws, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: `(${outcome === "timeout" ? "timed out" : "crashed"}: ${detail ?? outcome})` }); } catch (cause) { error("run-note", (cause as Error).message); }
+			try { addNote(slot, ws, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: `(${outcome === "timeout" ? "timed out" : "crashed"}: ${detail ?? (outcome === "quit" ? "ended idle after a failed model call" : outcome)})` }); } catch (cause) { error("run-note", (cause as Error).message); }
 		}
 		if (!failed && !backoff && backoffOf(svc, scope)) setBackoff(svc, scope);
 		if (!ally) {
@@ -1543,7 +1544,8 @@ export function createRuns(o: RunsOptions) {
 	async function done(req: Record<string, unknown>) {
 		const a = of(req.token);
 		if (!a || a.ended) return unknown;
-		a.reached = (a.reached ?? 0) + 1;
+		// pi's word that it left (runmode.ts, at every quit, the server's own included) is no call of the run's work (runinfra.ts).
+		if (req.left !== true) a.reached = (a.reached ?? 0) + 1;
 		if (a.closing !== undefined) return { ok: true as const };
 		if (req.left === true) return bossLeft(a);
 		// The boss is in this run: it is not the model's to end. It answers them, and the run ends when they quit it or are silent for `bossAway` (the idle wrap-up then asks for the note).

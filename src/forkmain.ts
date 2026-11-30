@@ -85,25 +85,33 @@ export function createForks(kit: Kit, d: ForkDeps) {
 	};
 	const askWords = (r: { refusal?: string }) => (r.refusal ? `the tower did not take the request (${clean(r.refusal, 200)}): call boss_fork again with the same ids to ask again` : "asked the tower of this workspace to open its main; the tower decides the topic and tells you which main took the work");
 
-	/** A fork whose ids are tombstones moved to `to` already: rebuild what is missing (the record, the move file) and ask the tower again unless its main is live. */
-	async function resume(ctx: Nested, to: string, ids: number[], tasks: Json[], params: { topic: { name: string; scope: string; repos?: string[] }; why: string }) {
-		const cwd = (ctx as { cwd?: string }).cwd ?? cfg.cwd();
-		const moved = tasks.filter((t) => ids.includes(t.id as number)), tomb = moved[0]!.moved as Json;
-		let f = readFork(dir, to);
-		const had = Boolean(f);
-		f ??= createFork(dir, { v: 1, id: to, source: { id: me(), name: nameOf(), workspace: s.at?.workspaceId ?? "", cwd }, ids: [...ids].sort((a, b) => a - b), tasks: moved.map((t) => ({ id: t.id as number, ...(typeof t.uid === "string" ? { uid: t.uid } : {}), subject: String(t.subject) })), topic: checkTopic({ ...params.topic, repos: params.topic.repos ?? forkRepos(moved, cwd) }), why: checkText("why", params.why, 200), replies: [], step: "moved", at: cfg.now(), asks: 0, ...(typeof tomb.moveId === "string" ? { moveId: tomb.moveId } : {}) });
+	/**
+	 * The proof that tombstones `tombs` (all moved to `to`) are fork `f`'s of this main (fork-review-F005): its record names this main, exactly these ids, and the move that tombstoned them. A plain `todo move` has no
+	 * record and is never taken over. The refusal, or none.
+	 */
+	const proofOf = (f: Fork | undefined, to: string, ids: number[], tombs: Json[]): string | undefined => {
+		const list = ids.map((n) => `#${n}`).join(", "), moveIds = [...new Set(tombs.map((t) => String((t.moved as Json).moveId)))];
+		if (!f) return `sb: ${list} moved to session ${short(to)} with a todo move that no fork of this main recorded: sb takes over no plain move; nothing changed`;
+		if (f.source.id !== me()) return `sb: fork ${short(f.id)} belongs to main ${clean(f.source.name, 40)} (session ${f.source.id}), which picks it up; nothing changed`;
+		if (f.ids.join() !== [...ids].sort((a, b) => a - b).join()) return `sb: fork ${short(f.id)} moved ${f.ids.map((n) => `#${n}`).join(", ")}: give all of them to pick it up; nothing changed`;
+		if (moveIds.length > 1 || (f.moveId && moveIds[0] !== f.moveId)) return `sb: ${list} moved to session ${short(to)} with move ${moveIds[0]!.slice(0, 8)}, and fork ${short(f.id)} recorded move ${f.moveId!.slice(0, 8)}; nothing changed`;
+		return undefined;
+	};
+	/** Fork `f` of this main, which stopped after its move committed: rebuild what is missing (the move file, the handoff, the mark of the replies) and ask the tower again unless its main is live. */
+	async function resume(ctx: Nested, f: Fork, ids: number[], tombs: Json[]) {
+		const to = f.id, moveId = (tombs[0]?.moved as Json | undefined)?.moveId;
 		if (f.step === "imported") return { text: `Fork ${short(to)} is done: main ${to} holds the todos as ${(f.imported?.ids ?? []).map((m) => `#${m.to}`).join(", ")}.`, details: f };
-		forkMark(kit, f, "fork", () => ({ owed: f!.replies.map((r) => r.id) })); // a stop after the move and before this mark left them owed here (fork-review-F003)
+		forkMark(kit, f, "fork", () => ({ owed: f.replies.map((r) => r.id) })); // a stop after the move and before this mark left them owed here (fork-review-F003)
 		const lost = !f.movePath || !existsSync(f.movePath);
 		if (lost) {
 			const out = await move(ctx, ids, to, false); // the ledger rebuilds the file from its tombstones, with no second move
 			if ("refusal" in out) throw new Error(`Fork ${short(to)}: its move file could not be rebuilt (${clean(out.refusal, 300)}); nothing changed`);
-			f = advanceFork(dir, to, "moved", { movePath: out.path, ...(typeof tomb.moveId === "string" ? { moveId: tomb.moveId } : {}) }) ?? f;
+			f = advanceFork(dir, to, "moved", { movePath: out.path, ...(typeof moveId === "string" ? { moveId } : {}) }) ?? f;
 		}
 		if (!existsSync(handoffPath(dir, to))) writeHandoff(f);
 		const live = (await d.read()).sessions.some((x) => x.id === to);
 		if (stepAt(f.step) >= stepAt("opened") && live) return { text: `Fork ${short(to)}: its main (session ${to}) is live and imports the todos; nothing more to do here.`, details: f };
-		const what = !had || lost ? "the move was done, its record or move file was not" : stepAt(f.step) >= stepAt("opened") ? "its main is not live" : "the tower has not opened its main yet";
+		const what = lost ? "its move committed and its result was lost" : stepAt(f.step) >= stepAt("opened") ? "its main is not live" : "the tower has not opened its main yet";
 		const asked = await ask(f);
 		d.refresh();
 		return { text: `Picked up fork ${short(to)}: ${what}; ${asked.refusal ? askWords(asked) : "asked the tower again"}. The todos wait in ${asked.fork.movePath}.`, details: asked.fork };
@@ -131,9 +139,14 @@ export function createForks(kit: Kit, d: ForkDeps) {
 					const batch = ids.map((id) => list.tasks.find((t) => t.id === id));
 					const missing = ids.filter((_, i) => !batch[i]);
 					if (missing.length) throw new Error(`${missing.map((n) => `#${n}`).join(", ")} ${missing.length === 1 ? "is" : "are"} not in your list`);
-					const targets = new Set(batch.map((t) => (isObject(t!.moved) ? String(t!.moved.to) : "")));
-					if (targets.size === 1 && !targets.has("")) return resume(nested, [...targets][0]!, ids, list.tasks, params).then(({ text, details }) => ({ content: [{ type: "text" as const, text }], details }));
-					if (batch.some((t) => isObject(t!.moved))) throw new Error(`${batch.filter((t) => isObject(t!.moved)).map((t) => `#${String(t!.id)}`).join(", ")} moved with another fork already: fork the others with a call of their own, or repeat that fork's ids to pick it up`);
+					const tombs = (batch as Json[]).filter((t) => isObject(t.moved)), targets = new Set(tombs.map((t) => String((t.moved as Json).to)));
+					if (tombs.length && (targets.size > 1 || tombs.length !== batch.length)) throw new Error(`${tombs.map((t) => `#${String(t.id)}`).join(", ")} moved already: fork the others with a call of their own; nothing changed`);
+					if (tombs.length) {
+						const to = [...targets][0]!, f = readFork(dir, to), refusal = proofOf(f, to, ids, tombs);
+						if (refusal) throw new Error(refusal);
+						const { text, details } = await resume(nested, f!, ids, tombs);
+						return { content: [{ type: "text" as const, text }], details };
+					}
 					const gone = batch.filter((t) => t!.status === "deleted");
 					if (gone.length) throw new Error(`${gone.map((t) => `#${String(t!.id)}`).join(", ")} ${gone.length === 1 ? "is" : "are"} deleted`);
 					const live = liveRefusal(list.tasks, ids, "fork again", await liveFacts(kit));

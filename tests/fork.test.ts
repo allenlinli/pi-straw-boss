@@ -135,15 +135,19 @@ test("a child that outlived its parent's restart still holds its todo: a Herdr p
 	assert.equal(ledger.state.tasks[1]!.status, "deleted");
 });
 
-test("a fork that stopped halfway is picked up by the same call: a lost move result and record, and a new main that died before its import", async () => {
-	const { tower, m, ledger, ledgers } = await setup();
-	// The move committed, and its record was lost.
+/** The record of a fork that reserved `id` for #2 and #3 of main-1 and stopped before its move answered (fork-review-F005: the proof a pickup needs). */
+const reserved = (id: string, cwd: string, extra: Record<string, unknown> = {}) => createFork(forks(), { v: 1, id, source: { id: "main-1", name: "sb work", workspace: "wA", cwd }, ids: [2, 3], tasks: [{ id: 2, subject: "fork code" }, { id: 3, subject: "fork tests" }], topic: { name: "boss fork", scope: TOPIC.scope, repos: [cwd] }, why: "split", replies: [], step: "reserved", at: Date.now(), asks: 0, ...extra });
+
+test("a fork that stopped halfway is picked up by the same call: a lost move result, and a new main that died before its import", async () => {
+	const { r, tower, m, ledger, ledgers } = await setup();
+	// The fork reserved its id, the move committed, and its result was lost.
 	const lost = "0b6f8f9e-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+	reserved(lost, r.sb);
 	assert.equal((await m.call("todo", { action: "move", ids: [2, 3], to: lost })).isError, false);
 	const moves = () => ledger.changes.filter((c) => c.op === "move").length;
 	assert.equal(moves(), 1);
 	const picked = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
-	assert.match(textOf(picked), /^Picked up fork 0b6f8f9e: the move was done/);
+	assert.match(textOf(picked), /^Picked up fork 0b6f8f9e: its move committed and its result was lost/);
 	assert.equal(moves(), 1, "no second move: the ledger rebuilt the file from its tombstones");
 	assert.equal(record(lost).step, "asked");
 	assert.equal(request("tower-wA").length, 1);
@@ -183,6 +187,30 @@ async function joinedUnsent(id: string, r: { sb: string }, moves: string, ledger
 	await world.quiet();
 	return a;
 }
+
+test("only a fork of this main, with all its ids and its own move, is picked up: a plain move's tombstones, a part of a fork, and another main's fork are refused", async () => {
+	const { r, m } = await setup();
+	await m.call("todo", { action: "create", tasks: [{ subject: "four" }, { subject: "five" }] }); // #4, #5
+	const plain = "5a6b7c8d-1111-4222-8333-944455556666";
+	assert.equal((await m.call("todo", { action: "move", ids: [4, 5], to: plain })).isError, false);
+	await assert.rejects(m.tool("boss_fork", { ids: [4, 5], topic: TOPIC, why: "adopt" }), /#4, #5 moved to session 5a6b7c8d with a todo move that no fork of this main recorded: sb takes over no plain move; nothing changed/);
+	assert.ok(!existsSync(join(forks(), `${plain}.json`)), "no record made for it");
+	assert.equal(request("tower-wA").length, 0, "the tower is not asked");
+	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })).details as { id: string }).id;
+	await assert.rejects(m.tool("boss_fork", { ids: [2], topic: TOPIC, why: "split" }), new RegExp(`fork ${id.slice(0, 8)} moved #2, #3: give all of them to pick it up`));
+	// A record that names another main for the session the tombstones point at.
+	await m.call("todo", { action: "create", tasks: [{ subject: "six" }, { subject: "seven" }] }); // #6, #7
+	const theirs = "7e8f9a0b-2222-4333-8444-a55566667777";
+	createFork(forks(), { v: 1, id: theirs, source: { id: "main-2", name: "other", workspace: "wA", cwd: r.sb }, ids: [6, 7], tasks: [{ id: 6, subject: "six" }, { id: 7, subject: "seven" }], topic: { name: "x", scope: "y", repos: [r.sb] }, why: "x", replies: [], step: "reserved", at: Date.now(), asks: 0 });
+	assert.equal((await m.call("todo", { action: "move", ids: [6, 7], to: theirs })).isError, false);
+	await assert.rejects(m.tool("boss_fork", { ids: [6, 7], topic: TOPIC, why: "adopt" }), /fork 7e8f9a0b belongs to main other \(session main-2\)/);
+	// A record of this main whose move id is not the tombstones' (another move reached that session).
+	await m.call("todo", { action: "create", tasks: [{ subject: "eight" }] }); // #8
+	const moved = "9c0d1e2f-3333-4444-8555-b66677778888";
+	createFork(forks(), { v: 1, id: moved, source: { id: "main-1", name: "sb work", workspace: "wA", cwd: r.sb }, ids: [8], tasks: [{ id: 8, subject: "eight" }], topic: { name: "x", scope: "y", repos: [r.sb] }, why: "x", replies: [], step: "moved", moveId: "not-this-move", at: Date.now(), asks: 0 });
+	assert.equal((await m.call("todo", { action: "move", ids: [8], to: moved })).isError, false);
+	await assert.rejects(m.tool("boss_fork", { ids: [8], topic: TOPIC, why: "adopt" }), /#8 moved to session 9c0d1e2f with move [0-9a-f]{8}, and fork 9c0d1e2f recorded move not-this; nothing changed/);
+});
 
 test("a new main that joined before the opener recorded its topic and sent its handoff is finished in its own pane, and reminded to import at every turn until then", async () => {
 	const { r, tower, m, ledgers, moves } = await setup();

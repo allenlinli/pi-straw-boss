@@ -294,13 +294,15 @@ export interface SlipFacts { app: string; tickets: string[]; branch: string; hea
 
 /** The slips a forwarded text carries: a `car: <app> | tickets: …` that follows the tower's own words starts a block of its own line (`slipLines`). Only a slip that names app, tickets, branch and a 40-hex head is returned, with what its parse refused. */
 export function slipsInText(body: string): SlipFacts[] {
-	const lines = slipLines(body);
-	return slipBlocks(lines).blocks.flatMap((block) => {
-		const parsed = parseSlip(block), f = parsed.fields;
-		if (!f.car || !isName(f.car) || !parsed.tickets.length || !f.branch || !SHA_RE.test(f.head ?? "")) return [];
-		const over = ticketBound(parsed.tickets).join("; "), tickets = over ? parsed.tickets.slice(0, MAX_CAR_TICKETS).map((t) => t.slice(0, MAX_TICKET_CHARS)) : parsed.tickets;
-		return [{ app: f.car, tickets, ...(over ? { over } : {}), branch: f.branch, head: f.head!, ...(f.coordinator ? { coordinator: f.coordinator } : {}), ...(parsed.problems.length ? { problems: parsed.problems } : {}) }];
-	});
+	return slipBlocks(slipLines(body)).blocks.flatMap((block) => slipFacts(block) ?? []);
+}
+
+/** One slip block as the server reads it: undefined unless it names app, tickets, branch and a 40-hex head; what its parse refused, and its bound, are on it. */
+export function slipFacts(block: string): SlipFacts | undefined {
+	const parsed = parseSlip(block), f = parsed.fields;
+	if (!f.car || !isName(f.car) || !parsed.tickets.length || !f.branch || !SHA_RE.test(f.head ?? "")) return undefined;
+	const over = ticketBound(parsed.tickets).join("; "), tickets = over ? parsed.tickets.slice(0, MAX_CAR_TICKETS).map((t) => t.slice(0, MAX_TICKET_CHARS)) : parsed.tickets;
+	return { app: f.car, tickets, ...(over ? { over } : {}), branch: f.branch, head: f.head!, ...(f.coordinator ? { coordinator: f.coordinator } : {}), ...(parsed.problems.length ? { problems: parsed.problems } : {}) };
 }
 
 /** The word for a slip whose `coordinator` is not the session that sent it (§5.5). */

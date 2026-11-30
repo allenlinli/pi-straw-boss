@@ -8,7 +8,7 @@ import { serverCli } from "./server/version.ts";
 import { startOf } from "./startof.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
-import { type Acceptance, acceptanceOf, checkAcceptRef, checkCar, checkEvidence, type EvidenceOptions, parseSlip, slipBlocks } from "./train/accept.ts";
+import { type Acceptance, acceptanceOf, checkAcceptRef, checkCar, checkEvidence, type EvidenceOptions, manifestBlocks, parseSlip, slipBlocks } from "./train/accept.ts";
 import { checkContract, type Contract, type SkillCommand } from "./train/contract.ts";
 import { type AppIntegration, carRepos, readAppIntegration } from "./train/appsconfig.ts";
 import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
@@ -83,7 +83,7 @@ export interface ManifestCheck { config(app: string | undefined): AppIntegration
 const OWED = /^sb: (acceptance evidence lacks |accept: none is allowed only |accept: .* names an evidence file, but it was not read)/;
 
 export function parseManifest(text: string, read: (path: string) => string | undefined, check: ManifestCheck): Manifest {
-	const { header, blocks } = slipBlocks(text), cars: ManifestCar[] = [], leftOut: LeftOut[] = [];
+	const { header, blocks } = manifestBlocks(text), cars: ManifestCar[] = [], leftOut: LeftOut[] = [];
 	const app = /^\s*app:\s*([A-Za-z0-9._-]{1,64})\s*$/m.exec(header)?.[1], config = check.config(app), appAccept = config.ok ? config.accept : [];
 	for (const slip of blocks) {
 		const parsed = parseSlip(slip), ticket = parsed.tickets[0] ?? parsed.fields.branch ?? "unknown", accept = parsed.fields.accept;

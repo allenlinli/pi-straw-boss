@@ -2,9 +2,10 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join, parse } from "node:path";
+import { manifestBlocks } from "../train/accept.ts";
 import { carsDir, trainboardDir } from "../train/board.ts";
 import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/appsconfig.ts";
-import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type Setter, type SlipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
+import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { writePrivate } from "../trainboard.ts";
 
@@ -60,13 +61,14 @@ export const hostOf = (url: string): string | undefined => {
 	return undefined;
 };
 /**
- * What the server reads from the manifest text the tower opens a train on: the base its header names and the heads of its cars. A car is a slip the manifest carries (`slipsInText`, the parse the tower's door and the integrator's guard use:
- * `car: <app>` with tickets, branch and a 40-hex head, one field a line or in one line), whole and within the bound of a car; a `head:` anywhere else (the brief, a slip's review text) names no car (F003). There is no other form.
+ * What the server reads from the manifest text the tower opens a train on: the base its header names and the heads of its cars. A car is a slip block of the manifest as the train and the integrator's manifest call read it
+ * (`manifestBlocks`: a block starts at the start of a line, `car: <app>` with tickets, branch and a 40-hex head, one field a line or in one line), whole and within the bound of a car; a `head:` anywhere else (the brief, a slip quoted inside
+ * a line, a slip's review text) names no car (F003). There is no other form.
  */
 export function openingFacts(request: string): { base?: string; heads: string[] } {
 	const head = request.split(/\r?\n(?=\s*(?:car:|app:[^|\n]*\|\s*(?:car|tickets):))/i)[0] ?? request;
 	const base = /(?:^|\n)[ \t>*-]*["']?base["']?[ \t]*[:=][ \t]*["']?([A-Za-z0-9][A-Za-z0-9._/-]{0,199})/i.exec(head)?.[1];
-	const heads = slipsInText(request).flatMap((slip) => (slip.over || slip.problems?.length ? [] : [slip.head]));
+	const heads = manifestBlocks(request).blocks.flatMap((block) => ((slip) => (slip && !slip.over && !slip.problems?.length ? [slip.head] : []))(slipFacts(block)));
 	return { ...(base ? { base } : {}), heads: [...new Set(heads)].slice(0, 64) };
 }
 

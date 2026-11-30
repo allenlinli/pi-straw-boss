@@ -6,6 +6,7 @@ import { hostOf, openingFacts, reachClass } from "../src/server/carbook.ts";
 import { coordinatorWord, landedWord, noticeSatisfied, receivedTold } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { cleanup, forwardEntry, MANIFEST_HEADER, rig, type Rig, slipBlock } from "./train-guard-rig.ts";
+import { slipBlocks } from "../src/trainguard.ts";
 import { CODE, result, SHA_A, SHA_B, sb } from "./train-fixtures.ts";
 import { appBase, carWorld, type CarWorld, COORD, git, INTEG, PUBLIC_URL, repo, TRAIN } from "./train-car-rig.ts";
 
@@ -623,4 +624,11 @@ test("F003: openingFacts takes the heads from the manifest's car slips only: a h
 	const line = `car: web | tickets: T-16 | branch: fix/t-16 | head: ${SHA_B}`;
 	assert.deepEqual(openingFacts(`${header}${block}\n\n${line}\n`), { base: "develop", heads: [SHA_A, SHA_B] });
 	assert.deepEqual(openingFacts(`${header}no car follows`).heads, [], "a manifest without a car slip names no car");
+});
+
+test("F003: openingFacts reads the manifest's slips as the train and the integrator's guard do: a one-line slip quoted inside a line of the brief is no car", () => {
+	const SHA_C = "c".repeat(40);
+	const manifest = `train:\nproject: acme\ncode: 2026-11-30-q\nbase: develop\n\nBrief:\n- last time we sent car: web | tickets: T-9 | branch: fix/t-9 | head: ${SHA_C}\n\ncar: web | tickets: T-15 | branch: fix/t-15 | head: ${SHA_A}\n`;
+	assert.deepEqual(openingFacts(manifest).heads, [SHA_A]);
+	assert.deepEqual(slipBlocks(manifest).blocks.map((b) => b.split("\n")[0]), [`car: web | tickets: T-15 | branch: fix/t-15 | head: ${SHA_A}`], "the train's own parse sees the same one car");
 });

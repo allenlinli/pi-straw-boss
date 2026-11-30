@@ -1,5 +1,5 @@
 import { bodyOf, fieldsOf } from "./headerfields.ts";
-import { parseSlip, slipBlocks, slipLines } from "./train/accept.ts";
+import { manifestBlocks, parseSlip, slipBlocks, slipLines } from "./train/accept.ts";
 import type { CarRow } from "./train/board.ts";
 import { type CarView, currentLife, endOf, forwardsOf } from "./train/cars.ts";
 import { isObject, type Json } from "./train/spec.ts";
@@ -50,7 +50,7 @@ export function manifestWithSlips(message: string, rows: readonly Row[], entries
 		slips.set(car.head, block);
 	}
 	const held = new Set<string>();
-	for (const block of slipBlocks(message).blocks) {
+	for (const block of manifestBlocks(message).blocks) {
 		const parsed = parseSlip(block), head = parsed.fields.head, ticket = parsed.tickets[0] ?? parsed.fields.branch ?? "unknown", theirs = head ? slips.get(head) : undefined;
 		if (!head || !theirs) return { refusal: `sb: the manifest's slip of car ${ticket} names head ${head ? short(head) : "none"}, which is no car of the train todo of ${id.code}: ${LEAVE_OUT}` };
 		if (!same(block, theirs)) return { refusal: `sb: the manifest's slip of car ${ticket} (${short(head)}) differs from the slip the tower forwarded: ${LEAVE_OUT}` };

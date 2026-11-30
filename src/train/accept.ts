@@ -100,6 +100,12 @@ export function slipBlocks(text: string): { header: string; blocks: string[] } {
 	return { header: header.join("\n"), blocks: blocks.map((b) => b.join("\n")) };
 }
 
+/**
+ * The car slips of a train manifest, as the train (trainguard.ts `parseManifest`), the integrator's manifest call (manifestslips.ts) and the sb server's open (server/carbook.ts `openingFacts`) all read them: blocks that start at the
+ * start of a line (`slipBlocks`), never a slip quoted inside a line of prose. `slipLines` is for a forward alone, whose slip may follow the tower's words on its line.
+ */
+export const manifestBlocks = (text: string): { header: string; blocks: string[] } => slipBlocks(text);
+
 export interface Departs { mode: "next" | "alone" | "with"; with?: string; after?: string; by?: string }
 export type DepartsResult = { ok: true; departs: Departs } | { ok: false; refusal: string };
 

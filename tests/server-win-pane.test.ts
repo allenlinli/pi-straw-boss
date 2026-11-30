@@ -223,7 +223,9 @@ test("RV2-F001: a failed start that is not Herdr's timeout code ends nothing: a 
 	await until(async () => (await outcomeOf(s)) === "crashed", "the run to end", 30_000);
 	assert.deepEqual(world.herdr.closed, [], "nothing of the user's is closed");
 	assert.deepEqual(world.kills, []);
-	assert.equal(starts(), 20, "Herdr's own busy retries, and no second start of the run in a new pane");
+	// The run's own starts: the next run, which the crash's returned event wakes 40 ms later in this world, may start before the end is read here.
+	const run = world.herdr.commands("agent", "start")[0]![2];
+	assert.equal(world.herdr.commands("agent", "start").filter((c) => c[2] === run).length, 20, "Herdr's own busy retries, and no second start of the run in a new pane");
 });
 
 test("RV2-F001: a start that fails with another code than timeout (its message still holds --timeout) is not retried and no pane is renewed", async () => {

@@ -95,7 +95,7 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 	};
 	/** The old session stays: its model hears why at once, in a message that starts a turn. */
 	const stay = (why: string) => {
-		try { pi.sendMessage({ customType: ROTATE_MESSAGE, content: `sb: the rotation did not happen: ${why}. This session stays the tab's main with everything it had; nothing moved. Call boss_rotate again once that is settled.`, display: true }, { triggerTurn: true }); } catch { /* the session is gone already */ }
+		try { pi.sendMessage({ customType: ROTATE_MESSAGE, content: `sb: the rotation did not happen: ${why}. This session stays the tab's main and still owns everything it had (its topic, forks, owed replies, held devices and wait cards). Call boss_rotate again once that is settled.`, display: true }, { triggerTurn: true }); } catch { /* the session is gone already */ }
 	};
 
 	/** `setup` of pi's newSession: the old session is torn down, so only the plain data gathered before is used; every write is its own, and one that fails is named in the first message. */

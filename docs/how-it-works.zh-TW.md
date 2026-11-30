@@ -1076,7 +1076,7 @@ sb 把待辦清單寫在交接檔旁（`handoff.md` → `handoff.todos.json`）�
 
 **新 session。** 它只在 `new` 啟動、且分支上帶著那筆指向前一個 session 檔、這個窗格與這個分頁、十分鐘內寫下的紀錄時，才接下 main 的角色；那時 pi 還沒把任何東西寫到磁碟，所以只有這個行程寫得出它。它以前任的名義認領分頁，分頁頻道的擁有者只在那裡沒有別的 main 活著時才准（空檔中被推上的成員保有分頁，新 session 會收到通知）、用掉這份認領，再傳給自己第一則訊息（`straw-boss-rotate`，會開始一個輪次）：匯入、交接檔、常駐 main 的重新布署說明、要接手的分支工作，以及 sb 沒能交過去的東西。舊 session 提出的等待卡也歸新 session：sb server 會通知提出者輪替後的 session，`boss_wait_ask` 也會替 main 重問它的前任提出的卡。
 
-**失敗時。** pi 結束舊 session 之前，什麼都還沒移動：指令發現的拒絕理由，或被別的擴充套件以 `session_before_switch` 取消的新 session，都讓舊 session 繼續當分頁的 main，它的模型會在一則開始輪次的訊息裡得知原因。pi 的互動模式把建立不了的 session 當成致命錯誤，就像自己打 `/new` 時一樣。
+**失敗時。** pi 結束舊 session 之前，歸屬都還沒變（主題、分支工作、欠下的回覆、持有的裝置與等待卡都仍是它的；交接檔旁的待辦清單檔，以及 sb 補齊的分支移動檔或交接檔可能留著）：指令發現的拒絕理由，或被別的擴充套件以 `session_before_switch` 取消的新 session，都讓舊 session 繼續當分頁的 main，它的模型會在一則開始輪次的訊息裡得知原因。pi 的互動模式把建立不了的 session 當成致命錯誤，就像自己打 `/new` 時一樣。
 
 </details>
 

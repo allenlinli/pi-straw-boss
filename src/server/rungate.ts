@@ -27,7 +27,7 @@ const LOCAL_READS = new Set(["status"]);
 
 const no = (error: string): Verdict => ({ ok: false, error });
 const opOf = (body: unknown) => (typeof body === "object" && body !== null ? (body as { op?: unknown }).op : undefined);
-export function gateRun(request: { cmd: string; workspace?: unknown; body?: unknown }, run: RunInfo): Verdict {
+export function gateRun(request: { cmd: string; workspace?: unknown; body?: unknown; role?: unknown }, run: RunInfo): Verdict {
 	const { cmd } = request;
 	if (OWN_TOKEN.has(cmd)) return { ok: true };
 	if (run.kind === "ally") {
@@ -37,6 +37,8 @@ export function gateRun(request: { cmd: string; workspace?: unknown; body?: unkn
 	if (LOCAL_READS.has(cmd)) return { ok: true };
 	// The head opens no mains and sends no link request (HT-D2): its token reads the status and makes its own run's requests, nothing else.
 	if (run.kind === "head") return no(`the head tower's token may not ask for ${cmd}: it forwards to the towers, which open and close mains`);
+	// A train, an integrator and a worker open only through `run-tool`'s boss_open_main, where the server checks the integrator and its manifest, the slip, or the device's brief (runtools.ts): `open-main` with a role would skip all of it.
+	if (cmd === "open-main" && request.role !== undefined && request.role !== null && request.role !== "") return no("a run token may not open-main with a role: a run opens a train, an integrator or a worker with boss_open_main, whose checks open-main does not make");
 	if (LOCAL_ONLY_OWN_WORKSPACE.has(cmd)) return request.workspace === run.workspace ? { ok: true } : no(`a run token may ${cmd} only for its own workspace (${run.workspace})`);
 	if (cmd === "link") {
 		const op = opOf(request.body);

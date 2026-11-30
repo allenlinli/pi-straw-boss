@@ -195,6 +195,18 @@ test("open-main and close-main with a local token are for the run's own workspac
 	assert.match(String(own.error), /No live session/, "reaches the tower's control channel");
 });
 
+test("a run token opens no train, integrator or worker through open-main: those go through run-tool, where the server checks the integrator and its manifest", async () => {
+	const s = await started();
+	const token = await localToken(s);
+	for (const role of ["train", "integrator", "worker", "TRAIN"]) {
+		const got = await ask(s, { cmd: "open-main", token, workspace: "wA", request: "train:\nproject: acme\ncode: 2026-11-30-q\ncar: web | tickets: T-1 | branch: fix/t-1 | head: " + "a".repeat(40), sender: "s", role });
+		assert.equal(got.ok, false, role);
+		assert.match(String(got.error), /a run token may not open-main with a role/, role);
+	}
+	const plain = await ask(s, { cmd: "open-main", token, workspace: "wA", request: "r", sender: "ghost" });
+	assert.doesNotMatch(String(plain.error), /run token/, "a main with no role still reaches the opener");
+});
+
 test("the server keeps the once-a-minute restart limit itself: a restart that asks to be limited is refused when the last one that counts was less than a minute ago", async () => {
 	const s = await started();
 	updateRecord(world.slot, (r) => ({ ...r, lastRestart: { at: new Date().toISOString(), reason: "earlier", by: "someone" } }));

@@ -376,3 +376,11 @@ test("maxTrains: 3 when nothing says; a whole number from 1 to 32 when apps.json
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("a sender the caller verified by session id is matched by id alone: with that session gone, a session named as the id opens nothing; without the mark the name still resolves", async () => {
+	const decoy = { id: "decoy-1", name: "integ-1" };
+	const open = opener({ sessions: async () => [decoy] } as never);
+	await assert.rejects(open({ role: "train", request: manifest(M), sender: "integ-1", senderId: true }), /No live session has the id "integ-1", so the train could not report back to it/);
+	// The old reading for every other caller: a name stands for its session, and the open goes on past the sender (here to the workspace, which this opener has no way to read).
+	await assert.rejects(opener({ sessions: async () => [decoy] } as never)({ role: "train", request: manifest(M), sender: "integ-1" }), (error: Error) => !/No live session/.test(error.message));
+});

@@ -320,6 +320,9 @@ interface Active {
 	claimMs?: number;
 	/** The run's calls that reached the server (its tools and tower_done): a run none of whose calls did, and whose model call failed, failed outside its work (runinfra.ts). */
 	reached?: number;
+	/** The run's last poll said its model's last call failed (runmode.ts); and the server ended it for idleness (`idleEnd`): such a run that did nothing failed outside its work too (runinfra.ts). */
+	modelFailed?: boolean;
+	idleEnded?: true;
 }
 interface Svc {
 	ref: ServiceRef;
@@ -976,8 +979,10 @@ export function createRuns(o: RunsOptions) {
 		if (a.token) byToken.delete(a.token);
 		byRun.delete(a.rec.id);
 		// A failure outside the run's work (runinfra.ts) returns its events as a Herdr restart does, flagged and not counted, and the service backs off instead of counting a crash. A start in a pane that
-		// never claimed keeps the pane's own rules (a program of the boss's there holds the service: typegate.ts).
-		const cause = (outcome === "crashed" || outcome === "timeout") && (a.headless || a.rec.claimed) ? infraCause({ unclaimed: Boolean(a.headless && !a.rec.claimed), ...(a.reached === undefined ? {} : { reached: a.reached }), modelFailed: a.headless ? o.kids!.modelFailed(a.rec.id) : false, silentMs: now() - a.lastPoll, lostMs: t.lost, loadPerCore: load(), loadLimit: loadLimit() }) : undefined;
+		// never claimed keeps the pane's own rules (a program of the boss's there holds the service: typegate.ts). A run the server ended for idleness is asked too (its model may have failed and left it
+		// idle), unless the boss was in it: a quit of theirs, or the end after they left, is never such a failure.
+		const idleEnd = outcome === "quit" && a.idleEnded === true && !bossWasIn(a);
+		const cause = ((outcome === "crashed" || outcome === "timeout") && (a.headless || a.rec.claimed)) || idleEnd ? infraCause({ unclaimed: Boolean(a.headless && !a.rec.claimed), ...(a.reached === undefined ? {} : { reached: a.reached }), modelFailed: a.modelFailed === true || (a.headless === true && o.kids!.modelFailed(a.rec.id)), silentMs: now() - a.lastPoll, lostMs: t.lost, loadPerCore: load(), loadLimit: loadLimit() }) : undefined;
 		const backoff = cause && nextBackoff(now(), cause, t.backoff, svc.backoff);
 		if (backoff) keepTaken = true;
 		// A call under way keeps the run findable by its id from here, before the first wait (an ally run's pane close): what it settles then is kept (`acted`), not lost between the token and `hold` (MIDRUN-F009).
@@ -1003,7 +1008,7 @@ export function createRuns(o: RunsOptions) {
 		if (failed) {
 			try { addNote(slot, ws, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: `(${outcome === "timeout" ? "timed out" : "crashed"}: ${detail ?? outcome})` }); } catch (cause) { error("run-note", (cause as Error).message); }
 		}
-		if (!failed && svc.backoff) (svc.backoff = undefined, (svc.notices = svc.notices.filter((n) => n.id !== "backoff")));
+		if (!failed && !backoff && svc.backoff) (svc.backoff = undefined, (svc.notices = svc.notices.filter((n) => n.id !== "backoff")));
 		if (!ally) {
 			if (outcome === "done") reportHealth(svc, a.rec.id, "recovered");
 			if (outcome === "done" && svc.recovery) { recoveryOf(svc); svc.crashes = []; }
@@ -1267,6 +1272,7 @@ export function createRuns(o: RunsOptions) {
 					const idle = now() - a.idleSince;
 					if (idle >= t.idleSteer + t.idleEnd) {
 						try { addNote(slot, a.rec.workspace, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: a.rec.conversation ? (a.capped ? "(ended at the 4 h cap)" : "(ended idle)") : "(ended without a note)" }); } catch (cause) { error("run-note", (cause as Error).message); }
+						a.idleEnded = true;
 						terminate(a, "quit");
 					} else if (idle >= t.idleSteer && !a.steeredIdle) {
 						a.steeredIdle = true;
@@ -1456,6 +1462,7 @@ export function createRuns(o: RunsOptions) {
 		if (!a || a.ended) return unknown;
 		a.lastPoll = now();
 		a.polled = true;
+		a.modelFailed = req.modelFailed === true;
 		settlePointer(a);
 		// The run is up and asking: what its brief showed as expired is shown (a run that never gets here shows it again to the next).
 		// Marking them shown moves the memory, which is the brief's own doing: the run has that brief already.

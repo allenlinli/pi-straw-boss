@@ -3,7 +3,8 @@
 // waits a growing while before the next run, and the crash rules (three in ten minutes hold the service, two park an event) count only runs that began their work and then failed.
 
 /** `unclaimed`: the run's pi never claimed it (its hello or claim timed out, or it did not start in time). `busy`: the server heard no poll of the run for its lost time while the computer was over its
- * load limit, so the run could not reach a server that answered late. `model`: no call of the run reached the server and its last model call ended in an error (a provider that failed; a run that only ran long counts). */
+ * load limit, so the run could not reach a server that answered late. `model`: no call of the run reached the server and its last model call ended in an error, whether its pi then exited, ran to the cap or
+ * idled until the server ended it (a provider that failed; a run that only ran long counts). */
 export type InfraCause = "unclaimed" | "busy" | "model";
 /** Failures of this kind in a row that cost nothing; the next one counts as a crash, so a start that always fails cannot loop for ever. */
 export const INFRA_FREE = 5;

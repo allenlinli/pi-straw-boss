@@ -176,3 +176,55 @@ test("the backoff holds the next wake until its time; a run that ends well clear
 	await until(() => readRun(world.slot, "wA", id)?.outcome === "done", "done");
 	assert.equal(status().notices.some((n) => n.id === "backoff"), false, "the notice goes with the backoff");
 });
+
+// --- a model that failed and a run that only idled after it (review F001) ----------------------------------------------------------------------------------------------
+
+/** A run that took an intercom event, whose model call then failed, and that kept polling idle until the server ended it for idleness; `pane` runs report the failure on their poll (runmode.ts). */
+const idleAfterFailure = async (how: "headless" | "pane", boss = false) => {
+	world.setFlag(true, undefined, how === "headless");
+	world.runTimers = { backoff: 20, idleSteer: 60, idleEnd: 60, bossAway: 60 };
+	const s = await world.start();
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false });
+	await until(() => world.client("sb-tower-wa"), "the tower identity");
+	world.client("sb-tower-wa")!.incoming(from, { id: "m1", content: { text: "one" } });
+	let token: string, run: string, gone: () => void;
+	if (how === "headless") {
+		const k = await kid(1);
+		(token = await claim(s, k)), (run = k.run), (gone = () => k.exit(0));
+	} else {
+		await until(() => world.pis.size === 1, "the run to start");
+		run = [...world.pis.keys()][0]!;
+		const pi = world.pis.get(run)!;
+		await until(() => readRun(world.slot, "wA", run)?.pid, "the run's pid");
+		token = String((await ask(s, { cmd: "claim", runId: run, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })).token);
+		gone = () => world.live.delete(pi.pid);
+	}
+	const id = await take(s, token);
+	if (boss) assert.equal((await ask(s, { cmd: "run-boss", token })).ok, true, "the boss types in the run");
+	if (how === "headless") [...world.kids.values()][0]!.say({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "529 overloaded" } });
+	for (let i = 0; i < 200; i++) {
+		const got = await ask(s, { cmd: "run-poll", token, idle: true, ...(how === "pane" ? { modelFailed: true } : {}) });
+		if ((got.command as { type?: string } | undefined)?.type === "quit") break;
+		await sleep(20);
+	}
+	gone();
+	await until(() => readRun(world.slot, "wA", run)?.endedAt, "the run's end");
+	return { id, run };
+};
+
+for (const how of ["headless", "pane"] as const) {
+	test(`F001 (${how}): a run whose model failed and that only idled after it is ended idle without a count: its event goes back uncounted and the tower backs off`, async () => {
+		const { id, run } = await idleAfterFailure(how);
+		assert.equal(readRun(world.slot, "wA", run)?.outcome, "quit");
+		assert.equal(status().crashes, undefined);
+		assert.deepEqual(readQueue(world.slot, "wA").map((e) => [e.id, e.flag, e.crashes]), [[id, "crash", undefined]], "back for the next run, its count untouched");
+		assert.match(log(), new RegExp(`run-backoff .*run=${run} cause=model n=1`));
+	});
+}
+
+test("F001: a run the boss was in is never a failure outside its work: their leaving and the idle end after it keep the quit's own rules", async () => {
+	const { run } = await idleAfterFailure("pane", true);
+	assert.equal(readRun(world.slot, "wA", run)?.outcome, "quit");
+	assert.doesNotMatch(log(), /run-backoff/);
+});

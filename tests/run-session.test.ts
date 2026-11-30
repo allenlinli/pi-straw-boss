@@ -1016,3 +1016,20 @@ test("tower_done in a turn with other tool calls is refused in the run, before t
 	assert.deepEqual(srv.requests.filter((q) => q.cmd === "run-done").map((q) => q.note), ["the forward failed: asked the door"], "the server heard only the tower_done made alone");
 	assert.equal(r.shutdowns.length, 1);
 });
+
+// Review F001: a pane run's model call that failed is the server's to know (it has no stream of the pi in a pane): the run's polls say so until a message of the model ends well.
+test("a run's polls say its model's last call failed, and stop saying so once a message ends well", async () => {
+	const srv = server();
+	srv.push("e1", "go");
+	const r = await rig(srv);
+	r.faux.setResponses([fauxAssistantMessage([], { stopReason: "error", errorMessage: "529 overloaded" })]);
+	await until(() => srv.taken.length === 1, "the event taken");
+	await until(() => srv.requests.some((q) => q.cmd === "run-poll" && q.modelFailed === true), "a poll that says the model failed");
+	srv.push("e2", "again");
+	r.faux.setResponses([fauxAssistantMessage("fine"), fauxAssistantMessage("fine")]); // pi's own retry of the failed call, then the next event's turn
+	await until(() => srv.taken.length === 2, "the next event taken");
+	await until(() => srv.requests.slice(srv.requests.findLastIndex((q) => q.cmd === "run-taken")).some((q) => q.cmd === "run-poll" && q.idle === true), "the turn of the next event over");
+	const after = srv.requests.length;
+	await polls(srv, 3);
+	assert.ok(srv.requests.slice(after).filter((q) => q.cmd === "run-poll").every((q) => q.modelFailed === undefined), "a message that ended well clears it");
+});

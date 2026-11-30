@@ -121,8 +121,8 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	let timer: ReturnType<typeof setInterval> | undefined, polling = false, ending = false, closing = false;
 	// The turn a message was sent for has not begun, or one is under way: the run is not idle for the server until it settles.
 	let inTurn = false, triggered: number | undefined, outOfReach: number | undefined;
-	// The tool call ids of the model's last message: a tower_done among others is refused (ALONE).
-	let batch: string[] = [];
+	// The tool call ids of the model's last message: a tower_done among others is refused (ALONE). Whether it ended in an error: the polls say so, for the server reads no stream of a pi in a pane (runinfra.ts).
+	let batch: string[] = [], modelFailed = false;
 	// The server's event a sent message is for, and the one that started the turn under way: only an event's own message starts a turn that carries it (a steer, the boss's typing, or a notice does not).
 	let startedBy: string | undefined, turnStarter: string | undefined;
 	// The line the boss typed at this pane, the way an event starts a turn: set at the idle `input`, moved at `agent_start`, cleared at `agent_settled`, and numbered per run, so the server counts each typed line once (auto mode, §2).
@@ -440,7 +440,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		if (flushQuit()) return;
 		polling = true;
 		try {
-			const answer = await ask({ cmd: "run-poll", token: claim.token, idle: idle() });
+			const answer = await ask({ cmd: "run-poll", token: claim.token, idle: idle(), ...(modelFailed ? { modelFailed: true } : {}) });
 			if (!answer.ok) {
 				// A restarted server has no tokens: the run claims again with its run id and the server, which kept the run, answers (or refuses and the run leaves).
 				if (answer.error === "unknown_token") return await reclaim();
@@ -516,7 +516,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	});
 	pi.on("agent_start", () => void ((inTurn = true), (triggered = undefined), (turnStarter = startedBy), (startedBy = undefined), (turnTyped = startedTyped), (startedTyped = undefined)));
 	pi.on("agent_settled", () => void ((inTurn = false), (bossTurn = false), (turnStarter = undefined), (turnTyped = undefined), flushQuit()));
-	pi.on("message_end", (event) => void (mode === "run" && event.message.role === "assistant" && (batch = event.message.content.flatMap((c) => (c.type === "toolCall" ? [c.id] : [])))));
+	pi.on("message_end", (event) => void (mode === "run" && event.message.role === "assistant" && ((modelFailed = event.message.stopReason === "error"), (batch = event.message.content.flatMap((c) => (c.type === "toolCall" ? [c.id] : []))))));
 	pi.on("tool_call", (event, context) => {
 		if (mode !== "run") return;
 		if (event.toolName === "intercom") return { block: true, reason: BLOCKED };

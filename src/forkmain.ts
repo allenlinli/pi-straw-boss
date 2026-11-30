@@ -105,6 +105,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		if (f.step === "imported") return { text: `Fork ${short(to)} is done: main ${to} holds the todos as ${(f.imported?.ids ?? []).map((m) => `#${m.to}`).join(", ")}.`, details: f };
 		forkMark(kit, f, "fork", () => ({ owed: f.replies.map((r) => r.id) })); // a stop after the move and before this mark left them owed here (fork-review-F003)
 		const lost = !f.movePath || !existsSync(f.movePath);
+		if (lost && !tombs.length) throw new Error(`Fork ${short(to)}: its move file is gone, and this list holds none of its tombstones to rebuild it from (they stayed with session ${f.origin ?? f.source.id}); nothing changed`);
 		if (lost) {
 			const out = await move(ctx, ids, to, false); // the ledger rebuilds the file from its tombstones, with no second move
 			if ("refusal" in out) throw new Error(`Fork ${short(to)}: its move file could not be rebuilt (${clean(out.refusal, 300)}); nothing changed`);
@@ -125,6 +126,10 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 	return {
+		/** Hands this main's forks that are still open to its successor (boss_handover; the boss, 2026-11-30: 「讓接班的 main 接管」): each record names the successor as its source, and keeps where the todos moved from. */
+		inherit(to: string) {
+			for (const f of readForks(dir, cfg.now())) if (f.source.id === me() && f.step !== "imported") advanceFork(dir, f.id, f.step, { source: { ...f.source, id: to }, origin: f.origin ?? f.source.id });
+		},
 		addTool() {
 			if (registered) return;
 			registered = true;
@@ -135,9 +140,15 @@ export function createForks(kit: Kit, d: ForkDeps) {
 					const nested = ctx as unknown as Nested & { cwd?: string };
 					if (typeof nested?.executeTool !== "function") throw new Error("This pi cannot run a tool from a tool (ctx.executeTool), which boss_fork needs to move the todos");
 					const cwd = nested.cwd ?? cfg.cwd(), now = cfg.now(), entries = s.branch(), list = ledgerList(entries);
-					if (!list) throw new Error("boss_fork moves todos with pi-todo-ledger (0.12.0 or later), and this session's list is not one (rpiv-todo, or no list yet)");
 					const ids = [...new Set(params.ids)];
 					if (!ids.length || ids.length > FORK_IDS || ids.length !== params.ids.length || ids.some((n) => !Number.isSafeInteger(n) || n < 1)) throw new Error(`ids is a list of 1 to ${FORK_IDS} distinct todo ids`);
+					// A fork this main took over from the main it succeeded: its list holds none of the todos (a handover exports no deleted task), so the record is the proof.
+					const taken = readForks(dir, now).find((f) => f.source.id === me() && f.origin !== undefined && f.ids.join() === [...ids].sort((a, b) => a - b).join() && stepAt(f.step) >= stepAt("moved"));
+					if (taken && !list?.tasks.some((t) => ids.includes(t.id as number))) {
+						const { text, details } = await resume(nested, taken, ids, []);
+						return { content: [{ type: "text" as const, text }], details };
+					}
+					if (!list) throw new Error("boss_fork moves todos with pi-todo-ledger (0.12.0 or later), and this session's list is not one (rpiv-todo, or no list yet)");
 					const batch = ids.map((id) => list.tasks.find((t) => t.id === id));
 					const missing = ids.filter((_, i) => !batch[i]);
 					if (missing.length) throw new Error(`${missing.map((n) => `#${n}`).join(", ")} ${missing.length === 1 ? "is" : "are"} not in your list`);

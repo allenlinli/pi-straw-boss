@@ -43,7 +43,7 @@ export function registerForkImport(kit: Kit, d: { callTower: Reach["callTower"] 
 	});
 	/** The import seen: the record says so with each old and new id, the move file goes, the replies that moved are owed here, and the tower gets the milestone. */
 	async function imported(f: Fork, tasks: readonly unknown[]): Promise<void> {
-		const ids = tasks.flatMap((t) => (isObject(t) && isObject(t.origin) && t.origin.session === f.source.id && f.ids.includes(t.origin.id as number) && t.status !== "deleted" ? [{ from: t.origin.id as number, to: t.id as number }] : [])).sort((a, b) => a.from - b.from);
+		const ids = tasks.flatMap((t) => (isObject(t) && isObject(t.origin) && t.origin.session === (f.origin ?? f.source.id) && f.ids.includes(t.origin.id as number) && t.status !== "deleted" ? [{ from: t.origin.id as number, to: t.id as number }] : [])).sort((a, b) => a.from - b.from);
 		if (!ids.length) return;
 		// The replies are this main's before the import counts (fork-review-F003): a stop between the two finds the import in receivedMoves and the mark already on the branch.
 		if (f.replies.length) forkMark(kit, f, "received", () => ({ owes: f.replies }));

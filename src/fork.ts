@@ -19,6 +19,8 @@ export interface Fork {
 	/** The reserved session id of the new main, which names the record. */
 	id: string;
 	source: { id: string; name: string; workspace: string; cwd: string };
+	/** The session the todos moved from (the ledger's `origin.session`), once `source` names a successor that took the fork over (boss_handover). */
+	origin?: string;
 	ids: number[];
 	tasks: { id: number; uid?: string; subject: string }[];
 	topic: Pick<Topic, "name" | "scope" | "repos">;

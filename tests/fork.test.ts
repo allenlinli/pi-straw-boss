@@ -355,6 +355,29 @@ test("a derived topic keeps every repository the moved todos work in, is checked
 	assert.equal(record(id).step, "opened");
 });
 
+test("a main that hands over gives its forks to its successor (the boss, 2026-11-30: 「讓接班的 main 接管」): the record names the successor, which picks the fork up and is the sender its main opens for", async () => {
+	const { tower, m } = await setup();
+	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })).details as { id: string }).id;
+	const handoff = join(mkdtempSync(join(tmpdir(), "sb-fork-handover-")), "handoff.md");
+	writeFileSync(handoff, "# Handoff\n- the fork waits for its main\n");
+	const handed = await m.tool("boss_handover", { handoff, reason: "rotate" });
+	await world.quiet();
+	const next = (handed.details as { main: string }).main, successor = world.agents.find((a) => a.id === next)!;
+	assert.equal((record(id).source as { id: string }).id, next, "the fork is the successor's now");
+	await assert.rejects(tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) }), new RegExp(`belongs to main .* \\(session ${next}\\)`));
+	await assert.rejects(m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" }), new RegExp(`fork ${id.slice(0, 8)} belongs to main .* \\(session ${next}\\)`), "the old main picks it up no more");
+	// Its list holds none of the moved todos' tombstones (a handover exports no deleted task): the record is the proof.
+	const picked = await successor.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
+	assert.match(textOf(picked), new RegExp(`^Picked up fork ${id.slice(0, 8)}: the tower has not opened its main yet; asked the tower again`));
+	const again = request("tower-wA").at(-1)!;
+	assert.match(bare(again), new RegExp(`"sender":"${next}"`));
+	await tower.tool("boss_open_main", { fork: id, sender: next, request: bare(again) });
+	const target = world.agents.find((a) => a.id === id)!;
+	assert.equal((await target.call("todo", { action: "import", path: record(id).movePath!, append: true })).isError, false);
+	await world.quiet();
+	assert.deepEqual(record(id).imported!.ids, [{ from: 2, to: 1 }, { from: 3, to: 2 }], "the todos still came from main-1's list");
+});
+
 test("an integrator, a tower, a train, a member and a device's worker cannot fork", async () => {
 	const { tower } = await setup({ name: "integ acme" });
 	const integ = world.agents.find((a) => a.id === "main-1")!;

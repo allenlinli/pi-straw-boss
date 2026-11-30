@@ -18,6 +18,7 @@ export const DEAD_MS = 24 * 3600_000;
 export const STALE_MS = 2 * 3600_000;
 
 export interface BoardItem { t: string; done: boolean; ticket?: string }
+export const withoutTickets = (items: readonly BoardItem[]) => items.map(({ t, done }) => ({ t, done }));
 /** What a main writes. */
 export interface BoardText { now: string; items: BoardItem[] }
 /** Who wrote an entry: the main's `board_set`, or the auto-fill from its todo list (boardfill.ts). Local only: it is in the file, and never on the wire to allies. */
@@ -157,7 +158,7 @@ export function purge(dir: string, live: ReadonlySet<string>, now: number): void
  * (`<name> (3/5)`), never a task's text and no items.
  */
 export function forAllies(e: { now: string; items: BoardItem[]; src: Src; count?: Count | undefined; who?: string | undefined }, shareTickets = false): BoardText {
-	if (e.src !== "todo") return { now: e.now, items: shareTickets ? e.items : e.items.map(({ t, done }) => ({ t, done })) };
+	if (e.src !== "todo") return { now: e.now, items: shareTickets ? e.items : withoutTickets(e.items) };
 	const tail = e.count ? `(${e.count.done}/${e.count.total})` : "", who = clean(e.who, BOARD.now - tail.length - 1);
 	return { now: [who, tail].filter(Boolean).join(" "), items: [] };
 }

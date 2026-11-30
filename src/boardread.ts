@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import { allyLabel } from "./boardauto.ts";
-import { clean, forAllies, joinLocal, type LiveMain, purge, readEntries } from "./board.ts";
+import { clean, forAllies, joinLocal, type LiveMain, purge, readEntries, withoutTickets } from "./board.ts";
 import { capDir, capSection, readDevice, rowCap } from "./capacity.ts";
 import { holdSections } from "./hold.ts";
 import { commanding, sessionMark, subagentsOfAll } from "./netdata.ts";
@@ -67,7 +67,11 @@ export async function readBoard(o: BoardReadInput): Promise<Record<string, unkno
 	if (o.scope !== "local" || o.device !== undefined) {
 		// Senders of several teams get no ally rows and no waits (below), the same rule as for the local part.
 		const boards = scope && scope.teams.length > 1 ? [] : await o.link.boards({ ...(scope ? { teams: scope.teams } : {}), ...(o.device !== undefined ? { device: o.device } : {}) });
-		if (boards) out.remote = boards.map(({ teamId: _teamId, ...row }) => row);
+		if (boards) out.remote = boards.map(({ teamId: _teamId, ...row }) => {
+			// The ally may publish tickets under status even when this reader's team receives only presence.
+			if (scope && scope.shareTickets !== true) return { ...row, entries: row.entries.map((e) => ({ ...e, items: withoutTickets(e.items) })) };
+			return row;
+		});
 	}
 	return ((w) => (w?.length ? { ...out, waits: w } : out))(o.device === undefined && !(scope && scope.teams.length > 1) ? await o.waits?.() : undefined);
 }

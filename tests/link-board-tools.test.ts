@@ -113,11 +113,12 @@ test("in a remote turn board_read and tower_list show only what the senders alre
 	const tower2 = b.c.world.tower("tower-b2", "wB:t7", "wB:p7", false, b.c.deps);
 	b.c.world.herdr.pane("wB:p7").cwd = b.other;
 	await tower2.start();
-	await a.agents[0]!.tool("board_set", { now: "alice's work" });
+	const allyItem = { t: "write docs", done: true, ticket: "docs#42" };
+	await a.agents[0]!.tool("board_set", { now: "alice's work", items: [allyItem] });
 	const item = { t: "fix login", done: false, ticket: "MP-123" };
 	await b.agents[0]!.tool("board_set", { now: "inside work", items: [item] });
 	await b.agents[1]!.tool("board_set", { now: "outside work" });
-	await until(async () => (await read(b.c.tower)).remote?.[0]?.entries?.some((e) => e.now === "alice's work"), "A's board at B");
+	await until(async () => JSON.stringify((await read(b.c.tower)).remote?.[0]?.entries ?? []).includes(allyItem.ticket), "A's status board with its ticket at B");
 	// A local turn sees everything.
 	const local = await read(b.c.tower);
 	assert.deepEqual(local.local.map((r) => r.main).sort(), ["inside main", "outside main"]);
@@ -130,14 +131,18 @@ test("in a remote turn board_read and tower_list show only what the senders alre
 	assert.deepEqual(scoped.local.map((r) => r.main), ["inside main"], "no local entry outside the bound project");
 	assert.equal(scoped.remote!.length, 1);
 	assert.deepEqual(scoped.local[0]!.items, [item]);
+	assert.deepEqual(scoped.remote![0]!.entries![0]!.items, [allyItem]);
 	const file = join(b.c.world.stateDir, "config.json"), config = JSON.parse(readFileSync(file, "utf8"));
 	config.link.teams[remoteMessage(alice).details.team].share = "presence";
 	writeFileSync(file, JSON.stringify(config));
-	assert.deepEqual((await read(b.c.tower)).local[0]!.items, [{ t: item.t, done: item.done }], "a remote turn cannot read the local ticket under presence");
+	const presence = await read(b.c.tower);
+	assert.deepEqual(presence.local[0]!.items, [{ t: item.t, done: item.done }], "a remote turn cannot read the local ticket under presence");
+	assert.deepEqual(presence.remote![0]!.entries![0]!.items, [{ t: allyItem.t, done: allyItem.done }], "B shares presence: A's status board must not forward its ticket");
 	assert.deepEqual((await listOf()).towers.map((t) => t.workspace.label), ["Alpha"], "no workspace outside the bound project");
 	const scopedList = JSON.parse(text(await b.c.tower.tool("tower_list"))) as { towers: { tabs: { main: string | null }[]; sessions: { name: string }[] }[] };
 	assert.deepEqual(scopedList.towers.flatMap((t) => t.tabs.map((x) => x.main)), ["inside main"], "a tab whose main runs outside the project is not listed");
 	await b.c.tower.fire("agent_settled", { aborted: false });
+	assert.deepEqual((await read(b.c.tower, { device: "alice-mac" })).remote![0]!.entries![0]!.items, [allyItem], "a local read still sees A's original board");
 	assert.deepEqual((await read(b.c.tower)).local.map((r) => r.main).sort(), ["inside main", "outside main"], "the next run is local again");
 	writeEntry(join(b.c.world.stateDir, "board"), "left", { now: "ended", items: [] }, Date.now());
 	await b.c.tower.fire("message_start", { message: remoteMessage(alice) });

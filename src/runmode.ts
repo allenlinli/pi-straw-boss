@@ -8,7 +8,7 @@ import { panes, type Place, TOWER_LABEL, tabs, workspaces } from "./herdr.ts";
 import { createHereMark } from "./heremark.ts";
 import { every } from "./lanface.ts";
 import { localeOf } from "./locale.ts";
-import { runWaitCommand } from "./waitcmd.ts";
+import { runWaitCommand, waitUi } from "./waitcmd.ts";
 import { registerWaitAsk } from "./waitask.ts";
 import type { DigestRow } from "./server/waitlist.ts";
 import { waitBlock, waitHint } from "./towerprompt/waitblock.ts";
@@ -281,7 +281,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	async function waits(args: string, context: ExtensionContext): Promise<void> {
 		if (mode !== "run" || !claim || claim.kind === "ally") return tell("An ally run takes no /boss command: the boss is not its sender, and it ends with its message.", "warning");
 		await runWaitCommand(args, {
-			lang: localeOf(env, guiDir), interactive: context.hasUI, own: claim.workspace, tell, ui: context.ui, here: bossHere, now: cfg.now, workspaces: () => workspaces(cfg.run), tabs: (workspace) => tabs(cfg.run, workspace),
+			lang: localeOf(env, guiDir), interactive: context.hasUI, own: claim.workspace, tell, ui: waitUi(pi, context), here: bossHere, now: cfg.now, workspaces: () => workspaces(cfg.run), tabs: (workspace) => tabs(cfg.run, workspace),
 			ask: paneAsk,
 			memory: async (workspace, json) => {
 				const r = await ask({ cmd: "tower-memory", workspace, json, via: "run-pane" });

@@ -19,6 +19,7 @@ import { serverSource } from "../src/towerprompt/serversource.ts";
 import { askRefused, lateNotice, pressRequest } from "../src/server/waitpress.ts";
 import { PARENT_ONLY } from "../src/tools.ts";
 import { createWaitAsk, type Scope, WAIT_ASK, type WaitAskDeps, waitAskParameters } from "../src/waitask.ts";
+import type { WaitUi } from "../src/waitcmd.ts";
 import { settle, World } from "./fakes.ts";
 import { type Answer, rig as makeRig, type Request, scratchRoot } from "./run-rig.ts";
 import { type Running, until } from "./server-world.ts";
@@ -60,7 +61,7 @@ function harness(over: { scope?: Scope; lang?: "en" | "zh-TW"; hasUI?: boolean; 
 		return step;
 	};
 	const record = (kind: Dialog["kind"], title: string, options: string[] | undefined, opts: { signal?: AbortSignal } | undefined) => ({ kind, title, ...(options ? { options } : {}), opts, boss: underBoss(), here: hereOpen }) as Dialog;
-	const ui = {
+	const ui: WaitUi = {
 		select: async (title: string, options: string[], opts?: { signal?: AbortSignal }) => (dialogs.push(record("select", title, options, opts)), (await answer(dialogs.at(-1)!)) as string | undefined),
 		input: async (title: string, _ph?: string, opts?: { signal?: AbortSignal }) => (dialogs.push(record("input", title, undefined, opts)), (await answer(dialogs.at(-1)!)) as string | undefined),
 		confirm: async (title: string, _msg: string, opts?: { signal?: AbortSignal }) => (dialogs.push(record("confirm", title, undefined, opts)), (await answer(dialogs.at(-1)!)) === true),
@@ -84,7 +85,7 @@ function harness(over: { scope?: Scope; lang?: "en" | "zh-TW"; hasUI?: boolean; 
 	const tool = createWaitAsk(deps);
 	const plant = (key: string, e: Partial<Entry> & { id: string }) => updateMemory(slot, key, NOW, (m) => void m.entries.push({ kind: "wait", text: String(e.card?.do ?? "a wait"), by: "run", via: "run", at: iso(NOW - 12 * 60_000), run: "r1", for: "boss", state: "open", ...e } as Entry));
 	return {
-		slot, told, dialogs, sent, asked, events, notices, plant, press, stops: () => stops,
+		slot, told, dialogs, sent, asked, events, notices, plant, press, ui, stops: () => stops,
 		setAuto: (on: boolean) => void (auto = on), advance: (ms: number) => void (clock += ms),
 		/** The look of the dialog that is open now (the watch's timer, fired by the test). */
 		look: async () => { ticks.at(-1)!(); await settle(); },
@@ -165,6 +166,26 @@ test("the result says per card what the boss did: an option, done, a skip with i
 	const none = harness();
 	assert.equal(await none.text({}), "No open wait card in your scope.");
 	assert.equal(none.dialogs.length, 0);
+});
+
+test("boss_wait_ask: a local tab switch presses neither card; starting auto before the next poll discards the questionnaire answer", async () => {
+	const h = harness(); for (const id of ["W1", "W2"]) h.plant("wA", { id, card: card() as never });
+	let n = 0;
+	h.ui.question = async (q, opts) => {
+		assert.ok(underBoss()); assert.ok(opts.signal); assert.equal(h.sent.length, 0);
+		if (++n === 1) { assert.match(q.question, /W2/); return { kind: "tab", at: 1 }; }
+		assert.match(q.question, /W1/); h.setAuto(true); return { kind: "option", answer: "I'm done" };
+	};
+	const result = await h.text({}); assert.equal(n, 2); assert.equal(h.sent.length, 0); assert.match(result, /W2: left unanswered \(auto mode started\)/);
+});
+
+test("boss_wait_ask: a stale questionnaire is aborted and a late answer is ignored", async () => {
+	const h = harness(); h.plant("wA", { id: "W1", card: card() as never });
+	let signal: AbortSignal | undefined;
+	h.ui.question = async (_q, opts) => { signal = opts.signal!; await new Promise<void>(r => signal!.addEventListener("abort", () => r(), { once: true })); return { kind: "option", answer: "I'm done" }; };
+	const result = h.text({}); await until(() => !!signal, "the questionnaire");
+	await h.press("wA", { id: "W1", act: "done" }, "gui"); await h.look();
+	assert.match(await result, /answered elsewhere first/); assert.equal(h.sent.length, 0);
 });
 
 test("the scope: a main is shown only the cards it raised, a tower run its tower's, the head's run any; an id outside the scope or pressed already is said and not drawn", async () => {

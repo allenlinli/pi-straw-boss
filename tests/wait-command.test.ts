@@ -165,6 +165,52 @@ test("the acts follow the card's kind and state; a card already pressed keeps on
 	assert.deepEqual((await acts({ id: "W1", card: card() as never }, { lang: "zh-TW" })), ["我做完了", "略過", "回覆塔台", "切到 mp3946-print 的分頁", "返回"]);
 });
 
+test("the questionnaire shows the recorded card and maps the selected choice to its press", async () => {
+	const h = harness();
+	h.plant("wA", { id: "W1", card: card({ ...CHOICE, command: "make check" }) as never });
+	let opened = 0;
+	h.deps.ui.question = async (q) => {
+		opened++;
+		assert.equal(underBoss(), true);
+		assert.match(q.question, /What happened: The key expired\./);
+		assert.match(q.question, /What you do: Deploy the build now\?/);
+		assert.match(q.question, /Where: https:\/\/login.example\/admin/);
+		assert.match(q.question, /Run:\n  make check/);
+		assert.deepEqual(q.options.slice(0, 2), [{ label: "1) Deploy", description: "The main deploys." }, { label: "2) Hold", description: "The main waits." }]);
+		return { kind: "option", answer: "2) Hold" };
+	};
+	await h.run("");
+	assert.equal(opened, 1, "the terminal questionnaire opened");
+	assert.deepEqual(h.sent, [{ workspace: "wA", op: "press", id: "W1", act: "choose", option: 1 }]);
+	assert.equal(h.dialogs.length, 0, "no relayed or legacy dialog");
+});
+
+test("switch questionnaire tabs across towers sharing W1; skip requires a local confirmation after the typed reason", async () => {
+	const h = harness();
+	for (const ws of ["wA", "wB"]) h.plant(ws, { id: "W1", card: card() as never });
+	let n = 0;
+	h.deps.ui.question = async (q) => {
+		switch (++n) {
+			case 1: assert.deepEqual(q.tabs, { labels: ["W1 · Alpha", "W1 · Beta"], at: 0 }); return { kind: "tab", at: 1 };
+			case 2: assert.match(q.question, /Beta/); return { kind: "option", answer: "Skip" };
+			case 3: assert.equal(q.editing, true); return { kind: "text", answer: "not yet" };
+			case 4: assert.equal(q.confirm, true); assert.match(q.question, /not yet/); assert.equal(h.sent.length, 0); return { kind: "option", answer: "Skip" };
+			default: return undefined;
+		}
+	};
+	await h.run("");
+	assert.equal(n, 5); assert.deepEqual(h.sent, [{ workspace: "wB", op: "press", id: "W1", act: "decline", reason: "not yet" }]);
+});
+
+test("questionnaire free text is a reply even when it matches a button; a secret never offers a value field", async () => {
+	const h = harness(); h.plant("wA", { id: "W1", card: card() as never });
+	h.deps.ui.question = async () => ({ kind: "text", answer: "I'm done" }); await h.run("");
+	assert.deepEqual(h.sent, []); assert.equal(h.asked.at(-1)!.text, "I'm done");
+	const s = harness({ auto: true }); s.plant("wA", { id: "W1", card: card(SECRET) as never });
+	s.deps.ui.question = async (q) => { assert.equal(q.text, undefined); assert.ok(!q.options.some(o => /Start entering/.test(o.label))); return undefined; };
+	await s.run(""); assert.deepEqual(s.sent, []); assert.deepEqual(s.told, []);
+});
+
 test("done presses the card with one request as /boss memory does, says who was told, and ends there for a single card", async () => {
 	const h = harness();
 	h.plant("wA", { id: "W1", card: card() as never });

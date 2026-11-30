@@ -8,7 +8,7 @@ import type { Ask } from "./host.ts";
 import { every } from "./lanface.ts";
 import { type Locale as Lang, localeOf } from "./locale.ts";
 import type { Kit } from "./state.ts";
-import { card, type CardEnd, keyOf, read, type WaitUi } from "./waitcmd.ts";
+import { card, type CardEnd, keyOf, read, tabsOf, waitUi, type WaitUi } from "./waitcmd.ts";
 import { type Listed, pending, pressedWord } from "./waitview.ts";
 
 // `boss_wait_ask` (docs/specs/2026-11-16-wait-cards-flow.md, C): an agent has sb put open wait cards in front of the boss again, in the terminal, one after another. The agent names cards and nothing else: each dialog is the
@@ -97,16 +97,25 @@ export function createWaitAsk(d: WaitAskDeps) {
 		};
 		const cleared: { workspace: string; id: string }[] = [];
 		/** One card's dialog, with the look at the list beside it: how it ended as the result's line, and why the round ends there, if it does. */
-		const show = async (row: Row, more: boolean): Promise<{ line: string; stop?: string }> => {
+		const firstShown = new Map<string, number>();
+		const show = async (row: Row, remaining: Row[], at: number): Promise<{ line: string; stop?: string } | { tab: number }> => {
 			const ac = new AbortController(), id = name(row), key = keyOf(row);
 			let cut: { line: string; stop?: string } | undefined, looking = false, opened = d.now(), selecting = false;
-			const began = d.now();
+			const began = firstShown.get(key) ?? d.now(); firstShown.set(key, began);
 			// The 60 s quiet end is the option select's alone (its age restarts when it reopens); a reason, a reply, and the confirm are the boss typing or reading, bounded by `CAP_MS` per card.
 			const shown: WaitUi = { select: (...a) => ((selecting = true), (opened = d.now()), ctx.ui.select(...a)), input: (...a) => ((selecting = false), ctx.ui.input(...a)), confirm: (...a) => ((selecting = false), ctx.ui.confirm(...a)) };
+			const question = ctx.ui.question;
+			if (question) shown.question = async (q, opts) => {
+				if (d.auto.on()) return autoStarted(), undefined;
+				const activity = (editing: boolean) => { selecting = !editing && !q.confirm; opened = d.now(); };
+				activity(!!q.editing); const answer = await question(q, { ...opts, activity });
+				return d.auto.on() ? (autoStarted(), undefined) : answer;
+			};
 			const end = (why: { line: string; stop?: string }) => void (cut ??= why, ac.abort());
 			const stopped = () => end({ line: `${id}: not answered (the turn was stopped).`, stop: "the turn was stopped" });
+			const autoStarted = () => end({ line: `${id}: ${cancelledText(d.auto.since?.(), WAIT_ASK, kind())}`, stop: "auto mode started" });
 			const look = async () => {
-				if (d.auto.on()) return end({ line: `${id}: ${cancelledText(d.auto.since?.(), WAIT_ASK, kind())}`, stop: "auto mode started" });
+				if (d.auto.on()) return autoStarted();
 				// A dialog no key touched for `QUIET_MS` (the boss is not at the screen) ends: the turn is not held for ever, and the tower's events go on. The card stays open.
 				if (selecting && d.now() - opened >= QUIET_MS) return (left.set(key, d.now()), end({ line: `${id}: no answer (the dialog stood ${Math.round((d.now() - opened) / 1000)} s with no key); ${STAYS}`, stop: "the dialog stood quiet" }));
 				if (d.now() - began >= CAP_MS) return (left.set(key, d.now()), end({ line: `${id}: no answer (the card stood ${Math.round((d.now() - began) / 60_000)} min open); ${STAYS}`, stop: "the dialog stood quiet" }));
@@ -115,35 +124,49 @@ export function createWaitAsk(d: WaitAskDeps) {
 				if (now && pending(now.wait)) return;
 				end({ line: `${id}: answered elsewhere first: ${now ? pressedWord("en", now.wait) : "it is no longer open"}.` });
 			};
+			if (ctx.ui.question) {
+				// A tab may have changed while another one was open. Never draw its cached acts on return.
+				const fresh = await list().catch((e: Error) => ({ error: e.message }));
+				if ("error" in fresh) return { line: `${id}: ${fresh.error}`, stop: "the list could not be read" };
+				const r = fresh.rows.find((v) => keyOf(v) === key && (scope.kind !== "raised" || v.wait.card?.from?.id === scope.by));
+				if (fresh.auto || d.auto.on()) { autoStarted(); return cut!; }
+				if (!r || !pending(r.wait)) return { line: `${id}: answered elsewhere first: ${r ? pressedWord("en", r.wait) : "it is no longer open"}.` };
+				if (d.now() - began >= CAP_MS) { left.set(key, d.now()); return { line: `${id}: no answer (the card stood ${Math.floor((d.now() - began) / 60_000)} min open); ${STAYS}`, stop: "the dialog stood quiet" }; }
+				row = r;
+			}
 			if (signal?.aborted) stopped();
 			signal?.addEventListener("abort", stopped, { once: true });
 			await d.shown?.({ workspace: row.tower.workspace, id: row.wait.id }).catch(() => {});
 			const unwatch = d.every(() => void (!looking && !cut && ((looking = true), look().catch(() => {}).finally(() => (looking = false)))), LOOK_MS);
 			try {
 				for (;;) {
-					const done: CardEnd = await card({ lang: d.lang, tell: d.tell, ask: d.ask, memory, ui: shown, workspaces: none, tabs: none, focus: async () => {} }, listed.auto, row.tower, row.wait, { ask: true, ...(more ? { next: true } : {}) }, { ...terminalOnlyOpts(), signal: ac.signal });
+					const done: CardEnd = await card({ lang: d.lang, tell: d.tell, ask: d.ask, memory, ui: shown, workspaces: none, tabs: none, focus: async () => {} }, listed.auto, row.tower, row.wait, { ask: true, ...(remaining.length > 1 ? { next: true } : {}) }, { ...terminalOnlyOpts(), signal: ac.signal }, question ? tabsOf(remaining, at) : undefined);
 					if (done.kind === "pressed") return (pressed = true), (pressedAt.push({ workspace: row.tower.workspace, id: row.wait.id }), void 0), { line: `${id}: ${pressedLine(row, done.json, asker !== undefined)}` };
 					if (done.kind === "replied") return { line: `${id}: the boss replied to the tower: "${done.text}"${done.marked ? "" : " (the wait was not marked answered: the memory no longer has it as a wait for him)"}` };
 					if (done.kind === "refused") return { line: `${id}: ${/already|no longer|not a wait/.test(done.why) ? "answered elsewhere first" : "the press was refused"}: ${done.why}` };
 					if (cut) return cut;
+					if (done.kind === "tab" && remaining[done.at]) return { tab: done.at };
 					if (done.kind === "kept") continue; // a skip or a reply he did not go through with: the same card again
 					left.set(key, d.now());
 					return done.kind === "next" ? { line: `${id}: no answer (the boss moved to the next card); ${STAYS}` } : { line: `${id}: no answer (Esc); ${STAYS}`, stop: "the boss left the dialog" };
 				}
 			} finally {
 				unwatch();
-				void d.shown?.(undefined).catch(() => {});
+				await d.shown?.(undefined).catch(() => {});
 				signal?.removeEventListener("abort", stopped);
 			}
 		};
 		// The boss's mark outside, the here mark inside it, as `/boss wait`: a pane that cannot be marked draws nothing.
 		await asBoss(() => d.here(async () => {
-			for (const [i, row] of queue.entries()) {
-				const out = await show(row, i < queue.length - 1);
+			const remaining = [...queue]; let at = 0;
+			while (remaining.length) {
+				const out = await show(remaining[at]!, remaining, at);
+				if ("tab" in out) { at = out.tab; continue; }
+				remaining.splice(at, 1); if (at >= remaining.length) at = 0;
 				lines.push(out.line);
 				if (!out.stop) continue;
 				const auto = out.stop === "auto mode started";
-				for (const r of queue.slice(i + 1)) (auto || left.set(keyOf(r), d.now()), lines.push(`${name(r)}: not shown (${out.stop}); ${auto ? "it stays parked for the boss." : STAYS}`));
+				for (const r of remaining) (auto || left.set(keyOf(r), d.now()), lines.push(`${name(r)}: ${firstShown.has(keyOf(r)) ? "left unanswered" : "not shown"} (${out.stop}); ${auto ? "it stays parked for the boss." : STAYS}`));
 				break;
 			}
 		}));
@@ -179,12 +202,12 @@ export function mainWaitAsk({ pi, cfg, s, me, role, tell, guiDir }: Kit, o: { as
 }
 
 /** Registers the tool on a session's pi. */
-export function registerWaitAsk(pi: Pick<ExtensionAPI, "registerTool">, d: WaitAskDeps): void {
+export function registerWaitAsk(pi: Pick<ExtensionAPI, "registerTool" | "getAllTools" | "events">, d: WaitAskDeps): void {
 	const run = createWaitAsk(d);
 	pi.registerTool({
 		name: WAIT_ASK, label: WAIT_ASK, description: WAIT_ASK_DESCRIPTION, parameters: waitAskParameters(),
 		execute: async (_id, params, signal, _update, ctx) => {
-			const { text, details } = await run(params, signal, ctx);
+			const { text, details } = await run(params, signal, { hasUI: ctx.hasUI, ui: waitUi(pi, ctx) });
 			return { content: [{ type: "text", text }], details };
 		},
 	});

@@ -10,7 +10,7 @@ import { readEntries } from "../src/board.ts";
 import { owedOf } from "../src/owed.ts";
 import { sortCall } from "../src/server/towergate.ts";
 import { readTopic, topicsDir } from "../src/topic.ts";
-import { createFork } from "../src/fork.ts";
+import { createFork, readFork } from "../src/fork.ts";
 
 // boss_fork (docs/specs/2026-11-30-boss-fork.md; the boss, 2026-11-30: 「fork ，可以把自己的一部分工作從現在的 topic 拉出，交給一個獨立的 main agent 處理 … 伴隨移動自己部分 todos 過去（已經派工的 todo 必須等結束）」):
 // a main moves named todos to a session id sb reserves, the tower opens the main under that id with the topic it records, and that main imports them. pi-todo-ledger is the fake of ledger-fake.ts, by its contract.
@@ -70,6 +70,13 @@ test("a fork moves todos, the tower opens their main under the reserved id with 
 	assert.ok(asked, "the tower got the fork request");
 	assert.match(asked!, new RegExp(`why=fork fork=${id}`));
 	assert.match(bare(asked!), /boss_open_main \{"fork":"[^"]+","sender":"main-1"/);
+	// The tower's gate judges a fork's calls by its record and the broker's sender, never by the header alone (fork-review-F006).
+	const gate = (expects: boolean) => ({ opened: () => true, expects: () => expects, fork: (f: string) => readFork(forks(), f) });
+	assert.deepEqual(sortCall(asked!, "main-1", gate(false)), { book: false }, "the request of the fork's source wakes a run");
+	for (const [text, from] of [[asked!, "intruder"], [asked!.replace(new RegExp(id, "g"), "d0d0d0d0-0000-4000-8000-000000000000"), "main-1"]] as const) {
+		const sort = sortCall(text, from, gate(false));
+		assert.equal(sort.book, "reject", `${from}: a fork request no record backs is refused`);
+	}
 	const opened = await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(asked!) });
 	assert.equal((opened.details as { main: string }).main, id, "the new main has the reserved session id");
 	const start = world.herdr.commands("agent", "start").at(-1)!;
@@ -93,7 +100,10 @@ test("a fork moves todos, the tower opens their main under the reserved id with 
 	const milestone = world.broker.delivered.find((d) => d.to === "tower-wA" && d.from === id && /why=milestone/.test(d.message))!;
 	assert.match(milestone.message, new RegExp(`fork=${id}`));
 	assert.match(bare(milestone.message), /^sb fork: imported 2 todos of fork [0-9a-f]{8} from main «sb work» \(session main-1\): #2→#1, #3→#2; topic «boss fork»\. No done report/);
-	assert.deepEqual(sortCall(milestone.message, id, { opened: () => true, expects: () => false }), { book: "milestone", wake: false }, "the tower's gate records it and wakes no run");
+	assert.deepEqual(sortCall(milestone.message, id, gate(false)), { book: "milestone", wake: false }, "the tower's gate records it and wakes no run");
+	assert.deepEqual(sortCall(milestone.message, id, gate(true)), { book: "milestone", wake: true }, "unless it answers what the tower asked that main");
+	assert.deepEqual(sortCall(milestone.message, "someone-else", gate(false)), { book: "milestone", wake: true }, "from another sender it is a plain milestone of a main the tower opened");
+	assert.equal(sortCall(asked!, "main-1", gate(false)).book, "reject", "a late request of an imported fork is refused");
 });
 
 test("a todo whose child still runs is refused, naming the todo and the child, by boss_fork and by the ledger's move; once the child ended it moves", async () => {

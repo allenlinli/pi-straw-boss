@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { readEntries } from "../board.ts";
 import { carriesSlip } from "../carslip.ts";
+import { type Fork, forksDir, readFork } from "../fork.ts";
 import { bodyOf, fieldsOf, type Party, ROLE_WORDS, stamp } from "../header.ts";
 import type { Pane, Session } from "../herdr.ts";
 import { startOf } from "../startof.ts";
@@ -40,21 +41,25 @@ const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Found by its fixed sentence around the sender's own session id, whatever the length of the title before it (pi's titles run past 200 characters: quiet-F014). */
 const handedBefore = (body: string, from: string) =>
 	new RegExp(`^\\s*Straw Boss: main [^\\n]*? \\(session ${escaped(from)}\\) handed over to its successor in tab \\S+ \\(session \\S+\\), which took the handoff\\. `).test(body);
-export type Sort = { book: false } | { book: "milestone" | "heads-up"; wake: boolean } | { book: "reject"; why: string };
+export type Sort = { book: false } | { book: "milestone" | "heads-up"; wake: boolean } | { book: "reject"; why: string; /** The line to the sender, when it is no manifest's. */ line?: string };
 
 /** How the gate takes a message: `book: false` is queued as before; a milestone or heads-up is recorded, and `wake` says it answers the tower's request; `reject` is a manifest refused for a resend. */
-export function sortCall(text: string, from: string, asked: { opened(id: string): boolean; expects(id: string): boolean }): Sort {
+export function sortCall(text: string, from: string, asked: { opened(id: string): boolean; expects(id: string): boolean; /** The fork record of a session id (fork.ts). */ fork?(id: string): Fork | undefined }): Sort {
 	const f = fieldsOf(text);
+	// A fork's calls (docs/specs/2026-11-30-boss-fork.md, fork-review-F006) count only with their record and the sender the broker names: the request from the fork's source while its main is to open, the milestone
+	// from that main once it imported. A header alone proves neither: a request no record backs is refused, and a milestone is judged as any other.
+	const rec = f?.kind === "call_tower" && f.fork !== undefined ? asked.fork?.(f.fork) : undefined;
+	if (f?.kind === "call_tower" && f.why === "fork") return rec && rec.source.id === from && ["moved", "asked", "opened"].includes(rec.step) ? { book: false } : { book: "reject", why: "no fork of this sender waits for its main", line: `sb: your fork request names ${f.fork ? `fork ${cutText(f.fork, 40)}` : "no fork"}, which no record of this computer backs as yours: nothing was recorded or opened. Call boss_fork again with the same ids.` };
 	if (f?.kind !== "call_tower" || ROUTED.some((k) => f[k] !== undefined) || (f.why !== "milestone" && f.why !== "shared")) return { book: false };
 	const body = bodyOf(text), train = trainFromRequest(body);
 	// A train manifest is the tower's to open, whatever its why label: recognised first, then read; one that does not read is refused, never a heads-up, nor a car slip for the slips sb appended to it.
 	if (isManifest(body)) return "refusal" in train ? { book: "reject", why: train.refusal } : { book: false };
 	// A car slip as the integrator reads one, the fields of a manifest without its `train:` line, or an older Straw Boss's handover notice: the tower's, as before.
 	if (carriesSlip(body) || !("refusal" in train) || handedBefore(body, from)) return { book: false };
-	// A fork's import (docs/specs/2026-11-30-boss-fork.md): the new main says it took the todos, which is no done report, so it is recorded and wakes no run, although a tower opened that main.
-	if (f.why === "milestone" && f.fork !== undefined) return { book: "milestone", wake: false };
 	// The answer of a session this tower asked (expects.json) is the tower's, whatever its why.
 	if (asked.expects(from)) return { book: f.why === "milestone" ? "milestone" : "heads-up", wake: true };
+	// A fork's import: the new main says it took the todos, which is no done report, so it is recorded and wakes no run, although a tower opened that main.
+	if (f.why === "milestone" && rec?.id === from && rec.step === "imported") return { book: "milestone", wake: false };
 	return f.why === "milestone" ? { book: "milestone", wake: asked.opened(from) } : { book: "heads-up", wake: false };
 }
 
@@ -161,7 +166,7 @@ export function createGate(d: GateDeps) {
 		if (sort.book === "reject") {
 			i.seen();
 			d.log("tower-gate-refused", { workspace: ws, from: from.id, why: cutText(sort.why, 200) });
-			void reply(i, from, fields, `sb: your message reads as a train manifest, and it is refused: ${cutText(sort.why, 200)}. Nothing was recorded or opened: fix it and send it again with call_tower (why shared).`, true).catch(fail);
+			void reply(i, from, fields, sort.line ?? `sb: your message reads as a train manifest, and it is refused: ${cutText(sort.why, 200)}. Nothing was recorded or opened: fix it and send it again with call_tower (why shared).`, true).catch(fail);
 			return true;
 		}
 		const base = { kind: sort.book, workspace: ws, label: i.record.label, at: now, from: { id: from.id, name: cutText(from.name ?? from.id, 80) }, text: cutText(body), msg: baseId(message.id), hash, ...(fields.reply === "expected" ? { reply: true as const } : {}) };
@@ -224,7 +229,7 @@ export function createGate(d: GateDeps) {
 				inflight.set(key, { hash, job });
 				return job;
 			}
-			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id) });
+			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id), fork: (id) => readFork(forksDir(d.slot.stateDir), id) });
 			if (!sort.book) return false;
 			const job = settle(i, from, message, sort, hash).finally(() => inflight.delete(key));
 			inflight.set(key, { hash, job });

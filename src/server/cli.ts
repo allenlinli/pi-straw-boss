@@ -301,7 +301,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	async function restartCommand() {
 		const reason = String(flags.reason ?? "restart from the command line");
 		if (!reason.trim() || reason.length > 200 || /[\r\n]/.test(reason)) throw new UsageError("--reason is one line of 1 to 200 characters");
-		// A restart while a train runs loses the server's car book (A3): refused unless forced with a reason.
+		// A train live across a restart cannot land, and the car slips held come back only as a resend list (A3): refused unless forced with a reason.
 		const trains = flags.force === true ? undefined : trainsRefusal(runningTrains(slot.stateDir, { ...(deps.train?.now ? { now: deps.train.now } : {}), ...(deps.train?.alive ? { alive: deps.train.alive } : {}) }), "give --force with --reason to restart anyway");
 		if (trains) return (err(`${trains}\n`), 1);
 		const done = await restart(ctx, { reason, downgrade: flags.downgrade === true });

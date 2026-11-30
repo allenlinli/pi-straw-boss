@@ -99,7 +99,7 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 				// package.json (a stale build) would otherwise restart the server once a minute for nothing.
 				const pair = `${seen.record!.version}|${ctx.version}`;
 				if (failedUpgrade === pair) return;
-				if (upgradeWaits(ctx.log, ctx.slot.stateDir, trains(ctx), ctx.by)) return; // A3: a restart loses the car book; the upgrade waits, logged once, and a later look asks again.
+				if (upgradeWaits(ctx.log, ctx.slot.stateDir, trains(ctx), ctx.by)) return; // A3: a train live across a restart cannot land; the upgrade waits, logged once, and a later look asks again.
 				upgradePair = pair;
 				const before = seen.record!.version, done = await restart(ctx, { reason: "upgrade", upgrade: true, lockWaitMs: 0 }); if (stopped) return;
 				// An upgrade that starts a server no newer than the one it replaced would be asked for again at every look.
@@ -234,7 +234,7 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 			}
 			if (sub === "restart") {
 				const downgrade = /(^|\s)--downgrade(?=\s|$)/.test(rest), reason = rest.replace(/(^|\s)--downgrade(?=\s|$)/g, " ").trim() || "restart from /boss server restart";
-				const running = trains(ctxFor()), cutting = running.length ? ` A train runs (${running.map((t) => `${t.project} ${t.code}`).join(", ")}): the restart loses the server's car book, and its land step is then refused.` : "";
+				const running = trains(ctxFor()), cutting = running.length ? ` A train runs (${running.map((t) => `${t.project} ${t.code}`).join(", ")}): it cannot land after the restart, and the car slips the server holds come back only as a resend list to their coordinators, unconfirmed until they are resent.` : "";
 				const message = (downgrade ? "This starts the server from this session's pi-straw-boss, which is OLDER than the server's. Its GUI keeps its address only if that older package keeps the GUI token too (a build with D27); an older one draws a new address at its start and unpairs every phone (reopen it with /boss gui)." : "The GUI keeps its address (open pages, the desk shell, and paired phones reconnect by themselves) unless a port is taken; runs and dialogs carry on.") + cutting;
 				if (!(await ask(downgrade ? "Restart the sb server from an older package?" : "Restart the sb server?", message))) return tell("The sb server was not restarted.");
 				const done = await api.restart(reason, { boss: true, downgrade });

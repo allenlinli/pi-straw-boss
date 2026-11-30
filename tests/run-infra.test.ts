@@ -381,3 +381,22 @@ test("re-review F001: seven runs in a row whose model failed and that idled unti
 	}
 	assert.deepEqual(seen, ["backoff 1", "backoff 2", "backoff 3", "backoff 4", "backoff 5", "crashes 1", "crashes 2"]);
 });
+
+test("re-review F002: a device waiting out its backoff does not hold another device's run: the ally wake is moved sooner for it", async () => {
+	world.setFlag(true);
+	world.runTimers = { backoff: 60_000, idleSteer: 40, idleEnd: 40 };
+	const s = await world.start();
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	world.ally.add("a1", DEV1, "hello from afar");
+	world.ally.level.set(DEV1, "forward");
+	world.expose?.allyWaiting("sb-tower-wa");
+	const first = await paneRun(s, 1, "failed");
+	assert.match(log(), new RegExp(`run-backoff .*run=${first} cause=model n=1`), "the first device waits a minute");
+	const DEV2 = "b".repeat(26);
+	world.ally.add("b1", DEV2, "and from elsewhere");
+	world.ally.level.set(DEV2, "forward");
+	world.expose?.allyWaiting("sb-tower-wa");
+	const second = await paneRun(s, 2, "done");
+	assert.equal(readRun(world.slot, "wA", second)?.device, DEV2);
+});

@@ -362,6 +362,7 @@ interface Svc {
 	/** The ally runs of the service: one per device. */
 	allies: Map<string, Active>;
 	allyWake?: ReturnType<typeof setTimeout>;
+	allyWakeAt?: number;
 	/** Crashes and timeouts of a device's ally runs inside the loop window: three hold that device. */
 	allyCrashes: Map<string, number[]>;
 }
@@ -781,11 +782,16 @@ export function createRuns(o: RunsOptions) {
 
 	/** A message a teammate's device sent waits for an ally run: one run per device, started in a pane split off the tower's tab, with the messages that wait when it starts (5 at most, oldest first). */
 	const pokeAlly = (svc: Svc) => {
-		if (stopped || svc.allyWake || !o.ally || !o.enabled()) return;
+		if (stopped || !o.ally || !o.enabled() || (svc.allyWake && svc.allyWakeAt! <= now() + t.wake)) return;
 		const waiting = devicesWaiting(svc);
 		if (!waiting.length) return;
-		// A device whose runs failed outside their work waits out its own backoff (runinfra.ts): the local tower's and the other devices' do not hold it.
-		svc.allyWake = setTimeout(() => ((svc.allyWake = undefined), void beginAllies(svc).catch((cause: Error) => error("ally-begin", cause.message))), Math.max(t.wake, Math.min(...waiting.map((w) => allyDue(svc, w.device))) - now()));
+		// A device whose runs failed outside their work waits out its own backoff (runinfra.ts): the local tower's and the other devices' do not hold it. The one wake of the devices is set for the
+		// soonest of them, and moved sooner when a device that may run before it is waiting (re-review F002).
+		const at = Math.max(now() + t.wake, Math.min(...waiting.map((w) => allyDue(svc, w.device))));
+		if (svc.allyWake && svc.allyWakeAt! <= at) return;
+		clearTimeout(svc.allyWake);
+		svc.allyWakeAt = at;
+		svc.allyWake = setTimeout(() => ((svc.allyWake = svc.allyWakeAt = undefined), void beginAllies(svc).catch((cause: Error) => error("ally-begin", cause.message))), at - now());
 		svc.allyWake.unref();
 	};
 	const allyDue = (svc: Svc, device: string) => svc.allyBackoffs.get(`backoff-${device}`)?.until ?? 0;

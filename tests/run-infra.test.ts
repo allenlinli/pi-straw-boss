@@ -294,3 +294,33 @@ test("F003: a boss message already in the queue does not skip the backoff; one t
 	await sleep(400);
 	assert.equal(world.kids.size, 2, "the old messages do not lift the next backoff");
 });
+
+// --- what a lost run hands back (review F004) ------------------------------------------------------------------------------------------------------------------------------
+
+test("F004: an event the run settled never goes back when the run is lost, whatever its kind; one it did not settle keeps its id and its place", async () => {
+	const clock = (world.runClock = fakeClock());
+	world.loadPerCore = 3;
+	world.setFlag(true);
+	const s = await world.start();
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	world.expose!.runs.boss("wA", "make a todo of it");
+	world.client("sb-tower-wa")!.incoming(from, { id: "m1", content: { text: "later" } });
+	await until(() => world.pis.size === 1, "the run to start");
+	const run = [...world.pis.keys()][0]!, pi = world.pis.get(run)!;
+	await until(() => readRun(world.slot, "wA", run)?.pid, "the run's pid");
+	const token = String((await ask(s, { cmd: "claim", runId: run, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })).token);
+	const order = readQueue(world.slot, "wA").map((e) => [e.id, e.kind]);
+	const boss = order.find(([, kind]) => kind === "boss")![0]!, other = order.find(([, kind]) => kind === "intercom")![0]!;
+	assert.deepEqual(new Set([await take(s, token), await take(s, token)]), new Set([boss, other]));
+	world.expose!.runs.acted(run, [boss]); // what towers.ts records when a call of the run says it settled the event (the todo was made)
+	for (let i = 0; i < 12 && !log().includes(`run-lost run=${run}`); i++) {
+		const ticks = world.aliveCalls;
+		clock.advance(25_000);
+		await until(() => world.aliveCalls >= ticks + 2, "two watcher ticks", 20_000);
+	}
+	world.live.delete(pi.pid);
+	await until(() => readRun(world.slot, "wA", run)?.outcome === "crashed", "the lost run's end");
+	assert.match(log(), /run-backoff .*cause=busy/);
+	assert.deepEqual(readQueue(world.slot, "wA").map((e) => [e.id, e.flag, e.crashes]), [[other, "crash", undefined]], "the settled boss message is gone; the other keeps its id");
+});

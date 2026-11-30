@@ -1075,7 +1075,8 @@ export function createRuns(o: RunsOptions) {
 	 */
 	async function localEnd(a: Active, outcome: Outcome, failed: boolean, keepTaken: boolean, grace = false) {
 		const svc = a.svc, ws = svc.ref.workspace, mine = readQueue(slot, ws), taken = mine.filter((e) => e.taken?.run === a.rec.id), settled = settledOf(a.rec), covered = new Set(a.rec.covered ?? []);
-		const back = (e: QueuedEvent) => (e.kind === "intercom" ? !settled.has(e.id) && (failed || outcome === "herdr-restart" || keepTaken || !bossWasIn(a) || o.namedOnly?.(e) === true) : !covered.has(e.id) && (failed || outcome === "herdr-restart" || keepTaken));
+		// What the run settled never goes back, whatever its kind and its end (a call that made its todo would make it twice: review F004); the rest keeps its id, its place and its counts.
+		const back = (e: QueuedEvent) => !settled.has(e.id) && !covered.has(e.id) && (e.kind === "intercom" ? failed || outcome === "herdr-restart" || keepTaken || !bossWasIn(a) || o.namedOnly?.(e) === true : failed || outcome === "herdr-restart" || keepTaken);
 		const minutes = Math.round(t.callGrace / 60_000);
 		for (const e of taken) {
 			try {
@@ -1714,7 +1715,7 @@ export function createRuns(o: RunsOptions) {
 		if (live.size || due !== undefined) ensureWatcher();
 		// Events a dead run held (the server was down when it ended): handled as a crash, but for those its record says it settled, which go, as its end would have sent them (`localEnd`): no run is handed one twice.
 		for (const e of readQueue(slot, ws)) if (e.taken && !live.has(e.taken.run)) {
-			const rec = records.find((r) => r.id === e.taken!.run), settled = rec && (e.kind === "intercom" ? settledOf(rec).has(e.id) : rec.covered?.includes(e.id) === true);
+			const rec = records.find((r) => r.id === e.taken!.run), settled = rec && (settledOf(rec).has(e.id) || rec.covered?.includes(e.id) === true);
 			try { settled ? removeEvent(slot, ws, e) : updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }); } catch (cause) { error("run-events", (cause as Error).message); }
 		}
 		// The link inbox's messages the last server's ally runs held: a row offered to a run that is not live now is settled if its record says so, and handed back before any ally run starts, else returned (allyledger.ts `recover`).

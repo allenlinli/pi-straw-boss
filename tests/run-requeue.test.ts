@@ -140,6 +140,23 @@ test("an ally run that quits idle: a message it acted on leaves the inbox, one i
 	assert.deepEqual(next.events.map((e) => e.id), ["x2"]);
 });
 
+test("review F004: after a server restart a boss message the dead run acted on is not handed to another run either; the slip it did not act on comes back", async () => {
+	const s = await started();
+	r.world.expose!.runs.boss("wA", "make a todo of it");
+	towerClient().incoming(COORD, { id: "m2", content: { text: SLIP } } as never);
+	const run = await claimed(s, 1);
+	const boss = run.events.find((e) => e.kind === "boss")!;
+	assert.equal((await run.tool("tower_reply", { to: COORD.id, message: "the todo is made" }, boss.id)).ok, true);
+	await s.handle.shutdown(0);
+	await s.handle.done;
+	exit(run.id);
+	r.world.clients.length = 0;
+	const second = await r.world.start(withCars());
+	await second.handle.ready;
+	assert.equal(await outcomeOf(run.id), "crashed");
+	assert.deepEqual(queued().map((e) => [e.text, e.flag]), [[SLIP, "crash"]]);
+});
+
 test("a headless run the last server left behind: its events come back as after a crash, but for the ones its record says it acted on", async () => {
 	r.world.setFlag(true, undefined, true);
 	const s = await r.world.start();
@@ -157,6 +174,32 @@ test("a headless run the last server left behind: its events come back as after 
 	for (let e = (await ask(s, { cmd: "run-poll", token, idle: true })).event as Event | undefined; e; e = (await ask(s, { cmd: "run-poll", token, idle: true })).event as Event | undefined) (await ask(s, { cmd: "run-taken", token, id: e.id }), ids.push(e.id));
 	assert.equal(ids.length, 2);
 	assert.equal((await ask(s, { cmd: "run-tool", token, tool: "tower_reply", args: { to: COORD.id, message: "FE2 is cut" }, turn: ids[0] })).ok, true);
+	await s.handle.shutdown(0);
+	await s.handle.done;
+	r.world.clients.length = 0;
+	const second = await r.world.start();
+	await second.handle.ready;
+	await until(() => readRun(r.world.slot, "wA", k.run)?.outcome === "quit", "the next server to close the run's record");
+	assert.deepEqual(readQueue(r.world.slot, "wA").map((e) => [e.text, e.flag]), [[SLIP, "crash"]]);
+});
+
+test("review F004: a headless run the last server left behind keeps a boss message it acted on from the next run too", async () => {
+	r.world.setFlag(true, undefined, true);
+	const s = await r.world.start();
+	await s.handle.ready;
+	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false })).ok, true);
+	await until(() => towerClient(), "the tower identity to register");
+	r.world.sessions = [{ ...COORD, herdrLocation: loc("wA:p2") as never }];
+	r.world.expose!.runs.boss("wA", "make a todo of it");
+	towerClient().incoming(COORD, { id: "m2", content: { text: SLIP } } as never);
+	await until(() => r.world.kids.size === 1, "the headless run to spawn");
+	const k = [...r.world.kids.values()][0]!;
+	const got = await ask(s, { cmd: "claim", runId: k.run, pane: "", pid: k.pid, nonce: k.nonce, liveBrief: true });
+	assert.equal(got.ok, true, JSON.stringify(got));
+	const token = String(got.token), events: Event[] = [];
+	for (let e = (await ask(s, { cmd: "run-poll", token, idle: true })).event as Event | undefined; e; e = (await ask(s, { cmd: "run-poll", token, idle: true })).event as Event | undefined) (await ask(s, { cmd: "run-taken", token, id: e.id }), events.push(e));
+	const boss = events.find((e) => e.kind === "boss")!;
+	assert.equal((await ask(s, { cmd: "run-tool", token, tool: "tower_reply", args: { to: COORD.id, message: "the todo is made" }, turn: boss.id })).ok, true);
 	await s.handle.shutdown(0);
 	await s.handle.done;
 	r.world.clients.length = 0;

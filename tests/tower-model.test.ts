@@ -60,6 +60,14 @@ test("the last run and the recent failures read as a line; a run that is live ha
 	assert.equal(statusLine(svc(), "idle", word), "standing by");
 });
 
+test("the device crash window and the standing-pane hold are distinct notices in Traditional Chinese", () => {
+	const notices = [
+		{ id: "ally-loop-phone", text: "3 ally runs for one device crashed or timed out in 17 minutes, so that device's messages wait. They wake again when the window has passed." },
+		{ id: "loop", text: "The tower is held after repeated start failures; check the standing pane." },
+	].map(n => ({ ...n, level: "error" as const, kind: "loop" as const, at: 1 }));
+	assert.deepEqual(noticeRows(svc({ notices }), zh).map(r => r.text), ["同一台裝置的隊友任務在 17 分鐘內有 3 次當機或逾時。該裝置的訊息暫停喚醒任務，這段時間過後會恢復。", "塔台連續啟動失敗，已暫停喚醒。請檢查常駐 pane。"]);
+});
+
 test("the queue is a count with its plural, and nothing when empty", () => {
 	assert.equal(queueChip(svc()), undefined);
 	assert.equal(queueChip(svc({ queued: 1 })), "1 message queued");

@@ -32,6 +32,19 @@ test("the list: hidden with none; a row per Ask with its number, kind, subject, 
 	assert.equal(askAlert(ASKS[2]!), "wait\u001fw2\u001fW3");
 });
 
+test("wait cards replace their mirrored rows on this page, not questions with no card here", async () => {
+	const { fillNotices } = await import("../gui/towernotes.ts");
+	const el = () => new El("section") as unknown as HTMLElement, notes = el(), box = el();
+	const service: import("../src/net.ts").TowerService = { state: "standing", queued: 0, allyRuns: [], notices: [], parked: [], memory: { rev: 1, standing: 0, decisions: 0, waits: 2, proposals: [], bossWaits: ASKS.slice(1).map(a => ({ id: a.wait!, text: a.subject, at: new Date(NOW).toISOString(), parked: true as const })) } };
+	const other = { ...ASKS[1]!, n: 7, ws: "w1" }, noCard = { ...ASKS[2]!, n: 8, wait: "W4" }, dialog = { ...ASKS[0]!, n: 9, kind: "dialog" as const };
+	const cards = fillNotices(notes, "w2", service, "t2");
+	assert.equal(notes.querySelectorAll(".tnote").length, 2);
+	fillAskList(box, [...ASKS, other, noCard, dialog], cards);
+	assert.deepEqual([...box.querySelectorAll(".ask-id")].map(e => e.textContent), ["Q3", "Q7", "Q8", "Q9"]);
+	fillAskList(box, ASKS.slice(1), cards);
+	assert.equal(box.hidden, true);
+});
+
 test("the plate's pill shows the count and hides at none", () => {
 	const plate = new El("div") as unknown as HTMLElement, pill = new El("b");
 	pill.className = "asks";

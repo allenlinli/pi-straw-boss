@@ -179,8 +179,6 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 			}
 			const asks = view.querySelector<HTMLElement>(".head-asks");
 			if (asks) (fillHeadAsks(asks, headUnit, scene.net), fillHeadLog(view.querySelector<HTMLElement>(".head-log")!, headUnit, scene.net));
-			const bossAsks = view.querySelector<HTMLElement>(".boss-asks");
-			if (bossAsks) fillAskList(bossAsks, isHead ? scene.net?.asks : undefined); // every open question to the boss, on the head page (docs/specs/2026-11-28-boss-asks.md)
 			const auto = view.querySelector<HTMLElement>(".head-auto");
 			if (auto) fillAuto(auto, isHead ? scene.net : undefined); // the head request to start auto mode waits for the boss tap here (docs/specs/2026-11-09-auto-mode.md, D9)
 			const board = view.querySelector<HTMLElement>(".head-board");
@@ -193,7 +191,10 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 			drawQueued(view, u?.queued, u?.key, Boolean(u?.service));
 			foldQueue(view, u?.queued?.length ?? 0);
 			const notes = view.querySelector<HTMLElement>(".tower-notices");
-			if (notes) (fillHeadActs(view.querySelector<HTMLElement>(".head-acts")!, isHead ? u?.service : undefined, isHead && headUnit?.state !== "absent"), fillConversation(view.querySelector<HTMLElement>(".tower-conv")!, hit?.base.id ?? wsOf(scene), isHead ? undefined : u?.service), fillNotices(notes, hit?.base.id ?? wsOf(scene), u?.service, u?.key, (k) => locate(scene.net, k)?.base.id, Boolean(hit?.base.box)), fillMemory(view.querySelector<HTMLElement>(".tower-memory")!, hit?.base.id ?? wsOf(scene), isHead ? headMemory(u?.service?.memory) : u?.service?.memory)); // the head's page is the conversation and its composer: its actions sit beside the composer (headacts.ts), it has no conversation line and its memory shows only when there is something to read (headpage.ts)
+			const waitCards = notes ? fillNotices(notes, hit?.base.id ?? wsOf(scene), u?.service, u?.key, (k) => locate(scene.net, k)?.base.id, Boolean(hit?.base.box)) : undefined;
+			const bossAsks = view.querySelector<HTMLElement>(".boss-asks");
+			if (bossAsks) fillAskList(bossAsks, isHead ? scene.net?.asks : undefined, waitCards);
+			if (notes) (fillHeadActs(view.querySelector<HTMLElement>(".head-acts")!, isHead ? u?.service : undefined, isHead && headUnit?.state !== "absent"), fillConversation(view.querySelector<HTMLElement>(".tower-conv")!, hit?.base.id ?? wsOf(scene), isHead ? undefined : u?.service), fillMemory(view.querySelector<HTMLElement>(".tower-memory")!, hit?.base.id ?? wsOf(scene), isHead ? headMemory(u?.service?.memory) : u?.service?.memory)); // the head's page is the conversation and its composer: its actions sit beside the composer (headacts.ts), it has no conversation line and its memory shows only when there is something to read (headpage.ts)
 			if (shown === "term" && holdOf(u?.key ?? "") !== held) setMode("term"); // the tower woke or went to stand by: the terminal or its sentence changes
 			if (picker) (picker.button.hidden = !(isHead && u?.service?.headless), picker.button.hidden && ((target = undefined), picker.close(false)), picker.sync()); // headless runs only: with them off the server refuses `to`, and there is no button
 			composer?.update(composerUnit(u, { name, mk, state, online: online() && can(hit?.base, "input"), away: !can(hit?.base, "input"), role: scene.info?.role, head: isHead }));

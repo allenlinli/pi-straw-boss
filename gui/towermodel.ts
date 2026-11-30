@@ -72,6 +72,11 @@ function noticeText(n: TowerService["notices"][number], o?: Opts): string {
 	if (n.kind === "start" && n.text === UNCHECKED) return m.tower_notice_unchecked({}, o);
 	if (n.kind === "start" && n.text === NOT_AT_SHELL) return m.tower_notice_not_at_shell({}, o);
 	if (n.kind === "start" && n.text.startsWith(NOTHING_TYPED)) return m.tower_notice_nothing_typed({ reason: n.text.slice(NOTHING_TYPED.length) }, o);
+	if (n.kind === "loop" && n.id.startsWith("ally-loop-")) {
+		const window = /^(\d+) ally runs for one device crashed or timed out in (\d+) minutes,/.exec(n.text);
+		if (window) return m.tower_notice_ally_loop({ runs: window[1]!, minutes: window[2]! }, o);
+	}
+	if (n.kind === "loop" && n.retryAt === undefined && n.text === "The tower is held after repeated start failures; check the standing pane.") return m.tower_notice_start_hold({}, o);
 	if (n.kind === "loop" && n.id === "loop") return n.retryAt === undefined ? m.tower_notice_loop({}, o) : m.tower_notice_retry_at({ time: clock(n.retryAt) }, o);
 	if (n.kind === "late" && n.text.startsWith(LATE)) return m.tower_notice_late({ what: n.text.slice(LATE.length) }, o);
 	return n.text;

@@ -35,12 +35,13 @@ function flash(box: HTMLElement, text: string) {
 /** Redrawn only when the rows change, so a click never lands on a button that was replaced; the wait cards outlive a redraw (an answer being typed stays, and so does a card the boss unfolded). */
 export function fillNotices(box: HTMLElement, ws: string, service: TowerService | undefined, key?: string, where?: (key: string) => string | undefined, isBox?: boolean) {
 	newest.set(box, [ws, service, key, where, isBox]); // the panel's load redraws this, not the snapshot that started it
-	const rows = noticeRows(service), sig = JSON.stringify([ws, rows]), live = document.body.dataset.stale !== "true";
+	const rows = noticeRows(service), sig = JSON.stringify([ws, key, rows]), live = document.body.dataset.stale !== "true";
 	for (const [id, panel] of panels.get(box)?.entries() ?? []) {
 		const wait = rows.find((r) => `${ws}\u001f${r.wait}` === id)?.entry;
 		if (wait) panel.update(wait, live);
 	}
-	if (box.dataset.sig === sig) return;
+	const cards = { ws, waits: new Set(rows.flatMap(r => key && r.wait ? [r.wait] : [])) };
+	if (box.dataset.sig === sig) return cards;
 	box.dataset.sig = sig;
 	if (!kit && key && rows.some((r) => r.wait)) void load().then(() => ((box.dataset.sig = ""), fillNotices(box, ...newest.get(box)!)));
 	const before = panels.get(box) ?? new Map<string, Panel>(), kept = new Map<string, Panel>();
@@ -71,4 +72,5 @@ export function fillNotices(box: HTMLElement, ws: string, service: TowerService 
 	if (said) box.append(flashEl(said.text));
 	panels.set(box, kept);
 	held?.focus();
+	return cards;
 }

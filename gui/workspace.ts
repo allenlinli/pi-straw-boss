@@ -29,7 +29,6 @@ export function drawWorkspace(host: HTMLElement, scene: Readonly<Scene>) {
 	tower.classList.toggle("ghost", !base.tower);
 	mark(tower, base.tower?.mark ?? "unknown");
 	asksBadge(tower, base.tower?.asks);
-	fillAskList(root.querySelector(".boss-asks")!, net?.asks?.filter((a) => a.ws === base.id));
 	aim(tower, base.tower ? { view: "session", ws: base.id, key: base.tower.key } : undefined);
 	tower.toggleAttribute("hidden", false);
 	tower.toggleAttribute("data-alert", Boolean(base.tower && urgent(base.tower.mark)));
@@ -38,7 +37,8 @@ export function drawWorkspace(host: HTMLElement, scene: Readonly<Scene>) {
 	text(root, ".title .tstate", base.tower ? m.control_tower({ state: statusLine(base.tower.service, base.tower.mark, (mk) => LABEL[mk]()) }) : m.no_tower());
 	text(root, ".title .tqueue", queueChip(base.tower?.service) ?? "");
 	fillAllies(root.querySelector(".title .allies")!, base.id, base.tower?.service);
-	fillNotices(root.querySelector(".tower-notices")!, base.id, base.tower?.service, base.tower?.key, undefined, Boolean(base.box));
+	const waitCards = fillNotices(root.querySelector(".tower-notices")!, base.id, base.tower?.service, base.tower?.key, undefined, Boolean(base.box));
+	fillAskList(root.querySelector(".boss-asks")!, net?.asks?.filter((a) => a.ws === base.id), waitCards);
 	sync(root.querySelector(".tower-drones")!, base.tower?.subs ?? [], tokenEl, (el, s) => (el.classList.add("drone"), fillToken(el, s, base.id)));
 	const all = [...(base.tower?.subs ?? []), ...base.tabs.flatMap((t) => t.units.flatMap((u) => [u, ...u.subs]))];
 	[base.tabs.length, all.length, all.filter((u) => u.mark === "working").length, all.filter((u) => u.mark === "waiting").length].forEach((n, i) => (root.querySelectorAll("dd")[i]!.textContent = String(n)));

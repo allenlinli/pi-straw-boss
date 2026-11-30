@@ -877,6 +877,8 @@
 	"tower_working": "Working…",
 	"tower_notice_start": "A run could not start: {reason}",
 	"tower_notice_retry_at": "The tower is held after repeated crashes. Its messages are queued; retrying at {time} if machine load permits.",
+	"tower_notice_ally_loop": "{runs} ally runs for one device crashed or timed out in {minutes} minutes, so that device's messages wait. They wake again when the window has passed.",
+	"tower_notice_start_hold": "The tower is held after repeated start failures; check the standing pane.",
 	"tower_notice_loop": "Runs crashed or timed out again and again, so the tower stops waking. The queue is kept; Retry, or a message from the boss, wakes it again.",
 	"tower_notice_not_at_shell": "The standing pane is not at its own shell: a nested shell or a program runs there. Leave it, then press Retry",
 	"tower_notice_unchecked": "The tower could not check the standing pane for a program of yours, so it types nothing there; press Retry when it is free",

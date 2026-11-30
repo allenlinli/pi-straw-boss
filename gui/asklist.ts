@@ -2,7 +2,7 @@ import type { AskView } from "../src/asktypes.ts";
 import { m } from "./sentences.ts";
 import { ago, html, sync, text } from "./render.ts";
 
-// The open questions to the boss (docs/specs/2026-11-28-boss-asks.md, The GUI): one list on the head page (every one) and on a workspace's page (its own), `Q3 · subject · asker · where · 5m`. A tap opens its card
+// Open questions without a wait card on this page (docs/specs/2026-11-28-boss-asks.md, The GUI). A tap opens its card
 // (the unit's dialog, or the wait card) through main.ts, else the asker's comms; Terminal opens the asker's pane. The plates' count is render.ts `asksBadge`.
 
 const KIND: Record<AskView["kind"], () => string> = { boss: m.ask_kind_boss, dialog: m.ask_kind_dialog, wait: m.ask_kind_wait, link: m.ask_kind_link };
@@ -31,7 +31,8 @@ function fill(el: HTMLElement, a: AskView) {
 }
 
 /** Draws `asks` into its `<section class="boss-asks">`; hidden with none. */
-export function fillAskList(box: HTMLElement, asks: AskView[] | undefined) {
+export function fillAskList(box: HTMLElement, open: AskView[] | undefined, cards?: { ws: string; waits: ReadonlySet<string> }) {
+	const asks = cards ? open?.filter(a => !(a.ws === cards.ws && a.wait && cards.waits.has(a.wait))) : open;
 	box.hidden = !asks?.length;
 	if (!asks?.length) return;
 	if (!box.firstElementChild) box.append(html(`<h3><b></b><span></span></h3>`), html(`<ul class="ask-rows"></ul>`));

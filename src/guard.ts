@@ -62,7 +62,7 @@ export function createGuard({ cfg, s, me, guiDir }: Kit, { claim, pin, openTower
 		if (towerLive(ws?.tokens?.tower)) {
 			missing = undefined;
 			// A tab with a train in it has no main to crown: the train is a worker of its own, and a pi that comes later stays a member (§3.3). A pane list that cannot be had is no reason to hold the crown back (restoring() reads it the same way).
-			if (owner && !live(main) && !s.isTrain && !(await trainInTab(run, s.at.workspaceId, s.at.tabId).catch(() => undefined))) {
+			if (owner && !live(main) && !s.isTrain && !s.rotating && !(await trainInTab(run, s.at.workspaceId, s.at.tabId).catch(() => undefined))) {
 				// Whoever joins a restored tab first would be crowned over the main the restore is bringing back.
 				const waitUntil = await restoring();
 				if (waitUntil === undefined) await claim(s.c, me(), false);

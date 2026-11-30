@@ -12,7 +12,7 @@ const NAMESPACE = /^[a-z0-9][a-z0-9._/-]{0,63}$/;
 export const CONNECT_MS = 15_000;
 const CLAIM_MS = 5000;
 const fatal = (message: string) => Object.assign(new Error(message), { final: true }); // a join error that waiting cannot fix: session.ts does not retry it
-type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string }; payload?: { type?: string; force?: boolean; succeeds?: unknown; nonce?: unknown } };
+type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string }; payload?: { type?: string; force?: boolean } };
 /** What membership calls on the other modules; `register` adds the tools a joined session has. */
 interface Parts { presence: Presence; election: Election; guard: Guard; briefing: Briefing; roles: Roles; openTower: Reach["openTower"]; register(): void; onMain?(): void; control(): { register(): void } }
 
@@ -29,18 +29,18 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		if (channels.has(namespace)) return void use(channels.get(namespace)!);
 		if (!NAMESPACE.test(namespace)) throw fatal(`Tab id ${s.at.tabId} is too long for an intercom namespace (limit 24 characters)`);
 		let mine: Channel | undefined;
-		const tab = s.at.tabId; // the tab of this channel: a rotation's grant is checked against it (rotategrant.ts)
-		pi.events.emit(REGISTER, { namespace, ownerEligible: eligible, onReady: (channel: Channel) => { mine = channel; channels.set(namespace, channel); use(channel); }, onEvent: (event: Event) => mine && onEvent(mine, event, tab) });
+		pi.events.emit(REGISTER, { namespace, ownerEligible: eligible, onReady: (channel: Channel) => { mine = channel; channels.set(namespace, channel); use(channel); }, onEvent: (event: Event) => mine && onEvent(mine, event) });
 		if (!mine) throw fatal("pi-intercom is not loaded (Straw Boss needs pi-intercom >= 0.17.1)");
 	};
 	// A tab this session left stays registered, and if the session owns that channel it still decides that tab's claims (or its members could
 	// never promote); nothing else that channel says concerns the session's role.
-	const onEvent = (channel: Channel, event: Event, tab: string) => {
+	const onEvent = (channel: Channel, event: Event) => {
 		if (event.type === "message" && event.payload?.type === "claim" && event.fromSessionId) {
-			const { force, succeeds, nonce } = event.payload, from = event.fromSessionId;
-			const rotation = typeof succeeds === "string" && typeof nonce === "string" ? { succeeds, nonce, tab } : undefined;
-			s.queue = s.queue.then(() => election.claim(channel, from, Boolean(force), rotation));
+			const force = Boolean(event.payload.force), from = event.fromSessionId;
+			s.queue = s.queue.then(() => election.claim(channel, from, force));
 		}
+		// A main that steps down (boss_rotate): the broker names the sender, so only the main itself clears its record.
+		if (event.type === "message" && event.payload?.type === "resign" && event.fromSessionId && channel.snapshot().owner?.sessionId === me()) election.resign(channel, event.fromSessionId);
 		if (channel !== s.c) return;
 		// Ownership moved away: what this session pinned as owner is no longer its to defend.
 		if (event.type === "owner" && event.owner?.sessionId !== me()) s.pinned = undefined;
@@ -118,9 +118,8 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 			joining = undefined;
 			throw error;
 		}));
-	// Becoming the tab's main agent. Without `force` a tab that already has a live main refuses; /boss forces. `rotation`: a rotation's predecessor and the nonce of its grant, which the owner verifies.
-	const promote = async (force: boolean, rotation?: { succeeds: string; nonce?: string }): Promise<{ promoted: boolean; text: string }> => {
-		const succeeds = rotation?.succeeds;
+	// Becoming the tab's main agent. Without `force` a tab that already has a live main refuses; /boss forces.
+	const promote = async (force: boolean): Promise<{ promoted: boolean; text: string }> => {
 		await joinNet();
 		await sync();
 		// A train is never a tab's main, and no one is crowned beside it (docs/specs/2026-11-07-train-workers.md §3.3), the boss's /boss included.
@@ -129,9 +128,9 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		if (trained) return { promoted: false, text: `A train (${trainLabel(trained.code)}) runs in this tab, so it has no main agent and you stay a member the train does not command: you may dispatch your own subagents, but tell the tower with call_tower what you will do and which resources you will use.` };
 		if (s.isMain) return { promoted: true, text: `You are already the main agent of tab ${s.info.tab}.` };
 		const refused = () => ({ promoted: false, text: `Tab ${s.info.tab} already has a main agent, ${s.info.main}. Stay a member: you may dispatch your own subagents, but tell ${s.info.main} first with call_peer (to: main) what you will do and which resources you will use.` });
-		if (!force && s.mainId && s.mainId !== succeeds) return refused();
-		if (s.c.snapshot().owner?.sessionId === me()) await (s.queue = s.queue.then(() => election.claim(s.c, me(), force, rotation && { ...rotation, tab: s.at.tabId })));
-		else s.c.publish({ type: "claim", force, ...(rotation ? { succeeds: rotation.succeeds, ...(rotation.nonce ? { nonce: rotation.nonce } : {}) } : {}) }, { audience: "owner" });
+		if (!force && s.mainId) return refused();
+		if (s.c.snapshot().owner?.sessionId === me()) await (s.queue = s.queue.then(() => election.claim(s.c, me(), force)));
+		else s.c.publish({ type: "claim", force }, { audience: "owner" });
 		if (!(await waitFor(sleep, () => s.isMain, CLAIM_MS))) {
 			await sync();
 			if (s.isMain) return { promoted: true, text: `You are now the main agent of tab ${s.info.tab}.` };
@@ -140,6 +139,12 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		}
 		return { promoted: true, text: `You are now the main agent of tab ${s.info.tab}.` };
 	};
-	return { connect, connected, joinNet, promote, adoptOpener, /** Reads the tab's net again (its main, the labels); call_peer looks before it sends (callpeer.ts). */ sync };
+	/** The main steps down before pi replaces its session (boss_rotate): its record no longer names it, so the new session's ordinary claim is judged on a tab with no main. Sync: the owner's write, or one message to it. */
+	const resign = () => {
+		s.rotating = true; // its own guard does not crown it again meanwhile (guard.ts)
+		if (s.c.snapshot().owner?.sessionId === me()) election.resign(s.c, me());
+		else s.c.publish({ type: "resign" }, { audience: "owner" });
+	};
+	return { connect, connected, joinNet, promote, resign, adoptOpener, /** Reads the tab's net again (its main, the labels); call_peer looks before it sends (callpeer.ts). */ sync };
 }
 export type Membership = ReturnType<typeof createMembership>;

@@ -12,7 +12,6 @@ import { moveHolds } from "./link/holds.ts";
 import { REARM_TEXT } from "./moments.ts";
 import { FORK_OWED_ENTRY, owedOf } from "./owed.ts";
 import { markHandedOver } from "./roles.ts";
-import { writeGrant } from "./rotategrant.ts";
 import { ROTATE_MESSAGE } from "./rotatestart.ts";
 import { noteLedger } from "./server/ledger.ts";
 import { ENTRY, type Kit, type Rotation } from "./state.ts";
@@ -39,6 +38,8 @@ export interface RotateDeps {
 	remote(): boolean;
 	topics: { current(): Topic | undefined };
 	forks: { ready(ctx?: unknown): Promise<{ forks: Fork[]; kept: string[] }>; pass(forks: readonly Fork[], to: string): { went: Fork[]; kept: string[] } };
+	/** The main steps down at once, before newSession (membership.ts `resign`), and claims the tab again as any session does when the rotation stops before pi's teardown. */
+	membership: { resign(): void; promote(force: boolean): Promise<{ promoted: boolean; text: string }> };
 }
 interface Scheduled { token: string; handoff: string; reason: string; forks: Fork[]; kept: string[] }
 type Ctx = { hasPendingMessages?(): boolean; cwd?: string; ui?: { notify?(text: string, level?: string): void } };
@@ -96,13 +97,19 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		const bound = tickets(), unseen = bound.filter((t) => !shown.has(t));
 		if (unseen.length) return (unseen.forEach((t) => shown.add(t)), `Not rotated: hand off the tickets first.${ticketsLine(bound)} Then call boss_rotate again with the same handoff.`);
 	};
-	/** The old session stays: its model hears why at once, in a message that starts a turn. */
-	const stay = (why: string) => {
-		try { pi.sendMessage({ customType: ROTATE_MESSAGE, content: `sb: the rotation did not happen: ${why}. This session stays the tab's main and still owns everything it had (its topic, forks, owed replies, held devices and wait cards). Call boss_rotate again once that is settled.`, display: true }, { triggerTurn: true }); } catch { /* the session is gone already */ }
+	/** The old session stays: its model hears why at once, in a message that starts a turn. `back`: its claim of the tab again, when it had stepped down; a session that took the tab meanwhile keeps it. */
+	const stay = (why: string, back?: { promoted: boolean; text: string }) => {
+		const role = !back || back.promoted ? "This session stays the tab's main and" : `This session stepped down for the rotation and could not take the tab back (${clean(back.text, 200)}); it`;
+		try { pi.sendMessage({ customType: ROTATE_MESSAGE, content: `sb: the rotation did not happen: ${why}. ${role} still owns everything it had (its topic, forks, owed replies, held devices and wait cards). Call boss_rotate again once that is settled.`, display: true }, { triggerTurn: true }); } catch { /* the session is gone already */ }
+	};
+	/** A rotation that stopped after the main stepped down and before pi's teardown: the main claims its tab again. */
+	const back = async (why: string) => {
+		s.rotating = false;
+		stay(why, await d.membership.promote(false).catch((error) => ({ promoted: false, text: (error as Error).message })));
 	};
 
 	/** `setup` of pi's newSession: the old session is torn down, so only the plain data gathered before is used; every write is its own, and one that fails is named in the first message. */
-	function handOn(sm: SessionWriter, p: Scheduled & { todosPath?: string; nonce?: string }, o: { from: string; file?: string; name: string; pane: string; tab: string; workspace: string; duty?: MainKind; openedBy?: string; topic?: Topic; owed: ReturnType<typeof owedOf>; now: number }) {
+	function handOn(sm: SessionWriter, p: Scheduled & { todosPath?: string }, o: { from: string; file?: string; name: string; pane: string; tab: string; workspace: string; duty?: MainKind; openedBy?: string; topic?: Topic; owed: ReturnType<typeof owedOf>; now: number }) {
 		const to = sm.getSessionId(), problems: string[] = [];
 		const step = (what: string, write: () => unknown) => { try { write(); } catch (error) { problems.push(`${what} (${clean((error as Error).message, 160)})`); } };
 		if (o.topic) step("your topic", () => writeTopic(topicsDir(guiDir), { ...o.topic!, session: to }));
@@ -112,7 +119,7 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		noteLedger(guiDir, { kind: "handover", id: to, session: o.from, workspace: o.workspace, why: "rotate" }, o.now, () => {});
 		const forkText = [...(forks.went.length ? [forkTaken({ name: o.name, id: o.from }, forks.went)] : []), ...p.kept, ...forks.kept].join(" ");
 		const prompt = rotationPrompt({ name: o.name, from: o.from, reason: p.reason, handoff: p.handoff, ...(p.todosPath ? { todosPath: p.todosPath } : {}), ...(o.duty ? { duty: o.duty } : {}), forks: forkText, problems });
-		const rotation: Rotation = { from: o.from, name: o.name, ...(o.file ? { file: o.file } : {}), pane: o.pane, tab: o.tab, at: o.now, prompt, ...(p.nonce ? { nonce: p.nonce } : {}) };
+		const rotation: Rotation = { from: o.from, name: o.name, ...(o.file ? { file: o.file } : {}), pane: o.pane, tab: o.tab, at: o.now, prompt };
 		try {
 			if (o.name) sm.appendSessionInfo?.(o.name);
 			sm.appendCustomEntry(ENTRY, { rotation, ...(o.duty ? { duty: o.duty, dutyFrom: null, dutyWhy: `rotated from session ${o.from}`, dutyAt: o.now } : {}), ...(o.openedBy ? { openedBy: o.openedBy, openedPane: o.pane } : {}) });
@@ -134,14 +141,14 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		try { const t = writeHandoverTodos(p.handoff, snapshotOfBranch(s.branch())); todosPath = t.path ?? undefined; } catch { /* no file: the new session recreates the todos from the handoff */ }
 		const now = cfg.now(), from = me(), o = { from, ...(s.file ? { file: s.file } : {}), name: pi.getSessionName() || s.ownName || from.slice(0, 8), pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), owed: owedOf(s.branch(), from, now), now };
 		const topic = d.topics.current();
-		// The one-time grant the tab's owner checks the new session's claim against (rotategrant.ts; round 2 F006); with none, the claim is an ordinary one.
-		let nonce: string | undefined;
-		try { nonce = writeGrant(guiDir, { from, tab: o.tab, now }); } catch { /* an ordinary claim */ }
+		// The main steps down now (rotate review round 3): the tab's record no longer names it, so the new session's ordinary claim finds no main even while the broker still lists this id. No claim
+		// ever replaces a live main; a member that claims in the gap keeps the tab, and the new session stays a member.
+		d.membership.resign();
 		try {
-			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async (sm) => handOn(sm, { ...p, ...(todosPath ? { todosPath } : {}), ...(nonce ? { nonce } : {}) }, { ...o, ...(topic ? { topic } : {}) }) });
-			if (out?.cancelled) stay("pi cancelled the new session (an extension's session_before_switch refused it)");
+			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async (sm) => handOn(sm, { ...p, ...(todosPath ? { todosPath } : {}) }, { ...o, ...(topic ? { topic } : {}) }) });
+			if (out?.cancelled) await back("pi cancelled the new session (an extension's session_before_switch refused it)");
 		} catch (error) {
-			if (!torn) return stay(`pi could not start the new session: ${clean((error as Error).message, 200)}`);
+			if (!torn) return back(`pi could not start the new session: ${clean((error as Error).message, 200)}`);
 			process.stderr.write(`straw-boss: the rotation of session ${from} failed after pi ended it: ${(error as Error).message}\n`);
 		}
 	}

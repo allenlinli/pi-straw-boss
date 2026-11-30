@@ -33,7 +33,7 @@ export interface SendResult { requestId?: string; status: string; code?: string;
 /** `duty*`: the main's kind and why it has it, written whole at each switch (docs/specs/2026-11-09-agent-kinds.md §2: entries merge field by field, so every entry carries all four). */
 export interface Saved { tower?: boolean; openedBy?: string | null; openedPane?: string; train?: TrainId; duty?: MainKind; dutyFrom?: MainKind | null; dutyWhy?: string; dutyAt?: number; /** When a tower revived this session (docs/specs/2026-11-23-tower-revive.md §6): its inherited subagents are looked at from every start after. */ revived?: number; /** The successor this main opened with boss_handover (handover.ts): its pane, while it lives, refuses a second one. */ successor?: { pane: string; tab: string; at: number; /** Its session id: the role record's `handedOver` mark (roles.ts). */ main?: string; /** When the successor's own extension said it took over (rotclose.ts): this main closes itself once nothing of it runs. */ took?: number; /** When the tower was told this main still could not close 6 hours after (rotclose.ts): it waits no longer. */ blockedTold?: number }; /** A successor: the main that handed over to it (its pane's `sb_handover_from`), until that main heard it took over (rotclose.ts). */ handoverFrom?: string | null; /** A session a rotation started in its predecessor's pane (rotate.ts), until it claimed the role and took its first message (rotatestart.ts). */ rotation?: Rotation | null }
 /** What a rotation's `setup` writes into the new session (docs/specs/2026-11-30-boss-rotate.md): the session it replaces, where, when, and the first message. */
-export interface Rotation { from: string; name: string; file?: string; pane: string; tab: string; at: number; prompt: string; /** The nonce of the old main's grant for the tab (rotategrant.ts), which the claim presents. */ nonce?: string }
+export interface Rotation { from: string; name: string; file?: string; pane: string; tab: string; at: number; prompt: string }
 export type Role = "tower" | "main" | "member" | "train";
 export type Scope = "tab" | "workspace" | "towers" | "all";
 /**
@@ -58,6 +58,8 @@ export interface State {
 	/** The conditional tools, decided at each session start and nowhere else (docs/specs/2026-11-23-lite-main.md §4): a tool list that changes mid-session rewrites the cached prompt. */
 	toolSet: { link: boolean; cars: boolean; carApp: boolean } | undefined;
 	holdsTower: boolean;
+	/** This main stepped down for boss_rotate's new session (membership.ts `resign`): its guard crowns no one meanwhile; a rotation that fails before pi's teardown clears it and claims again. */
+	rotating?: boolean;
 	/** Why this session cannot join: it sits in a sub workspace, or Herdr could not say whether it does. */
 	barred: string | undefined;
 	/** While the sub workspace check has no definitive answer: asks Herdr again (or joins the one in flight) and settles `barred`. A caller that needs the net waits for it first (membership.ts). */

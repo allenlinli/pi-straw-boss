@@ -261,7 +261,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			}
 			const rotated = rotationOf(s.saved, event as { reason?: string; previousSessionFile?: string }, s.at, cfg.now()); // boss_rotate's new session in its predecessor's pane (rotatestart.ts)
 			if (!claimed && !resumed && !rotated) return;
-			const taken = await membership.promote(false, rotated && { succeeds: rotated.from, ...(rotated.nonce ? { nonce: rotated.nonce } : {}) }).catch((error) => {
+			const taken = await membership.promote(false).catch((error) => {
 				if (resumed) keepRestored = true; // the owner may still confirm after the claim timed out, and that refresh must not open a tower
 				if (rotated) deliverRotation(pi, s, rotated, (error as Error).message);
 				throw error;

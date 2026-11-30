@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -38,17 +38,20 @@ const told = (a: Agent) => a.sent.filter((m) => m.customType === "straw-boss-rot
  * pi's runtime behind ctx.newSession (dist/core/agent-session-runtime.js): an extension's session_before_switch may cancel; the old session is torn down (session_shutdown, reason new); a new session manager names
  * the new id; `setup` writes into it before anything is flushed; and the new session starts (session_start, reason new, previousSessionFile). `fail` throws before the teardown, as a runtime that cannot be built does.
  */
-function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: string; between?: () => Promise<void> } = {}) {
+function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: string; between?: () => Promise<void>; linger?: boolean; atCall?: () => void } = {}) {
 	const calls: (string | undefined)[] = [];
 	let next: Agent | undefined;
 	Object.assign(ctxOf(old), {
 		waitForIdle: async () => {},
 		newSession: async (opts: { parentSession?: string; setup?: (sm: unknown) => Promise<void> }) => {
 			calls.push(opts.parentSession);
+			o.atCall?.();
 			if (o.cancel) return { cancelled: true };
 			if (o.fail) throw new Error("the runtime could not be created");
 			const previous = old.file;
 			await old.stop("new");
+			// The broker still lists the old id (its connection not yet closed): a peer that answers nothing, owns nothing, and is registered nowhere.
+			if (o.linger) world.broker.sessions.set(old.id, Object.assign(Object.create(old) as Agent, { regs: new Map() }));
 			await o.between?.();
 			const n = (next = world.agent({ id: NEXT, name: "", pane: old.pane }));
 			n.file = join(dirname(previous!), `2026-11-30T01-00-00-000Z_${NEXT}.jsonl`);
@@ -124,9 +127,9 @@ test("a rotation replaces the session in its own pane: the new id is the tab's m
 	assert.deepEqual([after.name, after.scope, after.repos, after.by], [before.name, before.scope, before.repos, before.by], "the topic under the new id");
 	const rows = readFileSync(ledgerFile(slotOf(world.stateDir).stateDir, Date.now()), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
 	assert.ok(rows.some((r) => r.kind === "handover" && r.id === NEXT && r.session === "main-1" && r.why === "rotate"));
-	const entry = next.entries.find((e) => e.customType === ENTRY && (e.data as { rotation?: { nonce?: string } }).rotation)!.data as { rotation: { nonce?: string } };
-	assert.equal(typeof entry.rotation.nonce, "string", "the new session carries the grant's nonce");
-	assert.deepEqual(existsSync(join(world.stateDir, "rotations")) ? readdirSync(join(world.stateDir, "rotations")) : [], [], "and its claim consumed the grant");
+	const entry = next.entries.find((e) => e.customType === ENTRY && (e.data as { rotation?: unknown }).rotation)!.data as { rotation: Record<string, unknown> };
+	assert.equal("nonce" in entry.rotation, false, "no secret in the new session's entries");
+	assert.equal(existsSync(join(world.stateDir, "rotations")), false, "no grant on disk: the new session became main by an ordinary claim");
 	// The claim is spent: a /reload of the new session is the same main, and no second message comes.
 	assert.equal(next.entries.some((e) => e.customType === ENTRY && (e.data as { rotation?: unknown }).rotation === null), true);
 	await m.commands.get("sb-rotate")!.handler("whatever", ctxOf(m)).catch(() => {});
@@ -389,4 +392,29 @@ test("R2-F002: the async probes run first and every sync blocker is read after t
 	await world.quiet();
 	assert.deepEqual(runtime.calls, [], "pi was never asked for a new session");
 	assert.match(told(m).at(-1)!.content, /did not happen.*monitor/s);
+});
+
+test("R3: the old main steps down before newSession, so its id still listed live after the teardown does not hold the tab, and the new session's ordinary claim takes it", async () => {
+	const { m, moves, handoff } = await main();
+	const recorded = () => ([...world.broker.states.values()].map((st) => (st.payload as { main?: string }).main));
+	let atCall: (string | undefined)[] = [];
+	const runtime = piRuntime(m, { moves, linger: true, atCall: () => void (atCall = recorded()) });
+	await rotate(m, { handoff, reason: "rotate" });
+	const next = runtime.next()!;
+	assert.equal(atCall.includes("main-1"), false, "no tab record names the old main when pi is asked for the new session");
+	assert.ok((await world.broker.sessionList()).some((x) => x.id === "main-1"), "the old id is still listed");
+	assert.equal(next.tokens.sb_role, "main", "the new session is the tab's main");
+	assert.equal(told(next).length, 1);
+});
+
+test("R3: a live main is never replaced: a member that claims naming the main as the predecessor it succeeds stays a member", async () => {
+	const { m } = await main();
+	const mem = world.agent({ id: "mem-1", name: "helper", pane: "wA:p2", tab: "wA:t1" });
+	await mem.start();
+	const ns = [...world.broker.states.keys()][0]!;
+	const owner = world.broker.owners.get(ns)!, peer = world.broker.sessions.get(owner)!;
+	peer.regs.get(ns)!.onEvent({ type: "message", fromSessionId: "mem-1", owner: { sessionId: owner }, payload: { type: "claim", succeeds: "main-1", nonce: "forged" } });
+	await world.quiet();
+	assert.equal(m.tokens.sb_role, "main");
+	assert.notEqual(mem.tokens.sb_role, "main");
 });

@@ -275,7 +275,8 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 						let todos: ReturnType<typeof writeHandoverTodos>;
 						try { todos = writeHandoverTodos(path, snapshotOfBranch(s.branch())); }
 						catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
-						const next = await openSuccessor({ run: cfg.run, sleep: cfg.sleep, workspaceId: s.at.workspaceId, cwd, sessions: () => s.c.listSessions(), send: (to, message) => post(to, message, "handoff", "main", true), trustDir: trustDir(guiDir), inherit: (next) => void (topics?.inherit(next), forks?.inherit(next)) }, { from: { id: me(), name }, handoff: path, ...(todos.written ? { todosPath: todos.path } : {}), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) });
+						const next = await openSuccessor({ run: cfg.run, sleep: cfg.sleep, workspaceId: s.at.workspaceId, cwd, sessions: () => s.c.listSessions(), send: (to, message) => post(to, message, "handoff", "main", true), trustDir: trustDir(guiDir), inherit: (next) => void topics?.inherit(next) }, { from: { id: me(), name }, handoff: path, ...(todos.written ? { todosPath: todos.path } : {}), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) });
+						forks?.inherit(next.main); // the handoff was delivered: the forks change owner at the handover's commit point, never before (fork-review-F008)
 						pi.appendEntry(ENTRY, { successor: (s.saved.successor = { pane: next.pane, tab: next.tab, at: cfg.now(), main: next.main }) });
 						noteLedger(guiDir, { kind: "handover", id: next.main, session: me(), workspace: s.at.workspaceId }, cfg.now(), (text) => tell(text, "warning")); // the ledger's `handover` (server/ledger.ts): the successor's id
 						// RVR-F004: the successor took the handoff, so this main's record says so: a later Herdr close of this tab raises no main_died, and no tower revives it.

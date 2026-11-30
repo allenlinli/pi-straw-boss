@@ -388,6 +388,24 @@ test("a main that hands over gives its forks to its successor (the boss, 2026-11
 	assert.deepEqual(record(id).imported!.ids, [{ from: 2, to: 1 }, { from: 3, to: 2 }], "the todos still came from main-1's list");
 });
 
+test("a handover whose handoff did not reach the successor leaves the forks with the old main, which picks them up and hands them over next time", async () => {
+	const { m } = await setup();
+	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })).details as { id: string }).id;
+	const handoff = join(mkdtempSync(join(tmpdir(), "sb-fork-handover-")), "handoff.md");
+	writeFileSync(handoff, "# Handoff\n- the fork waits for its main\n");
+	// The successor joins, and its handoff does not go (fork-review-F008).
+	const start = world.herdr.onAgentStart!;
+	world.herdr.onAgentStart = (pane, args) => (args.includes("--session-id") || world.broker.failing.add(`opened-${pane.pane_id.replace(/:/g, "-")}`), start(pane, args));
+	await assert.rejects(m.tool("boss_handover", { handoff, reason: "rotate" }), /did not take the handoff/);
+	await world.quiet();
+	assert.equal((record(id).source as { id: string }).id, "main-1", "a failed handover hands no fork on");
+	assert.match(textOf(await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })), new RegExp(`^Picked up fork ${id.slice(0, 8)}`), "the old main still picks it up");
+	world.broker.failing.clear();
+	world.herdr.onAgentStart = start;
+	const next = ((await m.tool("boss_handover", { handoff, reason: "rotate" })).details as { main: string }).main;
+	assert.equal((record(id).source as { id: string }).id, next, "the next handover hands it on");
+});
+
 test("an integrator, a tower, a train, a member and a device's worker cannot fork", async () => {
 	const { tower } = await setup({ name: "integ acme" });
 	const integ = world.agents.find((a) => a.id === "main-1")!;

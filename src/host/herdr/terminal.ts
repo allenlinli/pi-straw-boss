@@ -14,7 +14,6 @@ import {
 	createHerdrSurface,
 	createHerdrGroupedSurface,
 	createHerdrSurfaceSplit,
-	createHerdrWorktree,
 	focusHerdrWorkspace,
 	readHerdrScreen,
 	readHerdrScreenAsync,
@@ -23,6 +22,7 @@ import {
 	sendHerdrCommand,
 	sendHerdrEscape,
 } from "./herdr.ts";
+import { createHerdrWorktree } from "./herdr-worktree.ts";
 import {
 	getHerdrPaneProcessInfoAsync,
 	waitForHerdrShellReady,
@@ -37,7 +37,7 @@ import { isHerdrAvailable } from "./herdr-cli.ts";
 
 export type PaneId = string;
 export type SplitDirection = "right" | "down";
-export type { HerdrWorktreeSurface } from "./herdr.ts";
+export type { HerdrWorktreeSurface } from "./herdr-worktree.ts";
 
 const SETUP_HINT = "Start pi inside herdr (`herdr`, then run `pi`).";
 
@@ -82,7 +82,7 @@ export function createSubagentWorktree(
 	cwd: string,
 	branch: string,
 	base: string,
-): Promise<import("./herdr.ts").HerdrWorktreeSurface> {
+): Promise<import("./herdr-worktree.ts").HerdrWorktreeSurface> {
 	assertTerminalAvailable();
 	return createHerdrWorktree(name, cwd, branch, base);
 }

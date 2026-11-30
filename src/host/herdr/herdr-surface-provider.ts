@@ -18,16 +18,18 @@ import {
 	createHerdrGroupedSurface,
 	createHerdrSurface,
 	createHerdrSurfaceSplit,
-	createHerdrWorktree,
 	focusHerdrWorkspace,
-	listHerdrWorktrees,
 	readHerdrScreenAsync,
-	removeHerdrWorktree,
 	renameHerdrTab,
 	renameHerdrWorkspace,
 	sendHerdrCommand,
 	sendHerdrKeys,
 } from "./herdr.ts";
+import {
+	createHerdrWorktree,
+	listHerdrWorktrees,
+	removeHerdrWorktree,
+} from "./herdr-worktree.ts";
 import {
 	reportOpenedPrimaryWorkspace as reportHerdrOpenedPrimaryWorkspace,
 } from "./herdr-primary.ts";

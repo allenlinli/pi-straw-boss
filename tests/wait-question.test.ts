@@ -10,8 +10,9 @@ function terminal(source = rpiv, mode = "tui") {
 	const ui = { select() {}, input() {}, confirm() {}, custom: (factory: Parameters<ExtensionContext["ui"]["custom"]>[0]) => new Promise((resolve) => {
 		settle = () => { shown = factory({ requestRender() {}, terminal: { rows: 40 } } as never, { fg: (_c: string, s: string) => s } as never, {} as never, resolve) as Component; };
 	}) };
-	const w = waitUi({ getAllTools: () => source ? [{ name: "ask_user_question", sourceInfo: { source } }] as never : [] }, { mode, ui } as never);
-	return { w, mount() { settle!(); }, draw(width = 80) { return shown!.render(width); }, key(key: string) { shown!.handleInput!(key); } };
+	const statuses: [string, unknown][] = [];
+	const w = waitUi({ events: { emit: (name: string, payload: unknown) => statuses.push([name, payload]), on: () => { throw new Error("wait cards have no inbound answer channel"); } }, getAllTools: () => source ? [{ name: "ask_user_question", sourceInfo: { source } }] as never : [] }, { mode, ui } as never);
+	return { w, statuses, mount() { settle!(); }, draw(width = 80) { return shown!.render(width); }, key(key: string) { shown!.handleInput!(key); } };
 }
 const q: Question = { lang: "en", header: "W1", tabs: { labels: ["W1 · Alpha", "W1 · Beta"], at: 0 }, question: "What you do: Verify the build.", options: [{ label: "Done", description: "Notify Alpha." }, { label: "Skip", description: "Confirm before skipping." }], text: "Write a reply." };
 
@@ -23,9 +24,10 @@ test("only a terminal with rpiv registered gets the local questionnaire; a same-
 test("real component: tabs, described options, keyboard selection and the typed row; no key after abort can settle a card", async () => {
 	const t = terminal(), ask = t.w.question!;
 	const first = ask(q, {}); t.mount();
+	assert.deepEqual(t.statuses, [["herdr:blocked", { active: true, label: "Waiting for your answer" }]]);
 	const screen = t.draw().join("\n");
 	for (const s of ["[W1 · Alpha]", "W1 · Beta", "What you do:", "❯ 1. Done", "Notify Alpha.", "Type something."]) assert.ok(screen.includes(s), s);
-	t.key("\t"); assert.deepEqual(await first, { kind: "tab", at: 1 });
+	t.key("\t"); assert.deepEqual(await first, { kind: "tab", at: 1 }); assert.deepEqual(t.statuses.at(-1), ["herdr:blocked", { active: false }]);
 	const second = ask(q, {}); t.mount(); t.key("\x1b[B"); t.key("\r");
 	assert.deepEqual(await second, { kind: "option", answer: "Skip" });
 	const text = ask({ ...q, lang: "zh-TW" }, {}); t.mount(); assert.match(t.draw().join("\n"), /自行輸入/);

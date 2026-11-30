@@ -17,19 +17,23 @@ const COPY = {
 	"zh-TW": { type: "自行輸入。", keys: "↑↓ 選擇 · Enter 確認 · Esc 返回", tabs: "Tab / Shift+Tab 切換卡片", write: "Enter 送出 · Shift+Enter 換行 · Esc 返回", scroll: "PgUp/PgDn 捲動" },
 };
 
-export function waitUi(pi: Pick<ExtensionAPI, "getAllTools">, ctx: ExtensionContext): WaitUi {
+export function waitUi(pi: Pick<ExtensionAPI, "getAllTools" | "events">, ctx: ExtensionContext): WaitUi {
 	const ui = ctx.ui;
 	if (ctx.mode !== "tui" || typeof ui.custom !== "function") return ui;
 	const owner = pi.getAllTools().find((t) => t.name === "ask_user_question")?.sourceInfo;
 	if (!owner || !(/^npm:@juicesharp\/rpiv-ask-user-question(?:@|$)/.test(owner.source) || /(?:^|\/)@juicesharp\/rpiv-ask-user-question\//.test(owner.path?.replaceAll("\\", "/") ?? ""))) return ui;
-	return { select: ui.select.bind(ui), input: ui.input.bind(ui), confirm: ui.confirm.bind(ui), question: localQuestion(ui) };
+	// custom dialogs do not get blocked.ts's select/input/confirm signal. Publish status only, never a prompt or answer.
+	const status = (active: boolean, label: string) => { try { pi.events.emit("herdr:blocked", active ? { active, label } : { active }); } catch { /* a stale bus must not interrupt the dialog */ } };
+	return { select: ui.select.bind(ui), input: ui.input.bind(ui), confirm: ui.confirm.bind(ui), question: localQuestion(ui, status) };
 }
 
-export function localQuestion(ui: Pick<ExtensionContext["ui"], "custom">): AskQuestion {
+function localQuestion(ui: Pick<ExtensionContext["ui"], "custom">, status: (active: boolean, label: string) => void): AskQuestion {
 	return async (q, opts) => {
 		if (opts.signal?.aborted) return;
 		const w = COPY[q.lang], options = [...q.options, ...(q.text ? [{ label: w.type, description: q.text }] : [])];
 		let abort: (() => void) | undefined;
+		const message = q.lang === "en" ? "Waiting for your answer" : "等你回答", mount = { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%", maxHeight: "100%" }, blocked: { kind: "question", message } } as const;
+		status(true, message);
 		try {
 			return await ui.custom<Answer | undefined>((tui, theme, _keys, done) => {
 				let index = q.editing ? options.length - 1 : 0, editing = !!q.editing, settled = false, scroll = 0, maxScroll = 0, follow = false;
@@ -85,7 +89,7 @@ export function localQuestion(ui: Pick<ExtensionContext["ui"], "custom">): AskQu
 						opts.activity?.(editing); tui.requestRender();
 					},
 				};
-			}, { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%", maxHeight: "100%" } });
-		} finally { if (abort) opts.signal?.removeEventListener("abort", abort); }
+			}, mount);
+		} finally { if (abort) opts.signal?.removeEventListener("abort", abort); status(false, message); }
 	};
 }

@@ -202,7 +202,7 @@ export function mainWaitAsk({ pi, cfg, s, me, role, tell, guiDir }: Kit, o: { as
 }
 
 /** Registers the tool on a session's pi. */
-export function registerWaitAsk(pi: Pick<ExtensionAPI, "registerTool" | "getAllTools">, d: WaitAskDeps): void {
+export function registerWaitAsk(pi: Pick<ExtensionAPI, "registerTool" | "getAllTools" | "events">, d: WaitAskDeps): void {
 	const run = createWaitAsk(d);
 	pi.registerTool({
 		name: WAIT_ASK, label: WAIT_ASK, description: WAIT_ASK_DESCRIPTION, parameters: waitAskParameters(),

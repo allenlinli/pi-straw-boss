@@ -33,6 +33,7 @@ export const SENTENCES: SentencePack = {
 		queued_wait_refused: "管家剛啟動失敗・訊息會留著",
 		queued_wait_offline: "管家尚未上線・訊息會留著",
 		queued_wait_unproven: "管家的座位未確認・訊息會留著",
+		tower_notice_start_hold: "管家連續啟動失敗，已暫停喚醒。請檢查常駐 pane。",
 		tower_notice_loop: "run 一再當機或逾時，所以管家不再自動喚醒。佇列仍保留；按重試，或由老闆送一則訊息，就會再喚醒它。",
 		tower_notice_retry_at: "管家連續當機，訊息仍在佇列中。若機器負載不高，管家會在 {time} 重試。",
 		tower_notice_unchecked: "管家無法檢查常駐窗格裡有沒有你的程式，所以不在那裡輸入任何東西；窗格空出來後請按重試",

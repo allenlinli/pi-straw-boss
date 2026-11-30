@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { getKeybindings, KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { type Agent, World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
 import { createControl } from "../src/control.ts";
@@ -268,6 +269,18 @@ test("only a bang followed by a nonempty shell command is excluded from the priv
 	const rows = readFileSync(join(world.stateDir, "typed", `${a.id}.jsonl`), "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
 	assert.deepEqual(rows, ["ordinary prompt", "!", "!!"]);
 	assert.match(launch(a, { cwd: r.ttt, override: "!!" }) ?? "passed", /not in any of the boss's messages/, "the minimum quote length is unchanged");
+});
+
+test("streaming Alt+Enter submits a bang follow-up as words, not a shell command; idle Alt+Enter takes the Enter path", async (t) => {
+	const { a, r, submit } = await sbMain(), previous = getKeybindings();
+	const manager = new KeybindingsManager({ ...TUI_KEYBINDINGS, "app.message.followUp": { defaultKeys: "alt+enter", description: "Follow up" } });
+	setKeybindings(manager); t.after(() => setKeybindings(previous));
+	for (const [idle, key, text, counts] of [[false, "\x1b[13;3u", "! words for a follow-up", true], [false, "\r", "! streaming shell command", false], [true, "\x1b[13;3u", "!! idle shell command", false]] as const) {
+		a.idle = idle; submit.key("x", text); submit.key(key, "");
+		await a.fire("input", { source: "interactive", text });
+		const why = launch(a, { cwd: r.ttt, override: text });
+		if (counts) assert.equal(why, undefined, text); else assert.match(why ?? "passed", /not in any of the boss's messages/, text);
+	}
 });
 
 test("a session custom entry alone cannot authorize a quote", async () => {

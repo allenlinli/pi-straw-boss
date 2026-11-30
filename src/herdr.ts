@@ -157,6 +157,7 @@ const callOnce = (socketPath: string): HerdrCall => (method, params, timeoutMs =
 			try {
 				const { result, error } = JSON.parse(reply.split("\n")[0]!) as { result?: unknown; error?: { code?: string; message?: string } };
 				if (error) fail(error.code ?? "herdr_error", error.message ?? "");
+				else if (result === undefined) fail("bad_frame", "reply has no result");
 				else resolve(result);
 			} catch {
 				fail("bad_frame", reply.slice(0, 200));

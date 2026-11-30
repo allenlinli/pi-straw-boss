@@ -160,6 +160,7 @@ test("herdrCall returns Herdr's result, even split mid-character across reads, a
 		} else if (request.method === "agent.prompt") reply(`${JSON.stringify({ id: request.id, error: { code: "agent_blocked", message: "the agent is blocked" } })}\n`);
 		else if (request.method === "pane.close") end();
 		else if (request.method === "bad") reply("not json\n");
+		else if (request.method === "missing-result") reply(`${JSON.stringify({ id: request.id })}\n`);
 	});
 	try {
 		const call = herdrCall(fake.path);
@@ -167,9 +168,10 @@ test("herdrCall returns Herdr's result, even split mid-character across reads, a
 		await assert.rejects(call("agent.prompt", { target: "wA:p1", text: "hi" }), (e: HerdrError) => e instanceof HerdrError && e.code === "agent_blocked");
 		await assert.rejects(call("pane.close", {}), (e: HerdrError) => e.code === "closed");
 		await assert.rejects(call("bad", {}), (e: HerdrError) => e.code === "bad_frame");
+		await assert.rejects(call("missing-result", {}), (e: HerdrError) => e.code === "bad_frame");
 		await assert.rejects(call("pane.read", {}, 100), (e: HerdrError) => e.code === "timeout" && /no answer within 100 ms/.test(e.message));
 		await assert.rejects(herdrCall(join(tmpdir(), "psb-no-such.sock"))("ping", {}), (e: HerdrError) => e.code === "socket_error");
-		assert.deepEqual(seen, ["pane.get", "agent.prompt", "pane.close", "bad", "pane.read", "pane.read"], "a read that times out is asked once more (0.77.3)");
+		assert.deepEqual(seen, ["pane.get", "agent.prompt", "pane.close", "bad", "missing-result", "pane.read", "pane.read"], "a read that times out is asked once more (0.77.3)");
 	} finally {
 		fake.close();
 	}

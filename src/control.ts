@@ -486,7 +486,7 @@ export function createControl({ stateDir, auto, asks, board, bridge, lan, overla
 				if (operate && next === "pane") throw no(403, OPERATE_REFUSED, "An answer that opens a pane (it runs a shell) is not given from here.", { why: "route" }); // decision 8: nothing of a pane crosses
 				const noted = next === "pane" ? await grants?.before(at.pane_id) : undefined;
 				const answer = () => answers.send(key, target, { id: dialog, answerId, digest, ...checked, ...(remote ? { remote: true as const } : {}) }); // `remote`: a paired device, which the boss question records as the phone (docs/specs/2026-11-28-boss-asks.md)
-				const sent = await (next === "terminal" ? writeDraft(stateDir, found.file!, answer) : answer()); // the answer owner can place a command in the editor
+				const sent = await (next === "terminal" ? writeDraft(stateDir, found.file!, answer, (r) => r.status === 200 && r.body.outcome === "accepted") : answer()); // the answer owner can place a command in the editor
 				if (sent.body.outcome === "accepted" && next) sent.body.then = await thenOf(grants, next, key, at.pane_id, noted, tag); // on the stored object, so Check again replays it with the same `then`
 				// The command the answer put in the prompt may run in one tap (runs.ts): the page is told, and the grant waits for its Enter.
 				if (sent.body.outcome === "accepted" && next === "terminal" && runs.issue(key, answerId, target.answer.select?.copy)) (sent.body.then as { run?: true }).run = true;

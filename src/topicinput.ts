@@ -27,12 +27,20 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string)
 		const taint = draftReader(state, [ctx.sessionManager.getSessionFile(), pane && `pane:${pane}`]);
 		let observed: (() => void) | undefined;
 		off = ctx.ui.onTerminalInput?.((key) => {
-			const at = generation;
+			const at = generation, kb = getKeybindings(), submit = kb.matches(key, "tui.input.submit"), follow = kb.matches(key, "app.message.followUp");
 			try {
 				// A draft can be cleared between keys. Retire only marks previously seen on it, not the mark for the new key about to arrive.
 				if (observed && ctx.ui.getEditorText() === "") { observed(); observed = undefined; }
 				const clearTaint = taint();
-				if (clearTaint === "inflight") { observed = undefined; return; } // no observation during a send can retire its future applied mark
+				if (typeof clearTaint === "string") { observed = undefined; return; } // in flight or still inside the unknown outcome's quiet interval
+				if (typeof clearTaint === "object") {
+					observed = undefined;
+					// A submit empties the editor too, but is not a manual clear. An sb key is itself a new send and cannot supply a quiet-period clear.
+					if (!submit && !follow && (ctx.ui.getEditorText() !== "" || kb.matches(key, "app.clear"))) queueMicrotask(() => {
+						try { if (generation === at && ctx.ui.getEditorText() === "") clearTaint.manualClear(); } catch { /* keep the unknown outcome */ }
+					});
+					return;
+				}
 				if (clearTaint) {
 					// Look after pi handles the key: an empty editor *before* a panel paste is not evidence the resulting draft is clean.
 					const hadDraft = ctx.ui.getEditorText() !== "";
@@ -44,8 +52,7 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string)
 					return; // nothing in this draft counts, not even words the boss added himself
 				}
 			} catch { return; } // if provenance cannot be read, do not attest
-			const kb = getKeybindings();
-			if (kb.matches(key, "tui.input.submit") || kb.matches(key, "app.message.followUp")) {
+			if (submit || follow) {
 				try {
 					const text = ctx.ui.getEditorText(), raw = text.trim();
 					if (!raw || (raw.startsWith("!") && raw.slice(raw.startsWith("!!") ? 2 : 1).trim())) return; // pi runs shell only when there is a command after the prefix

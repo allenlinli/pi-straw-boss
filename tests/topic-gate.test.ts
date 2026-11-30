@@ -5,6 +5,7 @@ import { afterEach, test } from "node:test";
 import { type Agent, World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
 import { createControl } from "../src/control.ts";
+import { HerdrError } from "../src/herdr.ts";
 import { createTargets, LEDGER_TOPIC_GUARD, TOPIC_GATE_EVENT, type TopicGateQuery } from "../src/topicgate.ts";
 import { readTopic, topicsDir, writeTopic } from "../src/topic.ts";
 import { GUARD_EVENT, type LedgerChange } from "../src/todoledger.ts";
@@ -188,8 +189,34 @@ for (const kind of ["clear", "submit", "overlap", "failure"] as const) test(`in-
 		assert.equal((await first.done).status === 200, kind !== "failure");
 		// Even a failed call may have delivered. The previous submit/clear was before resolution and cannot count for this one.
 		await boss(late); assert.match(check(late) ?? "passed", /not in any of the boss's messages/);
-		await boss(late); assert.equal(check(late), undefined, "submitted after resolution, then retyped");
+		await boss(late);
+		if (kind === "failure") assert.match(check(late) ?? "passed", /not in any of the boss's messages/, "a failed send has not confirmed delivery");
+		else assert.equal(check(late), undefined, "submitted after confirmed delivery, then retyped");
 	} finally { first.held.resolve(); second?.held.resolve(); await Promise.all([first.done, second?.done]); }
+});
+
+test("a client timeout followed by a submit cannot vouch for a later delivery; recovery requires a quiet interval and a manual clear", async (t) => {
+	const { a, r, submit, boss } = await sbMain(), late = "the server delivered this after the timeout";
+	const check = (text: string) => launch(a, { cwd: r.ttt, override: text });
+	let clock = Date.now(), timeout = true;
+	t.mock.method(Date, "now", () => clock);
+	const control = createControl({ stateDir: world.stateDir, csrf: "test", canonical: (f) => f, lookup: () => ({ key: a.id, role: "main", base: "base", name: "main", file: a.file, pane: a.pane, live: true }), call: async (method) => {
+		if (method === "pane.get") return { pane: { pane_id: a.pane, agent: "pi", agent_status: "working", agent_session: { value: a.file } } };
+		if (timeout) throw new HerdrError("timeout", "client closed the socket");
+		return {};
+	} });
+	const send = (text: string) => control.run(["sessions", a.id, "input"], { as: "send", text }, { remote: false, secure: false });
+	const clear = async () => { submit.key("x", "draft"); submit.key("\x03", ""); await Promise.resolve(); };
+	assert.equal((await send(late)).status, 504);
+	await boss("local submission before the late delivery");
+	await boss(late); // the disconnected Herdr call lands now and pi reports an interactive submission
+	assert.match(check(late) ?? "passed", /not in any of the boss's messages/);
+	clock += 59_000; timeout = false; assert.equal((await send("another write")).status, 200);
+	clock += 2_000; await clear(); await boss(late);
+	assert.match(check(late) ?? "passed", /not in any of the boss's messages/, "a successful send restarts the quiet interval, not the authorization");
+	clock += 60_000; await boss(late); await boss(late);
+	assert.match(check(late) ?? "passed", /not in any of the boss's messages/, "elapsed time and submissions do not clear an unknown outcome");
+	await clear(); await boss(late); assert.equal(check(late), undefined, "retyped after a manual clear following a quiet minute");
 });
 
 test("only the terminal prompt, not a template body, earlier input transform, or interactive startup argument, can vouch for a quote", async () => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -124,6 +124,9 @@ test("a rotation replaces the session in its own pane: the new id is the tab's m
 	assert.deepEqual([after.name, after.scope, after.repos, after.by], [before.name, before.scope, before.repos, before.by], "the topic under the new id");
 	const rows = readFileSync(ledgerFile(slotOf(world.stateDir).stateDir, Date.now()), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
 	assert.ok(rows.some((r) => r.kind === "handover" && r.id === NEXT && r.session === "main-1" && r.why === "rotate"));
+	const entry = next.entries.find((e) => e.customType === ENTRY && (e.data as { rotation?: { nonce?: string } }).rotation)!.data as { rotation: { nonce?: string } };
+	assert.equal(typeof entry.rotation.nonce, "string", "the new session carries the grant's nonce");
+	assert.deepEqual(existsSync(join(world.stateDir, "rotations")) ? readdirSync(join(world.stateDir, "rotations")) : [], [], "and its claim consumed the grant");
 	// The claim is spent: a /reload of the new session is the same main, and no second message comes.
 	assert.equal(next.entries.some((e) => e.customType === ENTRY && (e.data as { rotation?: unknown }).rotation === null), true);
 	await m.commands.get("sb-rotate")!.handler("whatever", ctxOf(m)).catch(() => {});

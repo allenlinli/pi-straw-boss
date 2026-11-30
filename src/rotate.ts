@@ -12,6 +12,7 @@ import { moveHolds } from "./link/holds.ts";
 import { REARM_TEXT } from "./moments.ts";
 import { FORK_OWED_ENTRY, owedOf } from "./owed.ts";
 import { markHandedOver } from "./roles.ts";
+import { writeGrant } from "./rotategrant.ts";
 import { ROTATE_MESSAGE } from "./rotatestart.ts";
 import { noteLedger } from "./server/ledger.ts";
 import { ENTRY, type Kit, type Rotation } from "./state.ts";
@@ -99,7 +100,7 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 	};
 
 	/** `setup` of pi's newSession: the old session is torn down, so only the plain data gathered before is used; every write is its own, and one that fails is named in the first message. */
-	function handOn(sm: SessionWriter, p: Scheduled & { todosPath?: string }, o: { from: string; file?: string; name: string; pane: string; tab: string; workspace: string; duty?: MainKind; openedBy?: string; topic?: Topic; owed: ReturnType<typeof owedOf>; now: number }) {
+	function handOn(sm: SessionWriter, p: Scheduled & { todosPath?: string; nonce?: string }, o: { from: string; file?: string; name: string; pane: string; tab: string; workspace: string; duty?: MainKind; openedBy?: string; topic?: Topic; owed: ReturnType<typeof owedOf>; now: number }) {
 		const to = sm.getSessionId(), problems: string[] = [];
 		const step = (what: string, write: () => unknown) => { try { write(); } catch (error) { problems.push(`${what} (${clean((error as Error).message, 160)})`); } };
 		if (o.topic) step("your topic", () => writeTopic(topicsDir(guiDir), { ...o.topic!, session: to }));
@@ -109,7 +110,7 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		noteLedger(guiDir, { kind: "handover", id: to, session: o.from, workspace: o.workspace, why: "rotate" }, o.now, () => {});
 		const forkText = [...(forks.went.length ? [forkTaken({ name: o.name, id: o.from }, forks.went)] : []), ...p.kept, ...forks.kept].join(" ");
 		const prompt = rotationPrompt({ name: o.name, from: o.from, reason: p.reason, handoff: p.handoff, ...(p.todosPath ? { todosPath: p.todosPath } : {}), ...(o.duty ? { duty: o.duty } : {}), forks: forkText, problems });
-		const rotation: Rotation = { from: o.from, name: o.name, ...(o.file ? { file: o.file } : {}), pane: o.pane, tab: o.tab, at: o.now, prompt };
+		const rotation: Rotation = { from: o.from, name: o.name, ...(o.file ? { file: o.file } : {}), pane: o.pane, tab: o.tab, at: o.now, prompt, ...(p.nonce ? { nonce: p.nonce } : {}) };
 		try {
 			if (o.name) sm.appendSessionInfo?.(o.name);
 			sm.appendCustomEntry(ENTRY, { rotation, ...(o.duty ? { duty: o.duty, dutyFrom: null, dutyWhy: `rotated from session ${o.from}`, dutyAt: o.now } : {}), ...(o.openedBy ? { openedBy: o.openedBy, openedPane: o.pane } : {}) });
@@ -131,8 +132,11 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		try { const t = writeHandoverTodos(p.handoff, snapshotOfBranch(s.branch())); todosPath = t.path ?? undefined; } catch { /* no file: the new session recreates the todos from the handoff */ }
 		const now = cfg.now(), from = me(), o = { from, ...(s.file ? { file: s.file } : {}), name: pi.getSessionName() || s.ownName || from.slice(0, 8), pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), owed: owedOf(s.branch(), from, now), now };
 		const topic = d.topics.current();
+		// The one-time grant the tab's owner checks the new session's claim against (rotategrant.ts; round 2 F006); with none, the claim is an ordinary one.
+		let nonce: string | undefined;
+		try { nonce = writeGrant(guiDir, { from, tab: o.tab, now }); } catch { /* an ordinary claim */ }
 		try {
-			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async (sm) => handOn(sm, { ...p, ...(todosPath ? { todosPath } : {}) }, { ...o, ...(topic ? { topic } : {}) }) });
+			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async (sm) => handOn(sm, { ...p, ...(todosPath ? { todosPath } : {}), ...(nonce ? { nonce } : {}) }, { ...o, ...(topic ? { topic } : {}) }) });
 			if (out?.cancelled) stay("pi cancelled the new session (an extension's session_before_switch refused it)");
 		} catch (error) {
 			if (!torn) return stay(`pi could not start the new session: ${clean((error as Error).message, 200)}`);

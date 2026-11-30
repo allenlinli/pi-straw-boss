@@ -142,12 +142,14 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		const topic = d.topics.current();
 		// The main steps down now (rotate review round 3): the tab's record no longer names it, so the new session's ordinary claim finds no main even while the broker still lists this id. No claim
 		// ever replaces a live main; a member that claims in the gap keeps the tab, and the new session stays a member.
-		d.membership.resign();
+		let asked = false;
 		try {
+			d.membership.resign(); // inside the try (rotate review round 4, F009): a throw here is a stop before the teardown, rolled back as one; nothing awaits between it and newSession
+			asked = true;
 			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async (sm) => handOn(sm, { ...p, ...(todosPath ? { todosPath } : {}) }, { ...o, ...(topic ? { topic } : {}) }) });
 			if (out?.cancelled) await back("pi cancelled the new session (an extension's session_before_switch refused it)");
 		} catch (error) {
-			if (!torn) return back(`pi could not start the new session: ${clean((error as Error).message, 200)}`);
+			if (!torn) return back(`${asked ? "pi could not start the new session" : "this main could not step down"}: ${clean((error as Error).message, 200)}`);
 			process.stderr.write(`straw-boss: the rotation of session ${from} failed after pi ended it: ${(error as Error).message}\n`);
 		}
 	}

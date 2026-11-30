@@ -442,3 +442,20 @@ test("R4-F008: a rollback trusts no snapshot from before the step-down: it waits
 	assert.match(told(m).at(-1)!.content, /did not happen.*stays the tab's main/s);
 });
 
+test("R4-F009: a step-down that throws before the switch is rolled back as any stop before pi's teardown: no newSession, the main claims its tab again and is told", async () => {
+	const { m, handoff } = await main({ before: owningMember() });
+	const runtime = piRuntime(m, {});
+	await m.tool("boss_rotate", { handoff, reason: "rotate" });
+	const [command, token] = String(m.userSent.at(-1)!.content).slice(1).split(" ");
+	// The resign message cannot be sent: publish throws, once.
+	world.broker.hold = (_from, payload) => {
+		if ((payload as { type?: string }).type !== "resign") return false;
+		world.broker.hold = undefined;
+		throw new Error("Intercom is not connected");
+	};
+	await m.commands.get(command!)!.handler(token!, ctxOf(m));
+	await world.quiet();
+	assert.deepEqual(runtime.calls, [], "pi was never asked for a new session");
+	assert.equal(m.tokens.sb_role, "main");
+	assert.match(told(m).at(-1)!.content, /did not happen: this main could not step down.*stays the tab's main/s);
+});

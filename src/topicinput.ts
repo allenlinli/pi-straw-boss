@@ -48,7 +48,7 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string)
 			if (kb.matches(key, "tui.input.submit") || kb.matches(key, "app.message.followUp")) {
 				try {
 					const text = ctx.ui.getEditorText(), raw = text.trim();
-					if (!raw || raw.startsWith("!")) return;
+					if (!raw || (raw.startsWith("!") && raw.slice(raw.startsWith("!!") ? 2 : 1).trim())) return; // pi runs shell only when there is a command after the prefix
 					// pi dispatches extension commands by the name before the first literal space. Its TUI handles built-ins before input, but passes unknown slash lines through: require the actual input event instead of guessing from the prefix.
 					if (raw.startsWith("/") && pi.getCommands().some((c) => c.source === "extension" && c.name === raw.slice(1).split(" ", 1)[0])) return;
 					queueMicrotask(() => { // pi clears the editor on submit, including when it queues during compaction. A key taken by a dialog is not a submit.

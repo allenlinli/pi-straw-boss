@@ -234,6 +234,15 @@ test("a slash line pi dispatches is not a prompt; an unregistered slash line pi 
 	assert.equal(check("not a command argument"), undefined);
 });
 
+test("only a bang followed by a nonempty shell command is excluded from the private prompt record", async () => {
+	const { a, r, boss } = await sbMain();
+	await boss("ordinary prompt");
+	for (const text of ["!", "!!", "! echo one", "!! echo two", "!!!"]) await boss(text);
+	const rows = readFileSync(join(world.stateDir, "typed", `${a.id}.jsonl`), "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
+	assert.deepEqual(rows, ["ordinary prompt", "!", "!!"]);
+	assert.match(launch(a, { cwd: r.ttt, override: "!!" }) ?? "passed", /not in any of the boss's messages/, "the minimum quote length is unchanged");
+});
+
 test("a session custom entry alone cannot authorize a quote", async () => {
 	const text = "fixture quote without a terminal submission", id = "main-1";
 	const { a, r } = await sbMain("sb main", id, [{ customType: "straw-boss-topic-input", data: { session: id, text } }]);

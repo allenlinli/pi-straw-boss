@@ -11,9 +11,6 @@ import {
 import { shellQuote } from "@nubl/maestro/core/shell";
 import {
 	closeHerdrSurface,
-	createHerdrSurface,
-	createHerdrGroupedSurface,
-	createHerdrSurfaceSplit,
 	focusHerdrWorkspace,
 	readHerdrScreen,
 	readHerdrScreenAsync,
@@ -22,6 +19,11 @@ import {
 	sendHerdrCommand,
 	sendHerdrEscape,
 } from "./herdr.ts";
+import {
+	createHerdrSurface,
+	createHerdrGroupedSurface,
+	createHerdrSurfaceSplit,
+} from "./herdr-tabs.ts";
 import { createHerdrWorktree } from "./herdr-worktree.ts";
 import {
 	getHerdrPaneProcessInfoAsync,

@@ -15,9 +15,6 @@ import type { PaneConfig } from "@nubl/maestro/core/config/pane-config";
 import type { ScriptShellResolver } from "@nubl/maestro/core/script-launch";
 import {
 	closeHerdrSurface,
-	createHerdrGroupedSurface,
-	createHerdrSurface,
-	createHerdrSurfaceSplit,
 	focusHerdrWorkspace,
 	readHerdrScreenAsync,
 	renameHerdrTab,
@@ -25,6 +22,11 @@ import {
 	sendHerdrCommand,
 	sendHerdrKeys,
 } from "./herdr.ts";
+import {
+	createHerdrGroupedSurface,
+	createHerdrSurface,
+	createHerdrSurfaceSplit,
+} from "./herdr-tabs.ts";
 import {
 	createHerdrWorktree,
 	listHerdrWorktrees,

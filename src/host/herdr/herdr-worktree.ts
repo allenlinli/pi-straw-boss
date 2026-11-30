@@ -18,13 +18,13 @@ import {
 	HERDR_COSMETIC_TIMEOUT_MS,
 	parseHerdrJson,
 } from "./herdr-cli.ts";
-import { mutate, agentsTabs, placementPanes } from "./herdr.ts";
 import {
 	OPENED_PRIMARY_SNAPSHOT_TIMEOUT_MS,
 	snapshotFailure,
 	readHerdrWorktreeSource,
 	openedPrimaryClaim,
 } from "./herdr-primary.ts";
+import { mutate, agentsTabs, placementPanes } from "./herdr-tabs.ts";
 
 export interface HerdrWorktreeSurface {
 	path: string;

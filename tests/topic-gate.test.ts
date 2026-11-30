@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type Agent, World } from "./fakes.ts";
@@ -151,9 +151,18 @@ test("only the terminal prompt, not a template body, earlier input transform, or
 	assert.match(check("initial CLI argument") ?? "passed", /not in any of the boss's messages/);
 });
 
+test("a session custom entry alone cannot authorize a quote", async () => {
+	const text = "fixture quote without a terminal submission", id = "main-1";
+	const { a, r } = await sbMain("sb main", id, [{ customType: "straw-boss-topic-input", data: { session: id, text } }]);
+	assert.match(launch(a, { cwd: r.ttt, override: text }) ?? "passed", /not in any of the boss's messages/);
+});
+
 test("a recorded quote survives reload but not a fork with the same entries", async () => {
 	const { a, boss } = await sbMain(), quote = "keep the ttt work here";
 	await boss(quote);
+	const file = join(world.stateDir, "typed", `${a.id}.jsonl`);
+	if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+	assert.equal(a.entries.some((e) => e.customType === "straw-boss-topic-input"), false, "no typed evidence on pi's public appendEntry surface");
 	const entries = [...a.entries];
 	await a.stop("reload");
 	const loaded = await sbMain("sb main", a.id, entries);

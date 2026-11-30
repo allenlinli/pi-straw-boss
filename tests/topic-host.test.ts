@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -11,7 +11,6 @@ import { hostState } from "../src/host/state.ts";
 import type { Kit } from "../src/state.ts";
 import type { Topic } from "../src/topic.ts";
 import { registerTopicGate } from "../src/topicgate.ts";
-import { TOPIC_INPUT } from "../src/topicinput.ts";
 import { fakePi } from "./host-fake.ts";
 import { repos } from "./topic-fixture.ts";
 
@@ -20,7 +19,7 @@ import { repos } from "./topic-fixture.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** The main's side of the gate on the same pi: its topic is pi-straw-boss, and the branch holds the boss's words. */
+/** The main's side of the gate on the same pi: its topic is pi-straw-boss. */
 function gate(pi: Kit["pi"], cwd: string, topic: Topic) {
 	const kit = { pi, cfg: { now: Date.now, cwd: () => cwd }, s: { ownName: "sb main" }, me: () => "main-1", guiDir: mkdtempSync(join(tmpdir(), "sb-gate-")), tell: () => {}, role: () => "main" } as unknown as Kit;
 	registerTopicGate(kit, { topic: () => topic });
@@ -48,8 +47,10 @@ test("through sb's host and the real Maestro engine: a worker outside the topic 
 test("the surface hands Maestro the launch without topicOverride, after the gate let it through on the boss's words", async () => {
 	const r = repos(), f = fakePi(`${ROOT}src/host/index.ts`);
 	Object.assign(f.ctx, { cwd: r.wt });
-	gate(f.pi, r.wt, { v: 1, session: "main-1", name: "sb", scope: "sb", repos: [r.sb], by: "tower", at: 1 });
-	Object.assign(f.ctx.sessionManager, { getBranch: () => [{ type: "custom", customType: TOPIC_INPUT, data: { session: f.ctx.sessionManager.getSessionId(), text: "ttt 的修正就在這裡做" } }] });
+	const kit = gate(f.pi, r.wt, { v: 1, session: "main-1", name: "sb", scope: "sb", repos: [r.sb], by: "tower", at: 1 });
+	const dir = join(kit.guiDir, "typed");
+	mkdirSync(dir, { mode: 0o700 });
+	writeFileSync(join(dir, `${f.ctx.sessionManager.getSessionId()}.jsonl`), JSON.stringify("ttt 的修正就在這裡做") + "\n", { mode: 0o600 });
 	await f.emit("session_start");
 	const seen: Record<string, unknown>[] = [];
 	const api = simpleApi(f.pi, { persistentRole: () => false });

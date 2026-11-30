@@ -1,18 +1,26 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getKeybindings } from "@earendil-works/pi-tui";
 
 import { wasInjected } from "./topicpending.ts";
 
-export const TOPIC_INPUT = "straw-boss-topic-input";
-
 /** The transcript cannot tell who supplied a user message. Pi tags sendUserMessage inputs and fires input before template expansion, but a preceding input handler can already have rewritten event.text, and a CLI prompt defaults to interactive too. */
 export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string): () => string[] {
-	let log: ExtensionContext["sessionManager"] | undefined, off: (() => void) | undefined, draft: string | undefined;
-	const clear = () => { off?.(); off = undefined; draft = undefined; log = undefined; };
+	const dir = join(state, "typed"), words = new Set<string>();
+	let file: string | undefined, off: (() => void) | undefined, draft: string | undefined;
+	const clear = () => { off?.(); off = undefined; draft = undefined; file = undefined; words.clear(); };
 	pi.on("session_shutdown", clear);
 	pi.on("session_start", (_event, ctx) => {
 		clear();
-		log = ctx.sessionManager;
+		const id = ctx.sessionManager.getSessionId();
+		if (!/^[\w-]{1,128}$/.test(id)) return;
+		file = join(dir, `${id}.jsonl`);
+		try {
+			for (const line of readFileSync(file, "utf8").split("\n")) {
+				try { const text: unknown = JSON.parse(line); if (typeof text === "string") words.add(text); } catch { /* empty or incomplete row */ }
+			}
+		} catch { /* no private record, no prior quotes */ }
 		if (ctx.mode !== "tui") return;
 		off = ctx.ui.onTerminalInput?.((key) => {
 			draft = undefined;
@@ -29,15 +37,12 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string)
 		if (event.source !== "interactive" || ctx.mode !== "tui") return;
 		const submitted = draft;
 		draft = undefined;
-		if (submitted && event.text && submitted.trim() === event.text) pi.appendEntry(TOPIC_INPUT, { session: ctx.sessionManager.getSessionId(), text: submitted });
+		if (!file || !submitted || !event.text || submitted.trim() !== event.text || words.has(submitted)) return;
+		try {
+			mkdirSync(dir, { recursive: true, mode: 0o700 });
+			appendFileSync(file, `${JSON.stringify(submitted)}\n`, { mode: 0o600 });
+			words.add(submitted);
+		} catch { /* do not attest a submission that could not be recorded */ }
 	});
-	return () => {
-		if (!log) return [];
-		const session = log.getSessionId(); // a fork copies entries but has a different pi session id
-		return log.getBranch().flatMap((e) => {
-			if (e.type !== "custom" || e.customType !== TOPIC_INPUT) return [];
-			const data = e.data as { session?: unknown; text?: unknown } | undefined;
-			return data?.session === session && typeof data.text === "string" ? [data.text] : [];
-		});
-	};
+	return () => [...words];
 }

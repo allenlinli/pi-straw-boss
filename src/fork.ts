@@ -153,14 +153,11 @@ export function crossings(tasks: readonly Json[], ids: ReadonlySet<number>): { o
 
 /** The folders the moved tasks target (each one's `metadata.cwd` and the paths its anchor names, as the topic gate reads them), with the task that names each. */
 export const forkTargets = (tasks: readonly Json[], cwd: string) => tasks.flatMap((t) => taskTargets(t, cwd).map((path) => ({ task: t, path })));
-/** The default repos of a fork's topic: the repository of the folder its main opens in, then those the moved tasks target. */
+/** The default repos of a fork's topic (fork-review-F004): every repository the moved tasks target, and the one of the folder its main opens in, first, while there is room. More than a topic holds is refused, never cut. */
 export function forkRepos(tasks: readonly Json[], cwd: string): string[] {
-	const out: string[] = [];
-	for (const p of [cwd, ...forkTargets(tasks, cwd).map((t) => t.path)]) {
-		const r = repoAt(p)?.repo ?? (p === cwd ? p : undefined);
-		if (r && !out.includes(r) && out.length < 8) out.push(r);
-	}
-	return out;
+	const want = [...new Set(forkTargets(tasks, cwd).flatMap(({ path }) => repoAt(path)?.repo ?? []))], own = repoAt(cwd)?.repo ?? cwd;
+	if (want.length > 8) throw new Error(`sb: the todos work in ${want.length} repositories, and a topic holds 8: fork them in two calls; nothing moved`);
+	return want.includes(own) || want.length === 8 ? want : [own, ...want];
 }
 /** What a topic misses of the moved tasks: one line per task with a target outside it (its repository's name and folder), or none. */
 export function uncovered(topic: Pick<Topic, "repos">, tasks: readonly Json[], cwd: string): string | undefined {

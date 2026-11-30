@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -280,6 +280,31 @@ test("the topic covers the moved todos: boss_fork refuses a proposal that misses
 	await assert.rejects(tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!), topic: { ...TOPIC, repos: [r.sb] } }), /does not cover todo #3 «fork tests» \(ttt\)/);
 	assert.equal(world.herdr.commands("tab", "create").length, before, "nothing opened");
 	await assert.rejects(tower.tool("boss_open_main", { fork: id, sender: "someone-else", request: "x" }), /No live session is named or has the id "someone-else"|fork .* belongs to main main-1/);
+});
+
+test("a derived topic keeps every repository the moved todos work in, is checked as a given one is before anything moves, and a topic the open cannot write leaves the fork to ask for again", async () => {
+	const { r, tower, m, ledger } = await setup();
+	const repo = (n: number) => (mkdirSync(join(r.root, `repo-${n}`, ".git"), { recursive: true }), join(r.root, `repo-${n}`));
+	const many = (n: number) => m.call("todo", { action: "create", tasks: Array.from({ length: n }, (_, i) => ({ subject: `work ${i}`, metadata: { cwd: repo(i) } })) });
+	await many(8); // #4 to #11, each in a repository of its own, none of them the main's folder
+	const eight = [4, 5, 6, 7, 8, 9, 10, 11];
+	const forked = await m.tool("boss_fork", { ids: eight, topic: { name: "eight", scope: "eight repos" }, why: "split" });
+	const id = (forked.details as { id: string }).id;
+	assert.deepEqual((record(id).topic as { repos: string[] }).repos, eight.map((_, i) => join(r.root, `repo-${i}`)), "the eight it works in, before the main's folder");
+	await many(9); // #12 to #20, in nine repositories: more than a topic holds
+	const before = ledger.state.tasks.filter((t) => t.status === "deleted").length;
+	await assert.rejects(m.tool("boss_fork", { ids: [12, 13, 14, 15, 16, 17, 18, 19, 20], topic: { name: "nine", scope: "too many" }, why: "split" }), /the todos work in 9 repositories, and a topic holds 8: fork them in two calls; nothing moved/);
+	assert.equal(ledger.state.tasks.filter((t) => t.status === "deleted").length, before, "nothing moved");
+	// The open cannot write the topic (a folder stands where its file goes): nothing opens for good, and the fork waits for the next ask.
+	const blocked = join(topicsDir(world.stateDir), `${id}.json`);
+	mkdirSync(join(blocked, "x"), { recursive: true });
+	await assert.rejects(tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) }));
+	await world.quiet(); // its pane closed, and its pi with it
+	assert.equal(record(id).step, "asked", "not opened");
+	rmdirSync(join(blocked, "x"));
+	rmdirSync(blocked);
+	await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) });
+	assert.equal(record(id).step, "opened");
 });
 
 test("an integrator, a tower, a train, a member and a device's worker cannot fork", async () => {

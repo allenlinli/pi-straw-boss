@@ -199,7 +199,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 						if (!o) throw new Error(`${clean(id, 80)} is no reply this main owes now${owed.length ? ` (it owes ${owed.map((x) => x.id).join(", ")})` : ""}`);
 						return { id: o.id, from: o.from, at: o.at, text: o.text, tower: o.tower };
 					});
-					const moved = batch as Json[], topic = checkTopic({ ...params.topic, repos: params.topic.repos ?? forkRepos(moved, cwd) }), miss = params.topic.repos ? uncovered(topic, moved, cwd) : undefined;
+					const moved = batch as Json[], topic = checkTopic({ ...params.topic, repos: params.topic.repos ?? forkRepos(moved, cwd) }), miss = uncovered(topic, moved, cwd); // a given topic and a derived one alike (fork-review-F004)
 					if (miss) throw new Error(`sb: the proposed topic does not cover ${miss}: give repos that cover it, or leave repos out; nothing moved`);
 					const why = checkText("why", params.why, 200);
 					// A reserved fork of this main whose move committed nothing is stale: gone before the next one.

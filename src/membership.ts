@@ -12,7 +12,7 @@ const NAMESPACE = /^[a-z0-9][a-z0-9._/-]{0,63}$/;
 export const CONNECT_MS = 15_000;
 const CLAIM_MS = 5000;
 const fatal = (message: string) => Object.assign(new Error(message), { final: true }); // a join error that waiting cannot fix: session.ts does not retry it
-type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string }; payload?: { type?: string; force?: boolean } };
+type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string }; payload?: { type?: string; force?: boolean; succeeds?: unknown } };
 /** What membership calls on the other modules; `register` adds the tools a joined session has. */
 interface Parts { presence: Presence; election: Election; guard: Guard; briefing: Briefing; roles: Roles; openTower: Reach["openTower"]; register(): void; onMain?(): void; control(): { register(): void } }
 
@@ -36,8 +36,8 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 	// never promote); nothing else that channel says concerns the session's role.
 	const onEvent = (channel: Channel, event: Event) => {
 		if (event.type === "message" && event.payload?.type === "claim" && event.fromSessionId) {
-			const [from, force] = [event.fromSessionId, Boolean(event.payload.force)];
-			s.queue = s.queue.then(() => election.claim(channel, from, force));
+			const [from, force, succeeds] = [event.fromSessionId, Boolean(event.payload.force), typeof event.payload.succeeds === "string" ? event.payload.succeeds : undefined];
+			s.queue = s.queue.then(() => election.claim(channel, from, force, succeeds));
 		}
 		if (channel !== s.c) return;
 		// Ownership moved away: what this session pinned as owner is no longer its to defend.
@@ -116,8 +116,8 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 			joining = undefined;
 			throw error;
 		}));
-	// Becoming the tab's main agent. Without `force` a tab that already has a live main refuses; /boss forces.
-	const promote = async (force: boolean): Promise<{ promoted: boolean; text: string }> => {
+	// Becoming the tab's main agent. Without `force` a tab that already has a live main refuses; /boss forces. `succeeds`: a rotation's predecessor, which alone does not hold the tab against it.
+	const promote = async (force: boolean, succeeds?: string): Promise<{ promoted: boolean; text: string }> => {
 		await joinNet();
 		await sync();
 		// A train is never a tab's main, and no one is crowned beside it (docs/specs/2026-11-07-train-workers.md §3.3), the boss's /boss included.
@@ -126,9 +126,9 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		if (trained) return { promoted: false, text: `A train (${trainLabel(trained.code)}) runs in this tab, so it has no main agent and you stay a member the train does not command: you may dispatch your own subagents, but tell the tower with call_tower what you will do and which resources you will use.` };
 		if (s.isMain) return { promoted: true, text: `You are already the main agent of tab ${s.info.tab}.` };
 		const refused = () => ({ promoted: false, text: `Tab ${s.info.tab} already has a main agent, ${s.info.main}. Stay a member: you may dispatch your own subagents, but tell ${s.info.main} first with call_peer (to: main) what you will do and which resources you will use.` });
-		if (!force && s.mainId) return refused();
-		if (s.c.snapshot().owner?.sessionId === me()) await (s.queue = s.queue.then(() => election.claim(s.c, me(), force)));
-		else s.c.publish({ type: "claim", force }, { audience: "owner" });
+		if (!force && s.mainId && s.mainId !== succeeds) return refused();
+		if (s.c.snapshot().owner?.sessionId === me()) await (s.queue = s.queue.then(() => election.claim(s.c, me(), force, succeeds)));
+		else s.c.publish({ type: "claim", force, ...(succeeds ? { succeeds } : {}) }, { audience: "owner" });
 		if (!(await waitFor(sleep, () => s.isMain, CLAIM_MS))) {
 			await sync();
 			if (s.isMain) return { promoted: true, text: `You are now the main agent of tab ${s.info.tab}.` };

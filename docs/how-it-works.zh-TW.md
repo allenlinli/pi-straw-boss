@@ -1074,7 +1074,7 @@ sb 把待辦清單寫在交接檔旁（`handoff.md` → `handoff.todos.json`）�
 
 **pi 怎麼做。** pi 只讓指令替換 session（`ctx.newSession`）。工具把 `/sb-rotate <token>` 這一行交給 pi（`pi.sendUserMessage` 加 `expandPromptTemplates`），pi 在任何輸入處理器之前把它當擴充套件指令執行，所以編輯器裡不會被打進任何字，這一行也不是提示。token 是隨機的，只能用一次；自己打 `/sb-rotate` 不會有任何作用。指令等到這個輪次結束、再檢查一次，然後以舊 session 檔為父呼叫 `ctx.newSession`。它的 `setup` 在 pi 結束舊 session 之後、新 session 開始之前執行：寫入新 session 的名稱、sb 的輪替紀錄（舊 id、檔案、窗格、時間與第一則訊息）、種類與開啟者，以及欠下的回覆（每一則都以傳給提問者的 send 回覆）；接著寫入新 id 的主題、還沒匯入的分支工作（每一筆都把新 session 記為來源）、持有的裝置、舊角色紀錄的標記（帶 `rotated: true` 的 `handedOver`，新 main 的紀錄會讓它留在自己旁邊），以及事件帳的 `handover` 一列（`why: rotate`）。
 
-**新 session。** 它只在 `new` 啟動、且分支上帶著那筆指向前一個 session 檔與這個窗格、十分鐘內寫下的紀錄時，才接下 main 的角色；那時 pi 還沒把任何東西寫到磁碟，所以只有這個行程寫得出它。它強制升任、用掉這份認領，再傳給自己第一則訊息（`straw-boss-rotate`，會開始一個輪次）：匯入、交接檔、常駐 main 的重新布署說明、要接手的分支工作，以及 sb 沒能交過去的東西。舊 session 提出的等待卡也歸新 session：sb server 會通知提出者輪替後的 session，`boss_wait_ask` 也會替 main 重問它的前任提出的卡。
+**新 session。** 它只在 `new` 啟動、且分支上帶著那筆指向前一個 session 檔、這個窗格與這個分頁、十分鐘內寫下的紀錄時，才接下 main 的角色；那時 pi 還沒把任何東西寫到磁碟，所以只有這個行程寫得出它。它以前任的名義認領分頁，分頁頻道的擁有者只在那裡沒有別的 main 活著時才准（空檔中被推上的成員保有分頁，新 session 會收到通知）、用掉這份認領，再傳給自己第一則訊息（`straw-boss-rotate`，會開始一個輪次）：匯入、交接檔、常駐 main 的重新布署說明、要接手的分支工作，以及 sb 沒能交過去的東西。舊 session 提出的等待卡也歸新 session：sb server 會通知提出者輪替後的 session，`boss_wait_ask` 也會替 main 重問它的前任提出的卡。
 
 **失敗時。** pi 結束舊 session 之前，什麼都還沒移動：指令發現的拒絕理由，或被別的擴充套件以 `session_before_switch` 取消的新 session，都讓舊 session 繼續當分頁的 main，它的模型會在一則開始輪次的訊息裡得知原因。pi 的互動模式把建立不了的 session 當成致命錯誤，就像自己打 `/new` 時一樣。
 

@@ -2,17 +2,17 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { ENTRY, type Rotation, type State } from "./state.ts";
 
 // The new session's side of a rotation (docs/specs/2026-11-30-boss-rotate.md): pi started it in its predecessor's pane (`ctx.newSession`), and sb's `setup` wrote the rotation entry into it before pi flushed
-// anything to disk, so only this process wrote it. session.ts asks `rotationOf` at the start; a rotation promotes itself with force (the tab's main was its own predecessor) and then takes its first message, once.
+// anything to disk, so only this process wrote it. session.ts asks `rotationOf` at the start; a rotation claims the tab naming its predecessor (election.ts: the owner refuses it while any other main lives) and then takes its first message, once.
 
 export const ROTATE_MESSAGE = "straw-boss-rotate";
 /** A rotation entry older than this proves nothing: the new session starts within seconds of its `setup`. */
 const CLAIM_MS = 10 * 60_000;
 
-/** The rotation this start continues: a `new` start whose branch carries the entry, naming the session file pi says came before and this pane, written in the last ten minutes. */
-export function rotationOf(saved: State["saved"], event: { reason?: string; previousSessionFile?: string }, pane: string | undefined, now: number): Rotation | undefined {
+/** The rotation this start continues: a `new` start whose branch carries the entry, naming the session file pi says came before and this pane and tab, written in the last ten minutes. */
+export function rotationOf(saved: State["saved"], event: { reason?: string; previousSessionFile?: string }, here: { paneId?: string; tabId?: string } | undefined, now: number): Rotation | undefined {
 	const r = saved.rotation;
 	if (event.reason !== "new" || !r || typeof r !== "object" || typeof r.prompt !== "string" || typeof r.at !== "number") return undefined;
-	return r.file === event.previousSessionFile && r.pane === pane && Math.abs(now - r.at) < CLAIM_MS ? r : undefined;
+	return r.file === event.previousSessionFile && r.pane === here?.paneId && r.tab === here?.tabId && Math.abs(now - r.at) < CLAIM_MS ? r : undefined;
 }
 /** Spends the claim (a /reload of this session is the same main, and asks nothing again) and sends the first message, which starts a turn; `refused` is why sb could not make it the tab's main. */
 export function deliverRotation(pi: Pick<ExtensionAPI, "appendEntry" | "sendMessage">, s: Pick<State, "saved">, r: Rotation, refused?: string): void {

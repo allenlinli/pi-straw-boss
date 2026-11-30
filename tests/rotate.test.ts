@@ -38,7 +38,7 @@ const told = (a: Agent) => a.sent.filter((m) => m.customType === "straw-boss-rot
  * pi's runtime behind ctx.newSession (dist/core/agent-session-runtime.js): an extension's session_before_switch may cancel; the old session is torn down (session_shutdown, reason new); a new session manager names
  * the new id; `setup` writes into it before anything is flushed; and the new session starts (session_start, reason new, previousSessionFile). `fail` throws before the teardown, as a runtime that cannot be built does.
  */
-function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: string } = {}) {
+function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: string; between?: () => Promise<void> } = {}) {
 	const calls: (string | undefined)[] = [];
 	let next: Agent | undefined;
 	Object.assign(ctxOf(old), {
@@ -49,6 +49,7 @@ function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: st
 			if (o.fail) throw new Error("the runtime could not be created");
 			const previous = old.file;
 			await old.stop("new");
+			await o.between?.();
 			const n = (next = world.agent({ id: NEXT, name: "", pane: old.pane }));
 			n.file = join(dirname(previous!), `2026-11-30T01-00-00-000Z_${NEXT}.jsonl`);
 			n.cwd = old.cwd;
@@ -271,4 +272,23 @@ test("a wait card raised before a rotation reaches the session the raiser rotate
 	assert.equal(pressed.status, 200);
 	assert.deepEqual(sent, ["main-3"]);
 	assert.equal(existsSync(root), true);
+});
+
+test("F001: a member promoted in the gap keeps the tab: the new session's claim names its predecessor, the tab's owner refuses it, and the new session is told", async () => {
+	const { m, moves, handoff } = await main();
+	const mem = world.agent({ id: "mem-1", name: "helper", pane: "wA:p2", tab: "wA:t1" });
+	await mem.start();
+	const runtime = piRuntime(m, { moves, between: async () => (await mem.promote(), await world.quiet()) });
+	await rotate(m, { handoff, reason: "rotate" });
+	const next = runtime.next()!;
+	assert.equal(mem.tokens.sb_role, "main", "the member that took the tab keeps it");
+	assert.notEqual(next.tokens.sb_role, "main", "no forced promotion over another main");
+	assert.match(told(next)[0]!.content, /could not make this session the tab's main/);
+});
+
+test("F001: a rotation entry for another tab proves nothing", async () => {
+	const { rotationOf } = await import("../src/rotatestart.ts");
+	const r = { from: "a", name: "n", file: "/f", pane: "wA:p1", tab: "wA:t1", at: 1000, prompt: "p" };
+	assert.equal(rotationOf({ rotation: r }, { reason: "new", previousSessionFile: "/f" }, { paneId: "wA:p1", tabId: "wA:t1" }, 1000), r);
+	assert.equal(rotationOf({ rotation: r }, { reason: "new", previousSessionFile: "/f" }, { paneId: "wA:p1", tabId: "wA:t2" }, 1000), undefined);
 });

@@ -259,9 +259,9 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 				if (s.isMain) roles.remember("main"); // the guard may have crowned it during the join, before the opener was known: the record names it for a Herdr restore (roles.ts)
 				await presence.publish(); // sb_opened_by was cleared at shutdown
 			}
-			const rotated = rotationOf(s.saved, event as { reason?: string; previousSessionFile?: string }, s.at.paneId, cfg.now()); // boss_rotate's new session in its predecessor's pane (rotatestart.ts)
+			const rotated = rotationOf(s.saved, event as { reason?: string; previousSessionFile?: string }, s.at, cfg.now()); // boss_rotate's new session in its predecessor's pane (rotatestart.ts)
 			if (!claimed && !resumed && !rotated) return;
-			const taken = await membership.promote(Boolean(rotated)).catch((error) => {
+			const taken = await membership.promote(false, rotated?.from).catch((error) => {
 				if (resumed) keepRestored = true; // the owner may still confirm after the claim timed out, and that refresh must not open a tower
 				if (rotated) deliverRotation(pi, s, rotated, (error as Error).message);
 				throw error;

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { markInjected } from "./topicpending.ts";
 import { mkdir, readdir, realpath, rmdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -40,7 +41,7 @@ const MAX_DIRS = 500, MAX_LABEL = 64;
 
 /** `live` says whether a session is still on the net, so a tower token its tower left behind does not count; `sessionAt` names the session in a pane, so the page can go to it. */
 /** `lock` is the one-open-at-a-time flag: the host owns it, as it owns `deploys` and `openings`, so the spawns of one host (a GUI that stops and starts in the process) never open at once. */
-export interface SpawnDeps { lock?: { busy: boolean }; run: HerdrRun; sleep: Sleep; call?: HerdrCall; live(sessionId: string): Promise<boolean>; sessionAt?(paneId: string): Promise<string | undefined>; home?: string; hidden?: Hidden; deploys?: ReturnType<typeof createDeploys>; trustDir?: string; openings?: Openings; intents?: Intents; note?(event: string, facts: Record<string, string>): void }
+export interface SpawnDeps { stateDir?: string; lock?: { busy: boolean }; run: HerdrRun; sleep: Sleep; call?: HerdrCall; live(sessionId: string): Promise<boolean>; sessionAt?(paneId: string): Promise<string | undefined>; home?: string; hidden?: Hidden; deploys?: ReturnType<typeof createDeploys>; trustDir?: string; openings?: Openings; intents?: Intents; note?(event: string, facts: Record<string, string>): void }
 
 const no = (status: number, error: string, reason: string): Reply => ({ status, body: { error, reason } });
 const OUTSIDE = no(400, "not_allowed", "Only folders in your home folder, outside hidden folders, can be picked.");
@@ -95,7 +96,7 @@ export async function makeDir(parent: unknown, name: unknown, home = homedir(), 
 	return real ? { status: 200, body: { path: real, created: made } } : no(409, "not_a_folder", `${clean} exists here and is not a folder you can pick.`);
 }
 
-export function createSpawn({ run, sleep, call, live, sessionAt, home = homedir(), hidden = platformHidden, deploys = createDeploys(), trustDir, openings = createOpenings(), intents, note, lock = { busy: false } }: SpawnDeps) {
+export function createSpawn({ stateDir, run, sleep, call, live, sessionAt, home = homedir(), hidden = platformHidden, deploys = createDeploys(), trustDir, openings = createOpenings(), intents, note, lock = { busy: false } }: SpawnDeps) {
 	const pick = (path: unknown) => pickable(path, home, hidden);
 	/** Records an opening; a file system's cause (it has the path) goes to the log, and the reply says only that the record could not be kept. */
 	const keep = (id: string, opening: Opening) => {
@@ -160,6 +161,7 @@ export function createSpawn({ run, sleep, call, live, sessionAt, home = homedir(
 	async function deliver(d: Deploy, paneId: string, prompt: string, track?: (state: Delivery) => void): Promise<Reply | undefined> {
 		d.go("deliver");
 		if (!call) return no(503, "unavailable", "The agent opened, but this server cannot type into it; send the first message from its comms.");
+		markInjected(stateDir, `pane:${paneId}`, prompt); // the opener has a pane before it knows the pi session file
 		track?.("sending"); // before the call: from here on a repeat cannot know whether the text arrived
 		const sent = await call("agent.prompt", { target: paneId, text: prompt }, 15_000).then(() => undefined, (error: Error) => error.message);
 		if (sent) return no(502, "prompt_failed", `The agent opened, but the first message did not arrive: ${sent}`);

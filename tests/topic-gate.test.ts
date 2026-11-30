@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type Agent, World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
+import { createControl } from "../src/control.ts";
 import { createTargets, LEDGER_TOPIC_GUARD, TOPIC_GATE_EVENT, type TopicGateQuery } from "../src/topicgate.ts";
 import { readTopic, topicsDir, writeTopic } from "../src/topic.ts";
 import { GUARD_EVENT, type LedgerChange } from "../src/todoledger.ts";
@@ -23,6 +24,7 @@ async function sbMain(name = "sb main", id = "main-1", entries?: Agent["entries"
 	const r = repos();
 	const a = world.agent({ id, name, pane: "wA:p1", tab: "wA:t1", ui: true, entries });
 	a.cwd = r.wt;
+	a.file = join(world.stateDir, `session_${id}.jsonl`);
 	const submit = a.terminalEditor();
 	await a.start();
 	await a.promote();
@@ -120,6 +122,22 @@ test("intercom, straw-net, extension and RPC messages cannot vouch for a quote; 
 	}
 	await boss(quote);
 	assert.equal(check(), undefined);
+});
+
+test("Straw Net's real composer send and working follow-up are refused even though both arrive as terminal input", async () => {
+	const { a, r, boss } = await sbMain();
+	const methods: string[] = [], options = { stateDir: world.stateDir };
+	const control = createControl({ ...options, csrf: "test", canonical: (f) => f, lookup: () => ({ key: a.id, role: "main", base: "base", name: "main", file: a.file, pane: a.pane, live: true }), call: async (method, p) => {
+		if (method === "pane.get") return { pane: { pane_id: a.pane, agent: "pi", agent_status: "working", agent_session: { value: a.file } } };
+		methods.push(method);
+		await boss(String(p.text)); // Herdr types into the editor and submits; the source pi sees is interactive.
+	} });
+	for (const as of ["send", "followUp"]) {
+		const text = `outside work from the ${as} composer`;
+		assert.equal((await control.run(["sessions", a.id, "input"], { as, text }, { remote: false, secure: false })).status, 200);
+		assert.match(launch(a, { cwd: r.ttt, override: text }) ?? "passed", /not in any of the boss's messages/);
+	}
+	assert.deepEqual(methods, ["agent.prompt", "pane.send_input"]);
 });
 
 test("only the terminal prompt, not a template body, earlier input transform, or interactive startup argument, can vouch for a quote", async () => {

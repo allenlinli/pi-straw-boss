@@ -1,10 +1,12 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings } from "@earendil-works/pi-tui";
 
+import { wasInjected } from "./topicpending.ts";
+
 export const TOPIC_INPUT = "straw-boss-topic-input";
 
 /** The transcript cannot tell who supplied a user message. Pi tags sendUserMessage inputs and fires input before template expansion, but a preceding input handler can already have rewritten event.text, and a CLI prompt defaults to interactive too. */
-export function recordTopicInput(pi: ExtensionAPI): () => string[] {
+export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string): () => string[] {
 	let log: ExtensionContext["sessionManager"] | undefined, off: (() => void) | undefined, draft: string | undefined;
 	const clear = () => { off?.(); off = undefined; draft = undefined; log = undefined; };
 	pi.on("session_shutdown", clear);
@@ -16,7 +18,10 @@ export function recordTopicInput(pi: ExtensionAPI): () => string[] {
 			draft = undefined;
 			const kb = getKeybindings();
 			if (kb.matches(key, "tui.input.submit") || kb.matches(key, "app.message.followUp")) {
-				try { draft = ctx.ui.getEditorText(); } catch { /* unreadable editor: do not attest or interfere with the key */ }
+				try {
+					const text = ctx.ui.getEditorText();
+					if (text && !wasInjected(state, [ctx.sessionManager.getSessionFile(), pane && `pane:${pane}`], text)) draft = text;
+				} catch { /* unreadable editor: do not attest or interfere with the key */ }
 			}
 		});
 	});

@@ -1,3 +1,5 @@
+import type { BoardItem } from "../board.ts";
+import { ticketField } from "../boardticket.ts";
 import { CanonError, bool, cutBytes, cutChars, dec, enc, int, list, readBool, readInt, readList, readStr, str } from "./canon.ts";
 import { idOk } from "./device.ts";
 
@@ -98,7 +100,7 @@ export interface TabState { label: string; state: string }
 export interface WorkspaceState { label: string; tower: string; tabs: TabState[] }
 export interface Presence { label: string; headSeq: number; headHash: Buffer; workspaces: WorkspaceState[] }
 /** One main's work board entry as it crosses the wire: `id` is the first 8 bytes of sha256(device id ‖ session id), hex, so no local session id leaves the computer. */
-export interface BoardWireEntry { id: string; workspace: string; tab: string; name: string; now: string; updated: number; items: { t: string; done: boolean }[] }
+export interface BoardWireEntry { id: string; workspace: string; tab: string; name: string; now: string; updated: number; items: BoardItem[] }
 /**
  * A device's capacity row as it crosses the wire (docs/specs/2026-11-24-capacity.md): numbers and times only. Points, the budget, the smallest ready todo and the load are in hundredths; `paused` names the mains by
  * the entry ids the board already carries. Sent as the board's second field only when every teammate's `caps` list `board.capacity` (an older build refuses a board of two fields).
@@ -247,7 +249,10 @@ const encoders: { [K in Kind]: (p: Plaintexts[K]) => Buffer } = {
 	presence: (p) => enc(str(short(p.label)), int(p.headSeq), p.headHash, list(p.workspaces.map((w) => enc(str(short(w.label)), str(short(w.tower)), list(w.tabs.map((t) => enc(str(short(t.label)), str(short(t.state))))))))),
 	board: (p) => enc(list(p.entries.slice(0, LIMITS.boardEntries).map((e) => enc(
 		str(short(e.id)), str(cutChars(e.workspace, LIMITS.boardLabel)), str(cutChars(e.tab, LIMITS.boardLabel)), str(cutChars(e.name, LIMITS.boardLabel)), str(cutChars(e.now, LIMITS.boardNow)), int(e.updated),
-		list(e.items.slice(0, LIMITS.boardItems).map((i) => enc(str(cutChars(i.t, LIMITS.boardItem)), bool(i.done)))),
+		list(e.items.slice(0, LIMITS.boardItems).map((i) => {
+			const { ticket } = ticketField(i.ticket);
+			return enc(str(cutChars(i.t, LIMITS.boardItem)), bool(i.done), ...(ticket ? [str(ticket)] : []));
+		})),
 	))), ...(p.capacity || p.holds?.length ? [p.capacity ? encodeCap(p.capacity) : enc()] : []), ...(p.holds?.length ? [list(p.holds.slice(0, LIMITS.boardHolds).map(encodeHold))] : [])),
 	"confirm-request": (p) => enc(str(short(p.dialogId)), str(short(p.digest)), str(short(p.tool)), str(cutChars(p.args, LIMITS.toolArguments)), str(short(p.tower))),
 	"confirm-answer": (p) => enc(str(short(p.dialogId)), str(short(p.digest)), bool(p.allow), str(short(p.answerId))),
@@ -318,7 +323,12 @@ const decoders: { [K in Kind]: (b: Buffer) => Plaintexts[K] } = {
 			const [id, workspace, tab, name, now, updated, items] = dec(e, 7) as [Buffer, Buffer, Buffer, Buffer, Buffer, Buffer, Buffer];
 			return {
 				id: s(id), workspace: cutChars(readStr(workspace), LIMITS.boardLabel), tab: cutChars(readStr(tab), LIMITS.boardLabel), name: cutChars(readStr(name), LIMITS.boardLabel), now: cutChars(readStr(now), LIMITS.boardNow), updated: readInt(updated),
-				items: readList(items).slice(0, LIMITS.boardItems).map((i) => { const [t, done] = dec(i, 2) as [Buffer, Buffer]; return { t: cutChars(readStr(t), LIMITS.boardItem), done: readBool(done) }; }),
+				items: readList(items).slice(0, LIMITS.boardItems).map((i) => {
+					const fields = dec(i);
+					if (fields.length !== 2 && fields.length !== 3) throw new CanonError("a board item has 2 or 3 fields");
+					const [t, done, ticket] = fields as [Buffer, Buffer, Buffer?];
+					return { t: cutChars(readStr(t), LIMITS.boardItem), done: readBool(done), ...ticketField(ticket && readStr(ticket)) };
+				}),
 			};
 		}) };
 	},

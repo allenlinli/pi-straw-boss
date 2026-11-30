@@ -71,11 +71,12 @@ function ownerEl(n: PlanNode, at: PlanAt): HTMLElement[] {
 	focus.onclick = () => void io.post(`sessions/${encodeURIComponent(hit.key)}/focus`, {}).catch(() => undefined);
 	return [link, focus];
 }
+export const ticketText = (i: { t: string; ticket?: string }) => i.ticket ? [h("small", { class: "board-ticket plan-badge" }, i.ticket), " ", i.t] : [i.t];
 function nodeOf(n: PlanNode, now: number, at: PlanAt): HTMLElement {
 	const state = nodeState(n, now), w = waitAt(n, now), wait = w && [w.on && m.plan_wait_on({ who: w.on }), w.until && m.plan_wait_until({ time: whenText(w.until, now) })].filter(Boolean).join(" · ");
 	return h("li", { class: "plan-node", "data-state": state, "data-id": String(n.id) },
 		h("p", { class: "plan-top" }, h("span", { class: "plan-badge" }, STATE[state]()), h("small", { class: "plan-id" }, `#${n.id}`)),
-		h("p", { class: "plan-text" }, n.t),
+		h("p", { class: "plan-text" }, ...ticketText(n)),
 		...(n.owner || n.agent || wait || n.after?.length ? [h("p", { class: "plan-meta" },
 			...ownerEl(n, at),
 			...(wait ? [h("span", { class: "plan-wait" }, wait)] : []),

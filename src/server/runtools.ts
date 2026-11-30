@@ -82,6 +82,7 @@ export interface ToolHost {
 	asks: { open(entry: AskEntry): void };
 	/** The project folder the run's team binds on this computer, for the scope of an ally run's `tower_list`. */
 	project?: string;
+	shareTickets?: boolean;
 	/** Whether a session (id or name) is a tower identity of this machine (an ally run may not write to one). */
 	isTower(session: string): Promise<boolean>;
 	/** The device a main was opened for, when an ally run opened it and its route is still live (allyroute.ts); undefined for any other session. */
@@ -351,7 +352,7 @@ async function scopedList(host: ToolHost): Promise<ToolResult> {
 async function scopedBoards(host: ToolHost, args: Record<string, unknown>): Promise<ToolResult> {
 	const scope = args.scope === "local" || args.scope === "remote" ? args.scope : "all", device = opt(args, "device"), team = host.who.team ?? "";
 	const link = {
-		remoteScope: () => ({ teams: [team], project: host.project }),
+		remoteScope: () => ({ teams: [team], project: host.project, shareTickets: host.shareTickets === true }),
 		async boards(o: { teams?: readonly string[]; device?: string } = {}): Promise<AllyBoard[] | undefined> {
 			const answer = await host.link({ op: "board-read", teams: [team], ...(o.device !== undefined ? { device: o.device } : {}) }).catch((error: Error) => ({ ok: false, error: error.message }) as Answer);
 			if (!answer.ok) {

@@ -157,6 +157,7 @@ export interface AllyPort {
 	known?(team: string): boolean;
 	/** The project folder the device's team binds on this computer: the workspaces an ally run's sender may see lie inside it. */
 	project(team: string): string | undefined;
+	sharesStatus?(team: string): boolean;
 	/** A remote stop of one main (docs/specs/2026-11-07-link-remote-stop.md; absent in a world without a holder, where no stop is ever accepted): this device's id, whether `device` is an admin of `team`, a roster label, one notice told to one device alone, and a line for the holder's link.log. */
 	box?(): string | undefined;
 	/** This device's own label (a box's receipt names it, linkreceipts.ts). */

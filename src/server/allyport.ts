@@ -45,6 +45,7 @@ export function allyPort(link: () => LinkService | undefined): AllyPort {
 			return service.holder?.isMember(team, device) ? { level: service.levelOf(device) } : undefined;
 		},
 		project: (team) => link()?.config().teams.get(team)?.project,
+		sharesStatus: (team) => link()?.config().teams.get(team)?.share === "status",
 		box: () => link()?.holder?.deviceId,
 		selfLabel: () => link()?.holder?.deviceLabel,
 		admin: (team, device) => link()?.holder?.isAdmin(team, device) ?? false,

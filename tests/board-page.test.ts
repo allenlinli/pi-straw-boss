@@ -45,6 +45,16 @@ const box = () => {
 const rowEl = (b: El, session: string) => b.querySelector(`.board-row[data-session="${session}"]`) as El;
 const reset = () => { io.now = () => NOW; io.later = () => {}; io.post = async () => ({ ok: true, status: 200, body: {} }); page.body.replaceChildren(); };
 
+test("the checklist and the plan show a ticket chip only beside the bound item", () => {
+	const b = box(), items = [{ t: "fix", done: false, ticket: "MP-123" }, { t: "check", done: false }];
+	for (const plan of [undefined, { graph: "single-loop" as const, nodes: items.map((i, id) => ({ id, ...i, status: "pending" as const })) }]) {
+		fillBoard(b as never, net([row({ session: "s-1", items, ...(plan && { plan }) })]));
+		const cells = b.querySelectorAll(plan ? ".plan-text" : ".board-items li");
+		assert.deepEqual(cells.map((c) => c.querySelector(".board-ticket")?.textContent), ["MP-123", undefined]);
+		assert.equal(cells[1]!.textContent, "check");
+	}
+});
+
 test("the fold's line counts the lines and says how many are idle over 2 hours, ended, and not written, in both languages; it is hidden with no board", () => {
 	reset();
 	assert.equal(boardCounts(ROWS).text, "4 lines (1 idle, 1 ended, 1 not written)");

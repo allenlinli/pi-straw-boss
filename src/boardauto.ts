@@ -129,7 +129,7 @@ export function deriveBoard({ name, todos, root, more }: AutoInput): Derived | u
 	let hidden = 0;
 	for (const t of [...by("in_progress"), ...pending, ...done]) {
 		const line = text(t.subject, BOARD.item);
-		if (line && !mostlyHidden(line)) items.push({ t: line, done: t.status === "completed" });
+		if (line && !mostlyHidden(line)) items.push({ t: line, done: t.status === "completed", ...(t.ticket && { ticket: t.ticket }) });
 		else hidden += 1;
 	}
 	// The note on hidden tasks takes the last of the eight places; it counts as done, so no reader counts it among the open tasks.

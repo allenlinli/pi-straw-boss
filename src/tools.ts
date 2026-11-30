@@ -168,10 +168,10 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 			});
 			if (!s.isTower) waitAsk?.();
 			// The work board fills itself from the main's todo list and name (boardfill.ts); board_set overrides it, whole, until the todos move, and `auto` hands it back. Nothing here names another session's file.
-			if (!s.isTower) tool("board_set", "Main only. now/items override entry until todos change; auto follows todos/name; clear when finished or shelved; snooze delays the stale reminder. Towers and allies see it: no secrets, credentials, customer data, or paths outside the project. Not a done report; send that to whoever asked.",
+			if (!s.isTower) tool("board_set", "Main only. now/items override until todos change; auto follows todos/name. Clear finished or shelved work; snooze delays stale reminders. Towers and allies see it: no secrets, credentials, customer data, or paths outside the project. Report completion to the requester.",
 				Type.Object({
 					now: Type.Optional(Type.String({ description: "1 line, 1–120 chars." })),
-					items: Type.Optional(Type.Array(Type.Object({ t: Type.String({ description: "1 to 80 characters." }), done: Type.Boolean() }), { description: "At most 8; replaces the list." })),
+					items: Type.Optional(Type.Array(Type.Object({ t: Type.String({ description: "1–80 chars." }), done: Type.Boolean(), ticket: Type.Optional(Type.String({ description: "Bound ticket id." })) }), { description: "Replaces list; max 8." })),
 					auto: Type.Optional(Type.Boolean()),
 					clear: Type.Optional(Type.Boolean()),
 					snooze: Type.Optional(Type.Object({ why: Type.String(), for: Type.Optional(Type.String()), watch: Type.Optional(Type.String()), todo: Type.Optional(Type.Number()) })),

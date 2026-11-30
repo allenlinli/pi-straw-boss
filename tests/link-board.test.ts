@@ -123,7 +123,8 @@ test("share presence sends no board; a team set to presence after a board went o
 	const [a, b] = [rig("a"), rig("b")];
 	a.share = "presence";
 	a.net = netWith(a.project, [{ id: "m1", name: "api main", cwd: a.project }]);
-	writeEntry(a.boardDir, "m1", { now: "work", items: [] }, Date.now());
+	const item = { t: "fix login", done: false, ticket: "MP-123" };
+	writeEntry(a.boardDir, "m1", { now: "work", items: [item] }, Date.now());
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => b.holder.list()[0]?.devices[0]?.online, 3000, "A's presence");
 	a.skew += 20_000;
@@ -133,6 +134,7 @@ test("share presence sends no board; a team set to presence after a board went o
 	a.share = "status";
 	a.skew += 20_000;
 	await until(() => held(b)?.entries.length === 1, 3000, "the board once the team is at status");
+	assert.deepEqual(held(b)?.entries[0]?.items, [item]);
 	a.share = "presence";
 	a.skew += 20_000;
 	await until(() => held(b)?.entries.length === 0, 3000, "an empty board after the switch to presence");

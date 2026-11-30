@@ -702,6 +702,10 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 #### `board_read({ scope?, device? })`
 
+待辦綁定工單時，檢查清單項目的 `ticket` 欄位會帶入待辦的 `metadata.ticket`；看板不會查詢工單標題、說明或狀態。
+讀取時先去掉控制字元、格式字元和頭尾空白，只接受英文字母、數字、`-`、`_`、`#`、`/` 和 `.`，最多保留 40 個字元。編號為空或含其他字元，就不加欄位。
+Straw Link 只會在分享 `board_set` 清單時傳送工單編號，且團隊必須分享 `status`，所有隊友都支援 `board.ticket`。自動填入的看板不分享清單，`presence` 也不傳看板條目。
+
 `board_read({ scope?, device? })`（塔台和主智慧體能用；成員只拿到 `towers` 區段）回答 JSON：一則說明遠端條目是資料的 `note`、`local`（每個運作中主智慧體的工作區、分頁、名稱、`kind`、狀態、`now`、`items`、`updatedSecondsAgo`；沒有條目的運作中主智慧體只顯示它的名稱和分頁；閒置主智慧體的舊條目帶 `stale: true`，值守主智慧體的不會；`kind` 是 `coordinator`、`integrator` 或 `standing`，取自主智慧體的 `sb_duty`，和 `tower_list` 讀到的相同，火車、已結束的條目，以及沒有發布種類的主智慧體為 null；隊友的 `remote` 列沒有它），以及只在設定了 Straw Link 時才有的 `remote`（每個隊友裝置一列：`origin: "remote"`、團隊在這台電腦上的名稱、裝置的 id、短 id 和**取自名冊的**標籤、`online`、`boardSecondsAgo`，以及它的條目），以及 `towers`（0.83.0 之前 `boss_status` 給的內容：這個 session、這個工作區與它的塔台、主塔台與自動模式、每個分頁的主智慧體與種類，以及其他工作區的塔台；在遠端輪次裡和 `tower_list` 一樣限定範圍並清理），以及 `logbook`（遠端輪次裡沒有：`recent` 是這個工作區最近一天的里程碑與報備，新的在前，`elsewhere` 是其他工作區仍有效的報備；見[帳本](#帳本)）。`scope` 是 `local`、`remote` 或 `all`；`device` 讀一個隊友（和 `tower_send` 的解析方式相同，所以未知或有歧義的名稱是一個錯誤，並列出候選者），並略過本機的部分。遠端文字保留它的字元，但會失去控制和格式字元，並再截斷一次。
 
 #### 在遠端輪次裡

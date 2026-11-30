@@ -234,7 +234,7 @@ export const STUCK_MS = 10 * 60_000;
 export interface AllyDevice { id: string; short: string; label: string; online: boolean; unattended?: true; ageMs: number | null; roster: number | null; workspaces: WorkspaceState[] }
 export interface AllyTeam { team: string; name: string; devices: AllyDevice[] }
 /** An ally's board as a tower reads it: text from the sender, cut and cleaned again; the device's label is the roster's. */
-export interface AllyBoardEntry { id: string; workspace: string; tab: string; main: string; now: string; items: { t: string; done: boolean }[]; updatedSecondsAgo?: number }
+export interface AllyBoardEntry { id: string; workspace: string; tab: string; main: string; now: string; items: BoardWireEntry["items"]; updatedSecondsAgo?: number }
 /** An ally's capacity row as a tower reads it (docs/specs/2026-11-24-capacity.md): points and load in plain numbers, the paused mains by their entry ids with when they resume. */
 export interface AllyCapacity { points: number; budget?: number; load1: number; cores: number; ready: number; minReady?: number; open: number; paused: { id: string; until?: string }[] }
 /** `holds` and `heldBy` (docs/specs/2026-11-26-device-hold.md): the boxes its board says it holds, and the teammate whose hold its board says it honours. */
@@ -248,7 +248,7 @@ const CAP_REFRESH_MS = 10 * 60_000;
 /** A hold whose main is missing from pi-intercom's list this long is gone (a /reload or a reconnect is shorter). */
 const HOLD_GONE_MS = 2 * 60_000, HOLD_CAPS_WAIT_MS = 90_000;
 /** What this build takes (docs/specs/2026-10-26-sb-backend.md, Replies for a main). A `caps` older than 2 hours counts as none. */
-export const CAPS_FEATURES = ["tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "tower.worker", "board.holds", "tower.worker.resume"] as const;
+export const CAPS_FEATURES = ["tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "tower.worker", "board.holds", "tower.worker.resume", "board.ticket"] as const;
 export const CAPS_STALE_MS = 2 * 3600_000;
 /** A live frame is worth nothing late: its post gives up after this, so a stalled relay does not hold the serial chain of sends (spec §11.1, task 5). */
 const LIVE_POST_MS = 5000;
@@ -1712,13 +1712,13 @@ export class LinkHolder {
 	// ---- The work board -----------------------------------------------------------------------------------------------------------------
 
 	/** The entries this team gets: live mains whose pane's directory is inside the team's project, joined with the entries they wrote (newest first, at most 24). */
-	private async boardFor(project: string, device: string, net: NetView, entries: Entry[]): Promise<BoardWireEntry[]> {
+	private boardFor(project: string, device: string, net: NetView, entries: Entry[], shareTickets: boolean): BoardWireEntry[] {
 		const panes = new Map(net.panes.map((p) => [p.pane_id, p]));
 		const byId = new Map(entries.map((e) => [e.session, e]));
 		return net.sessions.flatMap((x): BoardWireEntry[] => {
 			const pane = panes.get(x.herdrLocation?.paneId ?? "");
 			if (pane?.tokens?.sb_role !== "main" || !pane.cwd || !inside(pane.cwd, project)) return [];
-			const e = byId.get(x.id), shown = e && forAllies(e); // an auto-filled entry leaves as the main's name and done count only (spec, Work board, Sharing)
+			const e = byId.get(x.id), shown = e && forAllies(e, shareTickets); // an auto-filled entry leaves as the main's name and done count only (spec, Work board, Sharing)
 			return [{ id: wireId(device, x.id), workspace: allyLabel(x.herdrLocation?.workspace?.label), tab: allyLabel(x.herdrLocation?.tab?.label), name: allyLabel(x.name), now: shown?.now ?? "", updated: e?.updated ?? 0, items: shown?.items ?? [] }];
 		}).sort((a, b) => b.updated - a.updated).slice(0, LIMITS.boardEntries);
 	}
@@ -1747,10 +1747,12 @@ export class LinkHolder {
 		if (!policy) return;
 		const sent = run.boardSent, now = this.now(), device = this.device!.keys.id;
 		// With `presence` a team gets no board; one that had a board and was then set to `presence` gets one empty board, so its allies' copy clears.
-		const wanted = policy.share === "status" ? await this.boardFor(policy.project, device, net, entries) : [];
 		if (policy.share !== "status" && sent.wasEmpty) return;
 		const { state } = this.loadTeam(run.team), key = state.keys.get(state.epoch);
 		if (!key) return;
+		// Older decoders require exactly two fields per item. Keep the whole checklist readable for a mixed team.
+		const tickets = [...state.members.keys()].every((id) => id === device || this.capsOf(run, id).includes("board.ticket"));
+		const wanted = policy.share === "status" ? this.boardFor(policy.project, device, net, entries, tickets) : [];
 		const capacity = policy.share === "status" ? this.capacityFor(run, state, new Set(wanted.map((e) => e.id)), net, device) : undefined;
 		const held = policy.share === "status" ? this.holdsFor(run, state, net, device, now) : undefined;
 		if (held === null) return; // the caps of a teammate are not back yet (holdsFor)

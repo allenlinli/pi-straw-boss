@@ -18,6 +18,19 @@ const todo = (id: number, subject: string, status: Todo["status"], over: Partial
 const ROOT = "/work/app", NOW = Date.parse("2026-11-27T08:00:00Z");
 const dirOf = () => mkdtempSync(join(tmpdir(), "sb-plan-"));
 
+test("ticket bindings come only from metadata and survive both board projections and the file reader", () => {
+	const tasks = ["  owner/re_po.x#12\u001b\u202e  ", "KEY-" + "7".repeat(45), "<do something>", "\u0007", { id: "X" }, undefined].map((ticket, i) => ({ id: i + 1, subject: "MP-001: same subject", status: "pending", metadata: { ticket, title: "never show this" } }));
+	const derived = deriveBoard({ name: "main", todos: todosOf({ nextId: 7, tasks }) })!;
+	const expected = ["owner/re_po.x#12", "KEY-" + "7".repeat(36), undefined, undefined, undefined, undefined];
+	const dir = dirOf();
+	try {
+		writeEntry(dir, "main", derived.text, NOW, { src: "todo", plan: derived.plan! });
+		const [row] = readEntries(dir);
+		for (const items of [derived.text.items, row!.items, row!.plan!.nodes]) assert.deepEqual(items.map((i) => i.ticket), expected);
+		assert.doesNotMatch(JSON.stringify(row), /never show this|do something/);
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("the plan: open todos only, in progress first then pending in id order; after names open blockers only; owner, graph, and the defer go with it", () => {
 	const list = [
 		todo(1, "Survey", "completed"),

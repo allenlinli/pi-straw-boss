@@ -88,10 +88,11 @@ test("a teammate whose caps do not list board.capacity (an older build) gets the
 	await until(() => capsOf.get(bob.id)?.features.includes("board.capacity") ?? false, 5000, "bob's caps at A");
 	const boardsOfA = () => relay.stored.filter((x) => x.envelope.header.kind === "board" && x.envelope.header.from === alice.id).length;
 	const before = boardsOfA();
-	writeEntry(a.boardDir, "main-in", { now: "api work, later", items: [] }, Date.now());
+	writeEntry(a.boardDir, "main-in", { now: "api work, later", items: [{ t: "fix", done: false, ticket: "MP-123" }] }, Date.now());
 	await until(() => boardsOfA() > before, 5000, "a board A posts after bob's caps");
 	await until(() => JSON.stringify((b.holder.boards() as { boards: unknown[] }).boards[0]).includes("api work, later"), 5000, "that board at B");
-	const held = (b.holder.boards() as { boards: { capacity?: unknown }[] }).boards[0]!;
+	const held = (b.holder.boards() as { boards: { capacity?: unknown; entries: { items: unknown[] }[] }[] }).boards[0]!;
+	assert.deepEqual(held.entries[0]!.items, [{ t: "fix", done: false }], "a team with an older decoder still reads the checklist");
 	assert.equal(held.capacity, undefined);
 	assert.equal(b.holder.allySeen()[0]!.timed, false);
 });

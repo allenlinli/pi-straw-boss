@@ -76,17 +76,18 @@ test("an auto-filled entry reaches the ally's tower as its name and done count o
 	const b = await setup("b", []);
 	await until(() => a.c.server.service.status().active && b.c.server.service.status().active, "both holders");
 	const [auto, set] = a.agents as [Agent, Agent];
-	auto.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "schema", status: "completed" }, { id: 2, subject: "writer", status: "in_progress", activeForm: "Writing the CSV writer" }, { id: 3, subject: "tests", status: "pending" }], nextId: 4 } });
+	auto.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "schema", status: "completed" }, { id: 2, subject: "writer", status: "in_progress", activeForm: "Writing the CSV writer", metadata: { ticket: "MP-123" } }, { id: 3, subject: "tests", status: "pending" }], nextId: 4 } });
 	await auto.fire("turn_end");
-	await set.tool("board_set", { now: "MP-2 manual line", items: [{ t: "step one", done: true }, { t: "step two", done: false }] });
+	await set.tool("board_set", { now: "MP-2 manual line", items: [{ t: "step one", done: true, ticket: "org/repo#4" }, { t: "step two", done: false }] });
 	let rows: Row[] = [];
-	await until(async () => ((rows = (await read(b.c.tower)).remote?.[0]?.entries ?? []), rows.length === 2 && rows.every((e) => e.now)), "both entries at B");
+	await until(async () => ((rows = (await read(b.c.tower)).remote?.[0]?.entries ?? []), rows.length === 2 && rows.every((e) => e.now) && JSON.stringify(rows).includes("org/repo#4")), "both entries at B");
 	assert.ok(rows.every((e) => !String(e.main).includes("/etc")), "no path in the name on the wire");
 	const byMain = Object.fromEntries(rows.map((e) => [e.main!, e]));
 	assert.deepEqual([byMain["auto …"]!.now, byMain["auto …"]!.items], ["auto … (1/3)", []], "an auto entry: the name and the count, no task text, no items");
-	assert.deepEqual([byMain["set main"]!.now, byMain["set main"]!.items], ["MP-2 manual line", [{ t: "step one", done: true }, { t: "step two", done: false }]], "a board_set entry: whole");
+	assert.deepEqual([byMain["set main"]!.now, byMain["set main"]!.items], ["MP-2 manual line", [{ t: "step one", done: true, ticket: "org/repo#4" }, { t: "step two", done: false }]], "a board_set entry: whole");
 	// A's own tower sees both whole.
 	const local = (await read(a.c.tower, { scope: "local" })).local;
+	assert.deepEqual(local.find((r) => r.main === "auto /etc/secret")?.items?.[0], { t: "writer", done: false, ticket: "MP-123" });
 	assert.deepEqual(local.map((r) => [r.main, r.items!.length]).sort(), [["auto /etc/secret", 3], ["set main", 2]]);
 });
 
@@ -113,7 +114,8 @@ test("in a remote turn board_read and tower_list show only what the senders alre
 	b.c.world.herdr.pane("wB:p7").cwd = b.other;
 	await tower2.start();
 	await a.agents[0]!.tool("board_set", { now: "alice's work" });
-	await b.agents[0]!.tool("board_set", { now: "inside work" });
+	const item = { t: "fix login", done: false, ticket: "MP-123" };
+	await b.agents[0]!.tool("board_set", { now: "inside work", items: [item] });
 	await b.agents[1]!.tool("board_set", { now: "outside work" });
 	await until(async () => (await read(b.c.tower)).remote?.[0]?.entries?.some((e) => e.now === "alice's work"), "A's board at B");
 	// A local turn sees everything.
@@ -127,6 +129,11 @@ test("in a remote turn board_read and tower_list show only what the senders alre
 	const scoped = await read(b.c.tower);
 	assert.deepEqual(scoped.local.map((r) => r.main), ["inside main"], "no local entry outside the bound project");
 	assert.equal(scoped.remote!.length, 1);
+	assert.deepEqual(scoped.local[0]!.items, [item]);
+	const file = join(b.c.world.stateDir, "config.json"), config = JSON.parse(readFileSync(file, "utf8"));
+	config.link.teams[remoteMessage(alice).details.team].share = "presence";
+	writeFileSync(file, JSON.stringify(config));
+	assert.deepEqual((await read(b.c.tower)).local[0]!.items, [{ t: item.t, done: item.done }], "a remote turn cannot read the local ticket under presence");
 	assert.deepEqual((await listOf()).towers.map((t) => t.workspace.label), ["Alpha"], "no workspace outside the bound project");
 	const scopedList = JSON.parse(text(await b.c.tower.tool("tower_list"))) as { towers: { tabs: { main: string | null }[]; sessions: { name: string }[] }[] };
 	assert.deepEqual(scopedList.towers.flatMap((t) => t.tabs.map((x) => x.main)), ["inside main"], "a tab whose main runs outside the project is not listed");

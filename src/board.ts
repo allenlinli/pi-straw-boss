@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ticketField } from "./boardticket.ts";
 import { isGraph, type MainKind } from "./duty.ts";
 import { PLAN, type Plan, type PlanNode } from "./boardplan.ts";
 
@@ -16,7 +17,7 @@ export const DEAD_MS = 24 * 3600_000;
 /** A live main that is idle now, and whose entry was last updated this long ago, shows the entry as `stale`: the text is probably not what it works on now. A main that commands work (a subagent of it runs) is never stale. */
 export const STALE_MS = 2 * 3600_000;
 
-export interface BoardItem { t: string; done: boolean }
+export interface BoardItem { t: string; done: boolean; ticket?: string }
 /** What a main writes. */
 export interface BoardText { now: string; items: BoardItem[] }
 /** Who wrote an entry: the main's `board_set`, or the auto-fill from its todo list (boardfill.ts). Local only: it is in the file, and never on the wire to allies. */
@@ -50,9 +51,9 @@ export function checkEntry(input: { now: unknown; items?: unknown }): BoardText 
 	if (!Array.isArray(raw)) throw new Error("items has to be a list");
 	if (raw.length > BOARD.items) throw new Error(`items has ${raw.length} entries; at most ${BOARD.items} fit`);
 	const items = raw.map((item, i) => {
-		const x = (typeof item === "object" && item !== null ? item : {}) as { t?: unknown; done?: unknown };
+		const x = (typeof item === "object" && item !== null ? item : {}) as { t?: unknown; done?: unknown; ticket?: unknown };
 		if (typeof x.done !== "boolean") throw new Error(`item ${i + 1}: done has to be true or false`);
-		return { t: checkText(`item ${i + 1}`, x.t, BOARD.item), done: x.done };
+		return { t: checkText(`item ${i + 1}`, x.t, BOARD.item), done: x.done, ...ticketField(x.ticket) };
 	});
 	return { now, items };
 }
@@ -68,20 +69,20 @@ const id = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number)
 export function cleanPlan(raw: unknown): Plan | undefined {
 	const p = raw as { nodes?: unknown; graph?: unknown; cut?: unknown } | null;
 	if (typeof p !== "object" || p === null || !Array.isArray(p.nodes)) return undefined;
-	const nodes = p.nodes.slice(0, PLAN.nodes).flatMap((n: { id?: unknown; t?: unknown; status?: unknown; owner?: unknown; agent?: unknown; after?: unknown; wait?: { on?: unknown; until?: unknown } } | null): PlanNode[] => {
+	const nodes = p.nodes.slice(0, PLAN.nodes).flatMap((n: { id?: unknown; t?: unknown; ticket?: unknown; status?: unknown; owner?: unknown; agent?: unknown; after?: unknown; wait?: { on?: unknown; until?: unknown } } | null): PlanNode[] => {
 		const t = clean(n?.t, PLAN.text), owner = clean(n?.owner, PLAN.label), agent = typeof n?.agent === "string" && AGENT.test(n.agent) ? n.agent : undefined, after = Array.isArray(n?.after) ? [...new Set(n.after.filter(id))].slice(0, PLAN.after) : [];
 		const on = clean(n?.wait?.on, PLAN.label), at = typeof n?.wait?.until === "string" && n.wait.until.length <= 64 ? Date.parse(n.wait.until) : NaN, until = Number.isFinite(at) ? new Date(at).toISOString() : undefined;
 		if (!id(n?.id) || !t || (n.status !== "pending" && n.status !== "in_progress")) return [];
-		return [{ id: n.id, t, status: n.status, ...(owner ? { owner } : {}), ...(owner && (n as { ownerCut?: unknown }).ownerCut === true ? { ownerCut: true as const } : {}), ...(agent ? { agent } : {}), ...(after.length ? { after } : {}), ...(on || until ? { wait: { ...(on ? { on } : {}), ...(until ? { until } : {}) } } : {}) }];
+		return [{ id: n.id, t, ...ticketField(n.ticket), status: n.status, ...(owner ? { owner } : {}), ...(owner && (n as { ownerCut?: unknown }).ownerCut === true ? { ownerCut: true as const } : {}), ...(agent ? { agent } : {}), ...(after.length ? { after } : {}), ...(on || until ? { wait: { ...(on ? { on } : {}), ...(until ? { until } : {}) } } : {}) }];
 	});
 	return nodes.length ? { nodes, ...(isGraph(p.graph) ? { graph: p.graph } : {}), ...(id(p.cut) && p.cut > 0 && p.cut <= 200 ? { cut: p.cut } : {}) } : undefined;
 }
 /** The reader's second check of an entry or board row: the same caps, applied by cutting. */
 export function cleanText(input: { now?: unknown; items?: unknown }): BoardText {
 	const items = Array.isArray(input.items) ? input.items.slice(0, BOARD.items).flatMap((i): BoardItem[] => {
-		const x = (typeof i === "object" && i !== null ? i : {}) as { t?: unknown; done?: unknown };
+		const x = (typeof i === "object" && i !== null ? i : {}) as { t?: unknown; done?: unknown; ticket?: unknown };
 		const t = clean(x.t, BOARD.item);
-		return t && typeof x.done === "boolean" ? [{ t, done: x.done }] : [];
+		return t && typeof x.done === "boolean" ? [{ t, done: x.done, ...ticketField(x.ticket) }] : [];
 	}) : [];
 	return { now: clean(input.now, BOARD.now), items };
 }
@@ -155,8 +156,8 @@ export function purge(dir: string, live: ReadonlySet<string>, now: number): void
  * What allies' towers get of an entry (spec, Work board, Sharing; boss decision 2026-10-28): a `board_set` entry whole; an auto entry only the main's name and the done count
  * (`<name> (3/5)`), never a task's text and no items.
  */
-export function forAllies(e: { now: string; items: BoardItem[]; src: Src; count?: Count | undefined; who?: string | undefined }): BoardText {
-	if (e.src !== "todo") return { now: e.now, items: e.items };
+export function forAllies(e: { now: string; items: BoardItem[]; src: Src; count?: Count | undefined; who?: string | undefined }, shareTickets = false): BoardText {
+	if (e.src !== "todo") return { now: e.now, items: shareTickets ? e.items : e.items.map(({ t, done }) => ({ t, done })) };
 	const tail = e.count ? `(${e.count.done}/${e.count.total})` : "", who = clean(e.who, BOARD.now - tail.length - 1);
 	return { now: [who, tail].filter(Boolean).join(" "), items: [] };
 }

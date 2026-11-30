@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getKeybindings } from "@earendil-works/pi-tui";
 
-import { wasInjected } from "./topicpending.ts";
+import { draftReader } from "./topicpending.ts";
 
 /** The transcript cannot tell who supplied a user message. Pi tags sendUserMessage inputs and fires input before template expansion, but a preceding input handler can already have rewritten event.text, and a CLI prompt defaults to interactive too. */
 export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string): () => string[] {
@@ -24,12 +24,30 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string)
 			}
 		} catch { /* no private record, no prior quotes */ }
 		if (ctx.mode !== "tui") return;
+		const taint = draftReader(state, [ctx.sessionManager.getSessionFile(), pane && `pane:${pane}`]);
+		let observed: (() => void) | undefined;
 		off = ctx.ui.onTerminalInput?.((key) => {
+			const at = generation;
+			try {
+				// A draft can be cleared between keys. Retire only marks previously seen on it, not the mark for the new key about to arrive.
+				if (observed && ctx.ui.getEditorText() === "") { observed(); observed = undefined; }
+				const clearTaint = taint();
+				if (clearTaint) {
+					// Look after pi handles the key: an empty editor *before* a panel paste is not evidence the resulting draft is clean.
+					const hadDraft = ctx.ui.getEditorText() !== "";
+					if (hadDraft) observed = clearTaint;
+					queueMicrotask(() => {
+						if (generation !== at) return;
+						try { if (ctx.ui.getEditorText() !== "") observed = clearTaint; else if (hadDraft) clearTaint(); } catch { /* retain the mark */ }
+					});
+					return; // nothing in this draft counts, not even words the boss added himself
+				}
+			} catch { return; } // if provenance cannot be read, do not attest
 			const kb = getKeybindings();
 			if (kb.matches(key, "tui.input.submit") || kb.matches(key, "app.message.followUp")) {
 				try {
-					const text = ctx.ui.getEditorText(), raw = text.trim(), at = generation;
-					if (!raw || raw.startsWith("!") || wasInjected(state, [ctx.sessionManager.getSessionFile(), pane && `pane:${pane}`], raw)) return;
+					const text = ctx.ui.getEditorText(), raw = text.trim();
+					if (!raw || raw.startsWith("!")) return;
 					// Only skills and prompt templates continue to input; extension and built-in commands are dispatched before it.
 					if (raw.startsWith("/")) {
 						const cmd = raw.slice(1).split(/\s/, 1)[0], source = pi.getCommands().find((c) => c.name === cmd)?.source;

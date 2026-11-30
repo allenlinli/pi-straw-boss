@@ -140,6 +140,29 @@ test("Straw Net's real composer send and working follow-up are refused even thou
 	assert.deepEqual(methods, ["agent.prompt", "pane.send_input"]);
 });
 
+for (const kind of ["delayed", "tab-expanded", "mixed", "retyped", "cleared", "panel key"] as const) test(`a Straw Net edit taints the draft, not later drafts: ${kind}`, async (t) => {
+	const { a, r, boss, submit } = await sbMain();
+	const clock = Date.now(); let now = clock;
+	t.mock.method(Date, "now", () => now);
+	const paste = kind === "tab-expanded" ? "ttt\twork" : "ttt work", quote = "a fresh local quote";
+	const control = createControl({ stateDir: world.stateDir, csrf: "test", canonical: (f) => f, lookup: () => ({ key: a.id, role: "main", base: "wA", name: "main", file: a.file, pane: a.pane, live: true }), mirrors: { fresh: () => true, toggle: () => ({ status: 200, body: { attached: true } }) }, secret: async () => false, call: async (method, p) => {
+		if (method === "pane.get") return { pane: { pane_id: a.pane, agent: "pi", agent_status: "idle", agent_session: { value: a.file } } };
+		if (kind === "panel key") { assert.equal(method, "pane.send_input"); submit.key("\x1b[A", quote); } // history recall
+		else { assert.equal(method, "pane.send_text"); submit.key(String(p.text), paste.replace(/\t/g, "    ")); }
+	} });
+	assert.equal((await control.run(["sessions", a.id, "keys"], { ...(kind === "panel key" ? { key: "up" } : { paste }), stream: "test" }, { remote: false, secure: false })).status, 200);
+	if (kind === "delayed") now += 24 * 60 * 60_000;
+	if (kind === "mixed") { submit.key(quote, submit.read() + " " + quote); submit.key("\x7f", quote); } // remove all pasted words without ever emptying the draft
+	if (kind === "cleared") { submit.key("\x03", ""); await Promise.resolve(); }
+	if (kind !== "cleared") {
+		const text = submit.read(); submit(text); await a.fire("input", { source: "interactive", text });
+		assert.match(launch(a, { cwd: r.ttt, override: kind === "mixed" ? quote : text }) ?? "passed", /not in any of the boss's messages/);
+	}
+	// Even the identical words count when the boss retypes them in the next clean draft.
+	const next = kind === "retyped" || kind === "cleared" ? paste : "different human submission";
+	await boss(next); assert.equal(launch(a, { cwd: r.ttt, override: next }), undefined);
+});
+
 test("only the terminal prompt, not a template body, earlier input transform, or interactive startup argument, can vouch for a quote", async () => {
 	const { a, r, boss } = await sbMain(), check = (override: string) => launch(a, { agent: "worker", cwd: r.ttt, override });
 	world.commands.push({ name: "work", source: "prompt" });

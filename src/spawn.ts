@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { markInjected } from "./topicpending.ts";
+import { taintDraft } from "./topicpending.ts";
 import { mkdir, readdir, realpath, rmdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -161,7 +161,7 @@ export function createSpawn({ stateDir, run, sleep, call, live, sessionAt, home 
 	async function deliver(d: Deploy, paneId: string, prompt: string, track?: (state: Delivery) => void): Promise<Reply | undefined> {
 		d.go("deliver");
 		if (!call) return no(503, "unavailable", "The agent opened, but this server cannot type into it; send the first message from its comms.");
-		markInjected(stateDir, `pane:${paneId}`, prompt); // the opener has a pane before it knows the pi session file
+		taintDraft(stateDir, `pane:${paneId}`); // the opener has a pane before it knows the pi session file
 		track?.("sending"); // before the call: from here on a repeat cannot know whether the text arrived
 		const sent = await call("agent.prompt", { target: paneId, text: prompt }, 15_000).then(() => undefined, (error: Error) => error.message);
 		if (sent) return no(502, "prompt_failed", `The agent opened, but the first message did not arrive: ${sent}`);

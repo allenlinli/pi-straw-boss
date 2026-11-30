@@ -563,7 +563,8 @@ export class Agent {
 		const listeners = new Set<(key: string) => unknown>();
 		Object.assign(this.ctx as object, { mode: "tui" });
 		Object.assign(this.ui, { getEditorText: () => draft, onTerminalInput: (fn: (key: string) => unknown) => (listeners.add(fn), () => listeners.delete(fn)) });
-		return (text: string) => { draft = text; for (const fn of listeners) fn("\r"); draft = ""; };
+		const key = (bytes: string, after: string) => { for (const fn of listeners) fn(bytes); draft = after; };
+		return Object.assign((text: string) => { draft = text; key("\r", ""); }, { key, read: () => draft });
 	}
 
 	world: World;

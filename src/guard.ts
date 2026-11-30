@@ -65,7 +65,7 @@ export function createGuard({ cfg, s, me, guiDir }: Kit, { claim, pin, openTower
 			if (owner && !live(main) && !s.isTrain && !s.rotating && !(await trainInTab(run, s.at.workspaceId, s.at.tabId).catch(() => undefined))) {
 				// Whoever joins a restored tab first would be crowned over the main the restore is bringing back.
 				const waitUntil = await restoring();
-				if (waitUntil === undefined) await claim(s.c, me(), false);
+				if (waitUntil === undefined) await claim(s.c, me(), false, "guard");
 				else wake(waitUntil);
 			}
 			return;

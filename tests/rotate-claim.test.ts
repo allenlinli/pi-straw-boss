@@ -69,3 +69,19 @@ test("R3: a main steps down only for itself: `resign` clears the record that nam
 	e.resign(ch, "pred");
 	assert.equal(ch.main(), undefined);
 });
+
+test("R4-F010: a guard's crown that was in flight when the main stepped down for its rotation is dropped at the compare; an ordinary claim is not", async () => {
+	const st = { c: undefined, pinned: undefined, isTrain: false, rotating: false };
+	const e = createElection({ cfg: { now: () => 1000 }, s: st, me: () => "owner", guiDir: mkdtempSync(join(tmpdir(), "psb-grant-")), tell() {} } as never);
+	const claim = e.claim as (...args: unknown[]) => Promise<void>;
+	const ch = channel(undefined, ["owner"]);
+	ch.hold();
+	const crowning = claim(ch, "owner", false, "guard");
+	await new Promise((r) => setTimeout(r, 5));
+	st.rotating = true; // boss_rotate's step-down lands while the guard's claim waits on the broker
+	ch.release();
+	await crowning;
+	assert.equal(ch.main(), undefined, "the guard crowned no one");
+	await claim(ch, "owner", false);
+	assert.equal(ch.main(), "owner", "the rollback's own claim still counts");
+});

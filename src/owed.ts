@@ -10,6 +10,8 @@ import type { Kit } from "./state.ts";
 
 export const OWED_MS = 24 * 3600_000;
 export const OWED_MESSAGE = "straw-boss-owed";
+/** A fork's entry on a branch (fork.ts, docs/specs/2026-11-30-boss-fork.md): `owed` names the replies the source handed over, `owes` the ones the new main took, each answered by a send to its asker. */
+export const FORK_OWED_ENTRY = "straw-boss-fork";
 export interface Owed { id: string; from: { id: string; name?: string }; at: number; text: string; /** An sb message of a tower: a call_tower to that tower answers it. A native ask is never one, even from a tower: pi-intercom answers it by its id. */ tower: boolean; /** A native intercom ask (pi-intercom's `expectsReply`), which `intercom reply` answers; else an sb message marked reply=expected, which pi-intercom has no reply for. */ native: boolean; /** An earlier turn ended with it unanswered. */ waited: boolean }
 
 type Json = Record<string, unknown>;
@@ -19,7 +21,7 @@ const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 const names = (to: string, from: Owed["from"]) => to === from.id || (from.name !== undefined && to.toLowerCase() === from.name.toLowerCase()) || (to.length >= 8 && from.id.startsWith(to)) || to.includes(`(${from.id.slice(0, 8)}`);
 
 /** A scan of a branch, kept between turns (F012): the open items with the place each came at, the place of the last assistant message, how many entries it read, and the id of the last one. */
-export interface OwedScan { open: Map<string, Owed & { seq: number }>; last: number; count: number; tip?: string }
+export interface OwedScan { open: Map<string, Owed & { seq: number }>; last: number; count: number; tip?: string; /** The replies handed to a fork: never owed here again, wherever on the branch their message stands. */ handed?: Set<string> }
 const idOf = (e: unknown) => (isObject(e) && typeof e.id === "string" ? e.id : undefined);
 
 /**
@@ -32,6 +34,7 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 	// A resumed scan drops what lapsed since (review F012): an item past OWED_MS is never copied or walked again.
 	const open = same ? new Map([...prior.open].filter(([, o]) => now - o.at <= OWED_MS).map(([k, o]) => [k, { ...o }])) : new Map<string, Owed & { seq: number }>();
 	let last = same ? prior.last : -1;
+	const handed = new Set(same ? prior.handed : []);
 	const clear = (pick: (o: Owed) => boolean) => { for (const [k, o] of open) if (pick(o)) open.delete(k); };
 	for (let i = same ? prior.count : 0; i < entries.length; i++) {
 		const e = entries[i];
@@ -46,6 +49,11 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 			const at = [m.receiverReceivedAt, m.injectedAt, m.timestamp].find((t): t is number => typeof t === "number" && Number.isFinite(t)) ?? now;
 			if (now - at > OWED_MS) continue; // lapsed already: never held, never walked again
 			open.set(m.id, { id: m.id, from, at, text: clean(bodyOf(text), 120), tower: m.expectsReply !== true && (head?.role === "tower" || from.id.startsWith("sb-tower-") || from.id.startsWith("sb-head")), native: m.expectsReply === true, waited: false, seq: i });
+			continue;
+		}
+		if (e.type === "custom" && e.customType === FORK_OWED_ENTRY && isObject(e.data)) {
+			for (const id of Array.isArray(e.data.owed) ? e.data.owed : []) if (typeof id === "string") handed.add(id);
+			for (const r of Array.isArray(e.data.owes) ? e.data.owes : []) if (isObject(r) && typeof r.id === "string" && isObject(r.from) && typeof r.from.id === "string" && typeof r.at === "number" && now - r.at <= OWED_MS) open.set(r.id, { id: r.id, from: { id: r.from.id, ...(str(r.from.name) ? { name: str(r.from.name)! } : {}) }, at: r.at, text: clean(String(r.text ?? ""), 120), tower: r.tower === true, native: false, waited: false, seq: i });
 			continue;
 		}
 		if (e.type === "custom" && e.customType === "intercom_sent" && isObject(e.data)) {
@@ -64,7 +72,8 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 			if (m.toolName === "call_tower" && tower) clear((o) => o.tower && o.from.id === tower);
 		}
 	}
-	return { open, last, count: entries.length, ...(idOf(entries.at(-1)) ? { tip: idOf(entries.at(-1))! } : {}) };
+	for (const id of handed) open.delete(id);
+	return { open, last, count: entries.length, ...(idOf(entries.at(-1)) ? { tip: idOf(entries.at(-1))! } : {}), ...(handed.size ? { handed } : {}) };
 }
 /** The items of a scan, oldest first: those still within `OWED_MS`, each `waited` when an assistant message came after it. */
 export const owedList = (scan: OwedScan, now: number): Owed[] => [...scan.open.values()].filter((o) => now - o.at <= OWED_MS).map(({ seq, ...o }) => ({ ...o, waited: scan.last > seq }));

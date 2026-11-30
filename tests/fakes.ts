@@ -583,6 +583,7 @@ export class Agent {
 			hasPendingMessages: () => self.pending,
 			abort: () => void self.aborted++,
 			shutdown: () => void self.stop("quit"), // pi quits as /quit would
+			executeTool: (name: string, args: unknown) => self.call(name, args as Record<string, unknown>), // a tool's nested call (ExtensionToolContext.executeTool), run as pi runs a model's
 			ui: {
 				notify: (text: string, level?: string) => this.notices.push({ text, level }),
 				select: (title: string, options: string[], opts?: { signal?: AbortSignal }) => this.dialog("select", title, options, opts),
@@ -694,6 +695,23 @@ export class Agent {
 		const tool = this.tools.get(name);
 		if (!tool) throw new Error(`${this.id} has no tool ${name}`);
 		return tool.execute(call.id ?? "call", params as never, call.signal, undefined, this.ctx as never);
+	}
+	private callSeq = 0;
+	/**
+	 * pi's run of one tool call, a model's or a tool's nested one (`ctx.executeTool`): `tool_call` (a block is the error outcome, and the tool does not run), the tool, then `tool_result`. Never rejects: an unknown tool, a block,
+	 * a throw, and a result marked `isError` come back as `isError: true`, as pi's `executeTool` returns them.
+	 */
+	async call(name: string, params: Record<string, unknown> = {}): Promise<{ toolCall: { id: string; name: string; arguments: unknown }; result: { content: { type: string; text?: string }[]; details?: unknown }; isError: boolean }> {
+		const id = `call-${++this.callSeq}`, toolCall = { id, name, arguments: params };
+		const text = (t: string) => ({ content: [{ type: "text", text: t }], details: {} });
+		const blocked = (await this.fireResult("tool_call", { toolName: name, toolCallId: id, input: params })) as { block?: boolean; reason?: string } | undefined;
+		const tool = this.tools.get(name);
+		let result: { content: { type: string; text?: string }[]; details?: unknown; isError?: boolean }, isError = true;
+		if (blocked?.block) result = text(blocked.reason ?? "blocked");
+		else if (!tool) result = text(`Tool ${name} not found`);
+		else try { result = (await tool.execute(id, params as never, undefined, undefined, this.ctx as never)) as typeof result; isError = result.isError === true; } catch (error) { result = text((error as Error).message); }
+		await this.fire("tool_result", { toolName: name, toolCallId: id, input: params, content: result.content, details: result.details, isError });
+		return { toolCall, result, isError };
 	}
 	async command(args = ""): Promise<void> {
 		await this.commands.get("boss")!.handler(args, this.ctx);

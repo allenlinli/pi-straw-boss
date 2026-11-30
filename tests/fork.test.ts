@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { type Agent, bare, World } from "./fakes.ts";
+import { attachLedger, type Ledger, type Task } from "./ledger-fake.ts";
+import { repos } from "./topic-fixture.ts";
+import { readEntries } from "../src/board.ts";
+import { owedOf } from "../src/owed.ts";
+import { sortCall } from "../src/server/towergate.ts";
+import { readTopic, topicsDir } from "../src/topic.ts";
+
+// boss_fork (docs/specs/2026-11-30-boss-fork.md; the boss, 2026-11-30: 「fork ，可以把自己的一部分工作從現在的 topic 拉出，交給一個獨立的 main agent 處理 … 伴隨移動自己部分 todos 過去（已經派工的 todo 必須等結束）」):
+// a main moves named todos to a session id sb reserves, the tower opens the main under that id with the topic it records, and that main imports them. pi-todo-ledger is the fake of ledger-fake.ts, by its contract.
+
+let world = new World();
+afterEach(async () => {
+	await world.stopAll();
+	world = new World();
+});
+const textOf = (r: { content: { type: string; text?: string }[] }) => r.content.map((c) => c.text).join("");
+const forks = () => join(world.stateDir, "forks");
+const record = (id: string) => JSON.parse(readFileSync(join(forks(), `${id}.json`), "utf8")) as Record<string, unknown> & { step: string; movePath?: string; imported?: { ids: { from: number; to: number }[] } };
+const branch = (a: Agent) => [...a.entries.map((e) => ({ type: "custom", customType: e.customType, data: e.data })), ...a.transcript];
+const TOPIC = { name: "boss fork", scope: "the fork code and its tests" };
+const REGISTRY = Symbol.for("pi-subagents/runtime");
+/** The items of a session's board line, written at its turn's end. */
+const board = async (a: Agent) => (await a.fire("turn_end"), readEntries(join(world.stateDir, "board")).find((e) => e.session === a.id)?.items?.map((i) => i.t));
+
+/**
+ * A world with its tower and a main whose list is pi-todo-ledger's, in a checkout of pi-straw-boss; a pi the tower opens joins under the id it was started with (`--session-id`), with a ledger of its own.
+ * The main holds #1 «spec», #2 «fork code», #3 «fork tests» (blocked by #2).
+ */
+async function setup(o: { name?: string } = {}) {
+	const r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-fork-moves-")), ledgers = new Map<string, Ledger>();
+	world.herdr.onAgentStart = (pane, args) => {
+		const at = args.indexOf("--session-id"), id = at >= 0 ? args[at + 1]! : `opened-${pane.pane_id.replace(/:/g, "-")}`;
+		const a = world.agent({ id, name: `main · ${pane.workspace_id}`, pane: pane.pane_id, env: { STRAW_BOSS_ROLE: pane.env?.find((e) => e.startsWith("STRAW_BOSS_ROLE="))?.slice(16) ?? "" } });
+		a.cwd = r.sb;
+		ledgers.set(id, attachLedger(a, moves));
+		void a.start();
+	};
+	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+	await tower.start();
+	const m = world.agent({ id: "main-1", name: o.name ?? "sb work", pane: "wA:p1", tab: "wA:t1" });
+	m.cwd = r.sb;
+	const ledger = attachLedger(m, moves);
+	await m.start();
+	await m.promote();
+	await m.run();
+	const made = await m.call("todo", { action: "create", tasks: [{ subject: "spec", anchor: "npm run check" }, { subject: "fork code", anchor: "npm test" }, { subject: "fork tests", blockedBy: [2] }] });
+	assert.equal(made.isError, false, textOf(made.result));
+	return { r, tower, m, ledger, ledgers, moves };
+}
+const request = (to: string) => world.broker.delivered.filter((d) => d.to === to && /why=fork /.test(d.message)).map((d) => d.message);
+const uids = (l: Ledger, ...ids: number[]) => ids.map((id) => l.state.tasks.find((t) => t.id === id)!.uid);
+
+test("a fork moves todos, the tower opens their main under the reserved id with the topic it records, and the new main imports them with ids remapped and uids kept", async () => {
+	const { tower, m, ledger, ledgers } = await setup();
+	const kept = uids(ledger, 2, 3);
+	const forked = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "the fork work is its own package" });
+	const id = (forked.details as { id: string }).id;
+	assert.match(textOf(forked), /^Moved #2, #3 to fork [0-9a-f]{8}/);
+	assert.deepEqual(ledger.state.tasks.map((t) => [t.id, t.status, t.moved?.to]), [[1, "pending", undefined], [2, "deleted", id], [3, "deleted", id]], "the source keeps tombstones");
+	assert.equal(record(id).step, "asked");
+	assert.deepEqual(await board(m), ["spec"], "the source's board no longer shows the moved todos");
+	const [asked] = request("tower-wA");
+	assert.ok(asked, "the tower got the fork request");
+	assert.match(asked!, new RegExp(`why=fork fork=${id}`));
+	assert.match(bare(asked!), /boss_open_main \{"fork":"[^"]+","sender":"main-1"/);
+	const opened = await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(asked!) });
+	assert.equal((opened.details as { main: string }).main, id, "the new main has the reserved session id");
+	const start = world.herdr.commands("agent", "start").at(-1)!;
+	assert.deepEqual(start.slice(start.indexOf("--session-id"), start.indexOf("--session-id") + 2), ["--session-id", id]);
+	const topic = readTopic(topicsDir(world.stateDir), id)!;
+	assert.deepEqual([topic.by, topic.name], ["tower", "boss fork"], "the tower's record, from the proposal");
+	assert.equal(record(id).step, "opened");
+	const target = world.agents.find((a) => a.id === id)!, handoff = world.broker.delivered.find((d) => d.to === id)!.message, path = record(id).movePath!;
+	assert.ok(handoff.includes(`todo {"action":"import","path":${JSON.stringify(path)},"append":true}`), "the handoff says to import first");
+	assert.ok(existsSync(join(forks(), `${id}.md`)), "the handoff file sb wrote");
+	assert.match(readFileSync(join(forks(), `${id}.md`), "utf8"), /#2 «fork code»[\s\S]*anchor: npm test[\s\S]*#3 «fork tests»[\s\S]*waits on #2/);
+	await target.run();
+	const imported = await target.call("todo", { action: "import", path, append: true });
+	assert.equal(imported.isError, false, textOf(imported.result));
+	await world.quiet();
+	const got = ledgers.get(id)!.state.tasks;
+	assert.deepEqual(got.map((t: Task) => [t.id, t.subject, t.uid, t.origin, t.blockedBy]), [[1, "fork code", kept[0], { session: "main-1", id: 2 }, undefined], [2, "fork tests", kept[1], { session: "main-1", id: 3 }, [1]]]);
+	assert.deepEqual([record(id).step, record(id).imported!.ids], ["imported", [{ from: 2, to: 1 }, { from: 3, to: 2 }]]);
+	assert.ok(!existsSync(path), "the move file is removed once imported");
+	assert.deepEqual(await board(target), ["fork code", "fork tests"], "the new main's board fills from its imported list");
+	const milestone = world.broker.delivered.find((d) => d.to === "tower-wA" && d.from === id && /why=milestone/.test(d.message))!;
+	assert.match(milestone.message, new RegExp(`fork=${id}`));
+	assert.match(bare(milestone.message), /^sb fork: imported 2 todos of fork [0-9a-f]{8} from main «sb work» \(session main-1\): #2→#1, #3→#2; topic «boss fork»\. No done report/);
+	assert.deepEqual(sortCall(milestone.message, id, { opened: () => true, expects: () => false }), { book: "milestone", wake: false }, "the tower's gate records it and wakes no run");
+});
+
+test("a todo whose child still runs is refused, naming the todo and the child, by boss_fork and by the ledger's move; once the child ended it moves", async () => {
+	const { m, ledger } = await setup();
+	await m.call("todo", { action: "update", id: 2, owner: "api-worker", metadata: { herdr: { name: "api-worker", id: "0accb6d1-4380-4d51-a6d7-81dd0408d82f" } } });
+	await m.call("todo", { action: "update", id: 1, owner: "doc-writer" });
+	const was = (globalThis as Record<symbol, unknown>)[REGISTRY];
+	(globalThis as Record<symbol, unknown>)[REGISTRY] = { runningSubagents: new Map([["0accb6d1-4380-4d51-a6d7-81dd0408d82f", { id: "0accb6d1-4380-4d51-a6d7-81dd0408d82f", name: "api-worker", agent: "worker" }], ["99999999-0000", { id: "99999999-0000", name: "doc-writer", agent: "worker" }]]) };
+	try {
+		await assert.rejects(m.tool("boss_fork", { ids: [1, 2, 3], topic: TOPIC, why: "split" }), /todo #1 «spec» has a child that still runs: worker «doc-writer» \(run 99999999\)[\s\S]*todo #2 «fork code» has a child that still runs: worker «api-worker» \(run 0accb6d1\)[\s\S]*nothing moved/);
+		assert.ok(!existsSync(forks()) || readdirSync(forks()).length === 0, "nothing reserved");
+		const moved = await m.call("todo", { action: "move", ids: [2, 3], to: "sess-anywhere" });
+		assert.equal(moved.isError, true);
+		assert.match(textOf(moved.result), /guard sb-fork refused: sb: todo #2 «fork code» has a child that still runs: worker «api-worker» \(run 0accb6d1\)/);
+		assert.deepEqual(ledger.state.tasks.map((t) => t.status), ["pending", "pending", "pending"], "nothing moved");
+	} finally {
+		(globalThis as Record<symbol, unknown>)[REGISTRY] = was;
+	}
+	const forked = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
+	assert.match(textOf(forked), /^Moved #2, #3/);
+});
+
+test("a fork that stopped halfway is picked up by the same call: a lost move result and record, and a new main that died before its import", async () => {
+	const { tower, m, ledger, ledgers } = await setup();
+	// The move committed, and its record was lost.
+	const lost = "0b6f8f9e-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+	assert.equal((await m.call("todo", { action: "move", ids: [2, 3], to: lost })).isError, false);
+	const moves = () => ledger.changes.filter((c) => c.op === "move").length;
+	assert.equal(moves(), 1);
+	const picked = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
+	assert.match(textOf(picked), /^Picked up fork 0b6f8f9e: the move was done/);
+	assert.equal(moves(), 1, "no second move: the ledger rebuilt the file from its tombstones");
+	assert.equal(record(lost).step, "asked");
+	assert.equal(request("tower-wA").length, 1);
+	// The tower opens it; the new main dies before it imports, and its sb reminded it at its turn.
+	await tower.tool("boss_open_main", { fork: lost, sender: "main-1", request: bare(request("tower-wA")[0]!) });
+	const first = world.agents.find((a) => a.id === lost)!;
+	const turn = async () => (await first.fireAll("before_agent_start", { prompt: "go", systemPromptOptions: { sections: {} } })) as { message?: { customType: string; content: string } }[];
+	assert.ok(!(await turn()).some((x) => x.message?.customType === "straw-boss-fork"), "its first turn carries the handoff itself");
+	first.transcript.push({ type: "message", message: { role: "assistant", content: [{ type: "text", text: "reading the handoff" }] } });
+	const reminded = await turn();
+	assert.ok(reminded.some((x) => x.message?.customType === "straw-boss-fork" && x.message.content.includes(`"path":${JSON.stringify(record(lost).movePath)}`)), "reminded to import");
+	await first.stop("quit");
+	world.herdr.panes = world.herdr.panes.filter((p) => p.pane_id !== first.pane);
+	const again = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
+	assert.match(textOf(again), /^Picked up fork 0b6f8f9e: its main is not live; asked the tower again/);
+	assert.equal(request("tower-wA").length, 2);
+	await tower.tool("boss_open_main", { fork: lost, sender: "main-1", request: bare(request("tower-wA")[1]!) });
+	const second = world.agents.filter((a) => a.id === lost).at(-1)!;
+	assert.notEqual(second, first, "a new pi under the same session id");
+	assert.equal((await second.call("todo", { action: "import", path: record(lost).movePath!, append: true })).isError, false);
+	await world.quiet();
+	assert.equal(record(lost).step, "imported");
+	assert.deepEqual(ledgers.get(lost)!.state.tasks.map((t) => t.subject), ["fork code", "fork tests"]);
+	const done = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
+	assert.match(textOf(done), /^Fork 0b6f8f9e is done: main .* holds the todos as #1, #2/);
+});
+
+test("the replies a main owes move with the fork: the source is no longer reminded of them, and the new main owes them", async () => {
+	const { tower, m } = await setup();
+	m.transcript.push({ type: "custom_message", customType: "intercom_message", details: { from: { id: "asker-1", name: "asker" }, message: { id: "msg-1", expectsReply: true, content: { text: "when does the fork land?" }, timestamp: Date.now() } } });
+	assert.deepEqual(owedOf(branch(m), "main-1", Date.now()).map((o) => o.id), ["msg-1"]);
+	await assert.rejects(m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split", replies: ["msg-2"] }), /msg-2 is no reply this main owes/);
+	const forked = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split", replies: ["msg-1"] });
+	const id = (forked.details as { id: string }).id;
+	assert.deepEqual(owedOf(branch(m), "main-1", Date.now()), [], "handed to the fork");
+	assert.match(readFileSync(join(forks(), `${id}.md`), "utf8"), /asker \(asker-1\)[\s\S]*when does the fork land\?[\s\S]*msg-1[\s\S]*intercom send/);
+	await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) });
+	const target = world.agents.find((a) => a.id === id)!;
+	await target.call("todo", { action: "import", path: record(id).movePath!, append: true });
+	await world.quiet();
+	assert.deepEqual(owedOf(branch(target), id, Date.now()).map((o) => [o.id, o.from.id, o.native]), [["msg-1", "asker-1", false]], "the new main owes it, answered by a send");
+});
+
+test("the topic covers the moved todos: boss_fork refuses a proposal that misses one, and the tower's open refuses a topic that does", async () => {
+	const { r, tower, m, ledger } = await setup();
+	await m.call("todo", { action: "update", id: 3, metadata: { cwd: r.ttt } });
+	await assert.rejects(m.tool("boss_fork", { ids: [2, 3], topic: { ...TOPIC, repos: [r.sb] }, why: "split" }), /the proposed topic does not cover todo #3 «fork tests» \(ttt\)[\s\S]*nothing moved/);
+	assert.equal(ledger.state.tasks[1]!.status, "pending");
+	const forked = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
+	const id = (forked.details as { id: string }).id;
+	assert.deepEqual((record(id).topic as { repos: string[] }).repos, [r.sb, r.ttt], "repos default to what the todos target");
+	const before = world.herdr.commands("tab", "create").length;
+	await assert.rejects(tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!), topic: { ...TOPIC, repos: [r.sb] } }), /does not cover todo #3 «fork tests» \(ttt\)/);
+	assert.equal(world.herdr.commands("tab", "create").length, before, "nothing opened");
+	await assert.rejects(tower.tool("boss_open_main", { fork: id, sender: "someone-else", request: "x" }), /No live session is named or has the id "someone-else"|fork .* belongs to main main-1/);
+});
+
+test("an integrator, a tower, a train, a member and a device's worker cannot fork", async () => {
+	const { tower } = await setup({ name: "integ acme" });
+	const integ = world.agents.find((a) => a.id === "main-1")!;
+	assert.equal(world.herdr.pane("wA:p1").tokens.sb_duty, "integrator", "the name made it an integrator");
+	await assert.rejects(integ.tool("boss_fork", { ids: [2], topic: TOPIC, why: "split" }), /An integrator does not fork/);
+	assert.ok(!tower.tools.has("boss_fork"), "a tower has no boss_fork");
+	const member = world.agent({ id: "mem-1", pane: "wA:p2", tab: "wA:t1" });
+	await member.start();
+	await assert.rejects(member.tool("boss_fork", { ids: [1], topic: TOPIC, why: "split" }), /Only a tab's main forks/);
+	world.herdr.addTab("wA:t9", "train 1106m", "wA:p9");
+	Object.assign(world.herdr.pane("wA:p9").tokens, { sb_open_main: "1", sb_train: "acme/2026-11-06-m", sb_opened_by: "integ-x" });
+	const train = world.agent({ id: "t", pane: "wA:p9", tab: "wA:t9", env: { STRAW_BOSS_ROLE: "train" } });
+	await train.start();
+	await assert.rejects(train.tool("boss_fork", { ids: [1], topic: TOPIC, why: "split" }), /A train does not fork/);
+	world.herdr.addTab("wA:t5", "peer work");
+	world.herdr.addPane("wA:p5", "wA:t5").tokens = { sb_open_main: "1", sb_opened_by: "link:DEVICE01" };
+	const peer = world.agent({ id: "peer-main", name: "peer work", pane: "wA:p5", tab: "wA:t5", env: { STRAW_BOSS_ROLE: "main" } });
+	await peer.start();
+	await assert.rejects(peer.tool("boss_fork", { ids: [1], topic: TOPIC, why: "split" }), /A main opened for a teammate's device \(link:DEVICE01\) does not fork/);
+});

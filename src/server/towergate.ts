@@ -51,6 +51,8 @@ export function sortCall(text: string, from: string, asked: { opened(id: string)
 	if (isManifest(body)) return "refusal" in train ? { book: "reject", why: train.refusal } : { book: false };
 	// A car slip as the integrator reads one, the fields of a manifest without its `train:` line, or an older Straw Boss's handover notice: the tower's, as before.
 	if (carriesSlip(body) || !("refusal" in train) || handedBefore(body, from)) return { book: false };
+	// A fork's import (docs/specs/2026-11-30-boss-fork.md): the new main says it took the todos, which is no done report, so it is recorded and wakes no run, although a tower opened that main.
+	if (f.why === "milestone" && f.fork !== undefined) return { book: "milestone", wake: false };
 	// The answer of a session this tower asked (expects.json) is the tower's, whatever its why.
 	if (asked.expects(from)) return { book: f.why === "milestone" ? "milestone" : "heads-up", wake: true };
 	return f.why === "milestone" ? { book: "milestone", wake: asked.opened(from) } : { book: "heads-up", wake: false };

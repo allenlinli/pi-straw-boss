@@ -1,40 +1,37 @@
-import { carFileName, type CarFile, endOf, type NoticeRecord, slipsInText, validateCarFile, validateNoticeRecord } from "../train/cars.ts";
-import { isName, isObject } from "../train/spec.ts";
+import { carFileName, type CarFile, endOf, type NoticeRecord, validateCarFile, validateNoticeRecord } from "../train/cars.ts";
+import { isName, isObject, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE } from "../train/spec.ts";
 import type { ForwardRecord } from "./carbook.ts";
-import type { SavedBook, SavedForward, SavedLife } from "./carstore.ts";
+import type { Listed } from "./carresend.ts";
+import type { SavedBook, SavedForward, SavedLife, SavedSlip } from "./carstore.ts";
 
-// What the car book keeps across a restart (todo #189), and what a start makes of it. The disk keeps the work, never the trust: a process of the same user can write the copy and read its key, so nothing in it is a fact (review round 2, F001).
-//   - A saved forward comes back as a send, not as a forward: the tower identity that made it sends it again to its integrator (`Redelivery`, carbook.ts `redeliverTick`), and only a send the broker confirms that very session took makes it a forward
-//     the book holds. The integrator then sets its car's state again from it, through the live checks.
+// What the car book keeps across a restart (todo #189), and what a start makes of it: a resend list, not restored trust (review round 3). A process of the same user can write the copy and read its key, so nothing in it is a fact.
 //   - A saved car comes back as history, `unconfirmed (restart)`: a reader sees its states, and nothing rests on them (no set, no notice, no step). Its notices come back pending, with their attempts, and never as delivered or told to the tower
-//     (F002); a `dropped` or `landed` and what follows it do not come back at all (F003). A car the integrator sets again from a confirmed forward replaces its history.
+//     (F002); a `dropped` or `landed` and what follows it do not come back at all (F003). A car the integrator sets again from a live forward replaces its history.
+//   - A saved forward comes back as a slip held, and never as a forward: the book holds no forward the tower did not make in this server's life.
+//   - Of the cars held (received and not ended) and the slips held (forwarded to an integrator that set no state of them), the start makes the resend list (carresend.ts): each coordinator is told which slips to send again, each integrator
+//     which cars will come again. The coordinator's resend and the tower's forward set everything again.
 //   - Train opens are not kept: a train is the book's again only when the tower opens it again (a repeated open, whose remote is not read), so `landed` is checked only against a remote an open in this server's life read (F006).
-// Only live records are saved: a forward for the 24 hours it counts, and the forward of a car that has not ended for as long as the car is kept; a car until three days after it ended or a week after its last state. The newest that fit under the
-// byte cap of the copy are kept (F005).
+// Only live records are saved: a forward for the 24 hours it counts, a car until three days after it ended or a week after its last state. The newest that fit under the byte cap of the copy are kept (F005).
 
 /** How long a forward counts (carbook.ts), and how many are kept. */
 export const FORWARD_KEEP_MS = 24 * 3600_000, MAX_FORWARDS = 512;
 /** A car that ended is kept this long after its end, one that has not this long after its last state; a train this long after its open unless a kept car rode it. */
 export const ENDED_KEEP_MS = 3 * 24 * 3600_000, LIVE_KEEP_MS = 7 * 24 * 3600_000, TRAIN_KEEP_MS = 3 * 24 * 3600_000;
-/** How long after a start a saved forward is sent again, at most: past it the server gives up on it, and its coordinator sends the slip again. */
-export const REDELIVER_MS = 3600_000;
-/** The longest forward text taken back (a tower's forward carries the slips of a few cars). */
-const MAX_TEXT = 256 * 1024;
 /** How far after the load a saved moment may be, for a clock set back since: a later one would keep a record past its age. */
 const SKEW_MS = 10 * 60_000;
 /** What the envelope of the copy (its version, seal and folding) may add to the records. */
 const ENVELOPE = 4096;
 const FWD_RE = /^[0-9a-f]{16}$/, SESSION_RE = /^[A-Za-z0-9_.:@-]{1,128}$/, PAST_RE = /^#[1-9][0-9]{0,5}$/;
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.trim() !== "" && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v);
+const quoted = (v: unknown) => `«${String(v).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 40)}»`;
 
-/** One life of the book, as the book holds it: with the forward its slip came in. */
-export interface Life { project: string; key: string; file: CarFile; notice?: NoticeRecord; sent: ForwardRecord }
+/** One life of the book, as the book holds it. */
+export interface Life { project: string; key: string; file: CarFile; notice?: NoticeRecord }
 /** A saved life a start took back: history only. `endedAt` is when its saved states ended, kept for its age when the end itself is not taken back. */
 export interface Unconfirmed { project: string; key: string; file: CarFile; notice?: NoticeRecord; endedAt?: string }
-/** A saved forward to send again to one session it went to. */
-export interface Redelivery { fwd: string; from: string; to: string; text: string; at: number; via?: string }
 export interface Dropped { what: string; why: string }
-export interface Restored { lives: Unconfirmed[]; redeliveries: Redelivery[]; dropped: Dropped[] }
+/** What a start takes back: the cars as history, the slips held (one slip to one integrator each), the resend list made of both, and what did not parse. */
+export interface Restored { lives: Unconfirmed[]; held: SavedForward[]; listed: Listed[]; dropped: Dropped[] }
 
 const ageOf = (at: string | number, now: number) => now - (typeof at === "number" ? at : Date.parse(at));
 /** Whether a car is still kept: ended three days ago at most (`endedAt` when its end is not in the file), or changed a week ago at most. */
@@ -44,53 +41,57 @@ export function liveLife(file: CarFile, now: number, endedAt?: string): boolean 
 	return last !== undefined && ageOf(last, now) < LIVE_KEEP_MS;
 }
 export const liveForward = (f: { at: number }, now: number) => ageOf(f.at, now) < FORWARD_KEEP_MS;
-const savedForward = (f: Pick<ForwardRecord, "fwd" | "from" | "to" | "text" | "at" | "via">): SavedForward => ({ fwd: f.fwd, from: f.from, to: [...f.to], text: f.text, at: f.at, ...(f.via ? { via: f.via } : {}) });
+/** A forward of the book (its slips as the server read them, `over` or `problems` when a slip could never be received) or one a start holds. */
+type AnyForward = Pick<ForwardRecord, "fwd" | "from" | "to" | "at"> & { slips: readonly (SavedSlip & { over?: string; problems?: string[] })[] };
+/** A forward as it is saved: its slips that could be received, with what a resend list names of them. */
+const savedForward = (f: AnyForward): SavedForward => ({
+	fwd: f.fwd, from: f.from, to: [...f.to], at: f.at,
+	slips: f.slips.filter((s) => !s.over && !s.problems?.length).map((s) => ({ app: s.app, tickets: [...s.tickets], head: s.head, ...(s.coordinator ? { coordinator: s.coordinator } : {}) })),
+});
 const savedLife = (l: Unconfirmed | Life): SavedLife => ({ project: l.project, key: l.key, file: l.file, ...(l.notice ? { notice: l.notice } : {}) });
-const forwardKey = (f: SavedForward) => `${f.fwd}\0${f.from}\0${f.to.join(",")}\0${f.at}`;
+const forwardKey = (f: SavedForward) => `${f.fwd}\0${f.from}\0${f.to.join(",")}\0${f.at}\0${f.slips.map((s) => s.head).join(",")}`;
 /** What one record adds to the copy: its JSON inside the copy's sealed string, which folds it once more. */
 const sizeOf = (x: unknown) => Buffer.byteLength(JSON.stringify(JSON.stringify(x))) + 2;
 
-export interface Keep { forwards: readonly ForwardRecord[]; lives: readonly Life[]; unconfirmed: readonly Unconfirmed[]; redeliveries: readonly Redelivery[] }
-/**
- * The saved copy of what the book keeps (see the header), under `maxBytes`: the cars newest first, each with the forward of a car that has not ended, then the forwards of cars not received yet, newest first, while they fit. The book's own
- * cars and the history a start took back are both work to keep, and so are the forwards a start still sends again.
- */
+export interface Keep { forwards: readonly AnyForward[]; lives: readonly Life[]; unconfirmed: readonly Unconfirmed[]; held: readonly SavedForward[] }
+/** The saved copy of what the book keeps (see the header), under `maxBytes`: the cars newest first, then the forwards newest first, while they fit. The book's own cars and forwards, and what a start took back and still holds, are kept alike. */
 export function savedOf(now: number, k: Keep, maxBytes = Infinity): SavedBook {
 	const newest = <T>(list: readonly T[], at: (x: T) => string | number) => [...list].sort((a, b) => ageOf(at(a), now) - ageOf(at(b), now));
-	const cars: { life: SavedLife; forward?: SavedForward; at: string }[] = [
-		...k.lives.filter((l) => liveLife(l.file, now)).map((l) => ({ life: savedLife(l), ...(endOf(l.file) ? {} : { forward: savedForward(l.sent) }), at: l.file.states.at(-1)?.at ?? "" })),
-		...k.unconfirmed.filter((l) => liveLife(l.file, now, l.endedAt)).map((l) => ({ life: savedLife(l), at: l.file.states.at(-1)?.at ?? "" })),
-	];
-	const loose = [...k.forwards.filter((f) => liveForward(f, now)).map(savedForward), ...k.redeliveries.map((r) => savedForward({ ...r, to: [r.to] }))];
+	const cars = [...k.lives.filter((l) => liveLife(l.file, now)), ...k.unconfirmed.filter((l) => liveLife(l.file, now, l.endedAt))].map((l) => ({ life: savedLife(l), at: l.file.states.at(-1)?.at ?? "" }));
+	const loose = [...k.forwards, ...k.held].filter((f) => liveForward(f, now)).map((f) => savedForward(f)).filter((f) => f.slips.length);
 	let room = maxBytes - ENVELOPE;
 	const keptCars = new Set<SavedLife>(), keptForwards = new Map<string, SavedForward>();
 	const take = (size: number) => (size <= room ? ((room -= size), true) : false);
-	for (const c of newest(cars, (x) => x.at)) {
-		const extra = c.forward && !keptForwards.has(forwardKey(c.forward)) ? c.forward : undefined;
-		if (!take(sizeOf(c.life) + (extra ? sizeOf(extra) : 0))) continue;
-		keptCars.add(c.life);
-		if (extra) keptForwards.set(forwardKey(extra), extra);
-	}
+	for (const c of newest(cars, (x) => x.at)) if (take(sizeOf(c.life))) keptCars.add(c.life);
 	for (const f of newest(loose, (x) => x.at)) if (!keptForwards.has(forwardKey(f)) && keptForwards.size < MAX_FORWARDS * 2 && take(sizeOf(f))) keptForwards.set(forwardKey(f), f);
-	return { v: 2, savedAt: new Date(now).toISOString(), forwards: [...keptForwards.values()].sort((a, b) => a.at - b.at), cars: cars.flatMap((c) => (keptCars.has(c.life) ? [c.life] : [])) };
+	return { v: 3, savedAt: new Date(now).toISOString(), forwards: [...keptForwards.values()].sort((a, b) => a.at - b.at), cars: cars.flatMap((c) => (keptCars.has(c.life) ? [c.life] : [])) };
 }
 
-/** A saved forward, its slips read again with today's reader from its text; or why it is not taken. */
-function forwardFrom(x: unknown, now: number): (SavedForward & { heads: string[] }) | string {
+/** A saved slip, as a resend list names it; or why it is not taken. */
+function slipFrom(x: unknown): SavedSlip | string {
+	if (!isObject(x) || !isName(x.app)) return "a slip of it names no app";
+	if (!Array.isArray(x.tickets) || !x.tickets.length || x.tickets.length > MAX_CAR_TICKETS || !x.tickets.every((t) => text(t, MAX_TICKET_CHARS))) return `a slip of it does not name 1 to ${MAX_CAR_TICKETS} tickets`;
+	if (typeof x.head !== "string" || !SHA_RE.test(x.head)) return "a slip of it names no 40-hex head";
+	if (x.coordinator !== undefined && (typeof x.coordinator !== "string" || !SESSION_RE.test(x.coordinator))) return `its coordinator ${quoted(x.coordinator)} is not a session id`;
+	return { app: x.app, tickets: [...(x.tickets as string[])], head: x.head, ...(typeof x.coordinator === "string" ? { coordinator: x.coordinator } : {}) };
+}
+/** A saved forward, its fields of the form the tower's code writes; or why it is not taken. */
+function forwardFrom(x: unknown, now: number): SavedForward | string {
 	if (!isObject(x)) return "it is no forward record";
 	if (typeof x.fwd !== "string" || !FWD_RE.test(x.fwd)) return "its event id is not the 16 hex the tower's code stamps";
-	if (typeof x.from !== "string" || !SESSION_RE.test(x.from)) return "its sender is not a session id as the tower's code stamps it";
-	if (!Array.isArray(x.to) || !x.to.length || x.to.length > 20 || !x.to.every((t) => text(t, 128))) return "its recipients are not 1 to 20 session ids";
+	if (typeof x.from !== "string" || !SESSION_RE.test(x.from)) return `its sender ${quoted(x.from)} is not a session id`;
+	if (!Array.isArray(x.to) || !x.to.length || x.to.length > 20) return "its recipients are not 1 to 20";
+	const bad = x.to.find((t) => typeof t !== "string" || !SESSION_RE.test(t));
+	if (bad !== undefined) return `its recipient ${quoted(bad)} is not a session id`;
 	if (typeof x.at !== "number" || !Number.isFinite(x.at) || x.at > now + SKEW_MS) return "its time is not a moment before the load";
-	if (typeof x.text !== "string" || x.text.length > MAX_TEXT) return `its text is not a text of at most ${MAX_TEXT} characters`;
-	if (x.via !== undefined && !text(x.via, 128)) return "its workspace is not a workspace id";
-	const slips = slipsInText(x.text);
-	if (!slips.length) return "it carries no car slip (read again from the text the tower forwarded)";
-	return { fwd: x.fwd, from: x.from, to: [...(x.to as string[])], text: x.text, at: x.at, ...(typeof x.via === "string" ? { via: x.via } : {}), heads: slips.map((s) => s.head) };
+	if (!Array.isArray(x.slips) || !x.slips.length || x.slips.length > 20) return "it does not hold 1 to 20 slips";
+	const slips: SavedSlip[] = [];
+	for (const s of x.slips) { const got = slipFrom(s); if (typeof got === "string") return got; slips.push(got); }
+	return { fwd: x.fwd, from: x.from, to: [...(x.to as string[])], at: x.at, slips };
 }
 
 /** A saved life as history: its states cut before a `dropped` or `landed` (F003), its notices pending (F002); or why it is not taken. */
-function lifeFrom(x: unknown, now: number): { life: Unconfirmed; first?: string; ended: boolean; noticeWrong?: string } | string {
+function lifeFrom(x: unknown, now: number): { life: Unconfirmed; ended: boolean; noticeWrong?: string } | string {
 	if (!isObject(x) || !isName(x.project) || typeof x.key !== "string") return "it is no car of the book";
 	const bad = validateCarFile(x.file);
 	if (bad.length) return bad.slice(0, 3).join("; ");
@@ -112,44 +113,44 @@ function lifeFrom(x: unknown, now: number): { life: Unconfirmed; first?: string;
 	}
 	if (cut >= 0) file.states = file.states.slice(0, cut);
 	if (!file.states.length) return "it holds no state before its dropped or landed, which a start does not take back";
-	return { life: { project, key: x.key, file, ...(notice ? { notice } : {}), ...(end ? { endedAt: end.at } : {}) }, first: file.states[0]?.by.session, ended: end !== undefined, ...(noticeWrong ? { noticeWrong } : {}) };
+	return { life: { project, key: x.key, file, ...(notice ? { notice } : {}), ...(end ? { endedAt: end.at } : {}) }, ended: end !== undefined, ...(noticeWrong ? { noticeWrong } : {}) };
 }
 
 /** What a start takes back of the saved copy (see the header); or why the copy is refused whole. */
 export function restoredOf(saved: unknown, now: number): Restored | { refused: string } {
-	if (!isObject(saved) || saved.v !== 2 || !Array.isArray(saved.forwards) || !Array.isArray(saved.cars)) return { refused: "its content is not a car book of this version" };
-	const dropped: Dropped[] = [], lives: Unconfirmed[] = [], keys = new Set<string>();
-	// Each saved car, by project, head and the session that set its first state: whether it ended decides whether its forward is sent again.
-	const cars = new Map<string, boolean>();
+	if (!isObject(saved) || saved.v !== 3 || !Array.isArray(saved.forwards) || !Array.isArray(saved.cars)) return { refused: "its content is not a car book of this version" };
+	const dropped: Dropped[] = [], lives: Unconfirmed[] = [], listed: Listed[] = [], keys = new Set<string>();
+	// The cars of each head and integrator (the session that set its first state): a slip forwarded to an integrator that holds a car of it is not held again.
+	const cars = new Set<string>();
 	for (const [i, x] of saved.cars.entries()) {
 		const got = lifeFrom(x, now);
-		const label = isObject(x) && isObject(x.file) && isObject(x.file.car) ? `car ${String((x.file.car.tickets as unknown[] | undefined)?.[0]).slice(0, 40)} (${String(x.project).slice(0, 64)}/${String(x.file.app).slice(0, 64)})` : `car ${i + 1}`;
+		const label = isObject(x) && isObject(x.file) && isObject(x.file.car) ? `car ${quoted((x.file.car.tickets as unknown[] | undefined)?.[0])} (${String(x.project).slice(0, 64)}/${String(x.file.app).slice(0, 64)})` : `car ${i + 1}`;
 		if (typeof got === "string") { dropped.push({ what: label, why: got }); continue; }
-		const { life, first, ended, noticeWrong } = got, key = `${life.project}\0${life.key}`;
+		const { life, ended, noticeWrong } = got, key = `${life.project}\0${life.key}`;
 		if (keys.has(key)) { dropped.push({ what: label, why: "the copy holds it twice" }); continue; }
 		keys.add(key);
 		if (noticeWrong) dropped.push({ what: `the notice record of ${label}`, why: noticeWrong });
 		if (!liveLife(life.file, now, life.endedAt)) continue;
-		const car = `${life.file.car.head}\0${first}`;
-		cars.set(car, (cars.get(car) ?? false) || ended);
 		lives.push(life);
+		const first = life.file.states[0]!, integrator = first.by.session;
+		cars.add(`${life.file.car.head}\0${integrator}`);
+		if (ended) continue;
+		// A car received and not ended goes on its coordinator's list; one whose sessions are no session ids is shown, and listed for nobody.
+		if (!SESSION_RE.test(life.file.coordinator) || !SESSION_RE.test(integrator)) { dropped.push({ what: `the resend line of ${label}`, why: "its coordinator or integrator is not a session id" }); continue; }
+		listed.push({ app: life.file.app, tickets: [...life.file.car.tickets], head: life.file.car.head, coordinator: life.file.coordinator, integrator, at: Date.parse(first.at), state: "received" });
 	}
-	const redeliveries: Redelivery[] = [], seen = new Set<string>();
+	const held: SavedForward[] = [], seen = new Set<string>();
 	for (const [i, x] of saved.forwards.entries()) {
 		const f = forwardFrom(x, now);
 		if (typeof f === "string") { dropped.push({ what: `forward ${i + 1} (${isObject(x) ? String(x.fwd).slice(0, 16) : "?"})`, why: f }); continue; }
-		for (const to of f.to) {
-			// Sent again to a session whose car of it has not ended, or that has not set a car of it yet while the forward still counts; never for a car that ended there.
-			const state = f.heads.map((h) => cars.get(`${h}\0${to}`));
-			const go = state.some((ended) => ended === false) || (liveForward(f, now) && state.some((ended) => ended === undefined));
-			const key = `${f.fwd}\0${f.from}\0${to}\0${f.text}`;
-			if (go && !seen.has(key)) (seen.add(key), redeliveries.push({ fwd: f.fwd, from: f.from, to, text: f.text, at: f.at, ...(f.via ? { via: f.via } : {}) }));
+		if (!liveForward(f, now)) continue;
+		for (const slip of f.slips) for (const to of f.to) {
+			const key = `${slip.head}\0${to}`;
+			if (cars.has(key) || seen.has(key)) continue;
+			seen.add(key);
+			held.push({ fwd: f.fwd, from: f.from, to: [to], at: f.at, slips: [slip] });
+			listed.push({ app: slip.app, tickets: [...slip.tickets], head: slip.head, coordinator: slip.coordinator ?? f.from, integrator: to, at: f.at, state: "forwarded" });
 		}
 	}
-	return { lives, redeliveries: redeliveries.slice(-MAX_FORWARDS), dropped };
+	return { lives, held, listed, dropped };
 }
-
-/** The text a saved forward is sent again with: what happened, what to do, and the forward's own text, whose slips are read as the tower forwarded them. */
-export const redeliveredText = (startedAt: number, r: Pick<Redelivery, "at" | "text">) =>
-	`${NOTE} ${new Date(startedAt).toISOString()} and holds no state of these cars as a fact now. This is the tower's forward of ${new Date(r.at).toISOString()}, sent to you again: if you had set the state of a car of it, set its state again with train_car (received with the same train, or returned); a car you had not set yet, handle as a new slip.\n\n${r.text.startsWith(NOTE) ? r.text.slice(r.text.indexOf("\n\n") + 2) : r.text}`;
-const NOTE = "sb: the sb server restarted at";

@@ -8,11 +8,9 @@ import { panes, workspaces } from "../herdr.ts";
 import { trainFromToken } from "../trainrole.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
 import { CarNotices } from "./carnotices.ts";
+import { RestartTeller } from "./carresend.ts";
 import { carStore } from "./carstore.ts";
-import { sendOf } from "./runtools.ts";
-import type { Towers } from "./towers.ts";
-import { deliveryId } from "./towerseen.ts";
-import { type Slot, towerId } from "./record.ts";
+import { serverId, type Slot, towerId } from "./record.ts";
 import { trainyardSeam } from "./trainyard.ts";
 import type { CarFact } from "../train/carfacts.ts";
 import type { Reply, Request } from "./socket.ts";
@@ -78,14 +76,9 @@ export interface StartCars {
 	startOf(pid: number): string | undefined;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	stops: (() => void)[];
-	/** The tower services: a start sends the saved forwards again as the tower identity of the workspace that made each (todo #189). */
-	towers?(): Pick<Towers, "post" | "owns"> | undefined;
 	/** Replaces the book's seams (tests). */
 	over?: Partial<ConstructorParameters<typeof CarBook>[0]>;
 }
-
-/** How often a start tries the saved forwards it sends again: the tower identities register a few seconds after the start, and an integrator may be away a while. */
-const REDELIVER_TICK_MS = 15_000;
 
 /** What Herdr and the broker say about a session: its pane, the pane's tokens and folder, and the pids of the pane's foreground processes. */
 async function look(o: StartCars, session: string): Promise<Look | undefined> {
@@ -127,22 +120,12 @@ export function startCars(o: StartCars): Cars {
 		// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base.
 		checkoutOf: async (seen) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd,
 		startOf: o.startOf, onChange: () => notices?.kick(),
-		// The book's saved copy in the server's own folder (todo #189): a restart keeps the work (forwards, cars), never the trust. Each saved forward is sent again through the tower identity that made it, under the delivery id of that send,
-		// and counts only when the broker confirms that very session took it (confirmsend.ts); a session a tower identity of this server is gets none.
-		store: carStore(o.slot.dir),
-		redeliver: async (r) => {
-			const towers = o.towers?.();
-			if (!towers) return "failed";
-			if (towers.owns(r.to) || !r.via) return "skip";
-			const dlv = deliveryId(r.fwd, sendOf("tower_reply", r.to, r.text, { reply: false }));
-			return (await towers.post(r.via, [r.to], r.text, "tower_reply", { fwd: r.fwd, fwdFrom: r.from, dlv }, true)) ? "sent" : "failed";
-		},
-		...o.over,
+		// The book's saved copy in the server's own folder (todo #189): a restart makes a resend list of it, never restored trust; the sender below delivers the list as notices of this server.
+		store: carStore(o.slot.dir), ...o.over,
 	});
-	const resend = setInterval(() => void book.redeliverTick(), REDELIVER_TICK_MS);
-	resend.unref?.();
-	o.stops.push(() => { clearInterval(resend); book.flush(); });
-	notices = new CarNotices({ book, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log });
+	o.stops.push(() => book.flush());
+	const restart = new RestartTeller({ notices: book.restartNotices(), server: serverId(o.slot), now: o.now, log: o.log });
+	notices = new CarNotices({ book, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, restart });
 	notices.start();
 	o.stops.push(() => notices?.stop());
 	const yards = trainyardSeam({ env: process.env, stateDir: o.slot.stateDir, now: o.now, book: () => book });

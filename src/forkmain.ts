@@ -142,9 +142,9 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		return taken.length ? { message: { customType: FORK_MESSAGE, content: forkTakenReminder(taken), display: false } } : undefined;
 	});
 	return {
-		/** Hands this main's forks that are still open to its successor (boss_handover; the boss, 2026-11-30: 「讓接班的 main 接管」): each record names the successor as its source, and keeps where the todos moved from. */
-		async inherit(to: string, ctx?: unknown): Promise<string> {
-			const list = ledgerList(s.branch())?.tasks ?? [], went: Fork[] = [], kept: string[] = [];
+		/** This main's forks that are still open, each made whole from its tombstones (a pickup's `restore`) for a successor to take; a fork that cannot be made whole stays, with the line that says why. */
+		async ready(ctx?: unknown): Promise<{ forks: Fork[]; kept: string[] }> {
+			const list = ledgerList(s.branch())?.tasks ?? [], forks: Fork[] = [], kept: string[] = [];
 			for (const f of readForks(dir, cfg.now())) {
 				if (f.source.id !== me() || f.step === "imported" || busy.has(f.id)) continue;
 				const tombs = list.filter((t) => isObject(t.moved) && t.moved.to === f.id), named = `fork ${short(f.id)} (${f.ids.map((n) => `#${n}`).join(", ")})`;
@@ -154,16 +154,28 @@ export function createForks(kit: Kit, d: ForkDeps) {
 					if (tombs.length && tombs.map((t) => t.id as number).sort((a, b) => a - b).join() !== f.ids.join()) throw new Error(`its tombstones here are ${tombs.map((t) => `#${String(t.id)}`).join(", ")}, not the fork's`);
 					const refusal = tombs.length ? proofOf(f, f.id, f.ids, tombs) : undefined;
 					if (refusal) throw new Error(refusal);
-					const { fork } = await restore(ctx as Nested, f, f.ids, tombs);
-					went.push(advanceFork(dir, f.id, fork.step, { source: { ...fork.source, id: to }, origin: fork.origin ?? fork.source.id }) ?? fork);
+					forks.push((await restore(ctx as Nested, f, f.ids, tombs)).fork);
 				} catch (error) {
 					kept.push(`${named} stayed with you: ${clean((error as Error).message, 200)}.`);
 				}
 			}
+			return { forks, kept };
+		},
+		/** Names `to` as the source of each fork `ready` made whole, keeping the session the todos moved from (no pi call: a rotation's `setup` runs it after the old session's teardown). */
+		pass(forks: readonly Fork[], to: string): { went: Fork[]; kept: string[] } {
+			const went: Fork[] = [], kept: string[] = [];
+			for (const fork of forks) {
+				try { went.push(advanceFork(dir, fork.id, fork.step, { source: { ...fork.source, id: to }, origin: fork.origin ?? fork.source.id }) ?? fork); } catch (error) { kept.push(`fork ${short(fork.id)} stayed with session ${fork.source.id}: ${clean((error as Error).message, 200)}.`); }
+			}
+			return { went, kept };
+		},
+		/** Hands this main's forks that are still open to its successor (boss_handover; the boss, 2026-11-30: 「讓接班的 main 接管」): each record names the successor as its source, and keeps where the todos moved from. */
+		async inherit(to: string, ctx?: unknown): Promise<string> {
+			const made = await this.ready(ctx), { went, kept } = this.pass(made.forks, to);
 			// The successor hears of them from this main at once; its own sb reminds it at each turn until each one's main is opened.
 			const sent = went.length ? await d.post(to, forkTaken({ name: nameOf(), id: me() }, went), "handoff", "main", false).then((r) => r.status === "sent", () => false) : false;
 			const names = went.map((f) => `fork ${short(f.id)} (${f.ids.map((n) => `#${n}`).join(", ")})`).join(", ");
-			return [...(went.length ? [`${names} went to your successor, ${sent ? "which sb told how to pick them up" : "which sb could not tell now; its sb reminds it at each turn"}.`] : []), ...kept].join(" ");
+			return [...(went.length ? [`${names} went to your successor, ${sent ? "which sb told how to pick them up" : "which sb could not tell now; its sb reminds it at each turn"}.`] : []), ...made.kept, ...kept].join(" ");
 		},
 		addTool() {
 			if (registered) return;

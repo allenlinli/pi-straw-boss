@@ -63,6 +63,7 @@ import { readTowerRuns } from "./towerruns.ts";
 import type { CarBook } from "./carbook.ts";
 import { noteTrains } from "./trainnote.ts";
 import { createGate } from "./towergate.ts";
+import { rotatedTo } from "../rotationmarks.ts";
 import { BOOK_KEY, entryLine, markRead, readBook, unreadOf } from "./logbook.ts";
 import { appendEvent, appendQuiet, bindDir, deleteService, HEAD_KEY, headDir, listServices, purgeAll, purgeQueues, putLedger, queueLength, readHeadService, readQueue, readLedger, readService, type ServiceRecord, towerDir, unbindDir, writeService } from "./towerstore.ts";
 
@@ -1423,6 +1424,7 @@ export function createTowers(o: TowersOptions): Towers {
 					send: (to, text, wait) => l.reach!.post(to, text, "wait_card", "session", false, undefined, undefined, { wait }),
 					boss: (text) => void runs.boss(l.record.workspace, text, "the boss (wait card)", { press: true }),
 					...(o.waits ? { linkPress: (card: string, act: string) => o.waits!.pressed(workspace, card, act) } : {}),
+					successor: (id: string) => rotatedTo(slot.stateDir, id), // a raiser that rotated in its own pane (docs/specs/2026-11-30-boss-rotate.md)
 				}, workspace, json, via);
 			}
 			return memoryRequest(slot, workspace, now(), json, log);

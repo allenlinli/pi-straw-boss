@@ -49,7 +49,11 @@ export interface PressDeps {
 	autoOn?(): boolean;
 	/** A card a teammate device raised (`link:<device>`, docs/specs/2026-11-21-box-mac-waits.md §2.4) has no session to tell: the wait router tells the device, and says how that went (undefined: no wait of its own). */
 	linkPress?(card: string, act: string): Promise<Delivery | undefined>;
+	/** The session a raiser rotated to in its own pane (rotationmarks.ts `rotatedTo`, docs/specs/2026-11-30-boss-rotate.md): its cards are that session's. Without it the raiser is told by its own id. */
+	successor?(id: string): string;
 }
+/** The session a card's notice goes to: its raiser, or the session the raiser rotated to; a teammate device's card stays the device's. */
+const raiserOf = (d: Pick<PressDeps, "successor">, id: string | undefined) => (id && !id.startsWith("link:") && d.successor ? d.successor(id) : id);
 
 /** The `wait_card` message a raiser is sent: the notice, and for a done or a choice, that it is the boss's answer to act on (a secret's notice names its step, a decline leaves the next step to the tower) (main.md no longer says so: docs/specs/2026-11-26-just-in-time-prompts.md). */
 const cardNotice = (plan: Pick<Plan, "act" | "notice">) => (plan.act === "done" || plan.act === "choose" ? `${plan.notice!} ${ACT_ON_IT}` : plan.notice!);
@@ -158,7 +162,7 @@ export const HELD_MS = 25 * 60_000;
 export async function lateNotice(d: PressDeps, workspace: string, json: Record<string, unknown>, via: PressDoor = "pi"): Promise<{ status: number; body: Record<string, unknown> }> {
 	const key = `${workspace}\n${String(json.id)}`, hold = held.get(key);
 	if (via !== "ask") return { status: 409, body: { error: "refused", reason: "no notice is held for that session" } };
-	const raiser = updateMemory(d.slot, workspace, d.now(), () => undefined).memory.entries.find((e) => e.id === json.id)?.card?.from?.id;
+	const raiser = raiserOf(d, updateMemory(d.slot, workspace, d.now(), () => undefined).memory.entries.find((e) => e.id === json.id)?.card?.from?.id);
 	const mine = hold !== undefined && raiser !== undefined && json.asker === raiser;
 	// `clear`: the tool's own result came back, so the held notice is not needed. Only the raiser's own call clears it, and the hold stays (marked) until it expires, so a stop that lands during the request can `recover` it.
 	if (json.clear === true) return (mine && (hold.cleared = true), { status: 200, body: { cleared: mine } });
@@ -191,7 +195,7 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 	} catch (cause) {
 		return failure(cause);
 	}
-	const raiser = plan.card?.from?.id;
+	const raiser = raiserOf(d, plan.card?.from?.id);
 	let status: Delivery | undefined;
 	if (raiser?.startsWith("link:") && d.linkPress) status = await d.linkPress(plan.entry.id, plan.act).catch((): Delivery => "failed");
 	else if (plan.notice && raiser) {

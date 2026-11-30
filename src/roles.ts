@@ -30,7 +30,7 @@ import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./t
 export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" }
 export interface RoleRecord { role: "tower" | "main" | "train"; pane: string; tab: string; workspace: string; terminal?: string; file?: string; openedBy?: string; /** A train's project and code (docs/specs/2026-11-07-train-workers.md §3.3). */ train?: TrainId; /** A main's kind, for a restore before its first message, when pi has written no entry yet (docs/specs/2026-11-09-agent-kinds.md §6). */ duty?: MainKind; at: number; ended?: Ended; /** A main that opened its successor with boss_handover, once that successor took the handoff (RVR-F004): never raised as dead or revived, however it ends. */ handedOver?: HandedOver }
 /** The successor a main handed its work to: when, its session id, and the tab and pane it was opened in (the tower's refusal names the tab). */
-export interface HandedOver { at: number; to: string; tab?: string; pane?: string }
+export interface HandedOver { at: number; to: string; tab?: string; pane?: string; /** A rotation in the same pane (boss_rotate, rotate.ts): a wait card's notice follows it (rotationmarks.ts). */ rotated?: true }
 /** Where a session runs now: the pane, tab, and workspace of the record must all be these. `tabLabel` is the label Herdr lists for the tab now, the proof of a tower's or a train's tab; left out, neither role is given back. */
 export interface Here { paneId?: string; tabId?: string; workspaceId?: string; terminalId?: string; tabLabel?: string }
 
@@ -169,8 +169,9 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 			for (const name of names) {
 				try {
 					const other = join(dir, name), record = load(other, true);
-					// A tab has one main: the others' records, a demoted main's among them, would race this one at a restore.
-					const rival = role === "main" && record?.role === "main" && record.tab === s.at.tabId && record.workspace === s.at.workspaceId;
+					// A tab has one main: the others' records, a demoted main's among them, would race this one at a restore. A main that rotated into this pane stays (boss_rotate): no restore takes a handed-over
+					// record back, it is older than this one, and its mark is what sends its wait cards on (rotationmarks.ts).
+					const rival = role === "main" && record?.role === "main" && record.tab === s.at.tabId && record.workspace === s.at.workspaceId && record.handedOver?.rotated !== true;
 					if (rival) rmSync(other, { force: true });
 				} catch { /* gone already, or unreadable: left for the next write */ }
 			}

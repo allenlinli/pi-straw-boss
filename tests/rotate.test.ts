@@ -1,0 +1,274 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, test } from "node:test";
+import { type Agent, World } from "./fakes.ts";
+import { attachLedger } from "./ledger-fake.ts";
+import { repos } from "./topic-fixture.ts";
+import { forksDir, readFork } from "../src/fork.ts";
+import { readHolds, setHold } from "../src/link/holds.ts";
+import { owedOf } from "../src/owed.ts";
+import { recordPath } from "../src/roles.ts";
+import { rotatedFrom, rotatedTo } from "../src/rotationmarks.ts";
+import { ledgerFile } from "../src/server/ledger.ts";
+import { slotOf } from "../src/server/record.ts";
+import { addCardWait, updateMemory } from "../src/server/towermemory.ts";
+import { checkCard } from "../src/server/waitcard.ts";
+import { pressRequest } from "../src/server/waitpress.ts";
+import { ENTRY } from "../src/state.ts";
+import { readTopic, topicsDir } from "../src/topic.ts";
+
+// boss_rotate (docs/specs/2026-11-30-boss-rotate.md): a main rotates its session in its own pane. The tool hands pi a `/sb-rotate <token>` line, which pi runs as an extension command; the command waits for the turn's end,
+// checks again, and calls pi's own ctx.newSession, whose `setup` writes the new session's state before it starts. The new session proves the rotation, promotes itself, and gets its first message.
+
+let world = new World();
+afterEach(async () => {
+	await world.stopAll();
+	world = new World();
+});
+const NEXT = "rot-next-1";
+const textOf = (r: { content: { type: string; text?: string }[] }) => r.content.map((c) => c.text).join("");
+const ctxOf = (a: Agent) => (a as unknown as { ctx: Record<string, unknown> }).ctx;
+const branch = (a: Agent) => [...a.entries.map((e) => ({ type: "custom", customType: e.customType, data: e.data })), ...a.transcript];
+const record = (file: string) => JSON.parse(readFileSync(recordPath(world.stateDir, file), "utf8")) as { role: string; pane: string; handedOver?: { to: string; rotated?: boolean } };
+const told = (a: Agent) => a.sent.filter((m) => m.customType === "straw-boss-rotate");
+
+/**
+ * pi's runtime behind ctx.newSession (dist/core/agent-session-runtime.js): an extension's session_before_switch may cancel; the old session is torn down (session_shutdown, reason new); a new session manager names
+ * the new id; `setup` writes into it before anything is flushed; and the new session starts (session_start, reason new, previousSessionFile). `fail` throws before the teardown, as a runtime that cannot be built does.
+ */
+function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: string } = {}) {
+	const calls: (string | undefined)[] = [];
+	let next: Agent | undefined;
+	Object.assign(ctxOf(old), {
+		waitForIdle: async () => {},
+		newSession: async (opts: { parentSession?: string; setup?: (sm: unknown) => Promise<void> }) => {
+			calls.push(opts.parentSession);
+			if (o.cancel) return { cancelled: true };
+			if (o.fail) throw new Error("the runtime could not be created");
+			const previous = old.file;
+			await old.stop("new");
+			const n = (next = world.agent({ id: NEXT, name: "", pane: old.pane }));
+			n.file = join(dirname(previous!), `2026-11-30T01-00-00-000Z_${NEXT}.jsonl`);
+			n.cwd = old.cwd;
+			if (o.moves) attachLedger(n, o.moves);
+			const sm = { getSessionId: () => n.id, getSessionFile: () => n.file, appendCustomEntry: (customType: string, data: unknown) => void n.entries.push({ customType, data }), appendSessionInfo: (name: string) => void (n.name = name) };
+			await opts.setup?.(sm);
+			await n.fire("session_start", { reason: "new", previousSessionFile: previous });
+			await world.quiet();
+			return { cancelled: false };
+		},
+	});
+	return { calls, next: () => next };
+}
+
+/** The tool, then pi's dispatch of the line it handed over: the extension command, run in the command's context. */
+async function rotate(m: Agent, params: Record<string, unknown>) {
+	const result = await m.tool("boss_rotate", params);
+	const sent = m.userSent.at(-1);
+	assert.equal(sent?.options?.expandPromptTemplates, true, "pi runs the line as an extension command, never as a prompt");
+	const [command, token] = String(sent!.content).slice(1).split(" ");
+	assert.equal(command, "sb-rotate");
+	await m.commands.get(command!)!.handler(token!, ctxOf(m));
+	await world.quiet();
+	return result;
+}
+
+/** A standing main named «box watch» with pi-todo-ledger's list, in a checkout of pi-straw-boss, whose sb server answers its watch list; the handoff file is written. */
+async function main(o: { watches?: unknown[]; teamWork?: boolean; entries?: { customType: string; data: unknown }[] } = {}) {
+	const r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-rotate-moves-"));
+	const ask = async (q: Record<string, unknown>) => (q.cmd === "watch-list" ? { ok: true, watches: o.watches ?? [] } : { ok: false, error: "not in this test" });
+	const m = world.agent({ id: "main-1", name: "box watch", pane: "wA:p1", tab: "wA:t1", deps: { ask }, ...(o.entries ? { entries: o.entries } : {}) });
+	m.file = join(mkdtempSync(join(tmpdir(), "psb-rotate-s-")), "2026-11-30T00-00-00-000Z_main-1.jsonl");
+	m.cwd = r.sb;
+	attachLedger(m, moves);
+	if (o.teamWork) m.tools.set("team_work", { ...m.tools.get("todo")!, name: "team_work" });
+	await m.start();
+	await m.promote();
+	await m.run();
+	await m.tool("boss_duty", { duty: "standing", reason: "it minds the box" });
+	const handoff = join(mkdtempSync(join(tmpdir(), "psb-rotate-h-")), "handoff-box-watch.md");
+	writeFileSync(handoff, "# Handoff\n- goal: mind the box\n");
+	return { m, r, moves, handoff, runtime: piRuntime(m, { moves }) };
+}
+
+test("a rotation replaces the session in its own pane: the new id is the tab's main under the old name and kind, its first message names the import and the handoff, and the old record is marked", async () => {
+	const { m, handoff, runtime } = await main();
+	assert.equal((await m.call("todo", { action: "create", tasks: [{ subject: "spec", anchor: "npm run check" }, { subject: "code", anchor: "npm test" }] })).isError, false);
+	await m.call("todo", { action: "update", id: 1, status: "completed" });
+	const before = readTopic(topicsDir(world.stateDir), "main-1")!;
+	const result = await rotate(m, { handoff, reason: "the topic ended" });
+	assert.match(textOf(result), /once this turn ends/);
+	assert.match(textOf(result), /end your turn now/);
+	const next = runtime.next()!;
+	assert.deepEqual(runtime.calls, [m.file], "pi's own newSession, its parent the old session file");
+	assert.equal(m.stopped, true);
+	assert.equal(next.pane, "wA:p1", "the same pane");
+	assert.deepEqual(world.herdr.commands("tab", "create"), [], "no tab opens");
+	assert.equal(next.tokens.sb_role, "main", "the new session is the tab's main");
+	assert.equal(next.name, "box watch", "under the old name");
+	assert.equal(world.herdr.pane("wA:p1").tokens.sb_duty, "standing", "and kind");
+	const first = told(next);
+	assert.equal(first.length, 1, "one first message");
+	assert.equal(first[0]!.triggerTurn, true);
+	const path = handoff.replace(/\.md$/, ".todos.json");
+	assert.ok(first[0]!.content.includes(JSON.stringify({ action: "import", path })), "the todos go through the ledger");
+	assert.ok(first[0]!.content.includes(handoff));
+	assert.match(first[0]!.content, /box watch \(session main-1\) .*boss_rotate.* its reason: the topic ended/s);
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).tasks.map((t: { subject: string; status: string }) => [t.subject, t.status]), [["spec", "completed"], ["code", "pending"]]);
+	assert.deepEqual(record(m.file!).handedOver && { to: record(m.file!).handedOver!.to, rotated: record(m.file!).handedOver!.rotated }, { to: NEXT, rotated: true }, "no tower raises the old session as dead");
+	assert.equal(record(next.file!).role, "main", "the new session has its own record in the same pane, and the old one's mark stays beside it");
+	const after = readTopic(topicsDir(world.stateDir), NEXT)!;
+	assert.deepEqual([after.name, after.scope, after.repos, after.by], [before.name, before.scope, before.repos, before.by], "the topic under the new id");
+	const rows = readFileSync(ledgerFile(slotOf(world.stateDir).stateDir, Date.now()), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+	assert.ok(rows.some((r) => r.kind === "handover" && r.id === NEXT && r.session === "main-1" && r.why === "rotate"));
+	// The claim is spent: a /reload of the new session is the same main, and no second message comes.
+	assert.equal(next.entries.some((e) => e.customType === ENTRY && (e.data as { rotation?: unknown }).rotation === null), true);
+	await m.commands.get("sb-rotate")!.handler("whatever", ctxOf(m)).catch(() => {});
+	assert.equal(told(next).length, 1);
+});
+
+test("the replies owed, the forks not yet imported, and the devices held go to the new session id", async () => {
+	const { m, handoff, runtime } = await main();
+	await m.call("todo", { action: "create", tasks: [{ subject: "spec" }, { subject: "fork code", anchor: "npm test" }] });
+	m.transcript.push({ type: "custom_message", customType: "intercom_message", details: { message: { id: "ask-1", expectsReply: true, content: { text: "is the build green?" }, timestamp: Date.now() }, from: { id: "peer-9", name: "peer" } } });
+	const fork = (await m.tool("boss_fork", { ids: [2], topic: { name: "fork", scope: "the fork code" }, why: "split" })).details as { id: string };
+	const link = join(world.stateDir, "link");
+	setHold(link, Date.now(), { team: "0f".repeat(16), device: "a".repeat(26), session: "main-1", since: 5 });
+	await rotate(m, { handoff, reason: "a fresh context" });
+	const next = runtime.next()!;
+	const f = readFork(forksDir(world.stateDir), fork.id)!;
+	assert.deepEqual([f.source.id, f.origin], [NEXT, "main-1"], "the fork is the new session's, its todos still from main-1's list");
+	assert.match(told(next)[0]!.content, new RegExp(`fork ${fork.id.slice(0, 8)}.*boss_fork`, "s"), "and the first message says how to pick it up");
+	assert.deepEqual(owedOf(branch(next), NEXT, Date.now()).map((o) => [o.id, o.from.id, o.native]), [["ask-1", "peer-9", false]], "the reply is owed by the new session, answered by a send to its asker");
+	assert.deepEqual(readHolds(link, Date.now()).holds.map((h) => h.session), [NEXT]);
+});
+
+test("refused while anything of the session runs, and for a caller that is no plain main: nothing is scheduled", async (t) => {
+	const cases: [string, (m: Agent) => void | Promise<void>, RegExp, Parameters<typeof main>[0]?][] = [
+		["a monitor", (m) => m.emit("monitor:started", { monitorId: "1", command: "npm test" }), /monitor/],
+		["a loop", () => {
+			mkdirSync(join(homedir(), ".pi", "loops"), { recursive: true });
+			writeFileSync(join(homedir(), ".pi", "loops", "loops-main-1.json"), JSON.stringify({ loops: [{ status: "active", expiresAt: Date.now() + 3600_000 }] }));
+		}, /a loop is active/],
+		["a watch", () => {}, /boss_watch watch runs/, { watches: [{ key: "w1", until: Date.now() + 3600_000 }] }],
+		["a subagent", (m) => {
+			const dir = mkdtempSync(join(tmpdir(), "psb-rotate-k-")), art = join(dir, "artifacts", "main1", "subagent-activity");
+			mkdirSync(art, { recursive: true });
+			writeFileSync(join(art, "kid1.json"), JSON.stringify({ phase: "working" }));
+			world.herdr.pane(m.pane).agent_session = { value: join(dir, "main_main1.jsonl") };
+			world.herdr.addTab("wA:t55", "kid", "wA:p55");
+			Object.assign(world.herdr.pane("wA:p55"), { agent: "pi", agent_session: { value: join(dir, "kid_kid1.jsonl") }, agent_status: "working" });
+		}, /subagent is running/],
+		["a train step", (m) => void m.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, subject: "car MP-1", status: "in_progress", metadata: { sb: { kind: "car", name: "MP-1" } } }] } }), /train step #1/],
+		["a queued message", (m) => void (m.pending = true), /queue/],
+		["a main that handed over", () => {}, /handed over/, { entries: [{ customType: ENTRY, data: { successor: { pane: "wA:p9", tab: "wA:t9", at: 1, main: "succ-1" } } }] }],
+		["a successor that has not told its old main", () => {}, /call_peer/, { entries: [{ customType: ENTRY, data: { handoverFrom: "old-1" } }] }],
+	];
+	for (const [what, arrange, why, o] of cases) await t.test(what, async () => {
+		const { m, handoff, runtime } = await main(o);
+		await arrange(m);
+		await assert.rejects(m.tool("boss_rotate", { handoff, reason: "rotate" }), (e: Error) => /^Not rotated/.test(e.message) && why.test(e.message));
+		assert.deepEqual(m.userSent, [], "nothing handed to pi");
+		assert.deepEqual(runtime.calls, []);
+		assert.equal(m.stopped, false);
+		rmSync(join(homedir(), ".pi", "loops"), { recursive: true, force: true });
+		await world.stopAll();
+		world = new World();
+	});
+});
+
+test("a member, and a missing handoff or a reason that is no line, are refused", async () => {
+	const { m, handoff } = await main();
+	const member = world.agent({ id: "mem-1", pane: "wA:p2", tab: "wA:t1" });
+	await member.start();
+	await assert.rejects(member.tool("boss_rotate", { handoff, reason: "rotate" }), /Only a tab's main/);
+	await assert.rejects(m.tool("boss_rotate", { handoff: join(dirname(handoff), "missing.md"), reason: "rotate" }), /does not exist/);
+	await assert.rejects(m.tool("boss_rotate", { handoff, reason: " " }), /reason is required/);
+	assert.deepEqual(m.userSent, []);
+});
+
+test("the team_work reminder fires before rotating: a call with the handoff that names a ticket not yet shown is refused with it, and the next call rotates", async () => {
+	const { m, handoff, runtime } = await main({ teamWork: true });
+	await m.call("todo", { action: "create", tasks: [{ subject: "implement", metadata: { ticket: "MP-123" } }, { subject: "local", metadata: { note: "see MP-999" } }] });
+	await assert.rejects(m.tool("boss_rotate", { handoff, reason: "rotate" }), (e: Error) => /^Not rotated/.test(e.message) && /team_work handoff/.test(e.message) && /MP-123/.test(e.message) && !/MP-999/.test(e.message));
+	assert.deepEqual(m.userSent, []);
+	await rotate(m, { handoff, reason: "rotate" });
+	assert.equal(runtime.next()?.tokens.sb_role, "main");
+});
+
+test("preparing with reason alone shows the reminder and schedules nothing; the call with the handoff then rotates at once", async () => {
+	const { m, handoff, runtime } = await main({ teamWork: true });
+	await m.call("todo", { action: "create", tasks: [{ subject: "implement", metadata: { ticket: "MP-123" } }] });
+	const prepared = await m.tool("boss_rotate", { reason: "rotate" });
+	assert.match(textOf(prepared), /team_work handoff.*MP-123/s);
+	assert.deepEqual(m.userSent, []);
+	await rotate(m, { handoff, reason: "rotate" });
+	assert.ok(runtime.next());
+});
+
+test("a failed rotation leaves the old session in charge: a refusal the command finds, a cancelled new session, and one that cannot start move nothing and tell the old session", async (t) => {
+	const cases: [string, (m: Agent) => void, Parameters<typeof piRuntime>[1], RegExp, number][] = [
+		["a monitor started after the call", (m) => m.emit("monitor:started", { monitorId: "1", command: "npm test" }), {}, /monitor/, 0],
+		["a cancelled new session", () => {}, { cancel: true }, /cancel/, 1],
+		["a new session that cannot start", () => {}, { fail: true }, /could not start/, 1],
+	];
+	for (const [what, arrange, o, why, calls] of cases) await t.test(what, async () => {
+		const { m, handoff } = await main();
+		await m.call("todo", { action: "create", tasks: [{ subject: "spec" }, { subject: "fork code", anchor: "npm test" }] });
+		const fork = (await m.tool("boss_fork", { ids: [2], topic: { name: "fork", scope: "the fork code" }, why: "split" })).details as { id: string };
+		const runtime = piRuntime(m, o);
+		const result = await m.tool("boss_rotate", { handoff, reason: "rotate" });
+		assert.match(textOf(result), /once this turn ends/);
+		arrange(m);
+		const [command, token] = String(m.userSent.at(-1)!.content).slice(1).split(" ");
+		await m.commands.get(command!)!.handler(token!, ctxOf(m));
+		await world.quiet();
+		assert.equal(runtime.calls.length, calls);
+		assert.equal(m.stopped, false, "the old session runs on");
+		assert.equal(m.tokens.sb_role, "main", "as the tab's main");
+		assert.equal(readTopic(topicsDir(world.stateDir), NEXT), undefined, "no topic for a session that never came");
+		assert.equal(readFork(forksDir(world.stateDir), fork.id)!.source.id, "main-1", "the fork stays");
+		assert.equal(record(m.file!).handedOver, undefined);
+		const said = told(m);
+		assert.equal(said.length, 1);
+		assert.equal(said[0]!.triggerTurn, true, "its model hears it at once");
+		assert.match(said[0]!.content, /did not happen/);
+		assert.match(said[0]!.content, why);
+		await world.stopAll();
+		world = new World();
+	});
+});
+
+test("a /sb-rotate the boss types, with no scheduled rotation or the wrong token, does nothing", async () => {
+	const { m, handoff, runtime } = await main();
+	await m.commands.get("sb-rotate")!.handler("", ctxOf(m));
+	await m.tool("boss_rotate", { handoff, reason: "rotate" });
+	await m.commands.get("sb-rotate")!.handler("not-the-token", ctxOf(m));
+	assert.deepEqual(runtime.calls, []);
+	assert.equal(m.stopped, false);
+	assert.ok(m.notices.some((n) => /no rotation/i.test(n.text)));
+});
+
+test("a wait card raised before a rotation reaches the session the raiser rotated to; a plain handover's mark is not followed", async () => {
+	const root = mkdtempSync(join(tmpdir(), "psb-rotate-w-")), slot = slotOf(root);
+	const mark = (file: string, to: string, rotated: boolean) => {
+		mkdirSync(dirname(recordPath(root, file)), { recursive: true });
+		writeFileSync(recordPath(root, file), JSON.stringify({ role: "main", pane: "wA:p1", tab: "wA:t1", workspace: "wA", file, at: 1, handedOver: { at: 2, to, ...(rotated ? { rotated: true } : {}) } }));
+	};
+	mark("/s/2026-11-30T00-00-00-000Z_main-1.jsonl", "main-2", true);
+	mark("/s/2026-11-30T01-00-00-000Z_main-2.jsonl", "main-3", true);
+	mark("/s/2026-11-30T00-00-00-000Z_main-7.jsonl", "main-8", false);
+	assert.equal(rotatedTo(root, "main-1"), "main-3", "one rotation after another");
+	assert.equal(rotatedTo(root, "main-7"), "main-7", "a handover is no rotation");
+	assert.deepEqual(rotatedFrom(root, "main-3").sort(), ["main-1", "main-2"], "the cards a main raised before its rotations are its own to ask again");
+	const checked = checkCard({ type: "action", from: "main-1", happened: "The key expired.", do: "Re-authorize it.", url: "https://login.tailscale.com/admin/machines", after: "The main tests it." }, { senders: new Set(["main-1"]), restates: () => undefined });
+	assert.equal(checked.ok, true);
+	const now = Date.now(), id = updateMemory(slot, "wA", now, (mem) => addCardWait(mem, now, "run-1", checked as Extract<typeof checked, { ok: true }>, { id: "main-1", name: "box watch", role: "main" })).value.id;
+	const sent: string[] = [];
+	const pressed = await pressRequest({ slot, now: () => now, log: { line() {}, hide() {} } as never, locale: "en", live: async (s) => s === "main-3", send: async (to) => (sent.push(to), { status: "sent" }), boss() {}, successor: (s) => rotatedTo(root, s) }, "wA", { op: "press", id, act: "done" });
+	assert.equal(pressed.status, 200);
+	assert.deepEqual(sent, ["main-3"]);
+	assert.equal(existsSync(root), true);
+});

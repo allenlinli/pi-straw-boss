@@ -39,11 +39,17 @@ The `/boss` commands and tools that move between these roles are in [Commands](/
 - A tab has one main. Nobody takes it over except you, with `/boss`.
 - A main never demotes. When its session ends, the tab has no main until a member promotes.
 
+### Rotating a main's session
+
+A main that wants a fresh context rotates its session in its own pane with `boss_rotate`: the pane, tab, name, kind and topic stay, and the new session starts from the handoff file and the todo list the old one wrote.
+Use it when a topic ends, or when the context is messy and the todos are clean. `boss_handover` opens the successor in a tab of its own instead.
+Nothing of the session may still run: a rotation is refused while a subagent, monitor, loop or watch of it runs.
+
 ### Handing off a tracker ticket
 
 Keep the ticket ID in the todo’s `metadata.ticket` field. You can change the subject without breaking the link.
-Before writing its handoff file, the main calls `boss_handover` with just `reason`. For a fork, `boss_fork` checks only the todos it moved.
-When `team_work` is registered, both remind the outgoing main to call `team_work handoff` for unfinished tickets; mentioning a ticket in a note doesn't make it part of the handoff.
+Before writing its handoff file, the main calls `boss_handover` or `boss_rotate` with just `reason`. For a fork, `boss_fork` checks only the todos it moved.
+When `team_work` is registered, all three remind the outgoing main to call `team_work handoff` for unfinished tickets; mentioning a ticket in a note doesn't make it part of the handoff.
 The tracker gets a comment only if you confirm it in `team_work`.
 
 ### When the tower opens

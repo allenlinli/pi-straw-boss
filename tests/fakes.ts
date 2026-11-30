@@ -505,6 +505,8 @@ export class Agent {
 	active?: string[];
 	/** Messages the extension handed pi with pi.sendMessage. */
 	sent: { customType: string; content: string; deliverAs?: string; triggerTurn?: boolean; details?: unknown; stored?: boolean }[] = [];
+	/** Lines the extension handed pi with pi.sendUserMessage (a `/` line with `expandPromptTemplates` is one pi runs as an extension command). */
+	userSent: { content: unknown; options?: { deliverAs?: string; expandPromptTemplates?: boolean } }[] = [];
 	/** How many of the steers in `sent` left pi's queue: delivered (`deliver`) or dropped (`dropQueue`). */
 	private dequeued = 0;
 	/** The steers pi's queue still holds. */
@@ -631,6 +633,7 @@ export class Agent {
 			// pi's active set: every tool unless it says `defaultActive: false`, until the extension sets it.
 			getActiveTools: () => this.active ?? [...this.tools.values()].filter((t) => (t as { defaultActive?: boolean }).defaultActive !== false).map((t) => t.name),
 			setActiveTools: (names: string[]) => void (this.active = names.filter((name) => this.tools.has(name))),
+			sendUserMessage: (content: unknown, options?: { deliverAs?: string; expandPromptTemplates?: boolean }) => void this.userSent.push({ content, ...(options ? { options } : {}) }),
 			sendMessage: (message: { customType: string; content: string }, options?: { deliverAs?: string; triggerTurn?: boolean }) => void this.sent.push({ ...message, deliverAs: options?.deliverAs, triggerTurn: options?.triggerTurn, ...(this.idle && !options?.triggerTurn ? { stored: true } : {}) }), // an idle pi stores a message that triggers no turn at once (`_appendCustomMessage`): no queue, no `message_end`
 		} as unknown as ExtensionAPI;
 		// pi-intercom's side of the extension API.

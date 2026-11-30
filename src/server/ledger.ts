@@ -11,7 +11,7 @@ export type LedgerKind = (typeof KINDS)[number];
 /** Where a boss wait's answer came in: a terminal (pi's `/boss wait` or `/boss memory`, the tower prompt, a run's pane, the dialog of `boss_wait_ask`), this computer's page, a paired phone, a box's controller, or a message the tower took that names it. */
 export type AnsweredBy = "terminal" | "gui" | "phone" | "box" | "tower";
 /** The `why` each kind may carry; the others carry none. */
-const WHYS: Partial<Record<LedgerKind, readonly string[]>> = { wait_closed: ["resolved", "dropped"], thread_close: ["done", "blocked", "abandoned"], call_tower: ["milestone", "shared", "blocked", "route", "fork"], wrap: ["wrapped", "auto-wrapped", "refused", "auto"] };
+const WHYS: Partial<Record<LedgerKind, readonly string[]>> = { wait_closed: ["resolved", "dropped"], thread_close: ["done", "blocked", "abandoned"], call_tower: ["milestone", "shared", "blocked", "route", "fork"], wrap: ["wrapped", "auto-wrapped", "refused", "auto"], handover: ["rotate"] };
 const BYS: readonly string[] = ["terminal", "gui", "phone", "box", "tower"];
 export interface LedgerEvent { kind: LedgerKind; id: string; session?: string | null; workspace?: string | null; why?: string; item?: string; by?: AnsweredBy }
 export interface LedgerRow { v: 1; at: number; kind: LedgerKind; id: string; session: string | null; workspace: string | null; why?: string; item?: string; by?: AnsweredBy }

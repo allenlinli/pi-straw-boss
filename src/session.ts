@@ -19,6 +19,7 @@ import { childRevive } from "./childrevive.ts";
 import { keyOf, REARM_TEXT, REVIVE_TOKEN } from "./revive.ts";
 import { armSignals, signalSeen } from "./signalseen.ts";
 import { restored } from "./restored.ts";
+import { deliverRotation, rotationOf } from "./rotatestart.ts";
 import { annotateLost } from "./host/lost.ts";
 import { hostOwnsRuns } from "./host/state.ts";
 import type { RunMode } from "./runmode.ts";
@@ -258,9 +259,11 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 				if (s.isMain) roles.remember("main"); // the guard may have crowned it during the join, before the opener was known: the record names it for a Herdr restore (roles.ts)
 				await presence.publish(); // sb_opened_by was cleared at shutdown
 			}
-			if (!claimed && !resumed) return;
-			const taken = await membership.promote(false).catch((error) => {
+			const rotated = rotationOf(s.saved, event as { reason?: string; previousSessionFile?: string }, s.at.paneId, cfg.now()); // boss_rotate's new session in its predecessor's pane (rotatestart.ts)
+			if (!claimed && !resumed && !rotated) return;
+			const taken = await membership.promote(Boolean(rotated)).catch((error) => {
 				if (resumed) keepRestored = true; // the owner may still confirm after the claim timed out, and that refresh must not open a tower
+				if (rotated) deliverRotation(pi, s, rotated, (error as Error).message);
 				throw error;
 			});
 			if (!taken.promoted) {
@@ -268,6 +271,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 				if (resumed) roles.forget(); // another main holds the tab, and this session stays a member: its record would claim the next restore
 			} else if (!claimed) await membership.adoptOpener(); // a no-op when the refresh that made it the main did so already (membership.ts)
 			mainDuty.migrate(pi.getSessionName()); // a restored or opened main with the signs of an integrator
+			if (rotated) deliverRotation(pi, s, rotated, taken.promoted ? undefined : taken.text); // its first message once it is the tab's main
 			// A standing main a Herdr restart resumed hears what its revive and successor hear: the restart retired its watches, monitors, and loops (T4 review F001).
 			if (resumed && taken.promoted && event.reason === "startup" && mainDuty.now() === "standing") pi.sendMessage({ customType: ARM_MESSAGE, content: `Straw Boss: a Herdr restart resumed this standing main. ${REARM_TEXT}`, display: true }, { triggerTurn: true });
 		};

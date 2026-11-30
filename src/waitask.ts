@@ -7,6 +7,7 @@ import { terminalOnlyOpts } from "./intercept.ts";
 import type { Ask } from "./host.ts";
 import { every } from "./lanface.ts";
 import { type Locale as Lang, localeOf } from "./locale.ts";
+import { rotatedFrom } from "./rotationmarks.ts";
 import type { Kit } from "./state.ts";
 import { card, type CardEnd, keyOf, read, tabsOf, waitUi, type WaitUi } from "./waitcmd.ts";
 import { type Listed, pending, pressedWord } from "./waitview.ts";
@@ -23,7 +24,7 @@ export const waitAskParameters = () => Type.Object({
 });
 
 /** Whose cards a session may have shown: the ones it raised (a main, by its session id), one tower's (a local run, by its workspace), or every tower's (the head's run). */
-export type Scope = { kind: "raised"; by: string } | { kind: "tower"; workspace: string } | { kind: "all" };
+export type Scope = { kind: "raised"; by: string; /** The sessions that rotated into `by` (rotationmarks.ts): the cards they raised are its own. */ from?: readonly string[] } | { kind: "tower"; workspace: string } | { kind: "all" };
 type Reply = { ok: boolean; error?: string; [key: string]: unknown };
 export interface WaitAskDeps {
 	lang: Lang;
@@ -62,7 +63,8 @@ export function createWaitAsk(d: WaitAskDeps) {
 		const scope = d.scope(), only = scope.kind === "tower" ? scope.workspace : undefined, asker = scope.kind === "raised" ? scope.by : undefined;
 		// `ask: true`: a device with no boss at it refuses the read, before anything is drawn (waitpress.ts `askRefused`).
 		const list = () => read({ ask: d.ask, own: undefined }, only, { ask: true });
-		const listed = await list(), mine = listed.rows.filter((r) => scope.kind !== "raised" || r.wait.card?.from?.id === scope.by);
+		const raised = (r: Row) => scope.kind !== "raised" || r.wait.card?.from?.id === scope.by || (scope.from ?? []).includes(r.wait.card?.from?.id ?? "");
+		const listed = await list(), mine = listed.rows.filter(raised);
 		const name = (r: Row) => (scope.kind === "all" ? `${r.wait.id} (${r.tower.label})` : r.wait.id);
 		const lines: string[] = [], queue: Row[] = [];
 		const pressedAt: { workspace: string; id: string }[] = [];
@@ -128,7 +130,7 @@ export function createWaitAsk(d: WaitAskDeps) {
 				// A tab may have changed while another one was open. Never draw its cached acts on return.
 				const fresh = await list().catch((e: Error) => ({ error: e.message }));
 				if ("error" in fresh) return { line: `${id}: ${fresh.error}`, stop: "the list could not be read" };
-				const r = fresh.rows.find((v) => keyOf(v) === key && (scope.kind !== "raised" || v.wait.card?.from?.id === scope.by));
+				const r = fresh.rows.find((v) => keyOf(v) === key && raised(v));
 				if (fresh.auto || d.auto.on()) { autoStarted(); return cut!; }
 				if (!r || !pending(r.wait)) return { line: `${id}: answered elsewhere first: ${r ? pressedWord("en", r.wait) : "it is no longer open"}.` };
 				if (d.now() - began >= CAP_MS) { left.set(key, d.now()); return { line: `${id}: no answer (the card stood ${Math.floor((d.now() - began) / 60_000)} min open); ${STAYS}`, stop: "the dialog stood quiet" }; }
@@ -195,7 +197,7 @@ function pressedLine(row: Row, json: Record<string, unknown>, raiser: boolean): 
 /** `boss_wait_ask` of a joined session (tools.ts): only a tab's main agent asks, only the cards it raised, and its own result is the answer (no `wait_card` follows). */
 export function mainWaitAsk({ pi, cfg, s, me, role, tell, guiDir }: Kit, o: { ask?: Ask; here: Here; auto: WaitAskDeps["auto"] }): void {
 	registerWaitAsk(pi, {
-		lang: localeOf(cfg.env, guiDir), scope: () => ({ kind: "raised", by: me() }), auto: o.auto, here: o.here, now: cfg.now, every: cfg.face?.every ?? every, tell,
+		lang: localeOf(cfg.env, guiDir), scope: () => ({ kind: "raised", by: me(), from: rotatedFrom(guiDir, me()) }), auto: o.auto, here: o.here, now: cfg.now, every: cfg.face?.every ?? every, tell,
 		refusal: () => (role() !== "main" ? "Only a tab's main agent has sb ask the boss its wait cards again (the ones it raised); a member's go through its main, and a train's stay with the tower." : s.remoteOrigin ? "A teammate's turn does not ask the boss of this computer." : undefined),
 		ask: async (request) => (o.ask ? o.ask(request, { start: "never" }) : { ok: false, error: "The sb server is not available in this session." }),
 	});

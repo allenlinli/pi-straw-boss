@@ -15,6 +15,7 @@ import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, facts
 import { type CarView, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
 import { fieldsOf } from "./headerfields.ts";
 import { type Effect, isObject, type Json, shortCode, STEP_REQUIRED, todoEffects, validateStep } from "./train/spec.ts";
+import { heldInMove } from "./train/moves.ts";
 import { type FactStep, stepWaits, type TrainFacts, type Wait, waitMessage } from "./train/waits.ts";
 import { type Acceptor, buildBoard, buildYard, freezeStep, type Row } from "./trainboard.ts";
 import type { MainDuty } from "./mainduty.ts";
@@ -558,16 +559,18 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			if (input.action === "import") {
 				if (me) return ["sb: a train's list is never imported"];
 				if (!env.isMain() || !after) return []; // only the ledger supports import; its check, not tool_call, receives the list
-				let project: string | undefined;
-				// An append (a move file's tasks, docs/specs/2026-11-30-boss-fork.md) is judged on what it appends: the tasks from the list's next id on, never those already in it.
+				// An append (a move file's tasks, docs/specs/2026-11-30-boss-fork.md) is judged on what it appends: the tasks from the list's next id on, never those already in it. Its train todos must be of the
+				// project of the train todos the list holds, as a create of one must (integratorTodo): a train of another project is another integrator's.
+				const held = input.append === true ? state().rows.map(sbOf).find((s) => s?.kind === "train")?.project : undefined;
+				let project = typeof held === "string" ? held : undefined, carried = false;
 				for (const t of input.append === true ? after.filter((t) => isObject(t) && (t.id as number) >= state().nextId) : after) {
 					if (!isObject(t) || !isObject(t.metadata) || t.metadata.sb === undefined) continue;
 					if (env.duty() !== "integrator") return [NOT_INTEGRATOR];
 					const sb = t.metadata.sb, refusals = trainRefusals(sb, ctx, t.status as string, t.id as number, project);
 					if (refusals.length) return refusals;
-					if (isObject(sb) && typeof sb.project === "string") project = sb.project;
+					if (isObject(sb) && typeof sb.project === "string") (project = sb.project, carried = true);
 				}
-				return project === undefined ? [] : contractRefusal();
+				return carried ? contractRefusal() : [];
 			}
 			const integrators = !me && env.isMain() && (hasSb(input) || changesTrainTodo(input, state));
 			const reasons = me ? await trainTodo(input, ctx, me, state) : integrators ? (env.duty() === "integrator" ? await integratorTodo(input, ctx, state) : [NOT_INTEGRATOR]) : [];
@@ -590,16 +593,13 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		}
 	}
 	/**
-	 * A move batch (pi-todo-ledger 0.12.0; MOVE-F005, docs/specs/2026-11-30-boss-fork.md) under the rules a removal already has: a train's list is never imported and never moves, and a main keeps each todo that carries
-	 * `metadata.sb`, moved or changed by the move (an edge dropped), since only an integrator imports one and the source cannot see where the batch goes. Everything else passes, as the delete of a plain todo does.
+	 * A move batch (pi-todo-ledger 0.12.0; MOVE-F005, docs/specs/2026-11-30-boss-fork.md) under the rules a removal already has: a train's list is never imported and never moves, and a main keeps what the train holds,
+	 * judged on the whole batch (train/moves.ts). Everything else passes, as the delete of a plain todo does; a todo whose child still runs is the live-child guard's (`sb-fork`, forkmain.ts).
 	 */
 	function moveReasons(change: LedgerChange): string[] {
 		if (env.train()) return [TRAIN_STAYS];
 		if (env.pending?.()) return [UNSETTLED];
-		if (!env.isMain()) return [];
-		const was = new Map(change.before.flatMap((t) => (isObject(t) && Number.isInteger(t.id) ? [[t.id as number, JSON.stringify(t)] as const] : [])));
-		const held = change.after.find((t): t is Json => isObject(t) && isObject(t.metadata) && t.metadata.sb !== undefined && was.get(t.id as number) !== JSON.stringify(t));
-		return held ? [`sb: todo #${String(held.id)} is a train todo (metadata.sb): it stays with the integrator that holds it, and this move would ${held.status === "deleted" ? "take it away" : "change its edges"}. Move the others without it`] : [];
+		return env.isMain() ? heldInMove(change) : [];
 	}
 	const contractRefusal = (): string[] => { const contract = contractNow(); return contract && !contract.ok ? [contract.refusal] : []; };
 	// A guard that fails does not let the call through: the train's checks are enforcement.

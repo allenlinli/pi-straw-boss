@@ -115,6 +115,25 @@ test("a todo whose child still runs is refused, naming the todo and the child, b
 	assert.match(textOf(forked), /^Moved #2, #3/);
 });
 
+test("a child that outlived its parent's restart still holds its todo: a Herdr pane runs its bound session file, and with no pane list the todo stays as unknown", async () => {
+	const { m, ledger } = await setup();
+	const run = { name: "api-worker", id: "0accb6d1-4380-4d51-a6d7-81dd0408d82f", pane: "wA:p6", session: "/tmp/sb-fork-child/0accb6d1.jsonl" };
+	await m.call("todo", { action: "update", id: 2, owner: "api-worker", metadata: { herdr: { ...run, runs: [run] } } });
+	// The registry of the restarted parent holds no run: only Herdr still shows the child.
+	world.herdr.addTab("wA:t6", "api-worker", "wA:p6");
+	world.herdr.pane("wA:p6").agent_session = { value: run.session };
+	await assert.rejects(m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" }), /todo #2 «fork code» has a child that still runs: subagent «api-worker» in pane wA:p6[\s\S]*nothing moved/);
+	const moved = await m.call("todo", { action: "move", ids: [2, 3], to: "sess-anywhere" });
+	assert.match(textOf(moved.result), /guard sb-fork refused: sb: todo #2 «fork code» has a child that still runs: subagent «api-worker» in pane wA:p6/);
+	world.herdr.failPanes = true;
+	await assert.rejects(m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" }), /todo #2 «fork code» is bound to subagent «api-worker», and sb cannot tell whether it still runs: Herdr's pane list did not answer[\s\S]*nothing moved/);
+	world.herdr.failPanes = false;
+	// The pane now runs another session: the child is gone, and the todo moves.
+	world.herdr.pane("wA:p6").agent_session = { value: "/tmp/sb-fork-child/other.jsonl" };
+	assert.match(textOf(await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })), /^Moved #2, #3/);
+	assert.equal(ledger.state.tasks[1]!.status, "deleted");
+});
+
 test("a fork that stopped halfway is picked up by the same call: a lost move result and record, and a new main that died before its import", async () => {
 	const { tower, m, ledger, ledgers } = await setup();
 	// The move committed, and its record was lost.

@@ -3,7 +3,9 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Type } from "typebox";
 import { checkText, clean } from "./board.ts";
-import { advanceFork, createFork, crossings, dropFork, type Fork, FORK_ENTRY, FORK_IDS, forkRepos, forksDir, handoffPath, liveRefusal, readFork, readForks, stepAt, uncovered } from "./fork.ts";
+import { advanceFork, createFork, crossings, dropFork, type Fork, FORK_ENTRY, FORK_IDS, forkRepos, forksDir, handoffPath, type LiveFacts, liveRefusal, readFork, readForks, runningChildren, stepAt, uncovered } from "./fork.ts";
+import { panes } from "./herdr.ts";
+import { subagents } from "./netdata.ts";
 import { forkHandoff, forkMilestone, forkReminder, forkRequest } from "./forktext.ts";
 import { owedOf } from "./owed.ts";
 import type { Reach } from "./reach.ts";
@@ -41,9 +43,15 @@ const failed = (o: { isError: boolean; result?: { content?: { text?: string }[];
 const textOf = (o: { result?: { content?: { text?: string }[] } }) => (o.result?.content ?? []).map((c) => c.text ?? "").join(" ").trim();
 type Nested = { executeTool(name: string, args: unknown): Promise<{ isError: boolean; result: { content: { text?: string }[]; details?: unknown; isError?: boolean } }> };
 
-/** The ledger guard `sb-fork` (`moves: true`): a move whose batch holds a todo bound to a running child is refused, whoever calls `todo move`. Registered in every session that runs sb outside a subagent. */
-export function registerForkGuard(pi: Kit["pi"]): void {
-	const check = (change: LedgerChange) => (change?.op === "move" && isObject(change.params) && Array.isArray(change.params.ids) && Array.isArray(change.before) ? liveRefusal(change.before, change.params.ids as number[], "move it") : undefined);
+/** What sb sees of the children that may still run, read at each move (fork.ts `LiveFacts`): the registry, Herdr's panes, and this session's children that survive a restart of it. */
+export async function liveFacts({ cfg, s }: Pick<Kit, "cfg" | "s">): Promise<LiveFacts> {
+	const all = await panes(cfg.run).catch(() => undefined), mine = all?.find((p) => p.pane_id === s.at?.paneId);
+	return { runs: runningChildren(), panes: all ?? "unknown", children: all ? subagents(mine, all, cfg.now()) : [] };
+}
+/** The ledger guard `sb-fork` (`moves: true`): a move whose batch holds a todo whose child still runs, or may, is refused, whoever calls `todo move`. Registered in every session that runs sb outside a subagent. */
+export function registerForkGuard(kit: Kit): void {
+	const { pi } = kit;
+	const check = async (change: LedgerChange) => (change?.op === "move" && isObject(change.params) && Array.isArray(change.params.ids) && Array.isArray(change.before) ? liveRefusal(change.before, change.params.ids as number[], "move it", await liveFacts(kit)) : undefined);
 	const register = () => pi.events?.emit?.(GUARD_EVENT, { v: 1, id: "sb-fork", imports: true, moves: true, check });
 	register();
 	pi.events?.on(READY_EVENT, (data) => { if (isObject(data) && data.v === 1) register(); });
@@ -165,7 +173,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 					if (batch.some((t) => isObject(t!.moved))) throw new Error(`${batch.filter((t) => isObject(t!.moved)).map((t) => `#${String(t!.id)}`).join(", ")} moved with another fork already: fork the others with a call of their own, or repeat that fork's ids to pick it up`);
 					const gone = batch.filter((t) => t!.status === "deleted");
 					if (gone.length) throw new Error(`${gone.map((t) => `#${String(t!.id)}`).join(", ")} ${gone.length === 1 ? "is" : "are"} deleted`);
-					const live = liveRefusal(list.tasks, ids, "fork again");
+					const live = liveRefusal(list.tasks, ids, "fork again", await liveFacts(kit));
 					if (live) throw new Error(live);
 					const cut = crossings(list.tasks, new Set(ids));
 					if (cut.open.length) throw new Error(`sb: ${cut.open.map(([a, b]) => `#${a} waits on #${b}`).join(", ")}, and one end stays: include ${[...new Set(cut.open.flat().filter((n) => !ids.includes(n)))].map((n) => `#${n}`).join(", ")} in ids, or finish it first; nothing moved`);

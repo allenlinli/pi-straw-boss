@@ -111,7 +111,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		registerOwed(kit, () => kit.role() === "main" && !runMode.active()); // owed replies (same spec): reminded at the next turn, shown on the board
 		registerTopicGate(kit, { topic: (cwd) => topics.current(cwd) }); // topics.current is none for whoever holds no topic
 		// boss_fork (docs/specs/2026-11-30-boss-fork.md): the ledger guard that keeps a todo whose child still runs, for every move; the tool, added at the join beside boss_topic; the new main's import.
-		registerForkGuard(pi);
+		registerForkGuard(kit);
 		const forks = createForks(kit, { holds: holdsTopic, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), callTower: (...a) => reach.callTower(...a), read: () => reach.read(), refresh: () => boardFill.refresh() });
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;

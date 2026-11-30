@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clean, safeSession } from "./board.ts";
+import type { Pane } from "./herdr.ts";
 import { checkTopic, entryName, repoAt, type Topic, type TopicInput, topicCovers, withTopicLock } from "./topic.ts";
 import { taskTargets } from "./topicgate.ts";
 
@@ -99,19 +100,38 @@ export function runningChildren(): Running[] | undefined {
 	if (!(map instanceof Map)) return undefined;
 	return [...map.values()].flatMap((r): Running[] => (isObject(r) && typeof r.id === "string" ? [{ id: r.id, ...(typeof r.name === "string" ? { name: r.name } : {}), ...(typeof r.agent === "string" ? { agent: r.agent } : {}) }] : []));
 }
-/** The running child a task is bound to: a run of its `metadata.herdr` (`id`, `runs[].id`, the ledger's launch binding), else a run named as its `owner`. */
-export function childOf(task: Json, runs: readonly Running[]): Running | undefined {
-	const herdr = isObject(task.metadata) && isObject(task.metadata.herdr) ? task.metadata.herdr : {};
-	const ids = new Set([herdr.id, ...(Array.isArray(herdr.runs) ? herdr.runs.map((r) => (isObject(r) ? r.id : undefined)) : [])].filter((x): x is string => typeof x === "string"));
-	const owner = typeof task.owner === "string" ? task.owner.trim().toLowerCase() : "";
-	return runs.find((r) => ids.has(r.id)) ?? (owner ? runs.find((r) => r.name?.trim().toLowerCase() === owner) : undefined);
+/** A run a task is bound to: the launch's record in `metadata.herdr` and each of its `runs` (pi-todo-ledger CONTRACT.md, Herdr run bindings), with the pane and session file a launch acknowledged. */
+export interface Bound { id?: string; name?: string; pane?: string; session?: string }
+export function boundRuns(task: Json): Bound[] {
+	const herdr = isObject(task.metadata) && isObject(task.metadata.herdr) ? task.metadata.herdr : undefined, str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+	const one = (r: unknown): Bound[] => (isObject(r) && (str(r.id) || str(r.session) || str(r.pane)) ? [{ ...(str(r.id) ? { id: str(r.id) } : {}), ...(str(r.name) ? { name: str(r.name) } : {}), ...(str(r.pane) ? { pane: str(r.pane) } : {}), ...(str(r.session) ? { session: str(r.session) } : {}) }] : []);
+	return herdr ? [...one(herdr), ...(Array.isArray(herdr.runs) ? herdr.runs.flatMap(one) : [])] : [];
 }
-/** The refusal of a batch with a task whose child still runs (the boss: 「已經派工的 todo 必須等結束」), naming each task and its child; none when no child runs one. `then` says what to do after. */
-export function liveRefusal(tasks: readonly unknown[], ids: readonly number[], then: string, runs = runningChildren()): string | undefined {
-	if (!runs?.length) return undefined;
+/**
+ * What sb can see of the children that may still run (fork-review-F002): this process's registry, Herdr's panes ("unknown" when the list did not answer), and the children this session's launch scripts and Herdr's panes
+ * show (netdata.ts `subagents`), which a restart of the parent does not lose.
+ */
+export interface LiveFacts { runs?: Running[]; panes: Pick<Pane, "pane_id" | "agent" | "agent_session">[] | "unknown"; children?: { id?: string; file?: string; pane?: string; alias?: string; text?: string; ended?: boolean }[] }
+/** Why `task` cannot move now: a child of it that still runs, or one sb cannot rule out; none when nothing of it can run. */
+export function childLine(task: Json, f: LiveFacts): string | undefined {
+	const bound = boundRuns(task), low = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : ""), owner = low(task.owner), shown = (n: unknown) => clean(n, 40);
+	const r = f.runs?.find((x) => bound.some((b) => b.id === x.id)) ?? (owner ? f.runs?.find((x) => low(x.name) === owner) : undefined);
+	if (r) return `has a child that still runs: ${shown(r.agent) || "subagent"} «${shown(r.name ?? r.id)}» (run ${r.id.slice(0, 8)})`;
+	if (!bound.length && !owner) return undefined;
+	const who = bound.length ? `subagent «${shown(bound[0]!.name ?? bound[0]!.id ?? bound[0]!.session)}»` : `owner «${shown(task.owner)}»`;
+	if (f.panes === "unknown") return `is bound to ${who}, and sb cannot tell whether it still runs: Herdr's pane list did not answer`;
+	for (const b of bound) {
+		const p = f.panes.find((x) => x.agent && (b.session ? x.agent_session?.value === b.session : x.pane_id === b.pane));
+		if (p) return b.session ? `has a child that still runs: subagent «${shown(b.name ?? b.id)}» in pane ${p.pane_id}` : `is bound to subagent «${shown(b.name ?? b.id)}» in pane ${p.pane_id}, where an agent still runs that sb cannot tell from it`;
+	}
+	const c = f.children?.find((k) => !k.ended && (bound.some((b) => (b.id !== undefined && k.id === b.id) || (b.session !== undefined && k.file === b.session)) || (owner !== "" && low(k.alias ?? k.text) === owner)));
+	return c ? `has a child that still runs: subagent «${shown(c.alias ?? c.text ?? c.id)}»${c.pane ? ` in pane ${c.pane}` : ""}` : undefined;
+}
+/** The refusal of a batch with a task whose child still runs or may (the boss: 「已經派工的 todo 必須等結束」), naming each task; none when nothing of any runs. `then` says what to do after. One check for boss_fork and the guard sb-fork. */
+export function liveRefusal(tasks: readonly unknown[], ids: readonly number[], then: string, facts: LiveFacts): string | undefined {
 	const lines = ids.flatMap((id) => {
-		const t = tasks.find((x): x is Json => isObject(x) && x.id === id && x.status !== "deleted"), c = t && childOf(t, runs);
-		return t && c ? [`sb: todo #${id} «${clean(t.subject, 60)}» has a child that still runs: ${clean(c.agent, 20) || "subagent"} «${clean(c.name ?? c.id, 40)}» (run ${c.id.slice(0, 8)}).`] : [];
+		const t = tasks.find((x): x is Json => isObject(x) && x.id === id && x.status !== "deleted"), why = t && childLine(t, facts);
+		return t && why ? [`sb: todo #${id} «${clean(t.subject, 60)}» ${why}.`] : [];
 	});
 	return lines.length ? [...lines, `Wait for its result, then ${then}; nothing moved.`].join("\n") : undefined;
 }

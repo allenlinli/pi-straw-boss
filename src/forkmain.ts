@@ -10,6 +10,7 @@ import { forkHandoff, forkRequest, forkTaken, forkTakenReminder } from "./forkte
 import { owedOf } from "./owed.ts";
 import type { Reach } from "./reach.ts";
 import type { Kit } from "./state.ts";
+import { ticketHandoff } from "./teamwork.ts";
 import { GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import { checkTopic, readTopic, topicsDir } from "./topic.ts";
 
@@ -78,6 +79,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		const file = handoffPath(dir, f.id), temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
 		writeFileSync(temp, forkHandoff(f, tasks, f.topic), { mode: 0o600 });
 		renameSync(temp, file);
+		return ticketHandoff(tasks);
 	};
 	/** Asks the tower to open the fork's main (`why=fork fork=<id>`); the record counts the ask. */
 	const ask = async (f: Fork): Promise<{ fork: Fork; refusal?: string }> => {
@@ -105,7 +107,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 	};
 	/** Fork `f` of this main, which stopped after its move committed: rebuild what is missing (the move file, the handoff, the mark of the replies) and ask the tower again unless its main is live. */
 	/** Makes fork `f` whole on this main's side: the mark of the replies it handed away, its move file (the ledger rebuilds it from the tombstones, with no second move) and `moved` step, and its handoff file. */
-	async function restore(ctx: Nested, f: Fork, ids: number[], tombs: Json[]): Promise<{ fork: Fork; lost: boolean }> {
+	async function restore(ctx: Nested, f: Fork, ids: number[], tombs: Json[]) {
 		const to = f.id, moveId = (tombs[0]?.moved as Json | undefined)?.moveId;
 		forkMark(kit, f, "fork", () => ({ owed: f.replies.map((r) => r.id) })); // a stop after the move and before this mark left them owed here (fork-review-F003)
 		const lost = !f.movePath || !existsSync(f.movePath);
@@ -116,19 +118,18 @@ export function createForks(kit: Kit, d: ForkDeps) {
 			if ("refusal" in out) throw new Error(`Fork ${short(to)}: its move file could not be rebuilt (${clean(out.refusal, 300)}); nothing changed`);
 			f = advanceFork(dir, to, "moved", { movePath: out.path, ...(typeof moveId === "string" ? { moveId } : {}) }) ?? f;
 		}
-		writeHandoff(f); // again from the move file, whatever an earlier stop left
-		return { fork: f, lost };
+		return { fork: f, lost, reminder: writeHandoff(f) }; // again from the move file, whatever an earlier stop left
 	}
 	async function resume(ctx: Nested, given: Fork, ids: number[], tombs: Json[]) {
 		const to = given.id;
 		if (given.step === "imported") return { text: `Fork ${short(to)} is done: main ${to} holds the todos as ${(given.imported?.ids ?? []).map((m) => `#${m.to}`).join(", ")}.`, details: given };
-		const { fork: f, lost } = await restore(ctx, given, ids, tombs);
+		const { fork: f, lost, reminder } = await restore(ctx, given, ids, tombs);
 		const live = (await d.read()).sessions.some((x) => x.id === to);
-		if (stepAt(f.step) >= stepAt("opened") && live) return { text: `Fork ${short(to)}: its main (session ${to}) is live and imports the todos; nothing more to do here.`, details: f };
+		if (stepAt(f.step) >= stepAt("opened") && live) return { text: `Fork ${short(to)}: its main (session ${to}) is live and imports the todos${reminder ? `.${reminder}` : "; nothing more to do here."}`, details: f };
 		const what = lost ? "its move committed and its result was lost" : stepAt(f.step) >= stepAt("opened") ? "its main is not live" : "the tower has not opened its main yet";
 		const asked = await ask(f);
 		d.refresh();
-		return { text: `Picked up fork ${short(to)}: ${what}; ${asked.refusal ? askWords(asked) : "asked the tower again"}. The todos wait in ${asked.fork.movePath}.`, details: asked.fork };
+		return { text: `Picked up fork ${short(to)}: ${what}; ${asked.refusal ? askWords(asked) : "asked the tower again"}. The todos wait in ${asked.fork.movePath}.${reminder}`, details: asked.fork };
 	}
 
 	pi.on("before_agent_start", () => {
@@ -225,11 +226,11 @@ export function createForks(kit: Kit, d: ForkDeps) {
 						const moveId = ledgerList(s.branch())?.tasks.find((t) => t.id === ids[0] && isObject(t.moved))?.moved as Json | undefined;
 						forkMark(kit, f, "fork", () => ({ owed: replies.map((r) => r.id) })); // the replies that moved leave this main's owed list, with the move
 						f = advanceFork(dir, id, "moved", { movePath: out.path, ...(typeof moveId?.moveId === "string" ? { moveId: moveId.moveId } : {}) }) ?? f;
-						writeHandoff(f);
+						const reminder = writeHandoff(f);
 						d.refresh();
 						const asked = await ask(f);
 						const list2 = f.tasks.map((t) => `#${t.id}`).join(", ");
-						return { content: [{ type: "text" as const, text: `Moved ${list2} to fork ${short(id)} (session id ${id}, move file ${out.path}); ${askWords(asked)}. They are off your list and board now: do not work on them.${replies.length ? ` The replies ${replies.map((r) => r.id).join(", ")} went with them.` : ""}` }], details: asked.fork };
+						return { content: [{ type: "text" as const, text: `Moved ${list2} to fork ${short(id)} (session id ${id}, move file ${out.path}); ${askWords(asked)}. They are off your list and board now: do not work on them.${replies.length ? ` The replies ${replies.map((r) => r.id).join(", ")} went with them.` : ""}${reminder}` }], details: asked.fork };
 					} finally {
 						busy.delete(id);
 					}

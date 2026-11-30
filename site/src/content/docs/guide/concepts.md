@@ -39,6 +39,13 @@ The `/boss` commands and tools that move between these roles are in [Commands](/
 - A tab has one main. Nobody takes it over except you, with `/boss`.
 - A main never demotes. When its session ends, the tab has no main until a member promotes.
 
+### Handing off a tracker ticket
+
+Keep the subject prefix that `team_work start` gives a todo, for example `MP-123: Fix the totals`.
+Before writing its handoff file, the main calls `boss_handover` with just `reason`. For a fork, `boss_fork` checks only the todos it moved.
+Both remind the outgoing main to call `team_work handoff` for unfinished tickets; mentioning a ticket in a note doesn't make it part of the handoff.
+The tracker gets a comment only if you confirm it in `team_work`.
+
 ### When the tower opens
 
 A tower opens in its own tab when agents start to collide:

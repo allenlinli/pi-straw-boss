@@ -24,7 +24,8 @@ import type { Reach } from "./reach.ts";
 import type { ServerLook } from "./server-look.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
-import { writeHandoverTodos } from "./handovertodo.ts";
+import { handoverSnapshot, writeHandoverTodos } from "./handovertodo.ts";
+import { ticketHandoff } from "./teamwork.ts";
 import { todosOf } from "./items.ts";
 import { integrationOff } from "./trainswitch.ts";
 import { isRoleLabel, ownsBoard, trainLabel } from "./trainrole.ts";
@@ -244,9 +245,9 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		},
 		// A main's own session rotation (docs/specs/2026-11-23-tower-revive.md §8): it opens its successor itself, with the handoff file as the new pi's first prompt; no /new, no boss.
 		addHandover() {
-			tool("boss_handover", "Main only, outside teammate turns. When the rotation rule says rotate, write a handoff and open your successor in a new tab with your name and kind. On its intercom takeover, relinquish your role per that rule.",
+			tool("boss_handover", "Main rotation, outside teammate turns: call with reason alone before writing the handoff. Then give its path to open your successor under your name and kind. On takeover relinquish your role.",
 				Type.Object({
-					handoff: Type.String({ description: "Existing handoff path (absolute or cwd-relative)." }),
+					handoff: Type.Optional(Type.String({ description: "Existing handoff path (absolute or cwd-relative)." })),
 					reason: Type.String({ description: "One line of at most 200 characters." }),
 				}),
 				async ({ handoff, reason }, _signal, ctx) => {
@@ -258,6 +259,8 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					if (s.openedBy?.startsWith("link:")) throw new Error(`A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) does not hand over: its successor would run outside the device's revoke and signed stop. Finish or report what you can; the device asks again`);
 					const why = reason.replace(/\s+/g, " ").trim();
 					if (!why || why.length > 200) throw new Error("reason is required: one line of 1 to 200 characters");
+					const advice = (snapshot: unknown) => ticketHandoff(handoverSnapshot(snapshot).data?.tasks);
+					if (handoff === undefined) return { text: `No successor opened.${advice(snapshotOfBranch(s.branch()))} Write the handoff and call boss_handover with its path and reason.`, details: { prepared: true } };
 					const cwd = process.cwd(), path = isAbsolute(handoff) ? handoff : resolve(cwd, handoff);
 					let regular = false;
 					try { regular = lstatSync(path).isFile(); } catch { /* missing */ }
@@ -272,9 +275,12 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 							if (net.ps.some((p) => p.pane_id === held.pane && p.agent)) throw new Error(`Your successor in pane ${held.pane} (tab ${held.tab}) is still live: one at a time. Tell it by intercom, or wait until it took over.`);
 						}
 						const name = pi.getSessionName() || s.ownName || me().slice(0, 8);
-						let todos: ReturnType<typeof writeHandoverTodos>;
-						try { todos = writeHandoverTodos(path, snapshotOfBranch(s.branch())); }
-						catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
+						let reminder = "", todos: ReturnType<typeof writeHandoverTodos>;
+						try {
+							const snapshot = snapshotOfBranch(s.branch());
+							reminder = advice(snapshot);
+							todos = writeHandoverTodos(path, snapshot);
+						} catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
 						const next = await openSuccessor({ run: cfg.run, sleep: cfg.sleep, workspaceId: s.at.workspaceId, cwd, sessions: () => s.c.listSessions(), send: (to, message) => post(to, message, "handoff", "main", true), trustDir: trustDir(guiDir), inherit: (next) => void topics?.inherit(next) }, { from: { id: me(), name }, handoff: path, ...(todos.written ? { todosPath: todos.path } : {}), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) });
 						const forked = (await forks?.inherit(next.main, ctx)) || ""; // the handoff was delivered: the forks change owner at the handover's commit point, never before (fork-review-F008)
 						pi.appendEntry(ENTRY, { successor: (s.saved.successor = { pane: next.pane, tab: next.tab, at: cfg.now(), main: next.main }) });
@@ -285,7 +291,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 						try { listen(); } catch { /* no pi-intercom channel: the tower's ask goes unanswered and says so; the handover itself stands */ }
 						const told = await openTower(undefined, false).then((tower) => post(tower.id, handedNotice(name, me(), next), "call_tower", "tower", false, undefined, "milestone", { handedTo: next.main })).then((r) => r.status === "sent", () => false);
 						const closer = told ? "your workspace's tower was told too" : "no tower of this workspace took the notice";
-						return { text: `Opened your successor in tab ${next.tab} (session ${next.main}) and handed it ${path}. ${todos.written ? `Wrote ${todos.count} tasks to ${todos.path}.` : `No todos file written (0 tasks exported): ${todos.reason}.`} When it tells you it took over, give up your role as your rule says: boss_duty coordinator (if you are standing or integrator), boss_rename to "old ${name} (handed over to ${next.main.slice(0, 8)})", stop your monitors and loops, clear your board, and end your turn. Its takeover reaches sb too: sb then closes this session and its pane once nothing of yours runs (no subagent, monitor, loop, watch, dialog, or queued message), under auto mode too, and sends a subagent result that reaches you meanwhile to your successor itself; do not ask the boss to close you (${closer}).${forked && ` ${forked}`}`, details: { ...next, towerTold: told, todos } };
+						return { text: `Opened your successor in tab ${next.tab} (session ${next.main}) and handed it ${path}. ${todos.written ? `Wrote ${todos.count} tasks to ${todos.path}.` : `No todos file written (0 tasks exported): ${todos.reason}.`} When it tells you it took over, give up your role as your rule says: boss_duty coordinator (if you are standing or integrator), boss_rename to "old ${name} (handed over to ${next.main.slice(0, 8)})", stop your monitors and loops, clear your board, and end your turn. Its takeover reaches sb too: sb then closes this session and its pane once nothing of yours runs (no subagent, monitor, loop, watch, dialog, or queued message), under auto mode too, and sends a subagent result that reaches you meanwhile to your successor itself; do not ask the boss to close you (${closer}).${forked && ` ${forked}`}${reminder}`, details: { ...next, towerTold: told, todos } };
 					} finally {
 						handing = false;
 					}

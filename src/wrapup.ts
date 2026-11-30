@@ -74,6 +74,8 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		look,
 		/** What still runs for this session: a dialog, monitor, loop, watch, or subagent, or a pane Herdr shows blocked; a read that fails counts as running. */
 		running: probe.strict,
+		/** The same reads split for boss_rotate: the awaits, then a verdict with no await (stillruns.ts). */
+		probe,
 		/** `boss_wrap`, with the net tools of a joined session that is no tower. */
 		addTool() {
 			pi.registerTool({

@@ -33,8 +33,8 @@ const parameters = () => Type.Object({
 });
 
 export interface RotateDeps {
-	/** What still runs for this session (stillruns.ts `strict`): a dialog, a monitor, a loop, a watch, a subagent; a read that fails counts. */
-	running(): Promise<string[]>;
+	/** What still runs for this session (stillruns.ts): `gather` does the awaits (the watch list, Herdr's panes); `verdict` reads the dialogs, monitors and loops then, with no await; a read that failed counts. */
+	probe: { gather(): Promise<unknown>; verdict(facts: never): string[] };
 	/** A teammate's turn (link). */
 	remote(): boolean;
 	topics: { current(): Topic | undefined };
@@ -62,11 +62,11 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 	const shown = new Set<string>(); // the tickets whose team_work reminder this session showed
 	pi.on("session_shutdown", () => void (torn = true));
 	const tickets = () => boundTickets(pi, handoverSnapshot(snapshotOfBranch(s.branch())).data?.tasks);
-	/** What a rotation would retire: what runs, a queued message, an open train step. */
-	const blockers = async (ctx: Ctx | undefined) => {
+	/** What a rotation would retire: what runs, a queued message, an open train step. Sync: `facts` are the probe's awaited reads, gathered before (rotate review round 2, F002). */
+	const blockers = (ctx: Ctx | undefined, facts: unknown) => {
 		const steps = (todosOf(snapshotOfBranch(s.branch())) ?? []).filter((t) => t.sb && (t.status === "pending" || t.status === "in_progress"));
 		return [
-			...(await d.running()),
+			...d.probe.verdict(facts as never),
 			...(ctx?.hasPendingMessages?.() ? ["messages wait in your queue: read them first"] : []),
 			...(steps.length ? [`open train step ${steps.map((t) => `#${t.id}`).join(", ")}: finish or return it first`] : []),
 		];
@@ -81,11 +81,13 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 	};
 	const regular = (path: string) => { try { return lstatSync(path).isFile(); } catch { return false; } };
 	/**
-	 * Every refusal in one place (rotate review F002): what runs (its one await comes first), then the caller, the handover state, the handoff file, and the tickets not yet shown, all read after that await. The tool runs it, and
-	 * the command again right before newSession, so nothing that changed in between (a handover, a deleted handoff, a monitor) is missed.
+	 * Every refusal in one place (rotate review F002, round 2 F002): the probe's async reads come first, its only await; then every sync check is read after it: the dialogs, monitors, loops, subagents and watches
+	 * the probe gathered or reads now, a queued message, the train steps, the caller, the handover state, the handoff file, and the tickets not yet shown. The tool runs it, and the command again right before
+	 * newSession with no await between, so nothing that changed in between (a handover, a deleted handoff, a monitor started while the probe waited) is missed.
 	 */
 	const refusal = async (ctx: Ctx | undefined, handoff: string): Promise<string | undefined> => {
-		const blocking = await blockers(ctx), caller = callerRefusal();
+		const facts = await d.probe.gather();
+		const blocking = blockers(ctx, facts), caller = callerRefusal();
 		if (caller) return caller;
 		if (s.saved.successor?.main) return `Not rotated: this main handed over to session ${s.saved.successor.main} already, and its work is that session's`;
 		if (s.saved.handoverFrom) return `Not rotated: you took over from session ${s.saved.handoverFrom} and have not told it yet: tell it with call_peer (to: caller) first`;

@@ -77,9 +77,9 @@ async function rotate(m: Agent, params: Record<string, unknown>) {
 }
 
 /** A standing main named «box watch» with pi-todo-ledger's list, in a checkout of pi-straw-boss, whose sb server answers its watch list; the handoff file is written. */
-async function main(o: { watches?: unknown[]; teamWork?: boolean; entries?: { customType: string; data: unknown }[] } = {}) {
+async function main(o: { watches?: unknown[]; teamWork?: boolean; entries?: { customType: string; data: unknown }[]; gate?: () => Promise<void> | undefined } = {}) {
 	const r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-rotate-moves-"));
-	const ask = async (q: Record<string, unknown>) => (q.cmd === "watch-list" ? { ok: true, watches: o.watches ?? [] } : { ok: false, error: "not in this test" });
+	const ask = async (q: Record<string, unknown>) => (q.cmd === "watch-list" ? (await o.gate?.(), { ok: true, watches: o.watches ?? [] }) : { ok: false, error: "not in this test" });
 	const m = world.agent({ id: "main-1", name: "box watch", pane: "wA:p1", tab: "wA:t1", deps: { ask }, ...(o.entries ? { entries: o.entries } : {}) });
 	m.file = join(mkdtempSync(join(tmpdir(), "psb-rotate-s-")), "2026-11-30T00-00-00-000Z_main-1.jsonl");
 	m.cwd = r.sb;
@@ -373,4 +373,20 @@ test("F005: forks pass to the new session only when, under the fork's lock, the 
 	assert.equal(readFork(dir, kept)!.source.id, NEXT);
 	assert.ok(first.includes(`fork ${kept}`), "the one rewritten is reported");
 	for (const id of [imported, gone, theirs]) assert.ok(!first.includes(`fork ${id} (todos`), `fork ${id.slice(0, 8)} is not reported as taken`);
+});
+
+test("R2-F002: the async probes run first and every sync blocker is read after them: a monitor started while the command's probe waits stops the rotation", async () => {
+	let hold: Promise<void> | undefined, release: () => void = () => {};
+	const { m, handoff, runtime } = await main({ gate: () => hold });
+	await m.tool("boss_rotate", { handoff, reason: "rotate" });
+	hold = new Promise<void>((r) => (release = r)); // the command's probe of the watch list waits here
+	const [command, token] = String(m.userSent.at(-1)!.content).slice(1).split(" ");
+	const running = m.commands.get(command!)!.handler(token!, ctxOf(m));
+	await new Promise((r) => setTimeout(r, 10));
+	m.emit("monitor:started", { monitorId: "7", command: "npm test" });
+	release();
+	await running;
+	await world.quiet();
+	assert.deepEqual(runtime.calls, [], "pi was never asked for a new session");
+	assert.match(told(m).at(-1)!.content, /did not happen.*monitor/s);
 });

@@ -65,7 +65,7 @@ export const queueChip = (service: TowerService | undefined, o?: Opts): string |
 export type Act = "retry" | "deliver" | "drop" | "answer" | "dismiss" | "confirm" | "reject";
 /** `proposal`: a memory proposal's id and `rev` the snapshot carried, which its Confirm and Reject buttons name to the memory route. `wait`: a wait for the boss, by its id in the tower's memory, which its Dismiss names to that route. */
 export interface Row { id: string; level: "info" | "warning" | "error"; text: string; event?: string; proposal?: string; rev?: number; wait?: string; /** A wait row: the wait as the snapshot carries it (its card and press), which the wait card draws. */ entry?: BossWait; actions: Act[] }
-const START = "A run could not start: ", UNCHECKED = "The tower could not check the standing pane for a program of yours, so it types nothing there; press Retry when it is free", NOT_AT_SHELL = "The standing pane is not at its own shell: a nested shell or a program runs there. Leave it, then press Retry", NOTHING_TYPED = "The tower types nothing in the standing pane: ", LATE = "An event was parked after two runs crashed with it: ";
+const START = "A run could not start: ", UNCHECKED = "The tower could not check the standing pane for a program of yours, so it types nothing there; press Retry when it is free", NOT_AT_SHELL = "The standing pane is not at its own shell: a nested shell or a program runs there. Leave it, then press Retry", NOTHING_TYPED = "The tower types nothing in the standing pane: ", LATE = "An event was parked after two runs crashed with it: ", BACKOFF_WHY: Record<string, (i: Record<string, never>, o?: Opts) => string> = { unclaimed: m.tower_backoff_unclaimed, busy: m.tower_backoff_busy, model: m.tower_backoff_model };
 /** A notice the server wrote (English, src/server/runs.ts) in the page's language; one it does not know stays as written. The reasons inside (a path, a Herdr error) are the server's own text. */
 function noticeText(n: TowerService["notices"][number], o?: Opts): string {
 	if ((n.kind === "settings" || n.kind === "start") && n.text.startsWith(START)) return m.tower_notice_start({ reason: n.text.slice(START.length) }, o);
@@ -78,7 +78,7 @@ function noticeText(n: TowerService["notices"][number], o?: Opts): string {
 	}
 	if (n.kind === "loop" && n.retryAt === undefined && n.text === "The tower is held after repeated start failures; check the standing pane.") return m.tower_notice_start_hold({}, o);
 	if (n.kind === "loop" && n.id === "loop") return n.retryAt === undefined ? m.tower_notice_loop({}, o) : m.tower_notice_retry_at({ time: clock(n.retryAt) }, o);
-	if (n.kind === "start" && n.id.startsWith("backoff") && n.retryAt !== undefined) return m.tower_notice_backoff({ time: clock(n.retryAt) }, o); // src/server/runinfra.ts
+	if (n.kind === "start" && n.id.startsWith("backoff") && n.retryAt !== undefined) return (n.id === "backoff" ? m.tower_notice_backoff : m.tower_notice_backoff_ally)({ why: BACKOFF_WHY[n.cause ?? ""]?.({}, o) ?? n.text, time: clock(n.retryAt), n: String(n.n ?? 1) }, o); // runinfra.ts; a held tower's own retry is the `loop` notice
 	if (n.kind === "late" && n.text.startsWith(LATE)) return m.tower_notice_late({ what: n.text.slice(LATE.length) }, o);
 	return n.text;
 }

@@ -30,7 +30,7 @@ import { HEAD_RUN_TOOLS, LOCAL_RUN_TOOLS } from "../runallow.ts";
 import { appendChapter, headResume, recapOf } from "./headchapters.ts";
 import type { RunWho } from "./rungate.ts";
 import { checkLoadAgain, type CrashRetry, DEFAULT_RETRY_LOAD, nextHold, readRecovery, saveRecovery, retryText, systemLoadPerCore } from "./crashretry.ts";
-import { type Backoff, backoffText, infraCause, nextBackoff } from "./runinfra.ts";
+import { type Backoff, backoffText, type InfraCause, infraCause, nextBackoff } from "./runinfra.ts";
 import { underLoad } from "./load.ts";
 import { DIALOG_MS, type Kids } from "./runkids.ts";
 import type { ChildExit } from "./runchild.ts";
@@ -118,7 +118,7 @@ export interface ConversationStatus {
 export interface LocalRunRow { id: string; kind: "conversation" | "event"; resumed?: boolean; why?: string; startedAt: string; endedAt?: string; outcome?: Outcome; /** The first line of its handoff note. */ note?: string }
 export const RUNS_SHOWN = 6;
 export type ServiceState = "standing" | "waking" | "running" | "closing" | "held";
-export interface Notice { id: string; level: "info" | "warning" | "error"; kind: "settings" | "loop" | "start" | "late"; text: string; at: number; detail?: string; retryAt?: number }
+export interface Notice { id: string; level: "info" | "warning" | "error"; kind: "settings" | "loop" | "start" | "late"; text: string; at: number; detail?: string; retryAt?: number; /** A backoff's (runinfra.ts): why, and how many in a row. */ cause?: InfraCause; n?: number }
 /** What the GUI and `status` show of a service's runs. */
 export interface ServiceStatus {
 	state: ServiceState;
@@ -500,7 +500,7 @@ export function createRuns(o: RunsOptions) {
 		else if (b) svc.allyBackoffs.set(scope, b);
 		else svc.allyBackoffs.delete(scope);
 		svc.notices = svc.notices.filter((n) => n.id !== scope);
-		if (b) noticeOf(svc, { id: scope, level: "warning", kind: "start", text: backoffText(b), retryAt: b.until });
+		if (b) noticeOf(svc, { id: scope, level: "warning", kind: "start", text: backoffText(b), retryAt: b.until, cause: b.cause, n: b.n });
 	};
 
 	// --- wake -------------------------------------------------------------------------------------------------------------------------------------------------------

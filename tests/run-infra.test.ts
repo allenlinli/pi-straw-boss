@@ -46,9 +46,16 @@ test("the backoff doubles from its first wait, at most 16 times it, and the one 
 	assert.match(backoffText({ n: 2, cause: "unclaimed", until: Date.now() }), /^A run failed for a reason outside its work: its pi did not claim the run in time\. Its events are kept; the next run starts at \d\d:\d\d \(2 of 5/);
 });
 
-test("the GUI says the backoff notice in the page's language, with the time of the next run", () => {
-	const rows = noticeRows({ state: "standing", queued: 1, allyRuns: [], notices: [{ id: "backoff", level: "warning", kind: "start", text: "A run failed for a reason outside its work: x", at: 0, retryAt: Date.UTC(2026, 10, 30, 14, 5) }], parked: [] } as never, { locale: "en" });
-	assert.match(rows[0]!.text, /^A run failed for a reason outside its work, so it does not count as a crash\. The queue is kept; the next run starts at \d\d:\d\d\.$/);
+test("the GUI says the backoff notice in the page's language: why, the next run's time, how many in a row, and what starts it now; a held tower's own retry is another notice (review F007)", () => {
+	const at = Date.UTC(2026, 10, 30, 14, 5), notice = (id: string, cause: string) => ({ id, level: "warning", kind: "start", text: "A run failed for a reason outside its work: x", at: 0, retryAt: at, cause, n: 2 });
+	const rows = (locale: "en" | "zh-TW") => noticeRows({ state: "standing", queued: 1, allyRuns: [], notices: [notice("backoff", "busy"), notice(`backoff-${"a".repeat(26)}`, "model")], parked: [] } as never, { locale });
+	const [local, ally] = rows("en");
+	assert.match(local!.text, /^A run failed for a reason outside its work \(the computer was over its load limit and the sb server did not hear the run\), so it does not count as a crash\. The queue is kept; the next run starts at \d\d:\d\d \(2 of 5 in a row\)\. A new message from you, or \/boss tower retry, starts it now\.$/);
+	assert.match(ally!.text, /^An ally run of a teammate's device failed for a reason outside its work \(its model call failed before it did any work\), so it does not count as a crash\. Its messages are kept; that device's next run starts at \d\d:\d\d \(2 of 5 in a row\)\.$/);
+	assert.doesNotMatch(local!.text, /Retry\b(?! starts)|held/, "no word of the held tower's retry or its button");
+	const [zh] = rows("zh-TW");
+	assert.match(zh!.text, /電腦負載超過上限/);
+	assert.match(zh!.text, /\/boss tower retry/);
 });
 
 // --- headless runs: a pi that never claimed, a model that never answered -------------------------------------------------------------------------------------------

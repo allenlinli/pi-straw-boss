@@ -57,7 +57,7 @@ The tower card keeps its **Retry** button while the tower is held.
 You can leave its messages queued: the notice shows when the server will try again if the machine's load permits.
 Press **Retry** to try now instead, or let a main in that workspace call `boss_server { action: "retry-tower" }`.
 If the notice names a program in the standing pane, let that program finish; the tower resumes when the pane is free.
-A run that fails for a reason outside its own work (its pi never claimed the run, the computer was too loaded for the server to hear it, or its model call failed) does not count toward the hold: the notice says when the next run starts, and the wait grows with each such failure in a row.
+A run that fails for a reason outside its own work (its pi never claimed the run, the computer was too loaded for the server to hear it, or its model call failed before it did anything) does not count toward the hold, and the tower is not held: the notice says why, how many in a row, and when the next run starts, and the wait grows with each such failure in a row. A new message from you, or `/boss tower retry`, starts the next run now; the card's **Retry** is only for a held tower.
 
 ### A tower's wait for you
 

@@ -17,28 +17,30 @@ type Answer = { ok: boolean; error?: string; [key: string]: unknown };
 
 /**
  * The probe and the send of one request of a look (server-look.ts `ask`). Each is asked again, after a gap that grows from 250 ms to 2 s, while the server's hello comes late (a probe that timed out
- * on a server that runs; a request whose hello timed out before it was written), until `patienceMs` has passed, the request's own timeout or its deadline. A failure after the request was written is
- * never asked again: it may have been carried out. A claim's failure before it was written tells the run it may claim again (runmode.ts `claimRun`).
+ * on a server that runs; a request whose hello timed out before it was written). They share one time before sending (`presend`: `patienceMs`, the request's own timeout or its deadline, the first to
+ * come): each try has what is left of it for its hello, and a request is not sent once it has passed (review F005). Once sent, the command waits for its answer for its own time. A failure after the
+ * request was written is never asked again: it may have been carried out. A claim's failure before it was written tells the run it may claim again (runmode.ts `claimRun`).
  */
 export function patience(ctx: Ctx, request: Record<string, unknown>, o: { timeoutMs: number; deadline?: number } & Patience) {
-	const factor = loadFactor((o.load ?? systemLoadPerCore)()), until = Math.min(o.deadline ?? Infinity, ctx.now() + Math.min(o.timeoutMs, o.patienceMs ?? PATIENCE_MS));
-	const probeMs = Math.round((o.probeMs ?? PROBE_MS) * factor), helloMs = Math.round((o.helloMs ?? HELLO_MS) * factor);
+	const factor = loadFactor((o.load ?? systemLoadPerCore)()), presend = Math.min(o.deadline ?? Infinity, ctx.now() + Math.min(o.timeoutMs, o.patienceMs ?? PATIENCE_MS));
+	const probeMs = Math.round((o.probeMs ?? PROBE_MS) * factor), helloMs = Math.round((o.helloMs ?? HELLO_MS) * factor), left = () => presend - ctx.now();
 	const again = async <T>(attempt: () => Promise<T>, late: (got: T) => boolean): Promise<T> => {
 		for (let gap = FIRST_GAP; ; gap = Math.min(gap * 2, MAX_GAP)) {
 			const got = await attempt();
-			if (!late(got) || ctx.now() + gap >= until) return got;
+			if (!late(got) || ctx.now() + gap >= presend) return got;
 			await ctx.sleep(gap);
 		}
 	};
 	const retryHello = request.cmd === "claim" ? { retryHello: true } : {};
 	return {
 		retryHello,
-		probe: (): Promise<Probe> => again(() => probe(ctx, o.deadline, false, probeMs), (seen) => seen.slow === true && !seen.live),
+		probe: (): Promise<Probe> => again(() => probe(ctx, o.deadline, false, Math.max(1, Math.min(probeMs, left()))), (seen) => seen.slow === true && !seen.live),
 		async send(record: ServerRecord): Promise<Answer> {
 			const sent = await again(async (): Promise<{ answer: Answer; late?: true }> => {
-				const ms = o.deadline === undefined ? o.timeoutMs : Math.max(1, Math.min(o.timeoutMs, o.deadline - ctx.now()));
+				const ms = o.deadline === undefined ? o.timeoutMs : Math.max(1, Math.min(o.timeoutMs, o.deadline - ctx.now())), budget = left();
+				if (budget <= 0) return { answer: { ok: false, error: `the sb server (pid ${record.pid}) did not answer hello before the request's time to reach it ran out`, ...retryHello } };
 				try {
-					return { answer: (await callControl(record.socket, record.secret, { ...request, cmd: String(request.cmd) }, ms, helloMs)).reply ?? { ok: false, error: "the sb server gave no answer" } };
+					return { answer: (await callControl(record.socket, record.secret, { ...request, cmd: String(request.cmd) }, ms, Math.min(helloMs, budget))).reply ?? { ok: false, error: "the sb server gave no answer" } };
 				} catch (error) {
 					const late = error instanceof ControlError && error.failure === "timeout" && !error.sent;
 					return { answer: { ok: false, error: (error as Error).message, ...(late ? retryHello : {}) }, ...(late ? { late: true as const } : {}) };

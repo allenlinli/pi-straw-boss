@@ -23,7 +23,7 @@ afterEach(async () => {
  * A control endpoint that speaks the handshake and holds back its challenge on the connections `delay` names (a number of ms; Infinity: never), as a server under load answers its hello late. It answers
  * every request with its command, and keeps the commands it was sent.
  */
-async function lateServer(delay: (n: number) => number | undefined) {
+async function lateServer(delay: (n: number) => number | undefined, replyMs = 0) {
 	const path = endpointFor(sw.slot), secret = "s".repeat(64), requests: string[] = [], sockets = new Set<Socket>();
 	let connections = 0;
 	const server = createServer((conn) => {
@@ -46,7 +46,7 @@ async function lateServer(delay: (n: number) => number | undefined) {
 					assert.equal(frame.proof, proofOf(secret, "client", clientNonce, serverNonce));
 					state = "authed";
 					conn.write(`${JSON.stringify({ ok: true, pid: process.pid })}\n`);
-				} else (requests.push(frame.cmd!), conn.write(`${JSON.stringify({ ok: true, echo: frame.cmd })}\n`));
+				} else (requests.push(frame.cmd!), setTimeout(() => !conn.destroyed && conn.write(`${JSON.stringify({ ok: true, echo: frame.cmd })}\n`), replyMs));
 			}
 		});
 	});
@@ -103,4 +103,22 @@ test("a hello that stays late past the patience fails with the server's words; a
 	const poll = await l.ask({ cmd: "run-poll", token: "T" }, { start: "never" });
 	assert.equal(poll.ok, false);
 	assert.equal(poll.retryHello, undefined);
+});
+
+// Review F005: the probe and the request's handshake share one time before anything is sent. A probe answered at the end of it left the request's handshake its full window, and the command went out
+// after the time the request was given to reach the server.
+test("the probe and the request's handshake share one time before sending: a command whose handshake would end past it is not sent", async () => {
+	const srv = await lateServer((n) => (n === 1 ? Infinity : n === 3 ? 250 : undefined));
+	const started = Date.now();
+	const answer = await look({ probeMs: 250, helloMs: 300, patienceMs: 600 }).ask({ cmd: "run-poll", token: "T" }, { start: "never" });
+	assert.equal(answer.ok, false, JSON.stringify(answer));
+	assert.deepEqual(srv.requests, [], "nothing sent past the time before sending");
+	assert.ok(Date.now() - started < 900, `it gave up at the shared time (${Date.now() - started} ms)`);
+});
+
+test("once sent, a command keeps its own time for the reply, past the time before sending", async () => {
+	const srv = await lateServer(() => undefined, 400);
+	const answer = await look({ probeMs: 250, helloMs: 300, patienceMs: 100 }).ask({ cmd: "status" }, { start: "never", timeoutMs: 5000 });
+	assert.deepEqual(answer, { ok: true, echo: "status" });
+	assert.deepEqual(srv.requests, ["status"]);
 });

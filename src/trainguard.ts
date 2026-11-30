@@ -37,6 +37,7 @@ import { integrationOff } from "./trainswitch.ts";
 const MIN_TIMEOUT_MS = 120_000, START_GRACE_MS = 60_000, MAX_RUNS = 200;
 const NOT_INTEGRATOR = `sb: a train todo is the integrator's: call boss_duty with duty "integrator" first`;
 const UNSETTLED = "sb: this session's train role is not settled yet: Straw Boss is still working out whether it is a train (Herdr has not answered). todo and MonitorCreate wait for it; try again in a moment";
+const TRAIN_STAYS = "sb: a train's steps stay in the train: nothing of its list moves, as nothing is imported into it";
 const GENERIC = (code: string) => `sb: a train's monitor runs one step: describe it "train ${shortCode(code)} #<id> <kind>"`;
 
 // ---- the frozen spec
@@ -558,7 +559,8 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				if (me) return ["sb: a train's list is never imported"];
 				if (!env.isMain() || !after) return []; // only the ledger supports import; its check, not tool_call, receives the list
 				let project: string | undefined;
-				for (const t of after) {
+				// An append (a move file's tasks, docs/specs/2026-11-30-boss-fork.md) is judged on what it appends: the tasks from the list's next id on, never those already in it.
+				for (const t of input.append === true ? after.filter((t) => isObject(t) && (t.id as number) >= state().nextId) : after) {
 					if (!isObject(t) || !isObject(t.metadata) || t.metadata.sb === undefined) continue;
 					if (env.duty() !== "integrator") return [NOT_INTEGRATOR];
 					const sb = t.metadata.sb, refusals = trainRefusals(sb, ctx, t.status as string, t.id as number, project);
@@ -587,6 +589,18 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			return [couldNot(error)];
 		}
 	}
+	/**
+	 * A move batch (pi-todo-ledger 0.12.0; MOVE-F005, docs/specs/2026-11-30-boss-fork.md) under the rules a removal already has: a train's list is never imported and never moves, and a main keeps each todo that carries
+	 * `metadata.sb`, moved or changed by the move (an edge dropped), since only an integrator imports one and the source cannot see where the batch goes. Everything else passes, as the delete of a plain todo does.
+	 */
+	function moveReasons(change: LedgerChange): string[] {
+		if (env.train()) return [TRAIN_STAYS];
+		if (env.pending?.()) return [UNSETTLED];
+		if (!env.isMain()) return [];
+		const was = new Map(change.before.flatMap((t) => (isObject(t) && Number.isInteger(t.id) ? [[t.id as number, JSON.stringify(t)] as const] : [])));
+		const held = change.after.find((t): t is Json => isObject(t) && isObject(t.metadata) && t.metadata.sb !== undefined && was.get(t.id as number) !== JSON.stringify(t));
+		return held ? [`sb: todo #${String(held.id)} is a train todo (metadata.sb): it stays with the integrator that holds it, and this move would ${held.status === "deleted" ? "take it away" : "change its edges"}. Move the others without it`] : [];
+	}
 	const contractRefusal = (): string[] => { const contract = contractNow(); return contract && !contract.ok ? [contract.refusal] : []; };
 	// A guard that fails does not let the call through: the train's checks are enforcement.
 	const couldNot = (error: unknown) => `sb: the train guard could not check this call (${(error as Error).message}); try again`;
@@ -605,12 +619,13 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	async function ledgerCheck(change: LedgerChange): Promise<string | undefined> {
 		ledger = true;
 		if (!isObject(change) || !isObject(change.params) || !Array.isArray(change.before) || !Array.isArray(change.after)) return "sb: the train guard got a change it cannot read; try again";
+		if (change.op === "move") return moveReasons(change).join("\n") || undefined;
 		const known = typeof change.sessionId === "string" ? seen.get(change.sessionId) : undefined;
 		const ctx: Ctx = { cwd: typeof change.cwd === "string" ? change.cwd : known?.cwd, sessionManager: { getBranch: () => { if (!known) throw new Error(`sb has not seen session ${String(change.sessionId)}`); return known.sessionManager.getBranch(); } } };
 		const reasons = await todoReasons(change.params, ctx, () => rowsOfSnapshot({ tasks: change.before, nextId: nextIdOf(change.before, change.after) }), change.after);
 		return reasons.length ? reasons.join("\n") : undefined;
 	}
-	const register = () => pi.events?.emit?.(GUARD_EVENT, { v: 1, id: LEDGER_GUARD_ID, imports: true, check: ledgerCheck });
+	const register = () => pi.events?.emit?.(GUARD_EVENT, { v: 1, id: LEDGER_GUARD_ID, imports: true, moves: true, check: ledgerCheck });
 	register(); // a ledger that loaded first hears it now; one that loads later asks with todo:ready
 	pi.events?.on(READY_EVENT, (d) => {
 		if (!isObject(d) || d.v !== 1) return;

@@ -70,12 +70,14 @@ function build(o: RigOptions) {
 	const path: TodoPath = o.todo ?? (process.env.SB_TEST_TODO_PATH === "ledger" ? "ledger" : "rpiv");
 	const list = o.reuse?.list ?? { tasks: [] as Json[], nextId: 1 };
 	// ---- pi-todo-ledger, by its contract: the guards it heard, and every change it put to them
-	const guards = new Map<string, (change: Json) => unknown>(), changes: Json[] = [];
+	const guards = new Map<string, (change: Json) => unknown>(), changes: Json[] = [], optIns = new Map<string, { imports: boolean; moves: boolean }>();
 	const listen = () => pi.events.on("todo:guard", (p) => {
 		const g = p as Json | null;
 		if (g && g.v === 1 && typeof g.id === "string" && g.id.trim() && typeof g.check === "function") {
 			const check = g.check as (change: Json) => unknown;
-			guards.set(g.id, (change) => (change.params as Json).action === "import" && g.imports !== true ? "guard has not opted into imports" : check(change));
+			optIns.set(g.id, { imports: g.imports === true, moves: g.moves === true });
+			// The ledger refuses a move unless every guard opted into moves, and an import unless every guard opted into imports (its CONTRACT.md, "Move selected tasks").
+			guards.set(g.id, (change) => change.op === "move" && g.moves !== true ? "guard does not accept moves" : (change.params as Json).action === "import" && g.imports !== true ? "guard has not opted into imports" : check(change));
 		}
 	});
 	if (path === "ledger" && o.ledgerFirst) (listen(), pi.events.emit("todo:ready", { v: 1 })); // nobody listens yet
@@ -112,6 +114,20 @@ function build(o: RigOptions) {
 			if (input.metadata) merge(task, input.metadata as Json);
 		} else if (input.action === "delete") target.tasks.find((t) => t.id === input.id)!.status = "deleted";
 		else if (input.action === "clear") [target.tasks, target.nextId] = [[], 1];
+		else if (input.action === "move") {
+			// The batch becomes tombstones naming the destination; with dropBlockers, an edge that crosses the move is dropped from both ends.
+			const ids = new Set(input.ids as number[]);
+			target.tasks = target.tasks.map((t) => {
+				const moving = ids.has(t.id as number), deps = t.blockedBy as number[] | undefined, next: Json = { ...t };
+				if (input.dropBlockers === true && deps?.some((d) => ids.has(d) !== moving)) (next.blockedBy = deps.filter((d) => ids.has(d) === moving), !(next.blockedBy as number[]).length && delete next.blockedBy);
+				return moving && t.status !== "deleted" ? { ...next, status: "deleted", moved: { moveId: "move-1", from: SESSION_ID, to: input.to, at: iso(), status: t.status } } : next;
+			});
+		} else if (input.action === "import" && input.append === true) {
+			// A move file's tasks appended in source id order from nextId, their blockedBy remapped and their origin recorded.
+			const file = JSON.parse(readFileSync(String(input.path), "utf8")) as { from: string; tasks: Json[] }, base = target.nextId, map = new Map(file.tasks.map((t, i) => [t.id as number, base + i]));
+			for (const t of file.tasks) target.tasks.push({ ...t, id: map.get(t.id as number), origin: { session: file.from, id: t.id }, ...(Array.isArray(t.blockedBy) ? { blockedBy: (t.blockedBy as number[]).map((d) => map.get(d)) } : {}) });
+			target.nextId = base + file.tasks.length;
+		}
 	}
 	function apply(input: Json) {
 		applyTo(list, input);
@@ -121,11 +137,11 @@ function build(o: RigOptions) {
 	/** The ledger's call: its guards see the change before it commits, a refusal leaves the list as it was and comes back as the tool's error text. */
 	async function ledgerTodo(input: Json, id: string): Promise<Reply> {
 		const result = (isError: boolean) => fire("tool_result", { toolName: "todo", toolCallId: id, input, content: [], isError, details: snapshot() });
-		if (!["create", "update", "delete", "clear"].includes(input.action as string)) return (await result(false), { ok: true });
+		if (!["create", "update", "delete", "clear", "move"].includes(input.action as string) && !(input.action === "import" && input.append === true)) return (await result(false), { ok: true });
 		const draft = structuredClone(list), before = structuredClone(list.tasks);
 		applyTo(draft, input);
 		const noop = input.action === "update" && JSON.stringify(draft.tasks) === JSON.stringify(before);
-		const change: Json = { op: input.action, params: structuredClone(input), before, after: structuredClone(draft.tasks), sessionId: SESSION_ID, cwd, ...(noop ? { noop: true } : {}) };
+		const change: Json = { op: input.action === "import" ? "create" : input.action, params: structuredClone(input), before, after: structuredClone(draft.tasks), sessionId: SESSION_ID, cwd, ...(noop ? { noop: true } : {}) };
 		changes.push(change);
 		for (const [gid, check] of guards) {
 			let reason: unknown;
@@ -205,7 +221,7 @@ function build(o: RigOptions) {
 		return input;
 	}
 	return {
-		cars: o.cars, root, stateDir, cwd, entries, guard, told, ctx, handlers, list, fire, todo, create, update, complete, taskOf, sbOf, apply, snapshot, persist, path, guards, changes, monitor, emit, started, output, finished, wrapperRun, begin, runStep, describe, frozen, hashOf, lines,
+		cars: o.cars, root, stateDir, cwd, entries, guard, told, ctx, handlers, list, fire, todo, create, update, complete, taskOf, sbOf, apply, snapshot, persist, path, guards, optIns, changes, monitor, emit, started, output, finished, wrapperRun, begin, runStep, describe, frozen, hashOf, lines,
 		tick: (ms: number) => void (clock += ms), now: () => clock, iso, boardFile: join(stateDir, "trainboard", "acme", CODE, "board.json"), yardFile: join(stateDir, "trainboard", "acme", "yard.json"),
 	};
 }

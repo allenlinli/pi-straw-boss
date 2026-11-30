@@ -248,7 +248,7 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 		const refusal = judgeLaunch(q);
 		if (refusal) q.refusal = refusal;
 	});
-	// pi-todo-ledger's change guard, registered from sb's side on its own event (as the train guard is, trainguard.ts); beside rpiv-todo the tool_call below judges the call, until the ledger is known.
+	// pi-todo-ledger's change guard, registered from sb's side on its own event (as the train guard is, trainguard.ts); beside rpiv-todo the tool_call below judges the call, until the ledger is known. A move passes: it gives no todo a new target (docs/specs/2026-11-30-boss-fork.md).
 	let ledger = false;
 	// Each todo on its own, with its own override: the first one refused is the answer (F008).
 	const todoRefusal = (params: Json, cwd: string, change?: LedgerChange, id?: string) => {
@@ -265,7 +265,7 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 		// The call that made the change: the running todo or flow call whose input is the change's params, else the only one running (review F001: a flow's notice never lands on a later todo's result).
 		return todoRefusal(change.params, typeof change.cwd === "string" ? change.cwd : cfg.cwd(), change, callOf(["todo", "flow"], change.params));
 	};
-	const register = () => pi.events?.emit?.(GUARD_EVENT, { v: 1, id: LEDGER_TOPIC_GUARD, imports: true, check });
+	const register = () => pi.events?.emit?.(GUARD_EVENT, { v: 1, id: LEDGER_TOPIC_GUARD, imports: true, moves: true, check });
 	register();
 	pi.events?.on(READY_EVENT, (data) => { if (isObject(data) && data.v === 1) (ledger = true, register()); });
 	pi.events?.on(CHANGED_EVENT, (data) => { if (isObject(data) && data.v === 1) ledger = true; });

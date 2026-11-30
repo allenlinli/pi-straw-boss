@@ -97,6 +97,10 @@ test("beside pi-todo-ledger the gate is its change guard sb-topic (imports accep
 	assert.equal(reg.check(change({ action: "create", subject: "x", anchor: "npm test" })), undefined);
 	const imported = change({ action: "import", path: "plan.json" }, [{ id: 1, subject: "old", status: "pending", anchor: `cd ${r.ttt}` }, { id: 2, subject: "new", status: "pending", anchor: `cd ${r.ttt}` }], [{ id: 1, subject: "old", status: "pending" }]);
 	assert.match(reg.check(imported)!, /this todo works in ttt/, "a flow append's new task");
+	// A move (docs/specs/2026-11-30-boss-fork.md): the gate opts in, and a batch tombstoned for another session gives no todo a new target, wherever its anchor points.
+	assert.equal((reg as { moves?: boolean }).moves, true);
+	const held = { id: 1, subject: "ttt work", status: "pending", anchor: `cd ${r.ttt}` };
+	assert.equal(reg.check({ ...change({ action: "move", ids: [1], to: "sess-next" }, [{ ...held, status: "deleted", moved: { moveId: "m", from: "main-1", to: "sess-next", at: "2026-11-30T00:00:00Z", status: "pending" } }], [held]), op: "move" }), undefined);
 	assert.equal(await todo(a, { action: "create", subject: "fix ttt", anchor: `cd ${r.ttt} && npm test` }), undefined, "the ledger judges it, not tool_call");
 });
 

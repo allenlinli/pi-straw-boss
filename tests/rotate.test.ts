@@ -80,7 +80,8 @@ async function rotate(m: Agent, params: Record<string, unknown>) {
 }
 
 /** A standing main named «box watch» with pi-todo-ledger's list, in a checkout of pi-straw-boss, whose sb server answers its watch list; the handoff file is written. */
-async function main(o: { watches?: unknown[]; teamWork?: boolean; entries?: { customType: string; data: unknown }[]; gate?: () => Promise<void> | undefined } = {}) {
+async function main(o: { watches?: unknown[]; teamWork?: boolean; entries?: { customType: string; data: unknown }[]; gate?: () => Promise<void> | undefined; before?: () => Promise<void> } = {}) {
+	await o.before?.(); // a member that joins first owns the tab channel, and the main's step-down travels to it as a message
 	const r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-rotate-moves-"));
 	const ask = async (q: Record<string, unknown>) => (q.cmd === "watch-list" ? (await o.gate?.(), { ok: true, watches: o.watches ?? [] }) : { ok: false, error: "not in this test" });
 	const m = world.agent({ id: "main-1", name: "box watch", pane: "wA:p1", tab: "wA:t1", deps: { ask }, ...(o.entries ? { entries: o.entries } : {}) });
@@ -418,3 +419,26 @@ test("R3: a live main is never replaced: a member that claims naming the main as
 	assert.equal(m.tokens.sb_role, "main");
 	assert.notEqual(mem.tokens.sb_role, "main");
 });
+
+/** A member that joined the tab first: it owns the tab channel, so the main's resign and claims go to it as messages. */
+const owningMember = () => async () => void (await world.agent({ id: "mem-0", name: "owner", pane: "wA:p2", tab: "wA:t1" }).start());
+
+test("R4-F008: a rollback trusts no snapshot from before the step-down: it waits for the owner's ack, then claims, and reports what the claim got", async () => {
+	const { m, handoff } = await main({ before: owningMember() });
+	assert.equal(world.broker.owners.get([...world.broker.states.keys()][0]!), "mem-0");
+	assert.equal(m.tokens.sb_role, "main");
+	piRuntime(m, { cancel: true });
+	await m.tool("boss_rotate", { handoff, reason: "rotate" });
+	const [command, token] = String(m.userSent.at(-1)!.content).slice(1).split(" ");
+	world.broker.hold = (from) => from === "main-1"; // the step-down is slow to reach the owner: pi cancels the new session first
+	const running = m.commands.get(command!)!.handler(token!, ctxOf(m));
+	await new Promise((r) => setTimeout(r, 40));
+	world.broker.release();
+	await running;
+	await world.quiet();
+	const mine = world.broker.published.filter((x) => x.from === "main-1").map((x) => (x.payload as { type?: string }).type);
+	assert.deepEqual(mine.slice(-2), ["resign", "claim"], "the step-down, then a claim of its own");
+	assert.equal(m.tokens.sb_role, "main", "main again, through that claim");
+	assert.match(told(m).at(-1)!.content, /did not happen.*stays the tab's main/s);
+});
+

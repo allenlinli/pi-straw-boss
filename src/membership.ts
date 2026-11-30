@@ -11,8 +11,10 @@ import { type Channel, ENTRY, type Kit, REGISTER } from "./state.ts";
 const NAMESPACE = /^[a-z0-9][a-z0-9._/-]{0,63}$/;
 export const CONNECT_MS = 15_000;
 const CLAIM_MS = 5000;
+/** How long a rollback waits for the owner's ack of the step-down before it claims anyway (rotate review round 4, F008). */
+export const RESIGN_ACK_MS = 3000;
 const fatal = (message: string) => Object.assign(new Error(message), { final: true }); // a join error that waiting cannot fix: session.ts does not retry it
-type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string }; payload?: { type?: string; force?: boolean } };
+type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string }; payload?: { type?: string; force?: boolean; id?: unknown; for?: unknown } };
 /** What membership calls on the other modules; `register` adds the tools a joined session has. */
 interface Parts { presence: Presence; election: Election; guard: Guard; briefing: Briefing; roles: Roles; openTower: Reach["openTower"]; register(): void; onMain?(): void; control(): { register(): void } }
 
@@ -39,8 +41,13 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 			const force = Boolean(event.payload.force), from = event.fromSessionId;
 			s.queue = s.queue.then(() => election.claim(channel, from, force));
 		}
-		// A main that steps down (boss_rotate): the broker names the sender, so only the main itself clears its record.
-		if (event.type === "message" && event.payload?.type === "resign" && event.fromSessionId && channel.snapshot().owner?.sessionId === me()) election.resign(channel, event.fromSessionId);
+		// A main that steps down (boss_rotate): the broker names the sender, so only the main itself clears its record; the owner acks once it is cleared.
+		if (event.type === "message" && event.payload?.type === "resign" && event.fromSessionId && channel.snapshot().owner?.sessionId === me()) {
+			election.resign(channel, event.fromSessionId);
+			channel.publish({ type: "resigned", id: event.payload.id, for: event.fromSessionId }, { audience: "capable" });
+		}
+		// The owner's ack of this session's own step-down.
+		if (event.type === "message" && event.payload?.type === "resigned" && event.payload.for === me() && event.fromSessionId === channel.snapshot().owner?.sessionId && ack && event.payload.id === ack.id) ack.done(true);
 		if (channel !== s.c) return;
 		// Ownership moved away: what this session pinned as owner is no longer its to defend.
 		if (event.type === "owner" && event.owner?.sessionId !== me()) s.pinned = undefined;
@@ -139,12 +146,37 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		}
 		return { promoted: true, text: `You are now the main agent of tab ${s.info.tab}.` };
 	};
-	/** The main steps down before pi replaces its session (boss_rotate): its record no longer names it, so the new session's ordinary claim is judged on a tab with no main. Sync: the owner's write, or one message to it. */
+	/** The main steps down before pi replaces its session (boss_rotate): its record no longer names it, so the new session's ordinary claim is judged on a tab with no main. Sync: the owner's write, or one
+	 * message to it, which the owner acks once the record is cleared. It may throw (a message that cannot be sent); `reclaim` undoes it either way. */
 	const resign = () => {
-		s.rotating = true; // its own guard does not crown it again meanwhile (guard.ts)
-		if (s.c.snapshot().owner?.sessionId === me()) election.resign(s.c, me());
-		else s.c.publish({ type: "resign" }, { audience: "owner" });
+		s.rotating = true; // its own guard does not crown it again meanwhile (guard.ts, election.ts)
+		let done: (acked: boolean) => void = () => {};
+		const settled = new Promise<boolean>((r) => (done = r)), id = `${me()}:${cfg.now()}:${Math.random().toString(36).slice(2)}`;
+		ack = { id, done, settled };
+		if (s.c.snapshot().owner?.sessionId === me()) return void (election.resign(s.c, me()), done(true));
+		s.c.publish({ type: "resign", id }, { audience: "owner" });
 	};
-	return { connect, connected, joinNet, promote, resign, adoptOpener, /** Reads the tab's net again (its main, the labels); call_peer looks before it sends (callpeer.ts). */ sync };
+	let ack: { id: string; done(acked: boolean): void; settled: Promise<boolean> } | undefined;
+	const revision = () => s.c.snapshot().state?.revision;
+	const recorded = () => (s.c.snapshot().state?.payload as { main?: string } | undefined)?.main;
+	/**
+	 * A rotation that stopped before pi's teardown, after `resign` (rotate review round 4, F008): no snapshot from before the step-down is trusted. It waits for the owner's ack (or RESIGN_ACK_MS), reads the tab
+	 * again, and makes an ordinary claim whose real result it reports. Without the ack the record may still name it from before the step-down, so it sends the claim anyway (it reaches the owner after the resign)
+	 * and reads the result only after the record has changed and names someone.
+	 */
+	const reclaim = async (): Promise<{ promoted: boolean; text: string }> => {
+		const acked = await Promise.race([ack?.settled ?? Promise.resolve(false), sleep(RESIGN_ACK_MS).then(() => false)]);
+		[ack, s.rotating] = [undefined, false];
+		await sync();
+		if (acked && !s.isMain) return promote(false);
+		const before = revision();
+		if (s.c.snapshot().owner?.sessionId === me()) await (s.queue = s.queue.then(() => election.claim(s.c, me(), false)));
+		else s.c.publish({ type: "claim", force: false }, { audience: "owner" });
+		const moved = await waitFor(sleep, () => revision() !== before && recorded() !== undefined, CLAIM_MS);
+		await sync();
+		if (s.isMain && moved) return { promoted: true, text: `You are the main agent of tab ${s.info.tab} again.` };
+		return { promoted: false, text: s.mainId && s.mainId !== me() ? `Tab ${s.info.tab} has another main agent, ${s.info.main}` : "The tab's owner did not confirm the claim within 5 s" };
+	};
+	return { connect, connected, joinNet, promote, resign, reclaim, adoptOpener, /** Reads the tab's net again (its main, the labels); call_peer looks before it sends (callpeer.ts). */ sync };
 }
 export type Membership = ReturnType<typeof createMembership>;

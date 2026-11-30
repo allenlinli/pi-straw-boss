@@ -382,6 +382,13 @@ export class FakeBroker {
 	owners = new Map<string, string>();
 	/** A claim published to the owner is lost on the way, as when the owner does not answer in time. */
 	dropClaims = false;
+	/** Messages this answers true for wait, in order, until `release` (a slow broker: a sender's messages still arrive in the order sent). */
+	hold: ((from: string, payload: unknown) => boolean) | undefined;
+	private held: (() => void)[] = [];
+	release(): void {
+		this.hold = undefined;
+		for (const send of this.held.splice(0)) send();
+	}
 	states = new Map<string, { revision: number; payload: unknown }>();
 	delivered: { from: string; to: string; message: string; tokens: string }[] = [];
 	failing = new Set<string>();
@@ -415,8 +422,12 @@ export class FakeBroker {
 				this.published.push({ from: agent.id, ns, payload, options });
 				if (options?.ownerOnly && owner !== agent.id) return;
 				if (this.dropClaims && (payload as { type?: string })?.type === "claim") return;
-				if (options?.audience === "capable") this.capable(ns).forEach((id) => this.deliver(id, ns, event));
-				else if (owner) this.deliver(owner, ns, event);
+				const send = () => {
+					if (options?.audience === "capable") this.capable(ns).forEach((id) => this.deliver(id, ns, event));
+					else if (owner) this.deliver(owner, ns, event);
+				};
+				if (this.hold?.(agent.id, payload)) return void this.held.push(send);
+				send();
 			},
 			commitState: (payload: unknown) => {
 				if (this.owners.get(ns) !== agent.id) throw new Error(`Current session is not the owner of ${ns}`);

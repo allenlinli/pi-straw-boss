@@ -39,7 +39,7 @@ export interface RotateDeps {
 	topics: { current(): Topic | undefined };
 	forks: { ready(ctx?: unknown): Promise<{ forks: Fork[]; kept: string[] }>; pass(forks: readonly Fork[], to: string): { went: Fork[]; kept: string[] } };
 	/** The main steps down at once, before newSession (membership.ts `resign`), and claims the tab again as any session does when the rotation stops before pi's teardown. */
-	membership: { resign(): void; promote(force: boolean): Promise<{ promoted: boolean; text: string }> };
+	membership: { resign(): void; reclaim(): Promise<{ promoted: boolean; text: string }> };
 }
 interface Scheduled { token: string; handoff: string; reason: string; forks: Fork[]; kept: string[] }
 type Ctx = { hasPendingMessages?(): boolean; cwd?: string; ui?: { notify?(text: string, level?: string): void } };
@@ -102,10 +102,9 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		const role = !back || back.promoted ? "This session stays the tab's main and" : `This session stepped down for the rotation and could not take the tab back (${clean(back.text, 200)}); it`;
 		try { pi.sendMessage({ customType: ROTATE_MESSAGE, content: `sb: the rotation did not happen: ${why}. ${role} still owns everything it had (its topic, forks, owed replies, held devices and wait cards). Call boss_rotate again once that is settled.`, display: true }, { triggerTurn: true }); } catch { /* the session is gone already */ }
 	};
-	/** A rotation that stopped after the main stepped down and before pi's teardown: the main claims its tab again. */
+	/** A rotation that stopped after the main stepped down (or tried to) and before pi's teardown: the main claims its tab again, after the owner acked the step-down, and is told what the claim got. */
 	const back = async (why: string) => {
-		s.rotating = false;
-		stay(why, await d.membership.promote(false).catch((error) => ({ promoted: false, text: (error as Error).message })));
+		stay(why, await d.membership.reclaim().catch((error) => ((s.rotating = false), { promoted: false, text: (error as Error).message })));
 	};
 
 	/** `setup` of pi's newSession: the old session is torn down, so only the plain data gathered before is used; every write is its own, and one that fails is named in the first message. */

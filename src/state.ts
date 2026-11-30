@@ -24,7 +24,7 @@ export const ALLY_ENTRY = "straw-boss-ally";
 export const REGISTER = "intercom:extension-register";
 
 export interface Channel {
-	snapshot(): { connected: boolean; supported: boolean; owner?: { sessionId: string }; state?: { payload: unknown } };
+	snapshot(): { connected: boolean; supported: boolean; owner?: { sessionId: string }; state?: { revision?: number; payload: unknown } };
 	publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void;
 	commitState(payload: unknown, expectedRevision?: number): void;
 	listSessions(): Promise<Session[]>;

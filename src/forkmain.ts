@@ -110,7 +110,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		return { text: `Picked up fork ${short(to)}: ${what}; ${asked.refusal ? askWords(asked) : "asked the tower again"}. The todos wait in ${asked.fork.movePath}.`, details: asked.fork };
 	}
 
-	pi.on("before_agent_start", async (_event, ctx) => {
+	pi.on("before_agent_start", async (event, ctx) => {
 		if (registered) {
 			const active = pi.getActiveTools(), want = d.holds() ? [...new Set([...active, "boss_fork"])] : active.filter((n) => n !== "boss_fork");
 			if (want.length !== active.length) pi.setActiveTools(want);
@@ -120,9 +120,10 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		if (!f || f.step === "imported" || !f.movePath) return undefined;
 		const entries = (ctx as { sessionManager?: { getBranch(): readonly unknown[] } } | undefined)?.sessionManager?.getBranch() ?? s.branch(), list = ledgerList(entries);
 		if (f.moveId && list?.receivedMoves?.includes(f.moveId)) return void (await imported(f, list.tasks)); // an import a crash kept from being marked
-		// The first turn carries the handoff itself: the reminder comes once a turn ended without the import.
-		const earlier = entries.some((e) => isObject(e) && e.type === "message" && isObject(e.message) && e.message.role === "assistant");
-		return earlier ? { message: { customType: FORK_MESSAGE, content: forkReminder(f, handoffPath(dir, f.id)), display: false } } : undefined;
+		// The turn the handoff starts carries the import call itself; every other turn before the import is reminded, the first of a main whose handoff never came too (fork-review-F001).
+		const last = entries.findLastIndex((e) => isObject(e) && e.type === "message" && isObject(e.message) && e.message.role === "assistant");
+		const carries = [(event as { prompt?: unknown }).prompt, (event as { message?: unknown }).message, ...entries.slice(last + 1).filter((e) => !(isObject(e) && e.customType === FORK_MESSAGE))].some((e) => JSON.stringify(e ?? "").includes(f.movePath!));
+		return carries ? undefined : { message: { customType: FORK_MESSAGE, content: forkReminder(f, handoffPath(dir, f.id)), display: false } };
 	});
 	/** The import seen: the record says so with each old and new id, the move file goes, the replies that moved are owed here, and the tower gets the milestone. */
 	async function imported(f: Fork, tasks: readonly unknown[]): Promise<void> {

@@ -184,16 +184,31 @@ export function opener(env: OpenerEnv) {
 			// The integrators' marker is the opener's own (below): a main opened for a session whose id reads as one would be taken for a project's integrator.
 			if (integratorOf(sender.id)) throw new OpenLimitError(`The id of sender ${sender.name ?? sender.id} reads as an integrator's marker (${integMark("<project>")}), so no main is opened in its name`);
 		}
-		// A fork's record, its source as the sender, and a topic that covers what it moved, before anything opens; a fork whose main is live already (an answer that was lost) opens no second one.
+		// A fork's record, its source as the sender, and a topic that covers what it moved, before anything opens.
 		const plan = fork === undefined ? undefined : forkPlan(env.stateDir, fork, sender.id, topic);
 		if (plan && "refusal" in plan) throw new OpenLimitError(plan.refusal);
-		if (plan && (await env.sessions()).some((x) => x.id === plan.fork.id)) return { tab: plan.fork.opened?.tab ?? "", pane: plan.fork.opened?.pane ?? "", main: plan.fork.id, sender: sender.id, repeated: true };
 		const workspace = (await workspaces(run)).find((w) => w.workspace_id === env.workspaceId);
 		if (!workspace) throw new Error(`Workspace ${env.workspaceId} is not open any more`);
 		// Limits come from live Herdr panes carrying the marker below, so they hold across a tower restart: a closed tab takes its marker with it, and
 		// a main that died leaves one that expires with its token TTL. A restored main keeps its old marker (the asking session, now another id), so it counts toward the workspace cap only. Opens are serialised, so the count and the marker cannot race.
 		const dir = plan?.fork.source.cwd ?? worker?.dir ?? workspace.worktree?.checkout_path ?? env.cwd;
 		if (plan && label === undefined && !isRoleLabel(String(plan.topic.name).trim())) label = String(plan.topic.name); // a fork's tab is named for its topic
+		// A fork's main is opened once its topic is on disk and its handoff delivered (fork-review-F001); a failure of either leaves the fork to ask for again. One that joined before both (an open that stopped) is finished in its own pane.
+		const finishFork = async (main: Pick<Session, "id" | "name">, tab: string, pane: string) => {
+			const fdir = forksDir(env.stateDir!), recorded = openedTopic({ dir: topicsDir(env.stateDir!), session: main.id, given: plan!.topic, label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now() });
+			const sent = await env.send(main.id, forkOpenHandoff(workspace.label, plan!.fork, request, env.tower(), topicHandoff(recorded), handoffPath(fdir, plan!.fork.id)));
+			if (sent.status !== "sent") throw new Error(`The new main ${main.name ?? main.id} did not take the handoff of fork ${plan!.fork.id.slice(0, 8)}: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
+			advanceFork(fdir, plan!.fork.id, "opened", { opened: { tab, pane, at: Date.now(), tower: env.tower().id } });
+			return { tab, pane, main: main.id, sender: sender.id };
+		};
+		const live = plan && (await env.sessions()).find((x) => x.id === plan.fork.id);
+		if (plan && live) {
+			const at = { tab: live.herdrLocation?.tab?.id ?? plan.fork.opened?.tab ?? "", pane: live.herdrLocation?.paneId ?? plan.fork.opened?.pane ?? "" };
+			if (plan.fork.step === "opened") return { ...at, main: live.id, sender: sender.id, repeated: true };
+			const joined = await waitPastTrust(sleep, async () => ((await panes(run)).find((p) => p.pane_id === at.pane)?.tokens?.sb_role === "main" ? live : undefined), MAIN_WAIT_MS, 500, env.trustDir ? { dir: env.trustDir, pane: at.pane } : undefined);
+			if (!joined) throw new Error(`The main of fork ${plan.fork.id.slice(0, 8)} runs in pane ${at.pane || "unknown"} and has not joined as a main within ${MAIN_WAIT_MS / 1000} s`);
+			return finishFork(joined, at.tab, at.pane);
+		}
 		let integ: string | undefined, found: { from: string; file: string; apps: string[] } | undefined;
 		if (role === INTEGRATOR) {
 			// The slip's apps are this checkout's, and so is the project: apps.json says both, and the caller's word only has to agree (R151-F002). A made-up name opens nothing, and one checkout has one integrator's name.
@@ -289,13 +304,13 @@ export function opener(env: OpenerEnv) {
 			if (resumed && (await panes(run)).some((p) => p.pane_id !== paneId && p.agent_session?.value === resumed.file)) throw new OpenLimitError("another pane runs this session file now; the resumed pi was closed, and that one keeps it");
 			if (!main) throw new Error(`The pi in pane ${paneId} did not become ${train ? "the train" : integ ? `the integrator of project ${integ} (a main of kind integrator)` : "the main agent"} of its tab within ${MAIN_WAIT_MS / 1000} s`);
 			if (plan && main.id !== plan.fork.id) throw new Error(`the pi in pane ${paneId} joined as session ${main.id.slice(0, 8)}, not as fork ${plan.fork.id.slice(0, 8)}'s reserved id`);
+			if (plan) return await finishFork(main, tabId, paneId);
 			// A main's topic is the tower's record from its first turn: written once it joined, before the request reaches it, and named in its handoff. One that cannot be written (no file can be named for the
 			// session id) loses the main nothing: it derives a provisional topic of its own, which the board flags.
 			let recorded: ReturnType<typeof openedTopic> | undefined;
-			if (!train && !integ && !worker && env.stateDir) try { recorded = openedTopic({ dir: topicsDir(env.stateDir), session: main.id, ...(plan ? { given: plan.topic } : topic ? { given: topic } : {}), label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now() }); } catch { recorded = undefined; }
-			const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? (resumed ? workerResumeHandoff(workspace.label, peer, { ...worker, resume: resumed }, request, env.tower()) : workerHandoff(workspace.label, peer, worker, request, env.tower())) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : plan ? forkOpenHandoff(workspace.label, plan.fork, request, env.tower(), recorded && topicHandoff(recorded), handoffPath(forksDir(env.stateDir!), plan.fork.id)) : withTopic(handoff(workspace.label, sender, request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded));
+			if (!train && !integ && !worker && env.stateDir) try { recorded = openedTopic({ dir: topicsDir(env.stateDir), session: main.id, ...(topic ? { given: topic } : {}), label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now() }); } catch { recorded = undefined; }
+			const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? (resumed ? workerResumeHandoff(workspace.label, peer, { ...worker, resume: resumed }, request, env.tower()) : workerHandoff(workspace.label, peer, worker, request, env.tower())) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(handoff(workspace.label, sender, request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded));
 			if (sent.status !== "sent") throw new Error(`The new ${train ? "train" : integ ? "integrator" : "main"} ${main.name ?? main.id} did not take the ${integ ? "handoff" : "request"}: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
-			if (plan) advanceFork(forksDir(env.stateDir!), plan.fork.id, "opened", { opened: { tab: tabId, pane: paneId, at: Date.now(), tower: env.tower().id } });
 			return { tab: tabId, pane: paneId, main: main.id, sender: sender.id, ...(train ? { train } : {}), ...(integ ? { integrator: integ } : {}) };
 		} catch (error) {
 			// Nothing was handed over, so no work is lost with the pane it made; it closes alone, never the tab: a split the boss made there during the waits stays, and Herdr closes the tab its last pane leaves.

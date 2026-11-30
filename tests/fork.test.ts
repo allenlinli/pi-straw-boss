@@ -130,10 +130,11 @@ test("a fork that stopped halfway is picked up by the same call: a lost move res
 	// The tower opens it; the new main dies before it imports, and its sb reminded it at its turn.
 	await tower.tool("boss_open_main", { fork: lost, sender: "main-1", request: bare(request("tower-wA")[0]!) });
 	const first = world.agents.find((a) => a.id === lost)!;
-	const turn = async () => (await first.fireAll("before_agent_start", { prompt: "go", systemPromptOptions: { sections: {} } })) as { message?: { customType: string; content: string } }[];
-	assert.ok(!(await turn()).some((x) => x.message?.customType === "straw-boss-fork"), "its first turn carries the handoff itself");
+	const turn = async (start: Record<string, unknown>) => (await first.fireAll("before_agent_start", { ...start, systemPromptOptions: { sections: {} } })) as { message?: { customType: string; content: string } }[];
+	const handoff = world.broker.delivered.find((d) => d.to === lost)!.message;
+	assert.ok(!(await turn({ messageType: "custom", message: { customType: "intercom_message", content: handoff } })).some((x) => x.message?.customType === "straw-boss-fork"), "the turn its handoff starts carries the import call itself");
 	first.transcript.push({ type: "message", message: { role: "assistant", content: [{ type: "text", text: "reading the handoff" }] } });
-	const reminded = await turn();
+	const reminded = await turn({ messageType: "user", prompt: "go" });
 	assert.ok(reminded.some((x) => x.message?.customType === "straw-boss-fork" && x.message.content.includes(`"path":${JSON.stringify(record(lost).movePath)}`)), "reminded to import");
 	await first.stop("quit");
 	world.herdr.panes = world.herdr.panes.filter((p) => p.pane_id !== first.pane);
@@ -149,6 +150,38 @@ test("a fork that stopped halfway is picked up by the same call: a lost move res
 	assert.deepEqual(ledgers.get(lost)!.state.tasks.map((t) => t.subject), ["fork code", "fork tests"]);
 	const done = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
 	assert.match(textOf(done), /^Fork 0b6f8f9e is done: main .* holds the todos as #1, #2/);
+});
+
+/** The new main of fork `id` as the opener leaves it when it stops after the main joined and before its topic and handoff (fork-review-F001): its own tab and pane, joined as a main, with nothing sent. */
+async function joinedUnsent(id: string, r: { sb: string }, moves: string, ledgers: Map<string, Ledger>) {
+	world.herdr.addTab("wA:t8", "boss fork");
+	world.herdr.addPane("wA:p8", "wA:t8").tokens = { sb_open_main: "1", sb_opened_by: "main-1" };
+	const a = world.agent({ id, name: "main · boss fork", pane: "wA:p8", tab: "wA:t8", env: { STRAW_BOSS_ROLE: "main" } });
+	a.cwd = r.sb;
+	ledgers.set(id, attachLedger(a, moves));
+	await a.start();
+	await world.quiet();
+	return a;
+}
+
+test("a new main that joined before the opener recorded its topic and sent its handoff is finished in its own pane, and reminded to import at every turn until then", async () => {
+	const { r, tower, m, ledgers, moves } = await setup();
+	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })).details as { id: string }).id;
+	const target = await joinedUnsent(id, r, moves, ledgers);
+	const turn = async () => (await target.fireAll("before_agent_start", { prompt: "what now?", systemPromptOptions: { sections: {} } })) as { message?: { customType: string; content: string } }[];
+	assert.ok((await turn()).some((x) => x.message?.customType === "straw-boss-fork"), "its first turn, which carries no handoff, says to import");
+	const again = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" });
+	assert.match(textOf(again), /^Picked up fork [0-9a-f]{8}: the tower has not opened its main yet; asked the tower again/);
+	const tabs = world.herdr.commands("tab", "create").length;
+	const opened = await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA").at(-1)!) });
+	assert.deepEqual([(opened.details as { main: string; pane: string }).main, (opened.details as { pane: string }).pane], [id, "wA:p8"], "finished where it runs");
+	assert.equal(world.herdr.commands("tab", "create").length, tabs, "no second tab");
+	assert.deepEqual([readTopic(topicsDir(world.stateDir), id)?.by, readTopic(topicsDir(world.stateDir), id)?.name], ["tower", "boss fork"], "its topic is on disk");
+	assert.ok(world.broker.delivered.some((d) => d.to === id && d.message.includes(`"path":${JSON.stringify(record(id).movePath)}`)), "its handoff was delivered");
+	assert.equal(record(id).step, "opened");
+	const repeated = await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA").at(-1)!) });
+	assert.equal((repeated.details as { repeated?: boolean }).repeated, true, "a complete open is not done again");
+	assert.equal(world.broker.delivered.filter((d) => d.to === id && d.message.includes("forked part of its work")).length, 1, "one handoff");
 });
 
 test("the replies a main owes move with the fork: the source is no longer reminded of them, and the new main owes them", async () => {

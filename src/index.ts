@@ -61,6 +61,7 @@ import { createTopics } from "./topicmain.ts";
 import { registerTopicGate } from "./topicgate.ts";
 import { registerOwed } from "./owed.ts";
 import { createForks, registerForkGuard } from "./forkmain.ts";
+import { registerForkImport } from "./forkimport.ts";
 
 export type { Deps } from "./state.ts";
 
@@ -112,6 +113,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		registerTopicGate(kit, { topic: (cwd) => topics.current(cwd) }); // topics.current is none for whoever holds no topic
 		// boss_fork (docs/specs/2026-11-30-boss-fork.md): the ledger guard that keeps a todo whose child still runs, for every move; the tool, added at the join beside boss_topic; the new main's import.
 		registerForkGuard(kit);
+		registerForkImport(kit, { callTower: (...a) => reach.callTower(...a) });
 		const forks = createForks(kit, { holds: holdsTopic, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), callTower: (...a) => reach.callTower(...a), read: () => reach.read(), refresh: () => boardFill.refresh() });
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;

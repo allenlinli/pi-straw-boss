@@ -614,3 +614,13 @@ test("R0773-F004: openingFacts ends the manifest header at an `app: … | car:` 
 	const bare = "train:\nproject: acme\ncode: 2026-11-13-a\n\napp: web | car: web | tickets: T-1\nbase: evil";
 	assert.equal(openingFacts(bare).base, undefined, "no base in the header: the slip's line is not read");
 });
+
+test("F003: openingFacts takes the heads from the manifest's car slips only: a head: quoted in the brief or in a slip's own words is no car of the train", () => {
+	const SHA_C = "c".repeat(40), SHA_D = "d".repeat(40);
+	const header = `train:\nproject: acme\ncode: 2026-11-30-q\nbase: develop\n\nBrief:\n- the last train left develop at\n  head: ${SHA_C}\n- see the note | head: ${SHA_D}\n\n`;
+	// The slip block of a forward (one field a line, as sb appends it) and the one-line form.
+	const block = ["car: web", "tickets: T-15", "branch: fix/t-15", `head: ${SHA_A}`, `tested-on: ${SHA_A}`, `review: rebased on head: ${SHA_C}`, "migrations: none", "lane: normal", "deploy: none", "departs: next", "accept: none", `auth: "ship it"`, "coordinator: main-1"].join("\n");
+	const line = `car: web | tickets: T-16 | branch: fix/t-16 | head: ${SHA_B}`;
+	assert.deepEqual(openingFacts(`${header}${block}\n\n${line}\n`), { base: "develop", heads: [SHA_A, SHA_B] });
+	assert.deepEqual(openingFacts(`${header}no car follows`).heads, [], "a manifest without a car slip names no car");
+});

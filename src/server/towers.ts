@@ -180,7 +180,7 @@ export interface Towers extends Returns {
 	/** The wait router's seams (linkwaits.ts): a workspace's tower identity, and a code-written line from it to local sessions. */
 	/** A watch line to a session (watches.ts), on the control channel as the workspace's tower identity: whether the session took it. */
 	watchSend(workspace: string, session: string, text: string, facts: { key: string; state: string; id?: string }): Promise<boolean>;
-	identityOf(workspace: string): string | undefined; post(workspace: string, to: string[], text: string, kind: "link_wait" | "link_wait_state" | "link_notice", extra: Pick<import("../header.ts").Stamp, "wait" | "peer">): Promise<boolean>;
+	identityOf(workspace: string): string | undefined; post(workspace: string, to: string[], text: string, kind: "link_wait" | "link_wait_state" | "link_notice" | "tower_reply", extra: Pick<import("../header.ts").Stamp, "wait" | "peer" | "fwd" | "fwdFrom" | "dlv">, confirm?: boolean /* a saved forward sent again (carops.ts): counted only when that session took it */): Promise<boolean>;
 	/** The runs of the services (runs.ts): claims, the run's requests, the boss's events. */
 	runs: Runs;
 	/** Auto mode (autotower.ts): the open boss waits that are parked, for the watch and the tests. */
@@ -1281,7 +1281,7 @@ export function createTowers(o: TowersOptions): Towers {
 			},
 			// An integrator is the tower's own main whichever run's slip opened it: one opener (and so one queue) for both kinds of run, and no ally route, so its reports reach the local runs.
 			...(l.open ? { openIntegrator: l.open } : {}),
-			noteForward: (f: { fwd: string; from: string; to: string[]; text: string }) => { try { o.cars?.noteForward(f); } catch (cause) { error("cars", (cause as Error).message); } },
+			noteForward: (f: { fwd: string; from: string; to: string[]; text: string }) => { try { o.cars?.noteForward({ ...f, via: ws }); } catch (cause) { error("cars", (cause as Error).message); } },
 			headAsked: (id: string) => asked(slot, now(), ws, id), openedFor: (session: string) => openedFor(slot, ws, session, now()),
 			openedAnywhere: (session: string) => [ws, ...[...services.values()].map((x) => x.record.workspace)].map((w) => openedFor(slot, w, session, now())).find((d) => d !== undefined),
 			...(who.team && o.ally?.project(who.team) ? { project: o.ally.project(who.team)!, shareTickets: o.ally.sharesStatus?.(who.team) === true } : {}),
@@ -1496,7 +1496,7 @@ export function createTowers(o: TowersOptions): Towers {
 			throw new Error("The parent workspace has no live tower viewer");
 		},
 		identityOf: (workspace) => ((l) => (l && l.state === "live" && !l.stopped && !isHeadL(l) ? l.record.id : undefined))(services.get(workspace)),
-		post: async (workspace, to, text, kind, extra) => ((l) => (l?.reach && !l.stopped ? Promise.all(to.map((id) => l.reach!.post(id, text, kind, "session", false, undefined, undefined, extra))).then((r) => r.every((x) => x.status === "sent")) : false))(services.get(workspace)),
+		post: async (workspace, to, text, kind, extra, confirm = false) => ((l) => (l?.reach && !l.stopped ? Promise.all(to.map((id) => l.reach!.post(id, text, kind, "session", false, undefined, undefined, extra, confirm))).then((r) => r.every((x) => x.status === "sent")) : false))(services.get(workspace)),
 		status: () => [...services.values()].filter((l) => !isHeadL(l)).map(row),
 		head: {
 			ensure: ensureHead,

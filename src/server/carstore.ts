@@ -1,69 +1,84 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import type { CarFile, NoticeRecord } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
 import { writePrivate } from "../trainboard.ts";
-import type { TrainRecord } from "./carbook.ts";
 
-// The saved copy of the server's book of cars (todo #189): `carbook/book.json` in the server's own folder (mode 700, the file 600), written whole by rename, so a restart keeps the tower's forwards, the cars' states and notices, and the trains the
-// server opened. The file is sealed: an HMAC-SHA-256 of its content under a key in `carbook/seal.key` beside it (mode 600), made once. A file whose seal does not match, that is not this version's, or that cannot be read is refused whole, and the
-// book starts empty. The seal is defense in depth, not proof (carbook.ts, the header): a process of the same user can read the key as it can the server's memory. What the book rests on is checked again at the load (carkeep.ts), and
-// what fails those checks is dropped.
+// The saved copy of the server's book of cars (todo #189): `carbook/book.json` in the server's own folder (mode 700, the file 600), written whole by rename. It keeps the work a restart would lose (the tower's forwards and the cars' states and
+// notices), never the trust: a process of the same user can write the file and read the key, so the book takes nothing from it as a fact (carkeep.ts says what comes back, and how). The seal (an HMAC-SHA-256 under `carbook/seal.key`) only tells a
+// copy this server wrote whole from one that was cut short, mixed up or edited by hand; such a copy, one of another version, or one over the cap is refused whole, and the book starts empty. One byte cap holds for the write and the read.
 
-/** A forward as it is saved: the text the tower's code forwarded, from which the slips are read again at the load, and the stamp's two fields (the event and its sender). */
-export interface SavedForward { fwd: string; from: string; to: string[]; text: string; at: number }
-/** One life of a car: its key in the book (`<file name>` or `<file name>#<n>`), the car file, its notice record, and the forward its slip came in. */
-export interface SavedLife { project: string; key: string; file: CarFile; notice?: NoticeRecord; sent: SavedForward }
-export interface SavedBook { v: 1; savedAt: string; forwards: SavedForward[]; trains: TrainRecord[]; cars: SavedLife[] }
+/** A forward as it is saved: the text the tower's code forwarded, the stamp's two fields (the event and the session that sent it to the tower), the sessions it went to, and the workspace whose tower identity sent it. */
+export interface SavedForward { fwd: string; from: string; to: string[]; text: string; at: number; via?: string }
+/** One life of a car: its key in the book (`<file name>` or `<file name>#<n>`), its car file and its notice record. */
+export interface SavedLife { project: string; key: string; file: CarFile; notice?: NoticeRecord }
+export interface SavedBook { v: 2; savedAt: string; forwards: SavedForward[]; cars: SavedLife[] }
 /** What the load found: the content under a matching seal, or why the file is refused; neither when there is no file. */
 export interface Loaded { book?: unknown; refused?: string }
-export interface BookStore { load(): Loaded; save(book: SavedBook): void }
+export interface BookStore { load(): Loaded; save(book: SavedBook): void; /** The most bytes the file may hold, read and written. */ readonly maxBytes: number }
 
-const FOLDER = "carbook", MAX_BYTES = 32 * 1024 * 1024, LABEL = "sb-carbook v1\n", KEY_RE = /^[0-9a-f]{64}$/;
+/** The cap of the copy: the save keeps the newest records under it (carkeep.ts `savedOf`) and the load refuses a file over it. */
+export const MAX_BOOK_BYTES = 16 * 1024 * 1024;
+const FOLDER = "carbook", LABEL = "sb-carbook v2\n", KEY_RE = /^[0-9a-f]{64}$/, KEY_BYTES = 128;
 export const bookPath = (dir: string) => join(dir, FOLDER, "book.json");
 export const keyPath = (dir: string) => join(dir, FOLDER, "seal.key");
 const macOf = (key: string, text: string) => createHmac("sha256", key).update(LABEL).update(text).digest("hex");
 const codeOf = (error: unknown) => String((error as { code?: unknown }).code ?? (error as Error).message).slice(0, 80);
 
-/** The key, when the file is a plain file (no link) that holds one; undefined otherwise. */
+/** At most `max` bytes of a plain file (no link followed), or `over` when it holds more; undefined when there is none. Throws what the open or read throws. */
+function readBounded(path: string, max: number): Buffer | "over" | "not a file" | undefined {
+	let fd: number;
+	try { fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)); } catch (error) { if ((error as { code?: unknown }).code === "ENOENT") return undefined; throw error; }
+	try {
+		const st = fstatSync(fd);
+		if (!st.isFile()) return "not a file";
+		if (st.size > max) return "over";
+		const buf = Buffer.alloc(max + 1);
+		let got = 0, n: number;
+		while (got <= max && (n = readSync(fd, buf, got, max + 1 - got, null)) > 0) got += n;
+		return got > max ? "over" : buf.subarray(0, got);
+	} finally { closeSync(fd); }
+}
+/** The key, when its file is a plain file of at most `KEY_BYTES` that holds one; undefined otherwise. */
 function readKey(dir: string): string | undefined {
 	try {
-		if (!lstatSync(keyPath(dir)).isFile()) return undefined;
-		const key = readFileSync(keyPath(dir), "utf8").trim();
+		const got = readBounded(keyPath(dir), KEY_BYTES);
+		if (!Buffer.isBuffer(got)) return undefined;
+		const key = got.toString("utf8").trim();
 		return KEY_RE.test(key) ? key : undefined;
 	} catch { return undefined; }
 }
 
-/** The store of the server whose folder is `dir`. `load` never throws; `save` throws when the file cannot be written (the book logs it and keeps its memory). */
-export function carStore(dir: string): BookStore {
+/** The store of the server whose folder is `dir`. `load` never throws; `save` throws when the copy would be over the cap or cannot be written (the book logs it and keeps its memory). */
+export function carStore(dir: string, maxBytes = MAX_BOOK_BYTES): BookStore {
 	return {
+		maxBytes,
 		load(): Loaded {
-			const path = bookPath(dir);
-			let size: number;
-			try {
-				const st = lstatSync(path);
-				if (!st.isFile()) return { refused: "it is not a plain file" };
-				size = st.size;
-			} catch (error) { return (error as { code?: unknown }).code === "ENOENT" ? {} : { refused: `it cannot be read (${codeOf(error)})` }; }
-			if (size > MAX_BYTES) return { refused: `it holds ${size} bytes, more than ${MAX_BYTES}` };
+			let got: ReturnType<typeof readBounded>;
+			try { got = readBounded(bookPath(dir), maxBytes); } catch (error) { return { refused: `it cannot be read (${codeOf(error)})` }; }
+			if (got === undefined) return {};
+			if (got === "not a file") return { refused: "it is not a plain file" };
+			if (got === "over") return { refused: `it holds more than ${maxBytes} bytes` };
 			let outer: unknown;
-			try { outer = JSON.parse(readFileSync(path, "utf8")); } catch (error) { return { refused: error instanceof SyntaxError ? "it is not JSON (corrupt)" : `it cannot be read (${codeOf(error)})` }; }
-			if (!isObject(outer) || outer.v !== 1 || typeof outer.mac !== "string" || typeof outer.book !== "string") return { refused: "it is not a saved car book of this version (corrupt)" };
+			try { outer = JSON.parse(got.toString("utf8")); } catch { return { refused: "it is not JSON (corrupt)" }; }
+			if (!isObject(outer) || outer.v !== 2 || typeof outer.mac !== "string" || typeof outer.book !== "string") return { refused: "it is not a saved car book of this version (corrupt)" };
 			const key = readKey(dir);
 			if (!key) return { refused: "it has no seal key beside it" };
 			const want = macOf(key, outer.book);
-			if (!KEY_RE.test(outer.mac) || !timingSafeEqual(Buffer.from(outer.mac), Buffer.from(want))) return { refused: "its seal does not match its content (something other than this server wrote it)" };
+			if (!KEY_RE.test(outer.mac) || !timingSafeEqual(Buffer.from(outer.mac), Buffer.from(want))) return { refused: "its seal does not match its content (it was cut short or changed by something other than this server)" };
 			try { return { book: JSON.parse(outer.book) }; } catch { return { refused: "its sealed content is not JSON (corrupt)" }; }
 		},
 		save(book: SavedBook): void {
 			let key = readKey(dir);
+			const text = JSON.stringify(book), sealed = (k: string) => `${JSON.stringify({ v: 2, mac: macOf(k, text), book: text })}\n`, size = Buffer.byteLength(sealed(key ?? "0".repeat(64)));
+			// Never a copy the next start would refuse: the caller keeps under the cap (`savedOf`), and this is the last word.
+			if (size > maxBytes) throw new Error(`sb: the saved car book would be ${size} bytes, more than ${maxBytes}; the copy before it is kept`);
 			if (!key) {
 				key = randomBytes(32).toString("hex");
 				writePrivate(keyPath(dir), `${key}\n`, dir);
 			}
-			const text = JSON.stringify(book);
-			writePrivate(bookPath(dir), `${JSON.stringify({ v: 1, mac: macOf(key, text), book: text })}\n`, dir);
+			writePrivate(bookPath(dir), sealed(key), dir);
 		},
 	};
 }

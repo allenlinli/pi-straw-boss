@@ -10,7 +10,7 @@ import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { parseSlip, slipLines } from "./train/accept.ts";
 import { hasIntegrationApp } from "./train/appsconfig.ts";
-import { CAR_STATES, type CarState, type CarView, coordinatorWord, forwardsOf, noticeText, type TerminalState, validateStateFields } from "./train/cars.ts";
+import { CAR_STATES, type CarState, type CarView, coordinatorWord, forwardsOf, noticeText, type TerminalState, unconfirmedWord, validateStateFields } from "./train/cars.ts";
 import { isName, isObject, type Json } from "./train/spec.ts";
 import { type Manifest, rowsOfSnapshot, slipBlocks, type TrainGuard } from "./trainguard.ts";
 import type { TrainId } from "./trainrole.ts";
@@ -235,9 +235,10 @@ function lineOf(state: CarState, ticket: string, head: string, fields: Json): st
 async function fromBook(deps: CarToolDeps, ticket: string, fits: (app: string | undefined, head: string | undefined) => boolean) {
 	const train = deps.train();
 	if (!train) throw new Error(`sb: car ${ticket} is not in this train's manifest`);
-	const views = (await deps.client.read(train.project)).filter((v) => v.file.car.tickets.includes(ticket) && v.file.states.some((s) => s.state === "received" && s.train === train.code) && fits(v.file.app, v.file.car.head));
-	const view = oneCar(views, (v) => ({ app: v.file.app, head: v.file.car.head }), ticket, "cars of this train");
-	if (!view) throw new Error(`sb: car ${ticket} is neither in this train's manifest nor among the cars the sb server holds for train ${train.code}`);
+	const all = (await deps.client.read(train.project)).filter((v) => v.file.car.tickets.includes(ticket) && v.file.states.some((s) => s.state === "received" && s.train === train.code) && fits(v.file.app, v.file.car.head));
+	// History a restart of the server took back is no car it holds (todo #189).
+	const view = oneCar(all.filter((v) => !v.unconfirmed), (v) => ({ app: v.file.app, head: v.file.car.head }), ticket, "cars of this train");
+	if (!view) throw new Error(all.length ? unconfirmedWord(ticket) : `sb: car ${ticket} is neither in this train's manifest nor among the cars the sb server holds for train ${train.code}`);
 	const f = view.file;
 	return { app: f.app, head: f.car.head, tickets: f.car.tickets, slip: { fields: { car: f.app, branch: f.car.branch, head: f.car.head, coordinator: f.coordinator } as Record<string, string>, tickets: f.car.tickets } };
 }

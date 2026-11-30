@@ -223,8 +223,8 @@ export function noticeSatisfied(cars: readonly CarView[], tickets: readonly stri
 
 /** The car file and notice of the ticket's current life, or the refusal in words (none, or two changed at the same moment). */
 function currentCar(cars: readonly CarView[], ticket: string, app?: string): CarView | string {
-	const files = cars.filter((c) => c.file.car.tickets.includes(ticket) && (app === undefined || c.file.app === app));
-	if (files.length === 0) return `sb: car ${ticket} has no car file`;
+	const all = cars.filter((c) => c.file.car.tickets.includes(ticket) && (app === undefined || c.file.app === app)), files = all.filter((c) => !c.unconfirmed);
+	if (files.length === 0) return all.length ? unconfirmedWord(ticket) : `sb: car ${ticket} has no car file`;
 	const newest = files.reduce((top, c) => (latest(c.file) > latest(top.file) ? c : top));
 	const tied = files.filter((c) => latest(c.file) === latest(newest.file));
 	if (tied.length > 1) return `sb: car ${ticket} has ${tied.length} car files with the same latest state (heads ${tied.map((c) => c.file.car.head.slice(0, 12)).join(", ")}); one of them must change first`;
@@ -237,12 +237,14 @@ const toldRefusals = (found: CarView, ticket: string, state: CarState): string[]
 	return [`sb: waits for sb to tell ${found.file.coordinator} that car ${ticket} is ${state} (${tried})`];
 };
 
-/** A car file with its notice record: what the server answers for a car (`cars-read`). */
-export interface CarView { file: CarFile; notice?: NoticeRecord }
+/** A car file with its notice record: what the server answers for a car (`cars-read`). `unconfirmed`: history a restart of the sb server took back from its saved copy, on which nothing rests (todo #189). */
+export interface CarView { file: CarFile; notice?: NoticeRecord; unconfirmed?: "restart" }
+/** The word for a car the server shows only as unconfirmed history: a wait, never a missing or a passing state (todo #189, F004). */
+export const unconfirmedWord = (ticket: string) => `sb: car ${ticket} is unconfirmed (restart): the sb server restarted and holds its states as history only, until its integrator sets the car again from the tower's forward the server sends again; wait for that`;
 
-/** The lives of one car (an app and a head) among the views, and the current one: a car sent again after it was returned or dropped has a view for each life (#14), and the life whose state is newest is the one it lives now. */
+/** The lives of one car (an app and a head) among the views, and the current one: a car sent again after it was returned or dropped has a view for each life (#14), and the life whose state is newest is the one it lives now. Unconfirmed history is no life. */
 export const livesOf = (cars: readonly CarView[], app: string, head: string): CarView[] => cars.filter((c) => c.file.app === app && c.file.car.head === head);
-export const currentLife = (cars: readonly CarView[], app: string, head: string): CarView | undefined => livesOf(cars, app, head).reduce<CarView | undefined>((top, c) => (top && latest(top.file) >= latest(c.file) ? top : c), undefined);
+export const currentLife = (cars: readonly CarView[], app: string, head: string): CarView | undefined => livesOf(cars, app, head).filter((c) => !c.unconfirmed).reduce<CarView | undefined>((top, c) => (top && latest(top.file) >= latest(c.file) ? top : c), undefined);
 
 /** The word for a car that is on the base already, at `received` (#15): a car lands once, so it takes no train again, and the integrator returns it with this word. `how` says how sb knows: the head is on the base's remote branch, or the book holds its `landed`. */
 export const landedWord = (ticket: string, head: string, how: string) => `sb: car ${ticket} (${head.slice(0, 12)}) ${how}, so it takes no train again: a car lands once. Return it with this word (train_car returned), which tells its coordinator`;
@@ -250,7 +252,7 @@ export const landedWord = (ticket: string, head: string, how: string) => `sb: ca
 /** The `received` notice of a car (by app and head) is told, and the car was received by the train `train` when given: what the integrator's `train` todo waits for (§5.5, §7.4). Empty when it holds. */
 export function receivedTold(cars: readonly CarView[], car: { app: string; head: string; ticket: string }): string[] {
 	const found = currentLife(cars, car.app, car.head);
-	if (!found) return [`sb: car ${car.ticket} was never received: set it received with train_car first`];
+	if (!found) return [livesOf(cars, car.app, car.head).length ? unconfirmedWord(car.ticket) : `sb: car ${car.ticket} was never received: set it received with train_car first`];
 	const entry = found.file.states.find((s) => s.state === "received");
 	if (!entry) return [`sb: car ${car.ticket} is not received (${found.file.states.at(-1)?.state ?? "no state"}): set it received with train_car first`];
 	return toldRefusals(found, car.ticket, "received");

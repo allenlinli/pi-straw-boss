@@ -32,6 +32,7 @@ export const WHY = {
 	lost: "the sb server restarted and holds neither the car nor its notice",
 	ended: "its integrator's session ends while the notice is not delivered yet (the sb server may still deliver it, and nobody else waits for it)",
 	stale: "the sb server has not delivered the notice in a day",
+	unconfirmed: "the sb server restarted and has held the car only as unconfirmed history for a day, since nobody set it again",
 } as const;
 /** What the tower is told of an ended car whose notice nobody can confirm. */
 export const handedWord = (wait: Pick<ReturnWait, "state" | "ticket" | "project" | "app" | "coordinator" | "line">, why: string) =>
@@ -69,7 +70,7 @@ export function createReturnWatch(d: ReturnWatchDeps) {
 			if (!views.has(wait.project)) views.set(wait.project, await d.read(wait.project).catch(() => undefined));
 			const cars = views.get(wait.project);
 			if (!cars) continue; // the server does not answer (it may be starting): the wait stays, however long
-			const state = wait.state ?? "returned", lives = livesOf(cars, wait.app, wait.head), life = lives.find((v) => v.file.states.some((s) => s.state === state && s.at === wait.at));
+			const state = wait.state ?? "returned", all = livesOf(cars, wait.app, wait.head), lives = all.filter((v) => !v.unconfirmed), life = lives.find((v) => v.file.states.some((s) => s.state === state && s.at === wait.at));
 			if (life) {
 				// The server holds the state: told (delivered, or the tower was told by the server) ends the wait. While it still sends, the wait goes on, for a day: the server stops sending then, so the tower is handed what it left.
 				if (noticeStatus(life.notice, state).kind !== "pending") drop(wait);
@@ -78,6 +79,8 @@ export function createReturnWatch(d: ReturnWatchDeps) {
 			}
 			// The car is in the book with another state: its coordinator sent the slip again after a restart, and that slip's state is the answer it gets.
 			if (lives.length) { drop(wait); continue; }
+			// The server shows the car only as history a restart took back (todo #189, F004): no state of it is a fact, missing or told, so this car alone waits on, for a day, until its integrator sets it again.
+			if (all.length) { if (now - wait.since > KEEP_MS) await hand(wait, WHY.unconfirmed, now); continue; }
 			// The server holds nothing of the car: it started again and the notice went with its book.
 			await hand(wait, WHY.lost, now);
 		}

@@ -8,7 +8,7 @@ import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/apps
 import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { writePrivate } from "../trainboard.ts";
-import { FORWARD_KEEP_MS, type Life, MAX_FORWARDS, type PendingLanded, restoredOf, savedOf } from "./carkeep.ts";
+import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, type Redelivery, REDELIVER_MS, redeliveredText, restoredOf, savedOf, TRAIN_KEEP_MS, type Unconfirmed } from "./carkeep.ts";
 import type { BookStore, Loaded } from "./carstore.ts";
 
 // The server's book of cars (docs/specs/2026-11-07-train-workers.md §5.5, §24; todo #125 task 5a). Every car state is set here, and every check that rests on a state or a notice asks here. The train's shell runs as the same user as pi and this server: it can
@@ -25,11 +25,10 @@ import type { BookStore, Loaded } from "./carstore.ts";
 //     received once that car's train is gone, or put those words in the notice of a car the tower forwarded to the integrator it registered as.
 //   - A per-session secret that `register` hands the pi process, once. It is defense in depth, not proof: a registration is not replaced while its process lives, the start time of the process is required, and nothing above depends on it.
 // The car files and notice records under the trainboard are a display journal for the yard (they are written here, never read here): a train can write there. The book's own saved copy (todo #189, carstore.ts) is another file, in the server's
-// own folder, sealed under a key of the server's, and read only at the start. The seal is defense in depth, not proof (a process of the same user can read the key, as it can this process's memory), so the start takes nothing on the file's word:
-// each record is checked again as it was checked when it was made (carkeep.ts): a forward's slips are read again from the text the tower's code forwarded, a car must be the slip of the forward it is saved with and its states those its train's
-// open and its integrator allow, and a `landed` comes back only once git finds its commit on the base's remote branch again (`restoreLanded`). What fails is dropped and logged (`cars-restore-dropped`); a file that cannot be read or whose
-// seal does not match is refused whole (`cars-store-refused`), and the book starts empty. A forward the start did not take back is gone, and the integrator's refusal says so (todo #154): for as long as such a forward would have been kept, it
-// names the server's start and the way back, which is the fact again (the coordinator sends the slip, the tower forwards it).
+// own folder, and it keeps the work a restart would lose, never the trust: a process of the same user can write it and read its key, so a start takes nothing from it as a fact (carkeep.ts). Its cars come back as history, `unconfirmed (restart)`,
+// on which nothing rests; its forwards come back as sends: the tower identity sends each again to its integrator (`redeliverTick`), and a send the broker confirms that session took is a forward of this book, from which the integrator sets
+// the car's state again. Train opens do not come back: a train is this book's again when the tower opens it again. A forward the start did not send again is gone, and the integrator's refusal says so (todo #154): for as long as such a
+// forward would have been kept, it names the server's start and the way back, which is the fact again (the coordinator sends the slip, the tower forwards it).
 
 const KEEP_MS = FORWARD_KEEP_MS, MAX_FILES = 256;
 const BASE_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
@@ -112,7 +111,10 @@ export interface BookDeps {
 	onChange?(): void;
 	/** The saved copy of the book (carstore.ts): read when the book is made, written after each change. Left out, the book keeps everything in memory only. */
 	store?: BookStore;
+	/** Sends a saved forward again (`redeliverTick`): `sent` when the broker confirmed the session it is for took it, `skip` for a session it is not sent to (a tower identity), `failed` otherwise. */
+	redeliver?(r: Redelivery): Promise<"sent" | "failed" | "skip">;
 }
+export type { Redelivery } from "./carkeep.ts";
 
 /**
  * A train the tower opened: what the server read from the manifest it was handed (the base and the heads of the cars) and from the tower's checkout (the remote), both before the train's process existed, and the open's own result.
@@ -120,7 +122,7 @@ export interface BookDeps {
  */
 export interface TrainRecord { project: string; code: string; session: string; pane: string; integrator: string; base?: string; heads: string[]; url?: string; /** The remote of each app that is a repository of its own (`appRemotesOf`), read with `url`; absent when `url` would be. */ appUrls?: Record<string, string | null>; /** The names the checkout's apps.json listed at that open (R0802D-F001). */ apps?: string[]; at: string }
 /** A forward the tower's code stamped (runtools.ts): the event it came in, the session that sent it there, the sessions it went to, and the slips it carries as the server read them. */
-export interface ForwardRecord { fwd: string; from: string; to: string[]; slips: SlipFacts[]; /** The text the slips were read from: what the saved copy keeps, so a start reads them again. */ text: string; at: number }
+export interface ForwardRecord { fwd: string; from: string; to: string[]; slips: SlipFacts[]; /** The text the slips were read from: what the saved copy keeps, so a start reads them again. */ text: string; at: number; /** The workspace whose tower identity sent it: a start sends it again from there. */ via?: string }
 interface Registration { session: string; pid: number; started: string; pane: string; at: number }
 
 /** What a caller says of a car. For the integrator only the head (and the project) count: the rest is read from the forward, and a claim that differs from it is refused. */
@@ -128,10 +130,10 @@ export interface CarRef { project?: string; app?: string; head: string; tickets?
 export interface SetRequest { secret: unknown; state: CarState; car: CarRef; fields?: Record<string, unknown> }
 /** `notice` is the line the coordinator is sent for the state: the integrator's wait for a `returned` notice hands it to the tower when this server's book is gone before it was delivered (#13). */
 export interface SetResult { state: CarState; at: string; file: string; coordinator: string; notice?: string; /** Set on a `received` the server could not check against the base (the remote of the checkout was not read): why. */ unchecked?: string }
-/** One life of a car: its file, its notice record, and the forward its slip came in (what the saved copy checks it against at a start). */
+/** One life of a car: its file, its notice record, and the forward its slip came in (the saved copy keeps it, and a start sends it again while the car has not ended). */
 interface Held { file: CarFile; notice?: NoticeRecord; sent: ForwardRecord }
-/** What the start took back from the saved copy (todo #189): none (`memory`: the book has no store), no copy (`none`), a copy refused whole, or one restored, with the number of its forwards that did not hold. */
-type Kept = { kind: "memory" } | { kind: "none" } | { kind: "refused"; reason: string } | { kind: "restored"; forwardsDropped: number };
+/** What the start took back from the saved copy (todo #189): none (`memory`: the book has no store), no copy (`none`), a copy refused whole, or one taken back as work. */
+type Kept = { kind: "memory" } | { kind: "none" } | { kind: "refused"; reason: string } | { kind: "restored" };
 /** The check at `received` run before the queue (`precheck`): for which car, and why it was not checked when it could not be. */
 interface Checked { head: string; app: string; unchecked?: string }
 
@@ -270,12 +272,15 @@ export class CarBook {
 	private readonly since: number;
 	/** What the start took back from the saved copy (todo #189): the restart word of a refusal tells it. */
 	private kept: Kept = { kind: "memory" };
-	/** The saved `landed` states that wait for git (`restoreLanded`), by `<project>\0<key>`: a set of the same head waits for them, and a save keeps them. */
-	private readonly landing = new Map<string, PendingLanded>();
+	/** The cars a start took back as history, by `<project>\0<key>`: shown `unconfirmed (restart)` until the integrator sets the car again, granting nothing. */
+	private readonly unconfirmed = new Map<string, Unconfirmed>();
+	/** The saved forwards a start sends again, until a send is confirmed or `until` passes. */
+	private redeliveries: (Redelivery & { until: number })[] = [];
+	private redelivering = false;
 	private saveQueued = false;
 	/** The last failure to write the saved copy, logged once until a write succeeds. */
 	private writeFailed: string | undefined;
-	/** Settles once the start has taken back what it takes from the saved copy, the `landed` states checked through git included. */
+	/** Settles once the start has taken back what it takes from the saved copy. */
 	readonly restored: Promise<void>;
 
 	constructor(deps: BookDeps) { this.d = deps; this.since = deps.startedAt ?? deps.now(); this.restored = this.restore(); }
@@ -291,9 +296,9 @@ export class CarBook {
 		} catch (error) { this.d.log?.("cars-journal", { error: (error as Error).message.slice(0, 200) }); }
 	}
 
-	// ---- the saved copy (todo #189): carstore.ts writes and reads the file, carkeep.ts says what is saved and checks what is taken back
+	// ---- the saved copy (todo #189): carstore.ts writes and reads the file, carkeep.ts says what is saved and what a start makes of it. The disk keeps the work, never the trust.
 
-	/** Takes back, at once, what of the saved copy holds when it is checked again; its `landed` states then wait for git (`restoreLanded`). Never throws: a copy that fails is logged, and the book starts empty. */
+	/** Takes back what the saved copy holds, as work: its cars as history (`unconfirmed`), its forwards as sends to make again (`redeliverTick`). Never throws: a copy that fails is logged, and the book starts empty. */
 	private restore(): Promise<void> {
 		const store = this.d.store;
 		if (!store) return Promise.resolve();
@@ -306,75 +311,59 @@ export class CarBook {
 		try { loaded = store.load(); } catch (error) { return refuse(`it cannot be read (${(error as Error).message})`); }
 		if (loaded.refused !== undefined) return refuse(loaded.refused);
 		if (loaded.book === undefined) { this.kept = { kind: "none" }; return Promise.resolve(); }
-		try { got = restoredOf(loaded.book, { now: this.d.now(), exists: (path) => this.d.exists(path), url: safeUrl }); } catch (error) { return refuse(`its content cannot be read (${(error as Error).message})`); }
+		try { got = restoredOf(loaded.book, this.d.now()); } catch (error) { return refuse(`its content cannot be read (${(error as Error).message})`); }
 		if ("refused" in got) return refuse(got.refused);
 		for (const d of got.dropped) this.d.log?.("cars-restore-dropped", { what: d.what.slice(0, 120), why: d.why.slice(0, 300) });
-		this.forwards = got.forwards;
-		// In the order they were opened: the first remote and kind of an app are the first train's (`addTrain`).
-		for (const t of [...got.trains].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))) this.addTrain(t);
-		for (const life of got.lives) {
-			const forProject = this.cars.get(life.project) ?? new Map<string, Held>(), held: Held = { file: life.file, ...(life.notice ? { notice: life.notice } : {}), sent: life.sent };
-			forProject.set(life.key, held);
-			this.cars.set(life.project, forProject);
-			// The journal shows a life the checks cut as the book holds it.
-			if (life.truncated) this.writeCar(life.project, life.key, held);
-		}
-		this.kept = { kind: "restored", forwardsDropped: got.dropped.filter((d) => d.forward).length };
-		this.d.log?.("cars-store-restored", { forwards: got.forwards.length, trains: got.trains.length, cars: got.lives.length, landed: got.landed.length, dropped: got.dropped.length });
+		for (const life of got.lives) this.unconfirmed.set(`${life.project}\0${life.key}`, life);
+		const until = this.d.now() + REDELIVER_MS;
+		this.redeliveries = got.redeliveries.map((r) => ({ ...r, until }));
+		this.kept = { kind: "restored" };
+		this.d.log?.("cars-store-restored", { cars: got.lives.length, redeliveries: got.redeliveries.length, dropped: got.dropped.length });
 		// The copy is written again at once, without what was dropped or has aged out.
 		this.dirty();
-		if (!got.landed.length) return Promise.resolve();
-		for (const p of got.landed) this.landing.set(`${p.project}\0${p.key}`, p);
-		return this.restoreLanded(got.landed).catch((error: Error) => { for (const p of [...this.landing.values()]) this.dropLanded(p, `the check failed: ${error.message}`); });
+		return Promise.resolve();
 	}
 	/**
-	 * The saved `landed` states, checked through git as a train's `landed` is (`landedWhere`, `withBase`), with one fetch for each remote and base: each goes back into its life when git finds its commit on the base's remote branch, and is dropped,
-	 * logged, when it does not or cannot tell. A train that is still at its land step sets `landed` again after a drop, and that set is checked as any.
+	 * One pass over the saved forwards a start sends again (F001): each goes from the tower identity of the workspace that forwarded it (`via`) to the session it went to, stamped as the forward was and with what happened above its text. A send the
+	 * broker confirms that very session took is a forward the book holds from then on (`noteForward`); one to a session the server's towers own is skipped; one that fails is tried again at the next pass, until an hour after the start. Never throws.
 	 */
-	private async restoreLanded(list: readonly PendingLanded[]): Promise<void> {
-		const groups = new Map<string, { project: string; url: string; base: string; remote: string; items: PendingLanded[] }>();
-		for (const p of list) {
-			const record = this.trainOf(p.project, p.code);
-			if (!record) { this.dropLanded(p, `the book holds no open of train ${p.code}`); continue; }
-			let where: { url: string; base: string; remote: string };
-			try { where = this.landedWhere(p.project, record, p.label, p.app); } catch (error) { this.dropLanded(p, (error as Error).message); continue; }
-			const key = `${p.project}\n${where.url}\n${where.base}`, group = groups.get(key) ?? { project: p.project, ...where, items: [] };
-			group.items.push(p);
-			groups.set(key, group);
-		}
-		// One remote at a time: a start that holds cars of many projects makes no burst of fetches.
-		for (const g of groups.values()) {
-			let on: Map<PendingLanded, boolean>;
-			try {
-				on = await this.withBase({ project: g.project, url: g.url, base: g.base, key: "restore", state: "landed", remote: g.remote }, async (git, tip) => {
-					const out = new Map<PendingLanded, boolean>();
-					for (const p of g.items) out.set(p, await git("merge-base", "--is-ancestor", String(p.entry.commit), tip).then(() => true, () => false));
-					return out;
-				});
-			} catch (error) { for (const p of g.items) this.dropLanded(p, `git could not check it: ${(error as Error).message}`); continue; }
-			for (const p of g.items) {
-				if (on.get(p)) this.putLanded(p);
-				else this.dropLanded(p, `sb: landed.commit ${String(p.entry.commit).slice(0, 12)} is not on ${g.base} of ${g.remote}`);
+	async redeliverTick(): Promise<void> {
+		const send = this.d.redeliver;
+		if (!send || this.redelivering || !this.redeliveries.length) return;
+		this.redelivering = true;
+		try {
+			for (const r of [...this.redeliveries]) {
+				const what = { fwd: r.fwd, to: r.to.slice(0, 40) }, done = () => (this.redeliveries = this.redeliveries.filter((x) => x !== r), this.dirty());
+				if (this.d.now() > r.until) { this.d.log?.("cars-redeliver-gave-up", what); done(); continue; }
+				const text = redeliveredText(this.since, r);
+				let sent: "sent" | "failed" | "skip";
+				try { sent = await send({ ...r, text }); } catch { sent = "failed"; }
+				if (sent === "failed") continue;
+				done();
+				if (sent === "sent") { this.noteForward({ fwd: r.fwd, from: r.from, to: [r.to], text, ...(r.via ? { via: r.via } : {}) }); this.d.log?.("cars-redelivered", what); }
 			}
+		} finally { this.redelivering = false; }
+	}
+	/** The history a start took back of the cars of a project this session set first, or of a train's own cars: what a reader sees as `unconfirmed (restart)` while the book holds no life of that car (F004). */
+	private unconfirmedFor(project: string, match: (u: Unconfirmed) => boolean): CarView[] {
+		const live = new Set([...(this.cars.get(project)?.values() ?? [])].map((h) => `${h.file.app}\0${h.file.car.head}`));
+		return [...this.unconfirmed.values()].filter((u) => u.project === project && !live.has(`${u.file.app}\0${u.file.car.head}`) && match(u)).map((u) => ({ file: structuredClone(u.file), ...(u.notice ? { notice: structuredClone(u.notice) } : {}), unconfirmed: "restart" as const }));
+	}
+	/** Lets go of what aged out (F005): cars ended three days ago or changed a week ago, forwards a day old, trains three days after their open that no kept car rode, the history of a start, and old failed checks. */
+	private reclaim(now: number): void {
+		this.forwards = this.forwards.filter((f) => liveForward(f, now));
+		const rode = new Set<string>();
+		for (const [project, lives] of this.cars) {
+			for (const [key, h] of lives) {
+				if (!liveLife(h.file, now)) { lives.delete(key); continue; }
+				const r = h.file.states.find((s) => s.state === "received");
+				if (r) rode.add(`${project}/${String(r.train)}`);
+			}
+			if (!lives.size) this.cars.delete(project);
 		}
-	}
-	/** A saved `landed` git found again goes back into its life with its notice record, unless the life is gone or has ended meanwhile. */
-	private putLanded(p: PendingLanded): void {
-		this.landing.delete(`${p.project}\0${p.key}`);
-		const held = this.cars.get(p.project)?.get(p.key);
-		if (!held || endOf(held.file)) return void this.d.log?.("cars-restore-dropped", { what: `landed of car ${p.label} (${p.project}/${p.app})`, why: "the car changed while git checked it" });
-		held.file = { ...held.file, states: [...held.file.states, p.entry] };
-		if (p.notice) (held.notice ??= { v: 1, states: {} }).states.landed = p.notice;
-		this.writeCar(p.project, p.key, held);
-		this.dirty();
-		queueMicrotask(() => this.d.onChange?.());
-	}
-	private dropLanded(p: PendingLanded, why: string): void {
-		if (!this.landing.delete(`${p.project}\0${p.key}`)) return;
-		this.d.log?.("cars-restore-dropped", { what: `landed of car ${p.label} (${p.project}/${p.app})`, why: why.slice(0, 300) });
-		const held = this.cars.get(p.project)?.get(p.key);
-		if (held) this.writeCar(p.project, p.key, held);
-		this.dirty();
+		for (const [key, t] of this.trains) if (now - Date.parse(t.at) >= TRAIN_KEEP_MS && !rode.has(key)) this.trains.delete(key);
+		for (const [key, u] of this.unconfirmed) if (!liveLife(u.file, now, u.endedAt)) this.unconfirmed.delete(key);
+		for (const [key, times] of this.failures) if (times.every((t) => now - t >= FAIL_WINDOW_MS)) this.failures.delete(key);
 	}
 	/** Writes the saved copy once the changes of this turn are made (a microtask): the changes of one turn are one write. */
 	private dirty(): void {
@@ -382,12 +371,17 @@ export class CarBook {
 		this.saveQueued = true;
 		queueMicrotask(() => this.flush());
 	}
-	/** Writes the saved copy now when a change waits for it (the server's leave). A copy that cannot be written is logged; the book goes on in memory. */
+	/** Lets go of what aged out and writes the saved copy now when a change waits for it (the server's leave). A copy that cannot be written is logged once; the book goes on in memory. */
 	flush(): void {
 		if (!this.saveQueued) return;
 		this.saveQueued = false;
+		const now = this.d.now(), store = this.d.store;
+		this.reclaim(now);
+		if (!store) return;
+		const lives: Life[] = [];
+		for (const [project, held] of this.cars) for (const [key, h] of held) lives.push({ project, key, file: h.file, ...(h.notice ? { notice: h.notice } : {}), sent: h.sent });
 		try {
-			this.d.store?.save(savedOf(this.d.now(), this.forwards, [...this.trains.values()], this.lives()));
+			store.save(savedOf(now, { forwards: this.forwards, lives, unconfirmed: [...this.unconfirmed.values()], redeliveries: this.redeliveries }, store.maxBytes));
 			this.writeFailed = undefined;
 		} catch (error) {
 			const message = (error as Error).message.slice(0, 200);
@@ -395,25 +389,14 @@ export class CarBook {
 			this.writeFailed = message;
 		}
 	}
-	/** Every life of the book, with a saved `landed` that waits for git put back: a save while git checks it keeps it. */
-	private lives(): Life[] {
-		const out: Life[] = [];
-		for (const [project, lives] of this.cars) {
-			for (const [key, h] of lives) {
-				const p = this.landing.get(`${project}\0${key}`), notice = p?.notice ? { v: 1 as const, states: { ...h.notice?.states, landed: p.notice } } : h.notice;
-				out.push({ project, key, file: p ? { ...h.file, states: [...h.file.states, p.entry] } : h.file, ...(notice ? { notice } : {}), sent: h.sent });
-			}
-		}
-		return out;
-	}
 
 	// ---- facts the server itself records
 
 	/** A forward the tower's code stamped. Called by the tower tools of the server, never by a session. Only a text that carries slips is kept. */
-	noteForward(f: { fwd: string; from: string; to: string[]; text: string }): void {
+	noteForward(f: { fwd: string; from: string; to: string[]; text: string; via?: string }): void {
 		const slips = slipsInText(f.text);
 		if (!slips.length) return;
-		this.forwards = [...this.forwards.filter((x) => this.d.now() - x.at < KEEP_MS), { fwd: f.fwd, from: f.from, to: f.to.slice(0, 20), slips, text: f.text, at: this.d.now() }].slice(-MAX_FORWARDS);
+		this.forwards = [...this.forwards.filter((x) => this.d.now() - x.at < KEEP_MS), { fwd: f.fwd, from: f.from, to: f.to.slice(0, 20), slips, text: f.text, at: this.d.now(), ...(f.via ? { via: f.via } : {}) }].slice(-MAX_FORWARDS);
 		this.dirty();
 	}
 	/** The newest forward of this head to this session, with the slip it carries. */
@@ -475,13 +458,9 @@ export class CarBook {
 	}
 	/** A train the tower opened. The first note of a code is kept: a repeated open (the opener's ledger answers it) does not change what was read at the first. */
 	noteTrain(t: Omit<TrainRecord, "at">): void {
-		if (this.trains.has(`${t.project}/${t.code}`)) return;
-		this.addTrain({ ...t, heads: [...new Set(t.heads)].slice(0, 64), at: iso(this.d.now()) });
-		this.dirty();
-	}
-	/** A train's record, and the first remote and kind of each app it is the first to name in this book (a start takes them back in the order the trains were opened). */
-	private addTrain(t: TrainRecord): void {
-		this.trains.set(`${t.project}/${t.code}`, t);
+		const key = `${t.project}/${t.code}`;
+		if (this.trains.has(key)) return;
+		this.trains.set(key, { ...t, heads: [...new Set(t.heads)].slice(0, 64), at: iso(this.d.now()) });
 		if (t.url && !this.remotes.has(t.project)) this.remotes.set(t.project, t.url);
 		for (const app of new Set([...(t.apps ?? []), ...Object.keys(t.appUrls ?? {})])) {
 			const k = `${t.project}/${app}`;
@@ -492,15 +471,15 @@ export class CarBook {
 	trainOf(project: string, code: string): TrainRecord | undefined { return this.trains.get(`${project}/${code}`); }
 	/**
 	 * What the refusal of a forward this book does not hold adds while a forward made before the server's start would still be kept (todo #154; live, 0.75.0: a slip forwarded 8 minutes before an install restarted the server could be neither received nor
-	 * returned, and the refusal named no cause). Since todo #189 the start takes back the forwards of the saved copy that hold, so this is said only when it may have lost one: it had no copy, refused it, or dropped a forward of it. The tower's forward
-	 * to this server is the fact, so the way back is that forward again. After `KEEP_MS` no earlier forward would count, and nothing is added.
+	 * returned, and the refusal named no cause). Since todo #189 a start sends the forwards of its saved copy again, so this says that one of this head to this session is on its way, else that the start may have lost one: it had no copy or refused
+	 * it. The tower's forward to this server is the fact, so the way back is that forward again. After `KEEP_MS` no earlier forward would count, and nothing is added.
 	 */
-	private restartWord(): string {
-		const k = this.kept, way = ": ask the car's coordinator to send its slip to the tower again (call_tower why=shared); the tower forwards it again, and then the state is set.";
-		if (this.d.now() - this.since >= KEEP_MS || (k.kind === "restored" && !k.forwardsDropped)) return "";
-		if (k.kind === "memory") return ` The sb server started at ${iso(this.since)} and keeps a tower's forwards in memory only, so a forward made before that is gone with the restart${way}`;
-		const what = k.kind === "refused" ? `could not restore its saved book (${k.reason})` : k.kind === "none" ? "found no saved book of forwards" : `dropped ${k.forwardsDropped} saved forward${k.forwardsDropped === 1 ? "" : "s"} it could not check again (its log names ${k.forwardsDropped === 1 ? "it" : "them"})`;
-		return ` The sb server started at ${iso(this.since)} and ${what}, so a forward made before that may be gone${way}`;
+	private restartWord(head?: string, session?: string): string {
+		const k = this.kept, way = ": ask the car's coordinator to send its slip to the tower again (call_tower why=shared); the tower forwards it again, and then the state is set.", at = iso(this.since);
+		if (head && session && this.redeliveries.some((r) => r.to === session && slipsInText(r.text).some((x) => x.head === head))) return ` The sb server started at ${at} and is sending this session again the tower's forward of this slip it had saved: set the state once that forward arrives; if it does not within the hour, ask the car's coordinator to send its slip to the tower again (call_tower why=shared).`;
+		if (this.d.now() - this.since >= KEEP_MS || k.kind === "restored") return "";
+		if (k.kind === "memory") return ` The sb server started at ${at} and keeps a tower's forwards in memory only, so a forward made before that is gone with the restart${way}`;
+		return ` The sb server started at ${at} and ${k.kind === "refused" ? `could not restore its saved book (${k.reason})` : "found no saved book of forwards"}, so a forward made before that may be gone${way}`;
 	}
 
 	// ---- the registration: defense in depth
@@ -551,7 +530,7 @@ export class CarBook {
 		if (!role) throw refusal(`sb: session ${look.name} is neither a train nor a main (its role is ${look.role ?? "none"})`);
 		if (role === "train" && !look.train) throw refusal(`sb: session ${look.name} is a train with no train token`);
 		// A pane token is Herdr state any process of the user can write: the train is the session this server opened for that code, not the one whose pane says so.
-		if (role === "train" && this.trainOf(look.train!.project, look.train!.code)?.session !== reg.session) throw refusal(`sb: this server did not open train ${look.train!.code} of project ${look.train!.project} for session ${reg.session}`);
+		if (role === "train" && this.trainOf(look.train!.project, look.train!.code)?.session !== reg.session) throw refusal(`sb: this server did not open train ${look.train!.code} of project ${look.train!.project} for session ${reg.session}${this.d.store && this.d.now() - this.since < KEEP_MS ? `. The sb server started at ${iso(this.since)} and takes no train's open back from disk: the server holds the train again once its integrator asks the tower to open it with the same manifest and the tower opens it again (a repeated open reads no remote, so landed cannot be checked for that train)` : ""}`);
 		return { reg, setter: { role, name: look.name, session: reg.session, ...(look.workspace ? { workspace: look.workspace } : {}) }, look, ...(look.train ? { train: look.train } : {}) };
 	}
 
@@ -578,10 +557,11 @@ export class CarBook {
 		const project = req.project, view = (h: Held): CarView => ({ file: structuredClone(h.file), ...(h.notice ? { notice: structuredClone(h.notice) } : {}) });
 		if (setter.role === "train") {
 			if (project !== train!.project) throw refusal(`sb: this train works for project ${train!.project}, not ${project}`);
-			return [...new Set(this.trainOf(project, train!.code)?.heads ?? [])].flatMap((head) => { const life = this.lifeFor(project, head, train!.code); return life ? [view(life[1])] : []; });
+			const heads = [...new Set(this.trainOf(project, train!.code)?.heads ?? [])], code = train!.code;
+			return [...heads.flatMap((head) => { const life = this.lifeFor(project, head, code); return life ? [view(life[1])] : []; }), ...this.unconfirmedFor(project, (u) => heads.includes(u.file.car.head) && u.file.states.some((s) => s.state === "received" && s.train === code))];
 		}
 		const mine = (h: Held) => h.file.states.some((s) => s.by.session === setter.session) || this.forwardOf(h.file.car.head, setter.session) !== undefined;
-		return newestFiles([...(this.cars.get(project)?.values() ?? [])].filter(mine)).map(view);
+		return [...newestFiles([...(this.cars.get(project)?.values() ?? [])].filter(mine)).map(view), ...this.unconfirmedFor(project, (u) => u.file.states[0]?.by.session === setter.session)];
 	}
 	/**
 	 * The life of a car (by its head) a train acts on and reads: the newest one the integrator received for this train, else the life the car lives now. A car that was dropped and then sent again rides another train in a new life (#14),
@@ -637,9 +617,7 @@ export class CarBook {
 	 * (car-forward-F002). Inside the queue the check runs again only when the book changed in between so that the receipt needs it and it was not run.
 	 */
 	set(req: SetRequest): Promise<SetResult> {
-		// A saved `landed` of this head that git checks still (a start, `restoreLanded`) is waited for: the set then meets the car as the check left it.
-		const head = isObject(req.car) ? req.car.head : undefined, wait = [...this.landing.values()].some((p) => p.head === head) ? this.restored : Promise.resolve();
-		const run = wait.then(() => this.precheck(req)).then((checked) => {
+		const run = this.precheck(req).then((checked) => {
 			const next = this.chain.then(() => this.setNow(req, checked));
 			this.chain = next.catch(() => undefined);
 			return next;
@@ -682,7 +660,7 @@ export class CarBook {
 			// The integrator's: the slip arrived as a tower's forward to this session; the car is what that slip says, and the session that sent it to the tower is the coordinator. Nothing of the car comes from the caller.
 			const sent = this.forwardOf(head, setter.session);
 			if (!sent && state !== "received") this.expiredForward(project, head, setter.session, state);
-			if (!sent) throw refusal(`sb: no forward by a tower carries head ${head.slice(0, 12)} to this session: a car slip reaches the integrator only as the tower's tower_send or tower_reply with forward: (the code stamps fwd-from).${this.restartWord()}`);
+			if (!sent) throw refusal(`sb: no forward by a tower carries head ${head.slice(0, 12)} to this session: a car slip reaches the integrator only as the tower's tower_send or tower_reply with forward: (the code stamps fwd-from).${this.restartWord(head, setter.session)}`);
 			const slip = sent.slip;
 			if (slip.over) throw refusal(slip.over);
 			name = carFileName(slip.app, head);
@@ -716,8 +694,8 @@ export class CarBook {
 			}
 			if (state === "received" && !file) unchecked = checked && checked.head === head && checked.app === slip.app ? checked.unchecked : (await this.unlanded(project, slip.app, head, label, look)).unchecked;
 			file ??= emptyCar({ project, app: slip.app, tickets: slip.tickets, branch: slip.branch, head, coordinator: sent.from });
-			// A life rests on the forward that started it: the saved copy is checked against it at a start (carkeep.ts).
-			backing = held?.sent ?? { fwd: sent.fwd, from: sent.from, to: sent.to, slips: sent.slips, text: sent.text, at: sent.at };
+			// The forward that started the life: a start sends it again while the car has not ended (carkeep.ts).
+			backing = held?.sent ?? (({ slip: _slip, ...forward }) => forward)(sent);
 		} else {
 			// A train's claim, limited to its own train: the car is one of the manifest the server was handed at the open, and the integrator received it.
 			const record = this.trainOf(project, train!.code)!;
@@ -750,6 +728,8 @@ export class CarBook {
 			forProject.set(past, before);
 		} else forProject.set(name, stored);
 		this.cars.set(project, forProject);
+		// The car is this book's again: the history a start took back of it is replaced (F001).
+		for (const [key, u] of this.unconfirmed) if (u.project === project && u.file.app === next.app && u.file.car.head === head) this.unconfirmed.delete(key);
 		this.writeCar(project, name, stored);
 		this.dirty();
 		this.d.log?.("cars-set", { project, state, car: label.slice(0, 40) });
@@ -830,13 +810,6 @@ export class CarBook {
 		}
 	}
 	private async checkLanded(project: string, record: TrainRecord, commit: string, label: string, app: string): Promise<void> {
-		const { url, base, remote } = this.landedWhere(project, record, label, app);
-		await this.withBase({ project, url, base, key: record.code, state: "landed", remote }, async (git, tip) => {
-			try { await git("merge-base", "--is-ancestor", commit, tip); } catch { throw refusal(`sb: landed.commit ${commit.slice(0, 12)} is not on ${base} of ${remote}: a car has landed only when its commit is on the base's branch there`); }
-		});
-	}
-	/** Where a `landed` of a car of `app` on this train is checked: the base the manifest named and the remote the open read, the project's or the app's own; a refusal when there is none to check against, or the remote moved. */
-	private landedWhere(project: string, record: TrainRecord, label: string, app: string): { url: string; base: string; remote: string } {
 		const code = record.code, base = record.base;
 		if (!base || !BASE_RE.test(base) || base.includes("..")) throw refusal(`sb: the manifest of train ${code} names no usable base (base: <branch>)`);
 		// The app was a repository of its own when the train opened: its remote is the one read then, and the project's remote is never asked in its place.
@@ -851,7 +824,9 @@ export class CarBook {
 		}
 		const first = this.remotes.get(mine ? `${project}/${app}` : project);
 		if (first !== undefined && first !== url) throw refusal(`sb: the remote of ${of} changed between two opens of this server (${blankUser(first).slice(0, 120)}, then ${blankUser(url).slice(0, 120)}); landed is not checked against a remote that moved`);
-		return { url, base, remote };
+		await this.withBase({ project, url, base, key: code, state: "landed", remote }, async (git, tip) => {
+			try { await git("merge-base", "--is-ancestor", commit, tip); } catch { throw refusal(`sb: landed.commit ${commit.slice(0, 12)} is not on ${base} of ${remote}: a car has landed only when its commit is on the base's branch there`); }
+		});
 	}
 	/**
 	 * A car lands once (#15): `received` is refused for a head that git, run here, finds on the base's branch of the project's remote already. Nothing the book remembers is asked, so it holds after a restart, when the book no longer knows that the car landed, and

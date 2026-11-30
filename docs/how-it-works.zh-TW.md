@@ -1274,16 +1274,16 @@ e2e 和 UAT 在送出車廂單之前，在協調者自己的分支上進行，�
 
 ##### 車廂通知
 
-火車和整合員用 `train_car` 設定每個車廂的狀態（`received`、`returned`、`landed`、`dropped`）；sb server 對每個（車廂、狀態）以 `kind=car_notice` 送給協調者一則 intercom 通知，那一行後面接著協調者的下一步（received：等 landed 通知；returned：重做這個車廂再送新的車廂單；landed：待辦若以車廂併入為目標，就標成完成；若承諾部署，則另行驗證部署結果；後面給塔台的 `blocked` 也帶著同一行；0.92.0，[規格](specs/2026-11-26-just-in-time-prompts.md)），在 30 秒、2 分鐘和 5 分鐘重試，記錄 `deliveredAt`，而協調者不在時，送給塔台一則 `blocked` 並記錄 `escalatedAt`。火車在每則 landed 通知都已送達或升級之前，不能通過 `land`。火車還在執行時，由它設定自己車廂的結果；火車不在了之後，整合員可以對它為那列火車收下的車廂設定 `returned`、`dropped` 或 `landed`。整合員自己結束的車廂，不論是在接收時或在火車之後，都沒有火車的步驟在等它的通知：整合員自己的 session 會等，而 sb server 若在通知送達之前重啟，它就帶著通知內容以 `blocked` 呼叫塔台。server 把塔台的轉發、車廂的狀態與通知，以及它開過的火車，存成自己資料夾裡一份加封的副本；重啟後，每筆紀錄要再通過一次檢查才收回，所以整合員和火車不必重送車廂單就能接著做（0.128.0）。門為某張車廂單列出整合員的回答仍只留在記憶體裡，重啟後就沒有了。
+火車和整合員用 `train_car` 設定每個車廂的狀態（`received`、`returned`、`landed`、`dropped`）；sb server 對每個（車廂、狀態）以 `kind=car_notice` 送給協調者一則 intercom 通知，那一行後面接著協調者的下一步（received：等 landed 通知；returned：重做這個車廂再送新的車廂單；landed：待辦若以車廂併入為目標，就標成完成；若承諾部署，則另行驗證部署結果；後面給塔台的 `blocked` 也帶著同一行；0.92.0，[規格](specs/2026-11-26-just-in-time-prompts.md)），在 30 秒、2 分鐘和 5 分鐘重試，記錄 `deliveredAt`，而協調者不在時，送給塔台一則 `blocked` 並記錄 `escalatedAt`。火車在每則 landed 通知都已送達或升級之前，不能通過 `land`。火車還在執行時，由它設定自己車廂的結果；火車不在了之後，整合員可以對它為那列火車收下的車廂設定 `returned`、`dropped` 或 `landed`。整合員自己結束的車廂，不論是在接收時或在火車之後，都沒有火車的步驟在等它的通知：整合員自己的 session 會等，而 sb server 若在通知送達之前重啟，它就帶著通知內容以 `blocked` 呼叫塔台。server 在自己的資料夾裡存一份塔台轉發與車廂狀態的副本，重啟時只把它當成工作收回，從不當成事實（0.128.0）：server 把每筆存下的轉發再送一次給它的整合員，整合員再依它重新設定車廂狀態，所以協調者不必重送車廂單。門為某張車廂單列出整合員的回答，以及 server 開過哪些火車，仍只留在記憶體裡，重啟後就沒有了。
 
 <details>
 <summary>細節</summary>
 
-從 0.75.1 起，拒絕訊息會說明這一點：在 server 啟動後的 24 小時內，若這次啟動可能弄丟了轉發（沒找到存檔副本、拒收了它，或丟掉了其中某筆轉發），整合員的 `train_car` 拒絕訊息 `no forward by a tower carries head ...` 會寫出啟動時間與補救方式（協調者把車廂單再送給塔台一次，塔台再轉發一次），而車廂單在啟動之前就進來的塔台 run，會被告知再問一次門。整合員收下的車廂，若 server 已不再持有它的轉發（轉發保留 24 小時，且只留最新的 512 筆），會被拒絕並說明轉發已過期，補救方式相同。
+從 0.75.1 起，拒絕訊息會說明這一點：在 server 啟動後的 24 小時內，整合員的 `train_car` 拒絕訊息 `no forward by a tower carries head ...` 在這次啟動可能弄丟了那筆轉發時（沒找到存檔副本，或拒收了它），會寫出啟動時間與補救方式（協調者把車廂單再送給塔台一次，塔台再轉發一次），若 server 正把那筆轉發再送給這個 session，則改說這件事；而車廂單在啟動之前就進來的塔台 run，會被告知再問一次門。整合員收下的車廂，若 server 已不再持有它的轉發（轉發保留 24 小時，且只留最新的 512 筆），會被拒絕並說明轉發已過期，補救方式相同。
 
-存檔副本是 server 資料夾裡的 `carbook/book.json`（資料夾權限 700、檔案 600，每次變更後以改名整份寫入），用旁邊 `carbook/seal.key` 裡的金鑰做 HMAC-SHA-256 加封。它只存還有效的紀錄：轉發存它有效的 24 小時，車廂存到結束後一天或最後一個狀態後一週，火車存到開啟後三天，或存到沒有存下的車廂搭過它為止。註冊不存；session 會自己重新註冊。啟動時，讀不了、不是這個版本，或封印對不上的檔案，整份拒收：log 會說原因（`cars-store-refused`），車廂簿從空的開始。封印不能證明檔案是 server 寫的，因為同一個使用者的程序讀得到金鑰，所以啟動時每筆紀錄都照它當初建立時的檢查再查一次，沒通過的就丟掉並寫進 log（`cars-restore-dropped`）。轉發的車廂單，從塔台程式碼轉發的那段文字重新讀出。火車的 remote 必須仍是 server 會去抓取的 remote；不是的話就丟掉，那列火車的 `landed` 也會像重複開啟之後一樣被拒絕。車廂必須就是帶它進來的那筆轉發裡的車廂單，協調者必須是那張車廂單的寄件者，第一個狀態必須是整合員在轉發送達之後設的，之後每個狀態都必須是它那列火車的開啟或它的整合員允許的；`dropped` 指名的證據檔必須仍然存在。存下的 `landed`，要等 git 再次在 base 的 remote 分支上找到它的 commit 才收回（每個 remote 與 base 抓取一次）。對那節車廂的設定會等這次檢查，git 找不到的 `landed` 會被丟掉，所以還停在 land 步驟的火車會再設一次。
+存檔副本是 server 資料夾裡的 `carbook/book.json`（資料夾權限 700、檔案 600，每次變更後以改名整份寫入，最多 16 MiB，只留放得下的最新紀錄），用旁邊 `carbook/seal.key` 裡的金鑰做 HMAC-SHA-256 加封。同一個使用者的程序寫得了副本、也讀得到金鑰，所以封印只用來分辨完整的副本和被截斷或改過的副本：後者、別的版本的副本，或超過上限的副本，都整份拒收（`cars-store-refused`），車廂簿從空的開始。副本只存工作：轉發存它有效的 24 小時，還沒結束的車廂的轉發存到那節車廂不再保留為止，車廂存到結束後三天，或最後一個狀態後一週。啟動時，這些都不當成事實。每筆存下的轉發，只要它的車廂還沒結束，或還沒有車廂，就由當初轉發它的工作區的塔台身分再送一次給它當初送達的 session，蓋上和原本轉發一樣的戳記，並在車廂單上方加一行說明原因；只有 broker 確認正是那個 session 收下的送出，才會成為 server 持有的轉發，server 會試一個小時（`cars-redelivered`、`cars-redeliver-gave-up`）。存下的車廂以歷史的形式回來：`cars-read` 會帶著 `unconfirmed: "restart"` 顯示它，通知都是待送，也不帶任何 `dropped` 或 `landed`，而且沒有任何東西以它為依據。把關的通知檢查和整合員的等待會說這節車廂未確認，並繼續等它；整合員依再送來的轉發重新設定之後，這節車廂才又是 server 的。火車的開啟不存：塔台用同一份清單再開一次之後，火車才又是 server 的；這種重複開啟不讀 remote，所以 server 無法替那列火車檢查 `landed`，它的 land 步驟會等著。解析不了的存檔紀錄會被丟掉並寫進 log（`cars-restore-dropped`）。
 
-對 server 來說，火車不在了，是指它開啟火車的那個 pane 已經不在、或不再帶著那列火車的 token（`sb_role=train` 和它的 `sb_train`，/reload 時會保留，火車的 pi 結束時會清掉），而且它為之開啟火車的那個 session 也已查不到是火車，或它沒有那次開啟的紀錄（火車從沒在這個 server 上開啟，或 server 啟動時沒有把它收回）。broker 暫時查不到的 session（/reload、broker 重新啟動）不會讓火車算作不在；讀不到 Herdr 的 pane 清單時，結束會被拒絕並要求 `try again`。整合員只能結束自己收下、而且還沒結束的車廂；`landed` 需要那次開啟的紀錄，因為 server 會像檢查火車一樣，在那次開啟讀到的 base 的 remote 分支上檢查 commit。一張票指名兩節車廂時（兩個 app，或用新 head 再送一次的車廂），要用 `app` 或 `head` 設定：只給票號會被拒絕，並列出每節車廂的 app 和 head。清單裡沒有某節車廂車廂單的火車（這條規則之前的整合員只用路徑指名車廂單），會在 sb server 為它持有的車廂裡找到那節車廂，也就是整合員為那列火車收下的車廂。
+對 server 來說，火車不在了，是指它開啟火車的那個 pane 已經不在、或不再帶著那列火車的 token（`sb_role=train` 和它的 `sb_train`，/reload 時會保留，火車的 pi 結束時會清掉），而且它為之開啟火車的那個 session 也已查不到是火車，或它沒有那次開啟的紀錄（火車從沒在這個 server 上開啟，或 server 之後重新啟動過）。broker 暫時查不到的 session（/reload、broker 重新啟動）不會讓火車算作不在；讀不到 Herdr 的 pane 清單時，結束會被拒絕並要求 `try again`。整合員只能結束自己收下、而且還沒結束的車廂；`landed` 需要那次開啟的紀錄，因為 server 會像檢查火車一樣，在那次開啟讀到的 base 的 remote 分支上檢查 commit。一張票指名兩節車廂時（兩個 app，或用新 head 再送一次的車廂），要用 `app` 或 `head` 設定：只給票號會被拒絕，並列出每節車廂的 app 和 head。清單裡沒有某節車廂車廂單的火車（這條規則之前的整合員只用路徑指名車廂單），會在 sb server 為它持有的車廂裡找到那節車廂，也就是整合員為那列火車收下的車廂。
 
 整合員的等待放在它自己 pi 行程的記憶體裡（`src/carwait.ts`），不從磁碟讀任何東西。它每 15 秒問一次 server 的帳本，直到它所設定狀態的通知送達或升級。server 已經不再持有那節車廂、通知過了一天仍未送達，或 session 在還等著的時候結束（reload 會保留等待），它就把通知交給塔台；塔台沒有收下時，30 秒後再問一次，最多十次。被強制終止的 pi 行程什麼也交不出去。
 
@@ -1303,7 +1303,7 @@ e2e 和 UAT 在送出車廂單之前，在協調者自己的分支上進行，�
 
 ##### 檔案
 
-帳本（帶有 `index` 的 `trains/<project>/<app>.json`，以及每列火車一個檔案）仍然是模型的。trainboard（`<state>/trainboard/<project>/<code>/board.json` 和 `yard.json`）由擴充衍生；`<state>/trainboard/<project>/cars/` 是伺服器對車廂狀態和通知的 journal，由伺服器寫入，只在重新啟動後為了顯示才讀；車廂簿本身從它自己加封的副本收回，從不從 journal 讀回。車廂的驗收標籤是由程式依它檢查的證據所陳述的（完整證據檔案的種類，或 app 沒有要求時為無要求），而證據無法檢查時，標籤說它是未知的；模型在那裡寫的任何字都不顯示。
+帳本（帶有 `index` 的 `trains/<project>/<app>.json`，以及每列火車一個檔案）仍然是模型的。trainboard（`<state>/trainboard/<project>/<code>/board.json` 和 `yard.json`）由擴充衍生；`<state>/trainboard/<project>/cars/` 是伺服器對車廂狀態和通知的 journal，由伺服器寫入，只在重新啟動後為了顯示才讀；伺服器自己的車廂簿副本是它資料夾裡的 `carbook/book.json`，journal 從不讀回車廂簿。車廂的驗收標籤是由程式依它檢查的證據所陳述的（完整證據檔案的種類，或 app 沒有要求時為無要求），而證據無法檢查時，標籤說它是未知的；模型在那裡寫的任何字都不顯示。
 
 <details>
 <summary>細節</summary>
@@ -3343,7 +3343,7 @@ sequenceDiagram
 
 當請求者的 broker 範圍或傳輸與紀錄的不同時，重啟會被拒絕（`serve` 接管獨立 server 同理），而且 `serve` 絕不取代較新套件的 server（所以從較舊套件啟動的 `serve`，在它的 supervisor 每次在 `KeepAlive` 或 `Restart=always` 之下再次啟動它時，每次都以 1 結束，直到套件升級或較新的 server 消失為止）。`stop` 同樣會從另一個範圍或傳輸被拒絕。
 
-只有某個對象請求的重啟（智慧體、`/boss server restart`、`cli.mjs restart`）才計入智慧體受限的每分鐘一次限制；升級或 `serve` 接管不計，而該限制在鎖之下檢查，所以同時兩個請求只得到一次重啟。session 以磁碟上緊鄰它將啟動的 `cli.mjs` 的套件版本，而不是它載入的程式碼，來判斷升級，並把新 server 不比舊 server 新的升級視為失敗（說一次），而不是每次查看都再問一次；只有在 server 的版本或套件的版本改變時才會再問，絕不隨時間流逝而問，所以過期的 `dist/` 不會讓 server 每分鐘重啟一次。火車在跑時（它的看板是存活的，且寫它的就是它 session 的程序）的重啟會被擋下：0.128.0 起，server 的車廂簿和它開了哪列火車都存在副本裡；在那之前，這樣的重啟會兩者都失去，火車的 land 步驟隨後會被拒絕。`cli.mjs restart`、`boss_server restart`、塔台執行的重啟，以及 `cli.mjs up` 的升級或桌面開關重啟，都會被拒絕並指名那些火車，帶 `--reason` 的 `--force` 照樣進行，老闆的 `/boss server restart`（確認會指名火車）和 GUI 的 Restart 按鈕（不指名）也一樣；升級則會等待，server 的 log 每次等待說一次（`upgrade-deferred`），等沒有火車在跑時，之後的查看會再問一次。server 開了但還沒寫看板的火車看不到。
+只有某個對象請求的重啟（智慧體、`/boss server restart`、`cli.mjs restart`）才計入智慧體受限的每分鐘一次限制；升級或 `serve` 接管不計，而該限制在鎖之下檢查，所以同時兩個請求只得到一次重啟。session 以磁碟上緊鄰它將啟動的 `cli.mjs` 的套件版本，而不是它載入的程式碼，來判斷升級，並把新 server 不比舊 server 新的升級視為失敗（說一次），而不是每次查看都再問一次；只有在 server 的版本或套件的版本改變時才會再問，絕不隨時間流逝而問，所以過期的 `dist/` 不會讓 server 每分鐘重啟一次。火車在跑時（它的看板是存活的，且寫它的就是它 session 的程序）重啟，會失去 server 開了哪列火車，車廂簿也只以未確認的歷史回來，於是火車的 land 步驟隨後會被拒絕：`cli.mjs restart`、`boss_server restart`、塔台執行的重啟，以及 `cli.mjs up` 的升級或桌面開關重啟，都會被拒絕並指名那些火車，帶 `--reason` 的 `--force` 照樣進行，老闆的 `/boss server restart`（確認會指名火車）和 GUI 的 Restart 按鈕（不指名）也一樣；升級則會等待，server 的 log 每次等待說一次（`upgrade-deferred`），等沒有火車在跑時，之後的查看會再問一次。server 開了但還沒寫看板的火車看不到。
 
 **`cli.mjs`**（`node dist/server/cli.mjs …`，或在 checkout 裡用 `npm run server -- …`，它透過 tsx 執行 `src/server/cli.ts`；在沒有 `dist/` 的 checkout 裡，session 會以 `node src/server/cli.ts` 啟動 server，這需要 Node 22.18 或更新版本）：
 

@@ -103,6 +103,12 @@ export function pathsIn(text: string, cwd: string): string[] {
 	});
 	return [...out];
 }
+/** The folders a task targets: its `metadata.cwd`, and the paths its anchor names, read in that folder (else the main's). Here, not in topicgate.ts, so the server reaches it (fork.ts) without pi's packages. */
+export function taskTargets(t: Record<string, unknown>, cwd: string): string[] {
+	const meta = typeof t.metadata === "object" && t.metadata !== null && !Array.isArray(t.metadata) ? (t.metadata as Record<string, unknown>) : {};
+	const at = typeof meta.cwd === "string" && meta.cwd ? resolve(cwd, expand(meta.cwd)) : undefined;
+	return [...new Set([...(typeof t.anchor === "string" ? pathsIn(t.anchor, at ?? cwd) : []), ...(at ? [at] : [])])];
+}
 
 /**
  * The topic of a main that has none (the migration, and a main promoted without one): its name (else `main of <tab>`), a scope that says sb derived it, and the repositories of its folder and of the paths its open

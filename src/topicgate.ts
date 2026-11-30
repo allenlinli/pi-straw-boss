@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { lex } from "./procs/guard.ts";
-import { type Topic, pathsIn, placeOf, repoAt, targetName, topicCovers, topicsDir, topicView } from "./topic.ts";
+import { type Topic, placeOf, repoAt, targetName, taskTargets, topicCovers, topicsDir, topicView } from "./topic.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
@@ -102,11 +102,6 @@ export function createTargets(command: string, cwd: string, depth = 0): Created[
 	return out;
 }
 
-/** The folders a task targets: its `metadata.cwd`, and the paths its anchor names, read in that folder (else the main's). */
-export function taskTargets(t: Json, cwd: string): string[] {
-	const meta = isObject(t.metadata) ? t.metadata : {}, at = typeof meta.cwd === "string" && meta.cwd ? resolve(cwd, expand(meta.cwd)) : undefined;
-	return [...new Set([...(typeof t.anchor === "string" ? pathsIn(t.anchor, at ?? cwd) : []), ...(at ? [at] : [])])];
-}
 const overrideOf = (t: Json) => (isObject(t.metadata) && typeof t.metadata.topicOverride === "string" ? t.metadata.topicOverride : undefined);
 /** An update applied to the task it changes, as the todo tools apply it: a new anchor replaces the old, and `metadata` merges key by key, a null dropping its key. */
 function updated(old: Json | undefined, params: Json): Json {

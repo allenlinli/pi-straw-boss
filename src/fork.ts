@@ -2,8 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { join } from "node:path";
 import { clean, safeSession } from "./board.ts";
 import type { Pane } from "./herdr.ts";
-import { checkTopic, entryName, repoAt, type Topic, type TopicInput, topicCovers, withTopicLock } from "./topic.ts";
-import { taskTargets } from "./topicgate.ts";
+import { checkTopic, entryName, repoAt, taskTargets, type Topic, type TopicInput, topicCovers, withTopicLock } from "./topic.ts";
 
 // A fork (docs/specs/2026-11-30-boss-fork.md): a main moves named todos to a session id sb reserves, the tower opens the main under that id with the topic it records, and that main imports them. Its record is
 // `<state>/forks/<target session id>.json`, read by the source, the opener and the target; every write takes the record's lock and never moves its step back. No pi imports: the sb server's opener reads it too.

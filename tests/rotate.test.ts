@@ -292,3 +292,28 @@ test("F001: a rotation entry for another tab proves nothing", async () => {
 	assert.equal(rotationOf({ rotation: r }, { reason: "new", previousSessionFile: "/f" }, { paneId: "wA:p1", tabId: "wA:t1" }, 1000), r);
 	assert.equal(rotationOf({ rotation: r }, { reason: "new", previousSessionFile: "/f" }, { paneId: "wA:p1", tabId: "wA:t2" }, 1000), undefined);
 });
+
+test("F002: the command runs every refusal again right before newSession: a handover completed after the schedule, and a handoff file deleted meanwhile, stop it", async (t) => {
+	const cases: [string, (m: Agent, handoff: string) => Promise<void>, RegExp][] = [
+		["a handover completed", async (m, handoff) => {
+			world.autoMains();
+			await m.tool("boss_handover", { handoff, reason: "a tab of its own after all" });
+			await world.quiet();
+		}, /handed over/],
+		["the handoff file deleted", async (_m, handoff) => rmSync(handoff), /does not exist/],
+	];
+	for (const [what, arrange, why] of cases) await t.test(what, async () => {
+		const { m, handoff, runtime } = await main();
+		await m.tool("boss_rotate", { handoff, reason: "rotate" });
+		await arrange(m, handoff);
+		const [command, token] = String(m.userSent.at(-1)!.content).slice(1).split(" ");
+		await m.commands.get(command!)!.handler(token!, ctxOf(m));
+		await world.quiet();
+		assert.deepEqual(runtime.calls, [], "pi was never asked for a new session");
+		assert.equal(m.stopped, false);
+		assert.match(told(m).at(-1)!.content, /did not happen/);
+		assert.match(told(m).at(-1)!.content, why);
+		await world.stopAll();
+		world = new World();
+	});
+});

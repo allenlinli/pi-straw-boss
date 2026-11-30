@@ -70,12 +70,28 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 			...(steps.length ? [`open train step ${steps.map((t) => `#${t.id}`).join(", ")}: finish or return it first`] : []),
 		];
 	};
-	const refuseCaller = () => {
-		if (s.remoteOrigin || d.remote()) throw new Error("A teammate's turn cannot rotate this main's session");
-		if (s.isTower || role() === "tower") throw new Error("A tower does not rotate: boss_rotate is a main's");
-		if (role() === "train") throw new Error("A train does not rotate: it ends with its milestone report");
-		if (role() !== "main") throw new Error("Only a tab's main rotates its session; a member has no role to pass on");
-		if (s.openedBy?.startsWith("link:")) throw new Error(`A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) does not rotate: its new session would run outside the device's revoke and signed stop`);
+	const callerRefusal = (): string | undefined => {
+		if (s.remoteOrigin || d.remote()) return "A teammate's turn cannot rotate this main's session";
+		if (s.isTower || role() === "tower") return "A tower does not rotate: boss_rotate is a main's";
+		if (role() === "train") return "A train does not rotate: it ends with its milestone report";
+		if (role() !== "main") return "Only a tab's main rotates its session; a member has no role to pass on";
+		if (s.openedBy?.startsWith("link:")) return `A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) does not rotate: its new session would run outside the device's revoke and signed stop`;
+		if (s.closing) return "Not rotated: this session is closing";
+	};
+	const regular = (path: string) => { try { return lstatSync(path).isFile(); } catch { return false; } };
+	/**
+	 * Every refusal in one place (rotate review F002): what runs (its one await comes first), then the caller, the handover state, the handoff file, and the tickets not yet shown, all read after that await. The tool runs it, and
+	 * the command again right before newSession, so nothing that changed in between (a handover, a deleted handoff, a monitor) is missed.
+	 */
+	const refusal = async (ctx: Ctx | undefined, handoff: string): Promise<string | undefined> => {
+		const blocking = await blockers(ctx), caller = callerRefusal();
+		if (caller) return caller;
+		if (s.saved.successor?.main) return `Not rotated: this main handed over to session ${s.saved.successor.main} already, and its work is that session's`;
+		if (s.saved.handoverFrom) return `Not rotated: you took over from session ${s.saved.handoverFrom} and have not told it yet: tell it with call_peer (to: caller) first`;
+		if (!regular(handoff)) return `Not rotated: the handoff file ${handoff} does not exist (or is no regular file): write it first`;
+		if (blocking.length) return `Not rotated: ${blocking.join("; ")}. A rotation would retire it: wait for it, or stop it, then call boss_rotate again`;
+		const bound = tickets(), unseen = bound.filter((t) => !shown.has(t));
+		if (unseen.length) return (unseen.forEach((t) => shown.add(t)), `Not rotated: hand off the tickets first.${ticketsLine(bound)} Then call boss_rotate again with the same handoff.`);
 	};
 	/** The old session stays: its model hears why at once, in a message that starts a turn. */
 	const stay = (why: string) => {
@@ -107,10 +123,8 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 	async function run(p: Scheduled, c: CommandCtx) {
 		if (typeof c.newSession !== "function" || typeof c.waitForIdle !== "function") return stay("this pi cannot replace its session from an extension command (ctx.newSession)");
 		await c.waitForIdle();
-		if (role() !== "main" || s.closing) return stay("this session is no longer its tab's main");
-		const blocking = await blockers(c), unseen = tickets().filter((t) => !shown.has(t));
-		if (blocking.length) return stay(blocking.join("; "));
-		if (unseen.length) return (unseen.forEach((t) => shown.add(t)), stay(`tickets were bound since the call.${ticketsLine(unseen)}`));
+		const no = await refusal(c, p.handoff); // after the last await: nothing below awaits before newSession
+		if (no) return stay(no.replace(/^Not rotated: /, ""));
 		// Plain data only from here: pi's teardown ends this session's pi, its context, and its intercom id before `setup` runs.
 		const now = cfg.now(), from = me(), o = { from, ...(s.file ? { file: s.file } : {}), name: pi.getSessionName() || s.ownName || from.slice(0, 8), pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), owed: owedOf(s.branch(), from, now), now };
 		const topic = d.topics.current();
@@ -141,7 +155,8 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 			pi.registerTool({
 				name: "boss_rotate", label: "boss_rotate", description: BOSS_ROTATE_DESCRIPTION, parameters: parameters(),
 				execute: async (_id, { handoff, reason }, _signal, _update, ctx) => {
-					refuseCaller();
+					const caller = callerRefusal();
+					if (caller) throw new Error(caller);
 					const why = reason.replace(/\s+/g, " ").trim(), bound = tickets();
 					if (!why || why.length > 200) throw new Error("reason is required: one line of 1 to 200 characters");
 					if (handoff === undefined) {
@@ -149,16 +164,9 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 						return { content: [{ type: "text" as const, text: `No rotation yet.${ticketsLine(bound)} Write the handoff (the goal, the anchor and its last result, the monitors and loops to recreate, the replies you owe, the user's last words), then call boss_rotate with its path and reason.` }], details: { prepared: true } };
 					}
 					const path = isAbsolute(handoff) ? handoff : resolve((ctx as Ctx)?.cwd ?? process.cwd(), handoff);
-					let regular = false;
-					try { regular = lstatSync(path).isFile(); } catch { /* missing */ }
-					if (!regular) throw new Error(`The handoff file ${path} does not exist (or is no regular file): write it first`);
 					if (underWay) throw new Error("A rotation of this session is under way: wait for it");
-					if (s.saved.successor?.main) throw new Error(`Not rotated: this main handed over to session ${s.saved.successor.main} already, and its work is that session's`);
-					if (s.saved.handoverFrom) throw new Error(`Not rotated: you took over from session ${s.saved.handoverFrom} and have not told it yet: tell it with call_peer (to: caller) first`);
-					const blocking = await blockers(ctx as Ctx);
-					if (blocking.length) throw new Error(`Not rotated: ${blocking.join("; ")}. A rotation would retire it: wait for it, or stop it, then call boss_rotate again`);
-					const unseen = bound.filter((t) => !shown.has(t));
-					if (unseen.length) throw (unseen.forEach((t) => shown.add(t)), new Error(`Not rotated: hand off the tickets first.${ticketsLine(bound)} Then call boss_rotate again with the same handoff.`));
+					const no = await refusal(ctx as Ctx, path);
+					if (no) throw new Error(no);
 					if (typeof pi.sendUserMessage !== "function") throw new Error("This pi cannot run a command for a tool (pi.sendUserMessage), which boss_rotate needs");
 					let todos: ReturnType<typeof writeHandoverTodos>;
 					try { todos = writeHandoverTodos(path, snapshotOfBranch(s.branch())); } catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }

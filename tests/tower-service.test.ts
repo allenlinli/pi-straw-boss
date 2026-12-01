@@ -362,7 +362,7 @@ test("B4R-F008: a server stopped on purpose is told once, by one notice", async 
 	assert.equal((await stop(ctx)).outcome, "stopped");
 	const a = world.agent({ id: "a", name: "docs", pane: "wA:p1", tab: "wA:t1", env: envOf(), deps: { server: server(), guardMs: 0, now: () => clock, autoTower: true } });
 	await a.start();
-	await a.command("promote").catch(() => {});
+	await a.command("").catch(() => {}); // a bare /boss promotes; an unknown word is refused since 0.131.0
 	await ticks(5);
 	assert.equal(a.notices.filter((n) => /stopped on purpose/.test(n.text)).length, 1, JSON.stringify(a.notices));
 });

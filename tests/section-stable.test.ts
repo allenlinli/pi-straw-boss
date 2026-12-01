@@ -191,12 +191,18 @@ test("a reload pins the identical signed text whether compaction kept the steer 
 	assert.equal(await reload(a), 1, "even without the old steer, the section supplies the same text");
 });
 
+// Herdr answers this pi nothing until its run has started, so the run starts before the join. Left free, the fakes' join runs on microtasks, and each `before_agent_start` handler ahead of the
+// briefing's is one more: two such handlers added in 0.132.0 (wrapup.ts, carry.ts) moved the briefing's `begin` past `s.joined` (membership.ts), to a run that starts between the join and its first refresh.
+// That run is another case, as the tower's above: its labels are not known, so it gets a provisional steer that names them "none yet", and a later steer or the first pin replaces it.
 test("a member that joins during its first run is steered once: the first pin reuses that steer, its labels complete", async () => {
 	await main("a", "wA:p1", "wA:t1");
-	const b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1" });
+	const run = world.herdr.runFor("wA:p2"), started = Promise.withResolvers<void>();
+	const b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1", deps: { run: async (args) => (await started.promise, run(args)) } });
 	await b.fire("session_start", { reason: "startup" });
 	b.idle = false;
 	assert.equal((await b.run())["straw-boss"], undefined, "join is still pending");
+	assert.equal(b.tools.has("boss_promote"), false, "the run started before the join");
+	started.resolve();
 	await world.quiet();
 	await b.deliver();
 	await b.fire("agent_settled", { aborted: false });

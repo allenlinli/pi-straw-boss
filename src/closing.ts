@@ -29,10 +29,10 @@ export const afterExit = (pid: number, args: string[]) => {
 export function createClosing({ cfg, s }: Kit, closeout?: () => Promise<unknown>) {
 	return (keepPane: boolean): string | undefined => {
 		if (!s.quit) return "This session has not started yet.";
-		const first = !s.closing;
-		s.closing ??= { keepPane };
+		if (s.closing) return undefined; // a close under way already waits for its close-out and quits once (SR-F001)
+		s.closing = { keepPane };
 		// A main closed for good stops its unfinished subagent runs first (closeout.ts), for 20 s at most; whatever it reached, the close goes on.
-		const out = Promise.race([Promise.resolve().then(() => (first ? closeout?.() : undefined)).catch(() => {}), cfg.sleep(CLOSEOUT_MS)]);
+		const out = Promise.race([Promise.resolve().then(() => closeout?.()).catch(() => {}), cfg.sleep(CLOSEOUT_MS)]);
 		void out.then(() => {
 			const pane = cfg.env.HERDR_PANE_ID, marked = pane ? report(cfg.run, "pane", pane, { sb_closing: "1" }).catch(() => {}) : undefined;
 			return Promise.race([marked, cfg.sleep(MARK_MS)]);

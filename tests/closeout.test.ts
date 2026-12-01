@@ -76,3 +76,18 @@ test("a close-out that hangs lets the close quit after 20 s, its record left at 
 	assert.equal(readCloseout(closeoutPath(w.state, w.file))?.step, "closing");
 	w.close();
 });
+
+test("SR-F001: a second close while the close-out runs waits for it as the first does", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let quit = 0, release: () => void = () => {};
+	const gate = new Promise<void>((r) => (release = r));
+	const kit = { cfg: { env: {}, run: async () => "{}", sleep: (ms: number) => (ms >= 20_000 ? gate : Promise.resolve()) }, s: { quit: () => void quit++ } } as unknown as Kit;
+	const close = createClosing(kit, () => new Promise(() => {}));
+	close(false);
+	close(false);
+	for (let i = 0; i < 10; i++) (await new Promise<void>((r) => setImmediate(r)), t.mock.timers.tick(50));
+	assert.equal(quit, 0, "neither call quits before the close-out's wait");
+	release();
+	for (let i = 0; i < 10 && !quit; i++) (await new Promise<void>((r) => setImmediate(r)), t.mock.timers.tick(50));
+	assert.equal(quit, 1, "one quit");
+});

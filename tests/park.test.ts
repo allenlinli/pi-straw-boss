@@ -99,7 +99,7 @@ test("unpark asks the model to resume each parked child with its session file, i
 	assert.match(parkText(await m.parking.unpark()), /^Nothing is parked in this main\.$/);
 });
 
-test("the todo's owner and branch binding are the same after park and unpark: the resume names the bound session and the owner", async () => {
+test("neither park nor unpark writes the todo, and the resume names the bound session file, the owner's name and the todo's item (what pi-todo-ledger binds a resume by; its rule is modelled here, not run)", async () => {
 	const file = childFile("/wt/feat-park");
 	const bound = { repo: "/repo/.git", ref: "feat/park", worktree: "/wt/feat-park", start: "5f0c2a9e41b7d3c8a6e2f1b0c9d8e7f6a5b4c3d2" };
 	const task = { id: 7, uid: "t_bbbbbbbbbb", subject: "park", status: "in_progress", owner: "park-build", metadata: { boundBranch: bound, herdr: { name: "park-build", id: "run-7", runs: [{ name: "park-build", id: "run-7", session: file, agent: "worker" }] } } };

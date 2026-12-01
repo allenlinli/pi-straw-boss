@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
-import { programOf, type Proc } from "./table.ts";
+import { programOf, type Proc } from "./proc.ts";
 
 // The words of the removal guard (src/hygiene.ts): which worktrees a bash command removes, what `git worktree list --porcelain` says, and the lines of the refusal. Pure text work, so a table test needs no disk.
 // Nothing here reads or prints a command line of another process: a holder is told by pid, program name (`programOf`), cpu time, age and owner state.

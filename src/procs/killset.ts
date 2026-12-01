@@ -1,5 +1,5 @@
-import { descendants, isOrphan, refOf, sameProc, type Proc, type Ref } from "./table.ts";
-import { rootOfRemoved, under } from "./worktree.ts";
+import { descendants, isOrphan, refOf, sameProc, type Proc, type Ref } from "./proc.ts";
+import { rootOfRemoved, under } from "./paths.ts";
 
 // What dies when an owner ends, and what never does. Pure: the caller gathers the table, the working folder and marker of each process, and the protected processes; this decides.
 // Kill set = (the owner's snapshot descendants still alive with the same identity) ∪ (processes that carry its marker) ∪ (orphans with their cwd under its worktree root, or in a removed checkout last seen as that root),

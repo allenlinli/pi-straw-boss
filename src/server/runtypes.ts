@@ -131,7 +131,7 @@ export interface ServiceRef {
 	record(): ServiceRecord;
 	/** Whether the identity is registered with pi-intercom: runs reply under it. */
 	live(): boolean;
-	/** Whether the standing pane is still the tower's own seat, proven on a listing read now (towers.ts `proven`): a run starts pi in no pane that is not. A listing that fails is no proof. */
+	/** Whether the standing pane is still the tower's own seat, proven on a listing read now (towerseat.ts `proven`): a run starts pi in no pane that is not. A listing that fails is no proof. */
 	proven(): Promise<boolean>;
 	/** The folder the settings check looks at: the standing pane's, else the workspace's checkout path. */
 	cwd(): Promise<string>;

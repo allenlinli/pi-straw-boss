@@ -42,6 +42,9 @@ export interface TowersHub {
 	gate: ReturnType<typeof createGate>;
 	residentOf: (l: Live) => Promise<string | undefined>;
 	adopt: (record: ServiceRecord, fresh?: boolean, seated?: boolean, terminal?: string) => Live;
+	release: (l: Live) => Promise<void>;
+	publish: (l: Live, ifChanged?: boolean) => Promise<undefined>;
+	cardsFor: (l: Live) => number;
 }
 
 export function createTowersCore(o: TowersOptions, hub: TowersHub) {

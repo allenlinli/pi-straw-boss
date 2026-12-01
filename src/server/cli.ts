@@ -25,7 +25,7 @@ import { logSize, readFrom, tailLog } from "./log.ts";
 import { clearStartError, clearStopped, fileOf, readRecord, readStartError, type ServerRecord, slotOf, type StartError } from "./record.ts";
 import type { ServerHandle, ServerOptions } from "./main.ts";
 import { packageRoot, VERSION } from "./version.ts";
-import { localeOf } from "../towerprompt/messages.ts";
+import { localeOf } from "../locale.ts";
 import { runPrompt } from "../towerprompt/prompt.ts";
 import { serverSource } from "../towerprompt/serversource.ts";
 

@@ -1,5 +1,5 @@
 import { BRIEF_MARK } from "../eventmarks.ts";
-import type { Locale } from "../towerprompt/messages.ts";
+import type { Locale } from "../locale.ts";
 import { BRIEF_MAX, leadOf, type MainRow, withWaitLanguage } from "./towerbrief.ts";
 
 // The brief of a head run (docs/specs/2026-11-04-head-tower.md, Runs): who it is, the workspaces now, the open asks, its memory, and the last handoff note, 8,000 characters at most, built by the server and never by a model.

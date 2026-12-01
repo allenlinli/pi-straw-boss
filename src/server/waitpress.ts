@@ -1,6 +1,6 @@
 import { clean } from "../board.ts";
 import { ACT_ON_IT } from "../moments.ts";
-import type { Locale } from "../towerprompt/messages.ts";
+import type { Locale } from "../locale.ts";
 import { UNATTENDED } from "./autoops.ts";
 import type { AnsweredBy } from "./ledger.ts";
 import type { Log } from "./log.ts";

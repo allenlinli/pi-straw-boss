@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clean } from "../board.ts";
 import type { MemorySummary } from "../net.ts";
-import type { Locale } from "../towerprompt/messages.ts";
+import type { Locale } from "../locale.ts";
 import { checkCard, type Card, DONE_LABEL, isCard, isPress, type Press, type Raiser, refusalText } from "./waitcard.ts";
 import { waitSubject } from "../waitbudget.ts";
 import { lapsedWait } from "../waitlapse.ts";

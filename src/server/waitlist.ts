@@ -1,7 +1,7 @@
 import { clean } from "../board.ts";
 import { HEAD_KEY } from "../headkey.ts";
 import { tidy, type View, type ViewCard } from "../memorycmd.ts";
-import type { Locale } from "../towerprompt/messages.ts";
+import type { Locale } from "../locale.ts";
 import type { Slot } from "./record.ts";
 import { lapsed, MEM, memoryView, readMemory } from "./towermemory.ts";
 

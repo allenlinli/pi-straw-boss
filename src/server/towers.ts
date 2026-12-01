@@ -55,7 +55,7 @@ import { LEDGER_KEY } from "./ledgersweep.ts";
 import { namedOnly, returnFlags, runEvents, unforwardedSlip, unforwardedWait } from "./runevents.ts";
 import { allyReceipts } from "./linkreceipts.ts";
 import type { LinkWaits } from "./linkwaits.ts";
-import { localeOf } from "../towerprompt/messages.ts";
+import { localeOf } from "../locale.ts";
 import { lateNotice, type PressDoor, pressRequest } from "./waitpress.ts";
 import { type Entry, hasWaitOn, markShown, memoryRequest, memorySection, memorySummary, memoryTool, noteMessage, readMemory } from "./towermemory.ts";
 import { openSeen, type Seen } from "./towerseen.ts";

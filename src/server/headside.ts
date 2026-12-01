@@ -5,7 +5,7 @@ import { isHead, isSub, type HerdrRun, workspaces } from "../herdr.ts";
 import { type Incoming } from "./kit.ts";
 import { WATCH_BRIEF } from "./autowatch.ts";
 import { answerAsk, asked, openAsks, unconfirmedOf } from "./headasks.ts";
-import type { Locale } from "../towerprompt/messages.ts";
+import type { Locale } from "../locale.ts";
 import { buildHeadBrief, buildHeadSplit, type HeadAskLine, type HeadBriefInput, headTools, type HeadWorkspace } from "./headbrief.ts";
 import { headGate } from "./headgate.ts";
 import { refuseHead } from "./head.ts";

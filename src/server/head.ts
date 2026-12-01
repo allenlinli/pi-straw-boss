@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { HEAD_LABEL, type HerdrApi, type HerdrRun, type Pane, report, result, type Session, type Sleep, workspaces } from "../herdr.ts";
 import type { Incoming, IntercomLike } from "./kit.ts";
 import { HEAD_NEEDS_SERVICE } from "../headkey.ts";
-import { localeOf } from "../towerprompt/messages.ts";
+import { localeOf } from "../locale.ts";
 import type { Log } from "./log.ts";
 import { headId, headName, type Slot } from "./record.ts";
 import type { SeatVerdict } from "./typegate.ts";

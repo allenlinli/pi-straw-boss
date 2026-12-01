@@ -6,7 +6,7 @@ import { nameOf, netMembers } from "../reach.ts";
 import type { HerdrRun } from "../herdr.ts";
 import type { LedgerRow } from "../opener.ts";
 import { inside } from "../link/routing.ts";
-import type { Locale } from "../towerprompt/messages.ts";
+import type { Locale } from "../locale.ts";
 import { toolWord } from "./toolwords.ts";
 import { dirname, join } from "node:path";
 import { holdsTopic, readTopics, type Topic, topicLine, topicsDir } from "../topic.ts";

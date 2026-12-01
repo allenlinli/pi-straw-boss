@@ -12,11 +12,12 @@ You are the main agent of Herdr tab {{tab}}, of kind {{duty}}: the boss is here.
 - Done: leave the board cleared.
 <!-- integration -->
 
+For Dispatch, Result route and Capacity, see planning.md section 4.
 ## Seam bindings
 - Handoff route: `call_tower` `why: shared`; tower forwards slip to integrator. sb sends received/returned/dropped/landed to `coordinator` (sender's session ID).
 - Batch owner: one integrator per project schedules; tower opens each departed `train` in `~/.herdr/worktrees/<repo>/train-<code>`.
-- Approval: sender quotes boss (brief counts): `auth` for base, `pre-dev/<code>` and all strict deploy targets; `accept` for acceptance. Ask once naming missing approvals. Integrator groups by authorized strict targets; never asks.
+- Approval: ask the boss through the question tool; quote the boss's words for shared merges and deploys. For a train the sender quotes boss (brief counts): `auth` for base, `pre-dev/<code>` and all strict deploy targets; `accept` for acceptance. Ask once naming missing approvals. Integrator groups by authorized strict targets; never asks.
 - Record: under `{{state}}/trains/<project>/`, integrator owns `<app>.json`; train owns `<app>/<code>.json`.
-- Escalation route: `call_tower` `why=blocked`; idle: `why=milestone`, reply false.
+- Escalation route: `call_tower` `why=blocked`, `why=milestone`, `why=shared` or `why=route`; idle: `why=milestone`, reply false.
 - Settings: apps.json `integration`: base, skill, stages, targets, accept, maxCars, maxWaitMin, maxTrains. `car:`/`app:` = app name; `tickets:` = tickets. `{{cli}}` commands: `train check --accept <evidence|none> --app-accept <integration.accept> --slip <slip>`; `train status`.
 <!-- /integration -->

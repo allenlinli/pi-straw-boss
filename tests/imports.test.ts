@@ -71,6 +71,14 @@ test("NOTICE.md carries the notices of what the block chunk bundles, with the ve
 	void shipped;
 });
 
+test("no file in src passes 1,100 lines (docs/specs/2026-11-30-file-split.md)", () => {
+	const files: string[] = [];
+	const walk = (dir: string) => { for (const e of readdirSync(join(root, dir), { withFileTypes: true })) e.isDirectory() ? walk(join(dir, e.name)) : /\.(ts|mts|mjs)$/.test(e.name) && !/\.d\.m?ts$/.test(e.name) && files.push(join(dir, e.name)); };
+	walk("src");
+	const over = files.map((file) => [file, readFileSync(join(root, file), "utf8").trimEnd().split("\n").length] as const).filter(([, n]) => n > 1100);
+	assert.deepEqual(over, [], "split a file by responsibility before it passes 1,100 lines");
+});
+
 test("the TypeScript source stays within its size budgets", () => {
 	const count = (path: string) => readFileSync(join(root, path), "utf8").trimEnd().split("\n").length;
 	const names = (dir: string) => readdirSync(join(root, dir)).filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts"));

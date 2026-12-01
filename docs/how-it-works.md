@@ -3597,7 +3597,7 @@ While the service waits, the page shows the resident, not the service: its own c
 
 #### What is queued
 
-A message to the identity is written to `tower/<workspace id>/queue/<seq>-<id>.json`, flushed to disk, with the text as received; the log holds no text. The receipt `queued` goes to the sender only after the fsync, and a message already taken (same sender, base message id with a retry's `~r<n>` cut off, and text hash; `seen.jsonl`, 48 hours, 5,000 per workspace) is not queued again but still gets its receipt. A send to a tower identity that fails is retried for up to 30 seconds by Straw Boss's own sender (`src/reach.ts`), under `<request id>~r<n>`. Before the send, its reads of the session list (finding the tower and checking it is live) are tried again at 0.5, 1.5 and 3 s when pi-intercom answers `List sessions timeout` or `Intercom is not connected` (0.132.0).
+A message to the identity is written to `tower/<workspace id>/queue/<seq>-<id>.json`, flushed to disk, with the text as received; the log holds no text. The receipt `queued` goes to the sender only after the fsync, and a message already taken (same sender, base message id with a retry's `~r<n>` cut off, and text hash; `seen.jsonl`, 48 hours, 5,000 per workspace) is not queued again but still gets its receipt. A send to a tower identity that fails is retried for up to 30 seconds by Straw Boss's own sender (`src/reach.ts`), under `<request id>~r<n>`. Before the send, a `call_tower`'s own reads of the session list (finding the tower and checking it is live; the sb server's gate, parked runs and run tools read it once) are tried again at 0.5, 1.5 and 3 s when pi-intercom answers `List sessions timeout` or `Intercom is not connected` (0.132.0).
 
 <details>
 <summary>Details</summary>

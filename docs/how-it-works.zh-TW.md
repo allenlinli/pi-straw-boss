@@ -3597,7 +3597,7 @@ Herdr 以短計數器為工作區、分頁與 pane 編號，這些計數器在�
 
 #### 什麼會被排入佇列
 
-給該身分的訊息會寫入 `tower/<workspace id>/queue/<seq>-<id>.json`，刷到磁碟，文字照收到的樣子；log 不含文字。回條 `queued` 只在 fsync 之後才送給寄件者，而已被接收的訊息（相同的寄件者、去掉重試的 `~r<n>` 的基礎訊息 id，以及文字雜湊；`seen.jsonl`，48 小時，每個工作區 5,000 筆）不會再被排入佇列，但仍會得到它的回條。對塔台身分的失敗傳送，會由 Straw Boss 自己的傳送器（`src/reach.ts`）以 `<request id>~r<n>` 重試最多 30 秒。送出之前讀 session 列表（找塔台、確認它活著）時，pi-intercom 若回 `List sessions timeout` 或 `Intercom is not connected`，會在 0.5、1.5、3 秒後再讀（0.132.0）。
+給該身分的訊息會寫入 `tower/<workspace id>/queue/<seq>-<id>.json`，刷到磁碟，文字照收到的樣子；log 不含文字。回條 `queued` 只在 fsync 之後才送給寄件者，而已被接收的訊息（相同的寄件者、去掉重試的 `~r<n>` 的基礎訊息 id，以及文字雜湊；`seen.jsonl`，48 小時，每個工作區 5,000 筆）不會再被排入佇列，但仍會得到它的回條。對塔台身分的失敗傳送，會由 Straw Boss 自己的傳送器（`src/reach.ts`）以 `<request id>~r<n>` 重試最多 30 秒。`call_tower` 送出之前自己讀 session 列表（找塔台、確認它活著；sb server 的閘門、暫停的 run 與 run 工具只讀一次）時，pi-intercom 若回 `List sessions timeout` 或 `Intercom is not connected`，會在 0.5、1.5、3 秒後再讀（0.132.0）。
 
 <details>
 <summary>細節</summary>

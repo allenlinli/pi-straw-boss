@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { listRetrying, LIST_RETRY_MS } from "../src/pane-warnings.ts";
+import { createReach } from "../src/reach.ts";
+import type { Kit } from "../src/state.ts";
 import { World } from "./fakes.ts";
 
 // B7: pi-intercom's channel throws "List sessions timeout" after 5 s and "Intercom is not connected" while it reconnects; every read of the session list (call_tower's tower lookup and its post, the election, presence) went
@@ -39,4 +41,15 @@ test("the retry: three retries at 0.5, 1.5 and 3 s on exactly those two errors; 
 	const before = channel.calls;
 	await assert.rejects(wrapped.listSessions(), /broker refused/);
 	assert.equal(channel.calls - before, 1, "no retry for another error");
+});
+
+test("RV-F002: the net read the tower intake uses (the gate, parkAll, the run tools) does not retry: a list that timed out reaches the caller at once", async () => {
+	const slept: number[] = [];
+	let lists = 0;
+	const kit = {
+		pi: { events: { on: () => () => {}, emit: () => {} } }, cfg: { run: async () => "[]", api: async () => {}, sleep: async (ms: number) => void slept.push(ms), now: () => 0 }, guiDir: "/x", me: () => "sb-tower-wa", role: () => "tower", tell: () => {},
+		s: { c: { listSessions: async () => { lists++; throw new Error("List sessions timeout"); } }, at: {}, ownName: "t" },
+	} as unknown as Kit;
+	await assert.rejects(createReach(kit).read(), /List sessions timeout/);
+	assert.deepEqual([lists, slept], [1, []]);
 });

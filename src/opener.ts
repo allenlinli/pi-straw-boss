@@ -25,16 +25,13 @@ export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest
 // It is narrow on purpose: one new tab in the tower's own workspace, started without focus, in which Straw Boss starts pi. It types into no pane
 // that already exists, and `STRAW_BOSS_ROLE=main` makes that pi promote itself once it has joined (index.ts).
 
-export const MAIN_WAIT_MS = 60_000;
+import { MAIN_WAIT_MS, MAX_OPENED_MAINS, OpenLimitError } from "./openlimits.ts";
+export { MAIN_WAIT_MS, MAX_OPENED_MAINS, OpenLimitError } from "./openlimits.ts";
 /** `role: "worker"` (docs/specs/2026-11-26-ally-workers.md): a main of kind worker in a worktree of its own, opened for a teammate's device. */
 export const WORKER = "worker";
-/** At most this many mains opened by towers are alive in one workspace, and at most one per sender. */
-export const MAX_OPENED_MAINS = 2;
 /** The wait before the second look for a project's integrator where its ledger says one ran and none is seen. */
 const INTEGRATOR_REREAD_MS = 2_000;
 
-/** A limit was hit: nothing opened, and the same request may be tried again once an opened main has finished. A folder pi must not start in (SettingsRefused) is refused the same way. */
-export class OpenLimitError extends Error {}
 
 
 export interface OpenerEnv {

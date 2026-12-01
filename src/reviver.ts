@@ -10,7 +10,8 @@ import { waitPastTrust } from "./trust/wait.ts";
 import { tabLabel } from "./tablabel.ts";
 import { heldHere, holderName } from "./hold.ts";
 import { heldLine } from "./moments.ts";
-import { MAIN_WAIT_MS, MAX_OPENED_MAINS, OpenLimitError, type OpenerEnv, type Revived, type ReviveRequest } from "./opener.ts";
+import { MAIN_WAIT_MS, MAX_OPENED_MAINS, OpenLimitError } from "./openlimits.ts";
+import type { OpenerEnv, Revived, ReviveRequest } from "./opener.ts";
 import { type DeadRow, deathKey, failedIn, gatherDead, keyOf, MAX_REVIVES, pick, readLedger, REVIVABLE, REVIVE_TOKEN, ReviveRefused, REARM_TEXT, reviveHandoff, revivedIn, roleRefusal, sessionHeader, sessionNotes, sessionsDir, takeLock, updateLedger } from "./revive.ts";
 
 // The two openings a tower's and a main's own: the revive of a dead main or train (docs/specs/2026-11-23-tower-revive.md §4), which the opener runs on its queue (opener.ts `revive`), and a main's

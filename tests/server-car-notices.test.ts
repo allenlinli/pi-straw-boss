@@ -118,6 +118,9 @@ test("a coordinator that is not live: one blocked to the tower naming the car, t
 	ic.sessions = [{ id: "sb-tower-wa" }];
 	await sender.tick();
 	assert.equal(ic.to(COORD).length, 0, "nothing sent to a session that is not there");
+	assert.equal(ic.to("sb-tower-wa").length, 0, "B6: one look that misses the coordinator (a broker reconnect, load) tells the tower nothing");
+	w.tick(30 * SECOND);
+	await sender.tick();
 	const tower = ic.to("sb-tower-wa");
 	assert.equal(tower.length, 1);
 	assert.match(tower[0]!.text, /car T-15 is received \(acme\/web\) and its coordinator sess-coord-1 could not be told: coordinator sess-coord-1 is not live/);
@@ -144,15 +147,42 @@ test("the broker cannot be asked: nothing is recorded and nothing is escalated; 
 	ic.sessions = [{ id: "sb-tower-wa" }];
 	ic.answers = [{ delivered: false, delivery: "failed", reason: "tower busy" }];
 	await sender.tick();
+	assert.equal(ic.to("sb-tower-wa").length, 0, "B6: the first not-live look escalates nothing");
+	w.tick(30 * SECOND);
+	await sender.tick();
 	assert.equal(ic.to("sb-tower-wa").length, 1);
 	assert.equal(status().kind, "pending", "not escalated until the tower has the call");
 	w.tick(10 * SECOND);
 	await sender.tick();
 	assert.equal(ic.to("sb-tower-wa").length, 1);
-	w.tick(20 * SECOND);
+	w.tick(50 * SECOND); // the next look of the away back-off (30 s, then 60 s)
 	await sender.tick();
 	assert.equal(ic.to("sb-tower-wa").length, 2);
 	assert.equal(status().kind, "escalated");
+});
+
+test("B6: a retry after an unknown or queued outcome reuses the message id, so the receiver drops a copy it already has; a fresh id comes only after failed", async () => {
+	const { w, ic, sender } = await setup();
+	ic.answers = [{ delivered: false, delivery: "unknown", reason: "Receiver did not confirm receipt within 5000ms" }, { delivered: true, delivery: "queued" }, { delivered: false, delivery: "failed", reason: "session gone" }, { delivered: true, delivery: "socket_delivered" }];
+	await sender.tick();
+	for (const ms of [30, 120, 300]) (w.tick(ms * SECOND), await sender.tick());
+	const ids = ic.to(COORD).map((x) => x.messageId ?? "");
+	assert.equal(ids.length, 4);
+	assert.ok(/^car-[0-9a-f]{12}-received-1$/.test(ids[0]!), ids[0]);
+	assert.deepEqual([ids[1], ids[2]], [ids[0], ids[0]], "the same id after unknown and after queued");
+	assert.equal(ids[3], ids[0]!.replace(/-1$/, "-2"), "a fresh id after failed");
+});
+
+test("B6: a coordinator missing from one look and live at the next is told, and the tower hears nothing", async () => {
+	const { w, ic, sender, status } = await setup();
+	ic.sessions = [{ id: "sb-tower-wa" }];
+	await sender.tick();
+	ic.sessions = [{ id: COORD }, { id: "sb-tower-wa" }];
+	w.tick(30 * SECOND);
+	await sender.tick();
+	assert.equal(ic.to(COORD).length, 1);
+	assert.equal(ic.to("sb-tower-wa").length, 0);
+	assert.equal(status().kind, "delivered");
 });
 
 test("a server restart forgets: what the disk holds is read by nobody, nothing is sent from it, and nothing is sent from it (CR-F003)", async () => {

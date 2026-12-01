@@ -81,17 +81,18 @@ export class CarNotices {
 		const sends = record.attempts.filter((a) => a.outcome !== "not-live");
 		const change = (fn: (r: StateNotice) => void) => this.d.book.updateNotice(project, name, entry, fn);
 		if (!live) {
-			// Not live at an attempt: told to the tower once; a coordinator that comes back live later still gets the notice.
+			// Not live at an attempt: told to the tower once, and only from the second look that misses it (B6: one look misses a coordinator during a broker reconnect or under load, and the next delivers); a coordinator that comes back live later still gets the notice.
 			if (!record.escalatedAt) {
 				if (!record.attempts.some((a) => a.outcome === "not-live")) change((r) => r.attempts.push({ at: iso(now), outcome: "not-live", answer: `${file.coordinator} is not live` }));
-				await this.escalate(item, `coordinator ${file.coordinator} is not live`);
+				if (gone) await this.escalate(item, `coordinator ${file.coordinator} is not live`);
 			}
 			return;
 		}
 		if (sends.length >= SEND_TRIES) { if (!record.escalatedAt) await this.escalate(item, `${sends.length} sends were not delivered`); return; }
 		const due = sends.length === 0 ? now : Date.parse(sends.at(-1)!.at) + RETRY_MS[sends.length - 1]!;
 		if (now < due) return;
-		const n = sends.length + 1, messageId = `${idStem(item)}-${n}`;
+		// B6: a retry after an unknown or queued outcome goes under the same id, which pi-intercom's receiver drops when it already has it; only a failed send, which the broker replays for the same id, takes a fresh one.
+		const n = sends.length + 1, messageId = `${idStem(item)}-${1 + sends.filter((a) => a.outcome === "failed").length}`;
 		const at = iso(now);
 		// The attempt is written before the send: a server that stops in the middle finds an unknown outcome and tries again, never a send nobody wrote down.
 		change((r) => { r.id = messageId; r.attempts.push({ at, outcome: "unknown" }); });

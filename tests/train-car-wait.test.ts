@@ -63,6 +63,8 @@ test("a notice the server could not deliver and told the tower of ends the wait 
 	sessions.splice(0, 1); // the coordinator is not live
 	await returned();
 	await sender.tick();
+	w.tick(30 * SECOND); // B6: the second look that misses the coordinator tells the tower
+	await sender.tick();
 	assert.equal(sent.filter((s) => s.to === TOWER).length, 1, "the server's own blocked call");
 	w.tick(5 * SECOND);
 	await watch.tick();

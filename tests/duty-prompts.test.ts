@@ -52,9 +52,11 @@ test("standing.md carries what every standing turn needs and none of main.md's d
 // 2026-11-26 (0.92.0, just-in-time prompts, docs/specs/2026-11-26-just-in-time-prompts.md; boss 2026-11-25 「提示詞可以逐步交付」; measured): 10,167 to 8,521 (-1,646) and main.md 29 to 27 lines: the rules of one moment
 // went to the notice, message, tool description, or result of that moment.
 // Its review RV-F001 (measured): 8,521 to 8,559 (+38) for "Idle with ready todos: dispatch them.".
-test("no growth from the fold: main.md + planning.md stays within 5,122 characters, and main.md has at most 27 lines", () => {
+// coordinating entry (2026-12-01; measured): 8,559 to 5,122.
+// Shared train/planning seams and attended capacity bring the measured total to 5,396.
+test("no growth from the fold: main.md + planning.md stays within its measured character budget, and main.md has at most 27 lines", () => {
 	const sum = read("main").length + read("planning").length;
-	assert.ok(sum <= 5122, `the two files hold ${sum} characters`); // D (0.84.0, §2.5; measured): +154 for the reviewed change's one sentence in main.md
+	assert.ok(sum <= 5396, `the two files hold ${sum} characters`);
 	assert.ok(lines(read("main")) <= 27, `main.md has ${lines(read("main"))} lines`);
 });
 

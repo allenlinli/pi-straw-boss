@@ -22,7 +22,7 @@ afterEach(async () => {
 const raw = readFileSync(`${PROMPT_DIR}/main.md`, "utf8"), on = strip(raw, false), off = strip(raw, true);
 const gone = (...clauses: string[]) => { for (const c of clauses) for (const [t, label] of [[raw, "raw"], [on, "on"], [off, "off"]] as const) assert.ok(!t.includes(c), `main.md (${label}) still says ${c}`); };
 
-test("capacity and idle: the notice to a main's own session and the idle nudge carry the dispatch rule; main.md keeps its shortest form", () => {
+test("main.md points to coordinating; the capacity notice and idle nudge tell the main to dispatch ready work", () => {
 	gone("report idle", "A capacity notice on your work", "sb's: board it");
 	// A main need not wait for its idle nudge or a capacity notice to dispatch.
 	assert.ok(raw.includes("Dispatch: run `coordinating`"));

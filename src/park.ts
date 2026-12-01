@@ -1,7 +1,7 @@
-import { execFile } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { execFileExe } from "./exe.mjs";
 import { type CancelResult, type HostChild, hostCancel, hostChildren, markParked, onParkedEnd, unmarkParked } from "./host/park.ts";
 import { artifacts } from "./netdata.ts";
 import { todosOfBranch } from "./todo.ts";
@@ -26,7 +26,7 @@ interface Session { getSessionFile(): string | undefined; getSessionId(): string
 export interface ParkDeps { children?(): HostChild[]; cancel?(id: string): Promise<CancelResult>; worktree?(cwd: string): Promise<string | undefined>; now?(): number; tell?(text: string, level?: "info" | "warning" | "error"): void }
 
 /** The top of the git checkout `cwd` is in, or none (no git, no checkout, or no answer in time). */
-const gitTop = (cwd: string) => new Promise<string | undefined>((done) => execFile("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { timeout: GIT_MS, windowsHide: true }, (error, out) => done(error ? undefined : out.trim() || undefined)));
+const gitTop = (cwd: string) => new Promise<string | undefined>((done) => execFileExe("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { encoding: "utf8", deadline: GIT_MS, windowsHide: true }, (error, out) => done(error ? undefined : out.trim() || undefined)));
 /** The folder a session file's header names (its first line), or none. */
 function headerCwd(file: string): string | undefined {
 	try {

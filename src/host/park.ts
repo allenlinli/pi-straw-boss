@@ -9,7 +9,7 @@ type Json = Record<string, unknown>;
 const obj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 /** A cancel's answer as Maestro's `subagent_cancel` gives it. */
 export interface CancelResult { content?: unknown; details?: { status?: string; error?: string } }
-interface Slot { cancel?: (id: string) => Promise<CancelResult>; parked: Set<string> }
+interface Slot { cancel?: (id: string) => Promise<CancelResult>; parked: Set<string>; ended?: (id: string) => void }
 const slot = (): Slot => ((globalThis as unknown as Record<symbol, Slot | undefined>)[SLOT] ??= { parked: new Set() });
 
 /** The host's cancel, set by the surface each time it registers `subagent_cancel` (a reload registers it again). */
@@ -37,6 +37,15 @@ export function hostChildren(): HostChild[] {
 /** Marks runs a park is about to cancel; `unmarkParked` takes one back when its cancel did not happen. */
 export const markParked = (ids: readonly string[]): void => ids.forEach((id) => slot().parked.add(id));
 export const unmarkParked = (id: string): void => void slot().parked.delete(id);
+
+/** Who hears that a marked run ended by itself (its own result, not its cancel): the main's park (park.ts), set again at each load. */
+export const onParkedEnd = (cb: (id: string) => void): void => void (slot().ended = cb);
+/** A marked run's own end, after it went out (a cancel left unconfirmed, then the child finished): it is unmarked and its record entry flagged finished, so an unpark does not resume it. */
+export function parkedEnded(message: { customType?: string; details?: unknown }): void {
+	const d = message.details;
+	if ((message.customType !== "subagent_result" && message.customType !== "subagent_ping") || !obj(d) || typeof d.id !== "string" || d.error === "cancelled" || !slot().parked.delete(d.id)) return;
+	try { slot().ended?.(d.id); } catch { /* the record is the park's; a failed write must not reach Maestro, which would send the end again */ }
+}
 
 export const PARKED_NOTE = "Straw Boss: parked by the boss.";
 export const parkedText = (name: string) =>

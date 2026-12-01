@@ -5,7 +5,7 @@ import { type ExtensionAPI, getAgentDir, type ToolDefinition } from "@earendil-w
 import { SubagentParams } from "@nubl/maestro/pi/subagents/catalog";
 import { createBriefChecks } from "./brief-checks.ts";
 import { RUN_END_EVENT, runEndOf } from "./run-end.ts";
-import { parkedResult, setHostCancel, unmarkParked } from "./park.ts";
+import { parkedEnded, parkedResult, setHostCancel, unmarkParked } from "./park.ts";
 import { TOPIC_GATE_EVENT, type TopicGateQuery } from "../topicgate.ts";
 
 // sb's simple host (docs/how-it-works.md#the-subagent-host): Maestro registers its whole surface, and this API in front of Pi keeps only what the
@@ -151,6 +151,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 		const parked = parkedResult(message);
 		pi.sendMessage(parked ?? message, parked ? { triggerTurn: false } : options);
 		if (parked) unmarkParked(String((parked.details as { id: string }).id));
+		else parkedEnded(message);
 		const end = runEndOf(message);
 		// After the send: Maestro retries a send that throws, so a listener's throw must not reach it (it would deliver the end twice); the ledger counts a run id once.
 		if (end) try { pi.events.emit(RUN_END_EVENT, end); } catch (error) { console.warn(`[pi-straw-boss] ${RUN_END_EVENT} listener failed: ${error instanceof Error ? error.message : String(error)}`); }

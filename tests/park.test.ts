@@ -170,6 +170,25 @@ test("F003: park's last write keeps what a resume did meanwhile, and the report 
 	assert.match(parkText(r), /A subagent launched while the park ran is not parked\./);
 });
 
+test("F004: a parked run whose cancel was unconfirmed and that then ends by itself is marked finished, and unpark does not resume it", async () => {
+	const file = childFile();
+	const m = main();
+	m.w.kids = [{ id: "run-u", name: "slow", sessionFile: file }];
+	m.w.answer = () => ({ details: { status: "unconfirmed", error: "pane still open" } });
+	await m.parking.park();
+	assert.deepEqual(m.parked().map((e) => [e.id, e.finished]), [["run-u", undefined]]);
+	const sent: unknown[] = [];
+	const api = simpleApi({ registerTool() {}, registerCommand() {}, sendMessage: (msg: unknown, options: unknown) => void sent.push([msg, options]), events: { emit() {}, on: () => () => {} } } as never, { persistentRole: () => false });
+	api.sendMessage({ customType: "subagent_result", content: "done", display: true, details: { id: "run-u", name: "slow", exitCode: 0, sessionFile: file } } as never, { triggerTurn: true, deliverAs: "steer" });
+	assert.deepEqual(sent, [[{ customType: "subagent_result", content: "done", display: true, details: { id: "run-u", name: "slow", exitCode: 0, sessionFile: file } }, { triggerTurn: true, deliverAs: "steer" }]], "its own result goes out as Maestro sent it");
+	assert.deepEqual(m.parked().map((e) => [e.id, e.finished]), [["run-u", true]]);
+	assert.equal(parkedResult({ customType: "subagent_result", details: { id: "run-u", error: "cancelled" } }), undefined, "and it is no longer marked");
+	m.w.kids = [];
+	const u = await m.parking.unpark();
+	assert.deepEqual([u.count, u.skipped], [0, ["slow (it had already finished)"]]);
+	assert.equal(m.sent.length, 0, "nothing asks the model to resume it");
+});
+
 test("F001: a cancel that throws at once (no host in this pi) is not parked: no entry, no mark", async () => {
 	const file = childFile();
 	const m = main();

@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { type CancelResult, type HostChild, hostCancel, hostChildren, markParked, unmarkParked } from "./host/park.ts";
+import { type CancelResult, type HostChild, hostCancel, hostChildren, markParked, onParkedEnd, unmarkParked } from "./host/park.ts";
 import { artifacts } from "./netdata.ts";
 import { todosOfBranch } from "./todo.ts";
 
@@ -117,6 +117,8 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 	});
 
 	pi.on("session_start", (_event, ctx) => void (sm = ctx.sessionManager));
+	// A parked run that ended by itself (its cancel was unconfirmed): it finished, so an unpark skips it (host/park.ts).
+	onParkedEnd((id) => ((entries) => entries.some((e) => e.id === id && !e.finished) && write(entries.map((e) => (e.id === id ? { ...e, finished: true as const } : e))))(read()));
 	// A resume of a parked session: started, it leaves the record; refused or failed, it stays, and the boss hears why.
 	pi.on("tool_result", (event) => {
 		const path = (event.input as { sessionPath?: unknown }).sessionPath, d = event.details as { id?: unknown; error?: unknown } | undefined;

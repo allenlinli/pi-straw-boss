@@ -1317,6 +1317,6 @@ test("headless runs type into no pane (docs/specs/2026-11-23-lite-b2-d-e-f.md §
 		const text = readFileSync(join(root, file), "utf8");
 		assert.doesNotMatch(text, /startPi|"agent", "start"|send-keys|send-text/, `${file} starts or types into no pane`);
 	}
-	// The pane path (runs.ts `launch` with herdr.ts `startPi`) stays behind `towerRuns.headless` off for this release; the release that deletes it makes this test the full §4.8 rule.
-	assert.match(readFileSync(join(root, "src/server/runs.ts"), "utf8"), /if \(active\.headless \|\| headlessOn\(\)\) return launchKid\(/);
+	// The pane path (runstart.ts `launch` with herdr.ts `startPi`) stays behind `towerRuns.headless` off for this release; the release that deletes it makes this test the full §4.8 rule.
+	assert.match(readFileSync(join(root, "src/server/runstart.ts"), "utf8"), /if \(active\.headless \|\| headlessOn\(\)\) return launchKid\(/);
 });

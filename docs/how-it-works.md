@@ -3646,7 +3646,7 @@ The pane comes back as the first open made it (a tab with the radio tower glyph,
 
 #### One gate
 
-Whether the server may type the command into a standing pane is decided in one place, `src/server/typegate.ts`: the look (`standing.ts`), a run's end, Retry, and the process-table proof (`runs.ts`) only gather facts about the pane and act on the gate's answer, a type or a no with the rule that said no. A change to when the server types is a change there, and its table test (`tests/typegate.test.ts`) pins every rule.
+Whether the server may type the command into a standing pane is decided in one place, `src/server/typegate.ts`: the look (`standing.ts`), a run's end (`runend.ts`), Retry (`runs.ts`), and the process-table proof (`runstart.ts`) only gather facts about the pane and act on the gate's answer, a type or a no with the rule that said no. A change to when the server types is a change there, and its table test (`tests/typegate.test.ts`) pins every rule.
 
 <details>
 <summary>Details</summary>

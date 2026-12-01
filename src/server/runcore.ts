@@ -7,11 +7,13 @@ import { startPi } from "../herdr.ts";
 import { alive as pidAlive } from "../remote.ts";
 import { startOf as processStartOf,startedLater as processStartedLater } from "../startof.ts";
 import { assertSettingsSafe } from "../trust/settings.ts";
+import { type ConversationInfo } from "./bossconv.ts";
 import { herdrCode } from "./herdrcode.ts";
 import { createAllyLedger,lower,readDelivery } from "./allyledger.ts";
 import { createRunProcs } from "./runprocs.ts";
 import { readProcs } from "./lineage.ts";
 import type { Slot } from "./record.ts";
+import { type Outcome,type RunRecord } from "./towerrunstore.ts";
 import { appendEvent,type QueuedEvent,readQueue } from "./towerstore.ts";
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
 import { type CrashRetry,DEFAULT_RETRY_LOAD,saveRecovery,systemLoadPerCore } from "./crashretry.ts";
@@ -54,6 +56,13 @@ export const PRIORITY: Record<string, number> = { boss: 0, notice: 1, timer: 1, 
 
 
 export interface RunHub {
+	headConversationOf: (svc: Svc, boss: boolean, rec: RunRecord) => Promise<{ info?: ConversationInfo; file?: string; }>;
+	bossWake: (svc: Svc) => boolean;
+	conversationOf: (svc: Svc) => Promise<{ info: ConversationInfo; file?: string; }>;
+	ensureWatcher: () => void;
+	finish: (a: Active, outcome: Outcome, detail?: string, keepTaken?: boolean) => Promise<void>;
+	terminate: (a: Active, outcome?: Outcome) => void;
+	tick: () => Promise<void>;
 	allyPaneHeld: (a: Active) => Promise<boolean>;
 	settlePointer: (a: Active) => void;
 	release: () => void;

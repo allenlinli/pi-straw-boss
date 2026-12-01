@@ -174,7 +174,7 @@ export function reopenClosed(stateDir: string, session: string, workspace: strin
 		undo: () => {
 			try { changeCloseout(hit.path, (r) => r?.taken?.how === "reopen" && r.taken.at === at && writeCloseout(hit.path, { ...r, taken: undefined })); } catch { /* left taken: the boss sees it in the record */ }
 			const path = recordPath(stateDir, file);
-			if (loadRecord(path)?.at === at) rmSync(path, { force: true });
+			if ((loadRecord(path)?.at ?? -1) >= at) rmSync(path, { force: true }); // the restored record, or one the revived pi wrote after it (SR-F011)
 		},
 	};
 }
@@ -229,7 +229,7 @@ export function adoption(stateDir: string, file: () => string | undefined, entri
 	let since: number | undefined;
 	return {
 		heads: () => adopted().map((c) => c.record.main.file),
-		mine: (key: string) => ((r) => Boolean(r) && (r!.main.file === file() || (r!.taken?.how === "adopt" && r!.taken.by === id())))(readCloseout(join(closeoutsDir(stateDir), `${key}.json`))),
+		mine: (key: string) => ((r) => Boolean(r) && ((r!.main.file === file() && (!r!.taken || r!.taken.how === "reopen")) || (r!.taken?.how === "adopt" && r!.taken.by === id())))(readCloseout(join(closeoutsDir(stateDir), `${key}.json`))), // the closed main's own file only while no adopter took it (SR-F011)
 		hold: (runs: { session: string }[]): "hold" | string | undefined => {
 			const files = new Set(adopted().flatMap((c) => c.record.runs.map((r) => r.session)));
 			if (!runs.some((r) => files.has(r.session))) return undefined;

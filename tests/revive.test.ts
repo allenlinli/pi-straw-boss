@@ -6,7 +6,7 @@ import { afterEach, test } from "node:test";
 import { World } from "./fakes.ts";
 import { readLedger, updateLedger } from "../src/revive.ts";
 import { recordPath } from "../src/roles.ts";
-import { closeoutPath, readCloseout, writeCloseout } from "../src/closeout.ts";
+import { adoption, closeoutPath, readCloseout, reopenClosed, writeCloseout } from "../src/closeout.ts";
 import { adoptRefusal, reopenRefusal } from "../src/closeoutrule.ts";
 import { ENTRY } from "../src/state.ts";
 import { noteSignal } from "../src/signalseen.ts";
@@ -470,4 +470,19 @@ test("a reopen that fails takes taken back and removes the restored record, so t
 	await assert.rejects(w.tower.tool("boss_revive_main", { action: "revive", session: DEAD, reason: "finish the parser" }), /did not come back/);
 	assert.equal(readCloseout(cpath)?.taken, undefined);
 	assert.equal(existsSync(recordPath(world.stateDir, file)), false);
+});
+
+test("SR-F011: a closed main's own file is no head once an adopter took its work; a failed reopen removes a role record written after it", async () => {
+	const w = await setup(), { file, cpath } = closedOut(w);
+	const rec = readCloseout(cpath)!;
+	writeCloseout(cpath, { ...rec, taken: { how: "adopt", by: "adopter-1", at: Date.now() } });
+	const key = cpath.split("/").pop()!.replace(".json", "");
+	assert.equal(adoption(world.stateDir, () => file, () => [], Date.now).mine(key), false);
+	writeCloseout(cpath, { ...rec, taken: undefined });
+	assert.equal(adoption(world.stateDir, () => file, () => [], Date.now).mine(key), true);
+	const reopened = reopenClosed(world.stateDir, DEAD, "wA", [], [], "tower-wA")!;
+	writeFileSync(recordPath(world.stateDir, file), JSON.stringify({ ...JSON.parse(readFileSync(recordPath(world.stateDir, file), "utf8")), at: Date.now() + 5000 }));
+	reopened.undo();
+	assert.equal(existsSync(recordPath(world.stateDir, file)), false);
+	assert.equal(readCloseout(cpath)?.taken, undefined);
 });

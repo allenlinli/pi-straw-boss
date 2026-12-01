@@ -1,4 +1,4 @@
-import { RUNS_SHOWN,type ConversationStatus,type LocalRunRow,type ServiceState,type ServiceStatus,type AllyItem,type ServiceRef,type Active,type Svc,type RunsOptions,type ClaimRequest,type Peer,type ClaimReply } from "./runtypes.ts";
+import { RUNS_SHOWN,type LocalRunRow,type ServiceState,type ServiceStatus,type AllyItem,type ServiceRef,type Active,type Svc,type RunsOptions,type ClaimRequest,type Peer,type ClaimReply } from "./runtypes.ts";
 import { iso,phrase } from "./phrase.ts";
 import type { Requester } from "../autostate.ts";
 import { randomBytes } from "node:crypto";
@@ -8,7 +8,7 @@ import { panes,report,result,StartUnproven } from "../herdr.ts";
 import { allyKids,clearOrder } from "../order.ts";
 import { waitPastTrust } from "../trust/wait.ts";
 import type { TowerView } from "../net.ts";
-import { type BossPointer,type ConversationInfo,readPointer,resumable,sessionsRoot,underRoot,writePointer } from "./bossconv.ts";
+import { readPointer,sessionsRoot } from "./bossconv.ts";
 import { herdrCode } from "./herdrcode.ts";
 import { deliveryId } from "./towerseen.ts";
 import { allyPaneGate,proofGate } from "./typegate.ts";
@@ -20,7 +20,6 @@ import { addTold,dropParked,HEAD_KEY,parkEvent,type QueuedEvent,readQueue,readTo
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
 import { WATCH_KEY } from "./autowatch.ts";
 import { HEAD_RUN_TOOLS,LOCAL_RUN_TOOLS } from "../runallow.ts";
-import { appendChapter,headResume,recapOf } from "./headchapters.ts";
 import type { RunWho } from "./rungate.ts";
 import { checkLoadAgain,nextHold,readRecovery,retryText } from "./crashretry.ts";
 import { infraCause,nextBackoff } from "./runinfra.ts";
@@ -28,7 +27,8 @@ import { underLoad } from "./load.ts";
 import { DIALOG_MS } from "./runkids.ts";
 import type { ChildExit } from "./runchild.ts";
 import { BOOK_KEY } from "./logbook.ts";
-import { createRunCore,LOOP_MAX,NAMED_MAX,ALLY_BATCH,PROMPT_WAKE_MS,onDisk,mayAppear } from "./runcore.ts";
+import { createRunCore,LOOP_MAX,NAMED_MAX,ALLY_BATCH,onDisk,mayAppear } from "./runcore.ts";
+import { createRunConv } from "./runconv.ts";
 export { RUNS_SHOWN, type Timers, type ConversationStatus, type LocalRunRow, type ServiceState, type Notice, type ServiceStatus, type AllyItem, type ThreadRow, type AllyPort, type ServiceRef, type RunSignal, type RunsOptions, type ClaimRequest, type Peer, type ClaimReply } from "./runtypes.ts";
 
 // The runs of the tower service (docs/specs/2026-10-26-sb-backend.md, The wake protocol, Crash and timeout, Queueing and concurrency). An event wakes a run: a new pi started in the tower tab's standing pane
@@ -39,7 +39,9 @@ export { TIMERS, runTimersFor, runsStopMs } from "./runcore.ts";
 
 export function createRuns(o: RunsOptions) {
 	const c = createRunCore(o);
-	const { isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, win, scanBelow, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, alive, startOf, byToken, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, withoutTaken, lowered, liveById, standingOf, services, threadOf, releaseRecovery, restored, pidsOf, wrapperOf, of, unknown, allyEvents, append, confirmCalls, liftBackoff, liveRun } = c;
+	const { isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, scanBelow, win, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, alive, startOf, byToken, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, withoutTaken, lowered, liveById, standingOf, services, threadOf, releaseRecovery, restored, pidsOf, wrapperOf, of, unknown, allyEvents, append, confirmCalls, liftBackoff, liveRun } = c;
+	const runconv = createRunConv(c);
+	const { headConversationOf, bossWake, conversationOf, settlePointer, markBossIn, bossTurn, markFresh, holdFresh, conversationStatus, keepPointer } = runconv;
 
 	// --- wake -------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -137,29 +139,6 @@ export function createRuns(o: RunsOptions) {
 		ensureWatcher();
 		const name = head ? (rec.conversation ? "head · boss" : `head run · ${id.slice(0, 8)}`) : resume ? `tower · boss · ${svc.ref.record().label}` : `tower run · ${svc.ref.record().label} · ${id.slice(0, 8)}`;
 		await launch(active, name, resume?.file ? ["--session", resume.file] : []);
-	};
-	/** The boss wrote at the tower prompt (or the GUI) a short while ago and no run was live: the run these events wake is their conversation. */
-	const bossWake = (svc: Svc) => svc.bossAt !== undefined && now() - svc.bossAt <= PROMPT_WAKE_MS;
-	/** Whether the boss's last session may be resumed, and the record of how the conversation begins. */
-	const conversationOf = async (svc: Svc): Promise<{ info: ConversationInfo; file?: string }> => {
-		const ws = svc.ref.workspace, pointer = readPointer(slot, ws);
-		const live = await svc.ref.liveSessions?.().catch(() => [] as string[]) ?? [];
-		const got = resumable(pointer, { now: now(), root: c.o.sessions ?? sessionsRoot(), live, ...(win || process.getuid === undefined ? {} : { uid: process.getuid() }) });
-		const base = pointer ? { from: pointer.startedAt, after: pointer.lastAt } : {};
-		return got.ok ? { file: got.file, info: { resumed: true, ...base, turns: pointer!.turns } } : { info: { resumed: false, ...(pointer ? { after: pointer.lastAt } : {}), turns: 0, why: got.why } };
-	};
-	/**
-	 * The head tower's conversation for a run: always the pointer's session unless `headResume` says a chapter begins (over 8 MB, the boss's `/new`, a file that fails the checks). The record gets the chapter (and, when it starts one,
-	 * the recap of the last lines); `info` is the boss-conversation record, kept only for a run the boss's word woke.
-	 */
-	const headConversationOf = async (svc: Svc, boss: boolean, rec: RunRecord): Promise<{ info?: ConversationInfo; file?: string }> => {
-		const ws = svc.ref.workspace, pointer = readPointer(slot, ws);
-		const live = await svc.ref.liveSessions?.().catch(() => [] as string[]) ?? [];
-		const got = headResume(slot, pointer, { now: now(), root: c.o.sessions ?? sessionsRoot(), live, ...(win || process.getuid === undefined ? {} : { uid: process.getuid() }) });
-		const base = pointer ? { from: pointer.startedAt, after: pointer.lastAt } : {};
-		rec.chapter = got.resumed ? { n: got.n, since: pointer!.startedAt, turns: pointer!.turns, resumed: true } : { n: got.n, since: iso(now()), turns: 0, resumed: false, why: got.why, ...(pointer ? { recap: await recapOf(pointer.file) } : {}) };
-		const info: ConversationInfo = got.resumed ? { resumed: true, ...base, turns: pointer!.turns } : { resumed: false, ...(pointer ? { after: pointer.lastAt } : {}), turns: 0, why: got.why };
-		return { ...(boss ? { info } : {}), ...(got.resumed ? { file: got.file } : {}) };
 	};
 	/** The start notice for a pane Herdr calls busy with no program to name (the GUI translates this exact text, gui/towermodel.ts). */
 	const NOT_AT_SHELL = "The standing pane is not at its own shell: a nested shell or a program runs there. Leave it, then press Retry";
@@ -1096,54 +1075,6 @@ export function createRuns(o: RunsOptions) {
 		a.svc.state = "closing";
 		a.commands.length = 0;
 	}
-	/** The boss wrote in a conversation: its turn count and the pointer's `lastAt` move (the pointer is the run's own once its file is reported). */
-	function bossTurn(a: Active) {
-		if (!a.rec.conversation && !headRun(a)) return;
-		settlePointer(a);
-		a.turns = (a.turns ?? 0) + 1;
-		try {
-			if (a.pendingFile !== undefined) (a.rec.turns = a.turns, writeRun(slot, a.rec));
-			const was = readPointer(slot, a.rec.workspace);
-			if (was?.run === a.rec.id) writePointer(slot, a.rec.workspace, { ...was, lastAt: iso(now()), turns: a.turns });
-		} catch (cause) { error("conversation", (cause as Error).message); }
-	}
-	/** The conversation's session file is known: it becomes the boss session (only a conversation moves the pointer, and only a file under pi's sessions folder). */
-	function keepPointer(a: Active, file: string) {
-		const path = underRoot(file, c.o.sessions ?? sessionsRoot());
-		if (!path) return error("conversation", `${a.rec.id}: the session file is not under pi's sessions folder, so it is not kept as the boss session`);
-		const was = readPointer(slot, a.rec.workspace), same = was?.file === path;
-		const next: BossPointer = { file: path, run: a.rec.id, startedAt: same ? was!.startedAt : iso(now()), lastAt: iso(now()), turns: same ? Math.max(a.turns ?? 0, was!.turns) : a.rec.conversation?.resumed || a.rec.chapter?.resumed ? 0 : a.turns ?? 0, ...(a.fresh ? { fresh: true as const } : {}) };
-		a.turns = next.turns;
-		// The head's conversation lists each session file once as a chapter (the history reads them all).
-		if (headRun(a) && !same) try { appendChapter(slot, now(), path, a.rec.chapter?.why ?? "the first conversation"); } catch (cause) { error("conversation", (cause as Error).message); }
-		try { writePointer(slot, a.rec.workspace, next); } catch (cause) { error("conversation", (cause as Error).message); }
-	}
-	/** A reported session file that was not on disk yet is kept as the boss session once it is (every check of `keepPointer` then applies); a file that never appears is no pointer and no error. */
-	function settlePointer(a: Active) {
-		const file = a.pendingFile;
-		if (file === undefined || !onDisk(file)) return;
-		a.pendingFile = undefined;
-		a.rec.deferred = undefined;
-		try { writeRun(slot, a.rec); } catch (cause) { error("conversation", (cause as Error).message); }
-		keepPointer(a, file);
-	}
-	/** The boss asked for a new session while this conversation's file was not the pointer's: the run holds the mark until its file is kept (a restart keeps it). */
-	function holdFresh(a: Active) {
-		a.fresh = true;
-		a.rec.fresh = true;
-		try { writeRun(slot, a.rec); } catch (cause) { error("conversation", (cause as Error).message); }
-	}
-	/** The boss asked for a new session: the pointer says so, so the next conversation does not resume. */
-	function markFresh(workspace: string) {
-		const was = readPointer(slot, workspace);
-		if (was) writePointer(slot, workspace, { ...was, fresh: true });
-	}
-	/** The boss is in an event run (not a conversation): the record says when, so the next conversation's brief can name the run and what it left. */
-	function markBossIn(a: Active) {
-		if (a.rec.conversation || a.rec.bossIn) return;
-		a.rec.bossIn = iso(now());
-		writeRun(slot, a.rec);
-	}
 	/** The boss spoke in the run's session (its extension saw input from the keyboard): they are in the run. */
 	function present(req: Record<string, unknown>) {
 		const a = of(req.token);
@@ -1254,15 +1185,6 @@ export function createRuns(o: RunsOptions) {
 		}
 	}
 	const find = (workspace: string) => services.get(workspace);
-	const conversationStatus = (a: Active): ConversationStatus => {
-		const c = a.rec.conversation!, idle = a.idleSince !== undefined;
-		return {
-			since: a.rec.startedAt, resumed: c.resumed, ...(c.why ? { why: c.why } : {}), turns: a.turns ?? c.turns, idle,
-			...(idle && a.boss !== undefined ? { idleAt: Math.max(a.boss, a.idleSince!) + t.bossAway } : {}),
-			idleMs: t.bossAway, capAt: (a.bossSince ?? a.started + (a.slept ?? 0)) + t.bossMax,
-			...(a.closing !== undefined || a.terminating !== undefined ? { closing: true as const } : {}),
-		};
-	};
 	/** The last local runs with the first line of the note each left. */
 	const localRunRows = (workspace: string): LocalRunRow[] => {
 		const notes = new Map(readNotes(slot, workspace).filter((n) => n.kind === "local").map((n) => [n.run, n.note.split("\n")[0]!]));
@@ -1686,6 +1608,7 @@ export function createRuns(o: RunsOptions) {
 			return { ...status, ...headless, ...(memory ? { memory } : {}), queue: rows, ...(file ? { file } : {}), ...(Object.keys(allyFiles).length ? { allyFiles } : {}), ...(Object.keys(eventFiles).length ? { eventFiles } : {}) };
 		},
 	};
+	Object.assign(c.hub, runconv);
 	return api;
 }
 export type Runs = ReturnType<typeof createRuns>;

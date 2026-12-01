@@ -68,7 +68,7 @@ function rig(name: "a" | "b", o: { members?: ("bob" | "carol")[]; attended?: boo
 	writeTeam(store, entries, keys);
 	const net: NetView = netOf([["tower-a", "w-a", "label-a", project]]);
 	const config = (): LinkConfig => ({ teams: new Map([[TEAM_HEX, { project, share: "status", name: "moldplan" }]]), trust: (o.trust ?? new Map()) as LinkConfig["trust"], problems: [] });
-	const holder = new LinkHolder({ store, isHolder: () => true, config, attended: () => o.attended ?? true, net: async () => net, relay: clientFor(relay), offer: () => {}, notify: () => {}, boardDir, now: () => Date.now() + (o.skew?.ms ?? 0), backoff: () => 5, drainMs: 20, presenceMs: 40, boardMinMs: 20, offerAgainMs: 60_000 } as never);
+	const holder = new LinkHolder({ runsOn: () => true, store, isHolder: () => true, config, attended: () => o.attended ?? true, net: async () => net, relay: clientFor(relay), offer: () => {}, notify: () => {}, boardDir, now: () => Date.now() + (o.skew?.ms ?? 0), backoff: () => 5, drainMs: 20, presenceMs: 40, boardMinMs: 20, offerAgainMs: 60_000 } as never);
 	stops.push(() => holder.stop());
 	relay.addTeam(TEAM, [alice.id, bob.id, ...(members.includes("carol") ? [carol.id] : [])], entries);
 	return { holder, net, project, boardDir, dir };

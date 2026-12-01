@@ -41,7 +41,7 @@ function rig(name: "a" | "b"): Rig {
 	writeDevice(store, keys, name === "a" ? "alice-mac" : "bob-mac");
 	writeTeam(store, entries, keys);
 	const r = { store, notices: [], got: [] } as unknown as Rig;
-	r.holder = new LinkHolder({
+	r.holder = new LinkHolder({ runsOn: () => true,
 		store, isHolder: () => true, config: () => config(project)(), net: async () => netOf([[`tower-${name}`, `w-${name}`, `label-${name}`, project]]), relay: clientFor(relay),
 		offer: () => {}, notify: (text) => void r.notices.push(text), confirmed: (tower, id, allow) => void r.got.push([tower, id, allow]), backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000,
 	});

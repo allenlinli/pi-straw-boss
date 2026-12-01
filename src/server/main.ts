@@ -776,7 +776,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			onRoster: (team) => { operateBox?.onRoster(team); const holder = link?.holder, self = holder?.deviceId; if (operateHost && (!holder || !self || !holder.member(team, self))) operateHost.closeTeam(team); },
 			// The host's clock follows the holder: one gained after a page is connected (or lost) pulses it.
 			onHolder: () => operateHost?.on(),
-			kit, stateDir: slot.stateDir, version, pid, started: () => own.started,
+			kit, stateDir: slot.stateDir, runsOn: () => readTowerRuns(slot.stateDir).enabled, version, pid, started: () => own.started,
 			notify: (text, level = "info") => log.line("link-notice", { level, text: phrase(text, 300) }), deps: o.link,
 			dialogAnswer: (a) => dialogsOut().answer(a),
 			// A `unit-stop` that passed the holder's checks: the tower service decides which main and whose, and the revoker carries it out (unitstop.ts). Its presence puts `unit-stop` in this box's caps.

@@ -72,7 +72,7 @@ function rig(name: "a" | "b", o: { entries?: RosterEntry[]; teams?: (r: Rig) => 
 	writeTeam(store, entries, keys);
 	const r = { name, dir, boardDir: join(root, name, "board"), project, other, store, netDelayMs: 0, skew: 0, share: "status", notices: [], offers: [], net: netWith(project, []) } as unknown as Rig;
 	const config = (): LinkConfig => ({ teams: o.teams?.(r) ?? new Map([[TEAM_HEX, { project, share: r.share, name: "moldplan" }]]), trust: new Map(), problems: [] });
-	r.holder = new LinkHolder({
+	r.holder = new LinkHolder({ runsOn: () => true,
 		store, isHolder: () => true, config, net: async () => (r.netDelayMs ? await new Promise((done) => setTimeout(done, r.netDelayMs)) : undefined, r.net), relay: clientFor(relay), offer: (tower) => void r.offers.push(tower.id), notify: (t) => void r.notices.push(t),
 		boardDir: r.boardDir, now: () => (o.now?.() ?? Date.now()) + r.skew, backoff: () => 5, drainMs: 20, presenceMs: 40, offerAgainMs: 60_000,
 	});

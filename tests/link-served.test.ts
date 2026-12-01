@@ -43,7 +43,7 @@ const holder = (keys: typeof alice, name: string, view: () => NetView) => {
 	store.ensure();
 	writeDevice(store, keys, `${name}-mac`);
 	writeTeam(store, rosterOf(["bob"]), keys);
-	const h = new LinkHolder({ store, isHolder: () => true, config: config(project), net: async () => view(), relay: clientFor(relay), offer: () => {}, notify: () => {}, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000 });
+	const h = new LinkHolder({ runsOn: () => true, store, isHolder: () => true, config: config(project), net: async () => view(), relay: clientFor(relay), offer: () => {}, notify: () => {}, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000 });
 	stops.push(h);
 	return h;
 };

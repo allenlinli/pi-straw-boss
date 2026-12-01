@@ -43,7 +43,7 @@ const election = new LinkElection({
 	self: () => ({ session: name, version: "0.43.0", tower: Boolean(tower), pid: process.pid, started: startOf(process.pid) }),
 	onGain: async () => {
 		const device = store.device()!;
-		holder = new LinkHolder({
+		holder = new LinkHolder({ runsOn: () => true,
 			store, isHolder: () => election.isHolder(), net: async () => net, notify: (text) => say({ ev: "notice", text }), drainMs: 100, presenceMs: 60_000, backoff: () => 50,
 			config: () => ({ teams: new Map([[TEAM_HEX, { project, share: "presence" as const, name: "live" }]]), trust: new Map(), problems: [] }),
 			relay: (relayUrl, keys) => new ChildClient({ url: relayUrl, device: keys }),

@@ -73,7 +73,7 @@ function rig(who: "alice" | "dave", seen: { ref: string; kind: string }[] = []) 
 	store.ensure();
 	writeDevice(store, keys, LABELS[who]);
 	writeTeam(store, entries, keys);
-	const holder = new LinkHolder({
+	const holder = new LinkHolder({ runsOn: () => true,
 		store, isHolder: () => true, attended: () => who !== "dave", net: async () => netOf([[`tower-${who}`, `w-${who}`, `label-${who}`, project]]), relay: clientFor(relay),
 		config: () => ({ teams: new Map([[TEAM_HEX, { project, share: "status" as const, name: "moldplan" }]]), trust: new Map(), problems: [] }),
 		offer: () => {}, notify: () => {}, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000, now: () => Date.now() + skew,

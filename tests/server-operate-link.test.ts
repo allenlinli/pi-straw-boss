@@ -49,7 +49,7 @@ async function accepted() {
 	writeDevice(bobStore, bob, "bob-mac");
 	writeTeam(bobStore, entries, bob);
 	const got: OperateIn[] = [];
-	const holder = new LinkHolder({
+	const holder = new LinkHolder({ runsOn: () => true,
 		store: bobStore, isHolder: () => true, attended: () => true, net: async () => netOf([["tower-bob", "w-bob", "l-bob", project]]),
 		relay: (url: string, device: DeviceKeys) => new RelayClient({ url, device, fetch: (i, init) => relay.fetch(i, init), timeoutMs: 2000 }),
 		config: () => ({ teams: new Map([[TEAM_HEX, { project, share: "status" as const, name: "moldplan" }]]), trust: new Map(), problems: [] }),

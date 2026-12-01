@@ -37,7 +37,7 @@ function rig(who: "alice" | "dave", o: { capsMinMs?: number; now?: () => number;
 	store.ensure();
 	if (!existsSync(join(dir, "device.json"))) writeDevice(store, keys, LABELS[who]);
 	if (!existsSync(join(dir, "teams", `${TEAM_HEX}.json`))) writeTeam(store, entries, keys);
-	const holder = new LinkHolder({
+	const holder = new LinkHolder({ runsOn: () => true,
 		store, isHolder: () => true, attended: () => who === "alice", net: async () => netOf([[`tower-${who}`, `w-${who}`, `l-${who}`, project]]), relay: (url: string, device: DeviceKeys) => new RelayClient({ url, device, fetch: (i, init) => relay.fetch(i, init), timeoutMs: 2000 }),
 		config: () => ({ teams: new Map([[TEAM_HEX, { project, share: "status" as const, name: "moldplan" }]]), trust: new Map(), problems: [] }),
 		offer: () => {}, notify: () => {}, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000, capsMs: 3600_000, capsMinMs: o.capsMinMs ?? 5,

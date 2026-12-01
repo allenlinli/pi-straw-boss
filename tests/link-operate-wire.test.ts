@@ -175,7 +175,7 @@ function rig(who: "alice" | "bob" | "carol" | "dave", withOperate: boolean, now?
 	writeDevice(store, keys, LABELS[who]);
 	writeTeam(store, entries, keys);
 	const got: OperateIn[] = [];
-	const holder = new LinkHolder({
+	const holder = new LinkHolder({ runsOn: () => true,
 		store, isHolder: () => true, attended: () => who === "alice" || who === "bob", ...(now ? { now } : {}), net: async () => netOf([[`tower-${who}`, `w-${who}`, `l-${who}`, project]]), relay: (url: string, device: DeviceKeys) => (clients[who] = new RelayClient({ url, device, fetch: (i, init) => relay.fetch(i, init), timeoutMs: 2000 })),
 		config: () => ({ teams: new Map([[TEAM_HEX, { project, share: "status" as const, name: "moldplan" }]]), trust: new Map(), problems: [] }),
 		offer: () => {}, notify: () => {}, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000, capsMs: 3600_000, capsMinMs: 5,

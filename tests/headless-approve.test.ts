@@ -117,7 +117,7 @@ test("a tabless headless tower's forward confirm goes through the real holder to
 		store.ensure();
 		writeDevice(store, keys, `${name}-mac`);
 		writeTeam(store, rosterOf(["bob"]), keys);
-		const h = new LinkHolder({ store, isHolder: () => true, config: config(project), net, relay: clientFor(relay), offer: () => {}, notify: () => {}, ...(confirmed ? { confirmed } : {}), backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000 });
+		const h = new LinkHolder({ runsOn: () => true, store, isHolder: () => true, config: config(project), net, relay: clientFor(relay), offer: () => {}, notify: () => {}, ...(confirmed ? { confirmed } : {}), backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000 });
 		holders.push(h);
 		return h;
 	};

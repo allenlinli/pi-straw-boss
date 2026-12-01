@@ -67,7 +67,7 @@ function rig(name: "a" | "b"): Rig {
 	writeTeam(store, entries, keys);
 	const r = { store, boardDir, project, offers: [], net: netOf([[`tower-${name}`, `w-${name}`, `label-${name}`, project]]) } as unknown as Rig;
 	const config = (): LinkConfig => ({ teams: new Map([[TEAM_HEX, { project, share: "status", name: "moldplan" }]]), trust: new Map(), problems: [] });
-	r.holder = new LinkHolder({
+	r.holder = new LinkHolder({ runsOn: () => true,
 		store, isHolder: () => true, config, net: async () => r.net, relay: clientFor(relay), offer: (tower, id) => void r.offers.push({ tower: tower.id, id }), notify: () => {},
 		boardDir, backoff: () => 5, drainMs: 20, presenceMs: 40, boardMinMs: 20, offerAgainMs: 60_000, postWaitMs: 3000,
 	});

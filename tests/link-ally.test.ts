@@ -56,7 +56,7 @@ function rig(name: "a" | "b", o: { entries?: ReturnType<typeof rosterOf>; capsMs
 	writeFileSync(join(stateDir, "config.json"), JSON.stringify({ towerRuns: { enabled: true } }));
 	const r = { name, dir, project, store, offers: [], served: [], taken: [], open: undefined, skew: 0 } as unknown as Rig;
 	r.net = netOf([]);
-	r.holder = new LinkHolder({
+	r.holder = new LinkHolder({ runsOn: () => true,
 		store, stateDir, isHolder: () => true, config: () => config(project)(), net: async () => r.net, relay: clientFor(relay),
 		offer: (tower, id) => void r.offers.push({ tower: tower.id, id }), notify: () => {}, now: () => Date.now() + r.skew, backoff: () => 5, drainMs: 20, presenceMs: 60_000, offerAgainMs: 60_000, postWaitMs: 2000,
 		capsMs: o.capsMs ?? 3600_000, capsMinMs: 5,

@@ -1,3 +1,4 @@
+import { towerRunsEnabled } from "../../src/server/towerruns.ts";
 import { headlessConfig } from "../../src/server/headless.ts";
 import { createHeadlessKit } from "../../src/server/kit.ts";
 import { createLinkService, type LinkService, type ServiceDeps, type ServiceOptions } from "../../src/link/service.ts";
@@ -33,7 +34,7 @@ export function linkServer(world: World, o: { id?: string; deps?: ServiceDeps; v
 	kit.attach(client);
 	void client.connect({ name: "sb server", cwd: world.stateDir, model: "straw-boss-server", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() }, id);
 	const notices: { text: string; level?: string }[] = [];
-	const service = createLinkService({ kit, stateDir: world.stateDir, version: o.version ?? "0.46.0", ...(o.started ? { started: o.started } : {}), notify: (text, level) => void notices.push({ text, level }), deps: o.deps, ...(o.tower ? { tower: o.tower } : {}), ...(o.operate ? { operate: o.operate } : {}), ...(o.onRoster ? { onRoster: o.onRoster } : {}), ...(o.onHolder ? { onHolder: o.onHolder } : {}) });
+	const service = createLinkService({ runsOn: () => towerRunsEnabled(world.stateDir), kit, stateDir: world.stateDir, version: o.version ?? "0.46.0", ...(o.started ? { started: o.started } : {}), notify: (text, level) => void notices.push({ text, level }), deps: o.deps, ...(o.tower ? { tower: o.tower } : {}), ...(o.operate ? { operate: o.operate } : {}), ...(o.onRoster ? { onRoster: o.onRoster } : {}), ...(o.onHolder ? { onHolder: o.onHolder } : {}) });
 	const server: LinkServer = {
 		id, service, client, notices, ready: Promise.resolve(),
 		ask: (op, from) => service.request(op, from),

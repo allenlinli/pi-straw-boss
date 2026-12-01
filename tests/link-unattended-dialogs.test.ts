@@ -59,7 +59,7 @@ function rig(who: Who, trust: Record<string, "reply" | "forward" | "dispatch"> =
 	writeDevice(store, keys, LABELS[who]);
 	writeTeam(store, entries, keys);
 	const r = { store, notices: [], answers: [] } as unknown as Rig;
-	r.holder = new LinkHolder({
+	r.holder = new LinkHolder({ runsOn: () => true,
 		store, isHolder: () => true, attended: () => who !== "dave", net: async () => netOf([[`tower-${who}`, `w-${who}`, `label-${who}`, project]]), relay: clientFor(relay),
 		config: () => ({ teams: new Map([[TEAM_HEX, { project, share: "status" as const, name: "moldplan" }]]), trust: new Map(Object.entries(trust).map(([k, v]) => [k, v])), problems: [] }),
 		offer: () => {}, notify: (text) => void r.notices.push(text), backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000,

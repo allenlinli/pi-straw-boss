@@ -1,3 +1,4 @@
+import { towerRunsEnabled } from "../src/server/towerruns.ts";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -72,7 +73,7 @@ function rig(name: "a" | "b", o: { entries?: ReturnType<typeof rosterOf>; seed?:
 	mkdirSync(stateDir, { recursive: true });
 	writeFileSync(join(stateDir, "config.json"), JSON.stringify({ towerRuns: { enabled: Boolean(o.runs) } }));
 	const build = (store: LinkStore) => new LinkHolder({
-		store, stateDir, isHolder: () => r.isHolder, config: () => { const c = config(project, r.share)(); if (r.level) c.trust.set(alice.id, r.level); return c; }, net: async () => r.net, relay: clientFor(relay),
+		store, stateDir, runsOn: () => towerRunsEnabled(stateDir), isHolder: () => r.isHolder, config: () => { const c = config(project, r.share)(); if (r.level) c.trust.set(alice.id, r.level); return c; }, net: async () => r.net, relay: clientFor(relay),
 		offer: (tower, id) => void r.offers.push({ tower: tower.id, id }), notify: (text) => void r.notices.push(text), onDisplaced: () => void r.displaced++,
 		...(o.unattended === undefined ? {} : { attended: () => !o.unattended, openTower: async (p: string, w: string | undefined, from: string, mode: string) => { r.opens.push({ project: p, toWorkspace: w, from, mode }); await r.hold; if (r.openFails) throw Object.assign(new Error("herdr said no"), r.openFails === "service" ? { code: "service" } : {}); return mode === "wake" && r.noWorkspace ? "no-workspace" as const : undefined; } }),
 		now: () => Date.now() + r.skew, backoff: () => 5, drainMs: 20, presenceMs: 40, offerAgainMs: 60_000, postWaitMs: r.postWaitMs, haltRetryMs: 150,
@@ -815,7 +816,7 @@ test("a presence is never queued or acknowledged, and one older than the last ta
 
 test("a team in config.json with no team file, and a team file with no config entry, are told once and run nothing", async () => {
 	const b = rig("b");
-	const lonely = new LinkHolder({ store: b.store, isHolder: () => true, config: () => ({ teams: new Map(), trust: new Map(), problems: ["team zz: it has no project"] }), net: async () => b.net, relay: clientFor(relay), offer: () => {}, notify: (t) => void b.notices.push(t), drainMs: 20 });
+	const lonely = new LinkHolder({ runsOn: () => true, store: b.store, isHolder: () => true, config: () => ({ teams: new Map(), trust: new Map(), problems: ["team zz: it has no project"] }), net: async () => b.net, relay: clientFor(relay), offer: () => {}, notify: (t) => void b.notices.push(t), drainMs: 20 });
 	cleanup.push(() => lonely.stop());
 	await lonely.start();
 	await lonely.refresh();
@@ -937,7 +938,7 @@ test("SLH-F019: the inbox is capped per sender and in all: past the cap the enve
 	const [a, b] = [rig("a"), rig("b", { towers: false })];
 	await Promise.all([a.start(), b.start()]);
 	await b.holder.stop();
-	const full = new LinkHolder({
+	const full = new LinkHolder({ runsOn: () => true,
 		store: b.store, isHolder: () => true, config: config(b.project), net: async () => b.net, relay: clientFor(relay), offer: () => {}, notify: (t) => void b.notices.push(t),
 		backoff: () => 5, drainMs: 20, presenceMs: 100_000, inboxPerSender: 2,
 	});

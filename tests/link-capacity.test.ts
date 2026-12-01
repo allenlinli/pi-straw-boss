@@ -41,7 +41,7 @@ function rig(name: "a" | "b", members: ("bob" | "carol")[] = ["bob"]) {
 	writeTeam(store, entries, keys);
 	const net: NetView = netOf([["tower-a", "w-a", "label-a", project]]);
 	const config = (): LinkConfig => ({ teams: new Map([[TEAM_HEX, { project, share: "status", name: "moldplan" }]]), trust: new Map(), problems: [] });
-	const holder = new LinkHolder({ store, isHolder: () => true, config, net: async () => net, relay: clientFor(relay), offer: () => {}, notify: () => {}, boardDir, now: () => Date.now(), backoff: () => 5, drainMs: 20, presenceMs: 40, boardMinMs: 20, offerAgainMs: 60_000 } as never);
+	const holder = new LinkHolder({ runsOn: () => true, store, isHolder: () => true, config, net: async () => net, relay: clientFor(relay), offer: () => {}, notify: () => {}, boardDir, now: () => Date.now(), backoff: () => 5, drainMs: 20, presenceMs: 40, boardMinMs: 20, offerAgainMs: 60_000 } as never);
 	stops.push(() => holder.stop());
 	relay.addTeam(TEAM, [alice.id, bob.id, ...(members.includes("carol") ? [carol.id] : [])], entries);
 	return { holder, net, project, boardDir };

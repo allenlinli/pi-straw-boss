@@ -6,7 +6,6 @@ import { capDir, readDevice } from "../capacity.ts";
 import { readHold } from "../hold.ts";
 import { endHolds, readHolds } from "./holds.ts";
 import { createHoldOps, type HoldOps } from "./holdops.ts";
-import type { AllySeen } from "../server/capwatch.ts";
 import { MAX_BODY_BYTES } from "./wire.ts";
 import { restrictLabel, restrictOwner } from "./text.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -26,7 +25,6 @@ import type { Backoff, Sleep } from "./retry.ts";
 import type { Disposition, EnvelopeEvent, LiveEvent, RelayEvent, RosterEvent } from "./sse.ts";
 import { TeamFileError, type InboxItem, type LinkStore, type TeamFile, type ThreadRow } from "./store.ts";
 import { type DialogAnswerInput, DialogViews, newAnswerId } from "./dialogs-out.ts";
-import { towerRunsEnabled } from "../server/towerruns.ts";
 
 // The link holder's work (docs/specs/2026-10-25-straw-link.md, Link holder). Only the session the election names runs this: it reads the device
 // keys, holds the relay stream of each team, and writes the team files; every write is under link/holder.lock. A message the relay delivers is
@@ -44,6 +42,7 @@ export interface HolderOptions {
 	config: () => LinkConfig;
 	/** The state directory (config.json lives there), the home folder, and the pi agent folder: the GUI's team changes write config.json and check a project against the last two. */
 	stateDir?: string;
+	runsOn(): boolean;
 	home?: string;
 	agentDir?: string;
 	/** Whether this computer is attended (no policy file makes it unattended): `link_request` and the GUI's team changes are refused otherwise. Default true. */
@@ -887,7 +886,7 @@ export class LinkHolder {
 		const ghostTeams = new Set([...this.waiting.values()].filter((w) => w.target === "?").map((w) => w.team));
 		for (const key of [...this.told]) { const m = /^inbox\/(.+)\/ghost$/.exec(key); if (m && !ghostTeams.has(m[1]!)) this.told.delete(key); }
 		if (ids.length === 0) return;
-		const config = this.o.config(), net = await this.o.net(), servedNow = new Set<string>(), runsOn = towerRunsEnabled(this.o.stateDir ?? "");
+		const config = this.o.config(), net = await this.o.net(), servedNow = new Set<string>(), runsOn = this.o.runsOn();
 		for (const id of ids) {
 			const item = store.readInbox(id);
 			if (!item) {
@@ -970,7 +969,7 @@ export class LinkHolder {
 				this.tellOnce(ghost ? `inbox/${item.team}/ghost` : `inbox/${id}`, `Straw Link: a message from ${item.fromLabel} is not delivered yet; it waits for the tower of ${where ? `workspace ${where}` : `project ${project}`}${why}`, "info");
 				continue;
 			}
-			if (SERVED_TOWER.test(first.session.id) || (towerRunsEnabled(this.o.stateDir ?? "") && SERVED_RUN.test(first.session.name ?? ""))) {
+			if (SERVED_TOWER.test(first.session.id) || (this.o.runsOn() && SERVED_RUN.test(first.session.name ?? ""))) {
 				// A wait the router did not take with a tower the server runs (one stopping): it waits for the router's next pass, never for an ally run.
 				if (item.wait && this.o.waits) continue;
 				// The sb server stands in for this tower: the message stays in the inbox until an ally run has it, and the server is told one waits (`servedFor`).
@@ -1822,8 +1821,9 @@ export class LinkHolder {
 	 * Every ally device whose board this holder holds, however old (up to 7 days), for the capacity watch's device-silent flag: its board's age, whether it is online, and whether that board had open work (its capacity
 	 * row's points, ready or open todos, or a paused main; without one, an item not done or an auto line's count short of its total). Kept on the receiving side: the sender may be the one that went silent.
 	 */
-	allySeen(): AllySeen[] {
-		const now = this.now(), self = this.device?.keys.id, out: AllySeen[] = [];
+	allySeen() {
+		const now = this.now(), self = this.device?.keys.id;
+		const out = [];
 		for (const run of this.runs.values()) {
 			if (run.dead) continue;
 			let roster: RosterState;

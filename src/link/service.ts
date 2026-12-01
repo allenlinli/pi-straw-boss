@@ -51,6 +51,7 @@ export interface ServiceOptions {
 	kit: Pick<Kit, "pi" | "cfg" | "me">;
 	/** The state directory: config.json, `link/`, `board/`, and `gui.json` are in it. */
 	stateDir: string;
+	runsOn(): boolean;
 	/** The server's pi-straw-boss version, which ranks it against a holder of the previous build (election.ts `outranks`). */
 	version: string;
 	/** This process's start time, when it is known (the record carries it); the election asks again at each look. */
@@ -112,7 +113,7 @@ export interface Notice { at: number; level: "info" | "warning" | "error"; text:
 type Answer = { ok: boolean; error?: string; [key: string]: unknown };
 type ChannelEvent = { type: string; fromSessionId?: string; payload?: unknown };
 
-export function createLinkService({ kit, stateDir, version, started, pid = process.pid, notify, deps: opts = {}, tower, dialogAnswer, unitStop, operate, operateWatch, controller, onRoster, onHolder }: ServiceOptions) {
+export function createLinkService({ kit, stateDir, runsOn, version, started, pid = process.pid, notify, deps: opts = {}, tower, dialogAnswer, unitStop, operate, operateWatch, controller, onRoster, onHolder }: ServiceOptions) {
 	const { pi, cfg } = kit;
 	const store = new LinkStore(join(stateDir, "link"), { unattended: () => unattendedNow(policyDeps), unattendedStamp: () => policyStamp(policyDeps.path ?? POLICY_PATH) }); // an unattended box keeps its operate audit in link.log longer (decision 16)
 	const home = opts.home ?? homedir(), agentDir = cfg.env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent");
@@ -192,7 +193,7 @@ export function createLinkService({ kit, stateDir, version, started, pid = proce
 	const hooked = (hook?: () => void) => { try { hook?.(); } catch { /* the server's own */ } };
 	const gained = async () => {
 		const fresh = new LinkHolder({
-			store, boardDir: join(stateDir, "board"), isHolder: () => Boolean(election?.isHolder()), config, stateDir, home, agentDir, attended, net, offer, notify: note,
+			store, boardDir: join(stateDir, "board"), isHolder: () => Boolean(election?.isHolder()), config, runsOn, stateDir, home, agentDir, attended, net, offer, notify: note,
 			relay: opts.relay ?? ((url, device) => new RelayClient({ url, device })),
 			onDisplaced: () => void look().catch(() => undefined),
 			confirmed: (to, dialogId, allow) => {

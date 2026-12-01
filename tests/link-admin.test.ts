@@ -36,7 +36,7 @@ async function computer(name: string, label: string): Promise<Computer> {
 	const store = new LinkStore(dir, { alive: () => true }), notices: string[] = [], clock = { skew: 0 };
 	const agentDir = join(home, ".pi", "agent");
 	const config = () => readLinkConfig(stateDir, { home, agentDir });
-	const holder = new LinkHolder({
+	const holder = new LinkHolder({ runsOn: () => true,
 		store, isHolder: () => true, config, stateDir, home, agentDir, net: async () => netOf([]), relay: clientFor(relay),
 		offer: () => {}, notify: (text) => void notices.push(text), now: () => Date.now() + clock.skew, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000,
 	});

@@ -1,3 +1,4 @@
+import type { RosterState } from "./roster.ts";
 import { Buffer } from "node:buffer";
 import { restrictLabel } from "./text.ts";
 import type { Session } from "../herdrmodel.ts";
@@ -5,12 +6,12 @@ import type { LinkConfig } from "./config.ts";
 import type { DeviceKeys } from "./device.ts";
 import { PayloadTooLargeError, RelayError } from "./errors.ts";
 import type { Board, BoardWireEntry, MainStatus, OperateMessage, Presence, UnitStatus, WaitWire, WorkspaceState } from "./kinds.ts";
-import type { InviteView, JoinRequestView, JoinView, Prefill, TeamView } from "./admin.ts";
+import type { TeamAdmin, InviteView, JoinRequestView, JoinView, Prefill, TeamView } from "./admin.ts";
 import type { Outbox } from "./outbox.ts";
 import type { RelayClient } from "./relay.ts";
 import type { NetView } from "./routing.ts";
 import type { Backoff, Sleep } from "./retry.ts";
-import type { InboxItem, LinkStore } from "./store.ts";
+import type { InboxItem, LinkStore, TeamFile, ThreadRow } from "./store.ts";
 import type { DialogAnswerInput } from "./dialogs-out.ts";
 
 /** The part of the relay client the holder uses; tests swap in the same client over a fake `fetch`, and the live test uses the real one. */
@@ -293,4 +294,24 @@ export interface TeamRun {
 	downSince: number | undefined;
 	/** Teammates seen on another roster head than ours, and since when: a notice after 2 minutes (spec, Presence). */
 	headDiff: Map<string, number>;
+}
+
+/** State and operations shared by the holder's parts. A read of a changing value is live. */
+export interface HolderCore {
+	readonly o: HolderOptions;
+	readonly now: () => number;
+	readonly bornAt: number;
+	readonly admin: TeamAdmin;
+	readonly stopped: ReadonlyMap<string, string>;
+	readonly told: Set<string>;
+	runs(): ReadonlyMap<string, TeamRun>;
+	device(): { keys: DeviceKeys; label: string } | undefined;
+	running(): boolean;
+	waiting(): ReadonlyMap<string, Waiting>;
+	loadTeam(team: string): { tf: TeamFile; state: RosterState };
+	tellOnce(key: string, text: string, level?: "info" | "warning" | "error"): void;
+	thread(device: string, row: ThreadRow): void;
+	operateListed(): boolean;
+	onLateReply(id: string, reply: () => void): void;
+	resolveTeammate(device: string): { ok: true; id: string; short: string; label: string; team: string } | { ok: false; error: string };
 }

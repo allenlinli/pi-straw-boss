@@ -1,3 +1,4 @@
+import type { HolderCore } from "./holdertypes.ts";
 import { Buffer } from "node:buffer";
 import { basename } from "node:path";
 import { allyLabel } from "../boardauto.ts";
@@ -32,6 +33,7 @@ export { type RelayPort, type HolderOptions, type OperateIn, OperateSendError, t
 // delivers it again rather than losing it, and the receive checks drop the second copy. A tower takes it from the inbox when it is idle.
 
 export class LinkHolder {
+	private readonly core: HolderCore;
 	private readonly o: HolderOptions;
 	private readonly now: () => number;
 	private runs = new Map<string, TeamRun>();
@@ -102,6 +104,13 @@ export class LinkHolder {
 			net: () => o.net(), allies: () => this.allySeen(), notice: (team, device, n) => this.sendDialog(team, device, "notice", n),
 		});
 		this.requests = new Requests({ admin: this.admin, teams: () => this.admin.teamViews(), now: () => this.now(), attended: o.attended ?? (() => true), home: o.home ?? "", agentDir: o.agentDir ?? "", holds: this.holds });
+		this.core = {
+			o, now: this.now, bornAt: this.bornAt, admin: this.admin, stopped: this.stopped, told: this.told,
+			runs: () => this.runs, device: () => this.device, running: () => this.running, waiting: () => this.waiting,
+			loadTeam: (team) => this.loadTeam(team), tellOnce: (key, text, level) => this.tellOnce(key, text, level),
+			thread: (device, row) => this.thread(device, row), operateListed: () => this.operateListed(),
+			onLateReply: (id, reply) => { this.lateReplies.set(id, reply); }, resolveTeammate: (device) => this.resolveTeammate(device),
+		};
 	}
 
 	get active(): boolean {

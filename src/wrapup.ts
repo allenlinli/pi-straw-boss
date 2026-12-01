@@ -8,7 +8,7 @@ import { HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "./moment
 import type { Reach } from "./reach.ts";
 import { noteLedger } from "./server/ledger.ts";
 import type { Control } from "./closemain.ts";
-import { markWrapped } from "./roles.ts";
+import { dropWrapped, markWrapped } from "./roles.ts";
 import { ENTRY } from "./state.ts";
 import type { Kit } from "./state.ts";
 import { createProbe, type ProbeDeps } from "./stillruns.ts";
@@ -78,11 +78,13 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		const told = opener ? (await d.reach.send(opener, line).catch(() => ({ status: "failed" }))).status === "sent" : undefined;
 		try { d.boardFill.clear(); } catch { /* no board to clear */ }
 		const refused = d.closeSelf(false);
-		if (refused) return reply(`Told the tower and cleared the board, but the session did not close: ${refused}`, { wrapped: false });
+		if (refused) return (dropWrapped({ pi, s, guiDir }), reply(`Told the tower and cleared the board, but the session did not close: ${refused}`, { wrapped: false })); // RV-F001: it works on, so nobody else closes it
 		return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}, and your board is cleared. This session quits when this turn ends and its pane closes: end your turn now.`, { wrapped: true, ...(auto && { auto }) });
 	};
 
 	let closer = false;
+	// RV-F001: a turn after the wrap's is new work: the main is no longer done, and the mark goes.
+	pi.on("agent_start", () => dropWrapped({ pi, s, guiDir }));
 	// boss_close_wrapped is registered with the net tools and active only for a standing main (as sb_ward follows its role, wardtool.ts).
 	pi.on("before_agent_start", () => {
 		if (!closer) return;

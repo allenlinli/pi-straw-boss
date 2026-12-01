@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { isMainKind, type MainKind } from "./duty.ts";
 import { TOWER_LABEL } from "./herdr.ts";
-import type { Kit } from "./state.ts";
+import { ENTRY, type Kit } from "./state.ts";
 import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
 
 // What a Herdr restore cannot keep. After `herdr server stop` and a new server, Herdr resumes each pi pane into its session file, but a role lives in
@@ -71,7 +71,14 @@ function patchRecord(stateDir: string, file: string, patch: Partial<RoleRecord>)
 /** RVR-F004: the main of `file` handed its work over (tools.ts `boss_handover`); the records it writes later keep the mark from its session's `successor` entry. */
 export const markHandedOver = (stateDir: string, file: string, h: HandedOver): void => patchRecord(stateDir, file, { handedOver: h });
 /** The main of `file` sent its wrap milestone (wrapup.ts); the records it writes later keep the mark from its session's `wrapped` entry. */
-export const markWrapped = (stateDir: string, file: string, at: number): void => patchRecord(stateDir, file, { wrapped: at });
+export const markWrapped = (stateDir: string, file: string, at: number | undefined): void => patchRecord(stateDir, file, { wrapped: at });
+/** RV-F001: the main is no longer done (new input after its wrap, a close of its own that failed, a start that is not the same pi in its pane): the mark goes from its entries, its state and its record. */
+export function dropWrapped(k: { pi: { appendEntry(type: string, data: unknown): void }; s: { saved: { wrapped?: number | null }; file?: string }; guiDir: string }): void {
+	if (!k.s.saved.wrapped) return;
+	k.s.saved.wrapped = null;
+	k.pi.appendEntry(ENTRY, { wrapped: null });
+	if (k.s.file) try { markWrapped(k.guiDir, k.s.file, undefined); } catch { /* the next record this session writes leaves it out */ }
+}
 /** Every record of the state folder that names its session file, with the path it was read from. */
 export function readRecords(stateDir: string): { path: string; record: RoleRecord & { file: string } }[] {
 	let names: string[] = [];

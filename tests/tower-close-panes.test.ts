@@ -101,18 +101,44 @@ test("a live main the boss opened that has not handed over, and a standing main 
 
 // --- case 4: a main that sent its wrap milestone (A1, boss 2026-12-02 「允許值守直接控制，並簡化溝通」, 「已經收掉的就關了吧」) ---------------------------------------
 
-/** Beta's main `b1` the boss opened, which sent its wrap milestone (the `wrapped` entry boss_wrap writes once the tower took it) but is still open. */
-async function wrappedTown(wrapped = true) {
+/**
+ * Beta's main `b2` the boss opened, which sent its wrap milestone (the `wrapped` entry boss_wrap writes once the tower took it) but is still open: the same pi again in its pane (`reload`, as a Herdr restore keeps it), or, with
+ * `startup`, the session started anew with `pi --session`, which is the boss's main again and drops the mark (RV-F001).
+ */
+async function wrappedTown(wrapped = true, reason: "reload" | "startup" = "reload") {
 	const t = await town();
 	world.herdr.addTab("wB:t2", "done");
-	const b2 = world.agent({ id: "b2", name: "done-main", pane: "wB:p2", tab: "wB:t2", entries: wrapped ? [{ customType: ENTRY, data: { wrapped: Date.now() } }] : [] });
-	b2.file = join(mkdtempSync(join(tmpdir(), "psb-close-w-")), "2026-12-02T00-00-00-000Z_b2.jsonl");
-	await b2.start();
-	await b2.promote();
+	const first = world.agent({ id: "b2", name: "done-main", pane: "wB:p2", tab: "wB:t2" });
+	first.file = join(mkdtempSync(join(tmpdir(), "psb-close-w-")), "2026-12-02T00-00-00-000Z_b2.jsonl");
+	await first.start();
+	await first.promote();
+	await first.stop("reload");
+	const b2 = world.agent({ id: "b2", name: "done-main", pane: "wB:p2", tab: "wB:t2", entries: [...first.entries, ...(wrapped ? [{ customType: ENTRY, data: { wrapped: Date.now() } }] : [])] });
+	b2.file = first.file;
+	await b2.fire("session_start", { reason });
+	await world.quiet();
+	if (reason === "startup") await b2.promote();
 	world.herdr.pane("wB:p2").agent_status = "idle";
 	await world.quiet();
 	return { ...t, b2 };
 }
+
+test("RV-F001: a wrapped main started anew with `pi --session` is the boss's again: neither the standing main nor the tower may close it", async () => {
+	const { m, towerB, b2 } = await wrappedTown(true, "startup");
+	await assert.rejects(m.tool("boss_close_wrapped", { main: "b2" }), /no wrap milestone/);
+	await assert.rejects(towerB.tool("boss_close_main", { main: "b2" }), /was not opened by a tower \(the boss opened it\), so only the boss closes it/);
+	assert.equal(b2.stopped, false);
+});
+
+test("RV-F001: a wrapped main that takes new input after its wrap loses the mark", async () => {
+	const { m, towerB, b2 } = await wrappedTown();
+	await b2.fire("agent_start");
+	await b2.fire("agent_settled");
+	await world.quiet();
+	await assert.rejects(m.tool("boss_close_wrapped", { main: "b2" }), /no wrap milestone/);
+	await assert.rejects(towerB.tool("boss_close_main", { main: "b2" }), /was not opened by a tower \(the boss opened it\), so only the boss closes it/);
+	assert.equal(b2.stopped, false);
+});
 
 test("A1: the workspace's tower closes a main the boss opened once it sent its wrap milestone; without the mark it is still refused", async () => {
 	const { towerB, b2 } = await wrappedTown();

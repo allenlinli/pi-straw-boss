@@ -5,8 +5,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createHeadlessKit, type Incoming, type IntercomLike } from "./kit.ts";
 import { createCloseMain, type Control } from "../closemain.ts";
-import { createDigest } from "../digest.ts";
-import { createTab, headModel, isHead, isStandin, isSub, type Pane, panes, parentOf, type Place, report, SEAT_LABEL, type ServiceKind, type Session, STANDIN_HEAD, tabs, TOWER_LABEL, towerModel, type Workspace, workspaces } from "../herdr.ts";
+import { createTab, headModel, isHead, isStandin, isSub, type Pane, panes, parentOf, report, SEAT_LABEL, type Session, STANDIN_HEAD, tabs, TOWER_LABEL, towerModel, type Workspace, workspaces } from "../herdr.ts";
 import { opener } from "../opener.ts";
 import { netTokens } from "../order.ts";
 import { allyLabel } from "../boardauto.ts";
@@ -18,8 +17,8 @@ import { trustDir } from "../trust/files.ts";
 import { secretDir, towerId, towerName } from "./record.ts";
 import { createHead, HEAD_ORDER, HEAD_TOKEN } from "./head.ts";
 import { asked, checkSupersedes, endLeftTries, endTry, isAct, noteToolCall, openAsk, openAsks, parkAsk } from "./headasks.ts";
-import { headBrief, headIntake, relayOnlyFromHead, stateWord } from "./headside.ts";
-import { basisOf, briefLine, parkedRows, parkedText, parkOpen, type Target } from "./autotower.ts";
+import { headBrief, headIntake, relayOnlyFromHead } from "./headside.ts";
+import { basisOf, parkedRows, parkedText, parkOpen, type Target } from "./autotower.ts";
 import { returner } from "./autoreturn.ts";
 import { UNATTENDED } from "./autoops.ts";
 import { autoAnswer, headHost, headTool, type HeadPort } from "./headtools.ts";
@@ -35,9 +34,8 @@ import { forwardOpenedWait, raisedWait } from "./allywait.ts";
 import { workerDoor, workerEndsOf, workerPanes, workerReport } from "./workerwire.ts";
 import { addAnswer, addRoute, answeredAsks, ALLY_LEDGER, dropAsk, dropOpened, type Peer, readAnswers, readRoutes, removeAnswer, openedFor, routedAsk, routeOf, setStop, spendRoute } from "./allyroute.ts";
 import { createRevoker, type OpenedMain } from "./revoke.ts";
-import { createDeadWatch } from "./deadwatch.ts";
 import { gatherDead, noteMissed, rowLine, sessionsDir } from "../revive.ts";
-import { isOpen, type LinkWaits, readWaits } from "./linkwaits.ts";
+import { type LinkWaits } from "./linkwaits.ts";
 import { createUnitStop, kindOfPane, type MainFact } from "./unitstop.ts";
 import { joinInbox } from "./allyledger.ts";
 import { createRuns, type Runs } from "./runs.ts";
@@ -58,6 +56,7 @@ import { createGate } from "./towergate.ts";
 import { rotatedTo } from "../rotationmarks.ts";
 import { BOOK_KEY, entryLine, markRead, readBook, unreadOf } from "./logbook.ts";
 import { appendEvent, appendQuiet, bindDir, deleteService, HEAD_KEY, headDir, listServices, purgeAll, purgeQueues, putLedger, queueLength, readHeadService, readQueue, readLedger, readService, type ServiceRecord, towerDir, unbindDir, writeService } from "./towerstore.ts";
+import { createTowersCore, UNKNOWN, RUN_SEND_CAP_MS, DEAD_MS, REPUBLISH_MS, REVOKE_MS, REFRESH_MS, RECOVER_MS, RECOVER_POLL_MS, RESIDENT_MS, REGISTER_WAIT_MS, LEAVE_MS, MADE_WITHIN_MS, FORMER_LABEL, WATCHED, ORDER_EVENTS } from "./towercore.ts";
 export type { Towers, TowerRow, Ensured, TowersOptions } from "./towertypes.ts";
 
 // The tower service without runs (docs/specs/2026-10-26-sb-backend.md, The tower service; build step B4), behind `towerRuns.enabled`. The server stands in for a workspace's tower:
@@ -68,68 +67,13 @@ export type { Towers, TowerRow, Ensured, TowersOptions } from "./towertypes.ts";
 // One identity is one pi-intercom connection and one headless kit (the modules of a pi session get the channel and the outbox from it), so the opener, the `close-main` ask, and
 // the sender are the ones a tower session used, with the identity as their `me()`.
 
-/** What `residentOf` names when it could not read who holds the workspace. */
-const UNKNOWN = "(unknown)";
-/** A run's request is held 30 s (server-look.ts): the server's resends for a tool stop at about 20 s, so a tool never fails while a copy is still going out. */
-export const RUN_SEND_CAP_MS = 20_000;
-const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000];
-const DEAD_MS = 60_000, REPUBLISH_MS = 300, REVOKE_MS = 15_000, REFRESH_MS = 4 * 60_000, RECOVER_MS = 60_000, RECOVER_POLL_MS = 2000, RESIDENT_MS = 2000, REGISTER_WAIT_MS = 3000, LEAVE_MS = 2000;
-/** How old a caller's "I just made this pane" may be and still be believed (the desk step asks within a second or two of making the base). */
-const MADE_WITHIN_MS = 30_000;
-/** What a tab is called once its standing pane was replaced and it kept other panes. */
-const FORMER_LABEL = "former tower";
-/** What Herdr reports that ends a tower's tab, or moves the head: any of them makes the service look again. */
-const WATCHED = ["workspace.created", "workspace.closed", "workspace.moved", "workspace.reordered", "pane.closed", "tab.closed"];
-const ORDER_EVENTS = new Set(["workspace_created", "workspace_closed", "workspace_moved", "workspace_reordered"]);
+export { RUN_SEND_CAP_MS } from "./towercore.ts";
 
 export function createTowers(o: TowersOptions): Towers {
-	const { slot, cfg, log } = o, { run, sleep, now } = cfg;
-	const retry = o.retryMs ?? RETRY_MS;
-	const services = new Map<string, Live>();
-	const opening = new Map<string, Promise<Ensured>>();
-	let activation: Promise<void> | undefined, loadedAll = false, stopped = false, recoverUntil = 0, events: (() => void) | undefined;
-	const timers: (ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>)[] = [];
-	let republishTimer: ReturnType<typeof setTimeout> | undefined;
-	let republishSoon = () => {};
-	const digest = createDigest(run, now);
-	/** The dead mains of the workspaces served (docs/specs/2026-11-23-tower-revive.md §3): swept once a minute, each death raised once as a `main_died` notice. */
-	const deadWatch = createDeadWatch({
-		stateDir: slot.stateDir, run, now, root: sessionsDir(o.env), recovering: () => now() < recoverUntil,
-		sessions: () => o.sessions(),
-		workspaces: async () => {
-			const all = await workspaces(run);
-			return [...services.values()].filter((l) => !isHeadL(l) && l.state === "live" && !l.stopped).map((l) => ({ workspace: l.record.workspace, ...((c) => (c ? { checkout: c } : {}))(all.find((w) => w.workspace_id === l.record.workspace)?.worktree?.checkout_path) }));
-		},
-		notice: (workspace, text, key) => runs.notice(workspace, text, key),
-		log: (event, facts) => log.line(event, facts),
+	const core = createTowersCore(o, {
+		get runs() { return runs; },
 	});
-	/** What a session holds in a workspace, for its revive handoff: the link waits told to it or claimed by it, and the wait cards it raised that are not resolved (an answer it missed is named). */
-	const waitsHeld = (workspace: string, session: string): string[] => {
-		const lines: string[] = [];
-		try {
-			for (const w of readWaits(slot, workspace).entries) if (isOpen(w) && (w.claimedBy?.id === session || w.toldTo?.some((m) => m.id === session) || w.raiser?.id === session)) lines.push(`link wait L${w.n} (${w.dir === "in" ? "a teammate's device waits on you" : "you wait on a teammate's device"}): ${phrase(w.what, 160)}; state ${w.state}`);
-		} catch { /* a ledger that cannot be read lists nothing */ }
-		try {
-			for (const e of readMemory(slot, workspace, now()).memory.entries) {
-				if (e.kind !== "wait" || e.state === "resolved" || e.state === "expired" || e.card?.from?.id !== session) continue;
-				const press = e.press, missed = press && press.main && !["delivered", "queued", "asked"].includes(press.main.status);
-				lines.push(`wait card ${e.id}: ${phrase(e.card?.do ?? e.text, 160)}; ${press ? `the boss pressed ${press.act}${press.option !== undefined ? ` (option ${press.option})` : ""}${press.reason ? `: ${phrase(press.reason, 200)}` : ""} at ${press.at}${missed ? "; that notice did not reach you" : ""}` : "still open"}`);
-			}
-		} catch { /* the same */ }
-		return lines;
-	};
-	/** The head tower is a service like a workspace tower's, of its own kind: its seat glyph, tokens, and folder differ (head.ts). */
-	const isHeadL = (l: Live) => l.record.kind === "head";
-	const kindOf = (l: Live): ServiceKind => (isHeadL(l) ? "head" : "tower");
-	const headLive = () => [...services.values()].find((l) => isHeadL(l) && !l.stopped);
-	/** One line in the digest of every tower workspace when the head tower opens or closes: each tower reads it at its next run (digest.ts). A workspace counts when its tower token is set (a service of this server or a resident). */
-	const noteHead = (text: string) => void workspaces(run).then((all) => Promise.all(all.filter((w) => !isSub(w) && !isHead(w) && w.tokens?.tower).map((w) => digest.note(w.workspace_id, text).catch(() => {})))).catch(() => {});
-	let looking: Promise<void> = Promise.resolve();
-	/** What the tower brief says of the head tower, and what the head's brief says of a workspace's tower. */
-	/** The auto mode line of a brief: present only while it is on (autotower.ts). */
-	const autoLine = (): string | undefined => ((v) => (v?.on ? briefLine(v.since) : undefined))(o.auto?.view());
-	const headState = (): string => ((h) => (h ? stateWord(runs.status(h.record.workspace)?.state, "open") : "not opened"))(headLive());
-	const towerState = (workspace: string, tokens: Record<string, string> | undefined): string => ((l) => stateWord(l && !l.stopped && !isHeadL(l) ? runs.status(workspace)?.state : undefined, tokens?.tower ? "an older tower" : "none"))(services.get(workspace));
+	const { run, slot, isHeadL, place, now, cfg, digest, error, headless, tabless, autoLine, towerState, headState, deadWatch, services, sleep, log, headLive, dirOf, waitsHeld, retry, kindOf, noteHead, timers, opening } = core;
 
 	// --- runs ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -155,7 +99,7 @@ export function createTowers(o: TowersOptions): Towers {
 			return { ...memorySummary(memory, isHeadL(l) ? now() : undefined), ...(problem ? { problem } : {}) };
 		},
 		// A live run is given a new brief when the memory moved or a run left a note (runs.ts `refreshed`): what a conversation of an hour would otherwise not see. A head run that takes its brief as a message (`split`) is not given one for its asks: it opened them itself, and each answer reaches it as an event, so the brief would only say again what the run was just told.
-		briefVersion: (split) => `${readMemory(slot, l.record.workspace, now()).memory.rev}:${o.auto?.view().on ? `auto${o.auto.view().since}:` : ""}${lastNote(slot, l.record.workspace, "local")?.at ?? ""}${isHeadL(l) && !split ? `:${openAsks(slot, now()).map((a) => `${a.id}.${a.answers.length}`).join(",")}` : ""}`,
+		briefVersion: (split) => `${readMemory(slot, l.record.workspace, now()).memory.rev}:${core.o.auto?.view().on ? `auto${core.o.auto.view().since}:` : ""}${lastNote(slot, l.record.workspace, "local")?.at ?? ""}${isHeadL(l) && !split ? `:${openAsks(slot, now()).map((a) => `${a.id}.${a.answers.length}`).join(",")}` : ""}`,
 		liveSessions: async () => (await panes(run).catch(() => [])).flatMap((p) => (p.agent_session?.value ? [p.agent_session.value] : [])),
 		allyLine: (item) => {
 			const mine = { name: allyLabel(l.record.name), id: l.record.id, role: "tower" as const, workspace: allyLabel(l.record.label) };
@@ -167,7 +111,7 @@ export function createTowers(o: TowersOptions): Towers {
 		async allyBrief({ run: rec, items: gated, thread: gatedThread, woken }) {
 			const ws = l.record.workspace, all = await workspaces(run), target = all.find((w) => w.workspace_id === ws);
 			if (!target || !l.client) throw new Error("the tower's workspace or its intercom connection is gone");
-			const device = rec.device ?? "", mains = await gatherMains({ run, now, sessions: () => l.client!.listSessions(), boardDir: join(slot.stateDir, "board"), workspace: target, ledger: [], within: { project: rec.team ? o.ally?.project(rec.team) : undefined } });
+			const device = rec.device ?? "", mains = await gatherMains({ run, now, sessions: () => l.client!.listSessions(), boardDir: join(slot.stateDir, "board"), workspace: target, ledger: [], within: { project: rec.team ? core.o.ally?.project(rec.team) : undefined } });
 			// What the device wrote is read through the gate after the last wait, at the level its sender stands at as the answer goes (MIDRUN5-F001).
 			const items = gated(), thread = gatedThread(), first = items[0], note = lastNote(slot, ws, "ally", device), at = new Date(woken);
 			const line = (text: string) => text.split("\n").find((x) => x.trim()) ?? "";
@@ -178,14 +122,14 @@ export function createTowers(o: TowersOptions): Towers {
 					...(note ? { note: { text: note.note, age: ageOf(now() - Date.parse(note.at)) } } : {}),
 					asks: items.filter((i) => i.awaitsReply || i.askedBy).map((i) => ({ ...(i.awaitsReply ? { id: i.awaitsReply } : {}), first: line(i.text), ...(i.askedBy ? { askedBy: i.askedBy } : {}) })),
 					thread: thread.map((m) => ({ dir: m.dir, kind: m.kind, text: m.text, age: ageOf(now() - m.at) })),
-					tools: allyTools(rec.level ?? "reply"), ...((h) => (h ? { held: h } : {}))(heldFlag(slot.stateDir, now())[0]), ...(o.waits ? { board: (session: string) => ((h) => (h ? `b:${h}` : undefined))(o.waits!.handleOf(session)) } : {}),
+					tools: allyTools(rec.level ?? "reply"), ...((h) => (h ? { held: h } : {}))(heldFlag(slot.stateDir, now())[0]), ...(core.o.waits ? { board: (session: string) => ((h) => (h ? `b:${h}` : undefined))(core.o.waits!.handleOf(session)) } : {}),
 				}),
 			};
 		},
 		async brief({ events, woken, run: rec, refresh, split }) {
 			const ws = l.record.workspace, all = await workspaces(run), target = all.find((w) => w.workspace_id === ws);
 			if (!target || !l.client) throw new Error("the tower's workspace or its intercom connection is gone");
-			if (isHeadL(l)) return headBrief({ slot, run, now, auto: autoLine, record: () => l.record, sessions: () => l.client!.listSessions(), towerState, locale: localeOf(o.env, slot.stateDir) }, { woken, run: rec, ...(split ? { split } : {}) });
+			if (isHeadL(l)) return headBrief({ slot, run, now, auto: autoLine, record: () => l.record, sessions: () => l.client!.listSessions(), towerState, locale: localeOf(core.o.env, slot.stateDir) }, { woken, run: rec, ...(split ? { split } : {}) });
 			const mains = await gatherMains({ run, now, sessions: () => l.client!.listSessions(), boardDir: join(slot.stateDir, "board"), workspace: target, ledger: readLedger(slot, ws, now()) });
 			const lines = await digest.peek(ws).catch(() => []), note = lastNote(slot, ws, "local"), timer = readTimer(slot, ws), book = unreadOf(readBook(slot.dir, now()), ws);
 			const counts: Record<string, number> = {};
@@ -198,13 +142,13 @@ export function createTowers(o: TowersOptions): Towers {
 			const built = briefOf({
 				label: l.record.label, workspace: ws, head: headState(), woken: `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`, counts, identity: l.record.id,
 				...(autoLine() ? { auto: autoLine()! } : {}), ...(refresh ? { refreshed: true as const } : {}), ...(talk ? { conversation: talk.line, since: talk.since } : {}),
-				memory: section.text, mains: mains.rows, dead: deadWatch.rows(ws).map((r) => rowLine(r, now())), obligations: [...mains.opened, ...(o.asks?.openOf(ws) ?? []).map((a) => `an ask for the main ${a.forName} is open (sent ${ageOf(now() - a.at)} ago): its answer goes to that main, not to you`), ...readExpects(slot, ws, now()).map((e) => `waiting for a reply from ${e.name} (asked ${ageOf(now() - e.at)} ago): ${e.first}`), ...(timer && timer.at <= now() ? ["your wakeAfter follow-up is due"] : [])], digest: lines.map((x) => x.line), book: book.map((e) => entryLine(e, now())),
+				memory: section.text, mains: mains.rows, dead: deadWatch.rows(ws).map((r) => rowLine(r, now())), obligations: [...mains.opened, ...(core.o.asks?.openOf(ws) ?? []).map((a) => `an ask for the main ${a.forName} is open (sent ${ageOf(now() - a.at)} ago): its answer goes to that main, not to you`), ...readExpects(slot, ws, now()).map((e) => `waiting for a reply from ${e.name} (asked ${ageOf(now() - e.at)} ago): ${e.first}`), ...(timer && timer.at <= now() ? ["your wakeAfter follow-up is due"] : [])], digest: lines.map((x) => x.line), book: book.map((e) => entryLine(e, now())),
 				...(note ? { note: { text: note.note, age: ageOf(now() - Date.parse(note.at)) } } : {}),
 				flags: [
 					...returnFlags(events),
-					...(oldest !== undefined && oldest > 10 * 60_000 ? [`The oldest event waiting is ${ageOf(oldest)} old.`] : []), ...heldFlag(slot.stateDir, now()), ...(o.cars?.restartHint?.() ?? []), // the count of the resend list a restart kept (todo #189), no car data
+					...(oldest !== undefined && oldest > 10 * 60_000 ? [`The oldest event waiting is ${ageOf(oldest)} old.`] : []), ...heldFlag(slot.stateDir, now()), ...(core.o.cars?.restartHint?.() ?? []), // the count of the resend list a restart kept (todo #189), no car data
 				],
-				tools: localTools(localeOf(o.env, slot.stateDir)),
+				tools: localTools(localeOf(core.o.env, slot.stateDir)),
 			});
 			return { digestKeys: [...lines.map((x) => x.key), ...(built.bookShown ? [`${BOOK_KEY}${book[built.bookShown - 1]!.seq}`] : [])], expired: section.expired, text: built.text };
 		},
@@ -212,15 +156,15 @@ export function createTowers(o: TowersOptions): Towers {
 	// The link holder's messages for the identity, and beside them the answers local sessions gave to what ally runs asked or opened (allyroute.ts): both are for a device's next ally run, neither enters a local run.
 	const workspaceOf = (identity: string) => [...services.values()].find((x) => x.record.id === identity)?.record.workspace;
 	const LOCAL = "local-";
-	const allyPort: AllyPort | undefined = o.ally && {
-		standing: (device, team) => o.ally!.standing(device, team),
-		project: (team) => o.ally!.project(team),
-		known: (team) => o.ally!.known?.(team) ?? true,
-		inbox: joinInbox(o.ally.inbox, (identity) => ((ws) => (ws ? readAnswers(slot, ws, now()).map((a): AllyItem => ({ id: `${LOCAL}${a.id}`, device: a.device, label: a.label, short: a.short, team: a.team, teamName: a.teamName, fromWorkspace: "", replyExpected: false, text: a.text, at: a.at, local: a.from, ...(a.ask ? { awaitsReply: a.ask } : {}) })) : []))(workspaceOf(identity))),
-		delivered: (id, run) => { if (!id.startsWith(LOCAL)) o.ally!.delivered?.(id, run); },
+	const allyPort: AllyPort | undefined = core.o.ally && {
+		standing: (device, team) => core.o.ally!.standing(device, team),
+		project: (team) => core.o.ally!.project(team),
+		known: (team) => core.o.ally!.known?.(team) ?? true,
+		inbox: joinInbox(core.o.ally.inbox, (identity) => ((ws) => (ws ? readAnswers(slot, ws, now()).map((a): AllyItem => ({ id: `${LOCAL}${a.id}`, device: a.device, label: a.label, short: a.short, team: a.team, teamName: a.teamName, fromWorkspace: "", replyExpected: false, text: a.text, at: a.at, local: a.from, ...(a.ask ? { awaitsReply: a.ask } : {}) })) : []))(workspaceOf(identity))),
+		delivered: (id, run) => { if (!id.startsWith(LOCAL)) core.o.ally!.delivered?.(id, run); },
 		taken: async (id, identity) => {
 			const ws = workspaceOf(identity);
-			if (!id.startsWith(LOCAL)) return o.ally!.taken(id, identity);
+			if (!id.startsWith(LOCAL)) return core.o.ally!.taken(id, identity);
 			if (ws) removeAnswer(slot, ws, id.slice(LOCAL.length), now());
 		},
 	};
@@ -235,8 +179,8 @@ export function createTowers(o: TowersOptions): Towers {
 		const rows = notes.map((n) => `- ${ageOf(now() - Date.parse(n.at))} ago${spoke(n.run) ? ` (the boss spoke in this run ${ageOf(now() - Date.parse(spoke(n.run)!))} ago, so what they said is in that run's session, not in yours)` : ""}: that run's own handoff note, not the boss's words: «${phrase(n.note.split("\n")[0], 340).replace(/[«»]/g, "")}»`);
 		return { line, since: rows };
 	};
-	const runs: Runs = createRuns({ slot, run, sleep, now, log, sessions: sessionsRoot(o.env), enabled: o.enabled, max: () => readTowerRuns(slot.stateDir).max, retryLoadLimit: () => readTowerRuns(slot.stateDir).retryLoadPerCore, trustDir: trustDir(slot.stateDir), model: () => towerModel(slot.stateDir), headModel: () => headModel(slot.stateDir), ...(allyPort ? { ally: allyPort } : {}), unforwarded: async (run, ws) => unforwardedWait(slot, ws, run, await o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), (event, facts) => log.line(event, facts)), unforwardedSlip: async (run, ws) => unforwardedSlip(slot, ws, run, { live: await o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), startedAt: o.startedAt, log: (event, facts) => log.line(event, facts) }), namedOnly,
-		kids: createKids({ port: { on: () => readTowerRuns(slot.stateDir).headless, pi: () => resolvePi(o.env, readTowerRuns(slot.stateDir).pi), env: o.env, herdr: slot.herdr, dir: (ws) => towerDir(slot, ws), ...o.kidsPort }, log, now }),
+	const runs: Runs = createRuns({ slot, run, sleep, now, log, sessions: sessionsRoot(core.o.env), enabled: core.o.enabled, max: () => readTowerRuns(slot.stateDir).max, retryLoadLimit: () => readTowerRuns(slot.stateDir).retryLoadPerCore, trustDir: trustDir(slot.stateDir), model: () => towerModel(slot.stateDir), headModel: () => headModel(slot.stateDir), ...(allyPort ? { ally: allyPort } : {}), unforwarded: async (run, ws) => unforwardedWait(slot, ws, run, await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), (event, facts) => log.line(event, facts)), unforwardedSlip: async (run, ws) => unforwardedSlip(slot, ws, run, { live: await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), startedAt: core.o.startedAt, log: (event, facts) => log.line(event, facts) }), namedOnly,
+		kids: createKids({ port: { on: () => readTowerRuns(slot.stateDir).headless, pi: () => resolvePi(core.o.env, readTowerRuns(slot.stateDir).pi), env: core.o.env, herdr: slot.herdr, dir: (ws) => towerDir(slot, ws), ...core.o.kidsPort }, log, now }),
 		towerHealth: async (ws, runId, state) => {
 			const l = services.get(ws), h = headLive(), key = `tower-health:${runId}:${state}`;
 			const text = `Tower ${l?.record.label ?? ws} (${ws}) ${state === "held" ? "is held after repeated run failures. Its queue is kept." : "has recovered: a run finished successfully."}`;
@@ -248,17 +192,10 @@ export function createTowers(o: TowersOptions): Towers {
 				if (!await l.control!.notify(s.id, { text, key, state })) log.line("tower-health-not-taken", { workspace: ws, session: s.id, state });
 			}));
 		},
-		allyEnded: (end) => allyReceipts({ slot, now, unattended: () => o.unattended?.() === true, answered: (run, ask) => answered.has(run, ask), label: () => o.ally?.selfLabel?.() ?? "the box", log: (event, facts) => log.line(event, facts), send: (ws, device, text, inReplyTo) => o.link ? o.link({ op: "send", device, text, reply: false, inReplyTo }, services.get(ws)?.record.id ?? "", true) : Promise.reject(new Error("no link holder")) })(end), ...o.runs });
+		allyEnded: (end) => allyReceipts({ slot, now, unattended: () => core.o.unattended?.() === true, answered: (run, ask) => answered.has(run, ask), label: () => core.o.ally?.selfLabel?.() ?? "the box", log: (event, facts) => log.line(event, facts), send: (ws, device, text, inReplyTo) => core.o.link ? core.o.link({ op: "send", device, text, reply: false, inReplyTo }, services.get(ws)?.record.id ?? "", true) : Promise.reject(new Error("no link holder")) })(end), ...core.o.runs });
 
 	const gate = createGate({ slot, now, sleep, log: (event, facts) => log.line(event, facts), notice: (workspace, text, key) => runs.notice(workspace, text, key) });
-	const standing = createStanding({ run, api: cfg.api, world: cfg.world, sleep, now, log, command: o.promptCommand ?? (() => undefined), timers: o.standing, ...(o.standingWait ? { wait: o.standingWait } : {}), ...(o.runs?.platform ? { platform: o.runs.platform } : {}), ...(o.runs?.alive ? { alive: o.runs.alive } : {}), locale: () => localeOf(o.env, slot.stateDir), attended: () => !o.unattended?.(), once: () => headless() });
-	/** `towerRuns.headless`: runs are the server's children, a service may have no tab, and a viewer pane is typed into once (docs/specs/2026-11-23-lite-b2-d-e-f.md §4). */
-	const headless = () => readTowerRuns(slot.stateDir).headless;
-	/** A service with no tab (headless runs): its record names no pane. */
-	const tabless = (l: Live) => l.record.pane === "";
-	const place = (l: Live): Place => ({ paneId: l.record.pane, tabId: l.record.tab, workspaceId: l.record.workspace });
-	const dirOf = (workspace: string) => join(towerDir(slot, workspace));
-	const error = (code: string, text: string) => log.line("error", { code, text: phrase(text, 300) });
+	const standing = createStanding({ run, api: cfg.api, world: cfg.world, sleep, now, log, command: core.o.promptCommand ?? (() => undefined), timers: core.o.standing, ...(core.o.standingWait ? { wait: core.o.standingWait } : {}), ...(core.o.runs?.platform ? { platform: core.o.runs.platform } : {}), ...(core.o.runs?.alive ? { alive: core.o.runs.alive } : {}), locale: () => localeOf(core.o.env, slot.stateDir), attended: () => !core.o.unattended?.(), once: () => headless() });
 
 	// --- the identity -------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -290,11 +227,11 @@ export function createTowers(o: TowersOptions): Towers {
 					// Before the local-expect precedence below: a newer local ask of that main must not bring its waits-on call into a local run, where `tower_send waitsOn.event` has no opener check (WR3-F003).
 					seen.add(from.id, message.id, message.content.text);
 					const tell = (to: string, text: string, wait?: string) => l.reach ? l.reach.post(to, text, "link_wait_state", "session", false, undefined, undefined, { ...(wait ? { wait } : {}), peer: { label: route.label, short: route.short } }) : Promise.resolve();
-					void forwardOpenedWait({ ws, now, identity: l.record.id, log: (event, facts) => log.line(event, facts), tell, ...(o.link ? { link: o.link } : {}), ...(o.asks ? { asks: o.asks } : {}), ...(o.waits ? { waits: o.waits } : {}) }, route, { id: from.id, name: phrase(from.name ?? from.id, 40) }, message.id, message.content.text).catch((cause: Error) => error("ally-wait", cause.message));
+					void forwardOpenedWait({ ws, now, identity: l.record.id, log: (event, facts) => log.line(event, facts), tell, ...(core.o.link ? { link: core.o.link } : {}), ...(core.o.asks ? { asks: core.o.asks } : {}), ...(core.o.waits ? { waits: core.o.waits } : {}) }, route, { id: from.id, name: phrase(from.name ?? from.id, 40) }, message.id, message.content.text).catch((cause: Error) => error("ally-wait", cause.message));
 				} else if (route && (!local || route.at >= local.at)) {
 					// A session an ally run wrote to or opened is answering the device, not the local run: the answer waits for the device's next ally run.
 					const keep = () => addAnswer(slot, ws, { id: `${Date.now().toString(36)}-${message.id}`.slice(0, 80), device: route.device, label: route.label, short: route.short, team: route.team, teamName: route.teamName, from: { id: from.id, name: phrase(from.name ?? from.id, 40) }, text: message.content.text, at: now(), ...(route.ask ? { ask: route.ask } : {}) }, now());
-					if (!workerReport({ slot, workspace: ws, now, log: (event, facts) => log.line(event, facts), sweep: () => void workerEnds.sweep(), send: (device, text, ask) => (o.link ? o.link({ op: "send", device, text, reply: false, inReplyTo: ask }, l.record.id, true) : Promise.reject(new Error("no link holder"))) }, route, message.content.text, keep)) keep(); // a worker's final report goes back by code (workerrelay.ts)
+					if (!workerReport({ slot, workspace: ws, now, log: (event, facts) => log.line(event, facts), sweep: () => void workerEnds.sweep(), send: (device, text, ask) => (core.o.link ? core.o.link({ op: "send", device, text, reply: false, inReplyTo: ask }, l.record.id, true) : Promise.reject(new Error("no link holder"))) }, route, message.content.text, keep)) keep(); // a worker's final report goes back by code (workerrelay.ts)
 					spendRoute(slot, ws, route, now());
 					seen.add(from.id, message.id, message.content.text);
 					log.line("tower-ally-answer", { workspace: ws, from: from.id });
@@ -322,16 +259,16 @@ export function createTowers(o: TowersOptions): Towers {
 		client.on("disconnected", () => void reconnect(l, client));
 		client.on("error", () => {});
 	};
-	const registration = (l: Live) => ({ name: l.record.name, cwd: dirOf(l.record.workspace), model: "straw-boss-tower", pid: o.pid, startedAt: o.startedAt, lastActivity: now(), herdrPaneId: l.record.pane, acknowledgesReceipts: true });
+	const registration = (l: Live) => ({ name: l.record.name, cwd: dirOf(l.record.workspace), model: "straw-boss-tower", pid: core.o.pid, startedAt: core.o.startedAt, lastActivity: now(), herdrPaneId: l.record.pane, acknowledgesReceipts: true });
 
 	/** The first connection of an identity: the kit and the modules made from it, the `close-main` channel, then the registration (retried until it holds or the service is gone). */
 	const register = (l: Live): Promise<boolean> => (l.registered ??= (async () => {
-		for (let attempt = 0; !l.stopped && !stopped; attempt++) {
+		for (let attempt = 0; !l.stopped && !core.n.stopped; attempt++) {
 			try {
-				const client = await o.connect();
-				if (l.stopped || stopped) return (await client.disconnect().catch(() => {}), false);
+				const client = await core.o.connect();
+				if (l.stopped || core.n.stopped) return (await client.disconnect().catch(() => {}), false);
 				if (!l.kit) {
-					const env = { ...o.env, PI_INTERCOM_SESSION_ID: l.record.id, STRAW_BOSS_ROLE: "tower" };
+					const env = { ...core.o.env, PI_INTERCOM_SESSION_ID: l.record.id, STRAW_BOSS_ROLE: "tower" };
 					const kit = createHeadlessKit({ client, env, cfg, log: (text, level) => level === "error" && error("tower", text) });
 					// SAFETY: `s.c` is the tab channel in a session; the modules made here ask it for the live sessions only, which is all this object answers.
 					kit.s.c = { listSessions: () => (l.client ?? client).listSessions(), snapshot: () => ({ connected: (l.client ?? client).isConnected(), supported: false }), publish() {}, commitState() {} } as unknown as typeof kit.s.c;
@@ -344,13 +281,13 @@ export function createTowers(o: TowersOptions): Towers {
 					// Two openers over the same tower: the local run's, whose ledger the local brief lists, and the ally runs', whose ledger is their own (allyroute.ts).
 					const openerFor = (file?: string) => opener({
 						run, sleep, workspaceId: l.record.workspace, cwd: l.record.cwd ?? slot.stateDir, sessions: () => (l.client ?? client).listSessions(), send: (to, message) => l.reach!.send(to, message),
-						tower: () => ({ id: l.record.id, name: l.record.name }), trustDir: trustDir(slot.stateDir), integrationOff: () => integrationOff(o.env, slot.stateDir), stateDir: slot.stateDir,
-						sessionsRoot: sessionsDir(o.env), recovering: () => now() < recoverUntil, waitsOf: (session) => waitsHeld(l.record.workspace, session), workerPanes: () => workerPanes(slot, l.record.workspace, now()),
+						tower: () => ({ id: l.record.id, name: l.record.name }), trustDir: trustDir(slot.stateDir), integrationOff: () => integrationOff(core.o.env, slot.stateDir), stateDir: slot.stateDir,
+						sessionsRoot: sessionsDir(core.o.env), recovering: () => now() < core.n.recoverUntil, waitsOf: (session) => waitsHeld(l.record.workspace, session), workerPanes: () => workerPanes(slot, l.record.workspace, now()),
 						ledger: { entries: () => readLedger(slot, l.record.workspace, now(), file), put: (row) => { try { putLedger(slot, l.record.workspace, row, now(), file); } catch (cause) { error("ledger", (cause as Error).message); } } },
 					});
 					if (!isHeadL(l)) {
 						const local = openerFor();
-						l.open = noteTrains(local, { cars: o.cars, checkout: async () => (await workspaces(run)).find((w) => w.workspace_id === l.record.workspace)?.worktree?.checkout_path ?? l.record.cwd, error });
+						l.open = noteTrains(local, { cars: core.o.cars, checkout: async () => (await workspaces(run)).find((w) => w.workspace_id === l.record.workspace)?.worktree?.checkout_path ?? l.record.cwd, error });
 						l.revive = local.revive;
 						l.openAlly = openerFor(ALLY_LEDGER);
 					}
@@ -371,7 +308,7 @@ export function createTowers(o: TowersOptions): Towers {
 	})());
 
 	const reconnect = async (l: Live, dropped: IntercomLike) => {
-		if (l.stopped || stopped || dropped !== l.client) return;
+		if (l.stopped || core.n.stopped || dropped !== l.client) return;
 		log.line("tower-lost-intercom", { workspace: l.record.workspace });
 		l.registered = undefined;
 		l.state = "registering";
@@ -474,7 +411,7 @@ export function createTowers(o: TowersOptions): Towers {
 	/** A new Herdr server holds the ids: every proof is void, and the minute in which a restore brings the tabs back opens (the events connection acknowledging again says the same, up to two seconds later). */
 	const herdrChanged = () => {
 		unseat();
-		recoverUntil = Math.max(recoverUntil, now() + (o.recoverMs ?? RECOVER_MS));
+		core.n.recoverUntil = Math.max(core.n.recoverUntil, now() + (core.o.recoverMs ?? RECOVER_MS));
 	};
 	/**
 	 * Whether the proof still holds for the pane as `pane` lists it (typegate.ts `proofGate`); an act that rests on the proof asks it of a listing it has just read. A pane in another terminal than the one proven means a new Herdr
@@ -535,7 +472,7 @@ export function createTowers(o: TowersOptions): Towers {
 		}
 		deleteService(slot, l.record.workspace, l.record.kind);
 		if (isHeadL(l) && !services.has(l.record.workspace)) unbindDir(slot, l.record.workspace);
-		if (isHeadL(l) && !stopped) noteHead("head tower closed");
+		if (isHeadL(l) && !core.n.stopped) noteHead("head tower closed");
 	};
 
 	/** What the old standing pane may lose: its own shell (the process Herdr started there, `shell_pid`) or a process that carries the run's id (its pi or the wrapper that started it). Anything else, an interpreter running the boss's script included, is the boss's own program. Unknown (an unreadable or empty list) is kept. */
@@ -557,7 +494,7 @@ export function createTowers(o: TowersOptions): Towers {
 	 */
 	const renew = async (l: Live, runId: string): Promise<string | undefined> => {
 		const ws = l.record.workspace, old = l.record, was = l.state;
-		const gone = () => stopped || services.get(ws) !== l;
+		const gone = () => core.n.stopped || services.get(ws) !== l;
 		if (l.stopped || gone() || l.renewing || isHeadL(l)) return undefined;
 		l.state = "registering";
 		l.renewing = true;
@@ -587,10 +524,10 @@ export function createTowers(o: TowersOptions): Towers {
 			if ((await panes(run, ws).catch(() => [])).some((p) => p.tab_id === old.tab)) await run(["tab", "rename", old.tab, FORMER_LABEL]).catch(() => {});
 			// The record names the new pane now: a server stop leaves it for the next server; only a service that was lost or retired (gone from the map) takes it down. A stop marks `l` stopped as well, so that flag does not tell the two apart.
 			if (services.get(ws) !== l) return await abandon();
-			if (stopped || l.stopped) return undefined;
+			if (core.n.stopped || l.stopped) return undefined;
 			await release(l);
 			if (services.get(ws) !== l) return await abandon();
-			if (stopped) return undefined;
+			if (core.n.stopped) return undefined;
 			services.set(ws, adopt(l.record, false, true));
 			return made.paneId;
 		} catch (cause) {
@@ -610,7 +547,7 @@ export function createTowers(o: TowersOptions): Towers {
 		} catch {
 			return; // Herdr does not answer: nothing is known, nothing is lost
 		}
-		const recovering = now() < recoverUntil;
+		const recovering = now() < core.n.recoverUntil;
 		if (!all.length && recovering) return;
 		for (const l of [...services.values()]) {
 			if (l.stopped) continue;
@@ -682,12 +619,12 @@ export function createTowers(o: TowersOptions): Towers {
 		log.line("tower-untabbed", { workspace: l.record.workspace });
 		if (l.client) await release(l).then(() => services.set(l.record.workspace, adopt(l.record, false, true)));
 	};
-	const look = () => (looking = looking.then(reconcile).catch((cause: Error) => error("reconcile", cause.message)));
+	const look = () => (core.n.looking = core.n.looking.then(reconcile).catch((cause: Error) => error("reconcile", cause.message)));
 	/** The service moves to another record (its pane closed or made between runs, a viewer made): written, its identity registered again with it, and the standing pane's state begun anew. `fresh`: the pane was just made. */
 	const reseat = async (l: Live, record: ServiceRecord, fresh: boolean): Promise<Live> => { l.record = record; writeService(slot, record); await release(l); await standing.detach(record.workspace); if (services.get(record.workspace) === l) services.delete(record.workspace); return adopt(record, fresh, true); };
-	const stow = createStow<Live>({ run, api: cfg.api, log, now, stateDir: slot.stateDir, ...(o.stow ? { timers: o.stow } : {}), list: () => [...services.values()].filter((l) => !l.stopped), current: (ws) => ((l) => (l && !l.stopped ? l : undefined))(services.get(ws)), record: (l) => l.record, place: (l, record) => void (l.record = record), head: isHeadL, seated: (l) => l.seated, recovering: () => now() < recoverUntil,
+	const stow = createStow<Live>({ run, api: cfg.api, log, now, stateDir: slot.stateDir, ...(core.o.stow ? { timers: core.o.stow } : {}), list: () => [...services.values()].filter((l) => !l.stopped), current: (ws) => ((l) => (l && !l.stopped ? l : undefined))(services.get(ws)), record: (l) => l.record, place: (l, record) => void (l.record = record), head: isHeadL, seated: (l) => l.seated, recovering: () => now() < core.n.recoverUntil,
 		ready: (l) => l.state === "live" && l.seated && !l.stopped && !l.renewing && Boolean(l.client?.isConnected()), seat: async (l) => void ((l.seated = true), await publish(l)), hold: (l) => ((was) => ((l.state = "registering"), (l.renewing = true), () => void ((l.state = was), (l.renewing = false))))(l.state),
-		headless, attended: () => !o.unattended?.(), status: (ws) => runs.status(ws), queued: (ws) => runs.queue(ws).filter((e) => !e.quiet).length, soon: (ws, ms) => runs.startsWithin(ws, ms), cards: (l) => cardsFor(l), prompt: (ws) => standing.here(ws), reseat, lose });
+		headless, attended: () => !core.o.unattended?.(), status: (ws) => runs.status(ws), queued: (ws) => runs.queue(ws).filter((e) => !e.quiet).length, soon: (ws, ms) => runs.startsWithin(ws, ms), cards: (l) => cardsFor(l), prompt: (ws) => standing.here(ws), reseat, lose });
 
 	// --- the start ------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -700,7 +637,7 @@ export function createTowers(o: TowersOptions): Towers {
 		if (!all) return UNKNOWN;
 		const held = all.find((w) => w.workspace_id === l.record.workspace)?.tokens?.tower;
 		if (!held || held === l.record.id) return undefined;
-		const sessions = await o.sessions().catch(() => undefined);
+		const sessions = await core.o.sessions().catch(() => undefined);
 		return !sessions || sessions.some((x) => x.id === held) ? held : undefined;
 	};
 	/** `fresh`: the standing pane was made by this call, so it is known to be a shell nobody has used (standing.ts types into it where Herdr cannot tell an idle shell from a busy one). A pane a resident tower hands over is marked by `standing.handed` once that tower's pi has left it. */
@@ -718,13 +655,13 @@ export function createTowers(o: TowersOptions): Towers {
 		l.starting = (async () => {
 			// A resident tower keeps its workspace; the service registers its identity once that session leaves. Two towers never hold one workspace.
 			let waited = false;
-			for (let resident = await residentOf(l); resident && !l.stopped && !stopped; resident = await residentOf(l)) {
+			for (let resident = await residentOf(l); resident && !l.stopped && !core.n.stopped; resident = await residentOf(l)) {
 				if (!waited) log.line("tower-waiting", { workspace: record.workspace, resident });
 				waited = true;
 				l.state = "waiting";
-				await sleep(o.residentMs ?? RESIDENT_MS);
+				await sleep(core.o.residentMs ?? RESIDENT_MS);
 			}
-			if (l.stopped || stopped) return;
+			if (l.stopped || core.n.stopped) return;
 			// The resident closed its pane when it quit, and with it its tab: nothing is left to stand in.
 			if (waited && (await locate(l, true).then((p) => !p, () => false))) return void (await lose(l, "the resident tower closed its tab"));
 			l.state = "registering";
@@ -774,7 +711,7 @@ export function createTowers(o: TowersOptions): Towers {
 	};
 
 	const begin = async () => {
-		recoverUntil = now() + (o.recoverMs ?? RECOVER_MS);
+		core.n.recoverUntil = now() + (core.o.recoverMs ?? RECOVER_MS);
 		secretDir(join(slot.dir, "tower"));
 		try {
 			await convertRoles();
@@ -809,22 +746,22 @@ export function createTowers(o: TowersOptions): Towers {
 			})().finally(() => void (pass = undefined));
 		};
 		const republish = () => {
-			if (stopped) return;
-			clearTimeout(republishTimer);
-			republishTimer = setTimeout(() => publishAll(false), o.republishMs ?? REPUBLISH_MS);
-			republishTimer.unref();
+			if (core.n.stopped) return;
+			clearTimeout(core.n.republishTimer);
+			core.n.republishTimer = setTimeout(() => publishAll(false), core.o.republishMs ?? REPUBLISH_MS);
+			core.n.republishTimer.unref();
 		};
-		republishSoon = republish;
+		core.n.republishSoon = republish;
 		const stop = cfg.events(WATCHED, (event) => {
 			// Every acknowledgement after the first is a reconnection (Herdr restarted): the recovery window opens here too, since nothing orders this connection against the watch's
 			// takeover, and a tab that is not back yet must not end its service.
 			if (event === null && connections++ > 0) herdrChanged();
-			if (event && ORDER_EVENTS.has(event.event)) republishSoon();
+			if (event && ORDER_EVENTS.has(event.event)) core.n.republishSoon();
 			look();
 		});
-		events = stop;
+		core.n.events = stop;
 		timers.push(setInterval(() => {
-			if (!o.enabled()) return void retire().catch((cause: Error) => error("retire", cause.message));
+			if (!core.o.enabled()) return void retire().catch((cause: Error) => error("retire", cause.message));
 			// A run that was refused because the seat could not be read is woken again here, at the latest.
 			publishAll(true);
 			for (const l of services.values()) if (l.state === "live") runs.poke(l.record.workspace);
@@ -833,33 +770,33 @@ export function createTowers(o: TowersOptions): Towers {
 			} catch (cause) {
 				error("purge", (cause as Error).message);
 			}
-		}, o.refreshMs ?? REFRESH_MS));
-		timers.push(setInterval(() => void (revoker.sweep(), workerEnds.sweep()), o.revokeMs ?? REVOKE_MS));
-		timers.push(setInterval(() => void deadWatch.sweep(), o.deadMs ?? DEAD_MS));
+		}, core.o.refreshMs ?? REFRESH_MS));
+		timers.push(setInterval(() => void (revoker.sweep(), workerEnds.sweep()), core.o.revokeMs ?? REVOKE_MS));
+		timers.push(setInterval(() => void deadWatch.sweep(), core.o.deadMs ?? DEAD_MS));
 		// A service whose tab is not found yet (Herdr is restoring) is looked for until the minute is over; one waiting for a resident looks at it. Both stop themselves.
-		const poll = o.recoverPollMs ?? RECOVER_POLL_MS;
-		timers.push(setInterval(() => { if (now() < recoverUntil + poll) look(); }, poll));
+		const poll = core.o.recoverPollMs ?? RECOVER_POLL_MS;
+		timers.push(setInterval(() => { if (now() < core.n.recoverUntil + poll) look(); }, poll));
 		timers.forEach((t) => t.unref());
 		standing.start(); stow.start();
-		await Promise.race([Promise.all([...adopted, ...adoptedHead].map((l) => l.starting)), sleep(o.registerMs ?? REGISTER_WAIT_MS)]);
+		await Promise.race([Promise.all([...adopted, ...adoptedHead].map((l) => l.starting)), sleep(core.o.registerMs ?? REGISTER_WAIT_MS)]);
 		await look();
-		loadedAll = true;
+		core.n.loadedAll = true;
 	};
 	/** Once, however many ask while it runs: a second start would adopt every service twice. */
 	const activate = async () => {
-		if (stopped) return;
-		if (!o.enabled()) return void (await retire());
-		activation ??= begin().catch((cause: Error) => {
+		if (core.n.stopped) return;
+		if (!core.o.enabled()) return void (await retire());
+		core.n.activation ??= begin().catch((cause: Error) => {
 			// A start that failed once is tried again by the next ask, from scratch.
-			activation = undefined;
-			loadedAll = false;
+			core.n.activation = undefined;
+			core.n.loadedAll = false;
 			timers.splice(0).forEach(clearInterval);
-			clearTimeout(republishTimer);
-			events?.();
-			events = undefined;
+			clearTimeout(core.n.republishTimer);
+			core.n.events?.();
+			core.n.events = undefined;
 			throw cause;
 		});
-		await activation;
+		await core.n.activation;
 	};
 	/** The flag is off: the identities leave, our token goes, and `service.json`, the queues and the ledger are purged, so no message text stays on disk with no time limit. */
 	const retire = async () => {
@@ -915,7 +852,7 @@ export function createTowers(o: TowersOptions): Towers {
 			typed: () => standing.typedSince(claim!.pane, seen.terminal, claim!.at),
 		});
 		// A tower whose pane closed between runs (towerstow.ts) gets it again; one whose workspace proved a stranger's ended, and a tower is made anew below.
-		if (existing && !existing.stopped && tabless(existing) && !hint && !claim) { const l = await stow.open(ws, "ensure"); if (l) return (await Promise.race([l.starting, sleep(o.registerMs ?? REGISTER_WAIT_MS)]), answer(l, false)); }
+		if (existing && !existing.stopped && tabless(existing) && !hint && !claim) { const l = await stow.open(ws, "ensure"); if (l) return (await Promise.race([l.starting, sleep(core.o.registerMs ?? REGISTER_WAIT_MS)]), answer(l, false)); }
 		if (existing && !existing.stopped) {
 			// A pane list that fails is unknown: the ask fails, the service stays.
 			const here = await locate(existing, false);
@@ -923,7 +860,7 @@ export function createTowers(o: TowersOptions): Towers {
 			const stranger = here && !existing.seated && (await prove(existing, here)) === "stranger";
 			if (here && !stranger) {
 				if (hint === existing.record.pane) standing.handed(ws, handedBy);
-				if (existing.state !== "waiting") await Promise.race([existing.starting, sleep(o.registerMs ?? REGISTER_WAIT_MS)]);
+				if (existing.state !== "waiting") await Promise.race([existing.starting, sleep(core.o.registerMs ?? REGISTER_WAIT_MS)]);
 				return answer(existing, false);
 			}
 			// No tab is no proof of whose workspace it is: an unseated service writes to it only while it still carries the label the service made (RVSEAT6-F006).
@@ -968,15 +905,15 @@ export function createTowers(o: TowersOptions): Towers {
 		// A pane a resident tower hands over is a shell nobody has used once that tower's pi has left it (standing.ts).
 		if (given && !made) standing.handed(ws, handedBy);
 		log.line("tower-opened", { workspace: ws, id: record.id, pane: record.pane, tab: record.tab });
-		await Promise.race([l.starting, sleep(o.registerMs ?? REGISTER_WAIT_MS)]);
+		await Promise.race([l.starting, sleep(core.o.registerMs ?? REGISTER_WAIT_MS)]);
 		return answer(l, true);
 	};
 
 	/** The headless `ensure`: a service with no tab, and a viewer tab when towerstow.ts `viewerGate` says so. The tab this call makes is typed into once (standing.ts, typegate.ts `onceGate`). */
 	const openHeadless = async (target: Workspace, existing: Live | undefined, cwd: string | undefined, asked: boolean | "attended"): Promise<Ensured> => {
-		const ws = target.workspace_id, view = viewerGate({ asked, attended: !o.unattended?.(), service: !existing ? "none" : tabless(existing) ? "tabless" : "tab" });
+		const ws = target.workspace_id, view = viewerGate({ asked, attended: !core.o.unattended?.(), service: !existing ? "none" : tabless(existing) ? "tabless" : "tab" });
 		if (existing && !view) {
-			if (existing.state !== "waiting") await Promise.race([existing.starting, sleep(o.registerMs ?? REGISTER_WAIT_MS)]);
+			if (existing.state !== "waiting") await Promise.race([existing.starting, sleep(core.o.registerMs ?? REGISTER_WAIT_MS)]);
 			return answer(existing, false);
 		}
 		const draft: ServiceRecord = existing?.record ?? { workspace: ws, label: target.label, id: towerId(slot, ws), name: towerName(slot, target.label), pane: "", tab: "", created: new Date(now()).toISOString(), seq: 0 };
@@ -990,13 +927,13 @@ export function createTowers(o: TowersOptions): Towers {
 		}
 		const l = existing ? await reseat(existing, record, view) : (writeService(slot, record), adopt(record, view, true));
 		log.line(existing ? "tower-viewer" : "tower-opened", { workspace: ws, id: record.id, ...(view ? { pane: record.pane, tab: record.tab } : { tab: "none" }) });
-		await Promise.race([l.starting, sleep(o.registerMs ?? REGISTER_WAIT_MS)]);
+		await Promise.race([l.starting, sleep(core.o.registerMs ?? REGISTER_WAIT_MS)]);
 		return answer(l, !existing);
 	};
 
 	const ensure: Towers["ensure"] = async ({ workspace, pane, cwd, pid, made, view }) => {
-		if (!o.enabled()) throw new Error("towerRuns.enabled is off in config.json, so the sb server stands in for no tower");
-		if (stopped) throw new Error("the sb server is stopping");
+		if (!core.o.enabled()) throw new Error("towerRuns.enabled is off in config.json, so the sb server stands in for no tower");
+		if (core.n.stopped) throw new Error("the sb server is stopping");
 		await activate();
 		const all = await workspaces(run);
 		const asked = all.find((w) => w.workspace_id === workspace) ?? (all.filter((w) => w.label === workspace).length === 1 ? all.find((w) => w.label === workspace) : undefined);
@@ -1014,8 +951,8 @@ export function createTowers(o: TowersOptions): Towers {
 	// --- the head tower ------------------------------------------------------------------------------------------------------------------------------------------------------
 
 	const head = createHead<Live>({
-		slot, run, api: cfg.api, env: o.env, log, sleep, now, registerMs: o.registerMs ?? REGISTER_WAIT_MS, enabled: o.enabled, stopped: () => stopped, activate, live: headLive,
-		holder: (workspace) => { const l = services.get(workspace); return l && !l.stopped ? l : undefined; }, recovering: () => now() < recoverUntil,
+		slot, run, api: cfg.api, env: core.o.env, log, sleep, now, registerMs: core.o.registerMs ?? REGISTER_WAIT_MS, enabled: core.o.enabled, stopped: () => core.n.stopped, activate, live: headLive,
+		holder: (workspace) => { const l = services.get(workspace); return l && !l.stopped ? l : undefined; }, recovering: () => now() < core.n.recoverUntil,
 		locate, prove: (l, pane) => prove(l, pane), lose, adopt: (record) => adopt(record, true, true),
 		answer: (l, opened) => ({ ...answer(l, opened), tab: l.record.tab, pane: l.record.pane }),
 	});
@@ -1038,26 +975,26 @@ export function createTowers(o: TowersOptions): Towers {
 	const forgetClosed = <T extends { main?: string }>(ws: string, closed: T): T => { try { if (closed.main) dropOpened(slot, ws, closed.main, now()); } catch (cause) { error("ally-route", (cause as Error).message); } return closed; };
 	/** The mains ally runs opened end with their controller's dispatch (revoke.ts): asked to quit as `boss_close_main` asks, the admins told through the same notice channel as a run's end. */
 	/** The `opened` rows of every live service: a main an ally run opened for a device, with the stop the box accepted for it, if any. */
-	const openedRows = (): OpenedMain[] => (o.ally ? [...services.values()].filter((l) => !l.stopped && l.state === "live" && l.control && !isHeadL(l)).flatMap((l) => readRoutes(slot, l.record.workspace, now()).filter((r) => r.kind === "opened").map((r) => ({ workspace: l.record.workspace, label: l.record.label, main: r.to, name: r.name, device: r.device, deviceLabel: r.label, team: r.team, ...(r.level ? { level: r.level } : {}), ...(r.pane ? { pane: r.pane } : {}), ...(r.worker ? { worker: true as const } : {}), ...(r.stop ? { stop: r.stop } : {}) }))) : []);
-	const workerEnds = workerEndsOf({ slot, now, log, ...(o.link ? { link: o.link } : {}), live: () => [...services.values()].filter((l) => !l.stopped && l.state === "live" && l.control && !isHeadL(l)), forget: (ws, main) => void forgetClosed(ws, { main }), notice: (ws, text, key) => void runs.notice(ws, text, key) });
+	const openedRows = (): OpenedMain[] => (core.o.ally ? [...services.values()].filter((l) => !l.stopped && l.state === "live" && l.control && !isHeadL(l)).flatMap((l) => readRoutes(slot, l.record.workspace, now()).filter((r) => r.kind === "opened").map((r) => ({ workspace: l.record.workspace, label: l.record.label, main: r.to, name: r.name, device: r.device, deviceLabel: r.label, team: r.team, ...(r.level ? { level: r.level } : {}), ...(r.pane ? { pane: r.pane } : {}), ...(r.worker ? { worker: true as const } : {}), ...(r.stop ? { stop: r.stop } : {}) }))) : []);
+	const workerEnds = workerEndsOf({ slot, now, log, ...(core.o.link ? { link: core.o.link } : {}), live: () => [...services.values()].filter((l) => !l.stopped && l.state === "live" && l.control && !isHeadL(l)), forget: (ws, main) => void forgetClosed(ws, { main }), notice: (ws, text, key) => void runs.notice(ws, text, key) });
 	const revoker = createRevoker({
 		opened: openedRows,
-		known: (team) => o.ally?.known?.(team) ?? true, standing: (device, team) => o.ally?.standing(device, team),
+		known: (team) => core.o.ally?.known?.(team) ?? true, standing: (device, team) => core.o.ally?.standing(device, team),
 		close: async (workspace, main, mode) => void (await need(workspace).control!.closeMain(main, mode === "interrupt" ? { interrupt: true } : undefined)), paneGone: async (workspace, pane) => { if (!pane) return false; try { const net = await need(workspace).reach!.read(); return !net.ps.some((p) => p.pane_id === pane); } catch { return false; } }, // Herdr's listing is the second witness that a main is gone; no pane or a failed read confirms nothing
-		forget: (workspace, main) => void forgetClosed(workspace, { main }), signal: (s) => o.runs?.signal?.(s), log: ({ event, ...rest }) => log.line(String(event), rest as Record<string, string>),
-		label: (team, device) => o.ally?.label?.(team, device) ?? device.slice(0, 6), audit: (entry) => o.ally?.audit?.(entry),
+		forget: (workspace, main) => void forgetClosed(workspace, { main }), signal: (s) => core.o.runs?.signal?.(s), log: ({ event, ...rest }) => log.line(String(event), rest as Record<string, string>),
+		label: (team, device) => core.o.ally?.label?.(team, device) ?? device.slice(0, 6), audit: (entry) => core.o.ally?.audit?.(entry),
 	});
 	/** A remote stop (unitstop.ts): which main and whose is decided from the route table, the roster, and the main's pane token; an accepted stop is written on the route and the revoker sweeps at once. */
 	const unitStop = createUnitStop({
-		box: () => o.ally?.box?.(), opened: openedRows, admin: (team, device) => o.ally?.admin?.(team, device) ?? false,
+		box: () => core.o.ally?.box?.(), opened: openedRows, admin: (team, device) => core.o.ally?.admin?.(team, device) ?? false,
 		witness: async (row) => {
 			const net = await need(row.workspace).reach!.read(), session = net.sessions.find((x) => x.id === row.main);
 			const token = net.ps.find((p) => p.pane_id === (session?.herdrLocation?.paneId ?? row.pane))?.tokens?.sb_opened_by;
 			return { ...(typeof token === "string" && token.startsWith("link:") ? { device: token.replace(/^(link:)+/, "") } : {}), ...(session ? { name: nameOf(session) } : {}) };
 		},
-		record: (row, stop, name) => setStop(slot, row.workspace, row.main, stop, now(), name), sweep: () => void revoker.sweep(true), signal: (s) => o.runs?.signal?.(s),
-		tell: async (team, device, notice) => { if (!o.ally?.tell) throw new Error("This server has no link holder to tell the sender"); await o.ally.tell(team, device, notice); },
-		label: (team, device) => o.ally?.label?.(team, device) ?? device.slice(0, 6), audit: (entry) => o.ally?.audit?.(entry), now,
+		record: (row, stop, name) => setStop(slot, row.workspace, row.main, stop, now(), name), sweep: () => void revoker.sweep(true), signal: (s) => core.o.runs?.signal?.(s),
+		tell: async (team, device, notice) => { if (!core.o.ally?.tell) throw new Error("This server has no link holder to tell the sender"); await core.o.ally.tell(team, device, notice); },
+		label: (team, device) => core.o.ally?.label?.(team, device) ?? device.slice(0, 6), audit: (entry) => core.o.ally?.audit?.(entry), now,
 	});
 	const mains = async (): Promise<MainFact[]> => {
 		const out: MainFact[] = [], rows = openedRows();
@@ -1079,8 +1016,8 @@ export function createTowers(o: TowersOptions): Towers {
 		const name = typeof request.tool === "string" ? request.tool : "", args = (typeof request.args === "object" && request.args !== null ? request.args : {}) as Record<string, unknown>;
 		if (name === "ledger_sweep") {
 			const key = who.kind === "head" ? runs.headNotice(request.token, request.turn, LEDGER_KEY) : undefined;
-			if (!key || !o.server?.ledgerSweep || Object.keys(args).length) throw new Error("ledger_sweep requires the scheduled head notice and takes no arguments");
-			const details = await o.server.ledgerSweep(key);
+			if (!key || !core.o.server?.ledgerSweep || Object.keys(args).length) throw new Error("ledger_sweep requires the scheduled head notice and takes no arguments");
+			const details = await core.o.server.ledgerSweep(key);
 			return { text: JSON.stringify(details), details };
 		}
 		const l = need(who.workspace, who.kind === "head"), ws = who.workspace;
@@ -1089,22 +1026,22 @@ export function createTowers(o: TowersOptions): Towers {
 		const route = (to: string, name: string, kind: "expect" | "opened", ask?: string, live?: ReadonlySet<string>, panes?: ReadonlySet<string>, pane?: string) => { try { addRoute(slot, ws, { ...peer!, to, name, kind, at: now(), ...(ask ? { ask } : {}), ...(pane ? { pane } : {}), ...(kind === "opened" && who.level ? { level: who.level } : {}) }, now(), live, panes); } catch (cause) { error("ally-route", (cause as Error).message); } };
 		const ev = runEvents({ slot, ws, who, label: l.record.label, read: () => l.reach!.read(), ally: () => runs.takenIds(who.id) }), { mainOf } = ev;
 		const host = {
-			reach: l.reach!, open: peer ? async (request: Parameters<NonNullable<Live["open"]>>[0]) => { if (request.role === "worker") return workerDoor({ slot, ws, who, peer, request, answered, l, o, now, log, run }); const opened = await l.openAlly!(request); const net = await l.reach!.read().catch(() => undefined), live = net && new Set(net.sessions.map((x) => x.id)), panes = net && new Set(net.ps.map((p) => p.pane_id)); route(opened.main, "opened main", "opened", routedAsk(answered, who.id, who.asks ?? []), live, panes, opened.pane); return opened; } : l.open!, closeMain: (l.control ? async (query: string) => forgetClosed(ws, await l.control!.closeMain(query)) : undefined) as unknown as Control["closeMain"], now, boardDir: join(slot.stateDir, "board"), slotDir: slot.dir, label: l.record.label, ...(l.control && !peer ? { closePane: (pane: string) => l.control!.closePane(pane), deadPanes: () => l.control!.deadPanes() } : {}), stateDir: slot.stateDir, // a local run's dead panes (deadpane.ts); an ally run is refused them (runtools.ts)
-			link: async (body: Record<string, unknown>) => ((await o.link?.(body, l.record.id, true)) ?? { ok: false, code: "no_holder", error: "The link holder is not running in the sb server" }) as { ok: boolean; error?: string },
-			server: o.server ?? { status: () => ({}), logs: () => [], restart: () => Promise.reject(new Error("The server cannot restart itself here")) },
+			reach: l.reach!, open: peer ? async (request: Parameters<NonNullable<Live["open"]>>[0]) => { if (request.role === "worker") return workerDoor({ slot, ws, who, peer, request, answered, l, o: core.o, now, log, run }); const opened = await l.openAlly!(request); const net = await l.reach!.read().catch(() => undefined), live = net && new Set(net.sessions.map((x) => x.id)), panes = net && new Set(net.ps.map((p) => p.pane_id)); route(opened.main, "opened main", "opened", routedAsk(answered, who.id, who.asks ?? []), live, panes, opened.pane); return opened; } : l.open!, closeMain: (l.control ? async (query: string) => forgetClosed(ws, await l.control!.closeMain(query)) : undefined) as unknown as Control["closeMain"], now, boardDir: join(slot.stateDir, "board"), slotDir: slot.dir, label: l.record.label, ...(l.control && !peer ? { closePane: (pane: string) => l.control!.closePane(pane), deadPanes: () => l.control!.deadPanes() } : {}), stateDir: slot.stateDir, // a local run's dead panes (deadpane.ts); an ally run is refused them (runtools.ts)
+			link: async (body: Record<string, unknown>) => ((await core.o.link?.(body, l.record.id, true)) ?? { ok: false, code: "no_holder", error: "The link holder is not running in the sb server" }) as { ok: boolean; error?: string },
+			server: core.o.server ?? { status: () => ({}), logs: () => [], restart: () => Promise.reject(new Error("The server cannot restart itself here")) },
 			expect: (to: string, name: string, text: string) => { if (peer) return route(to, phrase(name, 40), "expect"); try { addExpect(slot, ws, { to, name, at: now(), first: phrase(text, 80) }, now()); } catch (cause) { error("expects", (cause as Error).message); } },
-			who, identity: l.record.id, requests: l.requests, startedAt: o.startedAt,
+			who, identity: l.record.id, requests: l.requests, startedAt: core.o.startedAt,
 			// A headless run's approvals are the server's own dialogs (`runApprove`), bound to the run and the call; a run in a pane has the hub's, relayed by the bridge on its pane.
-			allow: (q: { toolCallId: string; tool: string; args: unknown }) => (!o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(o.allows.takeRun({ run: who.id, ...q })) : o.allows.take({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
-			allowRequest: (q: { toolCallId: string; lines: string[] }) => (!o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(o.allows.takeRunRequest({ run: who.id, ...q })) : o.allows.takeRequest({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
-			asks: o.asks ?? { open: () => { throw new Error("this server keeps no asks"); } },
-			forwardEvent: ev.forwardEvent, waitEvents: ev.waitEvents, allyMessages: () => runs.allyMessages(request.token), askedIn: (ask: string) => runs.askedIn(request.token, ask), ...(o.waits ? { waits: o.waits } : {}),
+			allow: (q: { toolCallId: string; tool: string; args: unknown }) => (!core.o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(core.o.allows.takeRun({ run: who.id, ...q })) : core.o.allows.take({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
+			allowRequest: (q: { toolCallId: string; lines: string[] }) => (!core.o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(core.o.allows.takeRunRequest({ run: who.id, ...q })) : core.o.allows.takeRequest({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
+			asks: core.o.asks ?? { open: () => { throw new Error("this server keeps no asks"); } },
+			forwardEvent: ev.forwardEvent, waitEvents: ev.waitEvents, allyMessages: () => runs.allyMessages(request.token), askedIn: (ask: string) => runs.askedIn(request.token, ask), ...(core.o.waits ? { waits: core.o.waits } : {}),
 			took: ev.took, copiesOf: ev.copiesOf, headEvents: ev.headEvents, deliveryOf: (ids: readonly string[], send: string) => runs.deliveryOf(who.id, ids, send),
 			// A reply that settles a blocked call_tower this run took, while auto mode is on, is listed for the return list with the basis it names (autotower.ts `basisOf`) or `none`.
 			decided: (to: string, gist: string, basis: unknown) => {
-				if (!o.auto?.view().on) return;
+				if (!core.o.auto?.view().on) return;
 				const blocked = readQueue(slot, ws).some((e) => e.taken?.run === who.id && e.kind === "intercom" && e.from?.id === to && ((f) => f?.kind === "call_tower" && f.why === "blocked")(fieldsOf(e.text)));
-				if (blocked) o.auto.decided({ run: who.id.slice(0, 8), to, gist, basis: basisOf(basis, readMemory(slot, ws, now()).memory, runs.bossEvents(request.token)) });
+				if (blocked) core.o.auto.decided({ run: who.id.slice(0, 8), to, gist, basis: basisOf(basis, readMemory(slot, ws, now()).memory, runs.bossEvents(request.token)) });
 			},
 			// The `call_tower` messages (why=shared) this run took, as the door of an integrator's open reads them (runtools.ts): a local run's queue events, and for an ally run what the sessions its device's runs opened or wrote to
 			// said to the tower. The sender is the broker's, the text the sender's own; an ally answer has no event id, so its forward is named by a digest of the answer's id.
@@ -1115,10 +1052,10 @@ export function createTowers(o: TowersOptions): Towers {
 			},
 			// An integrator is the tower's own main whichever run's slip opened it: one opener (and so one queue) for both kinds of run, and no ally route, so its reports reach the local runs.
 			...(l.open ? { openIntegrator: l.open } : {}),
-			noteForward: (f: { fwd: string; from: string; to: string[]; text: string }) => { try { o.cars?.noteForward(f); } catch (cause) { error("cars", (cause as Error).message); } },
+			noteForward: (f: { fwd: string; from: string; to: string[]; text: string }) => { try { core.o.cars?.noteForward(f); } catch (cause) { error("cars", (cause as Error).message); } },
 			headAsked: (id: string) => asked(slot, now(), ws, id), openedFor: (session: string) => openedFor(slot, ws, session, now()),
 			openedAnywhere: (session: string) => [ws, ...[...services.values()].map((x) => x.record.workspace)].map((w) => openedFor(slot, w, session, now())).find((d) => d !== undefined),
-			...(who.team && o.ally?.project(who.team) ? { project: o.ally.project(who.team)!, shareTickets: o.ally.sharesStatus?.(who.team) === true } : {}),
+			...(who.team && core.o.ally?.project(who.team) ? { project: core.o.ally.project(who.team)!, shareTickets: core.o.ally.sharesStatus?.(who.team) === true } : {}),
 			isTower: async (query: string) => {
 				// A tower identity of this server by its id or name, whether or not the broker lists it just now; or any session whose pane is a tower's (a resident tower of the previous build).
 				if ([...services.values()].some((x) => x.record.id === query || x.record.name === query)) return true;
@@ -1126,7 +1063,7 @@ export function createTowers(o: TowersOptions): Towers {
 				return named.some((x) => /^sb-tower-/.test(x.id) || net.ps.find((p) => p.pane_id === x.herdrLocation?.paneId)?.tokens?.sb_role === "tower");
 			},
 			memory: (margs: Record<string, unknown>) => memoryTool({
-				slot, workspace: ws, run: who.id, now, log, bossEvents: () => runs.bossEvents(request.token), intercomEvents: () => runs.intercomEvents(request.token), locale: () => localeOf(o.env, slot.stateDir), ...(o.auto ? { auto: { on: () => o.auto!.view().on, told: (e: Entry) => tellParked(ws, e) } } : {}),
+				slot, workspace: ws, run: who.id, now, log, bossEvents: () => runs.bossEvents(request.token), intercomEvents: () => runs.intercomEvents(request.token), locale: () => localeOf(core.o.env, slot.stateDir), ...(core.o.auto ? { auto: { on: () => core.o.auto!.view().on, told: (e: Entry) => tellParked(ws, e) } } : {}),
 				// The session with this id in the net now: never found by name, since a subagent shows on intercom as `subagent-chat-<id>` (todo #49).
 				raiser: async (id: string) => {
 					const net = await l.reach!.read(), x = net.sessions.find((s) => s.id === id);
@@ -1135,7 +1072,7 @@ export function createTowers(o: TowersOptions): Towers {
 					return { id, name: phrase(nameOf(x), 40), role: token === "main" || token === "member" || token === "tower" ? token : "session", ...(x.herdrLocation?.workspace?.label ? { workspace: phrase(x.herdrLocation.workspace.label, 40) } : {}), ...(x.herdrLocation?.tab?.label ? { tab: phrase(x.herdrLocation.tab.label, 40) } : {}), ...((k) => (k ? { kind: k } : {}))(kindOfPane(pane?.tokens)) };
 				},
 				// The boss's delegate (D14) takes a local run's cards first; the head's are the boss's own tower's.
-				...(o.waits && who.kind === "local" ? { delegate: (c: Omit<Parameters<LinkWaits["delegateCard"]>[1], "run">) => o.waits!.delegateCard(ws, { run: who.id, ...c }) } : {}),
+				...(core.o.waits && who.kind === "local" ? { delegate: (c: Omit<Parameters<LinkWaits["delegateCard"]>[1], "run">) => core.o.waits!.delegateCard(ws, { run: who.id, ...c }) } : {}),
 				session: async (query: string) => {
 					const net = await l.reach!.read(), named = net.sessions.filter((x) => x.id === query || nameOf(x) === query);
 					if (named.length !== 1) throw new Error(`${named.length ? "Several sessions are named" : "No live session is named or has the id"} "${query}"`);
@@ -1146,9 +1083,9 @@ export function createTowers(o: TowersOptions): Towers {
 			// The revive (docs/specs/2026-11-23-tower-revive.md §4): a local run's, never an ally run's (runtools.ts refuses the tool by its kind as well).
 			...(!peer && l.revive ? {
 				revive: l.revive,
-				dead: async () => gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(o.env), workspace: ws, ...((c) => (c ? { checkout: c } : {}))((await workspaces(run)).find((w) => w.workspace_id === ws)?.worktree?.checkout_path), recovering: now() < recoverUntil, allNotes: true }),
+				dead: async () => gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, ...((c) => (c ? { checkout: c } : {}))((await workspaces(run)).find((w) => w.workspace_id === ws)?.worktree?.checkout_path), recovering: now() < core.n.recoverUntil, allNotes: true }),
 				missed: async (to: string, text: string) => {
-					const row = (await gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(o.env), workspace: ws, allNotes: true })).find((r) => (r.session === to || r.name === to) && (r.verdict.state === "dead" || r.verdict.state === "quit" || r.verdict.state === "restoring"));
+					const row = (await gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, allNotes: true })).find((r) => (r.session === to || r.name === to) && (r.verdict.state === "dead" || r.verdict.state === "quit" || r.verdict.state === "restoring"));
 					if (!row) return undefined;
 					noteMissed(slot.stateDir, row.file, now(), l.record.name, text);
 					return `Not delivered: ${row.name ?? row.session.slice(0, 8)} (session ${row.session.slice(0, 8)}) is ${row.verdict.state}: ${row.verdict.reason}. The message is kept, and its revive handoff carries it; revive it with boss_revive_main {action: "revive", session: "${row.session}", reason} if its work is not done.`;
@@ -1177,11 +1114,11 @@ export function createTowers(o: TowersOptions): Towers {
 					boss: (turn) => (typeof request.token === "string" && turn !== undefined ? runs.bossEvents(request.token).find((e) => e.id === turn)?.text : undefined),
 					// The boss's own words in this turn (§2): the event the run's extension reports as the turn's starter, if this run took it as a boss event, or the line the boss typed at the head pane; the model supplies neither.
 					auto: (on) => {
-						if (!o.auto || o.unattended?.()) throw new Error(o.auto ? UNATTENDED : "auto mode is held by the primary server of this computer"); // an unattended device has no auto mode (§10), as the socket and the GUI say
+						if (!core.o.auto || core.o.unattended?.()) throw new Error(core.o.auto ? UNATTENDED : "auto mode is held by the primary server of this computer"); // an unattended device has no auto mode (§10), as the socket and the GUI say
 						const token = request.token, turn = typeof request.turn === "string" ? request.turn : undefined;
 						const event = typeof token === "string" && turn !== undefined && runs.bossTaken(token, turn) ? runs.bossEvents(token).find((e) => e.id === turn) : undefined;
 						const typed = typeof request.typed === "string" && Number.isInteger(request.seq) ? { text: request.typed, run: who.id, seq: request.seq as number } : undefined;
-						return autoAnswer(on, o.auto.bossAuto(on, { ...(event ? { event } : {}), ...(typed ? { typed } : {}) }, { session: who.id }));
+						return autoAnswer(on, core.o.auto.bossAuto(on, { ...(event ? { event } : {}), ...(typed ? { typed } : {}) }, { session: who.id }));
 					},
 				} satisfies HeadPort);
 				const done = await headTool(head, name, args, extra);
@@ -1210,15 +1147,15 @@ export function createTowers(o: TowersOptions): Towers {
 	 * run's gated tool and arguments. Only the boss answers it (`run-dialog` from a viewer or this computer's page; a run token is refused that command and a paired device never gets it), and his yes is noted as
 	 * the one Allow for that run and call id (allows.ts `noteRun`), which the tool's own `run-tool` then uses up. `drop` withdraws one the run no longer waits for.
 	 */
-	const runApproveFor = runApprover({ runOf: (t) => runs.runOf(t), kids: () => runs.kids(), live: (ws) => services.get(ws), allows: () => o.allows });
+	const runApproveFor = runApprover({ runOf: (t) => runs.runOf(t), kids: () => runs.kids(), live: (ws) => services.get(ws), allows: () => core.o.allows });
 
 	// Auto mode and the towers (§6): the waits open when it turns on are parked, and a raiser is told once under `wait_parked`. The head's memory is read under its constant key while no head service stands, as the list reads it, so its parked cards go back (as `gone`) with the rest (AR-F002).
-	const targets = (): Target[] => ((ts) => (ts.some((t) => t.head) ? ts : [...ts, { workspace: HEAD_KEY, label: headLabel(localeOf(o.env, slot.stateDir)), head: true as const }]))([...services.values()].map((l) => ({ workspace: l.record.workspace, label: l.record.label, ...(isHeadL(l) ? { head: true as const } : {}) })));
+	const targets = (): Target[] => ((ts) => (ts.some((t) => t.head) ? ts : [...ts, { workspace: HEAD_KEY, label: headLabel(localeOf(core.o.env, slot.stateDir)), head: true as const }]))([...services.values()].map((l) => ({ workspace: l.record.workspace, label: l.record.label, ...(isHeadL(l) ? { head: true as const } : {}) })));
 	const tellParked = async (workspace: string, entry: Entry): Promise<void> => {
 		const raiser = entry.card?.from?.id, reach = services.get(workspace)?.reach;
 		if (raiser && reach) await reach.post(raiser, parkedText(entry.id), "wait_parked", "session", false, undefined, undefined, { wait: entry.id });
 	};
-	const offAuto = o.auto?.onSwitch((change) => {
+	const offAuto = core.o.auto?.onSwitch((change) => {
 		if (!change.to.on || change.from.on) return;
 		try {
 			for (const { target, entry } of parkOpen(slot, now(), targets())) if (entry.parkedTold) void tellParked(target.workspace, entry).catch((cause: Error) => error("wait-parked", cause.message));
@@ -1226,7 +1163,7 @@ export function createTowers(o: TowersOptions): Towers {
 	});
 
 	// The boss's waits for the list and the polls' digests (waitlist.ts): the head's memory is read under its constant key, a workspace's under its id.
-	const autoView = () => ((v) => ({ on: v?.on === true, ...(v?.since ? { since: v.since } : {}) }))(o.auto?.view());
+	const autoView = () => ((v) => ({ on: v?.on === true, ...(v?.since ? { since: v.since } : {}) }))(core.o.auto?.view());
 	const listed = (): Target[] => [...services.values()].filter((l) => !l.stopped && !isHeadL(l)).map((l) => ({ workspace: l.record.workspace, label: l.record.label }));
 	/** The cards that make a stand-in wait (standin.ts `standinState`): a tower's own, the head's own at the head; the other towers' are only named on the head's (`cardsElsewhere`, AR-D2). An unreadable memory counts none. */
 	const cardsFor = (l: Live): number => openCards(waitRows(slot, isHeadL(l) ? HEAD_KEY : l.record.workspace, now(), isHeadL(l)).rows);
@@ -1234,18 +1171,18 @@ export function createTowers(o: TowersOptions): Towers {
 	const api: Towers = {
 		waitList: (only, own) => {
 			const h = headLive();
-			return waitList({ slot, now, locale: localeOf(o.env, slot.stateDir), auto: autoView }, listed(), h ? { at: h.record.workspace } : waitRows(slot, HEAD_KEY, now(), true).rows.length ? {} : undefined, only, own);
+			return waitList({ slot, now, locale: localeOf(core.o.env, slot.stateDir), auto: autoView }, listed(), h ? { at: h.record.workspace } : waitRows(slot, HEAD_KEY, now(), true).rows.length ? {} : undefined, only, own);
 		},
 		waitDigest: (workspace) => {
 			const l = services.get(workspace);
-			return l && !l.stopped ? digestOf(waitRows(slot, isHeadL(l) ? HEAD_KEY : workspace, now(), isHeadL(l)).rows, o.auto?.view().on === true) : undefined;
+			return l && !l.stopped ? digestOf(waitRows(slot, isHeadL(l) ? HEAD_KEY : workspace, now(), isHeadL(l)).rows, core.o.auto?.view().on === true) : undefined;
 		},
 		parked: () => parkedRows(slot, now(), targets()),
 		...returner(() => ({ slot, now, log, error, targets: targets(), reach: (workspace) => services.get(workspace)?.reach, notice: (workspace, text, key) => runs.notice(workspace, text, key), head: (id) => ((h) => (h?.record.id === id ? h.record.workspace : undefined))(headLive()) })),
 		runTool: runToolFor,
 		runApprove: runApproveFor,
 		servedTowers: () => !readTowerRuns(slot.stateDir).headless ? [] : [...services.values()].flatMap((l) => (l.stopped || isHeadL(l) || l.record.pane || !l.record.cwd ? [] : [{ id: l.record.id, workspace: l.record.workspace, cwd: l.record.cwd }])),
-		confirmed: (dialogId, allow) => runs.confirmed(dialogId, allow, (n) => o.allows?.noteRun(n)),
+		confirmed: (dialogId, allow) => runs.confirmed(dialogId, allow, (n) => core.o.allows?.noteRun(n)),
 		memory: (workspace, json, via) => {
 			// The head's constant key reaches head/ whether or not a head service stands (towerstore.ts `HEAD_KEY`).
 			if (workspace !== HEAD_KEY && !services.has(workspace)) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
@@ -1253,11 +1190,11 @@ export function createTowers(o: TowersOptions): Towers {
 				const l = workspace === HEAD_KEY ? headLive() : services.get(workspace);
 				if (!l) return Promise.resolve({ status: 409, body: { error: "refused", reason: "The tower service is not running, so nothing can be pressed" } });
 				return (json.op === "press" ? pressRequest : lateNotice)({
-					slot, now, log, locale: localeOf(o.env, slot.stateDir), autoOn: () => o.auto?.view().on === true,
+					slot, now, log, locale: localeOf(core.o.env, slot.stateDir), autoOn: () => core.o.auto?.view().on === true,
 					live: async (id) => (await l.reach!.read()).sessions.some((x) => x.id === id),
 					send: (to, text, wait) => l.reach!.post(to, text, "wait_card", "session", false, undefined, undefined, { wait }),
 					boss: (text) => void runs.boss(l.record.workspace, text, "the boss (wait card)", { press: true }),
-					...(o.waits ? { linkPress: (card: string, act: string) => o.waits!.pressed(workspace, card, act) } : {}),
+					...(core.o.waits ? { linkPress: (card: string, act: string) => core.o.waits!.pressed(workspace, card, act) } : {}),
 					successor: (id: string) => rotatedTo(slot.stateDir, id), // a raiser that rotated in its own pane (docs/specs/2026-11-30-boss-rotate.md)
 				}, workspace, json, via);
 			}
@@ -1265,8 +1202,8 @@ export function createTowers(o: TowersOptions): Towers {
 		},
 		allyWaiting: (identity) => runs.pokeAllies(identity),
 		activate,
-		loaded: () => !o.enabled() || loadedAll,
-		recovering: () => o.enabled() && (!loadedAll || now() < recoverUntil),
+		loaded: () => !core.o.enabled() || core.n.loadedAll,
+		recovering: () => core.o.enabled() && (!core.n.loadedAll || now() < core.n.recoverUntil),
 		ensure,
 		async close(workspace) {
 			const l = services.get(workspace);
@@ -1283,7 +1220,7 @@ export function createTowers(o: TowersOptions): Towers {
 		mains,
 		async takeover() {
 			// A new Herdr server has no tokens and no pane environment: the tabs are looked for (for a minute, since a restore brings them back one by one), and the marks are written again.
-			recoverUntil = now() + (o.recoverMs ?? RECOVER_MS);
+			core.n.recoverUntil = now() + (core.o.recoverMs ?? RECOVER_MS);
 			// Nothing proven of the panes holds in a new Herdr (a lost session's ids can name the boss's own shells): the look below proves each seat again, and until it does nothing is typed, marked, or woken.
 			unseat();
 			// Every pane is a fresh shell: the prompt that stood there is gone, and so is the label Herdr kept for it.
@@ -1291,7 +1228,7 @@ export function createTowers(o: TowersOptions): Towers {
 			// Runs that were live end with outcome `herdr-restart`, and claims are held until this has been processed (the wake protocol, step 2).
 			runs.takeoverBegin();
 			try {
-				if (!activation) return;
+				if (!core.n.activation) return;
 				log.line("towers-takeover", { services: services.size });
 				await look();
 				for (const l of services.values()) if (l.state === "live") (await publish(l), standing.kick(l.record.workspace));
@@ -1357,18 +1294,18 @@ export function createTowers(o: TowersOptions): Towers {
 			return cmd === "prompt-leave" ? standing.leave(workspace, pid) : standing.gone(workspace, pid);
 		},
 		async stop(opts) {
-			stopped = true;
+			core.n.stopped = true;
 			offAuto?.();
 			await Promise.all([standing.stop(), stow.stop()]);
 			await runs.stop(opts);
 			timers.forEach(clearInterval);
-			clearTimeout(republishTimer);
-			events?.();
+			clearTimeout(core.n.republishTimer);
+			core.n.events?.();
 			await Promise.all([...services.values()].map((l) => release(l)));
 			// The head's folder is bound for as long as this process stands in for it; the record on disk stays.
 			for (const l of services.values()) if (isHeadL(l)) unbindDir(slot, l.record.workspace);
 		},
 	};
-	o.expose?.(api);
+	core.o.expose?.(api);
 	return api;
 }

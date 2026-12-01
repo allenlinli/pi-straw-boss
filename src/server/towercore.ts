@@ -1,0 +1,88 @@
+import type { Live, Ensured, TowersOptions } from "./towertypes.ts";
+import { phrase } from "./phrase.ts";
+import { join } from "node:path";
+import { createDigest } from "../digest.ts";
+import { isHead, isSub, type Place, type ServiceKind, workspaces } from "../herdr.ts";
+import { stateWord } from "./headside.ts";
+import { briefLine } from "./autotower.ts";
+import { createDeadWatch } from "./deadwatch.ts";
+import { sessionsDir } from "../revive.ts";
+import { isOpen, readWaits } from "./linkwaits.ts";
+import { type Runs } from "./runs.ts";
+import { readMemory } from "./towermemory.ts";
+import { readTowerRuns } from "./towerruns.ts";
+import { towerDir } from "./towerstore.ts";
+
+/** What `residentOf` names when it could not read who holds the workspace. */
+export const UNKNOWN = "(unknown)";
+/** A run's request is held 30 s (server-look.ts): the server's resends for a tool stop at about 20 s, so a tool never fails while a copy is still going out. */
+export const RUN_SEND_CAP_MS = 20_000;
+export const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000];
+export const DEAD_MS = 60_000, REPUBLISH_MS = 300, REVOKE_MS = 15_000, REFRESH_MS = 4 * 60_000, RECOVER_MS = 60_000, RECOVER_POLL_MS = 2000, RESIDENT_MS = 2000, REGISTER_WAIT_MS = 3000, LEAVE_MS = 2000;
+/** How old a caller's "I just made this pane" may be and still be believed (the desk step asks within a second or two of making the base). */
+export const MADE_WITHIN_MS = 30_000;
+/** What a tab is called once its standing pane was replaced and it kept other panes. */
+export const FORMER_LABEL = "former tower";
+/** What Herdr reports that ends a tower's tab, or moves the head: any of them makes the service look again. */
+export const WATCHED = ["workspace.created", "workspace.closed", "workspace.moved", "workspace.reordered", "pane.closed", "tab.closed"];
+export const ORDER_EVENTS = new Set(["workspace_created", "workspace_closed", "workspace_moved", "workspace_reordered"]);
+
+export interface TowersHub {
+	runs: Runs;
+}
+
+export function createTowersCore(o: TowersOptions, hub: TowersHub) {
+	const { slot, cfg, log } = o, { run, sleep, now } = cfg;
+	const retry = o.retryMs ?? RETRY_MS;
+	const services = new Map<string, Live>();
+	const opening = new Map<string, Promise<Ensured>>();
+	const n = { activation: undefined as Promise<void> | undefined, loadedAll: false, stopped: false, recoverUntil: 0, events: undefined as (() => void) | undefined, republishTimer: undefined as ReturnType<typeof setTimeout> | undefined, republishSoon: () => {}, looking: Promise.resolve() };
+	const timers: (ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>)[] = [];
+	const digest = createDigest(run, now);
+	/** The dead mains of the workspaces served (docs/specs/2026-11-23-tower-revive.md §3): swept once a minute, each death raised once as a `main_died` notice. */
+	const deadWatch = createDeadWatch({
+		stateDir: slot.stateDir, run, now, root: sessionsDir(o.env), recovering: () => now() < n.recoverUntil,
+		sessions: () => o.sessions(),
+		workspaces: async () => {
+			const all = await workspaces(run);
+			return [...services.values()].filter((l) => !isHeadL(l) && l.state === "live" && !l.stopped).map((l) => ({ workspace: l.record.workspace, ...((c) => (c ? { checkout: c } : {}))(all.find((w) => w.workspace_id === l.record.workspace)?.worktree?.checkout_path) }));
+		},
+		notice: (workspace, text, key) => hub.runs.notice(workspace, text, key),
+		log: (event, facts) => log.line(event, facts),
+	});
+	/** What a session holds in a workspace, for its revive handoff: the link waits told to it or claimed by it, and the wait cards it raised that are not resolved (an answer it missed is named). */
+	const waitsHeld = (workspace: string, session: string): string[] => {
+		const lines: string[] = [];
+		try {
+			for (const w of readWaits(slot, workspace).entries) if (isOpen(w) && (w.claimedBy?.id === session || w.toldTo?.some((m) => m.id === session) || w.raiser?.id === session)) lines.push(`link wait L${w.n} (${w.dir === "in" ? "a teammate's device waits on you" : "you wait on a teammate's device"}): ${phrase(w.what, 160)}; state ${w.state}`);
+		} catch { /* a ledger that cannot be read lists nothing */ }
+		try {
+			for (const e of readMemory(slot, workspace, now()).memory.entries) {
+				if (e.kind !== "wait" || e.state === "resolved" || e.state === "expired" || e.card?.from?.id !== session) continue;
+				const press = e.press, missed = press && press.main && !["delivered", "queued", "asked"].includes(press.main.status);
+				lines.push(`wait card ${e.id}: ${phrase(e.card?.do ?? e.text, 160)}; ${press ? `the boss pressed ${press.act}${press.option !== undefined ? ` (option ${press.option})` : ""}${press.reason ? `: ${phrase(press.reason, 200)}` : ""} at ${press.at}${missed ? "; that notice did not reach you" : ""}` : "still open"}`);
+			}
+		} catch { /* the same */ }
+		return lines;
+	};
+	/** The head tower is a service like a workspace tower's, of its own kind: its seat glyph, tokens, and folder differ (head.ts). */
+	const isHeadL = (l: Live) => l.record.kind === "head";
+	const kindOf = (l: Live): ServiceKind => (isHeadL(l) ? "head" : "tower");
+	const headLive = () => [...services.values()].find((l) => isHeadL(l) && !l.stopped);
+	/** One line in the digest of every tower workspace when the head tower opens or closes: each tower reads it at its next run (digest.ts). A workspace counts when its tower token is set (a service of this server or a resident). */
+	const noteHead = (text: string) => void workspaces(run).then((all) => Promise.all(all.filter((w) => !isSub(w) && !isHead(w) && w.tokens?.tower).map((w) => digest.note(w.workspace_id, text).catch(() => {})))).catch(() => {});
+	/** What the tower brief says of the head tower, and what the head's brief says of a workspace's tower. */
+	/** The auto mode line of a brief: present only while it is on (autotower.ts). */
+	const autoLine = (): string | undefined => ((v) => (v?.on ? briefLine(v.since) : undefined))(o.auto?.view());
+	const headState = (): string => ((h) => (h ? stateWord(hub.runs.status(h.record.workspace)?.state, "open") : "not opened"))(headLive());
+	const towerState = (workspace: string, tokens: Record<string, string> | undefined): string => ((l) => stateWord(l && !l.stopped && !isHeadL(l) ? hub.runs.status(workspace)?.state : undefined, tokens?.tower ? "an older tower" : "none"))(services.get(workspace));
+	/** `towerRuns.headless`: runs are the server's children, a service may have no tab, and a viewer pane is typed into once (docs/specs/2026-11-23-lite-b2-d-e-f.md §4). */
+	const headless = () => readTowerRuns(slot.stateDir).headless;
+	/** A service with no tab (headless runs): its record names no pane. */
+	const tabless = (l: Live) => l.record.pane === "";
+	const place = (l: Live): Place => ({ paneId: l.record.pane, tabId: l.record.tab, workspaceId: l.record.workspace });
+	const dirOf = (workspace: string) => join(towerDir(slot, workspace));
+	const error = (code: string, text: string) => log.line("error", { code, text: phrase(text, 300) });
+	return { o, n, hub, run, slot, isHeadL, place, now, cfg, digest, error, headless, tabless, autoLine, towerState, headState, deadWatch, services, sleep, log, headLive, dirOf, waitsHeld, retry, kindOf, noteHead, timers, opening };
+}
+export type TowersCore = ReturnType<typeof createTowersCore>;

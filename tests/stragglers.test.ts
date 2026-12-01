@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { FakeHerdr } from "./fakes.ts";
+import { fakeClock } from "./fake-clock.ts";
+import { recordPath } from "../src/roles.ts";
+import { readRecord, updateRecord } from "../src/stragglerrecord.ts";
+import { adoption, closeoutKey, closeoutPath, writeCloseout } from "../src/closeout.ts";
+import { type StragglerDeps, stragglers } from "../src/stragglers.ts";
+import type { Session } from "../src/herdr.ts";
+import { scanReads } from "../src/stragglerscan.ts";
+
+// The straggler look (docs/specs/2026-12-01-straggler-rescue.md S2 to S7): a main's start scan and its confirm looks, told once, with the record written before each send.
+
+const q = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
+const MIN = 61_000;
+
+function world() {
+	const dir = mkdtempSync(join(tmpdir(), "psb-strays-")), state = join(dir, "state"), clock = fakeClock(Date.now());
+	const herdr = new FakeHerdr();
+	herdr.addPane("wA:p1", "wA:t1", "pi");
+	const sent: { text: string; details: unknown }[] = [], told: string[] = [], notes: string[] = [], events: unknown[] = [], sessions: Session[] = [];
+	const mainFile = (id: string) => {
+		const f = join(dir, `2026-12-01T00-00-00-000Z_${id}.jsonl`);
+		writeFileSync(f, `${JSON.stringify({ type: "session", id })}\n`);
+		mkdirSync(join(dir, "artifacts", id, "subagent-activity"), { recursive: true });
+		mkdirSync(join(dir, "artifacts", id, "subagent-scripts"), { recursive: true });
+		return f;
+	};
+	const old = (ms = 10 * 60_000) => (clock.now() - ms) / 1000;
+	/** A run of the launcher `launcherId`: its script, its activity, and its session (a task and a tool call left open). */
+	const run = (launcherId: string, id: string, name: string, o: { autoExit?: boolean } = {}) => {
+		const session = join(dir, `2026-12-01T00-01-00-000Z_${id}-aaaaaaaa-bbbbbbbb-cccc.jsonl`), art = join(dir, "artifacts", launcherId), script = join(art, "subagent-scripts", `${name}-${id}.sh`);
+		writeFileSync(script, `#!/bin/bash\n# Subagent launch script for ${name}\n# Generated: ${new Date(clock.now() - 20 * 60_000).toISOString()}\n# Session: ${session}\n# Surface: wA:p9\nPI_SUBAGENT_NAME=${q(name)} PI_SUBAGENT_AGENT='worker' PI_SUBAGENT_SESSION=${q(session)} PI_SUBAGENT_ID=${q(id)} PI_SUBAGENT_AUTO_EXIT=${o.autoExit === false ? 0 : 1} pi --session ${q(session)}\n`);
+		writeFileSync(join(art, "subagent-activity", `${id}.json`), JSON.stringify({ updatedAt: clock.now() - 10 * 60_000 }));
+		writeFileSync(session, [{ type: "session", id: `kid-${id}`, cwd: dir }, { type: "message", timestamp: new Date(clock.now() - 11 * 60_000).toISOString(), message: { role: "user", content: [{ type: "text", text: "do it" }] } }, { type: "message", timestamp: new Date(clock.now() - 10 * 60_000 - 5000).toISOString(), message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: {} }] } }].map((r) => JSON.stringify(r)).join("\n") + "\n");
+		utimesSync(session, old(), old());
+		return { session, script };
+	};
+	const record = (file: string, to?: string) => {
+		mkdirSync(join(state, "roles"), { recursive: true });
+		writeFileSync(recordPath(state, file), JSON.stringify({ role: "main", pane: "wA:p1", tab: "wA:t1", workspace: "wA", file, at: 1, ...(to ? { handedOver: { at: 2, to, rotated: true } } : {}) }));
+	};
+	const make = (file: string, o: Partial<StragglerDeps> = {}) => stragglers({
+		run: herdr.runFor("wA:p1"), now: clock.now, stateDir: state, file: () => file, entries: () => [], sessions: async () => sessions, children: () => [], todos: () => undefined,
+		deliver: (text, details) => void sent.push({ text, details }), tell: (t) => void told.push(t), note: (t) => void notes.push(t), emit: (_e, p) => void events.push(p), windows: false, ...o,
+	});
+	return { dir, state, clock, herdr, sent, told, notes, events, sessions, mainFile, run, record, make, close: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test("a main restarted with a gone run is told once, after two looks a minute apart; a /reload tells nothing new", async () => {
+	const w = world(), main = w.mainFile("aaaa0001"), r = w.run("aaaa0001", "0accb6d1", "api-worker"), look = w.make(main);
+	await look.start();
+	assert.equal(w.sent.length, 0, "seen gone once");
+	w.clock.advance(15_000);
+	await look.poll();
+	assert.equal(w.sent.length, 0, "not a minute yet");
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(w.sent.length, 1);
+	const line = w.sent[0]!.text.split("\n").find((l) => l.trim().startsWith("subagent_resume "))!;
+	const call = JSON.parse(line.trim().slice("subagent_resume ".length));
+	assert.deepEqual([call.sessionPath, call.name], [r.session, "api-worker"]);
+	assert.match(call.message, /Your last turn was cut: the tool call `bash` got no result/);
+	assert.equal(readRecord(main).runs["0accb6d1"]?.state, "offered");
+	assert.match(w.told.join("\n"), /1 subagent run of this main stopped without reporting/);
+	assert.equal(w.notes.length, 1);
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(w.sent.length, 1, "once");
+	const again = w.make(main);
+	await again.start();
+	w.clock.advance(MIN);
+	await again.poll();
+	assert.equal(w.sent.length, 1, "a reload tells nothing new");
+	w.close();
+});
+
+test("a .exit is delivered encoded, with subagent:run-end emitted once", async () => {
+	const w = world(), main = w.mainFile("aaaa0002"), r = w.run("aaaa0002", "r2", "scout-a");
+	writeFileSync(r.session, `${JSON.stringify({ type: "message", timestamp: new Date(w.clock.now() - 10 * 60_000).toISOString(), message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "found it\n\x1b[31mred" }] } })}\n`, { flag: "a" });
+	utimesSync(r.session, (w.clock.now() - 10 * 60_000) / 1000, (w.clock.now() - 10 * 60_000) / 1000);
+	writeFileSync(`${r.session}.exit`, JSON.stringify({ type: "done" }));
+	const look = w.make(main);
+	await look.start();
+	assert.equal(w.sent.length, 1);
+	assert.match(w.sent[0]!.text, /Finished while you were away[\s\S]*<<< the text of subagent scout-a[\s\S]*\| found it\n\| \\x1b\[31mred/);
+	assert.deepEqual(w.events, [{ v: 1, id: "r2", kind: "result", name: "scout-a", sessionFile: r.session }]);
+	w.clock.advance(MIN);
+	await look.poll();
+	await w.make(main).start();
+	assert.equal(w.events.length, 1);
+	assert.equal(w.sent.length, 1);
+	w.close();
+});
+
+test("a running run is watched and its .exit delivered; a foreign pane is listed, then offered once its pi is gone", async () => {
+	const w = world(), main = w.mainFile("aaaa0003"), a = w.run("aaaa0003", "ra", "runner"), b = w.run("aaaa0003", "rb", "doc-fix");
+	Object.assign(w.herdr.addPane("wA:p7", "wA:t1"), { agent_status: "working", agent_session: { value: a.session }, processes: [{ pid: 11, name: "bash", argv0: "bash", argv: ["bash", a.script] }] });
+	Object.assign(w.herdr.addPane("wB:p3", "wB:t1"), { agent_status: "idle", agent_session: { value: b.session }, processes: [{ pid: 12, name: "pi", argv0: "pi", argv: ["pi"] }] });
+	const look = w.make(main);
+	await look.start();
+	assert.equal(w.sent.length, 1);
+	assert.match(w.sent[0]!.text, /Still running in their panes, watched by Straw Boss.*runner \(pane wA:p7\)/);
+	assert.match(w.sent[0]!.text, /someone else in pane wB:p3, not offered while that pi runs: doc-fix/);
+	assert.doesNotMatch(w.sent[0]!.text, /subagent_resume \{/);
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(w.sent.length, 1, "each listed once");
+	w.herdr.panes = w.herdr.panes.filter((p) => p.pane_id === "wA:p1");
+	writeFileSync(`${a.session}.exit`, JSON.stringify({ type: "done" }));
+	await look.poll();
+	assert.equal(w.sent.length, 2);
+	assert.match(w.sent[1]!.text, /Finished while you were away[\s\S]*runner/);
+	assert.doesNotMatch(w.sent[1]!.text, /doc-fix/, "the foreign run waits for two looks");
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(w.sent.length, 3);
+	assert.match(w.sent[2]!.text, /- doc-fix .*its pi is gone/);
+	assert.equal(w.herdr.closed.length, 0, "nothing was closed");
+	w.close();
+});
+
+test("offers are held while the park waits, and come after the unpark", async () => {
+	const w = world(), main = w.mainFile("aaaa0004");
+	w.run("aaaa0004", "r4", "api-worker");
+	const park = join(w.dir, "artifacts", "aaaa0004", "straw-boss-park.json");
+	writeFileSync(park, JSON.stringify({ v: 1, parked: [{ id: "px", name: "other", session: "/s/other.jsonl", at: "t" }] }));
+	const look = w.make(main);
+	await look.start();
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(w.sent.length, 0);
+	assert.match(w.told.join("\n"), /1 stopped subagent run of this main wait for \/boss unpark/);
+	writeFileSync(park, JSON.stringify({ v: 1, parked: [{ id: "px", name: "other", session: "/s/other.jsonl", at: "t", asked: "t2" }] }));
+	await look.poll();
+	assert.equal(w.sent.length, 1);
+	assert.match(w.sent[0]!.text, /api-worker/);
+	w.close();
+});
+
+test("after a rotation the successor is told of its predecessor's runs, and the record is written in the predecessor's folder", async () => {
+	const w = world(), pred = w.mainFile("aaaa0005"), succ = w.mainFile("aaaa0006");
+	w.record(pred, "aaaa0006");
+	w.run("aaaa0005", "r5", "api-worker");
+	const look = w.make(succ);
+	await look.start();
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(w.sent.length, 1);
+	assert.equal(readRecord(pred).runs.r5?.state, "offered");
+	assert.equal(readRecord(pred).runs.r5?.to, "aaaa0006");
+	assert.equal(readRecord(succ).runs.r5, undefined);
+	w.close();
+});
+
+test("nothing runs off sb's host, and a send that throws is warned once and not repeated", async () => {
+	const w = world(), main = w.mainFile("aaaa0007");
+	w.run("aaaa0007", "r7", "api-worker");
+	const off = w.make(main, { active: () => false });
+	await off.start();
+	w.clock.advance(MIN);
+	await off.poll();
+	assert.equal(w.sent.length + w.told.length, 0);
+	const broken = w.make(main, { deliver: () => { throw new Error("session replaced"); } });
+	await broken.start();
+	w.clock.advance(MIN);
+	await broken.poll();
+	w.run("aaaa0007", "r8", "second");
+	w.clock.advance(MIN);
+	await broken.poll();
+	assert.equal(w.told.filter((t) => /could not tell/.test(t)).length, 1);
+	assert.equal(readRecord(main).runs.r7?.state, "offered", "the record was written first");
+	w.close();
+});
+
+// Adopt (docs/specs/2026-12-01-straggler-rescue.md §5): the adopter's lineage includes the closed main, and its notice waits for its import.
+test("an adopter is offered the closed main's runs at once, its notice held until the import, and sent after 10 minutes with the missing-import line", async () => {
+	const w = world(), closed = w.mainFile("cccc0001"), adopter = w.mainFile("aaaa0009");
+	const r = w.run("cccc0001", "rc", "api-worker");
+	const cpath = closeoutPath(w.state, closed);
+	writeCloseout(cpath, { v: 1, at: w.clock.now() - 60_000, step: "closed", main: { session: "cccc0001", file: closed, name: "api work", workspace: "wA" }, role: null, lineage: [closed], runs: [{ id: "rc", name: "api-worker", session: r.session, state: "tracked", outcome: "cancelled" }], taken: { how: "adopt", by: "aaaa0009", at: w.clock.now() } });
+	updateRecord(closed, (rec) => void (rec.runs.rc = { file: r.session, name: "api-worker", state: "closed-out", at: "t", closeout: closeoutKey(closed) }));
+	const entries: unknown[] = [{ type: "custom_message", customType: "subagent_result", details: { id: "rc", error: "cancelled" } }];
+	const look = w.make(adopter, { ...adoption(w.state, () => adopter, () => entries, w.clock.now), entries: () => entries });
+	await look.start();
+	assert.equal(w.sent.length, 0, "held until the import");
+	entries.push({ type: "custom", customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, subject: "port", status: "in_progress", metadata: { herdr: { name: "api-worker", id: "rc", runs: [{ name: "api-worker", id: "rc", session: r.session }] } } }] } });
+	await look.poll();
+	assert.equal(w.sent.length, 1, "sent once the import is there");
+	assert.match(w.sent[0]!.text, /- api-worker .*its pi is gone/);
+	assert.doesNotMatch(w.sent[0]!.text, /not imported yet/);
+
+	const w2 = world(), closed2 = w2.mainFile("cccc0002"), adopter2 = w2.mainFile("aaaa0010"), r2 = w2.run("cccc0002", "rd", "doc-fix");
+	writeCloseout(closeoutPath(w2.state, closed2), { v: 1, at: w2.clock.now(), step: "closed", main: { session: "cccc0002", file: closed2, name: "x", workspace: "wA" }, role: null, lineage: [closed2], runs: [{ id: "rd", name: "doc-fix", session: r2.session, state: "straggler" }], taken: { how: "adopt", by: "aaaa0010", at: w2.clock.now() } });
+	updateRecord(closed2, (rec) => void (rec.runs.rd = { file: r2.session, name: "doc-fix", state: "closed-out", at: "t", closeout: closeoutKey(closed2) }));
+	const look2 = w2.make(adopter2, adoption(w2.state, () => adopter2, () => [], w2.clock.now));
+	await look2.start();
+	w2.clock.advance(5 * 60_000);
+	await look2.poll();
+	assert.equal(w2.sent.length, 0);
+	w2.clock.advance(6 * 60_000);
+	await look2.poll();
+	assert.equal(w2.sent.length, 1);
+	assert.match(w2.sent[0]!.text, /todos are not imported yet, so these rescues are refused until you import them: todo \{"action":"import","session":/);
+	w.close();
+	w2.close();
+});
+
+test("SR-F004: a close-out's survey counts a run offered and not rescued as open, and an adopter's own closed-out run too", async () => {
+	const w = world(), main = w.mainFile("aaaa0011");
+	w.run("aaaa0011", "ro", "api-worker");
+	const look = w.make(main);
+	await look.start();
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(readRecord(main).runs.ro?.state, "offered");
+	assert.ok(["straggler", "confirming"].includes((await w.make(main).survey()).find((x) => x.run.id === "ro")!.verdict.state));
+	const closed = w.mainFile("cccc0011"), adopter = w.mainFile("aaaa0012"), r = w.run("cccc0011", "rx", "doc-fix");
+	writeCloseout(closeoutPath(w.state, closed), { v: 1, at: w.clock.now(), step: "closed", main: { session: "cccc0011", file: closed, name: "x", workspace: "wA" }, role: null, lineage: [closed], runs: [{ id: "rx", name: "doc-fix", session: r.session, state: "straggler" }], taken: { how: "adopt", by: "aaaa0012", at: w.clock.now() } });
+	updateRecord(closed, (rec) => void (rec.runs.rx = { file: r.session, name: "doc-fix", state: "closed-out", at: "t", closeout: closeoutKey(closed) }));
+	const a = adoption(w.state, () => adopter, () => [], w.clock.now);
+	assert.equal((await w.make(adopter, { heads: a.heads, mine: a.mine }).survey()).find((x) => x.run.id === "rx")?.verdict.state, "straggler");
+	w.close();
+});
+
+test("SR-F005: a mark another writer made while the look waited on Herdr survives the look's write", async () => {
+	const w = world(), main = w.mainFile("aaaa0013"), a = w.run("aaaa0013", "ra", "runner");
+	w.run("aaaa0013", "rb", "gone");
+	updateRecord(main, (r) => void (r.runs.rz = { file: "/s/z.jsonl", name: "z", state: "offered", at: "t" }));
+	Object.assign(w.herdr.addPane("wB:p3", "wB:t1"), { agent_status: "idle", agent_session: { value: a.session }, processes: [{ pid: 12, name: "pi", argv0: "pi", argv: ["pi"] }] });
+	const run = w.herdr.runFor("wA:p1");
+	const look = w.make(main, { run: async (args) => { if (args[1] === "process-info") updateRecord(main, (r) => void (r.runs.rz = { ...r.runs.rz!, state: "rescued", rescuedBy: "n1" })); return run(args); } });
+	await look.start();
+	assert.equal(readRecord(main).runs.ra?.state, "watching");
+	assert.equal(readRecord(main).runs.rz?.state, "rescued", "the rescue's mark stays");
+	w.close();
+});
+
+test("SR-F006: after a failed send no later run is recorded as told", async () => {
+	const w = world(), main = w.mainFile("aaaa0014");
+	w.run("aaaa0014", "r1", "first");
+	const b = w.run("aaaa0014", "r2", "second");
+	utimesSync(b.session, (w.clock.now() + 90_000) / 1000, (w.clock.now() + 90_000) / 1000); // moving until after the failed send
+	const look = w.make(main, { deliver: () => { throw new Error("session replaced"); } });
+	await look.start();
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(readRecord(main).runs.r1?.state, "offered");
+	assert.equal(readRecord(main).runs.r2, undefined, "still confirming at the failed send");
+	w.clock.advance(3 * MIN);
+	await look.poll();
+	await look.poll();
+	assert.equal(readRecord(main).runs.r2, undefined);
+	w.close();
+});
+
+test("SR-F008: an ended or tracked run reads no session file and asks Herdr nothing; a kid launched by a rotated predecessor is noted in its folder", async () => {
+	const w = world(), pred = w.mainFile("aaaa0015"), succ = w.mainFile("aaaa0016");
+	w.record(pred, "aaaa0016");
+	const e = w.run("aaaa0016", "re", "ended");
+	Object.assign(w.herdr.addPane("wB:p5", "wB:t1"), { agent_status: "idle", agent_session: { value: e.session }, processes: [{ pid: 5, name: "pi", argv0: "pi", argv: ["pi"] }] });
+	const k = w.run("aaaa0015", "rk", "kid");
+	Object.assign(w.herdr.addPane("wA:p9", "wA:t1"), { agent_status: "working", agent_session: { value: k.session } });
+	const before = scanReads.sessions;
+	const look = w.make(succ, { entries: () => [{ type: "custom_message", customType: "subagent_result", details: { id: "re", exitCode: 0 } }], children: () => [{ id: "rk", name: "kid", sessionFile: k.session }] });
+	await look.start();
+	assert.equal(scanReads.sessions, before, "no session file read");
+	assert.equal(w.herdr.commands("pane", "process-info").length, 0);
+	assert.equal(readRecord(pred).notes.rk?.pane, "wA:p9", "noted in the launcher's folder");
+	w.close();
+});
+
+test("SR-F010: a reopened main's parked run stays parked for /boss unpark, and its other closed-out runs are offered while the park waits", async () => {
+	const w = world(), main = w.mainFile("aaaa0017"), p = w.run("aaaa0017", "rp", "parked"), q = w.run("aaaa0017", "rq", "other");
+	writeCloseout(closeoutPath(w.state, main), { v: 1, at: w.clock.now(), step: "closed", main: { session: "aaaa0017", file: main, name: "x", workspace: "wA" }, role: null, lineage: [main], runs: [], taken: { how: "reopen", by: "tower", at: w.clock.now() } });
+	for (const [id, s] of [["rp", p.session], ["rq", q.session]] as const) updateRecord(main, (rec) => void (rec.runs[id] = { file: s, name: id, state: "closed-out", at: "t", closeout: closeoutKey(main) }));
+	writeFileSync(join(w.dir, "artifacts", "aaaa0017", "straw-boss-park.json"), JSON.stringify({ v: 1, parked: [{ id: "rp", name: "parked", session: p.session, at: "t" }] }));
+	const look = w.make(main, adoption(w.state, () => main, () => [], w.clock.now));
+	await look.start();
+	assert.equal(w.sent.length, 1);
+	assert.match(w.sent[0]!.text, /- other /);
+	assert.doesNotMatch(w.sent[0]!.text, /- parked /);
+	w.close();
+});

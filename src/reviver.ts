@@ -9,6 +9,7 @@ import { isRoleLabel, TRAIN, trainFromToken, trainLabel, trainToken } from "./tr
 import { waitPastTrust } from "./trust/wait.ts";
 import { tabLabel } from "./tablabel.ts";
 import { heldHere, holderName } from "./hold.ts";
+import { reopenClosed } from "./closeout.ts";
 import { heldLine } from "./moments.ts";
 import { MAIN_WAIT_MS, MAX_OPENED_MAINS, OpenLimitError } from "./openlimits.ts";
 import type { OpenerEnv, Revived, ReviveRequest } from "./opener.ts";
@@ -30,7 +31,16 @@ const reviveLabel = (r: DeadRow) => (r.train ? trainLabel(r.train.code) : r.name
  * The revive of a dead main or train (docs/specs/2026-11-23-tower-revive.md §4): the same session file in a new tab of this workspace, as the same sb identity. It shares the open's queue, so an open and a revive never count the
  * caps at once; a refusal opens nothing and is kept in the session's ledger with its reason.
  */
-export async function reviveMain(env: OpenerEnv, { session, reason, origin }: ReviveRequest): Promise<Revived> {
+export async function reviveMain(env: OpenerEnv, req: ReviveRequest): Promise<Revived> {
+	const undo: { fn?: () => void } = {};
+	try {
+		return await revive(env, req, undo);
+	} catch (error) {
+		undo.fn?.(); // a reopen that fails takes `taken` back, so the tower can try again or adopt
+		throw error;
+	}
+}
+async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest, undo: { fn?: () => void }): Promise<Revived> {
 	const { run, sleep } = env;
 	if (!env.stateDir) throw new ReviveRefused("this tower keeps no state folder, so it reads no role record");
 	const why = reason.trim();
@@ -43,8 +53,17 @@ export async function reviveMain(env: OpenerEnv, { session, reason, origin }: Re
 		const rows = await gatherDead({ stateDir: env.stateDir!, run, now: Date.now(), sessions: async () => sessions, root, checkout: dir, recovering: env.recovering?.() ?? false, panes: everywhere, sessionList: sessions, allNotes: true });
 		return { everywhere, sessions, rows };
 	};
-	const first = await look();
-	const row = pick(first.rows, session);
+	let first = await look(), row: DeadRow, key: string | undefined;
+	try {
+		row = pick(first.rows, session);
+	} catch (error) {
+		// A main closed for good with unfinished subagent runs (docs/specs/2026-12-01-straggler-rescue.md §5, Reopen): its role record comes back from its close-out record, and it is revived as a quit main.
+		const reopened = error instanceof ReviveRefused ? reopenClosed(env.stateDir, session, workspace.workspace_id, first.everywhere, first.sessions, env.tower().id) : undefined;
+		if (!reopened) throw error;
+		[undo.fn, key] = [reopened.undo, reopened.key];
+		first = await look();
+		row = pick(first.rows, session);
+	}
 	// Only the record's own workspace's tower revives it: another tower would open it far from its tab, and two towers would race.
 	if (row.record.workspace !== workspace.workspace_id) throw new ReviveRefused(`it is a session of workspace ${row.record.workspace}; that workspace's tower revives it`);
 	if (row.record.role === TRAIN && !row.train) throw new ReviveRefused("its record names no train");
@@ -54,7 +73,8 @@ export async function reviveMain(env: OpenerEnv, { session, reason, origin }: Re
 	if (refusal) throw new ReviveRefused(refusal);
 	const unlock = takeLock(env.stateDir, row.file, Date.now());
 	try {
-		const now = Date.now(), ledger = readLedger(env.stateDir, row.file, row.session), key = deathKey(row.file) ?? "";
+		const now = Date.now(), ledger = readLedger(env.stateDir, row.file, row.session);
+		key ??= deathKey(row.file) ?? ""; // a reopened main's death is its close-out's
 		const tried = ledger.attempts.find((a) => a.key === key && a.outcome !== "refused");
 		if (tried) throw new ReviveRefused(`this death was already tried at ${new Date(tried.at).toISOString()} (${tried.outcome}${tried.error ? `: ${tried.error}` : ""}); a tower tries each death once, and the boss decides a retry`);
 		const failed = failedIn(ledger, now).at(-1);
@@ -86,7 +106,7 @@ export async function reviveMain(env: OpenerEnv, { session, reason, origin }: Re
 		const again = (await look()).rows.find((r) => r.file === row.file);
 		if (!again || !REVIVABLE.includes(again.verdict.state)) throw new ReviveRefused(`it is ${again?.verdict.state ?? "gone"} now${again ? `: ${again.verdict.reason}` : ""}`);
 		const { tabId, paneId } = await createTab(run, workspace.workspace_id, cwd, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], reviveLabel(row));
-		const attempt = (outcome: "revived" | "failed", more: { error?: string; tab?: string; pane?: string } = {}) => updateLedger(env.stateDir!, row.file, Date.now(), (l) => void l.attempts.push({ at: Date.now(), key, by: env.tower().id, outcome, reason: why, ...more }));
+		const attempt = (outcome: "revived" | "failed", more: { error?: string; tab?: string; pane?: string } = {}) => updateLedger(env.stateDir!, row.file, Date.now(), (l) => void l.attempts.push({ at: Date.now(), key: key!, by: env.tower().id, outcome, reason: why, ...more }));
 		try {
 			await report(run, "pane", paneId, { sb_open_main: "1", [REVIVE_TOKEN]: keyOf(row.file), ...(row.openedBy ? { sb_opened_by: row.openedBy } : {}), ...(train ? { sb_train: trainToken(train) } : {}), ...(!train && row.record.duty && !sessionNotes(row.file).duty ? { sb_open_duty: row.record.duty } : {}) });
 			// pi restores the session's own name under --session, so no --name is given.

@@ -64,7 +64,9 @@ For an ended run or an expired delivery, use the `subagent_resume` arguments in 
 
 ## A worker ended without a result
 
-When a worker's pane closes or its pi dies before it reports, its failed result carries a line from Straw Boss with its name, session file and the `subagent_resume` call. Straw Boss does not revive or resume it: you decide, and resume it with a message saying what is left.
+When a worker's pane closes or its pi dies before it reports, its failed result carries a paragraph from Straw Boss with its name, session file and the one prepared `subagent_resume` call (its `name`, todo `item`, `autoExit` and a rescue message). Straw Boss does not revive or resume it: you decide, and if you rescue it, make that call as given.
+
+A run that stopped while nothing watched it (your pi restarted, its pane closed, or a Herdr restart brought it back plain) is told to you once in a `straw-boss-straggler` message, with the same kind of call per run. Rescue it with that call, or leave it (launch a new run, or update its todo). A run listed as running in a pane, or run by someone else in a pane, has no call: wait, or ask the boss about that pane. One that stopped twice within 10 minutes of a rescue gets no call; launch a new run with its task. A rescued run's monitors and loops are gone; its message tells it to check before re-running anything.
 
 A child that sits idle after its turn without delivering a result is asked to finish by Straw Boss (10 minutes, at most twice). When it still has not reported, one `Subagent status` line tells you so: read its pane, then `subagent_cancel` it or answer what it waits for. Interactive children and persistent specialists are left alone. An auto-exit child is not asked (a fresh turn would close it as done); you get that line instead.
 

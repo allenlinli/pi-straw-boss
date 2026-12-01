@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { PROMPT_DIR, World } from "./fakes.ts";
+import { closeoutPath, readCloseout, writeCloseout } from "../src/closeout.ts";
+import { readTopic, topicsDir, writeTopic } from "../src/topic.ts";
 
 let world = new World();
 afterEach(async () => {
@@ -213,4 +215,52 @@ test("a workspace folder whose .pi/settings.json pi must not read opens no tab, 
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+// Adopt (docs/specs/2026-12-01-straggler-rescue.md §5): a main that takes over the work of a main closed for good with unfinished subagent runs.
+const CLOSED = "c1053d00-0000-4000-8000-000000000001";
+function closedMain(folder: string) {
+	const file = join(folder, `2026-12-01T00-00-00-000Z_${CLOSED}.jsonl`), path = closeoutPath(world.stateDir, file);
+	writeCloseout(path, { v: 1, at: Date.now() - 3 * 60_000, step: "closed", main: { session: CLOSED, file, name: "api work", workspace: "wA", cwd: folder }, role: { role: "main", pane: "wA:p40", tab: "wA:t40", workspace: "wA", file, at: 1 }, lineage: [file], runs: [{ id: "r1", name: "api-worker", session: "/s/x_r1.jsonl", state: "tracked", outcome: "cancelled" }], told: Date.now() });
+	writeTopic(topicsDir(world.stateDir), { v: 1, session: CLOSED, name: "parser", scope: "port the parser", repos: [folder], by: "tower", at: Date.now() });
+	return { file, path };
+}
+
+test("an adopt writes taken with the reserved id before pi starts, opens in the closed main's folder with its topic, and sends the import first; a second adopt and a reopen after it are refused", async () => {
+	const folder = realpathSync(mkdtempSync(join(tmpdir(), "psb-adopt-"))), { file, path } = closedMain(folder);
+	let takenAtStart: string | undefined;
+	world.herdr.onAgentStart = (pane, args) => {
+		takenAtStart = readCloseout(path)?.taken?.by;
+		const at = args.indexOf("--session-id"), id = args[at + 1]!;
+		void world.agent({ id, name: "main · api work", pane: pane.pane_id, env: { STRAW_BOSS_ROLE: "main" } }).start();
+	};
+	const { tower } = await net();
+	const NOTICE = "main_closed: main «api work» ... verbatim";
+	const result = await tower.tool("boss_open_main", { adopt: CLOSED, sender: CLOSED, request: NOTICE });
+	const id = (result.details as { main: string }).main;
+	assert.equal(takenAtStart, id, "taken names the reserved id before the pi starts");
+	assert.deepEqual(readCloseout(path)?.taken?.how, "adopt");
+	const create = world.herdr.commands("tab", "create")[0]!;
+	assert.equal(create[create.indexOf("--cwd") + 1], folder, "in the closed main's folder");
+	assert.equal(create[create.indexOf("--label") + 1], "api work");
+	const start = world.herdr.commands("agent", "start").at(-1)!;
+	assert.deepEqual(start.slice(start.indexOf("--session-id"), start.indexOf("--session-id") + 2), ["--session-id", id]);
+	const topic = readTopic(topicsDir(world.stateDir), id)!;
+	assert.deepEqual([topic.name, topic.scope], ["parser", "port the parser"], "a copy of the closed main's topic");
+	const handoff = world.broker.delivered.find((d) => d.to === id)!.message;
+	assert.match(handoff, new RegExp(`\] You adopt the work of main «api work»[^\\n]*First, before any other todo call, copy its todos: todo \\{"action":"import","session":${JSON.stringify(file).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\}`));
+	assert.ok(handoff.endsWith(`Request, verbatim:\n${NOTICE}`));
+	await assert.rejects(tower.tool("boss_open_main", { adopt: CLOSED, sender: CLOSED, request: `${NOTICE} again` }), /taken already/);
+	await assert.rejects(tower.tool("boss_revive_main", { action: "revive", session: CLOSED, reason: "reopen it" }), /taken already/);
+	rmSync(folder, { recursive: true, force: true });
+});
+
+test("an adopt with another sender, or of a session with no close-out, opens nothing", async () => {
+	const folder = realpathSync(mkdtempSync(join(tmpdir(), "psb-adopt-")));
+	closedMain(folder);
+	const { tower } = await net();
+	await assert.rejects(tower.tool("boss_open_main", { adopt: CLOSED, sender: "docs-main", request: "x" }), /sender is not the closed main/);
+	await assert.rejects(tower.tool("boss_open_main", { adopt: "d0000000-0000-4000-8000-000000000009", sender: "d0000000-0000-4000-8000-000000000009", request: "x" }), /no close-out record/);
+	assert.deepEqual(world.herdr.commands("tab", "create"), []);
+	rmSync(folder, { recursive: true, force: true });
 });

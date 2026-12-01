@@ -9,7 +9,7 @@ type Json = Record<string, unknown>;
 const obj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 /** A cancel's answer as Maestro's `subagent_cancel` gives it. */
 export interface CancelResult { content?: unknown; details?: { status?: string; error?: string } }
-interface Slot { cancel?: (id: string) => Promise<CancelResult>; parked: Set<string>; ended?: (id: string) => void }
+interface Slot { cancel?: (id: string) => Promise<CancelResult>; parked: Set<string>; /** Runs a close-out cancels with its main (closeout.ts). */ closedOut?: Set<string>; ended?: (id: string) => void }
 const slot = (): Slot => ((globalThis as unknown as Record<symbol, Slot | undefined>)[SLOT] ??= { parked: new Set() });
 
 /** The host's cancel, set by the surface each time it registers `subagent_cancel` (a reload registers it again). */
@@ -36,7 +36,9 @@ export function hostChildren(): HostChild[] {
 
 /** Marks runs a park is about to cancel; `unmarkParked` takes one back when its cancel did not happen. */
 export const markParked = (ids: readonly string[]): void => ids.forEach((id) => slot().parked.add(id));
-export const unmarkParked = (id: string): void => void slot().parked.delete(id);
+export const unmarkParked = (id: string): void => void (slot().parked.delete(id), slot().closedOut?.delete(id));
+/** Marks runs a close-out is about to cancel with its main (docs/specs/2026-12-01-straggler-rescue.md §5): their cancelled result is reworded and wakes nobody. */
+export const markClosedOut = (ids: readonly string[]): void => ids.forEach((id) => (slot().closedOut ??= new Set()).add(id));
 
 /** Who hears that a marked run ended by itself (its own result, not its cancel): the main's park (park.ts), set again at each load. */
 export const onParkedEnd = (cb: (id: string) => void): void => void (slot().ended = cb);
@@ -51,10 +53,14 @@ export const PARKED_NOTE = "Straw Boss: parked by the boss.";
 export const parkedText = (name: string) =>
 	`${PARKED_NOTE} ${JSON.stringify(name)} was parked with /boss park to relieve the machine's load: it did not fail, and nothing waits on it to be reported. Do not report it, or the todos it blocks, as failed or cancelled, and do not resume or replace it: /boss unpark resumes it, and its result comes to you then.`;
 
-/** A parked run's cancelled result, reworded, to be sent without a turn; undefined for every other message, which goes out as Maestro sent it. The sender unmarks the run once the send went (Maestro retries a send that throws). */
+export const CLOSED_OUT_NOTE = "Straw Boss: closed with its main; the tower decides who continues it.";
+/** A parked or closed-out run's cancelled result, reworded, to be sent without a turn; undefined for every other message, which goes out as Maestro sent it. The sender unmarks the run once the send went (Maestro retries a send that throws). */
 export function parkedResult<M extends { customType?: string; content?: unknown; details?: unknown }>(message: M): M | undefined {
 	const d = message.details;
-	if (message.customType !== "subagent_result" || !obj(d) || d.error !== "cancelled" || typeof d.id !== "string" || !slot().parked.has(d.id)) return undefined;
-	const text = parkedText(typeof d.name === "string" && d.name ? d.name : "subagent");
+	if (message.customType !== "subagent_result" || !obj(d) || d.error !== "cancelled" || typeof d.id !== "string") return undefined;
+	const name = typeof d.name === "string" && d.name ? d.name : "subagent";
+	if (slot().closedOut?.has(d.id)) return { ...message, content: [{ type: "text", text: `${CLOSED_OUT_NOTE} ${JSON.stringify(name)}` }], details: { ...d, closedOut: true, resultContent: CLOSED_OUT_NOTE } };
+	if (!slot().parked.has(d.id)) return undefined;
+	const text = parkedText(name);
 	return { ...message, content: [{ type: "text", text }], details: { ...d, parked: true, resultContent: text } };
 }

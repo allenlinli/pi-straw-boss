@@ -3,7 +3,7 @@ import { resolveExe } from "./exe.mjs";
 import { report } from "./herdr.ts";
 import type { Kit } from "./state.ts";
 
-const MARK_MS = 1000;
+const MARK_MS = 1000, CLOSEOUT_MS = 20_000;
 
 /**
  * Closes a pane once the pi process `pid` has exited (at most 60 s), from a process of its own, so pi's shutdown runs to the end first. Windows has no sh, so there
@@ -26,12 +26,17 @@ export const afterExit = (pid: number, args: string[]) => {
  * Before it quits, the pane is marked `sb_closing` (kept until the pane is gone, and with the usual TTL if it is not): the session leaves intercom while pi is still shutting down,
  * and a pane Herdr still lists as a pi with no session would show in the net as an unjoined agent that finished (net.ts `outside`).
  */
-export function createClosing({ cfg, s }: Kit) {
+export function createClosing({ cfg, s }: Kit, closeout?: () => Promise<unknown>) {
 	return (keepPane: boolean): string | undefined => {
 		if (!s.quit) return "This session has not started yet.";
-		s.closing ??= { keepPane };
-		const pane = cfg.env.HERDR_PANE_ID, marked = pane ? report(cfg.run, "pane", pane, { sb_closing: "1" }).catch(() => {}) : undefined;
-		void Promise.race([marked, cfg.sleep(MARK_MS)]).then(() => setTimeout(() => s.quit?.(), 50)); // after the answer has gone out, and the mark has (a Herdr that does not answer holds the quit for MARK_MS at most)
+		if (s.closing) return undefined; // a close under way already waits for its close-out and quits once (SR-F001)
+		s.closing = { keepPane };
+		// A main closed for good stops its unfinished subagent runs first (closeout.ts), for 20 s at most; whatever it reached, the close goes on.
+		const out = Promise.race([Promise.resolve().then(() => closeout?.()).catch(() => {}), cfg.sleep(CLOSEOUT_MS)]);
+		void out.then(() => {
+			const pane = cfg.env.HERDR_PANE_ID, marked = pane ? report(cfg.run, "pane", pane, { sb_closing: "1" }).catch(() => {}) : undefined;
+			return Promise.race([marked, cfg.sleep(MARK_MS)]);
+		}).then(() => setTimeout(() => s.quit?.(), 50)); // after the answer has gone out, and the mark has (a Herdr that does not answer holds the quit for MARK_MS at most)
 		return undefined;
 	};
 }

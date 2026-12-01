@@ -1047,6 +1047,20 @@ Straw Boss 每次啟動塔台時，都會把它當作 `--model` 傳給 pi，並�
 
 </details>
 
+### 帶著未完成子代理被關閉的主智慧體
+
+刻意關閉（`/boss close`、頁面上的關閉、`boss_close_main`、閒置收尾）且沒有接班人的主智慧體，會一併停下它未完成的子代理 run，由它的塔台決定誰接手：把那個 main 重開，或開一個領養它工作的 main（老闆：「一併關閉，通知塔台」；[規格](specs/2026-12-01-straggler-rescue.md)）。
+
+<details>
+<summary>細節</summary>
+
+- **收尾。** 在 pi 結束前（最多 20 s），main 在自己的程序裡寫入 `<state>/closeouts/<key>.json`，記下它的角色紀錄與每個未結束的 run（名稱、角色、todo、session 檔、worktree 與分支），再停下它們：追蹤中的 run 用宿主自己的 `subagent_cancel`，取消結果說它隨 main 一起關閉，不開始新的一輪；證明是 run 自己的窗格用 `herdr pane close`；有人手動開的窗格絕不關。之後每個 run 的掉隊紀錄寫成 `closed-out`。當掉的 main 保留角色紀錄，由 `main_died` 處理。
+- **塔台的通知。** sb server 每分鐘的巡檢把每筆完成的收尾紀錄變成工作區佇列上的一則 `main_closed` 通知，列出每個 run 與它的結果，附上兩個呼叫。停在 `closing` 的紀錄等 2 分鐘後才通知，並說明停止未經確認。超過 24 小時就不再通知。
+- **重開。** `boss_revive_main` 帶 `action: "revive"` 可接受 closed-out 的 main：在復活鎖之下從收尾紀錄還原它的角色紀錄，再當作 quit 的 main 復活。它的啟動掃描把 closed-out 的 run 當作掉隊的子代理提供救援。
+- **領養。** `boss_open_main` 帶 `adopt` 會以預留的 session id、在被關 main 的資料夾、帶著它的主題開一個 main；第一個指示是對被關 main 的檔案做 `todo {action: "import", session}`。它的通知等匯入完成（最多 10 分鐘），匯入前的救援會被擋下，因為那樣綁不到 todo。重開與領養只能擇一：先到的寫入 `taken`。
+
+</details>
+
 ### 主智慧體自己交接
 
 輪替 session 的 main 用 `boss_handover` 自己開出接班者：不用 `/new`，老闆也不必做什麼。接班者在同一個工作區開新分頁，沿用舊 main 的名稱與種類。第一則提示會指出交接檔的位置。
@@ -1395,7 +1409,7 @@ pi-straw-boss 自己當子代理的宿主，跑在 Maestro 引擎上（`@nubl/ma
 - **worker 顯示在哪裡。** 在 pi 裡，透過 `pi.events` 上的 `pi-herdr-agents:run-rows:v1`，事件名稱、內容與認領方式都照 pi-herdr-agents 的定義：pi-todo-ledger 把 run 畫在它的 todo 底下，沒有 todo 的畫在「其他 worker」群組。沒有被任何呈現者認領的列，顯示在編輯器上方的 Subagents 方框，一個 worker 一列：名稱 · 模型 · 狀態 · 時間。worker 顯示在派工的 session 底下，分頁以外的 session 也一樣。另一個 main 呼叫 `subagent_resume` 時，子代理沿用原本的逐字稿，但 Herdr、看板和待辦清單都把這次執行列在接手的 main 底下。結果和停滯通知也送給它。原本 main 的待辦不會跟過來。恢復時可用 `item` 帶入自己待辦清單裡的檢查；只有當自己的清單裡恰有一項未刪除的待辦已經記下該 session 路徑，這次執行才會綁到那一項。
 - **todo 的 run 花了多少。** 綁定到 todo 的 run 結束時，pi-todo-ledger（0.10.0）把它的 tokens、費用、實際耗時、執行次數與模型記在那個 todo 上（`metadata.herdr.spend`），加總這個 todo 的所有 run 與每次備援嘗試；session 頁面在 todo 的細節那一行顯示總數，不顯示 session 路徑。Maestro 在每個結束上標明 run id，所以 sb 的 host 會為模型可能沒讀到的結束送出 `subagent:run-end`，ledger 只算一次。這些數字是從子代理的逐字稿估算的，不是帳單（[規格](specs/2026-11-28-todo-preflight.md#b-run-spend-on-the-todo)）。
 - **模型。** `<agent dir>/herdr-agents/config.json`（預設 `~/.pi/agent/herdr-agents/config.json`），也就是 pi-herdr-agents 讀的那個檔：`models.default`、`models.agents`、`models.tasks`、`models.tasksThinking`，以及 `status`、`supervision`、`panes`、`spawning` 各段。沒有這個檔時，套件的 `config.json.example` 提供模型以外的設定。手動編輯，然後 `/reload`。
-- **worker 失聯。** worker 的窗格關掉，或它的 pi 在回報前結束時，Maestro 會送出一則失敗結果。在模型讀到之前，Straw Boss 在裡面加一段，寫上 worker 的名稱、它的 session 檔與 `subagent_resume` 的呼叫方式，其他什麼都不做：下面的孤兒催報、接手、還原與復活是給 pi-herdr-agents 的 run 用的，對 sb 宿主的 run 一律讓開。
+- **worker 失聯。** worker 的窗格關掉，或它的 pi 在回報前結束時，Maestro 會送出一則失敗結果。在模型讀到之前，Straw Boss 在裡面加一段，寫上 worker 的名稱、它的 session 檔與準備好的那一個 `subagent_resume` 呼叫（它的 `name`、它的 todo `item`、互動式 run 的 `autoExit: false`，以及救援訊息）；救援後 10 分鐘內停了兩次的 run 不給呼叫。其他什麼都不做：下面的孤兒催報、接手、還原與復活是給 pi-herdr-agents 的 run 用的，對 sb 宿主的 run 一律讓開。沒人看著時停下的 run 是[掉隊的子代理](#掉隊的子代理)。
 - **worker 閒置太久。** 子代理的回合已結束（Maestro 的 `waiting`：Herdr 顯示 `idle` 或 `done`），而且閒置了 `subagentNudge.idleMinutes`（預設 10 分鐘）還沒交回結果時，sb 會請它收尾：每段閒置提醒一次，總共最多 `subagentNudge.max` 次（預設 2），之後在 `Subagent status` 那一行用 sb 的語言告訴父 session 一次，行數上限不會把它擠掉。提醒經由子代理自己的 pi 送進它自己的 session：父 session 在子代理的 session 檔旁的 `<session>.sb-nudge/<run id>/` 寫下請求，子代理入口只在它還在啟動時那個 session 裡才接，而且要子代理閒著、輸入框裡沒有未送出的文字、它自己也沒有還在等的子代理、請求寫下後也沒有開始新的回合，才把它當成一則使用者訊息送出；提醒帶著請求的標記，30 秒內真的進了它的 session，才回覆 `sent`；寫下超過 20 秒的請求它不接。子代理會被告知寫好最終報告再呼叫 `subagent_done`，真的在等呼叫端時改用 `caller_ping` 說明。自動結束的子代理一律不提醒，因為新的一回合會讓它關閉，把沒做完的工作當成完成交回：它會這樣回覆，改由父 session 收到一次通知。一律不提醒：互動式子代理、常駐專家、回合還在跑（包括很長的工具呼叫）或卡在對話框的子代理，以及正在取消的子代理；取消或開始新的回合都會撤回還沒處理的請求。請求一分鐘內沒有得到回應就不再重送，並告訴父 session 一次。`/reload` 或結束 pi 會撤回還沒處理的請求；reload 後次數和通知都會留著，通知要等 pi 把它的訊息收進父 session 才離開佇列。提醒搭著狀態迴圈跑，所以 `status.enabled: false` 也會關掉它，`subagentNudge.idleMinutes: 0` 則只關掉它。設計：[docs/specs/2026-11-28-done-nudge.md](specs/2026-11-28-done-nudge.md)。
 - **選擇。** 先看 `PI_STRAW_BOSS_HOST`（`sb` 或 `off`），再看 `<agent dir>/straw-boss/host.json`（`{ "host": "sb" }` 或 `{ "host": "off" }`），再看 `~/.pi/agent/straw-boss/host.json`；都沒有就開啟。
 - **只有一個宿主。** pi 載入期間，宿主什麼都不註冊。到了 session 開始時，每個擴充都已註冊完畢，所以它讀 pi 自己的紀錄：`pi.getCommands()` 在任何去重之前列出每個擴充的 `/subagent`，`pi.getAllTools()` 列出勝出的那個 `subagent` 來自哪個擴充，兩者都附上註冊它的擴充的解析後路徑，再由上方最近的 package.json 認出套件。若 pi-herdr-agents 或另一份 pi-straw-boss 已經註冊了，sb 的宿主就退讓：什麼都不註冊，doctor 會說明原因。如果是 pi-herdr-agents，sb 在每個 session 警告一次（沒有介面時寫到 stderr），列出載入路徑和 `pi remove` 指令，並提醒移除後執行 `/reload`。載入順序、pi-herdr-agents 的載入戳記、先前載入留下的 runtime 槽位一律不讀。否則它就載入 Maestro 並註冊工具。
@@ -1409,6 +1423,22 @@ pi-straw-boss 自己當子代理的宿主，跑在 Maestro 引擎上（`@nubl/ma
 - **取消的結果。** 被停放的 run 的 `subagent_result` 不寫取消的文字，而是說它被老闆停放，不要把它、也不要把它擋住的待辦回報成失敗或取消，而且它不會開始新的一輪：主智慧體在下一輪才讀到它，平常處理失敗或取消子智慧體的流程不會啟動。
 - **恢復。** 主智慧體用一則會開始一輪的訊息，請自己的模型對每個被停放的子智慧體各呼叫一次 `subagent_resume`，帶它的 session 檔、名稱、待辦，以及一段固定的訊息：它被老闆停放以減輕機器負載，現在恢復了；它的 monitor 與 loop 沒有撐過停放，所以重建還需要的那些，再從停下的地方繼續。依 session 檔恢復讓 pi-todo-ledger 把新的 run 綁到同一個待辦，同樣的名稱讓待辦的負責者不變，而恢復會保留 `metadata.boundBranch`。一筆紀錄在它的恢復開始時離開紀錄；恢復失敗會告訴老闆，紀錄留著，下一次 `/boss unpark` 再請一次。取消前就已結束、或已經又在跑的子智慧體會被略過並列出；session 檔不見的子智慧體留在紀錄裡並列出。
 - **每個主智慧體。** `/boss park all` 詢問 sb server（控制 socket 上的 `park-all`），server 讀取網，再詢問每個主智慧體的 bridge（hub 頻道上的 `park`，與關閉請求到達 session 的方式相同）。每個主智慧體在自己的行程裡、用自己的紀錄停放或恢復自己的子智慧體，並在自己的 pane 裡說明。回答逐一列出每個主智慧體的數量、它略過的子智慧體與失敗。bridge 沒有表示會回應停放的主智慧體跑的是較舊的 sb，列為略過；一分鐘內沒有回應的列為失敗。
+
+### 掉隊的子代理
+
+sb 宿主的子代理 run 在沒人看著時停下、沒有回報（它的 main 的 pi 重開過、它的窗格被關掉，或 Herdr 重啟後把它帶回來卻沒有子代理功能），就是掉隊的子代理。每次啟動時，main、member 或 train 會檢查自己與前任派出的 run，對每個掉隊的子代理只告訴自己的模型一次，附上救回它的那一個呼叫；由模型決定（老闆：「通知 main，由 main 決定救不救」）。Straw Boss 從不自己去救（[規格](specs/2026-12-01-straggler-rescue.md)）。
+
+<details>
+<summary>細節</summary>
+
+- **檢查哪些 run。** session 的世系裡的 run：它自己，以及角色紀錄寫著交棒給它的每個前任（`boss_handover` 或 `boss_rotate`），最多往回 8 步；pi 還在跑的前任保留自己的 run。只讀最近 24 小時內有動靜的 run，來源是派工者 artifacts 資料夾裡的啟動紀錄。啟動掃描在每次 `session_start`、Herdr 確定 session 位置後跑一次；之後 15 s 的計時器只再看它留下未決的 run。塔台與子代理什麼都不看。
+- **判定表。** `src/straggler.ts` 依呼叫者蒐集的事實為每個 run 分類，第一個成立的列勝出。Maestro 追蹤中的 run、世系的對話紀錄裡已有結束的 run、停放紀錄裡的 run，以及已經告知過的 run，都不處理。常駐專家、不是 public 的 session、從沒開始的 session 會略過；閒置超過 24 小時的 run 算過期。留下 `.exit` 的 run 會送上它的報告（以子代理自己的話編碼），並送出 `subagent:run-end`，讓帳本記下它的花費。自己的腳本還在窗格裡工作的 run 會被盯著，結束時報告送到這裡。隔一分鐘的兩次檢查都看到 pi 不在的 run 就是掉隊的子代理，會提供救援。
+- **在派工者以外被叫起來的窗格。** Herdr 在 run 自己的窗格裡重啟的（終端機與 run 被追蹤時記下的不同、只有一個單純的 pi、閒置或完成），以及 run 自己閒置在提示字元的互動式子代理，會被收養：救援呼叫先重新確認證據，再關掉那個窗格。檔案上的其他 pi（有人打了 `pi --session`）是外來的：只列出它的窗格，絕不關閉（老闆：「只回報，不關它」），等那個 pi 結束後才提供救援。
+- **通知。** 每次檢查最多一則引導訊息、最多 12 個 run，每個 run 在每個狀態只說一次；訊息送出前先寫入派工者 artifacts 資料夾裡的 `straw-boss-stragglers.json`，所以 `/reload` 與接班人都不會重複。每個提供救援的 run 有一行 `subagent_resume`，帶 `sessionPath`、`name`、`item`、`autoExit` 與 `message`：Maestro 的 resume 讓它以這個 main 的子代理身分、帶著原本的角色、模型、思考層級、工具與資料夾回來，pi-todo-ledger 把新 run 綁到同一個 todo。訊息說明它的 monitor、loop 與 watch 沒有留下、它啟動的背景程式可能還在跑，以及它上一輪斷在哪裡。老闆在 main 的窗格看到一行，塔台的摘要也記一行。
+- **限制。** 派工者的停放紀錄裡還有沒要求恢復的 run 時，救援先等著（先 `/boss unpark`）。一個 session 檔最近兩次救援各在 10 分鐘內又停下時，只列出不給呼叫，一小時內對它的 `subagent_resume` 會被擋下：改用它的任務開新的 run。
+- **resume 的防護。** 對一個有活著的窗格在跑的 session 檔做 resume 會被擋下（同一個檔案上兩個 pi 會把它弄壞），除非那個窗格正是通知提供收養的那一個，而且證據還在；模型為其他原因做的 resume 照舊放行。
+
+</details>
 
 ## 孤立的子智慧體
 

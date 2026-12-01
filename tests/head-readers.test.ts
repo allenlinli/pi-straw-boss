@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pane, Session, Workspace } from "../src/herdr.ts";
 import { buildNet } from "../src/net.ts";
-import { survey } from "../src/stash.ts";
+import { survey } from "../src/closeall.ts";
 import { FakeHerdr } from "./fakes.ts";
 
 // The head workspace is no base (docs/specs/2026-11-04-head-tower.md, What replaces "head tower = first workspace"): the readers that skip a sub workspace skip it as well (H2).
@@ -20,10 +20,10 @@ test("buildNet lists no base and no tower for the head workspace, whatever its p
 	assert.ok(net.bases.every((b) => !("head" in b)), "no base carries a crown");
 });
 
-test("a stash of the head workspace is refused with a reason", async () => {
+test("close all on the head workspace is refused with a reason", async () => {
 	const herdr = new FakeHerdr();
 	herdr.workspaces.unshift({ workspace_id: "wH", label: "Head tower", tokens: { sb_head: "sb-head" } } as never);
 	herdr.addTab("wH:t1", "crown", "wH:p1");
 	const got = await survey(herdr.runFor("wH:p1"), "wH", []);
-	assert.ok(got?.reasons.some((r) => /head tower's workspace is not stashed/.test(r)), JSON.stringify(got?.reasons));
+	assert.ok(got?.reasons.some((r) => /head tower's workspace is not closed this way/.test(r)), JSON.stringify(got?.reasons));
 });

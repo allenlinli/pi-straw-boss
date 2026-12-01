@@ -14,7 +14,7 @@ const SPEC: [method: "GET" | "POST", path: string, want: Verdict][] = [
 	["POST", "sessions/k/input", "request"], ["POST", "sessions/k/keys", "request"], ["POST", "sessions/k/answer", "request"], ["POST", "sessions/k/dequeue", "request"], ["POST", "sessions/k/commands", "request"], ["POST", "sessions/k/upload", "request"],
 	["POST", "sessions/k/mirror", "mirror"], ["POST", "sessions/k/focus", "refused"],
 	["POST", "dismiss", "request"], ["POST", "close/unit", "request"], ["POST", "close/tab", "request"],
-	["POST", "close/base", "refused"], ["POST", "close/stash", "refused"], ["POST", "close/all", "refused"], ["POST", "close/pop", "refused"],
+	["POST", "close/base", "refused"], ["POST", "close/all", "refused"],
 	["POST", "open/base", "refused"], ["POST", "open/member", "refused"], ["POST", "open/main", "refused"], ["POST", "dirs", "refused"],
 	...["memory", "leave", "new", "retry", "deliver", "drop"].map((a): [ "POST", string, Verdict ] => ["POST", `tower/ws/${a}`, "box"]),
 	["POST", "panes/g/mirror", "refused"], ["POST", "panes/g/keys", "refused"], ["POST", "trust/answer", "refused"],

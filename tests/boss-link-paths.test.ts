@@ -797,7 +797,7 @@ function boss(active: boolean) {
 	const link = async (...a: unknown[]) => void called.push(`link ${JSON.stringify(a)}`);
 	const kit = { pi: { registerCommand: (_n: string, c: { handler: typeof handler }) => (handler = c.handler) }, cfg: { env: {} }, s: {}, guiDir: "/nowhere", tell: (t: string) => void told.push(t) } as unknown as Kit;
 	const never = new Proxy({}, { get: (_t, k) => async () => void called.push(`other ${String(k)}`) });
-	registerBoss(kit, { runMode: { active: () => active }, host: never as never, membership: never as never, reach: never as never, closeSelf: () => undefined, stashing: never as never, paths: { link } as never });
+	registerBoss(kit, { runMode: { active: () => active }, host: never as never, membership: never as never, reach: never as never, closeSelf: () => undefined, paths: { link } as never });
 	return { run: (line: string) => handler!(line, { ui: {}, hasUI: true, cwd: "/work" }), called, told };
 }
 const LINES = ["link on", "link operate", "link operate off", "link operate on", "link confirms", "link confirm c1aa allow", "link asks", "link answer a1b2 2", "link invite cancel ab12", "link invite show ab12", "link join cancel", "link leave Forked --force", "link create https://r.example ~/p --share status", "link join @/tmp/i.txt --project ~/p", "link invite Forked", "link invite Forked unattended kioskaaaaaaaaaaaaaaaaaaaaaa", "link trust MEI01 dispatch", "link role Forked MEI01 admin", "link remove Forked MEI01", "link rotate Forked"];

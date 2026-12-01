@@ -14,7 +14,7 @@ import { fillNotices } from "./towernotes.ts";
 import { queueChip, statusLine } from "./towermodel.ts";
 import { mountMinimap } from "./minimap.ts";
 import { bandModel, gutter, routePackets } from "./headband.ts";
-import { aimBase, aimSquad, aimStash, aimTower, aimUnit } from "./quit.ts";
+import { aimBase, aimSquad, aimTower, aimUnit } from "./quit.ts";
 import { formatRoute, type Route } from "./router.ts";
 import { arrange, can, canIn } from "./boxmodel.ts";
 
@@ -233,7 +233,7 @@ export function aimOpening(button: HTMLElement, b: Base, tab?: string) {
 	if (button.textContent !== (kind === "main" ? m.open_main() : m.open_member())) button.textContent = kind === "main" ? m.open_main() : m.open_member();
 }
 
-const baseMarkup = () => html(`<section class="base"><header><div class="tower"><i class="sweep"></i><i class="pulse"></i><svg><use data-icon="tower"/></svg><b class="badge"></b><b class="asks" hidden></b></div><div class="title"><h2><a class="enter-base"></a></h2><p><span class="tstate"></span><span class="tqueue"></span><span class="age"></span></p><div class="allies" hidden></div><button type="button" class="pair-btn yard-chip-btn" hidden></button><p class="box-line" hidden><b class="box-dev"></b><span class="box-team"></span><span class="box-seen" hidden><span class="bs-state"></span><span class="bs-when"> · <span class="bs-pre"></span><span class="age"></span><span class="bs-post"></span></span></span></p><button type="button" class="quit-btn tower-quit" data-close="unit" hidden></button></div><button type="button" class="quit-btn" data-close="base"></button></header><div class="subs tower-subs"></div><div class="tower-notices"></div><div class="spawn-btns"><button type="button" class="pair-btn"></button><button type="button" class="pair-btn" data-close="stash"></button></div><div class="tabs"></div><div class="outposts" data-label="${noun("outposts")}"></div><p class="box-ended" role="status" hidden></p><details class="box-runs" hidden><summary></summary><ul class="box-run-list"></ul></details><details class="box-truns" hidden><summary></summary><ul class="box-run-list box-trun-list"></ul></details><button type="button" class="pair-btn box-more" hidden></button><details class="box-ally" hidden><summary></summary><div class="box-ally-in"></div></details></section>`);
+const baseMarkup = () => html(`<section class="base"><header><div class="tower"><i class="sweep"></i><i class="pulse"></i><svg><use data-icon="tower"/></svg><b class="badge"></b><b class="asks" hidden></b></div><div class="title"><h2><a class="enter-base"></a></h2><p><span class="tstate"></span><span class="tqueue"></span><span class="age"></span></p><div class="allies" hidden></div><button type="button" class="pair-btn yard-chip-btn" hidden></button><p class="box-line" hidden><b class="box-dev"></b><span class="box-team"></span><span class="box-seen" hidden><span class="bs-state"></span><span class="bs-when"> · <span class="bs-pre"></span><span class="age"></span><span class="bs-post"></span></span></span></p><button type="button" class="quit-btn tower-quit" data-close="unit" hidden></button></div><button type="button" class="quit-btn" data-close="base"></button></header><div class="subs tower-subs"></div><div class="tower-notices"></div><div class="spawn-btns"><button type="button" class="pair-btn"></button></div><div class="tabs"></div><div class="outposts" data-label="${noun("outposts")}"></div><p class="box-ended" role="status" hidden></p><details class="box-runs" hidden><summary></summary><ul class="box-run-list"></ul></details><details class="box-truns" hidden><summary></summary><ul class="box-run-list box-trun-list"></ul></details><button type="button" class="pair-btn box-more" hidden></button><details class="box-ally" hidden><summary></summary><div class="box-ally-in"></div></details></section>`);
 /** A phone keeps a base's Quit behind a `⋯` in its header (style.css, "A phone's menus"); above 640 px the menu is `display: contents`, so the button stays where it was. */
 const baseEl = () => {
 	const el = baseMarkup();
@@ -253,7 +253,7 @@ export function fillBase(el: HTMLElement, b: Base, { under, link, yard }: { unde
 	el.classList.toggle("remote", Boolean(b.box));
 	if (b.box) (el.dataset.box = b.box.state, (el.dataset.can = b.box.can.join(" "))); // before the units: they read it (boxmodel.ts `canIn`)
 	else (delete el.dataset.box, delete el.dataset.can);
-	el.querySelector<HTMLElement>("header > .menu")!.hidden = el.querySelector<HTMLElement>(".spawn-btns")!.hidden = Boolean(b.box); // a remote base is not closed, stashed or opened into from here (decision 9)
+	el.querySelector<HTMLElement>("header > .menu")!.hidden = el.querySelector<HTMLElement>(".spawn-btns")!.hidden = Boolean(b.box); // a remote base is not closed or opened into from here (decision 9)
 	if (b.box) (boxes ? boxes.fillBox(el, b, under, link) : (waitingBoxes.set(el, [b, under, link]), void loadBox()));
 	const tower = el.querySelector<HTMLElement>(".tower")!;
 	tower.classList.toggle("ghost", !b.tower);
@@ -267,7 +267,6 @@ export function fillBase(el: HTMLElement, b: Base, { under, link, yard }: { unde
 	aimOpening(el.querySelector(".spawn-btns button")!, b);
 	aimBase(el.querySelector("header .menu-pop > .quit-btn")!, b);
 	nameMenu(el.querySelector("header > .menu")!, b.label);
-	aimStash(el.querySelector(".spawn-btns [data-close=stash]")!, b);
 	aimTower(el.querySelector(".tower-quit")!, b.tower, (a) => can(b, a));
 	sync(el.querySelector(".tower-subs")!, b.tower?.subs ?? [], unitEl, fillUnit);
 	fillAllies(el.querySelector(".title .allies")!, b.id, b.tower?.service);

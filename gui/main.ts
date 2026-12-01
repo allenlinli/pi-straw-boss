@@ -23,8 +23,8 @@ import { MODAL, mountHotkeys } from "./hotkeys.ts";
 import { mountLinkBar } from "./linkbar.ts";
 import { mountMenus } from "./menu.ts";
 import { mountNotify } from "./notify.ts";
-import { mountQuit, showDismissAll, showStashed } from "./quit.ts";
-import { hang, mountPage } from "./render.ts";
+import { mountQuit, showDismissAll } from "./quit.ts";
+import { mountPage } from "./render.ts";
 import { fillHeadButton, headDot, seenAt } from "./headpage.ts";
 import { settingsAllowed } from "./desk.ts";
 import { createRouter, depthOf, netOf, parseRoute, type Route, type Section } from "./router.ts";
@@ -144,9 +144,9 @@ function icon(n: number, again = false) {
 	const requested = plain;
 	void requested.then((svg) => svg && requested === plain && n === badged && (tabIcon.href = iconHref(svg, n, badgeOf(themeMap, view.face(), phaseNow()))));
 }
-/** A phone's `⋯` in the header shows only while something is behind it (Dismiss finished, Stashed); when both go, its panel closes. */
+/** A phone's `⋯` in the header shows only while something is behind it (Dismiss finished, head, auto mode); when all go, its panel closes. */
 function moreActs() {
-	const none = el("dismiss-all").hidden && el("stashed").hidden && el("head-btn").hidden && el("auto-sw").hidden;
+	const none = el("dismiss-all").hidden && el("head-btn").hidden && el("auto-sw").hidden;
 	el("bar-more").hidden = none;
 	if (none && el("bar-pop").matches(":popover-open")) el("bar-pop").hidePopover();
 }
@@ -156,7 +156,6 @@ function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 	recheckPhase(); // a phone that slept skipped the theme's timer (Storybook's phase)
 	autoSw.net(net);
 	showDismissAll(el("dismiss-all"), net);
-	showStashed(el("stashed"), el("stashed-list"), net);
 	fillHeadButton(el("head-btn"), net.head, seenAt(), core.current.view === "head" || (core.current.view === "session" && core.current.ws === HEAD_KEY));
 	moreActs();
 	el("bar-more").toggleAttribute("data-news", headDot(net.head, seenAt()) && !(core.current.view === "head" || (core.current.view === "session" && core.current.ws === HEAD_KEY)));
@@ -353,7 +352,6 @@ const loadDrawer = () => void import("./drawer.ts").then(({ mountDrawer }) => ((
 if (touchy.matches) loadDrawer();
 else touchy.addEventListener("change", () => touchy.matches && !drawer && loadDrawer(), { once: true });
 mountQuit({ route: () => netOf(core.current), net: () => core.latest, go: (route) => router.go(route) });
-el("stashed-pop").addEventListener("toggle", (e) => (e as ToggleEvent).newState === "open" && hang(el("stashed-pop"), el("stashed")));
 // The opening buttons on the map and in a base (data-open with data-ws and data-tab) open their tile, read against the newest net.
 document.addEventListener("click", (event) => {
 	const button = (event.target as Element | null)?.closest?.<HTMLElement>("button[data-open]");

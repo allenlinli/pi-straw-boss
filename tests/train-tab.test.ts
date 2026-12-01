@@ -3,12 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { stashBase } from "../src/stash.ts";
 import { World } from "./fakes.ts";
-import { trainBase } from "./train-base-fixture.ts";
 
 // A train's tab (docs/specs/2026-11-07-train-workers.md §3.3, task 3): the train is never crowned main, boss_promote is refused in its tab, a later pi there stays a member the train does not
-// command, and a stash that would take the train away is refused with the reason.
+// command.
 
 let world = new World();
 afterEach(async () => {
@@ -111,14 +109,6 @@ test("a train is never renamed: boss_rename is refused in the role, and the tab 
 	const { pane, train } = await withTrain();
 	await assert.rejects(train.tool("boss_rename", { name: "my work" }), /A train is named by its code/);
 	assert.equal(world.herdr.tabs.find((t) => t.tab_id === pane.tab_id)?.label, "train 1106m");
-});
-
-test("a stash refuses a base with a train in it and names the reason", async () => {
-	const b = trainBase(), closed: string[] = [];
-	const reply = await stashBase({ run: b.run, sleep: async () => {}, sessions: async () => b.live, check: async () => ({}), stateDir: world.stateDir, now: () => 0 } as never, { workspace: "wA", name: "A" }, async (ws) => (closed.push(ws), { status: 200, body: { closed: 2 } }));
-	assert.equal(reply.status, 409);
-	assert.match(JSON.stringify(reply.body), /a train runs in this tab/);
-	assert.deepEqual(closed, [], "nothing closed");
 });
 
 /** The train's pi runs again in the same pane after a non-quit shutdown (/reload), with the entries the first one saved. */

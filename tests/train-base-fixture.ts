@@ -1,6 +1,6 @@
 import type { Pane, Session } from "../src/herdr.ts";
 
-// A base with a tower and a train in a tab of its own, as the pure readers (stash.ts, closer.ts) see Herdr: panes, tabs, and live sessions, with every call recorded.
+// A base with a tower and a train in a tab of its own, as the pure readers (closeall.ts, closer.ts) see Herdr: panes, tabs, and live sessions, with every call recorded.
 
 const at = (id: string, name: string, paneId: string): Session => ({ id, name, herdrLocation: { status: "ok", paneId, workspace: { id: "wA", label: "Base A" }, tab: { id: paneId === "wA:p1" ? "wA:t1" : "wA:t2", label: "x" } } as Session["herdrLocation"] });
 const pi = (id: string, tab: string, role: string, tokens: Record<string, string> = {}): Pane => ({ pane_id: id, tab_id: tab, workspace_id: "wA", agent: "pi", agent_status: "idle", agent_session: { value: "/nonexistent/x.jsonl" }, cwd: "/w/alpha", tokens: { sb_role: role, ...tokens } });

@@ -90,7 +90,7 @@ function fillSeen(el: HTMLElement, b: Base) {
 	}
 }
 
-/** The parts of a base card that only a remote base has (render.ts has already set `remote`, `data-box` and `data-can`, which the units read, and hidden what a remote base never has: its Quit menu and + Main, + Member and Stash, decision 9). */
+/** The parts of a base card that only a remote base has (render.ts has already set `remote`, `data-box` and `data-can`, which the units read, and hidden what a remote base never has: its Quit menu and + Main and + Member, decision 9). */
 export function fillBox(el: HTMLElement, b: Base, under: AllyCard[] = [], link?: LinkSummary) {
 	const x = b.box, ended = x?.state === "ended";
 	const q = <T extends HTMLElement = HTMLElement>(s: string) => el.querySelector<T>(s)!;

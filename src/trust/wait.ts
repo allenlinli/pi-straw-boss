@@ -3,7 +3,7 @@ import { clean } from "./found.ts";
 import { listRequests } from "./files.ts";
 import type { TrustRequest } from "./types.ts";
 
-// A new pi that waits on a trust question has not joined, so the openings that wait for one (the page's opens, boss_open_main, a tower's start, a pop) stop counting while its
+// A new pi that waits on a trust question has not joined, so the openings that wait for one (the page's opens, boss_open_main, a tower's start) stop counting while its
 // pane has a request in <state>/trust/, and give up on a question nobody answers after ten minutes (D6). Towers and the opener run in sessions that are not the server; they read the
 // same directory, which is why the channel is files.
 

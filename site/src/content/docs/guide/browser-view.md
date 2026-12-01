@@ -110,9 +110,8 @@ A main's unit card shows where its train cars stand, including which check a car
 - Each opening form takes an optional first message. While the unit opens, a deploy panel shows the real steps (create, start, join the net, deliver the first message) with each step's clock, and names the step and the reason when one fails.
 - A pi that must confirm [project trust](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#before-pi-starts-in-a-folder-the-settings-check) before it starts asks in the page as an alert too: Trust, Trust this time, or Don't trust.
 - **Quit** closes a base, a squad, or a unit after a confirmation: each agent quits pi as `/quit` would, then its pane, tab, or workspace closes. Nothing closes if one of them refuses.
-- **Stash** puts a whole base away under its label, and the header's **Stashed** list opens it again with **Pop**, every pi resumed from its own session file in its old role. A stash refuses, naming why, while anything a resume would lose is there: a running turn, a queued message, an open dialog, a running monitor, a subagent, or a busy shell.
 
-The same operations are typed commands too: `/boss open`, `/boss close`, `/boss stash`, `/boss pop`, `/boss send`, and `/boss answer`. See [Commands](/pi-straw-boss/docs/reference/commands/).
+The same operations are typed commands too: `/boss open`, `/boss close`, `/boss send`, and `/boss answer`. See [Commands](/pi-straw-boss/docs/reference/commands/).
 
 ## Views
 

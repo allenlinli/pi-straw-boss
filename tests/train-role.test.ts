@@ -12,7 +12,7 @@ import { RUN_PANE_ROLES } from "../src/runmode.ts";
 import { joinedAs } from "../src/spawn.ts";
 import { MARK } from "../src/herdr.ts";
 import { gatherMains, buildBrief } from "../src/server/towerbrief.ts";
-import { survey } from "../src/stash.ts";
+import { survey } from "../src/closeall.ts";
 import { isSessionRole, ownsBoard, TRAIN_EVENT } from "../src/trainrole.ts";
 import { until, World, towersOf } from "./fakes.ts";
 import { trainBase } from "./train-base-fixture.ts";
@@ -117,11 +117,11 @@ const READERS: Record<string, () => Promise<void>> = {
 		await tower.stop("quit");
 		assert.equal(world.herdr.workspace("wA").tokens.sb_tower_quit, "2", "the sender and the train");
 	},
-	"stash.ts: refused, naming the reason": async () => {
+	"closeall.ts: refused, naming the reason": async () => {
 		const b = trainBase();
 		const sv = await survey(b.run, "wA", b.live);
 		assert.ok(sv?.reasons.some((r) => /a train runs in this tab/.test(r)), JSON.stringify(sv?.reasons));
-		assert.deepEqual(sv?.agents.map((a) => a.id), ["tower"], "the train is not asked to be stashed");
+		assert.deepEqual(sv?.agents.map((a) => a.id), ["tower"], "the train is not asked to quit");
 	},
 	"closer.ts: a train is not asked to quit, and a tab or base holding one is not closed behind its back": async () => {
 		const b = trainBase(), asked: string[] = [];

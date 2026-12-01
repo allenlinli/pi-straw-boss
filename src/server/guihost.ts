@@ -25,7 +25,6 @@ import { createLanDevices } from "../devices.ts";
 import { createOpenings } from "../openings.ts";
 import { createIntents } from "../trust/intent.ts";
 import { createSpawn } from "../spawn.ts";
-import { popBase, stashedList } from "../stash.ts";
 import { trustDir } from "../trust/files.ts";
 import { createTrustServe } from "../trust/serve.ts";
 import type { Kit } from "../state.ts";
@@ -129,7 +128,7 @@ export interface GuiHostOptions {
 /** The hub of a server has no bridge of its own: no pi session runs in it, so every call that would reach "this session's" bridge finds none. */
 const NO_BRIDGE: Bridge = {
 	deliver() {}, sync() {}, probe: () => ({ editor: "unknown" }), commands: () => [], form() {},
-	close: () => ({ accepted: false, reason: "The sb server is no pi session." }), stashCheck: () => undefined, pull: async () => ({ reason: "no_editor" }),
+	close: () => ({ accepted: false, reason: "The sb server is no pi session." }), closeCheck: () => undefined, pull: async () => ({ reason: "no_editor" }),
 };
 
 export function createGuiHost(o: GuiHostOptions) {
@@ -243,7 +242,7 @@ export function createGuiHost(o: GuiHostOptions) {
 	};
 	const boardDir = join(slot.stateDir, "board");
 	/** One source (and read queue) for the GUI and watchdog, even if the watchdog reads before the GUI starts. */
-	const sharedNet = () => (current ??= netSource({ ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, stashed: () => stashedList(slot.stateDir), trust, hub: theHub(), board: boardSeam({ dir: boardDir, now: () => cfg.now() }), trainyard: trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard }) }));
+	const sharedNet = () => (current ??= netSource({ ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, hub: theHub(), board: boardSeam({ dir: boardDir, now: () => cfg.now() }), trainyard: trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard }) }));
 	// The watchdog routes' view of the readings (watchread.ts): the listeners outlive a GUI that stops and starts, and one that throws is not the page's problem.
 	const watchers = new Set<(net: Net) => void>();
 	let lastNet: Net | undefined;
@@ -278,12 +277,11 @@ export function createGuiHost(o: GuiHostOptions) {
 			onRemoteOff: async () => void (await switchRemote(running, false, dir, ts), (remoteNote = undefined), log.line("remote-off", { why: "page" })),
 			spawn: createSpawn({ stateDir: slot.stateDir, run: cfg.run, sleep: cfg.sleep, call: cfg.call, deploys, lock, trustDir: trustDir(slot.stateDir), openings, intents, note: (event, facts) => log.line(event, facts), live, sessionAt: async (pane) => (await sessions()).find((x) => x.herdrLocation?.paneId === pane)?.id }),
 			close: createCloser({
-				run: cfg.run, sleep: cfg.sleep, me: () => id, sessions, ask: async (key, keepPane, ifStashable) => hub?.close(key, keepPane, ifStashable), check: async (key) => hub?.stashCheck(key), stateDir: slot.stateDir,
+				run: cfg.run, sleep: cfg.sleep, me: () => id, sessions, ask: async (key, keepPane, checkBeforeClose) => hub?.close(key, keepPane, checkBeforeClose), check: async (key) => hub?.closeCheck(key),
 				// The tower the server runs has no pi to ask: the unit the net shows for it (a service, not a waiting one) is closed by ending the service.
 				...(o.tower?.close ? { tower: { of: (key: string) => { const unit = net.lookup(key); return unit?.role === "tower" && o.tower!.has(unit.base) ? unit.base : undefined; }, owns: (sessionId: string) => o.tower!.owns?.(sessionId) ?? false, has: (workspace: string) => o.tower!.has(workspace), end: o.tower.close } } : {}),
 				...(o.tower?.forget ? { forget: o.tower.forget } : {}),
 				note: (event, facts) => log.line(event, facts),
-				pop: (name) => popBase({ run: cfg.run, sleep: cfg.sleep, stateDir: slot.stateDir, live, agentDir: cfg.env.PI_CODING_AGENT_DIR, trustDir: trustDir(slot.stateDir) }, name),
 			}),
 		});
 		log.hide(running.token, running.csrf);

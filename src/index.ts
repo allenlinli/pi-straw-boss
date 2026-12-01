@@ -41,7 +41,6 @@ import { slotOf } from "./server/record.ts";
 import { herdrEvents, herdrWatch } from "./server-watch.ts";
 import { createServerLook } from "./server-look.ts";
 import { registerSession } from "./session.ts";
-import { createStashing } from "./stashing.ts";
 import { createBossPaths } from "./bosspaths.ts";
 import { type Config, createKit, type Deps } from "./state.ts";
 import { createTools } from "./tools.ts";
@@ -138,7 +137,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const netTools = () => (tools.addNetTools(), doctor.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
 		closeSelf = createClosing(kit);
-		const control = createCloseMain(kit, { closeSelf, check: bridge.stashCheck, turn: bridge.turn });
+		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn });
 		const wrap = createWrapUp(kit, { reach, boardFill, closeSelf, blockers: () => bridge.turn?.blockers(), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), ask: cfg.ask ?? look?.ask, first: (c) => rot.look(c) }); // idle wrap-up and boss_wrap (wrapup.ts)
 		const rot = createRotationClose(kit, { control, running: () => wrap.running(), reach, boardFill, closeSelf, remote: () => Boolean(link.remoteScope()) }); // an old main closes itself once its successor took over (rotclose.ts)
 		const rotate = createRotate(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks }); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
@@ -147,7 +146,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		registerSession(kit, { mainDuty, attended: () => link.attended(), integration: createIntegrationWatch(kit), runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, startTower: createTower(kit, { membership, presence, tools: { ...tools, addNetTools: netTools }, control, digest, roles, reach }) });
 		trainGuard = registerTrainGuard(kit, cars.client, mainDuty);
 		mainDuty.trainOn(() => Boolean(trainGuard)); // a train's todo and MonitorCreate calls, and the integrator's train todos (nothing loads with the merge train off)
-		registerBoss(kit, { runMode, host, membership, reach, closeSelf, stashing: createStashing(kit, { host }), server: look, paths: createBossPaths(kit, { host, server: look, closeSelf, here: host.here }), doctor, cars: carRows, asks: askRowsOf(kit) }); // asks: the open questions to the boss, their probe and /boss asks (askrows.ts)
+		registerBoss(kit, { runMode, host, membership, reach, closeSelf, server: look, paths: createBossPaths(kit, { host, server: look, closeSelf, here: host.here }), doctor, cars: carRows, asks: askRowsOf(kit) }); // asks: the open questions to the boss, their probe and /boss asks (askrows.ts)
 	};
 }
 

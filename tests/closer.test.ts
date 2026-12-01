@@ -66,8 +66,8 @@ test("an agent still running after the wait keeps the squad open", async () => {
 	assert.deepEqual(s.closes(), []);
 });
 
-test("a closer without a stash check stashes nothing", async () => {
-	assert.equal((await setup().close("stash", { workspace: "wA", name: "A" })).status, 404);
+test("removed close actions return not found", async () => {
+	for (const kind of ["stash", "pop"]) assert.equal((await setup().close(kind, { workspace: "wA", name: "A" })).status, 404);
 });
 
 test("one unit closes its own pane; a bad request is refused", async () => {

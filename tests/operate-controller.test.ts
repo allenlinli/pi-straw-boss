@@ -229,7 +229,7 @@ test("the table's refusals never leave this computer: focus, spawning, closing a
 	const w = await live();
 	const key = keyOf(w, "a-main"), ws = baseKey(w, "billing"), c = control(w);
 	const refused: [string[], Record<string, unknown>][] = [
-		[["sessions", key, "focus"], {}], [["close", "base"], { workspace: ws }], [["close", "stash"], { workspace: ws }], [["open", "main"], { workspace: ws, dir: "/x" }], [["dirs", ""], { workspace: ws }],
+		[["sessions", key, "focus"], {}], [["close", "base"], { workspace: ws }], [["open", "main"], { workspace: ws, dir: "/x" }], [["dirs", ""], { workspace: ws }],
 		[["sessions", key, "bogus"], {}], [["close", "all"], { key }],
 	];
 	for (const [parts, json] of refused) {

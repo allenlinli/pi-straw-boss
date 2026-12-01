@@ -109,7 +109,7 @@ export const ACL_STEPS = [
 	// Everything below the folder is then made the user's, in ONE call (`/C` goes on past an item it may not change; the read-back below is the check): /reset and /inheritance replace DACLs and
 	// never owners, so what an elevated run made (BUILTIN\Administrators) or SYSTEM made would keep that implicit WRITE_DAC; as the owner the user can then reset it.
 	"& $icacls \"$dir\\*\" /setowner \"*${sid}\" /T /C /L /Q | Out-Null",
-	// Then everything already below the folder (server.lock the starter took, server.log, the link and stash folders, a secondary slot's files) is reset in ONE call: its explicit ACEs go and it
+	// Then everything already below the folder (server.lock the starter took, server.log, the link folder, a secondary slot's files) is reset in ONE call: its explicit ACEs go and it
 	// inherits the folder's owner and SYSTEM grant again, which an (OI)(CI) grant hands to files and folders alike. `/C` goes on past an item that vanishes meanwhile (a temp file renamed into
 	// place), and the exit code is not the check, since an empty folder has nothing to match: the read-back below is. A call per item would start a process for each of them (link/inbox holds up to 500).
 	"& $icacls \"$dir\\*\" /reset /T /C /L /Q | Out-Null",

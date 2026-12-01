@@ -1,8 +1,7 @@
 import type { Reply } from "./control.ts";
 import { type HerdrRun, panes, type Session, type Sleep } from "./herdr.ts";
-import { closeAll, nameOk, stashBase } from "./stash.ts";
+import { closeAll } from "./closeall.ts";
 import { trainFromToken, trainLabel } from "./trainrole.ts";
-import { SettingsRefused } from "./trust/settings.ts";
 
 // What the page's close buttons ask for. Closing is each session's own (index.ts): its bridge is asked to quit it as /boss close does, and its
 // shutdown clears its tokens (a tower's clears the base's mains). One unit closes its own pane afterwards; for a squad or a base every agent
@@ -14,16 +13,13 @@ import { SettingsRefused } from "./trust/settings.ts";
 //   POST /<token>/api/close/unit {key}                 that session quits and closes its pane
 //   POST /<token>/api/close/tab {workspace, tab}       every agent in the tab quits, then the tab closes
 //   POST /<token>/api/close/base {workspace}           every agent in the workspace quits, then the workspace closes
-//   POST /<token>/api/close/stash {workspace, name?}   the base is checked and recorded first (stash.ts), then closed as above; no name: its label
-//   POST /<token>/api/close/all {workspace} or {by}    that base, or the base of session `by`, is checked, then closes as above (stash.ts closeAll)
-//   POST /<token>/api/close/pop {name}                 opens a stash again from the server's session (stash.ts popBase)
+//   POST /<token>/api/close/all {workspace} or {by}    that base, or the base of session `by`, is checked, then closes as above (closeall.ts)
 
 const EXIT_MS = 30_000, JOINED = new Set(["main", "member", "tower"]);
-/** `check` and `stateDir` are a stash's: without them this closer stashes nothing. */
-export interface CloserDeps { /** The sb server's own towers: `of` names the workspace whose service a unit key is the tower of, `owns` says an intercom id is a service's identity, `has` that the service stands in the workspace (every session in its standing pane is then its own: the identity and the pi of a live, event, or hand run), `end` closes the tower as the boss (a service has no pi to ask). */ tower?: { of(key: string): string | undefined; owns(id: string): boolean; has(workspace: string): boolean; end(workspace: string): Promise<{ ok: boolean; error?: string }> }; run: HerdrRun; sleep: Sleep; me(): string; sessions(): Promise<Session[]>; ask(key: string, keepPane: boolean, ifStashable?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; check?(key: string): Promise<{ reason?: string } | undefined>; stateDir?: string; pop?(name: string): Promise<{ workspace: string; label: string; sessions: number }>; /** A session that quit after it accepted a close, or in a batch that closed: the server drops what it kept for it (an `opened` route of an ally run's main, allyroute.ts). It must not throw. */ forget?(session: string): void; /** A unit's close that went on behind its answer and did not end in a `forget`: for the server's log. It must not throw. */ note?(event: string, facts: Record<string, string | number | boolean | undefined>): void }
+export interface CloserDeps { /** The sb server's own towers: `of` names the workspace whose service a unit key is the tower of, `owns` says an intercom id is a service's identity, `has` that the service stands in the workspace (every session in its standing pane is then its own: the identity and the pi of a live, event, or hand run), `end` closes the tower as the boss (a service has no pi to ask). */ tower?: { of(key: string): string | undefined; owns(id: string): boolean; has(workspace: string): boolean; end(workspace: string): Promise<{ ok: boolean; error?: string }> }; run: HerdrRun; sleep: Sleep; me(): string; sessions(): Promise<Session[]>; ask(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; check?(key: string): Promise<{ reason?: string } | undefined>; /** A session that quit after it accepted a close, or in a batch that closed: the server drops what it kept for it (an `opened` route of an ally run's main, allyroute.ts). It must not throw. */ forget?(session: string): void; /** A unit's close that went on behind its answer and did not end in a `forget`: for the server's log. It must not throw. */ note?(event: string, facts: Record<string, string | number | boolean | undefined>): void }
 const no = (status: number, error: string, reason: string): Reply => ({ status, body: { error, reason } });
 
-export function createCloser({ run, sleep, me, sessions, ask, check, stateDir, pop, tower, forget, note }: CloserDeps) {
+export function createCloser({ run, sleep, me, sessions, ask, check, tower, forget, note }: CloserDeps) {
 	let busy = false;
 	const name = (s: Session) => s.name ?? s.id.slice(0, 8);
 
@@ -33,8 +29,8 @@ export function createCloser({ run, sleep, me, sessions, ask, check, stateDir, p
 		return (await sessions()).filter((s) => ids.has(s.id));
 	}
 
-	/** `ifStashable`: a stash's batch, where each session quits only while it can still be stashed. */
-	async function batch(workspace: string, tab?: string, ifStashable = false): Promise<Reply> {
+	/** `checkBeforeClose`: recheck at quit time for close/all. */
+	async function batch(workspace: string, tab?: string, checkBeforeClose = false): Promise<Reply> {
 		const here = (await panes(run, workspace)).filter((p) => (!tab || p.tab_id === tab) && JOINED.has(p.tokens?.sb_role ?? ""));
 		const trains = (await panes(run, workspace)).filter((p) => (!tab || p.tab_id === tab) && p.tokens?.sb_role === "train");
 		// A train is not asked to quit and is not closed behind its back: only the tower closes it (boss_close_main, docs/specs/2026-11-07-train-workers.md §3.3).
@@ -43,7 +39,7 @@ export function createCloser({ run, sleep, me, sessions, ask, check, stateDir, p
 		// A service stands in its pane with no bridge to ask, and the pi of one of its runs sits there too, under an id of its own: they end with the service, not by a quit.
 		const standing = new Set(tower?.has(workspace) ? here.filter((p) => p.tokens?.sb_role === "tower").map((p) => p.pane_id) : []);
 		const targets = (await sessions()).filter((s) => s.id !== me() && !tower?.owns(s.id) && !standing.has(s.herdrLocation?.paneId ?? "") && here.some((p) => p.pane_id === s.herdrLocation?.paneId));
-		const answers = await Promise.all(targets.map(async (s) => ({ s, r: await ask(s.id, true, ifStashable) })));
+		const answers = await Promise.all(targets.map(async (s) => ({ s, r: await ask(s.id, true, checkBeforeClose) })));
 		const stuck = answers.filter(({ r }) => !r?.accepted).map(({ s, r }) => `${name(s)}${r?.reason ? ` (${r.reason})` : " (no answer)"}`);
 		if (stuck.length) return no(409, "refused", `Nothing was closed: ${stuck.join(", ")} cannot be closed from here. Close them in their terminals first.`);
 		const left = await exited(new Set(targets.map((s) => s.id)));
@@ -57,7 +53,7 @@ export function createCloser({ run, sleep, me, sessions, ask, check, stateDir, p
 		return { status: 200, body: { closed: targets.length } };
 	}
 
-	/** `refresh` reads the net again, so the hub learns of bridges that told it about themselves since (a stash's second round). */
+	/** `refresh` reads the net again, so the hub learns of bridges that told it about themselves since (the second round of checks). */
 	return async function handle(kind: string, json: Record<string, unknown>, refresh?: () => Promise<unknown>): Promise<Reply> {
 		const str = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 200;
 		if (kind === "unit") {
@@ -70,36 +66,22 @@ export function createCloser({ run, sleep, me, sessions, ask, check, stateDir, p
 			if (r?.accepted) void exited(new Set([key])).then((left) => (left.length ? note?.("close-unit-listed", { session: key, waitedMs: EXIT_MS }) : forget?.(key))).catch((cause) => note?.("close-unit-forget-failed", { session: key, error: (cause instanceof Error ? cause.message : String(cause)).slice(0, 200) }));
 			return r?.accepted ? { status: 200, body: { closing: true } } : no(409, "refused", r?.reason ?? "The session did not answer (it may run an older pi-straw-boss, or be stuck); /reload it, or close it in its terminal.");
 		}
-		if (kind === "pop" && pop) {
-			if (!nameOk(json.name)) return no(400, "bad_request", "A stash is named by its name.");
-			if (busy) return no(429, "busy", "Another close or pop is still on its way.");
-			busy = true;
-			try {
-				return { status: 200, body: await pop(json.name) };
-			} catch (error) {
-				// A folder pi must not start in (trust/settings.ts): nothing was opened, and the page words it from `settings`.
-				if (error instanceof SettingsRefused) return { status: 409, body: { error: "settings_unsafe", reason: error.message, settings: error.refusal } };
-				return no(409, "pop_failed", (error as Error).message);
-			} finally {
-				busy = false;
-			}
-		}
-		if ((kind === "stash" && stateDir) || kind === "all") {
+		if (kind === "all") {
 			if (!check) return no(404, "not_found", "No such action.");
-			if (busy) return no(429, "busy", "Another close or pop is still on its way.");
+			if (busy) return no(429, "busy", "Another close is still on its way.");
 			busy = true;
 			try {
 				const quit = (workspace: string) => batch(workspace, undefined, true);
-				return await (kind === "all" ? closeAll({ run, sleep, sessions, check, ...(tower ? { service: tower.has } : {}) }, me(), quit, refresh, typeof json.by === "string" ? json.by : undefined, typeof json.workspace === "string" && json.workspace.length <= 200 ? json.workspace : undefined) : stashBase({ run, sleep, sessions, check, ...(tower ? { service: tower.has } : {}), stateDir: stateDir!, me: me() }, json, quit, refresh));
+				return await closeAll({ run, sleep, sessions, check, ...(tower ? { service: tower.has } : {}) }, me(), quit, refresh, typeof json.by === "string" ? json.by : undefined, typeof json.workspace === "string" && json.workspace.length <= 200 ? json.workspace : undefined);
 			} catch (error) {
-				return no(502, "stash_failed", (error as Error).message);
+				return no(502, "close_failed", (error as Error).message);
 			} finally {
 				busy = false;
 			}
 		}
 		if (kind !== "tab" && kind !== "base") return no(404, "not_found", "No such action.");
 		if (!str(json.workspace) || (kind === "tab" && !str(json.tab))) return no(400, "bad_request", "A squad is named by its workspace and tab, a base by its workspace.");
-		if (busy) return no(429, "busy", "Another close or pop is still on its way.");
+		if (busy) return no(429, "busy", "Another close is still on its way.");
 		busy = true;
 		try {
 			return await batch(json.workspace, kind === "tab" ? (json.tab as string) : undefined);

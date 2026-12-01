@@ -1,4 +1,3 @@
-import type { Stashed } from "./stash.ts";
 import type { LinkSummary } from "./link/holdertypes.ts";
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
@@ -89,14 +88,14 @@ export interface RemoteBox {
 }
 export interface Base { id: string; label: string; mark: Mark; /** Only on a base of an unattended box (RemoteBox). */ box?: RemoteBox; tower: ({ name: string; mark: Mark; key: string; control: boolean; service?: TowerService; pending?: Pending; queued?: Queued[]; monitors?: Monitor[]; subs: Unit[]; asks?: number } & Shelf & Lately) | null; tabs: Tab[]; outposts: Outpost[]; outside: Unit[] }
 /**
- * `stashed`: the bases put away with /boss stash, waiting to be popped (stash.ts). `trust`: the folders whose agents wait for a trust decision (trust/serve.ts). `link`: Straw Link's teammates' bases, the notices it raises, and the confirms waiting for the boss; absent
+ * `trust`: the folders whose agents wait for a trust decision (trust/serve.ts). `link`: Straw Link's teammates' bases, the notices it raises, and the confirms waiting for the boss; absent
  * when Straw Link is not set up or says nothing. `yards`: the trains of this computer, per project, from the trainboard files (docs/specs/2026-11-07-train-workers.md §11.1, server/trainyard.ts); `load`: the 1-minute load average and the core count
  * for the header chip, given only with `yards`, and not on Windows. Both are absent with the merge train off and stay on this computer: the board message, a remote turn and the operate slice never carry them.
  * `board`: the work board of THIS computer as the boss's own page shows it (boardview.ts, docs/specs/2026-11-09-board-view.md); allies' boards are not in it, and like `yards` it never reaches the link, a remote turn, or the operate slice.
  */
 /** Auto mode as the boss own page shows it (docs/specs/2026-11-09-auto-mode.md, section 7): present only while it is on or the head request waits for the boss confirm (`pending`: the id the confirm names, what the boss said, when it lapses). Like `board` it never reaches the link, a remote turn, or the operate slice. */
 export interface AutoSnap { on: boolean; since?: string; pending?: { id: string; said: string; expires: number } }
-export interface Net { bases: Base[]; /** The head tower (nethead.ts); present when the server runs the tower service. */ head?: HeadUnit; stashed?: Stashed[]; trust?: TrustAsk[]; events?: NetEvent[]; link?: LinkSummary; yards?: Yards; load?: NetLoad; board?: BoardViewRow[]; /** The device capacity row with the board (boardview.ts `capView`). */ capacity?: CapView; auto?: AutoSnap; /** This server can switch auto mode (the primary slot's, attended): the page shows the chip only then. */ autoable?: true; /** The open questions to the boss on this computer (docs/specs/2026-11-28-boss-asks.md); like `board`, never sent to the link, a remote turn or the operate slice. */ asks?: AskView[] }
+export interface Net { bases: Base[]; /** The head tower (nethead.ts); present when the server runs the tower service. */ head?: HeadUnit; trust?: TrustAsk[]; events?: NetEvent[]; link?: LinkSummary; yards?: Yards; load?: NetLoad; board?: BoardViewRow[]; /** The device capacity row with the board (boardview.ts `capView`). */ capacity?: CapView; auto?: AutoSnap; /** This server can switch auto mode (the primary slot's, attended): the page shows the chip only then. */ autoable?: true; /** The open questions to the boss on this computer (docs/specs/2026-11-28-boss-asks.md); like `board`, never sent to the link, a remote turn or the operate slice. */ asks?: AskView[] }
 /** What the server may read for a key: the registry entry is the allow list, and paths never come from the browser. */
 export interface Ref { key: string; base: string; name: string; role: string; file?: string; pane?: string; /** The head tower's chapters, oldest first (the last is `file`): the history chains through them (watch.ts). */ chapters?: HeadChapter[] }
 export interface Found extends Ref { live: boolean; successor?: string }
@@ -204,7 +203,7 @@ export function joinOf(net: Net): YardJoin {
 	return { trains: units.flatMap((u) => (u.role === "train" && u.train ? [{ key: u.key, project: u.train.project, code: u.train.code }] : [])), mains: new Set(units.filter((u) => u.role === "main").map((u) => u.key)), integrators: new Set(units.filter((u) => u.role === "main" && (u.duty === "integrator" || u.duty === undefined)).map((u) => u.key)) };
 }
 
-export function netSource(env: { auto?: () => AutoSnap | undefined; autoable?: () => boolean; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; stashed?(): Stashed[]; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
+export function netSource(env: { auto?: () => AutoSnap | undefined; autoable?: () => boolean; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
 	let refs = new Map<string, Ref>(), live: Session[] = [];
 	const gone = new Map<string, { ref: Ref; at: number }>(), sessions = async () => (live = await env.sessions()), dismissed = new Set<string>(), ended = new Set<string>();
 	const lately = trackActivity();
@@ -218,8 +217,8 @@ export function netSource(env: { auto?: () => AutoSnap | undefined; autoable?: (
 		for (const [key, ref] of refs) if (!next.has(key)) gone.set(key, { ref, at });
 		for (const [key, old] of gone) if (next.has(key) || at - old.at > RECENT_MS) gone.delete(key);
 		refs = next;
-		const stashed = env.stashed?.() ?? [], seen = lately(net); // after the dialogs and the finished: the marks the page shows
-		const stashing = stashed.length ? { ...seen, stashed } : seen, board = env.board?.rows(stashing, live.map((x) => x.id)), cap = board && env.board?.capacity?.(), boarded = board ? { ...stashing, board, ...(cap ? { capacity: cap } : {}) } : stashing, snap = env.auto?.(), able = env.autoable?.() ? { ...boarded, autoable: true as const } : boarded, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
+		const seen = lately(net); // after the dialogs and the finished: the marks the page shows
+		const board = env.board?.rows(seen, live.map((x) => x.id)), cap = board && env.board?.capacity?.(), boarded = board ? { ...seen, board, ...(cap ? { capacity: cap } : {}) } : seen, snap = env.auto?.(), able = env.autoable?.() ? { ...boarded, autoable: true as const } : boarded, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
 		if (!yards) return shown;
 		const load = env.trainyard!.load();
 		return { ...shown, yards, ...(load ? { load } : {}) };

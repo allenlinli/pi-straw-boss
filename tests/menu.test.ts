@@ -153,9 +153,9 @@ test("a tap on a control closes the menu and leaves the click alone, so Quit sti
 	assert.equal(controls[0]!.getAttribute("data-close"), "base", "and the button is the same one, with its same data");
 });
 
-test("a control that opens another popover (Stashed) or keeps the menu for its result (Leave, New) leaves the menu open", () => {
+test("a control that opens another popover or keeps the menu for its result (Leave, New) leaves the menu open", () => {
 	const { panel, controls } = menuOf(["pair-btn", "pair-btn"]);
-	controls[0]!.setAttribute("popovertarget", "stashed-pop");
+	controls[0]!.setAttribute("popovertarget", "child-pop");
 	controls[1]!.setAttribute("data-menu-keep", "");
 	panel.open = true;
 	fire("click", controls[0]!);

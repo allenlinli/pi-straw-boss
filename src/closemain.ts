@@ -7,7 +7,7 @@ import { type Kit, REGISTER } from "./state.ts";
 import { TRAIN } from "./trainrole.ts";
 
 // A tower closes the mains it opened (boss_open_main), and a main that handed over to a live successor (boss_handover), whoever opened it (docs/specs/2026-11-23-tower-close-panes.md). It asks the main's own extension to quit as /boss close does, and the main decides: it checks that the
-// request is from the tower of its workspace, that a tower opened it (its pane's `sb_opened_by` token) or it handed over (its `successor` entry), and that nothing running would be lost, as a stash
+// request is from the tower of its workspace, that a tower opened it (its pane's `sb_opened_by` token) or it handed over (its `successor` entry), and that nothing running would be lost, as `/boss close all`
 // checks. The ask goes over one intercom extension channel that towers, the mains a tower opened, and the mains that handed over register, `straw-boss/control`, with the "capable" audience;
 // the sender id is the one the session reports to the broker (self-reported, a same-user trust boundary), and a request is for one session (`to`). It does not go through the GUI server, which may be stopped, and a bridge's close
 // (bridge.ts) answers only that server.
@@ -69,7 +69,7 @@ export type CloseMain = (query: string, opts?: { interrupt?: boolean }) => Promi
 /** What an `interrupt` needs of the main's session: whether a turn runs, what an abort does not end (a dialog, a monitor), and the abort itself. */
 export interface Turn { running(): boolean; blockers(): string | undefined; abort(): void }
 
-/** `closeSelf` quits this session as /boss close does; `check` says why it cannot be stashed now (the bridge's check: a turn, a queue, a dialog, a monitor); `turn` lets an `interrupt` abort a turn (a tower service has none and never receives one). */
+/** `closeSelf` quits this session as /boss close does; `check` says why it cannot close safely now (the bridge's check: a turn, a queue, a dialog, a monitor); `turn` lets an `interrupt` abort a turn (a tower service has none and never receives one). */
 export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, check, turn }: { closeSelf(keepPane: boolean): string | undefined; check(): string | undefined; turn?: Turn }) {
 	const { run, sleep } = cfg;
 	let channel: { publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void } | undefined;

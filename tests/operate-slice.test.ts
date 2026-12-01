@@ -21,7 +21,7 @@ const net = (): Net => ({
 	}, {
 		id: "w2", label: "other", mark: "working", tower: tower("tw2") as Base["tower"], tabs: [{ id: "t4", label: "b", units: [unit("b-2")] }], outposts: [], outside: [],
 	}],
-	head: { key: "hd" } as unknown as Net["head"], stashed: [{ name: "s" }] as unknown as Net["stashed"], trust: [{ id: "t" }] as unknown as Net["trust"], link: { teams: [] } as unknown as Net["link"],
+	head: { key: "hd" } as unknown as Net["head"], trust: [{ id: "t" }] as unknown as Net["trust"], link: { teams: [] } as unknown as Net["link"],
 	events: [{ at: 1, ws: "w1", key: "a-1", name: "a-1", mark: "idle", kind: "joined" }, { at: 2, ws: "w1", key: "b-1", name: "b-1", mark: "idle", kind: "joined" }, { at: 3, ws: "w1", name: "sub", mark: "idle", kind: "joined" }, { at: 4, ws: "w1", key: "tw", name: "tower", mark: "idle", kind: "mark" }],
 });
 const A = ["a-1", "a-2", "a-sub", "out-a"];
@@ -36,9 +36,9 @@ test("a team's session sees its own units only: the other team's units, and the 
 	assert.deepEqual(out.bases[0]!.outposts, [], "an outpost belongs to nobody: the box part only");
 });
 
-test("what is not the session's never travels: link, stashed, trust, head, other units' events, every document's capability", () => {
+test("what is not the session's never travels: link, trust, head, other units' events, every document's capability", () => {
 	const out = sliceNet(net(), scopeOf(A));
-	for (const field of ["link", "stashed", "trust", "head"]) assert.equal(field in out, false, field);
+	for (const field of ["link", "trust", "head"]) assert.equal(field in out, false, field);
 	assert.deepEqual(out.events?.map((e) => e.key), ["a-1"], "events of units out of scope, and of an outpost, are gone");
 	const a1 = out.bases[0]!.tabs[0]!.units[0]!;
 	assert.deepEqual([a1.docs, a1.docsCut], [[{ display: "plan.md", kind: "text", reason: "r", revision: 1, onScreen: false }], true], "decision 12: the names stay, `cap` never leaves");

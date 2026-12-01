@@ -670,7 +670,7 @@ test("RC-F004: a link_request approval a bridge relays (the owner's listener, th
 	const delivered: unknown[] = [];
 	const events = { emit: (ch: string, r: never) => ch === REGISTER && (r as { onReady(c: unknown): void }).onReady({ snapshot: () => ({ connected: true, owner: { sessionId: "S", epoch: "e1" } }), publish() {} }), on: () => () => {} };
 	let hub: Hub;
-	const local = { deliver: (m: { id: string; answerId: string; to: string }, r: (a: unknown) => void) => { delivered.push(m); r({ version: 1, type: "ack", bridgeId: m.to, id: m.id, answerId: m.answerId, outcome: "accepted" }); }, sync() {}, probe: () => ({ editor: "empty" }), commands: () => [], close: () => ({ accepted: true }), stashCheck: () => undefined, form() {} };
+	const local = { deliver: (m: { id: string; answerId: string; to: string }, r: (a: unknown) => void) => { delivered.push(m); r({ version: 1, type: "ack", bridgeId: m.to, id: m.id, answerId: m.answerId, outcome: "accepted" }); }, sync() {}, probe: () => ({ editor: "empty" }), commands: () => [], close: () => ({ accepted: true }), closeCheck: () => undefined, form() {} };
 	hub = createHub({ events } as never, "S", local as never);
 	const refs = new Map<string, Ref>([["sess-1", { key: "sess-1", base: "wA", name: "billing", role: "main", file, pane: "wA:p1" }]]);
 	const read = async (): Promise<Net> => {

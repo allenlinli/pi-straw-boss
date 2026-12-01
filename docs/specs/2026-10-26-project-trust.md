@@ -18,7 +18,7 @@ With no GUI running nothing changes: pi asks in its terminal as it does today.
   - A channel that works before the session has joined the net (no intercom yet).
   - The terminal side and the race with the GUI.
   - The alert: what it shows and offers, and who may answer it.
-  - The openings that wait for a new pi (the page's opens, `boss_open_main`, a tower's start, a pop) waiting through a trust question; the deploy panel's trust step.
+  - The openings that wait for a new pi (the page's opens, `boss_open_main`, a tower's start) waiting through a trust question; the deploy panel's trust step.
   - Desk mode, the team profile's `defaultProjectTrust`, timeouts, tests, acceptance, rollout.
 - Out:
   - Session replacement into another folder (`/new`, `/resume`, `/fork` across folders; pi emits `project_trust` again there): pi's own prompt, unchanged (D10).
@@ -37,7 +37,7 @@ With no GUI running nothing changes: pi asks in its terminal as it does today.
 - **The event** (`dist/core/extensions/types.d.ts:535`): `{type: "project_trust", cwd}`; the context is `{cwd, mode, hasUI, ui: select/confirm/input/notify}`; the result is `{trusted: "yes" | "no" | "undecided", remember?}`, and `remember: true` makes pi save `trusted` for `cwd` itself.
   The first handler that answers `yes` or `no` decides (`emitProjectTrustEvent`, `dist/core/extensions/runner.js:107`).
 - **A remembered decision is by path.** `trust.json` keeps `true` or `false` for the folder, with no fingerprint of its contents: an extension added to a folder trusted with **Trust** loads without a question (the handler answers `undecided` for a saved decision, and pi loads the folder). This is pi's own behavior and not changed here (found on Windows 11, 0.44.1). "A changed folder asks again" means only that a question still waiting is asked again when the folder changed between showing it and the answer (the digest differs; result `changed`). Only **Trust this time** and a different folder ask.
-- **When it fires**: at process start, after user extensions loaded and before `session_start` (`dist/main.js:590`, `createRuntime`); a `/reload` reuses the process's decision (`projectTrustByCwd`) and does not ask again; a new process (a Herdr restore, `pi --session`, a pop) asks again unless the decision was remembered.
+- **When it fires**: at process start, after user extensions loaded and before `session_start` (`dist/main.js:590`, `createRuntime`); a `/reload` reuses the process's decision (`projectTrustByCwd`) and does not ask again; a new process (a Herdr restore, `pi --session`) asks again unless the decision was remembered.
 - **The startup UI cannot be dismissed.** At process start `ctx.ui.select` is `showStartupSelector` (`dist/cli/project-trust.js:9`, `dist/cli/startup-ui.js`), a TUI of its own that takes neither an abort signal nor a timeout and holds the terminal until a key resolves it.
   So the handler cannot open pi's prompt and close it again when the GUI answers, which is how `src/intercept.ts` races every later dialog.
   pi itself reads one raw key from stdin before its TUI starts (`showDeprecationWarnings` in the bundle: `setRawMode(true)`, `resume`, `once("data")`, `setRawMode(false)`, `pause`).
@@ -47,7 +47,7 @@ With no GUI running nothing changes: pi asks in its terminal as it does today.
 - **Nothing of the net exists yet.** pi-intercom connects at `session_start` (`pi-intercom/index.ts:2058`); the dialog bridge follows `gui.json` and registers its channel from `session_start` (`src/bridge.ts:233`); the wrap of `ctx.ui` binds a dialog to the one tool call in flight (`src/intercept.ts`). A pane at the trust prompt has no `agent_session` either, so the net leaves it out even as an outside unit (`src/net.ts:80-81`).
 - **The factory runs first.** `createStrawBoss` returns at once outside Herdr (`src/index.ts`), registers the bridge and the wrap, then returns for a subagent (`src/index.ts:51`); a handler registered before that line reaches every pi in Herdr, subagents included.
 - **The state directory** is `$PI_CODING_AGENT_DIR/straw-boss` (`src/state.ts:115`); `gui.json` there names the server (port, token, PID, `started`, `herdr`, `version`) and is written by rename with Windows retries (`writeRecordFile`, `src/handover.ts:44`); `answers(record)` checks that the server answers (`src/handover.ts:142`).
-- **Waits that would fail**: the page's opens wait 60 s for the new pi to join (`JOIN_WAIT_MS`, `src/spawn.ts:23`) and then close what they created; so do `boss_open_main` (`MAIN_WAIT_MS`, `src/opener.ts:8`), a tower's start (`TOWER_WAIT_MS`, `src/towertab.ts:5`), and a pop (`JOIN_MS`, `src/stash.ts:21`); the page gives up on a deploy after 120 s (`TIMEOUT_MS`, `gui/deploy.ts:30`); one opening runs at a time (`src/spawn.ts:231`).
+- **Waits that would fail**: the page's opens wait 60 s for the new pi to join (`JOIN_WAIT_MS`, `src/spawn.ts:23`) and then close what they created; so do `boss_open_main` (`MAIN_WAIT_MS`, `src/opener.ts:8`), a tower's start (`TOWER_WAIT_MS`, `src/towertab.ts:5`); the page gives up on a deploy after 120 s (`TIMEOUT_MS`, `gui/deploy.ts:30`); one opening runs at a time (`src/spawn.ts:231`).
 - **The deploy panel** shows the server's steps `create`, `start`, `join`, `deliver` (`StepId`, `src/deploy.ts:5`) and never makes a step up.
 
 ## How it works
@@ -130,7 +130,7 @@ No answer times out: pi's own prompt waits forever too, and an agent should not 
 
 ### What the alert shows
 
-The snapshot gains `trust?: TrustAsk[]` beside `stashed` (`src/net.ts:27`), one entry per folder and digest (D8):
+The snapshot gains `trust?: TrustAsk[]` (`src/net.ts:27`), one entry per folder and digest (D8):
 
 ```ts
 interface TrustAsk { id: string; digest: string; folder: string; found: Found[]; agents: { pane: string; base?: string; tab?: string; role: string; at: number }[]; opening?: string }
@@ -174,7 +174,7 @@ A second answer for the same request gets `busy`; an unknown `id` or a digest th
 ### Openings
 
 A new pi that waits on a trust question has not joined, so every wait for a new pi stops counting while its pane has a listed request.
-One helper (`waitPastTrust` in `src/trust/wait.ts`) wraps the existing `waitFor` in `src/spawn.ts` (`boot`), `src/opener.ts`, `src/towertab.ts`, and `src/stash.ts`: it reads `<state>/trust/` for a request naming the pane, pauses the step's budget while one is there, and fails after 10 minutes of waiting on trust with "No trust decision for <folder> within 10 minutes" (D6), which closes what the opening created as any failed opening does (the waiting pi goes with it; nothing was typed into it).
+One helper (`waitPastTrust` in `src/trust/wait.ts`) wraps the existing `waitFor` in `src/spawn.ts` (`boot`), `src/opener.ts`, and `src/towertab.ts`: it reads `<state>/trust/` for a request naming the pane, pauses the step's budget while one is there, and fails after 10 minutes of waiting on trust with "No trust decision for <folder> within 10 minutes" (D6), which closes what the opening created as any failed opening does (the waiting pi goes with it; nothing was typed into it).
 Towers and the opener run in sessions that are not the server; they read the same directory, which is why the channel is files.
 
 The deploy panel gets a step `trust` that the server inserts only when it happens (`StepId` gains `"trust"`; `createDeploy` gains `insert(step, before)`): the opening goes `start`, then `trust` while its pane has a request, then `join`.

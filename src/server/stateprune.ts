@@ -16,7 +16,7 @@ import { writerAlive } from "./traingate.ts";
 
 // Retention table: roles need 14d of inactivity, no holder, and no live/revivable successor; towers need 14d since a successful missing look;
 // trainboards and trains share the authoritative train end + 30d rule (train/board.ts), with live/open trains and indexed ledgers protected;
-// revive ledgers need 7d of inactivity, no role, and no lock. Head, link, stash and procs use their own lifecycle or carry durable user state.
+// revive ledgers need 7d of inactivity, no role, and no lock. Head, link and procs use their own lifecycle or carry durable user state.
 const DAY = 86_400_000, ROLE_AGE = 14 * DAY, MISSING_AGE = 14 * DAY, REVIVE_AGE = 7 * DAY;
 const MISSING = ".missing-since.json", ROLE_GAP = 3_600_000;
 /** First sightings of role records whose pane was missing, keyed by record file name: a record goes only on a second sighting an hour or more later. */

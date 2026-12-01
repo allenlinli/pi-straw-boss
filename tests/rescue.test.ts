@@ -118,3 +118,14 @@ test("SR-F003: a closed main's run with no todo is rescued once the import is do
 	assert.equal(a.hold([{ session: s }]), undefined);
 	w.close();
 });
+
+test("SR-F007: a rescue refused by the import guard closes no pane", async () => {
+	const w = world(), s = w.run("r8");
+	w.restoredPane(s);
+	w.offer("r8", s, "wA:p4");
+	const r = w.make({ importRefusal: () => "sb: import the closed main's todos first" });
+	assert.match((await r.call({ sessionPath: s }))!.reason, /import the closed main's todos first/);
+	assert.deepEqual(w.herdr.closed, []);
+	assert.equal(readRecord(w.main).runs.r8?.state, "offered");
+	w.close();
+});

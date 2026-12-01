@@ -72,6 +72,11 @@ export function createRescue(d: RescueDeps) {
 	async function call(input: unknown): Promise<{ block: true; reason: string } | undefined> {
 		const path = (input as { sessionPath?: unknown } | undefined)?.sessionPath;
 		if (typeof path !== "string") return undefined;
+		// The refusals that close nothing come first: a pane is never closed for a call that is refused after (SR-F007).
+		const own = d.file();
+		if (own && loopRule(rescuesOf(lineage(), path, d.tracked(), reportedIn(d.entries?.() ?? [])), d.now())) return { block: true, reason: LOOP_REFUSAL };
+		const refused = d.importRefusal?.(path);
+		if (refused) return { block: true, reason: refused };
 		const all = await panes(d.run).catch(() => [] as Pane[]), holders = all.filter((p) => p.agent_session?.value === path);
 		const files = holders.length ? lineage() : [];
 		for (const holder of holders) {
@@ -83,10 +88,6 @@ export function createRescue(d: RescueDeps) {
 			const gone = await waitFor(d.sleep, async () => !(await panes(d.run).catch(() => all)).some((p) => p.pane_id === holder.pane_id), CLOSE_MS, 250);
 			if (!gone) return { block: true, reason: `sb: pane ${holder.pane_id} was asked to close and is still open after 5 s; two pis on one file corrupt it, so do not resume it yet.` };
 		}
-		const own = d.file();
-		if (own && loopRule(rescuesOf(lineage(), path, d.tracked(), reportedIn(d.entries?.() ?? [])), d.now())) return { block: true, reason: LOOP_REFUSAL };
-		const refused = d.importRefusal?.(path);
-		if (refused) return { block: true, reason: refused };
 		return undefined;
 	}
 

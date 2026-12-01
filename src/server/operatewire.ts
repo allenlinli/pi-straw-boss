@@ -1,3 +1,5 @@
+import { readRoutes } from "./allyroute.ts";
+import { readRun } from "./towerrunstore.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Pane, type HerdrRun, panes } from "../herdr.ts";
@@ -8,7 +10,7 @@ import type { Operate } from "../operateseam.ts";
 import { dispatcherOf } from "./dispatcher.ts";
 import { createOperateBox } from "./operatebox.ts";
 import { openLedger, seenFrom } from "./operateledger.ts";
-import { ownerOf, type Scope, storeOwnerWorld } from "./operatescope.ts";
+import { ownerOf, type Scope, type OwnerWorld } from "./operatescope.ts";
 import type { Slot } from "./record.ts";
 
 // The operate bridge of an unattended box, wired to the server's own parts (docs/specs/2026-11-07-link-operate.md §6.1): the holder's `operate` sink and `onRoster` hook reach it through the link service (main.ts), and it reaches the GUI's
@@ -136,3 +138,15 @@ export function operateWire(o: OperateWireDeps) {
 	return { ...box, stop: () => { net.stop(); box.stop(); }, net };
 }
 export type OperateWire = ReturnType<typeof operateWire>;
+
+/** The facts as the box's own files give them: run records and the route table under `slot`, and what the caller reads live (the registry, Herdr's listing, the live ally panes). */
+export function storeOwnerWorld(d: { slot: Slot; now(): number; refs(): Iterable<Ref>; panes(): Pane[] | undefined; allyPanes(): { pane: string; device: string; team?: string }[] }): OwnerWorld {
+	return {
+		ref: (key) => [...d.refs()].find((r) => r.key === key),
+		refs: d.refs,
+		panes: d.panes,
+		allyPanes: d.allyPanes,
+		run: (workspace, id) => { const run = readRun(d.slot, workspace, id); return run && { kind: run.kind, ...(run.team ? { team: run.team } : {}) }; },
+		opened: (workspace) => readRoutes(d.slot, workspace, d.now()).flatMap((r) => (r.kind === "opened" ? [{ to: r.to, device: r.device, team: r.team, ...(r.pane ? { pane: r.pane } : {}) }] : [])),
+	};
+}

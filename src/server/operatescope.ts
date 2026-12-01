@@ -2,9 +2,6 @@ import type { OperateGrant, Policy } from "../link/policy.ts";
 import type { Role } from "../link/roster.ts";
 import type { Pane } from "../herdr.ts";
 import type { Ref } from "../net.ts";
-import { readRoutes } from "./allyroute.ts";
-import type { Slot } from "./record.ts";
-import { readRun } from "./towerrunstore.ts";
 
 // Who may operate what on an unattended box (docs/specs/2026-11-07-link-operate.md §3 and §4), as pure functions over facts the caller reads: the policy, the roster, and the box's own records of who started a unit.
 //
@@ -154,16 +151,4 @@ export function ownerOf(w: OwnerWorld, key: string, settled = false): Owner | un
 	if (!rows.length) return settled ? undefined : BOX;
 	if (rows.some((r) => r.device !== device || !r.team || r.team !== rows[0]!.team)) return BOX;
 	return { team: rows[0]!.team };
-}
-
-/** The facts as the box's own files give them: run records and the route table under `slot`, and what the caller reads live (the registry, Herdr's listing, the live ally panes). */
-export function storeOwnerWorld(d: { slot: Slot; now(): number; refs(): Iterable<Ref>; panes(): Pane[] | undefined; allyPanes(): { pane: string; device: string; team?: string }[] }): OwnerWorld {
-	return {
-		ref: (key) => [...d.refs()].find((r) => r.key === key),
-		refs: d.refs,
-		panes: d.panes,
-		allyPanes: d.allyPanes,
-		run: (workspace, id) => { const run = readRun(d.slot, workspace, id); return run && { kind: run.kind, ...(run.team ? { team: run.team } : {}) }; },
-		opened: (workspace) => readRoutes(d.slot, workspace, d.now()).flatMap((r) => (r.kind === "opened" ? [{ to: r.to, device: r.device, team: r.team, ...(r.pane ? { pane: r.pane } : {}) }] : [])),
-	};
 }

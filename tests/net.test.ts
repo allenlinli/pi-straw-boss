@@ -123,6 +123,7 @@ test("two members that are not the owner promote at the same moment: exactly one
 });
 
 test("/boss from a member forces a claim even when the tab has a main; the two swap their pane tokens", async () => {
+	world.commands = [{ name: "skill:coordinating", source: "skill" }]; // the planning skill is installed, so a main gets no missing-skill warning
 	const a = world.agent({ id: "a", pane: "wA:p1", tab: "wA:t1" });
 	const b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1" });
 	await Promise.all([a.start(), b.start()]);

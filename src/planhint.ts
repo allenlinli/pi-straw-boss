@@ -45,8 +45,9 @@ export function registerPlanHint(pi: ExtensionAPI, kind: () => string | undefine
 	const checkSkill = (ctx: { ui: { notify(message: string, type: "warning"): void } }) => {
 		if (checked || !isCoordinatorDuty(kind())) return;
 		checked = true;
-		if (!pi.getCommands?.().some((c) => c.source === "skill" && c.name === "skill:coordinating"))
-			ctx.ui.notify("sb: coordinating skill not found. Install pi-anchorloop for planning guidance; dispatch is still available.", "warning");
+		const commands = pi.getCommands?.(); // a host that cannot list its commands gives no reading, so no warning
+		if (commands && !commands.some((c) => c.source === "skill" && c.name === "skill:coordinating"))
+			ctx.ui.notify("sb: the `coordinating` skill is not installed, so planning has no skill to follow; dispatch still works.", "warning");
 	};
 	pi.on("session_start", (_event, ctx) => { armed = insertArmed = true; checked = false; checkSkill(ctx); });
 	pi.on("before_agent_start", (_event, ctx) => checkSkill(ctx)); // includes a main promoted after startup

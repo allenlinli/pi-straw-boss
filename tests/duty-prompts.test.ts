@@ -54,9 +54,10 @@ test("standing.md carries what every standing turn needs and none of main.md's d
 // Its review RV-F001 (measured): 8,521 to 8,559 (+38) for "Idle with ready todos: dispatch them.".
 // coordinating entry (2026-12-01; measured): 8,559 to 5,122.
 // Shared train/planning seams and attended capacity bring the measured total to 5,396; the quick scout exception adds 29.
+// The full-suite fix (2026-12-01; measured): 5,425 to 5,564 (+139): main.md's Dispatch line keeps the dispatch rules a lite main reads before planning.md (owning app, todo, `blockedBy`, worktree, capacity budget).
 test("no growth from the fold: main.md + planning.md stays within its measured character budget, and main.md has at most 27 lines", () => {
 	const sum = read("main").length + read("planning").length;
-	assert.ok(sum <= 5425, `the two files hold ${sum} characters`);
+	assert.ok(sum <= 5564, `the two files hold ${sum} characters`);
 	assert.ok(lines(read("main")) <= 27, `main.md has ${lines(read("main"))} lines`);
 });
 

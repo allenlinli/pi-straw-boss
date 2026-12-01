@@ -10,6 +10,7 @@ import { readRecord, updateRecord } from "../src/stragglerrecord.ts";
 import { adoption, closeoutKey, closeoutPath, writeCloseout } from "../src/closeout.ts";
 import { type StragglerDeps, stragglers } from "../src/stragglers.ts";
 import type { Session } from "../src/herdr.ts";
+import { scanReads } from "../src/stragglerscan.ts";
 
 // The straggler look (docs/specs/2026-12-01-straggler-rescue.md S2 to S7): a main's start scan and its confirm looks, told once, with the record written before each send.
 
@@ -253,5 +254,21 @@ test("SR-F006: after a failed send no later run is recorded as told", async () =
 	await look.poll();
 	await look.poll();
 	assert.equal(readRecord(main).runs.r2, undefined);
+	w.close();
+});
+
+test("SR-F008: an ended or tracked run reads no session file and asks Herdr nothing; a kid launched by a rotated predecessor is noted in its folder", async () => {
+	const w = world(), pred = w.mainFile("aaaa0015"), succ = w.mainFile("aaaa0016");
+	w.record(pred, "aaaa0016");
+	const e = w.run("aaaa0016", "re", "ended");
+	Object.assign(w.herdr.addPane("wB:p5", "wB:t1"), { agent_status: "idle", agent_session: { value: e.session }, processes: [{ pid: 5, name: "pi", argv0: "pi", argv: ["pi"] }] });
+	const k = w.run("aaaa0015", "rk", "kid");
+	Object.assign(w.herdr.addPane("wA:p9", "wA:t1"), { agent_status: "working", agent_session: { value: k.session } });
+	const before = scanReads.sessions;
+	const look = w.make(succ, { entries: () => [{ type: "custom_message", customType: "subagent_result", details: { id: "re", exitCode: 0 } }], children: () => [{ id: "rk", name: "kid", sessionFile: k.session }] });
+	await look.start();
+	assert.equal(scanReads.sessions, before, "no session file read");
+	assert.equal(w.herdr.commands("pane", "process-info").length, 0);
+	assert.equal(readRecord(pred).notes.rk?.pane, "wA:p9", "noted in the launcher's folder");
 	w.close();
 });

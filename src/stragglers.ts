@@ -82,7 +82,7 @@ export function parkOf(launcher: string): { files: Set<string>; unasked: number 
 export const itemOf = (todos: Todo[] | undefined, id: string, me: string) => ((t) => (t ? (t.uid ?? `${me.slice(0, 8)}#${t.id}`) : undefined))(todos?.find((x) => x.runs?.includes(id) || x.agent === id));
 
 export function stragglers(d: StragglerDeps) {
-	const scan = createScan(), open = new Map<string, ScanRun>(), seen = new Map<string, Seen>(), pending = new Map<string, Seen>();
+	const scan = createScan(), looked = new Set<string>(), open = new Map<string, ScanRun>(), seen = new Map<string, Seen>(), pending = new Map<string, Seen>();
 	let all: ScanRun[] = [], files: string[] = [], busy = false, stopped = false, failed = false, heldLine = "";
 
 	const live = (f: string, ps: Pane[], ss: Session[]) => ps.some((p) => p.agent_session?.value === f) || ss.some((s) => s.id === idOfFile(f));
@@ -113,23 +113,27 @@ export function stragglers(d: StragglerDeps) {
 
 	/** The terminal of each tracked run's pane, noted once: the proof, later, that a pane in another terminal was restored. */
 	function noteTerminals(own: string, kids: HostChild[], ps: Pane[]): void {
-		const rec = readRecord(own), unnoted = kids.filter((k) => !rec.notes[k.id]);
-		if (!unnoted.length) return;
-		let runs = all;
-		if (unnoted.some((k) => !runs.some((r) => r.id === k.id))) runs = runsOf(own, d.now());
-		let wrote = false;
-		for (const k of unnoted) {
-			const r = runs.find((x) => x.id === k.id), pane = r?.surface && ps.find((p) => p.pane_id === r.surface && p.agent_session?.value === k.sessionFile);
-			if (pane && pane.terminal_id) (rec.notes[k.id] = { pane: pane.pane_id, terminal: pane.terminal_id }, (wrote = true));
+		// A kid's launch record may be in any folder of the lineage (a rotated predecessor's): each folder is read again only for a kid not seen before (SR-F008).
+		const launcherOf = (id: string) => all.find((x) => x.id === id);
+		const missing = kids.filter((k) => !launcherOf(k.id) && !looked.has(k.id));
+		if (missing.length) {
+			for (const k of missing) looked.add(k.id);
+			const now = d.now();
+			for (const f of files.length ? files : [own]) for (const r of runsOf(f, now)) if (!launcherOf(r.id)) all.push(r);
 		}
-		if (wrote) updateRecord(own, (fresh) => void Object.assign(fresh.notes, rec.notes)); // merged into a fresh read (SR-F005)
+		for (const k of kids) {
+			const r = launcherOf(k.id);
+			if (!r || readRecord(r.launcher).notes[k.id]) continue;
+			const pane = r.surface && ps.find((p) => p.pane_id === r.surface && p.agent_session?.value === k.sessionFile);
+			if (pane && pane.terminal_id) updateRecord(r.launcher, (fresh) => void (fresh.notes[k.id] = { pane: pane.pane_id, terminal: pane.terminal_id! })); // merged into a fresh read (SR-F005)
+		}
 	}
 
 	async function look(): Promise<void> {
 		const own = d.file();
 		if (busy || stopped || failed || !own || d.active?.() === false) return; // after a failed send nothing more is written or told (SR-F006)
 		const kids = d.children();
-		const unnoted = kids.length && kids.some((k) => !readRecord(own).notes[k.id]);
+		const unnoted = kids.some((k) => ((r) => (r ? !readRecord(r.launcher).notes[k.id] : !looked.has(k.id)))(all.find((x) => x.id === k.id)));
 		if (!open.size && !pending.size && !unnoted) return;
 		busy = true;
 		try {
@@ -198,9 +202,14 @@ export function stragglers(d: StragglerDeps) {
 	}
 
 	async function factsOf(r: ScanRun, entry: RunEntry | undefined, c: { now: number; ends: Ends; ps: Pane[]; ss: Session[]; trackedIds: Set<string>; trackedFiles: Set<string>; parks: Map<string, { files: Set<string> }>; rec: (f: string) => StragglerRecord }): Promise<RunFacts> {
-		const s = sessionFacts(r.session), closedOut = entry?.state === "closed-out" ? (entry.closeout && d.mine?.(entry.closeout) ? "mine" : "other") : undefined;
+		const closedOut = entry?.state === "closed-out" ? (entry.closeout && d.mine?.(entry.closeout) ? "mine" : "other") : undefined;
 		const legacy = c.ends.legacy.get(r.session), ownEnd = c.ends.ids.has(r.id) || (legacy !== undefined && legacy > (r.generated ?? 0));
 		const ended = ownEnd ? "own" : c.ends.cancels.has(r.id) ? (entry?.state === "closed-out" ? "closeout" : "own") : undefined;
+		// The cheap rows first (SR-F008): a run tracked, ended, parked or told already reads no session file and asks Herdr nothing.
+		const tracked = c.trackedIds.has(r.id) || c.trackedFiles.has(r.session), parked = c.parks.get(r.launcher)?.files.has(r.session) ?? false;
+		const cheap = { now: c.now, tracked, ...(closedOut ? { closedOut } : {}), ...(ended ? { ended } : {}), parked, ...(entry ? { handled: entry.state } : {}), started: true, panes: [], interactive: !r.autoExit, listed: false, seen: { first: c.now, looks: 0 }, rescues: [] } satisfies RunFacts;
+		if (["tracked", "ended", "parked", "handled"].includes(classifyRun(cheap).state)) return cheap;
+		const s = sessionFacts(r.session);
 		const onFile = c.ps.filter((p) => p.agent_session?.value === r.session);
 		const paneFacts: PaneFact[] = [];
 		for (const p of onFile) paneFacts.push({ pane: p.pane_id, ...(p.terminal_id ? { terminal: p.terminal_id } : {}), ...(p.agent_status ? { status: p.agent_status } : {}), shape: await shapeOf(d.run, p.pane_id, r.script, d.windows) });
@@ -263,10 +272,9 @@ export function stragglers(d: StragglerDeps) {
 		const ends = scan.ends(own, d.entries() as never[], files), records = new Map<string, StragglerRecord>(), rec = (f: string) => records.get(f) ?? (records.set(f, readRecord(f)), records.get(f)!);
 		const parks = new Map(files.map((f) => [f, parkOf(f)])), out: Surveyed[] = [];
 		for (const r of all) {
-			const entry = rec(r.launcher).runs[r.id], facts = await factsOf(r, entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec });
-			let verdict = classifyRun(facts);
-			// A run offered but not rescued yet is still open for a close-out (SR-F004): classified again as if never told.
-			if (verdict.state === "handled" && (entry?.state === "offered" || entry?.state === "adopting")) verdict = classifyRun({ ...facts, handled: undefined });
+			const entry = rec(r.launcher).runs[r.id], told = entry?.state === "offered" || entry?.state === "adopting";
+			// A run offered but not rescued yet is still open for a close-out (SR-F004): classified as if never told.
+			const facts = await factsOf(r, told ? undefined : entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec }), verdict = classifyRun(facts);
 			out.push({ run: r, verdict, panes: facts.panes });
 		}
 		return out;

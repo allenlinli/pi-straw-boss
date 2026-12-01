@@ -10,7 +10,7 @@ import { STALE_MS } from "./dead.ts";
 /** How far back a lineage is followed. */
 export const LINEAGE_STEPS = 8;
 /** What the scan read from disk: the cost a test bounds for a main with many old runs. */
-export const scanReads = { scripts: 0, activities: 0, transcripts: 0 };
+export const scanReads = { scripts: 0, activities: 0, transcripts: 0, sessions: 0 };
 
 /** The session id a session file's name ends in. */
 export const idOfFile = (file: string) => basename(file, ".jsonl").split("_").pop()!;
@@ -117,6 +117,7 @@ export function endsOfFile(file: string, into: Ends = noEnds()): Ends {
 export interface SessionFacts { started: boolean; sessionMs?: number; newestAssistantMs?: number; exit?: string; owner?: string; persistent?: boolean; agent?: string; headerId?: string; cwd?: string }
 const TAIL = 512 * 1024;
 export function sessionFacts(session: string): SessionFacts {
+	scanReads.sessions++;
 	let sessionMs: number | undefined, text = "", head = "";
 	try {
 		const size = statSync(session).size;

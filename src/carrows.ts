@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CAR_ROWS_EVENT, carRows, carsText, type SentSlip, type TodoRef, UNRECEIVED_MS } from "./carline.ts";
 import { localeOf, type Locale } from "./locale.ts";
 import type { Kit } from "./state.ts";
@@ -14,7 +14,7 @@ import { callServer, type ServerCall } from "./traincar.ts";
 export const REMIND_MS = UNRECEIVED_MS, ASK_MS = 15_000, KEEP_SENT_MS = 24 * 3600_000;
 export const UNRECEIVED = "straw-boss-car-unreceived";
 /** What the model is told of a slip no integrator received in 15 minutes. */
-export const unreceivedText = (s: SentSlip) => `Car slip ${s.tickets.join(", ")} (${s.app}, head ${s.head.slice(0, 12)}) was sent to the tower 15 minutes ago and no integrator has received it yet: an sb or tower restart may have lost it. Ask the project's integrator (intercom) whether it has the slip, or send the same slip again with call_tower why=shared so the tower forwards it again. sb says this once.`;
+export const unreceivedText = (s: SentSlip) => `Car slip ${s.tickets.join(", ")} (${s.app}, head ${s.head.slice(0, 12)}) was sent to the tower at least 15 minutes ago and no integrator has received it yet: an sb or tower restart may have lost it. Ask the project's integrator (intercom) whether it has the slip, or send the same slip again with call_tower why=shared so the tower forwards it again. sb says this once.`;
 
 /** The slips each session of this process sent: on `globalThis`, so a `/reload` keeps them; never in a file. */
 const HELD = Symbol.for("pi-straw-boss.cars.sent");
@@ -37,6 +37,7 @@ export interface CarRowsDeps {
 
 export function registerCarRows(d: CarRowsDeps) {
 	const held = d.held ?? heldSlips(), every = d.every ?? ASK_MS;
+	let ctx: ExtensionContext | undefined;
 	let facts: CarFact[] = [], answered: number | undefined, timer: ReturnType<typeof setInterval> | undefined, running: Promise<void> | undefined;
 	const sent = () => held.get(d.me()) ?? [];
 	// The todo list is read again only when the branch's snapshot changed: the probe is asked at every draw (carrows-review-F004).
@@ -73,6 +74,8 @@ export function registerCarRows(d: CarRowsDeps) {
 		held.set(d.me(), keep);
 		for (const s of keep) {
 			if (s.reminded !== undefined || now - s.at < REMIND_MS) continue;
+			// A busy pi queues follow-ups. Keep the slip here instead: a later poll may see its receipt before pi can read the reminder.
+			if (!ctx?.isIdle()) break;
 			s.reminded = now;
 			d.pi.sendMessage({ customType: UNRECEIVED, content: unreceivedText(s), display: true, details: { app: s.app, head: s.head, tickets: s.tickets } }, { triggerTurn: true, deliverAs: "followUp" });
 		}
@@ -83,15 +86,15 @@ export function registerCarRows(d: CarRowsDeps) {
 		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
 		Object.assign(raw, { rows: { version: 1, session: d.me(), rows: rows() } });
 	});
-	if (every > 0) {
-		d.pi.on("session_start", () => {
-			if (timer) clearInterval(timer);
-			void refresh();
-			timer = setInterval(() => void refresh(), every);
-			timer.unref?.();
-		});
-		d.pi.on("session_shutdown", () => { if (timer) clearInterval(timer); timer = undefined; });
-	}
+	d.pi.on("session_start", (_e, c) => {
+		ctx = c;
+		if (every <= 0) return;
+		if (timer) clearInterval(timer);
+		void refresh();
+		timer = setInterval(() => void refresh(), every);
+		timer.unref?.();
+	});
+	d.pi.on("session_shutdown", () => { ctx = undefined; if (timer) clearInterval(timer); timer = undefined; });
 	return {
 		refresh,
 		rows,

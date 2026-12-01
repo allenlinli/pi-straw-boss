@@ -25,7 +25,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const filesIn = (dir: string): string[] => readdirSync(join(root, dir)).flatMap((n) => (statSync(join(root, dir, n)).isDirectory() ? filesIn(join(dir, n)) : n.endsWith(".ts") ? [join(dir, n)] : []));
 const lines = (file: string) => readFileSync(join(root, file), "utf8").split("\n");
 
-/** The holder's two sources of what a teammate's message says (link/holder.ts `servedFor`, link/store.ts `readThread`), outside the link modules themselves: allyport.ts reads them and seals what it read at once. */
+/** The holder's two sources of what a teammate's message says (link/holdsend.ts `servedFor`, link/store.ts `readThread`), outside the link modules themselves: allyport.ts reads them and seals what it read at once. */
 const SOURCES = /\.(servedFor|readThread)\(/;
 
 test("MIDRUN4-F001, MIDRUN5 (I5): what a teammate's message says reaches the server sealed, and only the delivery ledger opens it, behind the trust gate", () => {

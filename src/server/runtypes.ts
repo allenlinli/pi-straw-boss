@@ -93,7 +93,7 @@ export interface ServiceStatus {
 	parked: { id: string; kind: string; from?: string; first: string }[];
 }
 
-/** One message of a teammate's device waiting in the link inbox for a tower identity the server runs (src/link/holder.ts `servedFor`): an ally run takes it. */
+/** One message of a teammate's device waiting in the link inbox for a tower identity the server runs (src/link/holdsend.ts `servedFor`): an ally run takes it. */
 export interface AllyItem { id: string; device: string; label: string; short: string; team: string; teamName: string; fromWorkspace: string; replyExpected: boolean; text: string; at: number; awaitsReply?: string; askedBy?: string; /** An answer a local session gave to what an ally run asked or opened (allyroute.ts), not a message from the device: the session that said it. */ local?: { id: string; name: string } }
 /** One message of a device's thread with this computer's towers: `in` from the device (its inbox id), `out` from this computer. */
 export interface ThreadRow { dir: "in" | "out"; at: number; id: string; kind: string; text: string }

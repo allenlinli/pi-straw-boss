@@ -120,6 +120,28 @@ export function attachLedger(agent: Agent, moves: string): Ledger {
 			commit(after, state.nextId + added.length, [...state.receivedMoves, file.moveId]);
 			return ok([`Appended ${added.length} tasks`, ...added.map((t) => `Created #${t.id}: ${t.subject} (${t.status})`)].join("\n"), details(action, params));
 		}
+		// The flow tool's append, as its guards see it (pi-todo-ledger src/flow/tool.ts: an `import` with `flow`, appending to a list that need not be empty); the fake takes it through `todo` with `flow` and `tasks`.
+		if (action === "import" && typeof params.flow === "string") {
+			const made = ((params.tasks ?? []) as Json[]).map((t, i): Task => ({ id: state.nextId + i, uid: uid(), subject: String(t.subject), status: "pending" }));
+			const after = [...before, ...made], refused = await guarded({ op: "create", params, before, after, sessionId: agent.id, cwd: ctx.cwd ?? "" });
+			if (refused) return refuse(refused, details(action, params));
+			commit(after, state.nextId + made.length);
+			return ok(`flow ${params.flow}: appended ${made.length}`, details(action, params));
+		}
+		// Import into an empty list (CONTRACT §1): a snapshot file by `path`, or the newest `todo/v1` entry of a session file by `session`; `origin.session` from the snapshot's `sessionId`.
+		if (action === "import" && (typeof params.path === "string" || typeof params.session === "string")) {
+			let snap: { tasks: Task[]; nextId: number; sessionId?: string } | undefined;
+			try {
+				if (typeof params.path === "string") snap = JSON.parse(readFileSync(resolve(ctx.cwd ?? "/", params.path), "utf8"));
+				else snap = readFileSync(String(params.session), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Json).filter((e) => e.type === "custom" && e.customType === "todo/v1").map((e) => e.data as typeof snap).at(-1);
+			} catch (error) { return refuse((error as Error).message, details(action, params)); }
+			if (!snap) return refuse("no todo/v1 snapshot in that session", details(action, params));
+			if (before.length) return refuse("import requires an empty list", details(action, params));
+			const after = snap.tasks.map((t) => (snap!.sessionId ? { ...t, origin: { session: snap!.sessionId } } : t)) as Task[], refused = await guarded({ op: "create", params, before, after, sessionId: agent.id, cwd: ctx.cwd ?? "" });
+			if (refused) return refuse(refused, details(action, params));
+			commit(after, snap.nextId);
+			return ok(`Imported ${after.length} tasks`, details(action, params));
+		}
 		if (action === "list") return ok(state.tasks.map((t) => `#${t.id} ${t.subject} (${t.status})`).join("\n") || "No tasks", details(action, params));
 		return refuse(`the fake ledger does not ${action}`, details(action, params));
 	}

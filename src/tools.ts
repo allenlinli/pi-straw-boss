@@ -26,6 +26,7 @@ import type { ServerLook } from "./server-look.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { handoverSnapshot, writeHandoverTodos } from "./handovertodo.ts";
+import { endCarry, writeCarry } from "./carry.ts";
 import { ticketHandoff } from "./teamwork.ts";
 import { todosOf } from "./items.ts";
 import { integrationOff } from "./trainswitch.ts";
@@ -282,7 +283,9 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 							reminder = advice(snapshot);
 							todos = writeHandoverTodos(path, snapshot);
 						} catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
-						const next = await openSuccessor({ run: cfg.run, sleep: cfg.sleep, workspaceId: s.at.workspaceId, cwd, sessions: () => s.c.listSessions(), send: (to, message) => post(to, message, "handoff", "main", true), trustDir: trustDir(guiDir), inherit: (next) => void topics?.inherit(next) }, { from: { id: me(), name }, handoff: path, ...(todos.written ? { todosPath: todos.path } : {}), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) });
+						let heir: string | undefined; // the successor's id once it joined: its todo carry (carry.ts), taken back when the open fails
+						const heirOf = (id: string) => void ((heir = id), todos.written && writeCarry(guiDir, id, { from: me(), ...(s.file ? { fromFile: s.file } : {}), todosPath: todos.path, at: cfg.now() }));
+						const next = await openSuccessor({ run: cfg.run, sleep: cfg.sleep, workspaceId: s.at.workspaceId, cwd, sessions: () => s.c.listSessions(), send: (to, message) => post(to, message, "handoff", "main", true), trustDir: trustDir(guiDir), inherit: (next) => void topics?.inherit(next), heir: heirOf }, { from: { id: me(), name }, handoff: path, ...(todos.written ? { todosPath: todos.path } : {}), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) }).catch((error) => { if (heir) endCarry(guiDir, heir); throw error; });
 						const forked = (await forks?.inherit(next.main, ctx)) || ""; // the handoff was delivered: the forks change owner at the handover's commit point, never before (fork-review-F008)
 						pi.appendEntry(ENTRY, { successor: (s.saved.successor = { pane: next.pane, tab: next.tab, at: cfg.now(), main: next.main }) });
 						noteLedger(guiDir, { kind: "handover", id: next.main, session: me(), workspace: s.at.workspaceId }, cfg.now(), (text) => tell(text, "warning")); // the ledger's `handover` (server/ledger.ts): the successor's id

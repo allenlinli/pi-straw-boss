@@ -69,8 +69,8 @@ test("the successor imports the saved branch todos first, keeping completed evid
 	assert.ok(textOf(result).includes(path));
 	const prompt = world.broker.delivered.find((d) => d.to === NEW.main)!.message;
 	assert.ok(prompt.includes(JSON.stringify({ action: "import", path })));
-	assert.match(prompt, /older pi-todo-ledger/);
-	assert.match(prompt, /import is refused/i);
+	assert.match(prompt, /sb refuses new todos/);
+	assert.doesNotMatch(prompt, /recreate the todos/i);
 	assert.doesNotMatch(prompt, /drop completed todos/);
 });
 

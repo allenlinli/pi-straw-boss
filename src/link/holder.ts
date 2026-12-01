@@ -1,31 +1,25 @@
 import { HolderSend } from "./holdsend.ts";
 import { HolderDialogs } from "./holddialogs.ts";
 import { TowerInbox } from "./holdinbox.ts";
+import { HolderBoard } from "./holdboard.ts";
 import type { HolderCore } from "./holdertypes.ts";
 import { Buffer } from "node:buffer";
-import { allyLabel } from "../boardauto.ts";
-import { cleanText, clean, BOARD, forAllies, purge, readEntries, wireId, type Entry } from "../board.ts";
-import { capDir, readDevice } from "../capacity.ts";
-import { readHold } from "../hold.ts";
-import { endHolds, readHolds } from "./holds.ts";
 import { createHoldOps, type HoldOps } from "./holdops.ts";
-import { MAX_BODY_BYTES } from "./wire.ts";
 import { restrictLabel } from "./text.ts";
-import { createHash } from "node:crypto";
 import type { Share } from "./config.ts";
 import { shortId, type DeviceKeys } from "./device.ts";
-import { buildEnvelope, openEnvelope, parseEnvelope, recordTaken, type Header, type ReceiveState } from "./envelope.ts";
+import { openEnvelope, parseEnvelope, recordTaken, type Header, type ReceiveState } from "./envelope.ts";
 import { RelayError, UnauthorizedError } from "./errors.ts";
-import { type Board, type BoardWireEntry, type WireCap, type Caps, type ConfirmAnswer, type ConfirmRequest, type DialogAnswer, type DialogClose, type DialogOpen, encodePlaintext, KINDS, kindOk, LIMITS, type MainStatus, type Notice, type OperateMessage, operateDirectionOk, type Presence, type TowerMessage, type TowerReply, type UnitStatus, type UnitStop, type WireHold, type WorkspaceState } from "./kinds.ts";
+import { type Board, type Caps, type ConfirmAnswer, type ConfirmRequest, type DialogAnswer, type DialogClose, type DialogOpen, KINDS, kindOk, type MainStatus, type Notice, type OperateMessage, operateDirectionOk, type Presence, type TowerMessage, type TowerReply, type UnitStatus, type UnitStop } from "./kinds.ts";
 import { TeamAdmin } from "./admin.ts";
 import { Outbox, type QueuedEnvelope } from "./outbox.ts";
 import { Requests } from "./request.ts";
 import { encodeEntry, replayEncoded, type Role, type RosterEntry, type RosterState } from "./roster.ts";
-import { inside, oneTeamEach, resolveDevice, type MemberRef, type NetView } from "./routing.ts";
+import { oneTeamEach, resolveDevice, type MemberRef } from "./routing.ts";
 import type { Disposition, EnvelopeEvent, LiveEvent, RelayEvent, RosterEvent } from "./sse.ts";
 import { TeamFileError, type InboxItem, type TeamFile, type ThreadRow } from "./store.ts";
 
-import { type HolderOptions, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, type SendRequest, type SendResult, type WakeState, type Waiting, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, UNITS_FRESH_MS, UNITS_GONE_MS, type LinkView, HEAD_DIFF_MS, DOWN_MS, HELD_MS, type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyBoard, BOARD_OFFLINE_MS, BOARD_MAX_AGE_MS, BOARD_MIN_MS, BOARD_REFRESH_MS, BOARD_OFF_MS, CAP_REFRESH_MS, HOLD_GONE_MS, HOLD_CAPS_WAIT_MS, LIVE_FRESH_MS, HELLO, PRESENCE_ONLINE_MS, MAX_LISTED_DEVICES, INBOX_MAX_AGE_MS, refusal, b64, type TeamRun } from "./holdertypes.ts";
+import { type HolderOptions, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, type SendRequest, type SendResult, type WakeState, type Waiting, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, UNITS_FRESH_MS, UNITS_GONE_MS, type LinkView, HEAD_DIFF_MS, DOWN_MS, HELD_MS, type AllyTeam, type AllyBoard, LIVE_FRESH_MS, HELLO, PRESENCE_ONLINE_MS, INBOX_MAX_AGE_MS, refusal, b64, type TeamRun } from "./holdertypes.ts";
 export { type RelayPort, type HolderOptions, type OperateIn, OperateSendError, type UnitStopInput, STOP_MODES, STOP_MAX_AGE_MS, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, type SendRequest, type SendResult, type AlertKind, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, type LinkView, STUCK_MS, type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyCapacity, type AllyBoard, CAPS_FEATURES, CAPS_STALE_MS, capsList, POST_WAIT_MS, refusal } from "./holdertypes.ts";
 // The link holder's work (docs/specs/2026-10-25-straw-link.md, Link holder). Only the session the election names runs this: it reads the device
 // keys, holds the relay stream of each team, and writes the team files; every write is under link/holder.lock. A message the relay delivers is
@@ -36,12 +30,11 @@ export class LinkHolder {
 	private readonly sender: HolderSend;
 	private readonly dialogs: HolderDialogs;
 	private readonly inbox: TowerInbox;
+	private readonly board: HolderBoard;
 	private readonly core: HolderCore;
 	private readonly o: HolderOptions;
 	private readonly now: () => number;
 	private runs = new Map<string, TeamRun>();
-	/** A held main's session that pi-intercom's list lacks, since when (`HOLD_GONE_MS`); and when this holder was made (`HOLD_CAPS_WAIT_MS`). */
-	private holdMissing = new Map<string, number>();
 	private readonly bornAt: number;
 	private device: { keys: DeviceKeys; label: string } | undefined;
 	private timer: ReturnType<typeof setInterval> | undefined;
@@ -93,6 +86,7 @@ export class LinkHolder {
 		this.sender = new HolderSend(this.core);
 		this.dialogs = new HolderDialogs(this.core, this.sender);
 		this.inbox = new TowerInbox(this.core, this.dialogs);
+		this.board = new HolderBoard(this.core, this.sender);
 	}
 
 	get active(): boolean {
@@ -598,249 +592,12 @@ export class LinkHolder {
 	requestUnitStop(team: string, device: string, req: { handle: string; mode: string; reason?: string }): Promise<UnitStopResult> { return this.dialogs.requestUnitStop(team, device, req); }
 	dialogRequests(ended = false) { return this.dialogs.dialogRequests(ended); }
 	answerDialog(device: string, dialogId: string, digest: string, answer: string): Promise<{ ok: true } | { ok: false; error: string }> { return this.dialogs.answerDialog(device, dialogId, digest, answer); }
-
-	// ---- Presence ----------------------------------------------------------------------------------------------------------------------
-
-	private async sendPresence(run: TeamRun): Promise<void> {
-		const policy = this.o.config().teams.get(run.team);
-		if (!policy || run.dead || !this.running) return;
-		const { state } = this.loadTeam(run.team), key = state.keys.get(state.epoch), me = state.members.get(this.device!.keys.id);
-		if (!key) return;
-		const workspaces = policy.share === "status" ? this.statusOf(await this.o.net(true), policy.project) : [];
-		const presence: Presence = { label: me?.label ?? this.device!.label, headSeq: state.head.seq, headHash: state.head.hash, workspaces };
-		const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq: 0, ts: this.now(), kind: "presence", to: [], plaintext: encodePlaintext("presence", presence) });
-		await run.client.postEnvelope(run.teamId, envelope);
-	}
-	/** The bound workspaces (those with a tower inside the project): the tower's state and each tab's. */
-	private statusOf(net: NetView, project: string): WorkspaceState[] {
-		const towers = net.panes.filter((p) => p.tokens?.sb_role === "tower" && p.cwd && inside(p.cwd, project));
-		return towers.flatMap((tower) => {
-			const workspace = net.workspaces.find((w) => w.workspace_id === tower.workspace_id);
-			if (!workspace) return [];
-			const tabs = net.tabs.filter((t) => t.workspace_id === workspace.workspace_id && t.tab_id !== tower.tab_id && net.panes.some((p) => p.tab_id === t.tab_id && p.cwd && inside(p.cwd, project))).map((t) => {
-				const states = net.panes.filter((p) => p.tab_id === t.tab_id).map((p) => p.agent_status ?? "unknown");
-				return { label: allyLabel(t.label ?? t.tab_id), state: states.includes("blocked") ? "blocked" : states.includes("working") ? "working" : (states[0] ?? "unknown") };
-			});
-			return [{ label: allyLabel(workspace.label), tower: tower.agent_status ?? "unknown", tabs }];
-		});
-	}
-
-	/** The devices of every team this holder runs, with what their last presence said. */
-	list(only?: readonly string[]): AllyTeam[] {
-		const policies = this.o.config().teams;
-		return [...this.runs.values()].flatMap((run): AllyTeam[] => {
-			if (run.dead || (only && !only.includes(run.team))) return [];
-			let roster: RosterState;
-			try {
-				roster = this.loadTeam(run.team).state;
-			} catch {
-				return [];
-			}
-			const devices = [...roster.members].filter(([id]) => id !== this.device!.keys.id).slice(0, MAX_LISTED_DEVICES).map(([id, m]): AllyDevice => {
-				const seen = run.presences.get(id), age = seen ? this.now() - seen.at : null;
-				return { id, short: shortId(id), label: m.label ?? shortId(id), online: age !== null && age <= PRESENCE_ONLINE_MS, ...(m.attended ? {} : { unattended: true as const }), ageMs: age, roster: seen?.presence.headSeq ?? null, workspaces: seen?.presence.workspaces ?? [] };
-			});
-			return [{ team: run.team, name: policies.get(run.team)?.name ?? run.team.slice(0, 6), devices }];
-		});
-	}
-
-	// ---- The work board -----------------------------------------------------------------------------------------------------------------
-
-	/** The entries this team gets: live mains whose pane's directory is inside the team's project, joined with the entries they wrote (newest first, at most 24). */
-	private boardFor(project: string, device: string, net: NetView, entries: Entry[], shareTickets: boolean): BoardWireEntry[] {
-		const panes = new Map(net.panes.map((p) => [p.pane_id, p]));
-		const byId = new Map(entries.map((e) => [e.session, e]));
-		return net.sessions.flatMap((x): BoardWireEntry[] => {
-			const pane = panes.get(x.herdrLocation?.paneId ?? "");
-			if (pane?.tokens?.sb_role !== "main" || !pane.cwd || !inside(pane.cwd, project)) return [];
-			const e = byId.get(x.id), shown = e && forAllies(e, shareTickets); // an auto-filled entry leaves as the main's name and done count only (spec, Work board, Sharing)
-			return [{ id: wireId(device, x.id), workspace: allyLabel(x.herdrLocation?.workspace?.label), tab: allyLabel(x.herdrLocation?.tab?.label), name: allyLabel(x.name), now: shown?.now ?? "", updated: e?.updated ?? 0, items: shown?.items ?? [] }];
-		}).sort((a, b) => b.updated - a.updated).slice(0, LIMITS.boardEntries);
-	}
-
-	/** One look at the board folder per tick: each team gets its own board when it changed (at most once per 15 s), once at a stream start, and once an hour unchanged. */
-	private async sendBoards(): Promise<void> {
-		const dir = this.o.boardDir;
-		if (!dir || !this.running || !this.device) return;
-		const now = this.now();
-		// A team is looked at once per 15 s: a change inside the window goes out at its end, and a quiet computer does not read Herdr on every tick.
-		const due = [...this.runs.values()].filter((run) => !run.dead && now >= run.boardSent.offUntil && now - run.boardSent.looked >= (this.o.boardMinMs ?? BOARD_MIN_MS));
-		if (due.length === 0) return;
-		// Marked before the awaits, so a tick that starts while this one waits does not look again.
-		for (const run of due) run.boardSent.looked = now;
-		const config = this.o.config(), entries = readEntries(dir), net = await this.o.net();
-		purge(dir, new Set(net.sessions.map((x) => x.id)), now);
-		for (const run of due) {
-			try {
-				await this.sendBoard(run, config.teams.get(run.team), net, entries);
-			} catch (error) {
-				this.o.store.log({ event: "board-failed", team: run.team, error: String(error) });
-			}
-		}
-	}
-	private async sendBoard(run: TeamRun, policy: { project: string; share: string } | undefined, net: NetView, entries: Entry[]): Promise<void> {
-		if (!policy) return;
-		const sent = run.boardSent, now = this.now(), device = this.device!.keys.id;
-		// With `presence` a team gets no board; one that had a board and was then set to `presence` gets one empty board, so its allies' copy clears.
-		if (policy.share !== "status" && sent.wasEmpty) return;
-		const { state } = this.loadTeam(run.team), key = state.keys.get(state.epoch);
-		if (!key) return;
-		// Older decoders require exactly two fields per item. Keep the whole checklist readable for a mixed team.
-		const tickets = [...state.members.keys()].every((id) => id === device || this.capsOf(run, id).includes("board.ticket"));
-		const wanted = policy.share === "status" ? this.boardFor(policy.project, device, net, entries, tickets) : [];
-		const capacity = policy.share === "status" ? this.capacityFor(run, state, new Set(wanted.map((e) => e.id)), net, device) : undefined;
-		const held = policy.share === "status" ? this.holdsFor(run, state, net, device, now) : undefined;
-		if (held === null) return; // the caps of a teammate are not back yet (holdsFor)
-		const holds = held;
-		// The hash leaves out the reading's time and the load, which move at every reading: a board goes when its entries, its counts, or its holds change, and every 10 minutes while it carries capacity or a hold.
-		const hash = createHash("sha256").update(JSON.stringify([wanted, capacity && { ...capacity, at: 0, load1: 0 }, holds ?? null])).digest("hex");
-		const changed = hash !== sent.hash || state.epoch !== sent.epoch;
-		if (!(changed ? now - sent.at >= (this.o.boardMinMs ?? BOARD_MIN_MS) : now - sent.at >= (capacity || holds ? CAP_REFRESH_MS : BOARD_REFRESH_MS))) return;
-		// `ts` rises by at least 1 per board, so a receiver's per-sender guard never drops a board for an equal clock reading.
-		const ts = Math.max(now, sent.ts + 1);
-		sent.at = now; // a failed post is tried again after the spacing, not on every tick
-		const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq: 0, ts, kind: "board", to: [], plaintext: encodePlaintext("board", { entries: wanted, ...(capacity ? { capacity } : {}), ...(holds ? { holds } : {}) }) });
-		try {
-			await run.client.postEnvelope(run.teamId, envelope);
-		} catch (error) {
-			if (error instanceof RelayError && error.code === "unknown-kind") {
-				// A relay older than the board kind: told once in the log, no board to this team for an hour, nobody else told.
-				sent.offUntil = now + BOARD_OFF_MS;
-				this.o.store.log({ event: "board-unsupported", team: run.team });
-				return;
-			}
-			throw error;
-		}
-		Object.assign(sent, { hash, ts, epoch: state.epoch, wasEmpty: wanted.length === 0 });
-	}
-
-	/**
-	 * This device's capacity row for a team (the sb server's `_device.json`, under 5 minutes old): numbers in hundredths, the paused mains named only by the ids of entries the team gets. None while a teammate on the roster has
-	 * no fresh `caps` listing `board.capacity` (an older build refuses a board of two fields), or with no reading.
-	 */
-	private capacityFor(run: TeamRun, state: RosterState, ids: ReadonlySet<string>, net: NetView, device: string): WireCap | undefined {
-		if (!this.o.boardDir || ![...state.members.keys()].every((id) => id === device || this.capsOf(run, id).includes("board.capacity"))) return undefined;
-		const d = readDevice(capDir(this.o.boardDir), this.now());
-		if (!d) return undefined;
-		const live = new Set(net.sessions.map((x) => x.id)), h = (n: number) => Math.max(0, Math.round(n * 100));
-		const paused = d.mains.filter((r) => r.paused && live.has(r.session) && ids.has(wireId(device, r.session))).map((r) => ({ id: wireId(device, r.session), ...(r.paused!.until !== undefined ? { until: Math.max(0, Math.round(r.paused!.until)) } : {}) }));
-		return { at: Math.round(d.at), points: h(d.points), ...(d.budget !== undefined ? { budget: h(d.budget) } : {}), load1: h(d.load1), cores: Math.max(0, Math.round(d.cores)), ready: Math.max(0, Math.round(d.ready)), ...(d.minReady !== undefined ? { minReady: h(d.minReady) } : {}), open: Math.max(0, Math.round(d.open)), paused };
-	}
-
-	/**
-	 * This device's holds for a team's board (docs/specs/2026-11-26-device-hold.md): an attended device's `holds` of the boxes its live mains hold (link/holds.json; a hold whose main is gone for 2 minutes or whose hours ran out
-	 * ends here), an unattended box's `held` echo of the hold it honours (the capacity watch's `_hold.json`). None while a teammate on the roster has sent no `caps` listing `board.holds` (an older build refuses a board of three fields).
-	 */
-	private holdsFor(run: TeamRun, state: RosterState, net: NetView, device: string, now: number): WireHold[] | undefined | null {
-		// The last caps each member sent, however old: a teammate offline for 2 hours whose build took holds still takes them, so its silence drops no hold (R-F002). A hold is set only against fresh caps (holdops.ts).
-		const takes = (id: string) => id === device || (run.caps.get(id)?.features ?? []).includes("board.holds");
-		if (![...state.members.keys()].every(takes)) {
-			// Just after a start the members' caps are not back yet: a controller that holds a box of this team sends no board for 90 seconds rather than one without its hold, which the box would take as a release.
-			const unheard = [...state.members.keys()].some((id) => id !== device && !run.caps.has(id));
-			return unheard && this.now() - this.bornAt < HOLD_CAPS_WAIT_MS && (this.o.attended?.() ?? true) && readHolds(this.o.store.dir, now).holds.some((h) => h.team === run.team) ? null : undefined;
-		}
-		const out: WireHold[] = [];
-		if (this.o.attended?.() ?? true) {
-			const live = new Set(net.sessions.map((x) => x.id)), dir = this.o.store.dir;
-			for (const h of readHolds(dir, now).holds) if (live.has(h.session)) this.holdMissing.delete(h.session); else this.holdMissing.set(h.session, this.holdMissing.get(h.session) ?? now);
-			endHolds(dir, now, (h) => h.until !== undefined && h.until <= now, "lapsed");
-			endHolds(dir, now, (h) => now - (this.holdMissing.get(h.session) ?? now) >= HOLD_GONE_MS, "gone");
-			for (const h of readHolds(dir, now).holds) if (h.team === run.team && state.members.has(h.device)) out.push({ device: h.device, by: wireId(device, h.session), since: h.since, ...(h.until !== undefined ? { until: h.until } : {}), role: "holds" });
-		} else if (this.o.boardDir) {
-			const h = readHold(capDir(this.o.boardDir), now);
-			if (h && h.team === run.team) out.push({ device: h.device, by: h.by, since: h.since, role: "held" });
-		}
-		return out.length ? out.slice(0, LIMITS.boardHolds) : undefined;
-	}
-
-	/**
-	 * Every ally device whose board this holder holds, however old (up to 7 days), for the capacity watch's device-silent flag: its board's age, whether it is online, and whether that board had open work (its capacity
-	 * row's points, ready or open todos, or a paused main; without one, an item not done or an auto line's count short of its total). Kept on the receiving side: the sender may be the one that went silent.
-	 */
-	allySeen() {
-		const now = this.now(), self = this.device?.keys.id;
-		const out = [];
-		for (const run of this.runs.values()) {
-			if (run.dead) continue;
-			let roster: RosterState;
-			try { roster = this.loadTeam(run.team).state; } catch { continue; }
-			for (const [id, seen] of run.boards) {
-				if (id === self || !roster.members.has(id) || now - seen.ts > BOARD_MAX_AGE_MS) continue;
-				const c = seen.board.capacity, presence = run.presences.get(id);
-				const open = c ? c.points > 0 || c.ready > 0 || c.open > 0 || c.paused.length > 0 : seen.board.entries.some((e) => e.items.some((i) => !i.done) || ((m) => Boolean(m && Number(m[1]) < Number(m[2])))(/\((\d+)\/(\d+)\)$/.exec(e.now)));
-				// A board without capacity comes once an hour unchanged, so its age says nothing under an hour: only going offline counts for it.
-				const age = now - seen.at, online = presence !== undefined && now - presence.at <= PRESENCE_ONLINE_MS;
-				const mains = seen.board.entries.map((e) => ({ id: clean(e.id, 16), name: restrictLabel(clean(e.name, BOARD.label)) })), paused = (c?.paused ?? []).map((p) => ({ id: clean(p.id, 16), ...(p.until !== undefined ? { until: Math.min(p.until, 8.64e15) } : {}) }));
-				// Its holds (docs/specs/2026-11-26-device-hold.md): its claim on this device with what the box judges it by (the sender's roster flag and this device's trust of it, the board's own `ts`), its echo of a hold this device has, and its row's numbers.
-				const mine = seen.board.holds?.find((h) => h.role === "holds" && h.device === self), echo = seen.board.holds?.find((h) => h.role === "held" && h.device === self), member = roster.members.get(id);
-				const holds = { ...(mine ? { claim: { by: mine.by, since: mine.since, ...(mine.until !== undefined ? { until: mine.until } : {}), ts: seen.ts, attended: Boolean(member?.attended), level: this.o.config().trust.get(id) ?? "none" } } : {}), ...(echo ? { echo: { by: echo.by, since: echo.since } } : {}), ...(c ? { cap: { points: c.points / 100, ...(c.budget !== undefined ? { budget: c.budget / 100 } : {}), load1: c.load1 / 100, cores: c.cores } } : {}) };
-				out.push({ key: `${run.team}:${id}`, label: restrictLabel(member?.label ?? shortId(id)), short: shortId(id), online, boardAgeMs: age, timed: c !== undefined, open, mains, ...(paused.length ? { paused } : {}), team: run.team, device: id, ...holds });
-			}
-		}
-		return out;
-	}
-
-	/** The boards of the allies of `only` teams (all when omitted), or of one device (an id, short id, or label as `tower_send` takes it). Text is cut and cleaned again; labels are the roster's. */
-	boards(o: { only?: readonly string[]; device?: string } = {}): { ok: true; boards: AllyBoard[] } | { ok: false; error: string } {
-		const policies = this.o.config().teams, now = this.now();
-		const rows: AllyBoard[] = [], members: MemberRef[] = [];
-		const eligible = [...this.runs.values()].filter((run) => !run.dead && (!o.only || o.only.includes(run.team)));
-		const rosters = new Map<string, RosterState>();
-		for (const run of eligible) {
-			try {
-				const { state } = this.loadTeam(run.team);
-				rosters.set(run.team, state);
-				for (const [id, m] of state.members) members.push({ team: run.team, id, label: m.label ?? shortId(id) });
-			} catch { /* a team file that cannot be read has no board to show */ }
-		}
-		let only: { team: string; id: string } | undefined;
-		if (o.device !== undefined) {
-			const picked = resolveDevice(o.device, oneTeamEach(members), this.device?.keys.id ?? "");
-			if (!picked.ok) return { ok: false, error: picked.error };
-			only = picked;
-		}
-		for (const run of eligible) {
-			const roster = rosters.get(run.team);
-			if (!roster) continue;
-			// A device that left the roster loses its board at once.
-			for (const id of [...run.boards.keys()]) if (!roster.members.has(id)) run.boards.delete(id);
-			for (const [id, seen] of run.boards) {
-				if (only && (only.team !== run.team || only.id !== id)) continue;
-				const presence = run.presences.get(id), lastSeen = presence?.at ?? seen.at;
-				if (now - lastSeen > BOARD_OFFLINE_MS || now - seen.ts > BOARD_MAX_AGE_MS) continue;
-				const label = roster.members.get(id)?.label ?? shortId(id);
-				rows.push({
-					origin: "remote", team: policies.get(run.team)?.name ?? run.team.slice(0, 6), teamId: run.team, device: { id, short: shortId(id), label },
-					online: presence !== undefined && now - presence.at <= PRESENCE_ONLINE_MS, boardSecondsAgo: Math.max(0, Math.round((now - seen.at) / 1000)),
-					entries: seen.board.entries.slice(0, LIMITS.boardEntries).map((e): AllyBoardEntry => ({
-						id: clean(e.id, 16), workspace: clean(e.workspace, BOARD.label), tab: clean(e.tab, BOARD.label), main: clean(e.name, BOARD.label), ...cleanText(e),
-						...(e.updated > 0 ? { updatedSecondsAgo: Math.max(0, Math.round((now - e.updated) / 1000)) } : {}),
-					})),
-					...((hs) => {
-						const who = (d: string, since: number) => ({ device: d, short: shortId(d), label: restrictLabel(roster.members.get(d)?.label ?? shortId(d)), sinceSecondsAgo: Math.max(0, Math.round((now - since) / 1000)) }), echo = hs.find((x) => x.role === "held");
-						return { ...(hs.some((x) => x.role === "holds") ? { holds: hs.filter((x) => x.role === "holds").map((x) => who(x.device, x.since)) } : {}), ...(echo ? { heldBy: who(echo.device, echo.since) } : {}) };
-					})(seen.board.holds ?? []),
-					...((c) => (c ? { capacity: { points: c.points / 100, ...(c.budget !== undefined ? { budget: c.budget / 100 } : {}), load1: c.load1 / 100, cores: c.cores, ready: c.ready, ...(c.minReady !== undefined ? { minReady: c.minReady / 100 } : {}), open: c.open, paused: c.paused.map((p) => ({ id: clean(p.id, 16), ...(p.until !== undefined ? { until: new Date(Math.min(p.until, 8.64e15)).toISOString() } : {}) })) } } : {}))(seen.board.capacity),
-				});
-			}
-		}
-		// The answer has to fit the channel: devices are kept while their JSON fits.
-		const out: AllyBoard[] = [];
-		let size = 0;
-		for (const row of rows) {
-			size += Buffer.byteLength(JSON.stringify(row), "utf8") + 1;
-			if (size > MAX_BODY_BYTES) break;
-			out.push(row);
-		}
-		return { ok: true, boards: out };
-	}
-
-	/** A teammate on another roster head than ours is noted; the notice comes only if it stays so for 2 minutes (Presence). */
-	private compareHead(run: TeamRun, from: string, presence: Presence, roster: RosterState): void {
-		const same = presence.headSeq === roster.head.seq && Buffer.from(presence.headHash).equals(roster.head.hash);
-		if (same) run.headDiff.delete(from);
-		else if (!run.headDiff.has(from)) run.headDiff.set(from, this.now());
-	}
+	private sendPresence(run: TeamRun): Promise<void> { return this.board.sendPresence(run); }
+	list(only?: readonly string[]): AllyTeam[] { return this.board.list(only); }
+	private sendBoards(): Promise<void> { return this.board.sendBoards(); }
+	allySeen() { return this.board.allySeen(); }
+	boards(o: { only?: readonly string[]; device?: string } = {}): { ok: true; boards: AllyBoard[] } | { ok: false; error: string } { return this.board.boards(o); }
+	private compareHead(run: TeamRun, from: string, presence: Presence, roster: RosterState): void { return this.board.compareHead(run, from, presence, roster); }
 
 	private alerts(): LinkAlert[] {
 		const now = this.now(), name = (team: string) => this.o.config().teams.get(team)?.name ?? team.slice(0, 6), out: LinkAlert[] = [];

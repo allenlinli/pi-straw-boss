@@ -18,7 +18,7 @@ export interface LinkWatchDeps {
 	units(): (DeviceUnits & { label: string })[];
 	/** Every wait of the router's ledgers, open or closed. */
 	waits(): LinkWait[];
-	/** The boards the Link holder holds of a device (holder.ts `boards`), one per team it shares; none without them. */
+	/** The boards the Link holder holds of a device (holdboard.ts `boards`), one per team it shares; none without them. */
 	boards?(device: string): LinkBoard[];
 }
 /** A teammate device's board as a watch reads it: what the board's own times and the load leave. */

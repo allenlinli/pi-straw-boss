@@ -64,6 +64,7 @@ import { registerTopicGate } from "./topicgate.ts";
 import { registerOwed } from "./owed.ts";
 import { createForks, registerForkGuard } from "./forkmain.ts";
 import { registerForkImport } from "./forkimport.ts";
+import { registerCarry } from "./carry.ts";
 import { createParking, type Parking } from "./park.ts";
 
 export type { Deps } from "./state.ts";
@@ -120,6 +121,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		// boss_fork (docs/specs/2026-11-30-boss-fork.md): the ledger guard that keeps a todo whose child still runs, for every move; the tool, added at the join beside boss_topic; the new main's import.
 		registerForkGuard(kit);
 		registerForkImport(kit, { callTower: (...a) => reach.callTower(...a) });
+		registerCarry(kit); // the guard sb-carry: a rotation's or a handover's successor imports its predecessor's todos before it creates any (carry.ts)
 		const forks = createForks(kit, { holds: holdsTopic, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), callTower: (...a) => reach.callTower(...a), read: () => reach.read(), post: (...a) => reach.post(...a), refresh: () => boardFill.refresh() });
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;

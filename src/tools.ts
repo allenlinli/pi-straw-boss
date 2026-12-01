@@ -25,7 +25,8 @@ import type { Reach } from "./reach.ts";
 import type { ServerLook } from "./server-look.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
-import { handoverSnapshot, writeHandoverTodos } from "./handovertodo.ts";
+import { handoverSnapshot, owesList, writeHandoverTodos } from "./handovertodo.ts";
+import { clearHeir, endCarry, writeCarry, writeHeir } from "./carry.ts";
 import { ticketHandoff } from "./teamwork.ts";
 import { todosOf } from "./items.ts";
 import { integrationOff } from "./trainswitch.ts";
@@ -285,12 +286,14 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 							reminder = advice(snapshot);
 							todos = writeHandoverTodos(path, snapshot);
 						} catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
-						const next = await openSuccessor({ run: cfg.run, sleep: cfg.sleep, workspaceId: s.at.workspaceId, cwd, sessions: () => s.c.listSessions(), send: (to, message) => post(to, message, "handoff", "main", true), trustDir: trustDir(guiDir), inherit: (next) => void topics?.inherit(next) }, { from: { id: me(), name }, handoff: path, ...(todos.written ? { todosPath: todos.path } : {}), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) });
+						let heir: string | undefined; // the successor's id once it joined: its todo carry (carry.ts), taken back when the open fails; a failed export still owes the list by the session file (G2)
+						const carry = owesList(todos), heirOf = (id: string) => void ((heir = id), writeHeir(guiDir, me(), id, cfg.now()), carry && writeCarry(guiDir, id, { from: me(), ...(s.file ? { fromFile: s.file } : {}), ...(todos.written ? { todosPath: todos.path } : {}), at: cfg.now() }));
+						const next = await openSuccessor({ run: cfg.run, sleep: cfg.sleep, workspaceId: s.at.workspaceId, cwd, sessions: () => s.c.listSessions(), send: (to, message) => post(to, message, "handoff", "main", true), trustDir: trustDir(guiDir), inherit: (next) => void topics?.inherit(next), heir: heirOf }, { from: { id: me(), name }, handoff: path, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry, reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) }).catch((error) => { if (heir) (endCarry(guiDir, heir), clearHeir(guiDir, me())); throw error; });
 						const forked = (await forks?.inherit(next.main, ctx)) || ""; // the handoff was delivered: the forks change owner at the handover's commit point, never before (fork-review-F008)
 						pi.appendEntry(ENTRY, { successor: (s.saved.successor = { pane: next.pane, tab: next.tab, at: cfg.now(), main: next.main }) });
 						noteLedger(guiDir, { kind: "handover", id: next.main, session: me(), workspace: s.at.workspaceId }, cfg.now(), (text) => tell(text, "warning")); // the ledger's `handover` (server/ledger.ts): the successor's id
 						// RVR-F004: the successor took the handoff, so this main's record says so: a later Herdr close of this tab raises no main_died, and no tower revives it.
-						if (s.file) try { markHandedOver(guiDir, s.file, { at: s.saved.successor.at, to: next.main, tab: next.tab, pane: next.pane }); } catch { /* the entry above keeps it for the next record this session writes */ }
+						if (s.file) try { markHandedOver(guiDir, s.file, { at: s.saved.successor.at, to: next.main, tab: next.tab, pane: next.pane }); clearHeir(guiDir, me()); } catch { /* the entry above keeps it for the next record this session writes; the heir mark stays meanwhile (G5) */ }
 						// The workspace's tower closes this main once its successor is live (docs/specs/2026-11-23-tower-close-panes.md §4): it listens for that ask now, and the tower hears of the handover as a milestone that names its successor (`handed-to=`), which its gate queues as an event (quiet-F007), so it need not poll.
 						try { listen(); } catch { /* no pi-intercom channel: the tower's ask goes unanswered and says so; the handover itself stands */ }
 						const told = await openTower(undefined, false).then((tower) => post(tower.id, handedNotice(name, me(), next), "call_tower", "tower", false, undefined, "milestone", { handedTo: next.main })).then((r) => r.status === "sent", () => false);

@@ -3,10 +3,11 @@ import { lstatSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { Type } from "typebox";
 import { clean } from "./board.ts";
+import { carryLines, writeCarry } from "./carry.ts";
 import type { MainKind } from "./duty.ts";
 import type { Fork } from "./fork.ts";
 import { forkTaken } from "./forktext.ts";
-import { handoverSnapshot, writeHandoverTodos } from "./handovertodo.ts";
+import { handoverSnapshot, owesList, writeHandoverTodos } from "./handovertodo.ts";
 import { todosOf } from "./items.ts";
 import { moveHolds } from "./link/holds.ts";
 import { REARM_TEXT } from "./moments.ts";
@@ -41,16 +42,16 @@ export interface RotateDeps {
 	/** The main steps down at once, before newSession (membership.ts `resign`), and claims the tab again as any session does when the rotation stops before pi's teardown. */
 	membership: { resign(): void; reclaim(): Promise<{ promoted: boolean; text: string }> };
 }
-interface Scheduled { token: string; handoff: string; reason: string; forks: Fork[]; kept: string[] }
+interface Scheduled { token: string; handoff: string; reason: string; forks: Fork[]; kept: string[]; /** The list is owed to the new session: written, or its export failed (G2). */ carry?: boolean }
 type Ctx = { hasPendingMessages?(): boolean; cwd?: string; ui?: { notify?(text: string, level?: string): void } };
 type CommandCtx = Ctx & { waitForIdle?(): Promise<void>; newSession?(o: { parentSession?: string; setup?: (sm: SessionWriter) => Promise<void> }): Promise<{ cancelled: boolean }> };
 /** What `setup` gets: pi's session manager of the new session, before anything of it is flushed. */
 interface SessionWriter { getSessionId(): string; appendCustomEntry(customType: string, data: unknown): unknown; appendSessionInfo?(name: string): unknown }
 
 /** The new session's first message: who rotated and why, the import, the handoff, and what sb carried or could not. Facts only; the session-rotation rule says the rest. */
-export const rotationPrompt = (r: { name: string; from: string; reason: string; handoff: string; todosPath?: string; duty?: MainKind; forks: string; problems: string[] }) => [
+export const rotationPrompt = (r: { name: string; from: string; reason: string; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; duty?: MainKind; forks: string; problems: string[] }) => [
 	`Straw Boss: this session took over from ${r.name} (session ${r.from}) in the same pane: it rotated itself with boss_rotate, and pi started this fresh session; its reason: ${r.reason}.`,
-	...(r.todosPath ? [`First call todo with ${JSON.stringify({ action: "import", path: r.todosPath })} to restore its list with its ids, anchors and evidence. If the import is refused or the todo tool has no import action (older pi-todo-ledger), recreate the todos from the handoff text. Otherwise, do not recreate them.`] : []),
+	...carryLines({ ...(r.todosPath ? { todosPath: r.todosPath } : {}), ...(r.fromFile ? { fromFile: r.fromFile } : {}), carry: r.carry ?? Boolean(r.todosPath) }, "its"),
 	`Read the handoff file ${r.handoff} now and follow it as your session-rotation rule describes: take up the handoff todo and file it names, and recreate the monitors and loops it lists. sb carried over the replies it owed and reminds you of each.`,
 	...(r.duty === "standing" ? [REARM_TEXT] : []),
 	`Your name, kind (${r.duty ?? "coordinator"}), topic and tab are the old session's. The old session is gone: there is no one to tell that you took over.`,
@@ -115,9 +116,10 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		const forks = d.forks.pass(p.forks, to);
 		step("the devices you held", () => moveHolds(join(guiDir, "link"), o.now, o.from, to));
 		if (o.file) step("the old session's role record", () => markHandedOver(guiDir, o.file!, { at: o.now, to, tab: o.tab, pane: o.pane, rotated: true }));
+		if (p.carry) step("the todo carry", () => writeCarry(guiDir, to, { from: o.from, ...(o.file ? { fromFile: o.file } : {}), ...(p.todosPath ? { todosPath: p.todosPath } : {}), at: o.now })); // the guard sb-carry holds new todos until the import (carry.ts)
 		noteLedger(guiDir, { kind: "handover", id: to, session: o.from, workspace: o.workspace, why: "rotate" }, o.now, () => {});
 		const forkText = [...(forks.went.length ? [forkTaken({ name: o.name, id: o.from }, forks.went)] : []), ...p.kept, ...forks.kept].join(" ");
-		const prompt = rotationPrompt({ name: o.name, from: o.from, reason: p.reason, handoff: p.handoff, ...(p.todosPath ? { todosPath: p.todosPath } : {}), ...(o.duty ? { duty: o.duty } : {}), forks: forkText, problems });
+		const prompt = rotationPrompt({ name: o.name, from: o.from, reason: p.reason, handoff: p.handoff, ...(p.todosPath ? { todosPath: p.todosPath } : {}), ...(o.file ? { fromFile: o.file } : {}), carry: Boolean(p.carry), ...(o.duty ? { duty: o.duty } : {}), forks: forkText, problems });
 		const rotation: Rotation = { from: o.from, name: o.name, ...(o.file ? { file: o.file } : {}), pane: o.pane, tab: o.tab, at: o.now, prompt };
 		try {
 			if (o.name) sm.appendSessionInfo?.(o.name);
@@ -136,8 +138,8 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		if (no) return stay(no.replace(/^Not rotated: /, ""));
 		// Plain data only from here: pi's teardown ends this session's pi, its context, and its intercom id before `setup` runs.
 		// The list is exported again now, at the turn's end (rotate review F003): what the turn changed after the call goes with it, and a write that fails leaves no file to import (handovertodo.ts).
-		let todosPath: string | undefined;
-		try { const t = writeHandoverTodos(p.handoff, snapshotOfBranch(s.branch())); todosPath = t.path ?? undefined; } catch { /* no file: the new session recreates the todos from the handoff */ }
+		let todosPath: string | undefined, carry = true; // a failed export still owes the list: the first message names the session file's import (G2)
+		try { const t = writeHandoverTodos(p.handoff, snapshotOfBranch(s.branch())); [todosPath, carry] = [t.path ?? undefined, owesList(t)]; } catch { /* no file: the first message says so */ }
 		const now = cfg.now(), from = me(), o = { from, ...(s.file ? { file: s.file } : {}), name: pi.getSessionName() || s.ownName || from.slice(0, 8), pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), owed: owedOf(s.branch(), from, now), now };
 		const topic = d.topics.current();
 		// The main steps down now (rotate review round 3): the tab's record no longer names it, so the new session's ordinary claim finds no main even while the broker still lists this id. No claim
@@ -146,7 +148,7 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		try {
 			d.membership.resign(); // inside the try (rotate review round 4, F009): a throw here is a stop before the teardown, rolled back as one; nothing awaits between it and newSession
 			asked = true;
-			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async (sm) => handOn(sm, { ...p, ...(todosPath ? { todosPath } : {}) }, { ...o, ...(topic ? { topic } : {}) }) });
+			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async (sm) => handOn(sm, { ...p, carry, ...(todosPath ? { todosPath } : {}) }, { ...o, ...(topic ? { topic } : {}) }) });
 			if (out?.cancelled) await back("pi cancelled the new session (an extension's session_before_switch refused it)");
 		} catch (error) {
 			if (!torn) return back(`${asked ? "pi could not start the new session" : "this main could not step down"}: ${clean((error as Error).message, 200)}`);

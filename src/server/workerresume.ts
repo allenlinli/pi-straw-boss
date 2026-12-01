@@ -6,7 +6,8 @@ import { type Opened, type OpenRequest, OpenLimitError, type PeerSender } from "
 import { fileRefusal, idOfName, sessionHeader } from "../revive.ts";
 import { admitPoints } from "../workercap.ts";
 import type { ResumeSpec } from "../workerslip.ts";
-import { gate, turnOfDoor, type WorkerDoor, WorkerRepeat } from "./workerally.ts";
+import { gate, turnOfDoor, WorkerRepeat } from "./workergate.ts";
+import type { WorkerDoor } from "./workerally.ts";
 import { type BookEntry, bookOf, bookOfAsk, putBook, readBook } from "./workerbook.ts";
 import { dropWorktree, modelRefusal, type Prepared, prepareWorktree, runGit, worktreeOf } from "./workeropen.ts";
 

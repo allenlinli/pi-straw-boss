@@ -1,3 +1,4 @@
+import { mainName } from "./closeoutrule.ts";
 import type { NormalEnd } from "./closing.ts";
 import { Type } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -32,7 +33,7 @@ export interface WrapDeps extends ProbeDeps {
 }
 
 export function createWrapUp(kit: Kit, d: WrapDeps) {
-	const { pi, cfg, s, me, role, guiDir } = kit, name = () => pi.getSessionName() || s.ownName || me().slice(0, 8), held = () => heldHere(guiDir, cfg.now()) !== undefined; // a held box words the nudge and the wake apart (docs/specs/2026-11-26-device-hold.md)
+	const { pi, cfg, s, me, role, guiDir } = kit, name = () => mainName([pi.getSessionName(), s.ownName, s.info.tab], me()), held = () => heldHere(guiDir, cfg.now()) !== undefined; // a held box words the nudge and the wake apart (docs/specs/2026-11-26-device-hold.md)
 	const note = (why: string) => noteLedger(guiDir, { kind: "wrap", id: me(), session: me(), workspace: s.at?.workspaceId, why }, cfg.now(), (text) => kit.tell(text, "warning"));
 	const noted = <T extends { details: unknown }>(how: Promise<T>) => how.then((r) => { const o = r.details as { wrapped?: boolean; auto?: boolean }; note(o.wrapped ? (o.auto ? "auto-wrapped" : "wrapped") : "refused"); return r; }, (error: unknown) => { note("refused"); throw error; });
 	const probe = createProbe({ cfg, s, me }, d); // what still runs for this session (stillruns.ts)

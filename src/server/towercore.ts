@@ -5,6 +5,8 @@ import { createDigest } from "../digest.ts";
 import { isHead, isSub, type Place, type ServiceKind, workspaces } from "../herdr.ts";
 import { stateWord } from "./headside.ts";
 import { briefLine } from "./autotower.ts";
+import { createStanding } from "./standing.ts";
+import { createStow } from "./towerstow.ts";
 import { createDeadWatch } from "./deadwatch.ts";
 import { sessionsDir } from "../revive.ts";
 import { isOpen, readWaits } from "./linkwaits.ts";
@@ -29,6 +31,11 @@ export const ORDER_EVENTS = new Set(["workspace_created", "workspace_closed", "w
 
 export interface TowersHub {
 	runs: Runs;
+	proven: (l: Live) => Promise<boolean>;
+	standing: ReturnType<typeof createStanding>;
+	renew: (l: Live, runId: string) => Promise<string | undefined>;
+	stow: ReturnType<typeof createStow<Live>>;
+	unstow: (l: Live) => void;
 }
 
 export function createTowersCore(o: TowersOptions, hub: TowersHub) {

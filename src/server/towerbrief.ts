@@ -57,7 +57,7 @@ export interface BriefInput {
 	refreshed?: true;
 	/** The auto mode line (autotower.ts `briefLine`), present only while it is on; never cut. */
 	auto?: string;
-	/** Section 1a, a boss conversation (towers.ts `conversationLines`): how it began, and what the event runs left since the boss last talked with the tower. */
+	/** Section 1a, a boss conversation (towerref.ts `conversationLines`): how it began, and what the event runs left since the boss last talked with the tower. */
 	conversation?: string;
 	since?: string[];
 }

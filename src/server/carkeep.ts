@@ -50,7 +50,7 @@ type AnyForward = Pick<ForwardRecord, "fwd" | "from" | "to" | "at"> & { slips: r
 /** A forward as it is saved: its slips that could be received, with what a resend list names of them. */
 const savedForward = (f: AnyForward): SavedForward => ({
 	fwd: f.fwd, from: f.from, to: [...f.to], at: f.at,
-	slips: f.slips.filter((s) => !s.over && !s.problems?.length).map((s) => ({ app: s.app, tickets: [...s.tickets], head: s.head })),
+	slips: f.slips.filter((s) => !s.over && !s.problems?.length).map((s) => ({ app: s.app, tickets: [...s.tickets], head: s.head, branch: s.branch })),
 });
 const savedLife = (l: Unconfirmed | Life): SavedLife => ({ project: l.project, key: l.key, file: l.file, ...(l.notice ? { notice: l.notice } : {}) });
 const forwardKey = (f: SavedForward) => `${f.fwd}\0${f.from}\0${f.to.join(",")}\0${f.at}\0${f.slips.map((s) => s.head).join(",")}`;
@@ -77,7 +77,7 @@ function slipFrom(x: unknown): SavedSlip | string {
 	if (!isObject(x) || !isName(x.app)) return "a slip of it names no app";
 	if (!Array.isArray(x.tickets) || !x.tickets.length || x.tickets.length > MAX_CAR_TICKETS || !x.tickets.every((t) => text(t, MAX_TICKET_CHARS))) return `a slip of it does not name 1 to ${MAX_CAR_TICKETS} tickets`;
 	if (typeof x.head !== "string" || !SHA_RE.test(x.head)) return "a slip of it names no 40-hex head";
-	return { app: x.app, tickets: [...(x.tickets as string[])], head: x.head };
+	return { app: x.app, tickets: [...(x.tickets as string[])], head: x.head, ...(typeof x.branch === "string" && x.branch ? { branch: x.branch } : {}) };
 }
 /** A saved forward, its fields of the form the tower's code writes; or why it is not taken. */
 function forwardFrom(x: unknown, now: number): SavedForward | string {
@@ -125,7 +125,9 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 	if (!isObject(saved) || saved.v !== 3 || !Array.isArray(saved.forwards) || !Array.isArray(saved.cars)) return { refused: "its content is not a car book of this version" };
 	const dropped: Dropped[] = [], lives: Unconfirmed[] = [], keys = new Set<string>();
 	// The cars of each head and integrator (the session that set its first state): a slip forwarded to an integrator that holds a car of it is not held again.
-	const cars = new Set<string>();
+	const cars = new Set<string>(), received = new Map<string, Set<string>>();
+	// Compare forward times, not receipt times: a slow receipt need not belong to a later forward.
+	const carKey = (s: SavedSlip, from: string) => JSON.stringify([from, s.app, s.branch, [...new Set(s.tickets)].sort()]);
 	for (const [i, x] of saved.cars.entries()) {
 		const got = lifeFrom(x, now);
 		const label = isObject(x) && isObject(x.file) && isObject(x.file.car) ? `car ${quoted((x.file.car.tickets as unknown[] | undefined)?.[0])} (${String(x.project).slice(0, 64)}/${String(x.file.app).slice(0, 64)})` : `car ${i + 1}`;
@@ -136,21 +138,45 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 		if (noticeWrong) dropped.push({ what: `the notice record of ${label}`, why: noticeWrong });
 		if (!liveLife(life.file, now, life.endedAt)) continue;
 		lives.push(life);
-		cars.add(`${life.file.car.head}\0${life.file.states[0]!.by.session}`);
+		const to = life.file.states[0]!.by.session;
+		const route = `${life.file.car.head}\0${to}`;
+		cars.add(route);
+		if (!life.endedAt) {
+			const groups = received.get(route) ?? new Set<string>();
+			groups.add(carKey({ ...life.file.car, app: life.file.app }, life.file.coordinator));
+			received.set(route, groups);
+		}
 	}
-	// Each slip to each recipient is one row, appended in place up to the cap; the rest is counted.
+	// Find the latest still-actionable forward before applying the row cap. Old copies lack branches: never guess that two of their slips are siblings.
+	const forwards: SavedForward[] = [], latest = new Map<string, Map<string, number>>();
 	const held: SavedForward[] = [], seen = new Set<string>();
 	let omitted = 0;
 	for (const [i, x] of saved.forwards.entries()) {
 		const f = forwardFrom(x, now);
 		if (typeof f === "string") { dropped.push({ what: `forward ${i + 1} (${isObject(x) ? String(x.fwd).slice(0, 16) : "?"})`, why: f }); continue; }
 		if (!liveForward(f, now)) continue;
-		for (const slip of f.slips) for (const to of f.to) {
-			const key = `${slip.head}\0${to}`;
-			if (cars.has(key) || seen.has(key)) continue;
-			if (held.length >= MAX_HELD_ROWS) { omitted++; continue; }
-			seen.add(key);
-			held.push({ fwd: f.fwd, from: f.from, to: [to], at: f.at, slips: [slip] });
+		forwards.push(f);
+		for (const slip of f.slips) {
+			if (!slip.branch) continue;
+			const group = carKey(slip, f.from), recipients = latest.get(group) ?? new Map<string, number>();
+			for (const to of f.to) {
+				const route = `${slip.head}\0${to}`;
+				if (cars.has(route) && !received.get(route)?.has(group)) continue;
+				recipients.set(to, Math.max(f.at, recipients.get(to) ?? -Infinity));
+			}
+			latest.set(group, recipients);
+		}
+	}
+	for (const f of forwards) {
+		for (const slip of f.slips) {
+			const recipients = slip.branch ? latest.get(carKey(slip, f.from)) : undefined;
+			for (const to of f.to) {
+				const key = `${slip.head}\0${to}`;
+				if (cars.has(key) || seen.has(key) || f.at < (recipients?.get(to) ?? -Infinity)) continue;
+				if (held.length >= MAX_HELD_ROWS) { omitted++; continue; }
+				seen.add(key);
+				held.push({ fwd: f.fwd, from: f.from, to: [to], at: f.at, slips: [slip] });
+			}
 		}
 	}
 	return { lives, held, omitted, dropped };

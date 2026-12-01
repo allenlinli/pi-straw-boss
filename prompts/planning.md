@@ -18,10 +18,10 @@ Plan record: one todo per task. A quick scout needs no todo.
 - `description`: app, parallel writer's worktree branch, anchor and tester, exact artifact path for dependents.
 - `blockedBy`: tasks supplying required output or landed changes. Run the rest within the unattended capacity budget.
 - `graph`: exact section 1 name.
-- `anchor`: the check. `points`: budget weight (boss or project rule; default 1, API-bound 0.25). `metadata.checkpoint`: `own` or checkpoint todo ID.
+- `anchor`: the check, one command per code span. `points`: budget weight (boss or project rule; default 1, API-bound 0.25). `metadata.checkpoint`: `own` or checkpoint todo ID.
 
 ```json
-{"subject":"Parser branch ready","anchor":"npm test","points":1,"metadata":{"checkpoint":"own"}}
+{"subject":"Parser branch ready","anchor":"`npm test`","points":1,"metadata":{"checkpoint":"own"}}
 ```
 - Defer: `metadata.until` (ISO) or `metadata.waitsOn` (person). Your monitor, loop, or `boss_watch` (until its first change) prevents stale notices.
 

@@ -14,7 +14,7 @@ const local = (id: number) => `0a1b2c3d#${id}`;
 
 test("the planning example binds a top-level anchor and points", () => {
 	const plan = readFileSync(new URL("../prompts/planning.md", import.meta.url), "utf8");
-	const example = plan.match(/```json\n([^`]+)\n```/);
+	const example = plan.match(/```json\n(.+?)\n```/s);
 	assert.ok(example, "planning.md has a runnable todo example");
 	const task = JSON.parse(example[1]!);
 	assert.equal(typeof task.anchor, "string");

@@ -215,7 +215,7 @@ test("a refusal says the file, the reason, and what was not started, and the ass
 	assert.match(text, /^pi was not started: .*\.pi\/settings\.json is not a plain file/);
 	assert.match(text, /256 KB/);
 	await assertSettingsSafe([undefined, folder(), folder((f) => writeFileSync(f, "{}"))]);
-	await assert.rejects(assertSettingsSafe([folder(), dir], "The stash"), (error) => error instanceof SettingsRefused && /^The stash was not started: /.test(error.message) && error.refusal.why === "special");
+	await assert.rejects(assertSettingsSafe([folder(), dir], "The session"), (error) => error instanceof SettingsRefused && /^The session was not started: /.test(error.message) && error.refusal.why === "special");
 });
 
 test("the refusal's words are cleaned of control and bidi characters", () => {

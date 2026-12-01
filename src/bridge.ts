@@ -26,8 +26,8 @@ import { todoOfBranch, type TodoSum } from "./todo.ts";
 // Enter guard asks it what the editor would submit (`probe`, probe.ts), and it answers with a class and at most a command name, never the draft (for a command draft, and only when the probe carries a nonce, also the HMAC of the line under it: one-tap, runs.ts; and only when it carries `flags`, an operate session's, whether a command draft is a `!` shell line or a /boss command). It relays
 // the documents the session shows with its dialogs (documents.ts) and hands a form answer for one of them to their owner. The composer's `/` menu
 // asks it (`commands`) for the session's commands that match what is typed, and it answers with their names, sources, and descriptions.
-// A close button asks it (`close`) to quit its session the way /boss close does (index.ts), which answers whether it will. A stash asks it
-// first (`stash-check`, stash.ts) whether the session can be put away and resumed losing nothing; that question never quits anything.
+// A close button asks it (`close`) to quit its session the way /boss close does (index.ts), which answers whether it will. Close all asks it
+// first (`close-check`, closeall.ts) whether the session can be closed without losing work; that question never quits anything.
 // It relays the session's queue too: pi tells extensions only whether messages wait (hasPendingMessages), so the bridge keeps what it saw
 // typed while the agent works (`input` with a streaming behavior) and drops one when its user message starts; a queue pi emptied another
 // way (Esc, the dequeue key) clears at the next check. And it relays the session's background monitors (monitors.ts) and its todo list in short (todo.ts), read
@@ -57,10 +57,10 @@ export interface ProbeResult extends Editor { version: 1; type: "probe-result"; 
 export interface CommandsResult { version: 1; type: "commands-result"; bridgeId: string; reqId: string; commands: Cmd[] }
 export interface FormReply { version: 1; type: "form-result"; bridgeId: string; id: string; answerId: string; accepted: boolean; reason?: string }
 export interface CloseResult { version: 1; type: "close-result"; bridgeId: string; reqId: string; accepted: boolean; reason?: string }
-/** `reason`: why the session cannot be stashed now; none when it can. */
-export interface StashCheckResult { version: 1; type: "stash-check-result"; bridgeId: string; reqId: string; reason?: string }
+/** `reason`: why the session cannot close safely now; none when it can. */
+export interface CloseCheckResult { version: 1; type: "close-check-result"; bridgeId: string; reqId: string; reason?: string }
 export interface PullResult extends Pull { version: 1; type: "pull-result"; bridgeId: string; reqId: string }
-export type ToHub = { version: 1; type: "retry-turn-result"; bridgeId: string; reqId: string; local: boolean } | Dialogs | Ack | ProbeResult | FormReply | CommandsResult | CloseResult | StashCheckResult | PullResult;
+export type ToHub = { version: 1; type: "retry-turn-result"; bridgeId: string; reqId: string; local: boolean } | Dialogs | Ack | ProbeResult | FormReply | CommandsResult | CloseResult | CloseCheckResult | PullResult;
 export interface FormMessage { version: 1; type: "form"; to: string; id: string; answerId: string; fields: Fields; /** The block's Answer, for a document of contract v2 (the owner reads it, not the fields). */ answer?: BlockAnswer }
 /** An answer on the wire: never a secret's `value`. */
 export interface AnswerMessage extends Omit<Answer, "value"> { version: 1; type: "answer"; to: string }
@@ -69,7 +69,7 @@ export interface LocalHub { receive(from: string, msg: ToHub): void }
 /** What the hub calls on the bridge of its own session. */
 /** A wait that auto mode ended or could not end (auto.ts): the tool whose call opened it, that call, and the dialog. */
 export interface Ended { tool: string; toolCallId?: string; dialog: Dialog }
-export interface Bridge { /** Ends the open waits for auto mode (docs/specs/2026-11-09-auto-mode.md, §5): an owner that takes a cancel gets one, the rest are `stuck` and need the turn aborted. `skip` leaves a dialog alone (the boss's own command's). */ cancelWaits?(skip?: (d: Dialog) => boolean): { cancelled: Ended[]; stuck: Ended[] }; deliver(msg: AnswerMessage, reply: (ack: Ack) => void): void; sync(): void; probe(nonce?: string, flags?: boolean): Editor; commands(prefix: string): Cmd[]; form(msg: FormMessage, reply: (r: FormReply) => void): void; close(keepPane: boolean, ifStashable?: boolean): { accepted: boolean; reason?: string }; stashCheck(): string | undefined; /** What an `interrupt` of a stop uses (closemain.ts): whether a turn runs, what an abort does not end, and the abort. */ turn?: { running(): boolean; blockers(): string | undefined; abort(): void }; pull(step: "begin" | "finish", ref?: string, deadline?: number): Pull | Promise<Pull> }
+export interface Bridge { /** Ends the open waits for auto mode (docs/specs/2026-11-09-auto-mode.md, §5): an owner that takes a cancel gets one, the rest are `stuck` and need the turn aborted. `skip` leaves a dialog alone (the boss's own command's). */ cancelWaits?(skip?: (d: Dialog) => boolean): { cancelled: Ended[]; stuck: Ended[] }; deliver(msg: AnswerMessage, reply: (ack: Ack) => void): void; sync(): void; probe(nonce?: string, flags?: boolean): Editor; commands(prefix: string): Cmd[]; form(msg: FormMessage, reply: (r: FormReply) => void): void; close(keepPane: boolean, checkBeforeClose?: boolean): { accepted: boolean; reason?: string }; closeCheck(): string | undefined; /** What an `interrupt` of a stop uses (closemain.ts): whether a turn runs, what an abort does not end, and the abort. */ turn?: { running(): boolean; blockers(): string | undefined; abort(): void }; pull(step: "begin" | "finish", ref?: string, deadline?: number): Pull | Promise<Pull> }
 interface Channel { snapshot(): { connected: boolean; owner?: { sessionId: string; epoch: string } }; publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void }
 interface Rec { adapter: OwnerAdapter; d: Dialog; state: "open" | "settling" | "unknown" | "closed"; answerId?: string; accepted?: boolean; by?: string; allow?: true; won?: string; at?: number; last?: Ack; waiting: ((ack: Ack) => void)[] }
 type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string; epoch: string }; payload?: Record<string, unknown> };
@@ -138,7 +138,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	const onEvent = (from: string, ch: Channel, e: Event) => {
 		if (e.type === "owner" || e.type === "connection") return from === g && push();
 		const owner = ch.snapshot().owner, p = e.payload;
-		if (p?.type === "retry-turn" || p?.type === "probe" || p?.type === "commands" || p?.type === "close" || p?.type === "stash-check") follow(); // a probe goes only to the server gui.json names at this moment
+		if (p?.type === "retry-turn" || p?.type === "probe" || p?.type === "commands" || p?.type === "close" || p?.type === "close-check") follow(); // a probe goes only to the server gui.json names at this moment
 		// Only G's own session, as the broker's current owner of this channel and the server gui.json names now, may answer, probe, or ask for a sync.
 		if (e.type !== "message" || p?.version !== 1 || e.fromSessionId !== from || owner?.sessionId !== from || e.owner?.epoch !== owner.epoch) return;
 		if (p.type === "sync" && from === g) push();
@@ -147,8 +147,8 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		if (p.type === "form" && p.to === bridgeId && from === g) form(p as unknown as FormMessage, (r) => send(from, r));
 		if (p.type === "answer" && p.to === bridgeId && from === g) deliver(p as unknown as AnswerMessage, (ack) => send(from, ack));
 		if (p.type === "probe" && p.to === bridgeId && from === g && alive() && typeof p.probeId === "string" && p.probeId.length <= 64) send(from, { version: 1, type: "probe-result", bridgeId, probeId: p.probeId, ...editor(p.nonce, p.flags) });
-		if (p.type === "close" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && typeof p.keepPane === "boolean") send(from, { version: 1, type: "close-result", bridgeId, reqId: p.reqId, ...shut(p.keepPane, p.ifStashable === true) });
-		if (p.type === "stash-check" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64) send(from, { version: 1, type: "stash-check-result", bridgeId, reqId: p.reqId, ...((r) => (r ? { reason: r } : {}))(stashCheck()) });
+		if (p.type === "close" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && typeof p.keepPane === "boolean") send(from, { version: 1, type: "close-result", bridgeId, reqId: p.reqId, ...shut(p.keepPane, p.checkBeforeClose === true) });
+		if (p.type === "close-check" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64) send(from, { version: 1, type: "close-check-result", bridgeId, reqId: p.reqId, ...((r) => (r ? { reason: r } : {}))(closeCheck()) });
 		if (p.type === "pull" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && ((p.step === "begin" && (p.take === undefined || (typeof p.take === "string" && p.take.length <= 64))) || (p.step === "finish" && typeof p.ticket === "string" && p.ticket.length <= 64 && typeof p.deadline === "number" && Number.isFinite(p.deadline)))) void pull(p.step, (p.step === "begin" ? p.take : p.ticket) as string | undefined, p.deadline as number | undefined).then((r) => send(from, { version: 1, type: "pull-result", bridgeId, reqId: p.reqId as string, ...r }));
 		if (p.type === "commands" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && typeof p.prefix === "string" && p.prefix.length <= MAX_PREFIX) send(from, { version: 1, type: "commands-result", bridgeId, reqId: p.reqId, commands: listCommands(pi, p.prefix) });
 	};
@@ -204,8 +204,8 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		}
 		return { cancelled, stuck };
 	};
-	/** Why this session cannot be stashed and resumed as it is now: a turn or a queue, a dialog, or a monitor that a resume would not bring back. */
-	const stashCheck = () => {
+	/** Why this session cannot be closed safely: a turn or a queue, a dialog, or a monitor that a resume would not bring back. */
+	const closeCheck = () => {
 		const why = [!idle() && "a turn is running", waits() && "messages wait in its queue", open().length > 0 && "a dialog is open", (monitors?.list() ?? []).some((m) => m.status === "running") && "a background monitor is running"].filter(Boolean);
 		return why.length ? why.join(", ") : undefined;
 	};
@@ -214,9 +214,9 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		const why = [open().length > 0 && "a dialog is open", (monitors?.list() ?? []).some((m) => m.status === "running") && "a background monitor is running"].filter(Boolean);
 		return why.length ? why.join(", ") : undefined;
 	};
-	/** `ifStashable`: a stash's close, refused when the session stopped being stashable since its check (a turn started meanwhile). */
-	const shut = (keepPane: boolean, ifStashable = false) => {
-		const why = (ifStashable && stashCheck()) || close(keepPane);
+	/** `checkBeforeClose`: recheck for a safe close (a turn started meanwhile). */
+	const shut = (keepPane: boolean, checkBeforeClose = false) => {
+		const why = (checkBeforeClose && closeCheck()) || close(keepPane);
 		return why ? { accepted: false, reason: why } : { accepted: true };
 	};
 	const changed = () => {
@@ -363,5 +363,5 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		offs.splice(0).forEach((off) => off());
 		(clearInterval(poll), (poll = undefined));
 	});
-	return { cancelWaits, deliver, sync: () => ((seen = -1), follow()), probe: (nonce, flags) => editor(nonce, flags), commands: (prefix) => listCommands(pi, prefix), form, close: shut, stashCheck, turn: { running: () => !idle(), blockers, abort: () => abort() }, pull };
+	return { cancelWaits, deliver, sync: () => ((seen = -1), follow()), probe: (nonce, flags) => editor(nonce, flags), commands: (prefix) => listCommands(pi, prefix), form, close: shut, closeCheck, turn: { running: () => !idle(), blockers, abort: () => abort() }, pull };
 }

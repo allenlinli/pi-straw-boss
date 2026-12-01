@@ -1,12 +1,11 @@
 import type { Base, Net, Unit } from "../src/net.ts";
 import { unitsOf } from "./units.ts"; import { can, type Can } from "./boxmodel.ts";
 import { m } from "./sentences.ts";
-import { desk } from "./desk.ts";
 import type { NetRoute } from "./router.ts";
 
 // Quit: the buttons on the map that close a unit, a tower, a squad, or a base, and what a click on one does; a finished subagent's Dismiss, and the HUD's Dismiss finished (every one at once). A button's data-close names what it closes and its data
 // the rest (key, name, role, ws, tab); the click asks first in the page's own dialog (a browser confirm can be dismissed by an attached tool before it is seen), then
-// posts close/unit, close/tab, or (for a base, checked first) close/all; Stash posts close/stash and the HUD's Stashed list Pop posts close/pop. The net shows what went, and a refusal says why in the same dialog.
+// posts close/unit, close/tab, or (for a base, checked first) close/all. The net shows what went, and a refusal says why in the same dialog.
 
 /** Aims a `.quit-btn` at what it closes. `hidden` is for one that may not quit. */
 function aim(button: HTMLElement, data: Record<string, string>, label: string, aria?: string, hidden = false) {
@@ -31,10 +30,8 @@ export function aimSession(button: HTMLElement, hit: { u: { key: string; name: s
 	else if (hit) aimUnit(button, hit.u, allowed);
 	button.hidden = !hit || button.dataset.close !== "unit" || button.hidden;
 }
-/** A remote base is never closed or stashed from here: it holds the box's tower and other teams' units (decision 9). */
+/** A remote base is never closed from here: it holds the box's tower and other teams' units (decision 9). */
 export const aimBase = (button: HTMLElement, b: Base) => aim(button, { ws: b.id, name: b.label }, m.quit(), m.close_base({ name: b.label }), Boolean(b.box));
-/** The base's Stash: its tower, mains, and members quit, to come back with Pop (the server names the stash after the base). A desk window (`off`) hides it. */
-export const aimStash = (button: HTMLElement, b: Base, off = desk) => aim(button, { ws: b.id, name: b.label }, m.stash(), m.stash_base({ name: b.label }), off || Boolean(b.box));
 export const aimSquad = (button: HTMLElement, b: Base, t: { id: string; label: string }) => aim(button, { ws: b.id, name: t.label, tab: t.id }, m.quit(), m.close_squad({ name: t.label }), !can(b, "close-tab"));
 
 const sheet = (text: string, yes?: string): Promise<boolean> => new Promise((done) => {
@@ -73,26 +70,6 @@ export function showDismissAll(button: HTMLElement, net: Net) {
 	if (n) button.textContent = m.dismiss_all({ count: n });
 }
 
-/** The HUD's Stashed button and its list, each stash with its Pop: shown only while something is stashed, and never in a desk window (`off`). */
-export function showStashed(button: HTMLElement, list: HTMLElement, net: Net, off = desk) {
-	if (off) return void (button.hidden = true);
-	const all = net.stashed ?? [], key = JSON.stringify(all);
-	button.hidden = !all.length;
-	const box = list.closest<HTMLElement>("[popover]");
-	if (!all.length && box?.matches(":popover-open")) box.hidePopover();
-	if (all.length) button.textContent = m.stashed_button({ count: all.length });
-	if (list.dataset.key === key) return;
-	list.dataset.key = key;
-	list.replaceChildren(...all.map((st) => {
-		const li = document.createElement("li"), name = document.createElement("span"), pop = document.createElement("button");
-		name.textContent = st.name === st.label ? st.label : `${st.name} (${st.label})`;
-		[pop.type, pop.className] = ["button", "pair-btn"];
-		aim(pop, { close: "pop", name: st.name }, m.pop(), m.pop_base({ name: st.name }));
-		li.append(name, pop);
-		return li;
-	}));
-}
-
 /** Dismisses finished subagents, one by key or all; a refusal or no answer says why in the page's dialog. Resolves whether it went. */
 export const dismiss = (body: { key: string } | { all: true }) => import("./post.ts").then(({ post }) => post("dismiss", body)).then((r) => r.ok || (sheet(r.body.reason ?? m.refused({ status: r.status })), false), () => (sheet(m.no_answer()), false));
 
@@ -112,7 +89,7 @@ export interface QuitDeps { route(): NetRoute; net(): Net | undefined; go(route:
 export function leave(d: DOMStringMap, { route, net, go }: QuitDeps) {
 	const current = route();
 	if (current.view === "map" || current.view === "head") return;
-	if (d.close === "base" || d.close === "stash") return void (current.ws === d.ws && go({ view: "map" }));
+	if (d.close === "base") return void (current.ws === d.ws && go({ view: "map" }));
 	const keys = (units: Unit[]): string[] => units.flatMap((u) => [u.key, ...keys(u.subs)]);
 	const tab = d.close === "tab" && current.ws === d.ws ? net()?.bases.find((x) => x.id === d.ws)?.tabs.find((t) => t.id === d.tab) : undefined;
 	if (current.view === "session" && (d.close === "unit" ? current.key === d.key : tab && keys(tab.units).includes(current.key))) go({ view: "workspace", ws: current.ws });
@@ -126,9 +103,8 @@ export function mountQuit(deps: QuitDeps) {
 		if (d.close === "head") return void sheet(m.head_close_ask(), m.head_close()).then((yes) => yes && (b.toggleAttribute("disabled", true), import("./post.ts").then(({ post }) => post("head/close", {})).then((r) => r.ok || sheet(r.body.reason ?? m.refused({ status: r.status })), () => sheet(m.no_answer())).finally(() => b.toggleAttribute("disabled", false))));
 		if (d.close === "dismiss") return void dismiss({ key: d.key! });
 		if (d.close === "dismiss-all") return void dismissFinished(deps.net());
-		if (d.close === "pop") return void (b.toggleAttribute("disabled", true), Promise.all([import("./post.ts"), import("./refusal.ts")]).then(([{ post }, { reasonOf }]) => post("close/pop", { name: d.name }).then((r) => r.ok || sheet(reasonOf(r.body.reason, r.body.settings) ?? m.refused({ status: r.status })))).catch(() => sheet(m.no_answer())).finally(() => b.toggleAttribute("disabled", false)));
-		const ask = d.close === "stash" ? m.stash_base_ask : d.close === "base" ? m.close_base_ask : d.close === "tab" ? m.close_squad_ask : d.role === "tower" ? m.close_tower_ask : m.close_unit_ask;
-		void sheet(ask({ name: d.name ?? "" }), d.close === "stash" ? m.stash() : m.quit()).then((yes) => {
+		const ask = d.close === "base" ? m.close_base_ask : d.close === "tab" ? m.close_squad_ask : d.role === "tower" ? m.close_tower_ask : m.close_unit_ask;
+		void sheet(ask({ name: d.name ?? "" }), m.quit()).then((yes) => {
 			if (!yes) return;
 			b.toggleAttribute("disabled", true);
 			void import("./post.ts").then(({ post }) => post(`close/${d.close === "base" ? "all" : d.close}`, d.close === "unit" ? { key: d.key } : { workspace: d.ws, ...(d.tab && { tab: d.tab }), }))

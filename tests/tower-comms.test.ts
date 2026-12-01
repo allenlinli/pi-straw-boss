@@ -338,16 +338,16 @@ test("the same session resumed in another pane is the boss's main: no opener is 
 const closeResult = (towerA: Awaited<ReturnType<typeof opened>>["towerA"], id: string) => towerA.tool("boss_close_main", { main: id }).then(() => "closed", () => "refused");
 const roundTrip = <T>(x: T): T => JSON.parse(JSON.stringify(x)); // what a session file gives back
 
-test("a main the boss popped stays the boss's through a restart and a /reload in its pane: the pop's claim overrides the first opener", async () => {
+test("a main resumed by the boss stays the boss's through a restart and a /reload in its pane: the new claim overrides the first opener", async () => {
 	const { towerA, main } = await opened();
 	await main.stop("quit");
-	world.herdr.addTab("wA:t150", "popped", undefined);
-	const popped = world.agent({ id: main.id, name: main.name, pane: "wA:p150", tab: "wA:t150", env: { STRAW_BOSS_ROLE: "main" }, entries: roundTrip(main.entries) });
+	world.herdr.addTab("wA:t150", "resumed", undefined);
+	const resumed = world.agent({ id: main.id, name: main.name, pane: "wA:p150", tab: "wA:t150", env: { STRAW_BOSS_ROLE: "main" }, entries: roundTrip(main.entries) });
 	(world.herdr.pane("wA:p150").tokens as Record<string, string>).sb_open_main = "1"; // a pop marks the pane, with no sb_opened_by
-	await popped.fire("session_start", { reason: "startup" });
+	await resumed.fire("session_start", { reason: "startup" });
 	await world.quiet();
-	await popped.stop("reload");
-	const reloaded = world.agent({ id: main.id, name: main.name, pane: "wA:p150", env: { STRAW_BOSS_ROLE: "main" }, entries: roundTrip(popped.entries) });
+	await resumed.stop("reload");
+	const reloaded = world.agent({ id: main.id, name: main.name, pane: "wA:p150", env: { STRAW_BOSS_ROLE: "main" }, entries: roundTrip(resumed.entries) });
 	await reloaded.fire("session_start", { reason: "reload" });
 	await world.quiet();
 	assert.equal(world.herdr.pane("wA:p150").tokens.sb_opened_by, undefined, "no marker after a /reload");

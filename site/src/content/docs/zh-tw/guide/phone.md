@@ -57,6 +57,6 @@ token 在重新啟動、升級、當機與重新開機之後都會保留，所�
 
 ## 手機不能做什麼
 
-已配對的手機可以回答問題、寫給 session，並開啟、關掉、收起與接回單位。
+已配對的手機可以回答問題、寫給 session，並開啟或關掉單位。
 有些選擇只屬於這台電腦自己的頁面：允許新手機、決定 Straw Link 的加入請求、`/boss gui rotate`，以及所有祕密。
 規則見[遠端存取](/pi-straw-boss/docs/zh-tw/reference/how-it-works/browser-view/)。

@@ -72,7 +72,7 @@
     </div>
     <div class="hud-pop done-pop" id="done-pop" popover><ul id="done-list"></ul><button class="pair-btn" id="done-clear" type="button"></button></div>
     <div class="hud-pop done-pop link-pop" id="link-alerts-pop" popover><ul id="link-alerts-list"></ul></div>
-    <!-- A phone: Dismiss finished and Stashed, which sit under the header above 640 px, wait behind this button (style.css, "A phone's menus"). -->
+    <!-- A phone: Dismiss finished, which sit under the header above 640 px, wait behind this button (style.css, "A phone's menus"). -->
     <button class="pair-btn menu-btn bar-more" id="bar-more" type="button" popovertarget="bar-pop" aria-haspopup="true" aria-label="More" title="More" data-m-label="menu_more" data-m-title="menu_more" hidden>⋯</button>
     <a class="pair-btn prefs-btn" id="prefs" href="settings" data-route="settings" aria-label="Settings" data-m-label="settings" data-m-title="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg></a>
     <!-- The Zen button (main.ts; docs/specs/2026-11-26-storybook-theme/spec.md A1): Zen is a mode, entered from the header of every theme, the settings page's included. A phone shows the ensō alone. -->
@@ -89,8 +89,6 @@
         <div class="auto-sw" id="auto-sw"></div>
         <a class="pair-btn head-btn" id="head-btn" href="head" data-route="head" hidden data-m-label="head_tower" data-m-title="head_tower"><svg viewBox="0 0 512 512" aria-hidden="true"><use data-icon="crown" href="#i-crown"/></svg><span data-m="head_tower">Head tower</span><i class="dot" hidden></i></a>
         <button class="pair-btn" id="dismiss-all" type="button" data-close="dismiss-all" hidden></button>
-        <button class="pair-btn" id="stashed" type="button" popovertarget="stashed-pop" aria-haspopup="dialog" hidden></button>
-        <div class="hud-pop done-pop" id="stashed-pop" popover><ul id="stashed-list"></ul></div>
       </div>
     </div>
     <ul class="legend" id="legend" aria-label="States" data-m-label="states">

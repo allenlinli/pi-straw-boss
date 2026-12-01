@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { type GuiRecord, postServer } from "./handover.ts";
 import { workspaces } from "./herdr.ts";
 import { createBossAnswer } from "./bossanswer.ts";
@@ -12,13 +11,12 @@ import { type Locale as Lang, localeOf } from "./locale.ts";
 import { collectNet, type Net, type Unit } from "./net.ts";
 import type { ServerLook } from "./server-look.ts";
 import { newer } from "./semver.ts";
-import { nameFor, nameOk, stashFile } from "./stash.ts";
 import type { Kit } from "./state.ts";
 import { ownerOf, todoRef } from "./planowner.ts";
 import { todosOfBranch } from "./todo.ts";
 
-// The boss's typed twins of GUI buttons that had no pi path (/boss close <name>, close all <workspace>, stash --workspace, dismiss, gui devices, gui unpair, server logs). Each posts to the
-// route the page posts to (`gui.json`, as stashing.ts does), so the server keeps every permission and safety check; this side resolves a name, asks the boss to confirm anything that quits
+// The boss's typed twins of GUI buttons that had no pi path (/boss close <name>, close all <workspace>, dismiss, gui devices, gui unpair, server logs). Each posts to the
+// route the page posts to (`gui.json`), so the server keeps every permission and safety check; this side resolves a name, asks the boss to confirm anything that quits
 // someone else, and words the answer. They are the boss's typed input only: boss.ts refuses them in a tower run or an ally run, and no tool reaches this module.
 
 const CLOSE_MS = 120_000, MAX_LOG_LINES = 200;
@@ -33,14 +31,7 @@ const WORDS = {
 		unit: (n: string, base: string) => `${n} (in ${base}) quits and its pane closes.`,
 		squad: (n: string, base: string, names: string[]) => `The squad ${n} (in ${base}) quits${names.length ? `: ${names.join(", ")}` : ""}, then the tab closes.`,
 		base: (n: string, names: string[]) => `The whole base ${n} quits${names.length ? `: ${names.join(", ")}` : ""}, then the workspace closes (the server checks first that nothing would be lost).`,
-		stashOther: (n: string) => `The base ${n} is put away: its tower, mains, and members quit and the workspace closes.`,
 		closing: (n: string) => `Closing ${n}…`,
-		stashed: (n: string, name: string, k: unknown) => `Stashed ${n} as "${name}" (${String(k)} sessions); /boss pop ${name} brings it back`,
-		stashing: (n: string, name: string) => `Stashing ${n} as "${name}"…`,
-		noBase: (q: string) => `No workspace is labeled or has the id "${q}"`,
-		manyBases: (q: string, list: string[]) => `"${q}" names more than one workspace; nothing was done:\n${list.join("\n")}`,
-		badName: (n: string) => `"${n}" cannot name a stash: at most 64 characters, no slash, backslash, or control character, not starting with a dot`,
-		taken: (n: string) => `Something is stashed as "${n}" already; pop it or pick another name`,
 		noSub: (q: string) => `No finished subagent is named "${q}"`,
 		manySubs: (q: string, list: string[]) => `"${q}" names more than one finished subagent; nothing was done:\n${list.join("\n")}`,
 		dismissed: (n: unknown) => `Dismissed ${String(n)} finished subagent${n === 1 ? "" : "s"}`,
@@ -54,7 +45,6 @@ const WORDS = {
 		unpairAskBody: "Every paired phone, on Tailscale and on Wi-Fi, is unpaired and pairs again with a QR code or the pairing code. The address does not change.",
 		unpairedAll: (n: unknown) => `Unpaired ${String(n)} device${n === 1 ? "" : "s"}`,
 		unpaired: (n: string) => `Unpaired ${n}`,
-		needWorkspace: "stash --workspace needs a label or id: stash [name] --workspace <label|id>",
 		noSend: "Nothing was sent: name the session and the words: /boss send <name|key> [--after] <text> (quote a name that has spaces: /boss send \"fix login\" <text>)",
 		noStop: "Nothing was stopped: name the session: /boss stop <name|key> (quote a name that has spaces: /boss stop \"fix login\")",
 		oldServer: (have: string | undefined, need: string) => `Nothing was sent: the sb server runs pi-straw-boss ${have ?? "(unknown)"}, which does not hold /boss send to a remote write's guards. Restart it on pi-straw-boss ${need} or newer (/boss server restart).`,
@@ -88,14 +78,7 @@ const WORDS = {
 		unit: (n: string, base: string) => `${n}（在 ${base}）會結束，它的窗格會關閉。`,
 		squad: (n: string, base: string, names: string[]) => `小隊 ${n}（在 ${base}）會結束${names.length ? `：${names.join("、")}` : ""}，然後分頁關閉。`,
 		base: (n: string, names: string[]) => `整個基地 ${n} 會結束${names.length ? `：${names.join("、")}` : ""}，然後工作區關閉（伺服器會先檢查沒有東西會遺失）。`,
-		stashOther: (n: string) => `基地 ${n} 會收起來：它的塔台、主代理與成員結束，工作區關閉。`,
 		closing: (n: string) => `正在關閉 ${n}…`,
-		stashed: (n: string, name: string, k: unknown) => `已把 ${n} 收起來，名稱「${name}」（${String(k)} 個工作階段）；/boss pop ${name} 可以還原`,
-		stashing: (n: string, name: string) => `正在把 ${n} 收起來，名稱「${name}」…`,
-		noBase: (q: string) => `沒有標籤或 id 是「${q}」的工作區`,
-		manyBases: (q: string, list: string[]) => `「${q}」對到不只一個工作區，什麼都沒做：\n${list.join("\n")}`,
-		badName: (n: string) => `「${n}」不能當收納名稱：最多 64 字，不含斜線、反斜線或控制字元，也不能以點開頭`,
-		taken: (n: string) => `已經有收納叫「${n}」；先還原它，或換個名稱`,
 		noSub: (q: string) => `沒有名為「${q}」的已結束子智慧體`,
 		manySubs: (q: string, list: string[]) => `「${q}」對到不只一個已結束的子智慧體，什麼都沒做：\n${list.join("\n")}`,
 		dismissed: (n: unknown) => `已移除 ${String(n)} 個已結束的子智慧體`,
@@ -109,7 +92,6 @@ const WORDS = {
 		unpairAskBody: "Tailscale 與 Wi-Fi 上每一支已配對的手機都會解除配對，之後要用 QR code 或配對碼重新配對。位址不會改變。",
 		unpairedAll: (n: unknown) => `已解除 ${String(n)} 個裝置的配對`,
 		unpaired: (n: string) => `已解除 ${n} 的配對`,
-		needWorkspace: "stash --workspace 需要工作區的標籤或 id：stash [名稱] --workspace <標籤|id>",
 		noSend: "沒有送出：請指定工作階段與內容：/boss send <名稱|key> [--after] <內容>（名稱含空白時加引號：/boss send \"fix login\" <內容>）",
 		noStop: "沒有停止：請指定工作階段：/boss stop <名稱|key>（名稱含空白時加引號：/boss stop \"fix login\"）",
 		oldServer: (have: string | undefined, need: string) => `沒有送出：sb server 是 pi-straw-boss ${have ?? "（未知）"}，不會讓 /boss send 受遠端寫入的防護約束。請重啟成 pi-straw-boss ${need} 以上（/boss server restart）。`,
@@ -139,14 +121,6 @@ type Kind = "unit" | "squad" | "base";
 interface Target { kind: Kind; key: string; workspace: string; tab?: string; name: string; /** A subagent's full launch name (Unit.alias). */ alias?: string; base: string; members: string[] }
 type Reply = { status: number; body: Record<string, unknown> };
 export type Post = (record: GuiRecord, path: string, json: Record<string, unknown>, timeoutMs: number) => Promise<Reply>;
-
-/** `/boss stash [name] [--workspace <label|id>]`: the name before the flag and the workspace after it, both as typed. */
-export function parseStash(rest: string | undefined): { name?: string; workspace?: string; flag?: true } {
-	const text = (rest ?? "").trim(), at = /(^|\s)--workspace(?:\s+|=|$)(.*)$/.exec(text);
-	if (!at) return text ? { name: text } : {};
-	const name = text.slice(0, at.index).trim(), workspace = at[2]!.trim();
-	return { ...(name ? { name } : {}), ...(workspace ? { workspace } : { flag: true as const }) };
-}
 
 const flat = (units: Unit[]): Unit[] => units.flatMap((u) => [u, ...flat(u.subs)]);
 
@@ -226,8 +200,17 @@ export function createBossPaths(kit: Kit, { host, server, closeSelf, post = post
 		link: (rest: string | undefined, cwd = process.cwd()) => (hold.handles(rest) ? hold.run(rest!) : more.handles(rest) ? more.run(rest!, cwd) : open.link(rest)),
 		/** `/boss answer [<name|key> [--cancel | <choice number | text>]]`: lists the dialogs other sessions wait on, or answers one as the page does (bossanswer.ts). */
 		answer,
-		/** The refusal for `/boss stash --workspace` with no value. */
-		needWorkspace: () => tell(t().needWorkspace, "error"),
+
+		/** Quits this base's tower, mains, and members and closes it, or nothing when anything there would be lost. */
+		async closeAll() {
+			const r = await record();
+			tell("Closing this base…");
+			const reply = await post(r, "close/all", { by: me() }, CLOSE_MS * 4);
+			if (reply.status === 200) return tell(`Closed ${(reply.body.closed as string[]).join(", ")}`);
+			// A session still here to read this was not closed: the server went with its own base, timed out, or is down.
+			if (reply.status === 0) return tell("The GUI server did not answer (it may have closed with its own base); check what is still open", "warning");
+			tell(String(reply.body.reason ?? `the server answered ${reply.status}`), "error");
+		},
 		/** `/boss close <name|key>` (or `close all <workspace>` with `onlyBase`): quits another unit, squad, or base after the boss confirms in pi. */
 		async close(query: string, onlyBase = false) {
 			const found = pick((targets(await net())).filter((x) => !onlyBase || x.kind === "base"), onlyBase ? `base:${query}` : query);
@@ -242,24 +225,6 @@ export function createBossPaths(kit: Kit, { host, server, closeSelf, post = post
 			if (reply.status === 200) return; // "Closing" was said; the server answers once the quit is accepted, not when the pane is gone
 			// A unit that is closing leaves the net at once; a base's server may have closed with its own base.
 			if (reply.status === 0 && found.kind === "base") return tell(t().noAnswer, "warning");
-			tell(why(reply), "error");
-		},
-
-		/** `/boss stash [name] --workspace <label|id>`: puts another base away. This session's own base stays `stashing.stash`. */
-		async stashOther(given: string | undefined, query: string) {
-			const all = await workspaces(cfg.run), low = query.toLowerCase();
-			const hit = all.filter((w) => w.workspace_id === query || w.label.toLowerCase() === low);
-			if (!hit.length) return tell(t().noBase(query), "error");
-			if (hit.length > 1) return tell(t().manyBases(query, hit.map((w) => `  ${w.label} [${w.workspace_id}]`)), "error");
-			const ws = hit[0]!, name = given?.trim() || nameFor(ws.label, guiDir);
-			if (!nameOk(name)) return tell(t().badName(name), "error");
-			if (existsSync(stashFile(guiDir, name))) return tell(t().taken(name), "error");
-			if (!s.ui) return tell(t().noScreen, "error");
-			if (!(await confirm(t().ask, t().stashOther(ws.label)))) return tell(t().declined);
-			const r = await record();
-			tell(t().stashing(ws.label, name));
-			const reply = await post(r, "close/stash", { workspace: ws.workspace_id, name }, CLOSE_MS);
-			if (reply.status === 200) return tell(t().stashed(ws.label, name, reply.body.sessions));
 			tell(why(reply), "error");
 		},
 

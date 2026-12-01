@@ -266,7 +266,7 @@ function boss(active: boolean) {
 	const answer = async (...a: unknown[]) => void called.push(JSON.stringify(a));
 	const kit = { pi: { registerCommand: (_n: string, c: typeof command) => (command = c) }, cfg: { env: {} }, s: {}, guiDir: "/nowhere", tell: (t: string) => void told.push(t) } as unknown as Kit;
 	const never = new Proxy({}, { get: (_t, k) => async () => void called.push(`other ${String(k)}`) });
-	registerBoss(kit, { runMode: { active: () => active }, host: never as never, membership: never as never, reach: never as never, closeSelf: () => undefined, stashing: { names: () => [] } as never, paths: { answer } as never });
+	registerBoss(kit, { runMode: { active: () => active }, host: never as never, membership: never as never, reach: never as never, closeSelf: () => undefined, paths: { answer } as never });
 	return { run: (line: string) => command!.handler(line, { ui: {}, hasUI: true, cwd: "/work" }), complete: (p: string) => command!.getArgumentCompletions(p)?.map((i) => i.value) ?? null, called, told };
 }
 const LINES = ["answer", "answer worker 2", 'answer "worker one" --cancel', "answer  worker  Use the dev branch"];

@@ -169,7 +169,7 @@ body:has(#remind[data-state="blocked"]) .prefs-btn { color: var(--err-soft); } /
 	:is(.card > .quit-btn, .tab h3 .menu-pop > .quit-btn, .base > header .menu-pop > .quit-btn, .tower-quit) { opacity: 0; transition: opacity 0.15s; }
 	:is(.card:hover, .card:focus-within) > .quit-btn, :is(.tab h3:hover, .tab h3:focus-within) .menu-pop > .quit-btn, :is(.base > header:hover, .base > header:focus-within) :is(.quit-btn, .tower-quit) { opacity: 1; }
 }
-#stashed-list li { display: flex; align-items: center; gap: 8px; } #stashed-list span { flex: 1; overflow-wrap: anywhere; } .card > .quit-btn { margin-left: auto; }
+.card > .quit-btn { margin-left: auto; }
 .card > .quit-btn, .base > header .menu-pop > .quit-btn, .base > header .menu-btn, .tower-quit { position: relative; z-index: 2; } /* above the card's link: the header's stretched .enter-base::after paints over a plain button once hovering lifts its opacity to 1 and it stops being a stacking context */
 .tower-quit { margin: 6px 0 0; }
 .sheet { margin: auto; max-width: min(420px, calc(100vw - 32px)); padding: 18px 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--raised); color: var(--text); font: 14px/1.5 var(--sans); }
@@ -1224,7 +1224,7 @@ html.paused *, html.paused *::before, html.paused *::after { animation-play-stat
 	.menu-pop:popover-open { display: grid; gap: 6px; min-width: 200px; max-width: calc(100vw - 16px); }
 	.menu-pop :is(.pair-btn, .quit-btn) { justify-content: flex-start; width: 100%; margin: 0; padding-inline: 14px; text-align: left; }
 	.menu-pop .quit-btn { opacity: 1; font-size: 14px; } .menu-pop:popover-open .quit-btn { color: var(--err-soft); }
-	/* The header: the brand, the `⋯` for Dismiss finished and Stashed (only while one exists), the settings, and the link's dot on one row; the alerts on the next. The map has no location bar. */
+	/* The header: the brand, the `⋯` for header actions, the settings, and the link's dot on one row; the alerts on the next. The map has no location bar. */
 	.hud { gap: 6px 8px; padding: 6px 8px 6px 10px; }
 	.bar-acts { display: grid; gap: 6px; } .bar-acts .pair-btn { width: 100%; justify-content: flex-start; }
 	body[data-route="map"] .crumbs { display: none; } body[data-route="map"] .bar { margin: 0; }

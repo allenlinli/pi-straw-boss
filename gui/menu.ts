@@ -72,7 +72,7 @@ export function mountMenus() {
 		const list = [...pop.querySelectorAll<HTMLElement>(ITEMS)], next = step(list, list.indexOf(document.activeElement as HTMLElement), event.key);
 		if (next) (event.preventDefault(), next.focus());
 	});
-	// An item that acts closes the menu (a Quit opens its own dialog); one that opens another popover (Stashed) or says it keeps the menu (`data-menu-keep`: a result shows inside) leaves it open.
+	// An item that acts closes the menu (a Quit opens its own dialog); one that opens another popover or says it keeps the menu (`data-menu-keep`: a result shows inside) leaves it open.
 	document.addEventListener("click", (event) => {
 		const pop = pops(event.target), item = event.target instanceof Element ? event.target.closest<HTMLElement>("button, a") : null;
 		if (!pop || !item || !pop.contains(item) || item.hasAttribute("popovertarget") || item.hasAttribute("data-menu-keep")) return;

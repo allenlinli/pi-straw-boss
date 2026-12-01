@@ -419,16 +419,6 @@ test("a base Quit still refuses while the run's pi in the standing pane is worki
 	assert.ok(readService(world.slot, "wA"));
 });
 
-test("a stash of a base whose tower is the service refuses with the reason (its queue and conversation stay under the old workspace id, which a pop cannot bring back), and nothing closes", async () => {
-	await standingService();
-	const done = await pagePost("close/stash", { workspace: "wA" });
-	assert.equal(done.status, 409, JSON.stringify(done.body));
-	assert.match(String(done.body.reason), /sb server's service/);
-	assert.deepEqual(world.herdr.commands("workspace", "close"), []);
-	assert.ok(readService(world.slot, "wA"));
-	assert.equal(existsSync(join(world.slot.stateDir, "stash")) ? readdirSync(join(world.slot.stateDir, "stash")).length : 0, 0);
-});
-
 test("Quit tower on a resident tower while the service waits for it asks the resident's bridge and leaves the service and its tab alone", async () => {
 	world.herdr.addTab("wA:t7", TOWER_LABEL, "wA:p7", "pi");
 	world.herdr.workspace("wA").tokens.tower = "old-tower";

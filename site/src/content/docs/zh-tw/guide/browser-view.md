@@ -110,9 +110,8 @@ run 若因自身以外的原因失敗（pi 沒來得及認領、機器負載太�
 - 每個開啟表單都有選填的第一則訊息。單位開啟期間，部署面板會顯示真實的步驟（建立、啟動、加入網、送出第一則訊息）與各步驟的時間，並在某一步失敗時指出是哪一步與原因。
 - 必須先確認[專案信任](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#pi-在資料夾裡啟動之前設定檢查)才能啟動的 pi，也會在頁面裡以警示詢問：信任這個資料夾、只信任這一次，或不信任。
 - **關掉**會在確認後關閉基地、小隊或單位：每個智慧體像 `/quit` 一樣退出 pi，然後關閉它的 pane、分頁或工作區。只要其中一個拒絕，就什麼都不會關。
-- **收起**會把整個基地以它的標籤收起來，標題列的**已收起**清單可以用**接回**重新開啟，每個 pi 都從自己的 session 檔以原來的角色接續。只要有接續會遺失的東西，收起就會拒絕並說明原因：進行中的 turn、排隊的訊息、開著的對話框、執行中的 monitor、子智慧體，或忙碌的 shell。
 
-這些操作也都有對應的指令：`/boss open`、`/boss close`、`/boss stash`、`/boss pop`、`/boss send` 與 `/boss answer`。見[指令](/pi-straw-boss/docs/zh-tw/reference/commands/)。
+這些操作也都有對應的指令：`/boss open`、`/boss close`、`/boss send` 與 `/boss answer`。見[指令](/pi-straw-boss/docs/zh-tw/reference/commands/)。
 
 ## 檢視
 

@@ -154,7 +154,7 @@ function base(v: unknown, rw: Rewrite): Base | undefined {
 }
 const event = shape<NonNullable<Net["events"]>[number]>({ at: num, ws, name: str(200), mark, kind: lit("joined", "mark", "left", "duty") }, { key, from: lit(...COORDINATOR_DUTIES), to: lit(...COORDINATOR_DUTIES) });
 
-/** A snapshot from a box: its bases and events, or undefined when it is not a net. Nothing else of it (`link`, `stashed`, `trust`, `head`) is kept. */
+/** A snapshot from a box: its bases and events, or undefined when it is not a net. Nothing else of it (`link`, `trust`, `head`) is kept. */
 export function sanitizeNet(raw: unknown, rw: Rewrite): Net | undefined {
 	if (!isObj(raw) || !Array.isArray(raw.bases)) return (rw.bad("shape"), undefined);
 	const bases = raw.bases.slice(0, 64).flatMap((b) => { const r = base(b, rw); return r ? [r] : []; });

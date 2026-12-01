@@ -276,7 +276,7 @@ GUI 頁面就是對話和它的輸入區：結束、新對話和關閉在輸入�
 <details>
 <summary>細節</summary>
 
-**老闆在哪裡遇到它**。GUI 頁面和禪的長條（[瀏覽器檢視](#瀏覽器檢視)）、任何 pi session 裡的 `/boss head [status | leave | new | close | <message>]`（單獨一個會建立工作區並聚焦它的分頁）、`/boss memory -w head`、主塔台的常駐 pane（按 Enter 就和同一段對話說話）、Herdr 的網檢視（主塔台工作區排在最前面），以及 `status` 的 `head`。主塔台工作區不是基地：它不是 `tower_send` 或 `boss_broadcast` 的目標，不會被收起，手動在裡面打開的 pi 也不加入任何網。
+**老闆在哪裡遇到它**。GUI 頁面和禪的長條（[瀏覽器檢視](#瀏覽器檢視)）、任何 pi session 裡的 `/boss head [status | leave | new | close | <message>]`（單獨一個會建立工作區並聚焦它的分頁）、`/boss memory -w head`、主塔台的常駐 pane（按 Enter 就和同一段對話說話）、Herdr 的網檢視（主塔台工作區排在最前面），以及 `status` 的 `head`。主塔台工作區不是基地：它不是 `tower_send` 或 `boss_broadcast` 的目標，手動在裡面打開的 pi 也不加入任何網。
 
 </details>
 
@@ -580,13 +580,13 @@ operate 搭乘唯一的 `operate` Link 種類，relay 把它視為排隊和 ephe
 
 在 live 基地上，頁面做的和它對本機基地做的一樣：地圖、分頁、單位、標記、排隊中的訊息、todo 和 Monitor；有完整逐字紀錄和輸入區的通訊畫面（送出、後續訊息、編輯排隊中的訊息、斜線補全、最大 2 MB 的上傳）；有按鍵板的終端機圖磚（一次一個按鍵、輸入的文字、貼上、取自只限編輯器清單的組合鍵、Escape 中斷）和它的卡片；對盒子的等待事項和問題的回答，它們同時也是禪的項目；單位或小隊上的移除（Dismiss）和關掉（Quit）；以及，有 `box` 範圍時，塔台的記憶和它的離開、新對話、重試、遞送和丟棄。
 
-「先前的執行（n）」摺疊列出盒子已結束的智慧體 session，旁邊另有一個預設收合的「塔的執行（n）」摺疊，列出塔台自己已結束的執行（帳本裡 `ally`、`run`、`tower` 這幾個角色：隊友的訊息驅動的隊友 run、事件 run），所以塔台那些短短的執行絕不會混在智慧體之間成為一列；兩邊任一列都會開啟該執行唯讀的通訊畫面，兩個摺疊下方的「顯示更多」會翻同一份帳本。⋯ 選單的項目跟著 `box.can`。遠端基地在任何地方都沒有＋主智慧體、＋成員、收起或關掉基地。
+「先前的執行（n）」摺疊列出盒子已結束的智慧體 session，旁邊另有一個預設收合的「塔的執行（n）」摺疊，列出塔台自己已結束的執行（帳本裡 `ally`、`run`、`tower` 這幾個角色：隊友的訊息驅動的隊友 run、事件 run），所以塔台那些短短的執行絕不會混在智慧體之間成為一列；兩邊任一列都會開啟該執行唯讀的通訊畫面，兩個摺疊下方的「顯示更多」會翻同一份帳本。⋯ 選單的項目跟著 `box.can`。遠端基地在任何地方都沒有＋主智慧體、＋成員或關掉基地。
 
 盒子替控制端的兩個團隊服務時，每個團隊有一個 session，而兩者都顯示的基地算是同一個基地：單位的動作和小隊的關掉，送到顯示它的那個 session（live 的那個，有 box 範圍的優先）；先前的執行列出每個 live session 的執行，兩者都列的執行只算一次；工作區的卡片來自每個顯示該基地的 session；而自己的 session 無法連上、或觸及範圍比基地窄的單位，會自己被停用或受限（`box.units`），基地其餘的部分照常運作。盒子的等待事項在經過控制端之後，仍保留它們的卡片、它們的按下和它們已解決的狀態，以文字呈現。
 
 盒子單位的對話框，會停用只有這台電腦才能給的選項，以及會開啟 pane 的選項，不論頁面是從哪個位址開啟的。
 
-**盒子拒絕什麼，不論控制端怎麼要求**（`src/operateroutes.ts`、`src/keys.ts`，接縫在 `src/operateseam.ts`）。每個請求都帶著已配對裝置會碰到的防護執行，而且更多：沒有 `!` shell 行（不論是輸入的，還是在以它開頭的草稿上按 Enter），沒有 `/boss` 行，沒有把輸入區文字送進非空的編輯器，沒有在任何 `/` 草稿上按 Enter，沒有 `hereOnly` 選項，也沒有密鑰 `value`；沒有 `open/*`、`dirs`、`close/base`、`close/stash`，沒有改變焦點，沒有裸 pane（`panes/*`）、信任、`link/*`、`server/*`、`head/*` 或文件（`doc/*`）。
+**盒子拒絕什麼，不論控制端怎麼要求**（`src/operateroutes.ts`、`src/keys.ts`，接縫在 `src/operateseam.ts`）。每個請求都帶著已配對裝置會碰到的防護執行，而且更多：沒有 `!` shell 行（不論是輸入的，還是在以它開頭的草稿上按 Enter），沒有 `/boss` 行，沒有把輸入區文字送進非空的編輯器，沒有在任何 `/` 草稿上按 Enter，沒有 `hereOnly` 選項，也沒有密鑰 `value`；沒有 `open/*`、`dirs`、`close/base`，沒有改變焦點，沒有裸 pane（`panes/*`）、信任、`link/*`、`server/*`、`head/*` 或文件（`doc/*`）。
 
 按鍵只有在盒子自己的 pi 確認這個按鍵是它即時 keybindings 裡的編輯器動作、pi 握有終端機（它的 stdin 是 raw，而且它是唯一的前景 `pi`）時，才會送進 pane，而一秒內的第二個 Escape 或 Ctrl+C 會被拒絕。文件絕不提供：卡片保留它的名稱和原因，沒有任何能力。拒絕是帶著原因詞的 `operate_refused`，並記錄一行 `operate-refused`。每項檢查都先向 session 的橋接發出探查：1 秒內沒收到回覆，就以相同 id 再問一次，最多再等 3 秒（session 正在處理一輪，或盒子負載過高時，事件迴圈可能耽擱超過 1 秒）。重問仍無回覆，或伺服器連不上橋接時，會回傳 `noanswer`（頁面提示 session 未及時回覆，請再試一次），而不是 `unread`。只有橋接有回覆、卻讀不到編輯器時，才回傳 `unread`；橋接也可回覆 `binding-unread`、`terminal`、`shell`、`boss-command`、`command` 或 `draft`（見[規格](specs/2026-11-21-operate-probe.md)）。
 
@@ -951,7 +951,7 @@ pi 1.4.0 在啟動時讀取 `<folder>/.pi/settings.json`，整份讀、沒有大
 <details>
 <summary>細節</summary>
 
-沒有 `.pi`、沒有檔案、路徑上是目錄，以及最多 256 KB 的一般檔案，經過連結也一樣。在檢查和 pi 啟動之間被換成裝置或連結的檔案不在涵蓋範圍內；那個時間窗是開啟的那幾秒。查看是非同步的，所以老闆的 event loop 不會被擋住；每一次開啟（新的主智慧體、成員或基地、塔台的分頁、開啟的主智慧體、接回）都在建立任何東西之前就拒絕。回報不出資料夾的接管塔台 pane，會當作塔台所屬的資料夾來檢查（工作區的 checkout，否則是開啟時的 cwd），因為 herdr 沒給更好的。
+沒有 `.pi`、沒有檔案、路徑上是目錄，以及最多 256 KB 的一般檔案，經過連結也一樣。在檢查和 pi 啟動之間被換成裝置或連結的檔案不在涵蓋範圍內；那個時間窗是開啟的那幾秒。查看是非同步的，所以老闆的 event loop 不會被擋住；每一次開啟（新的主智慧體、成員或基地、塔台的分頁、開啟的主智慧體）都在建立任何東西之前就拒絕。回報不出資料夾的接管塔台 pane，會當作塔台所屬的資料夾來檢查（工作區的 checkout，否則是開啟時的 cwd），因為 herdr 沒給更好的。
 
 </details>
 
@@ -968,11 +968,11 @@ pi 1.4.0 在啟動時讀取 `<folder>/.pi/settings.json`，整份讀、沒有大
 
 #### 它在哪裡執行
 
-每一條在資料夾裡啟動 pi 的路徑：GUI 的＋新基地、＋新成員（新分頁和分割）和＋主智慧體（`spawn.ts`）、塔台的 `boss_open_main`（`opener.ts`）、塔台自己的分頁（`towertab.ts`，新的或接管的），以及從 GUI 或 `/boss pop` 的收起後接回（`stash.ts`；建立新工作區之前，會先看收起裡的每個資料夾）。拒絕發生在工作區、分頁或 pane 建立之前，所以沒有東西要清理；收起的東西保留在它的名稱底下。
+每一條在資料夾裡啟動 pi 的路徑：GUI 的＋新基地、＋新成員（新分頁和分割）和＋主智慧體（`spawn.ts`）、塔台的 `boss_open_main`（`opener.ts`）、塔台自己的分頁（`towertab.ts`，新的或接管的）。拒絕發生在工作區、分頁或 pane 建立之前，所以沒有東西要清理。
 
 #### 使用者看到什麼
 
-部署面板的第一步（`create`）失敗，並以頁面的語言（先繁體中文，再英文）說明沒有啟動任何東西、是哪個檔案、為什麼；被拒絕的接回在它的對話框裡顯示同樣的內容。伺服器的回答帶著事實（`settings: {path, why, size?, limit?, code?}`），由頁面措辭。工具或 LLM（`boss_open_main`、`/boss pop`）得到一句英文，帶著同樣的路徑和原因。上游 issue 只在這裡提到，絕不出現在介面裡。
+部署面板的第一步（`create`）失敗，並以頁面的語言（先繁體中文，再英文）說明沒有啟動任何東西、是哪個檔案、為什麼。伺服器的回答帶著事實（`settings: {path, why, size?, limit?, code?}`），由頁面措辭。工具或 LLM（`boss_open_main`）得到一句英文，帶著同樣的路徑和原因。上游 issue 只在這裡提到，絕不出現在介面裡。
 
 <details>
 <summary>細節</summary>
@@ -996,14 +996,14 @@ pi 修掉 #11421 之後，這道防護就可以移除。pi 比 1.4.0 新的時�
 
 然後它透過 intercom 擴充頻道 `straw-boss/control`（「capable」受眾；一則訊息只給一個 session，`to`；寄件者 id 和每個 pi-intercom 身分一樣是自我申報的，所以這個頻道依賴同一位使用者的信任邊界：冒充塔台的同一位使用者的行程，可以關閉閒置的、塔台開啟的主智慧體，而那位使用者本來就能用 `herdr pane close` 做到）請主智慧體自己的擴充離開，就像 `/boss close` 那樣。它不使用可能已停止的 GUI 伺服器，而橋接的 `close` 只回答那個伺服器。只有塔台開啟的主智慧體會登記這個頻道（在它消耗 `sb_open_main` 之後），交接過的主智慧體與每座塔台也一樣。
 
-開啟者連同它的 pane 一起存在 session 裡，而且只有同一個 pane 裡的同一個 pi 會還原它：在那裡 `/reload`、`/resume` 或 `/fork` 之後，主智慧體會再寫一次 `sb_opened_by`，並再登記一次頻道。重新啟動的 pi（`pi --session`、`pi -c`、`/boss pop` 之後的重新啟動），以及任何其他 pane 裡的 session，都算作老闆的主智慧體，沒有塔台會關閉它，不帶開啟者的 `/new` session 也一樣。之後的認領（接回的那一次）會把它自己的開啟者，也就是沒有，存在較早的那個之上。
+開啟者連同它的 pane 一起存在 session 裡，而且只有同一個 pane 裡的同一個 pi 會還原它：在那裡 `/reload`、`/resume` 或 `/fork` 之後，主智慧體會再寫一次 `sb_opened_by`，並再登記一次頻道。重新啟動的 pi（`pi --session`、`pi -c`），以及任何其他 pane 裡的 session，都算作老闆的主智慧體，沒有塔台會關閉它，不帶開啟者的 `/new` session 也一樣。之後的認領會把它自己的開啟者，也就是沒有，存在較早的那個之上。
 
 ```text
 {type: "close-main", to: <main session id>, reqId}                              tower → main
 {type: "close-main-result", to: <tower session id>, reqId, accepted, reason?, busy?}   main → tower
 ```
 
-由主智慧體決定，而且只有在下面這些全部成立時才接受：寄件者是它的工作區的塔台 token 持有者，它自己的 pane 帶有 `sb_opened_by` 或它已交接（它的 `successor` 紀錄），而且沒有任何執行中的東西會遺失，檢查方式和收起檢查一個 session 一樣（沒有執行中的輪次、沒有排隊的訊息、沒有開著的對話框、沒有執行中的背景 monitor，來自橋接的 `stashCheck`），再加上沒有仍在執行的子智慧體（pi-herdr-agents 在它的 session 底下的活動檔案）。接受時它先回答，然後像 `/boss close` 那樣離開：pi 關閉，它的 token 被清掉，它的 pane 關閉（變空的分頁一併關閉）。拒絕時會說明原因。
+由主智慧體決定，而且只有在下面這些全部成立時才接受：寄件者是它的工作區的塔台 token 持有者，它自己的 pane 帶有 `sb_opened_by` 或它已交接（它的 `successor` 紀錄），而且沒有任何執行中的東西會遺失，關閉前會檢查（沒有執行中的輪次、沒有排隊的訊息、沒有開著的對話框、沒有執行中的背景 monitor，來自橋接的 `closeCheck`），再加上沒有仍在執行的子智慧體（pi-herdr-agents 在它的 session 底下的活動檔案）。接受時它先回答，然後像 `/boss close` 那樣離開：pi 關閉，它的 token 被清掉，它的 pane 關閉（變空的分頁一併關閉）。拒絕時會說明原因。
 
 因為有東西在執行而拒絕（`busy: true`）的，會每 3 秒再問一次，最多 15 秒，因為主智慧體是從緊接著結束的那個輪次送出它的完成回報；任何其他的拒絕都是最終的。10 秒內沒有回答的主智慧體（沒有這個頻道的 pi-straw-boss）會讓工具帶著錯誤離開，而且什麼都不關。接受之後，工具最多等 30 秒，讓 session 離開 intercom，並說明它有沒有離開。
 
@@ -1320,7 +1320,7 @@ sb server 在啟動時及之後每 24 小時檢查自己的資料目錄。
 | `revive/` | 帳本超過 7 天未更新，且沒有角色紀錄或復活鎖。 |
 
 `cli.mjs prune --dry-run` 只列出各類數量，包含原本會第一次記下缺席日期的工作區，不在資料目錄寫入或刪除任何檔案。
-主塔台歷史、Link 狀態、已存的暫存工作區和行程追蹤資料仍照各自的規則保留。
+主塔台歷史、Link 狀態和行程追蹤資料仍照各自的規則保留。
 
 每天本機時間約 06:30，或者電腦喚醒後的第一次檢查，主伺服器會向值守的主塔台送出當天唯一一則 `ledger_sweep` 通知。
 在資料目錄的 `config.json` 把 `ledger.janitor` 設為執行檔路徑（例如 `~/.local/bin/ledger-janitor`）；沒設定時，伺服器會在 log 記下略過，仍會定期清理自己的資料。
@@ -2034,16 +2034,16 @@ flowchart TD
     r -->|"否"| c["分頁或工作區關閉"]
 ```
 
-在單位、小隊或基地上按**關掉**會先詢問，再請每個 session 自己的 bridge 退出，和 `/boss close` 一樣。只要有一個拒絕或沒回應就什麼都不關；每個智慧體都離開後，分頁或工作區才關閉。已完成的子智慧體改用 **Dismiss**，基地則可以 **Stash** 收起來再 Pop 回來。
+在單位、小隊或基地上按**關掉**會先詢問，再請每個 session 自己的 bridge 退出，和 `/boss close` 一樣。只要有一個拒絕或沒回應就什麼都不關；每個智慧體都離開後，分頁或工作區才關閉。已完成的子智慧體改用 **Dismiss**。
 
 <details>
 <summary>細節</summary>
 
 地圖上、基地、小隊或單位上的**關掉**（不含子智慧體：由啟動它的單位關閉），以及基地名稱下方只關掉塔台的**關掉塔台**，會先詢問。× 只關閉對話框。關掉也出現在單位自己的通訊畫面標頭，桌面和手機都一樣：就是地圖上該單位的同一顆按鈕（塔台的是關掉塔台），只在地圖顯示它的地方才顯示（子智慧體、已完成子智慧體的移除，或頁面無法控制的單位都不顯示），確認、請求和拒絕都相同；取消或被拒絕時留在通訊畫面，關掉成功則回到該單位的基地。
 
-接著它對基地 POST `close/all`（基地的關掉會先像 `/boss close all` 一樣檢查，只要有執行中的東西會遺失，就會連同所有原因一併拒絕）、`close/tab` 或 `close/unit`。基地的**收起**（在它的 ＋主智慧體旁邊）會先詢問，並在基地的標籤下 POST `close/stash`；HUD 的**已收起（n）** 列出被收起的東西，每個都有**接回**，它 POST `close/pop`，並從伺服器的 session 開啟它。已配對的裝置可以收起和接回，如同它可以關掉。關閉是每個 session 自己的事：伺服器請 session 的 bridge 像 `/boss close` 那樣讓它結束（pi 的 `shutdown`，原因 `quit`，所以它的 token 清除，而塔台的結束會把主智慧體降為成員）。
+接著它對基地 POST `close/all`（基地的關掉會先像 `/boss close all` 一樣檢查，只要有執行中的東西會遺失，就會連同所有原因一併拒絕）、`close/tab` 或 `close/unit`。關閉是每個 session 自己的事：伺服器請 session 的 bridge 像 `/boss close` 那樣讓它結束（pi 的 `shutdown`，原因 `quit`，所以它的 token 清除，而塔台的結束會把主智慧體降為成員）。
 
-sb server 所執行的塔台（塔台服務）沒有 pi，也沒有可詢問的 bridge：它的**關掉塔台**POST 同樣的 `close/unit`，伺服器像 `close-tower` 那樣結束該服務（關掉它的常駐 pane，絕不關分頁：老闆在那裡切出的 pane 會留著，ally run 的 pane 隨它們的 run 關掉，分頁沒有 pane 時由 Herdr 關掉；token 隨 `sb_tower_quit=<members>` 消失，基地的主智慧體變成成員）；小隊或基地被關閉時，不詢問那個身分，也不詢問服務 pane 中執行的 pi（老闆對話、事件 run、手動執行），而服務隨分頁或工作區結束（正在工作的執行的 pi 仍會拒絕基地的關掉）；收起會拒絕塔台是該服務的基地，因為接回不會再產生服務，它的佇列和對話留在舊的工作區 id 之下。
+sb server 所執行的塔台（塔台服務）沒有 pi，也沒有可詢問的 bridge：它的**關掉塔台**POST 同樣的 `close/unit`，伺服器像 `close-tower` 那樣結束該服務（關掉它的常駐 pane，絕不關分頁：老闆在那裡切出的 pane 會留著，ally run 的 pane 隨它們的 run 關掉，分頁沒有 pane 時由 Herdr 關掉；token 隨 `sb_tower_quit=<members>` 消失，基地的主智慧體變成成員）；小隊或基地被關閉時，不詢問那個身分，也不詢問服務 pane 中執行的 pi（老闆對話、事件 run、手動執行），而服務隨分頁或工作區結束（正在工作的執行的 pi 仍會拒絕基地的關掉）。
 
 沒有回答的 session 會在對話框中被告知，並提示它可能執行較舊的 pi-straw-boss（對它 `/reload`）。pi 結束後，單位隨即從一個脫離的行程關閉它自己的 pane。在關掉之前，session 會用 token `sb_closing` 標記它的 pane（TTL 10 分鐘，session 絕不清除）：pi 還在關閉時它就離開 intercom，而 Herdr 仍列為沒有 session 的 pi 的 pane，在那幾秒會顯示成「網之外」下一張已完成的未加入 pi 的綠色卡片，所以網會把帶有這個 token 的 pane 排除在外，被關掉的主智慧體從它的分頁直接消失。
 
@@ -2103,7 +2103,7 @@ Herdr 會重用已關閉工作區的 id，所以記錄只在它的工作區還�
 - *競爭。* pi 的啟動提示一旦繪出就無法關閉，所以終端機印出三行（資料夾、「The question is in the Straw Boss window.」、「Press any key to answer here instead.」）並讀一個按鍵。GUI 的答案作為決定傳回給 pi（pi 的提示永遠不會出現）；按鍵則交給 pi 自己帶有全部選項的提示，警示則以在終端機回答而關閉；15 秒內沒有伺服器回答也同樣交出。等待期間的 `SIGINT` 或 `SIGTERM` 會移除請求。沒有任何東西逾時：智慧體不應因為沒有人看就信任或不信任一個資料夾。
 - *警示。* 每個資料夾和 digest 一個，不論有多少智慧體在等它，排序視為問題（它計入 HUD，Space 開啟它，提醒和聲音是等待的那種）。它指名資料夾和智慧體在哪裡執行，說明信任會載入資料夾的設定、擴充功能、skill、提示、佈景主題和 MCP 伺服器，並安裝它的設定所指名的套件（擴充功能和 MCP 伺服器在這台電腦上作為程式執行），列出資料夾裡有什麼（超過五項就收合），並提供**信任**（儲存在 `trust.json` 中該資料夾之下）、**只信任這一次**和**不信任**（只限這個行程，所以下一個智慧體會再問）。pi 的「信任上層資料夾」留在終端機。
 - *誰能回答。* `POST /<token>/api/trust/answer {id, digest, choice, answerId}`，受頁面慣用的檢查（origin、`Sec-Fetch-Site`、CSRF、64 KB）：這台電腦的頁面，以及遠端 listener 上已配對的裝置（如同轉送的確認）；Straw Link 的對等端絕不行。答案必須帶有請求的 digest，所以它針對的恰好是顯示出來的內容；頁面送來的任何東西都不是路徑。每個請求只接受一個答案（另一個得到 `busy`；同一個答案再送一次會聽到它的結果），寫入該資料夾和 digest 的每個請求，回覆是 `accepted`（某個 pi 取用了它）、`stale`（終端機或 pi 的結束先發生），或 `unknown`（5 秒內沒有結果；再次確認會再看一次）。
-- *開啟。* 等待信任問題的新 pi 還沒有加入，所以每個等待新 pi 的等候（頁面的開啟、`boss_open_main`、塔台的啟動、接回）在它的 pane 有請求時停止計時，並在十分鐘之後以「No trust decision for <folder> within 10 minutes」失敗，關閉它建立的東西。部署面板在 start 與 join 之間有一個**信任**步驟，內嵌同樣的三個選項；該頁面的警示佇列於是不為它開第二個對話框，而已配對的裝置或另一個分頁仍然收到警示，而面板的 120 秒放棄不計這段時間。
+- *開啟。* 等待信任問題的新 pi 還沒有加入，所以每個等待新 pi 的等候（頁面的開啟、`boss_open_main`、塔台的啟動）在它的 pane 有請求時停止計時，並在十分鐘之後以「No trust decision for <folder> within 10 minutes」失敗，關閉它建立的東西。部署面板在 start 與 join 之間有一個**信任**步驟，內嵌同樣的三個選項；該頁面的警示佇列於是不為它開第二個對話框，而已配對的裝置或另一個分頁仍然收到警示，而面板的 120 秒放棄不計這段時間。
 - *桌面模式與團隊設定檔。* 不需要更多東西：桌面視窗就是這台電腦的頁面，而桌面堆疊上的每個 pane 都執行這個 handler。把 `defaultProjectTrust` 留在 `ask`，這樣每個新資料夾問人一次，而**信任**會記住它（`always` 會不經詢問就載入任何複製來的儲存庫的擴充功能；`never` 會丟掉團隊儲存庫自己的 `.agents/skills`）。
 
 </details>
@@ -2341,7 +2341,7 @@ overlay 的 QR 帶的是不含 token 的連結，手機要先按**配對**；一
 
 #### 每台機器一個 GUI，由 sb server 提供
 
-GUI 執行在 sb server（[sb server](#sb-server)）中，而不是在 pi session 裡：server 在登記好它的 intercom id 之後，綁定它的兩個 loopback listener（本機與遠端），而在 Wi-Fi 存取開啟時，每個被提供的私有位址再各多一個 listener（[Wi-Fi 存取](#瀏覽器檢視)），而 `/boss gui`、`/boss gui stop`、`/boss gui remote`、`/boss stash` 與 `/boss close all` 都透過控制 socket 請 server 處理。pi session 不承載任何東西、不接管任何東西、不取代任何東西，也沒有對話框 hub，所以頁面不依賴哪個 pi 還活著。server 寫入 `gui.json`，並把同樣的 port 與 token 記錄在 `server.json`（`gui: { port, token, stopped }`）。**token 比 listener 活得更久（D27）。** 老闆決定在重啟之間保留 GUI token、CSRF 機密與已配對的裝置。
+GUI 執行在 sb server（[sb server](#sb-server)）中，而不是在 pi session 裡：server 在登記好它的 intercom id 之後，綁定它的兩個 loopback listener（本機與遠端），而在 Wi-Fi 存取開啟時，每個被提供的私有位址再各多一個 listener（[Wi-Fi 存取](#瀏覽器檢視)），而 `/boss gui`、`/boss gui stop`、`/boss gui remote` 與 `/boss close all` 都透過控制 socket 請 server 處理。pi session 不承載任何東西、不接管任何東西、不取代任何東西，也沒有對話框 hub，所以頁面不依賴哪個 pi 還活著。server 寫入 `gui.json`，並把同樣的 port 與 token 記錄在 `server.json`（`gui: { port, token, stopped }`）。**token 比 listener 活得更久（D27）。** 老闆決定在重啟之間保留 GUI token、CSRF 機密與已配對的裝置。
 
 <details>
 <summary>細節</summary>
@@ -2362,7 +2362,7 @@ server 的重啟或升級、崩潰或不正常結束後啟動的 server、重新
 
 `/boss gui` 是老闆自己的啟動：沒有 server 在執行時啟動 sb server，啟動刻意停止的 GUI，開啟瀏覽器，並印出 URL。`/boss gui stop` 只停止 GUI listener（`gui.json` 中的 `stopped` 與 `server.json` 中的 `gui.stopped`）；server 繼續執行它的其他服務，而重啟會保留這個停止，老闆自己的 `/boss server restart` 也一樣（它只清除 server 自己的刻意停止，`/boss server` 與 `cli.mjs serve` 也是如此；只有 `/boss gui` 與 `cli.mjs up` 的 gui 步驟會啟動刻意停止的 GUI）。
 
-沒有任何自動請求會啟動刻意停止的 GUI：`/boss stash` 與 `/boss close all` 會說它被停止，並留給 `/boss gui` 或 `cli.mjs up` 處理。當遠端存取開啟時，`remote.json` 記錄 serve 項目的目標、server 的 PID，以及該行程何時啟動（`paired.json` 比 server 活得更久：遠端是否想要開啟、身分，以及裝置，這些只會隨新的 GUI token 消失），所以下一個 server 會移除崩潰的那個留下的項目：只有當記錄的 PID 已不在，或屬於在另一個時間啟動的行程時，記錄的項目才算過期，所以真正在執行的 server 會保住它的項目。
+沒有任何自動請求會啟動刻意停止的 GUI：`/boss close all` 會說它被停止，並留給 `/boss gui` 或 `cli.mjs up` 處理。當遠端存取開啟時，`remote.json` 記錄 serve 項目的目標、server 的 PID，以及該行程何時啟動（`paired.json` 比 server 活得更久：遠端是否想要開啟、身分，以及裝置，這些只會隨新的 GUI token 消失），所以下一個 server 會移除崩潰的那個留下的項目：只有當記錄的 PID 已不在，或屬於在另一個時間啟動的行程時，記錄的項目才算過期，所以真正在執行的 server 會保住它的項目。
 
 如果遠端 port 被佔用（兩個 server，或另一個行程），server 會取得另一個空閒的 port，而 `remote.json` 與下一筆 serve 項目就會寫它。
 
@@ -2391,7 +2391,7 @@ server 重啟期間，`gui.json` 仍指名它，但沒有 `started`：舊版本�
 
 #### 頁面與 session 中的 Desk 模式
 
-頁面與 session 中的 Desk 模式（`STRAW_BOSS_DESK=1`；desk shell 帶著它啟動自己的 Herdr server，所以底下的一切都有它，而 `server.json` 記錄 `desk`）。帶著這個開關執行的 server，會在它提供的頁面中，把 `<meta name="sb-desk" content="1">` 放在 `sb-csrf` 旁邊，而頁面在載入時讀取一次它，就省略 GUI 遠端存取（設定頁的**手機與裝置**區塊）與收起（每個基地的**收起**按鈕、HUD 的**已收起**按鈕與它的清單）；這在每次重啟之後仍成立，因為每個 server 都從自己的環境讀取該開關（`up` 會重啟沒帶它執行的 server）。
+頁面與 session 中的 Desk 模式（`STRAW_BOSS_DESK=1`；desk shell 帶著它啟動自己的 Herdr server，所以底下的一切都有它，而 `server.json` 記錄 `desk`）。帶著這個開關執行的 server，會在它提供的頁面中，把 `<meta name="sb-desk" content="1">` 放在 `sb-csrf` 旁邊，而頁面在載入時讀取一次它，就省略 GUI 遠端存取（設定頁的**手機與裝置**區塊）；這在每次重啟之後仍成立，因為每個 server 都從自己的環境讀取該開關（`up` 會重啟沒帶它執行的 server）。
 
 <details>
 <summary>細節</summary>
@@ -2455,7 +2455,7 @@ QR 編碼器是套件自己的（`src/qr.ts`），部分改編自 Project Nayuki
 <details>
 <summary>細節</summary>
 
-地圖沒有位置列，也沒有單位的關掉：**單位的關掉只在它的通訊畫面標頭中**；**基地和小隊的關掉**（同一個按鈕，同樣的確認和拒絕）在它標頭的 `⋯` 後面，而標頭自己的 `⋯` 在存在時容納**移除已完成**和**已收起**。塔台的通訊畫面標頭是一列（返回、名稱、資料、`⋯`），**＋主智慧體**和**關掉塔台**在它的 `⋯` 後面，位於通訊畫面｜終端機的切換之上。老闆的對話是一行，附一個 `⋯`，容納離開、新建、該行截掉的資訊，以及事件 run的標籤（只有事件 run時，它寫成「Event runs · n」）。
+地圖沒有位置列，也沒有單位的關掉：**單位的關掉只在它的通訊畫面標頭中**；**基地和小隊的關掉**（同一個按鈕，同樣的確認和拒絕）在它標頭的 `⋯` 後面，而標頭自己的 `⋯` 在存在時容納**移除已完成**。塔台的通訊畫面標頭是一列（返回、名稱、資料、`⋯`），**＋主智慧體**和**關掉塔台**在它的 `⋯` 後面，位於通訊畫面｜終端機的切換之上。老闆的對話是一行，附一個 `⋯`，容納離開、新建、該行截掉的資訊，以及事件 run的標籤（只有事件 run時，它寫成「Event runs · n」）。
 
 排隊中的訊息在有兩則以上時收合成一列「n queued」；點按會開啟清單，並可編輯所有 steer。助理的訊息沒有頭像欄，小隊的單位是底板在名稱旁邊的列，而手機的左側窗格寫出塔台和它的狀態。`⋯` 是一個 44 px 的按鈕，開啟 popover（Escape 或點擊外面會關閉它，焦點回到按鈕；方向鍵、Home 和 End 在它的控制項之間移動；有作用的控制項會關閉它，離開和新建則為了它們的結果而保持開著），而在 640 px 以上，這個按鈕不存在，它的控制項回到它們一直所在的列，方向鍵也再次屬於頁面（`gui/menu.ts`）。
 
@@ -2816,7 +2816,7 @@ sb 把工作項目的等待與審查串上發生的事，附加到一本它從�
 
 ### 兩次執行之間的塔台
 
-由 sb server 執行的塔台，只要它的常駐 pane 還在，不論有沒有執行中的 run，都保有它的那一列（塔台閒下來、又沒有卡片等老闆時，pane 就會關掉：[pane 何時關閉](#pane-何時關閉)）：只要塔台提示在常駐 pane 上執行（[常駐 pane](#常駐-pane)），server 就會在該 pane 上回報一個替身智慧體 `tower`（閒置，訊息為 `standing by`、`3 queued` 或 `held`；工作區有 run 正在處理事情、而提示留在 pane 裡時（例如無介面的 run）是 working，訊息為 `working`；有等待卡片在等老闆時則是 blocked，訊息以 `2 cards wait` 開頭；主塔台的 pane 只計自己的卡片），所以這一列會排在其工作區的第一個位置，作為塔台的標記，`agent.list` 也看得到它。它只是一列，沒有別的作用：網、儀表板、收起、closer 或 reaper 的檢查都不把它算作智慧體、主智慧體或成員，閒置回報本身也不會觸發 toast、音效或注意力計數；接在 `working` 或 `blocked` 之後的閒置回報，在老闆看過之前是 Herdr 的 done，和任何做完的智慧體一樣。blocked 的替身就是 Herdr 自己的等待狀態，Herdr 給它什麼注意力就是什麼，工作區的彙總也跟著它，所以儀表板的塔台列與頁面的據點都顯示等待中；頁面上的塔台單位在 run 之間仍是閒置，不另外發警示（卡片本身就是它的警示）。run 的 pi 在 pane 裡啟動時，由 pi 自己的那一列取代它；run 結束後它會再回來。隊友 run 的 pane 也是一列，就在塔台的正下方（`[ally] <device label>`，見[隊友 run](#隊友-run)）。
+由 sb server 執行的塔台，只要它的常駐 pane 還在，不論有沒有執行中的 run，都保有它的那一列（塔台閒下來、又沒有卡片等老闆時，pane 就會關掉：[pane 何時關閉](#pane-何時關閉)）：只要塔台提示在常駐 pane 上執行（[常駐 pane](#常駐-pane)），server 就會在該 pane 上回報一個替身智慧體 `tower`（閒置，訊息為 `standing by`、`3 queued` 或 `held`；工作區有 run 正在處理事情、而提示留在 pane 裡時（例如無介面的 run）是 working，訊息為 `working`；有等待卡片在等老闆時則是 blocked，訊息以 `2 cards wait` 開頭；主塔台的 pane 只計自己的卡片），所以這一列會排在其工作區的第一個位置，作為塔台的標記，`agent.list` 也看得到它。它只是一列，沒有別的作用：網、儀表板、closer 或 reaper 的檢查都不把它算作智慧體、主智慧體或成員，閒置回報本身也不會觸發 toast、音效或注意力計數；接在 `working` 或 `blocked` 之後的閒置回報，在老闆看過之前是 Herdr 的 done，和任何做完的智慧體一樣。blocked 的替身就是 Herdr 自己的等待狀態，Herdr 給它什麼注意力就是什麼，工作區的彙總也跟著它，所以儀表板的塔台列與頁面的據點都顯示等待中；頁面上的塔台單位在 run 之間仍是閒置，不另外發警示（卡片本身就是它的警示）。run 的 pi 在 pane 裡啟動時，由 pi 自己的那一列取代它；run 結束後它會再回來。隊友 run 的 pane 也是一列，就在塔台的正下方（`[ally] <device label>`，見[隊友 run](#隊友-run)）。
 
 <details>
 <summary>細節</summary>
@@ -2889,7 +2889,7 @@ flowchart TD
 
 標籤是在啟動時和工作區檢查一起問的，所以分頁清單讀取失敗什麼也證明不了：啟動維持未定位並再問一次，這段期間什麼都不加入。未獲證明的主張會以成員身分啟動（列車則不是列車），並發出一則警告，指名是哪個檔案與哪個分頁；因此，在一般分頁裡接回塔台的 session 檔會是成員，而分頁標籤被改掉的塔台或列車，還原後也會是成員。
 
-`boss_rename` 與 `boss_open_main` 裡主智慧體的標籤都會拒絕這些標籤，`/boss pop` 也只有在清單把某個 pane 記為塔台、且它獨自在塔台分頁裡時才啟動塔台（否則它以成員身分回來，並發出一則警告）。`STRAW_BOSS_ROLE=tower` 本身不在這道防護之內：任何 shell 都能設定它。
+`boss_rename` 與 `boss_open_main` 裡主智慧體的標籤都會拒絕這些標籤。`STRAW_BOSS_ROLE=tower` 本身不在這道防護之內：任何 shell 都能設定它。
 
 主智慧體沒有這樣的分頁（它的標籤就是它自己的名稱），所以它的紀錄仍依上述檢查成立（[規格 §29](specs/2026-11-07-train-workers.md)）。由塔台開出的主智慧體（見[關閉開出的主智慧體](#關閉開啟的主智慧體)）也會記錄它的 `sb_opened_by` 標記，還原的主智慧體會把它寫回並重新註冊控制通道，所以其工作區中還原的塔台可以像以前一樣關閉它：還原只是單純的啟動，既沒有 pane 的 token，也沒有存在 session 裡的開啟者，而關閉的權限取決於塔台提出要求時主智慧體所在工作區的塔台 token（上述規則），新的塔台 session 一旦回來就會再度持有它。紀錄只對主智慧體所在的地方（同一個 pane、分頁與工作區）有效，所以在另一個工作區還原的主智慧體沒有標記，而老闆自己開啟的主智慧體也沒有可以帶回來的標記。
 
@@ -3228,7 +3228,7 @@ finished 和 dead 結束看守；blocked 說過之後看守繼續等下一個結
 
 ## sb server
 
-sb server 是獨立成一個行程的 Straw Boss 後端，讓塔台、連線持有者與頁面不必取決於哪個 pi session 剛好在執行它們（[規格](specs/2026-10-26-sb-backend.md)）。它擁有行程紀錄、控制 socket、log、與 intercom broker 的連線，以及 GUI server（頁面、它的 API、對話框 hub、遠端存取、收起與關閉路由）。連線持有者在主 server 中執行（見[連線持有者](#straw-link跨電腦的塔台連線持有者)）；塔台在 server 中以[塔台服務](#塔台服務)執行，預設開啟（在 `config.json` 設定 `"towerRuns": { "enabled": false }` 則改為常駐的 pi session）。
+sb server 是獨立成一個行程的 Straw Boss 後端，讓塔台、連線持有者與頁面不必取決於哪個 pi session 剛好在執行它們（[規格](specs/2026-10-26-sb-backend.md)）。它擁有行程紀錄、控制 socket、log、與 intercom broker 的連線，以及 GUI server（頁面、它的 API、對話框 hub、遠端存取、關閉路由）。連線持有者在主 server 中執行（見[連線持有者](#straw-link跨電腦的塔台連線持有者)）；塔台在 server 中以[塔台服務](#塔台服務)執行，預設開啟（在 `config.json` 設定 `"towerRuns": { "enabled": false }` 則改為常駐的 pi session）。
 
 這一節包含：[它是什麼](#它是什麼)、[啟動](#啟動)與[重啟](#重啟)、[shell 的狀態](#shell-的狀態)、[桌面模式](#桌面模式up---dir)；接著是塔台服務：[服務](#塔台服務)、[常駐 pane](#常駐-pane)、[主智慧體呼叫塔台時](#主智慧體呼叫塔台時)、[本機 run](#本機 run)、[老闆對話](#老闆對話)、[塔台記憶](#塔台記憶)與[隊友 run](#隊友-run)。
 
@@ -3268,7 +3268,7 @@ PowerShell 的失敗文字是從它的 CLIXML stderr 的錯誤紀錄中讀取，
 
 狀態資料夾會在每次啟動時，於建立其中第一個檔案、鎖、佔位紀錄或 log 之前被讀取（`whoami`、`icacls /save`，不用 PowerShell），權限不對時就保護並讀回（新的資料夾以暫時名稱建立，並在取得它的名稱之前先保護）；是連結的資料夾會被拒絕。
 
-不存在的資料夾會在旁邊以不可預測的名稱建立、在那裡保護並讀回，再改名到位，所以 server 自己建立的 `straw-boss\` 絕不會在帶著父層寬鬆權限的情況下以它的名稱存在（其他模組，例如看板、收起、連線與交接的程式碼，在它們先到達時仍會以單純的 `mkdirSync` 建立那個資料夾；那些程式碼比這個更早，這是已知的）。
+不存在的資料夾會在旁邊以不可預測的名稱建立、在那裡保護並讀回，再改名到位，所以 server 自己建立的 `straw-boss\` 絕不會在帶著父層寬鬆權限的情況下以它的名稱存在（其他模組，例如看板、連線與交接的程式碼，在它們先到達時仍會以單純的 `mkdirSync` 建立那個資料夾；那些程式碼比這個更早，這是已知的）。
 
 暫時資料夾帶著父層繼承的權限，以沒有人在找的名稱存在 35 到 130 毫秒；最終名稱從不如此。當掃描程式持有該資料夾時，改名會再試大約兩秒，而崩潰留下的暫時資料夾在一分鐘後移除。執行中、但因為權限不足而拒絕這個行程的 server（從同一使用者的過濾 token 看到的提升權限 server），會顯示為存活但無法連線，絕不會被覆蓋啟動或標為已停止；`stop` 會說要從提升權限的 shell 停止它。
 
@@ -3440,7 +3440,7 @@ GUI 不再等待塔台 pi：sb server 從它自己啟動起就提供頁面，所
      該 pane 算作全新的 shell，所以在 Windows 上（Herdr 無法分辨閒置的 shell 與忙碌的 shell），`tower>` 提示只有在它同時被標為塔台、沒有智慧體，而且此後 server 沒有在該終端機裡輸入過任何東西時（`claimGate`）才會被輸入：不論由哪個服務代表它，提示對一個 pane 只輸入一次。任何其他 pane 在那裡絕不會被輸入。被使用者關閉的塔台已丟掉它的紀錄，所以下一次 `up` 會在同一個基地開一個新的；被使用者結束的基地會被重新建立。它需要塔台服務（`towerRuns.enabled`，預設開啟）：關閉時，這一步會以 server 自己的話失敗。
   6. `gui`：URL 回應 200（[以 `gui.json` 為契約](#瀏覽器檢視)）。
 - **輸出**是 `up` 的 JSON，加上 `workspace`（基地）、`pane`（塔台的常駐 pane）、`tower`（它的 intercom id）、`created`（這次執行是否建立了基地或塔台）與 `integration`。第二次執行印出同一個基地與 `created: false`，而且不開任何分頁；在 `herdr server stop` 與新 server 之後，`up` 依它的工作區 id 找到基地與還原的塔台，不開任何東西。
-- **頁面在桌面堆疊中隱藏的東西**：GUI 的遠端存取（設定頁的 Phone & devices）與收起（每個基地的 Stash、HUD 的 Stashed），只是呈現上的隱藏（路由仍在）；`/boss gui` 印出 URL，不開瀏覽器；當 shell 的 preload 暴露 `strawBossDesk.pickFolder` 時，資料夾選擇器會提供 shell 的原生對話框（[在頁面與 session 中](#瀏覽器檢視)）。
+- **頁面在桌面堆疊中隱藏的東西**：GUI 的遠端存取（設定頁的 Phone & devices），只是呈現上的隱藏（路由仍在）；`/boss gui` 印出 URL，不開瀏覽器；當 shell 的 preload 暴露 `strawBossDesk.pickFolder` 時，資料夾選擇器會提供 shell 的原生對話框（[在頁面與 session 中](#瀏覽器檢視)）。
 - **停止**是 shell 的事：`cli.mjs stop`，然後 `herdr server stop`。它的下一次啟動會再次執行 `up`。`up` 啟動的 server 是獨立的，並記錄在 `server.json`（`pid`、`started`），shell 用 `cli.mjs stop` 停止的就是它。
 - **Straw Link** 只有一個狀態資料夾，所以 `link/` 與 `gui.json` 並排；連線持有者是主 server。主塔台在 shell 的資料夾中工作，所以它不持有任何團隊的訊息（遞送會送到資料夾在團隊專案內的塔台）；訊息會在收件匣裡等待，直到專案中有基地開啟。
 
@@ -4328,55 +4328,30 @@ Straw Boss 給智慧體一組工具（`boss_*`、`tower_*`、`call_tower`、`boa
 | `/boss answer`, `/boss answer <name\|key> [<choice number \| text> \| --cancel]` | 列出其他 session 正在等的對話框，或透過頁面的路由回答其中一個；機密會被列出但從不回答；見 **`/boss answer`**。 |
 | `/boss head [status\|retry\|parked\|deliver <id>\|drop <id>\|leave\|new\|close\|[--answers W3] <message>]` | 從任何有畫面的 pi session 與主塔台交談：訊息以老闆自己的名義送出，單獨的 `/boss head` 會建立主塔台工作區並聚焦它的分頁，而 `status`、`retry`、`parked`、`deliver`、`drop`、`leave`、`new` 與 `close` 對應 `/boss tower` 的（[主塔台](#主塔台)）。 |
 | `/boss memory [-w workspace] [list\|confirm P1\|reject P1\|add standing\|decision <text>\|edit S1 <text>\|delete D1\|resolve W1 [outcome]]` | 讀取並更改塔台的記憶，並回答塔台的提案；GUI 的記憶面板是同一個操作。見[塔台記憶](#塔台記憶)。 |
-| `/boss gui` | 在瀏覽器裡開啟整個網（任何 session；不加入任何東西）。它詢問 sb server，server 關著時會啟動，並印出 URL。`/boss gui stop` 從任何 session 停止 GUI，它會一直停著，直到下一次 `/boss gui` 或 `cli.mjs up`（`/boss stash` 與 `/boss close all` 不會啟動它）。`/boss gui rotate`（經確認之後）給 GUI 新的 token 與 CSRF 機密，並讓每支手機解除配對，包含 Wi-Fi 的；Wi-Fi 憑證保留。 |
+| `/boss gui` | 在瀏覽器裡開啟整個網（任何 session；不加入任何東西）。它詢問 sb server，server 關著時會啟動，並印出 URL。`/boss gui stop` 從任何 session 停止 GUI，它會一直停著，直到下一次 `/boss gui` 或 `cli.mjs up`（`/boss close all` 不會啟動它）。`/boss gui rotate`（經確認之後）給 GUI 新的 token 與 CSRF 機密，並讓每支手機解除配對，包含 Wi-Fi 的；Wi-Fi 憑證保留。 |
 | `/boss gui lan`, `/boss gui lan off`, `/boss gui lan reset` | 不經 Tailscale，從同一個 Wi-Fi 上的手機連到 GUI（[Wi-Fi 存取](#瀏覽器檢視)）。`lan` 顯示風險並在第一次執行時製作這台電腦的憑證（在你回答 **y** 之後），開啟 Wi-Fi 存取，並開啟一個帶有憑證步驟與配對 QR 的畫面；你打它顯示的數字來允許每支新手機。`lan off` 關閉監聽並忘掉這個意願；已配對的手機仍保持配對。`lan reset` 詢問是要更新憑證並保留配對，還是製作新的並讓每個 Wi-Fi 裝置解除配對。 |
 | `/boss gui view`, `/boss gui view auto\|standard\|geek\|raven\|storybook` | 顯示或設定 GUI 的預設檢視（控制 socket 上的 `gui-view`，保存在 `gui-prefs.json`）；設為自動的裝置跟隨它，自己選了檢視的裝置保留它的選擇。禪是從頁面頁首進入的模式，`zen` 會被拒絕。見瀏覽器檢視裡的**檢視：自動、標準、極客、鴉閣**。只有這個指令能設它：沒有任何頁面可以，已配對的手機也不行。 |
 | `/boss server [stop\|restart [--downgrade] [reason]]` | 顯示 sb server，並在它關著時啟動它；刻意停止它；重啟它。見 [sb server](#sb-server)。 |
-| `/boss close all` | 讓這個基地的塔台、主智慧體與成員 quit 並關閉它，否則什麼都不做；見**收起與接回**。 |
+| `/boss close all` | 讓這個基地的塔台、主智慧體與成員 quit 並關閉它，否則什麼都不做。 |
 | `/boss close <name\|key>`, `/boss close all <workspace>` | 在 pi 裡經確認後，讓另一個單位、小隊或基地 quit，做法是向 sb server 的 GUI post `close/unit`、`close/tab` 或 `close/all {workspace}`（頁面的 Quit 所 post 的）。只限老闆親自打：這個指令在塔台 run或隊友 run 裡會被拒絕，也沒有任何工具能觸及它。 |
-| `/boss stash [name]` | 把這個基地以 `name`（預設是工作區標籤）收起並關閉它；見**收起與接回**。 |
-| `/boss stash [name] --workspace <label\|id>` | 經確認後把另一個基地收起（`close/stash {workspace, name}`）。 |
 | `/boss dismiss [all\|<name>]` | 隱藏已完成的子智慧體（`dismiss {all}` 或 `{key}`）。 |
 | `/boss open base <dir> [label]`, `open member [dir]`, `open main <dir> [prompt]` | 頁面的 + 基地、+ 成員、+ 主智慧體（`open/base`、`open/member`、`open/main`，帶著和頁面一樣的 `deploy` id 一起 post；`src/bosspaths.ts`）。資料夾依 session 的 cwd 解析；沒有資料夾的成員是這個 session 分頁的 `{workspace, tab}`，有資料夾的是 `{workspace, dir}`。開啟請求在途中時，指令輪詢 `open/progress`；進度裡的 `trust` 依每個 id 與摘要用 session 的 select 問一次，並以 `trust/answer {id, digest, choice, answerId}` 回答（沒有 pi 畫面：留給 GUI 或終端機）。失敗會寫出 `step` 與 `reason`；沉默的 server 會說這個單位仍可能開啟。prompt 搭乘頁面送出的同一個內容，所以已配對裝置第一則訊息的閘門相同（`open` 路由、`BOSS_LOCAL`）；遠端輸入框的 `/boss open <kind> <dir> <text>` 也在任何深度被測試，因為新的 pane 會從這台電腦執行 `<text>`（`control.ts` 裡的 `localOnlyText`）。失敗像頁面一樣指出步驟（Create the base、Open a tab、Split a pane、Start the agent、…），而沒有資料夾的成員以它的基地的標籤來稱呼。trust 問題的 select 隨開啟結束（它的 `signal`）。 |
-| `/boss link [status]`, `link decide <id> approve\|refuse` | 讀取 `link/state` 取得團隊與 `joinRequests`，並以 `link/decide` 下判決。id 是請求的雜湊，或四個以上字元的唯一開頭。核准會先在 pi 裡詢問：受管請求透過它的詞組集合的 select（`{id, pick}`；「none of these」是 `{id, approve: false}`），無人值守的透過 confirm（`{id, approve: true}`）；拒絕不經詢問直接送出 `{id, approve: false}`。`link decide` 在 `BOSS_LOCAL` 裡，因為路由拒絕已配對的裝置（`REMOTE_LINK` 只有 `state` 與 `confirm-answer`）；`link` 與 `open` 不在。詞組集合的 select 與無人值守的 confirm 都以 `hereOnly` 詢問（每個選項，`src/intercept.ts` 的 `hereOnlyOpts()`）：ctx.ui 的包裝仍會轉送恰好一個工具呼叫在跑時開啟的對話框，但已配對的裝置看得到它，卻無法回答它。其他 `BOSS_LOCAL` 指令（`gui rotate`、`gui unpair all`、`server stop` 與 `restart`）的確認以同樣方式是 `hereOnly`，而這些畫面各自在期間持有 pane 的覆蓋標記（`src/heremark.ts`），所以已配對裝置的按鍵板只對它送 Escape；`close` 與 `stash --workspace` 仍可從已配對的裝置回答，如同頁面讓它關閉與收起。 |
+| `/boss link [status]`, `link decide <id> approve\|refuse` | 讀取 `link/state` 取得團隊與 `joinRequests`，並以 `link/decide` 下判決。id 是請求的雜湊，或四個以上字元的唯一開頭。核准會先在 pi 裡詢問：受管請求透過它的詞組集合的 select（`{id, pick}`；「none of these」是 `{id, approve: false}`），無人值守的透過 confirm（`{id, approve: true}`）；拒絕不經詢問直接送出 `{id, approve: false}`。`link decide` 在 `BOSS_LOCAL` 裡，因為路由拒絕已配對的裝置（`REMOTE_LINK` 只有 `state` 與 `confirm-answer`）；`link` 與 `open` 不在。詞組集合的 select 與無人值守的 confirm 都以 `hereOnly` 詢問（每個選項，`src/intercept.ts` 的 `hereOnlyOpts()`）：ctx.ui 的包裝仍會轉送恰好一個工具呼叫在跑時開啟的對話框，但已配對的裝置看得到它，卻無法回答它。其他 `BOSS_LOCAL` 指令（`gui rotate`、`gui unpair all`、`server stop` 與 `restart`）的確認以同樣方式是 `hereOnly`，而這些畫面各自在期間持有 pane 的覆蓋標記（`src/heremark.ts`），所以已配對裝置的按鍵板只對它送 Escape；`close` 仍可從已配對的裝置回答，如同頁面讓它關閉。 |
 | `/boss link confirms`, `link confirm <id> allow\|deny`, `link asks`, `link answer <id> <number \| text>`, `link invite show\|cancel <hash>`, `link join cancel`, `link leave <team> [--force]`, `link create <relay> <dir>`, `link join <invite \| @file>`, `link invite <team> [unattended <device id>]`, `link trust <device> <level>`, `link role <team> <device> admin\|member`, `link remove <team> <device>`, `link rotate <team>` | 原本只有頁面能做的 Straw Link 操作，post 到 `link/confirm-answer`、`link/dialog-answer`、`link/invite-text`、`link/invite-cancel`、`link/join-cancel`、`link/leave`、`link/create`、`link/join-start`、`link/join-project`、`link/invite`、`link/trust`、`link/role`、`link/remove` 與 `link/rotate`；細節、`hereOnly` 確認，以及 relay token 與邀請文字如何不進入逐字記錄，都在*GUI 裡的團隊設定*的 **In pi** 底下。全部都在 `BOSS_LINK_LOCAL` 裡。 |
 | `/boss link units [box]`, `link stop <box> <main \| handle start> [--interrupt] [reason]` | 讀取 `link/state` 取得盒子的 `units` 與 `mains`，並以 `link/unit-stop {team, device, handle, mode, reason}` 做停止，在一個指名盒子、主智慧體、它的派工者與模式的 `hereOnly` 確認之後。主智慧體依名稱（不分大小寫）或它的 handle 開頭，在盒子最新的狀態列所列的主智慧體之中找出；理由至多 200 位元組。隊友寫的東西，其中的控制字元與雙向字元會以跳脫形式顯示。 |
 | `/boss gui devices`, `/boss gui unpair <id\|all>` | 列出已配對的裝置（`remote/devices`）並解除其中一個或全部的配對（`remote/unpair`、`remote/unpair-all`；全部要經確認）；位址不變。 |
 | `/boss server logs [n]` | server 記錄的最後 `n` 行（至多 200），如同 `boss_server logs`。 |
-| `/boss pop [name]` | 再次開啟一個收起的基地（任何 session；沒有名稱時，是唯一的收起項目，或從清單裡挑一個）。 |
 | `/boss doctor`、`/boss doctor fix` | 這個 session 的 doctor 報告；`fix` 讓已註冊但未啟用的預期工具重新啟用（H2）；見[診斷（doctor）](#診斷doctor)。 |
 
 `/boss` 與 `boss_promote` 在子工作區裡不可用。
 
 </details>
 
-### 收起與接回
+### 關閉基地
 
-```mermaid
-flowchart TD
-    s["/boss stash"] --> c{"每個 pi 都 idle 或 done、<br/>有 session 檔，<br/>而且沒有子智慧體？"}
-    c -->|"否"| r["拒絕，並說明原因"]
-    c -->|"是"| w["寫入 stash/name.json，<br/>關閉基地"]
-    w --> p["/boss pop"]
-    p --> o["開新工作區，每個 pi 用<br/>pi --session file 繼續"]
-```
-
-`/boss stash` 把整個基地收起，`/boss pop` 再把它打開（[規格](specs/2026-10-22-stash/spec.md)）。收起在 sb server 的 GUI 裡執行，`/boss stash` 要求它執行（不會開啟瀏覽器；刻意停止的 GUI 不會被啟動：指令會這樣說，而 `/boss gui` 會啟動它）：只有 server 能詢問每個 session 的橋接。
-
-<details>
-<summary>細節</summary>
-
-它先檢查，什麼都不關：Herdr 的檢視（每個 pi pane 都是塔台、主智慧體或成員，狀態是 `idle` 或 `done` 且有 session 檔案；基地或它的子工作區裡沒有子智慧體；沒有前景是 shell 以外東西的 shell；基地本身不是子工作區），以及每個 session 自己的，透過它橋接的 `stash-check`（沒有進行中的輪次、沒有排隊的訊息、沒有開啟的對話框、沒有執行中的 monitor）。三輪之內沒有回答的 session 算作拒絕，所以較舊的 pi-straw-boss 上的 session 絕不會被收起關閉。每個原因都列在一則拒絕裡。
-
-然後它在狀態資料夾寫入 `stash/<name>.json`（標籤與資料夾，每個分頁依序、塔台的分頁排第一，每個 pane 的角色、session 檔案、名稱與資料夾），並像基地上的**離開（Quit）** 那樣關閉基地。做到一半就停的批次（某個智慧體拒絕或還活著）會刪除清單檔案，改為指名每個 session 的 `pi --session` 檔案，因為接回它會讓一個 session 檔案執行兩次。
-
-`/boss pop` 開啟一個同樣標籤的新工作區，並以 `pi --session <file>` 接續每個 pi：先是塔台（它的 session 帶著它的塔台標記），然後每個分頁先是主智慧體（帶著一次性的 `sb_open_main` token，如同頁面開啟的主智慧體），然後是成員，各自在它的角色中等待最多 60 秒；shell 在它們的資料夾裡重新開啟。成功時，清單檔案移到 `stash/popped/`；失敗時新的工作區關閉，清單檔案留著等下一次嘗試。Monitor、待處理的 intercom 詢問與 pane 大小不會帶過去。
-
-`/boss close all`（`POST close/all {by}`）關閉提出要求的 session 的基地，不收起（而且像收起一樣，它不會啟動刻意停止的 server）；其他基地、子工作區與網之外的工作區絕不會被動到。它使用收起的檢查，但不含只有接回才需要的（session 檔案、資料夾）；任何拒絕都不關閉任何東西，並列出每個原因。然後基地像基地上的**離開（Quit）** 那樣關閉，每個 session 只在仍然可以被收起時才 quit。基地在關閉前會再勘查一次，而當 server 自己的 session 在其中時，那個 session（它的批次不詢問它）也會再檢查一次。
+`/boss close all`（`POST close/all {by}`）只檢查發出指令的 session 所在的基地。伺服器先檢查忙碌的 pane，再詢問每個 bridge 是否有執行中的輪次、排隊的訊息、開啟的對話框或背景監看。只要有一方拒絕或未回覆，就不關閉基地。關閉前伺服器會再檢查基地，每個 session 退出前也會再檢查一次。
 
 不在網上基地裡的 session 不會關閉任何東西；在 server 沒有回答時仍然活著的發起者，會被告知去檢查還有什麼是開著的。
-
-</details>
 
 ## 它寫入什麼
 

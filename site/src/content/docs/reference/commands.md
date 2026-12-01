@@ -104,7 +104,7 @@ The full table, with every argument, is in [Tools](/pi-straw-boss/docs/reference
 
 The GUI's Memory panel does the same as `/boss memory`. See [Tower memory](/pi-straw-boss/docs/reference/how-it-works/the-sb-server/#tower-memory).
 
-## Opening, closing, and stashing
+## Opening and closing
 
 | Command | What it does |
 | --- | --- |
@@ -113,9 +113,7 @@ The GUI's Memory panel does the same as `/boss memory`. See [Tower memory](/pi-s
 | `/boss open main <dir> [prompt]` | A main in a new tab of this base, with the prompt as its first message. |
 | `/boss close` | Quit this session and close its pane. |
 | `/boss close <name\|key>` | Quit another unit, a squad, or a base after a confirm. `unit:`, `squad:`, or `base:` before the name narrows a name that fits more than one. |
-| `/boss close all [<workspace>]` | Quit a base's tower, mains, and members and close it, without stashing. Anything running that would be lost closes nothing, and every reason is listed. |
-| `/boss stash [name] [--workspace <label\|id>]` | Put this base, or another one after a confirm, away and close it. |
-| `/boss pop [name]` | Open a stashed base again, every pi resumed from its own session file in its old role. |
+| `/boss close all [<workspace>]` | Quit a base's tower, mains, and members and close it. Anything running that would be lost closes nothing, and every reason is listed. |
 | `/boss dismiss [all\|<name>]` | Hide finished subagents from the net. |
 
 `<dir>` is relative to this session's folder (`~` is home; quote a path with spaces); the server takes only folders under home.

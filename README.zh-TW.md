@@ -63,7 +63,6 @@ pi install npm:pi-straw-boss
 | `/boss send <名稱> <文字>`、`/boss answer` | 以老闆身分寫給任何 session；回答其他 session 正在等的對話框。 |
 | `/boss memory` | 塔台的長期指示、決定和等待事項。 |
 | `/boss auto on`、`/boss auto off` | 自動模式，你不在時用。 |
-| `/boss stash`、`/boss pop` | 把整個工作區（塔台、主智慧體和成員）收起來，之後再接回。 |
 | `/boss server` | sb server：每台電腦一個的背景程序，負責執行塔台和提供網頁。 |
 | `/boss roles-check [資料夾]` | 把每個角色 `tools:` 列的工具名稱，和這個 session 的工具比對。 |
 

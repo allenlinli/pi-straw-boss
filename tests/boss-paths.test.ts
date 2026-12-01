@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { registerBoss } from "../src/boss.ts";
-import { createBossPaths, parseStash, type Post } from "../src/bosspaths.ts";
+import { createBossPaths, type Post } from "../src/bosspaths.ts";
 import type { Net, Unit } from "../src/net.ts";
 import type { Kit } from "../src/state.ts";
 
-// /boss close <name>, close all <workspace>, stash --workspace, dismiss, gui devices / unpair, server logs: each posts the route the page posts to, asks the boss first when it
+// /boss close <name>, close all <workspace>, dismiss, gui devices / unpair, server logs: each posts the route the page posts to, asks the boss first when it
 // quits someone else, and is refused in a tower run or an ally run.
 
 const unit = (key: string, name: string, role: Unit["role"], extra: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name, role, mark: "idle", subs: [], ...extra });
@@ -118,30 +118,6 @@ test("the server's refusal comes back as it words it, as an error", async () => 
 	w.done();
 });
 
-test("stash --workspace parses, confirms, and posts close/stash for that workspace with the label as the name", async () => {
-	assert.deepEqual([parseStash(undefined), parseStash("mine"), parseStash("--workspace Beta"), parseStash("mine --workspace Beta two"), parseStash("--workspace=Beta"), parseStash("--workspace"), parseStash("mine --workspace"), parseStash("--workspace=")], [{}, { name: "mine" }, { workspace: "Beta" }, { name: "mine", workspace: "Beta two" }, { workspace: "Beta" }, { flag: true }, { name: "mine", flag: true }, { flag: true }]);
-	const w = world();
-	w.reply({ status: 200, body: { sessions: 3 } });
-	await w.paths.stashOther(undefined, "beta");
-	assert.match(w.asked[0]![1]!, /Beta is put away/);
-	assert.deepEqual(w.posted, [{ path: "close/stash", json: { workspace: "wB", name: "Beta" } }]);
-	assert.match(w.told.at(-1)!.text, /Stashed Beta as "Beta" \(3 sessions\)/);
-	await w.paths.stashOther("x", "nowhere");
-	assert.equal(w.posted.length, 1);
-	assert.match(w.told.at(-1)!.text, /No workspace is labeled/);
-	w.done();
-});
-
-test("stash --workspace refuses a name already stashed, before asking anything", async () => {
-	const w = world();
-	const { stashFile } = await import("../src/stash.ts");
-	mkdirSync(join(stashFile(w.dir, "taken"), ".."), { recursive: true });
-	writeFileSync(stashFile(w.dir, "taken"), "{}");
-	await w.paths.stashOther("taken", "Beta");
-	assert.deepEqual([w.asked, w.posted, w.told.at(-1)!.level], [[], [], "error"]);
-	w.done();
-});
-
 test("dismiss and dismiss all post dismiss; a name posts the finished subagent's key and an unfinished one is refused", async () => {
 	const w = world();
 	w.reply({ status: 200, body: { dismissed: 2 } });
@@ -216,29 +192,30 @@ function boss(active: boolean) {
 	let handler: ((args: string, ctx: { ui: object; hasUI: boolean; cwd: string }) => Promise<void>) | undefined;
 	const told: string[] = [];
 	const spy = (name: string) => async (...a: unknown[]) => void called.push(`${name} ${JSON.stringify(a)}`);
-	const paths = { needWorkspace: spy("needWorkspace"), close: spy("close"), stashOther: spy("stashOther"), dismiss: spy("dismiss"), open: spy("open"), link: spy("link"), devices: spy("devices"), send: spy("send"), stop: spy("stop"), unpair: spy("unpair"), logs: spy("logs") };
+	const paths = { closeAll: spy("closeAll"), close: spy("close"), dismiss: spy("dismiss"), open: spy("open"), link: spy("link"), devices: spy("devices"), send: spy("send"), stop: spy("stop"), unpair: spy("unpair"), logs: spy("logs") };
 	const kit = { pi: { registerCommand: (_n: string, c: { handler: typeof handler }) => (handler = c.handler) }, cfg: { env: {} }, s: {}, guiDir: "/nowhere", tell: (t: string) => void told.push(t) } as unknown as Kit;
 	const never = new Proxy({}, { get: (_t, k) => async () => void called.push(`other ${String(k)}`) });
-	registerBoss(kit, { runMode: { active: () => active }, host: never as never, membership: never as never, reach: never as never, closeSelf: () => { called.push("closeSelf"); return undefined; }, stashing: never as never, paths: paths as never });
+	registerBoss(kit, { runMode: { active: () => active }, host: never as never, membership: never as never, reach: never as never, closeSelf: () => { called.push("closeSelf"); return undefined; }, paths: paths as never });
 	return { run: (line: string) => handler!(line, { ui: {}, hasUI: true, cwd: "/work" }), called, told };
 }
 
 test("each typed line reaches its path", async () => {
 	const b = boss(false);
-	for (const line of ["close api-member", "close all Beta", "close unit:dup", "stash mine --workspace Beta", "dismiss", "dismiss builder", "gui devices", "gui unpair all", "gui unpair abc", "server logs", "server logs 20", "send api-member hello there", "send api-member --after then this\nand that", "stop api-member", "send", "send api-member", "stop", 'send "tower · A" hi', "send api-member --after", "send api-member --after  ", 'send "tower · A" --after then', 'stop "tower · A"', "stop api member", "open base ~/x My base", "open member", "open main ../y do it\nthen this", "link", "link status", "link decide ab12 approve"]) await b.run(line);
+	for (const line of ["close api-member", "close all Beta", "close unit:dup", "dismiss", "dismiss builder", "gui devices", "gui unpair all", "gui unpair abc", "server logs", "server logs 20", "send api-member hello there", "send api-member --after then this\nand that", "stop api-member", "send", "send api-member", "stop", 'send "tower · A" hi', "send api-member --after", "send api-member --after  ", 'send "tower · A" --after then', 'stop "tower · A"', "stop api member", "open base ~/x My base", "open member", "open main ../y do it\nthen this", "link", "link status", "link decide ab12 approve"]) await b.run(line);
 	assert.deepEqual(b.called, [
-		'close ["api-member"]', 'close ["Beta",true]', 'close ["unit:dup"]', 'stashOther ["mine","Beta"]', 'dismiss [null]', 'dismiss ["builder"]', "devices []", 'unpair ["all"]', 'unpair ["abc"]', "logs [null]", 'logs ["20"]',
+		'close ["api-member"]', 'close ["Beta",true]', 'close ["unit:dup"]', 'dismiss [null]', 'dismiss ["builder"]', "devices []", 'unpair ["all"]', 'unpair ["abc"]', "logs [null]", 'logs ["20"]',
 		'send ["api-member",false,"hello there"]', 'send ["api-member",true,"then this\\nand that"]', 'stop ["api-member"]', 'send ["",false,""]', 'send ["",false,""]', 'stop [""]', 'send ["tower · A",false,"hi"]', 'send ["",false,""]', 'send ["",false,""]', 'send ["tower · A",true,"then"]', 'stop ["tower · A"]', 'stop [""]',
 		'open ["base ~/x My base","/work"]', 'open ["member","/work"]', 'open ["main ../y do it\\nthen this","/work"]', 'link [null,"/work"]', 'link ["status","/work"]', 'link ["decide ab12 approve","/work"]',
 	]);
 });
 
-test("stash --workspace with no value refuses and never stashes this base", async () => {
-	for (const line of ["stash --workspace", "stash --workspace ", "stash mine --workspace", "stash --workspace="]) {
-		const b = boss(false);
+test("removed commands do not promote the session or act on its workspace", async () => {
+	const b = boss(false);
+	for (const line of ["stash", "stash mine --workspace Beta", "pop mine"]) {
 		await b.run(line);
-		assert.deepEqual(b.called, ["needWorkspace []"], line);
+		assert.equal(b.told.at(-1), `Unknown /boss command: ${line}`);
 	}
+	assert.deepEqual(b.called, []);
 });
 
 test("bare close and close all keep their meanings", async () => {
@@ -247,14 +224,15 @@ test("bare close and close all keep their meanings", async () => {
 	assert.deepEqual(b.called, ["closeSelf"]);
 	const c = boss(false);
 	await c.run("close all");
-	assert.deepEqual(c.called, ["other closeAll"]);
+	assert.deepEqual(c.called, ["closeAll []"]);
 });
 
 test("a tower run or an ally run reaches none of them", async () => {
 	const b = boss(true);
-	for (const line of ["close api-member", "close all Beta", "stash --workspace Beta", "dismiss", "gui devices", "gui unpair all", "server logs", "send api-member hi", "stop api-member", "open base x", "open member", "open main x", "link", "link decide a approve"]) await b.run(line);
+	const commands = ["close api-member", "close all Beta", "dismiss", "gui devices", "gui unpair all", "server logs", "send api-member hi", "stop api-member", "open base x", "open member", "open main x", "link", "link decide a approve"];
+	for (const line of commands) await b.run(line);
 	assert.deepEqual(b.called, []);
-	assert.equal(b.told.length, 14);
+	assert.equal(b.told.length, commands.length);
 	assert.ok(b.told.every((t) => /takes no \/boss command/.test(t)));
 });
 
@@ -383,7 +361,7 @@ function towerBoss({ hasUI = true, answer = true, runs = true }: { hasUI?: boole
 	} as unknown as Kit;
 	registerBoss(kit, {
 		host: {} as never, membership: { joinNet: async () => {} } as never, reach: { openTower: async (...a: unknown[]) => (opened.push(a), { opened: false, target: { workspace_id: "wA" } }) } as never,
-		closeSelf: () => undefined, stashing: { names: () => [] } as never, paths: {} as never, server: server as never,
+		closeSelf: () => undefined, paths: {} as never, server: server as never,
 	});
 	const ui = { confirm: async (title: string, body: string) => (confirms.push([title, body]), answer) };
 	return { run: (line: string) => handler!(line, { ui, hasUI, cwd: "/work" }), asked, told, confirms, opened, done: () => rmSync(dir, { recursive: true, force: true }) };

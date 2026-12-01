@@ -68,7 +68,6 @@ See [Install](https://wayne930242.github.io/pi-straw-boss/docs/guide/install/) f
 | `/boss send <name> <text>`, `/boss answer` | Write to any session as the boss; answer the dialogs other sessions wait on. |
 | `/boss memory` | The tower's standing instructions, decisions, and waits. |
 | `/boss auto on`, `/boss auto off` | Auto mode, for when you are away. |
-| `/boss stash`, `/boss pop` | Put a whole workspace (its tower, mains, and members) away and open it again later. |
 | `/boss server` | The sb server: one background process per computer that runs the towers and serves the page. |
 | `/boss roles-check [folder]` | Check each role's `tools:` names against this session's tools. |
 

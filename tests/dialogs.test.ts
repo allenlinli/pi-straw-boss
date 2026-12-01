@@ -37,7 +37,7 @@ function hub({ me = "G", owner = "G" } = {}) {
 	let pullReply: (step: "begin" | "finish", ref?: string, deadline?: number) => Pull | Promise<Pull> = () => ({ reason: "no_editor" });
 	let formReply: ((m: FormMessage) => FormReply | undefined) | undefined;
 	const events = { emit: (ch: string, r: never) => ch === REGISTER && ((reg = r), (r as { onReady(c: unknown): void }).onReady({ snapshot: () => ({ connected: true, owner: { sessionId: owner, epoch: "e1" } }), publish: (payload: unknown, options: unknown) => void published.push({ payload, options }) })), on: () => () => {} };
-	const local = { deliver: (m: AnswerMessage, r: (a: Ack) => void) => { delivered.push(m); const a = reply?.(m); if (a) r(a); }, sync: () => {}, probe: (nonce?: string) => (typeof editor === "function" ? editor(nonce) : editor), commands: () => [], close: () => ({ accepted: true }), stashCheck: () => undefined, pull: (step: "begin" | "finish", ref?: string, deadline?: number) => pullReply(step, ref, deadline), form: (m: FormMessage, r: (x: FormReply) => void) => { forms.push(m); const x = formReply?.(m); if (x) r(x); } };
+	const local = { deliver: (m: AnswerMessage, r: (a: Ack) => void) => { delivered.push(m); const a = reply?.(m); if (a) r(a); }, sync: () => {}, probe: (nonce?: string) => (typeof editor === "function" ? editor(nonce) : editor), commands: () => [], close: () => ({ accepted: true }), closeCheck: () => undefined, pull: (step: "begin" | "finish", ref?: string, deadline?: number) => pullReply(step, ref, deadline), form: (m: FormMessage, r: (x: FormReply) => void) => { forms.push(m); const x = formReply?.(m); if (x) r(x); } };
 	const h = createHub({ events } as unknown as ExtensionAPI, me, local);
 	h.start(() => changes.push(1));
 	const list = (dialogs: Dialog[], extra: Partial<Dialogs> = {}): Dialogs => ({ version: 1, type: "dialogs", bridgeId: "B", pane: "wA:p1", file: null, dialogs, closed: [], ...extra });
@@ -373,22 +373,22 @@ test("commands: the hub asks the bound bridge for a prefix and takes only its ma
 	}
 });
 
-test("stash check: the hub asks the bound bridge and takes only this request's answer, a reason or none", async () => {
+test("close check: the hub asks the bound bridge and takes only this request's answer, a reason or none", async () => {
 	const x = hub(), path = file([]);
-	assert.equal(await x.h.stashCheck("S"), undefined, "no bridge at all");
+	assert.equal(await x.h.closeCheck("S"), undefined, "no bridge at all");
 	x.h.receive("S", x.list([], { file: path }));
 	await read(x, path);
-	const asked = x.h.stashCheck("S"), req = x.published.at(-1)!.payload as { type: string; to: string; reqId: string };
-	assert.deepEqual([req.type, req.to], ["stash-check", "B"]);
-	const result = (extra: Record<string, unknown> = {}) => ({ version: 1, type: "stash-check-result", bridgeId: "B", reqId: req.reqId, ...extra }) as never;
+	const asked = x.h.closeCheck("S"), req = x.published.at(-1)!.payload as { type: string; to: string; reqId: string };
+	assert.deepEqual([req.type, req.to], ["close-check", "B"]);
+	const result = (extra: Record<string, unknown> = {}) => ({ version: 1, type: "close-check-result", bridgeId: "B", reqId: req.reqId, ...extra }) as never;
 	x.h.receive("X", result({ reason: "from someone else" }));
 	x.h.receive("S", result({ reqId: "other" }));
 	x.h.receive("S", result({ reason: "a turn is running" }));
 	assert.deepEqual(await asked, { reason: "a turn is running" });
-	const again = x.h.stashCheck("S");
+	const again = x.h.closeCheck("S");
 	x.h.receive("S", { ...(result() as object), reqId: (x.published.at(-1)!.payload as { reqId: string }).reqId } as never);
 	assert.deepEqual(await again, {}, "no reason: it can go");
-	const long = x.h.stashCheck("S");
+	const long = x.h.closeCheck("S");
 	x.h.receive("S", { ...(result({ reason: "x".repeat(513) }) as object), reqId: (x.published.at(-1)!.payload as { reqId: string }).reqId } as never);
 	assert.equal(await long, undefined, "a reason too long is no answer");
 });
@@ -640,7 +640,7 @@ test("a gate or approval that closes with an explicit yes is told to the server,
 	const notes: unknown[] = [];
 	const published: unknown[] = [];
 	const events = { emit: (ch: string, r: never) => ch === REGISTER && (r as { onReady(c: unknown): void }).onReady({ snapshot: () => ({ connected: true, owner: { sessionId: "G", epoch: "e1" } }), publish: (p: unknown) => published.push(p) }), on: () => () => {} };
-	const local = { deliver() {}, sync() {}, probe: () => ({ editor: "empty" as const }), commands: () => [], close: () => ({ accepted: true }), stashCheck: () => undefined, pull: async () => ({ reason: "no_editor" as const }), form() {} };
+	const local = { deliver() {}, sync() {}, probe: () => ({ editor: "empty" as const }), commands: () => [], close: () => ({ accepted: true }), closeCheck: () => undefined, pull: async () => ({ reason: "no_editor" as const }), form() {} };
 	const h = createHub({ events } as unknown as ExtensionAPI, "G", local as never, (note) => void notes.push(note));
 	h.start(() => {});
 	const GATE = { title: "Remote request from bob-mac (abcdef): bash\n\n{\n  \"command\": \"ls\"\n}", choices: [{ label: "Allow" }, { label: "Deny" }] };
@@ -666,7 +666,7 @@ test("RV6-F004: a hub that only tracks (no page listening) still notes a gate cl
 	const mk = () => {
 		const notes: unknown[] = [], published: unknown[] = [];
 		const events = { emit: (ch: string, r: never) => ch === REGISTER && (r as { onReady(c: unknown): void }).onReady({ snapshot: () => ({ connected: true, owner: { sessionId: "G", epoch: "e1" } }), publish: (p: unknown) => published.push(p) }), on: () => () => {} };
-		const local = { deliver() {}, sync() {}, probe: () => ({ editor: "empty" as const }), commands: () => [], close: () => ({ accepted: true }), stashCheck: () => undefined, pull: async () => ({ reason: "no_editor" as const }), form() {} };
+		const local = { deliver() {}, sync() {}, probe: () => ({ editor: "empty" as const }), commands: () => [], close: () => ({ accepted: true }), closeCheck: () => undefined, pull: async () => ({ reason: "no_editor" as const }), form() {} };
 		return { notes, published, h: createHub({ events } as unknown as ExtensionAPI, "G", local as never, (note) => void notes.push(note)) };
 	};
 	const GATE = { title: "Remote request from bob-mac (abcdef): bash\n\n{\n  \"command\": \"ls\"\n}", choices: [{ label: "Allow" }, { label: "Deny" }] };

@@ -57,6 +57,6 @@ Rotate after a gap you do not trust.
 
 ## What a phone may not do
 
-A paired phone answers questions, writes to sessions, and opens, quits, stashes, and pops units.
+A paired phone answers questions, writes to sessions, and opens and quits units.
 Some choices belong to this computer's own page only: allowing a new phone, deciding a Straw Link join request, `/boss gui rotate`, and every secret.
 See [Remote access](/pi-straw-boss/docs/reference/how-it-works/browser-view/) for the rules.

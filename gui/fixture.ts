@@ -56,7 +56,6 @@ const demo = (): Net => ({
 		confirms: [],
 		units: [{ team: "t", device: "d1", at: 0, units: [{ unit: "Harbor API", state: "running", monitors: ["tail -f deploy.log", "npm run watch"], report: "Deployed v1.2 to staging.\nMigration 0042 applied; smoke tests green.\nNext: waiting for the review of the ledger fix." }] }],
 	},
-	stashed: [{ name: "Juniper Lab", label: "Juniper Lab", at: "2026-10-22T09:00:00.000Z" }, { name: "night run", label: "Harbor API", at: "2026-10-22T08:00:00.000Z" }],
 });
 
 // Where each state can go next: work mostly continues, sometimes asks a question or finishes; an error is rare.

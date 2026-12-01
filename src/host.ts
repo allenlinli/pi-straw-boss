@@ -17,7 +17,7 @@ const ROTATE_WARNING = "The GUI gets a new address and a new CSRF secret: every 
 /**
  * The session's side of the GUI. The GUI itself runs in the sb server (src/server/guihost.ts), one for the machine, and this session no longer hosts it, adopts it, or holds a dialog hub: `/boss gui` and its
  * variants ask the server over the control socket (server-look.ts), and the pairing overlay for `/boss gui remote` is drawn here from the server's answer, so the QR never reaches the server's log
- * or the model's conversation. What stays in the session is the read of the sessions on the intercom net for orphan nudges and a pop (`sessions`).
+ * or the model's conversation. What stays in the session is the read of the sessions on the intercom net for orphan nudges (`sessions`).
  */
 export function createHost({ pi, cfg, s, guiDir, tell }: Kit, { connected, ask }: { connected: Membership["connected"]; ask?: Ask }) {
 	const { copy, openUrl } = cfg;
@@ -34,7 +34,7 @@ export function createHost({ pi, cfg, s, guiDir, tell }: Kit, { connected, ask }
 	};
 	const asking = (): Ask => ask ?? (async () => ({ ok: false, error: "The sb server is not available in this session." }));
 	const send = (request: Record<string, unknown>, start: "boss" | "never"): Promise<LanReply> => asking()(request, { start }).catch((error: Error) => ({ ok: false as const, error: error.message }));
-	/** gui.json of this session's server: the page's token and CSRF secret, which a stash or a close-all posts with. */
+	/** gui.json of this session's server: the page's token and CSRF secret, which a close-all posts with. */
 	const record = (): GuiRecord | undefined => readRecord(slotOf(guiDir, cfg.env).dir);
 	const fail = (r: { error?: string }) => tell(r.error === "stopped" ? "The straw net GUI was stopped on purpose; /boss gui starts it" : `Straw net GUI: ${r.error ?? "the sb server did not answer"}`, "error");
 	const unsaved = (r: Record<string, unknown>) => void (typeof r.warning === "string" && tell(r.warning, "warning"));
@@ -62,7 +62,7 @@ export function createHost({ pi, cfg, s, guiDir, tell }: Kit, { connected, ask }
 		sessions,
 		here,
 		/**
-		 * Makes sure the server's GUI runs for a stash or a close-all, unless it was stopped on purpose (`stopped`; only /boss gui starts that one). The record gives the page's token and CSRF secret.
+		 * Makes sure the server's GUI runs for a close-all, unless it was stopped on purpose (`stopped`; only /boss gui starts that one). The record gives the page's token and CSRF secret.
 		 * `error` says why it is not there (the server cannot be started, or it did not answer).
 		 */
 		async ensure(): Promise<{ record?: GuiRecord; stopped?: boolean; error?: string }> {

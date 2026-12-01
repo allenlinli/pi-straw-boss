@@ -48,10 +48,10 @@ test("a remote base shows the box's badge (label and short id) and the team's na
 	for (const part of [".box-line", ".box-runs", ".box-ally", ".box-ended"]) assert.ok(one(plain, part).hidden || one(plain, part).hasAttribute("hidden"), `${part} stays hidden on a local base (its markup says so; a browser reads the attribute as the property)`);
 });
 
-test("a remote base cannot be opened into, stashed or quit as a base (decision 9); a local one can", () => {
+test("a remote base cannot be opened into or quit as a base (decision 9); a local one can", () => {
 	const el = draw(remote());
 	assert.equal(one(el, "header > .menu").hidden, true, "the base's Quit menu goes");
-	assert.equal(one(el, ".spawn-btns").hidden, true, "+ Main, + Member and Stash go");
+	assert.equal(one(el, ".spawn-btns").hidden, true, "+ Main and + Member go");
 	assert.equal(one(el, ".tab-add").hidden, true, "a squad's + button goes");
 	const plain = draw(local());
 	assert.equal(one(plain, "header > .menu").hidden, false);

@@ -104,7 +104,7 @@ description: pi-straw-boss 給智慧體的每個工具，以及每個 /boss 指�
 
 GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/#塔台記憶)。
 
-## 開啟、關閉與收起
+## 開啟與關閉
 
 | 指令 | 做什麼 |
 | --- | --- |
@@ -113,9 +113,7 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 | `/boss open main <dir> [prompt]` | 在這個基地的新分頁開一位主智慧體，以 prompt 作為它的第一則訊息。 |
 | `/boss close` | 退出這個 session 並關閉它的 pane。 |
 | `/boss close <name\|key>` | 確認後退出另一個單位、一個小隊或一個基地。在名稱前加 `unit:`、`squad:` 或 `base:`，可以限縮符合不只一個的名稱。 |
-| `/boss close all [<workspace>]` | 退出一個基地的塔台、主智慧體與成員並關閉它，不收起。任何會因此遺失的執行中內容都會讓它什麼都不關，並列出每個原因。 |
-| `/boss stash [name] [--workspace <label\|id>]` | 把這個基地（或確認後另一個基地）收起來並關閉。 |
-| `/boss pop [name]` | 重新開啟已收起的基地，每個 pi 都從自己的 session 檔以原來的角色接續。 |
+| `/boss close all [<workspace>]` | 退出一個基地的塔台、主智慧體與成員並關閉它。任何會因此遺失的執行中內容都會讓它什麼都不關，並列出每個原因。 |
 | `/boss dismiss [all\|<name>]` | 從網上隱藏已完成的子智慧體。 |
 
 `<dir>` 相對於這個 session 的資料夾（`~` 是家目錄；有空格的路徑要加引號）；server 只接受家目錄底下的資料夾。

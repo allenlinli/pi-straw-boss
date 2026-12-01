@@ -1,22 +1,17 @@
 import type { Live, Towers, TowerRow, Ensured, TowersOptions } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { createHeadlessKit, type Incoming, type IntercomLike } from "./kit.ts";
-import { createCloseMain, type Control } from "../closemain.ts";
-import { createTab, headModel, isHead, isStandin, isSub, type Pane, panes, parentOf, report, SEAT_LABEL, type Session, STANDIN_HEAD, tabs, TOWER_LABEL, towerModel, type Workspace, workspaces } from "../herdr.ts";
-import { opener } from "../opener.ts";
-import { netTokens } from "../order.ts";
+import { type Control } from "../closemain.ts";
+import { createTab, headModel, isHead, isStandin, isSub, type Pane, panes, parentOf, report, SEAT_LABEL, STANDIN_HEAD, tabs, TOWER_LABEL, towerModel, type Workspace, workspaces } from "../herdr.ts";
 import { fieldsOf } from "../header.ts";
-import { createReach, nameOf } from "../reach.ts";
+import { nameOf } from "../reach.ts";
 import { isSessionRole } from "../trainrole.ts";
-import { integrationOff } from "../trainswitch.ts";
 import { trustDir } from "../trust/files.ts";
 import { secretDir, towerId, towerName } from "./record.ts";
-import { createHead, HEAD_ORDER, HEAD_TOKEN } from "./head.ts";
+import { createHead, HEAD_TOKEN } from "./head.ts";
 import { asked, checkSupersedes, endLeftTries, endTry, isAct, noteToolCall, openAsk, parkAsk } from "./headasks.ts";
-import { headIntake, relayOnlyFromHead } from "./headside.ts";
 import { basisOf, parkedRows, parkedText, parkOpen, type Target } from "./autotower.ts";
 import { returner } from "./autoreturn.ts";
 import { UNATTENDED } from "./autoops.ts";
@@ -28,31 +23,29 @@ import { createKids } from "./runkids.ts";
 import { resolvePi } from "./runchild.ts";
 import { digestOf, headLabel, openCards, waitList, waitRows } from "./waitlist.ts";
 import { claimGate, proofGate, seatGate, type SeatVerdict } from "./typegate.ts";
-import { forwardOpenedWait, raisedWait } from "./allywait.ts";
-import { workerDoor, workerEndsOf, workerPanes, workerReport } from "./workerwire.ts";
-import { addAnswer, addRoute, answeredAsks, ALLY_LEDGER, dropAsk, dropOpened, type Peer, readRoutes, openedFor, routedAsk, routeOf, setStop, spendRoute } from "./allyroute.ts";
+import { workerDoor, workerEndsOf } from "./workerwire.ts";
+import { addRoute, answeredAsks, dropAsk, dropOpened, type Peer, readRoutes, openedFor, routedAsk, setStop } from "./allyroute.ts";
 import { createRevoker, type OpenedMain } from "./revoke.ts";
 import { gatherDead, noteMissed, sessionsDir } from "../revive.ts";
 import { type LinkWaits } from "./linkwaits.ts";
 import { createUnitStop, kindOfPane, type MainFact } from "./unitstop.ts";
 import { createRuns, type Runs } from "./runs.ts";
 import { sessionsRoot } from "./bossconv.ts";
-import { addExpect, clearExpect, readExpects } from "./towerrunstore.ts";
+import { addExpect } from "./towerrunstore.ts";
 import { runTool } from "./runtools.ts";
 import { LEDGER_KEY } from "./ledgersweep.ts";
 import { namedOnly, runEvents, unforwardedSlip, unforwardedWait } from "./runevents.ts";
 import { allyReceipts } from "./linkreceipts.ts";
 import { localeOf } from "../locale.ts";
 import { lateNotice, pressRequest } from "./waitpress.ts";
-import { type Entry, hasWaitOn, memoryRequest, memoryTool, noteMessage, readMemory } from "./towermemory.ts";
-import { openSeen } from "./towerseen.ts";
+import { type Entry, memoryRequest, memoryTool, readMemory } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
-import { noteTrains } from "./trainnote.ts";
 import { createGate } from "./towergate.ts";
 import { rotatedTo } from "../rotationmarks.ts";
-import { appendEvent, appendQuiet, bindDir, deleteService, HEAD_KEY, headDir, listServices, purgeAll, purgeQueues, putLedger, queueLength, readHeadService, readQueue, readLedger, readService, type ServiceRecord, towerDir, unbindDir, writeService } from "./towerstore.ts";
-import { createTowersCore, UNKNOWN, RUN_SEND_CAP_MS, DEAD_MS, REPUBLISH_MS, REVOKE_MS, REFRESH_MS, RECOVER_MS, RECOVER_POLL_MS, RESIDENT_MS, REGISTER_WAIT_MS, LEAVE_MS, MADE_WITHIN_MS, FORMER_LABEL, WATCHED, ORDER_EVENTS } from "./towercore.ts";
+import { appendQuiet, bindDir, deleteService, HEAD_KEY, headDir, listServices, purgeAll, purgeQueues, queueLength, readHeadService, readQueue, readService, type ServiceRecord, towerDir, unbindDir, writeService } from "./towerstore.ts";
+import { createTowersCore, UNKNOWN, DEAD_MS, REPUBLISH_MS, REVOKE_MS, REFRESH_MS, RECOVER_MS, RECOVER_POLL_MS, RESIDENT_MS, REGISTER_WAIT_MS, MADE_WITHIN_MS, FORMER_LABEL, WATCHED, ORDER_EVENTS } from "./towercore.ts";
 import { createTowerRef } from "./towerref.ts";
+import { createTowerIdentity } from "./toweridentity.ts";
 export type { Towers, TowerRow, Ensured, TowersOptions } from "./towertypes.ts";
 
 // The tower service without runs (docs/specs/2026-10-26-sb-backend.md, The tower service; build step B4), behind `towerRuns.enabled`. The server stands in for a workspace's tower:
@@ -73,8 +66,12 @@ export function createTowers(o: TowersOptions): Towers {
 		get renew() { return renew; },
 		get stow() { return stow; },
 		get unstow() { return unstow; },
+		get workerEnds() { return workerEnds; },
+		get gate() { return gate; },
+		get residentOf() { return residentOf; },
+		get adopt() { return adopt; },
 	});
-	const { slot, run, sleep, now, log, services, headLive, cfg, headless, error, isHeadL, dirOf, place, waitsHeld, retry, tabless, kindOf, noteHead, timers, deadWatch, opening } = core;
+	const { slot, run, sleep, now, log, services, headLive, cfg, headless, kindOf, tabless, isHeadL, error, noteHead, timers, deadWatch, opening } = core;
 	const { allyPort, refOf } = createTowerRef(core);
 	const runs: Runs = createRuns({ slot, run, sleep, now, log, sessions: sessionsRoot(core.o.env), enabled: core.o.enabled, max: () => readTowerRuns(slot.stateDir).max, retryLoadLimit: () => readTowerRuns(slot.stateDir).retryLoadPerCore, trustDir: trustDir(slot.stateDir), model: () => towerModel(slot.stateDir), headModel: () => headModel(slot.stateDir), ...(allyPort ? { ally: allyPort } : {}), unforwarded: async (run, ws) => unforwardedWait(slot, ws, run, await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), (event, facts) => log.line(event, facts)), unforwardedSlip: async (run, ws) => unforwardedSlip(slot, ws, run, { live: await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), startedAt: core.o.startedAt, log: (event, facts) => log.line(event, facts) }), namedOnly,
 		kids: createKids({ port: { on: () => readTowerRuns(slot.stateDir).headless, pi: () => resolvePi(core.o.env, readTowerRuns(slot.stateDir).pi), env: core.o.env, herdr: slot.herdr, dir: (ws) => towerDir(slot, ws), ...core.o.kidsPort }, log, now }),
@@ -93,170 +90,7 @@ export function createTowers(o: TowersOptions): Towers {
 
 	const gate = createGate({ slot, now, sleep, log: (event, facts) => log.line(event, facts), notice: (workspace, text, key) => runs.notice(workspace, text, key) });
 	const standing = createStanding({ run, api: cfg.api, world: cfg.world, sleep, now, log, command: core.o.promptCommand ?? (() => undefined), timers: core.o.standing, ...(core.o.standingWait ? { wait: core.o.standingWait } : {}), ...(core.o.runs?.platform ? { platform: core.o.runs.platform } : {}), ...(core.o.runs?.alive ? { alive: core.o.runs.alive } : {}), locale: () => localeOf(core.o.env, slot.stateDir), attended: () => !core.o.unattended?.(), once: () => headless() });
-
-	// --- the identity -------------------------------------------------------------------------------------------------------------------------------------------------------------
-
-	/**
-	 * A wait on a session now has a message to look at (whether it answers the wait is the run's to judge). The id on the message is the broker's, so the wait is marked only when the net the server reads
-	 * (Herdr's panes and the broker's sessions) shows a live session with that id in this tower's workspace.
-	 */
-	const markAnswered = async (l: Live, session: string): Promise<void> => {
-		try {
-			const ws = l.record.workspace;
-			if (!hasWaitOn(slot, ws, session)) return;
-			const live = (await l.reach?.read())?.sessions.find((x) => x.id === session);
-			if (live?.herdrLocation?.workspace?.id !== ws) return;
-			for (const id of noteMessage(slot, ws, now(), session)) log.line("tower-memory", { workspace: ws, op: "answered", id });
-		} catch (cause) { error("memory", (cause as Error).message); }
-	};
-	const wire = (l: Live, client: IntercomLike) => {
-		client.on("message", (from: Session, message: Incoming) => {
-			// The head tower takes only the answers to its own asks (headgate.ts); the boss's words come through the run hub. Everything else is refused, with a receipt, and nothing is queued or woken.
-			if (isHeadL(l)) return void headIntake({ slot, log, now, record: () => l.record, seen: () => (l.seen ??= openSeen(slot, l.record.workspace, now)), poke: () => runs.poke(l.record.workspace), towerOf: async (id) => [...services.values()].find((x) => x.record.id === id && !isHeadL(x) && !x.stopped)?.record.workspace ?? (await workspaces(run)).find((w) => w.tokens?.tower === id)?.workspace_id }, client, from, message);
-			// Written to disk with a flush, then receipted, then remembered (towerseen.ts). The receipt `queued` goes only after the flush: the broker waits for it, and a sender whose message is not
-			// confirmed retries it, which the dedupe makes safe. No text reaches the log.
-			try {
-				const seen = (l.seen ??= openSeen(slot, l.record.workspace, now)), checked = seen.check(from.id, message.id, message.content.text), verdict = checked === "reused" ? (log.line("tower-dlv-reused", { workspace: l.record.workspace, from: from.id, why: "a delivery id it has, with other text: queued as new" }), "new" as const) : checked;
-				if (verdict === "conflict") return log.line("tower-dropped", { workspace: l.record.workspace, from: from.id, why: "the same message id with other content" });
-				const ws = l.record.workspace, route = verdict === "new" ? routeOf(slot, ws, from.id, now()) : undefined, local = route && readExpects(slot, ws, now()).find((e) => e.to === from.id);
-				if (route?.kind === "opened" && raisedWait(message.content.text)) {
-					// A wait a main an ally run opened raises (allywait.ts): the code forwards it to the opener as a local run's `waitsOn` would, or refuses it, and no run, ally or local, takes it (box-mac-waits §14).
-					// Before the local-expect precedence below: a newer local ask of that main must not bring its waits-on call into a local run, where `tower_send waitsOn.event` has no opener check (WR3-F003).
-					seen.add(from.id, message.id, message.content.text);
-					const tell = (to: string, text: string, wait?: string) => l.reach ? l.reach.post(to, text, "link_wait_state", "session", false, undefined, undefined, { ...(wait ? { wait } : {}), peer: { label: route.label, short: route.short } }) : Promise.resolve();
-					void forwardOpenedWait({ ws, now, identity: l.record.id, log: (event, facts) => log.line(event, facts), tell, ...(core.o.link ? { link: core.o.link } : {}), ...(core.o.asks ? { asks: core.o.asks } : {}), ...(core.o.waits ? { waits: core.o.waits } : {}) }, route, { id: from.id, name: phrase(from.name ?? from.id, 40) }, message.id, message.content.text).catch((cause: Error) => error("ally-wait", cause.message));
-				} else if (route && (!local || route.at >= local.at)) {
-					// A session an ally run wrote to or opened is answering the device, not the local run: the answer waits for the device's next ally run.
-					const keep = () => addAnswer(slot, ws, { id: `${Date.now().toString(36)}-${message.id}`.slice(0, 80), device: route.device, label: route.label, short: route.short, team: route.team, teamName: route.teamName, from: { id: from.id, name: phrase(from.name ?? from.id, 40) }, text: message.content.text, at: now(), ...(route.ask ? { ask: route.ask } : {}) }, now());
-					if (!workerReport({ slot, workspace: ws, now, log: (event, facts) => log.line(event, facts), sweep: () => void workerEnds.sweep(), send: (device, text, ask) => (core.o.link ? core.o.link({ op: "send", device, text, reply: false, inReplyTo: ask }, l.record.id, true) : Promise.reject(new Error("no link holder"))) }, route, message.content.text, keep)) keep(); // a worker's final report goes back by code (workerrelay.ts)
-					spendRoute(slot, ws, route, now());
-					seen.add(from.id, message.id, message.content.text);
-					log.line("tower-ally-answer", { workspace: ws, from: from.id });
-					runs.pokeAllies(l.record.id);
-				} else if (verdict === "new") {
-					const queue = () => {
-						const written = appendEvent(slot, l.record, { kind: "intercom", from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, text: relayOnlyFromHead(slot, from.id, message.content.text), at: new Date(now()).toISOString(), messageId: message.id });
-						seen.add(from.id, message.id, message.content.text);
-						clearExpect(slot, l.record.workspace, from.id, now());
-						void markAnswered(l, from.id);
-						log.line("tower-event", { workspace: l.record.workspace, kind: "intercom", from: from.id, seq: written.seq });
-						runs.poke(l.record.workspace);
-					};
-					// A milestone or heads-up is recorded in the logbook and may wake nothing (towergate.ts); everything else is queued.
-					// The receipt goes once the gate classified and recorded the call (quiet-F002): a server that stops before then leaves it unreceipted, and the sender's retry comes back to the gate.
-					const taken = gate.take({ record: l.record, client: l.client ?? client, ...(l.reach ? { read: l.reach.read } : {}), queue, seen: () => seen.add(from.id, message.id, message.content.text) }, from, message);
-					if (taken) return void taken.then((ok) => void (ok && client.sendMessageReceipt?.({ messageId: message.id, status: "queued", timestamp: now() })), (cause: Error) => error("queue", `a call for ${l.record.id} could not be recorded: ${cause.message}`));
-					queue();
-				}
-				client.sendMessageReceipt?.({ messageId: message.id, status: "queued", timestamp: now() });
-			} catch (cause) {
-				error("queue", `an event for ${l.record.id} could not be queued: ${(cause as Error).message}`);
-			}
-		});
-		client.on("disconnected", () => void reconnect(l, client));
-		client.on("error", () => {});
-	};
-	const registration = (l: Live) => ({ name: l.record.name, cwd: dirOf(l.record.workspace), model: "straw-boss-tower", pid: core.o.pid, startedAt: core.o.startedAt, lastActivity: now(), herdrPaneId: l.record.pane, acknowledgesReceipts: true });
-
-	/** The first connection of an identity: the kit and the modules made from it, the `close-main` channel, then the registration (retried until it holds or the service is gone). */
-	const register = (l: Live): Promise<boolean> => (l.registered ??= (async () => {
-		for (let attempt = 0; !l.stopped && !core.n.stopped; attempt++) {
-			try {
-				const client = await core.o.connect();
-				if (l.stopped || core.n.stopped) return (await client.disconnect().catch(() => {}), false);
-				if (!l.kit) {
-					const env = { ...core.o.env, PI_INTERCOM_SESSION_ID: l.record.id, STRAW_BOSS_ROLE: "tower" };
-					const kit = createHeadlessKit({ client, env, cfg, log: (text, level) => level === "error" && error("tower", text) });
-					// SAFETY: `s.c` is the tab channel in a session; the modules made here ask it for the live sessions only, which is all this object answers.
-					kit.s.c = { listSessions: () => (l.client ?? client).listSessions(), snapshot: () => ({ connected: (l.client ?? client).isConnected(), supported: false }), publish() {}, commitState() {} } as unknown as typeof kit.s.c;
-					kit.s.at = place(l);
-					kit.s.ownName = l.record.name;
-					l.kit = kit;
-					l.reach = createReach(kit, undefined, { retryCapMs: RUN_SEND_CAP_MS });
-					// The head opens and closes no mains: it has no opener and no `close-main` channel (HH1-F006).
-					if (!isHeadL(l)) (l.control = createCloseMain(kit, { closeSelf: () => "A tower service closes no mains for itself; ask it to close one.", check: () => undefined }), l.control.register());
-					// Two openers over the same tower: the local run's, whose ledger the local brief lists, and the ally runs', whose ledger is their own (allyroute.ts).
-					const openerFor = (file?: string) => opener({
-						run, sleep, workspaceId: l.record.workspace, cwd: l.record.cwd ?? slot.stateDir, sessions: () => (l.client ?? client).listSessions(), send: (to, message) => l.reach!.send(to, message),
-						tower: () => ({ id: l.record.id, name: l.record.name }), trustDir: trustDir(slot.stateDir), integrationOff: () => integrationOff(core.o.env, slot.stateDir), stateDir: slot.stateDir,
-						sessionsRoot: sessionsDir(core.o.env), recovering: () => now() < core.n.recoverUntil, waitsOf: (session) => waitsHeld(l.record.workspace, session), workerPanes: () => workerPanes(slot, l.record.workspace, now()),
-						ledger: { entries: () => readLedger(slot, l.record.workspace, now(), file), put: (row) => { try { putLedger(slot, l.record.workspace, row, now(), file); } catch (cause) { error("ledger", (cause as Error).message); } } },
-					});
-					if (!isHeadL(l)) {
-						const local = openerFor();
-						l.open = noteTrains(local, { cars: core.o.cars, checkout: async () => (await workspaces(run)).find((w) => w.workspace_id === l.record.workspace)?.worktree?.checkout_path ?? l.record.cwd, error });
-						l.revive = local.revive;
-						l.openAlly = openerFor(ALLY_LEDGER);
-					}
-				}
-				l.kit.attach(client);
-				l.client = client;
-				wire(l, client);
-				mkdirSync(dirOf(l.record.workspace), { recursive: true, mode: 0o700 });
-				await client.connect(registration(l), l.record.id);
-				log.line("tower-registered", { workspace: l.record.workspace, id: l.record.id, pane: l.record.pane });
-				return true;
-			} catch (cause) {
-				error("tower-register", `${l.record.id}: ${(cause as Error).message}`);
-				await sleep(retry[Math.min(attempt, retry.length - 1)]!);
-			}
-		}
-		return false;
-	})());
-
-	const reconnect = async (l: Live, dropped: IntercomLike) => {
-		if (l.stopped || core.n.stopped || dropped !== l.client) return;
-		log.line("tower-lost-intercom", { workspace: l.record.workspace });
-		l.registered = undefined;
-		l.state = "registering";
-		if (await register(l)) (l.state = "live", runs.poke(l.record.workspace));
-	};
-	const release = async (l: Live) => {
-		l.stopped = true;
-		const client = l.client;
-		l.client = undefined;
-		await Promise.race([client?.disconnect().catch(() => {}), sleep(LEAVE_MS)]);
-	};
-
-	// --- tokens ---------------------------------------------------------------------------------------------------------------------------------------------------------------
-
-	/** The marks the guard, `tower_list`, the dashboard, and the sidebar find the tower by: the workspace's `tower` token and the standing pane's role and sort key. Display and discovery only. */
-	const published = new WeakMap<Live, string>();
-	/** `ifChanged`: a republish after a workspace event writes nothing when the tokens are the ones last written. */
-	const publish = async (l: Live, ifChanged = false) => {
-		// Nothing is written to a pane that is not proven to be the tower's own (a stranger's shell under a reused id gets no marks).
-		if (!l.seated) return;
-		// A live foreign holder keeps the workspace: this service steps back and waits for it (a hand-over whose reply was lost leaves the resident running and publishing its own token).
-		const foreign = await residentOf(l);
-		if (foreign) return void (await yieldTo(l, foreign));
-		// The head's pane is always first in the net view; a tower's key depends on its place in Herdr's order.
-		const own: Record<string, string | null> = isHeadL(l) ? { sb_order: HEAD_ORDER } : await netTokens(run, place(l), "tower", l.record.name, now(), cfg.world).then((net) => net.own, () => ({}));
-		const key = JSON.stringify(own);
-		// Nothing is written for an unchanged key, so the proof (one more listing) is not asked for.
-		if (ifChanged && published.get(l) === key) return;
-		// The proof is asked of a listing read now, after the reads above: the marks go only to a pane that is still in the terminal it was proven for.
-		if (!(await proven(l))) return;
-		let wrote = true;
-		await Promise.all([
-			report(run, "workspace", l.record.workspace, isHeadL(l) ? { [HEAD_TOKEN]: l.record.id } : { tower: l.record.id, sb_tower_quit: null }),
-			...(tabless(l) ? [] : [report(run, "pane", l.record.pane, { sb_role: isHeadL(l) ? "head" : "tower", ...own })]),
-		]).catch((cause: Error) => {
-			wrote = false;
-			// The pane (or its workspace) is gone: the pane a handover replaced, a workspace closed while no server ran. The reconcile loses the service, or finds its tab again within the recovery window; a report to what is not there is no error.
-			if (/\b(pane|workspace)_not_found\b/.test(cause.message)) return log.line("tokens-dropped", { workspace: l.record.workspace, pane: l.record.pane, why: phrase(cause.message, 120) });
-			error("tokens", `${l.record.id}: ${cause.message}`);
-		});
-		// The key counts as written only once the write went through: a failed one is tried again by the next pass.
-		if (wrote) published.set(l, key);
-		// The panes of its ally runs are keyed after it.
-		if (!isHeadL(l)) await runs.markAllies(l.record.workspace, own.sb_order ?? null);
-	};
-	const yieldTo = async (l: Live, holder: string) => {
-		if (l.stopped || services.get(l.record.workspace) !== l) return;
-		log.line("tower-yield", { workspace: l.record.workspace, resident: holder });
-		await release(l);
-		services.set(l.record.workspace, adopt(l.record));
-	};
+	const { release, publish, register } = createTowerIdentity(core);
 	const CLEAR = { sb_role: null, sb_order: null, sb_mark: null, sb_indent: null, sb_name: null, sb_tab: null, sb_main_tab: null, sb_member_tab: null };
 
 	// --- finding the tab ---------------------------------------------------------------------------------------------------------------------------------------------------------

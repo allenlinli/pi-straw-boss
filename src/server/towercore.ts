@@ -7,13 +7,15 @@ import { stateWord } from "./headside.ts";
 import { briefLine } from "./autotower.ts";
 import { createStanding } from "./standing.ts";
 import { createStow } from "./towerstow.ts";
+import { workerEndsOf } from "./workerwire.ts";
 import { createDeadWatch } from "./deadwatch.ts";
 import { sessionsDir } from "../revive.ts";
 import { isOpen, readWaits } from "./linkwaits.ts";
 import { type Runs } from "./runs.ts";
 import { readMemory } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
-import { towerDir } from "./towerstore.ts";
+import { createGate } from "./towergate.ts";
+import { type ServiceRecord, towerDir } from "./towerstore.ts";
 
 /** What `residentOf` names when it could not read who holds the workspace. */
 export const UNKNOWN = "(unknown)";
@@ -36,6 +38,10 @@ export interface TowersHub {
 	renew: (l: Live, runId: string) => Promise<string | undefined>;
 	stow: ReturnType<typeof createStow<Live>>;
 	unstow: (l: Live) => void;
+	workerEnds: ReturnType<typeof workerEndsOf>;
+	gate: ReturnType<typeof createGate>;
+	residentOf: (l: Live) => Promise<string | undefined>;
+	adopt: (record: ServiceRecord, fresh?: boolean, seated?: boolean, terminal?: string) => Live;
 }
 
 export function createTowersCore(o: TowersOptions, hub: TowersHub) {

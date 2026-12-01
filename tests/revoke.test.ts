@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRevoker, type OpenedMain } from "../src/server/revoke.ts";
 import { runNotice } from "../src/link/unitstatus.ts";
-import type { RunSignal } from "../src/server/runs.ts";
+import type { RunSignal } from "../src/server/runtypes.ts";
 
 // G4 (docs/specs/2026-11-05-link-shared-box.md, Ending what a controller started): a main an ally run opened for a device that has left the team, or lost `dispatch`, is asked to quit (the graceful close of
 // `boss_close_main`), and the team's admins are told. Mains opened with the boss's Allow below `dispatch` are left alone.

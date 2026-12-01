@@ -58,7 +58,7 @@ import { autoPanel, autoReply } from "./autoops.ts";
 import { createBackstop } from "./autoback.ts";
 import { headSeam } from "./headnet.ts";
 import { towerPanel } from "./towerpanel.ts";
-import { runsStopMs } from "./runs.ts";
+import { runsStopMs } from "./runcore.ts";
 import { bossDoor, entryReply, withLines } from "./entrycmds.ts";
 import { DRAIN_MS } from "./runkids.ts";
 import { askRefused, doorOf, NOTICE_WAIT_MS } from "./waitpress.ts";

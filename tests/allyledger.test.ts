@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { THREAD_MAX_AGE_MS } from "../src/link/store.ts";
 import { createAllyLedger, readDelivery, sealInbox, writeDelivery } from "../src/server/allyledger.ts";
 import type { Slot } from "../src/server/record.ts";
-import type { AllyItem, AllyPort } from "../src/server/runs.ts";
+import type { AllyItem, AllyPort } from "../src/server/runtypes.ts";
 
 // The delivery ledger of the link inbox's messages (docs/specs/2026-11-29-tower-delivery.md, (a) and (c)): a row outlives a look at the inbox that lists nothing for a moment, so neither what a run settled nor the level a message
 // was handed over under is forgotten by it; and the trust gate drops a returned message whose sender fell below that level, wherever it is read.

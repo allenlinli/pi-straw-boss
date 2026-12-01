@@ -10,7 +10,7 @@ import { callControl } from "../src/server/socket.ts";
 import { listRuns, readRun } from "../src/server/towerrunstore.ts";
 import { type PiPath, resolvePi } from "../src/server/runchild.ts";
 import { towerId } from "../src/server/record.ts";
-import { TIMERS } from "../src/server/runs.ts";
+import { TIMERS } from "../src/server/runcore.ts";
 
 // One headless tower run with a real pi (REV-F001): the server spawns `pi --mode rpc` from the PATH, which loads this checkout's extension from the run's agent folder. The run relays pi's project-trust question as a
 // dialog, claims with its PID and nonce, takes its event, and its model (a fake OpenAI-compatible endpoint in this process) calls tower_done. Every other test of headless runs uses a FakeKid, which never loads

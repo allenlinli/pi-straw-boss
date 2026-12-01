@@ -5,7 +5,7 @@ import type { MainStatus, Notice, UnitStatus } from "../src/link/kinds.ts";
 import { runNotice, UnitReporter } from "../src/link/unitstatus.ts";
 import { reaches } from "../src/link/scope.ts";
 import { createRevoker, type OpenedMain } from "../src/server/revoke.ts";
-import type { RunSignal } from "../src/server/runs.ts";
+import type { RunSignal } from "../src/server/runtypes.ts";
 import { createUnitStop, kindOfPane, mainsFor, type MainFact } from "../src/server/unitstop.ts";
 
 // Todo #100 task 3, the notices and the `mains` of docs/specs/2026-11-07-link-remote-stop.md (3.2, 3.4, 4): each outcome of a stop is a notice in the scope {device: row.device, team: row.team}, which reaches the dispatcher and that

@@ -9,7 +9,7 @@ import { selectDigest } from "../src/owners.ts";
 import { addRoute, dropOpened, readRoutes, setStop, spendRoute } from "../src/server/allyroute.ts";
 import { createRevoker, type OpenedMain } from "../src/server/revoke.ts";
 import { mainsOf } from "../src/server/unitstop.ts";
-import type { RunSignal } from "../src/server/runs.ts";
+import type { RunSignal } from "../src/server/runtypes.ts";
 import { callControl } from "../src/server/socket.ts";
 import { towerPanel } from "../src/server/towerpanel.ts";
 import { readRun } from "../src/server/towerrunstore.ts";

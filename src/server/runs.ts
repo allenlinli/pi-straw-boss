@@ -16,13 +16,11 @@ import { createRunConv } from "./runconv.ts";
 import { createRunEnd } from "./runend.ts";
 import { createRunStart } from "./runstart.ts";
 import { createRunCalls } from "./runcalls.ts";
-export { RUNS_SHOWN, type Timers, type ConversationStatus, type LocalRunRow, type ServiceState, type Notice, type ServiceStatus, type AllyItem, type ThreadRow, type AllyPort, type ServiceRef, type RunSignal, type RunsOptions, type ClaimRequest, type Peer, type ClaimReply } from "./runtypes.ts";
 
 // The runs of the tower service (docs/specs/2026-10-26-sb-backend.md, The wake protocol, Crash and timeout, Queueing and concurrency). An event wakes a run: a new pi started in the tower tab's standing pane
 // with `--sb-run <run id>`. The run claims itself over the control socket (a run token, kept in memory only), gets the brief, takes its events one at a time when it is idle, and ends with `tower_done`
 // and a handoff note. The server watches it: too long, idle without a note, crashed, or gone with a Herdr restart. One local run per workspace; at most `towerRuns.max` runs on the machine.
 // This file holds no pi dependency: it runs in the server's bundle.
-export { TIMERS, runTimersFor, runsStopMs } from "./runcore.ts";
 
 export function createRuns(o: RunsOptions) {
 	const c = createRunCore(o);

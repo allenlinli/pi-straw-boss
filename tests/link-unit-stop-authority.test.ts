@@ -12,7 +12,7 @@ import { LinkStore } from "../src/link/store.ts";
 import { wireId } from "../src/board.ts";
 import type { Notice } from "../src/link/kinds.ts";
 import type { OpenedMain } from "../src/server/revoke.ts";
-import type { RunSignal } from "../src/server/runs.ts";
+import type { RunSignal } from "../src/server/runtypes.ts";
 import { createUnitStop, type Stop } from "../src/server/unitstop.ts";
 import { FakeRelay } from "./link/fake-relay.ts";
 import { until } from "./link/fakes.ts";

@@ -9,7 +9,7 @@ import type { Towers } from "../src/server/towers.ts";
 import { createAllows } from "../src/server/allows.ts";
 import type { Proc } from "../src/server/lineage.ts";
 import { sealInbox } from "../src/server/allyledger.ts";
-import type { AllyItem, AllyPort, Timers } from "../src/server/runs.ts";
+import type { AllyItem, AllyPort, Timers } from "../src/server/runtypes.ts";
 import type { StandingTimers } from "../src/server/standing.ts";
 import type { StowTimers } from "../src/server/towerstow.ts";
 import { EventEmitter } from "node:events";
@@ -154,7 +154,7 @@ export class TowerWorld extends ServerWorld {
 	/** How often the settings check ran: once for every run the server starts. */
 	settingsCalls = 0;
 	/** What the runs told the unattended device's reporter (runs.ts `RunSignal`). */
-	signals: import("../src/server/runs.ts").RunSignal[] = [];
+	signals: import("../src/server/runtypes.ts").RunSignal[] = [];
 	runTimers: Partial<Timers> = {};
 	loadPerCore = 0;
 	standingTimers: Partial<StandingTimers> = {};

@@ -6,8 +6,7 @@ import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
 import { readQueue } from "../src/server/towerstore.ts";
 import { type Proc } from "../src/server/lineage.ts";
-import { runTimersFor } from "../src/server/runs.ts";
-import { TIMERS } from "../src/server/runs.ts";
+import { runTimersFor, TIMERS } from "../src/server/runcore.ts";
 import { TOWER_LABEL } from "../src/herdr.ts";
 
 // Windows (VM pass B6, x6a-x6i): a pi ended with TerminateProcess leaves the console input mode of its pane broken, and `herdr agent start` into the same pane then types a mangled command and times out. So on Windows

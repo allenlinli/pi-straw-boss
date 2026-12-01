@@ -7,7 +7,7 @@ import { fieldsOf } from "../src/header.ts";
 import { HEAD_TOWER_TOOLS, RUN_TOWER_TOOLS } from "../src/runallow.ts";
 import * as allyLedger from "../src/server/allyledger.ts";
 import { sealInbox } from "../src/server/allyledger.ts";
-import type { AllyPort } from "../src/server/runs.ts";
+import type { AllyPort } from "../src/server/runtypes.ts";
 import { headHost, type HeadPort, headTool } from "../src/server/headtools.ts";
 import { callTowerParameters } from "../src/link/waitcall.ts";
 import { headSendParameters } from "../src/runhead.ts";

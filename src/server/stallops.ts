@@ -4,7 +4,7 @@ import { type HerdrRun, isSub, panes as herdrPanes, parentOf, type Session, type
 import { createStallWatch, type Flag, readStallWatch, type StallDeps, type StallWatch } from "./stallwatch.ts";
 import { inTestRun } from "./testguard.ts";
 import { towerRunsEnabled } from "./towerruns.ts";
-import type { Towers } from "./towers.ts";
+import type { Towers } from "./towertypes.ts";
 
 // The server's side of the stall watch (stallwatch.ts): what it reads of this machine (pi-intercom's list, Herdr's panes, the session files) and the tower it tells. Kept out of main.ts, which carries a line budget.
 

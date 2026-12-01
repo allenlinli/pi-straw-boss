@@ -1,42 +1,35 @@
+import type { Live, Towers, TowerRow, Ensured, TowersOptions } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { createHeadlessKit, type HeadlessKit, type Incoming, type IntercomLike } from "./kit.ts";
+import { createHeadlessKit, type Incoming, type IntercomLike } from "./kit.ts";
 import { createCloseMain, type Control } from "../closemain.ts";
 import { createDigest } from "../digest.ts";
 import { createTab, headModel, isHead, isStandin, isSub, type Pane, panes, parentOf, type Place, report, SEAT_LABEL, type ServiceKind, type Session, STANDIN_HEAD, tabs, TOWER_LABEL, towerModel, type Workspace, workspaces } from "../herdr.ts";
-import { type Opened, opener, type OpenRequest } from "../opener.ts";
+import { opener } from "../opener.ts";
 import { netTokens } from "../order.ts";
 import { allyLabel } from "../boardauto.ts";
 import { fieldsOf, stamp } from "../header.ts";
-import { createReach, nameOf, type Reach } from "../reach.ts";
-import type { HerdrEvents } from "../server-watch.ts";
-import type { Config } from "../state.ts";
+import { createReach, nameOf } from "../reach.ts";
 import { isSessionRole } from "../trainrole.ts";
 import { integrationOff } from "../trainswitch.ts";
 import { trustDir } from "../trust/files.ts";
-import type { IntercomModule } from "./intercom.ts";
-import type { Log } from "./log.ts";
-import { secretDir, type Slot, towerId, towerName } from "./record.ts";
-import { createHead, HEAD_ORDER, HEAD_TOKEN, type HeadEnsured } from "./head.ts";
+import { secretDir, towerId, towerName } from "./record.ts";
+import { createHead, HEAD_ORDER, HEAD_TOKEN } from "./head.ts";
 import { asked, checkSupersedes, endLeftTries, endTry, isAct, noteToolCall, openAsk, openAsks, parkAsk } from "./headasks.ts";
 import { headBrief, headIntake, relayOnlyFromHead, stateWord } from "./headside.ts";
-import type { Requester } from "../autostate.ts";
-import type { AutoMode } from "./automode.ts";
-import { basisOf, briefLine, type ParkedRow, parkedRows, parkedText, parkOpen, type Target } from "./autotower.ts";
-import { returner, type Returns } from "./autoreturn.ts";
+import { basisOf, briefLine, parkedRows, parkedText, parkOpen, type Target } from "./autotower.ts";
+import { returner } from "./autoreturn.ts";
 import { UNATTENDED } from "./autoops.ts";
 import { autoAnswer, headHost, headTool, type HeadPort } from "./headtools.ts";
-import type { Allows } from "./allows.ts";
 import { runApprover } from "./runapprove.ts";
-import type { Asks } from "./asks.ts";
 import { ageOf, allyTools, briefOf, buildAllyBrief, gatherMains, heldFlag, localTools } from "./towerbrief.ts";
-import { createStanding, type PromptReply, type StandingTimers } from "./standing.ts";
-import { createStow, type StowTimers, viewerGate } from "./towerstow.ts";
-import { createKids, type KidsPort } from "./runkids.ts";
+import { createStanding } from "./standing.ts";
+import { createStow, viewerGate } from "./towerstow.ts";
+import { createKids } from "./runkids.ts";
 import { resolvePi } from "./runchild.ts";
-import { digestOf, headLabel, openCards, type WaitDigest, type WaitList, waitList, waitRows } from "./waitlist.ts";
+import { digestOf, headLabel, openCards, waitList, waitRows } from "./waitlist.ts";
 import { claimGate, proofGate, seatGate, type SeatVerdict } from "./typegate.ts";
 import { forwardOpenedWait, raisedWait } from "./allywait.ts";
 import { workerDoor, workerEndsOf, workerPanes, workerReport } from "./workerwire.ts";
@@ -46,27 +39,26 @@ import { createDeadWatch } from "./deadwatch.ts";
 import { gatherDead, noteMissed, rowLine, sessionsDir } from "../revive.ts";
 import { isOpen, type LinkWaits, readWaits } from "./linkwaits.ts";
 import { createUnitStop, kindOfPane, type MainFact } from "./unitstop.ts";
-import type { UnitStopInput } from "../link/holder.ts";
 import { joinInbox } from "./allyledger.ts";
 import { createRuns, type Runs } from "./runs.ts";
-import type { AllyItem, AllyPort, RunsOptions, ServiceRef, ServiceStatus } from "./runtypes.ts";
+import type { AllyItem, AllyPort, ServiceRef } from "./runtypes.ts";
 import { type ConversationInfo, sessionsRoot } from "./bossconv.ts";
 import { addExpect, clearExpect, lastNote, listRuns, readExpects, readNotes, readTimer } from "./towerrunstore.ts";
-import { runTool, type ServerTools } from "./runtools.ts";
+import { runTool } from "./runtools.ts";
 import { LEDGER_KEY } from "./ledgersweep.ts";
 import { namedOnly, returnFlags, runEvents, unforwardedSlip, unforwardedWait } from "./runevents.ts";
 import { allyReceipts } from "./linkreceipts.ts";
 import { localeOf } from "../locale.ts";
-import { lateNotice, type PressDoor, pressRequest } from "./waitpress.ts";
+import { lateNotice, pressRequest } from "./waitpress.ts";
 import { type Entry, hasWaitOn, markShown, memoryRequest, memorySection, memorySummary, memoryTool, noteMessage, readMemory } from "./towermemory.ts";
-import { openSeen, type Seen } from "./towerseen.ts";
+import { openSeen } from "./towerseen.ts";
 import { readTowerRuns } from "./towerruns.ts";
-import type { CarBook } from "./carbook.ts";
 import { noteTrains } from "./trainnote.ts";
 import { createGate } from "./towergate.ts";
 import { rotatedTo } from "../rotationmarks.ts";
 import { BOOK_KEY, entryLine, markRead, readBook, unreadOf } from "./logbook.ts";
 import { appendEvent, appendQuiet, bindDir, deleteService, HEAD_KEY, headDir, listServices, purgeAll, purgeQueues, putLedger, queueLength, readHeadService, readQueue, readLedger, readService, type ServiceRecord, towerDir, unbindDir, writeService } from "./towerstore.ts";
+export type { Towers, TowerRow, Ensured, TowersOptions } from "./towertypes.ts";
 
 // The tower service without runs (docs/specs/2026-10-26-sb-backend.md, The tower service; build step B4), behind `towerRuns.enabled`. The server stands in for a workspace's tower:
 // it makes the tower tab with a standing pane that sits at its shell prompt, registers the tower identity (`sb-tower-<workspace>`, with a cwd of its own) with pi-intercom, writes
@@ -89,164 +81,6 @@ const FORMER_LABEL = "former tower";
 /** What Herdr reports that ends a tower's tab, or moves the head: any of them makes the service look again. */
 const WATCHED = ["workspace.created", "workspace.closed", "workspace.moved", "workspace.reordered", "pane.closed", "tab.closed"];
 const ORDER_EVENTS = new Set(["workspace_created", "workspace_closed", "workspace_moved", "workspace_reordered"]);
-
-export interface TowersOptions {
-	slot: Slot;
-	cfg: Config;
-	env: NodeJS.ProcessEnv;
-	/** A new client of the broker (the server's `IntercomModule.connect`); each identity has one of its own. */
-	connect: IntercomModule["connect"];
-	log: Log;
-	pid: number;
-	startedAt: number;
-	/** Whether `towerRuns.enabled` is on now: read at each activation and each `ensure`. */
-	enabled(): boolean;
-	/** The live sessions as the server's own connection sees them: how a resident tower of an older build is told. */
-	sessions(): Promise<Session[]>;
-	/** How long a Herdr restart is given to bring the tower tabs back, how often the tokens are written again, and how often a waiting service looks at its resident. */
-	recoverMs?: number;
-	/** How often the minute after a restart looks at the tabs again (2 s); a test shortens it to leave the minute's look out of what it pins. */
-	recoverPollMs?: number;
-	refreshMs?: number;
-	/** How often a controller's opened mains are checked against the roster and the policy (15 s; revoke.ts). */
-	revokeMs?: number;
-	/** How often the role records are swept for dead mains (60 s; deadwatch.ts). */
-	deadMs?: number;
-	republishMs?: number;
-	residentMs?: number;
-	/** How long `ensure` waits for the identity to register before it answers. */
-	registerMs?: number;
-	retryMs?: number[];
-	/** Replaces the runs' seams (timers, starting pi, the settings check, liveness), for tests. */
-	runs?: Partial<RunsOptions>;
-	/** Replaces the headless children's seams (the spawn, pi's path, the kill), for tests. */
-	kidsPort?: Partial<KidsPort>;
-	/** The line typed into a standing pane's shell to start the tower prompt (main.ts builds it from the CLI beside the server); without it the server types nothing and reports no stand-in. */
-	promptCommand?: (workspace: string) => string | undefined;
-	/** Whether this device has no boss at it (main.ts): its stand-ins stay idle whatever cards wait. */
-	unattended?: () => boolean;
-	/** The timers of the standing pane (standing.ts) and of the look that closes it between runs (towerstow.ts), for tests, and `standingWait`: */
-	standing?: Partial<StandingTimers>; stow?: Partial<StowTimers>; standingWait?: /* the clock of a run's wait for the prompt's exit (tests) */ { now: () => number; sleep: (ms: number) => Promise<void> };
-	/** A request to the link holder as a tower identity (main.ts; absent in a world without one). `served`: the server's own request as that identity, as the link service's `request` takes it. */
-	link?: (body: unknown, from: string, served?: boolean) => Promise<unknown>;
-	/** The server's own part of `boss_server` for a run. */
-	server?: ServerTools;
-	/** The link holder's messages for the tower identities, as an ally run takes them (B6; absent in a world without a holder). */
-	ally?: AllyPort;
-	/** The Allows the dialog hub holds, against which an ally run's gated tool call (and a local run's approved `link_request`) is taken. */
-	allows?: Allows;
-	/** The asks the towers made for their mains. */
-	asks?: Asks;
-	/** The car book (carbook.ts): a forward the tower stamps and a train it opens are noted there, for the checks of the server to rest on. */
-	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "restartHint">>;
-	/** Auto mode (automode.ts): the head's `boss_auto` acts through it. Absent on a secondary server. */
-	auto?: Pick<AutoMode, "view" | "decided" | "bossAuto" | "onSwitch">;
-	/** Hands the service to a test as soon as it is built. */
-	expose?: (towers: Towers) => void;
-	/** The wait router (linkwaits.ts): a run's `waitsOn` and `ally_escalate`, and the press of a link card, act through it. */
-	waits?: Pick<LinkWaits, "sent" | "escalate" | "pressed" | "handleOf" | "newId" | "delegateCard">;
-}
-export interface Ensured { id: string; workspace: string; label: string; tab?: string; pane?: string; opened: boolean; resident?: true; live: boolean }
-export interface TowerRow { workspace: string; label: string; id: string; state: "waiting" | "registering" | "live"; queue: number; service?: ServiceStatus }
-/** `returnParked` and `returning`, the end of auto mode for the towers, are autoreturn.ts's (`Returns`). */
-export interface Towers extends Returns {
-	/** Starts the service when the flag is on: converts resident-tower records, adopts every `service.json`, registers the identities, and watches Herdr. Idempotent. */
-	activate(): Promise<void>;
-	/** Whether the runs of the last server are loaded and the identities adopted (true when the tower runs are off: there is nothing to load). */
-	loaded(): boolean;
-	/** Whether the tower runs are being restored after a start (`recoverUntil`), or not loaded yet: Herdr may not list every pane. */
-	recovering(): boolean;
-	/** Gives a workspace its tower (a promotion, `/boss tower`, a handover from a resident tower of this build). */
-	/** `view`: headless runs only (towerRuns.headless): a viewer tab is made when none runs; without it the service has no tab (docs/specs/2026-11-23-f-entry.md §2.2). */
-	viewExisting(workspace: string, holder: string): Promise<string>;
-	ensure(request: { workspace: string; pane?: string; cwd?: string; pid?: number; made?: { pane: string; at: number }; view?: boolean | "attended" }): Promise<Ensured>;
-	/** The boss closed the tower: its tab goes, and the service with it. */
-	close(workspace: string): Promise<{ workspace: string; id: string }>;
-	/** The opener, with the persisted ledger, for the workspace's tower. */
-	openMain(request: { workspace: string; request: string; sender: string; label?: string; role?: string }): Promise<Opened>;
-	/** The `close-main` ask from the workspace's tower identity. */
-	closeMain(request: { workspace: string; query: string }): ReturnType<Control["closeMain"]>;
-	/** The holder's sink for a `unit-stop` that passed its checks (unitstop.ts): decides it from the route table and writes it on the route, which the revoker then carries out. Never rejects. */
-	unitStop(stop: UnitStopInput): Promise<void>;
-	/** The mains ally runs opened that are on record, with the name and pane state the broker and Herdr give them now (the `mains` of a unit-status). */
-	mains(): Promise<MainFact[]>;
-	/** A new Herdr server took over: finds the tower tabs again and writes the tokens. */
-	takeover(): Promise<void>;
-	status(): TowerRow[];
-	stateOf(workspace: string): TowerRow["state"] | undefined; // `waiting` while a resident tower holds the workspace (the page shows that tower, not the service); none when the server stands in for no tower there
-	/** A main was closed from the page: every service drops the `opened` route of that session, except one that carries a stop the box accepted, which the revoker lets go itself with its done line and notice (a close the tower makes drops it itself). Never throws. */
-	forget(session: string): void;
-	owns(id: string): boolean; // the session id is the identity of one of the services: it has no pi and no bridge, so it is ended, not asked to quit
-	/** The wait router's seams (linkwaits.ts): a workspace's tower identity, and a code-written line from it to local sessions. */
-	/** A watch line to a session (watches.ts), on the control channel as the workspace's tower identity: whether the session took it. */
-	watchSend(workspace: string, session: string, text: string, facts: { key: string; state: string; id?: string }): Promise<boolean>;
-	identityOf(workspace: string): string | undefined; post(workspace: string, to: string[], text: string, kind: "link_wait" | "link_wait_state" | "link_notice", extra: Pick<import("../header.ts").Stamp, "wait" | "peer">): Promise<boolean>;
-	/** The runs of the services (runs.ts): claims, the run's requests, the boss's events. */
-	runs: Runs;
-	/** Auto mode (autotower.ts): the open boss waits that are parked, for the watch and the tests. */
-	parked(): ParkedRow[];
-	/** The head tower (head.ts): a service of kind `head` in a workspace of its own, made on first use and kept after; the same machinery as a workspace tower's service. */
-	head: {
-		ensure(): Promise<HeadEnsured>;
-		close(): Promise<{ workspace: string; id: string } | undefined>;
-		status(): TowerRow | undefined;
-		/** The boss's words to the head, from any channel: the head workspace is made when it is missing, and a boss event with `present` wakes a run (or goes into the live one). */
-		event(text: string, requester?: Requester, door?: "pane" | "viewer" | "page"): Promise<{ workspace: string; id: string }>;
-	};
-	/** The tower prompt in a standing pane (standing.ts): its poll, Ctrl+D, and exit. */
-	prompt(cmd: "prompt-poll" | "prompt-leave" | "prompt-gone", workspace: string, pid: number, answering?: boolean, draft?: boolean): Promise<PromptReply | { ok: true }>;
-	/** Messages wait in the link inbox for this tower identity: ally runs are started for them. */
-	allyWaiting(identity: string): void;
-	/** The GUI panel's request on a workspace's memory (`POST tower/<workspace>/memory`, towermemory.ts `memoryRequest`). */
-	/** The boss's request on a tower's memory; a `press` waits for the raiser's notice (waitpress.ts), the rest answer at once. */
-	memory(workspace: string, json: Record<string, unknown>, via?: PressDoor): { status: number; body: Record<string, unknown> } | Promise<{ status: number; body: Record<string, unknown> }>;
-	/** The boss's open waits of every tower and the head, or of one workspace (or `head`): the read behind `boss-waits` (waitlist.ts). Throws for a workspace nobody serves. */
-	waitList(only?: string, own?: string): WaitList;
-	/** The digest of one workspace's own waits that its standing prompt's and its runs' polls carry; undefined when the server stands in for no tower there. */
-	waitDigest(workspace: string): WaitDigest | undefined;
-	/** A tool a run calls (`run-tool`): checked against the token's kind, done as the tower identity. */
-	runTool(request: Record<string, unknown>): Promise<{ text: string; details?: unknown }>;
-	/** A headless run's approval (`run-approve`): the server's own dialog; its yes is the run's Allow for that call. */
-	runApprove(request: Record<string, unknown>): Promise<{ approved: boolean }>;
-	/** The sender's device answered an ally run's `forward` confirm; for a headless run its yes is the Allow of that call. */
-	confirmed(dialogId: string, allow: boolean): boolean;
-	/** While `towerRuns.headless` is on, the workspace tower identities this service registered with no pane, with their workspace and checkout (Straw Link's `NetView.served`); else none. */
-	servedTowers(): { id: string; workspace: string; cwd: string }[];
-	/** The identities leave the broker; tokens and files stay. */
-	stop(opts?: { quitRuns?: boolean }): Promise<void>;
-}
-
-interface Live {
-	record: ServiceRecord;
-	state: TowerRow["state"];
-	client?: IntercomLike;
-	kit?: HeadlessKit;
-	reach?: Reach;
-	control?: Control;
-	open?: (input: OpenRequest) => Promise<Opened>;
-	/** The revive of a dead main of this workspace (opener.ts `revive`), on the same queue as the opens. */
-	revive?: ReturnType<typeof opener>["revive"];
-	/** The opener an ally run opens mains with: its ledger is the ally runs' own (allyroute.ts), so the local brief never lists them. */
-	openAlly?: (input: OpenRequest) => Promise<Opened>;
-	/** The start in flight: the wait for a resident tower, then the registration, then the tokens. */
-	starting?: Promise<void>;
-	registered?: Promise<boolean>;
-	/** The standing pane is being replaced (`renew`). */
-	renewing?: boolean;
-	/**
-	 * The recorded pane is proven to be this service's own seat (typegate.ts `seatGate`). A service the server made or renewed is seated; one adopted from `service.json`, or after a Herdr came back, is not until `prove` says so: nothing is
-	 * typed, marked, or woken in a pane before (a lost session's reused ids can name the boss's own shell, VM pass B7 F10). `epoch` moves whenever the proof is voided, so a proof read before it is not believed after.
-	 * The proof is for one terminal of the pane (`terminal`, typegate.ts `proofGate`): each act asks it of a listing read just before, so a new Herdr that answers before the server's connections are acknowledged again is a stranger's at once.
-	 */
-	seated: boolean;
-	terminal?: string;
-	epoch: number;
-	stopped: boolean;
-	/** The messages taken, for dedupe (towerseen.ts); opened when the first message comes. */
-	seen?: Seen;
-	/** What `request-open` answered for the `link_request`s of local runs that are not yet run or dropped: request id → the lines the holder said the request does. */
-	requests: Map<string, string[]>;
-}
 
 export function createTowers(o: TowersOptions): Towers {
 	const { slot, cfg, log } = o, { run, sleep, now } = cfg;

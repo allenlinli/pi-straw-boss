@@ -3,7 +3,7 @@ import { HEAD_KEY } from "../headkey.ts";
 import type { HerdrRun } from "../herdr.ts";
 import type { RunDialog, TowerView } from "../net.ts";
 import { directLine } from "./entrycmds.ts";
-import type { Towers } from "./towers.ts";
+import type { Towers } from "./towertypes.ts";
 
 /** What the server's own closes need of the service (closer.ts): the tower it runs has no pi to ask, so its Quit tower is the boss closing it. */
 export interface TowerEnd {

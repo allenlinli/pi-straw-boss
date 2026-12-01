@@ -8,7 +8,7 @@ import { raiserRefusal } from "./allywait.ts";
 import type { Asks } from "./asks.ts";
 import { createLinkWaits, isOpen, type LinkWaits, readWaits } from "./linkwaits.ts";
 import type { Slot } from "./record.ts";
-import type { Towers } from "./towers.ts";
+import type { Towers } from "./towertypes.ts";
 import { sendStanding } from "./standingsend.ts";
 import { sendWorker } from "./workersend.ts";
 import { workerSpec } from "../workerslip.ts";

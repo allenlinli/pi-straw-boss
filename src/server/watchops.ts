@@ -10,7 +10,7 @@ import type { Slot } from "./record.ts";
 import type { StallRow } from "./stallwatch.ts";
 import { inTestRun } from "./testguard.ts";
 import { towerPanel } from "./towerpanel.ts";
-import type { Towers } from "./towers.ts";
+import type { Towers } from "./towertypes.ts";
 import { trainyardSeam, type YardDeps } from "./trainyard.ts";
 
 // The server's side of the auto watch (autowatch.ts): the reading of the net it takes its facts from, the head tower it wakes, and its timer. Kept out of main.ts, which carries a line budget.

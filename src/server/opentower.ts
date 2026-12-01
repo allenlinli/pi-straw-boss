@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { type HerdrRun, isHead, isSub, panes, report, result, TOWER_LABEL, workspaces } from "../herdr.ts";
 import { inside, projectProblem } from "../link/routing.ts";
-import type { Ensured } from "./towers.ts";
+import type { Ensured } from "./towertypes.ts";
 
 // Opening a tower for a controller of an unattended device (docs/specs/2026-10-26-sb-backend.md, Unattended devices): the link holder asks for it when a `dispatch` sender's message finds no tower for the team's
 // project. The holder has checked the level and that the device is unattended; this checks the folder again, by real path, and does the Herdr part: it takes a workspace of the project that has no tower yet, or

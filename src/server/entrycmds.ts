@@ -1,5 +1,5 @@
 import { type HerdrRun, isHead, isSub, parentOf, workspaces } from "../herdr.ts";
-import type { Towers } from "./towers.ts";
+import type { Towers } from "./towertypes.ts";
 
 // The boss's entry under headless runs (docs/specs/2026-11-23-f-entry.md, kept to the boss's minimum): `@<workspace>` from the head's viewer or a workspace viewer goes straight to that tower as his words, `/stop`
 // aborts a run's turn, a run's dialog is answered from a viewer, and `prompt-poll` carries the live transcript. All of them are the boss's commands on the control socket: a run token is refused them (rungate.ts,

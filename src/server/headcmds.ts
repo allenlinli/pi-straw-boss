@@ -1,6 +1,6 @@
 import type { Requester } from "../autostate.ts";
 import { HEAD_KEY } from "../headkey.ts";
-import type { Towers } from "./towers.ts";
+import type { Towers } from "./towertypes.ts";
 
 // The control commands behind `/boss head` (docs/specs/2026-11-04-head-tower.md, Reaching it): the same functions the head page's routes reach through the tower panel. They are the boss's: a run's token is refused them (rungate.ts).
 

@@ -13,7 +13,7 @@ import { type AllySeen, type CapDeps, type CapEvent, createCapWatch } from "./ca
 import { stallTarget } from "./stallops.ts";
 import { inTestRun } from "./testguard.ts";
 import { createWorked } from "./worked.ts";
-import type { Towers } from "./towers.ts";
+import type { Towers } from "./towertypes.ts";
 export { workerPointsOf, workersOn } from "./workerwire.ts";
 
 // The server's side of the capacity watch (capwatch.ts): what it reads of this machine (pi-intercom's list, Herdr's panes, the board and capacity files, the load, `capacity.budget`), and whom it tells:

@@ -158,6 +158,18 @@ test("a parked run's cancelled result says parked by the boss and starts no turn
 	assert.deepEqual(sent.slice(1).map((s) => [s.message.content, s.options]), [["Sub-agent was cancelled by the parent", { triggerTurn: true, deliverAs: "steer" }], ["Sub-agent was cancelled by the parent", { triggerTurn: true, deliverAs: "steer" }]], "a run is reworded once, and an unparked cancel is Maestro's");
 });
 
+test("F003: park's last write keeps what a resume did meanwhile, and the report says a child launched during the park is not covered", async () => {
+	const a = childFile(), b = childFile();
+	const m = main();
+	m.w.kids = [{ id: "run-a", name: "alpha", sessionFile: a }];
+	await m.parking.park();
+	m.w.kids = [{ id: "run-b", name: "beta", sessionFile: b }];
+	m.w.answer = () => (m.resumed(a, { id: "run-a2", name: "alpha", sessionPath: a, status: "started" }), { details: { status: "confirmed" } });
+	const r = await m.parking.park();
+	assert.deepEqual(m.parked().map((e) => e.id), ["run-b"], "alpha's resume during the park is kept");
+	assert.match(parkText(r), /A subagent launched while the park ran is not parked\./);
+});
+
 test("F001: a cancel that throws at once (no host in this pi) is not parked: no entry, no mark", async () => {
 	const file = childFile();
 	const m = main();

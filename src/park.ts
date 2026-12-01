@@ -43,7 +43,7 @@ const plural = (n: number) => `${n} subagent${n === 1 ? "" : "s"}`;
 /** The words of a report, for the main's own pane and for `/boss park` typed there. */
 export function parkText(r: ParkReport): string {
 	const head = r.op === "park"
-		? (r.count ? `Parked ${plural(r.count)} of this main: ${list(r.names)}. Their worktrees, checkouts and commits stay; /boss unpark resumes them.` : r.skipped.length || r.failed.length ? "Nothing was parked." : "No subagent of this main runs: nothing to park.")
+		? (r.count ? `Parked ${plural(r.count)} of this main: ${list(r.names)}. Their worktrees, checkouts and commits stay; /boss unpark resumes them. A subagent launched while the park ran is not parked.` : r.skipped.length || r.failed.length ? "Nothing was parked." : "No subagent of this main runs: nothing to park.")
 		: (r.count ? `Asked this main to resume ${plural(r.count)}: ${list(r.names)}. Each leaves the park record as its resume starts.` : r.skipped.length || r.failed.length ? "Nothing was resumed." : "Nothing is parked in this main.");
 	return [head, r.skipped.length ? `Skipped: ${list(r.skipped)}.` : "", r.failed.length ? `${r.op === "park" ? "Not parked" : "Kept parked"}: ${list(r.failed)}.` : ""].filter(Boolean).join(" ");
 }
@@ -85,18 +85,19 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 			return { id: k.id, name: k.name, session: k.sessionFile, ...(cwd ? { cwd } : {}), ...(tree ? { worktree: tree } : {}), ...(k.agent ? { agent: k.agent } : {}), ...(item ? { item } : {}), ...(k.interactive ? { autoExit: false as const } : {}), at };
 		}));
 		const sessions = new Set(made.map((e) => e.session));
-		let entries = [...read(session).filter((e) => !sessions.has(e.session)), ...made];
-		write(entries, session); // the record first: a park cut off after this still knows what to resume
+		write([...read(session).filter((e) => !sessions.has(e.session)), ...made], session); // the record first: a park cut off after this still knows what to resume
 		markParked(made.map((e) => e.id));
 		const results = await Promise.all(made.map(async (e) => ({ e, r: await Promise.resolve().then(() => cancel(e.id)).catch((error: unknown): CancelResult => ({ details: { error: error instanceof Error ? error.message : String(error) } })) })));
+		const finished = new Set<string>(), dropped = new Set<string>(), mine = (x: Parked, ids: Set<string>) => ids.has(x.id) && sessions.has(x.session);
 		for (const { e, r } of results) {
 			const status = r.details?.status;
 			if (status === "confirmed" || status === "requested") (report.count++, report.names.push(e.name));
-			else if (status === "already-terminal") (unmarkParked(e.id), report.skipped.push(`${e.name} (it had already finished)`), (entries = entries.map((x) => (x === e ? { ...x, finished: true as const } : x))));
+			else if (status === "already-terminal") (unmarkParked(e.id), report.skipped.push(`${e.name} (it had already finished)`), finished.add(e.id));
 			else if (status === "unconfirmed") report.failed.push(`${e.name} (its exit is not confirmed yet: ${r.details?.error ?? "no reason"}; it stays in the record and settles as parked by itself)`);
-			else (unmarkParked(e.id), report.failed.push(`${e.name} (${r.details?.error ?? "the cancel did not answer"})`), (entries = entries.filter((x) => x !== e)));
+			else (unmarkParked(e.id), report.failed.push(`${e.name} (${r.details?.error ?? "the cancel did not answer"})`), dropped.add(e.id));
 		}
-		write(entries, session);
+		// Read again: a resume may have taken an entry out meanwhile (the tool_result below); only this park's own changes are applied.
+		write(read(session).filter((x) => !mine(x, dropped)).map((x) => (mine(x, finished) ? { ...x, finished: true as const } : x)), session);
 		return report;
 	});
 

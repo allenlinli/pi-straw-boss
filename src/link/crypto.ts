@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, hkdfSync, randomBytes, sign, timingSafeEqual, verify, type KeyObject } from "node:crypto";
 import { dec, enc, exact, int, str } from "./canon.ts";
-import { idOk } from "./device.ts";
+export const idOk = (id: unknown): id is string => typeof id === "string" && /^[a-z2-7]{25}[aeimquy4]$/.test(id);
 
 // The primitives of Straw Link (docs/specs/2026-10-25-straw-link.md, Cryptography), Node's built-in crypto only. Every function that
 // needs a nonce or an ephemeral key takes it as an optional argument, so the test vectors can fix it; without one it is random.

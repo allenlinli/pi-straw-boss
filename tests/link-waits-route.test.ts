@@ -453,3 +453,16 @@ test("D13: a notice for the standing main is information only: a wake with no pe
 	await none.router.tick();
 	assert.deepEqual([cards().length, none.posts.length, none.sends.length], [0, 0, 0]);
 });
+
+test("B8: the refusal of a link wait's answer names the leg that failed, with its facts, and the server logs which", async () => {
+	const facts: Record<string, unknown>[] = [];
+	const net = { sessions: [{ id: "s-member", name: "helper", herdrLocation: { paneId: "p1" } }, { id: "s-loose", name: "loose", herdrLocation: { paneId: "p2" } }], ps: [{ pane_id: "p1", workspace_id: "w15X", tokens: { sb_role: "member" } }, { pane_id: "p2", tokens: { sb_role: "main" } }] };
+	const router = createLinkWaits({
+		slot, now: () => Date.parse("2026-11-21T10:00:00Z"), log: (event: string, f: Record<string, unknown>) => void (event === "link-wait-act-refused" && facts.push(f)), locale: () => "en",
+		net: async () => net as never, post: async () => true, send: async () => ({ ok: true }), caps: () => ["tower.wait"], deviceId: () => MAC, selfLabel: () => "mac", workspaces: () => ["w15X"],
+	});
+	await assert.rejects(router.act("s-gone", "L1", "done", "x"), /Only a main of this computer answers a link wait: session s-gone is not in this sb server's session list \(2 sessions listed\)/);
+	await assert.rejects(router.act("s-member", "L1", "done", "x"), /Only a main of this computer answers a link wait: the pane p1 of session s-member has sb_role=member, not main/);
+	await assert.rejects(router.act("s-loose", "L1", "done", "x"), /Only a main of this computer answers a link wait: the pane p2 of session s-loose has no workspace_id/);
+	assert.deepEqual(facts.map((f) => f.leg), ["not-listed", "role", "no-workspace"]);
+});

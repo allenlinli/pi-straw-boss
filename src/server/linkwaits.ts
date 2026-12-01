@@ -656,7 +656,11 @@ export function createLinkWaits(d: WaitsDeps) {
 		act: (from: string, id: string, state: unknown, message?: string): Promise<string> => serial(async () => {
 			if (state !== "taken" && state !== "note" && state !== "done" && state !== "declined" && state !== "escalated") throw new Error("linkWait.state is taken, note, done, declined, or escalated");
 			const net = await d.net(), me = net.sessions.find((s) => s.id === from), pane = me && net.ps.find((p) => p.pane_id === me.herdrLocation?.paneId);
-			if (!me || pane?.tokens?.sb_role !== "main" || !pane.workspace_id) throw new Error("Only a main of this computer answers a link wait");
+			// B8: each leg of the refusal with its facts, and logged, so the next one names its cause (a session the server's list lacks, a pane whose token is not main yet, a pane with no workspace).
+			const refuse = (leg: string, why: string, f: Record<string, string | number> = {}) => (d.log("link-wait-act-refused", { leg, session: from, ...f }), new Error(`Only a main of this computer answers a link wait: ${why}`));
+			if (!me) throw refuse("not-listed", `session ${from} is not in this sb server's session list (${net.sessions.length} sessions listed); /reload this pi if it is a main`, { listed: net.sessions.length });
+			if (pane?.tokens?.sb_role !== "main") throw refuse("role", pane ? `the pane ${pane.pane_id} of session ${from} has sb_role=${String(pane.tokens?.sb_role ?? "none")}, not main` : `Herdr lists no pane ${me.herdrLocation?.paneId ?? "(none)"} for session ${from}`, { pane: pane?.pane_id ?? me.herdrLocation?.paneId ?? "", role: String(pane?.tokens?.sb_role ?? "none") });
+			if (!pane.workspace_id) throw refuse("no-workspace", `the pane ${pane.pane_id} of session ${from} has no workspace_id`, { pane: pane.pane_id });
 			const ws = pane.workspace_id, n = /^L(\d{1,6})$/.exec(id)?.[1];
 			const w = n ? readWaits(d.slot, ws).entries.find((e) => e.n === Number(n) && e.dir === "in") : undefined;
 			if (!w) throw new Error(`No link wait ${id.slice(0, 12)} waits on this workspace: board_read {only:"waits"} lists them`);

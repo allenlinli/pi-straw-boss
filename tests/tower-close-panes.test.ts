@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { CONTROL, remoteCloseTarget } from "../src/closemain.ts";
+import { ENTRY } from "../src/state.ts";
 import { createDeadPanes } from "../src/deadpane.ts";
 import { createRemoteTurns } from "../src/link/hooks.ts";
 import { MESSAGE_TYPE } from "../src/link/turn.ts";
@@ -96,6 +97,48 @@ test("a live main the boss opened that has not handed over, and a standing main 
 	await assert.rejects(towerA.tool("boss_close_main", { main: "main-1" }), /box watch was not opened by a tower \(the boss opened it\), so only the boss closes it/);
 	assert.equal(closeAsks(), 0);
 	assert.equal(m.stopped, false);
+});
+
+// --- case 4: a main that sent its wrap milestone (A1, boss 2026-12-02 「允許值守直接控制，並簡化溝通」, 「已經收掉的就關了吧」) ---------------------------------------
+
+/** Beta's main `b1` the boss opened, which sent its wrap milestone (the `wrapped` entry boss_wrap writes once the tower took it) but is still open. */
+async function wrappedTown(wrapped = true) {
+	const t = await town();
+	world.herdr.addTab("wB:t2", "done");
+	const b2 = world.agent({ id: "b2", name: "done-main", pane: "wB:p2", tab: "wB:t2", entries: wrapped ? [{ customType: ENTRY, data: { wrapped: Date.now() } }] : [] });
+	b2.file = join(mkdtempSync(join(tmpdir(), "psb-close-w-")), "2026-12-02T00-00-00-000Z_b2.jsonl");
+	await b2.start();
+	await b2.promote();
+	world.herdr.pane("wB:p2").agent_status = "idle";
+	await world.quiet();
+	return { ...t, b2 };
+}
+
+test("A1: the workspace's tower closes a main the boss opened once it sent its wrap milestone; without the mark it is still refused", async () => {
+	const { towerB, b2 } = await wrappedTown();
+	const result = await towerB.tool("boss_close_main", { main: "b2" });
+	await until(() => b2.stopped, "the wrapped main quit");
+	assert.match(textOf(result), /quit|shutting down/);
+	await world.stopAll();
+	world = new World();
+	const bare = await wrappedTown(false);
+	await assert.rejects(bare.towerB.tool("boss_close_main", { main: "b2" }), /was not opened by a tower \(the boss opened it\), so only the boss closes it/);
+	assert.equal(bare.b2.stopped, false);
+});
+
+test("A1: the device's standing main closes a wrapped main of any workspace with boss_close_wrapped; a main without the mark, or a caller that is no standing main, is refused", async () => {
+	const { m, b2, towerB } = await wrappedTown();
+	assert.ok(!towerB.tools.has("boss_close_wrapped"), "a tower closes with boss_close_main");
+	const result = await m.tool("boss_close_wrapped", { main: "b2" });
+	await until(() => b2.stopped, "the wrapped main quit");
+	assert.match(textOf(result), /quit|shutting down/);
+	await world.stopAll();
+	world = new World();
+	const bare = await wrappedTown(false);
+	await assert.rejects(bare.m.tool("boss_close_wrapped", { main: "b2" }), /done-main will not close: it has sent no wrap milestone/);
+	assert.equal(bare.b2.stopped, false);
+	await bare.m.tool("boss_duty", { duty: "coordinator", reason: "back to plain work" });
+	await assert.rejects(bare.m.tool("boss_close_wrapped", { main: "b2" }), /Only the device's standing main/);
 });
 
 // --- case 5: the tower hears of the handover ------------------------------------------------------------------------------------------------------------

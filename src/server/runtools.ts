@@ -353,6 +353,7 @@ async function scopedList(host: ToolHost): Promise<ToolResult> {
 }
 async function scopedBoards(host: ToolHost, args: Record<string, unknown>): Promise<ToolResult> {
 	const scope = args.scope === "local" || args.scope === "remote" ? args.scope : "all", device = opt(args, "device"), team = host.who.team ?? "";
+	const waitsOnly = waitArgs(args);
 	const link = {
 		remoteScope: () => ({ teams: [team], project: host.project, shareTickets: host.shareTickets === true }),
 		async boards(o: { teams?: readonly string[]; device?: string } = {}): Promise<AllyBoard[] | undefined> {
@@ -364,8 +365,11 @@ async function scopedBoards(host: ToolHost, args: Record<string, unknown>): Prom
 			return answer.boards as AllyBoard[];
 		},
 	};
-	return json({ ...(await readBoard({ dir: host.boardDir, now: host.now(), net: await host.reach.read(), link, scope, ...(device !== undefined ? { device } : {}), waits: waitsOf(host, [team]) })), towers: await host.reach.status({ project: host.project }) });
+	const board = await readBoard({ dir: host.boardDir, now: host.now(), net: await host.reach.read(), link, scope, ...(device !== undefined ? { device } : {}), ...waitsOnly, waits: waitsOf(host, [team]) });
+	return json(waitsOnly.only || waitsOnly.wait !== undefined ? board : { ...board, towers: await host.reach.status({ project: host.project }) });
 }
+/** board_read's `only` and `wait` (B5) as readBoard takes them. */
+const waitArgs = (args: Record<string, unknown>): { only?: "waits"; wait?: string } => ({ ...(args.only === "waits" ? { only: "waits" as const } : {}), ...(typeof args.wait === "string" ? { wait: args.wait } : {}) });
 /** The `waits` section of a run's `board_read`: its workspace's link waits, or for an ally run its sender's team's. */
 const waitsOf = (host: ToolHost, teams?: string[]) => () => host.link({ op: "waits-read", ...(teams ? { teams } : {}) }).then((a) => (a.ok ? (a.waits as unknown[]) : undefined), () => undefined);
 
@@ -598,6 +602,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 		}
 		case "board_read": {
 			const scope = args.scope === "local" || args.scope === "remote" ? args.scope : "all", device = opt(args, "device");
+			const waitsOnly = waitArgs(args);
 			const link = {
 				remoteScope: () => undefined,
 				async boards(o: { teams?: readonly string[]; device?: string } = {}): Promise<AllyBoard[] | undefined> {
@@ -609,7 +614,8 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 					return answer.boards as AllyBoard[];
 				},
 			};
-			return json({ ...(await readBoard({ dir: host.boardDir, now: host.now(), net: await reach.read(), link, scope, workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) })), towers: await reach.status() });
+			const board = await readBoard({ dir: host.boardDir, now: host.now(), net: await reach.read(), link, scope, workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), ...waitsOnly, waits: waitsOf(host) });
+			return json(waitsOnly.only || waitsOnly.wait !== undefined ? board : { ...board, towers: await reach.status() });
 		}
 		case "call_tower": {
 			// A route call (docs/specs/2026-11-30-topic-mains.md) carries its repository in the header: the proxy keeps `route` and checks it as the pi tool does (link/waitcall.ts routeMode); it is a flag of the delivery id.

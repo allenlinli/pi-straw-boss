@@ -18,6 +18,7 @@ export { STOPPED };
 import { towerRunsEnabled } from "./server/towerruns.ts";
 import { serverCli, VERSION } from "./server/version.ts";
 import { ensureTower } from "./towertab.ts";
+import { listRetrying } from "./pane-warnings.ts";
 import { trustDir } from "./trust/files.ts";
 import { holdsTopic, readTopic, topicLine, topicsDir } from "./topic.ts";
 
@@ -94,7 +95,8 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 	 * The tower of this workspace, or of another by id or label. A missing tower is opened only in this workspace: by /boss tower, by a main, or by the guard's rule. With
 	 * `towerRuns.enabled` the sb server makes it (it starts no pi); `boss` is the boss's own command, which may start a server that was stopped on purpose.
 	 */
-	const openTower = async (query?: string, create = s.isMain, boss = false, view = false) => {
+	/** `retry` (B7, RV-F002): call_tower's own lookup reads the session list again on a timeout or a reconnect; every other caller (the server's gate and runs) reads it once. */
+	const openTower = async (query?: string, create = s.isMain, boss = false, view = false, retry = false) => {
 		const all = await workspaces(run);
 		const found = all.filter((w) => (query ? w.workspace_id === query || w.label === query : w.workspace_id === s.at.workspaceId));
 		if (found.length !== 1) {
@@ -105,7 +107,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		const target = isSub(asked) ? parentOf(all, asked) : asked;
 		if (!target) throw new Error(`${asked.label} is a sub workspace with no open parent workspace, so it has no tower; open the parent workspace first`);
 		if (s.isTower && target.workspace_id === s.at.workspaceId) throw new Error("This session is the tower of that workspace");
-		const live = async (id: string) => (await s.c.listSessions()).some((x) => x.id === id);
+		const live = async (id: string) => (await (retry ? listRetrying(s.c, sleep) : s.c.listSessions())).some((x) => x.id === id);
 		const held = target.tokens?.tower;
 		if (!create || target.workspace_id !== s.at.workspaceId) {
 			if (held && (await live(held))) return { target, routed: target !== asked ? asked : undefined, id: held, opened: false };
@@ -160,8 +162,8 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		};
 	};
 	/** One reading of the net: the live sessions, every pane, every workspace. */
-	const read = async () => {
-		const [sessions, ps, all] = await Promise.all([s.c.listSessions(), panes(run), workspaces(run)]);
+	const read = async (retry = false) => {
+		const [sessions, ps, all] = await Promise.all([retry ? listRetrying(s.c, sleep) : s.c.listSessions(), panes(run), workspaces(run)]);
 		return { sessions, ps, all };
 	};
 	type Net = Awaited<ReturnType<typeof read>>;
@@ -183,8 +185,8 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		return Promise.all(targets.map(async (x) => ({ id: x.id, name: nameOf(x), ...(await send(x.id, line, true, confirm)) })));
 	};
 	/** One session by id, with a header. The result is intercom's. */
-	const post = async (to: string, message: string, kind: Kind, scope: string, reply: boolean, origin?: string, why?: Why, extra: Pick<Stamp, "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork"> = {}, confirm = false): Promise<SendResult> => {
-		const net = await read();
+	const post = async (to: string, message: string, kind: Kind, scope: string, reply: boolean, origin?: string, why?: Why, extra: Pick<Stamp, "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork"> = {}, confirm = false, retry = false): Promise<SendResult> => {
+		const net = await read(retry);
 		const [result] = await deliver([net.sessions.find((x) => x.id === to) ?? { id: to }], message, kind, scope, reply, net, origin, why, extra, confirm);
 		return result!;
 	};
@@ -194,8 +196,8 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 	const callTower = async (message: string, workspace: string | undefined, reply = true, why?: string, extra: Pick<Stamp, "waitsOn" | "wait" | "dlv" | "route" | "fork"> = {}) => {
 		if (why !== undefined && !(WHYS as readonly string[]).includes(why)) throw new Error(`why is ${WHYS.join(", ")}, not ${JSON.stringify(why)}`);
 		const reason: Why = (why as Why | undefined) ?? "unspecified";
-		const tower = await openTower(workspace);
-		const result = await post(tower.id, message, "call_tower", "tower", reply, undefined, reason, extra);
+		const tower = await openTower(workspace, undefined, undefined, undefined, true);
+		const result = await post(tower.id, message, "call_tower", "tower", reply, undefined, reason, extra, false, true);
 		if (result.status !== "sent") throw new Error(`The tower of ${tower.target.label} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 		noteLedger(guiDir, { kind: "call_tower", id: result.requestId?.replace(/~r\d+$/, "") ?? tower.id, session: me(), workspace: s.at?.workspaceId, why: reason }, cfg.now(), (text) => tell(text, "warning"));
 		const via = tower.routed ? ` (${tower.routed.label} is a sub workspace)` : "";

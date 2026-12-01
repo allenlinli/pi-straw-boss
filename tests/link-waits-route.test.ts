@@ -424,7 +424,7 @@ test("D13: a question for the standing main: a wake that says it asks you with n
 	const w = world({ mains: [{ id: "s-gma", name: "GMA" }, { id: "s-work", name: "work-on", standing: true }] });
 	assert.equal(await w.router.take(item({ kind: "question", owner: "GMA", what: "merge !13 before the train?" }), "w15X"), true);
 	assert.deepEqual(w.posts.map((p) => [p.to, p.kind, p.wait]), [[["s-work"], "link_wait", "L1"]], "the standing main, not the main the owner names");
-	assert.match(w.posts[0]!.text, /waydosoft asks you, a standing main of this workspace, a question \(L1\)\. Read it with board_read \(section waits\)/);
+	assert.match(w.posts[0]!.text, /waydosoft asks you, a standing main of this workspace, a question \(L1\)\. Read it with board_read \{only:"waits", wait:"L1"\}/);
 	assert.doesNotMatch(w.posts[0]!.text, /merge|please|!13|train/, "no word of the teammate's (D1)");
 	assert.deepEqual(w.router.view({ workspaces: ["w15X"] }).map((r) => [r.id, r.kind, r.owner, r.text, r.state, r.toldTo]), [["L1", "question", "", SECRET_TEXT, "told", ["work-on"]]]);
 	assert.match(await w.router.act("s-work", "L1", "done", "Yes, merge it; the train waits."), /L1 is done\. Your message leaves this computer as written/);
@@ -452,4 +452,17 @@ test("D13: a notice for the standing main is information only: a wake with no pe
 	none.t += 2 * CLAIM_MS;
 	await none.router.tick();
 	assert.deepEqual([cards().length, none.posts.length, none.sends.length], [0, 0, 0]);
+});
+
+test("B8: the refusal of a link wait's answer names the leg that failed, with its facts, and the server logs which", async () => {
+	const facts: Record<string, unknown>[] = [];
+	const net = { sessions: [{ id: "s-member", name: "helper", herdrLocation: { paneId: "p1" } }, { id: "s-loose", name: "loose", herdrLocation: { paneId: "p2" } }], ps: [{ pane_id: "p1", workspace_id: "w15X", tokens: { sb_role: "member" } }, { pane_id: "p2", tokens: { sb_role: "main" } }] };
+	const router = createLinkWaits({
+		slot, now: () => Date.parse("2026-11-21T10:00:00Z"), log: (event: string, f: Record<string, unknown>) => void (event === "link-wait-act-refused" && facts.push(f)), locale: () => "en",
+		net: async () => net as never, post: async () => true, send: async () => ({ ok: true }), caps: () => ["tower.wait"], deviceId: () => MAC, selfLabel: () => "mac", workspaces: () => ["w15X"],
+	});
+	await assert.rejects(router.act("s-gone", "L1", "done", "x"), /Only a main of this computer answers a link wait: session s-gone is not in this sb server's session list \(2 sessions listed\)/);
+	await assert.rejects(router.act("s-member", "L1", "done", "x"), /Only a main of this computer answers a link wait: the pane p1 of session s-member has sb_role=member, not main/);
+	await assert.rejects(router.act("s-loose", "L1", "done", "x"), /Only a main of this computer answers a link wait: the pane p2 of session s-loose has no workspace_id/);
+	assert.deepEqual(facts.map((f) => f.leg), ["not-listed", "role", "no-workspace"]);
 });

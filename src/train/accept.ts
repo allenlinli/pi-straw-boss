@@ -152,11 +152,13 @@ const WHERE = new RegExp([
 	"部署[之後后]|上線[之後后]|合併[之後后]|合并[之后]|落地後|火車|火车|上車|上车|到站",
 ].join("|"), "u");
 
-/** Whether free text asks the train to accept a car: an acceptance word (`acceptanceToken`) together with the train or a stage after loading (`after deploy`, `once deployed`, `on the train`, 部署後, 火車). Returns the word it asked for. A target named `uat-env` or a light check that ran e2e asks nothing; `fixed e2e flake; merge after deploy freeze` is refused, and the rewrite is the price of a rule no model text can step around (§18). */
-export function asksTrain(value: string): string | undefined {
-	const what = acceptanceToken(value);
-	return what !== undefined && WHERE.test(spokenText(value)) ? what : undefined;
+/** Whether free text asks the train to accept a car: an acceptance word (`acceptanceToken`) together with the train or a stage after loading (`after deploy`, `once deployed`, `on the train`, 部署後, 火車). Returns the word it asked for and the stage phrase it matched (B9: the refusal quotes both). A target named `uat-env` or a light check that ran e2e asks nothing; `fixed e2e flake; merge after deploy freeze` is refused, and the rewrite is the price of a rule no model text can step around (§18). */
+export function asksTrain(value: string): { word: string; phrase: string } | undefined {
+	const word = acceptanceToken(value), phrase = word === undefined ? undefined : WHERE.exec(spokenText(value))?.[0];
+	return word !== undefined && phrase !== undefined ? { word, phrase } : undefined;
 }
+/** Where a refusal of `asksTrain` points: the place, the word and the phrase as matched. */
+const matched = (where: string, a: { word: string; phrase: string }) => `${where}, matched ${JSON.stringify(a.word)} with ${JSON.stringify(a.phrase)}`;
 
 /** Slip keys whose value is read by its own rule and not as free text: the commit and id fields, `departs` and `accept` (parsed to a closed grammar and a `.json` name), and `uat` (always refused). */
 const NOT_SCANNED = new Set(["head", "tested-on", "coordinator", "departs", "accept", "uat"]);
@@ -194,8 +196,8 @@ export function checkSlip(slip: string, { appAccept }: SlipOptions): string[] {
 		if (!parsed.ok) out.push(parsed.refusal);
 	}
 	for (const { key, value, line } of entries) {
-		const what = NOT_SCANNED.has(key) ? undefined : asksTrain(value);
-		if (what !== undefined) out.push(acceptanceWord({ car, what, where: key === "" ? `slip line ${line}` : `slip field ${key}` }));
+		const asked = NOT_SCANNED.has(key) ? undefined : asksTrain(value);
+		if (asked !== undefined) out.push(acceptanceWord({ car, what: asked.word, where: matched(key === "" ? `slip line ${line}` : `slip field ${key}`, asked) }));
 	}
 	return out;
 }
@@ -227,7 +229,7 @@ function entryRefusals(entry: unknown, n: number, car: string, ref: string | und
 	else if (result !== "passed" && result !== "accepted") out.push(`${at} result must be passed or accepted (got ${JSON.stringify(result)})`);
 	for (const key of ["what", "label", "nod"]) {
 		const asked = typeof entry[key] === "string" ? asksTrain(entry[key] as string) : undefined;
-		if (asked !== undefined) out.push(acceptanceWord({ car, what: asked, where: `evidence entry ${n}: ${key}` }));
+		if (asked !== undefined) out.push(acceptanceWord({ car, what: asked.word, where: matched(`evidence entry ${n}: ${key}`, asked) }));
 	}
 	const on = isObject(entry.on) ? entry.on : undefined;
 	for (const key of Object.keys(on ?? {})) if (present(on![key]) && !ON_FIELDS.includes(key)) out.push(`${at} on.${key} is not a field`);

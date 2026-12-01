@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { isMainKind, type MainKind } from "./duty.ts";
 import { TOWER_LABEL } from "./herdr.ts";
-import type { Kit } from "./state.ts";
+import { ENTRY, type Kit } from "./state.ts";
 import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
 
 // What a Herdr restore cannot keep. After `herdr server stop` and a new server, Herdr resumes each pi pane into its session file, but a role lives in
@@ -28,7 +28,7 @@ import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./t
  * pi turned into a quit. A crash, a kill -9, and a pane or tab Herdr closed leave no mark: pi never runs its shutdown then (§1, P0). The mark says nothing to `held`: a Herdr restore brings the session back whatever it says, and the next record a start writes has none.
  */
 export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" }
-export interface RoleRecord { role: "tower" | "main" | "train"; pane: string; tab: string; workspace: string; terminal?: string; file?: string; openedBy?: string; /** A train's project and code (docs/specs/2026-11-07-train-workers.md §3.3). */ train?: TrainId; /** A main's kind, for a restore before its first message, when pi has written no entry yet (docs/specs/2026-11-09-agent-kinds.md §6). */ duty?: MainKind; at: number; ended?: Ended; /** A main that opened its successor with boss_handover, once that successor took the handoff (RVR-F004): never raised as dead or revived, however it ends. */ handedOver?: HandedOver }
+export interface RoleRecord { role: "tower" | "main" | "train"; pane: string; tab: string; workspace: string; terminal?: string; file?: string; openedBy?: string; /** A train's project and code (docs/specs/2026-11-07-train-workers.md §3.3). */ train?: TrainId; /** A main's kind, for a restore before its first message, when pi has written no entry yet (docs/specs/2026-11-09-agent-kinds.md §6). */ duty?: MainKind; at: number; ended?: Ended; /** A main that opened its successor with boss_handover, once that successor took the handoff (RVR-F004): never raised as dead or revived, however it ends. */ handedOver?: HandedOver; /** When the main sent its wrap milestone (wrapup.ts): its workspace's tower, or the device's standing main, may close it whoever opened it (closemain.ts). */ wrapped?: number }
 /** The successor a main handed its work to: when, its session id, and the tab and pane it was opened in (the tower's refusal names the tab). */
 export interface HandedOver { at: number; to: string; tab?: string; pane?: string; /** A rotation in the same pane (boss_rotate, rotate.ts): a wait card's notice follows it (rotationmarks.ts). */ rotated?: true }
 /** Where a session runs now: the pane, tab, and workspace of the record must all be these. `tabLabel` is the label Herdr lists for the tab now, the proof of a tower's or a train's tab; left out, neither role is given back. */
@@ -53,6 +53,7 @@ export function loadRecord(record: string, problem?: (why: string) => void): Rol
 		if (r.duty !== undefined && !isMainKind(r.duty)) delete r.duty; // a kind that is none says nothing; the role still stands
 		if (r.ended !== undefined && !(typeof r.ended === "object" && r.ended !== null && typeof r.ended.at === "number" && ENDED.has(r.ended.reason))) delete r.ended; // a mark that cannot be read says the session did not end cleanly
 		if (r.handedOver !== undefined && !(typeof r.handedOver === "object" && r.handedOver !== null && typeof r.handedOver.at === "number" && typeof r.handedOver.to === "string" && [r.handedOver.tab, r.handedOver.pane].every((v) => v === undefined || typeof v === "string"))) delete r.handedOver;
+		if (r.wrapped !== undefined && typeof r.wrapped !== "number") delete r.wrapped;
 		if (r.role === TRAIN && !(r.train && trainFromToken(trainToken(r.train as TrainId)))) return undefined; // a train record names its project and code, or proves nothing
 		return (r.role === "tower" || r.role === "main" || r.role === TRAIN) && typeof r.pane === "string" && typeof r.tab === "string" && typeof r.workspace === "string" && (r.terminal === undefined || typeof r.terminal === "string") && (r.file === undefined || typeof r.file === "string") && (r.openedBy === undefined || typeof r.openedBy === "string") ? (r as RoleRecord) : undefined;
 	} catch {
@@ -69,6 +70,15 @@ function patchRecord(stateDir: string, file: string, patch: Partial<RoleRecord>)
 }
 /** RVR-F004: the main of `file` handed its work over (tools.ts `boss_handover`); the records it writes later keep the mark from its session's `successor` entry. */
 export const markHandedOver = (stateDir: string, file: string, h: HandedOver): void => patchRecord(stateDir, file, { handedOver: h });
+/** The main of `file` sent its wrap milestone (wrapup.ts); the records it writes later keep the mark from its session's `wrapped` entry. */
+export const markWrapped = (stateDir: string, file: string, at: number | undefined): void => patchRecord(stateDir, file, { wrapped: at });
+/** RV-F001: the main is no longer done (new input after its wrap, a close of its own that failed, a start that is not the same pi in its pane): the mark goes from its entries, its state and its record. */
+export function dropWrapped(k: { pi: { appendEntry(type: string, data: unknown): void }; s: { saved: { wrapped?: number | null }; file?: string }; guiDir: string }): void {
+	if (!k.s.saved.wrapped) return;
+	k.s.saved.wrapped = null;
+	k.pi.appendEntry(ENTRY, { wrapped: null });
+	if (k.s.file) try { markWrapped(k.guiDir, k.s.file, undefined); } catch { /* the next record this session writes leaves it out */ }
+}
 /** Every record of the state folder that names its session file, with the path it was read from. */
 export function readRecords(stateDir: string): { path: string; record: RoleRecord & { file: string } }[] {
 	let names: string[] = [];
@@ -155,7 +165,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 				try {
 					mkdirSync(dir, { recursive: true, mode: 0o700 });
 					const file = path(s.file), temp = `${file}.${process.pid}.tmp`, at = cfg.now();
-					writeFileSync(temp, JSON.stringify({ role, pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.at.terminalId ? { terminal: s.at.terminalId } : {}), file: s.file, ...(openedBy ? { openedBy } : {}), ...(role === TRAIN && s.train ? { train: s.train } : {}), ...(role === "main" && isMainKind(s.duty) ? { duty: s.duty } : {}), ...(role === "main" && s.saved.successor?.main ? { handedOver: { at: s.saved.successor.at, to: s.saved.successor.main, tab: s.saved.successor.tab, pane: s.saved.successor.pane } } : {}), at } satisfies RoleRecord), { mode: 0o600 });
+					writeFileSync(temp, JSON.stringify({ role, pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.at.terminalId ? { terminal: s.at.terminalId } : {}), file: s.file, ...(openedBy ? { openedBy } : {}), ...(role === TRAIN && s.train ? { train: s.train } : {}), ...(role === "main" && isMainKind(s.duty) ? { duty: s.duty } : {}), ...(role === "main" && s.saved.successor?.main ? { handedOver: { at: s.saved.successor.at, to: s.saved.successor.main, tab: s.saved.successor.tab, pane: s.saved.successor.pane } } : {}), ...(role === "main" && s.saved.wrapped ? { wrapped: s.saved.wrapped } : {}), at } satisfies RoleRecord), { mode: 0o600 });
 					renameSync(temp, file);
 				} catch (error) {
 					return void tell(`Straw Boss: could not record this session's role, so a Herdr restore will not bring it back: ${(error as Error).message}`, "warning");

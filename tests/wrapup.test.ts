@@ -351,6 +351,24 @@ for (const during of [false, true]) test(`auto approves wrap ${during ? "during 
 	await until(() => a.stopped, "session closed");
 });
 
+test("A1: on an unattended device boss_wrap approves without a dialog (no boss sits at it); an open todo still refuses", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const unattended = { read: () => JSON.stringify({ unattended: true }), stat: () => ({ uid: 0, symlink: false }), writable: () => false };
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ui: true, deps: { link: { policy: unattended } } });
+	await a.start();
+	await a.promote();
+	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, subject: "open", status: "pending" }] } });
+	await assert.rejects(a.tool("boss_wrap", { summary: "Done." }), /Not ready to wrap up: open todos #1/);
+	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, subject: "open", status: "completed" }] } });
+	let done: Awaited<ReturnType<typeof a.tool>> | undefined;
+	void a.tool("boss_wrap", { summary: "Done." }).then((r) => (done = r));
+	await until(() => done !== undefined || a.dialogs.length > 0, "wrapped or asked");
+	assert.equal(a.dialogs.length, 0, "no dialog on an unattended device");
+	assert.match(textOf(done!), /Wrapped up/);
+	assert.ok(world.broker.delivered.some((d) => d.to === "tower-wA" && d.message.includes("the unattended device approving: Done.")));
+	await until(() => a.stopped, "session closed");
+});
+
 test("boss_wrap closes only its own pane: a sibling pane and the tab stay (boss 2026-11-27: Herdr closes a tab its last pane leaves)", async () => {
 	const tower = world.tower("tower-wA", "wA:t9", "wA:p9");
 	await tower.start();

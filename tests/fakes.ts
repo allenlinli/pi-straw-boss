@@ -392,6 +392,10 @@ export class FakeBroker {
 	states = new Map<string, { revision: number; payload: unknown }>();
 	delivered: { from: string; to: string; message: string; tokens: string }[] = [];
 	failing = new Set<string>();
+	/** The next listSessions() calls of any session throw these messages, one each, as pi-intercom's channel does while it reconnects or the broker is slow (B7). */
+	listErrors: string[] = [];
+	/** How many listSessions() calls reached the broker. */
+	lists = 0;
 	supported = true;
 	connected = true;
 	registrations: { id: string; namespace: string; ownerEligible: boolean }[] = [];
@@ -435,7 +439,12 @@ export class FakeBroker {
 				this.states.set(ns, state);
 				this.capable(ns).forEach((id) => this.deliver(id, ns, { type: "state", state }));
 			},
-			listSessions: async () => [...this.sessions.values()].map((s) => this.info(s)),
+			listSessions: async () => {
+				this.lists++;
+				const error = this.listErrors.shift();
+				if (error) throw new Error(error);
+				return [...this.sessions.values()].map((s) => this.info(s));
+			},
 		});
 		this.deliver(agent.id, ns, { type: "connection", connected: true, supported: true });
 		this.elect(ns);

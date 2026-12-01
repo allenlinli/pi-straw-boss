@@ -65,7 +65,7 @@ export const towerSendParameters = () => Type.Object({
 	forward: Type.Optional(Type.String({ description: FORWARD_DESCRIPTION })),
 });
 /** Every tool sb registers, all of them after the child return (index.ts): a role that lists one fails `/boss roles-check` (rolescheck.ts). tests/roles-check.test.ts pins it to the recorded registry. */
-export const PARENT_ONLY: readonly string[] = ["board_read", "board_set", "boss_auto", "boss_broadcast", "boss_close_main", "boss_duty", "boss_fork", "boss_handover", "boss_open_main", "boss_pair", "boss_promote", "boss_rename", "boss_revive_main", "boss_rotate", "boss_server", "boss_topic", "boss_wait_ask", "boss_watch", "boss_wrap", "call_peer", "call_tower", "ledger_sweep", "link_request", "sb_doctor", "sb_ward", "tower_done", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "train_car"];
+export const PARENT_ONLY: readonly string[] = ["board_read", "board_set", "boss_auto", "boss_broadcast", "boss_close_main", "boss_close_wrapped", "boss_duty", "boss_fork", "boss_handover", "boss_open_main", "boss_pair", "boss_promote", "boss_rename", "boss_revive_main", "boss_rotate", "boss_server", "boss_topic", "boss_wait_ask", "boss_watch", "boss_wrap", "call_peer", "call_tower", "ledger_sweep", "link_request", "sb_doctor", "sb_ward", "tower_done", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "train_car"];
 /** `boss_revive_main` (docs/specs/2026-11-23-tower-revive.md §4): its description and parameters, the same for a tower session and a tower run (runmode.ts proxies the latter to the server). */
 export const REVIVE_DESCRIPTION = "List the mains and trains of this workspace that have a role record, with their state (live, dead, quit, restoring, stale, invalid), or revive a dead one: the same pi session comes back in a new tab as the same Straw Boss identity (its role, kind, name, board row, todos, and the waits it held), and it picks up its own subagents. Call it when a main_died notice names one and its work is not done, or when a request names a main that died. Revive a quit one only when a request names it. Refused, with the reason, for members, towers, mains opened for a teammate's device, a session a live pane runs, a second try of one death, and a session that died twice in a day after a revive.";
 export const reviveParameters = () => Type.Object({
@@ -75,7 +75,7 @@ export const reviveParameters = () => Type.Object({
 });
 
 /** `boss_close_main` (docs/specs/2026-11-23-tower-close-panes.md): its description and parameters, the same for a tower session and a tower run (runmode.ts proxies the latter to the server). */
-export const CLOSE_DESCRIPTION = "Close a main, or a dead agent pane, of your workspace. main: ask the main to quit as /boss close would, so its pane closes: a main you opened with boss_open_main (after its done report, unless it waits for a boss decision), or a main that handed over with boss_handover once its successor is live, whoever opened it. Refused while it has a running turn, a queued message, an open dialog, a monitor, or a subagent; try again later. A main the boss opened that has not handed over, and a standing main that has not, are refused: only the boss closes them. pane: close an agent pane whose pi is gone (a bare shell, no session), the pane alone (Herdr closes a tab it empties); never a live pi, a tower's pane, or one being opened or revived. Neither: list the dead agent panes.";
+export const CLOSE_DESCRIPTION = "Close a main, or a dead agent pane, of your workspace. main: ask the main to quit as /boss close would, so its pane closes: a main you opened with boss_open_main (after its done report, unless it waits for a boss decision), a main that handed over with boss_handover once its successor is live, or a main that sent its boss_wrap milestone, whoever opened it. Refused while it has a running turn, a queued message, an open dialog, a monitor, or a subagent; try again later. A main the boss opened that has not handed over, and a standing main that has not, are refused: only the boss closes them. pane: close an agent pane whose pi is gone (a bare shell, no session), the pane alone (Herdr closes a tab it empties); never a live pi, a tower's pane, or one being opened or revived. Neither: list the dead agent panes.";
 export const closeParameters = () => Type.Object({
 	main: Type.Optional(Type.String({ description: "The main's intercom name or session id." })),
 	pane: Type.Optional(Type.String({ description: "A dead agent pane's Herdr id (as the list shows it, e.g. w1:p3)." })),
@@ -113,15 +113,18 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				Type.Object({
 					scope: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("remote"), Type.Literal("all")], { description: "Default all." })),
 					device: Type.Optional(Type.String({ description: "One teammate device (short id, id, or label)." })),
+					only: Type.Optional(Type.Literal("waits", { description: "Section waits alone." })),
+					wait: Type.Optional(Type.String({ description: "One link wait, L<n>." })),
 					...(pair ? { thread: Type.Optional(Type.String({ description: "T<n>, or <owner8>/T<n> of another main." })) } : {}), // a tower run has no review threads
 				}),
 				async (params) => {
-					const { scope, device, thread } = params as { scope?: "local" | "remote" | "all"; device?: string; thread?: string };
+					const { scope, device, thread, only, wait } = params as { scope?: "local" | "remote" | "all"; device?: string; thread?: string; only?: "waits"; wait?: string };
 					if (thread !== undefined && pair) return pair.read(thread); // a review thread (bosspair.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2.3)
 					// In a remote turn the towers section is for the senders, so its labels and names are scrubbed.
-					const remote = link.remoteScope(), towers = await status(remote ? { project: remote.project } : undefined);
+					const remote = link.remoteScope(), waitsOnly = only === "waits" || wait !== undefined, towers = waitsOnly && role() !== "member" ? undefined : await status(remote ? { project: remote.project } : undefined);
 					if (role() === "member") return { text: JSON.stringify({ towers }, null, 2), details: { towers } };
-					const result = await readBoard({ dir: join(guiDir, "board"), now: cfg.now(), net: await read(), link, scope: scope ?? "all", workspace: s.at.workspaceId, slotDir: slotOf(cfg.stateDir ?? guiDir, cfg.env).dir, ...(device !== undefined ? { device } : {}), waits: () => link.waitOp({ op: "waits-read", ...(link.remoteScope() ? { teams: link.remoteScope()!.teams } : {}) }).then((a) => a.waits as unknown[], () => undefined) });
+					const result = await readBoard({ dir: join(guiDir, "board"), now: cfg.now(), net: await read(), link, scope: scope ?? "all", workspace: s.at.workspaceId, slotDir: slotOf(cfg.stateDir ?? guiDir, cfg.env).dir, ...(device !== undefined ? { device } : {}), ...(only ? { only } : {}), ...(wait !== undefined ? { wait } : {}), waits: () => link.waitOp({ op: "waits-read", ...(link.remoteScope() ? { teams: link.remoteScope()!.teams } : {}) }).then((a) => a.waits as unknown[], () => undefined) });
+					if (waitsOnly) return { text: JSON.stringify(result, null, 2), details: result };
 					const threads = await pair?.list(), all = { ...result, towers, ...(threads ? { threads } : {}) };
 					return { text: JSON.stringify(all, null, 2), details: all };
 				});

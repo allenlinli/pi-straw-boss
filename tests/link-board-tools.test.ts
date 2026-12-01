@@ -194,3 +194,25 @@ test("live-check B (0.81.3): a joined main has board_read, and its section waits
 	assert.deepEqual(got.waits?.map((w) => [w.id, w.dir]), [["L3", "in"]]);
 	assert.deepEqual(ops.map((o) => [o.body.op, o.body.teams, o.from]), [["waits-read", undefined, "main-a"]], "outside a remote turn the router scopes it by the reader's own workspace");
 });
+
+test("B5: board_read only waits returns the waits alone, wait L<n> picks one, and a device read keeps the waits", async () => {
+	const waits = [{ id: "L3", device: bob.id, label: "bob-mac", dir: "in", owner: "api main", what: "merge !13", state: "told" }, { id: "L4", device: bob.id, label: "bob-mac", dir: "in", owner: "api main", what: "deploy", state: "told" }];
+	const c = computer(root, relay, "a", { gateMs: 60, tower: { waitOps: async (body) => (body.op === "waits-read" ? { ok: true, waits } : { ok: false, error: "unknown request" }) } });
+	computers.push(c);
+	const main = c.world.agent({ id: "main-a", name: "api main", pane: "wA:p1", tab: "wA:t1", deps: c.deps });
+	c.world.herdr.pane("wA:p1").cwd = c.project;
+	await c.tower.start();
+	await main.start();
+	await main.promote();
+	await until(() => c.server.service.status().active, "the holder");
+	const only = JSON.parse(text(await main.tool("board_read", { only: "waits" }))) as Record<string, unknown> & { waits?: { id: string }[] };
+	assert.deepEqual(Object.keys(only).sort(), ["note", "waits"], "the waits and the note, nothing else");
+	assert.deepEqual(only.waits?.map((w) => w.id), ["L3", "L4"]);
+	const one = JSON.parse(text(await main.tool("board_read", { only: "waits", wait: "L4" }))) as { waits?: { id: string }[] };
+	assert.deepEqual(one.waits?.map((w) => w.id), ["L4"]);
+	const none = JSON.parse(text(await main.tool("board_read", { wait: "L9" }))) as { waits?: unknown[]; missing?: string };
+	assert.deepEqual(none.waits, []);
+	assert.match(String(none.missing), /L9 is not an open wait of yours/);
+	const dev = JSON.parse(text(await main.tool("board_read", { device: "bob-mac" }).catch(() => ({ content: [{ type: "text", text: "{}" }] })))) as { waits?: { id: string }[] };
+	assert.deepEqual(dev.waits?.map((w) => w.id), ["L3", "L4"], "a device read keeps the waits");
+});

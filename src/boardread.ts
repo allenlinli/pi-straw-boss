@@ -24,6 +24,7 @@ export interface BoardReadInput {
 	link: Pick<Link, "boards" | "remoteScope">;
 	scope: "local" | "remote" | "all"; device?: string;
 	/** The open link waits of the reader's workspace, or of its senders' teams (src/server/linkwaits.ts): section `waits`, under the same note. */ waits?: () => Promise<unknown[] | undefined>;
+	/** B5: `waits` returns the note and section `waits` alone, `wait` (L<n>) that one wait (it implies `only`), so a link_wait wake costs one small read. */ only?: "waits"; wait?: string;
 	/** The reader's workspace and its Herdr slot's folder (record.ts `Slot.dir`; default the state folder, the default Herdr's): section `logbook`, the milestones and heads-ups sb recorded for its tower (server/logbook.ts), never in a remote turn. */ workspace?: string; slotDir?: string;
 }
 
@@ -39,6 +40,11 @@ export function liveMains(net: BoardReadInput["net"], now: number, label: (text:
 export async function readBoard(o: BoardReadInput): Promise<Record<string, unknown>> {
 	const scope = o.link.remoteScope();
 	const out: Record<string, unknown> = { note: NOTE };
+	const several = Boolean(scope && scope.teams.length > 1); // senders of several teams get no ally rows and no waits, the same rule as for the local part
+	if (o.only === "waits" || o.wait !== undefined) {
+		const all = (several ? undefined : await o.waits?.()) ?? [], id = o.wait?.trim().toUpperCase(), picked = id ? all.filter((w) => (w as { id?: unknown }).id === id) : all;
+		return { ...out, waits: picked, ...(id && !picked.length ? { missing: `${id} is not an open wait of yours: board_read {only: "waits"} lists them` } : {}) };
+	}
 	// A device names one ally, so the local part has nothing to add.
 	if (o.scope !== "remote" && o.device === undefined) {
 		// In a remote turn the labels are scrubbed from the raw text and cut last (the same gate as on the wire).
@@ -66,12 +72,12 @@ export async function readBoard(o: BoardReadInput): Promise<Record<string, unkno
 	}
 	if (o.scope !== "local" || o.device !== undefined) {
 		// Senders of several teams get no ally rows and no waits (below), the same rule as for the local part.
-		const boards = scope && scope.teams.length > 1 ? [] : await o.link.boards({ ...(scope ? { teams: scope.teams } : {}), ...(o.device !== undefined ? { device: o.device } : {}) });
+		const boards = several ? [] : await o.link.boards({ ...(scope ? { teams: scope.teams } : {}), ...(o.device !== undefined ? { device: o.device } : {}) });
 		if (boards) out.remote = boards.map(({ teamId: _teamId, ...row }) => {
 			// The ally may publish tickets under status even when this reader's team receives only presence.
 			if (scope && scope.shareTickets !== true) return { ...row, entries: row.entries.map((e) => ({ ...e, items: withoutTickets(e.items) })) };
 			return row;
 		});
 	}
-	return ((w) => (w?.length ? { ...out, waits: w } : out))(o.device === undefined && !(scope && scope.teams.length > 1) ? await o.waits?.() : undefined);
+	return ((w) => (w?.length ? { ...out, waits: w } : out))(several ? undefined : await o.waits?.()); // a device read keeps the waits (B5)
 }

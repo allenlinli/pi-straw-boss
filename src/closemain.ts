@@ -54,6 +54,12 @@ export function handedOverOf(stateDir: string, pane: Pick<Pane, "pane_id" | "wor
 	const mains = readRecords(stateDir).map((r) => r.record).filter((r) => r.role === "main" && r.pane === pane.pane_id && r.workspace === pane.workspace_id && (!file || r.file === file));
 	return mains.sort((a, b) => b.at - a.at)[0]?.handedOver;
 }
+/** When the main a pane runs sent its wrap milestone (roles.ts `wrapped`), read as `handedOverOf` reads its mark; the main confirms it itself when asked (its own `wrapped` entry). */
+export function wrappedOf(stateDir: string, pane: Pick<Pane, "pane_id" | "workspace_id" | "agent_session">): number | undefined {
+	const file = pane.agent_session?.value;
+	const mains = readRecords(stateDir).map((r) => r.record).filter((r) => r.role === "main" && r.pane === pane.pane_id && r.workspace === pane.workspace_id && (!file || r.file === file));
+	return mains.sort((a, b) => b.at - a.at)[0]?.wrapped;
+}
 /** The successor's pane when it is live: the broker lists its session, and pi runs in the pane the broker places it in. */
 export const liveSuccessor = (h: HandedOver, sessions: Session[], ps: Pane[]): Pane | undefined => {
 	const at = sessions.find((x) => x.id === h.to)?.herdrLocation?.paneId;
@@ -64,8 +70,11 @@ export const handedNotice = (name: string, id: string, next: { tab: string; main
 	`Straw Boss: main ${name} (session ${id}) handed over to its successor in tab ${next.tab} (session ${next.main}), which took the handoff. ${name} steps down now and closes itself once its successor confirms the takeover and nothing of it runs; if it is still open later while its successor is live and it is idle, close it with boss_close_main with main "${id}".`;
 
 interface Closed { text: string; main: string; name: string; closed: boolean }
-/** `interrupt` (a stop's mode, docs/specs/2026-11-07-link-remote-stop.md, section 5): a main that is working aborts its turn and answers busy, so the next ask finds it idle; the tower skips its own idle pre-check for it. */
-export type CloseMain = (query: string, opts?: { interrupt?: boolean }) => Promise<Closed>;
+/**
+ * `interrupt` (a stop's mode, docs/specs/2026-11-07-link-remote-stop.md, section 5): a main that is working aborts its turn and answers busy, so the next ask finds it idle; the tower skips its own idle pre-check for it.
+ * `wrapped`: the device's standing main asks (boss_close_wrapped, wrapup.ts): a main of any workspace of this device, and only one that sent its wrap milestone (boss 2026-12-02).
+ */
+export type CloseMain = (query: string, opts?: { interrupt?: boolean; wrapped?: boolean }) => Promise<Closed>;
 /** What an `interrupt` needs of the main's session: whether a turn runs, what an abort does not end (a dialog, a monitor), and the abort itself. */
 export interface Turn { running(): boolean; blockers(): string | undefined; abort(): void }
 
@@ -77,16 +86,23 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 	let onWatch: ((from: string, payload: Record<string, unknown>) => Promise<boolean>) | undefined, onTook: ((from: string) => boolean) | undefined;
 	const send = (payload: Record<string, unknown>) => channel?.publish({ version: 1, ...payload }, { audience: "capable" });
 
+	/** Whether `from` is a standing main of this device: listed by the broker in a pane Herdr marks main and standing. */
+	const standingAsks = async (from: string, all: Pane[]) => {
+		const at = (await s.c.listSessions()).find((x) => x.id === from)?.herdrLocation?.paneId, pane = at ? all.find((p) => p.pane_id === at) : undefined;
+		return pane?.tokens?.sb_role === "main" && pane.tokens.sb_duty === "standing";
+	};
 	/** Why this main will not close for `from`; none when it will. `busy`: something running would be lost, which may pass; the rest is a no. */
 	const judge = async (from: string, interrupt = false): Promise<{ reason: string; busy?: true } | undefined> => {
 		const no = (reason: string) => ({ reason });
 		if (s.isTower) return no("this session is a tower");
 		if (!s.joined) return no("this session has not joined the net");
 		const [all, workspace] = await Promise.all([panes(run), workspaces(run).then((list) => list.find((w) => w.workspace_id === s.at.workspaceId))]);
-		const mine = all.find((p) => p.pane_id === s.at.paneId);
+		const mine = all.find((p) => p.pane_id === s.at.paneId), tower = Boolean(workspace?.tokens?.tower) && workspace!.tokens!.tower === from;
+		// A main that sent its wrap milestone (its own `wrapped` entry) is done: its workspace's tower or the device's standing main may close it, whoever opened it (boss 2026-12-02).
+		if (!tower && !(await standingAsks(from, all))) return no("the request is not from the tower of this workspace or a standing main of this device");
+		if (!tower && !s.saved.wrapped) return no("it has sent no wrap milestone, and a standing main closes only a main that did");
 		// A main that handed over (its own `successor` entry, written once the successor took the handoff) has stepped down: its workspace's tower may close it, whoever opened it.
-		if (!mine?.tokens?.sb_opened_by && !s.saved.successor?.main) return no("no tower opened this main, so only the boss closes it");
-		if (!workspace?.tokens?.tower || workspace.tokens.tower !== from) return no("the request is not from the tower of this workspace");
+		if (!mine?.tokens?.sb_opened_by && !s.saved.successor?.main && !s.saved.wrapped) return no("no tower opened this main, so only the boss closes it");
 		const running = subagents(mine, all, cfg.now()).filter((row) => !row.ended).length;
 		const subs = running && `${running} subagent${running > 1 ? "s are" : " is"} running`;
 		// An interrupt aborts the turn in flight, and only that: a dialog, a monitor or a subagent is work the abort does not end, so they still refuse. A queue that survives the abort (pi's TUI clears it; an RPC or SDK abort does not) is another busy answer at the next ask.
@@ -132,17 +148,18 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 			if (!channel) throw new Error("pi-intercom is not loaded (Straw Boss needs pi-intercom >= 0.17.1)");
 		},
 		/** The tower's side: a main this workspace's tower opened, by intercom name or session id. */
-		closeMain: (async (query: string, opts?: { interrupt?: boolean }) => {
-			const interrupt = opts?.interrupt === true;
+		closeMain: (async (query: string, opts?: { interrupt?: boolean; wrapped?: boolean }) => {
+			const interrupt = opts?.interrupt === true, standing = opts?.wrapped === true;
 			if (!channel) throw new Error("This session cannot reach the mains' control channel yet");
 			const [sessions, all] = await Promise.all([s.c.listSessions(), panes(run)]);
 			const found = sessions.filter((x) => x.id === query || x.name === query);
 			if (found.length !== 1) throw new Error(`${found.length ? "Several sessions are named" : "No live session is named or has the id"} "${query}"`);
 			const main = found[0]!, name = main.name ?? main.id, pane = all.find((p) => p.pane_id === main.herdrLocation?.paneId);
-			if (pane?.workspace_id !== s.at.workspaceId) throw new Error(`${name} is not in this workspace; a tower closes only the mains it opened here`);
+			if (!pane || (!standing && pane.workspace_id !== s.at.workspaceId)) throw new Error(`${name} is not in this workspace; a tower closes only the mains it opened here`);
 			if (pane.tokens?.sb_role !== "main" && pane.tokens?.sb_role !== TRAIN) throw new Error(`${name} is not a main agent`);
-			const handed = pane.tokens.sb_role === "main" ? handedOverOf(guiDir, pane) : undefined;
-			if (!pane.tokens.sb_opened_by && !handed) throw new Error(`${name} was not opened by a tower (the boss opened it), so only the boss closes it`);
+			const handed = pane.tokens.sb_role === "main" && !standing ? handedOverOf(guiDir, pane) : undefined, wrapped = pane.tokens.sb_role === "main" ? wrappedOf(guiDir, pane) : undefined;
+			if (standing && !wrapped) throw new Error(`${name} will not close: it has sent no wrap milestone (boss_wrap), and a standing main closes only a main that did`);
+			if (!pane.tokens.sb_opened_by && !handed && !wrapped) throw new Error(`${name} was not opened by a tower (the boss opened it), so only the boss closes it`);
 			// A main that handed over is closed once its successor is live: until then the old main is the one session that holds the work.
 			if (handed && !liveSuccessor(handed, sessions, all)) throw new Error(`${name} handed over to session ${handed.to.slice(0, 8)}${handed.tab ? ` (tab ${handed.tab})` : ""}, which is not live (no pi runs it, or the broker does not list it); the old main stays open until its successor is live, or the boss closes it`);
 			if (!interrupt && !["idle", "done"].includes(pane.agent_status ?? "")) throw new Error(`${name} is ${pane.agent_status ?? "in an unknown state"}; try again when it is idle`);

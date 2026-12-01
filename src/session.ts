@@ -31,7 +31,7 @@ import type { RunMode } from "./runmode.ts";
 import type { Presence } from "./presence.ts";
 import { registerCarOff } from "./carslip.ts";
 import type { Reach } from "./reach.ts";
-import type { Roles } from "./roles.ts";
+import { dropWrapped, type Roles } from "./roles.ts";
 import { registerPlanHint } from "./planhint.ts";
 import { registerStandingHint } from "./standinghint.ts";
 import { ENTRY, type Kit } from "./state.ts";
@@ -262,6 +262,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			}
 			const claimed = await claimOpened();
 			if (!claimed && event.reason !== "startup" && s.saved.openedBy && s.saved.openedPane === s.at.paneId) s.openedBy = s.saved.openedBy; // only the same pi in the tower's pane (/reload, /fork): `pi --session` anywhere is the boss's main
+			// A main that sent its wrap milestone: its tower or the device's standing main may close it (closemain.ts) while it is the same pi in its pane (a reload, a Herdr restore); `pi --session`, a resume or a fork is the boss's main again (RV-F001, as CLR-F004).
+			if (s.saved.wrapped) (resumed || event.reason === "reload" ? control.register() : dropWrapped({ pi, s, guiDir }));
 			if (event.reason !== "startup" && s.saved.successor?.main) control.register(); // a main that handed over: its workspace's tower closes it once its successor is live (closemain.ts), also after a reload; `pi --session` anywhere is the boss's main again, as for openedBy (CLR-F004)
 			if (s.openedBy) {
 				control.register(); // the tower that opened this main may ask it to close (closemain.ts), also after a reload

@@ -19,6 +19,8 @@ export const FORWARD_KEEP_MS = 24 * 3600_000, MAX_FORWARDS = 512;
 export const ENDED_KEEP_MS = 3 * 24 * 3600_000, LIVE_KEEP_MS = 7 * 24 * 3600_000, TRAIN_KEEP_MS = 3 * 24 * 3600_000;
 /** The most slips held a start keeps of a copy (a forward expands to its slips times its recipients; the rest is counted), and the most lines one read of the resend list carries. */
 export const MAX_HELD_ROWS = 1024, MAX_RESTART_READ = 200;
+/** How long after a start its resend list can be read (F013): as long as a forward counts. A line goes sooner when its own forward or car ages out. */
+export const RESTART_KEEP_MS = FORWARD_KEEP_MS;
 /** How far after the load a saved moment may be, for a clock set back since: a later one would keep a record past its age. */
 const SKEW_MS = 10 * 60_000;
 /** What the envelope of the copy (its version, seal and folding) may add to the records. */
@@ -59,7 +61,8 @@ export interface Keep { forwards: readonly AnyForward[]; lives: readonly Life[];
 /** The saved copy of what the book keeps (see the header), under `maxBytes`: the cars newest first, then the forwards newest first, while they fit. The book's own cars and forwards, and what a start took back and still holds, are kept alike. */
 export function savedOf(now: number, k: Keep, maxBytes = Infinity): SavedBook {
 	const newest = <T>(list: readonly T[], at: (x: T) => string | number) => [...list].sort((a, b) => ageOf(at(a), now) - ageOf(at(b), now));
-	const cars = [...k.lives.filter((l) => liveLife(l.file, now)), ...k.unconfirmed.filter((l) => liveLife(l.file, now, l.endedAt))].map((l) => ({ life: savedLife(l), at: l.file.states.at(-1)?.at ?? "" }));
+	// History a start took back whose end it cut (a `landed` or `dropped`) is not saved again: a later start would take it for a car that has not ended (F013).
+	const cars = [...k.lives.filter((l) => liveLife(l.file, now)), ...k.unconfirmed.filter((l) => liveLife(l.file, now, l.endedAt) && !(l.endedAt && !endOf(l.file)))].map((l) => ({ life: savedLife(l), at: l.file.states.at(-1)?.at ?? "" }));
 	const loose = [...k.forwards, ...k.held].filter((f) => liveForward(f, now)).map((f) => savedForward(f)).filter((f) => f.slips.length);
 	let room = maxBytes - ENVELOPE;
 	const keptCars = new Set<SavedLife>(), keptForwards = new Map<string, SavedForward>();
@@ -154,19 +157,19 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 }
 
 /**
- * The resend list (see the header), oldest first: each car taken back that had not ended, and each slip held, unless `reached` (`<head>\0<integrator>`) shows a forward of this server's life or a car of the book took its place. A car's
+ * The resend list (see the header), oldest first: each car taken back that had not ended, and each slip held, unless it aged out by `now` or `reached` (`<head>\0<integrator>`) shows a forward of this server's life or a car of the book took its place. A car's
  * coordinator is the one its file names (the forward's sender, written when the integrator received it); a slip's is the forward's sender.
  */
-export function restartEntries(unconfirmed: Iterable<Unconfirmed>, held: readonly SavedForward[], reached: ReadonlySet<string>): RestartEntry[] {
+export function restartEntries(unconfirmed: Iterable<Unconfirmed>, held: readonly SavedForward[], reached: ReadonlySet<string>, now: number): RestartEntry[] {
 	const out: RestartEntry[] = [];
 	for (const u of unconfirmed) {
 		const first = u.file.states[0];
-		if (!first || u.endedAt || endOf(u.file) || reached.has(`${u.file.car.head}\0${first.by.session}`)) continue;
+		if (!first || u.endedAt || endOf(u.file) || !liveLife(u.file, now) || reached.has(`${u.file.car.head}\0${first.by.session}`)) continue;
 		out.push({ app: u.file.app, tickets: [...u.file.car.tickets], head: u.file.car.head, coordinator: u.file.coordinator, integrator: first.by.session, at: first.at, state: "received", project: u.project });
 	}
 	for (const f of held) {
 		const slip = f.slips[0], to = f.to[0];
-		if (!slip || !to || reached.has(`${slip.head}\0${to}`)) continue;
+		if (!slip || !to || !liveForward(f, now) || reached.has(`${slip.head}\0${to}`)) continue;
 		out.push({ app: slip.app, tickets: [...slip.tickets], head: slip.head, coordinator: f.from, integrator: to, at: new Date(f.at).toISOString(), state: "forwarded" });
 	}
 	return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.tickets.join(",").localeCompare(b.tickets.join(",")));

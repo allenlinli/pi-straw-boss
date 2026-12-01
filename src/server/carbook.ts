@@ -8,7 +8,7 @@ import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/apps
 import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { writePrivate } from "../trainboard.ts";
-import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, restartEntries, restoredOf, savedOf, TRAIN_KEEP_MS, type Unconfirmed } from "./carkeep.ts";
+import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, RESTART_KEEP_MS, restartEntries, restoredOf, savedOf, TRAIN_KEEP_MS, type Unconfirmed } from "./carkeep.ts";
 import type { BookStore, Loaded, SavedForward } from "./carstore.ts";
 
 // The server's book of cars (docs/specs/2026-11-07-train-workers.md §5.5, §24; todo #125 task 5a). Every car state is set here, and every check that rests on a state or a notice asks here. The train's shell runs as the same user as pi and this server: it can
@@ -313,7 +313,7 @@ export class CarBook {
 		this.held = got.held;
 		this.kept = { kind: "restored" };
 		// One line, and nothing sent: the sessions the resend list names read it themselves (`restartFor`), and the tower's brief counts it (`restartHint`).
-		this.d.log?.("cars-store-restored", { cars: got.lives.length, slips: restartEntries(this.unconfirmed.values(), this.held, this.reached()).length, omitted: got.omitted, dropped: got.dropped.length });
+		this.d.log?.("cars-store-restored", { cars: got.lives.length, slips: this.restartList().length, omitted: got.omitted, dropped: got.dropped.length });
 		// The copy is written again at once, without what was dropped or has aged out.
 		this.dirty();
 		return Promise.resolve();
@@ -323,16 +323,23 @@ export class CarBook {
 	 * undefined when none does. Text for the caller to act on, never a fact: nothing rests on it.
 	 */
 	async restartFor(secret: unknown): Promise<RestartSection | undefined> {
-		const { setter } = await this.who(secret), me = setter.session;
-		const mine = restartEntries(this.unconfirmed.values(), this.held, this.reached()).filter((e) => e.coordinator === me || e.integrator === me);
+		const { setter } = await this.who(secret), me = setter.session, expired = this.since + RESTART_KEEP_MS;
+		// A day after the start the list is read by nobody (F013): the reply says it expired and names nothing.
+		if (this.kept.kind === "restored" && this.d.now() >= expired) return { note: `The resend list the sb server kept at its restart at ${iso(this.since)} expired at ${iso(expired)}: nothing is listed.`, entries: [], expired: iso(expired) };
+		const mine = this.restartList().filter((e) => e.coordinator === me || e.integrator === me);
 		if (!mine.length) return undefined;
 		const note = `A resend list from the sb server's saved copy, not facts: the car slips it held before its restart at ${iso(this.since)} that name you. The coordinator sends each slip to the tower again (call_tower why=shared), the tower forwards it again, and the integrator sets the car from that forward.`;
 		return { note, entries: mine.slice(0, MAX_RESTART_READ), ...(mine.length > MAX_RESTART_READ ? { omitted: mine.length - MAX_RESTART_READ } : {}) };
 	}
 	/** The tower brief's one line while the resend list has any line: how many, and the read that lists them; no car data. */
 	restartHint(): string[] {
-		const n = restartEntries(this.unconfirmed.values(), this.held, this.reached()).length;
+		const n = this.restartList().length;
 		return n ? [`${n} held car slips from before the sb server's restart at ${iso(this.since)}; their coordinators can list them with train_car state=restart (a private resend list, not facts), send them to you again, and you forward them again.`] : [];
+	}
+	/** The resend list now: none a day after the start (`RESTART_KEEP_MS`), and no line whose forward or car aged out or was taken over. */
+	private restartList() {
+		const now = this.d.now();
+		return now - this.since >= RESTART_KEEP_MS ? [] : restartEntries(this.unconfirmed.values(), this.held, this.reached(), now);
 	}
 	/** `<head>\0<integrator>` of each forward the tower made in this server's life and each car of the book: what took the place of a slip or a car a start took back. */
 	private reached(): Set<string> {

@@ -170,6 +170,40 @@ test("todo #189 R4: a forged copy can change only the text of a private list: no
 	for (const words of [noticeSatisfied(views, ["T-15"], "landed"), receivedTold(views, { app: "web", head: SHA_A, ticket: "T-15" })]) assert.match(words.join(), /car T-15 is unconfirmed \(restart\)/);
 });
 
+test("todo #189 F013: the resend list expires: a line goes when its own forward or car ages out, and a day after the start the list is unreadable, train_car state=restart says it expired, and the brief's count line goes", async () => {
+	const { w } = await riding();
+	const { book } = await restart(w);
+	const integ = w.integ, coord = main(w, COORD, 333);
+	// B was forwarded two minutes before the start: a day after that forward it is no line, while A (received) and C (forwarded a minute later) still are.
+	w.tick(24 * 3600_000 - 60_000);
+	assert.deepEqual(lines(await integ.restart()), [`T-15 aaaa ${COORD}->${INTEG} received`, `T-17 cccc ${COORD2}->${INTEG} forwarded`]);
+	assert.match(book.restartHint()[0]!, /^2 held car slips/);
+	w.tick(2 * 60_000);
+	const gone = await coord.restart();
+	assert.deepEqual(gone?.entries, [], "an expired list names nothing");
+	assert.match(String(gone?.expired), /^2026-11-08T08:02:00\.000Z$/);
+	const out = await trainCar({ role: () => "main", train: () => undefined, manifest: () => undefined, client: coord, home: w.root }, { state: "restart" }, integratorCtx());
+	assert.match(out.text, /^The resend list the sb server kept at its restart at \S+ expired at 2026-11-08T08:02:00\.000Z: nothing is listed/);
+	assert.doesNotMatch(out.text, /T-1[57]/);
+	assert.deepEqual(book.restartHint(), []);
+});
+
+test("todo #189 F013: finished history does not come back after a second restart: a car landed or dropped before the first is shown once as history, never listed, and not saved again", async () => {
+	const w = world();
+	const saved = forged(w), at = new Date(w.now()).toISOString(), by = { role: "main" as const, name: "integ acme", session: INTEG };
+	saved.cars.push({ project: "acme", key: `web-${SHA_C.slice(0, 12)}.json`, file: { v: 1, project: "acme", app: "web", car: { tickets: ["T-17"], branch: "fix/t-17", head: SHA_C }, coordinator: COORD, states: [{ state: "received", at, by, train: CODE, departs: "next" }, { state: "dropped", at, by, round: 1, reason: "red", evidence: "/r/log" }] } });
+	carStore(w.dir).save(saved);
+	await restart(w);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received (restart)", "T-17:received (restart)"], "shown once, as history");
+	assert.deepEqual(lines(await main(w, COORD, 333).restart()), [`T-16 bbbb ${COORD}->${INTEG} forwarded`], "and never listed");
+	w.tick(60_000);
+	const { book } = await restart(w);
+	assert.deepEqual(states(await w.integ.read("acme")), [], "a second restart does not bring it back");
+	assert.deepEqual(lines(await main(w, COORD, 333).restart()), [`T-16 bbbb ${COORD}->${INTEG} forwarded`]);
+	assert.match(book.restartHint()[0]!, /^1 held car slips/);
+	assert.deepEqual((carStore(w.dir).load().book as SavedBook).cars, []);
+});
+
 test("todo #189 R4: the bounds hold: the rows a copy expands to are capped and the rest counted, and a read lists at most its cap with the rest counted", async () => {
 	const w = world();
 	const at = w.now(), forwards = Array.from({ length: 60 }, (_, i) => ({ fwd: i.toString(16).padStart(16, "0"), from: COORD, to: Array.from({ length: 20 }, (_, k) => (k ? `sess-i-${k}` : INTEG)), at: at - 60 + i, slips: Array.from({ length: 20 }, (_, j) => ({ app: "web", tickets: [`X-${i}-${j}`], head: (i * 20 + j + 1).toString(16).padStart(40, "0") })) }));

@@ -26,7 +26,7 @@ export function stopFor(state: StragglerState, ownPane: boolean): Stop {
 export interface CloseoutRun { id: string; name: string; agent?: string; item?: string; subject?: string; session: string; cwd?: string; worktree?: string; branch?: string; autoExit?: false; state: StragglerState; pane?: string; outcome?: string }
 export interface CloseoutMain { session: string; file: string; name: string; kind?: string; workspace: string; /** The workspace's label: a gone workspace's work goes to the next one of that label (live-3). */ workspaceLabel?: string; tab?: string; cwd?: string; openedBy?: string }
 export interface Taken { how: "reopen" | "adopt"; by: string; at: number }
-export interface CloseoutRecord { v: 1; at: number; step: "closing" | "closed"; main: CloseoutMain; role: unknown; lineage: string[]; runs: CloseoutRun[]; told?: number; taken?: Taken; expired?: number }
+export interface CloseoutRecord { v: 1; at: number; step: "closing" | "closed"; main: CloseoutMain; role: unknown; lineage: string[]; runs: CloseoutRun[]; told?: number; /** Told to the head tower only (its workspace gone, no tower of its label yet): a tower of its label is still told (recheck-2). */ toldHead?: number; taken?: Taken; expired?: number }
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/:\d\d\.\d+Z$/, "Z");
 const one = (s: string) => plain(s).replace(/\n/g, " ");
@@ -40,7 +40,7 @@ export function closedText(r: CloseoutRecord, routed?: "label" | "head"): string
 	const m = r.main, cut = r.step === "closing";
 	const lines = [`main_closed: main «${one(m.name)}» (session ${m.session.slice(0, 8)}${m.kind ? `, kind ${m.kind}` : ""}) was closed at ${iso(r.at)} with no successor, and its unfinished subagent runs were closed with it. Their worktrees, checkouts and commits stay.`];
 	if (routed === "label") lines.push(`Its workspace ${r.main.workspace} is gone; this workspace has its label «${one(r.main.workspaceLabel ?? "")}», so you may reopen or adopt it here.`);
-	if (routed === "head") lines.push(`Its workspace ${r.main.workspace} is gone, and no tower serves a workspace labelled «${one(r.main.workspaceLabel ?? "")}». To continue its work, open a workspace with that label in ${r.main.cwd ?? "its folder"}; its tower is told and may reopen or adopt it there.`);
+	if (routed === "head") lines.push(`Its workspace ${r.main.workspace} is gone, and no tower serves a workspace labelled «${one(r.main.workspaceLabel ?? "")}». To continue its work, open a workspace with that label in ${r.main.cwd ?? "its folder"}; its tower is told once it serves it, and may reopen or adopt it there.`);
 	if (cut) lines.push("Its close-out was cut off before it finished: the stops below are not confirmed; a run may still be running.");
 	for (const x of r.runs) {
 		const todo = x.item ? `todo ${x.item}${x.subject ? ` «${one(x.subject)}»` : ""}` : "no todo";

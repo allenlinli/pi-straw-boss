@@ -93,12 +93,12 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			const gone = !served.some((w) => w.workspace === home) && exists !== undefined && !exists.has(home);
 			const twin = gone ? served.find((w) => w.label !== undefined && w.label === record.main.workspaceLabel)?.workspace : undefined, head = gone && !twin ? d.head?.() : undefined;
 			const to = served.some((w) => w.workspace === home) ? home : (twin ?? head);
-			if (verdict === "done" || verdict === "wait" || (verdict === "tell" && !to)) continue;
+			if (verdict === "done" || verdict === "wait" || (verdict === "tell" && (!to || (head && record.toldHead !== undefined)))) continue;
 			changeCloseout(path, (r) => {
 				if (!r || due(r, d.now()) !== verdict) return;
 				if (verdict === "expire") return void (writeCloseout(path, { ...r, expired: d.now() }), d.log("main-closed-expired", { workspace: r.main.workspace, session: r.main.session }));
 				const queued = d.notice(to!, closedText(r, twin ? "label" : head ? "head" : undefined), `main_closed:${closeoutKey(r.main.file)}`);
-				if (queued) writeCloseout(path, { ...r, told: d.now() });
+				if (queued) writeCloseout(path, head ? { ...r, toldHead: d.now() } : { ...r, told: d.now() }); // the head's notice leaves it for a tower of its label (recheck-2)
 				d.log("main-closed", { workspace: to!, session: r.main.session, queued });
 			});
 		}

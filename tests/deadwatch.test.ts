@@ -22,11 +22,11 @@ function world() {
 	const herdr = new FakeHerdr();
 	let now = Date.parse("2026-11-23T00:30:00Z"), recovering = false, serving = true;
 	const notices: { workspace: string; text: string; key: string }[] = [], logs: string[] = [];
-	let existing = new Set(["wA"]), head: string | undefined;
+	let existing = new Set(["wA"]), head: string | undefined, served: { workspace: string; label: string }[] = [{ workspace: "wA", label: "Alpha" }];
 	const watch = createDeadWatch({
 		existing: async () => existing, head: () => head,
 		stateDir, run: herdr.runFor("none"), now: () => now, sessions: async () => [], root: sessions, recovering: () => recovering,
-		workspaces: async () => [{ workspace: "wA", checkout, label: "Alpha" }], notice: (workspace, text, key) => serving && (notices.push({ workspace, text, key }), true), log: (event) => void logs.push(event),
+		workspaces: async () => served.map((x) => ({ ...x, checkout })), notice: (workspace, text, key) => serving && (notices.push({ workspace, text, key }), true), log: (event) => void logs.push(event),
 	});
 	const crash = (id: string, record: Record<string, unknown> = {}) => {
 		const file = join(sessions, "--alpha--", `2026-11-23T00-14-00-000Z_${id}.jsonl`);
@@ -35,7 +35,7 @@ function world() {
 		writeFileSync(recordPath(stateDir, file), JSON.stringify({ role: "main", pane: "wA:p40", tab: "wA:t40", workspace: "wA", file, at: now - 600_000, ...record }));
 		return file;
 	};
-	return { herdr, stateDir, watch, notices, logs, crash, step: (ms: number) => void (now += ms), recover: (on: boolean) => void (recovering = on), now: () => now, serve: (on: boolean) => void (serving = on), root, setHead: (h: string | undefined) => void (head = h), setExisting: (e: string[]) => void (existing = new Set(e)) };
+	return { herdr, stateDir, watch, notices, logs, crash, step: (ms: number) => void (now += ms), recover: (on: boolean) => void (recovering = on), now: () => now, serve: (on: boolean) => void (serving = on), root, setHead: (h: string | undefined) => void (head = h), setExisting: (e: string[]) => void (existing = new Set(e)), setServed: (x: { workspace: string; label: string }[]) => void (served = x) };
 }
 
 test("a crash raises one main_died per death, after two looks a minute apart", async () => {
@@ -175,5 +175,15 @@ test("live-3: a close-out whose workspace Herdr dropped goes to a served workspa
 	await w.watch.sweep();
 	assert.equal(w.notices.at(-1)!.workspace, "wH");
 	assert.match(w.notices.at(-1)!.text, /no tower serves a workspace labelled «Beta»/);
+	assert.equal(readCloseout(other)?.told, undefined, "told to the head only: a tower of its label is still told (recheck-2)");
+	assert.equal(typeof readCloseout(other)?.toldHead, "number");
+	w.step(61_000);
+	await w.watch.sweep();
+	assert.equal(w.notices.length, 2, "the head is told once");
+	w.setServed([{ workspace: "wA", label: "Alpha" }, { workspace: "wB2", label: "Beta" }]);
+	w.step(61_000);
+	await w.watch.sweep();
+	assert.equal(w.notices.at(-1)!.workspace, "wB2");
+	assert.match(w.notices.at(-1)!.text, /this workspace has its label «Beta»/);
 	assert.equal(typeof readCloseout(other)?.told, "number");
 });

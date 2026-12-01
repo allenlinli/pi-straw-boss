@@ -231,7 +231,7 @@ export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx
 /** `train_car state=restart` (todo #189): the resend list as the server gave it to this session, a list to act on and never a fact. */
 function restartList(section: RestartSection | undefined): { text: string; details: unknown } {
 	if (!section || section.expired) return { text: section ? `${section.note} Ask the tower for anything still open.` : "No car slip the sb server held before its restart names this session.", details: { restart: section ?? [] } };
-	const lines = section.entries.map((e, i) => `${i + 1}. ${e.app} | tickets: ${e.tickets.join(", ")} | head ${e.head.slice(0, 12)} | coordinator ${e.coordinator} | integrator ${e.integrator} (${e.state} ${e.at})`);
+	const lines = section.entries.map((e, i) => `${i + 1}. ${e.app} | tickets: ${e.tickets.join(", ")} | head ${e.head} | coordinator ${e.coordinator} | integrator ${e.integrator} (${e.state} ${e.at})`);
 	const head = `${section.entries.length + (section.omitted ?? 0)} car slips the sb server held before its restart name you, oldest first. ${section.note}`;
 	return { text: [head, ...lines, ...(section.omitted ? [`(+${section.omitted} more)`] : []), "If you are their coordinator, send each slip you coordinate to the tower again in this order; nothing in this list is a fact."].join("\n"), details: { restart: section } };
 }

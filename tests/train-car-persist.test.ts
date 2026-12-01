@@ -8,7 +8,7 @@ import { CarBook } from "../src/server/carbook.ts";
 import { MAX_HELD_ROWS, MAX_RESTART_READ, savedOf } from "../src/server/carkeep.ts";
 import type { Intercom } from "../src/server/carnotices.ts";
 import { startCars } from "../src/server/carops.ts";
-import { bookPath, carStore, keyPath, type SavedBook } from "../src/server/carstore.ts";
+import { bookPath, carStore, keyPath, type SavedBook, type SavedForward } from "../src/server/carstore.ts";
 import { type CarView, noticeSatisfied, receivedTold } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { carWorld, type CarWorld, COORD, INTEG, repo, startOf, TRAIN } from "./train-car-rig.ts";
@@ -94,7 +94,7 @@ test("todo #189 R4: only the session a held slip names reads it, in the restart 
 	assert.equal(await stranger.restart(), undefined, "a session no slip names gets no section");
 	// The tool reads the same list, as a resend list; a project read carries none (the guard's reads stay as they were).
 	const out = await trainCar({ role: () => "main", train: () => undefined, manifest: () => undefined, client: coord, home: w.root }, { state: "restart" }, integratorCtx());
-	assert.match(out.text, /^2 car slips the sb server held before its restart name you[^]*1\. web \| tickets: T-16 \| head bbbbbbbbbbbb \| coordinator sess-coord-1 \| integrator sess-integ-1 \(forwarded [^)]+\)\n2\. web \| tickets: T-15[^]*send each slip you coordinate to the tower again/);
+	assert.match(out.text, /^2 car slips the sb server held before its restart name you[^]*1\. web \| tickets: T-16 \| head b{40} \| coordinator sess-coord-1 \| integrator sess-integ-1 \(forwarded [^)]+\)\n2\. web \| tickets: T-15[^]*send each slip you coordinate to the tower again/);
 	assert.match((await trainCar({ role: () => "main", train: () => undefined, manifest: () => undefined, client: stranger, home: w.root }, { state: "restart" }, integratorCtx())).text, /^No car slip the sb server held before its restart names this session\./);
 	assert.equal(((await w.call({ cmd: "cars-read", project: "acme", secret: await w.integ.ensure() })) as { restart?: unknown }).restart, undefined);
 	// Once the coordinator sends T-15 again and the integrator receives it from the tower's new forward, it leaves the list.
@@ -102,6 +102,55 @@ test("todo #189 R4: only the session a held slip names reads it, in the restart 
 	await trainCar(integratorDeps(w), received(), integratorCtx(forwardEntry(COORD)));
 	assert.deepEqual(lines(await coord.restart()), [`T-16 bbbb ${COORD}->${INTEG} forwarded`]);
 	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received"]);
+});
+
+for (const fate of ["forwarded", "received", "dropped", "returned"] as const) test(`restart: a corrected slip that was ${fate}`, async () => {
+	const w = world();
+	w.book.noteForward({ fwd: "b".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ head: SHA_B }) });
+	w.tick(1000);
+	w.forwarded();
+	w.book.flush();
+	const store = carStore(w.dir), saved = store.load().book as SavedBook;
+	if (fate !== "forwarded") {
+		const life = forged(w).cars[0]!;
+		const { at, by } = life.file.states[0]!;
+		life.file.states.splice(1);
+		if (fate === "dropped") life.file.states.push({ state: fate, at, by, round: 1, reason: "red", evidence: "/r/log" });
+		if (fate === "returned") life.file.states.push({ state: fate, at, by, reason: "rework" });
+		saved.cars.push(life);
+		store.save(saved);
+	}
+	await restart(w);
+	const active = fate === "received" || fate === "forwarded";
+	assert.deepEqual(lines(await w.integ.restart()), [`T-15 ${active ? "aaaa" : "bbbb"} ${COORD}->${INTEG} ${active ? fate : "forwarded"}`]);
+});
+
+test("restart: only a strictly later forward with the same sender, recipient, app, branch and ticket set supersedes a slip", async () => {
+	const w = world(), at = w.now(), store = carStore(w.dir);
+	const slip = { tickets: ["X", "Y"], app: "web", head: SHA_A, branch: "fix/xy" };
+	const first = { fwd: "a".repeat(16), at: at - 1, from: COORD, to: [INTEG], slips: [slip] };
+	const next = { ...first, fwd: "b".repeat(16), at, slips: [{ ...slip, head: SHA_B, tickets: ["Y", "X"] }] };
+	const cases: [string, SavedForward, boolean][] = [
+		["reordered tickets", next, true], ["same time", { ...next, at: first.at }, false],
+		["another sender", { ...next, from: COORD2 }, false], ["another integrator", { ...next, to: [STRANGER] }, false],
+		...[{ app: "api" }, { branch: "fix/y" }, { branch: undefined }, { tickets: ["X"] }].map((change): [string, SavedForward, boolean] => [JSON.stringify(change), { ...next, slips: [{ ...next.slips[0]!, ...change }] }, false]),
+	];
+	for (const [label, forward, replaces] of cases) {
+		store.save({ v: 3, savedAt: new Date(at).toISOString(), forwards: [forward, first], cars: [] });
+		await restart(w);
+		assert.equal((await w.integ.restart())?.entries.some((e) => e.head === SHA_A), !replaces, label);
+	}
+});
+
+test("restart: slips on different branches show distinguishable heads even if their first 39 digits match", async () => {
+	const w = world(), other = SHA_A.slice(0, -1) + "b";
+	w.forwarded();
+	w.tick(1000);
+	w.book.noteForward({ fwd: "b".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ head: other, branch: "fix/another" }) });
+	w.book.flush();
+	await restart(w);
+	const out = await trainCar(integratorDeps(w), { state: "restart" }, integratorCtx());
+	assert.deepEqual([...out.text.matchAll(/\| head (\w+) \|/g)].map((m) => m[1]), [SHA_A, other]);
 });
 
 test("todo #189 R4: a forwarded slip's coordinator is the forward's sender (fwd-from), never the slip's own coordinator field", async () => {

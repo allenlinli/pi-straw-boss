@@ -26,13 +26,15 @@ export const afterExit = (pid: number, args: string[]) => {
  * Before it quits, the pane is marked `sb_closing` (kept until the pane is gone, and with the usual TTL if it is not): the session leaves intercom while pi is still shutting down,
  * and a pane Herdr still lists as a pi with no session would show in the net as an unjoined agent that finished (net.ts `outside`).
  */
+/** A close that is a normal end (the boss: 「Wrap up or handoff 掉的，記得都要當成正常結束」): a wrap-up, a handover's close, a tower's close after a done report. It runs no close-out. */
+export type NormalEnd = "wrap" | "handover" | "done";
 export function createClosing({ cfg, s }: Kit, closeout?: () => Promise<unknown>) {
-	return (keepPane: boolean): string | undefined => {
+	return (keepPane: boolean, normal?: NormalEnd): string | undefined => {
 		if (!s.quit) return "This session has not started yet.";
 		if (s.closing) return undefined; // a close under way already waits for its close-out and quits once (SR-F001)
 		s.closing = { keepPane };
 		// A main closed for good stops its unfinished subagent runs first (closeout.ts), for 20 s at most; whatever it reached, the close goes on.
-		const out = Promise.race([Promise.resolve().then(() => closeout?.()).catch(() => {}), cfg.sleep(CLOSEOUT_MS)]);
+		const out = Promise.race([Promise.resolve().then(() => (normal ? undefined : closeout?.())).catch(() => {}), cfg.sleep(CLOSEOUT_MS)]);
 		void out.then(() => {
 			const pane = cfg.env.HERDR_PANE_ID, marked = pane ? report(cfg.run, "pane", pane, { sb_closing: "1" }).catch(() => {}) : undefined;
 			return Promise.race([marked, cfg.sleep(MARK_MS)]);

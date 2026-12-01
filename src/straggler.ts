@@ -59,6 +59,8 @@ export interface RunFacts {
 	laterRun?: boolean;
 	/** The newest assistant message's time in the session file. */
 	newestAssistantMs?: number;
+	/** Its session wrapped up or handed over (boss_wrap, boss_handover, boss_rotate, an intercom handover): a normal end (the boss: 「Wrap up or handoff 掉的，記得都要當成正常結束」). */
+	normalEnd?: true;
 	/** The `.exit` sidecar's type, when it has one. */
 	exit?: string;
 	panes: PaneFact[];
@@ -105,6 +107,7 @@ function rows(f: RunFacts): Verdict {
 	if (f.persistent) return { state: "refused", reason: "a persistent specialist" };
 	if (f.owner !== undefined && f.owner !== "public") return { state: "refused", reason: `its session is not public (${f.owner})` };
 	if (!f.started) return { state: "refused", reason: "its session never started" };
+	if (f.normalEnd) return { state: "ended", reason: "it wrapped up or handed over: a normal end" };
 	const last = Math.max(f.activityMs ?? 0, f.sessionMs ?? 0);
 	if (f.now - last > STALE_MS) return { state: "stale", reason: "no activity for over 24 h" };
 	if (f.laterRun) return { state: "superseded", reason: "a later run continued its session" };

@@ -137,3 +137,8 @@ test("a foreign pane is never offered for adoption, whatever its state or idle t
 		assert.equal(v.adopt, undefined);
 	}
 });
+
+test("live-2: a run that ended by a wrap-up or a handover is a normal end, never offered", () => {
+	assert.equal(state({ normalEnd: true }), "ended");
+	assert.equal(state({ normalEnd: true, surface: "w:p1", noted: { pane: "w:p1", terminal: "t1" }, panes: [{ pane: "w:p1", terminal: "t2", shape: "plain", status: "idle" }] }), "ended");
+});

@@ -114,7 +114,7 @@ export function endsOfFile(file: string, into: Ends = noEnds()): Ends {
 }
 
 /** What a run's session file and its sidecars say: started, the newest assistant message, the mtime, the `.exit` type, the policy. */
-export interface SessionFacts { started: boolean; sessionMs?: number; newestAssistantMs?: number; exit?: string; owner?: string; persistent?: boolean; agent?: string; headerId?: string; cwd?: string }
+export interface SessionFacts { started: boolean; /** A wrap-up or handover call in its tail: a normal end. */ normalEnd?: true; sessionMs?: number; newestAssistantMs?: number; exit?: string; owner?: string; persistent?: boolean; agent?: string; headerId?: string; cwd?: string }
 const TAIL = 512 * 1024;
 export function sessionFacts(session: string): SessionFacts {
 	scanReads.sessions++;
@@ -130,8 +130,14 @@ export function sessionFacts(session: string): SessionFacts {
 			head = hb.subarray(0, readSync(fd, hb, 0, hb.length, 0)).toString("utf8").split("\n")[0] ?? "";
 		} finally { closeSync(fd); }
 	} catch { /* gone */ }
-	let newest: number | undefined;
+	let newest: number | undefined, normalEnd = false;
 	for (const l of text.split("\n")) {
+		if (/"name":"(?:boss_wrap|boss_handover|boss_rotate)"|"action":"handover"/.test(l)) {
+			try {
+				const e = JSON.parse(l) as { message?: { role?: string; content?: { type?: string; name?: string; arguments?: { action?: unknown } }[] } };
+				if (e.message?.role === "assistant" && e.message.content?.some((b) => b?.type === "toolCall" && (["boss_wrap", "boss_handover", "boss_rotate"].includes(b.name ?? "") || (b.name === "intercom" && b.arguments?.action === "handover")))) normalEnd = true;
+			} catch { /* a cut line */ }
+		}
 		if (!l.includes('"assistant"')) continue;
 		try {
 			const e = JSON.parse(l) as { type?: string; timestamp?: string; message?: { role?: string } };
@@ -142,7 +148,7 @@ export function sessionFacts(session: string): SessionFacts {
 	try { const h = JSON.parse(head) as { id?: unknown; cwd?: unknown }; headerId = typeof h.id === "string" ? h.id : undefined; cwd = typeof h.cwd === "string" ? h.cwd : undefined; } catch { /* none */ }
 	const exit = existsSync(`${session}.exit`) ? readJson(`${session}.exit`).type : undefined, policy = readJson(`${session}.pi-herdr-subagent-policy.json`);
 	return {
-		started: /"type":"message"/.test(text) || /"type":\s*"message"/.test(text), ...(sessionMs !== undefined ? { sessionMs } : {}), ...(newest ? { newestAssistantMs: newest } : {}),
+		...(normalEnd ? { normalEnd: true as const } : {}), started: /"type":"message"/.test(text) || /"type":\s*"message"/.test(text), ...(sessionMs !== undefined ? { sessionMs } : {}), ...(newest ? { newestAssistantMs: newest } : {}),
 		...(typeof exit === "string" && exit ? { exit } : {}), ...(typeof policy.owner === "string" ? { owner: policy.owner } : {}), ...(policy.persistent === true ? { persistent: true } : {}), ...(typeof policy.agent === "string" ? { agent: policy.agent } : {}),
 		...(headerId ? { headerId } : {}), ...(cwd ? { cwd } : {}),
 	};

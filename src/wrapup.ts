@@ -1,3 +1,4 @@
+import type { NormalEnd } from "./closing.ts";
 import { Type } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { BoardFill } from "./boardfill.ts";
@@ -23,7 +24,7 @@ export const idleClock = (now: () => number, idleMs = IDLE_MS) => clockOf(now, i
 export interface WrapDeps extends ProbeDeps {
 	reach: Pick<Reach, "callTower" | "send">;
 	boardFill: Pick<BoardFill, "clear">;
-	closeSelf(keepPane: boolean): string | undefined;
+	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	duty(): string;
 	remote(): boolean;
 	/** Looked at first each minute (rotclose.ts): true when this session is an old main that handed over, which gets no nudge. */
@@ -65,7 +66,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		const opener = s.openedBy && !s.openedBy.includes(":") ? s.openedBy : undefined;
 		const told = opener ? (await d.reach.send(opener, line).catch(() => ({ status: "failed" }))).status === "sent" : undefined;
 		try { d.boardFill.clear(); } catch { /* no board to clear */ }
-		const refused = d.closeSelf(false);
+		const refused = d.closeSelf(false, "wrap"); // a normal end: no close-out (closing.ts)
 		if (refused) return reply(`Told the tower and cleared the board, but the session did not close: ${refused}`, { wrapped: false });
 		return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}, and your board is cleared. This session quits when this turn ends and its pane closes: end your turn now.`, { wrapped: true, ...(auto && { auto }) });
 	};

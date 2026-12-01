@@ -225,7 +225,7 @@ export function stragglers(d: StragglerDeps) {
 		return {
 			now: c.now, tracked: c.trackedIds.has(r.id) || c.trackedFiles.has(r.session), ...(closedOut ? { closedOut } : {}), ...(ended ? { ended } : {}),
 			parked, ...(entry ? { handled: entry.state } : {}),
-			persistent: r.persistent || s.persistent, ...(s.owner !== undefined ? { owner: s.owner } : {}), started: s.started,
+			...(s.normalEnd ? { normalEnd: true as const } : {}), persistent: r.persistent || s.persistent, ...(s.owner !== undefined ? { owner: s.owner } : {}), started: s.started,
 			activityMs: r.activityMs, ...(s.sessionMs !== undefined ? { sessionMs: s.sessionMs } : {}), laterRun: later, ...(s.newestAssistantMs ? { newestAssistantMs: s.newestAssistantMs } : {}),
 			...(s.exit ? { exit: s.exit } : {}), panes: paneFacts, ...(r.surface ? { surface: r.surface } : {}), ...(c.rec(r.launcher).notes[r.id] ? { noted: c.rec(r.launcher).notes[r.id] } : {}),
 			interactive: !r.autoExit, listed: Boolean(s.headerId) && c.ss.some((x) => x.id === s.headerId), seen: seen.get(r.id) ?? { first: c.now, looks: 0 }, rescues,

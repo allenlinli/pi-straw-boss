@@ -1,3 +1,4 @@
+import type { NormalEnd } from "./closing.ts";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { BoardFill } from "./boardfill.ts";
@@ -22,7 +23,7 @@ export interface RotDeps {
 	running(): Promise<string[]>;
 	reach: Pick<Reach, "send" | "callTower">;
 	boardFill: Pick<BoardFill, "clear">;
-	closeSelf(keepPane: boolean): string | undefined;
+	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	/** A teammate's turn (link): its send is no takeover (RV6-F002). */
 	remote(): boolean;
 }
@@ -78,7 +79,7 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 			const why = [...(ctx.isIdle() ? [] : ["a turn is running"]), ...(ctx.hasPendingMessages() ? ["messages wait in its queue"] : []), ...(await d.running())];
 			if (!why.length) {
 				try { d.boardFill.clear(); } catch { /* no board to clear */ }
-				const refused = d.closeSelf(false);
+				const refused = d.closeSelf(false, "handover"); // a normal end: no close-out (closing.ts)
 				if (!refused) return true;
 				why.push(refused);
 			}

@@ -88,7 +88,7 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 		let entries = [...read(session).filter((e) => !sessions.has(e.session)), ...made];
 		write(entries, session); // the record first: a park cut off after this still knows what to resume
 		markParked(made.map((e) => e.id));
-		const results = await Promise.all(made.map(async (e) => ({ e, r: await cancel(e.id).catch((error: unknown): CancelResult => ({ details: { error: error instanceof Error ? error.message : String(error) } })) })));
+		const results = await Promise.all(made.map(async (e) => ({ e, r: await Promise.resolve().then(() => cancel(e.id)).catch((error: unknown): CancelResult => ({ details: { error: error instanceof Error ? error.message : String(error) } })) })));
 		for (const { e, r } of results) {
 			const status = r.details?.status;
 			if (status === "confirmed" || status === "requested") (report.count++, report.names.push(e.name));

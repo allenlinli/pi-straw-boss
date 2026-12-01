@@ -14,8 +14,8 @@ const slot = (): Slot => ((globalThis as unknown as Record<symbol, Slot | undefi
 
 /** The host's cancel, set by the surface each time it registers `subagent_cancel` (a reload registers it again). */
 export const setHostCancel = (cancel: (id: string) => Promise<CancelResult>): void => void (slot().cancel = cancel);
-/** Cancels the run `id` through the host's own `subagent_cancel`, or throws when the host registered none in this process. */
-export function hostCancel(id: string): Promise<CancelResult> {
+/** Cancels the run `id` through the host's own `subagent_cancel`, or rejects when the host registered none in this process. */
+export async function hostCancel(id: string): Promise<CancelResult> {
 	const cancel = slot().cancel;
 	if (!cancel) throw new Error("sb's subagent host is not active in this pi, so it has no subagent to cancel");
 	return cancel(id);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createParking, type Parked, parkText, UNPARK_MESSAGE, UNPARK_TYPE } from "../src/park.ts";
-import { type CancelResult, type HostChild, markParked, PARKED_NOTE } from "../src/host/park.ts";
+import { type CancelResult, type HostChild, markParked, PARKED_NOTE, parkedResult } from "../src/host/park.ts";
 import { simpleApi } from "../src/host/surface.ts";
 import { allText, runPark } from "../src/bosspark.ts";
 import { createHub } from "../src/dialogs.ts";
@@ -41,7 +41,7 @@ function main({ tasks = [] as Record<string, unknown>[] } = {}) {
 	const parked = (): Parked[] => (existsSync(record()) ? JSON.parse(readFileSync(record(), "utf8")).parked : []);
 	const parking = createParking(pi, {
 		children: () => w.kids,
-		cancel: async (run) => (w.cancels.push(run), w.seenRecord.push(parked()), w.answer(run)),
+		cancel: (run) => (w.cancels.push(run), w.seenRecord.push(parked()), Promise.resolve(w.answer(run))), // not async: an answer that throws, throws at once, as hostCancel did (F001)
 		worktree: async (cwd) => cwd,
 		now: () => Date.parse("2026-12-01T05:00:00Z"),
 		tell: (text, level) => void told.push({ text, level }),
@@ -156,6 +156,18 @@ test("a parked run's cancelled result says parked by the boss and starts no turn
 	cancelled("run-p");
 	cancelled("run-q");
 	assert.deepEqual(sent.slice(1).map((s) => [s.message.content, s.options]), [["Sub-agent was cancelled by the parent", { triggerTurn: true, deliverAs: "steer" }], ["Sub-agent was cancelled by the parent", { triggerTurn: true, deliverAs: "steer" }]], "a run is reworded once, and an unparked cancel is Maestro's");
+});
+
+test("F001: a cancel that throws at once (no host in this pi) is not parked: no entry, no mark", async () => {
+	const file = childFile();
+	const m = main();
+	m.w.kids = [{ id: "run-x", name: "x", sessionFile: file }];
+	m.w.answer = () => { throw new Error("sb's subagent host is not active in this pi, so it has no subagent to cancel"); };
+	const r = await m.parking.park();
+	assert.deepEqual([r.count, r.failed], [0, ["x (sb's subagent host is not active in this pi, so it has no subagent to cancel)"]]);
+	assert.match(parkText(r), /^Nothing was parked\. Not parked: x \(sb's subagent host is not active/);
+	assert.deepEqual(m.parked(), []);
+	assert.equal(parkedResult({ customType: "subagent_result", details: { id: "run-x", error: "cancelled" } }), undefined, "the run is not marked");
 });
 
 test("/boss park all lists each main: what it did, an older one skipped, one that did not answer", () => {

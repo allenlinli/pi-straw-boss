@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { DeviceUnits } from "../link/holder.ts";
+import type { DeviceUnits } from "../link/holdertypes.ts";
 import { restrictLabel } from "../link/text.ts";
 import { allyLabel } from "../boardauto.ts";
 import { isOpen, type LinkWait } from "./linkwaits.ts";

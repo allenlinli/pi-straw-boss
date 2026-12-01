@@ -7,7 +7,7 @@ import { readRecord, slotOf } from "../server/record.ts";
 import { type Channel, type Kit, REGISTER } from "../state.ts";
 import { createApproval } from "./approval.ts";
 import { ASK_MS, HolderSlow, NO_HOLDER, SUMMARY_KEEP_MS, SUMMARY_MS } from "./guiport.ts";
-import type { AllyBoard, AllyTeam, ConfirmView, LinkSummary } from "./holder.ts";
+import type { AllyBoard, AllyTeam, ConfirmView, LinkSummary } from "./holdertypes.ts";
 import { createRemoteTurns } from "./hooks.ts";
 import { HERE_ONLY } from "./request.ts";
 import { POLICY_PATH, type PolicyDeps, policyStamp, readEffectiveConfig, readPolicy, unattendedNow } from "./policy.ts";

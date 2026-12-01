@@ -20,7 +20,7 @@ import type { KidsPort } from "./runkids.ts";
 import type { WaitDigest, WaitList } from "./waitlist.ts";
 import type { LinkWaits } from "./linkwaits.ts";
 import type { MainFact } from "./unitstop.ts";
-import type { UnitStopInput } from "../link/holder.ts";
+import type { UnitStopInput } from "../link/holdertypes.ts";
 import type { Runs } from "./runs.ts";
 import type { AllyPort, RunsOptions, ServiceStatus } from "./runtypes.ts";
 import type { ServerTools } from "./runtools.ts";

@@ -1,6 +1,6 @@
 import type { HerdrRun, Session } from "../herdr.ts";
 import { panes } from "../herdr.ts";
-import type { HolderOptions } from "../link/holder.ts";
+import type { HolderOptions } from "../link/holdertypes.ts";
 import type { LinkService } from "../link/service.ts";
 import { restrictLabel } from "../link/text.ts";
 import { localeOf } from "../locale.ts";

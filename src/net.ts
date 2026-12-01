@@ -1,5 +1,5 @@
 import type { Stashed } from "./stash.ts";
-import type { LinkSummary } from "./link/holder.ts";
+import type { LinkSummary } from "./link/holdertypes.ts";
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { commanding, type Mark, markOf, type Row, sessionMark, subagentsOfAll } from "./netdata.ts";

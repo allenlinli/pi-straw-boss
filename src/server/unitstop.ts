@@ -1,7 +1,7 @@
 import { allyLabel } from "../boardauto.ts";
 import { isCoordinatorDuty } from "../duty.ts";
 import { wireId } from "../board.ts";
-import type { UnitStopInput } from "../link/holder.ts";
+import type { UnitStopInput } from "../link/holdertypes.ts";
 import type { MainStatus, Notice } from "../link/kinds.ts";
 import type { Stop } from "./allyroute.ts";
 import type { OpenedMain } from "./revoke.ts";

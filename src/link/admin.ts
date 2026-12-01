@@ -6,7 +6,7 @@ import { editLinkConfig, type Level, LEVELS, type LinkConfig, type Share } from 
 import { type DeviceKeys, idOk, keyRecordHash, labelOk, recordOf, shortId } from "./device.ts";
 import { ConflictError, NetworkError, NotFoundError, RateLimitedError, type RelayError, UnauthorizedError, UnprocessableError } from "./errors.ts";
 import { decodeInvite, encodeInvite, inviteHash, openJoinRequest, originOf, buildJoinRequest, checkJoiner, safetyWords, type Invite } from "./join.ts";
-import type { RelayPort } from "./holder.ts";
+import type { RelayPort } from "./holdertypes.ts";
 import { addEntry, createEntry, encodeEntry, removeEntry, roleEntry, rotateEntry, type Role, type RosterEntry, type RosterState } from "./roster.ts";
 import { projectProblem } from "./routing.ts";
 import type { InviteFile, LinkStore, TeamFile } from "./store.ts";

@@ -9,7 +9,7 @@ import { headsIn, slipsInText } from "../train/cars.ts";
 import { parseWorker, type Slip } from "../workerslip.ts";
 import { bookOf } from "./workerbook.ts";
 import { remoteTowers } from "../link/remotelist.ts";
-import type { AllyBoard, AllyTeam } from "../link/holder.ts";
+import type { AllyBoard, AllyTeam } from "../link/holdertypes.ts";
 import { clean } from "../board.ts";
 import type { Reach } from "../reach.ts";
 import { TRAIN, trainFromRequest, trainLabel } from "../trainrole.ts";

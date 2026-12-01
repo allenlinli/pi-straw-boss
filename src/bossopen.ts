@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import type { TrustPrompt } from "./deploy.ts";
 import type { GuiRecord } from "./handover.ts";
-import type { DeviceUnits, LinkView } from "./link/holder.ts";
+import type { DeviceUnits, LinkView } from "./link/holdertypes.ts";
 import type { Here } from "./heremark.ts";
 import { hereOnlyOpts } from "./intercept.ts";
 import { LIMITS } from "./link/kinds.ts";

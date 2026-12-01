@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type Channel, REGISTER } from "../state.ts";
 import { type PolicyDeps, readEffectiveConfig, readPolicy } from "./policy.ts";
 import { holderAlive } from "./election.ts";
-import type { LinkSummary } from "./holder.ts";
+import type { LinkSummary } from "./holdertypes.ts";
 import { type HolderRecord, LinkStore } from "./store.ts";
 import { chunks, NAMESPACE, Reassembler } from "./wire.ts";
 

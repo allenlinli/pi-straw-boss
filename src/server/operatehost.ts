@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Reply } from "../control.ts";
 import type { OperateMessage } from "../link/kinds.ts";
 import { type OperateEnd, type OperateInner, OPERATE_LIMITS, OperateSession } from "../link/operate.ts";
-import type { AllyTeam, OperateIn } from "../link/holder.ts";
+import type { AllyTeam, OperateIn } from "../link/holdertypes.ts";
 import type { Base, Net, RemoteBox, Tab, Unit } from "../net.ts";
 import { routeOf } from "../operateroutes.ts";
 import { isHeadKey } from "./operateroles.ts";

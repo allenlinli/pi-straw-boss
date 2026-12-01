@@ -1,5 +1,5 @@
 import { COMBOS } from "../keys.ts";
-import type { OperateIn } from "../link/holder.ts";
+import type { OperateIn } from "../link/holdertypes.ts";
 import type { OperateMessage } from "../link/kinds.ts";
 import { OperateRegistry, OperateSession, type OperateEnd, type OperateInner } from "../link/operate.ts";
 import type { Policy } from "../link/policy.ts";

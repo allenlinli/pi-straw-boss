@@ -8,7 +8,7 @@ import { LEVELS, type Level } from "./link/config.ts";
 import { idOk } from "./link/device.ts";
 import { decodeInvite } from "./link/join.ts";
 import type { MemberView } from "./link/admin.ts";
-import type { LinkView } from "./link/holder.ts";
+import type { LinkView } from "./link/holdertypes.ts";
 import type { Lang } from "./memorycmd.ts";
 import { readSecret, showScreen } from "./secretscreen.ts";
 import type { Kit } from "./state.ts";

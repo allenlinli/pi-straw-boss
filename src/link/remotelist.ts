@@ -1,4 +1,4 @@
-import type { AllyTeam } from "./holder.ts";
+import type { AllyTeam } from "./holdertypes.ts";
 import { restrictLabel } from "./text.ts";
 
 // The ally towers `tower_list` adds (docs/specs/2026-10-25-straw-link.md): kept apart from runtime.ts so the sb server's tool for a run can list them without the session's hooks.

@@ -21,6 +21,7 @@ import { createBossPair } from "./bosspair.ts";
 import { createCloseMain } from "./closemain.ts";
 import { createDigest } from "./digest.ts";
 import { afterExit, createClosing } from "./closing.ts";
+import { mainCloseout } from "./closeout.ts";
 import { createElection } from "./election.ts";
 import { createIntegrationWatch } from "./integration.ts";
 import { createGuard, GUARD_MS, RESTORE_WAIT_MS } from "./guard.ts";
@@ -139,7 +140,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const tools = createTools(kit, { ...reach, mainDuty, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), boardFill, capFill, pair, waitAsk: () => mainWaitAsk(kit, { ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto }), bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
 		const netTools = () => (tools.addNetTools(), doctor.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
-		closeSelf = createClosing(kit);
+		closeSelf = createClosing(kit, mainCloseout(kit, () => host.sessions())); // a main closed for good stops its unfinished subagent runs with it (closeout.ts)
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn });
 		const wrap = createWrapUp(kit, { reach, boardFill, closeSelf, blockers: () => bridge.turn?.blockers(), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), ask: cfg.ask ?? look?.ask, first: (c) => rot.look(c) }); // idle wrap-up and boss_wrap (wrapup.ts)
 		const rot = createRotationClose(kit, { control, running: () => wrap.running(), reach, boardFill, closeSelf, remote: () => Boolean(link.remoteScope()) }); // an old main closes itself once its successor took over (rotclose.ts)

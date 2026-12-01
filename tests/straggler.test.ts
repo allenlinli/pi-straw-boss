@@ -118,3 +118,22 @@ test("a restored or idle-own run's call says the pane is closed first; the rescu
 	assert.match(m, /check before you start another/);
 	assert.deepEqual(JSON.parse(resumeCall(run({ item: "t_X", autoExit: false }), "m")), { sessionPath: "/s/x_0accb6d1.jsonl", name: "api-worker", item: "t_X", autoExit: false, message: "m" });
 });
+
+test("the closed-out row: offered to the reopened main or the named adopter without two looks, its cancel no end and its park entry no park; to nobody else", () => {
+	const gone = { seen: { first: NOW, looks: 0 }, handled: "closed-out" };
+	assert.equal(state({ ...gone, closedOut: "mine", ended: "closeout" }), "straggler");
+	assert.equal(classifyRun(base({ ...gone, closedOut: "mine", ended: "closeout" })).closedOut, true);
+	assert.equal(state({ ...gone, closedOut: "mine", parked: true }), "straggler", "the close-out's park entry is not a park");
+	assert.equal(state({ ...gone, closedOut: "mine", ended: "own" }), "ended", "its own report is an end");
+	assert.equal(state({ ...gone, closedOut: "other", ended: "closeout" }), "handled", "a third session");
+	assert.equal(state({ ...gone, closedOut: "other" }), "handled");
+	assert.equal(state({ ...gone, closedOut: "mine", panes: [{ pane: "w2:p3", shape: "plain", status: "idle" }] }), "foreign", "a pane started by hand stays foreign");
+});
+
+test("a foreign pane is never offered for adoption, whatever its state or idle time", () => {
+	for (const status of ["idle", "done", "working", undefined]) for (const closedOut of [undefined, "mine" as const]) {
+		const v = classifyRun(base({ closedOut, handled: closedOut ? "closed-out" : undefined, seen: { first: 0, looks: 9 }, panes: [{ pane: "w2:p3", shape: "plain", status, terminal: "t9" }] }));
+		assert.equal(v.state, "foreign");
+		assert.equal(v.adopt, undefined);
+	}
+});

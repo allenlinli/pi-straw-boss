@@ -48,6 +48,8 @@ export interface StragglerDeps {
 }
 
 type Seen = { first: number; looks: number };
+/** One run of the lineage as a close-out sees it. */
+export interface Surveyed { run: ScanRun; verdict: Verdict; panes: PaneFact[] }
 
 /** What runs in a pane's foreground: the run's own `script`, exactly one plain pi, or unknown (restored.ts's proof; Windows lists no argv a plain pi can be told by). */
 export async function shapeOf(run: HerdrRun, pane: string, script: string, windows = process.platform === "win32"): Promise<PaneFact["shape"]> {
@@ -242,7 +244,29 @@ export function stragglers(d: StragglerDeps) {
 		}
 	}
 
+	/**
+	 * The lineage's runs as a close-out sees them (closeout.ts): scanned afresh, each classified, nothing written or sent. A predecessor whose pi is live keeps its runs. A run seen gone only now counts as
+	 * `confirming`, which is open: the close-out stops or lists it all the same.
+	 */
+	async function survey(): Promise<Surveyed[]> {
+		const own = d.file();
+		if (!own) return [];
+		const [ps, ss] = await Promise.all([panes(d.run).catch(() => [] as Pane[]), d.sessions().catch(() => [] as Session[])]);
+		[all, files] = [[], []];
+		open.clear();
+		addFiles([own, ...lineageOf(d.stateDir, own, d.heads?.() ?? []).slice(1).filter((f) => !live(f, ps, ss))]);
+		const kids = d.children(), now = d.now(), trackedIds = new Set(kids.map((k) => k.id)), trackedFiles = new Set(kids.map((k) => k.sessionFile));
+		const ends = scan.ends(own, d.entries() as never[], files), records = new Map<string, StragglerRecord>(), rec = (f: string) => records.get(f) ?? (records.set(f, readRecord(f)), records.get(f)!);
+		const parks = new Map(files.map((f) => [f, parkOf(f)])), out: Surveyed[] = [];
+		for (const r of all) {
+			const facts = await factsOf(r, rec(r.launcher).runs[r.id], { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec });
+			out.push({ run: r, verdict: classifyRun(facts), panes: facts.panes });
+		}
+		return out;
+	}
+
 	return {
+		survey,
 		start: () => start().catch((error: Error) => d.tell(`Straw Boss: the look at stopped subagent runs failed: ${error.message}`, "warning")),
 		poll: () => look().catch((error: Error) => d.tell(`Straw Boss: the look at stopped subagent runs failed: ${error.message}`, "warning")),
 		stop: () => void (stopped = true),

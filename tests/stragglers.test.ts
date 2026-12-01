@@ -224,3 +224,16 @@ test("SR-F004: a close-out's survey counts a run offered and not rescued as open
 	assert.equal((await w.make(adopter, { heads: a.heads, mine: a.mine }).survey()).find((x) => x.run.id === "rx")?.verdict.state, "straggler");
 	w.close();
 });
+
+test("SR-F005: a mark another writer made while the look waited on Herdr survives the look's write", async () => {
+	const w = world(), main = w.mainFile("aaaa0013"), a = w.run("aaaa0013", "ra", "runner");
+	w.run("aaaa0013", "rb", "gone");
+	updateRecord(main, (r) => void (r.runs.rz = { file: "/s/z.jsonl", name: "z", state: "offered", at: "t" }));
+	Object.assign(w.herdr.addPane("wB:p3", "wB:t1"), { agent_status: "idle", agent_session: { value: a.session }, processes: [{ pid: 12, name: "pi", argv0: "pi", argv: ["pi"] }] });
+	const run = w.herdr.runFor("wA:p1");
+	const look = w.make(main, { run: async (args) => { if (args[1] === "process-info") updateRecord(main, (r) => void (r.runs.rz = { ...r.runs.rz!, state: "rescued", rescuedBy: "n1" })); return run(args); } });
+	await look.start();
+	assert.equal(readRecord(main).runs.ra?.state, "watching");
+	assert.equal(readRecord(main).runs.rz?.state, "rescued", "the rescue's mark stays");
+	w.close();
+});

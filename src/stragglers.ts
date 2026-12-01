@@ -9,7 +9,7 @@ import type { Todo } from "./items.ts";
 import { artifacts } from "./netdata.ts";
 import { CONFIRM_MS, LOOKS } from "./dead.ts";
 import { classifyRun, encoded, type NoticeRun, noticeText, type PaneFact, type Rescue, type RunFacts, type Verdict } from "./straggler.ts";
-import { readRecord, type RecordState, type RunEntry, type StragglerRecord, writeRecord } from "./stragglerrecord.ts";
+import { readRecord, type RecordState, type RunEntry, type StragglerRecord, updateRecord } from "./stragglerrecord.ts";
 import { createScan, type Ends, idOfFile, lineageOf, runsOf, type ScanRun, sessionFacts } from "./stragglerscan.ts";
 
 // The straggler look (docs/specs/2026-12-01-straggler-rescue.md S2 to S7): the launcher's own Straw Boss scans its lineage once at each session start, then looks again on the 15 s timer at
@@ -122,7 +122,7 @@ export function stragglers(d: StragglerDeps) {
 			const r = runs.find((x) => x.id === k.id), pane = r?.surface && ps.find((p) => p.pane_id === r.surface && p.agent_session?.value === k.sessionFile);
 			if (pane && pane.terminal_id) (rec.notes[k.id] = { pane: pane.pane_id, terminal: pane.terminal_id }, (wrote = true));
 		}
-		if (wrote) writeRecord(own, rec);
+		if (wrote) updateRecord(own, (fresh) => void Object.assign(fresh.notes, rec.notes)); // merged into a fresh read (SR-F005)
 	}
 
 	async function look(): Promise<void> {
@@ -166,15 +166,18 @@ export function stragglers(d: StragglerDeps) {
 			let { told } = noticeText(acts.flatMap((x) => (x.tell ? [x.tell] : [])));
 			const hold = told.length ? d.hold?.(told) : undefined;
 			if (hold === "hold") told = [];
-			const shown = new Set(told.map((t) => t.id));
+			const shown = new Set(told.map((t) => t.id)), changed = new Map<string, Map<string, RunEntry>>();
 			for (const x of acts) {
 				if (x.tell && !shown.has(x.r.id)) {
 					open.set(x.r.id, x.r);
 					continue;
 				}
-				if (x.write) rec(x.r.launcher).runs[x.r.id] = x.write;
+				if (x.write) (changed.get(x.r.launcher) ?? changed.set(x.r.launcher, new Map()).get(x.r.launcher)!).set(x.r.id, x.write);
 			}
-			for (const [f, r] of records) writeRecord(f, r); // the record first: a run is told once, whatever happens to the send
+			// The record first: a run is told once, whatever happens to the send. Only this look's own entries, on a fresh read, and none another writer changed meanwhile (a rescue, a close-out: SR-F005).
+			for (const [f, writes] of changed) updateRecord(f, (fresh) => {
+				for (const [id, e] of writes) if (fresh.runs[id]?.state === records.get(f)?.runs[id]?.state) fresh.runs[id] = e;
+			});
 			for (const x of acts) if (x.end && shown.has(x.r.id)) d.emit(RUN_END_EVENT, x.end); // a report delivered here counts its spend in the ledger, once (S6)
 			if (!told.length || failed) return;
 			const offered = told.filter((r) => r.state === "straggler" || r.state === "restored" || r.state === "idle-own" || r.state === "looping");

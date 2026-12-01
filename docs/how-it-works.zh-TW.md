@@ -1066,7 +1066,7 @@ Straw Boss 每次啟動塔台時，都會把它當作 `--model` 傳給 pi，並�
 輪替 session 的 main 用 `boss_handover` 自己開出接班者：不用 `/new`，老闆也不必做什麼。接班者在同一個工作區開新分頁，沿用舊 main 的名稱與種類。第一則提示會指出交接檔的位置。
 寫檔前，舊 main 先只帶 `reason` 呼叫 `boss_handover`：sb 不開分頁，只列出要用 `team_work handoff` 交接的未完成工單。只有 `metadata.ticket` 填了非空白的工單編號字串，待辦才算綁定工單；`metadata.ticketSource` 可選填工單系統名稱。標題不影響判定。若未註冊 `team_work` 工具，sb 不提醒交接，也不指示整合者關閉工單批次。`boss_fork` 也會提醒，但只看這次移走的待辦。sb 不會替人把交接紀錄貼到工單上。
 若舊 main 在交接檔旁存了待辦清單（`handoff.md` → `handoff.todos.json`），提示會請接班者先匯入。任務編號、相依關係與驗證紀錄都會保留，已完成的任務也在內；只有已刪除的任務不帶過去。
-若待辦工具沒有 `import` 動作或拒絕匯入，接班者就從交接文字重建任務。舊 main 即使寫不出待辦清單，接班者也收得到交接檔。
+匯入之前，sb 的守門 `sb-carry` 會拒絕新增 todo（`create` 或 flow 的匯入），並列出兩種匯入：那個檔案，以及 `todo {action: "import", session: <old session file>}`（舊 session 檔）；第一則提示也會列出後者，作為備援，舊 main 寫不出清單時則只列它。更新與刪除照常通過。匯入就結束這份交接；一直沒匯入，30 分鐘後失效，並告知一行。輪替出來的新 session 也欠同樣的交接。交出工作的 main 寫容量檔時不再算任何未完成工作；從知道接班者 id 的那一刻起，sb 就把它標為繼承者（`pool/heirs/<old id>.json`），直到它的角色紀錄寫下 `handedOver`。
 
 <details>
 <summary>細節</summary>

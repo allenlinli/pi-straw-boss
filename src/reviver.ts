@@ -58,7 +58,7 @@ async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest
 		row = pick(first.rows, session);
 	} catch (error) {
 		// A main closed for good with unfinished subagent runs (docs/specs/2026-12-01-straggler-rescue.md §5, Reopen): its role record comes back from its close-out record, and it is revived as a quit main.
-		const reopened = error instanceof ReviveRefused ? reopenClosed(env.stateDir, session, workspace.workspace_id, first.everywhere, first.sessions, env.tower().id) : undefined;
+		const reopened = error instanceof ReviveRefused ? reopenClosed(env.stateDir, session, workspace.workspace_id, first.everywhere, first.sessions, env.tower().id, { label: workspace.label, existing: new Set((await workspaces(run)).map((w) => w.workspace_id)) }) : undefined;
 		if (!reopened) throw error;
 		[undo.fn, key] = [reopened.undo, reopened.key];
 		first = await look();

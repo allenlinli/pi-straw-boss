@@ -486,3 +486,12 @@ test("SR-F011: a closed main's own file is no head once an adopter took its work
 	assert.equal(existsSync(recordPath(world.stateDir, file)), false);
 	assert.equal(readCloseout(cpath)?.taken, undefined);
 });
+
+test("live-3: a closed-out main whose workspace is gone is reopened by the tower of a workspace with its label", async () => {
+	const w = await setup(), { file, cpath } = closedOut(w);
+	const rec = readCloseout(cpath)!;
+	writeCloseout(cpath, { ...rec, main: { ...rec.main, workspace: "wGone", workspaceLabel: "Alpha" }, role: { ...(rec.role as object), workspace: "wGone" } });
+	revives(w);
+	assert.match(textOf(await w.tower.tool("boss_revive_main", { action: "revive", session: DEAD, reason: "its workspace was closed" })), /Revived main dnd main/);
+	assert.equal(JSON.parse(readFileSync(recordPath(world.stateDir, file), "utf8")).workspace, "wA");
+});

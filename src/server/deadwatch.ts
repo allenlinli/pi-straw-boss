@@ -15,8 +15,11 @@ export interface DeadWatchDeps {
 	/** pi's sessions folder. */
 	root: string;
 	recovering(): boolean;
-	/** The workspaces served now, each with its checkout. */
-	workspaces(): Promise<{ workspace: string; checkout?: string }[]>;
+	/** The workspaces served now, each with its checkout and label. */
+	workspaces(): Promise<{ workspace: string; checkout?: string; label?: string }[]>;
+	/** The ids of every workspace Herdr has now, and the head tower's workspace: where a gone workspace's close-out goes (live-3). */
+	existing?(): Promise<Set<string>>;
+	head?(): string | undefined;
 	/** Queues a notice for a workspace's tower (runs.ts `notice`): false when none serves it. */
 	notice(workspace: string, text: string, key: string): boolean;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
@@ -69,7 +72,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 				}
 			}
 			for (const file of [...seen.keys()]) if (!dying.has(file)) seen.delete(file);
-			closeouts(new Set(served.map((w) => w.workspace)));
+			await closeouts(served);
 		} catch (cause) {
 			d.log("dead-sweep-failed", { why: (cause as Error).message.slice(0, 200) });
 		} finally {
@@ -80,16 +83,23 @@ export function createDeadWatch(d: DeadWatchDeps) {
 	 * A main closed for good (closeout.ts, docs/specs/2026-12-01-straggler-rescue.md §5): each close-out record that is closed (or cut off at `closing` for 2 minutes), not told, not taken and under 24 h old
 	 * becomes one `main_closed` notice on its workspace's queue, marked `told` once the queue took it; while no tower serves the workspace it is tried again each minute, and after 24 h it is `expired`.
 	 */
-	function closeouts(served: Set<string>): void {
-		for (const { path, record } of listCloseouts(d.stateDir)) {
-			const verdict = due(record, d.now());
-			if (verdict === "done" || verdict === "wait" || (verdict === "tell" && !served.has(record.main.workspace))) continue;
+	async function closeouts(served: { workspace: string; label?: string }[]): Promise<void> {
+		const records = listCloseouts(d.stateDir);
+		if (!records.length) return;
+		const exists = records.some((c) => !served.some((w) => w.workspace === c.record.main.workspace)) ? await d.existing?.().catch(() => undefined) : undefined;
+		for (const { path, record } of records) {
+			const verdict = due(record, d.now()), home = record.main.workspace;
+			// Its own workspace's tower; else, when Herdr no longer has that workspace, a served one of its label, else the head tower (live-3).
+			const gone = !served.some((w) => w.workspace === home) && exists !== undefined && !exists.has(home);
+			const twin = gone ? served.find((w) => w.label !== undefined && w.label === record.main.workspaceLabel)?.workspace : undefined, head = gone && !twin ? d.head?.() : undefined;
+			const to = served.some((w) => w.workspace === home) ? home : (twin ?? head);
+			if (verdict === "done" || verdict === "wait" || (verdict === "tell" && !to)) continue;
 			changeCloseout(path, (r) => {
 				if (!r || due(r, d.now()) !== verdict) return;
 				if (verdict === "expire") return void (writeCloseout(path, { ...r, expired: d.now() }), d.log("main-closed-expired", { workspace: r.main.workspace, session: r.main.session }));
-				const queued = d.notice(r.main.workspace, closedText(r), `main_closed:${closeoutKey(r.main.file)}`);
+				const queued = d.notice(to!, closedText(r, twin ? "label" : head ? "head" : undefined), `main_closed:${closeoutKey(r.main.file)}`);
 				if (queued) writeCloseout(path, { ...r, told: d.now() });
-				d.log("main-closed", { workspace: r.main.workspace, session: r.main.session, queued });
+				d.log("main-closed", { workspace: to!, session: r.main.session, queued });
 			});
 		}
 	}

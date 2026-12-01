@@ -24,7 +24,7 @@ export function stopFor(state: StragglerState, ownPane: boolean): Stop {
 }
 
 export interface CloseoutRun { id: string; name: string; agent?: string; item?: string; subject?: string; session: string; cwd?: string; worktree?: string; branch?: string; autoExit?: false; state: StragglerState; pane?: string; outcome?: string }
-export interface CloseoutMain { session: string; file: string; name: string; kind?: string; workspace: string; tab?: string; cwd?: string; openedBy?: string }
+export interface CloseoutMain { session: string; file: string; name: string; kind?: string; workspace: string; /** The workspace's label: a gone workspace's work goes to the next one of that label (live-3). */ workspaceLabel?: string; tab?: string; cwd?: string; openedBy?: string }
 export interface Taken { how: "reopen" | "adopt"; by: string; at: number }
 export interface CloseoutRecord { v: 1; at: number; step: "closing" | "closed"; main: CloseoutMain; role: unknown; lineage: string[]; runs: CloseoutRun[]; told?: number; taken?: Taken; expired?: number }
 
@@ -35,10 +35,12 @@ const one = (s: string) => plain(s).replace(/\n/g, " ");
 export const outcomeText = (stop: Stop, ok: boolean | string, pane?: string) =>
 	typeof ok === "string" ? `its stop failed: ${ok}` : stop === "cancel" ? "cancelled" : stop === "close-pane" ? "pane closed" : pane ? `left running in pane ${pane}, which someone started by hand; it is offered once that pi ends` : "already stopped";
 
-/** The tower's notice of a close-out record (`main_closed`): facts written by code, the names framed as one line each. */
-export function closedText(r: CloseoutRecord): string {
+/** The tower's notice of a close-out record (`main_closed`): facts written by code, the names framed as one line each. `routed`: the closed main's workspace is gone, and the notice went to another tower (live-3). */
+export function closedText(r: CloseoutRecord, routed?: "label" | "head"): string {
 	const m = r.main, cut = r.step === "closing";
 	const lines = [`main_closed: main «${one(m.name)}» (session ${m.session.slice(0, 8)}${m.kind ? `, kind ${m.kind}` : ""}) was closed at ${iso(r.at)} with no successor, and its unfinished subagent runs were closed with it. Their worktrees, checkouts and commits stay.`];
+	if (routed === "label") lines.push(`Its workspace ${r.main.workspace} is gone; this workspace has its label «${one(r.main.workspaceLabel ?? "")}», so you may reopen or adopt it here.`);
+	if (routed === "head") lines.push(`Its workspace ${r.main.workspace} is gone, and no tower serves a workspace labelled «${one(r.main.workspaceLabel ?? "")}». To continue its work, open a workspace with that label in ${r.main.cwd ?? "its folder"}; its tower is told and may reopen or adopt it there.`);
 	if (cut) lines.push("Its close-out was cut off before it finished: the stops below are not confirmed; a run may still be running.");
 	for (const x of r.runs) {
 		const todo = x.item ? `todo ${x.item}${x.subject ? ` «${one(x.subject)}»` : ""}` : "no todo";
@@ -62,13 +64,13 @@ export function due(r: CloseoutRecord, now: number): "tell" | "expire" | "wait" 
 	return "tell";
 }
 
-export interface Admission { now: number; workspace: string; /** A pane runs the closed main's file, or the broker lists it. */ live: boolean; sender?: string }
+export interface Admission { now: number; workspace: string; /** The asking workspace's label, and whether the closed main's own workspace is gone from Herdr: then a workspace of the same label takes its work (live-3). */ label?: string; homeGone?: boolean; /** A pane runs the closed main's file, or the broker lists it. */ live: boolean; sender?: string }
 /** Why a reopen of the closed main is refused, or undefined when it is admitted. */
 export function reopenRefusal(r: CloseoutRecord | undefined, a: Admission): string | undefined {
 	if (!r) return "it has no close-out record: it was not closed with unfinished subagent runs";
 	if (r.taken) return `its work was taken already (${r.taken.how} by ${r.taken.by.slice(0, 8)} at ${iso(r.taken.at)})`;
 	if (a.now - r.at > CLOSEOUT_MS) return "its close-out is over 24 h old";
-	if (r.main.workspace !== a.workspace) return "it was closed in another workspace";
+	if (r.main.workspace !== a.workspace && !(a.homeGone && r.main.workspaceLabel !== undefined && r.main.workspaceLabel === a.label)) return "it was closed in another workspace";
 	if (a.live) return "its session runs in a pane now";
 	return undefined;
 }

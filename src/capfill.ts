@@ -18,12 +18,12 @@ export interface CapFill {
 	snooze(input: { watch?: string }, ask: Ask | undefined): Promise<{ text: string; details: { snooze: Snooze } }>;
 }
 
-export function createCapFill({ pi, cfg, guiDir, me, role }: Kit): CapFill {
+export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): CapFill {
 	const dir = capDir(join(guiDir, "board")), snapshotOf = snapshotScan();
 	let ctx: { sessionManager?: { getBranch(): readonly unknown[] } } | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], last: string | undefined, wrote: string | undefined, restored = false;
 	const branch = (): readonly unknown[] => { try { return ctx?.sessionManager?.getBranch() ?? []; } catch { return []; } }; // a replaced session's context throws
 	// The whole ledger is projected again only when its snapshot changed (snapshotScan hands back the same one until a todo write): a refresh runs at every tool call (Performance in the stale-snooze spec).
-	let seen: { snapshot: unknown; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined;
+	let seen: { snapshot: unknown; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined, handed: typeof seen;
 	const listed = () => ((snapshot) => (seen?.snapshot === snapshot && seen ? seen : (seen = { snapshot, list: capTasksOf(snapshot) })))(snapshotOf(branch()));
 	const restore = (id: string) => {
 		// A /reload keeps the pause and the snoozes its file holds (the model is still stopped); read once, when the session's id is known (pi-intercom may set it after the start).
@@ -39,7 +39,8 @@ export function createCapFill({ pi, cfg, guiDir, me, role }: Kit): CapFill {
 		if (!id || !ownsBoard(role())) return;
 		try {
 			restore(id);
-			const at = listed(), { snapshot, list } = at, held = snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])), keep = JSON.stringify(held);
+			if (state.saved.successor) snoozes = []; // G4 (docs/specs/2026-12-02-todo-pool.md §5): a main that handed over counts no work; its successor's file carries the list
+			const at = state.saved.successor ? (handed ??= { snapshot: undefined, list: [] }) : listed(), { snapshot, list } = at, held = snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])), keep = JSON.stringify(held);
 			if (at.facts === undefined || at.keep !== keep) {
 				const open = new Set(list.filter((t) => t.status !== "completed").map((t) => t.id));
 				if (held.some((id) => !open.has(id))) snoozes = snoozes.filter((s) => s.todo === undefined || open.has(s.todo));

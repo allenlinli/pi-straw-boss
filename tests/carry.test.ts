@@ -163,3 +163,10 @@ test("G2: when the export fails, the first message names the session file's impo
 	assert.equal((await n.call("todo", { action: "import", session: m.file })).isError, false);
 	assert.equal((await n.call("todo", { action: "create", tasks: [{ subject: "x" }] })).isError, false);
 });
+
+test("G4: a main that handed over writes its capacity file with no open work and no snoozes", async () => {
+	const { m } = await handedOver();
+	await m.fire("turn_end");
+	const cap = readCaps(capDir(join(world.stateDir, "board"))).find((c) => c.session === "main-1")!;
+	assert.deepEqual([cap.open, cap.doing, cap.ready, cap.todos ?? [], cap.snoozes], [0, [], [], [], undefined]);
+});

@@ -1,4 +1,4 @@
-import { iso } from "./phrase.ts";
+import { iso, phrase as sharedPhrase } from "./phrase.ts";
 import type { Pane, Session } from "../herdr.ts";
 import type { BossWait, Net, Unit } from "../net.ts";
 import type { YardNotice, YardTrainRow } from "../train/yardview.ts";
@@ -156,7 +156,7 @@ export interface FactsInput {
 /** The sessions whose Herdr pane shows `agent_status` working. */
 export const workingOf = (sessions: readonly Session[], ps: readonly Pane[]): Set<string> => new Set(sessions.filter((s) => ps.some((p) => p.pane_id === s.herdrLocation?.paneId && p.agent_status === "working")).map((s) => s.id));
 
-const phrase = (value: unknown, max: number) => Array.from(String(value ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, max).join("");
+const phrase = (value: unknown, max: number) => sharedPhrase(String(value ?? ""), max, "codePoints");
 /** A word a session wrote, as the notice shows it: cleaned, cut, withheld when it looks like a secret, and unable to close a quote or open a header line. */
 const word = (value: unknown, max = WATCH_ITEM) => ((w) => (w && secretShaped(w) ? "(withheld)" : w))(phrase(value, max).replace(/["`\[\]«»]/g, "'"));
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

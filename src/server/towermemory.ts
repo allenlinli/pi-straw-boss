@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clean } from "../board.ts";
 import type { MemorySummary } from "../net.ts";
+import { cut } from "./phrase.ts";
 import type { Locale } from "../locale.ts";
 import { checkCard, type Card, DONE_LABEL, isCard, isPress, type Press, type Raiser, refusalText } from "./waitcard.ts";
 import { waitSubject } from "../waitbudget.ts";
@@ -67,7 +68,7 @@ export const emptyMemory = (): Memory => ({ v: 1, rev: 0, next: { S: 1, D: 1, W:
 const LETTER = { standing: "S", decision: "D", wait: "W" } as const;
 export const iso = (ms: number) => new Date(ms).toISOString();
 const chars = (text: string) => Array.from(text).length;
-export const cut = (text: string, max: number) => (chars(text) > max ? `${Array.from(text).slice(0, max - 1).join("").trimEnd()}…` : text);
+export { cut } from "./phrase.ts";
 export const hhmm = (at: string) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 /** One line of cleaned text, as the board cleans it (controls and format characters removed, whitespace folded); refused when empty or over `max`. */

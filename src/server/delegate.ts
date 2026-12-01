@@ -1,5 +1,5 @@
 import type { Locale } from "../locale.ts";
-import { cut } from "./towermemory.ts";
+import { cut } from "./phrase.ts";
 import type { Card, Raiser } from "./waitcard.ts";
 
 // The boss's delegate (docs/specs/2026-11-21-box-mac-waits.md §15, D14; boss: 「每次無人塔台幹嘛我都要核准，也太煩了吧，你不能幫我核准嗎」, 「代理人什麼都能核准，除非他覺得應該問我」): the words and rules the wait router (linkwaits.ts) uses when a card

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type OpenCall, type Pending, type Relayed, SECRET, SEVERAL } from "./ask.ts";
-import type { Ack, AnswerMessage, Bridge, CloseResult, Dialogs, FormMessage, FormReply, LocalHub, ToHub } from "./bridge.ts";
+import type { Ack, AnswerMessage, Bridge, CloseResult, Dialogs, FormMessage, FormReply, LocalHub, ParkResult, ToHub } from "./bridge.ts";
 import { guiNamespace, MAX_QUEUED, QUEUED_TEXT, REGISTER } from "./bridgewire.ts";
 import { answerOk, type BlockAnswer, createCaps, type Doc, docsOf, type Fields, fieldsOk, type FormResult, type Shelf } from "./documents.ts";
 import type { Session } from "./herdr.ts";
@@ -28,6 +28,8 @@ import { todoOk, type TodoSum } from "./todo.ts";
 
 export const PULL_MS = 4000, PULL_BUDGET_MS = 2500;
 export const PROBE_MS = 1000, PROBE_AGAIN_MS = 3000;
+/** How long a park waits for its session: every child's cancel confirms its exit first (park.ts). */
+export const PARK_MS = 60_000;
 const ACK_MS = 5000, FORM_MS = 5000, KEEP_MS = 600_000, KEEP = 256, MAX_TEXT = 8192, MAX_NOTE = 2048, MAX_ALL = 12_288;
 export const ANSWER_ID = /^[A-Za-z0-9_-]{16,64}$/, CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 interface Channel { snapshot(): { connected: boolean; owner?: { sessionId: string; epoch: string } }; publish(payload: unknown, options?: { audience?: "owner" | "capable"; ownerOnly?: boolean }): void }
@@ -102,7 +104,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 	};
 	let bound = new Map<string, { from: string; b: Dialogs }>(), targets = new Map<string, Target>(), reach = new Map<string, { from: string; bridgeId: string }>(), placed = new Map<string, string>();
 	const bridges = new Map<string, Dialogs>(), waiting = new Map<string, (ack?: Ack) => void>(), done = new Map<string, { key: string; at: number; sent: Sent }>(), retries = new Map<string, (local?: boolean) => void>(), probes = new Map<string, (e?: Editor) => void>(), lists = new Map<string, (c?: Cmd[]) => void>(), pulls = new Map<string, (p?: Pull) => void>();
-	const closes = new Map<string, (r?: Pick<CloseResult, "accepted" | "reason">) => void>(), checks = new Map<string, (r?: { reason?: string }) => void>();
+	const closes = new Map<string, (r?: Pick<CloseResult, "accepted" | "reason">) => void>(), checks = new Map<string, (r?: { reason?: string }) => void>(), parks = new Map<string, (r?: ParkResult) => void>();
 	const caps = createCaps(), forms = new Map<string, (r?: FormReply) => void>();
 	/** The gates and approvals each bridge has open (the last lists), so a close with `allow` can be told what it allowed. */
 	const gates = new Map<string, Map<string, AllowNote>>();
@@ -145,7 +147,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		const queued = msg.type === "dialogs" && Array.isArray(msg.queued) && msg.queued.length <= MAX_QUEUED && msg.queued.every((q) => typeof q?.text === "string" && q.text.length <= QUEUED_TEXT && (q.as === "steer" || q.as === "followUp")) ? msg.queued.map(({ text, as }) => ({ text, as })) : undefined;
 		const monitors = msg.type === "dialogs" && monitorsOk(msg.monitors) ? msg.monitors.map(({ id, what, status, exit, last, load, lines, at, ended }) => ({ id, what, status, exit, last, load, lines, at, ended })) : undefined;
 		const todo = msg.type === "dialogs" && todoOk(msg.todo) ? { done: msg.todo.done, total: msg.todo.total, ...(msg.todo.now && { now: msg.todo.now }), ...(msg.todo.graph && { graph: msg.todo.graph }), ...(msg.todo.doing !== undefined && { doing: msg.todo.doing }), ...(msg.todo.doingUid && { doingUid: msg.todo.doingUid }), ...(msg.todo.runs && { runs: msg.todo.runs.map(({ id, run, uid }) => ({ id, run, ...(uid && { uid }) })) }), ...(msg.todo.steps && { steps: msg.todo.steps.map(({ id, kind, status, name, round, outcome }) => ({ id, kind, status, ...(name !== undefined && { name }), ...(round !== undefined && { round }), ...(outcome && { outcome }) })) }) } : undefined;
-		if (closed && str(msg.pane) && (msg.file === null || str(msg.file)) && Array.isArray(msg.dialogs) && msg.dialogs.every(valid)) (noteAllows(from, msg), bridges.set(from, { ...msg, ...(docs ? { documents: docs } : { documents: [], docsCut: true as const }), queued, monitors, todo }), changed());
+		if (closed && str(msg.pane) && (msg.file === null || str(msg.file)) && Array.isArray(msg.dialogs) && msg.dialogs.every(valid)) (noteAllows(from, msg), bridges.set(from, { ...msg, ...(docs ? { documents: docs } : { documents: [], docsCut: true as const }), queued, monitors, todo, can: Array.isArray(msg.can) && msg.can.includes("park") ? ["park"] : undefined }), changed());
 		if (msg.type === "ack") waiting.get([from, msg.bridgeId, msg.id, msg.answerId].join("\n"))?.(msg);
 		if (msg.type === "retry-turn-result") retries.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(msg.local === true);
 		if (msg.type === "probe-result") probes.get([from, msg.bridgeId, msg.probeId].join("\n"))?.(checkProbe({ ...msg }));
@@ -153,6 +155,8 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		if (msg.type === "commands-result" && str(msg.reqId)) lists.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(checkCommands(msg.commands));
 		if (msg.type === "close-result" && str(msg.reqId) && typeof msg.accepted === "boolean" && opt(msg.reason) && (msg.reason?.length ?? 0) <= 512) closes.get([from, msg.bridgeId, msg.reqId].join("\n"))?.({ accepted: msg.accepted, ...(msg.reason ? { reason: msg.reason } : {}) });
 		if (msg.type === "stash-check-result" && str(msg.reqId) && opt(msg.reason) && (msg.reason?.length ?? 0) <= 512) checks.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(msg.reason ? { reason: msg.reason } : {});
+		const names = (l: unknown) => Array.isArray(l) && l.length <= 32 && l.every((x) => str(x) && x.length <= 300);
+		if (msg.type === "park-result" && str(msg.reqId) && Number.isSafeInteger(msg.count) && msg.count >= 0 && names(msg.names) && names(msg.skipped) && names(msg.failed)) parks.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(msg);
 		if (msg.type === "form-result" && typeof msg.accepted === "boolean" && opt(msg.reason) && (msg.reason?.length ?? 0) <= 512) forms.get([from, msg.bridgeId, msg.id, msg.answerId].join("\n"))?.(msg);
 	};
 	const onEvent = (e: Event) => {
@@ -203,7 +207,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 	const hub: LocalHub & {
 		localRetry(session: string, turn: string): Promise<boolean>; readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; target(key: string): Target | undefined;
 		has(key: string, owner: string, at?: { pane?: string; file?: string }): boolean; replay(answerId: string, key: string): Sent | undefined; ended(key: string, dialog: string, answerId: string): Sent | undefined; send(key: string, t: Target, a: Answer): Promise<Sent>;
-		probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; pull(key: string, step: "begin" | "finish", ref?: string): Promise<Pull | undefined>; commands(key: string, prefix: string): Promise<Cmd[] | undefined>; close(key: string, keepPane: boolean, ifStashable?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; stashCheck(key: string): Promise<{ reason?: string } | undefined>; doc(cap: string): { key: string; doc: Doc } | undefined; form(cap: string, answerId: string, fields: Fields, answer?: BlockAnswer): Promise<FormResult | undefined>;
+		probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; pull(key: string, step: "begin" | "finish", ref?: string): Promise<Pull | undefined>; commands(key: string, prefix: string): Promise<Cmd[] | undefined>; close(key: string, keepPane: boolean, ifStashable?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; stashCheck(key: string): Promise<{ reason?: string } | undefined>; parkable(key: string): boolean | undefined; park(key: string, op: "park" | "unpark"): Promise<ParkResult | undefined>; doc(cap: string): { key: string; doc: Doc } | undefined; form(cap: string, answerId: string, fields: Fields, answer?: BlockAnswer): Promise<FormResult | undefined>;
 	} = {
 		receive,
 		/** Whether the bridge bound to `key` relays an open dialog of `owner` (a signal from the runtime that owns the approval, not from the session file). With `at` (the unit's pane and file) the bridges are read directly too, so a dialog relayed since the last net reading counts at once, on the pane intercom placed it on at that reading or the one it names (a guard's signal: a match only adds a refusal). */
@@ -244,7 +248,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 			change = () => {};
 			[bridges, bound, targets, reach, placed, shelves, gates].forEach((m) => m.clear());
 			caps.clear(); // a capability lives as long as its server
-			[...waiting.values(), ...retries.values(), ...probes.values(), ...lists.values(), ...pulls.values(), ...forms.values(), ...closes.values(), ...checks.values()].forEach((w) => w());
+			[...waiting.values(), ...retries.values(), ...probes.values(), ...lists.values(), ...pulls.values(), ...forms.values(), ...closes.values(), ...checks.values(), ...parks.values()].forEach((w) => w());
 			// What was relayed is gone with the page's state: the bridges are asked for their open dialogs again, so a gate still open is known when it closes.
 			if (tracking) sync();
 		},
@@ -319,6 +323,10 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		close: (key, keepPane, ifStashable = false) => request(key, closes, () => local.close(keepPane, ifStashable), (reqId) => ({ type: "close", reqId, keepPane, ...(ifStashable ? { ifStashable } : {}) })),
 		/** Whether the session can be stashed (stash.ts): `{}` when it can, a reason when not, undefined when its bridge did not answer. */
 		stashCheck: (key) => request(key, checks, () => ((r) => (r ? { reason: r } : {}))(local.stashCheck()), (reqId) => ({ type: "stash-check", reqId })),
+		/** Whether the session bound to `key` answers a park (its bridge says `can: park`); undefined when no bridge is bound to it. */
+		parkable: (key) => ((t) => (t ? bridges.get(t.from)?.bridgeId === t.bridgeId && bridges.get(t.from)?.can?.includes("park") === true : undefined))(reach.get(key)),
+		/** Asks the session bound to `key` to park or unpark its own subagents (park.ts); undefined when it did not answer in time. */
+		park: (key, op) => ((t) => request(key, parks, () => undefined, (reqId) => ({ type: "park", reqId, op }), PARK_MS, 0, t))(reach.get(key)),
 		commands: (key, prefix) => request(key, lists, () => checkCommands(local.commands(prefix)), (reqId) => ({ type: "commands", reqId, prefix })),
 		/** A listed document by its capability, as its bridge lists it now (a list that changed since the reading counts, a bridge that left does not). */
 		doc(cap) {

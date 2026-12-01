@@ -117,6 +117,7 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 | `/boss stash [name] [--workspace <label\|id>]` | 把這個基地（或確認後另一個基地）收起來並關閉。 |
 | `/boss pop [name]` | 重新開啟已收起的基地，每個 pi 都從自己的 session 檔以原來的角色接續。 |
 | `/boss dismiss [all\|<name>]` | 從網上隱藏已完成的子智慧體。 |
+| `/boss park [all]`、`/boss unpark [all]` | 機器負載過大時，停放這個主智慧體正在跑的子智慧體：先記錄再取消，worktree 與 commit 都留著。恢復時讓它們接續，並告訴每一個它的 monitor 與 loop 已不在。`all` 在這台電腦上每個活著的主智慧體裡做。見[停放與恢復](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/#停放與恢復)。 |
 
 `<dir>` 相對於這個 session 的資料夾（`~` 是家目錄；有空格的路徑要加引號）；server 只接受家目錄底下的資料夾。
 

@@ -14,6 +14,7 @@ import { dequeueKey } from "./dequeuebind.ts";
 import { joined, MAX_PULL, type Pull, pulled } from "./pull.ts";
 import { type Monitor, trackMonitors } from "./monitors.ts";
 import { todoOfBranch, type TodoSum } from "./todo.ts";
+import type { ParkReport } from "./park.ts";
 
 // The bridge runs in every pi session inside Herdr, subagents included. It turns the owners' dialog events (owners.ts) into one list of open
 // dialogs, relays it to the one running GUI server (gui.json in the state directory names its session G), and hands the server's answers to
@@ -50,7 +51,7 @@ export type Outcome = "accepted" | "rejected" | "stale" | "busy" | "unknown";
 export interface Ack { version: 1; type: "ack"; bridgeId: string; id: string; answerId: string; outcome: Outcome; reason?: string; by?: string }
 /** `closed`: dialogs closed in the last 2 minutes (at most 16), so an answer that comes late hears who closed it, and a resent one that won, that it won. */
 /** `documents`: what the document owner lists now; `docsCut` when they did not fit the message (they are dropped first). `queued`: the session's queue, oldest first. `monitors`: its background monitors. `todo`: its todo list in short. */
-export interface Dialogs { version: 1; type: "dialogs"; bridgeId: string; pane: string; file: string | null; dialogs: Dialog[]; closed: Closed[]; documents?: Doc[]; docsCut?: true; queued?: Queued[]; monitors?: Monitor[]; todo?: TodoSum }
+export interface Dialogs { version: 1; type: "dialogs"; bridgeId: string; pane: string; file: string | null; dialogs: Dialog[]; closed: Closed[]; documents?: Doc[]; docsCut?: true; queued?: Queued[]; monitors?: Monitor[]; todo?: TodoSum; /** The verbs this bridge answers beyond the first ones (`park`: /boss park all), so a hub tells an older session apart from one that did not answer. */ can?: "park"[] }
 /** `allow`: the dialog was a gate or an approval and ended with an explicit yes, whoever gave it (the page, the terminal, the sender's device). */
 export interface Closed { id: string; by: string; answerId?: string; allow?: true }
 export interface ProbeResult extends Editor { version: 1; type: "probe-result"; bridgeId: string; probeId: string }
@@ -60,7 +61,9 @@ export interface CloseResult { version: 1; type: "close-result"; bridgeId: strin
 /** `reason`: why the session cannot be stashed now; none when it can. */
 export interface StashCheckResult { version: 1; type: "stash-check-result"; bridgeId: string; reqId: string; reason?: string }
 export interface PullResult extends Pull { version: 1; type: "pull-result"; bridgeId: string; reqId: string }
-export type ToHub = { version: 1; type: "retry-turn-result"; bridgeId: string; reqId: string; local: boolean } | Dialogs | Ack | ProbeResult | FormReply | CommandsResult | CloseResult | StashCheckResult | PullResult;
+/** What a park or an unpark did in this session (park.ts), for `/boss park all`. */
+export interface ParkResult extends Omit<ParkReport, "op"> { version: 1; type: "park-result"; bridgeId: string; reqId: string }
+export type ToHub = { version: 1; type: "retry-turn-result"; bridgeId: string; reqId: string; local: boolean } | Dialogs | Ack | ProbeResult | FormReply | CommandsResult | CloseResult | StashCheckResult | PullResult | ParkResult;
 export interface FormMessage { version: 1; type: "form"; to: string; id: string; answerId: string; fields: Fields; /** The block's Answer, for a document of contract v2 (the owner reads it, not the fields). */ answer?: BlockAnswer }
 /** An answer on the wire: never a secret's `value`. */
 export interface AnswerMessage extends Omit<Answer, "value"> { version: 1; type: "answer"; to: string }
@@ -75,7 +78,8 @@ interface Rec { adapter: OwnerAdapter; d: Dialog; state: "open" | "settling" | "
 type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string; epoch: string }; payload?: Record<string, unknown> };
 
 /** `close` quits the session (keeping its pane when `keepPane`), or says why it cannot. */
-export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRetry, platform = process.platform }: { verifyRetry?(turn: string): boolean; env: NodeJS.ProcessEnv; dir: string; local(): LocalHub | undefined; close(keepPane: boolean): string | undefined; platform?: string }): Bridge {
+/** `park`: this session's park or unpark (park.ts), which a hub asks for `/boss park all`; a subagent has none. */
+export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRetry, park, platform = process.platform }: { verifyRetry?(turn: string): boolean; env: NodeJS.ProcessEnv; dir: string; local(): LocalHub | undefined; close(keepPane: boolean): string | undefined; park?(op: ParkReport["op"]): Promise<ParkReport>; platform?: string }): Bridge {
 	const bus = pi.events as Bus, bridgeId = randomUUID(), recs = new Map<string, Rec>(), calls = new Map<string, { tool: string; signal?: AbortSignal; stop?: () => void }>();
 	const chans = new Map<string, Channel>(), me = () => env.PI_INTERCOM_SESSION_ID ?? "";
 	let g: string | undefined, gpid = 0, seen: number | undefined, poll: ReturnType<typeof setInterval> | undefined, offs: (() => void)[] = [], warned = false;
@@ -99,7 +103,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		const closed = final ? [] : [...recs.values()].filter((r) => r.state === "closed").map((r) => ({ id: r.d.id, by: r.by!, ...(r.by === "remote" && (r.won ?? r.answerId) ? { answerId: r.won ?? r.answerId } : {}), ...(r.allow ? { allow: true as const } : {}) }));
 		const queue = final ? [] : queued.slice(0, MAX_QUEUED).map((q) => ({ ...q, text: clipQueued(q.text) }));
 		const mons = final ? [] : (monitors?.list() ?? []);
-		let msg: Dialogs = { version: 1, type: "dialogs", bridgeId, pane: env.HERDR_PANE_ID!, file: file() ?? null, dialogs, closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(todo && !final ? { todo } : {}) };
+		let msg: Dialogs = { version: 1, type: "dialogs", bridgeId, pane: env.HERDR_PANE_ID!, file: file() ?? null, dialogs, closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(todo && !final ? { todo } : {}), ...(park ? { can: ["park" as const] } : {}) };
 		const big = () => Buffer.byteLength(JSON.stringify(msg)) > MAX_MESSAGE; // in bytes, as the broker counts
 		if (big()) msg = { ...msg, documents: [], docsCut: true }; // the documents go first: they stay in the terminal, and the unit says so
 		if (big()) msg = { ...msg, dialogs: dialogs.map(({ select, questions, ...d }) => ({ ...d, big: true as const })) }; // shown read-only: too long to show
@@ -138,7 +142,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	const onEvent = (from: string, ch: Channel, e: Event) => {
 		if (e.type === "owner" || e.type === "connection") return from === g && push();
 		const owner = ch.snapshot().owner, p = e.payload;
-		if (p?.type === "retry-turn" || p?.type === "probe" || p?.type === "commands" || p?.type === "close" || p?.type === "stash-check") follow(); // a probe goes only to the server gui.json names at this moment
+		if (p?.type === "retry-turn" || p?.type === "probe" || p?.type === "commands" || p?.type === "close" || p?.type === "stash-check" || p?.type === "park") follow(); // a probe goes only to the server gui.json names at this moment
 		// Only G's own session, as the broker's current owner of this channel and the server gui.json names now, may answer, probe, or ask for a sync.
 		if (e.type !== "message" || p?.version !== 1 || e.fromSessionId !== from || owner?.sessionId !== from || e.owner?.epoch !== owner.epoch) return;
 		if (p.type === "sync" && from === g) push();
@@ -150,7 +154,14 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		if (p.type === "close" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && typeof p.keepPane === "boolean") send(from, { version: 1, type: "close-result", bridgeId, reqId: p.reqId, ...shut(p.keepPane, p.ifStashable === true) });
 		if (p.type === "stash-check" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64) send(from, { version: 1, type: "stash-check-result", bridgeId, reqId: p.reqId, ...((r) => (r ? { reason: r } : {}))(stashCheck()) });
 		if (p.type === "pull" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && ((p.step === "begin" && (p.take === undefined || (typeof p.take === "string" && p.take.length <= 64))) || (p.step === "finish" && typeof p.ticket === "string" && p.ticket.length <= 64 && typeof p.deadline === "number" && Number.isFinite(p.deadline)))) void pull(p.step, (p.step === "begin" ? p.take : p.ticket) as string | undefined, p.deadline as number | undefined).then((r) => send(from, { version: 1, type: "pull-result", bridgeId, reqId: p.reqId as string, ...r }));
+		if (p.type === "park" && park && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && (p.op === "park" || p.op === "unpark")) void parked(from, p.reqId, p.op);
 		if (p.type === "commands" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && typeof p.prefix === "string" && p.prefix.length <= MAX_PREFIX) send(from, { version: 1, type: "commands-result", bridgeId, reqId: p.reqId, commands: listCommands(pi, p.prefix) });
+	};
+	/** A park asked by the hub: its answer once every cancel or the resume request went, each list cut to 32 names. */
+	const parked = async (from: string, reqId: string, op: ParkReport["op"]) => {
+		const r = await park!(op).catch((error: unknown): ParkReport => ({ op, count: 0, names: [], skipped: [], failed: [String((error as Error)?.message ?? error).slice(0, 300)] }));
+		const cut = (l: string[]) => l.slice(0, 32).map((x) => x.slice(0, 300));
+		send(from, { version: 1, type: "park-result", bridgeId, reqId, count: r.count, names: cut(r.names), skipped: cut(r.skipped), failed: cut(r.failed) });
 	};
 	/** One step of taking the queue back (pull.ts). The editor's text is read and set through ctx.ui, which a session without a UI (print mode) lacks. */
 	const text = (): string | undefined => { try { const t = ui?.hasUI ? ui.ui.getEditorText() : undefined; return typeof t === "string" ? t : undefined; } catch { return undefined; } };

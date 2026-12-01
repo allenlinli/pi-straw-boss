@@ -71,6 +71,7 @@ See [Install](https://wayne930242.github.io/pi-straw-boss/docs/guide/install/) f
 | `/boss stash`, `/boss pop` | Put a whole workspace (its tower, mains, and members) away and open it again later. |
 | `/boss server` | The sb server: one background process per computer that runs the towers and serves the page. |
 | `/boss roles-check [folder]` | Check each role's `tools:` names against this session's tools. |
+| `/boss park`, `/boss unpark` | Park a main's subagents while the machine is overloaded, and resume them later (`all`: every main). |
 
 Every tool and command: [Commands](https://wayne930242.github.io/pi-straw-boss/docs/reference/commands/).
 

@@ -117,6 +117,7 @@ The GUI's Memory panel does the same as `/boss memory`. See [Tower memory](/pi-s
 | `/boss stash [name] [--workspace <label\|id>]` | Put this base, or another one after a confirm, away and close it. |
 | `/boss pop [name]` | Open a stashed base again, every pi resumed from its own session file in its old role. |
 | `/boss dismiss [all\|<name>]` | Hide finished subagents from the net. |
+| `/boss park [all]`, `/boss unpark [all]` | Park this main's running subagents when the machine is overloaded: recorded, then cancelled, with their worktrees and commits kept. Unpark resumes them, each told its monitors and loops are gone. `all` does it in every live main on this computer. See [Park and unpark](/pi-straw-boss/docs/reference/how-it-works/the-subagent-host/#park-and-unpark). |
 
 `<dir>` is relative to this session's folder (`~` is home; quote a path with spaces); the server takes only folders under home.
 

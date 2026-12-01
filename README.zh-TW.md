@@ -66,6 +66,7 @@ pi install npm:pi-straw-boss
 | `/boss stash`、`/boss pop` | 把整個工作區（塔台、主智慧體和成員）收起來，之後再接回。 |
 | `/boss server` | sb server：每台電腦一個的背景程序，負責執行塔台和提供網頁。 |
 | `/boss roles-check [資料夾]` | 把每個角色 `tools:` 列的工具名稱，和這個 session 的工具比對。 |
+| `/boss park`、`/boss unpark` | 機器負載過大時停放主智慧體的子智慧體，之後再恢復（`all`：每個主智慧體）。 |
 
 所有工具和指令見[指令](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/reference/commands/)。
 

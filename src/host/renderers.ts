@@ -118,7 +118,9 @@ export function registerMessageRenderers(pi: ExtensionAPI): void {
 					: failed
 						? theme.fg("error", "✗")
 						: theme.fg("success", "✓");
-				const status = cancelled
+				const status = details.parked === true
+					? "parked by the boss"
+					: cancelled
 					? "cancelled"
 					: errorMessage
 						? "failed (provider/agent error)"

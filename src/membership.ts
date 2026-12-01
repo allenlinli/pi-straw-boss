@@ -1,3 +1,4 @@
+import { sessionList } from "./pane-warnings.ts";
 import type { Briefing } from "./briefing.ts";
 import type { Election } from "./election.ts";
 import type { Guard } from "./guard.ts";
@@ -39,7 +40,7 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 	const onEvent = (channel: Channel, event: Event) => {
 		if (event.type === "message" && event.payload?.type === "claim" && event.fromSessionId) {
 			const force = Boolean(event.payload.force), from = event.fromSessionId;
-			s.queue = s.queue.then(() => election.claim(channel, from, force));
+			s.queue = s.queue.then(() => election.claim(channel, from, force, "event"));
 		}
 		// A main that steps down (boss_rotate): the broker names the sender, so only the main itself clears its record; the owner acks once it is cleared.
 		if (event.type === "message" && event.payload?.type === "resign" && event.fromSessionId && channel.snapshot().owner?.sessionId === me()) {
@@ -52,8 +53,8 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		// Ownership moved away: what this session pinned as owner is no longer its to defend.
 		if (event.type === "owner" && event.owner?.sessionId !== me()) s.pinned = undefined;
 		// A join that failed at start (intercom not connected yet, no owner yet) is retried when the channel changes.
-		if (!s.joined && !s.barred && !s.isTower && ["connection", "owner"].includes(event.type)) void joinNet().catch(() => {});
-		if (["connection", "owner", "state", "session_left"].includes(event.type)) void sync();
+		if (!s.joined && !s.barred && !s.isTower && ["connection", "owner"].includes(event.type)) void joinNet(true).catch(() => {});
+		if (["connection", "owner", "state", "session_left"].includes(event.type)) void sync(true);
 		// The tab's owner or main may have changed hands (a main that left): the new owner checks the tab under its tower.
 		if (s.joined && ["owner", "session_left"].includes(event.type)) guard.check();
 		if (["presence_update", "session_joined", "session_left"].includes(event.type)) s.dashboard?.poke();
@@ -68,17 +69,19 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		control().register();
 		await presence.publish();
 	};
-	const refresh = async () => {
+	const refresh = async (automatic: boolean) => {
 		if (!s.joined) return;
+		const warnings = s.warnings;
 		try {
 			const snap = s.c.snapshot();
 			if (snap.owner?.sessionId !== me()) s.pinned = undefined;
-			const sessions = await s.c.listSessions();
+			const sessions = await sessionList(s, s.c);
 			const recorded = (snap.state?.payload as { main?: string } | undefined)?.main;
 			if (s.pinned === recorded) s.pinned = undefined; // the broker has echoed it
 			const hadMain = Boolean(s.mainId), wasMain = s.isMain;
 			s.mainId = sessions.find((x) => x.id === (s.pinned ?? recorded))?.id;
 			const ws = (await workspaces(run)).find((w) => w.workspace_id === s.at.workspaceId);
+			warnings?.recovered("herdr");
 			const tab = sessions.find((x) => x.id === me())?.herdrLocation?.tab?.label ?? s.at.tabId;
 			s.info = { tab, workspace: ws?.label ?? s.at.workspaceId, main: nameOf(sessions.find((x) => x.id === s.mainId)) }; // `main` is for boss_promote's answer only: the role prompt names no other session (briefing.ts)
 			s.isMain = s.mainId === me();
@@ -90,20 +93,20 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 				if (s.restored) await adoptOpener(); // the late confirmation of a claim that timed out
 				// The workspace's first main opens the tower at once; later mains find it open. A main a Herdr restore gave back finds its tower coming back too.
 				if (s.restored) s.restored = false;
-				else if (autoTower) void openTower(undefined, true).catch((error: Error) => error.message !== STOPPED && tell(`Straw Boss: could not open the tower: ${error.message}`, "warning"));
+				else if (autoTower) void openTower(undefined, true).catch((error: Error) => error.message !== STOPPED && !warnings?.background(error) && tell(`Straw Boss: could not open the tower: ${error.message}`, "warning"));
 			}
 		} catch (error) {
-			tell(`Straw Boss: ${(error as Error).message}`, "warning");
+			if (!automatic || !warnings?.background(error)) tell(`Straw Boss: ${(error as Error).message}`, "warning");
 		}
 	};
-	const sync = () => (s.queue = s.queue.then(refresh));
+	const sync = (automatic = false) => (s.queue = s.queue.then(() => refresh(automatic)));
 	// A session that has just started connects to the broker a moment after session_start.
 	const connected = async (channel = s.c) => {
 		if (await waitFor(sleep, () => channel.snapshot().connected && channel.snapshot().supported, CONNECT_MS)) return;
 		throw channel.snapshot().connected ? fatal("The intercom broker lacks extension-bus-v1") : new Error("pi-intercom is not connected");
 	};
 	// Every joinable session joins at start as a member (owner-eligible, so the tab channel always has an owner). One join at a time.
-	const joinNet = () =>
+	const joinNet = (automatic = false) =>
 		(joining ??= (async () => {
 			if (s.joined) return;
 			await s.recheck?.(); // a session whose sub workspace check failed (or is still running) asks Herdr again, or shares the ask in flight, before it is refused
@@ -120,15 +123,15 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 			register();
 			presence.keepFresh();
 			guard.keep();
-			await sync();
+			await sync(automatic);
 		})().catch((error) => {
 			joining = undefined;
 			throw error;
 		}));
 	// Becoming the tab's main agent. Without `force` a tab that already has a live main refuses; /boss forces.
-	const promote = async (force: boolean): Promise<{ promoted: boolean; text: string }> => {
-		await joinNet();
-		await sync();
+	const promote = async (force: boolean, automatic = false): Promise<{ promoted: boolean; text: string }> => {
+		await joinNet(automatic);
+		await sync(automatic);
 		// A train is never a tab's main, and no one is crowned beside it (docs/specs/2026-11-07-train-workers.md §3.3), the boss's /boss included.
 		if (s.isTrain) return { promoted: false, text: `A train runs in this tab: ${trainLabel(s.train!.code)} is a worker of its own and is never the tab's main agent.` };
 		const trained = await trainInTab(run, s.at.workspaceId, s.at.tabId).catch(() => undefined);
@@ -136,10 +139,10 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		if (s.isMain) return { promoted: true, text: `You are already the main agent of tab ${s.info.tab}.` };
 		const refused = () => ({ promoted: false, text: `Tab ${s.info.tab} already has a main agent, ${s.info.main}. Stay a member: you may dispatch your own subagents, but tell ${s.info.main} first with call_peer (to: main) what you will do and which resources you will use.` });
 		if (!force && s.mainId) return refused();
-		if (s.c.snapshot().owner?.sessionId === me()) await (s.queue = s.queue.then(() => election.claim(s.c, me(), force)));
+		if (s.c.snapshot().owner?.sessionId === me()) await (s.queue = s.queue.then(() => election.claim(s.c, me(), force, automatic ? "event" : undefined)));
 		else s.c.publish({ type: "claim", force }, { audience: "owner" });
 		if (!(await waitFor(sleep, () => s.isMain, CLAIM_MS))) {
-			await sync();
+			await sync(automatic);
 			if (s.isMain) return { promoted: true, text: `You are now the main agent of tab ${s.info.tab}.` };
 			if (!force && s.mainId && s.mainId !== me()) return refused();
 			throw new Error("The owner did not confirm the promotion within 5 s");

@@ -244,7 +244,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			const { resumed } = decided;
 			s.restoredOpener = decided.opener;
 			s.restored = resumed; // consumed by the promotion that makes this session the tab's main (membership.ts), also when the guard makes it; each attempt sets it again, the one that failed having reset it
-			await membership.joinNet().catch((error) => {
+			await membership.joinNet(true).catch((error) => {
 				throw Object.assign(error as Error, { joining: true });
 			});
 			note(`${who()} joined tab ${s.info.tab}`);
@@ -270,7 +270,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			}
 			const rotated = rotationOf(s.saved, event as { reason?: string; previousSessionFile?: string }, s.at, cfg.now()); // boss_rotate's new session in its predecessor's pane (rotatestart.ts)
 			if (!claimed && !resumed && !rotated) return;
-			const taken = await membership.promote(false).catch((error) => {
+			const taken = await membership.promote(false, true).catch((error) => {
 				if (resumed) keepRestored = true; // the owner may still confirm after the claim timed out, and that refresh must not open a tower
 				if (rotated) deliverRotation(pi, s, rotated, (error as Error).message);
 				throw error;
@@ -288,11 +288,13 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			(proceeding ??= proceed()
 				.catch((error: Error & { joining?: boolean; final?: boolean }) => {
 					if (!live()) return; // an ended start tells nothing to the session that replaced it, and arms nothing
-					if (!error.joining) return tell(`Straw Boss: ${error.message}`, "error");
+					const transport = s.warnings?.background(error);
+					if (!error.joining) { if (!transport) tell(`Straw Boss: ${error.message}`, "error"); return; }
 					// A join that failed is told once and asked again by timer: the channel's connection and owner events (membership.ts) may never come, and a failed look at the pane has no channel to report one.
-					once("join", `Straw Boss: ${error.message}`, "error");
+					if (!transport) once("join", `Straw Boss: ${error.message}`, "error");
 					if (error.final) return; // what waiting cannot fix (membership.ts `fatal`) is told and left; /boss tries once more when the boss asks
-					[proceeding, failed] = [undefined, true];
+					proceeding = undefined;
+					failed ||= !transport; // a transport episode reports its own recovery
 					retryLater(proceedOnce);
 				})
 				.finally(() => {
@@ -372,10 +374,10 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		if (s.barred) return;
 		if (s.isTower) return { block: true, reason: "A tower dispatches no subagents. Open a main for this work with boss_open_main, or route it to the main that owns it." };
 		try {
-			await membership.joinNet();
-			if (!s.isMain) await membership.promote(false); // a train is refused there (membership.ts), silently: it dispatches its reviewers as it is
+			await membership.joinNet(true);
+			if (!s.isMain) await membership.promote(false, true); // a train is refused there (membership.ts), silently: it dispatches its reviewers as it is
 		} catch (error) {
-			tell(`Straw Boss: ${(error as Error).message}`, "warning");
+			if (!s.warnings?.background(error)) tell(`Straw Boss: ${(error as Error).message}`, "warning");
 		}
 		mainDuty.migrate(pi.getSessionName()); // the promotion above may have just made this an `integ <project>` main whose migration had not run
 		// No plan gates a worker (docs/specs/2026-11-23-lite-main.md §1) and no count does: only an unattended device with a capacity budget holds one back, by its points (docs/specs/2026-11-24-capacity.md, The cap).

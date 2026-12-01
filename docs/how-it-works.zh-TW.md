@@ -4457,7 +4457,10 @@ sb server 的控制 socket 也是一個具名管道。管道名稱是整台機�
 
 有一條規則適用於啟動 server 的每一種方式（`ensure`、session 的 look、`/boss server`、`up`、塔台的詢問、`restart` 與 `serve`），以及每個 `stopped` 標記（`stop`）：當 `server.json` 指名一個執行中卻沒有回答 hello 的行程時，不啟動 server，也不標記任何東西為已停止，除非這個套件對那個行程發了訊號並看到它離開（`launch` 與 `stopped` 標記自己檢查，不論呼叫者之前看到什麼）。
 
-這樣的 server 被告知為放著不管，`status` 顯示它為無法連線，而 `restart`、`stop`、`up` 與塔台的詢問都以一則指名能結束它的指令的訊息而失敗（Windows 上是 `taskkill /F /PID n`，沒有視窗的行程需要 `/F`；其他地方是 `kill n`，卡住的迴圈讓它繼續跑時用 `kill -9 n`）；session 的 look 連續兩次發現這樣的 server，會用這些話告訴老闆一次，並只在暫停解除又再回來之後才再告訴；這條規則同樣涵蓋只是慢或卡住的 server（在 Windows 上，逾時的 hello 也要等啟動時間，所以時間還沒被快取的卡住 server 會被暫停，而不是被第二個 server 加入），而啟動時間讀到了卻不是記錄裡那個的行程（pid 之後被重用）不是那個 server。
+這樣的 server 被告知為放著不管，`status` 顯示它為無法連線，而 `restart`、`stop`、`up` 與塔台的詢問都以一則指名能結束它的指令的訊息而失敗（Windows 上是 `taskkill /F /PID n`，沒有視窗的行程需要 `/F`；其他地方是 `kill n`，卡住的迴圈讓它繼續跑時用 `kill -9 n`）。這條規則同樣涵蓋只是慢或卡住的 server（在 Windows 上，逾時的 hello 也要等啟動時間，所以時間還沒被快取的卡住 server 會被暫停，而不是被第二個 server 加入），而啟動時間讀到了卻不是記錄裡那個的行程（pid 之後被重用）不是那個 server。
+
+背景檢查發現 sb server 回應慢時，只在窗格顯示一行警告。如果三分鐘後同一個 pid 仍未回應，下一次檢查失敗時才顯示完整的處理方式，而且只顯示一次。手動執行 `/boss server` 則會立即顯示完整診斷。
+頁尾分別列出每個問題的失敗次數與首次發生時間，例如 `sb: server slow ×12 since 00:02`。讀取 session 清單逾時、intercom 斷線、Herdr 未回應工作區清單查詢，各自只提醒一次。檢查成功後，窗格會通知一次，並從頁尾移除對應的項目。次數只記在目前的 pi session，重新載入後從頭計算。
 
 在 Windows 上，依據先前快取的時間而下的暫停判定，會先重讀一次，所以之後被重用的 pid 不會被暫停，它的號碼也不會被指名。在 Windows 上啟動時間來自一個要 3.5 到 5 秒、負載下更久的 PowerShell 呼叫：拒絕握手的 server 的第一次 look 最多等它 3 秒，而在那段等待裡沒讀到的時間，會讓 server 放著不管，由 `status` 說無法讀到啟動時間，且下一次 look 會自己再讀一次（讀取在背景繼續，而且同一時間最多跑一個，所以 session 每 2 秒的 look 不會每次都啟動一個 PowerShell）。
 

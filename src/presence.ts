@@ -1,3 +1,4 @@
+import { sessionList } from "./pane-warnings.ts";
 import { type FSWatcher, watch } from "node:fs";
 import { join } from "node:path";
 import { report, type Session } from "./herdr.ts";
@@ -64,12 +65,13 @@ export function createPresence(kit: Kit, mainDuty: MainDuty) {
 	const publishOnce = async (known?: Session[]) => {
 		const sbRole = s.stopped ? undefined : role();
 		if (sbRole) {
-			s.ownName = nameOf((known ?? (await s.c.listSessions().catch(() => []))).find((x) => x.id === me())) || s.ownName;
+			s.ownName = nameOf((known ?? (await sessionList(s, s.c).catch(() => []))).find((x) => x.id === me())) || s.ownName;
 			// A failed read of Herdr leaves the subagents' tokens as they are; their TTL still runs.
 			const net = await netTokens(run, s.at, sbRole, s.ownName || me().slice(0, 8), Date.now(), world, whoAmI(sbRole)).catch(() => undefined);
 			await report(run, "pane", s.at.paneId, { sb_role: sbRole, sb_duty: sbRole === "main" ? mainDuty.now() : null, ...net?.own, ...(s.openedBy ? { sb_opened_by: s.openedBy } : {}), ...(s.isTrain && s.train ? { sb_train: trainToken(s.train) } : {}) }).catch(() => {});
 			watchBoard();
 			if (net) {
+				s.warnings?.recovered("herdr"); // this snapshot included the workspaces
 				s.kids = await markKids(run, net.kids, s.kids, net.joined);
 				written = JSON.stringify(net.kids);
 				watchDetect(net.waiting);

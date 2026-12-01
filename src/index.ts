@@ -40,6 +40,7 @@ import { createRunMode } from "./runmode.ts";
 import { createRoles } from "./roles.ts";
 import { slotOf } from "./server/record.ts";
 import { herdrEvents, herdrWatch } from "./server-watch.ts";
+import { registerPaneWarnings } from "./pane-warnings.ts";
 import { createServerLook } from "./server-look.ts";
 import { registerSession } from "./session.ts";
 import { createBossPaths } from "./bosspaths.ts";
@@ -106,6 +107,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it
 		const roles = createRoles(kit);
 		registerTrainSigns(kit, roles); // first of the session_start handlers: the sign of a train is held before any of them awaits
+		registerPaneWarnings(kit);
 		registerDeliverySeen(pi); // after the train's sign: a second delivery of a tower's send reads as one line, not as the message again (deliveryseen.ts)
 		auto.attach(); // the follow of auto.json and its transition come after it
 		const doctor = registerDoctor(pi, doctorDeps); // after the train's sign, which no session_start handler may come before

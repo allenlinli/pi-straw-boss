@@ -1,3 +1,4 @@
+import { sessionList } from "./pane-warnings.ts";
 import type { Channel, Kit } from "./state.ts";
 import { trainInTab } from "./trainrole.ts";
 
@@ -19,18 +20,19 @@ export function createElection({ cfg, s, me, tell }: Kit) {
 	// The owner decides a claim: a tab has one main, so a claim is dropped while a live main exists, unless the user forced it with /boss. A rotation's new session claims like anyone else: no claim replaces a
 	// live main (rotate review round 3). Every await comes first; the owner and the incumbent are read after the last one, and the compare and the write follow with no await between.
 	// `by: "guard"`: the guard's own crown, which a step-down for a rotation that landed during its awaits cancels (rotate review round 4, F010).
-	const claim = (channel: Channel, from: string, force: boolean, by?: "guard") => serial(async () => {
+	const claim = (channel: Channel, from: string, force: boolean, by?: "guard" | "event") => serial(async () => {
+		const warnings = s.warnings;
 		try {
 			if (channel.snapshot().owner?.sessionId !== me()) return;
 			// A tab with a train has no main to crown, whoever asks (docs/specs/2026-11-07-train-workers.md §3.3); a pane list that cannot be had is no reason to drop it.
 			const train = channel === s.c && (s.isTrain || Boolean(await trainInTab(cfg.run, s.at.workspaceId, s.at.tabId).catch(() => undefined)));
-			const live = new Set((await channel.listSessions()).map((x) => x.id));
+			const live = new Set((await sessionList(s, channel)).map((x) => x.id));
 			if (train || channel.snapshot().owner?.sessionId !== me() || (by === "guard" && s.rotating)) return;
 			const current = (channel === s.c ? s.pinned : undefined) ?? (channel.snapshot().state?.payload as { main?: string } | undefined)?.main;
 			if (!force && current && current !== from && live.has(current)) return;
 			write(channel, from);
 		} catch (error) {
-			tell(`Straw Boss: ${(error as Error).message}`, "warning");
+			if (!by || !warnings?.background(error)) tell(`Straw Boss: ${(error as Error).message}`, "warning");
 		}
 	});
 	/** A main steps down before pi replaces its session (boss_rotate): the owner clears the record only while it still names `from`. No await, so it lands at once, between any claim's awaits and before its compare. */

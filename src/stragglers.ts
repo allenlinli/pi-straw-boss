@@ -40,8 +40,8 @@ export interface StragglerDeps {
 	heads?(): string[];
 	/** Whether this session may offer a run a close-out stopped: the reopened main, or the adopter its close-out record names. */
 	mine?(closeout: string): boolean;
-	/** A notice an adopter holds until its import (task 8): a reason to wait, or undefined to send. */
-	hold?(runs: NoticeRun[]): string | undefined;
+	/** An adopter's hold of its notice until its import (closeout.ts `adoption`): `hold`, a line the notice adds, or undefined to send it as it is. */
+	hold?(runs: NoticeRun[]): "hold" | string | undefined;
 	/** Whether the look runs at all: only under sb's own host, and never in a tower. */
 	active?(): boolean;
 	windows?: boolean;
@@ -164,7 +164,8 @@ export function stragglers(d: StragglerDeps) {
 			if (!acts.length) return;
 			// At most 12 runs a notice; the rest, and all of them while an adopter holds its notice, stay open with nothing written, for a later look.
 			let { told } = noticeText(acts.flatMap((x) => (x.tell ? [x.tell] : [])));
-			if (told.length && d.hold?.(told) !== undefined) told = [];
+			const hold = told.length ? d.hold?.(told) : undefined;
+			if (hold === "hold") told = [];
 			const shown = new Set(told.map((t) => t.id));
 			for (const x of acts) {
 				if (x.tell && !shown.has(x.r.id)) {
@@ -178,7 +179,7 @@ export function stragglers(d: StragglerDeps) {
 			if (!told.length || failed) return;
 			const offered = told.filter((r) => r.state === "straggler" || r.state === "restored" || r.state === "idle-own" || r.state === "looping");
 			try {
-				d.deliver(noticeText(told).text, { runs: told.map((r) => ({ id: r.id, name: r.name, sessionPath: r.session, state: r.state, ...(r.pane ? { pane: r.pane } : {}), ...(r.item ? { item: r.item } : {}) })) });
+				d.deliver(noticeText(told, hold ? [hold] : []).text, { runs: told.map((r) => ({ id: r.id, name: r.name, sessionPath: r.session, state: r.state, ...(r.pane ? { pane: r.pane } : {}), ...(r.item ? { item: r.item } : {}) })) });
 				if (offered.length) {
 					const line = `${offered.length} subagent run${offered.length === 1 ? "" : "s"} of this main stopped without reporting; it was asked whether to rescue them`;
 					d.tell(`Straw Boss: ${line}`);

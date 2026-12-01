@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { FakeHerdr } from "./fakes.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { recordPath } from "../src/roles.ts";
-import { readRecord } from "../src/stragglerrecord.ts";
+import { readRecord, updateRecord } from "../src/stragglerrecord.ts";
+import { adoption, closeoutKey, closeoutPath, writeCloseout } from "../src/closeout.ts";
 import { type StragglerDeps, stragglers } from "../src/stragglers.ts";
 import type { Session } from "../src/herdr.ts";
 
@@ -172,4 +173,37 @@ test("nothing runs off sb's host, and a send that throws is warned once and not 
 	assert.equal(w.told.filter((t) => /could not tell/.test(t)).length, 1);
 	assert.equal(readRecord(main).runs.r7?.state, "offered", "the record was written first");
 	w.close();
+});
+
+// Adopt (docs/specs/2026-12-01-straggler-rescue.md §5): the adopter's lineage includes the closed main, and its notice waits for its import.
+test("an adopter is offered the closed main's runs at once, its notice held until the import, and sent after 10 minutes with the missing-import line", async () => {
+	const w = world(), closed = w.mainFile("cccc0001"), adopter = w.mainFile("aaaa0009");
+	const r = w.run("cccc0001", "rc", "api-worker");
+	const cpath = closeoutPath(w.state, closed);
+	writeCloseout(cpath, { v: 1, at: w.clock.now() - 60_000, step: "closed", main: { session: "cccc0001", file: closed, name: "api work", workspace: "wA" }, role: null, lineage: [closed], runs: [{ id: "rc", name: "api-worker", session: r.session, state: "tracked", outcome: "cancelled" }], taken: { how: "adopt", by: "aaaa0009", at: w.clock.now() } });
+	updateRecord(closed, (rec) => void (rec.runs.rc = { file: r.session, name: "api-worker", state: "closed-out", at: "t", closeout: closeoutKey(closed) }));
+	const entries: unknown[] = [{ type: "custom_message", customType: "subagent_result", details: { id: "rc", error: "cancelled" } }];
+	const look = w.make(adopter, { ...adoption(w.state, () => adopter, () => entries, w.clock.now), entries: () => entries });
+	await look.start();
+	assert.equal(w.sent.length, 0, "held until the import");
+	entries.push({ type: "custom", customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, subject: "port", status: "in_progress", metadata: { herdr: { name: "api-worker", id: "rc", runs: [{ name: "api-worker", id: "rc", session: r.session }] } } }] } });
+	await look.poll();
+	assert.equal(w.sent.length, 1, "sent once the import is there");
+	assert.match(w.sent[0]!.text, /- api-worker .*its pi is gone/);
+	assert.doesNotMatch(w.sent[0]!.text, /not imported yet/);
+
+	const w2 = world(), closed2 = w2.mainFile("cccc0002"), adopter2 = w2.mainFile("aaaa0010"), r2 = w2.run("cccc0002", "rd", "doc-fix");
+	writeCloseout(closeoutPath(w2.state, closed2), { v: 1, at: w2.clock.now(), step: "closed", main: { session: "cccc0002", file: closed2, name: "x", workspace: "wA" }, role: null, lineage: [closed2], runs: [{ id: "rd", name: "doc-fix", session: r2.session, state: "straggler" }], taken: { how: "adopt", by: "aaaa0010", at: w2.clock.now() } });
+	updateRecord(closed2, (rec) => void (rec.runs.rd = { file: r2.session, name: "doc-fix", state: "closed-out", at: "t", closeout: closeoutKey(closed2) }));
+	const look2 = w2.make(adopter2, adoption(w2.state, () => adopter2, () => [], w2.clock.now));
+	await look2.start();
+	w2.clock.advance(5 * 60_000);
+	await look2.poll();
+	assert.equal(w2.sent.length, 0);
+	w2.clock.advance(6 * 60_000);
+	await look2.poll();
+	assert.equal(w2.sent.length, 1);
+	assert.match(w2.sent[0]!.text, /todos are not imported yet, so these rescues are refused until you import them: todo \{"action":"import","session":/);
+	w.close();
+	w2.close();
 });

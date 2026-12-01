@@ -41,3 +41,16 @@ test("a handover snapshot keeps metadata.herdr.runs[].session, so a resume by se
 	assert.equal(t.owner, "api-worker");
 	assert.deepEqual(t.metadata.boundBranch, bound);
 });
+
+test("a resume from a second session with an empty list binds nothing; after the import of the first session's todos it binds to the same uid, owner and branch binding kept", () => {
+	const empty: List = { tasks: [], nextId: 1 };
+	assert.deepEqual(ledgerResume(empty, { id: "n2", name: call.name, sessionPath: call.sessionPath }), empty, "an adopter without the import binds no todo");
+	const imported = ledgerImport(empty, first(), "/s/closed-main.jsonl");
+	const after = ledgerResume(imported, { id: "n2", name: call.name, sessionPath: call.sessionPath });
+	const t = after.tasks.find((x) => x.uid === call.item)!;
+	assert.deepEqual(t.metadata.herdr.runs.map((r) => r.id), ["0accb6d1", "n2"]);
+	assert.equal(t.owner, "api-worker");
+	assert.deepEqual(t.metadata.boundBranch, bound);
+	assert.deepEqual(t.origin, { session: "/s/closed-main.jsonl" });
+	assert.throws(() => ledgerImport(after, first(), "/s/x.jsonl"), /empty list/, "an import after another todo call is refused");
+});

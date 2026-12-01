@@ -22,6 +22,7 @@ import { restored } from "./restored.ts";
 import { deliverRotation, rotationOf } from "./rotatestart.ts";
 import { annotateLost } from "./host/lost.ts";
 import { createRescue } from "./host/rescue.ts";
+import { adoption } from "./closeout.ts";
 import { hostOwnsRuns } from "./host/state.ts";
 import { hostChildren } from "./host/park.ts";
 import { STRAGGLER, stragglers } from "./stragglers.ts";
@@ -170,7 +171,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		};
 		if (typeof s.saved.revived === "number") startInherit();
 		// Under sb's own host, the runs of this session's lineage that stopped unseen are offered back to its model, which decides (stragglers.ts); the look starts once Herdr placed the session.
-		if (hostOwnsRuns()) strays = stragglers({ run, now: cfg.now, stateDir: guiDir, file: () => log.getSessionFile(), entries: () => log.getEntries(), sessions: host.sessions, children: hostChildren, todos: () => todosOfBranch(log.getBranch()), deliver: (text, details) => pi.sendMessage({ customType: STRAGGLER, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell, note: (text) => void (s.at && note(`${who()}: ${text}`)), emit: (event, payload) => pi.events.emit(event, payload), active: () => hostOwnsRuns() && !s.isTower });
+		const adopted = adoption(guiDir, () => log.getSessionFile(), () => log.getBranch(), cfg.now); // a main that adopted or reopened a closed main (closeout.ts)
+		if (hostOwnsRuns()) strays = stragglers({ ...adopted, run, now: cfg.now, stateDir: guiDir, file: () => log.getSessionFile(), entries: () => log.getEntries(), sessions: host.sessions, children: hostChildren, todos: () => todosOfBranch(log.getBranch()), deliver: (text, details) => pi.sendMessage({ customType: STRAGGLER, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell, note: (text) => void (s.at && note(`${who()}: ${text}`)), emit: (event, payload) => pi.events.emit(event, payload), active: () => hostOwnsRuns() && !s.isTower });
 		nudgeTimer = setInterval(() => void (hostOwnsRuns() ? strays?.poll() : Promise.allSettled([nudges?.poll(), restores?.poll(), revives?.poll(), inherits?.poll()])), cfg.nudgeMs).unref(); // sb's own host's runs are not revived, inherited, nudged or restored (src/host/lost.ts)
 		// Starting runs in the background: pi awaits session_start handlers in turn, and pi-intercom connects in its own, after this one.
 		const asTower = () => {
@@ -352,7 +354,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	// A member that dispatches or resumes a subagent without promoting is promoted here, before the subagent starts, unless the tab already has a main.
 	// A tower only coordinates: it dispatches no subagent (one would outlive it with no one to take its result), and opens a main for the work instead.
 	const cap = createWorkerCap(deviceRoom(guiDir, me, attended)), preflight = createPreflight(pi);
-	const rescue = createRescue({ run, sleep: cfg.sleep, now: cfg.now, stateDir: guiDir, file: () => s.file, tracked: () => new Set(hostChildren().map((k) => k.id)), entries: () => s.branch?.() ?? [], tell }); // a launch's todo warnings ride on its result (preflight.ts)
+	const adopt = adoption(guiDir, () => s.file, () => s.branch?.() ?? [], cfg.now);
+	const rescue = createRescue({ heads: adopt.heads, importRefusal: adopt.importRefusal, run, sleep: cfg.sleep, now: cfg.now, stateDir: guiDir, file: () => s.file, tracked: () => new Set(hostChildren().map((k) => k.id)), entries: () => s.branch?.() ?? [], tell }); // a launch's todo warnings ride on its result (preflight.ts)
 	pi.on("turn_end", () => cap.settle());
 	pi.on("tool_call", async (event, ctx) => {
 		if (event.toolName === "subagent_steer") {

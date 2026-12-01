@@ -79,8 +79,8 @@ const FINAL = new Set(["subagent_result", "subagent_ping"]);
 /** Adds one transcript entry's ends to `into`. */
 export function addEnd(into: Ends, e: { type?: string; customType?: string; details?: unknown; timestamp?: unknown; message?: unknown }): void {
 	if (e.type === "custom_message" && FINAL.has(e.customType ?? "")) {
-		const d = (e.details ?? {}) as { id?: unknown; sessionFile?: unknown };
-		if (typeof d.id === "string") into.ids.add(d.id);
+		const d = (e.details ?? {}) as { id?: unknown; sessionFile?: unknown; error?: unknown };
+		if (typeof d.id === "string") (d.error === "cancelled" ? into.cancels : into.ids).add(d.id); // a cancelled result is the cancel's end: a close-out's own is no end for its reopened main or adopter
 		else if (typeof d.sessionFile === "string") into.legacy.set(d.sessionFile, Math.max(into.legacy.get(d.sessionFile) ?? 0, Date.parse(String(e.timestamp)) || 0));
 		return;
 	}

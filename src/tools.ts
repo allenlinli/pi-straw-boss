@@ -321,6 +321,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					duty: Type.Optional(Type.Union([Type.Literal("coordinator"), Type.Literal("standing")], { description: "The new main's kind: \"standing\" for a request to mind one system or machine with no end; default coordinator. Not with a role: an integrator is of kind integrator, a train is a train." })),
 					topic: Type.Optional(Type.Object(topicParameter().properties, { description: "A main's topic, which you record and sb holds it to: name, one-line scope, repos (paths or repo names). Default: the label and the folder it opens in." })),
 					fork: Type.Optional(Type.String({ description: "For an sb fork request (why=fork): its fork id. The main opens under that session id in the forking main's folder and imports the todos it moved; sender is that main, topic defaults to its proposal and must cover the todos." })),
+					adopt: Type.Optional(Type.String({ description: "For a main_closed notice: the closed main's session id. The new main opens in that main's folder with its topic (unless topic is given), copies its todos first, and is offered its stopped subagent runs; sender is that main's session id, request the notice verbatim. Refused once the work was reopened or adopted, or after 24 h." })),
 				}),
 				async (input) => {
 					if (input.role === INTEGRATOR) throw new Error("role integrator works in a tower run of the sb server (the server holds the call_tower messages a slip came in, and forwards it)");

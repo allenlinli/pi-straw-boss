@@ -15,7 +15,8 @@ import { waitPastTrust } from "./trust/wait.ts";
 import { reviveMain } from "./reviver.ts";
 import { type WorkerOpen, workerHandoff, workerResumeHandoff } from "./workerhandoff.ts";
 import type { Slip } from "./workerslip.ts";
-import { topicsDir, type TopicInput } from "./topic.ts";
+import { readTopic, topicsDir, type TopicInput } from "./topic.ts";
+import { adoptPlan, adoptText, takeForAdopt } from "./closeout.ts";
 import { openedTopic, topicHandoff, topicProblem, withTopic } from "./topictower.ts";
 import { advanceFork, forkPlan, forksDir, handoffPath } from "./fork.ts";
 import { forkOpenHandoff } from "./forktext.ts";
@@ -79,7 +80,7 @@ export interface PeerSender { id: string; label: string; short: string }
 /**
  * `role`: "train" opens a train on an integrator's manifest (docs/specs/2026-11-07-train-workers.md §3.3); "integrator" finds the one integrator of `project` or opens it, on the car slip the request carries; anything else is refused.
  */
-export interface OpenRequest { request: string; sender: string; label?: string; peer?: PeerSender; role?: string; /** `role: "integrator"`: the project as the caller words it. The code reads the project from the checkout (appsconfig.ts `checkoutProject`), and another word is refused. */ project?: string; /** `role: "integrator"`, an ally run's: the folder its team binds on this computer, which the workspace's checkout must be inside. */ within?: string; /** `role: "integrator"`: only the refusals are wanted, and nothing opens. */ dry?: true; /** The new main's kind (docs/specs/2026-11-09-agent-kinds.md §6): `coordinator` or `standing`; an integrator comes only through `role: "integrator"`, and a train's kind is fixed. */ duty?: string; /** `role: "worker"`: what the server prepared (server/workeropen.ts); `request` is the brief. */ worker?: WorkerOpen; /** `role: "worker"` from an ally run: the slip the run's device sent and its ask (runtools.ts), which the server's door turns into `worker`. */ slip?: { spec: Slip; ask?: string }; /** A main's topic (docs/specs/2026-11-30-topic-mains.md): the tower records it for the main it opens, the label and the folder by default; not for a train, an integrator, or a worker. */ topic?: TopicInput; /** A fork's id (docs/specs/2026-11-30-boss-fork.md): the main opens under that reserved session id, in its source's folder, with the fork's handoff; its source is the sender. */ fork?: string; /** `sender` is a session id the caller verified (a train of a tower run: server/runtools.ts `trainOpenOf`): it is matched by id alone, and a session gone since is a refusal, never a name. */ senderId?: true }
+export interface OpenRequest { request: string; sender: string; label?: string; peer?: PeerSender; role?: string; /** `role: "integrator"`: the project as the caller words it. The code reads the project from the checkout (appsconfig.ts `checkoutProject`), and another word is refused. */ project?: string; /** `role: "integrator"`, an ally run's: the folder its team binds on this computer, which the workspace's checkout must be inside. */ within?: string; /** `role: "integrator"`: only the refusals are wanted, and nothing opens. */ dry?: true; /** The new main's kind (docs/specs/2026-11-09-agent-kinds.md §6): `coordinator` or `standing`; an integrator comes only through `role: "integrator"`, and a train's kind is fixed. */ duty?: string; /** `role: "worker"`: what the server prepared (server/workeropen.ts); `request` is the brief. */ worker?: WorkerOpen; /** `role: "worker"` from an ally run: the slip the run's device sent and its ask (runtools.ts), which the server's door turns into `worker`. */ slip?: { spec: Slip; ask?: string }; /** A main's topic (docs/specs/2026-11-30-topic-mains.md): the tower records it for the main it opens, the label and the folder by default; not for a train, an integrator, or a worker. */ topic?: TopicInput; /** A fork's id (docs/specs/2026-11-30-boss-fork.md): the main opens under that reserved session id, in its source's folder, with the fork's handoff; its source is the sender. */ fork?: string; /** A closed main's session id (docs/specs/2026-12-01-straggler-rescue.md §5, Adopt): the main opens under a reserved id in that main's folder, with its topic, and imports its todos first; its sender is that main. */ adopt?: string; /** `sender` is a session id the caller verified (a train of a tower run: server/runtools.ts `trainOpenOf`): it is matched by id alone, and a session gone since is a refusal, never a name. */ senderId?: true }
 export interface Opened { tab: string; pane: string; main: string; sender: string; /** Nothing opened: an earlier open of the same request, or the project's integrator that already runs. */ repeated?: true; /** Set for a train: its project and code. */ train?: TrainId; /** Set for an integrator: its project. */ integrator?: string }
 
 /** The text the new main starts from: who asked, and what, with nothing summarised. A coordinator answers the sender and the tower that opened it, then waits to be closed; a standing main (`duty`) has no end, so it is told no close is coming. */
@@ -143,7 +144,7 @@ export function opener(env: OpenerEnv) {
 		const turn: { end?: () => void } = {};
 		try { return await openHeld(input, turn); } finally { turn.end?.(); }
 	};
-	const openHeld = async ({ request, sender: asked, label: asked_label, peer, role, project, within, dry, duty, worker, topic, fork, senderId }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
+	const openHeld = async ({ request, sender: asked, label: asked_label, peer, role, project, within, dry, duty, worker, topic, fork, senderId, adopt }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
 		const { run, sleep } = env;
 		const badTopic = topic === undefined ? undefined : topicProblem(topic, role); // opens nothing and is not remembered, so the request may come again fixed
 		if (badTopic) throw new OpenLimitError(badTopic);
@@ -173,7 +174,10 @@ export function opener(env: OpenerEnv) {
 			if (env.integrationOff?.()) throw new OpenLimitError("No integrator is opened: integration is off on this computer");
 		}
 		let sender: Pick<Session, "id" | "name">;
-		if (peer) sender = { id: asked, name: peer.label };
+		if ((adopt !== undefined && (role !== undefined || peer || fork !== undefined))) throw new OpenLimitError("An adopt opens a main of this computer for a closed main: no role, no teammate's device, no fork");
+		const adopted = adopt === undefined ? undefined : adoptPlan(env.stateDir, adopt, asked, env.workspaceId, await panes(run), await env.sessions());
+		if (adopted) sender = { id: adopted.record.main.session, name: adopted.record.main.name }; // the closed main: no live session, and the one the adopter's work is for
+		else if (peer) sender = { id: asked, name: peer.label };
 		else {
 			// A sender the caller verified by session id (a train of a tower run of the sb server: server/runtools.ts `trainOpenOf`) is that session or none: a session whose name reads as the id does not stand in for it.
 			const matches = (await env.sessions()).filter((s) => s.id === asked || (!senderId && s.name === asked));
@@ -190,7 +194,8 @@ export function opener(env: OpenerEnv) {
 		if (!workspace) throw new Error(`Workspace ${env.workspaceId} is not open any more`);
 		// Limits come from live Herdr panes carrying the marker below, so they hold across a tower restart: a closed tab takes its marker with it, and
 		// a main that died leaves one that expires with its token TTL. A restored main keeps its old marker (the asking session, now another id), so it counts toward the workspace cap only. Opens are serialised, so the count and the marker cannot race.
-		const dir = plan?.fork.source.cwd ?? worker?.dir ?? workspace.worktree?.checkout_path ?? env.cwd;
+		if (adopted && label === undefined && !isRoleLabel(adopted.record.main.name.trim())) label = adopted.record.main.name;
+		const dir = adopted?.record.main.cwd ?? plan?.fork.source.cwd ?? worker?.dir ?? workspace.worktree?.checkout_path ?? env.cwd;
 		if (plan && label === undefined && !isRoleLabel(String(plan.topic.name).trim())) label = String(plan.topic.name); // a fork's tab is named for its topic
 		// A fork's main is opened once its topic is on disk and its handoff delivered (fork-review-F001); a failure of either leaves the fork to ask for again. One that joined before both (an open that stopped) is finished in its own pane.
 		const finishFork = async (main: Pick<Session, "id" | "name">, tab: string, pane: string) => {
@@ -285,12 +290,13 @@ export function opener(env: OpenerEnv) {
 		if (!train && !integ && !worker && marked.length >= MAX_OPENED_MAINS) throw new OpenLimitError(`Workspace ${workspace.label} already has ${marked.length} mains opened by its tower (the limit is ${MAX_OPENED_MAINS}); try again when one has finished.`);
 		await assertSettingsSafe([dir]); // before the tab exists: pi reads the folder's .pi/settings.json before any extension can stop it (trust/settings.ts)
 		const resumed = worker?.resume;
-		const { tabId, paneId } = await createTab(run, workspace.workspace_id, dir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label);
+		const untake = adopted ? takeForAdopt(adopted) : undefined; // `taken` before its pi starts: a reopen after it is refused
+		const { tabId, paneId } = await createTab(run, workspace.workspace_id, dir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label).catch((error) => (untake?.(), Promise.reject(error)));
 		try {
 			// The marker counts toward the limits at once; sb_open_main authorises exactly one pi in this shell to promote itself (it consumes the token).
 			await report(run, "pane", paneId, { sb_opened_by: integ ? integMark(integ) : sender.id, sb_open_main: "1", ...(train ? { sb_train: trainToken(train) } : {}), ...(openDuty ? { sb_open_duty: openDuty } : {}) });
 			// Herdr agent names are unique across workspaces and lowercase only.
-			await startPi(run, sleep, `${train ? TRAIN : integ ? "integ" : "main"}-${randomUUID().slice(0, 8)}`, paneId, resumed ? ["--session", resumed.file, ...(resumed.model ? ["--model", resumed.model] : [])] : ["--name", train || integ ? label! : worker ? `worker · ${worker.label}` : `main · ${label ?? workspace.label}`, ...(worker?.model ? ["--model", worker.model] : []), ...(plan ? ["--session-id", plan.fork.id] : [])]);
+			await startPi(run, sleep, `${train ? TRAIN : integ ? "integ" : "main"}-${randomUUID().slice(0, 8)}`, paneId, resumed ? ["--session", resumed.file, ...(resumed.model ? ["--model", resumed.model] : [])] : ["--name", train || integ ? label! : worker ? `worker · ${worker.label}` : `main · ${label ?? workspace.label}`, ...(worker?.model ? ["--model", worker.model] : []), ...(plan ? ["--session-id", plan.fork.id] : adopted ? ["--session-id", adopted.id] : [])]);
 			// The pi is the tab's main (or the train) once it has published its role, and an integrator once it has published its kind too; only then does it get the request, so its first prompt is its own role's.
 			const wanted = train ? TRAIN : "main";
 			const main = await waitPastTrust(sleep, async () => {
@@ -304,14 +310,16 @@ export function opener(env: OpenerEnv) {
 			if (!main) throw new Error(`The pi in pane ${paneId} did not become ${train ? "the train" : integ ? `the integrator of project ${integ} (a main of kind integrator)` : "the main agent"} of its tab within ${MAIN_WAIT_MS / 1000} s`);
 			if (plan && main.id !== plan.fork.id) throw new Error(`the pi in pane ${paneId} joined as session ${main.id.slice(0, 8)}, not as fork ${plan.fork.id.slice(0, 8)}'s reserved id`);
 			if (plan) return await finishFork(main, tabId, paneId);
+			if (adopted && main.id !== adopted.id) throw new Error(`the pi in pane ${paneId} joined as session ${main.id.slice(0, 8)}, not as the adopter's reserved id ${adopted.id.slice(0, 8)}`);
 			// A main's topic is the tower's record from its first turn: written once it joined, before the request reaches it, and named in its handoff. One that cannot be written (no file can be named for the
 			// session id) loses the main nothing: it derives a provisional topic of its own, which the board flags.
 			let recorded: ReturnType<typeof openedTopic> | undefined;
-			if (!train && !integ && !worker && env.stateDir) try { recorded = openedTopic({ dir: topicsDir(env.stateDir), session: main.id, ...(topic ? { given: topic } : {}), label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now() }); } catch { recorded = undefined; }
-			const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? (resumed ? workerResumeHandoff(workspace.label, peer, { ...worker, resume: resumed }, request, env.tower()) : workerHandoff(workspace.label, peer, worker, request, env.tower())) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(handoff(workspace.label, sender, request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded));
+			if (!train && !integ && !worker && env.stateDir) try { recorded = openedTopic({ dir: topicsDir(env.stateDir), session: main.id, ...((given) => (given ? { given } : {}))(topic ?? (adopted ? ((t) => t && { name: t.name, scope: t.scope, repos: t.repos })(readTopic(topicsDir(env.stateDir), adopted.record.main.session)) : undefined)), label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now() }); } catch { recorded = undefined; }
+			const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? (resumed ? workerResumeHandoff(workspace.label, peer, { ...worker, resume: resumed }, request, env.tower()) : workerHandoff(workspace.label, peer, worker, request, env.tower())) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(adopted ? adoptText(adopted.record, request) : handoff(workspace.label, sender, request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded));
 			if (sent.status !== "sent") throw new Error(`The new ${train ? "train" : integ ? "integrator" : "main"} ${main.name ?? main.id} did not take the ${integ ? "handoff" : "request"}: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
 			return { tab: tabId, pane: paneId, main: main.id, sender: sender.id, ...(train ? { train } : {}), ...(integ ? { integrator: integ } : {}) };
 		} catch (error) {
+			untake?.(); // an adopt that fails leaves the closed main's work for another try
 			// Nothing was handed over, so no work is lost with the pane it made; it closes alone, never the tab: a split the boss made there during the waits stays, and Herdr closes the tab its last pane leaves.
 			await run(["pane", "close", paneId]).catch(() => {});
 			throw error;
@@ -325,7 +333,7 @@ export function opener(env: OpenerEnv) {
 	};
 	const openOne = (input: OpenRequest): Promise<Opened> => {
 		// An integrator's open is answered from the live net each time and kept in no ledger: the project's integrator closes when idle, and the next slip, even the same one sent again, opens it anew. So is a fork's: its record and the live session with its id answer it. Opens stay serialised.
-		if (input.role === INTEGRATOR || input.role === WORKER || input.fork !== undefined) {
+		if (input.role === INTEGRATOR || input.role === WORKER || input.fork !== undefined || input.adopt !== undefined) {
 			const pending = queue.then(() => open(input), () => open(input));
 			queue = pending.catch(() => {});
 			return pending;

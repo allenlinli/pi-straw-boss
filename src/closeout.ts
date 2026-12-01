@@ -1,7 +1,8 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CLOSEOUT_MS, type CloseoutMain, type CloseoutRecord, type CloseoutRun, closedForGood, OPEN, outcomeText, reopenRefusal, type Stop, stopFor } from "./closeoutrule.ts";
+import { CLOSEOUT_MS, type CloseoutMain, type CloseoutRecord, type CloseoutRun, closedForGood, OPEN, outcomeText, reopenRefusal, adoptRefusal, type Stop, stopFor } from "./closeoutrule.ts";
+import { OpenLimitError } from "./openlimits.ts";
 import { execFileExe } from "./exe.mjs";
 import { type HerdrRun, type Pane, panes, type Session, type Sleep, waitFor } from "./herdr.ts";
 import { ReviveRefused, takeLock } from "./revive.ts";
@@ -13,7 +14,7 @@ import { updateRecord } from "./stragglerrecord.ts";
 import { idOfFile, sessionFacts } from "./stragglerscan.ts";
 import { loadRecord, recordPath, type RoleRecord } from "./roles.ts";
 import type { Kit } from "./state.ts";
-import { todosOfBranch } from "./todo.ts";
+import { snapshotOfBranch, todosOfBranch } from "./todo.ts";
 import { withTopicLock } from "./topic.ts";
 
 // The close-out of a main closed for good (docs/specs/2026-12-01-straggler-rescue.md §5, S11): in its own process, in its closing path, before pi quits. The record first
@@ -173,3 +174,60 @@ export function reopenClosed(stateDir: string, session: string, workspace: strin
 /** The close-out records of a workspace a tower may still reopen or adopt: one line each, for boss_revive_main's list. */
 export const closedOutLines = (stateDir: string, workspace: string, now: number): string[] =>
 	listCloseouts(stateDir).filter(({ record: r }) => r.main.workspace === workspace && !r.taken && r.expired === undefined && now - r.at <= CLOSEOUT_MS).map(({ record: r }) => `- «${r.main.name}» (session ${r.main.session}): closed-out at ${new Date(r.at).toISOString()} with ${r.runs.length} unfinished subagent run${r.runs.length === 1 ? "" : "s"}; reopen it with action revive, or adopt its work with boss_open_main {adopt}.`);
+
+// --- adopt (docs/specs/2026-12-01-straggler-rescue.md §5, Adopt) ------------------------------------------------------------------------------------------------------------------------------
+
+/** The first message of a main that adopts a closed main's work: the import first, then the tower's notice verbatim. */
+export const adoptText = (r: CloseoutRecord, request: string) =>
+	`You adopt the work of main «${r.main.name.replace(/\n/g, " ")}», which was closed with unfinished subagent runs. First, before any other todo call, copy its todos: todo ${JSON.stringify({ action: "import", session: r.main.file })}. Straw Boss then tells you its stopped runs, each with the one call that rescues it. The closed main's tower notice follows, verbatim.\nRequest, verbatim:\n${request}`;
+
+/** An adopt the opener may run: the closed main's record admitted (closeoutrule.ts `adoptRefusal`), and the session id the new main is reserved under. A refusal throws. */
+export function adoptPlan(stateDir: string | undefined, adopt: string, sender: string, workspace: string, ps: Pane[], ss: Session[]): { path: string; record: CloseoutRecord; id: string } {
+	const hit = stateDir ? closeoutOf(stateDir, adopt.trim()) : undefined, file = hit?.record.main.file;
+	const refusal = adoptRefusal(hit?.record, { now: Date.now(), workspace, live: Boolean(file) && (ps.some((p) => p.agent_session?.value === file) || ss.some((x) => x.id === hit!.record.main.session)), sender });
+	if (refusal) throw new OpenLimitError(`No main adopts ${adopt.slice(0, 40)}: ${refusal}`);
+	return { path: hit!.path, record: hit!.record, id: randomUUID() };
+}
+/** Writes `taken` for the adopter under the record's lock, before its pi starts; the undo takes it back for an open that fails. */
+export function takeForAdopt(plan: { path: string; id: string }): () => void {
+	const at = Date.now();
+	changeCloseout(plan.path, (r) => {
+		if (!r || r.taken) throw new OpenLimitError(`its work was taken already${r?.taken ? ` (${r.taken.how})` : ""}`);
+		writeCloseout(plan.path, { ...r, taken: { how: "adopt", by: plan.id, at } });
+	});
+	return () => { try { changeCloseout(plan.path, (r) => r?.taken?.by === plan.id && writeCloseout(plan.path, { ...r, taken: undefined })); } catch { /* left taken */ } };
+}
+
+/** The files the todos of a branch bind runs to (`metadata.herdr.runs[].session` and `also`): what an adopter's import brought. */
+export function boundFiles(entries: readonly unknown[]): Set<string> {
+	const snap = snapshotOfBranch(entries) as { tasks?: { status?: string; metadata?: { herdr?: { runs?: { session?: unknown; also?: unknown }[] } } }[] } | undefined, out = new Set<string>();
+	for (const t of snap?.tasks ?? []) if (t?.status !== "deleted") for (const r of t?.metadata?.herdr?.runs ?? []) for (const f of [r?.session, ...(Array.isArray(r?.also) ? r.also : [])]) if (typeof f === "string") out.add(f);
+	return out;
+}
+
+export const HOLD_MS = 10 * 60_000;
+/**
+ * What a session that adopted or reopened a closed main needs of its close-outs: the heads it took over (its lineage), whether a close-out is its own, the hold of an adopter's notice until its import (10 minutes at
+ * most, then sent with a line that the import is missing), and the import guard of a rescue (host/rescue.ts §3 step 3).
+ */
+export function adoption(stateDir: string, file: () => string | undefined, entries: () => readonly unknown[], now: () => number) {
+	const id = () => ((f) => (f ? idOfFile(f) : ""))(file());
+	const adopted = () => listCloseouts(stateDir).filter((c) => c.record.taken?.how === "adopt" && c.record.taken.by === id());
+	let since: number | undefined;
+	return {
+		heads: () => adopted().map((c) => c.record.main.file),
+		mine: (key: string) => ((r) => Boolean(r) && (r!.main.file === file() || (r!.taken?.how === "adopt" && r!.taken.by === id())))(readCloseout(join(closeoutsDir(stateDir), `${key}.json`))),
+		hold: (runs: { session: string }[]): "hold" | string | undefined => {
+			const files = new Set(adopted().flatMap((c) => c.record.runs.map((r) => r.session)));
+			if (!runs.some((r) => files.has(r.session))) return undefined;
+			const bound = boundFiles(entries());
+			if (runs.some((r) => files.has(r.session) && bound.has(r.session))) return undefined;
+			since ??= now();
+			return now() - since < HOLD_MS ? "hold" : `The closed main's todos are not imported yet, so these rescues are refused until you import them: todo ${JSON.stringify({ action: "import", session: adopted()[0]?.record.main.file ?? "" })}.`;
+		},
+		importRefusal: (path: string) => {
+			const c = adopted().find((x) => x.record.runs.some((r) => r.session === path));
+			return c && !boundFiles(entries()).has(path) ? `sb: import the closed main's todos first: todo ${JSON.stringify({ action: "import", session: c.record.main.file })}; a rescue before it binds to no todo.` : undefined;
+		},
+	};
+}

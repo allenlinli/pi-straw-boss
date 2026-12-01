@@ -8,6 +8,7 @@ import { fakeClock } from "./fake-clock.ts";
 import { createRescue, LOOP_REFUSAL, type RescueDeps } from "../src/host/rescue.ts";
 import { RESCUE_HEAD } from "../src/straggler.ts";
 import { readRecord, updateRecord } from "../src/stragglerrecord.ts";
+import { adoption, closeoutPath, writeCloseout } from "../src/closeout.ts";
 
 // The rescue call (docs/specs/2026-12-01-straggler-rescue.md §3): the two-pis guard widened to adopt a proven pane, the loop guard, and the records after the call.
 
@@ -90,5 +91,17 @@ test("a started rescue marks its offered run rescued and notes the rescue; a fai
 	assert.equal(readRecord(w.main).rescues[other], undefined);
 	assert.equal(readRecord(w.main).runs.r5, undefined);
 	assert.equal(await r.call({ sessionPath: other }), undefined);
+	w.close();
+});
+
+test("an adopter's rescue of a closed-out file is refused before its import and passes after it", async () => {
+	const w = world(), s = w.run("r6"), entries: unknown[] = [];
+	const closed = join(w.dir, "2026-12-01T00-00-00-000Z_cccc0001.jsonl"), me = w.main.split("_").pop()!.replace(".jsonl", "");
+	writeCloseout(closeoutPath(join(w.dir, "state"), closed), { v: 1, at: Date.now(), step: "closed", main: { session: "cccc0001", file: closed, name: "x", workspace: "wA" }, role: null, lineage: [closed], runs: [{ id: "r6", name: "w", session: s, state: "tracked" }], taken: { how: "adopt", by: me, at: Date.now() } });
+	const a = adoption(join(w.dir, "state"), () => w.main, () => entries, Date.now);
+	const r = w.make({ importRefusal: a.importRefusal, heads: a.heads });
+	assert.match((await r.call({ sessionPath: s }))!.reason, /^sb: import the closed main's todos first: todo \{"action":"import","session":".*cccc0001\.jsonl"\}/);
+	entries.push({ type: "custom", customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, subject: "w", status: "pending", metadata: { herdr: { name: "w", id: "r6", runs: [{ name: "w", id: "r6", session: s }] } } }] } });
+	assert.equal(await r.call({ sessionPath: s }), undefined);
 	w.close();
 });

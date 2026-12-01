@@ -1,4 +1,5 @@
 import { HolderSend } from "./holdsend.ts";
+import { HolderDialogs } from "./holddialogs.ts";
 import type { HolderCore } from "./holdertypes.ts";
 import { Buffer } from "node:buffer";
 import { basename } from "node:path";
@@ -9,24 +10,23 @@ import { readHold } from "../hold.ts";
 import { endHolds, readHolds } from "./holds.ts";
 import { createHoldOps, type HoldOps } from "./holdops.ts";
 import { MAX_BODY_BYTES } from "./wire.ts";
-import { restrictLabel, restrictOwner } from "./text.ts";
-import { createHash, randomBytes } from "node:crypto";
+import { restrictLabel } from "./text.ts";
+import { createHash } from "node:crypto";
 import { isHead, isSub } from "../herdrmodel.ts";
 import { type Level, LEVELS, type Share } from "./config.ts";
 import { shortId, type DeviceKeys } from "./device.ts";
 import { buildEnvelope, openEnvelope, parseEnvelope, recordTaken, type Header, type ReceiveState } from "./envelope.ts";
-import { ProtocolError, RelayError, UnauthorizedError } from "./errors.ts";
-import { type Board, type BoardWireEntry, type WireCap, type Caps, type ConfirmAnswer, type ConfirmRequest, type DialogAnswer, type DialogClose, type DialogOpen, encodePlaintext, handleOk, KINDS, kindOk, LIMITS, type MainStatus, type Notice, type OperateMessage, operateDirectionOk, type Presence, type TowerMessage, type TowerReply, type UnitStatus, type UnitStop, type WireHold, type WorkspaceState } from "./kinds.ts";
+import { RelayError, UnauthorizedError } from "./errors.ts";
+import { type Board, type BoardWireEntry, type WireCap, type Caps, type ConfirmAnswer, type ConfirmRequest, type DialogAnswer, type DialogClose, type DialogOpen, encodePlaintext, KINDS, kindOk, LIMITS, type MainStatus, type Notice, type OperateMessage, operateDirectionOk, type Presence, type TowerMessage, type TowerReply, type UnitStatus, type UnitStop, type WireHold, type WorkspaceState } from "./kinds.ts";
 import { TeamAdmin } from "./admin.ts";
 import { Outbox, type QueuedEnvelope } from "./outbox.ts";
 import { Requests } from "./request.ts";
 import { encodeEntry, replayEncoded, type Role, type RosterEntry, type RosterState } from "./roster.ts";
-import { inside, oneTeamEach, resolveDevice, towerAt, towersFor, type MemberRef, type NetView } from "./routing.ts";
+import { inside, oneTeamEach, resolveDevice, towersFor, type MemberRef, type NetView } from "./routing.ts";
 import type { Disposition, EnvelopeEvent, LiveEvent, RelayEvent, RosterEvent } from "./sse.ts";
 import { TeamFileError, type InboxItem, type TeamFile, type ThreadRow } from "./store.ts";
-import { DialogViews, newAnswerId } from "./dialogs-out.ts";
 
-import { type HolderOptions, OperateSendError, STOP_MODES, STOP_MAX_AGE_MS, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, CONFIRM_MAX_MS, CONFIRM_MAX, type SendRequest, type SendResult, SERVED_TOWER, OPEN_BACKOFF_MS, WAKE_GRACE_MS, WAKE_BACKOFF_MS, WAKE_CAP_MS, WAKES_PER_SENDER, type WakeReason, WAKE_WHY, type WakeState, SERVED_RUN, type Waiting, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, UNITS_MAX, UNITS_FRESH_MS, UNITS_GONE_MS, NOTICES_KEPT, NOTICE_KEEP_MS, type LinkView, HEAD_DIFF_MS, DOWN_MS, HELD_MS, REPLY_OFFER_MS, REPLY_HOLD_MS, STUCK_MS, type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyBoard, BOARD_OFFLINE_MS, BOARD_MAX_AGE_MS, BOARD_MIN_MS, BOARD_REFRESH_MS, BOARD_OFF_MS, CAP_REFRESH_MS, HOLD_GONE_MS, HOLD_CAPS_WAIT_MS, LIVE_POST_MS, LIVE_FRESH_MS, HELLO, CAPS_OFF_MS, POST_WAIT_MS, PRESENCE_ONLINE_MS, MAX_LISTED_DEVICES, INBOX_MAX_AGE_MS, refusal, b64, type TeamRun } from "./holdertypes.ts";
+import { type HolderOptions, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, type SendRequest, type SendResult, SERVED_TOWER, OPEN_BACKOFF_MS, WAKE_GRACE_MS, WAKE_BACKOFF_MS, WAKE_CAP_MS, WAKES_PER_SENDER, type WakeReason, WAKE_WHY, type WakeState, SERVED_RUN, type Waiting, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, UNITS_FRESH_MS, UNITS_GONE_MS, type LinkView, HEAD_DIFF_MS, DOWN_MS, HELD_MS, REPLY_OFFER_MS, REPLY_HOLD_MS, STUCK_MS, type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyBoard, BOARD_OFFLINE_MS, BOARD_MAX_AGE_MS, BOARD_MIN_MS, BOARD_REFRESH_MS, BOARD_OFF_MS, CAP_REFRESH_MS, HOLD_GONE_MS, HOLD_CAPS_WAIT_MS, LIVE_FRESH_MS, HELLO, PRESENCE_ONLINE_MS, MAX_LISTED_DEVICES, INBOX_MAX_AGE_MS, refusal, b64, type TeamRun } from "./holdertypes.ts";
 export { type RelayPort, type HolderOptions, type OperateIn, OperateSendError, type UnitStopInput, STOP_MODES, STOP_MAX_AGE_MS, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, type SendRequest, type SendResult, type AlertKind, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, type LinkView, STUCK_MS, type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyCapacity, type AllyBoard, CAPS_FEATURES, CAPS_STALE_MS, capsList, POST_WAIT_MS, refusal } from "./holdertypes.ts";
 // The link holder's work (docs/specs/2026-10-25-straw-link.md, Link holder). Only the session the election names runs this: it reads the device
 // keys, holds the relay stream of each team, and writes the team files; every write is under link/holder.lock. A message the relay delivers is
@@ -35,6 +35,7 @@ export { type RelayPort, type HolderOptions, type OperateIn, OperateSendError, t
 
 export class LinkHolder {
 	private readonly sender: HolderSend;
+	private readonly dialogs: HolderDialogs;
 	private readonly core: HolderCore;
 	private readonly o: HolderOptions;
 	private readonly now: () => number;
@@ -49,12 +50,6 @@ export class LinkHolder {
 	/** Teams stopped for good (a roster fork, a removed device, a lost team file), with the team file's stamp at that moment. The mark is also on disk, for the next holder. */
 	private stopped = new Map<string, string>();
 	private offered = new Map<string, { tower: string; at: number; /** When the first offer of this reply went to this main. */ first?: number }>();
-	/** Dialogs this device's towers put to other devices at `forward`, by dialog id: who may answer, and what the answer has to carry. */
-	private asked = new Map<string, { team: string; device: string; digest: string; tower: string; at: number }>();
-	/** Confirm requests other devices put to this one. */
-	private confirms = new Map<string, ConfirmView>();
-	/** Dialogs unattended devices forwarded to this one (src/link/dialogs-out.ts). */
-	private dialogViews = new DialogViews();
 	private draining: Promise<void> | undefined;
 	private again = false;
 	/** Inbox messages no tower has taken yet: no tower open, or offered and not taken. For the GUI's notices. */
@@ -112,6 +107,7 @@ export class LinkHolder {
 			onLateReply: (id, reply) => { this.lateReplies.set(id, reply); }, resolveTeammate: (device) => this.resolveTeammate(device),
 		};
 		this.sender = new HolderSend(this.core);
+		this.dialogs = new HolderDialogs(this.core, this.sender);
 	}
 
 	get active(): boolean {
@@ -875,356 +871,31 @@ export class LinkHolder {
 	servedFor(identity: string): InboxItem[] { return this.sender.servedFor(identity); }
 	rosterKnown(team: string): boolean { return this.sender.rosterKnown(team); }
 	isMember(team: string, device: string): boolean { return this.sender.isMember(team, device); }
-
-	// ---- Confirms across devices (Remote turns, `forward`) ------------------------------------------------------------------------------
-
-	/** A tower of this device asks `device` to confirm a tool call of a remote turn. Only a tower of a bound workspace may, and only of a team's own member. */
-	async requestConfirm(req: ConfirmRequestInput): Promise<{ ok: true } | { ok: false; error: string }> {
-		if (!this.running || !this.device) return { ok: false, error: "This computer's link holder is not running" };
-		const run = this.runs.get(req.team);
-		if (!run || run.dead) return { ok: false, error: "That team is not running on this device" };
-		const policy = this.o.config().teams.get(req.team);
-		const net = await this.o.net();
-		const cwd = towerAt(net, req.fromSession, req.served === true)?.cwd;
-		if (!policy || !cwd || !inside(cwd, policy.project)) return { ok: false, error: "Only the tower of a workspace bound to the team can ask a device to confirm" };
-		if (!this.loadTeam(run.team).state.members.has(req.device)) return { ok: false, error: "That device is not in the team" };
-		// Written down before the request goes out: an answer can come back before submit returns.
-		const now = this.now();
-		for (const [id, a] of this.asked) if (now - a.at > CONFIRM_MAX_MS) this.asked.delete(id);
-		this.asked.set(req.dialogId, { team: req.team, device: req.device, digest: req.digest, tower: req.fromSession, at: now });
-		try {
-			await run.outbox.submit((seq) => {
-				const { state } = this.loadTeam(run.team), key = state.keys.get(state.epoch);
-				if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
-				return buildEnvelope({
-					team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq, ts: this.now(), kind: "confirm-request", to: [req.device],
-					plaintext: encodePlaintext("confirm-request", { dialogId: req.dialogId, digest: req.digest, tool: req.tool, args: req.args, tower: allyLabel(req.tower) }),
-				});
-			});
-		} catch (error) {
-			this.asked.delete(req.dialogId);
-			return { ok: false, error: (error as Error).message };
-		}
-		return { ok: true };
-	}
-	/** The tower no longer waits (the dialog ended another way): a late answer is dropped. */
-	forgetConfirm(dialogId: string): void {
-		this.asked.delete(dialogId);
-	}
-	private takeConfirmRequest(run: TeamRun, roster: RosterState, header: Header, p: ConfirmRequest): void {
-		const from = header.from, sender = roster.members.get(from), now = this.now();
-		for (const [id, c] of this.confirms) if (now - c.at > CONFIRM_MAX_MS) this.confirms.delete(id);
-		// answerConfirm takes the dialog id alone, so one id held for another device must not be replaced (its answer would go to the wrong requester).
-		const held = this.confirms.get(p.dialogId);
-		if (held && held.from !== from) return void this.o.store.log({ event: "drop", team: run.team, reason: "confirm-request-id-taken", from, kind: "confirm-request" });
-		while (this.confirms.size >= CONFIRM_MAX) this.confirms.delete(this.confirms.keys().next().value!);
-		this.confirms.set(p.dialogId, { dialogId: p.dialogId, team: run.team, from, fromLabel: sender?.label ?? shortId(from), fromShort: shortId(from), digest: p.digest, tool: p.tool, args: p.args, tower: p.tower, at: now });
-		this.o.notify(`Straw Link: ${sender?.label ?? shortId(from)} asks you to confirm a ${restrictLabel(p.tool)} call from its tower`, "warning");
-	}
-	private takeConfirmAnswer(run: TeamRun, roster: RosterState, header: Header, p: ConfirmAnswer): void {
-		const ask = this.asked.get(p.dialogId);
-		// Only the device the request went to (and still a member of the roster), with the dialog's digest, and only once; anything else is dropped without using the dialog up.
-		if (!ask || !roster.members.has(header.from) || ask.team !== run.team || ask.device !== header.from || ask.digest !== p.digest) return void this.o.store.log({ event: "drop", team: run.team, reason: "confirm-answer-unexpected", from: header.from, kind: "confirm-answer" });
-		this.asked.delete(p.dialogId);
-		try {
-			this.o.confirmed?.(ask.tower, p.dialogId, p.allow);
-		} catch (error) {
-			this.o.store.log({ event: "confirmed-failed", error: String(error) });
-		}
-	}
-	/** The confirm requests waiting for this device's boss, newest last (for the GUI). */
-	confirmRequests(): ConfirmView[] {
-		const now = this.now();
-		return [...this.confirms.values()].filter((c) => now - c.at <= CONFIRM_MAX_MS);
-	}
-	/** This device's boss answers a confirm request: allow or deny goes back to the requesting device, and the request is used up. */
-	async answerConfirm(dialogId: string, allow: boolean, digest?: string): Promise<{ ok: true } | { ok: false; error: string }> {
-		const c = this.confirms.get(dialogId);
-		if (!c || this.now() - c.at > CONFIRM_MAX_MS) return { ok: false, error: "That request is gone or has timed out" };
-		// A page that names the digest of the request it showed is refused when the held request carries another digest (a request replaced under the same id since stays open and is shown again). The digest is the one the sender sent, so this catches a changed digest, not changed arguments under the same one.
-		if (digest !== undefined && digest !== c.digest) return { ok: false, error: "That request changed; look at it again" };
-		const run = this.runs.get(c.team);
-		if (!run || run.dead || !this.running || !this.device) return { ok: false, error: "That team is not running on this device" };
-		this.confirms.delete(dialogId);
-		await run.outbox.submit((seq) => {
-			const { state } = this.loadTeam(run.team), key = state.keys.get(state.epoch);
-			if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
-			return buildEnvelope({
-				team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq, ts: this.now(), kind: "confirm-answer", to: [c.from],
-				plaintext: encodePlaintext("confirm-answer", { dialogId, digest: c.digest, allow, answerId: randomBytes(16).toString("hex") }),
-			});
-		});
-		return { ok: true };
-	}
-
-	// ---- Dialogs across devices (Unattended devices, Asking back) ------------------------------------------------------------------------
-
-	/** The project and share of a team in the policy now, or nothing for a team the policy does not name (what the unit status of the sb server is scoped by). */
-	policyOf(team: string): { project: string; share: Share } | undefined {
-		const policy = this.o.config().teams.get(team);
-		return policy && { project: policy.project, share: policy.share };
-	}
-	/** The attended members of a running team that this unattended device trusts at `dispatch` now: where its dialogs go. Nothing on an attended device. */
-	dialogControllers(): { team: string; device: string }[] {
-		return this.controllerRead().list;
-	}
-	/** Whether `device` is an admin of `team`'s roster now (an admin is told every question and notice of the box). False for a team that is not running or a roster that cannot be read. */
-	isAdmin(team: string, device: string): boolean {
-		try {
-			return this.loadTeam(team).state.members.get(device)?.role === "admin";
-		} catch {
-			return false;
-		}
-	}
-	/**
-	 * `device`'s place on `team`'s roster now: its role and whether it is attended; nothing for a device that is not a member, for a team this holder does not run (or has stopped: its roster is no longer trusted), and for a roster
-	 * that cannot be read. The operate check asks this on every request (docs/specs/2026-11-07-link-operate.md §3.2).
-	 */
-	member(team: string, device: string): { role: Role; attended: boolean } | undefined {
-		const run = this.runs.get(team);
-		if (!run || run.dead) return undefined;
-		try {
-			const m = this.loadTeam(team).state.members.get(device);
-			return m && { role: m.role, attended: m.attended };
-		} catch {
-			return undefined;
-		}
-	}
-	/** False while the controller list cannot be trusted to be complete (the holder is not running, or a team's roster could not be read): a caller does not withdraw anything then. */
-	controllersKnown(): boolean {
-		return this.controllerRead().known;
-	}
-	/** Whether `device` of `team` has sent a presence recently (the same test the device list uses). */
-	deviceOnline(team: string, device: string): boolean {
-		const seen = this.runs.get(team)?.presences.get(device);
-		return seen !== undefined && this.now() - seen.at <= PRESENCE_ONLINE_MS;
-	}
-	private controllerRead(): { list: { team: string; device: string }[]; known: boolean } {
-		if (!this.running || !this.device) return { list: [], known: false };
-		if (this.o.attended?.() ?? true) return { list: [], known: true };
-		const trust = this.o.config().trust, list: { team: string; device: string }[] = [];
-		let known = true;
-		for (const run of this.runs.values()) {
-			if (run.dead) continue;
-			try {
-				for (const [id, m] of this.loadTeam(run.team).state.members) if (id !== this.device.keys.id && m.attended && trust.get(id) === "dispatch") list.push({ team: run.team, device: id });
-			} catch {
-				known = false;
-			}
-		}
-		return { list, known };
-	}
-	/** A `dialog-open`, `dialog-close`, or `notice` to one device of a team (the forwarder's and the unit reporter's way out). */
-	async sendDialog(team: string, device: string, kind: "dialog-open" | "dialog-close" | "notice", payload: DialogOpen | DialogClose | Notice): Promise<void> {
-		const run = this.runs.get(team);
-		if (!run || run.dead || !this.running || !this.device) throw new Error("That team is not running on this device");
-		if (!this.loadTeam(team).state.members.has(device)) throw new Error("That device is not in the team");
-		await run.outbox.submit((seq) => {
-			const { state } = this.loadTeam(team), key = state.keys.get(state.epoch);
-			if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
-			// A notice's ref goes only to a device whose caps list it (C4); an older build reads the three fields it knows.
-			const body = kind === "notice" && (payload as Notice).ref !== undefined && !this.capsOf(run, device).includes("notice.ref") ? (({ ref: _ref, ...rest }) => rest)(payload as Notice) : payload;
-			return buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq, ts: this.now(), kind, to: [device], plaintext: encodePlaintext(kind, body as never) });
-		});
-	}
-	/** A `unit-status` to one device of a team (ephemeral: no queue, no acknowledgement; the receiver keeps the latest). A relay that does not know the kind refuses it, and the reporter's next pass tries again. */
-	async sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[]): Promise<void> {
-		const run = this.runs.get(team);
-		if (!run || run.dead || !this.running || !this.device) throw new Error("That team is not running on this device");
-		const { state } = this.loadTeam(team), key = state.keys.get(state.epoch);
-		if (!state.members.has(device)) throw new Error("That device is not in the team");
-		if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
-		// `ts` rises by at least 1 per status, so a receiver's per-sender guard never drops one for an equal clock reading.
-		const ts = (run.unitTs = Math.max(this.now(), run.unitTs + 1));
-		await run.client.postEnvelope(run.teamId, buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device.keys, seq: 0, ts, kind: "unit-status", to: [device], plaintext: encodePlaintext("unit-status", { units, ...(mains !== undefined && this.capsOf(run, device).includes("unit-status.mains") ? { mains: this.capsOf(run, device).includes("unit-status.kind") ? mains : mains.map(({ kind: _kind, ...rest }) => rest) } : {}) }) }));
-	}
-	/**
-	 * An `operate` message to one device of a team, as a live envelope (spec §5.1): not queued, not stored, answered with how many streams took it. Sends are serial per team and `ts` rises by
-	 * at least 1 ms. Refused up front when this end may not send that type, when the peer's fresh `caps` lack `operate/1`, or while a relay that did not know the kind is left alone.
-	 */
-	sendLive(team: string, device: string, message: OperateMessage): Promise<{ delivered: number }> {
-		const run = this.runs.get(team);
-		if (!run || run.dead || !this.running || !this.device) return Promise.reject(new Error("That team is not running on this device"));
-		const task = async (): Promise<{ delivered: number }> => {
-			if (run.dead || !this.device) throw new Error("That team is not running on this device");
-			if (!operateDirectionOk(message.type, this.o.attended?.() ?? true)) throw new OperateSendError("direction", `This device does not send an operate ${message.type} (wrong direction)`);
-			const { state } = this.loadTeam(team), key = state.keys.get(state.epoch);
-			if (!state.members.has(device)) throw new Error("That device is not in the team");
-			if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
-			if (!this.capsOf(run, device).includes("operate/1")) throw new OperateSendError("peer", "That device does not take operate yet: it needs a pi-straw-boss that lists operate/1 in its caps");
-			const now = this.now();
-			if (now < run.liveOffUntil) throw new OperateSendError("relay", "The relay does not take operate yet");
-			const ts = (run.liveTs = Math.max(now, run.liveTs + 1));
-			const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device.keys, seq: 0, ts, kind: "operate", to: [device], plaintext: encodePlaintext("operate", message) });
-			try {
-				return { delivered: (await run.client.postLive(run.teamId, envelope, AbortSignal.timeout(LIVE_POST_MS))).delivered };
-			} catch (error) {
-				// A relay that answers without `delivered` stored the envelope as a plain ephemeral kind: fail closed on the first answer, and say so once.
-				if (error instanceof ProtocolError) {
-					run.liveOffUntil = now + CAPS_OFF_MS;
-					this.o.store.log({ event: "operate-relay-not-live", team });
-					throw new OperateSendError("relay", "The relay does not take operate as a live kind yet");
-				}
-				if (error instanceof RelayError && error.code === "unknown-kind") {
-					run.liveOffUntil = now + CAPS_OFF_MS;
-					this.o.store.log({ event: "operate-unsupported", team });
-					throw new OperateSendError("relay", "The relay does not take operate yet");
-				}
-				throw error;
-			}
-		};
-		const next = run.liveChain.then(task, task);
-		run.liveChain = next.catch(() => undefined);
-		return next;
-	}
-	private takeUnitStatus(run: TeamRun, roster: RosterState, header: Header, p: { units: UnitStatus[]; mains?: MainStatus[] }): void {
-		const sender = roster.members.get(header.from);
-		// Only an attended device shows an unattended one's units; the envelope check enforces the kind's sender rule, this keeps the receiver honest on its own.
-		if (!(this.o.attended?.() ?? true) || !sender || sender.attended) return void this.o.store.log({ event: "drop", team: run.team, reason: "unit-status-unexpected", from: header.from, kind: "unit-status" });
-		run.units.set(header.from, { at: this.now(), units: p.units.slice(0, UNITS_MAX), ...(p.mains ? { mains: p.mains } : {}) });
-	}
-	/** A notice from an unattended device, kept in memory (the last `NOTICES_KEPT`, a day each) until the boss clears it on this page; clearing is local. */
-	private notices: { id: string; team: string; device: string; at: number; kind: string; unit: string; text: string }[] = [];
-	private takeNotice(run: TeamRun, roster: RosterState, header: Header, p: Notice): void {
-		const sender = roster.members.get(header.from);
-		if (!(this.o.attended?.() ?? true) || !sender || sender.attended) return void this.o.store.log({ event: "drop", team: run.team, reason: "notice-unexpected", from: header.from, kind: "notice" });
-		const id = createHash("sha256").update(`${header.from}\n${Buffer.from(header.id).toString("hex")}`).digest("hex").slice(0, 16);
-		if (this.notices.some((n) => n.id === id)) return;
-		this.notices.push({ id, team: run.team, device: header.from, at: this.now(), kind: p.kind, unit: p.unit, text: p.text });
-		// The box's boss ended a hold of this device's there (holdops.ts `endHeld`): it ends here too, and the capacity watch tells its main.
-		if (p.kind === "hold-ended") try { endHolds(this.o.store.dir, this.now(), (h) => h.team === run.team && h.device === header.from, "ended-there"); } catch (error) { this.o.store.log({ event: "hold-end-failed", error: (error as Error)?.name ?? "Error" }); }
-		while (this.notices.length > NOTICES_KEPT) this.notices.shift();
-		// A notice about an ask this computer made goes to the main that asked too (C4), in a line the server writes.
-		if (p.ref) try { this.o.waits?.notice?.({ team: run.team, device: header.from, label: sender.label ?? shortId(header.from), kind: p.kind, text: p.text, ref: p.ref }); } catch (error) { this.o.store.log({ event: "notice-ref-failed", error: (error as Error)?.name ?? "Error" }); }
-	}
-	/** A roster member's label in `team`, or its short id when the roster cannot be read or names no such device. */
-	memberLabel(team: string, device: string): string {
-		try {
-			return this.loadTeam(team).state.members.get(device)?.label ?? shortId(device);
-		} catch {
-			return shortId(device);
-		}
-	}
-	private takeDialogOpen(run: TeamRun, roster: RosterState, header: Header, p: DialogOpen): void {
-		const sender = roster.members.get(header.from);
-		// Only an attended device shows a question; only an unattended member of the team asks one (the envelope check enforces the kind's sender rule, this keeps the receiver honest on its own).
-		if (!(this.o.attended?.() ?? true) || !sender || sender.attended) return void this.o.store.log({ event: "drop", team: run.team, reason: "dialog-open-unexpected", from: header.from, kind: "dialog-open" });
-		const fresh = this.dialogViews.put({ team: run.team, device: header.from, dialogId: p.dialogId, digest: p.digest, owner: p.owner, dialog: p.dialog, at: this.now() });
-		this.o.store.log({ event: "dialog-in", team: run.team, from: header.from, dialog: p.dialogId, fresh });
-		if (fresh) this.o.notify(`Straw Link: ${sender.label} asks a question (${restrictOwner(p.owner)})`, "warning");
-	}
-	private takeDialogClose(run: TeamRun, header: Header, p: DialogClose): void {
-		// Only the team that holds the card may close it: a withdrawal sent on one team can arrive after the open on another.
-		if (this.dialogViews.get(header.from, p.dialogId)?.team !== run.team) return;
-		this.dialogViews.close(header.from, p.dialogId, p.by, this.now());
-	}
-	private takeDialogAnswer(run: TeamRun, roster: RosterState, header: Header, p: DialogAnswer): void {
-		const drop = (reason: string) => this.o.store.log({ event: "drop", team: run.team, reason, from: header.from, kind: "dialog-answer", dialog: p.dialogId });
-		const sender = roster.members.get(header.from), sink = this.o.dialogAnswer;
-		if (this.o.attended?.() ?? true) return drop("dialog-answer-attended-device");
-		if (!sender || !sender.attended) return drop("dialog-answer-sender");
-		if (this.o.config().trust.get(header.from) !== "dispatch") return drop("dialog-answer-level");
-		if (!sink) return drop("dialog-answer-unhandled");
-		void Promise.resolve().then(() => sink({ team: run.team, from: header.from, dialogId: p.dialogId, digest: p.digest, answer: p.answer, answerId: p.answerId })).catch((error: Error) => this.o.store.log({ event: "dialog-answer-failed", error: error.message }));
-	}
-	/**
-	 * A `unit-stop` (docs/specs/2026-11-07-link-remote-stop.md §4, the holder's part): this device is unattended, the sender an attended member at `dispatch` now, the request no older than 15 minutes at this device,
-	 * and the mode one this build takes. A refusal logs `drop` with `unit-stop-*` and tells an attended sender `unit-stop-refused` with its reason word, never the reason text; an acceptance goes to `o.unitStop`,
-	 * where the server decides which main and whose. Every request that gets past the envelope's checks logs `unit-stop-in` with its verdict, and never the reason text.
-	 */
-	private takeUnitStop(run: TeamRun, roster: RosterState, header: Header, p: UnitStop): void {
-		const sender = roster.members.get(header.from), sink = this.o.unitStop, at = header.ts;
-		const refuse = (verdict: string, tell?: string) => {
-			this.o.store.log({ event: "drop", team: run.team, reason: `unit-stop-${verdict}`, from: header.from, kind: "unit-stop", stop: p.stopId });
-			this.o.store.log({ event: "unit-stop-in", team: run.team, from: header.from, stopId: p.stopId, handle: p.handle, verdict });
-			if (tell) void this.sendDialog(run.team, header.from, "notice", { kind: "unit-stop-refused", unit: "", text: `Stop ${p.stopId.slice(0, 6)} was refused: ${tell}.` }).catch((error: Error) => this.o.store.log({ event: "unit-stop-notice-failed", error: error.message }));
-		};
-		if (this.o.attended?.() ?? true) return refuse("attended-device");
-		if (!sender || !sender.attended) return refuse("sender");
-		if (this.o.config().trust.get(header.from) !== "dispatch") return refuse("level", "level");
-		if (this.now() - at > STOP_MAX_AGE_MS) return refuse("stale", "stale");
-		if (!(STOP_MODES as readonly string[]).includes(p.mode)) return refuse("mode", "mode");
-		if (!sink) return refuse("unhandled");
-		this.o.store.log({ event: "unit-stop-in", team: run.team, from: header.from, stopId: p.stopId, handle: p.handle, verdict: "accepted" });
-		void Promise.resolve().then(() => sink({ team: run.team, from: header.from, stopId: p.stopId, handle: p.handle, mode: p.mode, reason: p.reason, at })).catch((error: Error) => this.o.store.log({ event: "unit-stop-failed", error: error.message }));
-	}
-	/**
-	 * Asks an unattended box of a team to stop one main (the controller's side; the box decides). Only an attended device asks, only of an unattended member of the team whose fresh `caps` list `unit-stop` (an older
-	 * build would drop the kind as unknown without telling anyone). Waits as `send` does for the relay's answer: `sent` once it holds the request, `queued` when it has not answered yet, and a refusal of the relay's as an error.
-	 */
-	async requestUnitStop(team: string, device: string, req: { handle: string; mode: string; reason?: string }): Promise<UnitStopResult> {
-		const run = this.runs.get(team);
-		if (!run || run.dead || !this.running || !this.device) return { ok: false, error: "That team is not running on this device" };
-		if (!(this.o.attended?.() ?? true)) return { ok: false, error: "An unattended device does not ask another to stop a main" };
-		if (!handleOk(req.handle)) return { ok: false, error: "A main's handle is 16 lowercase hex digits" };
-		if (!(STOP_MODES as readonly string[]).includes(req.mode)) return { ok: false, error: `mode is ${STOP_MODES.join(" or ")}` };
-		let target;
-		try {
-			target = this.loadTeam(team).state.members.get(device);
-		} catch {
-			return { ok: false, error: "That team's roster cannot be read" };
-		}
-		if (!target || device === this.device.keys.id) return { ok: false, error: "That device is not another member of the team" };
-		if (target.attended) return { ok: false, error: "Only an unattended box takes a stop request" };
-		if (!this.capsOf(run, device).includes("unit-stop")) return { ok: false, error: "That box's build does not take stop requests yet: it needs a pi-straw-boss that lists unit-stop in its caps" };
-		if (run.outbox.haltedBy) return { ok: false, error: `The relay is refusing this device (${restrictLabel(run.outbox.haltedBy.code)}), so nothing is sent to team ${run.team.slice(0, 6)} right now` };
-		const stopId = randomBytes(16).toString("hex"), reason = req.reason ?? "";
-		const queued = await run.outbox.submit((seq) => {
-			const { state } = this.loadTeam(team), key = state.keys.get(state.epoch);
-			if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
-			return buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq, ts: this.now(), kind: "unit-stop", to: [device], plaintext: encodePlaintext("unit-stop", { stopId, handle: req.handle, mode: req.mode, reason }) });
-		}), id = queued.id.toString("hex");
-		await new Promise<void>((resolve) => {
-			if (run.settled.has(id)) return resolve();
-			const timer = setTimeout(resolve, this.o.postWaitMs ?? POST_WAIT_MS);
-			timer.unref();
-			run.waiters.set(id, () => (clearTimeout(timer), resolve()));
-		});
-		run.waiters.delete(id);
-		const outcome = run.settled.get(id);
-		run.settled.delete(id);
-		if (outcome === undefined || outcome === "halted") run.gone.set(id, `the stop request to ${this.memberLabel(team, device)}`);
-		this.o.store.log({ event: "unit-stop-out", team, to: device, stopId, handle: req.handle, outcome: outcome === undefined ? "queued" : outcome === "posted" ? "posted" : String(outcome) });
-		if (outcome instanceof Error) return { ok: false, error: outcome instanceof RelayError && outcome.code === "unknown-kind" ? "The relay does not take stop requests yet" : `The stop request was not sent: ${refusal(outcome)}` };
-		return { ok: true, status: outcome === "posted" ? "sent" : "queued", stopId, id };
-	}
-	/** The forwarded dialogs of devices still in their team: those waiting for this device's boss, and with `ended` the ones that closed in the last two minutes (the card says how). */
-	dialogRequests(ended = false) {
-		const all = this.dialogViews.list((v) => {
-			try {
-				return this.loadTeam(v.team).state.members.has(v.device);
-			} catch {
-				return false;
-			}
-		}, this.now());
-		return ended ? all : all.filter((v) => !v.closed);
-	}
-	/** This device's boss (or a paired phone, through the GUI) answers a forwarded dialog: the answer goes to the device that asked, once per dialog. `answer` is JSON (dialogs-out.ts `RemoteAnswer`). */
-	async answerDialog(device: string, dialogId: string, digest: string, answer: string): Promise<{ ok: true } | { ok: false; error: string }> {
-		const v = this.dialogViews.get(device, dialogId);
-		if (!v || v.closed) return { ok: false, error: "That question is gone" };
-		if (v.digest !== digest) return { ok: false, error: "The question changed; look at it again" };
-		if (v.answered) return { ok: false, error: "This device already answered that question" };
-		if (!(this.o.attended?.() ?? true)) return { ok: false, error: "An unattended device does not answer for others" };
-		if (Buffer.byteLength(answer) > LIMITS.dialog) return { ok: false, error: "The answer is too long" };
-		const run = this.runs.get(v.team);
-		if (!run || run.dead || !this.running || !this.device) return { ok: false, error: "That team is not running on this device" };
-		v.answered = true;
-		try {
-			await run.outbox.submit((seq) => {
-				const { state } = this.loadTeam(run.team), key = state.keys.get(state.epoch);
-				if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
-				return buildEnvelope({
-					team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq, ts: this.now(), kind: "dialog-answer", to: [device],
-					plaintext: encodePlaintext("dialog-answer", { dialogId, digest, answer, answerId: newAnswerId() }),
-				});
-			});
-		} catch (error) {
-			v.answered = false;
-			return { ok: false, error: (error as Error).message };
-		}
-		return { ok: true };
-	}
+	requestConfirm(req: ConfirmRequestInput): Promise<{ ok: true } | { ok: false; error: string }> { return this.dialogs.requestConfirm(req); }
+	forgetConfirm(dialogId: string): void { return this.dialogs.forgetConfirm(dialogId); }
+	private takeConfirmRequest(run: TeamRun, roster: RosterState, header: Header, p: ConfirmRequest): void { return this.dialogs.takeConfirmRequest(run, roster, header, p); }
+	private takeConfirmAnswer(run: TeamRun, roster: RosterState, header: Header, p: ConfirmAnswer): void { return this.dialogs.takeConfirmAnswer(run, roster, header, p); }
+	confirmRequests(): ConfirmView[] { return this.dialogs.confirmRequests(); }
+	answerConfirm(dialogId: string, allow: boolean, digest?: string): Promise<{ ok: true } | { ok: false; error: string }> { return this.dialogs.answerConfirm(dialogId, allow, digest); }
+	policyOf(team: string): { project: string; share: Share } | undefined { return this.dialogs.policyOf(team); }
+	dialogControllers(): { team: string; device: string }[] { return this.dialogs.dialogControllers(); }
+	isAdmin(team: string, device: string): boolean { return this.dialogs.isAdmin(team, device); }
+	member(team: string, device: string): { role: Role; attended: boolean } | undefined { return this.dialogs.member(team, device); }
+	controllersKnown(): boolean { return this.dialogs.controllersKnown(); }
+	deviceOnline(team: string, device: string): boolean { return this.dialogs.deviceOnline(team, device); }
+	sendDialog(team: string, device: string, kind: "dialog-open" | "dialog-close" | "notice", payload: DialogOpen | DialogClose | Notice): Promise<void> { return this.dialogs.sendDialog(team, device, kind, payload); }
+	sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[]): Promise<void> { return this.dialogs.sendUnitStatus(team, device, units, mains); }
+	sendLive(team: string, device: string, message: OperateMessage): Promise<{ delivered: number }> { return this.dialogs.sendLive(team, device, message); }
+	private takeUnitStatus(run: TeamRun, roster: RosterState, header: Header, p: { units: UnitStatus[]; mains?: MainStatus[] }): void { return this.dialogs.takeUnitStatus(run, roster, header, p); }
+	private takeNotice(run: TeamRun, roster: RosterState, header: Header, p: Notice): void { return this.dialogs.takeNotice(run, roster, header, p); }
+	memberLabel(team: string, device: string): string { return this.dialogs.memberLabel(team, device); }
+	private takeDialogOpen(run: TeamRun, roster: RosterState, header: Header, p: DialogOpen): void { return this.dialogs.takeDialogOpen(run, roster, header, p); }
+	private takeDialogClose(run: TeamRun, header: Header, p: DialogClose): void { return this.dialogs.takeDialogClose(run, header, p); }
+	private takeDialogAnswer(run: TeamRun, roster: RosterState, header: Header, p: DialogAnswer): void { return this.dialogs.takeDialogAnswer(run, roster, header, p); }
+	private takeUnitStop(run: TeamRun, roster: RosterState, header: Header, p: UnitStop): void { return this.dialogs.takeUnitStop(run, roster, header, p); }
+	requestUnitStop(team: string, device: string, req: { handle: string; mode: string; reason?: string }): Promise<UnitStopResult> { return this.dialogs.requestUnitStop(team, device, req); }
+	dialogRequests(ended = false) { return this.dialogs.dialogRequests(ended); }
+	answerDialog(device: string, dialogId: string, digest: string, answer: string): Promise<{ ok: true } | { ok: false; error: string }> { return this.dialogs.answerDialog(device, dialogId, digest, answer); }
 
 	// ---- Presence ----------------------------------------------------------------------------------------------------------------------
 
@@ -1474,8 +1145,7 @@ export class LinkHolder {
 		for (const r of this.admin.joinRequests()) out.push({ id: `join/${r.id}`, kind: "join-request", level: "warning", team: r.team, teamName: r.teamName, data: { label: r.label, short: r.short, unattended: r.unattended ? 1 : 0 } });
 		for (const c of this.confirmRequests()) out.push({ id: `confirm/${c.dialogId}`, kind: "confirm", level: "warning", team: c.team, teamName: name(c.team), data: { label: c.fromLabel, short: c.fromShort, tool: restrictLabel(c.tool) } });
 		for (const v of this.dialogRequests(true)) out.push({ id: `dialog/${v.device}/${v.dialogId}`, kind: "dialog", level: v.closed ? "info" : "warning", team: v.team, teamName: name(v.team), data: { device: v.device, dialogId: v.dialogId, digest: v.digest, owner: v.owner, dialog: v.dialog, label: this.memberLabel(v.team, v.device), short: shortId(v.device), answered: v.answered ? 1 : 0, ...(v.closed ? { closed: v.closed.by } : {}) } });
-		this.notices = this.notices.filter((n) => now - n.at < NOTICE_KEEP_MS);
-		for (const n of this.notices) out.push({ id: `notice/${n.id}`, kind: "notice", level: "warning", team: n.team, teamName: name(n.team), data: { device: n.device, label: this.memberLabel(n.team, n.device), short: shortId(n.device), what: n.kind, unit: n.unit, text: n.text, at: n.at } });
+		for (const n of this.dialogs.activeNotices(now)) out.push({ id: `notice/${n.id}`, kind: "notice", level: "warning", team: n.team, teamName: name(n.team), data: { device: n.device, label: this.memberLabel(n.team, n.device), short: shortId(n.device), what: n.kind, unit: n.unit, text: n.text, at: n.at } });
 		for (const team of this.o.store.teamIds()) {
 			const why = this.stopped.has(team) ? (this.o.store.readStopped(team)?.reason ?? "stopped") : this.o.store.readStopped(team)?.reason;
 			const run = this.runs.get(team);

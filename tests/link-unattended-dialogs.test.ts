@@ -224,7 +224,7 @@ describe("dialog forwarding", () => {
 
 	test("a close that arrives on another team than the one holding the card leaves the card answerable", async () => {
 		const { a } = await start();
-		const h = a.holder as unknown as { dialogViews: { put(v: object): unknown; get(d: string, id: string): { closed?: unknown } | undefined }; takeDialogClose(run: { team: string }, header: { from: string }, p: object): void };
+		const h = (a.holder as unknown as { dialogs: { dialogViews: { put(v: object): unknown; get(d: string, id: string): { closed?: unknown } | undefined }; takeDialogClose(run: { team: string }, header: { from: string }, p: object): void } }).dialogs;
 		h.dialogViews.put({ team: TEAM_HEX, device: dave.id, dialogId: "D1", digest: "d", owner: "o", dialog: "{}", at: Date.now() });
 		h.takeDialogClose({ team: "other-team" }, { from: dave.id }, { dialogId: "D1", by: "withdrawn" });
 		assert.equal(h.dialogViews.get(dave.id, "D1")?.closed, undefined, "a close from a team that does not hold the card is ignored");

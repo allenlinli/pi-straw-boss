@@ -8,7 +8,7 @@ import type { Card, Raiser } from "./waitcard.ts";
 
 /** How long the delegate device has to say a main there has it (`told`) before the card goes to the boss's list. */
 export const DELEGATE_TAKE_MS = 10 * 60_000;
-/** The trust the delegate needs on this device: the level at which a teammate's turns run as local ones, and at which it may answer this device's questions for the boss (holder.ts `takeDialogAnswer`, `takeUnitStop`). */
+/** The trust the delegate needs on this device: the level at which a teammate's turns run as local ones, and at which it may answer this device's questions for the boss (holddialogs.ts `takeDialogAnswer`, `takeUnitStop`). */
 export const DELEGATE_LEVEL = "dispatch";
 /** The raisers whose cards stay the boss's (a strict train target's auth or approval comes from them), by the kind of their pane (unitstop.ts `kindOfPane`). */
 export const BOSS_ONLY_KINDS: ReadonlySet<string> = new Set(["train", "integrator"]);

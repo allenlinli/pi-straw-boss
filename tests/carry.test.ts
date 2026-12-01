@@ -116,7 +116,7 @@ test("the first message names the file's import and never says recreate", async 
 });
 
 /** A main with one todo that hands over to a successor with the ledger; `onHandoff` runs as the handoff message reaches the successor, before boss_handover writes `handedOver`. */
-async function handedOver(onHandoff?: (successor: Agent) => void) {
+async function handedOver(onHandoff?: (successor: Agent, path: string, file: string) => void) {
 	const moves = mkdtempSync(join(tmpdir(), "sb-carry-hmoves-"));
 	world.herdr.onAgentStart = (pane) => {
 		const a = world.agent({ id: `opened-${pane.pane_id}`, name: "main", pane: pane.pane_id, env: { STRAW_BOSS_ROLE: "main" } });
@@ -133,7 +133,7 @@ async function handedOver(onHandoff?: (successor: Agent) => void) {
 	const outbox = world.broker.outbox.bind(world.broker);
 	world.broker.outbox = (from, request) => {
 		const to = world.agents.find((a) => a.id === request.to);
-		if (to && from.id === "main-1" && request.message.includes("opened this tab for you")) onHandoff?.(to);
+		if (to && from.id === "main-1" && request.message.includes("opened this tab for you")) onHandoff?.(to, handoff.replace(/\.md$/, ".todos.json"), m.file!);
 		outbox(from, request);
 	};
 	const result = await m.tool("boss_handover", { handoff, reason: "rotate" });
@@ -169,4 +169,23 @@ test("G4: a main that handed over writes its capacity file with no open work and
 	await m.fire("turn_end");
 	const cap = readCaps(capDir(join(world.stateDir, "board"))).find((c) => c.session === "main-1")!;
 	assert.deepEqual([cap.open, cap.doing, cap.ready, cap.todos ?? [], cap.snoozes], [0, [], [], [], undefined]);
+});
+
+test("G5: the heir mark stands from the moment the successor's id is known, so its import before handedOver passes; it goes once handedOver is written", async () => {
+	let seen: { heir?: string; handed?: unknown; imported?: Promise<{ isError: boolean }> } = {};
+	const { m, successor } = await handedOver((to, path, file) => {
+		seen = { heir: heirOf(world.stateDir, "main-1"), handed: (JSON.parse(readFileSync(recordPath(world.stateDir, file), "utf8")) as { handedOver?: unknown }).handedOver, imported: to.call("todo", { action: "import", path }) };
+	});
+	assert.equal(seen.heir, successor.id, "the mark names the successor before the handoff reaches it");
+	assert.equal(seen.handed, undefined, "and handedOver is not written yet");
+	assert.equal((await seen.imported!).isError, false, "the successor's import then passes");
+	assert.ok((JSON.parse(readFileSync(recordPath(world.stateDir, m.file!), "utf8")) as { handedOver?: { to: string } }).handedOver?.to === successor.id);
+	assert.equal(heirOf(world.stateDir, "main-1"), undefined, "the mark goes once handedOver is written");
+});
+
+test("G5: a handover whose open fails takes back the heir mark and the carry", async () => {
+	world.broker.failing.add("opened-wA:p101");
+	await assert.rejects(handedOver());
+	assert.equal(heirOf(world.stateDir, "main-1"), undefined);
+	assert.equal(readCarry(world.stateDir, "opened-wA:p101"), undefined);
 });

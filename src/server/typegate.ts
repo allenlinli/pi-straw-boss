@@ -17,7 +17,7 @@
 // The gates other than `typeGate` are pure: the facts come in, the answer goes out, and the caller changes its own state by it. `typeGate`'s facts are not: `gone` takes the stand-in away, `settle` upkeeps the caller's
 // marks, and `read` asks Herdr; they are asked in the gate's order and only when the rules before them passed.
 
-import { SEAT_LABEL, type ServiceKind } from "../herdr.ts";
+import { SEAT_LABEL, type ServiceKind } from "../herdrmodel.ts";
 
 export const SHELLS = new Set(["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "login", "pwsh", "powershell", "cmd"]);
 export const nameOf = (p: { argv0?: string; name?: string }) => String(p.argv0 ?? p.name ?? "").replace(/^-/, "").split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, "");

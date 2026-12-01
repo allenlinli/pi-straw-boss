@@ -10,7 +10,7 @@ import type { AllySeen } from "../server/capwatch.ts";
 import { MAX_BODY_BYTES } from "./wire.ts";
 import { restrictLabel, restrictOwner } from "./text.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { isHead, isSub, type Session } from "../herdr.ts";
+import { isHead, isSub, type Session } from "../herdrmodel.ts";
 import { type Level, LEVELS, type LinkConfig, type Share } from "./config.ts";
 import { shortId, type DeviceKeys } from "./device.ts";
 import { buildEnvelope, openEnvelope, parseEnvelope, recordTaken, type Header, type ReceiveState } from "./envelope.ts";

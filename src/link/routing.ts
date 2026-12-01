@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isSub, type HerdrTab, type Pane, type Session, type Workspace } from "../herdr.ts";
+import { isSub, type HerdrTab, type Pane, type Session, type Workspace } from "../herdrmodel.ts";
 import { shortId } from "./device.ts";
 
 // Where a Straw Link message goes, and who a `device` argument means (docs/specs/2026-10-25-straw-link.md, Addressing and delivery).

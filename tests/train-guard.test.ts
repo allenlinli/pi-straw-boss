@@ -729,7 +729,7 @@ test("only the acceptance word makes a manifest car leave: a car with a plain de
 	const r = rig({ manifest: plain });
 	assert.equal((await r.create(assembleOf(r, { cars: ["T-15", "T-16"] }))).ok, true);
 	const free = rig({ manifest: [MANIFEST_HEADER, slipBlock({ review: "P0=0 P1=0; run UAT after deploy" }), ""].join("\n") });
-	assert.ok(asRefusal(await free.create(assembleOf(free))).startsWith(word("T-15", "uat", "slip field review")));
+	assert.ok(asRefusal(await free.create(assembleOf(free))).startsWith(word("T-15", "uat", "slip field review, matched \"uat\" with \"after deploy\"")));
 	const none = rig();
 	assert.equal((await none.create(assembleOf(none))).ok, true);
 });

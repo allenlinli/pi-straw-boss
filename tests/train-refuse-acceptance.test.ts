@@ -50,7 +50,7 @@ test("free text that asks the train for UAT, e2e or acceptance after deploy is r
 	for (const [field, text] of asks) {
 		const refusals = checkSlip(slip({ [field]: text }), { appAccept: [] });
 		assert.equal(asked(refusals).length, 1, `${field}: ${text} -> ${JSON.stringify(refusals)}`);
-		assert.match(refusals[0]!, new RegExp(`\\(slip field ${field}\\)`));
+		assert.match(refusals[0]!, new RegExp(`\\(slip field ${field}, matched "`));
 	}
 	for (const [field, text] of [["deploy", "uat-env"], ["light", "pass (npm run check, e2e smoke of the app, 12 passed)"], ["deploy", "staging"], ["lane", "urgent (post-deploy hotfix)"], ["deploy", "target-a, after deploy window"], ["coordinator", "sess-uat-after-deploy"], ["review", "P0=0 P1=0 (/r/review-of-evaluate.md)"], ["lane", "normal"]] as const)
 		assert.deepEqual(checkSlip(slip({ [field]: text }), { appAccept: [] }), [], `${field}: ${text}`);
@@ -158,4 +158,15 @@ test("F008, F009: evidence entries are read whole, and a padded pending result i
 	for (const field of ["what", "label", "nod"]) assert.equal(asked(ev(evidence({}, { [field]: "run UAT after deploy" }))).length, 1, field);
 	assert.equal(asked(ev(evidence({}, { result: " pending " }))).length, 1);
 	assert.equal(asked(ev(evidence({}, { result: "\tPENDING\n" }))).length, 1);
+});
+
+test("B9: the refusal quotes the acceptance word and the stage phrase it matched, so a rewrite is one step; the rule is unchanged", () => {
+	const refused = (what: string) => asked(ev(evidence({}, { what })));
+	assert.match(refused("e2e of checkout passed before release")[0]!, /car T-15 asks for e2e \(evidence entry 1: what, matched "e2e" with "before release"\)/);
+	assert.match(refused("accepted once merged")[0]!, /\(evidence entry 1: what, matched "accepted" with "once merged"\)/);
+	assert.match(refused("UAT run at deploy")[0]!, /\(evidence entry 1: what, matched "uat" with "at deploy"\)/);
+	assert.match(refused("e2e for the train")[0]!, /\(evidence entry 1: what, matched "e2e" with "for the train"\)/);
+	assert.deepEqual(refused("e2e of checkout passed on the staging build"), [], "rewording away the stage phrase passes");
+	const slipped = asked(checkSlip(slip({ review: "P0=0 P1=0; run UAT after deploy" }), { appAccept: [] }));
+	assert.match(slipped[0]!, /asks for uat \(slip field review, matched "uat" with "after deploy"\)/);
 });

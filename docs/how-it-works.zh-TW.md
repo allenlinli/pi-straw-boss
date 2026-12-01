@@ -1274,7 +1274,7 @@ e2e 和 UAT 在送出車廂單之前，在協調者自己的分支上進行，�
 <details>
 <summary>細節</summary>
 
-`stages` 仍列著 `uat` 的 app 是設定錯誤：塔台不為它開火車，整合員的 `train` todo 被拒絕，而 `train check` 這樣說，每次都指名欄位和下面的遷移。要火車做驗收的車廂，會以一句話（「the train runs no acceptance…」）被拒絕並退回。
+`stages` 仍列著 `uat` 的 app 是設定錯誤：塔台不為它開火車，整合員的 `train` todo 被拒絕，而 `train check` 這樣說，每次都指名欄位和下面的遷移。要火車做驗收的車廂，會以一句話（「the train runs no acceptance…」）被拒絕並退回；自由文字的拒絕會引出它比對到的驗收字詞與階段片語（`matched "e2e" with "before release"`，0.132.0），改寫時拿掉其中一個即可。
 
 </details>
 

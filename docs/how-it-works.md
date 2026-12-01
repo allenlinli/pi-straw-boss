@@ -1274,7 +1274,7 @@ e2e and UAT happen on the coordinator's own branch before the slip, with the bos
 <details>
 <summary>Details</summary>
 
-An app whose `stages` still list `uat` is a config error: the tower does not open a train for it, the integrator's `train` todo is refused, and `train check` says so, each naming the field and the migration below. A car that asks the train for acceptance is refused with one word ("the train runs no acceptance…") and returned.
+An app whose `stages` still list `uat` is a config error: the tower does not open a train for it, the integrator's `train` todo is refused, and `train check` says so, each naming the field and the migration below. A car that asks the train for acceptance is refused with one word ("the train runs no acceptance…") and returned; for free text the word quotes the acceptance word and the stage phrase it matched (`matched "e2e" with "before release"`, 0.132.0), so the rewrite drops one of them.
 
 </details>
 

@@ -38,7 +38,7 @@ import { deliveryId } from "./towerseen.ts";
 // (`tower_done` is the `run-done` request.)
 
 /**
- * A tool's answer, and the events the run took that the call settled (`settles`), by the tool's own word: the run keeps them on its record and its end hands none of them to another run (runs.ts `acted`). A call that read, reached
+ * A tool's answer, and the events the run took that the call settled (`settles`), by the tool's own word: the run keeps them on its record and its end hands none of them to another run (runcalls.ts `acted`). A call that read, reached
  * no one, or failed settles nothing; one that acted settles the event its turn began with (`turnAct`); one that names an event (a forward, `slip`, `event`, `waitsOn.event`) settles that one.
  */
 export interface ToolResult { text: string; details?: unknown; settles?: readonly string[] }

@@ -1,16 +1,16 @@
 import { type Active } from "./runtypes.ts";
-import { iso,phrase } from "./phrase.ts";
+import { iso, phrase } from "./phrase.ts";
 import { panes } from "../herdr.ts";
 import { clearOrder } from "../order.ts";
 import { runEndGate } from "./typegate.ts";
-import { addNote,pruneRuns,type Outcome,settledOf,writeRun } from "./towerrunstore.ts";
-import { addTold,parkEvent,type QueuedEvent,readQueue,removeEvent,updateEvent } from "./towerstore.ts";
+import { addNote, pruneRuns, type Outcome, settledOf, writeRun } from "./towerrunstore.ts";
+import { addTold, parkEvent, type QueuedEvent, readQueue, removeEvent, updateEvent } from "./towerstore.ts";
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
 import { WATCH_KEY } from "./autowatch.ts";
-import { checkLoadAgain,nextHold,retryText } from "./crashretry.ts";
-import { infraCause,nextBackoff } from "./runinfra.ts";
+import { checkLoadAgain, nextHold, retryText } from "./crashretry.ts";
+import { infraCause, nextBackoff } from "./runinfra.ts";
 import { underLoad } from "./load.ts";
-import { type RunCore,LOOP_MAX } from "./runcore.ts";
+import { type RunCore, LOOP_MAX } from "./runcore.ts";
 
 export function createRunEnd(c: RunCore) {
 	const { now, t, log, reap, error, alive, startOf, slot, byToken, byRun, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, noticeOf, win, isHeadSvc, withoutTaken, lowered, ledger, liveById, procOf, resolve, standingOf, load, services } = c;

@@ -530,7 +530,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				t.runs.kids()?.waitShown(who.id, w && typeof w.workspace === "string" && typeof w.id === "string" ? { workspace: w.workspace, id: w.id } : undefined);
 				return {};
 			});
-			// pi's project-trust question in a headless run before its claim: asked with the run's PID and nonce, no token yet (runs.ts `trust`).
+			// pi's project-trust question in a headless run before its claim: asked with the run's PID and nonce, no token yet (runcalls.ts `trust`).
 			case "run-trust": return answer(async (t) => ({ ...(await t.runs.trust(request)) }));
 			case "run-file": return answer(async (t) => (t.runs.setFile(request.token, request.file, request.session), {}));
 			// The boss writes to the tower (the GUI's composer, `/boss tower <prompt>`): an event ahead of the rest.

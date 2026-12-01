@@ -1,13 +1,13 @@
-import type { HerdrRun,Sleep } from "../herdr.ts";
+import type { HerdrRun, Sleep } from "../herdr.ts";
 import type { MemorySummary } from "../net.ts";
 import type { AllyInbox } from "./allyledger.ts";
 import type { Procs } from "./lineage.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
-import type { Outcome,RunRecord } from "./towerrunstore.ts";
-import type { appendEvent,QueuedEvent,ServiceRecord } from "./towerstore.ts";
+import type { Outcome, RunRecord } from "./towerrunstore.ts";
+import type { appendEvent, QueuedEvent, ServiceRecord } from "./towerstore.ts";
 import type { CrashRetry } from "./crashretry.ts";
-import type { Backoff,InfraCause } from "./runinfra.ts";
+import type { Backoff, InfraCause } from "./runinfra.ts";
 import type { Kids } from "./runkids.ts";
 
 export interface Timers {

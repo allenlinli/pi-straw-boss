@@ -1,23 +1,23 @@
-import { type Timers,type Notice,type AllyItem,type ThreadRow,type Active,type Svc,type RunsOptions } from "./runtypes.ts";
-import { iso,phrase } from "./phrase.ts";
+import { type Timers, type Notice, type AllyItem, type ThreadRow, type Active, type Svc, type RunsOptions } from "./runtypes.ts";
+import { iso, phrase } from "./phrase.ts";
 import { randomBytes } from "node:crypto";
-import { lstatSync,realpathSync } from "node:fs";
-import { resolve,sep } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import { startPi } from "../herdr.ts";
 import { alive as pidAlive } from "../remote.ts";
-import { startOf as processStartOf,startedLater as processStartedLater } from "../startof.ts";
+import { startOf as processStartOf, startedLater as processStartedLater } from "../startof.ts";
 import { assertSettingsSafe } from "../trust/settings.ts";
 import { type ConversationInfo } from "./bossconv.ts";
 import { herdrCode } from "./herdrcode.ts";
-import { createAllyLedger,lower,readDelivery } from "./allyledger.ts";
+import { createAllyLedger, lower, readDelivery } from "./allyledger.ts";
 import { createRunProcs } from "./runprocs.ts";
 import { readProcs } from "./lineage.ts";
 import type { Slot } from "./record.ts";
-import { type Outcome,type RunRecord } from "./towerrunstore.ts";
-import { appendEvent,type QueuedEvent,readQueue } from "./towerstore.ts";
+import { type Outcome, type RunRecord } from "./towerrunstore.ts";
+import { appendEvent, type QueuedEvent, readQueue } from "./towerstore.ts";
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
-import { type CrashRetry,DEFAULT_RETRY_LOAD,saveRecovery,systemLoadPerCore } from "./crashretry.ts";
-import { type Backoff,backoffText } from "./runinfra.ts";
+import { type CrashRetry, DEFAULT_RETRY_LOAD, saveRecovery, systemLoadPerCore } from "./crashretry.ts";
+import { type Backoff, backoffText } from "./runinfra.ts";
 
 export const TIMERS: Timers = { wake: 1000, hold: 30_000, claim: 60_000, watch: 2000, idleSteer: 60_000, idleEnd: 300_000, steerAt: 18 * 60_000, quitAt: RUN_CAP_MINUTES * 60_000, quitGrace: 10_000, signal: 5000, lost: 30_000, refuse: 60_000, loop: 600_000, restored: 120_000, stopGrace: 1500, bossAway: 10 * 60_000, bossMax: 4 * 3_600_000, answer: 10_000, answerMax: 5 * 60_000, callGrace: 120_000, backoff: 30_000 };
 /**
@@ -71,6 +71,12 @@ export interface RunHub {
 	markAllies: (svc: Svc, towerKey?: string | null) => Promise<void>;
 	handBack: (svc: Svc, id: string, dropped?: boolean) => Promise<void>;
 	api: { retry(workspace: string, requested: { by: "auto" }): unknown };
+	markBossIn: (a: Active) => void;
+	claimUntil: (a: Active) => number;
+	bossTurn: (a: Active) => void;
+	schedule: (svc: Svc, at: number, asked: string) => void;
+	markFresh: (workspace: string) => void;
+	holdFresh: (a: Active) => void;
 }
 
 export function createRunCore(o: RunsOptions) {

@@ -3,7 +3,7 @@ import { trustReaders } from "./ask.ts";
 
 // pi's project-trust question in a headless tower run (docs/specs/2026-11-23-f-entry.md §2.6). RPC mode cannot draw pi's own prompt, and its trust context has no UI (`hasUI` false; a confirm there answers no at
 // once, measured on pi 1.3.0 and 1.6.0), so with no saved decision and `defaultProjectTrust` "ask" pi would skip the folder's project settings and extensions without a word. The run asks the sb server instead
-// (`run-trust`, with the PID and nonce its claim will carry), which shows the question as the run's dialog in the viewers and on this computer's page, where only the boss answers it (runs.ts `trust`). A yes
+// (`run-trust`, with the PID and nonce its claim will carry), which shows the question as the run's dialog in the viewers and on this computer's page, where only the boss answers it (runcalls.ts `trust`). A yes
 // trusts the folder for this run only, never remembered; a no, or no answer within the dialog's minute, leaves pi's order as it was.
 
 type Ask = (request: Record<string, unknown>) => Promise<{ ok: boolean; error?: string; [key: string]: unknown }>;

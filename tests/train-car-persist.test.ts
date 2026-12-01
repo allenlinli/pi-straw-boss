@@ -335,4 +335,3 @@ test("todo #189 R2: the copy is private and whole (folder 700, file 600, no temp
 	await restart(fresh);
 	assert.deepEqual(logged(fresh, "cars-store-refused"), []);
 });
-

@@ -22,6 +22,9 @@ import { restored } from "./restored.ts";
 import { deliverRotation, rotationOf } from "./rotatestart.ts";
 import { annotateLost } from "./host/lost.ts";
 import { hostOwnsRuns } from "./host/state.ts";
+import { hostChildren } from "./host/park.ts";
+import { STRAGGLER, stragglers } from "./stragglers.ts";
+import { todosOfBranch } from "./todo.ts";
 import type { RunMode } from "./runmode.ts";
 import type { Presence } from "./presence.ts";
 import { registerCarOff } from "./carslip.ts";
@@ -56,7 +59,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		pi.appendEntry(ENTRY, { revived: cfg.now() });
 		return true;
 	};
-	let nudges: ReturnType<typeof orphans> | undefined, restores: ReturnType<typeof restored> | undefined, revives: ReturnType<typeof childRevive> | undefined, inherits: ReturnType<typeof inherited> | undefined, nudgeTimer: ReturnType<typeof setInterval> | undefined, unwatch: (() => void) | undefined, retryTimer: ReturnType<typeof setTimeout> | undefined;
+	let strays: ReturnType<typeof stragglers> | undefined, nudges: ReturnType<typeof orphans> | undefined, restores: ReturnType<typeof restored> | undefined, revives: ReturnType<typeof childRevive> | undefined, inherits: ReturnType<typeof inherited> | undefined, nudgeTimer: ReturnType<typeof setInterval> | undefined, unwatch: (() => void) | undefined, retryTimer: ReturnType<typeof setTimeout> | undefined;
 	const stopWatching = () => {
 		clearInterval(nudgeTimer);
 		clearTimeout(retryTimer);
@@ -64,7 +67,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		restores?.stop();
 		revives?.stop();
 		inherits?.stop();
-		inherits = undefined;
+		strays?.stop();
+		[inherits, strays] = [undefined, undefined];
 		unwatch?.();
 		unwatch = undefined;
 	};
@@ -164,7 +168,9 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			void inherits.poll();
 		};
 		if (typeof s.saved.revived === "number") startInherit();
-		nudgeTimer = setInterval(() => void (hostOwnsRuns() || Promise.allSettled([nudges?.poll(), restores?.poll(), revives?.poll(), inherits?.poll()])), cfg.nudgeMs).unref(); // sb's own host's runs are not revived, inherited, nudged or restored (src/host/lost.ts)
+		// Under sb's own host, the runs of this session's lineage that stopped unseen are offered back to its model, which decides (stragglers.ts); the look starts once Herdr placed the session.
+		if (hostOwnsRuns()) strays = stragglers({ run, now: cfg.now, stateDir: guiDir, file: () => log.getSessionFile(), entries: () => log.getEntries(), sessions: host.sessions, children: hostChildren, todos: () => todosOfBranch(log.getBranch()), deliver: (text, details) => pi.sendMessage({ customType: STRAGGLER, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell, note: (text) => void (s.at && note(`${who()}: ${text}`)), emit: (event, payload) => pi.events.emit(event, payload), active: () => hostOwnsRuns() && !s.isTower });
+		nudgeTimer = setInterval(() => void (hostOwnsRuns() ? strays?.poll() : Promise.allSettled([nudges?.poll(), restores?.poll(), revives?.poll(), inherits?.poll()])), cfg.nudgeMs).unref(); // sb's own host's runs are not revived, inherited, nudged or restored (src/host/lost.ts)
 		// Starting runs in the background: pi awaits session_start handlers in turn, and pi-intercom connects in its own, after this one.
 		const asTower = () => {
 			s.trainSettled = true; // a tower is no train
@@ -306,6 +312,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 					if ("tower" in verdict) return ((s.isTower = true), asTower(), false);
 					s.recheck = undefined;
 					s.barred = verdict.bar?.text;
+					void strays?.start();
 					if (verdict.bar) return (tell(verdict.bar.text, verdict.bar.level), (s.trainSettled = true), false); // a session that never joins is no train
 					void proceedOnce();
 					return true;

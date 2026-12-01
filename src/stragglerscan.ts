@@ -30,7 +30,7 @@ export function lineageOf(stateDir: string, file: string, heads: string[] = []):
 }
 
 /** One run a launcher's folder names: its first launch or a resume. */
-export interface ScanRun { id: string; launcher: string; session: string; name: string; agent?: string; surface?: string; generated?: number; autoExit: boolean; persistent: boolean; activityMs: number; resume: boolean }
+export interface ScanRun { id: string; launcher: string; session: string; name: string; agent?: string; surface?: string; generated?: number; autoExit: boolean; persistent: boolean; activityMs: number; resume: boolean; /** The script's full path: what a pane's foreground runs when it is this run. */ script: string }
 
 const env = (text: string, key: string) => text.match(new RegExp(`\\b${key}='((?:[^']|'\\\\'')*)'`))?.[1]?.replaceAll("'\\''", "'") ?? text.match(new RegExp(`\\b${key}=(\\S+)`))?.[1];
 const header = (text: string, key: string) => new RegExp(`^# ${key}: (.+)$`, "m").exec(text)?.[1]?.trim();
@@ -52,22 +52,22 @@ export function runsOf(launcher: string, now: number): ScanRun[] {
 		try { return (scanReads.scripts++, readFileSync(join(scriptDir, name), "utf8")); } catch { return undefined; }
 	};
 	// A resume's script carries its run id inside; only those written in the last 24 h are opened.
-	const resumes = new Map<string, string>();
+	const resumes = new Map<string, { text: string; name: string }>();
 	for (const name of scripts.filter((n) => /-resume-\d+\.sh$/.test(n))) {
 		try { if (now - statSync(join(scriptDir, name)).mtimeMs > STALE_MS) continue; } catch { continue; }
 		const text = read(name), id = text && env(text, "PI_SUBAGENT_ID");
-		if (id) resumes.set(id, text);
+		if (id) resumes.set(id, { text, name });
 	}
 	return recent.flatMap(({ id, mtimeMs }): ScanRun[] => {
 		const first = scripts.find((n) => n.endsWith(`-${id}.sh`) && !/-resume-\d+\.sh$/.test(n));
-		const text = resumes.get(id) ?? (first ? read(first) : undefined);
+		const own = resumes.get(id) ?? (first ? { text: read(first), name: first } : undefined), text = own?.text;
 		if (!text) return [];
 		const session = env(text, "PI_SUBAGENT_SESSION") ?? header(text, "Session");
 		if (!session) return [];
 		scanReads.activities++;
 		const updated = readJson(join(actDir, `${id}.json`)).updatedAt, generated = Date.parse(header(text, "Generated") ?? "");
 		const surface = header(text, "Surface") ?? env(text, "PI_SUBAGENT_SURFACE"), agent = env(text, "PI_SUBAGENT_AGENT");
-		return [{ id, launcher, session, name: env(text, "PI_SUBAGENT_NAME") ?? header(text, "Subagent (?:launch|resume) script for") ?? id.slice(0, 8), ...(agent ? { agent } : {}), ...(surface ? { surface } : {}), ...(Number.isFinite(generated) ? { generated } : {}), autoExit: env(text, "PI_SUBAGENT_AUTO_EXIT") !== "0", persistent: /\bPI_SUBAGENT_PERSISTENT=1\b/.test(text), activityMs: typeof updated === "number" && Number.isFinite(updated) ? updated : mtimeMs, resume: resumes.has(id) }];
+		return [{ id, launcher, session, name: env(text, "PI_SUBAGENT_NAME") ?? header(text, "Subagent (?:launch|resume) script for") ?? id.slice(0, 8), ...(agent ? { agent } : {}), ...(surface ? { surface } : {}), ...(Number.isFinite(generated) ? { generated } : {}), autoExit: env(text, "PI_SUBAGENT_AUTO_EXIT") !== "0", persistent: /\bPI_SUBAGENT_PERSISTENT=1\b/.test(text), activityMs: typeof updated === "number" && Number.isFinite(updated) ? updated : mtimeMs, resume: resumes.has(id), script: join(scriptDir, own!.name) }];
 	});
 }
 

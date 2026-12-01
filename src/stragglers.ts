@@ -1,0 +1,256 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, cutOf } from "./cut.ts";
+import type { HostChild } from "./host/park.ts";
+import { RUN_END_EVENT } from "./host/run-end.ts";
+import { type HerdrRun, type Pane, panes, type Session } from "./herdr.ts";
+import { lastText } from "./inherit.ts";
+import type { Todo } from "./items.ts";
+import { artifacts } from "./netdata.ts";
+import { CONFIRM_MS, LOOKS } from "./dead.ts";
+import { classifyRun, encoded, type NoticeRun, noticeText, type PaneFact, type Rescue, type RunFacts, type Verdict } from "./straggler.ts";
+import { readRecord, type RecordState, type RunEntry, type StragglerRecord, writeRecord } from "./stragglerrecord.ts";
+import { createScan, type Ends, idOfFile, lineageOf, runsOf, type ScanRun, sessionFacts } from "./stragglerscan.ts";
+
+// The straggler look (docs/specs/2026-12-01-straggler-rescue.md S2 to S7): the launcher's own Straw Boss scans its lineage once at each session start, then looks again on the 15 s timer at
+// the runs that scan left open, until none is left. Each run is told once per state (`straw-boss-stragglers.json`, written before the message goes), and the main's model decides: Straw Boss never
+// rescues by itself. The table is straggler.ts's; what is read is stragglerscan.ts's.
+
+export const STRAGGLER = "straw-boss-straggler";
+const PARK = "straw-boss-park.json";
+
+export interface StragglerDeps {
+	run: HerdrRun;
+	now(): number;
+	/** The state folder the role records and close-outs live in. */
+	stateDir: string;
+	file(): string | undefined;
+	entries(): readonly unknown[];
+	sessions(): Promise<Session[]>;
+	/** The runs Maestro tracks in this process (host/park.ts `hostChildren`). */
+	children(): HostChild[];
+	todos(): Todo[] | undefined;
+	/** One steering message that starts a turn; throws when the session cannot take it. */
+	deliver(text: string, details: unknown): void;
+	tell(text: string, level?: "info" | "warning"): void;
+	/** The tower's digest line. */
+	note(text: string): void;
+	emit(event: string, payload: unknown): void;
+	/** The heads an adopter took over (closeout.ts), each with its lineage. */
+	heads?(): string[];
+	/** Whether this session may offer a run a close-out stopped: the reopened main, or the adopter its close-out record names. */
+	mine?(closeout: string): boolean;
+	/** A notice an adopter holds until its import (task 8): a reason to wait, or undefined to send. */
+	hold?(runs: NoticeRun[]): string | undefined;
+	/** Whether the look runs at all: only under sb's own host, and never in a tower. */
+	active?(): boolean;
+	windows?: boolean;
+}
+
+type Seen = { first: number; looks: number };
+
+/** What runs in a pane's foreground: the run's own `script`, exactly one plain pi, or unknown (restored.ts's proof; Windows lists no argv a plain pi can be told by). */
+export async function shapeOf(run: HerdrRun, pane: string, script: string, windows = process.platform === "win32"): Promise<PaneFact["shape"]> {
+	try {
+		const info = JSON.parse(await run(["pane", "process-info", "--pane", pane])).result.process_info;
+		const list = info.foreground_processes as { pid?: number; argv?: string[]; argv0?: string; name?: string }[];
+		if (!Array.isArray(list) || !list.length) return "unknown";
+		if (list.some((p) => p.argv?.some((a) => a === script || a.endsWith(script)))) return "script";
+		if (windows) return "unknown";
+		const pis = list.filter((p) => p.argv0 === "pi" || (p.argv0 === undefined && p.name === "pi"));
+		const lead = pis.length > 1 ? pis.filter((p) => typeof p.pid === "number" && p.pid === info.foreground_process_group_id) : pis;
+		if (lead.length !== 1 || (pis.some((p) => p.argv0 === "pi") && pis.length > 1) || list.some((p) => p !== lead[0] && !(Array.isArray(p.argv) && p.argv.length))) return "unknown";
+		return "plain";
+	} catch {
+		return "unknown";
+	}
+}
+
+/** The park record of a launcher: its parked session files, and how many entries were not yet asked to resume. */
+export function parkOf(launcher: string): { files: Set<string>; unasked: number } {
+	try {
+		const parked = ((JSON.parse(readFileSync(join(artifacts(launcher), PARK), "utf8")) as { parked?: { session?: unknown; asked?: unknown; finished?: unknown }[] }).parked ?? []).filter((e) => typeof e?.session === "string");
+		return { files: new Set(parked.map((e) => e.session as string)), unasked: parked.filter((e) => !e.asked && !e.finished).length };
+	} catch {
+		return { files: new Set(), unasked: 0 };
+	}
+}
+
+/** The todo a run is bound to (park.ts `itemOf`): its uid, else `<session8>#<id>`. */
+export const itemOf = (todos: Todo[] | undefined, id: string, me: string) => ((t) => (t ? (t.uid ?? `${me.slice(0, 8)}#${t.id}`) : undefined))(todos?.find((x) => x.runs?.includes(id) || x.agent === id));
+
+export function stragglers(d: StragglerDeps) {
+	const scan = createScan(), open = new Map<string, ScanRun>(), seen = new Map<string, Seen>(), pending = new Map<string, Seen>();
+	let all: ScanRun[] = [], files: string[] = [], busy = false, stopped = false, failed = false, heldLine = "";
+
+	const live = (f: string, ps: Pane[], ss: Session[]) => ps.some((p) => p.agent_session?.value === f) || ss.some((s) => s.id === idOfFile(f));
+	const addFiles = (more: string[]) => {
+		const now = d.now();
+		for (const f of more) {
+			if (files.includes(f)) continue;
+			files.push(f);
+			for (const r of runsOf(f, now)) (all.push(r), open.set(r.id, r));
+		}
+	};
+
+	/** The start scan: the lineage, its runs of the last 24 h, then the first look. A predecessor whose pi is live keeps its runs until it has been gone in two looks. */
+	async function start(): Promise<void> {
+		const own = d.file();
+		if (!own || stopped || d.active?.() === false) return;
+		[all, files] = [[], []];
+		open.clear();
+		const lineage = lineageOf(d.stateDir, own, d.heads?.() ?? []);
+		const [ps, ss] = await Promise.all([panes(d.run).catch(() => undefined), d.sessions().catch(() => [] as Session[])]);
+		addFiles([own]);
+		for (const f of lineage.slice(1)) {
+			if (ps && !live(f, ps, ss)) addFiles([f]);
+			else pending.set(f, { first: d.now(), looks: 0 });
+		}
+		await look();
+	}
+
+	/** The terminal of each tracked run's pane, noted once: the proof, later, that a pane in another terminal was restored. */
+	function noteTerminals(own: string, kids: HostChild[], ps: Pane[]): void {
+		const rec = readRecord(own), unnoted = kids.filter((k) => !rec.notes[k.id]);
+		if (!unnoted.length) return;
+		let runs = all;
+		if (unnoted.some((k) => !runs.some((r) => r.id === k.id))) runs = runsOf(own, d.now());
+		let wrote = false;
+		for (const k of unnoted) {
+			const r = runs.find((x) => x.id === k.id), pane = r?.surface && ps.find((p) => p.pane_id === r.surface && p.agent_session?.value === k.sessionFile);
+			if (pane && pane.terminal_id) (rec.notes[k.id] = { pane: pane.pane_id, terminal: pane.terminal_id }, (wrote = true));
+		}
+		if (wrote) writeRecord(own, rec);
+	}
+
+	async function look(): Promise<void> {
+		const own = d.file();
+		if (busy || stopped || !own || d.active?.() === false) return;
+		const kids = d.children();
+		const unnoted = kids.length && kids.some((k) => !readRecord(own).notes[k.id]);
+		if (!open.size && !pending.size && !unnoted) return;
+		busy = true;
+		try {
+			const ps = await panes(d.run).catch(() => undefined);
+			if (!ps || stopped) return;
+			const ss = await d.sessions().catch(() => [] as Session[]), now = d.now();
+			noteTerminals(own, kids, ps);
+			for (const [f, s] of pending) {
+				if (live(f, ps, ss)) { pending.set(f, { first: now, looks: 0 }); continue; }
+				if (s.looks + 1 >= LOOKS && now - s.first >= CONFIRM_MS) (pending.delete(f), addFiles([f]));
+				else pending.set(f, { first: s.looks ? s.first : now, looks: s.looks + 1 });
+			}
+			if (!open.size) return;
+			const trackedIds = new Set(kids.map((k) => k.id)), trackedFiles = new Set(kids.map((k) => k.sessionFile));
+			const ends = scan.ends(own, d.entries() as never[], files), records = new Map<string, StragglerRecord>(), rec = (f: string) => records.get(f) ?? (records.set(f, readRecord(f)), records.get(f)!);
+			const parks = new Map(files.map((f) => [f, parkOf(f)])), holdPark = (parks.get(own)?.unasked ?? 0) > 0;
+			const todos = d.todos(), me = idOfFile(own), acts: { r: ScanRun; write?: RunEntry; tell?: NoticeRun; end?: unknown }[] = [];
+			let heldCount = 0;
+			for (const r of [...open.values()]) {
+				const entry = rec(r.launcher).runs[r.id], facts = await factsOf(r, entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec });
+				let v = classifyRun(facts);
+				if (holdPark && (v.state === "straggler" || v.state === "restored" || v.state === "idle-own")) (v = { state: "confirming", reason: "held while the park waits" }, heldCount++);
+				if (v.state === "confirming" || v.state === "straggler") {
+					const was = seen.get(r.id);
+					seen.set(r.id, { first: was?.first ?? now, looks: (was?.looks ?? 0) + 1 });
+				} else seen.delete(r.id);
+				const act = actOn(r, v, entry, facts, todos, me);
+				if (!act.keep) open.delete(r.id);
+				if (act.write || act.tell) acts.push({ r, ...act });
+			}
+			if (heldCount && heldLine !== String(heldCount)) (heldLine = String(heldCount), d.tell(`Straw Boss: ${heldCount} stopped subagent run${heldCount === 1 ? "" : "s"} of this main wait for /boss unpark before they are offered`));
+			if (!acts.length) return;
+			// At most 12 runs a notice; the rest, and all of them while an adopter holds its notice, stay open with nothing written, for a later look.
+			let { told } = noticeText(acts.flatMap((x) => (x.tell ? [x.tell] : [])));
+			if (told.length && d.hold?.(told) !== undefined) told = [];
+			const shown = new Set(told.map((t) => t.id));
+			for (const x of acts) {
+				if (x.tell && !shown.has(x.r.id)) {
+					open.set(x.r.id, x.r);
+					continue;
+				}
+				if (x.write) rec(x.r.launcher).runs[x.r.id] = x.write;
+			}
+			for (const [f, r] of records) writeRecord(f, r); // the record first: a run is told once, whatever happens to the send
+			for (const x of acts) if (x.end && shown.has(x.r.id)) d.emit(RUN_END_EVENT, x.end); // a report delivered here counts its spend in the ledger, once (S6)
+			if (!told.length || failed) return;
+			const offered = told.filter((r) => r.state === "straggler" || r.state === "restored" || r.state === "idle-own" || r.state === "looping");
+			try {
+				d.deliver(noticeText(told).text, { runs: told.map((r) => ({ id: r.id, name: r.name, sessionPath: r.session, state: r.state, ...(r.pane ? { pane: r.pane } : {}), ...(r.item ? { item: r.item } : {}) })) });
+				if (offered.length) {
+					const line = `${offered.length} subagent run${offered.length === 1 ? "" : "s"} of this main stopped without reporting; it was asked whether to rescue them`;
+					d.tell(`Straw Boss: ${line}`);
+					d.note(line);
+				}
+			} catch (error) {
+				failed = true;
+				d.tell(`Straw Boss: could not tell this session of its stopped subagent runs: ${(error as Error).message}`, "warning");
+			}
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function factsOf(r: ScanRun, entry: RunEntry | undefined, c: { now: number; ends: Ends; ps: Pane[]; ss: Session[]; trackedIds: Set<string>; trackedFiles: Set<string>; parks: Map<string, { files: Set<string> }>; rec: (f: string) => StragglerRecord }): Promise<RunFacts> {
+		const s = sessionFacts(r.session), closedOut = entry?.state === "closed-out" ? (entry.closeout && d.mine?.(entry.closeout) ? "mine" : "other") : undefined;
+		const legacy = c.ends.legacy.get(r.session), ownEnd = c.ends.ids.has(r.id) || (legacy !== undefined && legacy > (r.generated ?? 0));
+		const ended = ownEnd ? "own" : c.ends.cancels.has(r.id) ? (entry?.state === "closed-out" ? "closeout" : "own") : undefined;
+		const onFile = c.ps.filter((p) => p.agent_session?.value === r.session);
+		const paneFacts: PaneFact[] = [];
+		for (const p of onFile) paneFacts.push({ pane: p.pane_id, ...(p.terminal_id ? { terminal: p.terminal_id } : {}), ...(p.agent_status ? { status: p.agent_status } : {}), shape: await shapeOf(d.run, p.pane_id, r.script, d.windows) });
+		const later = all.some((x) => x.id !== r.id && x.session === r.session && (x.generated ?? x.activityMs) > (r.generated ?? r.activityMs));
+		const rescues: Rescue[] = (c.rec(r.launcher).rescues[r.session] ?? []).flatMap((x) => {
+			const at = Date.parse(x.at), run = all.find((y) => y.id === x.run);
+			if (!Number.isFinite(at)) return [];
+			const reported = c.ends.ids.has(x.run) || Boolean(s.exit), gone = run && !c.trackedIds.has(x.run);
+			return [{ at, reported, ...(gone ? { stoppedAt: Math.max(run.activityMs, at) } : {}) }];
+		});
+		return {
+			now: c.now, tracked: c.trackedIds.has(r.id) || c.trackedFiles.has(r.session), ...(closedOut ? { closedOut } : {}), ...(ended ? { ended } : {}),
+			parked: c.parks.get(r.launcher)?.files.has(r.session) ?? false, ...(entry ? { handled: entry.state } : {}),
+			persistent: r.persistent || s.persistent, ...(s.owner !== undefined ? { owner: s.owner } : {}), started: s.started,
+			activityMs: r.activityMs, ...(s.sessionMs !== undefined ? { sessionMs: s.sessionMs } : {}), laterRun: later, ...(s.newestAssistantMs ? { newestAssistantMs: s.newestAssistantMs } : {}),
+			...(s.exit ? { exit: s.exit } : {}), panes: paneFacts, ...(r.surface ? { surface: r.surface } : {}), ...(c.rec(r.launcher).notes[r.id] ? { noted: c.rec(r.launcher).notes[r.id] } : {}),
+			interactive: !r.autoExit, listed: Boolean(s.headerId) && c.ss.some((x) => x.id === s.headerId), seen: seen.get(r.id) ?? { first: c.now, looks: 0 }, rescues,
+		};
+	}
+
+	/** What a verdict does: keep the run open, write its record entry, and tell it in the notice. */
+	function actOn(r: ScanRun, v: Verdict, entry: RunEntry | undefined, f: RunFacts, todos: Todo[] | undefined, me: string): { keep?: true; write?: RunEntry; tell?: NoticeRun; end?: unknown } {
+		const at = new Date(f.now).toISOString(), own = d.file() ?? "", to = idOfFile(own);
+		const mk = (state: RecordState, why?: string, pane?: string): RunEntry => ({ ...(entry ?? {}), file: r.session, name: r.name, state, at, to, ...(why ? { why } : {}), ...(pane ? { pane } : {}) });
+		const item = itemOf(todos, r.id, me), base: NoticeRun = { id: r.id, name: r.name, session: r.session, state: v.state, ...(r.agent ? { agent: r.agent } : {}), ...(item ? { item } : {}), lastActive: Math.max(f.activityMs ?? 0, f.sessionMs ?? 0), ...(r.autoExit ? {} : { autoExit: false as const }) };
+		switch (v.state) {
+			case "tracked": case "ended": case "parked": case "handled": return {};
+			case "refused": return { write: mk("skipped", v.reason) };
+			case "stale": return { write: mk("stale", v.reason) };
+			case "superseded": return { write: mk("skipped", v.reason), tell: { ...base, ...(f.newestAssistantMs ? { continuedAt: f.newestAssistantMs } : {}) } };
+			case "reported": {
+				const exit = readExit(r.session), report = exit.type === "ping" ? `It asked for help:\n${encoded(r.name, exit.message ?? "")}` : encoded(r.name, lastText(r.session));
+				return { write: mk("delivered"), tell: { ...base, report }, end: { v: 1, id: r.id, kind: exit.type === "ping" ? "ping" : "result", name: r.name, sessionFile: r.session, ...(item ? { item } : {}) } };
+			}
+			case "running": case "foreign": {
+				const why = v.state, pane = f.panes[0]?.pane;
+				if (entry?.state === "watching" && entry.why === why) return { keep: true };
+				return { keep: true, write: mk("watching", why, pane), tell: { ...base, ...(pane ? { pane } : {}) } };
+			}
+			case "confirming": return { keep: true };
+			default: {
+				const cut = cutOf(r.session);
+				return { write: mk("offered", v.reason, v.adopt), tell: { ...base, why: v.reason, ...(cut ? { cut: describe(cut) } : {}), ...(v.adopt ? { pane: v.adopt } : {}) } };
+			}
+		}
+	}
+
+	return {
+		start: () => start().catch((error: Error) => d.tell(`Straw Boss: the look at stopped subagent runs failed: ${error.message}`, "warning")),
+		poll: () => look().catch((error: Error) => d.tell(`Straw Boss: the look at stopped subagent runs failed: ${error.message}`, "warning")),
+		stop: () => void (stopped = true),
+		/** Whether anything is left to look at (tests). */
+		open: () => open.size + pending.size,
+	};
+}
+
+function readExit(session: string): { type?: string; message?: string } {
+	try { return JSON.parse(readFileSync(`${session}.exit`, "utf8")); } catch { return {}; }
+}

@@ -150,7 +150,7 @@ export function noticeText(runs: readonly NoticeRun[], extra: string[] = []): { 
 	const offered = of("straggler", "restored", "idle-own", "looping");
 	if (offered.length) parts.push([NOTICE_HEAD, "", ...offered.map((r) => {
 		if (r.state === "looping") return `- ${name(r)} (${label(r)}): it stopped twice within 10 minutes of a rescue, so no rescue is offered: launch a new run with its task, or report its todo blocked.`;
-		const where = r.state === "straggler" ? `its pi is gone and it left no report${r.cut ? `; ${r.cut}` : ""}.` : r.state === "restored" ? `Herdr restarted it in pane ${r.pane} without its subagent tooling, idle. The call closes that pane first.` : `its own pi idles in pane ${r.pane}, which nothing tracks. The call closes that pane first.`;
+		const where = r.state === "straggler" ? `its pi is gone and it left no report${r.cut ? `; its last turn was cut: ${r.cut}` : ""}.` : r.state === "restored" ? `Herdr restarted it in pane ${r.pane} without its subagent tooling, idle. The call closes that pane first.` : `its own pi idles in pane ${r.pane}, which nothing tracks. The call closes that pane first.`;
 		return `- ${name(r)} (${label(r)}): ${where}\n  subagent_resume ${resumeCall(r, rescueMessage(r.why ?? "its pi is gone", r.cut))}`;
 	})].join("\n"));
 	const reported = of("reported");

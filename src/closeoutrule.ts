@@ -77,3 +77,5 @@ export function adoptRefusal(r: CloseoutRecord | undefined, a: Admission): strin
 	return reopenRefusal(r, a) ?? (a.sender !== r!.main.session ? "the sender is not the closed main: adopt with sender set to its session id, as its tower notice gives it" : undefined);
 }
 
+/** The main's own name for a notice: the first of its names that is no pi-intercom `subagent-chat-<id>` (its session name, its own name, its tab's label), else its id's first 8. */
+export const mainName = (names: (string | undefined)[], session: string) => names.find((n) => n && !/^subagent-chat-/i.test(n.trim()))?.trim() ?? session.slice(0, 8);

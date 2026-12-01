@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CLOSEOUT_MS, type CloseoutMain, type CloseoutRecord, type CloseoutRun, closedForGood, OPEN, outcomeText, reopenRefusal, adoptRefusal, type Stop, stopFor } from "./closeoutrule.ts";
+import { CLOSEOUT_MS, type CloseoutMain, type CloseoutRecord, type CloseoutRun, closedForGood, OPEN, outcomeText, reopenRefusal, adoptRefusal, mainName, type Stop, stopFor } from "./closeoutrule.ts";
 import { OpenLimitError } from "./openlimits.ts";
 import { execFileExe } from "./exe.mjs";
 import { type HerdrRun, type Pane, panes, type Session, type Sleep, waitFor } from "./herdr.ts";
@@ -135,7 +135,7 @@ export function mainCloseout(kit: Kit, sessions: () => Promise<Session[]>): () =
 	const branch = () => s.branch?.() ?? [];
 	const adopted = adoption(guiDir, () => s.file, branch, cfg.now); // an adopter's heads, and its own closed-out runs (SR-F004)
 	const survey = () => stragglers({ heads: adopted.heads, mine: adopted.mine, run: cfg.run, now: cfg.now, stateDir: guiDir, file: () => s.file, entries: branch, sessions, children: hostChildren, todos: () => todosOfBranch(branch()), deliver: () => {}, tell: () => {}, note: () => {}, emit: () => {} }).survey();
-	const main = (): CloseoutMain | undefined => (s.file && s.at?.workspaceId ? { session: idOfFile(s.file), file: s.file, name: pi.getSessionName() || s.ownName || idOfFile(s.file).slice(0, 8), ...(s.duty ? { kind: s.duty } : {}), workspace: s.at.workspaceId, ...(s.at.tabId ? { tab: s.at.tabId } : {}), cwd: cfg.cwd(), ...(s.openedBy ? { openedBy: s.openedBy } : {}) } : undefined);
+	const main = (): CloseoutMain | undefined => (s.file && s.at?.workspaceId ? { session: idOfFile(s.file), file: s.file, name: mainName([pi.getSessionName(), s.ownName, s.info.tab], idOfFile(s.file)), ...(s.duty ? { kind: s.duty } : {}), workspace: s.at.workspaceId, ...(s.at.tabId ? { tab: s.at.tabId } : {}), cwd: cfg.cwd(), ...(s.openedBy ? { openedBy: s.openedBy } : {}) } : undefined);
 	const close = createCloseout({
 		run: cfg.run, sleep: cfg.sleep, now: cfg.now, stateDir: guiDir, main, role: kit.role, roleRecord: () => (s.file ? loadRecord(recordPath(guiDir, s.file)) : undefined), successor: () => Boolean(s.saved.successor),
 		survey, children: hostChildren, todos: () => todosOfBranch(branch()), itemOf: (todos, id) => itemOf(todos, id, s.file ? idOfFile(s.file) : ""), mark: markClosedOut, cancel: hostCancel, started: (on) => void (s.closing && (s.closing.keepRole = on || undefined)),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { adoptRefusal, closedForGood, closedText, type CloseoutRecord, CUT_OFF_MS, due, reopenRefusal, stopFor } from "../src/closeoutrule.ts";
+import { adoptRefusal, mainName, closedForGood, closedText, type CloseoutRecord, CUT_OFF_MS, due, reopenRefusal, stopFor } from "../src/closeoutrule.ts";
 import type { StragglerState } from "../src/straggler.ts";
 
 // A main closed for good (docs/specs/2026-12-01-straggler-rescue.md §5): who is, the stop each run gets, the tower's notice, and the admissions of a reopen and an adopt.
@@ -78,3 +78,8 @@ test("live-4: each stopped run's line carries its full rescue call, message incl
 	assert.equal(text.split("\n").filter((l) => l.includes("rescue: subagent_resume")).length, 1, "not for the foreign run");
 });
 
+test("live-5: a main named only by pi-intercom's subagent-chat id is told by its label", () => {
+	assert.equal(mainName(["subagent-chat-01a232a3-b2b4-7728", "", "api work"], "01a232a3"), "api work");
+	assert.equal(mainName(["dnd main", "x", "y"], "01a232a3"), "dnd main");
+	assert.equal(mainName(["subagent-chat-1", "", ""], "01a232a3-xyz"), "01a232a3");
+});

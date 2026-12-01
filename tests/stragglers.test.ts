@@ -237,3 +237,21 @@ test("SR-F005: a mark another writer made while the look waited on Herdr survive
 	assert.equal(readRecord(main).runs.rz?.state, "rescued", "the rescue's mark stays");
 	w.close();
 });
+
+test("SR-F006: after a failed send no later run is recorded as told", async () => {
+	const w = world(), main = w.mainFile("aaaa0014");
+	w.run("aaaa0014", "r1", "first");
+	const b = w.run("aaaa0014", "r2", "second");
+	utimesSync(b.session, (w.clock.now() + 90_000) / 1000, (w.clock.now() + 90_000) / 1000); // moving until after the failed send
+	const look = w.make(main, { deliver: () => { throw new Error("session replaced"); } });
+	await look.start();
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(readRecord(main).runs.r1?.state, "offered");
+	assert.equal(readRecord(main).runs.r2, undefined, "still confirming at the failed send");
+	w.clock.advance(3 * MIN);
+	await look.poll();
+	await look.poll();
+	assert.equal(readRecord(main).runs.r2, undefined);
+	w.close();
+});

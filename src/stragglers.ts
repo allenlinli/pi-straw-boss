@@ -127,7 +127,7 @@ export function stragglers(d: StragglerDeps) {
 
 	async function look(): Promise<void> {
 		const own = d.file();
-		if (busy || stopped || !own || d.active?.() === false) return;
+		if (busy || stopped || failed || !own || d.active?.() === false) return; // after a failed send nothing more is written or told (SR-F006)
 		const kids = d.children();
 		const unnoted = kids.length && kids.some((k) => !readRecord(own).notes[k.id]);
 		if (!open.size && !pending.size && !unnoted) return;

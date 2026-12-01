@@ -21,6 +21,7 @@ import { armSignals, signalSeen } from "./signalseen.ts";
 import { restored } from "./restored.ts";
 import { deliverRotation, rotationOf } from "./rotatestart.ts";
 import { annotateLost } from "./host/lost.ts";
+import { createRescue } from "./host/rescue.ts";
 import { hostOwnsRuns } from "./host/state.ts";
 import { hostChildren } from "./host/park.ts";
 import { STRAGGLER, stragglers } from "./stragglers.ts";
@@ -343,14 +344,15 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	pi.on("session_info_changed", (event) => void (!runMode.active() && mainDuty.migrate((event as { name?: string }).name)));
 	pi.on("agent_settled", () => void (!runMode.active() && briefing.settled()));
 	pi.on("message_end", (event) => void (!runMode.active() && briefing.delivered(event.message))); // a role steer counts as told once pi delivers it (briefing.ts `told`)
-	pi.on("message_end", (event) => ((message) => (message ? { message } : undefined))(hostOwnsRuns() ? annotateLost(event.message) : revives?.annotate(event.message))); // a subagent's death says, before the model reads it, that it comes back; under sb's own host, that it is lost and how to resume it
+	pi.on("message_end", (event) => ((message) => (message ? { message } : undefined))(hostOwnsRuns() ? annotateLost(event.message, rescue.lostFacts) : revives?.annotate(event.message))); // a subagent's death says, before the model reads it, that it comes back; under sb's own host, that it is lost and how to resume it
 	// Compaction and tree navigation can remove earlier steers. Resend current guidance without touching the role section.
 	pi.on("session_compact", (event) => void (!runMode.active() && briefing.fresh(event.willRetry)));
 	pi.on("session_tree", () => void (!runMode.active() && briefing.fresh()));
 
 	// A member that dispatches or resumes a subagent without promoting is promoted here, before the subagent starts, unless the tab already has a main.
 	// A tower only coordinates: it dispatches no subagent (one would outlive it with no one to take its result), and opens a main for the work instead.
-	const cap = createWorkerCap(deviceRoom(guiDir, me, attended)), preflight = createPreflight(pi); // a launch's todo warnings ride on its result (preflight.ts)
+	const cap = createWorkerCap(deviceRoom(guiDir, me, attended)), preflight = createPreflight(pi);
+	const rescue = createRescue({ run, sleep: cfg.sleep, now: cfg.now, stateDir: guiDir, file: () => s.file, tracked: () => new Set(hostChildren().map((k) => k.id)), entries: () => s.branch?.() ?? [], tell }); // a launch's todo warnings ride on its result (preflight.ts)
 	pi.on("turn_end", () => cap.settle());
 	pi.on("tool_call", async (event, ctx) => {
 		if (event.toolName === "subagent_steer") {
@@ -360,12 +362,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		}
 		if (!SUBAGENT_TOOLS.includes(event.toolName) || runMode.active()) return;
 		if (event.toolName === "subagent") { const refused = preflight.admit(event.toolCallId, event.toolName, event.input, ctx); if (refused) return refused; } // its todo is looked at in every session, one barred from the net too (preflight.ts)
-		// Two pis on one session file corrupt it: a run whose session a live pane runs (its own pane, a restore, or another launcher's resume) is not resumed (docs/specs/2026-11-23-tower-revive.md §6).
-		if (event.toolName === "subagent_resume") {
-			const path = (event.input as { sessionPath?: unknown } | undefined)?.sessionPath;
-			const holder = typeof path === "string" ? (await panes(run).catch(() => [])).find((p) => p.agent_session?.value === path) : undefined;
-			if (holder) return { block: true, reason: `sb: pane ${holder.pane_id} runs that session file now, and two pis on one file corrupt it: do not resume it. Wait for its result, or ask it over intercom.` };
-		}
+		// Two pis on one session file corrupt it (docs/specs/2026-11-23-tower-revive.md §6), save a pane a straggler notice offered for adoption; and a rescue caught in the loop rule (host/rescue.ts).
+		if (event.toolName === "subagent_resume") { const refused = await rescue.call(event.input); if (refused) return refused; }
 		await checked; // a subagent launched while session start still asks Herdr about the workspace waits for the answer
 		await s.recheck?.(); // a Herdr that could not answer then is asked again now, not at the next timer
 		if (s.barred) return;
@@ -384,6 +382,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 
 	// A launched subagent is marked within seconds, once its pane shows its session file, instead of at the next 4 minute refresh.
 	pi.on("tool_result", (event) => {
+		rescue.result(event); // a started rescue marks its offered runs rescued (host/rescue.ts)
 		if (event.toolName === "subagent") cap.ran(event.toolCallId, event.isError); // the registry holds a launched worker now; a failed launch frees its points
 		if (!SUBAGENT_TOOLS.includes(event.toolName) || s.isTower || s.barred || !role()) return;
 		for (const ms of KID_MARK_MS) setTimeout(() => void presence.publish(), ms).unref();

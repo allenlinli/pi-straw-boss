@@ -20,10 +20,21 @@ test("a closed pane, a pi that ended, and a non-zero exit with no report are a l
 
 test("the failed result gets one paragraph naming the worker, its session file and the resume call, and a message already told is left alone", () => {
 	const told = annotateLost(result({ name: "scout-1", sessionFile: "/s/f.jsonl", errorMessage: PANE_GONE }))!;
-	assert.match(told.content as string, /^Sub-agent "scout-1" failed\.\n\nStraw Boss: this worker ended without a result\. "scout-1" stopped before it reported: its pane closed\. Its session file is \/s\/f\.jsonl\. To continue it, call subagent_resume with sessionPath "\/s\/f\.jsonl"/);
+	assert.match(told.content as string, /^Sub-agent "scout-1" failed\.\n\nStraw Boss: this worker ended without a result\. "scout-1" stopped before it reported: its pane closed\. Its session file is \/s\/f\.jsonl\. To continue it, make this one call/);
 	assert.doesNotMatch(told.content as string, /revive[sd]? it from|Do not resume/);
 	assert.equal(annotateLost(told), undefined, "once");
 	assert.equal(annotateLost({ ...result({ name: "x", sessionFile: "/s/f.jsonl", exitCode: 0 }) }), undefined);
+});
+
+test("the paragraph carries the prepared call with the name, the item and auto-exit, and the loop rule takes the call away", () => {
+	const told = annotateLost(result({ id: "r1", item: "t_ABCDEFGHIJ", name: "scout-1", sessionFile: "/s/f.jsonl", errorMessage: PANE_GONE }), () => ({ autoExit: false }))!;
+	const line = (told.content as string).split("\n").find((l) => l.startsWith("subagent_resume "))!;
+	const call = JSON.parse(line.slice("subagent_resume ".length));
+	assert.deepEqual([call.sessionPath, call.name, call.item, call.autoExit], ["/s/f.jsonl", "scout-1", "t_ABCDEFGHIJ", false]);
+	assert.match(call.message, /^Straw Boss: your run stopped before it reported \(its pane closed\)/);
+	const loop = annotateLost(result({ name: "scout-1", sessionFile: "/s/f.jsonl", errorMessage: PANE_GONE }), () => ({ looping: true }))!;
+	assert.doesNotMatch(loop.content as string, /subagent_resume \{/);
+	assert.match(loop.content as string, /stopped twice within 10 minutes of a rescue/);
 });
 
 test("under sb's host a session hands the lost paragraph, not the revive promise", async (t) => {

@@ -1,6 +1,6 @@
 import { STALE_MS } from "./dead.ts";
 import { plain } from "./safetext.ts";
-import type { StragglerState } from "./straggler.ts";
+import { rescueMessage, resumeCall, type StragglerState } from "./straggler.ts";
 
 // A main closed for good (docs/specs/2026-12-01-straggler-rescue.md §5, the boss: 「一併關閉，通知塔台」): a main closed on purpose with no successor stops the open subagent runs of its lineage with it,
 // and its tower decides between reopening it and opening a main that adopts its work. The callers gather the facts (closeout.ts, server/deadwatch.ts, revive.ts, opener.ts); this module alone
@@ -44,6 +44,8 @@ export function closedText(r: CloseoutRecord): string {
 		const todo = x.item ? `todo ${x.item}${x.subject ? ` «${one(x.subject)}»` : ""}` : "no todo";
 		const tree = x.worktree ? `, worktree ${x.worktree}${x.branch ? ` (branch ${x.branch})` : ""}` : "";
 		lines.push(`- ${one(x.name)}: role ${x.agent ?? "unknown"}, ${todo}, session ${x.session}${tree}; ${x.outcome ?? (x.state === "foreign" && x.pane ? outcomeText("none", true, x.pane) : "not confirmed")}.`);
+		// The exact call, its fixed message included, for whoever rescues it (a copied call with no message leaves the worker idle with no prompt).
+		if (x.state !== "foreign") lines.push(`  rescue: subagent_resume ${resumeCall(x, rescueMessage("its main was closed and it was closed with it"))}`);
 	}
 	lines.push("Decide one, or neither:");
 	lines.push(`- Reopen that main: boss_revive_main ${JSON.stringify({ action: "revive", session: m.session, reason: "<why>" })}. It comes back in a new tab as the same session and is offered these runs to rescue.`);
@@ -74,3 +76,4 @@ export function reopenRefusal(r: CloseoutRecord | undefined, a: Admission): stri
 export function adoptRefusal(r: CloseoutRecord | undefined, a: Admission): string | undefined {
 	return reopenRefusal(r, a) ?? (a.sender !== r!.main.session ? "the sender is not the closed main: adopt with sender set to its session id, as its tower notice gives it" : undefined);
 }
+

@@ -187,7 +187,7 @@ export const closedOutLines = (stateDir: string, workspace: string, now: number)
 
 /** The first message of a main that adopts a closed main's work: the import first, then the tower's notice verbatim. */
 export const adoptText = (r: CloseoutRecord, request: string) =>
-	`You adopt the work of main «${r.main.name.replace(/\n/g, " ")}», which was closed with unfinished subagent runs. First, before any other todo call, copy its todos: todo ${JSON.stringify({ action: "import", session: r.main.file })}. Straw Boss then tells you its stopped runs, each with the one call that rescues it. The closed main's tower notice follows, verbatim.\nRequest, verbatim:\n${request}`;
+	`You adopt the work of main «${r.main.name.replace(/\n/g, " ")}», which was closed with unfinished subagent runs. First, before any other todo call, copy its todos: todo ${JSON.stringify({ action: "import", session: r.main.file })}. Straw Boss then tells you its stopped runs, each with the one call that rescues it; make each call exactly as given, its message included. The closed main's tower notice follows, verbatim.\nRequest, verbatim:\n${request}`;
 
 /** An adopt the opener may run: the closed main's record admitted (closeoutrule.ts `adoptRefusal`), and the session id the new main is reserved under. A refusal throws. */
 export function adoptPlan(stateDir: string | undefined, adopt: string, sender: string, workspace: string, ps: Pane[], ss: Session[]): { path: string; record: CloseoutRecord; id: string } {

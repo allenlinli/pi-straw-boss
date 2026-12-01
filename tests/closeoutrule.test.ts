@@ -68,3 +68,13 @@ test("reopen and adopt are refused when taken, over 24 h, in another workspace, 
 	}
 	assert.match(adoptRefusal(record(), { ...a, sender: "someone-else" })!, /sender is not the closed main/);
 });
+
+test("live-4: each stopped run's line carries its full rescue call, message included; a run left running in a hand pane has none", () => {
+	const text = closedText(record());
+	const line = text.split("\n").find((l) => l.trim().startsWith("rescue: subagent_resume "))!;
+	const call = JSON.parse(line.trim().slice("rescue: subagent_resume ".length));
+	assert.deepEqual([call.sessionPath, call.name, call.item], ["/s/x_0accb6d1.jsonl", "api-worker", "t_ABCDEFGHIJ"]);
+	assert.match(call.message, /^Straw Boss: your run stopped before it reported/);
+	assert.equal(text.split("\n").filter((l) => l.includes("rescue: subagent_resume")).length, 1, "not for the foreign run");
+});
+

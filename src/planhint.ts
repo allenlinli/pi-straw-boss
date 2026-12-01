@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { isCoordinatorDuty } from "./duty.ts";
 import { type Todo, todosOf } from "./items.ts";
 import { snapshotOfBranch } from "./todo.ts";
 
@@ -42,7 +43,7 @@ const openOf = (list: readonly Todo[]) => list.filter((t) => t.status !== "compl
 export function registerPlanHint(pi: ExtensionAPI, kind: () => string | undefined, planning: string | (() => string)): void {
 	let armed = true, insertArmed = true, checked = false;
 	const checkSkill = (ctx: { ui: { notify(message: string, type: "warning"): void } }) => {
-		if (checked || !["coordinator", "standing"].includes(kind() ?? "")) return;
+		if (checked || !isCoordinatorDuty(kind())) return;
 		checked = true;
 		if (!pi.getCommands?.().some((c) => c.source === "skill" && c.name === "skill:coordinating"))
 			ctx.ui.notify("sb: coordinating skill not found. Install pi-anchorloop for planning guidance; dispatch is still available.", "warning");

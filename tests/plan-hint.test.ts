@@ -104,10 +104,10 @@ test("no member, worker, integrator, train, or tower gets it", () => {
 });
 
 test("missing coordinating warns once for a main, including a late promotion, without blocking its plan", () => {
-	for (const kind of ["coordinator", "standing"]) {
+	for (const kind of ["coordinator", "standing", "integrator"]) {
 		const w = world(undefined); w.start(); w.turn(); assert.deepEqual(w.warnings, []);
 		w.kind(kind); w.turn(); w.turn(); assert.equal(w.warnings.length, 1); assert.match(w.warnings[0]!, /pi-anchorloop/);
-		assert.ok(w.todo(create, [plain(1)]));
+		assert.equal(Boolean(w.todo(create, [plain(1)])), kind !== "integrator", "warnings do not change graph hint routing");
 		const present = world(kind, ["coordinating"]); present.start(); present.turn(); assert.deepEqual(present.warnings, []);
 		const missing = world(kind); missing.start(); missing.turn(); assert.equal(missing.warnings.length, 1);
 	}

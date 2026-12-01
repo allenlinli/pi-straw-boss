@@ -403,9 +403,9 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		// This session's board entry goes with the session on quit, new, resume, and fork (its id is done in this process); a reload keeps it.
 		if (event.reason !== "reload" && s.boardId) removeEntry(join(guiDir, "board"), s.boardId);
 		s.boardId = undefined;
-		if (s.closing) roles.forget(); // closed on purpose: a Herdr restore does not bring it back (roles.ts)
+		if (s.closing && !s.closing.keepRole) roles.forget(); // closed on purpose: a Herdr restore does not bring it back (roles.ts)
 		// Ended without a close: how is kept on the record, so a tower's revive tells a quit from a death (dead.ts). A crash or a pane Herdr closed runs none of this, and leaves no mark.
-		else if (event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit");
+		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit");
 		// A closed session, and a tower that quits however it was asked, take their pane with them (and an emptied tab); a /reload, /new, resume or fork keeps it.
 		if ((s.closing ? !s.closing.keepPane : s.isTower) && event.reason === "quit" && env.HERDR_PANE_ID) {
 			// A herdr or sh that is not found throws; the shutdown goes on (the GUI is released below), and the pane is left open with the reason on stderr.

@@ -75,6 +75,8 @@ export interface CloseoutDeps {
 	mark(ids: string[]): void;
 	cancel(id: string): Promise<CancelResult>;
 	git?(cwd: string, args: string[]): Promise<string | undefined>;
+	/** Set while the close-out started and its first record is not on disk: the shutdown keeps the role record then (session.ts). */
+	started?(on: boolean): void;
 }
 
 const gitRun = (cwd: string, args: string[]) => new Promise<string | undefined>((done) => execFileExe("git", ["-C", cwd, ...args], { encoding: "utf8", deadline: GIT_MS, windowsHide: true }, (error, out) => done(error ? undefined : out.trim() || undefined)));
@@ -85,11 +87,16 @@ export function createCloseout(d: CloseoutDeps) {
 	async function run(): Promise<"none" | "closed"> {
 		const main = d.main();
 		if (!main || d.role() !== "main" || d.roleRecord()?.handedOver || d.successor()) return "none";
+		const path = closeoutPath(d.stateDir, main.file), key = closeoutKey(main.file), at = d.now();
+		// A minimal record before anything slow (SR-F002): a close-out cut off in the survey or the git calls is still told. Until it is on disk the role record stays (`started`).
+		d.started?.(true);
+		writeCloseout(path, { v: 1, at, step: "closing", main, role: d.roleRecord() ?? null, lineage: [main.file], runs: [] });
+		d.started?.(false);
 		const surveyed = await d.survey(), kids = d.children();
 		for (const k of kids) if (!surveyed.some((x) => x.run.id === k.id)) surveyed.push({ run: { id: k.id, launcher: main.file, session: k.sessionFile, name: k.name, ...(k.agent ? { agent: k.agent } : {}), autoExit: !k.interactive, persistent: false, activityMs: d.now(), resume: false, script: "" }, verdict: { state: "tracked", reason: "Maestro tracks it" }, panes: [] });
 		const open = surveyed.filter((x) => OPEN.includes(x.verdict.state));
-		if (!closedForGood({ role: "main", handedOver: false, successor: false, openRuns: open.length })) return "none";
-		const todos = d.todos(), path = closeoutPath(d.stateDir, main.file), key = closeoutKey(main.file), at = d.now();
+		if (!closedForGood({ role: "main", handedOver: false, successor: false, openRuns: open.length })) return (rmSync(path, { force: true }), "none");
+		const todos = d.todos();
 		const runs: (CloseoutRun & { stop: Stop; launcher: string })[] = await Promise.all(open.map(async (x) => {
 			const r = x.run, own = x.panes.find((p) => p.shape === "script"), item = d.itemOf(todos, r.id), subject = todos?.find((t) => t.uid === item || t.runs?.includes(r.id))?.subject, cwd = sessionFacts(r.session).cwd;
 			const worktree = cwd ? await git(cwd, ["rev-parse", "--show-toplevel"]) : undefined, branch = worktree ? await git(worktree, ["rev-parse", "--abbrev-ref", "HEAD"]) : undefined;
@@ -130,7 +137,7 @@ export function mainCloseout(kit: Kit, sessions: () => Promise<Session[]>): () =
 	const main = (): CloseoutMain | undefined => (s.file && s.at?.workspaceId ? { session: idOfFile(s.file), file: s.file, name: pi.getSessionName() || s.ownName || idOfFile(s.file).slice(0, 8), ...(s.duty ? { kind: s.duty } : {}), workspace: s.at.workspaceId, ...(s.at.tabId ? { tab: s.at.tabId } : {}), cwd: cfg.cwd(), ...(s.openedBy ? { openedBy: s.openedBy } : {}) } : undefined);
 	const close = createCloseout({
 		run: cfg.run, sleep: cfg.sleep, now: cfg.now, stateDir: guiDir, main, role: kit.role, roleRecord: () => (s.file ? loadRecord(recordPath(guiDir, s.file)) : undefined), successor: () => Boolean(s.saved.successor),
-		survey, children: hostChildren, todos: () => todosOfBranch(branch()), itemOf: (todos, id) => itemOf(todos, id, s.file ? idOfFile(s.file) : ""), mark: markClosedOut, cancel: hostCancel,
+		survey, children: hostChildren, todos: () => todosOfBranch(branch()), itemOf: (todos, id) => itemOf(todos, id, s.file ? idOfFile(s.file) : ""), mark: markClosedOut, cancel: hostCancel, started: (on) => void (s.closing && (s.closing.keepRole = on || undefined)),
 	});
 	return () => (hostOwnsRuns() ? close.run() : Promise.resolve("none"));
 }

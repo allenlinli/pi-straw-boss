@@ -91,3 +91,21 @@ test("SR-F001: a second close while the close-out runs waits for it as the first
 	for (let i = 0; i < 10 && !quit; i++) (await new Promise<void>((r) => setImmediate(r)), t.mock.timers.tick(50));
 	assert.equal(quit, 1, "one quit");
 });
+
+test("SR-F002: a minimal closing record is on disk before the survey; a main with no open run leaves none; a record that cannot be written keeps the role", async () => {
+	const w = world();
+	let seen: string | undefined;
+	const path = closeoutPath(w.state, w.file);
+	await w.make([w.run("r1", "tracked")], { survey: async () => ((seen = readCloseout(path)?.step), [w.run("r1", "tracked")]) }).run();
+	assert.equal(seen, "closing");
+	rmSync(path);
+	assert.equal(await w.make([w.run("r2", "ended")]).run(), "none");
+	assert.equal(existsSync(path), false);
+	const flags: boolean[] = [];
+	const blocked = join(w.dir, "blocked");
+	mkdirSync(blocked);
+	writeFileSync(join(blocked, "closeouts"), "not a folder");
+	await assert.rejects(w.make([w.run("r3", "tracked")], { stateDir: blocked, started: (on) => void flags.push(on) }).run());
+	assert.deepEqual(flags, [true], "started, never cleared: the shutdown keeps the role record");
+	w.close();
+});

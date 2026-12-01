@@ -9,7 +9,7 @@
 // reports nothing: one source on a pane at a time, so the two never flap.
 
 import type { Locale } from "../locale.ts";
-import type { ServiceStatus } from "./runs.ts";
+import type { ServiceStatus } from "./runtypes.ts";
 import type { NoReason } from "./typegate.ts";
 
 export type StandinState = "working" | "blocked" | "idle";

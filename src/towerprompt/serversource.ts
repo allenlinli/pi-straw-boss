@@ -1,6 +1,6 @@
 import { createHereMark, type Here } from "../heremark.ts";
 import { type Ctx, trusted } from "../server/client.ts";
-import type { ServiceState } from "../server/runs.ts";
+import type { ServiceState } from "../server/runtypes.ts";
 import { callControl, ControlError } from "../server/socket.ts";
 import type { PickSource, Polled, PromptSource } from "./source.ts";
 

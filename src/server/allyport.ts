@@ -1,6 +1,6 @@
 import type { LinkService } from "../link/service.ts";
 import { sealInbox } from "./allyledger.ts";
-import type { AllyItem, AllyPort } from "./runs.ts";
+import type { AllyItem, AllyPort } from "./runtypes.ts";
 
 // What the tower service takes from the link holder to run allies (docs/specs/2026-10-26-sb-backend.md, Ally runs): the messages that wait in the inbox for a tower identity the server runs, their leaving the
 // inbox, who may still be served, the project a team binds, and the thread with a device. The holder exists only in the primary server and only once its record is taken, so every call asks for it afresh.

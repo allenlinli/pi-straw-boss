@@ -1,4 +1,4 @@
-import type { ServiceState } from "../server/runs.ts";
+import type { ServiceState } from "../server/runtypes.ts";
 import type { DigestRow } from "../server/waitlist.ts";
 import type { Tower } from "../waitview.ts";
 

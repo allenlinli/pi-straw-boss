@@ -2,7 +2,7 @@ import { type HerdrApi, type HerdrRun, type HerdrWorld, isStandin, type Pane, re
 import type { Locale } from "../locale.ts";
 import { alive as pidAlive } from "../remote.ts";
 import type { Log } from "./log.ts";
-import type { ServiceStatus } from "./runs.ts";
+import type { ServiceStatus } from "./runtypes.ts";
 import { type Standin, standinReport } from "./standin.ts";
 import { giveBackGate, handGate, holdGate, idleShell, nameOf, pollGate, refusedGate, SHELLS, settleGate, typeGate } from "./typegate.ts";
 

@@ -5,7 +5,7 @@ import type { UnitStopInput } from "../link/holder.ts";
 import type { MainStatus, Notice } from "../link/kinds.ts";
 import type { Stop } from "./allyroute.ts";
 import type { OpenedMain } from "./revoke.ts";
-import type { RunSignal } from "./runs.ts";
+import type { RunSignal } from "./runtypes.ts";
 
 // The box's half of a remote stop (docs/specs/2026-11-07-link-remote-stop.md, section 4). The holder has checked what the bytes can show (this device is unattended, the sender is an attended member at `dispatch` now, the request is fresh, the
 // mode is known); here the box decides which main and whose, from its own record. A stop is accepted when:

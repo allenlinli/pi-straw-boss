@@ -1,6 +1,6 @@
 import { createTab, type HerdrApi, type HerdrRun, isStandin, type Pane, panes, report, TOWER_LABEL, workspaces } from "../herdr.ts";
 import type { Log } from "./log.ts";
-import type { ServiceState, ServiceStatus } from "./runs.ts";
+import type { ServiceState, ServiceStatus } from "./runtypes.ts";
 import type { ServiceRecord } from "./towerstore.ts";
 import { nameOf, SHELLS } from "./typegate.ts";
 

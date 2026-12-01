@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { allyLabel } from "../boardauto.ts";
 import { cutBytes } from "./canon.ts";
-import type { RunSignal } from "../server/runs.ts";
+import type { RunSignal } from "../server/runtypes.ts";
 import { LIMITS, type MainStatus, type Notice, type UnitStatus } from "./kinds.ts";
 import { reaches, type Scope } from "./scope.ts";
 

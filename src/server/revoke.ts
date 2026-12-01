@@ -1,5 +1,5 @@
 import type { Stop } from "./allyroute.ts";
-import type { RunSignal } from "./runs.ts";
+import type { RunSignal } from "./runtypes.ts";
 
 // Ending what a controller started (docs/specs/2026-11-05-link-shared-box.md, section 3). A main an ally run opened for a device has the full rights of a main on peer text, and it outlives the run that opened it. When
 // that device leaves the team, or no longer has `dispatch`, the box asks the main to quit, as `boss_close_main` does (the main decides: it refuses while a turn runs, a subagent works, or a dialog is open, and the

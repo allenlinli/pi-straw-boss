@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
 import { THREAD_MAX_AGE_MS } from "../link/store.ts";
-import type { AllyItem, AllyPort, ThreadRow } from "./runs.ts";
+import type { AllyItem, AllyPort, ThreadRow } from "./runtypes.ts";
 import { ensureDir, safe, towerDir, writeDurable } from "./towerstore.ts";
 
 // The delivery ledger of the link inbox's messages (docs/specs/2026-11-29-tower-delivery.md, (a) Ally messages, and (c) the trust gate). The holder's inbox is not the server's to write, so each message a run was handed has a row of its own,

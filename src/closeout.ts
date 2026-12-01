@@ -205,6 +205,11 @@ export function takeForAdopt(plan: { path: string; id: string }): () => void {
 	return () => { try { changeCloseout(plan.path, (r) => r?.taken?.by === plan.id && writeCloseout(plan.path, { ...r, taken: undefined })); } catch { /* left taken */ } };
 }
 
+/** Whether a branch holds a task imported from the closed main (`origin.session` its id or its file): an adopter's import is done then, runs with no todo included (SR-F003). */
+export function importedFrom(entries: readonly unknown[], main: { session: string; file: string }): boolean {
+	const snap = snapshotOfBranch(entries) as { tasks?: { origin?: { session?: unknown } }[] } | undefined;
+	return (snap?.tasks ?? []).some((t) => t?.origin?.session === main.session || t?.origin?.session === main.file);
+}
 /** The files the todos of a branch bind runs to (`metadata.herdr.runs[].session` and `also`): what an adopter's import brought. */
 export function boundFiles(entries: readonly unknown[]): Set<string> {
 	const snap = snapshotOfBranch(entries) as { tasks?: { status?: string; metadata?: { herdr?: { runs?: { session?: unknown; also?: unknown }[] } } }[] } | undefined, out = new Set<string>();
@@ -228,13 +233,13 @@ export function adoption(stateDir: string, file: () => string | undefined, entri
 			const files = new Set(adopted().flatMap((c) => c.record.runs.map((r) => r.session)));
 			if (!runs.some((r) => files.has(r.session))) return undefined;
 			const bound = boundFiles(entries());
-			if (runs.some((r) => files.has(r.session) && bound.has(r.session))) return undefined;
+			if (runs.some((r) => files.has(r.session) && bound.has(r.session)) || adopted().some((c) => importedFrom(entries(), c.record.main))) return undefined;
 			since ??= now();
 			return now() - since < HOLD_MS ? "hold" : `The closed main's todos are not imported yet, so these rescues are refused until you import them: todo ${JSON.stringify({ action: "import", session: adopted()[0]?.record.main.file ?? "" })}.`;
 		},
 		importRefusal: (path: string) => {
 			const c = adopted().find((x) => x.record.runs.some((r) => r.session === path));
-			return c && !boundFiles(entries()).has(path) ? `sb: import the closed main's todos first: todo ${JSON.stringify({ action: "import", session: c.record.main.file })}; a rescue before it binds to no todo.` : undefined;
+			return c && !boundFiles(entries()).has(path) && !importedFrom(entries(), c.record.main) ? `sb: import the closed main's todos first: todo ${JSON.stringify({ action: "import", session: c.record.main.file })}; a rescue before it binds to no todo.` : undefined;
 		},
 	};
 }

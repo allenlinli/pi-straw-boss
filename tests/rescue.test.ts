@@ -105,3 +105,16 @@ test("an adopter's rescue of a closed-out file is refused before its import and 
 	assert.equal(await r.call({ sessionPath: s }), undefined);
 	w.close();
 });
+
+test("SR-F003: a closed main's run with no todo is rescued once the import is done", async () => {
+	const w = world(), s = w.run("r7"), entries: unknown[] = [];
+	const closed = join(w.dir, "2026-12-01T00-00-00-000Z_cccc0002.jsonl"), me = w.main.split("_").pop()!.replace(".jsonl", "");
+	writeCloseout(closeoutPath(join(w.dir, "state"), closed), { v: 1, at: Date.now(), step: "closed", main: { session: "cccc0002", file: closed, name: "x", workspace: "wA" }, role: null, lineage: [closed], runs: [{ id: "r7", name: "w", session: s, state: "tracked" }], taken: { how: "adopt", by: me, at: Date.now() } });
+	const a = adoption(join(w.dir, "state"), () => w.main, () => entries, Date.now);
+	assert.match(a.importRefusal(s)!, /import the closed main's todos first/);
+	assert.equal(a.hold([{ session: s }]), "hold");
+	entries.push({ type: "custom", customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, subject: "other", status: "pending", origin: { session: "cccc0002" }, metadata: { herdr: { name: "x", id: "o1", runs: [{ name: "x", id: "o1", session: "/s/other.jsonl" }] } } }] } });
+	assert.equal(a.importRefusal(s), undefined);
+	assert.equal(a.hold([{ session: s }]), undefined);
+	w.close();
+});

@@ -49,6 +49,17 @@ export function registerPaneWarnings({ pi, s, cfg }: Kit) {
 	pi.on("session_shutdown", () => { s.warnings?.close(); s.warnings = undefined; });
 }
 
+/** B7: the waits before each retry of a session list that failed on one of `LIST_TRANSIENT`. */
+export const LIST_RETRY_MS = [500, 1500, 3000] as const;
+/** pi-intercom's channel throws these while it reconnects and after its fixed 5 s list timeout: a later read may pass. */
+const LIST_TRANSIENT = new Set(["List sessions timeout", "Intercom is not connected"]);
+/**
+ * One read of the session list, tried again at `LIST_RETRY_MS` on exactly the transient errors (B7). reach.ts reads through it where a call_tower finds and posts to its tower (`live`, `read`); the channel itself stays as pi-intercom
+ * gives it, so the election's and presence's reads keep their timing.
+ */
+export const listRetrying = <T>(channel: { listSessions(): Promise<T> }, sleep: (ms: number) => Promise<void>, i = 0): Promise<T> =>
+	channel.listSessions().catch((error: unknown) => (i < LIST_RETRY_MS.length && LIST_TRANSIENT.has((error as Error)?.message) ? sleep(LIST_RETRY_MS[i]!).then(() => listRetrying(channel, sleep, i + 1)) : Promise.reject(error)));
+
 /** The periodic presence refresh also reads this list, even if no more channel events arrive. A failed read proves no recovery. */
 export async function sessionList(s: State, channel: Channel) {
 	const warnings = s.warnings, sessions = await channel.listSessions();

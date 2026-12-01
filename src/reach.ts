@@ -18,6 +18,7 @@ export { STOPPED };
 import { towerRunsEnabled } from "./server/towerruns.ts";
 import { serverCli, VERSION } from "./server/version.ts";
 import { ensureTower } from "./towertab.ts";
+import { listRetrying } from "./pane-warnings.ts";
 import { trustDir } from "./trust/files.ts";
 import { holdsTopic, readTopic, topicLine, topicsDir } from "./topic.ts";
 
@@ -58,7 +59,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		});
 	const live = async (id: string) => {
 		try {
-			return (await s.c.listSessions()).some((x) => x.id === id);
+			return (await listRetrying(s.c, sleep)).some((x) => x.id === id);
 		} catch {
 			return false;
 		}
@@ -105,7 +106,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		const target = isSub(asked) ? parentOf(all, asked) : asked;
 		if (!target) throw new Error(`${asked.label} is a sub workspace with no open parent workspace, so it has no tower; open the parent workspace first`);
 		if (s.isTower && target.workspace_id === s.at.workspaceId) throw new Error("This session is the tower of that workspace");
-		const live = async (id: string) => (await s.c.listSessions()).some((x) => x.id === id);
+		const live = async (id: string) => (await listRetrying(s.c, sleep)).some((x) => x.id === id); // B7: a list that timed out or a channel reconnecting is read again
 		const held = target.tokens?.tower;
 		if (!create || target.workspace_id !== s.at.workspaceId) {
 			if (held && (await live(held))) return { target, routed: target !== asked ? asked : undefined, id: held, opened: false };
@@ -161,7 +162,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 	};
 	/** One reading of the net: the live sessions, every pane, every workspace. */
 	const read = async () => {
-		const [sessions, ps, all] = await Promise.all([s.c.listSessions(), panes(run), workspaces(run)]);
+		const [sessions, ps, all] = await Promise.all([listRetrying(s.c, sleep), panes(run), workspaces(run)]);
 		return { sessions, ps, all };
 	};
 	type Net = Awaited<ReturnType<typeof read>>;

@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import type { HerdrRun, Session } from "../herdr.ts";
+import { changeCloseout, closeoutKey, listCloseouts, writeCloseout } from "../closeout.ts";
+import { closedText, due } from "../closeoutrule.ts";
 import { type DeadRow, diedText, failedIn, gatherDead, LOOP_MS, readLedger, updateLedger } from "../revive.ts";
 
 // The sweep of the resident tower (docs/specs/2026-11-23-tower-revive.md §3): once a minute it reads the role records of each workspace it serves, and a main or train that is dead in two looks a minute apart, outside
@@ -67,10 +69,28 @@ export function createDeadWatch(d: DeadWatchDeps) {
 				}
 			}
 			for (const file of [...seen.keys()]) if (!dying.has(file)) seen.delete(file);
+			closeouts(new Set(served.map((w) => w.workspace)));
 		} catch (cause) {
 			d.log("dead-sweep-failed", { why: (cause as Error).message.slice(0, 200) });
 		} finally {
 			busy = false;
+		}
+	}
+	/**
+	 * A main closed for good (closeout.ts, docs/specs/2026-12-01-straggler-rescue.md §5): each close-out record that is closed (or cut off at `closing` for 2 minutes), not told, not taken and under 24 h old
+	 * becomes one `main_closed` notice on its workspace's queue, marked `told` once the queue took it; while no tower serves the workspace it is tried again each minute, and after 24 h it is `expired`.
+	 */
+	function closeouts(served: Set<string>): void {
+		for (const { path, record } of listCloseouts(d.stateDir)) {
+			const verdict = due(record, d.now());
+			if (verdict === "done" || verdict === "wait" || (verdict === "tell" && !served.has(record.main.workspace))) continue;
+			changeCloseout(path, (r) => {
+				if (!r || due(r, d.now()) !== verdict) return;
+				if (verdict === "expire") return void (writeCloseout(path, { ...r, expired: d.now() }), d.log("main-closed-expired", { workspace: r.main.workspace, session: r.main.session }));
+				const queued = d.notice(r.main.workspace, closedText(r), `main_closed:${closeoutKey(r.main.file)}`);
+				if (queued) writeCloseout(path, { ...r, told: d.now() });
+				d.log("main-closed", { workspace: r.main.workspace, session: r.main.session, queued });
+			});
 		}
 	}
 	return { sweep, rows: (workspace: string): DeadRow[] => last.get(workspace) ?? [], ledgerDir: join(d.stateDir, "revive") };

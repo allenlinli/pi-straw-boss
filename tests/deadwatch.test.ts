@@ -7,6 +7,8 @@ import { FakeHerdr } from "./fakes.ts";
 import { createDeadWatch } from "../src/server/deadwatch.ts";
 import { readLedger, updateLedger } from "../src/revive.ts";
 import { recordPath } from "../src/roles.ts";
+import { closeoutPath, readCloseout, writeCloseout } from "../src/closeout.ts";
+import type { CloseoutRecord } from "../src/closeoutrule.ts";
 
 // The resident tower's sweep (docs/specs/2026-11-23-tower-revive.md §3): a crash (a record with no `ended` mark, the board file left, no pane) becomes one `main_died` notice per death, after two looks a
 // minute apart and never inside Herdr's recovery window.
@@ -18,11 +20,11 @@ function world() {
 	mkdirSync(join(sessions, "--alpha--"), { recursive: true });
 	mkdirSync(checkout, { recursive: true });
 	const herdr = new FakeHerdr();
-	let now = Date.parse("2026-11-23T00:30:00Z"), recovering = false;
+	let now = Date.parse("2026-11-23T00:30:00Z"), recovering = false, serving = true;
 	const notices: { workspace: string; text: string; key: string }[] = [], logs: string[] = [];
 	const watch = createDeadWatch({
 		stateDir, run: herdr.runFor("none"), now: () => now, sessions: async () => [], root: sessions, recovering: () => recovering,
-		workspaces: async () => [{ workspace: "wA", checkout }], notice: (workspace, text, key) => (notices.push({ workspace, text, key }), true), log: (event) => void logs.push(event),
+		workspaces: async () => [{ workspace: "wA", checkout }], notice: (workspace, text, key) => serving && (notices.push({ workspace, text, key }), true), log: (event) => void logs.push(event),
 	});
 	const crash = (id: string, record: Record<string, unknown> = {}) => {
 		const file = join(sessions, "--alpha--", `2026-11-23T00-14-00-000Z_${id}.jsonl`);
@@ -31,7 +33,7 @@ function world() {
 		writeFileSync(recordPath(stateDir, file), JSON.stringify({ role: "main", pane: "wA:p40", tab: "wA:t40", workspace: "wA", file, at: now - 600_000, ...record }));
 		return file;
 	};
-	return { herdr, stateDir, watch, notices, logs, crash, step: (ms: number) => void (now += ms), recover: (on: boolean) => void (recovering = on), now: () => now };
+	return { herdr, stateDir, watch, notices, logs, crash, step: (ms: number) => void (now += ms), recover: (on: boolean) => void (recovering = on), now: () => now, serve: (on: boolean) => void (serving = on), root };
 }
 
 test("a crash raises one main_died per death, after two looks a minute apart", async () => {
@@ -114,4 +116,43 @@ test("RVR-F004: a main that handed over is neither raised nor listed when its ta
 	await w.watch.sweep();
 	assert.deepEqual(w.notices, []);
 	assert.deepEqual(w.watch.rows("wA"), []);
+});
+
+// A main closed for good (docs/specs/2026-12-01-straggler-rescue.md §5): the sweep tells its tower once per close-out record.
+const closed = (w: ReturnType<typeof world>, id: string, o: Partial<CloseoutRecord> = {}) => {
+	const file = join(w.root, `2026-11-23T00-00-00-000Z_${id}.jsonl`), path = closeoutPath(w.stateDir, file);
+	writeCloseout(path, { v: 1, at: w.now() - 3 * 60_000, step: "closed", main: { session: id, file, name: "api work", workspace: "wA" }, role: { role: "main" }, lineage: [file], runs: [{ id: "r1", name: "api-worker", agent: "worker", session: "/s/x_r1.jsonl", state: "tracked", outcome: "cancelled" }], ...o });
+	return path;
+};
+
+test("one main_closed notice per close-out record, keyed and marked told; none for taken, expired or day-old records", async () => {
+	const w = world(), path = closed(w, "c1000000-0000-4000-8000-000000000001");
+	closed(w, "c2000000-0000-4000-8000-000000000002", { taken: { how: "adopt", by: "x", at: w.now() } });
+	closed(w, "c3000000-0000-4000-8000-000000000003", { expired: w.now() });
+	const old = closed(w, "c4000000-0000-4000-8000-000000000004", { at: w.now() - 25 * 3600_000 });
+	await w.watch.sweep();
+	assert.equal(w.notices.length, 1);
+	assert.match(w.notices[0]!.text, /^main_closed: main «api work» \(session c1000000\)/);
+	assert.match(w.notices[0]!.key, /^main_closed:[0-9a-f]{32}$/);
+	assert.equal(readCloseout(path)?.told, w.now());
+	assert.equal(typeof readCloseout(old)?.expired, "number", "a day-old record is expired");
+	w.step(61_000);
+	await w.watch.sweep();
+	assert.equal(w.notices.length, 1, "once");
+});
+
+test("a close-out cut off at closing is told only after 2 minutes, saying its stops are not confirmed; with no tower serving it is tried again the next minute", async () => {
+	const w = world(), path = closed(w, "c5000000-0000-4000-8000-000000000005", { step: "closing", at: w.now() - 60_000 });
+	await w.watch.sweep();
+	assert.equal(w.notices.length, 0, "a minute is too soon");
+	w.serve(false);
+	w.step(61_000);
+	await w.watch.sweep();
+	assert.equal(w.notices.length, 0);
+	assert.equal(readCloseout(path)?.told, undefined, "not told while nobody serves the workspace");
+	w.serve(true);
+	w.step(61_000);
+	await w.watch.sweep();
+	assert.equal(w.notices.length, 1);
+	assert.match(w.notices[0]!.text, /cut off before it finished: the stops below are not confirmed/);
 });

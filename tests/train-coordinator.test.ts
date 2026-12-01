@@ -8,7 +8,7 @@ import { eventText } from "../src/runmode.ts";
 import { type Running, until } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
 import { callControl } from "../src/server/socket.ts";
-import type { Towers } from "../src/server/towers.ts";
+import type { Towers } from "../src/server/towertypes.ts";
 import { SHA_A } from "./train-fixtures.ts";
 import { slipBlock } from "./train-guard-rig.ts";
 

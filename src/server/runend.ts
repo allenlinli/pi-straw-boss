@@ -223,7 +223,7 @@ export function createRunEnd(c: RunCore) {
 		const outcome = a.rec.outcome ?? "quit", failed = outcome === "crashed" || outcome === "timeout";
 		void (a.rec.kind === "ally" ? allyEnd(a, outcome, failed, false, true) : localEnd(a, outcome, failed, false, true)).catch((cause: Error) => error("run-events", cause.message)).finally(() => c.hub.poke(a.svc));
 	};
-	/** A tool call of a run begins (towers.ts `runToolFor`): the run is the call's until it answers. */
+	/** A tool call of a run begins (towerruntool.ts `runToolFor`): the run is the call's until it answers. */
 	const callStarted = (run: string): Active | undefined => {
 		const a = liveById(run);
 		if (!a || a.ended) return undefined;

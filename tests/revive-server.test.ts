@@ -5,7 +5,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { TowerWorld } from "./tower-world.ts";
 import { type Running, until } from "./server-world.ts";
 import { callControl } from "../src/server/socket.ts";
-import type { Towers } from "../src/server/towers.ts";
+import type { Towers } from "../src/server/towertypes.ts";
 import { readLedger } from "../src/revive.ts";
 import { recordPath } from "../src/roles.ts";
 

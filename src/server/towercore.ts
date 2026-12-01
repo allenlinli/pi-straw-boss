@@ -5,19 +5,19 @@ import { createDigest } from "../digest.ts";
 import { isHead, isSub, type Pane, type Place, type ServiceKind, workspaces } from "../herdr.ts";
 import { stateWord } from "./headside.ts";
 import { briefLine } from "./autotower.ts";
-import { createStanding } from "./standing.ts";
-import { createStow } from "./towerstow.ts";
-import { type SeatVerdict } from "./typegate.ts";
-import { workerEndsOf } from "./workerwire.ts";
-import { createRevoker } from "./revoke.ts";
+import type { createStanding } from "./standing.ts";
+import type { createStow } from "./towerstow.ts";
+import type { SeatVerdict } from "./typegate.ts";
+import type { workerEndsOf } from "./workerwire.ts";
+import type { createRevoker } from "./revoke.ts";
 import { createDeadWatch } from "./deadwatch.ts";
 import { sessionsDir } from "../revive.ts";
 import { isOpen, readWaits } from "./linkwaits.ts";
-import { type Runs } from "./runs.ts";
+import type { Runs } from "./runs.ts";
 import type { ServiceRef } from "./runtypes.ts";
-import { readMemory } from "./towermemory.ts";
+import { type Entry, readMemory } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
-import { createGate } from "./towergate.ts";
+import type { createGate } from "./towergate.ts";
 import { type ServiceRecord, towerDir } from "./towerstore.ts";
 
 /** What `residentOf` names when it could not read who holds the workspace. */
@@ -59,6 +59,10 @@ export interface TowersHub {
 	look: () => Promise<void>;
 	revoker: ReturnType<typeof createRevoker>;
 	reseat: (l: Live, record: ServiceRecord, fresh: boolean) => Promise<Live>;
+	need: (workspace: string, forHead?: boolean) => Live;
+	forgetClosed: <T extends { main?: string; }>(ws: string, closed: T) => T;
+	tellParked: (workspace: string, entry: Entry) => Promise<void>;
+	ensure: (request: { workspace: string; pane?: string; cwd?: string; pid?: number; made?: { pane: string; at: number; }; view?: boolean | "attended"; }) => Promise<Ensured>;
 }
 
 export function createTowersCore(o: TowersOptions, hub: TowersHub) {

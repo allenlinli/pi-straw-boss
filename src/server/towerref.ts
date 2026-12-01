@@ -12,14 +12,14 @@ import { readAnswers, removeAnswer } from "./allyroute.ts";
 import { rowLine } from "../revive.ts";
 import { joinInbox } from "./allyledger.ts";
 import type { AllyItem, AllyPort, ServiceRef } from "./runtypes.ts";
-import { type ConversationInfo } from "./bossconv.ts";
+import type { ConversationInfo } from "./bossconv.ts";
 import { lastNote, listRuns, readExpects, readNotes, readTimer } from "./towerrunstore.ts";
 import { returnFlags } from "./runevents.ts";
 import { localeOf } from "../locale.ts";
 import { markShown, memorySection, memorySummary, readMemory } from "./towermemory.ts";
 import { BOOK_KEY, entryLine, markRead, readBook, unreadOf } from "./logbook.ts";
 import { readLedger } from "./towerstore.ts";
-import { type TowersCore } from "./towercore.ts";
+import type { TowersCore } from "./towercore.ts";
 
 export function createTowerRef(core: TowersCore) {
 	const { run, slot, isHeadL, place, now, cfg, digest, error, headless, tabless, autoLine, towerState, headState, deadWatch, services } = core;

@@ -5,7 +5,7 @@ import { fakeClock } from "./fake-clock.ts";
 import { FakeHerdr, type FakePaneProcesses } from "./fakes.ts";
 import { ServerWorld } from "./server-world.ts";
 import type { Session } from "../src/herdr.ts";
-import type { Towers } from "../src/server/towers.ts";
+import type { Towers } from "../src/server/towertypes.ts";
 import { createAllows } from "../src/server/allows.ts";
 import type { Proc } from "../src/server/lineage.ts";
 import { sealInbox } from "../src/server/allyledger.ts";

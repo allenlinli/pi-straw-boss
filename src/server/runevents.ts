@@ -10,7 +10,7 @@ import { isManifest } from "./towergate.ts";
 import { legacyRecord, readRun, settledOf } from "./towerrunstore.ts";
 import { type QueuedEvent, readQueue } from "./towerstore.ts";
 
-// What a tower run took, as its tools read it (towers.ts `runToolFor`): the intercom events of the run's queue that the run took, each checked against the broker and Herdr before it binds anything. The header is the sender's own words
+// What a tower run took, as its tools read it (towerruntool.ts `runToolFor`): the intercom events of the run's queue that the run took, each checked against the broker and Herdr before it binds anything. The header is the sender's own words
 // written by the sender's code, so the server reads fields, never text. Kept out of towers.ts, which carries a line budget.
 
 export interface RunEventsDeps { slot: Slot; ws: string; who: RunWho; label: string; read(): Promise<{ sessions: Session[]; ps: Pane[] }>; /** An ally run: the ids of its device's messages it took. */ ally?: () => readonly string[] }

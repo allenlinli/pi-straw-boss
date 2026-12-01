@@ -5,7 +5,7 @@ import { bundle, noLink, noTailscale } from "./gui-fakes.ts";
 import { type Running, until } from "./server-world.ts";
 import { updateRecord } from "../src/server/record.ts";
 import { callControl } from "../src/server/socket.ts";
-import type { Towers } from "../src/server/towers.ts";
+import type { Towers } from "../src/server/towertypes.ts";
 
 // The tower tools in a run and the run-token checks on the control socket (docs/specs/2026-10-26-sb-backend.md, Tower tools in a run, The control socket, B3R-F003; B5): every tool a run calls is a thin
 // client of the server, authenticated by the run token, and the server enforces the run's kind on every request. An ally run (B6 starts them; `mint` stands in for one here) gets almost nothing.

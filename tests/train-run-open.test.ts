@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { callControl } from "../src/server/socket.ts";
-import type { Towers } from "../src/server/towers.ts";
+import type { Towers } from "../src/server/towertypes.ts";
 import { bundle, noLink, noTailscale } from "./gui-fakes.ts";
 import { type Running, until } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";

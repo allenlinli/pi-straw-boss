@@ -968,7 +968,7 @@ test("SLH-F019: an unreadable inbox file is dropped, and the inbox is ordered by
 const withOutsideWorkspace = (r: Rig, id: string, label = id) => {
 	r.net = { ...r.net, workspaces: [...r.net.workspaces, { workspace_id: id, label, tokens: {} }], panes: [...r.net.panes, { pane_id: `px-${id}`, tab_id: `${id}:t0`, workspace_id: id, cwd: join(root, "elsewhere"), agent_status: "idle", tokens: {} }] } as NetView;
 };
-const wakesOf = (r: Rig) => (r.holder as unknown as { wakes: Map<string, unknown> }).wakes;
+const wakesOf = (r: Rig) => (r.holder as unknown as { inbox: { wakes: Map<string, unknown> } }).inbox.wakes;
 
 test("a name that matches a workspace with no pane inside the project is a ghost: no wake, one notice for the project (IWR-F008)", async () => {
 	const [a, b] = [rig("a"), rig("b", { towers: false, unattended: false, runs: true })];

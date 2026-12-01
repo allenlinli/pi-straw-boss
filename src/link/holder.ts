@@ -1,8 +1,8 @@
 import { HolderSend } from "./holdsend.ts";
 import { HolderDialogs } from "./holddialogs.ts";
+import { TowerInbox } from "./holdinbox.ts";
 import type { HolderCore } from "./holdertypes.ts";
 import { Buffer } from "node:buffer";
-import { basename } from "node:path";
 import { allyLabel } from "../boardauto.ts";
 import { cleanText, clean, BOARD, forAllies, purge, readEntries, wireId, type Entry } from "../board.ts";
 import { capDir, readDevice } from "../capacity.ts";
@@ -12,8 +12,7 @@ import { createHoldOps, type HoldOps } from "./holdops.ts";
 import { MAX_BODY_BYTES } from "./wire.ts";
 import { restrictLabel } from "./text.ts";
 import { createHash } from "node:crypto";
-import { isHead, isSub } from "../herdrmodel.ts";
-import { type Level, LEVELS, type Share } from "./config.ts";
+import type { Share } from "./config.ts";
 import { shortId, type DeviceKeys } from "./device.ts";
 import { buildEnvelope, openEnvelope, parseEnvelope, recordTaken, type Header, type ReceiveState } from "./envelope.ts";
 import { RelayError, UnauthorizedError } from "./errors.ts";
@@ -22,11 +21,11 @@ import { TeamAdmin } from "./admin.ts";
 import { Outbox, type QueuedEnvelope } from "./outbox.ts";
 import { Requests } from "./request.ts";
 import { encodeEntry, replayEncoded, type Role, type RosterEntry, type RosterState } from "./roster.ts";
-import { inside, oneTeamEach, resolveDevice, towersFor, type MemberRef, type NetView } from "./routing.ts";
+import { inside, oneTeamEach, resolveDevice, type MemberRef, type NetView } from "./routing.ts";
 import type { Disposition, EnvelopeEvent, LiveEvent, RelayEvent, RosterEvent } from "./sse.ts";
 import { TeamFileError, type InboxItem, type TeamFile, type ThreadRow } from "./store.ts";
 
-import { type HolderOptions, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, type SendRequest, type SendResult, SERVED_TOWER, OPEN_BACKOFF_MS, WAKE_GRACE_MS, WAKE_BACKOFF_MS, WAKE_CAP_MS, WAKES_PER_SENDER, type WakeReason, WAKE_WHY, type WakeState, SERVED_RUN, type Waiting, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, UNITS_FRESH_MS, UNITS_GONE_MS, type LinkView, HEAD_DIFF_MS, DOWN_MS, HELD_MS, REPLY_OFFER_MS, REPLY_HOLD_MS, STUCK_MS, type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyBoard, BOARD_OFFLINE_MS, BOARD_MAX_AGE_MS, BOARD_MIN_MS, BOARD_REFRESH_MS, BOARD_OFF_MS, CAP_REFRESH_MS, HOLD_GONE_MS, HOLD_CAPS_WAIT_MS, LIVE_FRESH_MS, HELLO, PRESENCE_ONLINE_MS, MAX_LISTED_DEVICES, INBOX_MAX_AGE_MS, refusal, b64, type TeamRun } from "./holdertypes.ts";
+import { type HolderOptions, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, type SendRequest, type SendResult, type WakeState, type Waiting, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, UNITS_FRESH_MS, UNITS_GONE_MS, type LinkView, HEAD_DIFF_MS, DOWN_MS, HELD_MS, type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyBoard, BOARD_OFFLINE_MS, BOARD_MAX_AGE_MS, BOARD_MIN_MS, BOARD_REFRESH_MS, BOARD_OFF_MS, CAP_REFRESH_MS, HOLD_GONE_MS, HOLD_CAPS_WAIT_MS, LIVE_FRESH_MS, HELLO, PRESENCE_ONLINE_MS, MAX_LISTED_DEVICES, INBOX_MAX_AGE_MS, refusal, b64, type TeamRun } from "./holdertypes.ts";
 export { type RelayPort, type HolderOptions, type OperateIn, OperateSendError, type UnitStopInput, STOP_MODES, STOP_MAX_AGE_MS, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, type SendRequest, type SendResult, type AlertKind, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, type LinkView, STUCK_MS, type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyCapacity, type AllyBoard, CAPS_FEATURES, CAPS_STALE_MS, capsList, POST_WAIT_MS, refusal } from "./holdertypes.ts";
 // The link holder's work (docs/specs/2026-10-25-straw-link.md, Link holder). Only the session the election names runs this: it reads the device
 // keys, holds the relay stream of each team, and writes the team files; every write is under link/holder.lock. A message the relay delivers is
@@ -36,6 +35,7 @@ export { type RelayPort, type HolderOptions, type OperateIn, OperateSendError, t
 export class LinkHolder {
 	private readonly sender: HolderSend;
 	private readonly dialogs: HolderDialogs;
+	private readonly inbox: TowerInbox;
 	private readonly core: HolderCore;
 	private readonly o: HolderOptions;
 	private readonly now: () => number;
@@ -49,22 +49,6 @@ export class LinkHolder {
 	private told = new Set<string>();
 	/** Teams stopped for good (a roster fork, a removed device, a lost team file), with the team file's stamp at that moment. The mark is also on disk, for the next holder. */
 	private stopped = new Map<string, string>();
-	private offered = new Map<string, { tower: string; at: number; /** When the first offer of this reply went to this main. */ first?: number }>();
-	private draining: Promise<void> | undefined;
-	private again = false;
-	/** Inbox messages no tower has taken yet: no tower open, or offered and not taken. For the GUI's notices. */
-	/** The main whose reply fell back to an ally run, per inbox id: a `taken` of that main that arrives afterwards (it read the item before the rewrite) does not remove the item an ally run is to get. */
-	private replyFellBack = new Map<string, string>();
-	/** Projects a tower is being opened for, and when an open of a project last ended, whether it worked or not (it is not tried again for `OPEN_BACKOFF_MS`: a tower that is slow to show in the net must not be opened again in a loop). */
-	private opening = new Map<string, Promise<void>>();
-	private openEnded = new Map<string, number>();
-	/** The wakes of an attended device, by project and the id of the workspace asked for (`wakeKey`); who started each one in flight. */
-	private wakes = new Map<string, WakeState>();
-	private wakingFor = new Map<string, string>();
-	private waiting = new Map<string, Waiting>();
-	/** C4 (docs/specs/2026-11-21-box-mac-waits.md §4): the inbox messages an ally run took (no longer stuck), and the stuck notices told, once per message and reason. */
-	private deliveredIds = new Set<string>();
-	private stuckTold = new Set<string>();
 	/** What `operateOn` read at the last tick (nothing before the first). */
 	private operateRead: boolean | undefined;
 	/** `tower-reply`s that stopped waiting for the relay (they answered "queued"), by envelope id: what to send instead when the relay refuses the kind. */
@@ -101,13 +85,14 @@ export class LinkHolder {
 		this.requests = new Requests({ admin: this.admin, teams: () => this.admin.teamViews(), now: () => this.now(), attended: o.attended ?? (() => true), home: o.home ?? "", agentDir: o.agentDir ?? "", holds: this.holds });
 		this.core = {
 			o, now: this.now, bornAt: this.bornAt, admin: this.admin, stopped: this.stopped, told: this.told,
-			runs: () => this.runs, device: () => this.device, running: () => this.running, waiting: () => this.waiting,
+			runs: () => this.runs, device: () => this.device, running: () => this.running, waiting: () => this.inbox.waitingFor(),
 			loadTeam: (team) => this.loadTeam(team), tellOnce: (key, text, level) => this.tellOnce(key, text, level),
 			thread: (device, row) => this.thread(device, row), operateListed: () => this.operateListed(),
 			onLateReply: (id, reply) => { this.lateReplies.set(id, reply); }, resolveTeammate: (device) => this.resolveTeammate(device),
 		};
 		this.sender = new HolderSend(this.core);
 		this.dialogs = new HolderDialogs(this.core, this.sender);
+		this.inbox = new TowerInbox(this.core, this.dialogs);
 	}
 
 	get active(): boolean {
@@ -494,12 +479,7 @@ export class LinkHolder {
 		this.o.store.log({ event: "tower-in", kind: "tower", team: run.team, from: header.from, id: item.id, ...(message.awaitsReply !== undefined ? { ask: message.awaitsReply } : {}), ...(message.wait !== undefined ? { wait: message.wait.id.slice(0, 8), state: message.wait.state } : {}) });
 		this.thread(header.from, { dir: "in", at: item.received, id: item.id, kind: "tower", ...(message.awaitsReply !== undefined ? { awaitsReply: message.awaitsReply } : {}), text: message.text });
 	}
-	/** An ally run took the inbox message `id` into its session: one `link.log` line names the run, the sender, the team and the ask, never the text (docs/specs/2026-11-05-link-shared-box.md, Audit). */
-	delivered(id: string, run: string): void {
-		this.deliveredIds.add(id);
-		const item = this.o.store.readInbox(id);
-		if (item) this.o.store.log({ event: "tower-run", run, team: item.team, from: item.from, id, ...(item.awaitsReply !== undefined ? { ask: item.awaitsReply } : {}) });
-	}
+	delivered(id: string, run: string): void { return this.inbox.delivered(id, run); }
 	/** A row of a device's thread, under the lock; a store that cannot write it does not lose the message. */
 	private thread(device: string, row: ThreadRow): void {
 		try {
@@ -581,288 +561,10 @@ export class LinkHolder {
 			this.o.store.log({ event: "operate-roster-hook-failed", team, error: (error as Error)?.name ?? "Error" });
 		}
 	}
-
-	// ---- The inbox and the towers ----------------------------------------------------------------------------------------------------
-
-	/** Offers each waiting message to the tower that may take it; one pass at a time. */
-	drain(): Promise<void> {
-		if (this.draining) {
-			this.again = true;
-			return this.draining;
-		}
-		this.draining = (async () => {
-			do {
-				this.again = false;
-				await this.drainOnce().catch((error: Error) => this.o.store.log({ event: "drain-failed", error: error.message }));
-			} while (this.again && this.running);
-		})().finally(() => (this.draining = undefined));
-		return this.draining;
-	}
-	private async drainOnce(): Promise<void> {
-		const { store } = this.o;
-		if (!this.running) return;
-		await store.withLock(() => void (store.purgeInbox(INBOX_MAX_AGE_MS, this.now()), this.admin.purgeInvites(), this.purgeThreads()));
-		const ids = store.inboxIds();
-		for (const id of this.waiting.keys()) if (!ids.includes(id)) this.waiting.delete(id);
-		const wanted = new Set([...this.waiting.values()].map((w) => w.wakeKey));
-		for (const key of this.wakes.keys()) if (!wanted.has(key) && !this.opening.has(key)) this.wakes.delete(key);
-		// The pi notice for ghost names is told again once no ghost message of the team waits.
-		const ghostTeams = new Set([...this.waiting.values()].filter((w) => w.target === "?").map((w) => w.team));
-		for (const key of [...this.told]) { const m = /^inbox\/(.+)\/ghost$/.exec(key); if (m && !ghostTeams.has(m[1]!)) this.told.delete(key); }
-		if (ids.length === 0) return;
-		const config = this.o.config(), net = await this.o.net(), servedNow = new Set<string>(), runsOn = this.o.runsOn();
-		for (const id of ids) {
-			const item = store.readInbox(id);
-			if (!item) {
-				// A file that cannot be read as a message (damaged by hand or by a full disk) is dropped, not kept for seven days.
-				store.log({ event: "inbox-dropped", id, reason: "damaged" });
-				await store.withLock(() => store.removeInbox(id));
-				continue;
-			}
-			const policy = config.teams.get(item.team), run = this.runs.get(item.team);
-			if (!policy || !run || run.dead) continue;
-			this.waiting.set(id, this.waiting.get(id) ?? { team: item.team, from: item.fromLabel, fromId: item.from, since: item.received, toWorkspace: item.toWorkspace, offered: false });
-			// The sender's membership is checked again at the moment a tower would get the message.
-			let roster: RosterState;
-			try {
-				roster = this.loadTeam(item.team).state;
-			} catch {
-				continue;
-			}
-			if (!roster.members.has(item.from)) {
-				store.log({ event: "inbox-dropped", id, reason: "sender-left", from: item.from });
-				await store.withLock(() => store.removeInbox(id));
-				continue;
-			}
-			const pickedWs = () => towersFor(net, policy.project, item.toWorkspace)[0]?.workspace.workspace_id;
-			if (item.wait && this.o.waits) {
-				// A link wait, or a state of one: the router takes it (docs/specs/2026-11-21-box-mac-waits.md §2.2); no ally run ever gets it. One it holds waits here for the next pass. One no tower here routes goes on below as a tower
-				// message that found no tower (woken, opened, or told to the boss), or to a tower the server does not run, never to an ally run (BMWR-F002).
-				const took = await this.o.waits.take(item, pickedWs()).catch((error: Error) => (store.log({ event: "wait-take-failed", id, error: error.message }), "held" as const));
-				if (took === true) {
-					this.waiting.delete(id);
-					await store.withLock(() => store.removeInbox(id));
-				}
-				if (took !== false) continue;
-			}
-			if (item.reply) {
-				// An answer to an ask a local tower made for a main goes to that main, as peer data. A main that is gone (not live, or no longer its tab's main) hands it to the wait router, which tells another main of the workspace or the
-				// boss's list (C2, docs/specs/2026-11-21-box-mac-waits.md §4); only a build with no router hands it to an ally run, which is told who asked. A live main keeps the offer, again every 30 s, until the ask's 24 hours end.
-				const main = net.sessions.find((s) => s.id === item.reply!.main), mainPane = main && net.panes.find((p) => p.pane_id === main.herdrLocation?.paneId);
-				const live = !!main && mainPane?.tokens?.sb_role === "main", was = this.offered.get(id), first = live && was?.tower === main.id ? (was.first ?? was.at) : this.now();
-				const over = live && !this.o.waits && this.now() - first >= REPLY_OFFER_MS, expired = this.now() - item.received >= REPLY_HOLD_MS;
-				if (!live || over || expired) {
-					const { reply, ...plain } = item, why = !main ? "gone" : !live ? "not-main" : expired ? "expired" : "not-taken";
-					this.offered.delete(id);
-					const routed = this.o.waits?.orphan ? await this.o.waits.orphan(item, reply!.mainName, pickedWs()).catch((error: Error) => (store.log({ event: "wait-take-failed", id, error: error.message }), false)) : false;
-					if (routed === "held") continue;
-					if (routed) {
-						store.log({ event: "reply-routed", id, why });
-						this.waiting.delete(id);
-						await store.withLock(() => store.removeInbox(id));
-						continue;
-					}
-					await store.withLock(() => store.putInbox({ ...plain, askedBy: reply!.mainName }));
-					if (main) this.noteReplyFallback(id, main.id);
-					store.log({ event: "reply-fallback", id, why });
-					this.again = true;
-					continue;
-				}
-				if (was && was.tower === main.id && this.now() - was.at < (this.o.offerAgainMs ?? 30_000)) continue;
-				this.offered.set(id, { tower: main.id, at: this.now(), first });
-				this.waiting.get(id)!.offered = true;
-				await this.o.offer(main, id);
-				continue;
-			}
-			const picks = towersFor(net, policy.project, item.toWorkspace), first = picks[0];
-			if (!first) {
-				// The notice names the workspace the sender asked for when it is a workspace of this computer that a tower could be woken in (not the head, not a sub workspace), else the project: an id of a workspace that is gone is no word for the boss.
-				const byId = !!item.toWorkspace && net.workspaces.some((w) => w.workspace_id === item.toWorkspace);
-				const asked = item.toWorkspace ? net.workspaces.find((w) => !isSub(w) && !isHead(w) && (byId ? w.workspace_id === item.toWorkspace : w.label === item.toWorkspace) && net.panes.some((p) => p.workspace_id === w.workspace_id && p.cwd !== undefined && inside(p.cwd, policy.project))) : undefined;
-				const where = asked ? restrictLabel(asked.label) : undefined, project = basename(policy.project) || policy.project, ghost = !!item.toWorkspace && !asked;
-				const level = config.trust.get(item.from) ?? "reply", mode = this.towerMode(level);
-				if (mode === "open") this.openFor(policy.project, item.from, item.toWorkspace || undefined);
-				const ref = mode === "wake" ? this.wakeFor(policy.project, item.from, asked?.workspace_id, ghost, runsOn, net) : undefined;
-				const target = ghost ? "?" : (asked?.workspace_id ?? "");
-				Object.assign(this.waiting.get(id)!, { offered: false, workspace: where, project, target, wakeKey: ref?.key, local: ref?.local });
-				// On an attended device the wake comes first: the boss hears of the message only when it did not work.
-				const wake = this.wakeOf(this.waiting.get(id)!);
-				if (wake && this.wakeHides(wake, this.now())) continue;
-				const why = wake?.state === "none" ? "; no workspace is open for it on this computer (open the project's workspace and it goes through)" : wake?.state === "off" ? "; tower runs are switched off on this computer, so nothing can wake it (switch them on and it goes through)" : wake?.state === "failed" ? `; waking its tower did not work (${WAKE_WHY[wake.reason ?? "other"]}); it is tried again later` : "";
-				// Messages for names that are no workspace here make one notice, not one each.
-				this.tellOnce(ghost ? `inbox/${item.team}/ghost` : `inbox/${id}`, `Straw Link: a message from ${item.fromLabel} is not delivered yet; it waits for the tower of ${where ? `workspace ${where}` : `project ${project}`}${why}`, "info");
-				continue;
-			}
-			if (SERVED_TOWER.test(first.session.id) || (this.o.runsOn() && SERVED_RUN.test(first.session.name ?? ""))) {
-				// A wait the router did not take with a tower the server runs (one stopping): it waits for the router's next pass, never for an ally run.
-				if (item.wait && this.o.waits) continue;
-				// The sb server stands in for this tower: the message stays in the inbox until an ally run has it, and the server is told one waits (`servedFor`).
-				Object.assign(this.waiting.get(id)!, { offered: false, served: true, identity: first.session.id });
-				servedNow.add(first.session.id);
-				continue;
-			}
-			// An offer is sticky: the tower that has it keeps it while it is still a tower of the project, so a tower that opens nearer the root,
-			// or a changed workspace order, never gives the same message to a second one while the first still holds it.
-			const was = this.offered.get(id), pick = (was && picks.find((p) => p.session.id === was.tower)) || first;
-			if (was && was.tower === pick.session.id && this.now() - was.at < (this.o.offerAgainMs ?? 30_000)) continue;
-			this.offered.set(id, { tower: pick.session.id, at: this.now() });
-			this.waiting.get(id)!.offered = true;
-			await this.o.offer(pick.session, id);
-		}
-		for (const identity of servedNow) {
-			try {
-				this.o.served?.(identity);
-			} catch (error) {
-				store.log({ event: "served-failed", error: String(error) });
-			}
-		}
-		await this.tellStuck();
-	}
-
-	/**
-	 * C4 (b), (c) (docs/specs/2026-11-21-box-mac-waits.md §4; boss decision D6): an unattended box tells the asker of a message that carries an ask and has waited 10 minutes with no run started, or whose tower would not open, why, in a
-	 * `notice` whose `ref` names the ask (a build that takes no ref gets the notice without it). Once per message and reason; it does not close the ask.
-	 */
-	private async tellStuck(refused?: string): Promise<void> {
-		if (this.o.attended?.() ?? true) return;
-		for (const key of [...this.stuckTold]) if (!this.waiting.has(key.split("\n")[0]!)) this.stuckTold.delete(key);
-		for (const id of [...this.deliveredIds]) if (!this.waiting.has(id)) this.deliveredIds.delete(id);
-		for (const [id, w] of this.waiting) {
-			if (this.deliveredIds.has(id) || (!refused && this.now() - w.since < STUCK_MS) || (refused && w.project !== basename(refused))) continue;
-			const item = this.o.store.readInbox(id);
-			if (!item?.awaitsReply || item.reply || item.wait) continue;
-			const reason = refused ? "a tower could not be opened for it here" : w.served ? "it waits for an ally run of the tower here, whose runs are busy, held, or at their limit" : w.offered ? "the tower here was offered it and has not taken it yet" : w.local === "off" ? "tower runs are switched off here" : `no tower here takes messages for project ${w.project ?? "?"} yet`;
-			if (this.stuckTold.has(`${id}\n${reason}`)) continue;
-			this.stuckTold.add(`${id}\n${reason}`);
-			const minutes = Math.max(1, Math.round((this.now() - w.since) / 60_000));
-			await this.sendDialog(item.team, item.from, "notice", { kind: refused ? "inbox-refused" : "inbox-stuck", unit: w.workspace ?? w.project ?? "", text: `Your message has waited ${minutes} min here and no run took it yet: ${reason}.`, ref: item.awaitsReply })
-				.then(() => this.o.store.log({ event: "stuck-notice", id, to: item.from }), (error: Error) => this.o.store.log({ event: "stuck-notice-failed", id, error: error.message }));
-		}
-	}
-
-	/** What a message that found no tower may do: an attended device wakes (a teammate at `reply` or higher, every member the roster holds), an unattended one opens (a `dispatch` sender); with no seam, nothing. */
-	private towerMode(level: string): "wake" | "open" | undefined {
-		if (!this.o.openTower) return undefined;
-		return (this.o.attended?.() ?? true) ? (LEVELS.includes(level as Level) ? "wake" : undefined) : level === "dispatch" ? "open" : undefined;
-	}
-
-	/**
-	 * A message found no tower. On an unattended device a controller at `dispatch` gets one opened for the project (docs/specs/2026-10-26-sb-backend.md, Unattended devices): a workspace of the project, or a new one. One at a time per
-	 * project, and not again for 60 s after one ended; the drain runs again when it is done, and the message then finds the tower the server runs.
-	 */
-	private openFor(project: string, from: string, toWorkspace: string | undefined): void {
-		const { openTower, store } = this.o;
-		if (!openTower || this.opening.has(project)) return;
-		const ended = this.openEnded.get(project);
-		if (ended !== undefined && this.now() - ended < OPEN_BACKOFF_MS) return;
-		store.log({ event: "tower-open", project, from });
-		const attempt = (async () => {
-			try {
-				await openTower(project, toWorkspace, from, "open");
-				store.log({ event: "tower-opened", project });
-			} catch (error) {
-				store.log({ event: "tower-open-failed", project, error: (error as Error).message });
-				await this.tellStuck(project).catch(() => undefined);
-			}
-		})().finally(() => {
-			this.openEnded.set(project, this.now());
-			this.opening.delete(project);
-			if (this.running) void this.drain();
-		});
-		this.opening.set(project, attempt);
-	}
-
-	/** How long after it ended a wake is not tried again. */
-	private wakeBackoff(w: WakeState): number {
-		const cap = w.state === "none" || w.state === "woke" || w.state === "failed" ? WAKE_CAP_MS[w.state] : 0;
-		return Math.min(cap, WAKE_BACKOFF_MS * 2 ** Math.min(w.streak, 16));
-	}
-
-	/** Whether the notice waits for this wake: it is queued or in flight, or it worked less than two minutes ago (counted from the first of the wakes that worked in a row); a tower that has not taken the message by then is the boss's to hear of. */
-	private wakeHides(w: WakeState, now: number): boolean {
-		return w.state === "queued" || w.state === "waking" || (w.state === "woke" && now - w.first < WAKE_GRACE_MS);
-	}
-
-	/** How the wake a message waits on stands: kept under its key, or (for a name that is no workspace here, and for tower runs switched off) read afresh at each drain, as no wake is made. */
-	private wakeOf(w: { wakeKey?: string; local?: "none" | "off" }): WakeState | undefined {
-		return w.local !== undefined ? { at: 0, first: 0, state: w.local, streak: 0 } : w.wakeKey === undefined ? undefined : this.wakes.get(w.wakeKey);
-	}
-
-	/**
-	 * A message found no tower on an attended device. The tower of a workspace this device already has is woken, and nothing else is made: no workspace and no base, only (by `ensure-tower`) the tower's tab in that existing workspace, with no
-	 * focus and nothing typed into another pane (the boss's rulings of 2026-11-07, No tower service for the team's project). A name that is no workspace here, and tower runs switched off, are answered without a call. One wake at a time per
-	 * project and workspace asked for (by id, so no name a sender makes up makes another), at most `WAKES_PER_SENDER` in flight for one sender, and again only after a back-off by outcome (`wakeBackoff`; a `none` also when the workspaces of
-	 * the project changed). Returns the key the wake is kept under for the notice, or the answer that needed none; `undefined` when nothing is woken.
-	 */
-	private wakeFor(project: string, from: string, asked: string | undefined, ghost: boolean, runsOn: boolean, net: NetView): { key?: string; local?: "none" | "off" } {
-		if (!runsOn) return { local: "off" };
-		if (ghost) return { local: "none" };
-		const { openTower, store } = this.o, key = `${project}\n${asked ?? ""}`, now = this.now(), before = this.wakes.get(key), prior = before?.state === "queued" ? undefined : before;
-		if (this.opening.has(key)) return { key };
-		// The workspaces of the project that could take a tower: when they change, a wake that found none has something new to look at.
-		const sig = () => net.workspaces.filter((w) => !isSub(w) && !isHead(w) && (asked === undefined || w.workspace_id === asked) && net.panes.some((p) => p.workspace_id === w.workspace_id && p.cwd !== undefined && inside(p.cwd, project))).map((w) => w.workspace_id).sort().join(",");
-		if (prior && now - prior.at < this.wakeBackoff(prior) && !(prior.state === "none" && prior.sig !== sig())) return { key };
-		if ([...this.wakingFor.values()].filter((f) => f === from).length >= WAKES_PER_SENDER) {
-			if (!before) this.wakes.set(key, { at: now, first: now, state: "queued", streak: 0 });
-			return { key };
-		}
-		// A wake that failed stays on the notice while it is tried again, and one that worked stays as it was (its grace is not restarted); only a first wake shows as in flight. The log has a line when the state changes, not at each try.
-		if (!prior) {
-			store.log({ event: "tower-wake", project, from, ...(asked ? { workspace: asked } : {}) });
-			this.wakes.set(key, { at: now, first: now, state: "waking", streak: 0 });
-		}
-		const settle = (state: "woke" | "failed" | "none", reason?: WakeReason, error?: string) => {
-			const same = prior?.state === state && prior.reason === reason;
-			this.wakes.set(key, { at: this.now(), first: state === "woke" && prior?.state === "woke" ? prior.first : this.now(), state, streak: same ? prior!.streak + 1 : 0, ...(reason ? { reason } : {}), ...(state === "none" ? { sig: sig() } : {}) });
-			if (!same) store.log(state === "woke" ? { event: "tower-woke", project } : state === "none" ? { event: "tower-wake-none", project } : { event: "tower-wake-failed", project, error });
-		};
-		const attempt = (async () => {
-			try {
-				settle((await openTower!(project, asked, from, "wake")) === "no-workspace" ? "none" : "woke");
-			} catch (error) {
-				const code = (error as { code?: unknown }).code;
-				settle("failed", code === "service" || code === "project" ? code : "other", restrictLabel((error as Error).message).slice(0, 200));
-			}
-		})().finally(() => {
-			this.wakingFor.delete(key);
-			this.opening.delete(key);
-			if (this.running) void this.drain();
-		});
-		this.opening.set(key, attempt);
-		this.wakingFor.set(key, from);
-		return { key };
-	}
-
-	/** Threads older than 7 days go, and so does the thread of a device that is no member of any team this computer still has a file for (it left, was removed, or this computer left the team). Under the lock. */
-	private purgeThreads(): void {
-		const { store } = this.o;
-		store.purgeThreads(this.now());
-		const members = new Set<string>();
-		for (const team of store.teamIds()) {
-			try {
-				for (const id of this.loadTeam(team).state.members.keys()) members.add(id);
-			} catch {
-				return; // a team file that cannot be read says nothing about who left
-			}
-		}
-		for (const device of store.threadDevices()) if (!members.has(device)) store.removeThread(device);
-	}
-
-	private noteReplyFallback(id: string, main: string): void {
-		this.replyFellBack.set(id, main);
-		for (const old of this.replyFellBack.keys()) if (this.replyFellBack.size > 200) this.replyFellBack.delete(old); else break;
-	}
-
-	/** The tower that was offered a message has put it into its session: it leaves the inbox. */
-	async taken(id: string, tower: string): Promise<void> {
-		const was = this.offered.get(id);
-		if (was && was.tower !== tower) return;
-		if (!was && this.replyFellBack.get(id) === tower) return;
-		this.replyFellBack.delete(id);
-		this.offered.delete(id);
-		this.waiting.delete(id);
-		await this.o.store.withLock(() => this.o.store.removeInbox(id));
-	}
+	drain(): Promise<void> { return this.inbox.drain(); }
+	private wakeHides(w: WakeState, now: number): boolean { return this.inbox.wakeHides(w, now); }
+	private wakeOf(w: { wakeKey?: string; local?: "none" | "off" }): WakeState | undefined { return this.inbox.wakeOf(w); }
+	taken(id: string, tower: string): Promise<void> { return this.inbox.taken(id, tower); }
 	lastSentTo(workspace: string, device: string): { text: string; at: number } | undefined { return this.sender.lastSentTo(workspace, device); }
 	send(req: SendRequest): Promise<SendResult> { return this.sender.send(req); }
 	private capsOf(run: TeamRun, device: string): string[] { return this.sender.capsOf(run, device); }
@@ -1161,7 +863,7 @@ export class LinkHolder {
 			}
 		}
 		const waits = new Map<string, { kind: "inbox" | "held" | "served"; team: string; items: Waiting[] }>();
-		for (const w of this.waiting.values()) {
+		for (const w of this.inbox.waitingFor().values()) {
 			// A message for a tower the server runs waits for an ally run slot: the boss hears of it after 10 minutes.
 			const wake = this.wakeOf(w);
 			// A wake of an attended device that is queued, in flight, or worked less than two minutes ago, is the answer: no notice until it did not work.

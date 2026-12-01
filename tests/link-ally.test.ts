@@ -253,7 +253,7 @@ test("a device that is no member of any team file loses its thread at the next p
 test("RV8-F003: a taken from the main whose reply fell back is ignored only while no offer to that main is open; a current offer to it is taken", async () => {
 	const { b } = await pair({ served: false });
 	const id = "ab".repeat(16);
-	const holder = b.holder as unknown as { replyFellBack: Map<string, string>; offered: Map<string, { tower: string; at: number }> };
+	const holder = (b.holder as unknown as { inbox: { replyFellBack: Map<string, string>; offered: Map<string, { tower: string; at: number }> } }).inbox;
 	await b.store.withLock(() => b.store.putInbox({ v: 1, id, team: TEAM_HEX, from: alice.id, fromLabel: "alice-mac", fromShort: "alice", seq: 1, sentAt: Date.now(), received: Date.now(), fromWorkspace: "label-a", toWorkspace: "label-b", replyExpected: false, text: "x" }));
 	holder.replyFellBack.set(id, "main-1");
 	await b.holder.taken(id, "main-1");

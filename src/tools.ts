@@ -113,15 +113,18 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				Type.Object({
 					scope: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("remote"), Type.Literal("all")], { description: "Default all." })),
 					device: Type.Optional(Type.String({ description: "One teammate device (short id, id, or label)." })),
+					only: Type.Optional(Type.Literal("waits", { description: "Section waits alone." })),
+					wait: Type.Optional(Type.String({ description: "One link wait, L<n>." })),
 					...(pair ? { thread: Type.Optional(Type.String({ description: "T<n>, or <owner8>/T<n> of another main." })) } : {}), // a tower run has no review threads
 				}),
 				async (params) => {
-					const { scope, device, thread } = params as { scope?: "local" | "remote" | "all"; device?: string; thread?: string };
+					const { scope, device, thread, only, wait } = params as { scope?: "local" | "remote" | "all"; device?: string; thread?: string; only?: "waits"; wait?: string };
 					if (thread !== undefined && pair) return pair.read(thread); // a review thread (bosspair.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2.3)
 					// In a remote turn the towers section is for the senders, so its labels and names are scrubbed.
-					const remote = link.remoteScope(), towers = await status(remote ? { project: remote.project } : undefined);
+					const remote = link.remoteScope(), waitsOnly = only === "waits" || wait !== undefined, towers = waitsOnly && role() !== "member" ? undefined : await status(remote ? { project: remote.project } : undefined);
 					if (role() === "member") return { text: JSON.stringify({ towers }, null, 2), details: { towers } };
-					const result = await readBoard({ dir: join(guiDir, "board"), now: cfg.now(), net: await read(), link, scope: scope ?? "all", workspace: s.at.workspaceId, slotDir: slotOf(cfg.stateDir ?? guiDir, cfg.env).dir, ...(device !== undefined ? { device } : {}), waits: () => link.waitOp({ op: "waits-read", ...(link.remoteScope() ? { teams: link.remoteScope()!.teams } : {}) }).then((a) => a.waits as unknown[], () => undefined) });
+					const result = await readBoard({ dir: join(guiDir, "board"), now: cfg.now(), net: await read(), link, scope: scope ?? "all", workspace: s.at.workspaceId, slotDir: slotOf(cfg.stateDir ?? guiDir, cfg.env).dir, ...(device !== undefined ? { device } : {}), ...(only ? { only } : {}), ...(wait !== undefined ? { wait } : {}), waits: () => link.waitOp({ op: "waits-read", ...(link.remoteScope() ? { teams: link.remoteScope()!.teams } : {}) }).then((a) => a.waits as unknown[], () => undefined) });
+					if (waitsOnly) return { text: JSON.stringify(result, null, 2), details: result };
 					const threads = await pair?.list(), all = { ...result, towers, ...(threads ? { threads } : {}) };
 					return { text: JSON.stringify(all, null, 2), details: all };
 				});

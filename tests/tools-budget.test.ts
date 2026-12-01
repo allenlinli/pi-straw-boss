@@ -49,9 +49,10 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// kept out of the trimmed set as the other new ones are: all 10,154 to 11,089. Review round 4 (measured): boss_topic says when sb refuses and what it does while the topic is provisional (+65): all 11,089 to 11,154.
 	// boss_fork (docs/specs/2026-11-30-boss-fork.md; measured): new, active while the main holds a topic (as boss_topic), 743 characters, kept out of the trimmed set as the other new ones are: all 11,154 to 11,897.
 	// boss_rotate (docs/specs/2026-11-30-boss-rotate.md; measured): new, beside boss_handover for every joined session, 533 characters, kept out of the trimmed set as the other new ones are: all 11,897 to 12,430.
-	assert.ok(trimmed <= 7_631, `the trimmed tools hold ${trimmed} characters`);
+	// B5 board_read's `only` (waits) and `wait` (L<n>) (2026-12-02; measured, +139): trimmed 7,631 to 7,770, all 12,430 to 12,570.
+	assert.ok(trimmed <= 7_770, `the trimmed tools hold ${trimmed} characters`);
 	const all = tools.reduce((n, t) => n + size(t), 0);
-	assert.ok(all <= 12_430, `all of sb's tools hold ${all} characters`);
+	assert.ok(all <= 12_570, `all of sb's tools hold ${all} characters`);
 });
 
 test("the trimmed descriptions keep the sentences that carry a rule: board_set's privacy line, call_tower's three points, boss_wait_ask over ask_user_question", async () => {

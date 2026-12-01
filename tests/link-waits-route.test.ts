@@ -424,7 +424,7 @@ test("D13: a question for the standing main: a wake that says it asks you with n
 	const w = world({ mains: [{ id: "s-gma", name: "GMA" }, { id: "s-work", name: "work-on", standing: true }] });
 	assert.equal(await w.router.take(item({ kind: "question", owner: "GMA", what: "merge !13 before the train?" }), "w15X"), true);
 	assert.deepEqual(w.posts.map((p) => [p.to, p.kind, p.wait]), [[["s-work"], "link_wait", "L1"]], "the standing main, not the main the owner names");
-	assert.match(w.posts[0]!.text, /waydosoft asks you, a standing main of this workspace, a question \(L1\)\. Read it with board_read \(section waits\)/);
+	assert.match(w.posts[0]!.text, /waydosoft asks you, a standing main of this workspace, a question \(L1\)\. Read it with board_read \{only:"waits", wait:"L1"\}/);
 	assert.doesNotMatch(w.posts[0]!.text, /merge|please|!13|train/, "no word of the teammate's (D1)");
 	assert.deepEqual(w.router.view({ workspaces: ["w15X"] }).map((r) => [r.id, r.kind, r.owner, r.text, r.state, r.toldTo]), [["L1", "question", "", SECRET_TEXT, "told", ["work-on"]]]);
 	assert.match(await w.router.act("s-work", "L1", "done", "Yes, merge it; the train waits."), /L1 is done\. Your message leaves this computer as written/);

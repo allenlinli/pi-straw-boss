@@ -143,10 +143,10 @@ for (const scenario of scenarios) {
 			const { notices } = await lookOf(w, { platform: "win32", kill: o.kill as never, alive, ...scenario.ctx }, () => (scenario.ends ? w.spawned.length >= 1 && readRecord(w.slot)?.pid !== 7 : probes >= 12), scenario.silent ? 60_000 : undefined);
 			const record = readRecord(w.slot);
 			if (!scenario.ends) {
-				// R13e-F002: the boss is told once, with the remedy, that the server is held.
-				const held = notices.filter((text) => /left alone and nothing is started beside it/.test(text));
+				// A held server gets one short first notice; the command callers above still give the remedy immediately.
+				const held = notices.filter((text) => /pid 7\); retrying quietly/.test(text));
 				assert.equal(held.length, 1, `told once (${notices.join(" | ")})`);
-				assert.match(held[0]!, /taskkill \/F \/PID 7\b/);
+				assert.ok(!notices.some(text => text.includes("taskkill")));
 			}
 			if (scenario.ends) {
 				assert.deepEqual(o.killed, [[7, "SIGTERM"]]);
@@ -168,7 +168,7 @@ test("R13e-F002: a held server is told once, again after the hold cleared", asyn
 	try {
 		const o = await older(w, { version: "0.44.0" }, true);
 		let up = true, down = 0;
-		const told = (notices: string[]) => notices.filter((text) => /left alone and nothing is started beside it/.test(text)).length;
+		const told = (notices: string[]) => notices.filter((text) => /pid 7\); retrying quietly/.test(text)).length;
 		const base = { platform: "win32" as const, kill: o.kill as never, startOf: (pid: number) => (pid === 7 ? ISO : undefined), startedLater: async () => ISO, sleep: async () => {}, alive: (pid: number) => (pid === 7 ? (up || down++, up) : w.live.has(pid)) };
 		const world = new World();
 		const { slot: _slot, version: _version, by: _by, env: _env, cli: _cli, now: _now, log: _log, ...rest } = w.ctx({ version: "0.44.0" });

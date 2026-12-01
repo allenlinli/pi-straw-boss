@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { paneWarnings } from "./pane-warnings.ts";
 import type { startDashboard } from "./dashboard.ts";
 import type { MainKind } from "./duty.ts";
 import type { StartRead } from "./handover.ts";
@@ -79,6 +80,7 @@ export interface State {
 	openedBy: string | undefined; restoredOpener: string | undefined; // the latter: what a restored main had (roles.ts), held until the promotion or the owner's late confirmation consumes it
 	kids: Set<string>;
 	// The pi session.
+	warnings?: ReturnType<typeof paneWarnings>;
 	ui: ExtensionContext["ui"] | undefined;
 	hasUI: boolean;
 	saved: Saved;

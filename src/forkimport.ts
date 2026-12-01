@@ -71,7 +71,7 @@ export function registerForkImport(kit: Kit, d: { callTower: Reach["callTower"] 
 			await d.callTower(forkMilestone(f, f.imported.ids), undefined, false, "milestone", { fork: f.id });
 			advanceFork(dir, f.id, "imported", { imported: { ...f.imported, told: cfg.now() } });
 		} catch (error) {
-			tell(`Straw Boss: the tower was not told of fork ${short(f.id)}'s import (${(error as Error).message}); sb tells it at the next turn`, "warning");
+			if (!s.warnings?.background(error)) tell(`Straw Boss: the tower was not told of fork ${short(f.id)}'s import (${(error as Error).message}); sb tells it at the next turn`, "warning");
 		}
 	};
 	pi.on("tool_result", async (event, ctx) => {

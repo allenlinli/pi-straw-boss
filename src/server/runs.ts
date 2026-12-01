@@ -1,151 +1,45 @@
-import { RUNS_SHOWN,type Timers,type ConversationStatus,type LocalRunRow,type ServiceState,type Notice,type ServiceStatus,type AllyItem,type ThreadRow,type ServiceRef,type Active,type Svc,type RunsOptions,type ClaimRequest,type Peer,type ClaimReply } from "./runtypes.ts";
+import { RUNS_SHOWN,type ConversationStatus,type LocalRunRow,type ServiceState,type ServiceStatus,type AllyItem,type ServiceRef,type Active,type Svc,type RunsOptions,type ClaimRequest,type Peer,type ClaimReply } from "./runtypes.ts";
 import { iso,phrase } from "./phrase.ts";
 import type { Requester } from "../autostate.ts";
 import { randomBytes } from "node:crypto";
-import { lstatSync,realpathSync } from "node:fs";
-import { basename,resolve,sep } from "node:path";
+import { basename } from "node:path";
 import { fieldsOf } from "../header.ts";
-import { panes,report,result,startPi,StartUnproven } from "../herdr.ts";
+import { panes,report,result,StartUnproven } from "../herdr.ts";
 import { allyKids,clearOrder } from "../order.ts";
-import { alive as pidAlive } from "../remote.ts";
-import { startOf as processStartOf,startedLater as processStartedLater } from "../startof.ts";
-import { assertSettingsSafe } from "../trust/settings.ts";
 import { waitPastTrust } from "../trust/wait.ts";
 import type { TowerView } from "../net.ts";
 import { type BossPointer,type ConversationInfo,readPointer,resumable,sessionsRoot,underRoot,writePointer } from "./bossconv.ts";
 import { herdrCode } from "./herdrcode.ts";
-import { createAllyLedger,lower,readDelivery } from "./allyledger.ts";
-import { createRunProcs } from "./runprocs.ts";
 import { deliveryId } from "./towerseen.ts";
 import { allyPaneGate,proofGate } from "./typegate.ts";
 import { nestedShells,programName,programProcs } from "./standing.ts";
 import { retryGate,runEndGate,tableGate } from "./typegate.ts";
-import { readProcs } from "./lineage.ts";
 import { noteEvent } from "./headasks.ts";
-import type { Slot } from "./record.ts";
 import { addNote,clearTimer,listRuns,pruneRuns,readNotes,readTimer,type Outcome,type RunRecord,settledOf,withCovers,writeRun,writeTimer } from "./towerrunstore.ts";
-import { addTold,appendEvent,dropParked,HEAD_KEY,parkEvent,type QueuedEvent,readQueue,readTold,removeEvent,unparkEvent,updateEvent } from "./towerstore.ts";
+import { addTold,dropParked,HEAD_KEY,parkEvent,type QueuedEvent,readQueue,readTold,removeEvent,unparkEvent,updateEvent } from "./towerstore.ts";
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
 import { WATCH_KEY } from "./autowatch.ts";
 import { HEAD_RUN_TOOLS,LOCAL_RUN_TOOLS } from "../runallow.ts";
 import { appendChapter,headResume,recapOf } from "./headchapters.ts";
 import type { RunWho } from "./rungate.ts";
-import { checkLoadAgain,type CrashRetry,DEFAULT_RETRY_LOAD,nextHold,readRecovery,saveRecovery,retryText,systemLoadPerCore } from "./crashretry.ts";
-import { type Backoff,backoffText,infraCause,nextBackoff } from "./runinfra.ts";
+import { checkLoadAgain,nextHold,readRecovery,retryText } from "./crashretry.ts";
+import { infraCause,nextBackoff } from "./runinfra.ts";
 import { underLoad } from "./load.ts";
 import { DIALOG_MS } from "./runkids.ts";
 import type { ChildExit } from "./runchild.ts";
 import { BOOK_KEY } from "./logbook.ts";
+import { createRunCore,LOOP_MAX,NAMED_MAX,ALLY_BATCH,PROMPT_WAKE_MS,onDisk,mayAppear } from "./runcore.ts";
 export { RUNS_SHOWN, type Timers, type ConversationStatus, type LocalRunRow, type ServiceState, type Notice, type ServiceStatus, type AllyItem, type ThreadRow, type AllyPort, type ServiceRef, type RunSignal, type RunsOptions, type ClaimRequest, type Peer, type ClaimReply } from "./runtypes.ts";
 
 // The runs of the tower service (docs/specs/2026-10-26-sb-backend.md, The wake protocol, Crash and timeout, Queueing and concurrency). An event wakes a run: a new pi started in the tower tab's standing pane
 // with `--sb-run <run id>`. The run claims itself over the control socket (a run token, kept in memory only), gets the brief, takes its events one at a time when it is idle, and ends with `tower_done`
 // and a handoff note. The server watches it: too long, idle without a note, crashed, or gone with a Herdr restart. One local run per workspace; at most `towerRuns.max` runs on the machine.
 // This file holds no pi dependency: it runs in the server's bundle.
-
-export const TIMERS: Timers = { wake: 1000, hold: 30_000, claim: 60_000, watch: 2000, idleSteer: 60_000, idleEnd: 300_000, steerAt: 18 * 60_000, quitAt: RUN_CAP_MINUTES * 60_000, quitGrace: 10_000, signal: 5000, lost: 30_000, refuse: 60_000, loop: 600_000, restored: 120_000, stopGrace: 1500, bossAway: 10 * 60_000, bossMax: 4 * 3_600_000, answer: 10_000, answerMax: 5 * 60_000, callGrace: 120_000, backoff: 30_000 };
-/**
- * Windows ends nothing by force if it can help it: a pi ended with TerminateProcess leaves its pane's console in a mode where the next `agent start` there types a mangled command and times out (VM pass B6,
- * x6a-x6i; 0 of 5 starts failed after a graceful /quit, 5 of 5 after a kill). So the quit command, and Escape and /quit after it, get a longer wait before any signal, and a stopping server waits longer for its runs.
- */
-export const runTimersFor = (platform: NodeJS.Platform = process.platform): Timers => (platform === "win32" ? { ...TIMERS, quitGrace: 30_000, signal: 20_000, stopGrace: 8000 } : TIMERS);
-/** The most a stopping server spends on its runs after the quit: the grace, and then a process table read and the signal (elsewhere than Windows; Windows signals nothing). The server's exit waits this long beyond its usual leave time. */
-export const runsStopMs = (platform: NodeJS.Platform = process.platform) => runTimersFor(platform).stopGrace + (platform === "win32" ? 1000 : 6000);
-const LOOP_MAX = 3;
-/** How many programs a "pane is busy" notice names; the rest is counted. */
-const NAMED_MAX = 3;
-/** The most messages an ally run is given at its start; the rest wait for the next run. */
-const ALLY_BATCH = 5;
-/** How long after the boss wrote at the tower prompt the run it woke still counts as the one they are in (a run waits for a free slot, a settings check, and its claim). */
-const PROMPT_WAKE_MS = 5 * 60_000;
-
-/** Whether anything is at `file` yet (pi writes a new session's file at its first assistant message). */
-const onDisk = (file: string) => {
-	try {
-		lstatSync(file);
-		return true;
-	} catch {
-		return false;
-	}
-};
-/** Whether a session file that is not on disk yet could still qualify as the boss session: a `.jsonl` named under the sessions folder (a path that cannot is refused when it is reported). */
-const mayAppear = (file: string, root: string) => {
-	if (!file.endsWith(".jsonl")) return false;
-	const abs = resolve(file), bases = [resolve(root)];
-	try { bases.push(realpathSync(root)); } catch { /* no folder yet: only its own name counts */ }
-	return bases.some((b) => abs.startsWith(b + sep));
-};
-
-const PRIORITY: Record<string, number> = { boss: 0, notice: 1, timer: 1, intercom: 1 };
-
+export { TIMERS, runTimersFor, runsStopMs } from "./runcore.ts";
 
 export function createRuns(o: RunsOptions) {
-	const platform = o.platform ?? process.platform, win = platform === "win32";
-	const t: Timers = { ...runTimersFor(platform), ...o.timers };
-	const { slot, log, now } = o;
-	const alive = o.alive ?? pidAlive, startOf = o.startOf ?? processStartOf, kill = o.kill ?? ((pid, signal) => void process.kill(pid, signal));
-	const start = o.startPi ?? startPi, settings = o.settings ?? ((dirs: string[]) => assertSettingsSafe(dirs)), append = o.append ?? appendEvent;
-	const startedLater = o.startedLater ?? (o.startOf ? (pid: number) => Promise.resolve(startOf(pid)) : processStartedLater);
-	const procs = o.procs ?? readProcs();
-	const newId = o.newId ?? (() => randomBytes(8).toString("hex"));
-	const load = o.loadPerCore ?? systemLoadPerCore, loadLimit = () => o.retryLoadLimit?.() ?? DEFAULT_RETRY_LOAD;
-	const services = new Map<string, Svc>(), byToken = new Map<string, Active>(), byRun = new Map<string, Active>(), blocked = new Set<Svc>();
-	/** The `forward` confirms an ally run waits for: dialog id → run id, and for a headless run the call it is for (the Allow the device's yes gives, allows.ts `noteRun`). */
-	const confirms = new Map<string, string>(), confirmCalls = new Map<string, { toolCallId: string; tool: string; args: unknown }>();
-	let slots = 0, pendingTakeovers = 0, herdrLostAt: number | undefined, watcher: ReturnType<typeof setInterval> | undefined, stopped = false;
-	/** Runs that ended with tool calls under way, by id, until those calls answer: what they settle is still kept on the run's record (`acted`). */
-	const heldRuns = new Map<string, Active>();
-	/** Panes that held a live run when Herdr went away, with when a resumed pi there stops being the old run. */
-	const restored = new Map<string, number>();
-	const error = (code: string, text: string) => log.line("error", { code, text: phrase(text, 300) });
-	/** Herdr's code and the start of its stderr first, then the message (which repeats the command line): the 300-char cap cuts the command, not what Herdr said. */
-	const startFailure = (cause: unknown) => {
-		const code = herdrCode(cause), said = (cause as { stderr?: unknown }).stderr, message = (cause as Error).message;
-		return typeof said === "string" && said ? `herdr ${code ?? "error"}: ${said.slice(0, 120)} | ${message}` : message;
-	};
-	/** The head tower's service (kind `head`): its runs resume one conversation in chapters and have the head's tools (docs/specs/2026-11-04-head-tower.md, Runs). */
-	const isHeadSvc = (svc: Svc) => svc.ref.record().kind === "head";
-	/** Whether a run of that id is held and has not ended. */
-	const liveRun = (id: string) => Boolean(byRun.get(id) && !byRun.get(id)!.ended);
-	const headRun = (a: Active) => a.rec.kind === "local" && isHeadSvc(a.svc);
-	/** The boss was in the run at some time (a conversation, a hand run, their words or their wake): what it took was told to them there. A server restart forgets a presence its record does not keep. */
-	const bossWasIn = (a: Active) => a.bossSince !== undefined || a.rec.conversation !== undefined || a.rec.bossIn !== undefined || a.rec.hand === true;
-	/** Runs start headless now (`towerRuns.headless`); a run keeps the way it started. */
-	const headlessOn = () => Boolean(o.kids?.on());
-
-	// --- events -----------------------------------------------------------------------------------------------------------------------------------------------------
-
-	/** Events waiting for a run: not taken, not offered, not stale (`drop`), a timer only when due; the boss first, then in the order the server received them. */
-	const waitingOf = (svc: Svc, offered: ReadonlySet<string> = new Set()): QueuedEvent[] =>
-		readQueue(slot, svc.ref.workspace).filter((e) => !e.taken && !e.drop && !offered.has(e.id)).sort((a, b) => (PRIORITY[a.kind] ?? 1) - (PRIORITY[b.kind] ?? 1) || a.seq - b.seq);
-	const recoveryOf = (svc: Svc, value?: CrashRetry) => { saveRecovery(slot, svc.ref.workspace, value); svc.recovery = value; };
-	const reportHealth = (svc: Svc, run: string, state: "held" | "recovered") => {
-		if (Boolean(svc.holdReported) === (state === "held")) return;
-		svc.holdReported = state === "held";
-		void o.towerHealth?.(svc.ref.workspace, run, state).catch(cause => error("tower-health", String(cause)));
-	};
-	const releaseRecovery = (svc: Svc) => { if (svc.recovery?.due !== undefined) recoveryOf(svc, { delay: svc.recovery.delay }); };
-	const noticeOf = (svc: Svc, n: Omit<Notice, "at">) => {
-		const hold = svc.state === "held" && n.id !== "loop" ? svc.notices.find(x => x.id === "loop") : undefined;
-		const rest = svc.notices.filter(x => x !== hold && x.id !== n.id);
-		svc.notices = [...(hold ? [hold] : []), ...rest.slice(hold ? -8 : -9), { ...n, at: now() }];
-	};
-	/** The backoff a run's end reads and sets (runinfra.ts): the local tower's, or its teammate device's; only a run of the same scope moves it. The scope is its notice's id. */
-	const scopeOf = (a: Active) => (a.rec.kind === "ally" ? `backoff-${a.rec.device ?? "?"}` : "backoff");
-	const backoffOf = (svc: Svc, scope: string) => (scope === "backoff" ? svc.backoff : svc.allyBackoffs.get(scope));
-	const setBackoff = (svc: Svc, scope: string, b?: Backoff) => {
-		if (scope === "backoff") svc.backoff = b;
-		else if (b) svc.allyBackoffs.set(scope, b);
-		else svc.allyBackoffs.delete(scope);
-		svc.notices = svc.notices.filter((n) => n.id !== scope);
-		if (b) noticeOf(svc, { id: scope, level: "warning", kind: "start", text: backoffText(b), retryAt: b.until, cause: b.cause, n: b.n });
-	};
-	/** A new boss message or a Retry ends the local tower's wait: the failures in a row still count, and the notice that named the wait's end goes (re-review F007). */
-	const liftBackoff = (svc: Svc) => {
-		if (!svc.backoff) return;
-		svc.backoff = { ...svc.backoff, until: 0 };
-		svc.notices = svc.notices.filter((n) => n.id !== "backoff");
-	};
+	const c = createRunCore(o);
+	const { isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, win, scanBelow, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, alive, startOf, byToken, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, withoutTaken, lowered, liveById, standingOf, services, threadOf, releaseRecovery, restored, pidsOf, wrapperOf, of, unknown, allyEvents, append, confirmCalls, liftBackoff, liveRun } = c;
 
 	// --- wake -------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -168,7 +62,7 @@ export function createRuns(o: RunsOptions) {
 	 */
 	const poke = (svc: Svc) => {
 		pokeAlly(svc);
-		if (stopped || svc.run || svc.state === "held" || !o.enabled()) return;
+		if (c.n.stopped || svc.run || svc.state === "held" || !c.o.enabled()) return;
 		if (svc.refusedAt !== undefined && now() - svc.refusedAt < t.refuse) return;
 		const waiting = waitingOf(svc);
 		// A queue that holds only parked notices wakes nothing: the next run woken by any other event takes them.
@@ -189,11 +83,11 @@ export function createRuns(o: RunsOptions) {
 		for (const svc of [...blocked]) (blocked.delete(svc), poke(svc));
 	};
 	const begin = async (svc: Svc) => {
-		if (stopped || svc.run || svc.state !== "standing" || !o.enabled() || !waitingOf(svc).some((e) => !e.quiet)) return;
+		if (c.n.stopped || svc.run || svc.state !== "standing" || !c.o.enabled() || !waitingOf(svc).some((e) => !e.quiet)) return;
 		if (!svc.ref.live()) return; // the identity registers first: runs reply under it. The service pokes again when it is live.
 		if (!svc.ref.record().pane && (!headlessOn() || svc.ref.viewer?.())) return void svc.ref.seat?.("run"); // its pane (a headless viewer) closed between runs: made first
-		if (slots >= o.max()) return void blocked.add(svc);
-		slots++;
+		if (c.n.slots >= c.o.max()) return void blocked.add(svc);
+		c.n.slots++;
 		svc.state = "waking";
 		svc.paneBusy = undefined;
 		svc.paneUnproven = undefined;
@@ -206,13 +100,13 @@ export function createRuns(o: RunsOptions) {
 			await settings([await svc.ref.cwd()]);
 		} catch (cause) {
 			if (active.ended) return;
-			slots--;
+			c.n.slots--;
 			release();
 			svc.run = undefined;
 			svc.state = "standing";
 			svc.refusedAt = now();
 			noticeOf(svc, { id: "settings", level: "error", kind: "settings", text: `A run could not start: ${(cause as Error).message}` });
-			o.signal?.({ kind: "refused", workspace: svc.ref.workspace, label: svc.ref.record().label, ally: false, text: `A run could not start: ${(cause as Error).message}` });
+			c.o.signal?.({ kind: "refused", workspace: svc.ref.workspace, label: svc.ref.record().label, ally: false, text: `A run could not start: ${(cause as Error).message}` });
 			log.line("run-refused", { workspace: svc.ref.workspace, why: "settings" });
 			return;
 		}
@@ -223,7 +117,7 @@ export function createRuns(o: RunsOptions) {
 		// A refused wake is made again when the seat is proven (the look pokes) or at the service's next refresh.
 		if (!headlessOn() && !(await svc.ref.proven())) {
 			if (active.ended) return;
-			slots--;
+			c.n.slots--;
 			release();
 			svc.run = undefined;
 			svc.state = "standing";
@@ -250,7 +144,7 @@ export function createRuns(o: RunsOptions) {
 	const conversationOf = async (svc: Svc): Promise<{ info: ConversationInfo; file?: string }> => {
 		const ws = svc.ref.workspace, pointer = readPointer(slot, ws);
 		const live = await svc.ref.liveSessions?.().catch(() => [] as string[]) ?? [];
-		const got = resumable(pointer, { now: now(), root: o.sessions ?? sessionsRoot(), live, ...(win || process.getuid === undefined ? {} : { uid: process.getuid() }) });
+		const got = resumable(pointer, { now: now(), root: c.o.sessions ?? sessionsRoot(), live, ...(win || process.getuid === undefined ? {} : { uid: process.getuid() }) });
 		const base = pointer ? { from: pointer.startedAt, after: pointer.lastAt } : {};
 		return got.ok ? { file: got.file, info: { resumed: true, ...base, turns: pointer!.turns } } : { info: { resumed: false, ...(pointer ? { after: pointer.lastAt } : {}), turns: 0, why: got.why } };
 	};
@@ -261,7 +155,7 @@ export function createRuns(o: RunsOptions) {
 	const headConversationOf = async (svc: Svc, boss: boolean, rec: RunRecord): Promise<{ info?: ConversationInfo; file?: string }> => {
 		const ws = svc.ref.workspace, pointer = readPointer(slot, ws);
 		const live = await svc.ref.liveSessions?.().catch(() => [] as string[]) ?? [];
-		const got = headResume(slot, pointer, { now: now(), root: o.sessions ?? sessionsRoot(), live, ...(win || process.getuid === undefined ? {} : { uid: process.getuid() }) });
+		const got = headResume(slot, pointer, { now: now(), root: c.o.sessions ?? sessionsRoot(), live, ...(win || process.getuid === undefined ? {} : { uid: process.getuid() }) });
 		const base = pointer ? { from: pointer.startedAt, after: pointer.lastAt } : {};
 		rec.chapter = got.resumed ? { n: got.n, since: pointer!.startedAt, turns: pointer!.turns, resumed: true } : { n: got.n, since: iso(now()), turns: 0, resumed: false, why: got.why, ...(pointer ? { recap: await recapOf(pointer.file) } : {}) };
 		const info: ConversationInfo = got.resumed ? { resumed: true, ...base, turns: pointer!.turns } : { resumed: false, ...(pointer ? { after: pointer.lastAt } : {}), turns: 0, why: got.why };
@@ -281,7 +175,7 @@ export function createRuns(o: RunsOptions) {
 		// The pane is not marked fresh before the read: the unstarted run left it unmarked, the look's proof sets no mark (RV13-F002), and a give-back here would clear what is known of a prompt that polls (RV14-F001).
 		try {
 			const scan = await scanBelow(svc.ref.record().pane, newId()).catch(() => undefined), found = scan?.programs;
-			if (stopped || retryGate({ win, run: Boolean(svc.run), queued: waitingOf(svc).length > 0, wasBusy: false }) !== "prove") return; // a run is about to take the pane: its start decides (the gate's rule, asked again after the read)
+			if (c.n.stopped || retryGate({ win, run: Boolean(svc.run), queued: waitingOf(svc).length > 0, wasBusy: false }) !== "prove") return; // a run is about to take the pane: its start decides (the gate's rule, asked again after the read)
 			const proof = tableGate(found, scan?.prompt === true);
 			if (proof === "unreadable") {
 				svc.paneUnproven = "unreadable";
@@ -318,14 +212,14 @@ export function createRuns(o: RunsOptions) {
 					return void (await finish(active, "herdr-restart", "the standing pane is no longer proven to be the tower's"));
 				}
 				// A local run (the boss conversation included, whose resumed session may still have had a shell) names its tools: the tower tools and read-only files, no shell or edit (runallow.ts). An ally run keeps its sender's gate.
-				await start(o.run, o.sleep, rec.agent, rec.pane, [...runArgs(active, name), ...extra], () => (rec.kind === "ally" ? allyPaneHeld(active) : svc.ref.proven()));
+				await start(c.o.run, c.o.sleep, rec.agent, rec.pane, [...runArgs(active, name), ...extra], () => (rec.kind === "ally" ? allyPaneHeld(active) : svc.ref.proven()));
 				started = true;
 				const found = await procOf(rec.pane, id);
 				if (!found) throw new Error("pi's process was not found in the pane");
 				// A claim is held until the record has pi's own PID: Herdr may list the wrapper that started it.
 				Object.assign(rec, await resolve(found, id));
 				writeRun(slot, rec);
-				const claimed = await waitPastTrust(o.sleep, () => active.token || active.ended, t.claim, 200, o.trustDir ? { dir: o.trustDir, pane: rec.pane } : undefined);
+				const claimed = await waitPastTrust(c.o.sleep, () => active.token || active.ended, t.claim, 200, c.o.trustDir ? { dir: c.o.trustDir, pane: rec.pane } : undefined);
 				if (!claimed) throw new Error(`pi did not claim the run within ${t.claim / 1000} s`);
 				return;
 			} catch (cause) {
@@ -388,13 +282,13 @@ export function createRuns(o: RunsOptions) {
 
 	/** What a run's pi is started with: its name, the run id, a local run's tools (the tower tools and read-only files, no shell or edit; runallow.ts; an ally run keeps its sender's gate), and the model. */
 	const runArgs = (active: Active, name: string) => {
-		const head = isHeadSvc(active.svc), model = head && o.headModel ? o.headModel() : o.model();
+		const head = isHeadSvc(active.svc), model = head && c.o.headModel ? c.o.headModel() : c.o.model();
 		return ["--name", name, "--sb-run", active.rec.id, ...(active.rec.kind === "local" ? ["--tools", (head ? HEAD_RUN_TOOLS : LOCAL_RUN_TOOLS).join(",")] : []), ...(model ? ["--model", model] : [])];
 	};
 	/** Starts a headless run's pi as the server's child (runkids.ts) and waits for its claim; a start that fails ends the run as crashed. Nothing here touches a pane. */
 	const claimUntil = (a: Active) => now() + (a.claimMs ?? t.claim) - (a.claimWaited ?? 0) - Math.min(5000, Math.ceil(t.claim / 10));
 	const launchKid = async (active: Active, args: string[]) => {
-		const { rec, svc } = active, kids = o.kids!, claimMs = (active.claimMs = underLoad(t.claim, load()));
+		const { rec, svc } = active, kids = c.o.kids!, claimMs = (active.claimMs = underLoad(t.claim, load()));
 		active.headless = true;
 		rec.headless = true;
 		try {
@@ -404,7 +298,7 @@ export function createRuns(o: RunsOptions) {
 			// The claim window does not count while the run's pi waits on a dialog before its claim (pi's project-trust question, runtrust.ts): the boss has its minute to answer.
 			active.claimWaited = 0;
 			while (!active.token && !active.ended && active.claimWaited <= claimMs) {
-				await o.sleep(200);
+				await c.o.sleep(200);
 				if (!kids.dialogs().some((d) => d.run === rec.id)) active.claimWaited += 200;
 			}
 			const claimed = active.token || active.ended;
@@ -427,7 +321,7 @@ export function createRuns(o: RunsOptions) {
 
 	/** A message a teammate's device sent waits for an ally run: one run per device, started in a pane split off the tower's tab, with the messages that wait when it starts (5 at most, oldest first). */
 	const pokeAlly = (svc: Svc) => {
-		if (stopped || !o.ally || !o.enabled() || (svc.allyWake && svc.allyWakeAt! <= now() + t.wake)) return;
+		if (c.n.stopped || !c.o.ally || !c.o.enabled() || (svc.allyWake && svc.allyWakeAt! <= now() + t.wake)) return;
 		const waiting = devicesWaiting(svc);
 		if (!waiting.length) return;
 		// A device whose runs failed outside their work waits out its own backoff (runinfra.ts): the local tower's and the other devices' do not hold it. The one wake of the devices is set for the
@@ -462,17 +356,17 @@ export function createRuns(o: RunsOptions) {
 				later = true;
 				continue;
 			}
-			if (stopped || !o.enabled() || svc.refusedAt !== undefined && now() - svc.refusedAt < t.refuse) return;
+			if (c.n.stopped || !c.o.enabled() || svc.refusedAt !== undefined && now() - svc.refusedAt < t.refuse) return;
 			if (!svc.ref.live()) return; // the identity registers first; the service pokes again when it is live
 			if (!svc.ref.record().pane && (!headlessOn() || svc.ref.viewer?.())) return void svc.ref.seat?.("ally"); // the ally pane is split off the standing pane (or the headless viewer comes back), which is made first
-			if (slots >= o.max()) return void blocked.add(svc);
+			if (c.n.slots >= c.o.max()) return void blocked.add(svc);
 			await beginAlly(svc, device, items).catch((cause: Error) => error("ally-begin", cause.message));
 		}
 		if (later) pokeAlly(svc);
 	};
 	const beginAlly = async (svc: Svc, device: string, waiting: AllyItem[]) => {
 		const identity = svc.ref.record().id, first = waiting[0]!;
-		const standing = o.ally!.standing(device, first.team);
+		const standing = c.o.ally!.standing(device, first.team);
 		if (!standing) {
 			// The sender left the roster (or the team): its messages are dropped, as a tower of the previous build drops them.
 			for (const item of waiting) await handBack(svc, item.id, true).catch(() => {});
@@ -482,7 +376,7 @@ export function createRuns(o: RunsOptions) {
 		// A stale snapshot of `beginAllies` may name a device whose run another pass has just begun, or one held since (RVAE-F001).
 		if (svc.allies.has(device) || heldDevice(svc, device)) return;
 		const items = waiting.slice(0, ALLY_BATCH), id = newId(), woken = now();
-		slots++;
+		c.n.slots++;
 		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "ally", device, deviceLabel: first.label, deviceShort: first.short, team: first.team, teamName: first.teamName, level: standing.level, pane: "", agent: agentName(slot, svc.ref.workspace, id, "ally"), startedAt: iso(woken), events: [], acted: [], admitted: items.map((x) => x.id) };
 		const active: Active = { rec, svc, commands: [], lastPoll: woken, started: woken, digestKeys: [], offered: new Map(), reached: 0 };
 		svc.allies.set(device, active);
@@ -490,12 +384,12 @@ export function createRuns(o: RunsOptions) {
 			await settings([await svc.ref.cwd()]);
 		} catch (cause) {
 			if (active.ended) return;
-			slots--;
+			c.n.slots--;
 			svc.allies.delete(device);
 			release();
 			svc.refusedAt = now();
 			noticeOf(svc, { id: "settings", level: "error", kind: "settings", text: `A run could not start: ${(cause as Error).message}` });
-			o.signal?.({ kind: "refused", workspace: svc.ref.workspace, label: svc.ref.record().label, ally: true, text: `A run could not start: ${(cause as Error).message}`, device, team: first.team });
+			c.o.signal?.({ kind: "refused", workspace: svc.ref.workspace, label: svc.ref.record().label, ally: true, text: `A run could not start: ${(cause as Error).message}`, device, team: first.team });
 			log.line("run-refused", { workspace: svc.ref.workspace, why: "settings", kind: "ally" });
 			return;
 		}
@@ -505,7 +399,7 @@ export function createRuns(o: RunsOptions) {
 		// The ally pane is split off the standing pane: not while the seat is unproven (the tab may be a stranger's). A headless ally run has no pane.
 		if (!headlessOn() && !(await svc.ref.proven())) {
 			if (active.ended) return;
-			slots--;
+			c.n.slots--;
 			svc.allies.delete(device);
 			release();
 			log.line("run-refused", { workspace: svc.ref.workspace, why: "seat", kind: "ally" });
@@ -516,7 +410,7 @@ export function createRuns(o: RunsOptions) {
 		const left = new Set(ledger.listed(identity).filter((x) => !kept(svc, x)));
 		rec.admitted = items.filter((x) => left.has(x.id)).map((x) => x.id);
 		if (!rec.admitted.length) {
-			slots--;
+			c.n.slots--;
 			svc.allies.delete(device);
 			release();
 			log.line("ally-gone", { workspace: svc.ref.workspace, device, run: id, n: items.length });
@@ -524,10 +418,10 @@ export function createRuns(o: RunsOptions) {
 		}
 		if (!headlessOn()) try {
 			const lead = svc.ref.record().pane, dir = await svc.ref.cwd();
-			const made = await result(o.run, ["pane", "split", lead, "--direction", "right", "--cwd", dir, "--no-focus"]);
+			const made = await result(c.o.run, ["pane", "split", lead, "--direction", "right", "--cwd", dir, "--no-focus"]);
 			rec.pane = made.pane.pane_id as string;
 			// A listing that fails is read again: a run whose terminal is not known stays without a terminal, and where Herdr lists terminal ids `proofGate` then says `bind`: the pane is neither marked nor closed.
-			for (let read = 0; read < 3 && active.terminal === undefined; read++) active.terminal = (await panes(o.run, svc.ref.workspace).catch(() => [])).find((p) => p.pane_id === rec.pane)?.terminal_id;
+			for (let read = 0; read < 3 && active.terminal === undefined; read++) active.terminal = (await panes(c.o.run, svc.ref.workspace).catch(() => [])).find((p) => p.pane_id === rec.pane)?.terminal_id;
 			rec.terminal = active.terminal;
 			await markAllies(svc);
 		} catch (cause) {
@@ -554,18 +448,18 @@ export function createRuns(o: RunsOptions) {
 		const key = towerKey === undefined ? await svc.ref.towerKey().catch(() => undefined) : towerKey ?? undefined;
 		const kids = key ? allyKids(key, live.map((a) => ({ pane: a.rec.pane, label: a.rec.deviceLabel ?? a.rec.device ?? "?" }))) : [];
 		// Only a pane still in the terminal its run's split made is marked: after a Herdr restart an id may name a pane of the boss's own (F10).
-		const listed = await panes(o.run, svc.ref.workspace).catch(() => undefined);
+		const listed = await panes(c.o.run, svc.ref.workspace).catch(() => undefined);
 		for (const a of live) {
 			if (!listed || !allyPaneGate(proofGate({ terminal: a.terminal, pane: listed.find((p) => p.pane_id === a.rec.pane) }))) continue;
 			const kid = kids.find((k) => k.pane === a.rec.pane);
-			await report(o.run, "pane", a.rec.pane, { sb_role: "ally", sb_order: kid?.order ?? null, sb_mark: kid?.mark ?? null, sb_indent: kid?.indent ?? null, sb_name: kid?.name ?? null }).catch(() => {});
+			await report(c.o.run, "pane", a.rec.pane, { sb_role: "ally", sb_order: kid?.order ?? null, sb_mark: kid?.mark ?? null, sb_indent: kid?.indent ?? null, sb_name: kid?.name ?? null }).catch(() => {});
 		}
 	};
 	/** Whether an ally run's pane is ours to close now: only a pane still in the terminal its split made (typegate.ts `allyPaneGate`). After a Herdr restart (or for a run whose pane no terminal proves) it is never ours: the boss closes what is left. */
 	const allyOurs = async (svc: Svc, a: Active, restart: boolean): Promise<boolean> => {
 		if (restart) return false;
 		try {
-			const listed = (await panes(o.run, svc.ref.workspace)).find((p) => p.pane_id === a.rec.pane);
+			const listed = (await panes(c.o.run, svc.ref.workspace)).find((p) => p.pane_id === a.rec.pane);
 			return allyPaneGate(proofGate({ terminal: a.terminal, pane: listed }));
 		} catch {
 			return false;
@@ -574,14 +468,9 @@ export function createRuns(o: RunsOptions) {
 	/** Whether an ally run's start may go on: the run lives, the tower's seat is proven, and the pane is still listed in the terminal its split made (a pane under that id in another terminal is a stranger's; RVSEAT5-F003). */
 	const allyPaneHeld = async (a: Active): Promise<boolean> => {
 		if (a.ended || a.unbound || !(await a.svc.ref.proven()) || a.ended) return false;
-		const listed = await panes(o.run, a.svc.ref.workspace).catch(() => undefined);
+		const listed = await panes(c.o.run, a.svc.ref.workspace).catch(() => undefined);
 		return !a.ended && !!listed && proofGate({ terminal: a.terminal, pane: listed.find((p) => p.pane_id === a.rec.pane) }) === "holds";
 	};
-	/** A Herdr agent name is lowercase, up to 32 characters, and unique per run. */
-	const agentName = (s: Slot, workspace: string, id: string, prefix = "tower") => `${prefix}-${s.primary ? "" : `${s.slot8}-`}${workspace.toLowerCase().replace(/[^a-z0-9_-]/g, "")}-${id.slice(0, 8)}`.slice(0, 32).replace(/[-_]+$/, "");
-	const { paneInfo, foreground, scanBelow, pidsOf, procOf, piByName, resolve, wrapperOf, reap } = createRunProcs({ run: o.run, procs, sleep: o.sleep, now, alive, startOf, startedLater, remember: !o.startOf, kill, log });
-	/** The delivery ledger of the link inbox's messages and its trust gate (allyledger.ts). */
-	const ledger = createAllyLedger({ slot, ...(o.ally ? { ally: o.ally } : {}), now, log, error: (code, text) => error(code, text) });
 
 	// --- the end of a run ---------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -596,8 +485,8 @@ export function createRuns(o: RunsOptions) {
 		const pane = a.rec.pane;
 		// A headless run: its stdin closes (pi shuts down once it settles), then after `signal` its process group is killed. No keys, no pane.
 		if (a.headless) {
-			if (a.escalated === undefined) return void ((a.escalated = now()), o.kids!.close(a.rec.id));
-			if (!a.signalled && now() - a.escalated >= t.signal) (a.signalled = true, o.kids!.kill(a.rec.id));
+			if (a.escalated === undefined) return void ((a.escalated = now()), c.o.kids!.close(a.rec.id));
+			if (!a.signalled && now() - a.escalated >= t.signal) (a.signalled = true, c.o.kids!.kill(a.rec.id));
 			return;
 		}
 		if (a.escalated === undefined) {
@@ -606,7 +495,7 @@ export function createRuns(o: RunsOptions) {
 			// pi has not exited: Escape and /quit through Herdr, into a pane proven to be the run's: an ally's own terminal, a local run's tower seat. After a lost session the id may name a pane of the boss's own (RVSEAT6-F004); the signal below ends the run.
 			const held = a.rec.kind === "ally" ? await allyPaneHeld(a) : await a.svc.ref.proven().catch(() => false);
 			if (!held) return void log.line("run-quit-keys-skipped", { run: a.rec.id, pane });
-			for (const args of [["pane", "send-keys", pane, "esc"], ["pane", "send-text", pane, "/quit"], ["pane", "send-keys", pane, "enter"]]) await o.run(args).catch(() => {});
+			for (const args of [["pane", "send-keys", pane, "esc"], ["pane", "send-text", pane, "/quit"], ["pane", "send-keys", pane, "enter"]]) await c.o.run(args).catch(() => {});
 			return;
 		}
 		if (!a.signalled && now() - a.escalated >= t.signal) {
@@ -616,7 +505,7 @@ export function createRuns(o: RunsOptions) {
 		}
 	};
 	const gone = (a: Active) => {
-		if (a.headless) return a.ended === true || o.kids!.gone(a.rec.id);
+		if (a.headless) return a.ended === true || c.o.kids!.gone(a.rec.id);
 		const pid = a.rec.pid;
 		if (pid === undefined) return false;
 		if (!alive(pid)) return true;
@@ -634,7 +523,7 @@ export function createRuns(o: RunsOptions) {
 	 */
 	const diedWithHerdr = (a: Active) => {
 		if (a.headless) return false; // the server's child is no process of Herdr's
-		if (pendingTakeovers > 0 || (herdrLostAt !== undefined && now() - herdrLostAt < t.lost)) return true;
+		if (c.n.pendingTakeovers > 0 || (c.n.herdrLostAt !== undefined && now() - c.n.herdrLostAt < t.lost)) return true;
 		if (a.goneSeen) return false;
 		return (a.goneSeen = true);
 	};
@@ -648,7 +537,7 @@ export function createRuns(o: RunsOptions) {
 		a.rec.outcome = outcome;
 		a.rec.endedAt = iso(now());
 		if (detail) a.rec.detail = phrase(detail, 200);
-		if (outcome === "crashed" || outcome === "timeout" || outcome === "quit") o.signal?.({ kind: "ended", run: a.rec.id, workspace: ws, label: svc.ref.record().label, ally: a.rec.kind === "ally", outcome, ...(detail ? { detail: phrase(detail, 200) } : {}), ...(a.rec.kind === "ally" && a.rec.device ? { device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}) } : {}) });
+		if (outcome === "crashed" || outcome === "timeout" || outcome === "quit") c.o.signal?.({ kind: "ended", run: a.rec.id, workspace: ws, label: svc.ref.record().label, ally: a.rec.kind === "ally", outcome, ...(detail ? { detail: phrase(detail, 200) } : {}), ...(a.rec.kind === "ally" && a.rec.device ? { device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}) } : {}) });
 		try { writeRun(slot, a.rec); pruneRuns(slot, ws); } catch (cause) { error("run-record", (cause as Error).message); }
 		if (a.token) byToken.delete(a.token);
 		byRun.delete(a.rec.id);
@@ -656,17 +545,17 @@ export function createRuns(o: RunsOptions) {
 		// never claimed keeps the pane's own rules (a program of the boss's there holds the service: typegate.ts). A run the server ended for idleness is asked too (its model may have failed and left it
 		// idle), unless the boss was in it: a quit of theirs, or the end after they left, is never such a failure.
 		const idleEnd = outcome === "quit" && a.idleEnded === true && !bossWasIn(a);
-		const cause = ((outcome === "crashed" || outcome === "timeout") && (a.headless || a.rec.claimed)) || idleEnd ? infraCause({ unclaimed: Boolean(a.headless && !a.rec.claimed), ...(a.reached === undefined ? {} : { reached: a.reached }), modelFailed: a.modelFailed === true || (a.headless === true && o.kids!.modelFailed(a.rec.id)), ...(a.lostAtLoad === undefined ? {} : { lostAtLoad: a.lostAtLoad }), loadLimit: loadLimit() }) : undefined;
+		const cause = ((outcome === "crashed" || outcome === "timeout") && (a.headless || a.rec.claimed)) || idleEnd ? infraCause({ unclaimed: Boolean(a.headless && !a.rec.claimed), ...(a.reached === undefined ? {} : { reached: a.reached }), modelFailed: a.modelFailed === true || (a.headless === true && c.o.kids!.modelFailed(a.rec.id)), ...(a.lostAtLoad === undefined ? {} : { lostAtLoad: a.lostAtLoad }), loadLimit: loadLimit() }) : undefined;
 		const scope = scopeOf(a), backoff = cause && nextBackoff(now(), cause, t.backoff, backoffOf(svc, scope));
 		if (backoff) keepTaken = true;
 		// A call under way keeps the run findable by its id from here, before the first wait (an ally run's pane close): what it settles then is kept (`acted`), not lost between the token and `hold` (MIDRUN-F009).
 		if (a.calls) heldRuns.set(a.rec.id, a);
-		if (a.headless) (o.kids!.kill(a.rec.id), o.kids!.forget(a.rec.id));
+		if (a.headless) (c.o.kids!.kill(a.rec.id), c.o.kids!.forget(a.rec.id));
 		for (const [dialogId, run] of confirms) if (run === a.rec.id) confirms.delete(dialogId);
-		slots = Math.max(0, slots - 1);
+		c.n.slots = Math.max(0, c.n.slots - 1);
 		if (svc.run === a) svc.run = undefined;
 		const ally = a.rec.kind === "ally";
-		if (ally && a.rec.device && (outcome === "done" || outcome === "crashed" || outcome === "timeout" || outcome === "quit")) try { o.allyEnded?.({ run: a.rec.id, workspace: ws, device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}), outcome, asks: itemsOf(a, true).flatMap((i) => (!i.local && i.awaitsReply ? [i.awaitsReply] : [])) }); } catch (cause) { error("run-receipt", (cause as Error).message); }
+		if (ally && a.rec.device && (outcome === "done" || outcome === "crashed" || outcome === "timeout" || outcome === "quit")) try { c.o.allyEnded?.({ run: a.rec.id, workspace: ws, device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}), outcome, asks: itemsOf(a, true).flatMap((i) => (!i.local && i.awaitsReply ? [i.awaitsReply] : [])) }); } catch (cause) { error("run-receipt", (cause as Error).message); }
 		// A failure outside the run's work past the free ones in a row is a crash, an idle end too: a quit would clear the count and start it over (re-review F001).
 		const failed = outcome === "crashed" || outcome === "timeout" || (cause !== undefined && !backoff);
 		// What the run took goes back, or not, once no call of it is under way: a call that answers after the end may still settle an event, which then goes to no other run (MIDRUN-F002). Until then a local run's events stay
@@ -714,7 +603,7 @@ export function createRuns(o: RunsOptions) {
 				noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryAt !== undefined ? retryText(retryAt) : "The tower is held after repeated start failures; check the standing pane.", ...(retryAt !== undefined ? { retryAt } : {}) });
 				const notice = svc.notices.at(-1)!; // update only this notice if a Retry races the pane read
 				log.line("run-loop", { workspace: ws, ...(retryAt !== undefined ? { retryAt } : {}) });
-				if (!a.headless) notice.detail = await o.run(["pane", "read", a.rec.pane, "--lines", "20"]).then(x => x.trim().split("\n").slice(-20).join("\n") || undefined, () => undefined);
+				if (!a.headless) notice.detail = await c.o.run(["pane", "read", a.rec.pane, "--lines", "20"]).then(x => x.trim().split("\n").slice(-20).join("\n") || undefined, () => undefined);
 			}
 		}
 		// Windows: a pane whose pi was ended by force is not used again. The service is told before it can wake a run (the pane renews at once, and the wake finds the identity not live until the new pane has registered).
@@ -730,7 +619,7 @@ export function createRuns(o: RunsOptions) {
 	async function localEnd(a: Active, outcome: Outcome, failed: boolean, keepTaken: boolean, grace = false) {
 		const svc = a.svc, ws = svc.ref.workspace, mine = readQueue(slot, ws), taken = mine.filter((e) => e.taken?.run === a.rec.id), settled = settledOf(a.rec), covered = new Set(a.rec.covered ?? []);
 		// What the run settled never goes back, whatever its kind and its end (a call that made its todo would make it twice: review F004); the rest keeps its id, its place and its counts.
-		const back = (e: QueuedEvent) => !settled.has(e.id) && !covered.has(e.id) && (e.kind === "intercom" ? failed || outcome === "herdr-restart" || keepTaken || !bossWasIn(a) || o.namedOnly?.(e) === true : failed || outcome === "herdr-restart" || keepTaken);
+		const back = (e: QueuedEvent) => !settled.has(e.id) && !covered.has(e.id) && (e.kind === "intercom" ? failed || outcome === "herdr-restart" || keepTaken || !bossWasIn(a) || c.o.namedOnly?.(e) === true : failed || outcome === "herdr-restart" || keepTaken);
 		const minutes = Math.round(t.callGrace / 60_000);
 		for (const e of taken) {
 			try {
@@ -756,8 +645,8 @@ export function createRuns(o: RunsOptions) {
 		// After a new Herdr came back the id may name a pane of the boss's own: the pane is closed and unmarked only when it is listed in the terminal the ally run's pane ran in (typegate.ts `proofGate`).
 		const ours = a.rec.pane ? await allyOurs(svc, a, outcome === "herdr-restart") : false;
 		if (!ours) return;
-		await clearOrder(o.run, [a.rec.pane]);
-		await o.run(["pane", "close", a.rec.pane]).catch(() => {});
+		await clearOrder(c.o.run, [a.rec.pane]);
+		await c.o.run(["pane", "close", a.rec.pane]).catch(() => {});
 		// The panes of the device's siblings move up in the order, and the branch of the last one is drawn.
 		await markAllies(svc);
 	}
@@ -783,8 +672,6 @@ export function createRuns(o: RunsOptions) {
 			} catch (cause) { error("run-events", (cause as Error).message); }
 		}
 	}
-	/** Whether an ally run's message would reach the next run at a lower trust than it was handed over under: its sender left the team, fell below that level, or the holder cannot tell. */
-	const lowered = (a: Active, id: string) => ledger.lowered(a.rec.device, readDelivery(slot, a.svc.ref.workspace, id) ?? { team: a.rec.team ?? "", level: a.rec.level ?? "reply" });
 	/** A call of a run that ended is still under way after `callGrace`: what it may settle is parked (a local run's) or dropped (an ally run's), and a late answer still keeps what it settled on the run's record. */
 	const graceOut = (a: Active) => {
 		a.graced = true;
@@ -793,8 +680,6 @@ export function createRuns(o: RunsOptions) {
 		const outcome = a.rec.outcome ?? "quit", failed = outcome === "crashed" || outcome === "timeout";
 		void (a.rec.kind === "ally" ? allyEnd(a, outcome, failed, false, true) : localEnd(a, outcome, failed, false, true)).catch((cause: Error) => error("run-events", cause.message)).finally(() => poke(a.svc));
 	};
-	/** A live run by its id: a run the server watches, or one whose token it minted (`mint`, which the watcher leaves alone). */
-	const liveById = (run: string): Active | undefined => byRun.get(run) ?? [...byToken.values()].find((a) => a.rec.id === run && !a.ended);
 	/** A tool call of a run begins (towers.ts `runToolFor`): the run is the call's until it answers. */
 	const callStarted = (run: string): Active | undefined => {
 		const a = liveById(run);
@@ -813,24 +698,13 @@ export function createRuns(o: RunsOptions) {
 		a.settle = undefined;
 		if (settle) void settle().catch((cause: Error) => error("run-events", cause.message)).finally(() => poke(a.svc));
 	};
-	const withoutTaken = (e: QueuedEvent): QueuedEvent => {
-		const { taken: _taken, ...rest } = e;
-		return rest;
-	};
-
-	/** What this computer gives an ally run's sender now (undefined: the sender is no longer a member of the team). The server holds a run to the lower of this and the level it was claimed at. */
-	const standingOf = (a: Active): { level: string } | undefined => {
-		if (!o.ally || !a.rec.device || !a.rec.team) return undefined;
-		const current = o.ally.standing(a.rec.device, a.rec.team);
-		return current && { level: lower(a.rec.level ?? "reply", current.level) };
-	};
 
 	// --- watching ---------------------------------------------------------------------------------------------------------------------------------------------------
 
 	const ensureWatcher = () => {
-		if (watcher || stopped) return;
-		watcher = setInterval(() => void tick().catch((cause: Error) => error("run-watch", cause.message)), t.watch);
-		watcher.unref();
+		if (c.n.watcher || c.n.stopped) return;
+		c.n.watcher = setInterval(() => void tick().catch((cause: Error) => error("run-watch", cause.message)), t.watch);
+		c.n.watcher.unref();
 	};
 	/**
 	 * The computer slept, or the server stood still as long, for `ms` of the run's life: the time goes back to the run. Its age (the cap), its idle and the boss's silence, its wrap-up grace, and the waits after a quit all count
@@ -864,14 +738,14 @@ export function createRuns(o: RunsOptions) {
 			for (const a of [...byRun.values()]) {
 				if (a.ended) continue;
 				const age = now() - a.started - (a.slept ?? 0);
-				const exited = gone(a) || (a.rec.pid === undefined && a.token !== undefined && (await panes(o.run, a.rec.workspace).catch(() => undefined))?.every((p) => p.pane_id !== a.rec.pane) === true);
+				const exited = gone(a) || (a.rec.pid === undefined && a.token !== undefined && (await panes(c.o.run, a.rec.workspace).catch(() => undefined))?.every((p) => p.pane_id !== a.rec.pane) === true);
 				if (!exited) a.goneSeen = false; // a sighting counts only with the next tick's (RVAE-F002)
 				if (exited) {
 					// A hand run whose pi left before it ever polled was an orphan claim (the pi quit while the pane-role answer was late, and nothing released it): the boss left, nothing crashed.
 					const orphan = a.rec.hand === true && !a.polled && a.pending === undefined && a.closing === undefined;
 					const outcome = a.pending ?? (a.closing !== undefined ? "done" : orphan ? "quit" : "crashed");
 					if (outcome === "crashed" && diedWithHerdr(a)) continue;
-					const crash = a.headless && !a.rec.claimed ? `exited before claiming: ${o.kids?.claimFailure(a.rec.workspace, a.rec.id) ?? a.why ?? "pi exited without reporting a reason"}` : "pi exited without tower_done";
+					const crash = a.headless && !a.rec.claimed ? `exited before claiming: ${c.o.kids?.claimFailure(a.rec.workspace, a.rec.id) ?? a.why ?? "pi exited without reporting a reason"}` : "pi exited without tower_done";
 					await finish(a, outcome, outcome === "crashed" ? crash : orphan ? "the pi left before its first poll" : a.why, a.left === true);
 					continue;
 				}
@@ -905,7 +779,7 @@ export function createRuns(o: RunsOptions) {
 				}
 				// A run claimed at `dispatch` whose device has fallen below it is ended (docs/specs/2026-11-05-link-shared-box.md): its hooks already hold it to the lower level, and the controller who dispatched it is no longer one.
 				// It takes a second tick to see it, and never while the holder cannot tell who is in the team, so a bad read of the policy or the roster ends nothing.
-				const low = a.rec.kind === "ally" && a.rec.level === "dispatch" && o.ally?.known?.(a.rec.team ?? "") !== false && standingOf(a)?.level !== "dispatch";
+				const low = a.rec.kind === "ally" && a.rec.level === "dispatch" && c.o.ally?.known?.(a.rec.team ?? "") !== false && standingOf(a)?.level !== "dispatch";
 				if (low && a.lowSeen) {
 					log.line("ally-ended", { workspace: a.rec.workspace, run: a.rec.id, why: "the sender lost dispatch" });
 					(a.why = "the sender lost dispatch"), (a.revoked = true);
@@ -920,7 +794,7 @@ export function createRuns(o: RunsOptions) {
 					log.line("run-lost", { run: a.rec.id, load: Math.round(perCore * 100) / 100 });
 					terminate(a, "crashed");
 					// A headless pi that stopped polling hangs: it is killed now (its group, or taskkill /T /F on Windows), and its exit ends the run.
-					if (a.headless) (a.escalated = a.terminating, (a.signalled = true), o.kids!.kill(a.rec.id));
+					if (a.headless) (a.escalated = a.terminating, (a.signalled = true), c.o.kids!.kill(a.rec.id));
 					continue;
 				}
 				// The boss is in the run (docs/how-it-works.md, The boss in a run): the cap and the idle wrap-up wait for them. Their silence for `bossAway` while the run is idle, or `bossMax` in all, ends it.
@@ -960,10 +834,10 @@ export function createRuns(o: RunsOptions) {
 			let held = false;
 			for (const svc of services.values()) {
 				const recovery = svc.recovery;
-				if (stopped || svc.run || svc.state !== "held" || recovery?.due === undefined) continue;
+				if (c.n.stopped || svc.run || svc.state !== "held" || recovery?.due === undefined) continue;
 				held = true;
 				if (now() < recovery.due) continue;
-				if (o.enabled() && load() <= loadLimit()) api.retry(svc.ref.workspace, { by: "auto" });
+				if (c.o.enabled() && load() <= loadLimit()) api.retry(svc.ref.workspace, { by: "auto" });
 				else {
 					const due = checkLoadAgain(now());
 					recoveryOf(svc, { delay: recovery.delay, due });
@@ -971,10 +845,10 @@ export function createRuns(o: RunsOptions) {
 					if (notice) Object.assign(notice, { retryAt: due, text: retryText(due) }); // same incident; keep its timestamp and diagnostics
 				}
 			}
-			if (!byRun.size && !held && !heldRuns.size) (clearInterval(watcher), (watcher = undefined));
+			if (!byRun.size && !held && !heldRuns.size) (clearInterval(c.n.watcher), (c.n.watcher = undefined));
 		} finally {
 			// A watcher that stops forgets its last tick: the next one starts with a run that was not live in the time between.
-			lastTick = watcher ? now() : undefined;
+			lastTick = c.n.watcher ? now() : undefined;
 			ticking = false;
 		}
 	};
@@ -1029,8 +903,8 @@ export function createRuns(o: RunsOptions) {
 	 */
 	async function trust(req: Record<string, unknown>): Promise<{ ok: boolean; error?: string; trusted?: boolean; claimUntil?: number }> {
 		const runId = phrase(req.runId, 64), a = byRun.get(runId), cwd = typeof req.cwd === "string" ? req.cwd.slice(0, 4096) : "";
-		if (!a || a.ended || !a.headless || a.token || !o.kids?.claimed(runId, req.pid, req.nonce)) return { ok: false, error: "only a headless run's own pi asks this, with its PID and nonce, before its claim" };
-		const trusted = await o.kids.confirm({ run: runId, workspace: a.rec.workspace, id: "trust", title: `Trust the project folder of ${a.svc.ref.record().label} for this tower run?`, message: `${cwd}\n\nIts .pi settings, extensions, skills, and prompts load only if you trust it. Yes trusts it for this run only; no leaves them unloaded.`, ms: DIALOG_MS });
+		if (!a || a.ended || !a.headless || a.token || !c.o.kids?.claimed(runId, req.pid, req.nonce)) return { ok: false, error: "only a headless run's own pi asks this, with its PID and nonce, before its claim" };
+		const trusted = await c.o.kids.confirm({ run: runId, workspace: a.rec.workspace, id: "trust", title: `Trust the project folder of ${a.svc.ref.record().label} for this tower run?`, message: `${cwd}\n\nIts .pi settings, extensions, skills, and prompts load only if you trust it. Yes trusts it for this run only; no leaves them unloaded.`, ms: DIALOG_MS });
 		log.line("run-trust", { run: runId, workspace: a.rec.workspace, trusted });
 		return { ok: true, trusted, claimUntil: claimUntil(a) };
 	}
@@ -1044,13 +918,13 @@ export function createRuns(o: RunsOptions) {
 		// A headless run claims with the PID the server spawned and the nonce it was given; no pane, and no Herdr takeover holds it.
 		if (kid?.headless) {
 			if (kid.ended) return refuse("this run is not one the server has live (it ended, or it never started)");
-			if (!o.kids!.claimed(runId, pid, req.nonce)) return refuse("the PID or the nonce are not the ones the server started this run with");
+			if (!c.o.kids!.claimed(runId, pid, req.nonce)) return refuse("the PID or the nonce are not the ones the server started this run with");
 			if (kid.token) return refuse("this run was claimed already");
 			return kid.svc.ref.live() ? issue(kid, req) : heldReply();
 		}
 		if (!pane) return refuse("a claim needs the run id, the pane, and the PID");
 		// Until every Herdr takeover the server has seen is processed, a claim is held: a pi that Herdr's integration resumed meets a run that is already ended.
-		if (pendingTakeovers > 0) return heldReply();
+		if (c.n.pendingTakeovers > 0) return heldReply();
 		const a = byRun.get(runId);
 		if (!a || a.ended) return refuse("this run is not one the server has live (it ended, or it never started)");
 		if (a.rec.pid === undefined) return a.rec.claimed ? refuse("this run cannot be matched") : heldReply();
@@ -1070,19 +944,19 @@ export function createRuns(o: RunsOptions) {
 		if (file && [...byRun.values(), ...[...services.values()].flatMap((s) => listRuns(slot, s.ref.workspace).map((rec) => ({ rec })))].some((a) => a.rec.kind === "ally" && a.rec.file === file)) return { ok: true, role: "quit", reason: "this session was an ally run's; only the sb server starts such a run" };
 		const svc = [...services.values()].find((s) => s.ref.record().pane === pane);
 		if (!svc || typeof pid !== "number") return { ok: true, role: "none" };
-		if (pendingTakeovers > 0) return { ok: true, role: "wait" };
+		if (c.n.pendingTakeovers > 0) return { ok: true, role: "wait" };
 		// The pane is being replaced: a pi typed into it now would be admitted and then lose its pane.
 		if (svc.ref.renewing?.()) return { ok: true, role: "quit", reason: "the standing pane is being replaced; try again in the new one" };
 		if ((restored.get(pane) ?? 0) > now()) return { ok: true, role: "quit", reason: "Herdr restored this pane after a restart and resumed the old run's pi; the server starts its runs itself" };
 		if (svc.run && !svc.run.ended) return { ok: true, role: "quit", reason: "a run of the tower service holds this pane" };
 		// The boss started pi by hand in the standing pane: a local run with the brief and no events, under the run cap, and only for a PID Herdr lists in that pane (B5R-F007).
-		if (slots >= o.max()) return { ok: true, role: "quit", reason: "the server's run limit is reached; try again when a run has ended" };
+		if (c.n.slots >= c.o.max()) return { ok: true, role: "quit", reason: "the server's run limit is reached; try again when a run has ended" };
 		const listed = await pidsOf(pane);
 		// Herdr may list the wrapper pi was started through (`cmd.exe /c pi.cmd`): the pi is then the one below a listed process in the process table the server reads, whatever parent it reports.
 		const via = listed?.includes(pid) ? undefined : await wrapperOf(listed ?? [], pid);
 		if (!listed?.includes(pid) && via === undefined) return { ok: true, role: "quit", reason: "the server could not match this pi to the pane" };
 		if (svc.run && !svc.run.ended) return { ok: true, role: "quit", reason: "a run of the tower service holds this pane" };
-		slots++;
+		c.n.slots++;
 		const woken = now(), id = newId();
 		// The start time is the table's when a wrapper listed it, never the pi's own report (F004).
 		const started = via?.started ?? (typeof req.started === "string" ? req.started : undefined);
@@ -1094,25 +968,6 @@ export function createRuns(o: RunsOptions) {
 		ensureWatcher();
 		return { ok: true, role: "hand", claim: await issue(a, req, true) };
 	}
-
-	// --- the run's requests -------------------------------------------------------------------------------------------------------------------------------------------
-
-	const of = (token: unknown): Active | undefined => (typeof token === "string" ? byToken.get(token) : undefined);
-	/**
-	 * The messages an ally run was given at its start that it has not taken yet (`all`: and the ones it took), oldest first, read from the inbox each time, so a server restart loses none. This is the one read of their content for a run
-	 * (its brief, its poll, its tools, its asks), so each passes the trust gate here (docs/specs/2026-11-29-tower-delivery.md, (c)): one a run took before under a level its sender has fallen below since is dropped, never shown.
-	 */
-	const itemsOf = (a: Active, all = false): AllyItem[] => {
-		const given = new Set(a.rec.admitted ?? []), took = new Set(a.rec.events), identity = a.svc.ref.record().id;
-		return ledger.items(a.svc.ref.workspace, identity, (i) => i.device === a.rec.device && given.has(i.id) && (all || !took.has(i.id)), a.rec.id);
-	};
-	/** The device's thread for the run's brief, through the same gate: a message of the device the gate dropped, or would drop now, is not shown; what this computer sent is (allyledger.ts `visible`). */
-	const threadOf = (a: Active): ThreadRow[] => (a.rec.device ? ledger.thread(a.svc.ref.workspace, a.rec.device, a.rec.id) : []);
-	/** The events of an ally run, as the poll offers them: `link` events whose text the tower service wrote, with the sender's verified header. */
-	const allyEvents = (a: Active): QueuedEvent[] => itemsOf(a).map((i, n) => ({ id: i.id, seq: n, kind: "link" as const, from: { id: i.device, name: i.label }, text: o.ally ? allyText(a, i) : "", at: iso(i.at) }));
-	/** The line an ally run reads for a message: the verified header (device, team, the ask it carries) and the peer's text. */
-	const allyText = (a: Active, i: AllyItem): string => a.svc.ref.allyLine(i);
-	const unknown = { ok: false as const, error: "unknown_token" };
 	/** The newest brief for a live local run whose brief version moved since it had one, else undefined. A brief that cannot be built is tried again at the next change. */
 	const refreshed = async (a: Active): Promise<{ text: string; live?: string } | undefined> => {
 		const version = a.rec.kind === "local" ? a.svc.ref.briefVersion?.(a.split) : undefined;
@@ -1152,7 +1007,7 @@ export function createRuns(o: RunsOptions) {
 		if (fresh) return { ok: true as const, brief: fresh.text, ...(fresh.live !== undefined ? { live: fresh.live } : {}) };
 		if (req.idle !== true) return (a.idleSince = undefined, { ok: true as const });
 		// A draining server (a restart) offers nothing more: what is not taken waits for the next server.
-		if (stopped) return (a.idleSince ??= now(), { ok: true as const });
+		if (c.n.stopped) return (a.idleSince ??= now(), { ok: true as const });
 		// An event offered and not yet taken is offered again (the run did not confirm it); then the next one waiting. An ally run's are read again through the gate (`itemsOf`): one its sender fell below since is not offered again.
 		const gated = a.rec.kind === "ally" ? allyEvents(a) : undefined;
 		if (gated) for (const id of [...a.offered.keys()]) if (!gated.some((e) => e.id === id)) a.offered.delete(id);
@@ -1176,7 +1031,7 @@ export function createRuns(o: RunsOptions) {
 		// An ally run's message: its ledger row says which run has it and the team and level it was handed over under, before the run is told (the trust gate reads them for every later delivery).
 		if (a.rec.kind === "ally") ledger.offered(a.rec.workspace, event.id, { run: a.rec.id, ...(a.rec.device ? { device: a.rec.device } : {}), team: a.rec.team ?? "", level: standingOf(a)?.level ?? "reply" });
 		writeRun(slot, a.rec);
-		if (a.rec.kind === "ally") o.ally?.delivered?.(event.id, a.rec.id);
+		if (a.rec.kind === "ally") c.o.ally?.delivered?.(event.id, a.rec.id);
 		if (event.kind === "boss") bossTurn(a);
 		return { ok: true as const };
 	}
@@ -1208,9 +1063,9 @@ export function createRuns(o: RunsOptions) {
 		if (wake !== undefined && (typeof wake !== "number" || !Number.isInteger(wake) || wake < 5 || wake > 240)) return { ok: false as const, error: "wakeAfter is 5 to 240 minutes" };
 		const outstanding = a.rec.kind === "ally" ? allyEvents(a).length : a.offered.size + waitingOf(a.svc, new Set(a.offered.keys())).length;
 		if (outstanding) return { ok: false as const, error: `${outstanding} event${outstanding > 1 ? "s" : ""} still for you: they come to you at your next idle moment; handle them, then call tower_done again` };
-		const waits = a.rec.kind === "local" ? await o.unforwarded?.(a.rec.id, a.rec.workspace) : undefined;
+		const waits = a.rec.kind === "local" ? await c.o.unforwarded?.(a.rec.id, a.rec.workspace) : undefined;
 		if (waits) return { ok: false as const, error: `Event ${waits.id} (call_tower from ${waits.from.name ?? waits.from.id}) waits on device ${waits.short}: forward it with tower_send {device: "${waits.short}", message, waitsOn: {event: "${waits.id}"}}, or answer its raiser with tower_reply, then call tower_done again` };
-		const slip = a.rec.kind === "local" ? await o.unforwardedSlip?.(a.rec.id, a.rec.workspace) : undefined;
+		const slip = a.rec.kind === "local" ? await c.o.unforwardedSlip?.(a.rec.id, a.rec.workspace) : undefined;
 		if (slip) return { ok: false as const, error: slip };
 		// The note and what it covers are one row, written before the call is answered (MIDRUN-F006): a note that could not be written covers nothing, and the run's end hands its events on as it would without it. The record
 		// keeps a copy, and a restart that finds the copy missing reads the row (`withCovers`), so it ends the run as done and hands none of them on.
@@ -1254,7 +1109,7 @@ export function createRuns(o: RunsOptions) {
 	}
 	/** The conversation's session file is known: it becomes the boss session (only a conversation moves the pointer, and only a file under pi's sessions folder). */
 	function keepPointer(a: Active, file: string) {
-		const path = underRoot(file, o.sessions ?? sessionsRoot());
+		const path = underRoot(file, c.o.sessions ?? sessionsRoot());
 		if (!path) return error("conversation", `${a.rec.id}: the session file is not under pi's sessions folder, so it is not kept as the boss session`);
 		const was = readPointer(slot, a.rec.workspace), same = was?.file === path;
 		const next: BossPointer = { file: path, run: a.rec.id, startedAt: same ? was!.startedAt : iso(now()), lastAt: iso(now()), turns: same ? Math.max(a.turns ?? 0, was!.turns) : a.rec.conversation?.resumed || a.rec.chapter?.resumed ? 0 : a.turns ?? 0, ...(a.fresh ? { fresh: true as const } : {}) };
@@ -1366,7 +1221,7 @@ export function createRuns(o: RunsOptions) {
 				svc.state = rec.covered ? "closing" : "running";
 			}
 			byRun.set(rec.id, a);
-			slots++;
+			c.n.slots++;
 			live.add(rec.id);
 		}
 		if (live.size || due !== undefined) ensureWatcher();
@@ -1487,11 +1342,11 @@ export function createRuns(o: RunsOptions) {
 		},
 		/** The Herdr the server watched stopped (its socket closed): a pi that dies from now on died with it, and the takeover that follows ends its run. */
 		herdrLost() {
-			herdrLostAt = now();
+			c.n.herdrLostAt = now();
 		},
 		/** A new Herdr server took over: the takeover is counted until `settled` (claims are held meanwhile), and every live run ends with outcome `herdr-restart`. */
 		takeoverBegin() {
-			pendingTakeovers++;
+			c.n.pendingTakeovers++;
 			for (const a of [...byRun.values()]) {
 				// An old ally pane is never marked restored: its run ends with the restart, and a pi Herdr resumed there is answered "none" (no run of its own, no keys from the server); the boss closes the pane.
 				if (a.rec.kind !== "ally" && !a.headless) restored.set(a.rec.pane, now() + t.restored);
@@ -1501,8 +1356,8 @@ export function createRuns(o: RunsOptions) {
 			const runs = [...byRun.values()];
 			// A headless run is the server's child, not Herdr's: it goes on (docs/specs/2026-11-23-lite-b2-d-e-f.md §4.4, A Herdr restart).
 			for (const a of runs) if (!a.headless) await finish(a, "herdr-restart");
-			pendingTakeovers = Math.max(0, pendingTakeovers - 1);
-			if (!pendingTakeovers) herdrLostAt = undefined;
+			c.n.pendingTakeovers = Math.max(0, c.n.pendingTakeovers - 1);
+			if (!c.n.pendingTakeovers) c.n.herdrLostAt = undefined;
 		},
 		/** The boss writes to the tower (the GUI's composer, `/boss tower <prompt>`, the tower prompt): an event ahead of the rest; a held service wakes again. */
 		boss(workspace: string, text: string, from = "the boss", opts: { present?: boolean; press?: true; door?: "pane" | "viewer" | "page"; requester?: Requester } = {}): QueuedEvent {
@@ -1524,7 +1379,7 @@ export function createRuns(o: RunsOptions) {
 		/** A late outcome of something a run sent after the run ended, or a notice the server raises (the stall watch): a notice event for the next run. False when the server stands in for no tower there. */
 		notice(workspace: string, text: string, key: string): boolean {
 			const svc = services.get(workspace);
-			if (stopped || !svc) return false; // a server that is stopping queues nothing (RV5-F002)
+			if (c.n.stopped || !svc) return false; // a server that is stopping queues nothing (RV5-F002)
 			if (waitingOf(svc).some((e) => e.kind === "notice" && e.messageId === key)) return true;
 			append(slot, svc.ref.record(), { kind: "notice", text, at: iso(now()), messageId: key });
 			poke(svc);
@@ -1726,7 +1581,7 @@ export function createRuns(o: RunsOptions) {
 			if (a.rec.kind === "ally" && !(typeof session === "string" && /^[\w-]{1,128}$/.test(session) && basename(file).endsWith(`_${session}.jsonl`))) return;
 			a.rec.file = file;
 			if ((a.rec.conversation || headRun(a)) && a.rec.kind === "local") {
-				a.pendingFile = onDisk(file) || !mayAppear(file, o.sessions ?? sessionsRoot()) ? undefined : file;
+				a.pendingFile = onDisk(file) || !mayAppear(file, c.o.sessions ?? sessionsRoot()) ? undefined : file;
 				a.rec.deferred = a.pendingFile === undefined ? undefined : true;
 				if (a.pendingFile === undefined) keepPointer(a, file);
 			}
@@ -1746,19 +1601,19 @@ export function createRuns(o: RunsOptions) {
 		},
 		/** The server leaves: timers stop. With `quitRuns` (a stop, not a restart) every live run is told to quit and given a moment, then ended by its PID if it stays, and recorded `quit` (B5R / R-F003). */
 		async stop({ quitRuns = false }: { quitRuns?: boolean } = {}) {
-			stopped = true;
-			clearInterval(watcher);
-			watcher = undefined;
+			c.n.stopped = true;
+			clearInterval(c.n.watcher);
+			c.n.watcher = undefined;
 			for (const svc of services.values()) (clearTimeout(svc.wake), clearTimeout(svc.allyWake), clearTimeout(svc.timer));
 			if (!quitRuns) return;
 			const live = [...byRun.values()].filter((a) => !a.ended && a.rec.pid !== undefined);
 			for (const a of live) terminate(a, "quit");
-			for (let waited = 0; waited < t.stopGrace && live.some((a) => !gone(a)); waited += 200) await o.sleep(200);
+			for (let waited = 0; waited < t.stopGrace && live.some((a) => !gone(a)); waited += 200) await c.o.sleep(200);
 			for (const a of live) {
 				if (!gone(a)) {
 					// Windows: a pi that stays is not ended by force (it breaks the pane for the next pi). A run that has handed in its note is recorded done and its pi leaves by itself; any other is left unfinished, as a restart leaves it: its pi
 					// reclaims it from the next server, or ends itself when the server stays away.
-					if (a.headless) o.kids!.kill(a.rec.id);
+					if (a.headless) c.o.kids!.kill(a.rec.id);
 					else if (win && a.closing === undefined) {
 						log.line("run-left", { run: a.rec.id });
 						a.rec.left = true;
@@ -1778,13 +1633,13 @@ export function createRuns(o: RunsOptions) {
 		 * more is killed. Events not taken stay queued and taken ones follow the crash flag rule; a boss conversation resumes the same session file at the boss's next word. A pane run is left as before (it reclaims).
 		 */
 		async drain(ms: number) {
-			stopped = true;
+			c.n.stopped = true;
 			const live = [...byRun.values()].filter((a) => !a.ended && a.headless);
-			for (const a of live) if (a.rec.conversation) o.kids!.ring(a.rec.workspace).add("· the sb server restarts; your next word resumes this session");
-			for (let waited = 0; waited < ms && live.some((a) => !gone(a) && a.idleSince === undefined && a.closing === undefined); waited += 200) await o.sleep(200);
+			for (const a of live) if (a.rec.conversation) c.o.kids!.ring(a.rec.workspace).add("· the sb server restarts; your next word resumes this session");
+			for (let waited = 0; waited < ms && live.some((a) => !gone(a) && a.idleSince === undefined && a.closing === undefined); waited += 200) await c.o.sleep(200);
 			// A run cut off mid-turn may have handled what it took: those events come back flagged (`left` keeps them), as after a stop.
-			for (const a of live) (a.pending ??= a.closing !== undefined ? "done" : "quit", (a.why ??= "the sb server restarted"), (a.left = a.closing === undefined || undefined), o.kids!.close(a.rec.id));
-			for (let waited = 0; waited < Math.max(t.stopGrace, 8000) && live.some((a) => !gone(a)); waited += 200) await o.sleep(200);
+			for (const a of live) (a.pending ??= a.closing !== undefined ? "done" : "quit", (a.why ??= "the sb server restarted"), (a.left = a.closing === undefined || undefined), c.o.kids!.close(a.rec.id));
+			for (let waited = 0; waited < Math.max(t.stopGrace, 8000) && live.some((a) => !gone(a)); waited += 200) await c.o.sleep(200);
 			for (const a of live) await finish(a, a.closing !== undefined ? "done" : "quit", "the sb server restarted", a.closing === undefined);
 			return live.length;
 		},
@@ -1793,17 +1648,17 @@ export function createRuns(o: RunsOptions) {
 			const a = services.get(workspace)?.run;
 			if (!a || a.ended || !a.headless || !a.token) return false;
 			log.line("run-abort", { workspace, run: a.rec.id });
-			return o.kids!.abort(workspace, a.rec.id);
+			return c.o.kids!.abort(workspace, a.rec.id);
 		},
 		/** Whether a live run is a headless one (the server's child). */
 		isHeadless: (runId: string) => Boolean(byRun.get(runId)?.headless && !byRun.get(runId)?.ended),
 		/** Whether runs start headless now (`towerRuns.headless`). */
 		headless: () => headlessOn(),
 		/** The headless children: rings, dialogs, and their answers (runkids.ts). */
-		kids: () => o.kids,
+		kids: () => c.o.kids,
 		/** The notes of a service, for the brief. */
 		notes: (workspace: string) => readNotes(slot, workspace),
-		running: () => slots,
+		running: () => c.n.slots,
 		tick,
 		/** What the GUI shows of a tower the server runs: the service's state, its waiting events as queued rows (kind, sender, first line), the session file of its comms, and the files of its live ally runs (by run id; the net turns each into a read-only unit and keeps the path off the page). */
 		view(workspace: string): TowerView | undefined {
@@ -1812,10 +1667,10 @@ export function createRuns(o: RunsOptions) {
 				const svc = find(ws);
 				if (state === "waking") return { as: "start" };
 				if (state !== "standing" || !svc) return { as: "followUp" };
-				if (!o.enabled()) return { as: "followUp", why: "off" };
+				if (!c.o.enabled()) return { as: "followUp", why: "off" };
 				if (svc.refusedAt !== undefined && now() - svc.refusedAt < t.refuse) return { as: "followUp", why: "refused" };
 				if (svc.wake) return { as: "start" };
-				if (blocked.has(svc) || slots >= o.max()) return { as: "followUp", why: "full" };
+				if (blocked.has(svc) || c.n.slots >= c.o.max()) return { as: "followUp", why: "full" };
 				if (!svc.ref.live()) return { as: "followUp", why: "offline" };
 				return { as: "followUp", why: "unproven" };
 			};

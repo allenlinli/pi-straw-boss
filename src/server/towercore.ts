@@ -2,16 +2,19 @@ import type { Live, Ensured, TowersOptions } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
 import { join } from "node:path";
 import { createDigest } from "../digest.ts";
-import { isHead, isSub, type Place, type ServiceKind, workspaces } from "../herdr.ts";
+import { isHead, isSub, type Pane, type Place, type ServiceKind, workspaces } from "../herdr.ts";
 import { stateWord } from "./headside.ts";
 import { briefLine } from "./autotower.ts";
 import { createStanding } from "./standing.ts";
 import { createStow } from "./towerstow.ts";
+import { type SeatVerdict } from "./typegate.ts";
 import { workerEndsOf } from "./workerwire.ts";
+import { createRevoker } from "./revoke.ts";
 import { createDeadWatch } from "./deadwatch.ts";
 import { sessionsDir } from "../revive.ts";
 import { isOpen, readWaits } from "./linkwaits.ts";
 import { type Runs } from "./runs.ts";
+import type { ServiceRef } from "./runtypes.ts";
 import { readMemory } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { createGate } from "./towergate.ts";
@@ -45,6 +48,17 @@ export interface TowersHub {
 	release: (l: Live) => Promise<void>;
 	publish: (l: Live, ifChanged?: boolean) => Promise<undefined>;
 	cardsFor: (l: Live) => number;
+	refOf: (l: Live) => ServiceRef;
+	holds: (l: Live, pane: Pane | undefined) => boolean;
+	cardsElsewhere: () => number;
+	locate: (l: Live, fallback: boolean, notId?: string) => Promise<Pane | undefined>;
+	lose: (l: Live, why: string, stranger?: boolean) => Promise<void>;
+	register: (l: Live) => Promise<boolean>;
+	prove: (l: Live, pane?: Pane) => Promise<SeatVerdict | "unknown">;
+	herdrChanged: () => void;
+	look: () => Promise<void>;
+	revoker: ReturnType<typeof createRevoker>;
+	reseat: (l: Live, record: ServiceRecord, fresh: boolean) => Promise<Live>;
 }
 
 export function createTowersCore(o: TowersOptions, hub: TowersHub) {

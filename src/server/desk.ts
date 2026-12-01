@@ -8,7 +8,7 @@ import { fileOf, LockBusy, type LockDeps, readOwnedText, takeLock, writeJson } f
 // Herdr's pi integration, the shell's home base (`desk.json`), and the lock that keeps two runs from making two bases. The tower itself is the server's (`ensure-tower`): this file starts no pi.
 
 export interface DeskRecord { workspace: string; dir: string; label: string }
-/** What a run that made the base tells `ensure-tower`: the root pane it just made and when, so the server knows that pane is a bare shell nobody has used (towers.ts `ensure`, `made`). */
+/** What a run that made the base tells `ensure-tower`: the root pane it just made and when, so the server knows that pane is a bare shell nobody has used (towerstart.ts `ensure`, `made`). */
 export interface MadePane { pane: string; at: number }
 export interface MadeBase { record: DeskRecord; made: MadePane }
 

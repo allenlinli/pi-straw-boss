@@ -12,7 +12,7 @@ Set `graph` to the skill's graph name exactly, the first that fits; it appears b
 
 ## 2. Write the plan as todos
 
-Plan record: one todo per task.
+Plan record: one todo per task. A quick scout needs no todo.
 
 - `subject`: the promised outcome. `owner`: the subagent's name, or `self`.
 - `description`: app, parallel writer's worktree branch, anchor and tester, exact artifact path for dependents.

@@ -103,7 +103,7 @@ test("the main plans from planning.md: graph, todos with owners and blockedBy, s
 	assert.match(plan, /^# Planning work/);
 	for (const term of ["single-loop", "fan-out/fan-in", "orchestrator-worker", "`owner`", "`blockedBy`", "Car slip = handoff", "A checkpoint todo is `blockedBy` its contributors", "`item` adds join anchors automatically"]) assert.ok(plan.includes(term), term);
 	assert.doesNotMatch(plan, /Start only on their confirmation/);
-	assert.ok(plan.includes("Plan record: one todo per task."));
+	assert.ok(plan.includes("Plan record: one todo per task. A quick scout needs no todo."));
 	// 2026-11-23 (lite main): the graph is no longer a gate and the cap is main.md's: 670/699 to the measured 502/626.
 	// 2026-11-24 (capacity, measured): 502/626 to 528/652: parallel up to the capacity budget, serialize only on a real dependency, `points` in the todo metadata.
 	// Standalone checkpoint criteria and SHA-bound evidence: measured +44 words in both modes.

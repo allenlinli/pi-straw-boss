@@ -1,6 +1,6 @@
 # Stragglers: a subagent run that stopped unseen is offered back to its main (2026-12-01)
 
-Status: spec only, nothing implemented. Base `origin/main` a465f829 (0.131.0). Todo #203. Revised 2026-12-01 with the boss's two decisions (foreign panes, mains closed for good).
+Status: implemented on `feat/straggler-rescue` (tasks 1 to 9; task 10, the join checkpoint, is the coordinator's). Base `origin/main` a465f829 (0.131.0). Todo #203. Revised 2026-12-01 with the boss's two decisions (foreign panes, mains closed for good). See the change log at the end for where the code reads the spec.
 
 ## 摘要（給老闆）
 
@@ -428,3 +428,17 @@ One branch, `feat/straggler-rescue` from `origin/main` a465f829, sequential (tas
 
 ### 10. Join checkpoint (the coordinator)
 - `npm run check` and `npm test` once on the branch head, then the two live checks of §8. Review by one fresh-context reviewer (the work touches the two-pis guard and pane closing, both safety rules). Merge and release follow the coordinator's usual flow.
+
+## Change log (implementation, 2026-12-01)
+
+Where the code reads the spec, decided by the reading closest to the boss's decisions:
+
+- **`encoded` moved.** A rule module reaches no IO (`tests/pure-imports.test.ts`), and `inherit.ts` reads files, so `encoded` moved into `src/straggler.ts`; `inherit.ts` re-exports it.
+- **Module layout.** The close-out's records (read, list, lock, `taken`), the reopen (`reopenClosed`), the adopt's plan and text, the adopter's lineage, hold and import guard (`adoption`), and the close-out's wiring (`mainCloseout`) are in `src/closeout.ts`. `shapeOf`, `parkOf`, `itemOf` and the close-out's `survey` are in `src/stragglers.ts`. No `netdata.ts` change: `stragglerscan.ts` reads the scripts itself, only those of runs active in 24 h, and counts its reads in `scanReads`.
+- **A cancelled result is the cancel's end.** A `subagent_result` with `error: "cancelled"` counts as a cancel, so the close-out's own cancel (its result lands in the closed main's transcript) is no end for the reopened main or the adopter; for anyone else a cancel is an end as before.
+- **Terminal notes** are written for a tracked run whose script's `# Surface:` pane runs its session file; no `process-info` is asked for the note.
+- **The lost paragraph** takes `item` from the result's `details.item` and `autoExit: false` from the run's own launch script (`PI_SUBAGENT_AUTO_EXIT=0`), and drops the call under the loop rule.
+- **The loop rule's "without a report"** reads the rescuing session's transcript: a rescue whose run id has a `subagent_result` or `subagent_ping` with no error reported. A rescue is noted when its file had an `offered`, `adopting` or `closed-out` record, or when its message starts with the rescue message's head (a rescue from the lost paragraph).
+- **Where the look starts.** Once Herdr placed a session that is not a tower, a barred one included (it may still launch subagents); `active()` keeps it off outside sb's host and in a tower.
+- **Adopt and reopen undo.** A reopen or an adopt that fails takes `taken` back (and a reopen removes the role record it restored), so the tower can try again or choose the other.
+- **Lists.** `boss_revive_main {action: "list"}` (the pi tower's and the tower run's) adds the workspace's closed-out mains that a reopen or an adopt may still take.

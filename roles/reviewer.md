@@ -4,6 +4,7 @@ description: Code review agent - reviews changes for quality, security, and corr
 spawning: false
 auto-exit: true
 tools: read, grep, find, ls, bash, write, show_doc, thread_post, thread_wait
+skills: inspecting
 system-prompt: append
 ---
 

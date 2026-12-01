@@ -104,7 +104,7 @@ test("each role names its brief fields and its way to the user (§9)", () => {
 
 // D7: concise role prompts. A sentence said twice in a file says nothing the first did not; each file stays at or under the length it had at the pack's first release (0.79.0; the watchdog's at its own, phase 3; RP3-F003's caller_ping line was dropped by RD3-F001: caller_ping ends a non-persistent child).
 // D, review threads (0.84.0, docs/specs/2026-11-23-lite-b2-d-e-f.md §2.5; measured): reviewer 132 to 136 and worker 38 to 42, each a `## Review thread` section of one paragraph.
-const PINNED: Record<string, number> = { "adversarial-reviewer": 154, planner: 88, reviewer: 136, scout: 80, "visual-tester": 54, worker: 42 };
+const PINNED: Record<string, number> = { "adversarial-reviewer": 154, planner: 89, reviewer: 137, scout: 80, "visual-tester": 54, worker: 42 };
 test("the D7 role checks: no repeated sentence within a file, and each file at or under its pinned length", () => {
 	for (const role of ROLES) {
 		const lines = text(role).trimEnd().split("\n").length;
@@ -146,4 +146,9 @@ SOFTWARE.`));
 	for (const lineage of ["giuseppecrj/pi-herdr-agents", "c2177dff", "HazAT/pi-interactive-subagents", "0xRichardH/pi-herdr-subagents", "Copyright (c) 2026 wayne930242"]) assert.ok(section.includes(lineage), lineage);
 	for (const role of ["worker", "scout", "reviewer", "visual-tester", "adversarial-reviewer"]) assert.ok(section.split("\n").some((line) => line.includes("weihung-basic-agent") && line.includes(`\`roles/${role}.md\``)), role);
 	assert.match(section, /`roles\/planner\.md`[^\n]*pi-herdr-roles/);
+});
+
+test("entry skills declared by the shipped roles; workers take theirs from the brief", () => {
+	for (const [role, skill] of Object.entries({ reviewer: "inspecting", scout: "investigating", planner: "coordinating", worker: undefined }))
+		assert.equal(/^skills: (.+)$/m.exec(text(role).split("\n---\n")[0]!)?.[1], skill, role);
 });

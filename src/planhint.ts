@@ -40,8 +40,15 @@ const openOf = (list: readonly Todo[]) => list.filter((t) => t.status !== "compl
 
 /** `kind`: this session's main kind now (none while it is no main or runs a tower run); `planning`: the folder of planning.md (its §1-§2 hold no integration blocks), or its text for a test, read at the moment the block is sent. */
 export function registerPlanHint(pi: ExtensionAPI, kind: () => string | undefined, planning: string | (() => string)): void {
-	let armed = true, insertArmed = true;
-	pi.on("session_start", () => { armed = insertArmed = true; });
+	let armed = true, insertArmed = true, checked = false;
+	const checkSkill = (ctx: { ui: { notify(message: string, type: "warning"): void } }) => {
+		if (checked || !["coordinator", "standing"].includes(kind() ?? "")) return;
+		checked = true;
+		if (!pi.getCommands?.().some((c) => c.source === "skill" && c.name === "skill:coordinating"))
+			ctx.ui.notify("sb: coordinating skill not found. Install pi-anchorloop for planning guidance; dispatch is still available.", "warning");
+	};
+	pi.on("session_start", (_event, ctx) => { armed = insertArmed = true; checked = false; checkSkill(ctx); });
+	pi.on("before_agent_start", (_event, ctx) => checkSkill(ctx)); // includes a main promoted after startup
 	pi.on("input", ({ source }) => { if (source !== "extension") insertArmed = true; });
 	pi.on("tool_result", (event, ctx) => {
 		const k = kind();
@@ -58,7 +65,7 @@ export function registerPlanHint(pi: ExtensionAPI, kind: () => string | undefine
 		if (!(armed && missing) && !insert) return;
 		const doc = typeof planning === "string" ? readFileSync(join(planning, "planning.md"), "utf8") : planning(), content = [...event.content];
 		if (armed && missing) { content.push({ type: "text", text: planHint(doc) }); armed = false; }
-		if (insert) { content.push({ type: "text", text: section(doc, 5).replace(/\n- /g, "\n").replace(": - ", ":\n") }); insertArmed = false; }
+		if (insert) { content.push({ type: "text", text: "Follow the `coordinating` mid-plan insert step.\n" + section(doc, 5).replace(/\n- /g, "\n").replace(": - ", ":\n") }); insertArmed = false; }
 		return { content };
 	});
 }

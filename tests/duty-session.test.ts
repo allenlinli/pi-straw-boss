@@ -25,7 +25,7 @@ test("a main with no entry is a coordinator: main.md alone, kind in its first li
 	const t = await text(a);
 	assert.match(t, /of kind coordinator/);
 	assert.doesNotMatch(t, /## Dispatch|## Graph|## Kind: standing|# Integrator/);
-	assert.match(t, /- Dispatch: split work by owning app/);
+	assert.match(t, /- Dispatch: run `coordinating`/);
 	assert.equal(token(), "coordinator");
 });
 
@@ -37,7 +37,7 @@ test("a standing main's section is standing.md alone, not main.md, with integrat
 		const t = await text(a);
 		assert.match(t, /^You are the standing main of Herdr tab /, JSON.stringify(env));
 		assert.match(t, /## Kind: standing/);
-		assert.doesNotMatch(t, /- Dispatch: split work by owning app|Done when|of kind standing|Seam bindings|Integration is off/, JSON.stringify(env));
+		assert.doesNotMatch(t, /- Dispatch: run `coordinating`|Done when|of kind standing|Seam bindings|Integration is off/, JSON.stringify(env));
 		// 2,653 characters (measured 2026-11-26) after the standing main's read: a handed-over queue is dispatched, a merge needs the boss's words, a forwarded wait stays open; the same 2,800 cap as tests/duty-prompts.test.ts.
 		assert.ok(t.length <= 2800, `${t.length} characters`);
 		await world.stopAll();
@@ -180,7 +180,7 @@ test("every kind carries main.md's dispatch rules and no graph addendum; a graph
 		world = new World();
 		const i = await main(name);
 		let t = await text(i);
-		assert.match(t, /- Dispatch: split work by owning app/, name);
+		assert.match(t, /- Dispatch: run `coordinating`/, name);
 		i.entries.push(snap({ id: 1, graph: "fan-out" }));
 		await i.toolResult("todo");
 		assert.equal(steers(i).length, 0, name);

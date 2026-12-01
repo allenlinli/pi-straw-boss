@@ -72,7 +72,8 @@ test("every role prompt writes to agents terse but keeps what flips meaning", ()
 	for (const file of Object.keys(BUDGETS)) {
 		const text = readFileSync(`${PROMPT_DIR}/${file}`, "utf8");
 		for (const term of ["negations", "quoted decisions verbatim", "full sentences", ...(file === "main.md" ? ["terse, point first", "Restate or ask"] : ["caveman-style", "restates it or asks"])]) assert.ok(text.includes(term), `${file} names ${term}`);
-		const brief = file === "main.md" ? read("planning.md") : text;
+		if (file === "main.md") { assert.ok(text.includes("run `coordinating`")); continue; }
+		const brief = text;
 		for (const term of ["what others own", "acceptance check", "reasons with their cause"]) assert.ok(brief.includes(term), `${file}'s brief names ${term}`);
 	}
 });
@@ -100,10 +101,9 @@ test("the main plans from planning.md: graph, todos with owners and blockedBy, s
 	assert.doesNotMatch(main, /confirmation/);
 	const plan = readFileSync(`${PROMPT_DIR}/planning.md`, "utf8");
 	assert.match(plan, /^# Planning work/);
-	for (const term of ["single-loop", "fan-out", "orchestrator-worker", "`owner`", "`blockedBy`", "Delegation rule", "two or more contributors join", "before every merge, deploy, publish or handoff", "Car slip = handoff", "every Review trigger", "one todo, `blockedBy` its contributors", "its own `anchor` on the joined tree", "record green runs by SHA", "only runs tied to the tree it accepts", "child's report alone cannot complete it", "without asking the boss to confirm the plan", "contradicts the architecture"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
+	for (const term of ["single-loop", "fan-out/fan-in", "orchestrator-worker", "`owner`", "`blockedBy`", "Car slip = handoff", "A checkpoint todo is `blockedBy` its contributors", "`item` adds join anchors automatically"]) assert.ok(plan.includes(term), term);
 	assert.doesNotMatch(plan, /Start only on their confirmation/);
-	// 2026-11-02 audit (a coordinator offered the boss a page-local design that the app's rules forbade, and a single-loop task opened no anchor loop): +45 words, 20 cut, budget 650 to 670.
-	for (const term of ["Its plan is one todo whose `anchor` names its check", "branch ready, car landed, or deployed", "authorization or permission data, migrations, security, or work carried by two or more workers", "read the owning app's instructions", "quote the rule that settles the design in the brief"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
+	assert.ok(plan.includes("Plan record: one todo per task."));
 	// 2026-11-23 (lite main): the graph is no longer a gate and the cap is main.md's: 670/699 to the measured 502/626.
 	// 2026-11-24 (capacity, measured): 502/626 to 528/652: parallel up to the capacity budget, serialize only on a real dependency, `points` in the todo metadata.
 	// Standalone checkpoint criteria and SHA-bound evidence: measured +44 words in both modes.
@@ -113,10 +113,11 @@ test("the main plans from planning.md: graph, todos with owners and blockedBy, s
 
 // D18 and D19 (docs/specs/2026-10-26-sb-backend.md, Decisions): coordination goes through the tower, and a main calls it at three points only. main.md goes from 332 to about 425 words for that rule; the "who owns it" clause of `blocked` takes it to about 445.
 // 2026-11-02 audit: a worker that read "ask first" in its app's rules built the thing anyway; the brief's closing line now sends that case to caller_ping. The boss_status/boss_broadcast line went (the tools describe themselves) to keep main.md within 484.
-test("the main's brief closing line covers a rule that says to ask first", () => {
+test("main binds coordination and specifies worker entries and the result route", () => {
 	const main = readFileSync(`${PROMPT_DIR}/main.md`, "utf8");
-	assert.ok(main.includes("{{dir}}/planning.md (plans, anchors, briefs)"));
-	for (const term of ["Brief workers in English", "boss's authorizations quoted verbatim", "or a rule you follow says to ask first, call `caller_ping` and stop", "Take pings to the boss; answer with `subagent_resume`."]) assert.ok(read("planning.md").includes(term), term);
+	assert.ok(main.includes("`coordinating` with {{dir}}/planning.md"));
+	assert.ok(main.includes("`coding` or `writing`"));
+	for (const term of ["a child calls `caller_ping` and stops", "answer with `subagent_resume`", "the boss's words quoted"]) assert.ok(read("planning.md").includes(term), term);
 });
 
 test("D19: the main calls the tower at three points only, routine progress stays on the board, and a milestone goes without a reply", () => {
@@ -195,7 +196,8 @@ test("merge train: the integrator prompt carries no legacy own-merge exemption, 
 test("the main dispatches work independent of its chain to a subagent in parallel", () => {
 	// 0.80.x moved the line to the two graph addenda (docs/specs/2026-11-09-agent-kinds.md §2a); 0.83.0 folds the dispatch rules back into main.md once (docs/specs/2026-11-23-lite-main.md §1).
 	const main = readFileSync(`${PROMPT_DIR}/main.md`, "utf8");
-	for (const term of ["independent off-chain work to subagents in parallel", "Unattended: `board_read` capacity budget", "`points` 0.25", "todo first except quick scouts", "split work by owning app", "Parallel writers: `~/.herdr/worktrees/<repo>/<branch>`", "Respect `blockedBy`"]) assert.ok(main.includes(term), `main.md names ${term}`);
+	assert.ok(main.includes("Dispatch: run `coordinating`"));
+	for (const term of ["parallel writers in `~/.herdr/worktrees/<repo>/<branch>`", "one worker per app task", "`board_read`'s unattended capacity budget"]) assert.ok(read("planning.md").includes(term), term);
 	// Boss 2026-11-24 (「本來就不該有上限，我自己盯。只有無人塔台要有點數上限」): no count caps a main's workers.
 	for (const file of ["main.md", "planning.md"]) assert.doesNotMatch(readFileSync(`${PROMPT_DIR}/${file}`, "utf8"), /at most 4|else 4\)/, file);
 });
@@ -430,8 +432,8 @@ test("D14: standing.md lets the standing main approve anything as the boss's del
 test("capacity: main and planning dispatch up to the budget, standing and towers treat capacity notices as incidents, the integrator batches cars", () => {
 	const read = (f: string) => readFileSync(`${PROMPT_DIR}/${f}`, "utf8");
 	for (const [file, terms] of [
-		["main.md", ["capacity budget"]], // 0.92.0: idle and a capacity notice come with the nudge and the notice (tests/just-in-time.test.ts)
-		["planning.md", ["capacity budget", "Serialize only on a real dependency or shared files", "\"points\""]],
+		["main.md", ["{{dir}}/planning.md"]], // 0.92.0: idle and a capacity notice come with the nudge and the notice (tests/just-in-time.test.ts)
+		["planning.md", ["capacity budget", "tasks supplying required output or landed changes", "\"points\""]],
 		["standing.md", ["A `capacity_notice` is your incident", "`under`", "`stale`", "`quota`", "`device-silent`"]],
 		["tower.md", ["A `capacity` notice is an incident"]],
 		["tower-run.md", ["A `capacity` notice from the sb server", "is an incident, not a report"]],

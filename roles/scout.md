@@ -5,6 +5,7 @@ thinking: low
 tools: read, grep, find, ls, bash, mcp
 spawning: false
 auto-exit: true
+skills: investigating
 system-prompt: append
 ---
 

@@ -10,9 +10,10 @@ const PLANNING = readFileSync(new URL("../prompts/planning.md", import.meta.url)
 type Handler = (event: Record<string, unknown>, ctx?: unknown) => unknown;
 type Task = { id: number; subject: string; status: string; graph?: string; metadata?: Record<string, unknown> };
 
-function world(kind: string | undefined) {
+function world(kind: string | undefined, skills: string[] = []) {
+	const warnings: string[] = [], ctx = { ui: { notify: (msg: string) => warnings.push(msg) } };
 	const handlers = new Map<string, Handler[]>();
-	const pi = { on: (type: string, h: Handler) => void handlers.set(type, [...(handlers.get(type) ?? []), h]) };
+	const pi = { getCommands: () => skills.map((name) => ({ source: "skill", name: `skill:${name}` })), on: (type: string, h: Handler) => void handlers.set(type, [...(handlers.get(type) ?? []), h]) };
 	let k = kind;
 	registerPlanHint(pi as never, () => k, () => PLANNING);
 	let n = 0;
@@ -22,7 +23,7 @@ function world(kind: string | undefined) {
 		const out = (handlers.get("tool_result") ?? []).map((h) => h(event)).find((x) => x !== undefined) as { content: { text: string }[] } | undefined;
 		return out?.content.slice(1).map((c) => c.text);
 	};
-	return { todo, input: (source: string) => (handlers.get("input") ?? []).forEach((h) => h({ source })), kind: (v: string | undefined) => void (k = v), start: () => (handlers.get("session_start") ?? []).forEach((h) => h({})) };
+	return { todo, warnings, turn: () => handlers.get("before_agent_start")?.forEach((h) => h({}, ctx)), input: (source: string) => (handlers.get("input") ?? []).forEach((h) => h({ source })), kind: (v: string | undefined) => void (k = v), start: () => (handlers.get("session_start") ?? []).forEach((h) => h({}, ctx)) };
 }
 const create = { action: "create", subject: "insert" };
 const plain = (id: number, status = "pending"): Task => ({ id, subject: `task ${id}`, status });
@@ -84,6 +85,7 @@ test("a create during existing work carries §5 once per boss input, independent
 		const w = world(kind), running = { ...graphed(1), status: "in_progress" };
 		assert.equal(w.todo(create, [running]), undefined, "the todo created by this call does not count");
 		const block = w.todo(create, [running, plain(2)])?.[0];
+		assert.ok(block?.includes("`coordinating` mid-plan insert step"));
 		assert.ok(block?.includes("boss_rename"));
 		assert.ok(block?.includes("once the tower records your topic, sb refuses its worker, worktree, or todo; while it is provisional, sb lets them through and tells you to ask the tower to confirm"), "§5 names the topic gate as it is"); // docs/specs/2026-11-30-topic-mains.md
 		assert.ok(block?.includes("`call_tower` `why: route`"), "and how to send the work");
@@ -99,4 +101,14 @@ test("a create during existing work carries §5 once per boss input, independent
 
 test("no member, worker, integrator, train, or tower gets it", () => {
 	for (const kind of [undefined, "worker", "integrator"]) assert.equal(world(kind).todo({ action: "create", subject: "a" }, [plain(1)]), undefined, String(kind));
+});
+
+test("missing coordinating warns once for a main, including a late promotion, without blocking its plan", () => {
+	for (const kind of ["coordinator", "standing"]) {
+		const w = world(undefined); w.start(); w.turn(); assert.deepEqual(w.warnings, []);
+		w.kind(kind); w.turn(); w.turn(); assert.equal(w.warnings.length, 1); assert.match(w.warnings[0]!, /pi-anchorloop/);
+		assert.ok(w.todo(create, [plain(1)]));
+		const present = world(kind, ["coordinating"]); present.start(); present.turn(); assert.deepEqual(present.warnings, []);
+		const missing = world(kind); missing.start(); missing.turn(); assert.equal(missing.warnings.length, 1);
+	}
 });

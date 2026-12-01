@@ -123,7 +123,7 @@ test("the closed-out row: offered to the reopened main or the named adopter with
 	const gone = { seen: { first: NOW, looks: 0 }, handled: "closed-out" };
 	assert.equal(state({ ...gone, closedOut: "mine", ended: "closeout" }), "straggler");
 	assert.equal(classifyRun(base({ ...gone, closedOut: "mine", ended: "closeout" })).closedOut, true);
-	assert.equal(state({ ...gone, closedOut: "mine", parked: true }), "straggler", "the close-out's park entry is not a park");
+	assert.equal(state({ ...gone, closedOut: "mine", parked: true }), "parked", "a park record the caller counts holds it (SR-F010: the reopened main's own; an adopter's caller does not count the closed main's)");
 	assert.equal(state({ ...gone, closedOut: "mine", ended: "own" }), "ended", "its own report is an end");
 	assert.equal(state({ ...gone, closedOut: "other", ended: "closeout" }), "handled", "a third session");
 	assert.equal(state({ ...gone, closedOut: "other" }), "handled");

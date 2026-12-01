@@ -43,7 +43,7 @@ export interface RunFacts {
 	closedOut?: "mine" | "other";
 	/** An end in the lineage's transcripts: the run's own (`own`), or only the close-out's cancel (`closeout`). */
 	ended?: "own" | "closeout";
-	/** The park record names the session file. */
+	/** The park record names the session file: the launcher's own, never a closed main's for its adopter (SR-F010). */
 	parked: boolean;
 	/** The record's state for the run, when it has one. */
 	handled?: string;
@@ -100,7 +100,7 @@ function rows(f: RunFacts): Verdict {
 	const mine = f.closedOut === "mine";
 	if (f.closedOut === "other") return { state: "handled", reason: "a close-out stopped it, and this session neither reopened nor adopted that main" };
 	if (f.ended === "own" || (f.ended === "closeout" && !mine)) return { state: "ended", reason: "its end is in the transcript" };
-	if (f.parked && !mine) return { state: "parked", reason: "the park record holds it" };
+	if (f.parked) return { state: "parked", reason: "the park record holds it" }; // an adopter's caller does not count the closed main's park record (SR-F010)
 	if (f.handled && f.handled !== "closed-out" && f.handled !== "watching" && f.handled !== "adopting") return { state: "handled", reason: `it was ${f.handled} already` };
 	if (f.persistent) return { state: "refused", reason: "a persistent specialist" };
 	if (f.owner !== undefined && f.owner !== "public") return { state: "refused", reason: `its session is not public (${f.owner})` };

@@ -155,7 +155,7 @@ export function stragglers(d: StragglerDeps) {
 			for (const r of [...open.values()]) {
 				const entry = rec(r.launcher).runs[r.id], facts = await factsOf(r, entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec });
 				let v = classifyRun(facts);
-				if (holdPark && (v.state === "straggler" || v.state === "restored" || v.state === "idle-own")) (v = { state: "confirming", reason: "held while the park waits" }, heldCount++);
+				if (holdPark && !v.closedOut && (v.state === "straggler" || v.state === "restored" || v.state === "idle-own")) (v = { state: "confirming", reason: "held while the park waits" }, heldCount++);
 				if (v.state === "confirming" || v.state === "straggler") {
 					const was = seen.get(r.id);
 					seen.set(r.id, { first: was?.first ?? now, looks: (was?.looks ?? 0) + 1 });
@@ -206,7 +206,7 @@ export function stragglers(d: StragglerDeps) {
 		const legacy = c.ends.legacy.get(r.session), ownEnd = c.ends.ids.has(r.id) || (legacy !== undefined && legacy > (r.generated ?? 0));
 		const ended = ownEnd ? "own" : c.ends.cancels.has(r.id) ? (entry?.state === "closed-out" ? "closeout" : "own") : undefined;
 		// The cheap rows first (SR-F008): a run tracked, ended, parked or told already reads no session file and asks Herdr nothing.
-		const tracked = c.trackedIds.has(r.id) || c.trackedFiles.has(r.session), parked = c.parks.get(r.launcher)?.files.has(r.session) ?? false;
+		const tracked = c.trackedIds.has(r.id) || c.trackedFiles.has(r.session), parked = (c.parks.get(r.launcher)?.files.has(r.session) ?? false) && !(closedOut === "mine" && r.launcher !== d.file()); // a reopened main's park stays its own; an adopter cannot unpark another main's (SR-F010)
 		const cheap = { now: c.now, tracked, ...(closedOut ? { closedOut } : {}), ...(ended ? { ended } : {}), parked, ...(entry ? { handled: entry.state } : {}), started: true, panes: [], interactive: !r.autoExit, listed: false, seen: { first: c.now, looks: 0 }, rescues: [] } satisfies RunFacts;
 		if (["tracked", "ended", "parked", "handled"].includes(classifyRun(cheap).state)) return cheap;
 		const s = sessionFacts(r.session);
@@ -222,7 +222,7 @@ export function stragglers(d: StragglerDeps) {
 		});
 		return {
 			now: c.now, tracked: c.trackedIds.has(r.id) || c.trackedFiles.has(r.session), ...(closedOut ? { closedOut } : {}), ...(ended ? { ended } : {}),
-			parked: c.parks.get(r.launcher)?.files.has(r.session) ?? false, ...(entry ? { handled: entry.state } : {}),
+			parked, ...(entry ? { handled: entry.state } : {}),
 			persistent: r.persistent || s.persistent, ...(s.owner !== undefined ? { owner: s.owner } : {}), started: s.started,
 			activityMs: r.activityMs, ...(s.sessionMs !== undefined ? { sessionMs: s.sessionMs } : {}), laterRun: later, ...(s.newestAssistantMs ? { newestAssistantMs: s.newestAssistantMs } : {}),
 			...(s.exit ? { exit: s.exit } : {}), panes: paneFacts, ...(r.surface ? { surface: r.surface } : {}), ...(c.rec(r.launcher).notes[r.id] ? { noted: c.rec(r.launcher).notes[r.id] } : {}),

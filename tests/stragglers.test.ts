@@ -272,3 +272,16 @@ test("SR-F008: an ended or tracked run reads no session file and asks Herdr noth
 	assert.equal(readRecord(pred).notes.rk?.pane, "wA:p9", "noted in the launcher's folder");
 	w.close();
 });
+
+test("SR-F010: a reopened main's parked run stays parked for /boss unpark, and its other closed-out runs are offered while the park waits", async () => {
+	const w = world(), main = w.mainFile("aaaa0017"), p = w.run("aaaa0017", "rp", "parked"), q = w.run("aaaa0017", "rq", "other");
+	writeCloseout(closeoutPath(w.state, main), { v: 1, at: w.clock.now(), step: "closed", main: { session: "aaaa0017", file: main, name: "x", workspace: "wA" }, role: null, lineage: [main], runs: [], taken: { how: "reopen", by: "tower", at: w.clock.now() } });
+	for (const [id, s] of [["rp", p.session], ["rq", q.session]] as const) updateRecord(main, (rec) => void (rec.runs[id] = { file: s, name: id, state: "closed-out", at: "t", closeout: closeoutKey(main) }));
+	writeFileSync(join(w.dir, "artifacts", "aaaa0017", "straw-boss-park.json"), JSON.stringify({ v: 1, parked: [{ id: "rp", name: "parked", session: p.session, at: "t" }] }));
+	const look = w.make(main, adoption(w.state, () => main, () => [], w.clock.now));
+	await look.start();
+	assert.equal(w.sent.length, 1);
+	assert.match(w.sent[0]!.text, /- other /);
+	assert.doesNotMatch(w.sent[0]!.text, /- parked /);
+	w.close();
+});

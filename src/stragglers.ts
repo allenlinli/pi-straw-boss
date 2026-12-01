@@ -83,7 +83,7 @@ export const itemOf = (todos: Todo[] | undefined, id: string, me: string) => ((t
 
 export function stragglers(d: StragglerDeps) {
 	const scan = createScan(), looked = new Set<string>(), open = new Map<string, ScanRun>(), seen = new Map<string, Seen>(), pending = new Map<string, Seen>();
-	let all: ScanRun[] = [], files: string[] = [], busy = false, stopped = false, failed = false, heldLine = "";
+	let all: ScanRun[] = [], files: string[] = [], placed = false, scanned = false, busy = false, stopped = false, failed = false, heldLine = "";
 
 	const live = (f: string, ps: Pane[], ss: Session[]) => ps.some((p) => p.agent_session?.value === f) || ss.some((s) => s.id === idOfFile(f));
 	const addFiles = (more: string[]) => {
@@ -98,7 +98,9 @@ export function stragglers(d: StragglerDeps) {
 	/** The start scan: the lineage, its runs of the last 24 h, then the first look. A predecessor whose pi is live keeps its runs until it has been gone in two looks. */
 	async function start(): Promise<void> {
 		const own = d.file();
+		placed = true; // Herdr placed the session: the timer runs this scan once the host is active, if it is not yet (pi runs sb's session_start before the host's)
 		if (!own || stopped || d.active?.() === false) return;
+		scanned = true;
 		[all, files] = [[], []];
 		open.clear();
 		const lineage = lineageOf(d.stateDir, own, d.heads?.() ?? []);
@@ -283,7 +285,7 @@ export function stragglers(d: StragglerDeps) {
 	return {
 		survey,
 		start: () => start().catch((error: Error) => d.tell(`Straw Boss: the look at stopped subagent runs failed: ${error.message}`, "warning")),
-		poll: () => look().catch((error: Error) => d.tell(`Straw Boss: the look at stopped subagent runs failed: ${error.message}`, "warning")),
+		poll: () => (placed && !scanned ? start() : look()).catch((error: Error) => d.tell(`Straw Boss: the look at stopped subagent runs failed: ${error.message}`, "warning")),
 		stop: () => void (stopped = true),
 		/** Whether anything is left to look at (tests). */
 		open: () => open.size + pending.size,

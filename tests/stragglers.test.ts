@@ -285,3 +285,20 @@ test("SR-F010: a reopened main's parked run stays parked for /boss unpark, and i
 	assert.doesNotMatch(w.sent[0]!.text, /- parked /);
 	w.close();
 });
+
+test("live-1: sb's session_start runs before the host's, so the start scan waits until the host is active and the timer runs it then", async () => {
+	const w = world(), main = w.mainFile("aaaa0018");
+	w.run("aaaa0018", "rl", "late-host");
+	let active = false;
+	const look = w.make(main, { active: () => active });
+	await look.start(); // the placement answered while the host was still pending
+	await look.poll();
+	assert.equal(w.sent.length, 0);
+	active = true; // the host's own session_start made it active
+	await look.poll(); // the timer runs the start scan now
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(w.sent.length, 1);
+	assert.match(w.sent[0]!.text, /late-host/);
+	w.close();
+});

@@ -137,3 +137,14 @@ test("a foreign pane is never offered for adoption, whatever its state or idle t
 		assert.equal(v.adopt, undefined);
 	}
 });
+
+test("live-2: a run that ended by a wrap-up or a handover is a normal end, never offered", () => {
+	assert.equal(state({ normalEnd: true }), "ended");
+	assert.equal(state({ normalEnd: true, surface: "w:p1", noted: { pane: "w:p1", terminal: "t1" }, panes: [{ pane: "w:p1", terminal: "t2", shape: "plain", status: "idle" }] }), "ended");
+});
+
+test("recheck-1: a run whose pi shut down is no running run, however fresh its activity file", () => {
+	assert.equal(state({ activityMs: NOW - 10_000, shutdown: true }), "straggler");
+	assert.equal(state({ activityMs: NOW - 10_000, shutdown: true, seen: { first: NOW, looks: 0 } }), "confirming");
+	assert.equal(state({ activityMs: NOW - 10_000, shutdown: true, panes: [{ pane: "w:p1", shape: "script", status: "working" }], interactive: true }), "running", "a pane that runs it still counts");
+});

@@ -437,3 +437,13 @@ test("a worker main idle 15 minutes gets the worker nudge once per idle period, 
 	await r.look();
 	assert.equal(r.nudges().length, 1, "once per idle period, and never the coordinator's");
 });
+
+test("recheck-3: boss_wrap never names the main by pi-intercom's subagent-chat id", async () => {
+	const r = await mainRig();
+	(r.a as unknown as { name: string }).name = "subagent-chat-01a232a3-b2b4-7728";
+	const first = r.a.tool("boss_wrap", { summary: "Shipped." });
+	await until(() => r.a.dialogs.length === 1, "the boss is asked");
+	assert.doesNotMatch(r.a.dialogs[0]!.title, /subagent-chat/);
+	r.a.dialogs[0]!.settle(false);
+	await first;
+});

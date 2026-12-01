@@ -175,7 +175,7 @@ export function opener(env: OpenerEnv) {
 		}
 		let sender: Pick<Session, "id" | "name">;
 		if ((adopt !== undefined && (role !== undefined || peer || fork !== undefined))) throw new OpenLimitError("An adopt opens a main of this computer for a closed main: no role, no teammate's device, no fork");
-		const adopted = adopt === undefined ? undefined : adoptPlan(env.stateDir, adopt, asked, env.workspaceId, await panes(run), await env.sessions());
+		const adopted = adopt === undefined ? undefined : adoptPlan(env.stateDir, adopt, asked, env.workspaceId, await panes(run), await env.sessions(), await workspaces(run).then((all) => ({ label: all.find((w) => w.workspace_id === env.workspaceId)?.label, existing: new Set(all.map((w) => w.workspace_id)) })));
 		if (adopted) sender = { id: adopted.record.main.session, name: adopted.record.main.name }; // the closed main: no live session, and the one the adopter's work is for
 		else if (peer) sender = { id: asked, name: peer.label };
 		else {

@@ -1,3 +1,4 @@
+import type { NormalEnd } from "./closing.ts";
 import { randomUUID } from "node:crypto";
 import { createDeadPanes } from "./deadpane.ts";
 import { subagents } from "./netdata.ts";
@@ -79,7 +80,7 @@ export type CloseMain = (query: string, opts?: { interrupt?: boolean; wrapped?: 
 export interface Turn { running(): boolean; blockers(): string | undefined; abort(): void }
 
 /** `closeSelf` quits this session as /boss close does; `check` says why it cannot close safely now (the bridge's check: a turn, a queue, a dialog, a monitor); `turn` lets an `interrupt` abort a turn (a tower service has none and never receives one). */
-export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, check, turn }: { closeSelf(keepPane: boolean): string | undefined; check(): string | undefined; turn?: Turn }) {
+export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, check, turn }: { closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined; check(): string | undefined; turn?: Turn }) {
 	const { run, sleep } = cfg;
 	let channel: { publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void } | undefined;
 	const answers = new Map<string, Answer>();
@@ -117,7 +118,7 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 	};
 	const answer = async (from: string, reqId: string, interrupt: boolean) => {
 		const refused = await judge(from, interrupt).catch((error: Error) => ({ reason: `it could not check itself: ${error.message}` }));
-		const quit = refused ? undefined : closeSelf(false);
+		const quit = refused ? undefined : closeSelf(false, "done"); // the tower's close after a done report or a handover: a normal end, no close-out (closing.ts)
 		const why = refused ?? (quit ? { reason: quit } : undefined);
 		send({ type: "close-main-result", to: from, reqId, accepted: !why, ...(why ?? {}) });
 	};

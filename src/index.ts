@@ -88,7 +88,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		if (!env.HERDR_PANE_ID) return void (env.STRAW_BOSS_RUN_NONCE && headlessRun(pi, cfg));
 		const kit = createKit(pi, cfg), { s, guiDir } = kit;
 		// Closing is this session's own: the GUI asks its bridge, /boss close asks here, and only a session that runs this extension can (not a subagent).
-		let closeSelf: ((keepPane: boolean) => string | undefined) | undefined;
+		let closeSelf: ((keepPane: boolean, normal?: import("./closing.ts").NormalEnd) => string | undefined) | undefined;
 		// Dialogs go to the GUI in the sb server, whose gui.json (in this session's slot of the state directory) names its intercom session; no hub runs in a session.
 		const retry = retryTurns();
 		let parking: Parking | undefined; // `/boss park` (park.ts): a session's own subagents, which `/boss park all` reaches through its bridge; a subagent parks none

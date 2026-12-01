@@ -97,3 +97,19 @@ test("a session's facts: started, the newest assistant message, the exit, the po
 	updateRecord(m, (r) => void (r.runs.r1 = { file: s, name: "w", state: "offered", at: "t" }));
 	assert.equal(readRecord(m).runs.r1?.state, "offered");
 });
+
+test("live-2: a session whose last turns wrapped up or handed over says so", () => {
+	const w = world();
+	for (const [i, block] of [[1, { type: "toolCall", name: "intercom", arguments: { action: "handover", to: "x" } }], [2, { type: "toolCall", name: "boss_wrap", arguments: {} }], [3, { type: "toolCall", name: "boss_rotate", arguments: {} }], [4, { type: "toolCall", name: "bash", arguments: {} }]] as const) {
+		const s = join(w.dir, `n_${i}.jsonl`);
+		writeFileSync(s, [{ type: "session", id: "k" }, { type: "message", timestamp: "2026-12-01T00:00:00.000Z", message: { role: "assistant", content: [block] } }].map((r) => JSON.stringify(r)).join("\n") + "\n");
+		assert.equal(sessionFacts(s).normalEnd, i === 4 ? undefined : true, String(i));
+	}
+});
+
+test("recheck-1: the activity file's latest event is read", () => {
+	const w = world(), m = w.main("aaaa0099");
+	w.launch("aaaa0099", "rs", "w");
+	writeFileSync(join(w.dir, "artifacts", "aaaa0099", "subagent-activity", "rs.json"), JSON.stringify({ updatedAt: Date.now() - 5000, latestEvent: "session_shutdown" }));
+	assert.equal(runsOf(m, Date.now())[0]?.lastEvent, "session_shutdown");
+});

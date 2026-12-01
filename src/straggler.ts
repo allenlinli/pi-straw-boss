@@ -59,6 +59,10 @@ export interface RunFacts {
 	laterRun?: boolean;
 	/** The newest assistant message's time in the session file. */
 	newestAssistantMs?: number;
+	/** Its session wrapped up or handed over (boss_wrap, boss_handover, boss_rotate, an intercom handover): a normal end (the boss: 「Wrap up or handoff 掉的，記得都要當成正常結束」). */
+	normalEnd?: true;
+	/** Its activity's latest event is `session_shutdown`: its pi ended, so a fresh activity file says nothing of it running (recheck-1). */
+	shutdown?: true;
 	/** The `.exit` sidecar's type, when it has one. */
 	exit?: string;
 	panes: PaneFact[];
@@ -105,13 +109,14 @@ function rows(f: RunFacts): Verdict {
 	if (f.persistent) return { state: "refused", reason: "a persistent specialist" };
 	if (f.owner !== undefined && f.owner !== "public") return { state: "refused", reason: `its session is not public (${f.owner})` };
 	if (!f.started) return { state: "refused", reason: "its session never started" };
+	if (f.normalEnd) return { state: "ended", reason: "it wrapped up or handed over: a normal end" };
 	const last = Math.max(f.activityMs ?? 0, f.sessionMs ?? 0);
 	if (f.now - last > STALE_MS) return { state: "stale", reason: "no activity for over 24 h" };
 	if (f.laterRun) return { state: "superseded", reason: "a later run continued its session" };
 	if (f.newestAssistantMs !== undefined && f.newestAssistantMs - (f.activityMs ?? last) > LIVE_MS) return { state: "superseded", reason: `its session went on at ${new Date(f.newestAssistantMs).toISOString()}` };
 	if (f.exit) return { state: "reported", reason: "it left its report" };
 	const own = f.panes.filter((p) => p.shape === "script");
-	if (own.some((p) => WORKING.includes(p.status ?? "") || !f.interactive) || (f.activityMs !== undefined && f.now - f.activityMs < LIVE_MS)) return { state: "running", reason: "it still runs" };
+	if (own.some((p) => WORKING.includes(p.status ?? "") || !f.interactive) || (!f.shutdown && f.activityMs !== undefined && f.now - f.activityMs < LIVE_MS)) return { state: "running", reason: "it still runs" };
 	const closed = mine ? { closedOut: true as const } : {};
 	const restored = f.panes.find((p) => restoreProof({ surface: f.surface, noted: f.noted, pane: p }));
 	if (restored && f.panes.length === 1) return { state: "restored", reason: "Herdr restarted it in its own pane without its subagent tooling", adopt: restored.pane, ...closed };

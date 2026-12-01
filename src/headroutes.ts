@@ -1,4 +1,4 @@
-import { type Reply, runRoute, type TowerPanel } from "./control.ts";
+import { type Reply, runRoute, type TowerPanel } from "./towerroute.ts";
 import { HEAD_KEY, HEAD_NEEDS_SERVICE } from "./headkey.ts";
 
 // The head tower's routes (docs/specs/2026-11-04-head-tower.md, The GUI channel, Posting): the composer of its session key and `POST api/head/<action>` run the tower panel's functions with the head's key, so a paired

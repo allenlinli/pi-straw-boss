@@ -12,7 +12,9 @@ import type { Asked } from "./gui.ts";
 import type { Overlay } from "./lan/faces.ts";
 import { linkRequest as linkRequestOwner } from "./owners.ts";
 import type { createMirrors } from "./mirror.ts";
-import type { Found, RunDialog } from "./net.ts";
+import { no, runRoute, type Reply, type TowerPanel } from "./towerroute.ts";
+export { runRoute, type Reply, type TowerPanel } from "./towerroute.ts";
+import type { Found } from "./net.ts";
 import { upload } from "./upload.ts";
 import { ENDING, operateKeyRefusal, operateRawRefusal, operateTextRefusal } from "./probe.ts";
 import { OPERATE_REFUSED } from "./operateroutes.ts";
@@ -61,7 +63,6 @@ export const SCOPES = ["sessions", "panes", "remote", "server", "dirs", "open", 
 export interface Flags { remote: boolean; secure: boolean; operate?: true; /** An operate session's look at the pane's foreground (foreground.ts), made inside the job right before each write: whether pi, and nothing a pi key opened in its place, holds the pane's terminal. Without it an operate write is refused. */ foreground?(pane: string): Promise<boolean>; /** Whether the operate session that asked is still there: looked at last, after every await before a write, so a request admitted before a revoke does not write after the session ended (docs/specs/2026-11-07-link-operate.md §11.8, BR-F008). */ alive?(): boolean }
 export { ENDING };
 
-export interface Reply { status: number; body: unknown }
 /** The page's way to Wi-Fi access (server/lanhost.ts): the tile's routes. `surface` is the tile's own id per tab. */
 export interface LanPanel {
 	on(json: Record<string, unknown>): Promise<Reply>;
@@ -78,35 +79,6 @@ export interface LanPanel {
 export interface LinkPort { call(name: string, args: Record<string, unknown>): Promise<{ ok: boolean; error?: string; code?: string; [key: string]: unknown }>; enable(): Promise<void> }
 /** The sb server's panel on the page (server.ts of the page): its state, a restart with a reason, and the last lines of its log. */
 export interface ServerPanel { status(): unknown; restart(reason: string): Promise<Reply>; log(lines: number): string[] }
-/**
- * The tower service the sb server runs for a workspace (docs/specs/2026-10-26-sb-backend.md, GUI): the composer writes to it as the boss (an event, which wakes a run), a run's notices have their buttons
- * (retry the crash loop, deliver a parked event again or drop it), and a tower with no live run has no terminal for keys or a mirror (409 `standing`).
- */
-export interface TowerPanel {
-	has(workspace: string): boolean;
-	live(workspace: string): boolean;
-	/** `door`: written on this computer's own page (with headless runs a run may then show the boss a card). */
-	event(workspace: string, text: string, door?: "page"): Promise<{ ok: boolean; error?: string }>;
-	act(workspace: string, what: "retry" | "deliver" | "drop", id?: string): Promise<{ ok: boolean; error?: string }>;
-	/** The boss leaves the conversation, or starts a fresh one (runs.ts `leave`, `fresh`): the pi twins are `/boss tower leave` and `/boss tower new`, which reach the same functions over the control socket. */
-	conversation?(workspace: string, what: "leave" | "new"): Promise<{ ok: boolean; error?: string; left?: boolean; fresh?: boolean; already?: boolean }>;
-	/** The memory panel's request (towermemory.ts `memoryRequest`): read the boss's standing instructions, decisions, and waits, or change them as the boss; a write names the rev it read. */
-	memory?(workspace: string, json: Record<string, unknown>, door?: "gui" | "phone" | "box"): Promise<Reply> | Reply;
-	/** The boss closes the tower (the head's Close; a workspace tower closes through the base's own route). */
-	close?(workspace: string): Promise<{ ok: boolean; error?: string }>;
-	/** Whether the key is the head tower's (its constant key or its Herdr workspace): the head answers api/head/… only, so api/tower/… refuses it. */
-	isHead?(workspace: string): boolean;
-	/** Headless runs (docs/specs/2026-11-23-f-entry.md §2.8): the dialogs a tower's runs wait on (the head's: every run's), for this computer's own page only. */
-	dialogs?(workspace: string): RunDialog[];
-	/** The page's answer to one of those dialogs: refused for a key that is not one of the workspace's. */
-	answer?(workspace: string, key: string, reply: { value?: string; confirmed?: boolean; cancelled?: boolean }): Promise<{ ok: boolean; error?: string }>;
-	/** Open viewer: `ensure-tower {view: true}`, a viewer tab when none runs. */
-	viewer?(workspace: string): Promise<{ ok: boolean; error?: string }>;
-	/** The head composer's `@<workspace> <text>`: the boss's words straight to that tower; `page` when this computer's own page wrote it. */
-	direct?(to: string, text: string, door?: "page"): Promise<{ ok: boolean; error?: string; label?: string }>;
-	/** The text the workspace's live run is writing now, for the comms' `live` ("" when none). */
-	liveText?(workspace: string): string;
-}
 /** Auto mode's panel (server/autoops.ts): the switch, the head's pending `on` and its confirm, all the server's own state. A write here is the boss's own act (the page's token and CSRF, a paired phone too); an operate session never reaches it. */
 export interface AutoPanel { /** What the page snapshot carries (net.ts `AutoSnap`): undefined when auto mode is off and nothing waits. */ snap(): { on: boolean; since?: string; pending?: { id: string; said: string; expires: number } } | undefined; /** Whether this server can switch auto mode at all (not an unattended device): the page shows its chip only then. */ available(): boolean; state(): Reply; /** The last return list, or `{ report: null }` (the page's return panel). */ report(): Reply; set(on: boolean, remote: boolean): Reply; confirm(id: unknown, remote: boolean): Reply }
 /** What a paired device may ask: read the state, answer a forwarded confirm or dialog, and ask a box to stop one main (a graceful stop the box decides on; docs/specs/2026-11-07-link-remote-stop.md, decision 10). Everything else changes who may command this computer, so only its own page does it. */
@@ -116,26 +88,6 @@ const LINK_NAMES = ["enable", "state", "create", "invite", "invite-text", "invit
 /** `answers.target` reads the net afresh, so the binding and the dialog are checked again for every answer. */
 export interface ControlDeps { stateDir?: string; /** Auto mode (server/autoops.ts): `auto {on}` and `auto/confirm {id}`. */ auto?: AutoPanel; /** The Asks' answer route (server/askops.ts): `asks/<id>/answer`, judged by the store; a paired device answers as the phone. */ asks?: { answer(id: string, json: Record<string, unknown>, remote: boolean): Reply | Promise<Reply> }; /** The work board's Clear (server/boardpanel.ts): `board/clear {session}`, decided from the server's own reading. */ board?: { clear(json: Record<string, unknown>): Promise<Reply> }; /** The units of the boxes this computer operates (server/operatehost.ts): a request that names one goes to its session, after the guards a paired device's write meets, and never to a local route. */ bridge?: Pick<RemoteBridge, "claim">; lan?: LanPanel; /** The marks of the `/boss gui lan` overlay: a paired device's write into a marked pane is Escape only (lan/faces.ts). */ overlay?: Overlay; lookup(key: string): Found | undefined; call?: HerdrCall; csrf: string; canonical(file?: string): string | undefined; pair?(): { url: string; rows: string[] } | undefined; remoteOn?(): Promise<void>; remoteOff?(): Promise<void>; tower?: TowerPanel; paired?: { on(): boolean; list(): unknown; unpair(id: string): boolean; unpairAll(): number; unsaved(): string | undefined }; saveFailed?(reason: string): void; spawn?(parts: string[], json: Record<string, unknown>): Promise<Reply>; close?(kind: string, json: Record<string, unknown>, refresh?: () => Promise<unknown>): Promise<Reply>; dismiss?(key: unknown): Promise<boolean>; dismissAll?(): Promise<number>; stop?(asked: Asked): boolean | void; link?: LinkPort; /** The panes accepted answers opened (answerpane.ts). */ grants?: Pick<Grants, "before" | "claim" | "get" | "live" | "drop">; server?: ServerPanel; mirrors?: Pick<ReturnType<typeof createMirrors>, "toggle" | "fresh">; secret?(file: string): Promise<boolean>; linkRequest?(file: string): Promise<boolean>; answers?: Pick<Hub, "has" | "replay" | "ended" | "send" | "probe" | "commands" | "pull"> & { target(key: string): Promise<Target | undefined> }; trust?(json: Record<string, unknown>): Promise<Reply>; /** The documents the page shows (docs.ts): the answer of a Markdown block. */ docs?: { answer(cap: string, json: Record<string, unknown>): Promise<Reply> }; /** The record of answered blocks (answered.ts): a chat block's `input` carries `block {entry, index, fields}` and is recorded in the same request. */ answered?: Answered }
 
-const no = (status: number, error: string, reason: string, extra = {}): Reply => ({ status, body: { error, reason, ...extra } });
-
-/**
- * `POST api/tower/<workspace>/dialog {key, confirmed | value | cancelled}` answers a headless run's dialog, and `…/viewer` opens the tower's viewer tab (docs/specs/2026-11-23-f-entry.md §2.8). Both are this computer's own page's:
- * a paired device or a box's controller is refused (`far`), as the `NO_RELAY` approvals say. Exported for the head's routes, which take `head/dialog` the same way.
- */
-export async function runRoute(tower: TowerPanel | undefined, workspace: string, action: "dialog" | "viewer", json: Record<string, unknown>, far: boolean): Promise<Reply> {
-	if (far) return no(403, "local_only", action === "dialog" ? "A tower run's dialog is answered on this computer's own page or in a viewer, never from a paired device." : "A viewer tab opens on this computer's own page.");
-	if (action === "viewer") {
-		if (!tower?.viewer || !tower.has(workspace)) return no(404, "not_found", "No such tower.");
-		const done = await tower.viewer(workspace);
-		return done.ok ? { status: 200, body: { opened: true } } : no(409, "refused", done.error ?? "The tower refused it.");
-	}
-	const key = typeof json.key === "string" && json.key.length <= 200 ? json.key : undefined;
-	if (!key) return no(400, "bad_request", "Name the dialog.");
-	if (!tower?.answer || !tower.has(workspace)) return no(404, "not_found", "No such tower.");
-	const reply = { ...(typeof json.value === "string" && json.value.length <= 4000 ? { value: json.value } : {}), ...(typeof json.confirmed === "boolean" ? { confirmed: json.confirmed } : {}), ...(json.cancelled === true ? { cancelled: true } : {}) };
-	const done = await tower.answer(workspace, key, reply);
-	return done.ok ? { status: 200, body: { answered: true } } : no(409, "refused", done.error ?? "The dialog was not answered.");
-}
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 /** The request body as JSON, or the reply that refuses it. A body past the limit is drained, not kept. */

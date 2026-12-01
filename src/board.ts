@@ -1,3 +1,5 @@
+import { BOARD, clean, cleanText, fold } from "./boardtext.ts";
+export { BOARD, clean, cleanText } from "./boardtext.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +11,6 @@ import { PLAN, type Plan, type PlanNode } from "./boardplan.ts";
 // This file holds the entry rules, the files under `<state dir>/board/`, and the reader's join with the live net. It knows nothing of Straw Link: the
 // holder sends the entries to allies (link/holder.ts) and the tower's tool reads them (tools.ts).
 
-export const BOARD = { now: 120, item: 80, items: 8, label: 40 } as const;
 /** An entry whose session is gone shows as `ended` for this long after its last update, then not at all. */
 export const ENDED_MS = 30 * 60_000;
 /** The file of a session that is not live is deleted once its last update is older than this. */
@@ -30,9 +31,7 @@ export interface Entry extends BoardText { v: 1; session: string; updated: numbe
 
 // Control and format characters (escapes, bidi overrides, zero-width joiners) are refused on write and removed on read.
 const BAD = /[\p{Cc}\p{Cf}]/u;
-const BAD_ALL = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 const SAFE_SESSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const fold = (text: string) => text.replace(/\s+/gu, " ").trim();
 
 /** `text` with whitespace folded to one space and trimmed; refused with the reason when it is empty, too long, or holds a control or format character. */
 export function checkText(what: string, text: unknown, max: number): string {
@@ -59,12 +58,6 @@ export function checkEntry(input: { now: unknown; items?: unknown }): BoardText 
 	return { now, items };
 }
 
-/** What a reader keeps of a text it did not write: control and format characters removed, whitespace folded, cut to `max` characters. */
-export function clean(text: unknown, max: number): string {
-	if (typeof text !== "string") return "";
-	const out = fold(text.replace(/\s+/gu, " ").replace(BAD_ALL, ""));
-	return Array.from(out).length > max ? Array.from(out).slice(0, max).join("").trimEnd() : out;
-}
 const id = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0, AGENT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 /** The reader's check of a plan: known fields only, the caps again by cutting, a node without an id, a subject, or a status left out, `until` only as a date; nothing for anything but a plan with a node. A file without one (an older main's) has none. */
 export function cleanPlan(raw: unknown): Plan | undefined {
@@ -77,15 +70,6 @@ export function cleanPlan(raw: unknown): Plan | undefined {
 		return [{ id: n.id, t, ...ticketField(n.ticket), status: n.status, ...(owner ? { owner } : {}), ...(owner && (n as { ownerCut?: unknown }).ownerCut === true ? { ownerCut: true as const } : {}), ...(agent ? { agent } : {}), ...(after.length ? { after } : {}), ...(on || until ? { wait: { ...(on ? { on } : {}), ...(until ? { until } : {}) } } : {}) }];
 	});
 	return nodes.length ? { nodes, ...(isGraph(p.graph) ? { graph: p.graph } : {}), ...(id(p.cut) && p.cut > 0 && p.cut <= 200 ? { cut: p.cut } : {}) } : undefined;
-}
-/** The reader's second check of an entry or board row: the same caps, applied by cutting. */
-export function cleanText(input: { now?: unknown; items?: unknown }): BoardText {
-	const items = Array.isArray(input.items) ? input.items.slice(0, BOARD.items).flatMap((i): BoardItem[] => {
-		const x = (typeof i === "object" && i !== null ? i : {}) as { t?: unknown; done?: unknown; ticket?: unknown };
-		const t = clean(x.t, BOARD.item);
-		return t && typeof x.done === "boolean" ? [{ t, done: x.done, ...ticketField(x.ticket) }] : [];
-	}) : [];
-	return { now: clean(input.now, BOARD.now), items };
 }
 
 export const safeSession = (session: string) => SAFE_SESSION.test(session);

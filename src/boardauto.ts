@@ -1,8 +1,8 @@
 import { posix, win32 } from "node:path";
-import { BOARD, type BoardItem, type BoardText, clean, type Count } from "./board.ts";
+import type { BoardItem, BoardText, Count } from "./board.ts";
+import { BOARD, clean } from "./boardtext.ts";
 import { type Plan, planOf } from "./boardplan.ts";
 import type { Todo } from "./items.ts";
-
 // The work board's auto-fill (docs/specs/2026-10-25-straw-link.md, Work board, Auto-fill): a main's todo list and name as a `BoardText`, with the text scrubbed
 // of what must not leave the computer. Pure: boardfill.ts reads the session and writes the entry.
 

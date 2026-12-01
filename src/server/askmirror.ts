@@ -1,7 +1,8 @@
 import type { AskItem, AskRowV1, AskView } from "../asktypes.ts";
 import { HEAD_KEY } from "../headkey.ts";
 import type { BossWait, Net, Unit } from "../net.ts";
-import { type Asker, type AskRecord, type MirrorEntry, oneLine } from "./askstore.ts";
+import { phrase as oneLine } from "./phrase.ts";
+import type { Asker, AskRecord, MirrorEntry } from "./askstore.ts";
 
 // What one reading of the net holds for the Ask store (docs/specs/2026-11-28-boss-asks.md): the questions sb can see and does not own, as mirrors (wait cards, the head tower's too, a teammate's wait raised to the boss as a card, units that
 // wait on ask_user_question or ask_user), each with the todo it blocks; the sessions on the net (a blocking Ask's asker is gone when its session is not); and, from the store's open Asks, the probe's rows for a session

@@ -30,7 +30,7 @@ export function lineageOf(stateDir: string, file: string, heads: string[] = []):
 }
 
 /** One run a launcher's folder names: its first launch or a resume. */
-export interface ScanRun { id: string; launcher: string; session: string; name: string; agent?: string; surface?: string; generated?: number; autoExit: boolean; persistent: boolean; activityMs: number; resume: boolean; /** The script's full path: what a pane's foreground runs when it is this run. */ script: string }
+export interface ScanRun { id: string; launcher: string; session: string; name: string; agent?: string; surface?: string; generated?: number; autoExit: boolean; persistent: boolean; activityMs: number; /** The activity's latest event (Maestro's `latestEvent`). */ lastEvent?: string; resume: boolean; /** The script's full path: what a pane's foreground runs when it is this run. */ script: string }
 
 const env = (text: string, key: string) => text.match(new RegExp(`\\b${key}='((?:[^']|'\\\\'')*)'`))?.[1]?.replaceAll("'\\''", "'") ?? text.match(new RegExp(`\\b${key}=(\\S+)`))?.[1];
 const header = (text: string, key: string) => new RegExp(`^# ${key}: (.+)$`, "m").exec(text)?.[1]?.trim();
@@ -65,9 +65,9 @@ export function runsOf(launcher: string, now: number): ScanRun[] {
 		const session = env(text, "PI_SUBAGENT_SESSION") ?? header(text, "Session");
 		if (!session) return [];
 		scanReads.activities++;
-		const updated = readJson(join(actDir, `${id}.json`)).updatedAt, generated = Date.parse(header(text, "Generated") ?? "");
+		const act = readJson(join(actDir, `${id}.json`)), updated = act.updatedAt, lastEvent = typeof act.latestEvent === "string" ? act.latestEvent : undefined, generated = Date.parse(header(text, "Generated") ?? "");
 		const surface = header(text, "Surface") ?? env(text, "PI_SUBAGENT_SURFACE"), agent = env(text, "PI_SUBAGENT_AGENT");
-		return [{ id, launcher, session, name: env(text, "PI_SUBAGENT_NAME") ?? header(text, "Subagent (?:launch|resume) script for") ?? id.slice(0, 8), ...(agent ? { agent } : {}), ...(surface ? { surface } : {}), ...(Number.isFinite(generated) ? { generated } : {}), autoExit: env(text, "PI_SUBAGENT_AUTO_EXIT") !== "0", persistent: /\bPI_SUBAGENT_PERSISTENT=1\b/.test(text), activityMs: typeof updated === "number" && Number.isFinite(updated) ? updated : mtimeMs, resume: resumes.has(id), script: join(scriptDir, own!.name) }];
+		return [{ id, launcher, session, name: env(text, "PI_SUBAGENT_NAME") ?? header(text, "Subagent (?:launch|resume) script for") ?? id.slice(0, 8), ...(agent ? { agent } : {}), ...(surface ? { surface } : {}), ...(Number.isFinite(generated) ? { generated } : {}), autoExit: env(text, "PI_SUBAGENT_AUTO_EXIT") !== "0", persistent: /\bPI_SUBAGENT_PERSISTENT=1\b/.test(text), ...(lastEvent ? { lastEvent } : {}), activityMs: typeof updated === "number" && Number.isFinite(updated) ? updated : mtimeMs, resume: resumes.has(id), script: join(scriptDir, own!.name) }];
 	});
 }
 

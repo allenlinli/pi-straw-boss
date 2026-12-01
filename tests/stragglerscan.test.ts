@@ -106,3 +106,10 @@ test("live-2: a session whose last turns wrapped up or handed over says so", () 
 		assert.equal(sessionFacts(s).normalEnd, i === 4 ? undefined : true, String(i));
 	}
 });
+
+test("recheck-1: the activity file's latest event is read", () => {
+	const w = world(), m = w.main("aaaa0099");
+	w.launch("aaaa0099", "rs", "w");
+	writeFileSync(join(w.dir, "artifacts", "aaaa0099", "subagent-activity", "rs.json"), JSON.stringify({ updatedAt: Date.now() - 5000, latestEvent: "session_shutdown" }));
+	assert.equal(runsOf(m, Date.now())[0]?.lastEvent, "session_shutdown");
+});

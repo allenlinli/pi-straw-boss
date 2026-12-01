@@ -20,6 +20,7 @@ import { foldName } from "./namefold.ts";
 import { openSuccessor, opener } from "./opener.ts";
 import { markHandedOver } from "./roles.ts";
 import { gatherDead, ReviveRefused, revivedText, rowLine, sessionsDir } from "./revive.ts";
+import { closedOutLines } from "./closeout.ts";
 import type { Reach } from "./reach.ts";
 import type { ServerLook } from "./server-look.ts";
 import { ENTRY, type Kit } from "./state.ts";
@@ -336,7 +337,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 			tool("boss_revive_main", REVIVE_DESCRIPTION, reviveParameters(), async ({ action, session, reason }) => {
 				if ((action ?? "list") === "list") {
 					const rows = (await gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true })).filter((r) => r.verdict.state !== "closed");
-					return { text: rows.length ? rows.map((r) => `- ${rowLine(r, cfg.now())}`).join("\n") : "No main or train of this workspace has a role record.", details: rows.map((r) => ({ session: r.session, name: r.name ?? null, state: r.verdict.state, reason: r.verdict.reason })) };
+					return { text: [rows.length ? rows.map((r) => `- ${rowLine(r, cfg.now())}`).join("\n") : "No main or train of this workspace has a role record.", ...closedOutLines(guiDir, s.at.workspaceId, cfg.now())].join("\n"), details: rows.map((r) => ({ session: r.session, name: r.name ?? null, state: r.verdict.state, reason: r.verdict.reason })) };
 				}
 				if (!session || !reason) throw new Error("revive needs session and reason");
 				try {

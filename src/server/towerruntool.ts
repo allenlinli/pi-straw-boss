@@ -1,3 +1,4 @@
+import { closedOutLines } from "../closeout.ts";
 import type { Live } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
 import { createHash } from "node:crypto";
@@ -103,6 +104,7 @@ export function createTowerRunTool(core: TowersCore) {
 			// The revive (docs/specs/2026-11-23-tower-revive.md §4): a local run's, never an ally run's (runtools.ts refuses the tool by its kind as well).
 			...(!peer && l.revive ? {
 				revive: l.revive,
+				closedOut: () => closedOutLines(slot.stateDir, ws, now()),
 				dead: async () => gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, ...((c) => (c ? { checkout: c } : {}))((await workspaces(run)).find((w) => w.workspace_id === ws)?.worktree?.checkout_path), recovering: now() < core.n.recoverUntil, allNotes: true }),
 				missed: async (to: string, text: string) => {
 					const row = (await gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, allNotes: true })).find((r) => (r.session === to || r.name === to) && (r.verdict.state === "dead" || r.verdict.state === "quit" || r.verdict.state === "restoring"));

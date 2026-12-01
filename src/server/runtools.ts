@@ -131,6 +131,8 @@ export interface ToolHost {
 	headEvents?(ask: string): string[];
 	/** The mains and trains of this workspace with a role record, classified (revive.ts `gatherDead`), and the revive of one (opener.ts `revive`): a local run's only (docs/specs/2026-11-23-tower-revive.md §4). */
 	dead?(): Promise<DeadRow[]>;
+	/** The mains of the workspace closed for good whose close-out a reopen or an adopt may still take (closeout.ts `closedOutLines`). */
+	closedOut?(): string[];
 	revive?(request: ReviveRequest): Promise<Revived>;
 	/** A message for a session that is no live one: when it names a dead main of this workspace, the message is kept for its revive and the hint returned (§4, missed deliveries). */
 	missed?(to: string, text: string): Promise<string | undefined>;
@@ -758,8 +760,8 @@ async function reviveTool(host: ToolHost, args: Record<string, unknown>): Promis
 	const action = args.action ?? "list";
 	if (action === "list") {
 		const rows = await host.dead(), now = host.now();
-		const shown = rows.filter((r) => r.verdict.state !== "closed");
-		return { text: shown.length ? ["The mains and trains of this workspace with a role record:", ...shown.map((r) => `- ${rowLine(r, now)}`), "Revive a dead one with action revive; a quit one only when a request names it."].join("\n") : "No main or train of this workspace has a role record.", details: shown.map((r) => ({ session: r.session, name: r.name ?? null, role: r.record.role, kind: r.kind ?? null, state: r.verdict.state, reason: r.verdict.reason, tab: r.record.tab, openedBy: r.openedBy ?? null, ...(r.train ? { train: r.train } : {}), ...(r.orphans ? { orphans: r.orphans } : {}) })) };
+		const shown = rows.filter((r) => r.verdict.state !== "closed"), closed = host.closedOut?.() ?? [];
+		return { text: [shown.length ? ["The mains and trains of this workspace with a role record:", ...shown.map((r) => `- ${rowLine(r, now)}`), "Revive a dead one with action revive; a quit one only when a request names it."].join("\n") : "No main or train of this workspace has a role record.", ...(closed.length ? ["Closed with unfinished subagent runs (closed-out):", ...closed] : [])].join("\n"), details: shown.map((r) => ({ session: r.session, name: r.name ?? null, role: r.record.role, kind: r.kind ?? null, state: r.verdict.state, reason: r.verdict.reason, tab: r.record.tab, openedBy: r.openedBy ?? null, ...(r.train ? { train: r.train } : {}), ...(r.orphans ? { orphans: r.orphans } : {}) })) };
 	}
 	if (action !== "revive") throw new Error("action is list or revive");
 	const session = str(args, "session", 200), reason = str(args, "reason", 300);

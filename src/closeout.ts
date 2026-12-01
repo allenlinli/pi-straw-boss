@@ -1,16 +1,17 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CloseoutMain, type CloseoutRecord, type CloseoutRun, closedForGood, OPEN, outcomeText, type Stop, stopFor } from "./closeoutrule.ts";
+import { CLOSEOUT_MS, type CloseoutMain, type CloseoutRecord, type CloseoutRun, closedForGood, OPEN, outcomeText, reopenRefusal, type Stop, stopFor } from "./closeoutrule.ts";
 import { execFileExe } from "./exe.mjs";
-import { type HerdrRun, panes, type Session, type Sleep, waitFor } from "./herdr.ts";
+import { type HerdrRun, type Pane, panes, type Session, type Sleep, waitFor } from "./herdr.ts";
+import { ReviveRefused, takeLock } from "./revive.ts";
 import { type CancelResult, type HostChild, hostCancel, hostChildren, markClosedOut } from "./host/park.ts";
 import { hostOwnsRuns } from "./host/state.ts";
 import type { Todo } from "./items.ts";
 import { itemOf, stragglers, type Surveyed } from "./stragglers.ts";
 import { updateRecord } from "./stragglerrecord.ts";
 import { idOfFile, sessionFacts } from "./stragglerscan.ts";
-import { loadRecord, recordPath } from "./roles.ts";
+import { loadRecord, recordPath, type RoleRecord } from "./roles.ts";
 import type { Kit } from "./state.ts";
 import { todosOfBranch } from "./todo.ts";
 import { withTopicLock } from "./topic.ts";
@@ -132,3 +133,43 @@ export function mainCloseout(kit: Kit, sessions: () => Promise<Session[]>): () =
 	});
 	return () => (hostOwnsRuns() ? close.run() : Promise.resolve("none"));
 }
+
+/**
+ * The reopen of a main closed for good (boss_revive_main, docs/specs/2026-12-01-straggler-rescue.md §5, Reopen): its close-out record admits it (closeoutrule.ts), and under the revive lock `taken` is written and the
+ * role record restored from the record's snapshot, ended as a quit at the close, so the revive runs as for a quit main. Undefined when no close-out record names the session; a refusal throws.
+ * `undo` takes `taken` back and removes the restored record, for a revive that fails.
+ */
+export function reopenClosed(stateDir: string, session: string, workspace: string, ps: Pane[], ss: Session[], by: string): { key: string; undo(): void } | undefined {
+	const q = session.trim(), hit = listCloseouts(stateDir).find((c) => c.record.main.session === q || (q.length >= 8 && c.record.main.session.startsWith(q)) || c.record.main.name === q);
+	if (!hit) return undefined;
+	const { file } = hit.record.main, now = Date.now(), live = ps.some((p) => p.agent_session?.value === file) || ss.some((x) => x.id === hit.record.main.session);
+	const refusal = reopenRefusal(hit.record, { now, workspace, live });
+	if (refusal) throw new ReviveRefused(`it is closed-out, and ${refusal}`);
+	const role = hit.record.role as RoleRecord | null;
+	if (!role || typeof role !== "object" || role.role !== "main") throw new ReviveRefused("its close-out record kept no role record to restore");
+	const unlock = takeLock(stateDir, file, now), at = now;
+	try {
+		changeCloseout(hit.path, (r) => {
+			if (!r || r.taken) throw new ReviveRefused(`its work was taken already${r?.taken ? ` (${r.taken.how})` : ""}`);
+			writeCloseout(hit.path, { ...r, taken: { how: "reopen", by, at } });
+		});
+		const path = recordPath(stateDir, file);
+		mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+		writeFileSync(`${path}.${process.pid}.tmp`, JSON.stringify({ ...role, file, at, ended: { at: hit.record.at, reason: "quit" } } satisfies RoleRecord), { mode: 0o600 });
+		renameSync(`${path}.${process.pid}.tmp`, path);
+	} finally {
+		unlock();
+	}
+	return {
+		key: `closeout-${hit.record.at}`,
+		undo: () => {
+			try { changeCloseout(hit.path, (r) => r?.taken?.how === "reopen" && r.taken.at === at && writeCloseout(hit.path, { ...r, taken: undefined })); } catch { /* left taken: the boss sees it in the record */ }
+			const path = recordPath(stateDir, file);
+			if (loadRecord(path)?.at === at) rmSync(path, { force: true });
+		},
+	};
+}
+
+/** The close-out records of a workspace a tower may still reopen or adopt: one line each, for boss_revive_main's list. */
+export const closedOutLines = (stateDir: string, workspace: string, now: number): string[] =>
+	listCloseouts(stateDir).filter(({ record: r }) => r.main.workspace === workspace && !r.taken && r.expired === undefined && now - r.at <= CLOSEOUT_MS).map(({ record: r }) => `- «${r.main.name}» (session ${r.main.session}): closed-out at ${new Date(r.at).toISOString()} with ${r.runs.length} unfinished subagent run${r.runs.length === 1 ? "" : "s"}; reopen it with action revive, or adopt its work with boss_open_main {adopt}.`);

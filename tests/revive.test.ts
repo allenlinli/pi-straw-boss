@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { World } from "./fakes.ts";
 import { readLedger, updateLedger } from "../src/revive.ts";
 import { recordPath } from "../src/roles.ts";
+import { closeoutPath, readCloseout, writeCloseout } from "../src/closeout.ts";
+import { adoptRefusal, reopenRefusal } from "../src/closeoutrule.ts";
 import { ENTRY } from "../src/state.ts";
 import { noteSignal } from "../src/signalseen.ts";
 
@@ -436,4 +438,36 @@ test("P4: a crashed train comes back as the same train: its tab is labelled with
 	board(carried.code, "e7e7e7e7-0000-4000-8000-000000000004", 999_999);
 	livePane("wA:p80", "wA:t80", { sb_train: "acme/2026-11-23-d" });
 	await refused("e7e7e7e7-0000-4000-8000-000000000004", /a live pane carries train 1123d of project acme/);
+});
+
+// A main closed for good with unfinished subagent runs (docs/specs/2026-12-01-straggler-rescue.md §5, Reopen): no role record, a close-out record; the tower reopens it as a quit main.
+function closedOut(w: Setup) {
+	const file = crashed(w, { record: { openedBy: "sender-1" } }), path = recordPath(world.stateDir, file), role = JSON.parse(readFileSync(path, "utf8"));
+	rmSync(path);
+	const cpath = closeoutPath(world.stateDir, file);
+	writeCloseout(cpath, { v: 1, at: Date.now() - 4 * 60_000, step: "closed", main: { session: DEAD, file, name: "dnd main", workspace: "wA" }, role, lineage: [file], runs: [{ id: "r1", name: "api-worker", session: "/s/x_r1.jsonl", state: "tracked", outcome: "cancelled" }], told: Date.now() });
+	return { file, cpath };
+}
+
+test("a closed-out main is listed and reopened: its role record restored and taken written under the lock; a second reopen and an adopt after it are refused", async () => {
+	const w = await setup(), { file, cpath } = closedOut(w);
+	revives(w);
+	assert.match(textOf(await w.tower.tool("boss_revive_main", { action: "list" })), /«dnd main» \(session a1b2c3d4-.*\): closed-out at .* with 1 unfinished subagent run; reopen it with action revive/);
+	const result = await w.tower.tool("boss_revive_main", { action: "revive", session: DEAD, reason: "finish the parser" });
+	assert.match(textOf(result), /Revived main dnd main/);
+	const rec = readCloseout(cpath)!;
+	assert.equal(rec.taken?.how, "reopen");
+	assert.equal(rec.taken?.by, "tower-wA");
+	assert.equal(JSON.parse(readFileSync(recordPath(world.stateDir, file), "utf8")).role, "main");
+	assert.ok(readLedger(world.stateDir, file).attempts.some((a) => a.key === `closeout-${rec.at}` && a.outcome === "revived"), "the death key is the close-out's");
+	assert.match(reopenRefusal(rec, { now: Date.now(), workspace: "wA", live: false })!, /taken already/);
+	assert.match(adoptRefusal(rec, { now: Date.now(), workspace: "wA", live: false, sender: DEAD })!, /taken already/);
+	assert.equal(existsSync(`${cpath}.lock`), false, "the lock is let go");
+});
+
+test("a reopen that fails takes taken back and removes the restored record, so the tower can try again or adopt", async () => {
+	const w = await setup(), { file, cpath } = closedOut(w);
+	await assert.rejects(w.tower.tool("boss_revive_main", { action: "revive", session: DEAD, reason: "finish the parser" }), /did not come back/);
+	assert.equal(readCloseout(cpath)?.taken, undefined);
+	assert.equal(existsSync(recordPath(world.stateDir, file)), false);
 });

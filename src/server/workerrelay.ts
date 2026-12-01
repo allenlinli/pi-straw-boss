@@ -8,7 +8,7 @@ import { type BookEntry, markBook, sessionLine } from "./workerbook.ts";
 // handles it; the sweep then closes its tab and removes its worktree when nothing would be lost. A worker gone without a report, or idle 60 minutes without one, gets a code receipt instead.
 
 export const WORKER_STOP_MS = 60 * 60_000;
-/** A sweep this long after the last (they come every 15 s) means the computer slept or the server stood still: the gap is no worker's idle time (runs.ts `giveBack`). */
+/** A sweep this long after the last (they come every 15 s) means the computer slept or the server stood still: the gap is no worker's idle time (runend.ts `giveBack`). */
 export const SWEEP_SLEPT_MS = 5 * 60_000;
 const REPORT_MAX = 48_000;
 

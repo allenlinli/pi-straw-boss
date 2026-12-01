@@ -69,7 +69,7 @@ const watcherTicks = async () => {
 	await until(() => world.aliveCalls >= from + 2, "two watcher ticks", 20_000);
 };
 /**
- * Awake time on the runs' clock: steps shorter than `lost` (60 s in FAST_RUNS) with the watcher ticking and the run polling after each, so no step reads as the computer asleep (runs.ts `giveBack`). Stops at the first command the run is
+ * Awake time on the runs' clock: steps shorter than `lost` (60 s in FAST_RUNS) with the watcher ticking and the run polling after each, so no step reads as the computer asleep (runend.ts `giveBack`). Stops at the first command the run is
  * told and returns its type.
  */
 const awakeFor = async (clock: ReturnType<typeof fakeClock>, s: Running, token: string, ms: number, idle = true) => {

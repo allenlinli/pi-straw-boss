@@ -1321,7 +1321,7 @@ export function createTowers(o: TowersOptions): Towers {
 				},
 			} : {}),
 		};
-		// The call is under way until it answers: a run that ends meanwhile holds the events it may settle until then (runs.ts `callEnded`), and what it settles is kept by the run's id, whose token may be gone by then (MIDRUN-F002).
+		// The call is under way until it answers: a run that ends meanwhile holds the events it may settle until then (runend.ts `callEnded`), and what it settles is kept by the run's id, whose token may be gone by then (MIDRUN-F002).
 		const call = runs.callStarted(who.id), extra = { ...(typeof request.toolCallId === "string" ? { toolCallId: request.toolCallId } : {}), ...(typeof request.turn === "string" ? { turn: request.turn } : {}) };
 		try {
 			if (who.kind === "head") {
@@ -1356,7 +1356,7 @@ export function createTowers(o: TowersOptions): Towers {
 			const done = await runTool(host, who.kind, name, args, extra);
 			// What a tower did in the turn the head's message started is noted on the head's ask (headasks.ts `noteToolCall`).
 			if (who.kind === "local" && isAct(name) && typeof request.turn === "string") noteToolCall(slot, now(), ws, readQueue(slot, ws).find((e) => e.id === request.turn), { name, args, details: done.details });
-			// What the call says it settled of the events the run took: the run's end hands none of it to another run (runtools.ts `ToolResult.settles`, runs.ts `finish`). A reply answers, for the guard too, the waits-on calls it settled.
+			// What the call says it settled of the events the run took: the run's end hands none of it to another run (runtools.ts `ToolResult.settles`, runend.ts `finish`). A reply answers, for the guard too, the waits-on calls it settled.
 			if (who.kind === "local" && name === "tower_reply") ev.replied(done.settles ?? []);
 			runs.acted(who.id, done.settles ?? []);
 			// An ask the run escalated is the wait router's to answer (BMWR-F006): the run's end sends no receipt for it.

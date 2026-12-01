@@ -54,7 +54,14 @@ export const PRIORITY: Record<string, number> = { boss: 0, notice: 1, timer: 1, 
 
 
 export interface RunHub {
-
+	allyPaneHeld: (a: Active) => Promise<boolean>;
+	settlePointer: (a: Active) => void;
+	release: () => void;
+	poke: (svc: Svc) => void;
+	allyOurs: (svc: Svc, a: Active, restart: boolean) => Promise<boolean>;
+	markAllies: (svc: Svc, towerKey?: string | null) => Promise<void>;
+	handBack: (svc: Svc, id: string, dropped?: boolean) => Promise<void>;
+	api: { retry(workspace: string, requested: { by: "auto" }): unknown };
 }
 
 export function createRunCore(o: RunsOptions) {

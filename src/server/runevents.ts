@@ -49,7 +49,7 @@ const slipCallOf = (e: { id: string; from?: { id: string; name?: string }; text:
 
 /** A car slip or a waits-on call (`Took`): the boss's being in a run does not settle it. */
 export const namedOnly = (e: Pick<QueuedEvent, "id" | "from" | "text">): boolean => slipCallOf(e) !== undefined || waitOf(e) !== undefined;
-/** The brief's lines for events that come back to a run: the ones a run that crashed may have handled, and the ones a run took and ended without acting on (runs.ts `finish`). */
+/** The brief's lines for events that come back to a run: the ones a run that crashed may have handled, and the ones a run took and ended without acting on (runend.ts `finish`). */
 export function returnFlags(events: readonly Pick<QueuedEvent, "flag">[]): string[] {
 	const n = (flag: string) => events.filter((e) => e.flag === flag).length, crashed = n("crash"), returned = n("returned");
 	return [

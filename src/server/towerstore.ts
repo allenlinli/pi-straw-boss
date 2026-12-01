@@ -54,7 +54,7 @@ export interface QueuedEvent {
 	messageId?: string;
 	/** The run that has it in its session; it stays here until that run ends well, so a crash can give it back. */
 	taken?: { run: string; at: string };
-	/** Runs that ended holding it unsettled (crashed, timed out, or ended without acting on it; runs.ts `finish`): two park it. */
+	/** Runs that ended holding it unsettled (crashed, timed out, or ended without acting on it; runend.ts `finish`): two park it. */
 	crashes?: number;
 	/** Parked (two returns, or a call still under way past the grace): it is offered to no run; Deliver again clears it in the same row (docs/specs/2026-11-29-tower-delivery.md). */
 	parked?: true;

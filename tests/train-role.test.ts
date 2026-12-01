@@ -102,10 +102,10 @@ const READERS: Record<string, () => Promise<void>> = {
 		const { pane } = await withTrain();
 		assert.equal(pane.tokens.sb_role, "train");
 	},
-	"guard.ts, server/towers.ts: the member counts take a train as a joined session": async () => {
+	"guard.ts, server/towerseat.ts, server/towerruntool.ts: the member counts take a train as a joined session": async () => {
 		assert.deepEqual(["member", "main", "train"].map(isSessionRole), [true, true, true]);
 		for (const other of ["tower", "head", "ally", "", undefined]) assert.equal(isSessionRole(other), false, String(other));
-		for (const file of ["guard.ts", "server/towers.ts", "session.ts"]) assert.match(src(file), /isSessionRole/, `${file} counts through the shared rule`);
+		for (const file of ["guard.ts", "server/towerseat.ts", "server/towerruntool.ts", "session.ts"]) assert.match(src(file), /isSessionRole/, `${file} counts through the shared rule`);
 	},
 	"session.ts: a tower that quits counts the train among the base's sessions": async () => {
 		const tower = world.tower("tower-wA", "wA:t7", "wA:p7");

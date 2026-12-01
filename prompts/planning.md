@@ -37,7 +37,7 @@ Car slip = handoff. Follow `integrating`'s Principle: before handoff clear P0/P1
 - Dispatch: `subagent` with `item`; parallel writers in `~/.herdr/worktrees/<repo>/<branch>`; one worker per app task, owners from apps-config.md.
 - Result route: a child calls `caller_ping` and stops; take it to the boss if needed and answer with `subagent_resume`.
 - Approval: the boss, through the question tool; shared merges and deploys need the boss's words quoted.
-- Capacity: `board_read`'s unattended capacity budget.
+- Capacity: no cap on an attended device (the boss watches); unattended: `board_read`'s capacity budget.
 - Escalation route: `call_tower` with `why` `blocked`, `milestone`, `shared`, or `route`.
 
 ## 5. When the boss adds work mid-plan

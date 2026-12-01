@@ -70,6 +70,7 @@ test("the successor imports the saved branch todos first, keeping completed evid
 	const prompt = world.broker.delivered.find((d) => d.to === NEW.main)!.message;
 	assert.ok(prompt.includes(JSON.stringify({ action: "import", path })));
 	assert.match(prompt, /sb refuses new todos/);
+	assert.ok(prompt.includes(JSON.stringify({ action: "import", session: m.file })), "and the session file's import as its fallback (G2)");
 	assert.doesNotMatch(prompt, /recreate the todos/i);
 	assert.doesNotMatch(prompt, /drop completed todos/);
 });
@@ -86,7 +87,7 @@ for (const invalid of [false, true]) test(`no import for ${invalid ? "an incompa
 	assert.doesNotMatch(world.broker.delivered.find((d) => d.to === NEW.main)!.message, /"action":"import"|\.todos\.json/);
 });
 
-test("an unwritable todos path does not prevent the handover or promise an import", async () => {
+test("an unwritable todos path does not prevent the handover; the successor imports by the session file", async () => {
 	const { m, handoff } = await main();
 	mkdirSync(handoff.replace(/\.md$/, ".todos.json"));
 	m.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, subject: "one", status: "pending" }] } });
@@ -94,7 +95,9 @@ test("an unwritable todos path does not prevent the handover or promise an impor
 	const { written, path, count, reason } = todosOfResult(result);
 	assert.deepEqual([written, path, count], [false, null, 0]);
 	assert.ok(reason && textOf(result).includes(reason));
-	assert.doesNotMatch(world.broker.delivered.find((d) => d.to === NEW.main)!.message, /"action":"import"/);
+	const prompt = world.broker.delivered.find((d) => d.to === NEW.main)!.message;
+	assert.ok(prompt.includes(JSON.stringify({ action: "import", session: m.file })), "the session file's import stands in for the file (G2)");
+	assert.doesNotMatch(prompt, /"path"/);
 });
 
 test("RVR-F004: a main that handed over marks its role record, keeps the mark through its step-down, and is never raised as dead or revived", async () => {

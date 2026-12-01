@@ -147,3 +147,19 @@ test("a handover's successor owes the carry: a create is refused until it import
 	assert.equal((await successor.call("todo", { action: "import", path })).isError, false);
 	assert.equal((await successor.call("todo", { action: "create", tasks: [{ subject: "x" }] })).isError, false);
 });
+
+test("G2: the first message names the predecessor's session file beside the handoff's list", async () => {
+	const { m, n } = await rotated();
+	assert.ok(told(n)[0]!.content.includes(JSON.stringify({ action: "import", session: m.file })));
+});
+
+test("G2: when the export fails, the first message names the session file's import alone, and the carry is still owed", async () => {
+	const { m, n } = await rotated({ unwritable: true });
+	const first = told(n)[0]!.content;
+	assert.ok(first.includes(JSON.stringify({ action: "import", session: m.file })), first);
+	assert.doesNotMatch(first, /"path"|recreate the todos/i);
+	assert.equal(readCarry(world.stateDir, NEXT)?.todosPath, undefined);
+	assert.equal((await n.call("todo", { action: "create", tasks: [{ subject: "x" }] })).isError, true);
+	assert.equal((await n.call("todo", { action: "import", session: m.file })).isError, false);
+	assert.equal((await n.call("todo", { action: "create", tasks: [{ subject: "x" }] })).isError, false);
+});

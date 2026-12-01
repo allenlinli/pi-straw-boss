@@ -4,6 +4,8 @@ import { writeJson } from "./server/record.ts";
 import { isSnapshotV1 } from "./todoledger.ts";
 
 const empty = "no tasks remain", invalid = "the todo snapshot does not match todo/v1";
+/** Whether an export leaves the successor a list to import (G2): one written, or one whose write failed, which the session file still holds; an empty list or a snapshot that is no `todo/v1` (nothing to import by either way) owes none. */
+export const owesList = (t: { written: boolean; reason?: string | undefined }) => t.written || (t.reason !== empty && t.reason !== invalid);
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Normalize the raw branch snapshot, never the board's abbreviated view. Task fields unknown to sb pass through. */

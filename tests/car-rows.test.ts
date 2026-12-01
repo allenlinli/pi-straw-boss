@@ -56,20 +56,22 @@ test("a row goes under the open todo that names its ticket: the one in progress 
 type Handler = (event: Record<string, unknown>, ctx?: unknown) => unknown;
 function world(answer: () => CarFact[] | undefined = () => []) {
 	const handlers = new Map<string, Handler[]>(), bus = new Map<string, ((d: unknown) => void)[]>(), sent: { message: Record<string, unknown>; options: unknown }[] = [], asked: Record<string, unknown>[] = [];
-	let clock = NOW, tasks = [todo(1, "MP-5810 料號欄位", "in_progress")], reads = 0;
+	const queued: typeof sent = [];
+	let clock = NOW, tasks = [todo(1, "MP-5810 料號欄位", "in_progress")], reads = 0, busy = false;
 	const pi = {
 		events: { on: (c: string, h: (d: unknown) => void) => (bus.set(c, [...(bus.get(c) ?? []), h]), () => {}), emit: (c: string, d: unknown) => (bus.get(c) ?? []).forEach((h) => h(d)) },
 		on: (type: string, h: Handler) => void handlers.set(type, [...(handlers.get(type) ?? []), h]),
-		sendMessage: (message: Record<string, unknown>, options: unknown) => void sent.push({ message, options }),
+		sendMessage: (message: Record<string, unknown>, options: unknown) => void (busy ? queued : sent).push({ message, options }),
 	};
 	const rows = registerCarRows({
 		pi: pi as never, me: () => ME, enabled: () => true, branch: () => (reads++, branch(tasks)), lang: () => "zh-TW", now: () => clock, every: 0, held: new Map(),
 		call: async (request) => (asked.push(request), ((cars) => (cars ? { ok: true, cars } : undefined))(answer())),
 	});
-	const fire = (type: string, event: Record<string, unknown>) => (handlers.get(type) ?? []).forEach((h) => h(event));
+	const fire = (type: string, event: Record<string, unknown>) => (handlers.get(type) ?? []).forEach((h) => h(event, { isIdle: () => !busy }));
+	fire("session_start", {});
 	const probe = () => { const p: { rows?: { version: number; session?: string; rows: CarRowV1[] } } = {}; pi.events.emit(CAR_ROWS_EVENT, p); return p.rows; };
 	const slip = `car: rest-api-v3 | tickets: MP-5810\nbranch: agent/mp-5810\nhead: ${SHA_C}\ncoordinator: ${ME}\ndeparts: next\naccept: none`;
-	return { rows, fire, probe, reads: () => reads, sent, asked, slip, tick: (ms: number) => void (clock += ms), todos: (list: ReturnType<typeof todo>[]) => void (tasks = list), shared: (message: string, extra: Record<string, unknown> = {}) => fire("tool_result", { toolName: "call_tower", input: { message, why: "shared" }, isError: false, ...extra }) };
+	return { rows, fire, probe, reads: () => reads, sent, asked, slip, work: () => { busy = true; }, settle: () => { busy = false; sent.push(...queued.splice(0)); }, tick: (ms: number) => void (clock += ms), todos: (list: ReturnType<typeof todo>[]) => void (tasks = list), shared: (message: string, extra: Record<string, unknown> = {}) => fire("tool_result", { toolName: "call_tower", input: { message, why: "shared" }, isError: false, ...extra }) };
 }
 
 test("the probe answers version 1 with this session's rows, from the server's facts; an object that is no probe is left alone", async () => {
@@ -106,6 +108,24 @@ test("a slip sent with call_tower shows as sent until the server holds its car, 
 	held = [fact({ head: SHA_C, tickets: ["MP-5810"], phase: "waiting", stage: undefined })];
 	await w.rows.refresh();
 	assert.deepEqual(w.probe()!.rows.map((r) => r.phase), ["waiting"], "the server holds it: the sent row goes");
+});
+
+test("a resent slip passes 15 minutes while the coordinator is busy, then is received before its follow-ups run", async () => {
+	let held: CarFact[] = [];
+	const w = world(() => held);
+	w.work();
+	w.shared(w.slip.replace("MP-5810", "MP-5810, MP-5811"));
+	w.shared(w.slip.replace(SHA_C, SHA_B).replace("MP-5810", "MP-5812"));
+	w.tick(REMIND_MS);
+	await w.rows.refresh(); // both slips still lack receipts
+	w.tick(2 * MIN);
+	held = [fact({ head: SHA_C, tickets: ["MP-5810", "MP-5811"], phase: "waiting" })];
+	await w.rows.refresh();
+	assert.deepEqual(w.probe()!.rows.map((r) => r.phase).sort(), ["sent", "waiting"]);
+	w.settle(); // pi delivers anything queued during the busy turn
+	await w.rows.refresh();
+	await w.rows.refresh();
+	assert.deepEqual(w.sent.map((s) => s.message.details), [{ app: "rest-api-v3", head: SHA_B, tickets: ["MP-5812"] }], "only the slip still without a receipt gets a reminder, once");
 });
 
 test("a slip the server received before 15 minutes is never told; a server that does not answer tells nothing", async () => {

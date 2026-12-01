@@ -15,6 +15,7 @@ import { createBossAsk } from "../src/bossask.ts";
 import { startAsks } from "../src/server/askops.ts";
 import type { Request } from "../src/server/socket.ts";
 import type { Kit } from "../src/state.ts";
+import type { ParkReport } from "../src/park.ts";
 
 const dirs: string[] = [];
 after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -24,7 +25,7 @@ const DIGEST = selectDigest(SELECT);
 type Reg = { namespace: string; ownerEligible: boolean; onEvent(e: Record<string, unknown>): void };
 
 /** One session in Herdr with the bridge, a synchronous event bus, pi-intercom's register event, and a robot_hand-like owner the test drives. */
-function session({ me = "S", gui = "G" as string | undefined, env = {} as Record<string, string>, intercom = true } = {}) {
+function session({ me = "S", gui = "G" as string | undefined, env = {} as Record<string, string>, intercom = true, park = undefined as ((op: "park" | "unpark") => Promise<ParkReport>) | undefined } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "psb-bridge-test-"));
 	dirs.push(dir);
 	const handlers = new Map<string, ((e: unknown, ctx: unknown) => void)[]>(), bus = new Map<string, ((d: unknown) => void)[]>();
@@ -44,7 +45,7 @@ function session({ me = "S", gui = "G" as string | undefined, env = {} as Record
 	const hub: { current?: LocalHub & { got: [string, ToHub][] } } = {};
 	const closes: boolean[] = [];
 	let closeWhy: string | undefined;
-	const bridge = startBridge(pi, { env: { HERDR_PANE_ID: "wA:p1", PI_INTERCOM_SESSION_ID: me, ...env }, dir, local: () => hub.current, close: (keepPane) => (closes.push(keepPane), closeWhy) });
+	const bridge = startBridge(pi, { env: { HERDR_PANE_ID: "wA:p1", PI_INTERCOM_SESSION_ID: me, ...env }, dir, local: () => hub.current, close: (keepPane) => (closes.push(keepPane), closeWhy), ...(park ? { park } : {}) });
 	const ctx = { hasUI: true, ui: { notify: (t: string) => notices.push(t) }, sessionManager: { getSessionFile: () => "/s/2026_S.jsonl" }, signal: undefined as AbortSignal | undefined };
 	const fire = (type: string, e: Record<string, unknown> = {}) => (handlers.get(type) ?? []).forEach((h) => h({ type, ...e }, ctx));
 	const record = (ownerSession?: string, pid = process.pid) => writeFileSync(join(dir, "gui.json"), JSON.stringify({ pid, port: 1, token: "t", owner: "x", ...(ownerSession ? { ownerSession } : {}) }));
@@ -522,6 +523,27 @@ test("a close check from G for this bridge says what closing would lose, quits n
 	s.events.emit("monitor:finished", { monitorId: "1", status: "done", exitCode: 0 });
 	s.message({ version: 1, type: "close", to, reqId: "c2", keepPane: true, checkBeforeClose: true });
 	assert.deepEqual(s.closes, [true], "and taken once it is again");
+});
+
+test("a park from G for this bridge runs this session's park and answers what it did; the list says the bridge answers a park, and a bridge without one says nothing", async () => {
+	const ops: string[] = [];
+	const s = session({ park: async (op) => (ops.push(op), { op, count: 2, names: ["w1", "w2"], skipped: [], failed: ["x".repeat(400)] }) });
+	s.own();
+	assert.deepEqual((s.published.filter((p) => p.payload.type === "dialogs").at(-1)!.payload as Dialogs).can, ["park"]);
+	const to = bridgeIdOf(s), results = () => s.published.filter((p) => p.payload.type === "park-result").map((p) => p.payload as unknown as Record<string, unknown>);
+	s.message({ version: 1, type: "park", to, reqId: "p1", op: "park" });
+	s.message({ version: 1, type: "park", to, reqId: "p2", op: "drop" });
+	s.message({ version: 1, type: "park", to, reqId: "p3", op: "unpark" }, { from: "X" });
+	s.message({ version: 1, type: "park", to: "someone-else", reqId: "p4", op: "park" });
+	await tick();
+	assert.deepEqual(ops, ["park"], "only G's park for this bridge, with an op it knows");
+	assert.deepEqual(results().map((r) => [r.reqId, r.count, r.names, (r.failed as string[])[0]!.length]), [["p1", 2, ["w1", "w2"], 300]]);
+	const old = session();
+	old.own();
+	assert.equal((old.published.filter((p) => p.payload.type === "dialogs").at(-1)!.payload as Dialogs).can, undefined, "no park, no word of one");
+	old.message({ version: 1, type: "park", to: bridgeIdOf(old), reqId: "p5", op: "park" });
+	await tick();
+	assert.equal(old.published.filter((p) => p.payload.type === "park-result").length, 0);
 });
 
 test("a probe counts only from G as the channel's current owner, at its epoch, for this bridge, from the server gui.json names now", () => {

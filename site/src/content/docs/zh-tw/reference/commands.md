@@ -115,6 +115,7 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 | `/boss close <name\|key>` | 確認後退出另一個單位、一個小隊或一個基地。在名稱前加 `unit:`、`squad:` 或 `base:`，可以限縮符合不只一個的名稱。 |
 | `/boss close all [<workspace>]` | 退出一個基地的塔台、主智慧體與成員並關閉它。任何會因此遺失的執行中內容都會讓它什麼都不關，並列出每個原因。 |
 | `/boss dismiss [all\|<name>]` | 從網上隱藏已完成的子智慧體。 |
+| `/boss park [all]`、`/boss unpark [all]` | 機器負載過大時，停放這個主智慧體正在跑的子智慧體：先記錄再取消，worktree 與 commit 都留著。恢復時讓它們接續，並告訴每一個它的 monitor 與 loop 已不在。`all` 在這台電腦上每個活著的主智慧體裡做。見[停放與恢復](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/#停放與恢復)。 |
 
 `<dir>` 相對於這個 session 的資料夾（`~` 是家目錄；有空格的路徑要加引號）；server 只接受家目錄底下的資料夾。
 

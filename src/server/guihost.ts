@@ -40,6 +40,7 @@ import type { Reply, Request } from "./socket.ts";
 import { type TrainyardOptions, trainyardSeam } from "./trainyard.ts";
 import { boardSeam } from "../boardview.ts";
 import { createBoardPanel, type Told } from "./boardpanel.ts";
+import { parkAll } from "./parkall.ts";
 
 // The GUI inside the sb server (docs/specs/2026-10-26-sb-backend.md, What moves out of pi sessions, GUI, `gui.json` and its successor): the page's server (gui.ts), the dialog hub, trust questions,
 // spawn and deploys, the closer, the mirrors, documents and uploads, and remote access over Tailscale, which a pi session ran until 0.45.0 (host.ts). It runs on the server's own intercom
@@ -455,6 +456,8 @@ export function createGuiHost(o: GuiHostOptions) {
 		async handle(request: Request): Promise<Reply | undefined> {
 			// A pane's pi asks whether this server started it for an open/base that is still starting (trust/intent.ts): answered from this process's memory, with or without a GUI.
 			if (request.cmd === "open-intent") return { ok: true, opened: intents.has(request.pane, request.cwd) };
+			// `/boss park all` and `/boss unpark all` (parkall.ts): every main of a fresh reading, through the hub, with or without a GUI.
+			if (request.cmd === "park-all") return request.op === "park" || request.op === "unpark" ? { ok: true, mains: await parkAll(request.op, { read: async () => told(await sharedNet().read()), hub: theHub() }) } : { ok: false, error: "park-all needs op park or unpark" };
 			if (o.listen === false || !["gui", "gui-stop", "gui-remote", "gui-pair", "gui-rotate", "gui-view", ...LAN_CMDS].includes(request.cmd)) return undefined;
 			if (closing) return { ok: false, error: "restarting" };
 			// A rotation in flight is finished first: a start meanwhile would bind the ports before the old listener let go, or read the secrets that are being dropped.

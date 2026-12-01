@@ -9,6 +9,10 @@ description: 工作者的 shell 啟動的東西，會在工作者結束時被停
 - **有程序在跑時不移除 worktree。** 只要有程序在該 checkout 裡工作，bash 的 `git worktree remove` 與舊宿主的 `worktree_remove` 就會被拒絕。拒絕訊息會列出每個持有者的 pid、程式、CPU 與存活時間，以及停掉它們的指令：`node dist/server/cli.mjs procs reap --checkout <path>`。
 - **`cli.mjs procs`** 列出 server 知道的工作者。
 
+## 停放與恢復
+
+機器負載過大時，在主智慧體的 pane 輸入 `/boss park`：它正在跑的子智慧體會先被記錄再取消，worktree、checkout 與 commit 都留著。主智慧體不會把它們當成失敗。`/boss unpark` 讓每一個從自己的 session 檔、在同一個待辦上恢復，並告訴它 monitor 與 loop 已不在，請它重建還需要的那些。`/boss park all` 與 `/boss unpark all` 在這台電腦上每個活著的主智慧體裡做同樣的事。見[停放與恢復](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/#停放與恢復)。
+
 ## 停滯監看
 
 pi session 有可能卡死：程序占滿一個核心、不收按鍵、從網裡消失，pane 看起來卻還活著。

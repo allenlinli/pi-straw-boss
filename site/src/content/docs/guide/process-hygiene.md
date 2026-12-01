@@ -9,6 +9,10 @@ Every pi loads a small extension that marks its environment, so what a worker's 
 - **No worktree removal under a running process.** A bash `git worktree remove` and the retired host's `worktree_remove` are refused while a process works in the checkout. The refusal names each holder's pid, program, CPU, and age, and the command that stops them: `node dist/server/cli.mjs procs reap --checkout <path>`.
 - **`cli.mjs procs`** lists the workers the server knows.
 
+## Park and unpark
+
+When the machine is overloaded, type `/boss park` in a main's pane: its running subagents are recorded and then cancelled, and their worktrees, checkouts, and commits stay. The main does not treat them as failed. `/boss unpark` resumes each one from its own session file, on the same todo, and tells it that its monitors and loops are gone, so it re-creates the ones it still needs. `/boss park all` and `/boss unpark all` do the same in every live main on this computer. See [Park and unpark](/pi-straw-boss/docs/reference/how-it-works/the-subagent-host/#park-and-unpark).
+
 ## The stall watch
 
 A pi session can freeze: its process pegs a core, takes no keys, and drops out of the net, while its pane still looks alive.

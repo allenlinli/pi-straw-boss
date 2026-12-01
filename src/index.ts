@@ -62,6 +62,7 @@ import { registerTopicGate } from "./topicgate.ts";
 import { registerOwed } from "./owed.ts";
 import { createForks, registerForkGuard } from "./forkmain.ts";
 import { registerForkImport } from "./forkimport.ts";
+import { createParking, type Parking } from "./park.ts";
 
 export type { Deps } from "./state.ts";
 
@@ -87,7 +88,8 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		let closeSelf: ((keepPane: boolean) => string | undefined) | undefined;
 		// Dialogs go to the GUI in the sb server, whose gui.json (in this session's slot of the state directory) names its intercom session; no hub runs in a session.
 		const retry = retryTurns();
-		const bridge = startBridge(pi, { verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined, close: (keep) => (closeSelf ? closeSelf(keep) : "A subagent is closed by the session that launched it.") });
+		let parking: Parking | undefined; // `/boss park` (park.ts): a session's own subagents, which `/boss park all` reaches through its bridge; a subagent parks none
+		const bridge = startBridge(pi, { verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined, close: (keep) => (closeSelf ? closeSelf(keep) : "A subagent is closed by the session that launched it."), ...(env.PI_SUBAGENT_ID ? {} : { park: (op: "park" | "unpark") => (parking ? parking.run(op) : Promise.reject(new Error("this session parks no subagents"))) }) });
 		// Auto mode (auto.ts) is registered first of the guards and holds in every pi in Herdr, subagents included: it follows auto.json, refuses what would wait for the boss, and reaches the server through the session's look, or a plain ask where it has none.
 		const declined = registerDeclined(pi); // a cancel with no words may be a slipped Esc (declined.ts), subagents included
 		let lookAsk: Ask | undefined, runKind: (() => string | undefined) | undefined; // the session's look at the server and its run's kind, assigned below once the session is no subagent
@@ -99,6 +101,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell };
 		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), auto.attach()); // a child records its role for the net (childkind.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
+		parking = createParking(pi, { tell: kit.tell });
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it
 		const roles = createRoles(kit);
 		registerTrainSigns(kit, roles); // first of the session_start handlers: the sign of a train is held before any of them awaits
@@ -146,7 +149,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		registerSession(kit, { mainDuty, attended: () => link.attended(), integration: createIntegrationWatch(kit), runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, startTower: createTower(kit, { membership, presence, tools: { ...tools, addNetTools: netTools }, control, digest, roles, reach }) });
 		trainGuard = registerTrainGuard(kit, cars.client, mainDuty);
 		mainDuty.trainOn(() => Boolean(trainGuard)); // a train's todo and MonitorCreate calls, and the integrator's train todos (nothing loads with the merge train off)
-		registerBoss(kit, { runMode, host, membership, reach, closeSelf, server: look, paths: createBossPaths(kit, { host, server: look, closeSelf, here: host.here }), doctor, cars: carRows, asks: askRowsOf(kit) }); // asks: the open questions to the boss, their probe and /boss asks (askrows.ts)
+		registerBoss(kit, { runMode, host, membership, reach, closeSelf, server: look, paths: createBossPaths(kit, { host, server: look, closeSelf, here: host.here }), doctor, cars: carRows, asks: askRowsOf(kit), parking }); // asks: the open questions to the boss, their probe and /boss asks (askrows.ts)
 	};
 }
 

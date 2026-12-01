@@ -115,6 +115,7 @@ The GUI's Memory panel does the same as `/boss memory`. See [Tower memory](/pi-s
 | `/boss close <name\|key>` | Quit another unit, a squad, or a base after a confirm. `unit:`, `squad:`, or `base:` before the name narrows a name that fits more than one. |
 | `/boss close all [<workspace>]` | Quit a base's tower, mains, and members and close it. Anything running that would be lost closes nothing, and every reason is listed. |
 | `/boss dismiss [all\|<name>]` | Hide finished subagents from the net. |
+| `/boss park [all]`, `/boss unpark [all]` | Park this main's running subagents when the machine is overloaded: recorded, then cancelled, with their worktrees and commits kept. Unpark resumes them, each told its monitors and loops are gone. `all` does it in every live main on this computer. See [Park and unpark](/pi-straw-boss/docs/reference/how-it-works/the-subagent-host/#park-and-unpark). |
 
 `<dir>` is relative to this session's folder (`~` is home; quote a path with spaces); the server takes only folders under home.
 

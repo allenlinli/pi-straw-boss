@@ -44,7 +44,8 @@ test("a tower writes the workspace token and its own role first, so no session f
 	await world.quiet();
 	const writes = world.herdr.calls.filter((args) => args[1] === "report-metadata").map((args) => `${args[0]} ${args[2]}`);
 	assert.deepEqual(writes.slice(0, 2).sort(), ["pane wA:p7", "workspace wA"], "the tower's two marks come before anyone's net tokens");
-	assert.equal(world.herdr.calls.findIndex((args) => args[0] === "pane" && args[1] === "list"), world.herdr.calls.findIndex((args) => args[1] === "report-metadata") + 2, "and before the reads for the rest");
+	// 0.132.0 join: the pane-warning session list adds one await, so a workspace list may now come before the pane list; the claim is only that no read comes before the two marks.
+	assert.deepEqual(world.herdr.calls.slice(0, 2).map((args) => `${args[0]} ${args[1]}`).sort(), ["pane report-metadata", "workspace report-metadata"], "and before the reads for the rest");
 });
 
 test("after a takeover call_tower still finds the tower instead of opening a second one", async () => {

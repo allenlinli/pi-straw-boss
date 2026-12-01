@@ -1,3 +1,4 @@
+import { iso } from "./phrase.ts";
 import { createHash } from "node:crypto";
 import type { IntercomLike } from "./kit.ts";
 import { stamp } from "../header.ts";
@@ -26,7 +27,6 @@ export interface NoticeDeps {
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 }
 
-const iso = (ms: number) => new Date(ms).toISOString();
 const short = (text: string, n = 160) => text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, n);
 /**
  * The stem of the message ids of one state's notice: the car and the moment the state was set. The broker keeps the ids a sender used for an hour and does not deliver one again, so a state of a car's later life (#14), or one set again after a

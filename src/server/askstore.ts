@@ -1,3 +1,4 @@
+import { phrase as oneLine } from "./phrase.ts";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -28,12 +29,12 @@ export interface AnswerIn { answerId: unknown; digest: unknown; replies?: unknow
 export interface Judged { status: number; body: Record<string, unknown> }
 
 /** An ended Ask is kept this long (a resent answer, the list of what was asked), and at most this many; an open one however long it waits (the boss chose no timeout). */
-export const ASK_KEEP_MS = 7 * 86_400_000, ENDED_MAX = 500, SUBJECT_MAX = 200;
+export const ASK_KEEP_MS = 7 * 86_400_000, ENDED_MAX = 500;
 /** A blocking Ask's asker is gone when two readings at least this far apart found no unit of its session. */
 export const GONE_MS = 60_000;
 const WHERE: Record<AnswerBy, string> = { terminal: "in the asker's terminal", gui: "on this computer's page", phone: "on the phone", owner: "where it was asked" };
 const HEX = /^[0-9a-f]{32}$/;
-export const oneLine = (v: string, max = SUBJECT_MAX) => v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+export { phrase as oneLine, SUBJECT_MAX } from "./phrase.ts";
 /** The questions as the dialog contract hashes them (owners.ts), so the store's digest is the relay's. */
 export const asQuestions = (qs: AskQuestion[]): Question[] => qs.map((q) => ({ question: q.question, multiple: false, options: q.options.map((title) => ({ title })) }));
 const valid = (r: Partial<AskRecord> | null): r is AskRecord => Boolean(r && r.v === 1 && typeof r.id === "string" && HEX.test(r.id) && Number.isSafeInteger(r.n) && typeof r.kind === "string" && typeof r.subject === "string" && typeof r.asker?.session === "string" && Number.isFinite(r.since) && ["open", "answered", "cancelled", "closed"].includes(r.state as string));

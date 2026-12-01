@@ -1,3 +1,4 @@
+import { iso, phrase } from "./phrase.ts";
 import type { Requester } from "../autostate.ts";
 import { randomBytes } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
@@ -432,8 +433,6 @@ export interface RunsOptions {
 	kids?: Kids;
 }
 
-const phrase = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
-const iso = (ms: number) => new Date(ms).toISOString();
 const PRIORITY: Record<string, number> = { boss: 0, notice: 1, timer: 1, intercom: 1 };
 
 export type ClaimRequest = Record<string, unknown>

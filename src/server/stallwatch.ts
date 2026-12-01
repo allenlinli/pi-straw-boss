@@ -1,3 +1,4 @@
+import { phrase } from "./phrase.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { baseName, descendants, type Proc } from "../procs/table.ts";
@@ -91,7 +92,6 @@ export interface StallWatch {
 	list(): StallRow[];
 }
 
-const phrase = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
 const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh"]);
 const nameOf = (p: { name?: string; argv0?: string }) => baseName(p.argv0 ?? p.name ?? "").replace(/^-/, "");
 

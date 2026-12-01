@@ -1,3 +1,4 @@
+import { phrase } from "./phrase.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { allyLabel } from "../boardauto.ts";
@@ -149,7 +150,6 @@ export interface ServerHandle {
 	shutdown(code?: number): Promise<void>;
 }
 
-const phrase = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
 
 export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	const { slot, env, mode, by } = o;

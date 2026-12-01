@@ -1,3 +1,4 @@
+import { cut } from "./phrase.ts";
 import { BRIEF_MARK } from "../eventmarks.ts";
 import type { Locale } from "../locale.ts";
 import { BRIEF_MAX, leadOf, type MainRow, withWaitLanguage } from "./towerbrief.ts";
@@ -40,7 +41,6 @@ export interface HeadBriefInput {
 	flags: string[];
 }
 
-const cut = (text: string, max: number) => (Array.from(text).length > max ? `${Array.from(text).slice(0, max - 1).join("").trimEnd()}…` : text);
 const one = (text: string) => text.replace(/\s+/g, " ").trim();
 const day = (iso: string) => (Number.isFinite(Date.parse(iso)) ? new Date(iso).toLocaleDateString("sv") : "an unknown day");
 /** Rows within a character budget, the rest counted. */

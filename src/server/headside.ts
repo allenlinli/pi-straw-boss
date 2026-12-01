@@ -1,3 +1,4 @@
+import { phrase } from "./phrase.ts";
 import { join } from "node:path";
 import type { IntercomLike } from "./kit.ts";
 import type { Session } from "../herdr.ts";
@@ -24,7 +25,6 @@ import type { Seen } from "./towerseen.ts";
 /** A tower run's state as a brief says it. */
 export const stateWord = (state: string | undefined, fallback: string): string => (state ? ({ standing: "standing by", waking: "running", running: "running", closing: "closing", held: "held" } as Record<string, string>)[state] ?? fallback : fallback);
 
-const phrase = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
 
 /**
  * `relay=boss:…` tells a workspace tower that a message carries the boss's own instruction, so the field is believed from the head identity alone: the text of anyone else loses it before the event is queued (review HH2-F001).

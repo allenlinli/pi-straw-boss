@@ -1,3 +1,4 @@
+import { cut } from "./phrase.ts";
 import { clean } from "../board.ts";
 import { HEAD_KEY } from "../headkey.ts";
 import { tidy, type View, type ViewCard } from "../memorycmd.ts";
@@ -40,7 +41,6 @@ export interface WaitDigest { waits: DigestRow[]; auto: boolean }
 
 /** The most a digest line says of what the boss does, and how many cards it carries (the memory's own cap on open waits). */
 export const DIGEST_DO = 120;
-const cut = (text: string, max: number) => (Array.from(text).length > max ? `${Array.from(text).slice(0, max - 1).join("").trimEnd()}…` : text);
 
 /** What a tower's service is, for the list: the key its memory is read under, and the label shown. */
 export interface Target { workspace: string; label: string; head?: true; /** The head's own Herdr workspace id (its service's), which names it for a pane that stands there. */ at?: string }

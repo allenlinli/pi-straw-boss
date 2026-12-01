@@ -1,3 +1,4 @@
+import { phrase } from "./phrase.ts";
 import { bodyOf, fieldsOf } from "../header.ts";
 import type { Pane, Session } from "../herdr.ts";
 import { nameOf } from "../reach.ts";
@@ -12,7 +13,6 @@ import { type QueuedEvent, readQueue } from "./towerstore.ts";
 // What a tower run took, as its tools read it (towers.ts `runToolFor`): the intercom events of the run's queue that the run took, each checked against the broker and Herdr before it binds anything. The header is the sender's own words
 // written by the sender's code, so the server reads fields, never text. Kept out of towers.ts, which carries a line budget.
 
-const phrase = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
 export interface RunEventsDeps { slot: Slot; ws: string; who: RunWho; label: string; read(): Promise<{ sessions: Session[]; ps: Pane[] }>; /** An ally run: the ids of its device's messages it took. */ ally?: () => readonly string[] }
 /**
  * An event the run took, as a tool call's acks read it (runtools.ts `turnAct`, `tower_reply`): its sender, and whether only what names it settles it, a car slip (a confirmed forward of it, a reply that names it) or a waits-on call (`waitsOn.event`,

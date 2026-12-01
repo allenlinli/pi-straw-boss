@@ -1,3 +1,4 @@
+import { iso } from "./phrase.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clean } from "../board.ts";
@@ -66,7 +67,7 @@ export class Refused extends Error {}
 
 export const emptyMemory = (): Memory => ({ v: 1, rev: 0, next: { S: 1, D: 1, W: 1, P: 1 }, entries: [], proposals: [] });
 const LETTER = { standing: "S", decision: "D", wait: "W" } as const;
-export const iso = (ms: number) => new Date(ms).toISOString();
+export { iso } from "./phrase.ts";
 const chars = (text: string) => Array.from(text).length;
 export { cut } from "./phrase.ts";
 export const hhmm = (at: string) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };

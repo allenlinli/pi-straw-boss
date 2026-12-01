@@ -1,3 +1,4 @@
+import { iso } from "./phrase.ts";
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -134,7 +135,6 @@ type Kept = { kind: "memory" } | { kind: "none" } | { kind: "refused"; reason: s
 interface Checked { head: string; app: string; unchecked?: string }
 
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.trim() !== "" && v.length <= max;
-const iso = (ms: number) => new Date(ms).toISOString();
 const noticeName = (name: string) => name.replace(/\.json$/, ".notice.json");
 /** What follows a car file's name in the key of an earlier life (`<name>#<n>`); no file name holds it. */
 const PAST = "#";

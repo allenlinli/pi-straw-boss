@@ -1,3 +1,4 @@
+import { cut } from "./phrase.ts";
 import { allyLabel } from "../boardauto.ts";
 import { clean, forAllies, joinLocal, type LiveMain, readEntries } from "../board.ts";
 import { type Pane, panes, type Session, workspaces, type Workspace } from "../herdr.ts";
@@ -61,7 +62,6 @@ export interface BriefInput {
 	since?: string[];
 }
 
-const cut = (text: string, max: number) => (Array.from(text).length > max ? `${Array.from(text).slice(0, max - 1).join("").trimEnd()}…` : text);
 const one = (text: string) => text.replace(/\s+/g, " ").trim();
 const BOOK_MORE = (n: number) => `(+${n} more: board_read logbook)`;
 /** Rows, each cut to `rowMax`, at most `rows` of them and `budget` characters; the rest counted. */

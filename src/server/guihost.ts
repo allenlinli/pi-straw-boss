@@ -1,3 +1,4 @@
+import { phrase } from "./phrase.ts";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -130,7 +131,6 @@ const NO_BRIDGE: Bridge = {
 	deliver() {}, sync() {}, probe: () => ({ editor: "unknown" }), commands: () => [], form() {},
 	close: () => ({ accepted: false, reason: "The sb server is no pi session." }), stashCheck: () => undefined, pull: async () => ({ reason: "no_editor" }),
 };
-const phrase = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
 
 export function createGuiHost(o: GuiHostOptions) {
 	const { slot, kit, log, pid } = o, { cfg } = kit, id = kit.me(), dir = slot.dir, ts = o.tailscale ?? tailscale;

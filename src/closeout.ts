@@ -133,7 +133,8 @@ export function createCloseout(d: CloseoutDeps) {
 export function mainCloseout(kit: Kit, sessions: () => Promise<Session[]>): () => Promise<unknown> {
 	const { pi, cfg, s, guiDir } = kit;
 	const branch = () => s.branch?.() ?? [];
-	const survey = () => stragglers({ run: cfg.run, now: cfg.now, stateDir: guiDir, file: () => s.file, entries: branch, sessions, children: hostChildren, todos: () => todosOfBranch(branch()), deliver: () => {}, tell: () => {}, note: () => {}, emit: () => {} }).survey();
+	const adopted = adoption(guiDir, () => s.file, branch, cfg.now); // an adopter's heads, and its own closed-out runs (SR-F004)
+	const survey = () => stragglers({ heads: adopted.heads, mine: adopted.mine, run: cfg.run, now: cfg.now, stateDir: guiDir, file: () => s.file, entries: branch, sessions, children: hostChildren, todos: () => todosOfBranch(branch()), deliver: () => {}, tell: () => {}, note: () => {}, emit: () => {} }).survey();
 	const main = (): CloseoutMain | undefined => (s.file && s.at?.workspaceId ? { session: idOfFile(s.file), file: s.file, name: pi.getSessionName() || s.ownName || idOfFile(s.file).slice(0, 8), ...(s.duty ? { kind: s.duty } : {}), workspace: s.at.workspaceId, ...(s.at.tabId ? { tab: s.at.tabId } : {}), cwd: cfg.cwd(), ...(s.openedBy ? { openedBy: s.openedBy } : {}) } : undefined);
 	const close = createCloseout({
 		run: cfg.run, sleep: cfg.sleep, now: cfg.now, stateDir: guiDir, main, role: kit.role, roleRecord: () => (s.file ? loadRecord(recordPath(guiDir, s.file)) : undefined), successor: () => Boolean(s.saved.successor),

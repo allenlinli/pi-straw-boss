@@ -207,3 +207,20 @@ test("an adopter is offered the closed main's runs at once, its notice held unti
 	w.close();
 	w2.close();
 });
+
+test("SR-F004: a close-out's survey counts a run offered and not rescued as open, and an adopter's own closed-out run too", async () => {
+	const w = world(), main = w.mainFile("aaaa0011");
+	w.run("aaaa0011", "ro", "api-worker");
+	const look = w.make(main);
+	await look.start();
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(readRecord(main).runs.ro?.state, "offered");
+	assert.ok(["straggler", "confirming"].includes((await w.make(main).survey()).find((x) => x.run.id === "ro")!.verdict.state));
+	const closed = w.mainFile("cccc0011"), adopter = w.mainFile("aaaa0012"), r = w.run("cccc0011", "rx", "doc-fix");
+	writeCloseout(closeoutPath(w.state, closed), { v: 1, at: w.clock.now(), step: "closed", main: { session: "cccc0011", file: closed, name: "x", workspace: "wA" }, role: null, lineage: [closed], runs: [{ id: "rx", name: "doc-fix", session: r.session, state: "straggler" }], taken: { how: "adopt", by: "aaaa0012", at: w.clock.now() } });
+	updateRecord(closed, (rec) => void (rec.runs.rx = { file: r.session, name: "doc-fix", state: "closed-out", at: "t", closeout: closeoutKey(closed) }));
+	const a = adoption(w.state, () => adopter, () => [], w.clock.now);
+	assert.equal((await w.make(adopter, { heads: a.heads, mine: a.mine }).survey()).find((x) => x.run.id === "rx")?.verdict.state, "straggler");
+	w.close();
+});

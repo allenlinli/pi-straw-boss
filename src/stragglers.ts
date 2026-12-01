@@ -260,8 +260,11 @@ export function stragglers(d: StragglerDeps) {
 		const ends = scan.ends(own, d.entries() as never[], files), records = new Map<string, StragglerRecord>(), rec = (f: string) => records.get(f) ?? (records.set(f, readRecord(f)), records.get(f)!);
 		const parks = new Map(files.map((f) => [f, parkOf(f)])), out: Surveyed[] = [];
 		for (const r of all) {
-			const facts = await factsOf(r, rec(r.launcher).runs[r.id], { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec });
-			out.push({ run: r, verdict: classifyRun(facts), panes: facts.panes });
+			const entry = rec(r.launcher).runs[r.id], facts = await factsOf(r, entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec });
+			let verdict = classifyRun(facts);
+			// A run offered but not rescued yet is still open for a close-out (SR-F004): classified again as if never told.
+			if (verdict.state === "handled" && (entry?.state === "offered" || entry?.state === "adopting")) verdict = classifyRun({ ...facts, handled: undefined });
+			out.push({ run: r, verdict, panes: facts.panes });
 		}
 		return out;
 	}

@@ -1,4 +1,4 @@
-import type { ConfirmView, LinkAlert, LinkSummary } from "../src/link/holder.ts";
+import type { ConfirmView, LinkAlert, LinkSummary } from "../src/link/holdertypes.ts";
 import { h, nodes } from "./dom.ts";
 import { alertLine, confirmLine, dialogState, urgentFirst } from "./linkmodel.ts";
 import { m } from "./sentences.ts";

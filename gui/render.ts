@@ -1,5 +1,5 @@
 import type { Mark } from "../src/netdata.ts";
-import type { DeviceUnits, LinkSummary } from "../src/link/holder.ts";
+import type { DeviceUnits, LinkSummary } from "../src/link/holdertypes.ts";
 import type { Base, Net, Unit } from "../src/net.ts";
 import type { HeadUnit } from "../src/nethead.ts";
 import { mountCalm } from "./calm.ts";

@@ -1,6 +1,6 @@
 import { COORDINATOR_DUTIES } from "../src/duty.ts";
 import type { Mark } from "../src/netdata.ts";
-import type { AllyBase, ConfirmView, DeviceUnits, LinkAlert, LinkSummary } from "../src/link/holder.ts";
+import type { AllyBase, ConfirmView, DeviceUnits, LinkAlert, LinkSummary } from "../src/link/holdertypes.ts";
 import { m } from "./sentences.ts";
 import { getLocale } from "./paraglide/runtime.js";
 

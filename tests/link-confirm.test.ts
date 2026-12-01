@@ -233,7 +233,7 @@ test("B3R2: a peer's tool name reaches the GUI alert on the label set, and a rel
 	await until(() => b.holder.confirmRequests().length === 1, 3000, "the request on B");
 	const alert = b.holder.summary().alerts.find((x) => x.kind === "confirm")!;
 	assert.match(String(alert.data.tool), /^[A-Za-z0-9 ._-]+$/);
-	const { refusal } = await import("../src/link/holder.ts");
+	const { refusal } = await import("../src/link/holdertypes.ts");
 	const { RelayError } = await import("../src/link/errors.ts");
 	const text = refusal(new RelayError(400, "bad\x1b[2J\ncode: " + "z".repeat(100)));
 	assert.match(text, /^the relay refused it: [A-Za-z0-9 ._-]{1,40}$/);

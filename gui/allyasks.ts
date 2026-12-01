@@ -1,4 +1,4 @@
-import type { LinkAlert, LinkSummary } from "../src/link/holder.ts";
+import type { LinkAlert, LinkSummary } from "../src/link/holdertypes.ts";
 import { h } from "./dom.ts";
 import { mountDialogCards } from "./linkdialogs.ts";
 import { type AllyCard, dialogState, mergeAllies } from "./linkmodel.ts";

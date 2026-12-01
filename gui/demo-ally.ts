@@ -1,4 +1,4 @@
-import type { LinkSummary } from "../src/link/holder.ts";
+import type { LinkSummary } from "../src/link/holdertypes.ts";
 
 // The demo's states of an unattended device's ally base (`?ally=idle|crashed|trust|held|closing|rerun|stale|long|gone|mate|units|teams|mains|admin|stopping|nostop`, a comma list applies each: `crashed,teams`), for the card of its units (gui/render.ts `fillAlly`): the fixture's own is a unit at work with two monitors,
 // and every state is a change to that one. The times are relative to the page's load, so the card's clock reads as it would live.

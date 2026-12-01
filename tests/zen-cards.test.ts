@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { LinkAlert } from "../src/link/holder.ts";
+import type { LinkAlert } from "../src/link/holdertypes.ts";
 import type { Net } from "../src/net.ts";
 
 // What the boss is asked outside a unit's own dialog, as Zen's items (gui/cardalerts.ts; docs/specs/2026-11-01-zen-view.md, Link cards): a teammate's tower waiting on Allow or Deny, a dialog an unattended device forwarded,

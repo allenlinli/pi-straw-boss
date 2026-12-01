@@ -1,4 +1,4 @@
-import type { ConfirmView } from "../src/link/holder.ts";
+import type { ConfirmView } from "../src/link/holdertypes.ts";
 import type { MemoryProposal } from "../src/net.ts";
 import { confirmActions, confirmWhy, lanActions, lanReading, outcome, proposalActions } from "./asks.ts";
 import { h } from "./dom.ts";

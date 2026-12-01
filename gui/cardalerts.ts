@@ -1,4 +1,4 @@
-import type { ConfirmView } from "../src/link/holder.ts";
+import type { ConfirmView } from "../src/link/holdertypes.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
 import type { MemoryProposal, Net, RunDialog } from "../src/net.ts";
 import type { Alert } from "./alerts.ts";

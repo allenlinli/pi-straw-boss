@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
-import type { OperateIn } from "../src/link/holder.ts";
+import type { OperateIn } from "../src/link/holdertypes.ts";
 import type { OperateInner } from "../src/link/operate.ts";
 import type { Policy } from "../src/link/policy.ts";
 import type { Net } from "../src/net.ts";

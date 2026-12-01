@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { DeviceUnits } from "../src/link/holder.ts";
+import type { DeviceUnits } from "../src/link/holdertypes.ts";
 import type { MainStatus } from "../src/link/kinds.ts";
 import type { Net, Unit } from "../src/net.ts";
 import type { LinkWait } from "../src/server/linkwaits.ts";

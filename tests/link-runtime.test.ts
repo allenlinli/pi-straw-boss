@@ -8,7 +8,7 @@ import { encodePlaintext } from "../src/link/kinds.ts";
 import { type PolicyDeps } from "../src/link/policy.ts";
 import { RelayClient } from "../src/link/relay.ts";
 import { type InboxItem, LinkStore, LOCK_WAIT_MS } from "../src/link/store.ts";
-import { POST_WAIT_MS } from "../src/link/holder.ts";
+import { POST_WAIT_MS } from "../src/link/holdertypes.ts";
 import { ASK_MS, type Link, MESSAGE_TYPE, remoteTowers } from "../src/link/runtime.ts";
 import { chunks, Reassembler } from "../src/link/wire.ts";
 import { FakeRelay } from "./link/fake-relay.ts";

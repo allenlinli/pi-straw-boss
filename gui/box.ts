@@ -1,4 +1,4 @@
-import type { LinkSummary } from "../src/link/holder.ts";
+import type { LinkSummary } from "../src/link/holdertypes.ts";
 import type { Base } from "../src/net.ts";
 import { endedKind, type RunRow, runRows, safeKey } from "./boxread.ts";
 import type { AllyCard } from "./linkmodel.ts";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AllyBase, LinkAlert } from "../src/link/holder.ts";
+import type { AllyBase, LinkAlert } from "../src/link/holdertypes.ts";
 import type { MainStatus } from "../src/link/kinds.ts";
 import { alertLine, allyMark, countdown, mergeAllies, CRASH_FRESH_MS, dialogState, hasLinkNews, lastSeen, reportPeek, stateName, unitCards, unitsFor, unitWord, urgentFirst } from "../gui/linkmodel.ts";
 import { asksOf } from "../gui/allyasks.ts";

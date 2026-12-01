@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Level, TeamPolicy } from "../src/link/config.ts";
-import type { OperateIn } from "../src/link/holder.ts";
+import type { OperateIn } from "../src/link/holdertypes.ts";
 import type { OperateMessage } from "../src/link/kinds.ts";
 import { OperateSession, type OperateInner } from "../src/link/operate.ts";
 import type { OperateGrant, Policy } from "../src/link/policy.ts";

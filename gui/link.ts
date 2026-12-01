@@ -1,5 +1,5 @@
 import type { JoinRequestView, JoinView, MemberView, TeamView } from "../src/link/admin.ts";
-import type { LinkView } from "../src/link/holder.ts";
+import type { LinkView } from "../src/link/holdertypes.ts";
 import { h, nodes } from "./dom.ts";
 import type { Tile } from "./layer.ts";
 import { countdown, lastSeen } from "./linkmodel.ts";

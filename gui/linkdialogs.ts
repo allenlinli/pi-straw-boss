@@ -1,5 +1,5 @@
 import type { Pending } from "../src/ask.ts";
-import type { LinkAlert } from "../src/link/holder.ts";
+import type { LinkAlert } from "../src/link/holdertypes.ts";
 import { forwardedAnswer } from "./asks.ts";
 import { mountAsk } from "./ask.ts";
 import { h } from "./dom.ts";

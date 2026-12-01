@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { LinkAlert } from "../src/link/holder.ts";
+import type { LinkAlert } from "../src/link/holdertypes.ts";
 import { El, page } from "./fake-dom.ts";
 
 // The questions an unattended device forwarded, answered on its ally base's card in Standard (gui/allyasks.ts; docs/how-it-works.md, Unattended devices: Asking back): a button under the card's rows opens the shared question panel,

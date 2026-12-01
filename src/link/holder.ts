@@ -20,7 +20,6 @@ import type { Disposition, EnvelopeEvent, LiveEvent, RelayEvent, RosterEvent } f
 import { TeamFileError, type InboxItem, type TeamFile, type ThreadRow } from "./store.ts";
 
 import { type HolderOptions, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, type SendRequest, type SendResult, type DeviceUnits, type LinkSummary, type LinkView, type AllyTeam, type AllyBoard, LIVE_FRESH_MS, HELLO, PRESENCE_ONLINE_MS, refusal, b64, type TeamRun } from "./holdertypes.ts";
-export { type RelayPort, type HolderOptions, type OperateIn, OperateSendError, type UnitStopInput, STOP_MODES, STOP_MAX_AGE_MS, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, type SendRequest, type SendResult, type AlertKind, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, type LinkView, STUCK_MS, type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyCapacity, type AllyBoard, CAPS_FEATURES, CAPS_STALE_MS, capsList, POST_WAIT_MS, refusal } from "./holdertypes.ts";
 // The link holder's work (docs/specs/2026-10-25-straw-link.md, Link holder). Only the session the election names runs this: it reads the device
 // keys, holds the relay stream of each team, and writes the team files; every write is under link/holder.lock. A message the relay delivers is
 // checked and decrypted, then written to the inbox (a durable, private staging area), and only then acknowledged, so a crash or a takeover

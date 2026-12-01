@@ -569,6 +569,7 @@ export function createRuns(o: RunsOptions) {
 		} catch (cause) {
 			if (active.ended) return;
 			slots--;
+			release();
 			svc.run = undefined;
 			svc.state = "standing";
 			svc.refusedAt = now();
@@ -585,6 +586,7 @@ export function createRuns(o: RunsOptions) {
 		if (!headlessOn() && !(await svc.ref.proven())) {
 			if (active.ended) return;
 			slots--;
+			release();
 			svc.run = undefined;
 			svc.state = "standing";
 			log.line("run-refused", { workspace: svc.ref.workspace, why: "seat" });

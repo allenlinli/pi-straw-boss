@@ -530,6 +530,24 @@ test("towerRuns.max bounds the pi runs on the machine; the rest wait in their qu
 	await until(() => world.pis.size === 2, "the second run to start");
 });
 
+test("a refused start frees its slot for an already waiting workspace", async () => {
+	world.runMax = 1;
+	let refuse!: (error: Error) => void;
+	world.settingsHold = new Promise<void>((_, reject) => { refuse = reject; });
+	const { s } = await setup();
+	world.herdr.workspaces[1]!.worktree = { checkout_path: "/w/beta" };
+	await ask(s, { cmd: "ensure-tower", workspace: "wB" });
+	tower().incoming(from, msg("m1", "a"));
+	await until(() => world.settingsCalls === 1, "A holding the only slot");
+	let tried = false;
+	Object.defineProperty(world, "runMax", { get: () => { tried = true; return 1; } });
+	tower("wb").incoming(from, msg("m2", "b"));
+	await until(() => tried, "B trying the occupied slot");
+	world.settingsHold = undefined;
+	refuse(new Error("A's settings refused"));
+	await nthRun(1, "wB");
+});
+
 test("a refused settings check starts no run, keeps the queue, raises a notice, and tries again only after the refusal window", async () => {
 	world.settingsError = new Error(".pi/settings.json is a link to /dev/zero");
 	const { s } = await setup();

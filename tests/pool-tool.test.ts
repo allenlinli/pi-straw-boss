@@ -155,3 +155,15 @@ test("F009: a workspace tower drops only items of its own workspace's projects",
 	assert.equal(ok.isError, false, text(ok));
 	void m;
 });
+
+test("F017: a teammate's turn takes no pool action: claim, drop and list are refused as post is", async () => {
+	const { createPool } = await import("../src/pool/tool.ts");
+	const r = repos(), tools = new Map<string, { execute: (...a: unknown[]) => Promise<unknown> }>();
+	const pi = { registerTool: (t: { name: string; execute: (...a: unknown[]) => Promise<unknown> }) => tools.set(t.name, t), on: () => {}, events: { on: () => {}, emit: () => {} }, getSessionName: () => "m17", getActiveTools: () => [], setActiveTools: () => {} };
+	const kit = { pi, cfg: { now: () => Date.now(), cwd: () => r.sb, env: {} }, s: { isTower: false, isTrain: false, branch: () => [], saved: {} }, me: () => "m17", role: () => "main", guiDir: world.stateDir } as never;
+	const pool = createPool(kit, { duty: () => "coordinator", remote: () => true, topic: () => undefined, attended: () => true });
+	pool.addTool();
+	const it = postItem(world.stateDir, { project: r.sb, task: { subject: "w" }, by: "session:m17", now: Date.now() });
+	for (const p of [{ action: "list" }, { action: "claim" }, { action: "drop", item: it.id }]) await assert.rejects(tools.get("pool")!.execute("c", p, undefined, undefined, { cwd: r.sb }), /teammate/, JSON.stringify(p));
+	assert.equal(readItem(world.stateDir, poolKey(r.sb).key, it.id)!.state, "open");
+});

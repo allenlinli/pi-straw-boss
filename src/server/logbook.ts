@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ensureDir, writeDurable } from "./towerstore.ts";
 
-// The tower's logbook (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): the milestones and heads-ups mains send with `call_tower`, recorded by the sb server as they arrive, so
+// The tower's logbook (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): the milestones and heads-ups mains send with `call_tower`, and the route calls sb hands on by code (towerdirect.ts), recorded by the sb server as they arrive, so
 // that a milestone wakes no tower run and a heads-up wakes one only when it overlaps another heads-up or a main's board (towergate.ts). `logbook.json` in the folder of a Herdr slot (record.ts `Slot.dir`: the state
 // folder for the default Herdr, `servers/<hash>` for another), one file for every workspace of that slot: each sb server writes only its own slot's (quiet-F001: two servers on one file overwrote each other, and
 // two slots' `w1` shared entries and a read mark), and a heads-up is compared with the open heads-ups of every slot's file. Written by the sb server alone (its intake, then the brief's read mark); a session reads
@@ -12,13 +12,14 @@ export const LOGBOOK_FILE = "logbook.json";
 /** How long an entry is kept, and the longest a heads-up stays open. */
 export const BOOK_KEEP_MS = 24 * 3600_000;
 const BOOK_MAX = 400, TEXT_MAX = 300;
-export type BookKind = "milestone" | "heads-up";
+/** `route`: a route call sb handed to the one main whose topic covers it (towerdirect.ts `directRoute`, docs/specs/2026-12-02-tower-direct.md §4), with no run. */
+export type BookKind = "milestone" | "heads-up" | "route";
 /**
  * One entry. `text` is the sender's message under its header, folded and cut: the sender's own words, never an instruction. A heads-up has `until` and the `resources` read from its text; `woke` marks an entry whose
  * call woke a tower run (it reached the run as an event), and `clash` says what it overlapped. `msg` is the intercom message's base id (a retry's `~r<n>` removed, towerseen.ts `baseId`) and `hash` the SHA-256 of its
  * whole text: a retry of a message whose receipt never went adds no second entry, and the same id with other words is no retry (quiet-F011).
  */
-export interface BookEntry { seq: number; kind: BookKind; workspace: string; label: string; at: number; from: { id: string; name: string }; text: string; msg?: string; hash?: string; reply?: true; until?: number; resources?: string[]; woke?: true; clash?: string }
+export interface BookEntry { seq: number; kind: BookKind; workspace: string; label: string; at: number; from: { id: string; name: string }; text: string; msg?: string; hash?: string; reply?: true; until?: number; resources?: string[]; woke?: true; clash?: string; /** A `route`: the main it went to, and the route. */ to?: { id: string; name: string }; route?: string }
 export interface Book { v: 1; seq: number; read: Record<string, number>; entries: BookEntry[] }
 /** An entry as a reader of every slot sees it: `slot` is its file's folder. */
 export type SlotEntry = BookEntry & { slot: string };
@@ -136,7 +137,8 @@ const CLASH_MAX = 140;
 export function entryLine(e: BookEntry, now: number, max = ROW_MAX): string {
 	const end = e.kind === "heads-up" ? ((e.until ?? 0) > now ? `, open until ${hhmm(e.until!)}` : ", ended") : "";
 	const woke = e.woke ? (e.clash && Array.from(e.clash).length <= CLASH_MAX ? `, woke the tower: ${e.clash}` : ", woke the tower") : "";
-	const head = `${hhmm(e.at)} ${e.kind} from ${fenced(e.from.name, 40)} (${fold(e.from.id).slice(0, 8)})${end}${woke}: `;
+	const to = e.kind === "route" && e.to ? ` to ${fenced(e.to.name, 40)} (${fold(e.to.id).slice(0, 8)}) in ${fenced(e.route ?? "", 60)}` : "";
+	const head = `${hhmm(e.at)} ${e.kind} from ${fenced(e.from.name, 40)} (${fold(e.from.id).slice(0, 8)})${to}${end}${woke}: `;
 	return head + fenced(e.text, Math.max(8, max - Array.from(head).length - 2));
 }
 
@@ -157,5 +159,5 @@ export function bookText(stateDir: string, now: number): string {
 	if (!all.length) return "Logbook: nothing recorded in the last 24 hours.";
 	const groups = Object.values(Object.groupBy(all, (e) => `${e.slot}\n${e.workspace}`));
 	const title = (e: SlotEntry) => `${cutText(e.label, 40)} (${e.workspace}${e.slot === stateDir ? "" : ` · ${basename(e.slot).slice(0, 8)}`}):`;
-	return ["Logbook (milestones and heads-ups sb recorded for the towers; the last 24 hours, the senders' own words in «»):", ...groups.flatMap((g = []) => [title(g[0]!), ...g.map((e) => `  ${entryLine(e, now, 200)}`)])].join("\n");
+	return ["Logbook (milestones, heads-ups and route hand-offs sb recorded for the towers; the last 24 hours, the senders' own words in «»):", ...groups.flatMap((g = []) => [title(g[0]!), ...g.map((e) => `  ${entryLine(e, now, 200)}`)])].join("\n");
 }

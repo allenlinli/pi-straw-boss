@@ -94,8 +94,8 @@ export interface ToolHost {
 	requester(): Promise<{ id: string; name: string } | undefined>;
 	/** Whether an ask of the head tower to this tower's workspace is open (headasks.ts): a tower answers with `tower_send {head: true, inReplyTo}` only to one. */
 	headAsked?(id: string): boolean;
-	/** The `call_tower` event (why=shared) this run took, by its id: the code stamps its sender into a forwarded car slip (docs/specs/2026-11-07-train-workers.md §5.5). Undefined when the run took no such event. */
-	forwardEvent?(id: string): { id: string; from: string; text: string; /** When the event came in. */ at?: number; /** The key a direct try made its delivery id from (RV-F003). */ dlv?: string } | undefined;
+	/** The `call_tower` event (why=shared or route) this run took, by its id: the code stamps its sender into a forwarded car slip or route (docs/specs/2026-11-07-train-workers.md §5.5). Undefined when the run took no such event. */
+	forwardEvent?(id: string): { id: string; from: string; text: string; /** When the event came in. */ at?: number; /** The key a direct try made its delivery id from (RV-F003). */ dlv?: string; /** A route call's (docs/specs/2026-12-02-tower-direct.md §4). */ route?: true } | undefined;
 	/**
 	 * The `call_tower` messages (why=shared) this run took, oldest first, each with the sender the broker named, its own text, and the 16-hex id its forward is stamped with: a local run's events, and for an ally run
 	 * what local sessions said to the tower for its device (allyroute.ts). The door of an integrator's open.
@@ -209,12 +209,19 @@ const PEERS_SLIP = (name: string, id: string) => `${clean(name, 40)} (session ${
  * What is forwarded is the event's own text, never the run's message, so a run cannot change a slip's `auth` here either (RR151-F002). A slip of a main opened for a teammate's device is not forwarded (the two witnesses of `slipOf`),
  * and a `tower_reply` goes only to an integrator the door named for this slip, which was not opened for a device either.
  */
-async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: string): Promise<{ fwd: string; fwdFrom: string; body: string; /** What the delivery id is made from: the event, or the key a direct try used (RV-F003). */ key: string } | undefined> {
+async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: string): Promise<{ fwd: string; fwdFrom: string; body: string; /** What the delivery id is made from: the event, or the key a direct try used (RV-F003). */ key: string; route?: true } | undefined> {
 	const id = opt(args, "forward");
 	if (id === undefined) return undefined;
 	const event = host.forwardEvent?.(id);
-	if (!event) throw new Error(`forward ${id.slice(0, 40)} is no call_tower event (why=shared) that this run took: use the ID from [event id: <id>] on the first line of the slip's event. A slip's event is held only while the run that took it lives and for 24 h: ask its sender to send the slip to the tower again (call_tower why=shared) and forward the new event's id`);
+	if (!event) throw new Error(`forward ${id.slice(0, 40)} is no call_tower event (why=shared or route) that this run took: use the ID from [event id: <id>] on the first line of the slip's or route's event. An event is held only while the run that took it lives and for 24 h: ask its sender to send it to the tower again and forward the new event's id`);
 	const net = await host.reach.read(), peers = (session: string) => deviceToken(net, session) !== undefined || (host.openedAnywhere ?? host.openedFor)?.(session) !== undefined;
+	// A route's work (docs/specs/2026-12-02-tower-direct.md §4) goes to the one main that takes it, as its sender wrote it and stamped with that sender, who gets the result; the key of a direct hand-off sb tried first keeps it one
+	// delivery at that main. A main opened for a teammate's device neither hands this computer work this way nor takes it.
+	if (event.route) {
+		if (to === undefined) throw new Error(`forward ${event.id} is a route call: hand its work to the one main that takes it with tower_reply (to, forward), not with tower_send`);
+		if (peers(event.from) || peers(to)) throw new Error(`${peers(event.from) ? `${clean(event.from, 40)}, the sender,` : `Session ${clean(to, 40)}`} was opened for a teammate's device, so the code forwards no route's work from it or to it.`);
+		return { fwd: event.id, fwdFrom: event.from, body: bodyOf(event.text), key: event.dlv ?? event.id, route: true };
+	}
 	if (peers(event.from)) throw new Error(PEERS_SLIP(event.from, event.from));
 	if (to !== undefined && !namedFor.get(`${host.identity} ${event.id}`)?.includes(to)) throw new Error(`forward ${event.id} goes only to an integrator the door named for this slip: call boss_open_main with role "integrator", the slip as the request, and its sender, and forward to one of the sessions its answer names.${restartWord(host, event.at)}`);
 	if (to !== undefined && peers(to)) throw new Error(`Session ${to} was opened for a teammate's device, so no slip is forwarded to it. The boss closes it or renames it.`);
@@ -633,15 +640,16 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const stamped = await forwardOf(host, args, target.id), sent = stamped?.body ?? message;
 			// What the reply settles, known before it goes: the event it names, else its turn's (a waits-on call only for its raiser); it goes under that event's delivery id (docs/specs/2026-11-29-tower-delivery.md, (b), (d)).
 			const answers = answering ?? ((t) => (t && !t.slip && (!t.wait || t.from === target.id) ? t : undefined))(host.took?.(extra.turn));
-			const reply = args.reply === true, settles = stamped ? slipSettles(host, stamped.fwd) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent, { reply }), dlv = stamped ? deliveryId(stamped.key, send) : host.deliveryOf?.(settles, send);
+			// A route's work always expects its result, which goes to its sender, never to the tower (docs/specs/2026-12-02-tower-direct.md §4): `reply` is the direct hand-off's, so the two share a delivery id.
+			const reply = stamped?.route === true || args.reply === true, settles = stamped ? (stamped.route ? [stamped.fwd] : slipSettles(host, stamped.fwd)) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent, { reply }), dlv = stamped ? deliveryId(stamped.key, send) : host.deliveryOf?.(settles, send);
 			// A forward, and a reply that settles a slip, count only when the target itself took them (confirmsend.ts).
 			const result = await reach.post(target.id, sent, "tower_reply", "session", reply, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) }, stamped !== undefined || answered !== undefined);
 			if (result.status !== "sent") throw new Error(`${shown} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 			if (answered) markHandled(host.who.id, answered.id);
-			if (stamped) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [target.id], text: sent });
+			if (stamped && !stamped.route) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [target.id], text: sent });
 			host.decided?.(target.id, message, args.basis);
-			if (reply) host.expect(target.id, shown, message);
-			return { text: `Sent to ${shown}.${stamped ? " The slip went as its sender wrote it, from the event: nothing of your message was sent." : ""}`, details: { to: target.id, status: result.status }, settles };
+			if (reply && !stamped?.route) host.expect(target.id, shown, message);
+			return { text: `Sent to ${shown}.${stamped ? ` The ${stamped.route ? "work" : "slip"} went as its sender wrote it, from the event: nothing of your message was sent.${stamped.route ? ` ${shown} sends the result to ${clean(stamped.fwdFrom, 40)}, not to you; tell that sender where it went.` : ""}` : ""}`, details: { to: target.id, status: result.status }, settles };
 		}
 		case "boss_open_main": {
 			if (args.role === INTEGRATOR) return openIntegrator(host, args, extra, ally);

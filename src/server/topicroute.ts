@@ -53,8 +53,9 @@ export function routeNotice(i: RouteInput, match: RouteMatch = routeMatch(i)): s
 	const head = `sb route: ${who} hands off work in ${route}${own ? `, outside its topic ${topicLine(own)}` : ""}.`;
 	if (match.ownCovers) return `${head} Its own topic already covers ${route}: answer it with tower_reply that it may do the work itself.`;
 	const parts = [head];
-	if (here.length) parts.push(`Mains of this workspace whose topic covers it: ${here.map(line).join("; ")}. Hand the work to one with tower_reply (to: its session id; the request verbatim, with the boss's words), and tell ${who} where it went.`);
-	if (elsewhere.length) parts.push(`${here.length ? "Also" : "Mains"} of other workspaces: ${elsewhere.map((m) => `${line(m)} in ${clean(m.workspace.label, 40)}`).join("; ")}; reach one through its tower with tower_send.`);
+	const hand = `Hand the work to one with tower_reply (to: its session id; forward: the [event id: <id>] value on this event's first line), which sends the request as it came, stamped with its sender, who gets the result; tell ${who} where it went.`;
+	if (here.length) parts.push(`Mains of this workspace whose topic covers it: ${here.map(line).join("; ")}. ${hand}`);
+	if (elsewhere.length) parts.push(`${here.length ? "Also" : "Mains"} of other workspaces: ${elsewhere.map((m) => `${line(m)} in ${clean(m.workspace.label, 40)}`).join("; ")}${here.length ? "; hand it to one of them the same way." : `. ${hand}`}`);
 	if (!covering.length) parts.push(`No live main's topic covers it: open one with boss_open_main (the request verbatim, sender ${i.from.id}, topic {name, scope, repos: ["${route}"]}). Widen ${who}'s own topic with tower_topic instead only when it asks for that and the work belongs with it.`);
 	return parts.join(" ");
 }

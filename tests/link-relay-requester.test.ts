@@ -31,6 +31,7 @@ async function localRun(texts: { from: string; text: string }[]) {
 	const world = new TowerWorld();
 	worlds.push(world);
 	world.setFlag(true);
+	world.setDirect(false); // a run's own forward of a waits-on event, which a direct wait falls back to (towerdirect.ts)
 	const s = await world.start();
 	await s.handle.ready;
 	await ask(world, s, { cmd: "ensure-tower", workspace: "wA" });

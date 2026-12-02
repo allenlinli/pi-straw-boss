@@ -15,7 +15,8 @@ import { baseId, hashOf } from "./towerseen.ts";
 import { readExpects } from "./towerrunstore.ts";
 import { readLedger, type ServiceRecord } from "./towerstore.ts";
 import { routeNotice } from "./topicroute.ts";
-import { type DirectCall, directSlip, isSlipCall, type SlipDeps } from "./towerdirect.ts";
+import { raisedWait } from "./allywait.ts";
+import { type DirectCall, directLine, directSlip, directWait, isSlipCall, type SlipDeps, type WaitDeps } from "./towerdirect.ts";
 import { readTowerRuns } from "./towerruns.ts";
 
 // The quiet gate of a tower identity's intake (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): a `call_tower` milestone is recorded in the logbook (logbook.ts) and wakes no run, unless
@@ -50,11 +51,13 @@ export function callFlags(text: string): Record<string, string> {
 	const body = bodyOf(text);
 	return { why: f.why ?? "none", ...(carriesSlip(body) ? { slip: "yes" } : {}), ...(f["waits-on"] ? { waits: f["waits-cancel"] === "yes" ? "cancel" : "yes" } : {}), ...(/^For the boss: /m.test(body) ? { boss: "yes" } : {}) };
 }
-export type Sort = { book: false } | { book: "milestone" | "heads-up"; wake: boolean } | { book: "reject"; why: string; /** The line to the sender, when it is no manifest's. */ line?: string };
+export type Sort = { book: false } | { book: "milestone" | "heads-up"; wake: boolean; /** A withdrawn wait under the direct path: recorded, and nothing wakes for it. */ quiet?: true } | { book: "reject"; why: string; /** The line to the sender, when it is no manifest's. */ line?: string };
 
 /** How the gate takes a message: `book: false` is queued as before; a milestone or heads-up is recorded, and `wake` says it answers the tower's request; `reject` is a manifest refused for a resend. */
-export function sortCall(text: string, from: string, asked: { opened(id: string): boolean; expects(id: string): boolean; /** The fork record of a session id (fork.ts). */ fork?(id: string): Fork | undefined }): Sort {
+export function sortCall(text: string, from: string, asked: { opened(id: string): boolean; expects(id: string): boolean; /** The fork record of a session id (fork.ts). */ fork?(id: string): Fork | undefined }, direct = false): Sort {
 	const f = fieldsOf(text);
+	// A withdrawn wait (`waits-cancel=yes`): the main ran `wait-cancel` itself, so under the direct path (towerdirect.ts) it is a milestone in the logbook and wakes nothing.
+	if (direct && f?.kind === "call_tower" && f["waits-on"] !== undefined && f["waits-cancel"] === "yes") return { book: "milestone", wake: false, quiet: true };
 	// A fork's calls (docs/specs/2026-11-30-boss-fork.md, fork-review-F006) count only with their record and the sender the broker names: the request from the fork's source while its main is to open, the milestone
 	// from that main once it imported. A header alone proves neither: a request no record backs is refused, and a milestone is judged as any other.
 	const rec = f?.kind === "call_tower" && f.fork !== undefined ? asked.fork?.(f.fork) : undefined;
@@ -76,7 +79,7 @@ export function sortCall(text: string, from: string, asked: { opened(id: string)
 export interface GateDeps { slot: Slot; now(): number; log(event: string, facts: Record<string, string>): void; notice(workspace: string, text: string, key: string): boolean; sleep?(ms: number): Promise<void>; lock?: LockDeps }
 /** One message at the intake: the service, its connection and net reading, and the intake's own steps (queue the event and wake, remember the message as seen). */
 /** `queue` takes sb's note for the run, on the same event; `slip` is what the direct path of a car slip reads (towerdirect.ts), absent where the tower opens no integrator. */
-export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string): void; seen(): void; slip?: SlipDeps }
+export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string): void; seen(): void; slip?: SlipDeps; wait?: WaitDeps }
 type Clash = { short: string; notice: string };
 /** What a recorded call does: wake a run (why, and the clash it saw) or nothing. */
 type Verdict = { wake: false } | { wake: true; why: string; clash?: Clash };
@@ -146,6 +149,7 @@ export function createGate(d: GateDeps) {
 	/** Whether the call wakes a run, by what the net and the boards say; the open heads-ups are compared later, with the write (quiet-F010). A net that cannot be read wakes it: the safe way to be wrong. */
 	const classify = async (i: Intake, from: Session, sort: Extract<Sort, { wake: boolean }>, e: Omit<BookEntry, "seq">): Promise<Verdict> => {
 		if (sort.book === "milestone") {
+			if (sort.quiet) return { wake: false };
 			if (sort.wake) return { wake: true, why: "it answers the tower's request" };
 			// A milestone from a main whose pane says a tower opened it (`sb_opened_by`) is its done report: the tower relays it and closes the main.
 			const net = await netOf(i);
@@ -240,14 +244,20 @@ export function createGate(d: GateDeps) {
 			}
 			// A car slip goes by code to the project's integrator (towerdirect.ts), unless `towerRuns.direct` is false; what code cannot deliver reaches a run with sb's note.
 			const call = (): DirectCall => ({ ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, message: { id: message.id, text: message.content.text }, reply: (text, wake) => reply(i, from, head ?? {}, text, wake), queue: (note) => i.queue(note), seen: () => i.seen(), log: d.log });
-			if (i.slip && head?.kind === "call_tower" && head.why === "shared" && !ROUTED.some((k) => head[k] !== undefined) && !isManifest(bodyOf(message.content.text)) && isSlipCall(bodyOf(message.content.text)) && readTowerRuns(d.slot.stateDir).direct) {
+			const direct = () => readTowerRuns(d.slot.stateDir).direct;
+			if (i.wait && head?.kind === "call_tower" && raisedWait(message.content.text) && direct()) {
+				const job = directWait(i.wait, call()).finally(() => inflight.delete(key));
+				inflight.set(key, { hash, job });
+				return job;
+			}
+			if (i.slip && head?.kind === "call_tower" && head.why === "shared" && !ROUTED.some((k) => head[k] !== undefined) && !isManifest(bodyOf(message.content.text)) && isSlipCall(bodyOf(message.content.text)) && direct()) {
 				const job = directSlip(i.slip, call()).finally(() => inflight.delete(key));
 				inflight.set(key, { hash, job });
 				return job;
 			}
-			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id), fork: (id) => readFork(forksDir(d.slot.stateDir), id) });
+			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id), fork: (id) => readFork(forksDir(d.slot.stateDir), id) }, head?.["waits-cancel"] === "yes" && direct());
 			if (!sort.book) return false;
-			const job = settle(i, from, message, sort, hash).finally(() => inflight.delete(key));
+			const job = settle(i, from, message, sort, hash).then((ok) => (sort.book === "milestone" && sort.quiet && ok && directLine(call(), "cancel", "delivered", "recorded"), ok)).finally(() => inflight.delete(key));
 			inflight.set(key, { hash, job });
 			return job;
 		},

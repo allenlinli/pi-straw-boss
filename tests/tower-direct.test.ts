@@ -153,3 +153,67 @@ test("a retry of a slip under the same id is delivered once", async () => {
 	assert.equal(sentTo("integ-1").filter((t) => fieldsOf(t)?.fwd).length, 1);
 	assert.equal(noted.length, 1);
 });
+
+// --- device waits (§2) -----------------------------------------------------------------------------------------------------------------------------------------------------------
+
+const DEV = "d".repeat(26);
+const waitsCall = (text: string, extra = " waits-on=abcdef waits-owner=work-on waits-what=\"merge !13\"") => callTower(COORD, text, "blocked", extra);
+const resolveAs = () => world.linkAnswers.set("device-resolve", (b) => (b.device === "abcdef" ? { ok: true, id: DEV, short: "abcdef", label: "mac", team: "t1" } : { ok: false, error: `no device ${String(b.device)}` }));
+const sendOk = () => world.linkAnswers.set("send", (b) => ({ ok: true, text: "Sent.", details: { team: "t1", device: DEV, id: "e".repeat(32), asked: b.awaitsReply !== undefined, waited: b.wait !== undefined } }));
+
+test("a local waitsOn call goes by code: an L<n> with raiser, owner, what and the derived event, a link send with the wait and the main's own words, the raiser told, and no run", async () => {
+	await started();
+	resolveAs();
+	sendOk();
+	tower().incoming(COORD, { id: "w1", content: { text: waitsCall("please merge !13 for the box main") } } as never);
+	await until(() => logLines("tower-direct").length === 1, "the direct line");
+	assert.match(logLines("tower-direct")[0]!, /kind=wait from=main-1 outcome=delivered/);
+	const body = world.linkCalls.find((c) => c.body.op === "send")!.body;
+	assert.deepEqual([body.device, body.text, body.reply], [DEV, "please merge !13 for the box main", true]);
+	const wait = body.wait as { owner: string; what: string };
+	assert.deepEqual([wait.owner, wait.what], ["work-on", "merge !13"]);
+	const { readWaits } = await import("../src/server/linkwaits.ts");
+	assert.deepEqual(readWaits(world.slot, "wA").entries.map((e) => [e.dir, e.state, e.raiser?.id, e.owner, e.what, e.event]), [["out", "open", "main-1", "work-on", "merge !13", fwdOf("w1")]]);
+	await until(() => sentTo("main-1").length === 1, "the raiser told");
+	assert.match(bodyOf(sentTo("main-1")[0]!), /Your wait L1 \(merge !13\) went to mac \(abcdef\)/);
+	assert.equal(fieldsOf(sentTo("main-1")[0]!)?.kind, "link_wait_state");
+	await until(() => tower().receipts.some((r) => r.messageId === "w1"), "the receipt");
+	assert.deepEqual(readQueue(world.slot, "wA"), []);
+	assert.deepEqual(runs(), []);
+});
+
+test("a wait on a device that does not resolve, or whose send fails, goes to the tower once with sb's note", async () => {
+	await started();
+	tower().incoming(COORD, { id: "w1", content: { text: waitsCall("please merge") } } as never);
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /could not send this wait itself: .*no holder in this world/);
+	resolveAs();
+	world.linkAnswers.set("send", () => ({ ok: false, error: "the box is offline" }));
+	tower().incoming(COORD, { id: "w2", content: { text: waitsCall("please merge again") } } as never);
+	await until(() => readQueue(world.slot, "wA").length === 2, "the second event");
+	assert.match(String(readQueue(world.slot, "wA")[1]!.note), /the box is offline/);
+	assert.deepEqual(logLines("tower-direct").map((l) => /outcome=(\w+)/.exec(l)![1]), ["fallback", "fallback"]);
+});
+
+test("a withdrawn wait (waits-cancel=yes) is recorded as a milestone and wakes nothing", async () => {
+	await started();
+	tower().incoming(COORD, { id: "c1", content: { text: callTower(COORD, "withdrawn: merged it myself", "milestone", " waits-on=abcdef waits-cancel=yes") } } as never);
+	await until(() => logLines("tower-direct").length === 1, "the direct line");
+	assert.match(logLines("tower-direct")[0]!, /kind=cancel from=main-1 outcome=delivered/);
+	const { readBook } = await import("../src/server/logbook.ts");
+	assert.deepEqual(readBook(world.stateDir, Date.now()).entries.map((e) => [e.kind, e.from.id]), [["milestone", "main-1"]]);
+	assert.deepEqual(readQueue(world.slot, "wA"), []);
+	assert.deepEqual(runs(), []);
+});
+
+test("towerRuns.direct false: a waitsOn call and a withdrawal are queued for the tower as before", async () => {
+	world.setDirect(false);
+	await started();
+	resolveAs();
+	sendOk();
+	tower().incoming(COORD, { id: "w1", content: { text: waitsCall("please merge") } } as never);
+	tower().incoming(COORD, { id: "c1", content: { text: callTower(COORD, "withdrawn", "milestone", " waits-on=abcdef waits-cancel=yes") } } as never);
+	await until(() => readQueue(world.slot, "wA").length === 2, "both events");
+	assert.equal(world.linkCalls.filter((c) => c.body.op === "send").length, 0);
+	assert.deepEqual(logLines("tower-direct"), []);
+});

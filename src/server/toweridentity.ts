@@ -13,10 +13,10 @@ import { HEAD_ORDER, HEAD_TOKEN } from "./head.ts";
 import { headIntake, relayOnlyFromHead } from "./headside.ts";
 import { pendingRouteEvent } from "./topicroute.ts";
 import { callFlags } from "./towergate.ts";
-import { forwardOpenedWait, raisedWait } from "./allywait.ts";
+import { forwardOpenedWait, forwardWait, raisedWait } from "./allywait.ts";
 import { workerPanes, workerReport } from "./workerwire.ts";
 import { addAnswer, ALLY_LEDGER, openedFor, routeOf, spendRoute } from "./allyroute.ts";
-import type { SlipDeps } from "./towerdirect.ts";
+import type { SlipDeps, WaitDeps } from "./towerdirect.ts";
 import { sessionsDir } from "../revive.ts";
 import { clearExpect, readExpects } from "./towerrunstore.ts";
 import { hasWaitOn, noteMessage } from "./towermemory.ts";
@@ -54,6 +54,15 @@ export function createTowerIdentity(core: TowersCore) {
 			read: () => l.reach!.read(),
 		};
 	};
+	/** What a main's device wait's direct path reads (towerdirect.ts `directWait`): the net, and the forward as an opened main's wait goes (allywait.ts), told to the raiser with the device it went to. */
+	const waitDeps = (l: Live): WaitDeps => ({
+		read: () => l.reach!.read(),
+		forward: (from, event, text) => forwardWait({
+			slot, ws: l.record.workspace, now, identity: l.record.id, log: (e, facts) => log.line(e, facts),
+			tell: (to, line, wait) => l.reach!.post(to, line, "link_wait_state", "session", false, undefined, undefined, { ...(wait ? { wait } : {}) }),
+			...(core.o.link ? { link: core.o.link } : {}), ...(core.o.asks ? { asks: core.o.asks } : {}), ...(core.o.waits ? { waits: core.o.waits } : {}),
+		}, from, event, text),
+	});
 	const wire = (l: Live, client: IntercomLike) => {
 		client.on("message", (from: Session, message: Incoming) => {
 			// The head tower takes only the answers to its own asks (headgate.ts); the boss's words come through the run hub. Everything else is refused, with a receipt, and nothing is queued or woken.
@@ -89,7 +98,7 @@ export function createTowerIdentity(core: TowersCore) {
 					};
 					// A milestone or heads-up is recorded in the logbook and may wake nothing (towergate.ts); everything else is queued.
 					// The receipt goes once the gate classified and recorded the call (quiet-F002): a server that stops before then leaves it unreceipted, and the sender's retry comes back to the gate.
-					const taken = core.hub.gate.take({ record: l.record, client: l.client ?? client, ...(l.reach ? { read: l.reach.read } : {}), ...(l.slip ? { slip: l.slip } : {}), queue, seen: () => seen.add(from.id, message.id, message.content.text) }, from, message);
+					const taken = core.hub.gate.take({ record: l.record, client: l.client ?? client, ...(l.reach ? { read: l.reach.read } : {}), ...(l.slip ? { slip: l.slip } : {}), ...(l.reach ? { wait: waitDeps(l) } : {}), queue, seen: () => seen.add(from.id, message.id, message.content.text) }, from, message);
 					if (taken) return void taken.then((ok) => void (ok && client.sendMessageReceipt?.({ messageId: message.id, status: "queued", timestamp: now() })), (cause: Error) => error("queue", `a call for ${l.record.id} could not be recorded: ${cause.message}`));
 					queue();
 				}

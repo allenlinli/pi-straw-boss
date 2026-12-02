@@ -65,3 +65,18 @@ export async function forwardOpenedWait(d: OpenedWaitDeps, route: Route, from: {
 	if ("error" in sent) return no("send-failed", `the message to ${opener} was not sent (${sent.error}).`);
 	d.log("ally-wait-sent", { workspace: d.ws, from: from.id, wait: sent.n });
 }
+
+/**
+ * A local main's wait delivered by code (docs/specs/2026-12-02-tower-direct.md §2): the device resolved from the header's short id, the raiser checked again (`raiserRefusal`), then sent as `sendWait` sends it, under `event` (the
+ * call's derived id). A refusal is told the raiser; a device that does not resolve, no link holder or router, or a send that fails is `fallback`, and the caller queues the call for the tower with that note.
+ */
+export async function forwardWait(d: OpenedWaitDeps & { slot: Slot }, from: { id: string; name: string }, event: string, text: string): Promise<{ delivered: string } | { refused: string } | { fallback: string }> {
+	const raised = raisedWait(text)!;
+	if (!d.link || !d.waits) return { fallback: "this computer's sb server runs no link holder or wait router" };
+	const target = (await d.link({ op: "device-resolve", device: raised.short }, d.identity, true).catch((e: Error) => ({ ok: false, error: e.message }))) as { ok: boolean; error?: string; id?: string; short?: string; label?: string; team?: string };
+	if (!target.ok || !target.id || target.short !== raised.short) return { fallback: `device ${raised.short} did not resolve (${String(target.error ?? "another device answered").slice(0, 200)})` };
+	const no = raiserRefusal(d.slot, from.id, { id: target.id, short: target.short, label: target.label ?? target.short }, d.now());
+	if (no) return (await d.tell(from.id, `Your wait was not forwarded: ${no}`).catch(() => undefined), { refused: "raiser" });
+	const sent = await sendWait(d, { device: target.id, team: target.team ?? "", label: target.label ?? target.short, short: target.short }, from, event, text);
+	return "error" in sent ? { fallback: `the message to ${restrictLabel(target.label ?? target.short)} (${target.short}) was not sent: ${sent.error}` } : { delivered: sent.n };
+}

@@ -277,7 +277,7 @@ const D13_WORD = acceptanceWord({ car: "<ticket>", what: "<what>", where: "<wher
 // 0.80.17 (sb friction A7, A8): train.md 543 to 625, measured: `load` is the skill's, never a manifest note's; git answers before a merge or land fails on a tool error; a train that merges nothing ends with a failed land. Review F005: 625 to 632 (the tower or integrator runs `train end` once the session is gone).
 test("train workers: train.md and integrator.md stay within their budgets, on and off", () => {
 	const train = read("train.md");
-	assert.ok(words(strip(train, false)) > 300 && words(strip(train, false)) <= 632, `train.md has ${words(strip(train, false))} words on`);
+	assert.ok(words(strip(train, false)) > 300 && words(strip(train, false)) <= 675, `train.md has ${words(strip(train, false))} words on`);
 	assert.equal(words(strip(train, true)), 0, "train.md is empty with the train off");
 	assert.ok(words(read("integrator.md")) > 300 && words(read("integrator.md")) <= 683, `integrator.md has ${words(read("integrator.md"))} words`);
 });
@@ -304,7 +304,7 @@ test("train workers: train.md names every kind of the closed set, the checks bef
 	assert.doesNotMatch(train, /\b(e2e|uat)\b[^.]*\bkind\b/i);
 	assert.ok(train.includes(`Kinds only classify: ${KINDS.map((kind) => `\`${kind}\``).join(", ")}.`), "train.md lists exactly the closed set of kinds");
 	for (const term of ["metadata.sb", "`integrating`", "`deploying`", "`MonitorCreate`", "train <code> #<id> <kind>", "round", "void", "rollback", "never wait on a person", "`land`", "`blocked`", "`shared`", "`milestone`", "never renamed", "`reviewer`"]) assert.ok(train.includes(term), `train.md names ${term}`);
-	assert.match(train, /declares `holds` \(`lane: <app>` from `assemble` to `merge`; `target: <name>` from `deploy` to `deploy-verify`\) and, on a `run` check, `load` and `lock` as `## Load` says/, "a step declares holds, load and lock");
+	assert.match(train, /declares `holds` \(`lane: <app>` from `assemble` to `full-check`; `target: <name>` from `deploy` to `deploy-verify`\) and, on a `run` check, `load` and `lock` as `## Load` says/, "a step declares holds, load and lock");
 	for (const key of ["`v`: 1", "`project`", "`app`", "`train`", "`round`", "`kind`", "`name`", "`spec`"]) assert.ok(train.includes(key), `train.md lists the metadata.sb key ${key}`);
 	for (const term of ["`blocked` with reply false for what needs a person, then end", "delivered or escalated", "{{state}}/trains/<project>/<app>/<code>.json", "`car-<n>.json`"]) assert.ok(train.includes(term), `train.md names ${term}`);
 	assert.ok(train.includes("quoting the refusal") && read("integrator.md").includes("quoting the refusal"), "both hand sb's refusal to the tower in their blocked line");
@@ -440,7 +440,8 @@ test("capacity: main and planning dispatch up to the budget, standing and towers
 		["standing.md", ["A `capacity_notice` is your incident", "`under`", "`stale`", "`quota`", "`device-silent`"]],
 		["tower.md", ["A `capacity` notice is an incident"]],
 		["tower-run.md", ["A `capacity` notice from the sb server", "is an incident, not a report"]],
-		["integrator.md", ["minCars", "skip heavies over maxHeavy", "stop at the first car over budget", "bisect", "2,000", "retake", "one-shot wake at `maxWaitMin`", "A red gate drops the car that broke it; never skip a gate"]],
+		["train.md", ["bisect", "2,000", "Deploy verify"]],
+		["integrator.md", ["minCars", "skip heavies over maxHeavy", "stop at the first car over budget", "retake", "one-shot wake at `maxWaitMin`", "A red gate drops the car that broke it; never skip a gate"]],
 	] as const) for (const term of terms) assert.ok(read(file).includes(term), `${file} names ${term}`);
 });
 

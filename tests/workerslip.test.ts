@@ -12,9 +12,7 @@ test("the branch, base, model and line are refused as the table says", () => {
 	assert.ok(branchProblem("hotfix/x", ["hotfix/x"]), "apps.json integration names are reserved too");
 });
 
-test("a resume slip names the full session id: branch is optional with it alone, base is refused with it, and it reads back", () => {
-	const id = "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
-	const spec = workerSpec({ label: "MP-1 again", resume: id, model: "m/x" });
-	assert.deepEqual(spec, { label: "MP-1 again", resume: id, model: "m/x" }, "no points given: the box's record has them");
-	assert.throws(() => workerSpec({ resume: "abc" }), /full session id/);
+test("a worker always needs a branch, even with an old session id", () => {
+	const old = { label: "follow-up", resume: "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b" };
+	assert.throws(() => workerSpec(old), /branch is required/);
 });

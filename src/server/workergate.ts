@@ -16,7 +16,7 @@ const turnOf = <T>(key: string, f: () => Promise<T>): Promise<T> => {
 	return run;
 };
 
-/** The checks every open and resume passes first: the config, the hold, the budget, and the device's room. */
+/** The checks every worker open passes first: the config, the hold, the budget, and the device's room. */
 export function gate(d: WorkerDoor, peer: PeerSender): { config: { models: string[] }; budget: number } {
 	const config = readWorkers(d.stateDir), budget = readBudget(d.stateDir);
 	if (!config) throw new OpenLimitError("this box opens no workers: config.json has no workers section");

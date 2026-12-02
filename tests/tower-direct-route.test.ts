@@ -252,3 +252,24 @@ test("the route path's own fallbacks: an unreadable net, a sender or a covering 
 	await directRoute(deps({}), ok.call, "ttt");
 	assert.deepEqual([ok.got.queued.length, ok.got.seen, ok.got.lines[0]!.outcome], [0, 1, "delivered"]);
 });
+
+// --- the owed reply (§4, Owed reply) -----------------------------------------------------------------------------------------------------------------------------------------------
+
+test("a tower's hand-off stamped fwd-from is owed to that sender, answered with an intercom send to it and cleared by that send, not by a call_tower; fwd-from from no tower, or naming the main itself, changes nothing", async () => {
+	const { owedOf, reminder } = await import("../src/owed.ts");
+	const NOW = Date.UTC(2026, 11, 2, 2, 0);
+	const msg = (id: string, from: { id: string; name: string }, text: string) => ({ type: "custom_message", customType: "intercom_message", details: { from, message: { id, content: { text }, receiverReceivedAt: NOW - 60_000 } } });
+	const handed = (fwdFrom: string, role: "tower" | "main" = "tower", id = "sb-tower-wa") => stamp({ from: { name: "tower", id, role, workspace: "Alpha" }, kind: "tower_reply", scope: "session", to: [{ name: "ttt main", id: "main-ttt", role: "main" }], reply: true, fwd: derived("r1"), fwdFrom }, WORK);
+	const TOWER = { id: "sb-tower-wa", name: "tower" };
+	const assistant = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "working" }] } };
+	const list = owedOf([msg("h1", TOWER, handed("main-sb")), assistant], "main-ttt", NOW);
+	assert.deepEqual(list.map((o) => [o.id, o.from.id, o.tower, o.native, o.text]), [["h1", "main-sb", false, false, WORK]]);
+	assert.match(reminder(list, NOW)!, /- main-sb \(main-sb\), 1 min ago: «fix ttt's claim race.*» \(message h1\): answer with intercom send \(to: "main-sb"\) without replyTo/);
+	const toTower = { type: "message", message: { role: "toolResult", toolName: "call_tower", toolCallId: "c", details: { towerId: "sb-tower-wa" } } };
+	assert.equal(owedOf([msg("h1", TOWER, handed("main-sb")), assistant, toTower], "main-ttt", NOW).length, 1, "a call_tower answers the tower, not the sender");
+	const sent = { type: "custom", customType: "intercom_sent", data: { to: "main-sb", message: { text: "done: merged the fix" } } };
+	assert.deepEqual(owedOf([msg("h1", TOWER, handed("main-sb")), assistant, sent], "main-ttt", NOW), [], "a send to the sender clears it");
+	const peer = { id: "main-x", name: "x main" };
+	assert.deepEqual(owedOf([msg("p1", peer, handed("main-sb", "main", "main-x"))], "main-ttt", NOW).map((o) => o.from.id), ["main-x"], "only a tower's stamp names whom the work is owed to");
+	assert.deepEqual(owedOf([msg("h2", TOWER, handed("main-ttt"))], "main-ttt", NOW), [], "work handed back to its own sender owes nobody");
+});

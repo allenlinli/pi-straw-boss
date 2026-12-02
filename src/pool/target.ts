@@ -5,7 +5,7 @@ import { heldHere } from "../hold.ts";
 import { readEffectiveConfig, readPolicy } from "../link/policy.ts";
 import { replayEncoded } from "../link/roster.ts";
 import { LinkStore } from "../link/store.ts";
-import { updateItem } from "./store.ts";
+import type { updateItem } from "./store.ts";
 import { type Item, type From, withHistory } from "./rule.ts";
 
 export function targetRefusal(m: { from: string; fromLabel: string; fromAttended: boolean | undefined; level: string }, heldBy: string | undefined): string | undefined {
@@ -37,11 +37,11 @@ export type ReceivedCheck = typeof receivedRefusal;
 const rejected = (it: Item, now: number, why: string): Item => ({ ...it, state: "dropped", history: withHistory(it, { at: now, what: "refused", why }) });
 
 /** Before the watch offers a received item, reject the same push under its lock if authorization has changed. The box reports the dropped copy on its minute. */
-export function mayOfferReceived(dir: string, key: string, it: Item, now: number, check: ReceivedCheck = receivedRefusal): boolean {
+export function mayOfferReceived(update: typeof updateItem, dir: string, key: string, it: Item, now: number, check: ReceivedCheck = receivedRefusal): boolean {
 	if (!it.from) return true;
 	const why = check(dir, it.from, now);
 	if (!why) return true;
-	updateItem(dir, key, it.id, undefined, x => x.state === "open" && x.from?.pushId === it.from!.pushId ? rejected(x, now, why) : undefined);
+	update(dir, key, it.id, undefined, x => x.state === "open" && x.from?.pushId === it.from!.pushId ? rejected(x, now, why) : undefined);
 	return false;
 }
 

@@ -127,7 +127,7 @@ export function slipRefusals(body: string, sender: string, dir: string): string[
 /**
  * A car slip delivered by code (§1): checked, then sent through the door to the project's integrator as it came, the forward noted in the car book, and the sender told. A bad slip goes back to its sender and integration off is
  * said to it; anything code cannot decide (a peer's main, a checkout or apps.json that cannot be read, kept integrators, a refused or failed open, a forward not taken) goes to the tower once, with sb's note on the event.
- * The call is marked seen only after it was delivered, refused, or queued: the intake's receipt comes after that.
+ * The call is marked seen only after it was delivered, refused, or queued: the intake's receipt comes after that. So the receipt waits as long as an open does (RV-F005, the spec's change log): a sender's retry meanwhile joins this call by its base id.
  */
 export async function directSlip(d: SlipDeps, c: DirectCall): Promise<boolean> {
 	const body = bodyOf(c.message.text);

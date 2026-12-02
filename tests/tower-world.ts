@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { StubClient } from "./intercom-fakes.ts";
 import { fakeClock } from "./fake-clock.ts";
@@ -197,6 +197,13 @@ export class TowerWorld extends ServerWorld {
 	setFlag(enabled: boolean | undefined, max?: number, headless?: boolean) {
 		mkdirSync(this.stateDir, { recursive: true });
 		writeFileSync(join(this.stateDir, "config.json"), JSON.stringify(enabled === undefined ? {} : { towerRuns: { enabled, ...(max ? { max } : {}), ...(headless ? { headless } : {}) } }));
+	}
+	/** `towerRuns.direct` (docs/specs/2026-12-02-tower-direct.md): merged into the config the last `setFlag` wrote. */
+	setDirect(direct: boolean) {
+		mkdirSync(this.stateDir, { recursive: true });
+		let config: { towerRuns?: Record<string, unknown> } = {};
+		try { config = JSON.parse(readFileSync(join(this.stateDir, "config.json"), "utf8")); } catch {}
+		writeFileSync(join(this.stateDir, "config.json"), JSON.stringify({ ...config, towerRuns: { ...config.towerRuns, direct } }));
 	}
 	/** The headless runs' children (towerRuns.headless): run id → the fake pi; and the kills the server asked for (`group` or `taskkill`). */
 	kids = new Map<string, FakeKid>();

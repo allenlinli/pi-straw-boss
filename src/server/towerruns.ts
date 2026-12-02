@@ -14,6 +14,8 @@ export interface TowerRuns {
 	headless: boolean;
 	/** pi's CLI file for headless runs, when the `pi` on the PATH is not the one (runchild.ts `resolvePi`). */
 	pi?: string;
+	/** docs/specs/2026-12-02-tower-direct.md: the sb server delivers car slips and device waits by code, and a run wakes only when it cannot. On unless `direct` is `false`. */
+	direct: boolean;
 	/** Set when the file exists but cannot be read or parsed: the service stays on, and the server tells the boss (the default would otherwise override an `enabled: false` without a word). */
 	problem?: string;
 }
@@ -27,9 +29,9 @@ export function readTowerRuns(stateDir: string): TowerRuns {
 	} catch (cause) {
 		if ((cause as NodeJS.ErrnoException).code !== "ENOENT") problem = `${join(stateDir, "config.json")} cannot be read (${(cause as Error).message.slice(0, 120)}), so towerRuns.enabled and max are the defaults: the tower service is on`;
 	}
-	const found = typeof section === "object" && section !== null ? (section as { enabled?: unknown; max?: unknown; retryLoadPerCore?: unknown; headless?: unknown; pi?: unknown }) : {};
+	const found = typeof section === "object" && section !== null ? (section as { enabled?: unknown; max?: unknown; retryLoadPerCore?: unknown; headless?: unknown; pi?: unknown; direct?: unknown }) : {};
 	const max = typeof found.max === "number" && Number.isInteger(found.max) && found.max > 0 ? found.max : DEFAULT_MAX;
 	const load = found.retryLoadPerCore, retryLoadPerCore = typeof load === "number" && Number.isFinite(load) && load > 0 ? load : DEFAULT_RETRY_LOAD;
-	return { enabled: found.enabled !== false, max, retryLoadPerCore, headless: found.headless === true, ...(typeof found.pi === "string" && found.pi ? { pi: found.pi } : {}), ...(problem ? { problem } : {}) };
+	return { enabled: found.enabled !== false, max, retryLoadPerCore, headless: found.headless === true, direct: found.direct !== false, ...(typeof found.pi === "string" && found.pi ? { pi: found.pi } : {}), ...(problem ? { problem } : {}) };
 }
 export const towerRunsEnabled = (stateDir: string) => readTowerRuns(stateDir).enabled;

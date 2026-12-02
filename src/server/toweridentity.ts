@@ -15,7 +15,8 @@ import { pendingRouteEvent } from "./topicroute.ts";
 import { callFlags } from "./towergate.ts";
 import { forwardOpenedWait, raisedWait } from "./allywait.ts";
 import { workerPanes, workerReport } from "./workerwire.ts";
-import { addAnswer, ALLY_LEDGER, routeOf, spendRoute } from "./allyroute.ts";
+import { addAnswer, ALLY_LEDGER, openedFor, routeOf, spendRoute } from "./allyroute.ts";
+import type { SlipDeps } from "./towerdirect.ts";
 import { sessionsDir } from "../revive.ts";
 import { clearExpect, readExpects } from "./towerrunstore.ts";
 import { hasWaitOn, noteMessage } from "./towermemory.ts";
@@ -42,6 +43,17 @@ export function createTowerIdentity(core: TowersCore) {
 			for (const id of noteMessage(slot, ws, now(), session)) log.line("tower-memory", { workspace: ws, op: "answered", id });
 		} catch (cause) { error("memory", (cause as Error).message); }
 	};
+	/** What a car slip's direct path reads (towerdirect.ts): the local opener as the integrator's door, the car book, and the workspace's checkout, as a run's `boss_open_main` has them (towerruntool.ts). */
+	const slipDeps = (l: Live): SlipDeps => {
+		const ws = l.record.workspace, opened = (session: string) => [ws, ...[...services.values()].map((x) => x.record.workspace)].map((w) => openedFor(slot, w, session, now())).find((d) => d !== undefined);
+		return {
+			door: { reach: l.reach!, identity: l.record.id, ...(l.open ? { openIntegrator: l.open } : {}), openedFor: (session) => openedFor(slot, ws, session, now()), openedAnywhere: opened },
+			noteForward: (f) => core.o.cars?.noteForward(f),
+			integrationOff: () => integrationOff(core.o.env, slot.stateDir),
+			checkout: async () => (await workspaces(run)).find((w) => w.workspace_id === ws)?.worktree?.checkout_path ?? l.record.cwd,
+			read: () => l.reach!.read(),
+		};
+	};
 	const wire = (l: Live, client: IntercomLike) => {
 		client.on("message", (from: Session, message: Incoming) => {
 			// The head tower takes only the answers to its own asks (headgate.ts); the boss's words come through the run hub. Everything else is refused, with a receipt, and nothing is queued or woken.
@@ -67,8 +79,8 @@ export function createTowerIdentity(core: TowersCore) {
 					log.line("tower-ally-answer", { workspace: ws, from: from.id });
 					core.hub.runs.pokeAllies(l.record.id);
 				} else if (verdict === "new") {
-					const queue = (routeNotice?: string) => {
-						const written = appendEvent(slot, l.record, { kind: "intercom", ...(routeNotice ? { routeNotice } : {}), from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, text: relayOnlyFromHead(slot, from.id, message.content.text), at: new Date(now()).toISOString(), messageId: message.id });
+					const queue = (note?: string) => {
+						const written = appendEvent(slot, l.record, { kind: "intercom", ...(note ? { note } : {}), from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, text: relayOnlyFromHead(slot, from.id, message.content.text), at: new Date(now()).toISOString(), messageId: message.id });
 						seen.add(from.id, message.id, message.content.text);
 						clearExpect(slot, l.record.workspace, from.id, now());
 						void markAnswered(l, from.id);
@@ -77,7 +89,7 @@ export function createTowerIdentity(core: TowersCore) {
 					};
 					// A milestone or heads-up is recorded in the logbook and may wake nothing (towergate.ts); everything else is queued.
 					// The receipt goes once the gate classified and recorded the call (quiet-F002): a server that stops before then leaves it unreceipted, and the sender's retry comes back to the gate.
-					const taken = core.hub.gate.take({ record: l.record, client: l.client ?? client, ...(l.reach ? { read: l.reach.read } : {}), queue, seen: () => seen.add(from.id, message.id, message.content.text) }, from, message);
+					const taken = core.hub.gate.take({ record: l.record, client: l.client ?? client, ...(l.reach ? { read: l.reach.read } : {}), ...(l.slip ? { slip: l.slip } : {}), queue, seen: () => seen.add(from.id, message.id, message.content.text) }, from, message);
 					if (taken) return void taken.then((ok) => void (ok && client.sendMessageReceipt?.({ messageId: message.id, status: "queued", timestamp: now() })), (cause: Error) => error("queue", `a call for ${l.record.id} could not be recorded: ${cause.message}`));
 					queue();
 				}
@@ -121,6 +133,7 @@ export function createTowerIdentity(core: TowersCore) {
 						l.open = noteTrains(local, { cars: core.o.cars, checkout: async () => (await workspaces(run)).find((w) => w.workspace_id === l.record.workspace)?.worktree?.checkout_path ?? l.record.cwd, error });
 						l.revive = local.revive;
 						l.openAlly = openerFor(ALLY_LEDGER);
+						l.slip = slipDeps(l);
 					}
 				}
 				l.kit.attach(client);

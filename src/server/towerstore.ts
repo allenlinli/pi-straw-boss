@@ -47,7 +47,7 @@ export interface QueuedEvent {
 	kind: EventKind;
 	/** The sender of an intercom message, or the boss. */
 	from?: { id: string; name?: string };
-	/** The server's routing guidance, delivered with (but never part of) the original intercom text. */ routeNotice?: string;
+	/** sb's note on the call (a route's guidance, why code could not deliver it), delivered with (but never part of) the original intercom text; `routeNotice` is its name in a queue an older server wrote. */ note?: string; routeNotice?: string;
 	text: string;
 	at: string;
 	/** The broker's message id (intercom events). */

@@ -15,6 +15,8 @@ import { baseId, hashOf } from "./towerseen.ts";
 import { readExpects } from "./towerrunstore.ts";
 import { readLedger, type ServiceRecord } from "./towerstore.ts";
 import { routeNotice } from "./topicroute.ts";
+import { type DirectCall, directSlip, isSlipCall, type SlipDeps } from "./towerdirect.ts";
+import { readTowerRuns } from "./towerruns.ts";
 
 // The quiet gate of a tower identity's intake (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): a `call_tower` milestone is recorded in the logbook (logbook.ts) and wakes no run, unless
 // it answers the tower's own request (a main a tower opened, a session this tower asked); a `shared` heads-up is recorded and wakes a run only when it overlaps an open heads-up of another session (of any workspace
@@ -73,7 +75,8 @@ export function sortCall(text: string, from: string, asked: { opened(id: string)
 /** `sleep` waits between looks at a busy logbook lock; `lock` is the lock's own deps (trainlock.ts), for a test. */
 export interface GateDeps { slot: Slot; now(): number; log(event: string, facts: Record<string, string>): void; notice(workspace: string, text: string, key: string): boolean; sleep?(ms: number): Promise<void>; lock?: LockDeps }
 /** One message at the intake: the service, its connection and net reading, and the intake's own steps (queue the event and wake, remember the message as seen). */
-export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(routeNotice?: string): void; seen(): void }
+/** `queue` takes sb's note for the run, on the same event; `slip` is what the direct path of a car slip reads (towerdirect.ts), absent where the tower opens no integrator. */
+export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string): void; seen(): void; slip?: SlipDeps }
 type Clash = { short: string; notice: string };
 /** What a recorded call does: wake a run (why, and the clash it saw) or nothing. */
 type Verdict = { wake: false } | { wake: true; why: string; clash?: Clash };
@@ -232,6 +235,13 @@ export function createGate(d: GateDeps) {
 			const head = fieldsOf(message.content.text);
 			if (head?.kind === "call_tower" && head.why === "route") {
 				const job = routed(i, from, message, head.route ?? "").finally(() => inflight.delete(key));
+				inflight.set(key, { hash, job });
+				return job;
+			}
+			// A car slip goes by code to the project's integrator (towerdirect.ts), unless `towerRuns.direct` is false; what code cannot deliver reaches a run with sb's note.
+			const call = (): DirectCall => ({ ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, message: { id: message.id, text: message.content.text }, reply: (text, wake) => reply(i, from, head ?? {}, text, wake), queue: (note) => i.queue(note), seen: () => i.seen(), log: d.log });
+			if (i.slip && head?.kind === "call_tower" && head.why === "shared" && !ROUTED.some((k) => head[k] !== undefined) && !isManifest(bodyOf(message.content.text)) && isSlipCall(bodyOf(message.content.text)) && readTowerRuns(d.slot.stateDir).direct) {
+				const job = directSlip(i.slip, call()).finally(() => inflight.delete(key));
 				inflight.set(key, { hash, job });
 				return job;
 			}

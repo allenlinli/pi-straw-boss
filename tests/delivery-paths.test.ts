@@ -64,7 +64,7 @@ test("MIDRUN4-F010: every tower tool of a run is named with what it does, and ev
 	assert.deepEqual(Object.keys(KINDS).sort(), [...new Set([...TOOLS, ...RUN_TOWER_TOOLS, ...HEAD_TOWER_TOOLS])].sort());
 	// The send calls of the tools' code: each names the delivery id on its line. One without fails here.
 	const SENDS = /\b(?:host\.)?reach\.(post|towerSend|callTower|forward|answerHead)\(/;
-	const sends = ["src/server/runtools.ts", "src/server/headtools.ts"].flatMap((file) => lines(file).filter((l) => SENDS.test(l)).map((l) => ({ file, line: l.trim() })));
+	const sends = ["src/server/runtools.ts", "src/server/towerdirect.ts", "src/server/headtools.ts"].flatMap((file) => lines(file).filter((l) => SENDS.test(l)).map((l) => ({ file, line: l.trim() })));
 	assert.equal(sends.length, 6, sends.map((s) => s.line).join("\n"));
 	for (const s of sends) assert.match(s.line, /\bdlv\b/, `${s.file}: a send without its delivery id: ${s.line}`);
 	// The sends over Straw Link are the ones the holders' protocol does not dedupe (left open): a new one is counted here.

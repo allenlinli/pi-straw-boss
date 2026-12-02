@@ -1,8 +1,14 @@
+import { createHash } from "node:crypto";
+import { bodyOf } from "../header.ts";
+import type { Pane, Session } from "../herdr.ts";
 import { ForwardAsBefore, INTEGRATOR } from "../integrator.ts";
 import type { Opened, OpenRequest } from "../opener.ts";
-import { bodyOf } from "../header.ts";
 import type { Reach } from "../reach.ts";
-import { deliveryId } from "./towerseen.ts";
+import { checkSlip, parseSlip, slipBlocks, slipLines } from "../train/accept.ts";
+import { readAppIntegration } from "../train/appsconfig.ts";
+import { coordinatorWord, slipFacts, slipsInText } from "../train/cars.ts";
+import { declarationRefusal } from "../train/risk.ts";
+import { baseId, deliveryId } from "./towerseen.ts";
 
 // The door of a project's integrator (docs/specs/2026-12-02-tower-direct.md §1): a car slip goes to the project's one integrator, found or opened by the opener (opener.ts, `role: "integrator"`), and is forwarded to it as its
 // sender wrote it, stamped `fwd`/`fwd-from` and a delivery id. A tower run's `boss_open_main` (runtools.ts) and the intake's direct path call the same function, so the door has one implementation.
@@ -44,7 +50,7 @@ export function askOpener(host: SlipDoor, { project, event }: { project?: string
 		if (peers.length) throw new Error(`${peers.map((m) => `${m.name} (session ${m.id})`).join(", ")} answers as an integrator of this project and was opened for a teammate's device, so no slip goes to it and nothing opens beside it. The boss closes it or renames it.`);
 		// The forward of this slip goes to one of the integrators named here and to no other session.
 		if (!ally) (namedFor.size > 500 && namedFor.clear(), namedFor.set(`${host.identity} ${event.fwd}`, error.mains.map((m) => m.id)));
-		throw new Error(`${error.message} ${ally ? "An ally run forwards no slip: tell the sender that its car waits for the boss of this computer, whose integrators take slips from this computer's own tower runs." : `Forward it in this run with tower_reply: to (that integrator's session id), message (the slip exactly as it came), forward: "${event.fwd}" (the id of the event this slip came in; the code stamps its sender from it and sends the event's own text).`}`);
+		throw new Error(`${error.message} ${ally ? "An ally run forwards no slip: tell the sender that its car waits for the boss of this computer, whose integrators take slips from this computer's own tower runs." : `Forward it in this run with tower_reply: to (that integrator's session id), message (the slip exactly as it came), forward: "${event.fwd}" (the id of the event this slip came in; the code stamps its sender from it and sends the event's own text).`}`, { cause: error });
 	});
 }
 
@@ -61,4 +67,91 @@ export async function deliverSlip(host: SlipDoor, slip: { project?: string; even
 	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.device ? `remote:${host.device}` : undefined, undefined, { ...stamped, dlv: deliveryId(stamped.fwd, sendOf("tower_reply", opened.main, body, { reply: false })) }, true);
 	if (result.status !== "sent") throw new Error(`The integrator of project ${named} (session ${opened.main}) ${opened.repeated ? "runs" : "was opened"} but did not take the slip: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 	return { opened, named, body, stamped };
+}
+
+// --- the direct path (docs/specs/2026-12-02-tower-direct.md) ------------------------------------------------------------------------------------------------------------------
+
+/** One call the gate hands the direct path: its sender, the message, and the gate's own steps (the line to the sender under the tower identity, the queue with sb's note, the mark as seen, the log). */
+export interface DirectCall {
+	ws: string;
+	from: { id: string; name?: string };
+	message: { id: string; text: string };
+	/** A line to the sender; `wake` wakes it, else it goes `noWake` unless the sender expects a reply. */
+	reply(text: string, wake?: boolean): Promise<void>;
+	queue(note: string): void;
+	seen(): void;
+	log(event: string, facts: Record<string, string>): void;
+}
+/** What the slip path reads: the door, the car book, the switch of integration, the checkout the project's apps.json is in, and the net. */
+export interface SlipDeps {
+	door: SlipDoor;
+	noteForward(f: { fwd: string; from: string; to: string[]; text: string }): void;
+	integrationOff(): boolean;
+	checkout(): Promise<string | undefined>;
+	read(): Promise<{ sessions: Session[]; ps: Pane[] }>;
+}
+
+const cut = (text: string, n: number) => text.replace(/\s+/g, " ").trim().slice(0, n);
+/** The `tower-direct` log line: what kind, from whom, and what became of it, with a short why and no text. */
+export const directLine = (c: Pick<DirectCall, "ws" | "from" | "log">, kind: "slip" | "wait" | "cancel" | "route", outcome: "delivered" | "refused" | "fallback", why: string) =>
+	c.log("tower-direct", { workspace: c.ws, kind, from: c.from.id, outcome, why: cut(why, 80) });
+/** The id a direct forward is stamped with: a direct call has no queue event, so it is named by its base message id, as an ally answer is (towerruntool.ts `slipEvents`). */
+export const derivedId = (messageId: string) => createHash("sha256").update(baseId(messageId)).digest("hex").slice(0, 16);
+
+/** Whether a message is a car slip the direct path takes: a `call_tower` why=shared that is no train manifest and carries at least one slip as the integrator reads one (the gate has checked it is no routed flow). */
+export const isSlipCall = (body: string) => slipsInText(body).length > 0;
+
+/**
+ * The checks the tower might have made by eye, in code, before anything is forwarded: how each slip parses (`checkSlip` with the app's `integration.accept`), its `risk:` line when the app is budgeted or the slip carries one, and its
+ * `coordinator` against the sender the broker named. An apps.json that cannot answer is no refusal of the slip: `unread`, and the call goes to the tower.
+ */
+export function slipRefusals(body: string, sender: string, dir: string): string[] | { unread: string } {
+	const out: string[] = [];
+	for (const block of slipBlocks(slipLines(body)).blocks) {
+		const facts = slipFacts(block);
+		if (!facts) continue;
+		const app = readAppIntegration(dir, facts.app);
+		if (!app.ok) return { unread: app.refusal };
+		out.push(...checkSlip(block, { appAccept: app.accept }));
+		const risk = parseSlip(block).fields.risk;
+		if (app.sizing?.budget !== undefined || risk !== undefined) {
+			const bad = declarationRefusal(risk ?? "", facts.head);
+			if (bad) out.push(bad);
+		}
+		if (facts.coordinator !== undefined && facts.coordinator !== sender) out.push(coordinatorWord(facts.tickets[0] ?? facts.app, facts.coordinator, sender));
+	}
+	return [...new Set(out)];
+}
+
+/**
+ * A car slip delivered by code (§1): checked, then sent through the door to the project's integrator as it came, the forward noted in the car book, and the sender told. A bad slip goes back to its sender and integration off is
+ * said to it; anything code cannot decide (a peer's main, a checkout or apps.json that cannot be read, kept integrators, a refused or failed open, a forward not taken) goes to the tower once, with sb's note on the event.
+ * The call is marked seen only after it was delivered, refused, or queued: the intake's receipt comes after that.
+ */
+export async function directSlip(d: SlipDeps, c: DirectCall): Promise<boolean> {
+	const body = bodyOf(c.message.text);
+	const fallback = (why: string, note: string) => (c.queue(`sb could not deliver this car slip itself: ${note}`), directLine(c, "slip", "fallback", why), true);
+	const refuse = (why: string, line: string) => (c.seen(), directLine(c, "slip", "refused", why), void c.reply(line, true).catch(() => undefined), true);
+	const net = await d.read().catch((cause: Error) => cause);
+	if (net instanceof Error) return fallback("net", `the net could not be read (${cut(net.message, 80)}). Handle it as before: boss_open_main with role "integrator", the slip, and its sender.`);
+	const token = net.ps.find((p) => p.pane_id === net.sessions.find((s) => s.id === c.from.id)?.herdrLocation?.paneId)?.tokens?.sb_opened_by;
+	if ((typeof token === "string" && token.startsWith("link:")) || (d.door.openedAnywhere ?? d.door.openedFor)?.(c.from.id) !== undefined) return fallback("peer", "its sender was opened for a teammate's device.");
+	if (d.integrationOff()) return refuse("integration off", "sb: your car slip was not forwarded: integration is off on this computer.");
+	const dir = await d.checkout().catch(() => undefined);
+	if (!dir) return fallback("checkout", "the workspace's checkout could not be read. Handle it as before: boss_open_main with role \"integrator\", the slip, and its sender.");
+	const refusals = slipRefusals(body, c.from.id, dir);
+	if (!Array.isArray(refusals)) return fallback("apps", `${refusals.unread} Handle it as before.`);
+	if (refusals.length) return refuse(refusals[0]!, `sb: your car slip was refused and went nowhere; fix it and send it again with call_tower (why shared):\n- ${refusals.join("\n- ")}`);
+	const event: SlipEvent = { fwd: derivedId(c.message.id), from: c.from, text: c.message.text };
+	try {
+		const { opened, named, stamped } = await deliverSlip(d.door, { event }, false);
+		try { d.noteForward({ fwd: stamped.fwd, from: stamped.fwdFrom, to: [opened.main], text: body }); } catch (cause) { c.log("tower-direct-error", { workspace: c.ws, error: cut((cause as Error).message, 200) }); }
+		c.seen();
+		directLine(c, "slip", "delivered", `integ ${named}`);
+		void c.reply(`sb: your car slip went to integ ${named} (session ${opened.main}) as it came, stamped with your session; sb sends you received, returned, dropped and landed. No tower run woke.`).catch(() => undefined);
+		return true;
+	} catch (cause) {
+		const e = cause as Error, kept = e.cause instanceof ForwardAsBefore ? e.cause : undefined;
+		return fallback(kept ? "kept integrators" : cut(e.message, 80), kept ? `${kept.message} Call boss_open_main with role "integrator" on this slip; its answer names the event id to forward with.` : `${e.message} Handle it as before: boss_open_main with role "integrator", the slip, and its sender.`);
+	}
 }

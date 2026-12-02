@@ -20,8 +20,8 @@ export function lineageHead(stateDir: string, session: string): string {
 	}
 	return at;
 }
-/** Whether `session` holds what `holder` claimed: it is the holder, or the head of the holder's lineage. */
-export const holdsFor = (stateDir: string, holder: string, session: string) => holder === session || lineageHead(stateDir, holder) === session;
+/** Whether `session` holds what `holder` claimed: it is the head of the holder's lineage (the holder itself when it never handed over). */
+export const holdsFor = (stateDir: string, holder: string, session: string) => lineageHead(stateDir, holder) === session; // only the head: a holder that handed over holds nothing (review F004)
 /** A main that handed over and now closes on purpose (its role record, and with it `handedOver.to`, goes): its claims move to its successor's lineage head under each item's lock, so the successor keeps them (review F001). */
 export function handOnClaims(stateDir: string, from: string, to: string, now: number): void {
 	const head = lineageHead(stateDir, to);

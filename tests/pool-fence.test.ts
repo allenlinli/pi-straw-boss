@@ -142,3 +142,11 @@ test("F001: a handover's claim survives the old main's close: the claim moves to
 	await a.stop("quit");
 	assert.equal(readItem(world.stateDir, key, it.id)!.claim!.by, "new-b");
 });
+
+test("F004: after a handover only the lineage head holds the claim, not the old holder", async () => {
+	const { holdsFor } = await import("../src/pool/lineage.ts");
+	handed("old-4", "new-4");
+	assert.equal(holdsFor(world.stateDir, "old-4", "new-4"), true);
+	assert.equal(holdsFor(world.stateDir, "old-4", "old-4"), false);
+	assert.equal(holdsFor(world.stateDir, "solo-4", "solo-4"), true, "a holder that never handed over is its own head");
+});

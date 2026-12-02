@@ -92,3 +92,16 @@ test("history keeps 20 lines; done and dropped items are purged after 7 days", (
 	assert.ok(!existsSync(c.file), "its claim files go with it");
 	assert.equal(readItems(dir, key).length, 1);
 });
+
+test("F014: a standing item returned on any path (a script, a failed open) counts its returns and is held at the third", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-f14-")), r = repos(), key = poolKey(r.sb).key, now = Date.now();
+	const it = postItem(dir, { project: r.sb, task: { subject: "nightly" }, by: "boss", now, every: 86_400_000 });
+	for (let i = 1; i <= 3; i++) {
+		const got = claimItem(dir, key, it.id, { by: "script:cron", now: now + i, pid: process.pid });
+		assert.ok(!("refusal" in got), JSON.stringify(got));
+		returnItem(dir, key, it.id, { n: got.n, now: now + i, why: "returned by script" });
+	}
+	const back = readItem(dir, key, it.id)!;
+	assert.equal(back.returns, 3);
+	assert.ok(back.held, "held after three returns");
+});

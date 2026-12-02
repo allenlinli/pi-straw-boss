@@ -3,7 +3,7 @@ import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, 
 import { join } from "node:path";
 import { physical } from "../procs/worktree.ts";
 import { repoAt } from "../topic.ts";
-import { claimable, type Claim, type Item, type PoolTask, withHistory } from "./rule.ts";
+import { claimable, type Claim, type Item, nextDue, type PoolTask, withHistory } from "./rule.ts";
 
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2): one folder per project under `<state dir>/pool/<key>/`, an item per file under `items/`, written by rename under the item's lock (`<id>.lock`, created
 // `wx`, broken after 30 s), and the claim files under `moves/`: `todo/move-v1` files the claimant imports with `todo {action: "import", path, append: true}`. No pi imports: the server and the CLI write here too.
@@ -120,8 +120,8 @@ export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
 /** A claim given back (`pool return`, the lease, a delete of the holder's copy): open again with the latest copy; a standing item due as `nextDue` says. `drop` drops it instead. */
 export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; drop?: boolean; due?: { due: number; returns: number; held?: true } }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (it) => {
-		const { claim: _c, ...rest } = it;
-		return { ...rest, task: backTask(it, o.copy), state: o.drop ? "dropped" : "open", ...(o.due ? { due: o.due.due, returns: o.due.returns, ...(o.due.held ? { held: { at: o.now } } : {}) } : {}), last: { at: o.now, outcome: o.drop ? "dropped" : "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: o.drop ? "dropped" : "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
+		const { claim: _c, ...rest } = it, due = o.due ?? (it.kind === "standing" && !o.drop ? nextDue(it, o.now, "returned") : undefined); // every return path counts a standing item's returns (review F014)
+		return { ...rest, task: backTask(it, o.copy), state: o.drop ? "dropped" : "open", ...(due ? { due: due.due, returns: due.returns, ...(due.held ? { held: { at: o.now } } : {}) } : {}), last: { at: o.now, outcome: o.drop ? "dropped" : "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: o.drop ? "dropped" : "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
 	});
 }
 /** An item and its claim files gone at once: a `pool run` the device had no room for (review F002). */

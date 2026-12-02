@@ -145,3 +145,9 @@ export function findItem(stateDir: string, id: string): { key: string; item: Ite
 	for (const { key } of readPools(stateDir)) { const item = readItem(stateDir, key, id); if (item) return { key, item }; }
 	return undefined;
 }
+/** `pool.enabled` of `<state dir>/config.json`: false turns the pool off (§8, Removability); anything else, or no file, leaves it on. Read at each call. */
+export function poolEnabled(stateDir: string): boolean {
+	try { return (JSON.parse(readFileSync(join(stateDir, "config.json"), "utf8")) as { pool?: { enabled?: unknown } }).pool?.enabled !== false; } catch { return true; }
+}
+/** Every pool item of the device for its capacity row, or none while the pool is off. */
+export const devicePool = (stateDir: string): Item[] | undefined => (poolEnabled(stateDir) ? readPools(stateDir).flatMap((p) => readItems(stateDir, p.key)) : undefined);

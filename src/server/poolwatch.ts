@@ -6,7 +6,7 @@ import { heldHere } from "../hold.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
 import { claimable, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerText, pickOffer, type PoolMain, WAITS_AFTER_MS, WAITS_EVERY_MS, waitsText } from "../pool/rule.ts";
-import { claimFile, finishItem, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
+import { claimFile, finishItem, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
@@ -99,6 +99,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	return {
 		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap): Promise<void> {
 			const now = d.now();
+			if (!poolEnabled(d.stateDir)) return; // pool.enabled: false: no lease, offer, notice or sweep (§8)
 			if (!swept && d.ledgerMoves) {
 				swept = true;
 				const n = sweepMoves(d.stateDir, d.ledgerMoves, now, (from) => topicOf(from)?.repos.find((r) => isAbsolute(r)) ?? d.cwdOf?.(from));

@@ -60,7 +60,7 @@ export interface CapDeps {
 	/** The work pool's look (poolwatch.ts, docs/specs/2026-12-02-todo-pool.md §4) over the same facts, after the device row is written. */
 	pool?(facts: MainFacts[], caps: MainCap[], dev: DeviceCap): Promise<void>;
 	/** Every pool item of the device, ready work and claimed points of the row (§7). */
-	poolItems?(): Item[];
+	poolItems?(): Item[] | undefined;
 }
 /** The mark in `_sent.json` of a box's hold its mains were told of, kept until they are told it ended (so a restart repeats neither). */
 const HOLD_MARK = "hold:", HOLD_MAIN = "holdmain:";
@@ -122,7 +122,7 @@ export function createCapWatch(d: CapDeps) {
 			purgeCaps(d.dir, new Set(facts.map((m) => m.session)), now);
 			// The first end seen of each snooze, by its identity (review F001; docs/specs/2026-11-28-stale-snooze.md).
 			const caps = readCaps(d.dir), ends: SnoozeEnds = Object.fromEntries(Object.entries(sent).flatMap(([k, at]) => (k.startsWith(SNOOZE_END) ? [[k.slice(SNOOZE_END.length), at]] : [])));
-			const { load1, cores } = d.load(), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), load1, cores, unattended: d.unattended(), now, stale: spans, ends, ...(d.poolItems ? { pool: d.poolItems() } : {}) });
+			const { load1, cores } = d.load(), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), load1, cores, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
 			for (const [id, at] of Object.entries(ends)) sent[SNOOZE_END + id] = at;
 			const every = dev.unattended ? spans.unattendedMs : spans.attendedMs; // the stale reminder's interval, its repeat, and its throttle
 			underSince = roomFor(dev) ? (underSince ?? now) : undefined;

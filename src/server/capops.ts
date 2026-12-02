@@ -12,7 +12,7 @@ import { nameOf, netMembers } from "../reach.ts";
 import { type AllySeen, type CapDeps, type CapEvent, createCapWatch } from "./capwatch.ts";
 import { stallTarget } from "./stallops.ts";
 import { createPoolWatch } from "./poolwatch.ts";
-import { readItems, readPools } from "../pool/store.ts";
+import { devicePool } from "../pool/store.ts";
 import { inTestRun } from "./testguard.ts";
 import { createWorked } from "./worked.ts";
 import type { Towers } from "./towertypes.ts";
@@ -100,7 +100,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			return mainFacts(sessions, panes, boardDir, now, (file) => { try { return statSync(file).mtimeMs; } catch { return undefined; } },
 				(id, pane) => (pane !== undefined && monitors.has(pane)) || armedLoop(join(homedir(), ".pi", "loops"), id, now), o.workerPoints?.(), o.watches, worked);
 		},
-		tell: (e) => tellCap(e, o, o.now()), pool: (facts, caps, dev) => pool.tick(facts, caps, dev), poolItems: () => readPools(o.stateDir).flatMap((p) => readItems(o.stateDir, p.key)),
+		tell: (e) => tellCap(e, o, o.now()), pool: (facts, caps, dev) => pool.tick(facts, caps, dev), poolItems: () => devicePool(o.stateDir),
 		...o.over,
 	});
 	let busy = false;

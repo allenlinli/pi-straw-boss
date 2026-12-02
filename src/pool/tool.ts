@@ -9,7 +9,7 @@ import { claimReservation, deviceRoom } from "../workercap.ts";
 import { holdsFor } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
 import { claimable, claimedText, type Item, mayClaim, type PoolMain } from "./rule.ts";
-import { claimItem, poolKey, readItem, readItems, returnItem, updateItem } from "./store.ts";
+import { claimItem, poolEnabled, poolKey, readItem, readItems, returnItem, updateItem } from "./store.ts";
 
 // The `pool` tool (docs/specs/2026-12-02-todo-pool.md §3, §4): post fresh work or a move to `pool`, claim (the claim file to import), return, drop, list. A main posts to its own project's pool; a tower to any
 // project by path. A move to `pool` that no `pool post` took is posted with the defaults at the end of the session's turn.
@@ -121,7 +121,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	// Registered inactive with the net tools, and active only while the session is a tab's main or a tower (a member promotes first), as boss_topic is.
 	pi.on("before_agent_start", () => {
 		if (!registered) return;
-		const active = pi.getActiveTools(), want = who() ? [...new Set([...active, "pool"])] : active.filter((n) => n !== "pool");
+		const active = pi.getActiveTools(), want = who() && poolEnabled(guiDir) ? [...new Set([...active, "pool"])] : active.filter((n) => n !== "pool");
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 	// A move to `pool` this turn that no `pool post` took: posted with the defaults when the turn ends.
@@ -131,6 +131,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	});
 	pi.on("agent_end", (_event, ctx) => {
 		const cwd = (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd();
+		if (!poolEnabled(guiDir)) return void pending.clear();
 		for (const file of [...pending]) {
 			pending.delete(file);
 			try { postMove(guiDir, file, { project: poolKey(cwd).project, by: `session:${me()}`, name: name(), now: cfg.now(), from: me() }); } catch { /* the server's sweep tries again */ }
@@ -143,6 +144,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			pi.registerTool({
 				name: "pool", label: "pool", description: POOL_DESCRIPTION, parameters: poolParameters(), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
+					if (!poolEnabled(guiDir)) throw new Error("The work pool is off on this computer (config.json pool.enabled: false)");
 					const { text, details } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());
 					return { content: [{ type: "text" as const, text }], details };
 				},

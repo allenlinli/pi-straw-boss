@@ -162,17 +162,17 @@ for (const scenario of scenarios) {
 	});
 }
 
-// R13e-F002: the notice is forgotten when the hold clears: the same server held again is told again.
+// R13e-F002: the notice is forgotten when the hold clears: the same server held again is told again, once the quiet window after a recovery has passed (0.134.0: a relapse within it stays in the footer).
 test("R13e-F002: a held server is told once, again after the hold cleared", async () => {
 	const w = new ServerWorld();
 	try {
 		const o = await older(w, { version: "0.44.0" }, true);
-		let up = true, down = 0;
+		let up = true, down = 0, skew = 0;
 		const told = (notices: string[]) => notices.filter((text) => /pid 7\); retrying quietly/.test(text)).length;
 		const base = { platform: "win32" as const, kill: o.kill as never, startOf: (pid: number) => (pid === 7 ? ISO : undefined), startedLater: async () => ISO, sleep: async () => {}, alive: (pid: number) => (pid === 7 ? (up || down++, up) : w.live.has(pid)) };
 		const world = new World();
 		const { slot: _slot, version: _version, by: _by, env: _env, cli: _cli, now: _now, log: _log, ...rest } = w.ctx({ version: "0.44.0" });
-		const agent = world.agent({ id: "a1", pane: "wA:p1", tab: "wA:t1", ui: true, env: { HOME: w.env.HOME! }, deps: { stateDir: w.stateDir, version: "0.44.0", adoptMs: 30, server: w.server({ ...rest, ...base }) } });
+		const agent = world.agent({ id: "a1", pane: "wA:p1", tab: "wA:t1", ui: true, env: { HOME: w.env.HOME! }, deps: { stateDir: w.stateDir, version: "0.44.0", adoptMs: 30, now: () => Date.now() + skew, server: w.server({ ...rest, ...base }) } });
 		try {
 			await agent.start();
 			await until(() => told(agent.notices.map((n) => n.text)) === 1, "the first notice", 30_000);
@@ -183,6 +183,7 @@ test("R13e-F002: a held server is told once, again after the hold cleared", asyn
 			updateRecord(w.slot, (r) => ({ ...r, restarting: { began: at, since: at, reason: "t", by: "t" } }));
 			up = false;
 			await until(() => down > 0, "a look that finds the server not running", 30_000);
+			skew = 11 * 60_000;
 			up = true;
 			updateRecord(w.slot, ({ restarting: _r, ...r }) => r);
 			await until(() => told(agent.notices.map((n) => n.text)) === 2, "the notice again after the hold cleared", 30_000);

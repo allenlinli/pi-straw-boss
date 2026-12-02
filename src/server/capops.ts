@@ -18,7 +18,7 @@ import { autoLook, type PlaceDeps, syncRemote } from "../pool/place.ts";
 import { inTestRun } from "./testguard.ts";
 import { createWorked } from "./worked.ts";
 import type { Towers } from "./towertypes.ts";
-export { workerPointsOf, workersOn } from "./workerwire.ts";
+export { workerPointsOf } from "./workerwire.ts";
 
 // The server's side of the capacity watch (capwatch.ts): what it reads of this machine (pi-intercom's list, Herdr's panes, the board and capacity files, the load, `capacity.budget`), and whom it tells:
 // the tower of the main's workspace (as the stall watch finds it), this device's standing main, and for `under` and `stale` the main itself. Kept out of main.ts, which carries a line budget.

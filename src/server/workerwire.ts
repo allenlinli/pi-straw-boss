@@ -10,8 +10,7 @@ export { workerReport } from "./workerrelay.ts";
 import type { Slot } from "./record.ts";
 import type { RunWho } from "./rungate.ts";
 import { openWorker, type WorkerSlip } from "./workerally.ts";
-import { integrationBases, readWorkers } from "./workeropen.ts";
-import { readBudget } from "../capacity.ts";
+import { integrationBases } from "./workeropen.ts";
 import { markBook } from "./workerbook.ts";
 import { sessionsDir } from "../revive.ts";
 import { shortId } from "../link/device.ts";
@@ -21,8 +20,6 @@ import { NoTowerYet, type PoolWorkerOpen } from "./poolbox.ts";
 
 /** The points of every worker the ally runs of these workspaces opened, by session: a worker's row counts its own (capacity.ts `joinCaps`). */
 export const workerPointsOf = (slot: Slot, workspaces: readonly string[], now: number): Map<string, number> => new Map(workspaces.flatMap((ws) => readRoutes(slot, ws, now).flatMap((r) => (r.worker ? [[r.to, r.worker.points] as const] : []))));
-/** Whether this box opens workers (the `tower.worker` cap): config.json has `workers` and a `capacity.budget`. */
-export const workersOn = (stateDir: string) => readWorkers(stateDir) !== undefined && readBudget(stateDir) !== undefined;
 /** The panes of the workers ally runs opened in a workspace: the opener counts them toward neither of the mains' limits. */
 export const workerPanes = (slot: Slot, workspace: string, now: number): Set<string> => new Set(readRoutes(slot, workspace, now).flatMap((r) => (r.worker && r.pane ? [r.pane] : [])));
 

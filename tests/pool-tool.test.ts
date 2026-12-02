@@ -139,3 +139,19 @@ test("F003: a member's move to pool is refused by the guard and tombstones nothi
 	await member.fire("agent_end", {});
 	assert.equal(readItems(world.stateDir, poolKey(r.sb).key).length, 0);
 });
+
+test("F009: a workspace tower drops only items of its own workspace's projects", async () => {
+	const r = repos(), m = world.agent({ id: "m9", name: "main m9", pane: "wD:p1", tab: "wD:t1" });
+	await m.start();
+	const tower = world.tower("tower-wD", "wD:t7", "wD:p7");
+	await tower.start();
+	for (const p of world.herdr.panes) if (p.pane_id === "wD:p1") p.cwd = r.wt;
+	const there = postItem(world.stateDir, { project: r.ttt, task: { subject: "elsewhere" }, by: "boss", now: Date.now() });
+	const out = await tower.call("pool", { action: "drop", project: r.ttt, item: there.id });
+	assert.equal(out.isError, true, text(out));
+	assert.equal(readItem(world.stateDir, poolKey(r.ttt).key, there.id)!.state, "open");
+	const here = postItem(world.stateDir, { project: r.sb, task: { subject: "here" }, by: "boss", now: Date.now() });
+	const ok = await tower.call("pool", { action: "drop", project: r.sb, item: here.id });
+	assert.equal(ok.isError, false, text(ok));
+	void m;
+});

@@ -56,7 +56,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	const towerMay = async (key: string, project: string) => {
 		if (who() !== "tower") return;
 		const ps = await panes(cfg.run, s.at.workspaceId).catch(() => []), keys = new Set(ps.flatMap((p) => (p.cwd ? [poolKey(p.cwd).key] : [])));
-		if (!keys.has(key)) throw new Error(`a workspace tower posts only to the projects its own workspace's panes are in, and none is in ${project}; ask that workspace's tower (tower_send)`);
+		if (!keys.has(key)) throw new Error(`a workspace tower posts to and drops from only the projects its own workspace's panes are in, and none is in ${project}; ask that workspace's tower (tower_send)`);
 	};
 	const forOf = async (text?: string) => {
 		if (!text) return undefined;
@@ -113,6 +113,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		}
 		if (p.action === "drop") {
 			if (!(it.posted.by === `session:${me()}` || who() === "tower")) throw new Error(`Pool item ${id} is dropped by its poster, a tower of the project, or the boss`);
+			if (it.posted.by !== `session:${me()}`) await towerMay(key, project); // a tower of the project: its workspace's panes are in it (review F009)
 			updateItem(guiDir, key, id, undefined, (x) => (x.state === "done" || x.state === "dropped" ? undefined : { ...x, state: "dropped", history: [...x.history, { at: now, what: "dropped", by: me(), ...(why ? { why } : {}) }].slice(-20) }));
 			return { text: `Dropped ${id}${it.state === "claimed" ? `; its holder ${it.claim?.by.slice(0, 8)} is told at its next claim check` : ""}.`, details: { item: id } };
 		}

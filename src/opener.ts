@@ -21,7 +21,7 @@ import { openedTopic, topicHandoff, topicProblem, withTopic } from "./topictower
 import { advanceFork, forkPlan, forksDir, handoffPath } from "./fork.ts";
 import { forkOpenHandoff } from "./forktext.ts";
 import { poolOpenFailed, poolOpenPlan, poolRequest } from "./pool/open.ts";
-import { findItem } from "./pool/store.ts";
+import { findItem, poolKey } from "./pool/store.ts";
 export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest, successorPrompt } from "./reviver.ts";
 
 // The one thing a tower does besides routing: when no session owns a request, it opens a main for it (docs/how-it-works.md, "Opening a main").
@@ -200,6 +200,8 @@ export function opener(env: OpenerEnv) {
 		if (pool !== undefined && (role !== undefined || peer || fork !== undefined || adopt !== undefined)) throw new OpenLimitError("A pool item opens a coordinator main of this computer: no role, no teammate's device, no fork or adopt");
 		const poolAt = pool === undefined ? undefined : findItem(env.stateDir ?? "", pool);
 		if (pool !== undefined && !poolAt) throw new OpenLimitError(`Nothing opened: no pool item ${pool}`);
+		// A tower opens for items of its own workspace's projects only (spec §4: a tower of the project; review F009).
+		if (poolAt && !(await panes(run, workspace.workspace_id).catch(() => [] as Pane[])).some((p) => p.cwd && poolKey(p.cwd).key === poolAt.key)) throw new OpenLimitError(`Nothing opened: pool item ${pool} is of ${poolAt.item.project}, which no pane of this workspace is in; that workspace's tower opens it`);
 		const dir = poolAt?.item.project ?? adopted?.record.main.cwd ?? plan?.fork.source.cwd ?? worker?.dir ?? workspace.worktree?.checkout_path ?? env.cwd;
 		if (plan && label === undefined && !isRoleLabel(String(plan.topic.name).trim())) label = String(plan.topic.name); // a fork's tab is named for its topic
 		// A fork's main is opened once its topic is on disk and its handoff delivered (fork-review-F001); a failure of either leaves the fork to ask for again. One that joined before both (an open that stopped) is finished in its own pane.

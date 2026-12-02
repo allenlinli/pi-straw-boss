@@ -13,7 +13,7 @@ export function poolOpenPlan(stateDir: string | undefined, itemId: string, now: 
 	if (!stateDir) return { refusal: "this opener keeps no state folder, so it holds no pool" };
 	const found = findItem(stateDir, itemId);
 	if (!found) return { refusal: `no pool item ${itemId}` };
-	const id = randomUUID(), got = claimItem(stateDir, found.key, itemId, { by: id, now, who: found.item.for?.session, opening: now + OPENING_MS });
+	const id = randomUUID(), got = claimItem(stateDir, found.key, itemId, { by: id, now, opening: now + OPENING_MS }); // no `who`: a directed item is its main's to claim, not a new one's (review F009)
 	return "refusal" in got ? { refusal: got.refusal } : { key: found.key, item: got.item, id, n: got.n, file: got.file };
 }
 /** The request with the claim's import as its first step. */

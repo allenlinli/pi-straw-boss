@@ -63,7 +63,9 @@ export function claimReservation(device: DeviceSide, points: number, uid: string
 	const budget = device.budget();
 	if (device.attended() || budget === undefined) return undefined;
 	const got = admitPoints(device, budget, points, { session: device.session() ?? "", worker: `pool:${uid}` });
-	return "refusal" in got ? `${got.refusal}: this item needs ${points}` : undefined;
+	if ("refusal" in got) return `${got.refusal}: this item needs ${points}`;
+	try { device.store.launched(got.id); } catch { /* it expires */ } // a row that lists the claim counts its points: the reservation retires then (review R2-F003)
+	return undefined;
 }
 export function createWorkerCap(device?: DeviceSide) {
 	/** Worker calls admitted whose tool has not returned yet, each with its reservation's id. */

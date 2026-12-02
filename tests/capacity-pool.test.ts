@@ -84,3 +84,13 @@ test("R2-F002: after a rotation the successor's launch of its predecessor's clai
 	const device = { room: () => row, store, session: () => "m1", budget: () => 2, attended: () => false, head: (by: string) => (by === "m0" ? "m1" : by) };
 	assert.equal(createWorkerCap(device).admit("c1", { agent: "worker", name: "w1", item: "t_eeeeeeeeee" }), undefined);
 });
+
+test("R2-F003: once the row lists a claim, its reservation counts no more, so another main's launch that fits is admitted", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-cap-pool-r2f3-")), store = createReservations(dir, () => Date.now());
+	const claimed = item({ state: "claimed", claim: { n: 1, by: "m1", at: NOW, uid: "t_ffffffffff" } });
+	let row = joinCaps({ mains: [main("m1"), main("m2")], caps: [cap("m1"), cap("m2")], budget: 4, load1: 0, cores: 8, unattended: true, now: Date.now() - 2000, pool: [] });
+	assert.equal(claimReservation({ room: () => row, store, session: () => "m1", budget: () => 4, attended: () => false }, 2, "t_ffffffffff"), undefined);
+	row = joinCaps({ mains: [main("m1"), main("m2")], caps: [cap("m1"), cap("m2")], budget: 4, load1: 0, cores: 8, unattended: true, now: Date.now() + 1000, pool: [claimed] });
+	const m2 = { room: () => row, store, session: () => "m2", budget: () => 4, attended: () => false };
+	assert.equal(createWorkerCap(m2).admit("c1", { agent: "worker", name: "w2" }), undefined, "2 in use by the claim + 2 = 4 fits");
+});

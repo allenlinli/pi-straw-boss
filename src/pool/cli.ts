@@ -52,7 +52,7 @@ export function runPool(argv: string[], io: PoolCliIo): number {
 			if ("refusal" in got) return refuse(got.refusal);
 			// The admission a worker launch passes, under the claim's uid, so the row's count of the claim stands for it once it shows (review F002); no room: the item goes, nothing is left.
 			const cap = capDir(join(dir, "board")), budget = readBudget(dir), device = { room: () => readDevice(cap, Date.now()), store: createReservations(cap, Date.now) };
-			if (budget !== undefined && device.room()?.unattended) { const room = admitPoints(device, budget, points, { session: by, worker: `pool:${got.item.claim!.uid}` }); if ("refusal" in room) return (removeItem(dir, key, it.id), refuse(`${room.refusal}: this work needs ${points}`)); }
+			if (budget !== undefined && device.room()?.unattended) { const room = admitPoints(device, budget, points, { session: by, worker: `pool:${got.item.claim!.uid}` }); if ("refusal" in room) return (removeItem(dir, key, it.id), refuse(`${room.refusal}: this work needs ${points}`)); try { device.store.launched(room.id); } catch { /* it expires */ } }
 			return json({ item: it.id, claim: got.n });
 		}
 		if (sub === "list") return json(readItems(dir, poolKey(resolve(f.project ?? process.cwd())).key));

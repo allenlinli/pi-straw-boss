@@ -65,3 +65,16 @@ test("F010: done, return and renew need the claim number, and a script whose cla
 	assert.equal(runPool(["done", "--item", id, "--claim", "2"], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
 	assert.equal(findItem(dir, id)!.item.state, "done");
 });
+
+test("R2-F003: pool run's reservation is marked launched, so a row that lists the claim retires it", async () => {
+	const { createReservations } = await import("../src/capres.ts");
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-cli-r2f3-")), r = repos(), now = Date.now();
+	writeFileSync(join(dir, "config.json"), JSON.stringify({ capacity: { budget: 4 } }));
+	mkdirSync(join(dir, "capacity"), { recursive: true });
+	writeDevice(join(dir, "capacity"), { v: 1, at: now, points: 0, budget: 4, load1: 0, cores: 8, ready: 0, open: 0, unattended: true, mains: [] });
+	const { o, io: sink } = io();
+	assert.equal(runPool(["run", "--project", r.sb, "--subject", "nightly", "--points", "1", "--pid", String(process.pid), "--label", "cron"], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
+	const held = createReservations(join(dir, "capacity"), Date.now).live(-Infinity, () => false).filter((x) => x.worker.startsWith("pool:"));
+	assert.equal(held.length, 1);
+	assert.equal(held[0]!.launched, true);
+});

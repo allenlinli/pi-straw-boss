@@ -4,7 +4,7 @@ import { waitOwner, waitWhat } from "../link/kinds.ts";
 import { restrictLabel } from "../link/text.ts";
 import { readRoutes, type Route } from "./allyroute.ts";
 import { ASK_KEEP_MS, type Asks } from "./asks.ts";
-import type { LinkWaits } from "./linkwaits.ts";
+import { type LinkWaits, readWaits } from "./linkwaits.ts";
 import type { Slot } from "./record.ts";
 import { listServices } from "./towerstore.ts";
 
@@ -72,6 +72,9 @@ export async function forwardOpenedWait(d: OpenedWaitDeps, route: Route, from: {
  */
 export async function forwardWait(d: OpenedWaitDeps & { slot: Slot }, from: { id: string; name: string }, event: string, text: string): Promise<{ delivered: string } | { refused: string } | { fallback: string }> {
 	const raised = raisedWait(text)!;
+	// A wait the ledger holds under this event already went out (a retry whose first try's receipt was lost): it is not sent again (RV-F004).
+	const held = readWaits(d.slot, d.ws).entries.find((e) => e.event === event);
+	if (held) return { delivered: `L${held.n}` };
 	if (!d.link || !d.waits) return { fallback: "this computer's sb server runs no link holder or wait router" };
 	const target = (await d.link({ op: "device-resolve", device: raised.short }, d.identity, true).catch((e: Error) => ({ ok: false, error: e.message }))) as { ok: boolean; error?: string; id?: string; short?: string; label?: string; team?: string };
 	if (!target.ok || !target.id || target.short !== raised.short) return { fallback: `device ${raised.short} did not resolve (${String(target.error ?? "another device answered").slice(0, 200)})` };

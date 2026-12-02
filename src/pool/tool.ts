@@ -4,6 +4,7 @@ import { ledgerList } from "../forkimport.ts";
 import { foldName } from "../namefold.ts";
 import type { Kit } from "../state.ts";
 import { type Topic, taskTargets, topicCovers } from "../topic.ts";
+import { holdsFor } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
 import { claimable, claimedText, type Item, mayClaim, type PoolMain } from "./rule.ts";
 import { claimItem, poolKey, readItem, readItems, returnItem, updateItem } from "./store.ts";
@@ -26,7 +27,6 @@ export interface PoolDeps {
 	/** A teammate's turn runs here. */ remote(): boolean;
 	/** This main's topic, none for a session that holds none. */ topic(cwd: string): Topic | undefined;
 	/** Whether the item's points fit the device's room, with its reservation (A7); left out, always. */ fits?(it: Item): boolean;
-	/** Whether `holder` is this session or one this session succeeded (the fence's lineage, A4); left out, `holder === me`. */ mine?(holder: string): boolean;
 }
 
 export function createPool(kit: Kit, d: PoolDeps) {
@@ -34,7 +34,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	const pending = new Set<string>();
 	let registered = false;
 	const who = () => (s.isTower || role() === "tower" ? "tower" : role() === "main" && !s.isTrain ? "main" : undefined);
-	const mine = (holder: string) => (d.mine ? d.mine(holder) : holder === me());
+	const mine = (holder: string) => holdsFor(guiDir, holder, me());
 	const name = () => pi.getSessionName() || s.ownName || me().slice(0, 8);
 	/** A poster's refusal, or none (§3, "Who may post"). */
 	const refusePoster = () => {

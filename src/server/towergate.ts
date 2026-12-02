@@ -51,18 +51,23 @@ export function callFlags(text: string): Record<string, string> {
 	const body = bodyOf(text);
 	return { why: f.why ?? "none", ...(carriesSlip(body) ? { slip: "yes" } : {}), ...(f["waits-on"] ? { waits: f["waits-cancel"] === "yes" ? "cancel" : "yes" } : {}), ...(/^For the boss: /m.test(body) ? { boss: "yes" } : {}) };
 }
-export type Sort = { book: false } | { book: "milestone" | "heads-up"; wake: boolean; /** A withdrawn wait under the direct path: recorded, and nothing wakes for it. */ quiet?: true } | { book: "reject"; why: string; /** The line to the sender, when it is no manifest's. */ line?: string };
+export type Sort = { book: false } | { book: "milestone" | "heads-up"; wake: boolean; /** A withdrawn wait under the direct path, judged as any milestone: the `tower-direct` line names it. */ quiet?: true } | { book: "reject"; why: string; /** The line to the sender, when it is no manifest's. */ line?: string };
 
 /** How the gate takes a message: `book: false` is queued as before; a milestone or heads-up is recorded, and `wake` says it answers the tower's request; `reject` is a manifest refused for a resend. */
 export function sortCall(text: string, from: string, asked: { opened(id: string): boolean; expects(id: string): boolean; /** The fork record of a session id (fork.ts). */ fork?(id: string): Fork | undefined }, direct = false): Sort {
 	const f = fieldsOf(text);
-	// A withdrawn wait (`waits-cancel=yes`): the main ran `wait-cancel` itself, so under the direct path (towerdirect.ts) it is a milestone in the logbook and wakes nothing.
-	if (direct && f?.kind === "call_tower" && f["waits-on"] !== undefined && f["waits-cancel"] === "yes") return { book: "milestone", wake: false, quiet: true };
+	// A withdrawn wait (`waits-cancel=yes`): the main ran `wait-cancel` itself, so under the direct path (towerdirect.ts) it is a milestone like any other, judged by the same rules below (RV-F002: a session this
+	// tower asked, or a main a tower opened, still wakes it), and `quiet` marks it for the `tower-direct` line.
+	const cancel = direct && f?.kind === "call_tower" && f.why === "milestone" && f["waits-on"] !== undefined && f["waits-cancel"] === "yes";
+	const sorted = sortOne(text, from, asked, f, cancel);
+	return cancel && sorted.book === "milestone" ? { ...sorted, quiet: true } : sorted;
+}
+function sortOne(text: string, from: string, asked: Parameters<typeof sortCall>[2], f: ReturnType<typeof fieldsOf>, cancel: boolean): Sort {
 	// A fork's calls (docs/specs/2026-11-30-boss-fork.md, fork-review-F006) count only with their record and the sender the broker names: the request from the fork's source while its main is to open, the milestone
 	// from that main once it imported. A header alone proves neither: a request no record backs is refused, and a milestone is judged as any other.
 	const rec = f?.kind === "call_tower" && f.fork !== undefined ? asked.fork?.(f.fork) : undefined;
 	if (f?.kind === "call_tower" && f.why === "fork") return rec && rec.source.id === from && ["moved", "asked", "opened"].includes(rec.step) ? { book: false } : { book: "reject", why: "no fork of this sender waits for its main", line: `sb: your fork request names ${f.fork ? `fork ${cutText(f.fork, 40)}` : "no fork"}, which no record of this computer backs as yours: nothing was recorded or opened. Call boss_fork again with the same ids.` };
-	if (f?.kind !== "call_tower" || ROUTED.some((k) => f[k] !== undefined) || (f.why !== "milestone" && f.why !== "shared")) return { book: false };
+	if (f?.kind !== "call_tower" || ROUTED.some((k) => f[k] !== undefined && !(cancel && k === "waits-on")) || (f.why !== "milestone" && f.why !== "shared")) return { book: false };
 	const body = bodyOf(text), train = trainFromRequest(body);
 	// A train manifest is the tower's to open, whatever its why label: recognised first, then read; one that does not read is refused, never a heads-up, nor a car slip for the slips sb appended to it.
 	if (isManifest(body)) return "refusal" in train ? { book: "reject", why: train.refusal } : { book: false };
@@ -149,7 +154,6 @@ export function createGate(d: GateDeps) {
 	/** Whether the call wakes a run, by what the net and the boards say; the open heads-ups are compared later, with the write (quiet-F010). A net that cannot be read wakes it: the safe way to be wrong. */
 	const classify = async (i: Intake, from: Session, sort: Extract<Sort, { wake: boolean }>, e: Omit<BookEntry, "seq">): Promise<Verdict> => {
 		if (sort.book === "milestone") {
-			if (sort.quiet) return { wake: false };
 			if (sort.wake) return { wake: true, why: "it answers the tower's request" };
 			// A milestone from a main whose pane says a tower opened it (`sb_opened_by`) is its done report: the tower relays it and closes the main.
 			const net = await netOf(i);

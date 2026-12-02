@@ -13,9 +13,9 @@ import { claimItem, findItem, finishItem, poolKey, readItems, removeItem, return
 const USAGE = `usage: cli.mjs pool post --project DIR (--subject TEXT [--points N] [--description TEXT] [--anchor TEXT] | --json FILE) [--every 1d] [--label L]
        cli.mjs pool run --project DIR --subject TEXT --points N --pid PID [--label L] [--lease 2h]
        cli.mjs pool claim --item ID --pid PID [--label L] [--lease 2h]
-       cli.mjs pool done --item ID [--sha SHA] | return --item ID [--why TEXT] | renew --item ID [--lease 2h]
+       cli.mjs pool done --item ID --claim N [--sha SHA] | return --item ID --claim N [--why TEXT] | renew --item ID --claim N [--lease 2h]
        cli.mjs pool list [--project DIR]`;
-const VALUES = ["project", "subject", "points", "description", "anchor", "json", "every", "label", "pid", "lease", "item", "sha", "why"];
+const VALUES = ["project", "subject", "points", "description", "anchor", "json", "every", "label", "pid", "lease", "item", "sha", "why", "claim"];
 class Usage extends Error {}
 function parse(argv: string[]): { sub: string; f: Record<string, string> } {
 	const [sub = "", ...rest] = argv, f: Record<string, string> = {};
@@ -29,7 +29,8 @@ function parse(argv: string[]): { sub: string; f: Record<string, string> } {
 	if (sub === "post") { need("project"); if ((f.subject === undefined) === (f.json === undefined)) throw new Usage(`pool post takes --subject or --json\n${USAGE}`); }
 	if (sub === "run") need("project", "subject", "points", "pid");
 	if (sub === "claim") need("item", "pid");
-	if (["done", "return", "renew"].includes(sub)) need("item");
+	if (["done", "return", "renew"].includes(sub)) need("item", "claim"); // the claim `run` and `claim` printed: a later claim of the same item is not this script's (review F010)
+	if (f.claim !== undefined && !(Number.isSafeInteger(Number(f.claim)) && Number(f.claim) > 0)) throw new Usage("--claim is the claim number run or claim printed");
 	if (f.pid !== undefined && !(Number.isSafeInteger(Number(f.pid)) && Number(f.pid) > 0)) throw new Usage("--pid is a process id");
 	return { sub, f };
 }
@@ -60,7 +61,8 @@ export function runPool(argv: string[], io: PoolCliIo): number {
 		const { key, item } = found;
 		if (sub === "claim") { const got = claimItem(dir, key, item.id, { by, now, pid: Number(f.pid), lease: lease() }); return "refusal" in got ? refuse(got.refusal) : json({ item: item.id, claim: got.n }); }
 		if (item.state !== "claimed" || !(f.label === undefined ? item.claim?.by.startsWith("script:") : item.claim?.by === by)) return refuse(`pool item ${item.id} is not claimed by ${f.label === undefined ? "a script" : by}`);
-		const n = item.claim!.n;
+		const n = Number(f.claim);
+		if (item.claim!.n !== n) return refuse(`pool item ${item.id}: claim ${n} is no longer current (now ${item.claim!.n})`);
 		if (sub === "done") return finishItem(dir, key, item.id, { n, now, ...(f.sha ? { sha: f.sha } : {}) }) ? json({ item: item.id, state: "done" }) : refuse("the claim moved meanwhile");
 		if (sub === "return") return returnItem(dir, key, item.id, { n, now, why: f.why ?? "returned by script" }) ? json({ item: item.id, state: "open" }) : refuse("the claim moved meanwhile");
 		return updateItem(dir, key, item.id, n, (x) => ({ ...x, claim: { ...x.claim!, lease: lease() } })) ? json({ item: item.id, lease: lease() }) : refuse("the claim moved meanwhile");

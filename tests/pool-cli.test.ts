@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { repos } from "./topic-fixture.ts";
 import { writeDevice } from "../src/capacity.ts";
 import { runPool } from "../src/pool/cli.ts";
-import { findItem, readItems, poolKey } from "../src/pool/store.ts";
+import { findItem, readItems, poolKey, returnItem } from "../src/pool/store.ts";
 
 // The pool's CLI (docs/specs/2026-12-02-todo-pool.md §3, §7 "Scripts"): post as a script, `pool run` posts and claims for `script:<label>` in one step and is refused with the admission's words on a full
 // unattended device, `done` ends it.
@@ -33,7 +33,7 @@ test("pool run on an attended device posts and claims for script:<label>; done e
 	assert.equal(found.item.claim!.by, "script:cron");
 	assert.equal(found.item.claim!.pid, process.pid);
 	assert.ok(found.item.claim!.lease! > now);
-	assert.equal(runPool(["done", "--item", id], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
+	assert.equal(runPool(["done", "--item", id, "--claim", "1"], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
 	assert.equal(findItem(dir, id)!.item.state, "done");
 	assert.equal(runPool(["post", "--project", r.sb, "--subject", "x", "--every", "1d"], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
 	assert.equal(readItems(dir, poolKey(r.sb).key).filter((i) => i.kind === "standing").length, 1);
@@ -49,4 +49,19 @@ test("/boss pool posts as the boss, lists, and drops", async () => {
 	assert.match(bossPool("", dir, r.sb, now), /Port the parser/);
 	assert.match(bossPool(`drop ${it!.id}`, dir, r.sb, now), /^Dropped/);
 	assert.match(bossPool("post --bogus x", dir, r.sb, now), /^Usage/);
+});
+
+test("F010: done, return and renew need the claim number, and a script whose claim was returned and retaken finishes nothing", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-cli-f10-")), r = repos(), now = Date.now();
+	const { o, io: sink } = io();
+	assert.equal(runPool(["run", "--project", r.sb, "--subject", "nightly", "--points", "1", "--pid", String(process.pid), "--label", "cron"], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
+	const id = JSON.parse(o.out).item as string;
+	assert.equal(runPool(["done", "--item", id], { stateDir: dir, ...sink, now: () => now }), 2, "no --claim: a usage error");
+	const { key } = findItem(dir, id)!;
+	returnItem(dir, key, id, { n: 1, now, why: "lease" });
+	assert.equal(runPool(["claim", "--item", id, "--pid", String(process.pid), "--label", "cron"], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
+	assert.equal(runPool(["done", "--item", id, "--claim", "1"], { stateDir: dir, ...sink, now: () => now }), 1, "the old claim finishes nothing");
+	assert.equal(findItem(dir, id)!.item.state, "claimed");
+	assert.equal(runPool(["done", "--item", id, "--claim", "2"], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
+	assert.equal(findItem(dir, id)!.item.state, "done");
 });

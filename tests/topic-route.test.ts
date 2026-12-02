@@ -12,7 +12,7 @@ import { owedDir } from "../src/owed.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
 
 // The route (docs/specs/2026-11-30-topic-mains.md, The route): a main hands work outside its topic to the tower with call_tower why route; at the tower's real intake, sb names the main whose topic covers the
-// route's repository, or says none does, in a notice the woken run reads before the call. The run routes with tower_reply, widens with tower_topic, or opens a main with boss_open_main and a topic.
+// route's repository, or says none does, in the same event as the call. The run routes with tower_reply, widens with tower_topic, or opens a main with boss_open_main and a topic.
 
 let world: TowerWorld;
 beforeEach(() => {
@@ -56,17 +56,17 @@ const runEvents = async (s: Running) => {
 	}
 };
 
-test("a route call wakes a run at once, and sb's notice before it names the main whose topic covers the route's repository", async () => {
+test("a route call wakes a run at once, with the covering main and the original call in one delivery", async () => {
 	const s = await setup();
 	const sb = main("main-sb", "sb main", "wA:p1", "wA:t1"), ttt = main("main-ttt", "ttt main", "wA:p2", "wA:t2");
 	topic(sb.id, "sb tower and releases", ["pi-straw-boss"]);
 	topic(ttt.id, "ttt fixes", ["ttt", "pi-team-work"]);
 	tower().incoming(sb, route(sb, "r1", "ttt", "fix ttt's claim race; the boss: 「ttt 交給 ttt main」"));
 	const texts = await runEvents(s);
-	assert.equal(texts.length, 2, JSON.stringify(texts));
+	assert.equal(texts.length, 1, JSON.stringify(texts));
 	assert.match(texts[0]!, /^sb route: sb main \(main-sb\) hands off work in ttt, outside its topic «sb tower and releases» \(pi-straw-boss\)\./);
 	assert.match(texts[0]!, /Mains of this workspace whose topic covers it: ttt main \(session main-ttt\), topic «ttt fixes» \(ttt, pi-team-work\)\. Hand the work to one with tower_reply/);
-	assert.equal(texts[1], "fix ttt's claim race; the boss: 「ttt 交給 ttt main」", "the call itself follows, as its sender wrote it");
+	assert.ok(texts[0]!.endsWith(route(sb, "r1", "ttt", "fix ttt's claim race; the boss: 「ttt 交給 ttt main」").content.text), "the stamped call itself follows in the same delivery");
 	assert.ok(tower().receipts.some((r) => r.messageId === "r1" && r.status === "queued"));
 });
 

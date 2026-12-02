@@ -11,6 +11,7 @@ import { integrationOff } from "../trainswitch.ts";
 import { trustDir } from "../trust/files.ts";
 import { HEAD_ORDER, HEAD_TOKEN } from "./head.ts";
 import { headIntake, relayOnlyFromHead } from "./headside.ts";
+import { pendingRouteEvent } from "./topicroute.ts";
 import { forwardOpenedWait, raisedWait } from "./allywait.ts";
 import { workerPanes, workerReport } from "./workerwire.ts";
 import { addAnswer, ALLY_LEDGER, routeOf, spendRoute } from "./allyroute.ts";
@@ -65,8 +66,8 @@ export function createTowerIdentity(core: TowersCore) {
 					log.line("tower-ally-answer", { workspace: ws, from: from.id });
 					core.hub.runs.pokeAllies(l.record.id);
 				} else if (verdict === "new") {
-					const queue = () => {
-						const written = appendEvent(slot, l.record, { kind: "intercom", from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, text: relayOnlyFromHead(slot, from.id, message.content.text), at: new Date(now()).toISOString(), messageId: message.id });
+					const queue = (routeNotice?: string) => {
+						const written = appendEvent(slot, l.record, { kind: "intercom", ...(routeNotice ? { routeNotice } : {}), from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, text: relayOnlyFromHead(slot, from.id, message.content.text), at: new Date(now()).toISOString(), messageId: message.id });
 						seen.add(from.id, message.id, message.content.text);
 						clearExpect(slot, l.record.workspace, from.id, now());
 						void markAnswered(l, from.id);
@@ -111,6 +112,7 @@ export function createTowerIdentity(core: TowersCore) {
 						run, sleep, workspaceId: l.record.workspace, cwd: l.record.cwd ?? slot.stateDir, sessions: () => (l.client ?? client).listSessions(), send: (to, message) => l.reach!.send(to, message),
 						tower: () => ({ id: l.record.id, name: l.record.name }), trustDir: trustDir(slot.stateDir), integrationOff: () => integrationOff(core.o.env, slot.stateDir), stateDir: slot.stateDir,
 						sessionsRoot: sessionsDir(core.o.env), recovering: () => now() < core.n.recoverUntil, waitsOf: (session) => waitsHeld(l.record.workspace, session), workerPanes: () => workerPanes(slot, l.record.workspace, now()),
+						pendingRouteEvent: (runId, senderId) => pendingRouteEvent(slot, l.record.workspace, runId, senderId),
 						ledger: { entries: () => readLedger(slot, l.record.workspace, now(), file), put: (row) => { try { putLedger(slot, l.record.workspace, row, now(), file); } catch (cause) { error("ledger", (cause as Error).message); } } },
 					});
 					if (!isHeadL(l)) {

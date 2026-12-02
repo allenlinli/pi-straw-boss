@@ -104,7 +104,7 @@ export interface Towers extends Returns {
 	/** The boss closed the tower: its tab goes, and the service with it. */
 	close(workspace: string): Promise<{ workspace: string; id: string }>;
 	/** The opener, with the persisted ledger, for the workspace's tower. */
-	openMain(request: { workspace: string; request: string; sender: string; label?: string; role?: string }): Promise<Opened>;
+	openMain(request: { workspace: string; localRun?: string; request: string; sender: string; label?: string; role?: string }): Promise<Opened>;
 	/** The `close-main` ask from the workspace's tower identity. */
 	closeMain(request: { workspace: string; query: string }): ReturnType<Control["closeMain"]>;
 	/** The holder's sink for a `unit-stop` that passed its checks (unitstop.ts): decides it from the route table and writes it on the route, which the revoker then carries out. Never rejects. */

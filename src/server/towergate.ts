@@ -66,7 +66,7 @@ export function sortCall(text: string, from: string, asked: { opened(id: string)
 /** `sleep` waits between looks at a busy logbook lock; `lock` is the lock's own deps (trainlock.ts), for a test. */
 export interface GateDeps { slot: Slot; now(): number; log(event: string, facts: Record<string, string>): void; notice(workspace: string, text: string, key: string): boolean; sleep?(ms: number): Promise<void>; lock?: LockDeps }
 /** One message at the intake: the service, its connection and net reading, and the intake's own steps (queue the event and wake, remember the message as seen). */
-export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(): void; seen(): void }
+export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(routeNotice?: string): void; seen(): void }
 type Clash = { short: string; notice: string };
 /** What a recorded call does: wake a run (why, and the clash it saw) or nothing. */
 type Verdict = { wake: false } | { wake: true; why: string; clash?: Clash };
@@ -199,13 +199,12 @@ export function createGate(d: GateDeps) {
 		void answer(i, from, fields, e).catch(fail);
 		return true;
 	};
-	/** The route's notice, then the call queued; a net that cannot be read queues the call with a notice that says so, and the run reads the topics with board_read. */
+	/** Queue the route guidance on the call itself so the run takes both in one turn; a net that cannot be read queues the call with a notice that says so, and the run reads the topics with board_read. */
 	const routed = async (i: Intake, from: Session, message: Incoming, route: string): Promise<boolean> => {
 		const ws = i.record.workspace, net = await netOf(i);
 		const text = net instanceof Error ? `sb route: ${fenced(from.name ?? from.id, 40)} (${from.id.slice(0, 8)}) hands off work in ${fenced(route, 200)}; sb could not read the net (${cutText(net.message, 80)}): board_read section towers shows each main's topic.` : routeNotice({ stateDir: d.slot.stateDir, net, workspace: ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, route });
-		d.notice(ws, text, `route:${ws}:${baseId(message.id)}`);
+		i.queue(text);
 		d.log("tower-gate-route", { workspace: ws, from: from.id });
-		i.queue();
 		return true;
 	};
 	return {
@@ -222,7 +221,7 @@ export function createGate(d: GateDeps) {
 				d.log("tower-dropped", { workspace: ws, from: from.id, why: "the same message id with other content" });
 				return Promise.resolve(false);
 			}
-			// A route call (docs/specs/2026-11-30-topic-mains.md) wakes a run as a blocked one does, after sb's notice of the mains whose topic covers its repository (topicroute.ts).
+			// A route call (docs/specs/2026-11-30-topic-mains.md) wakes a run as a blocked one does, with sb's guidance on the same event (topicroute.ts).
 			const head = fieldsOf(message.content.text);
 			if (head?.kind === "call_tower" && head.why === "route") {
 				const job = routed(i, from, message, head.route ?? "").finally(() => inflight.delete(key));

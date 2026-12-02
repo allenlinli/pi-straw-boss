@@ -461,12 +461,12 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		const owners = procsReply(procs, request) ?? watchReply(dog, request, () => towerRuns().enabled) ?? threadReply(threads?.threads, request, threads?.sessionsDir ?? ""); if (owners) return owners;
 		const carsAnswer = carsReply(cars, request); if (carsAnswer) return carsAnswer;
 		const asksAnswer = bossAsks?.reply(request); if (asksAnswer) return asksAnswer;
-		const tower = entryReply(towers, cfg.run, request) ?? towerCommand(request);
+		const tower = entryReply(towers, cfg.run, request) ?? towerCommand(request, run);
 		if (tower) return tower;
 		return { ok: false, error: `unknown command ${String(request.cmd)}` };
 	};
 	/** The tower service's commands (docs/specs/2026-10-26-sb-backend.md, The tower service): `ensure-tower`, `close-tower`, and the opener's and `close-main`'s asks. Behind `towerRuns.enabled`. */
-	const towerCommand = (request: Request): Promise<Reply> | undefined => {
+	const towerCommand = (request: Request, runInfo?: RunInfo): Promise<Reply> | undefined => {
 		const text = (value: unknown, max = 300) => (typeof value === "string" && value.length > 0 && value.length <= max ? value : undefined);
 		const answer = async (work: (t: Towers) => Promise<Record<string, unknown>>): Promise<Reply> => {
 			if (!towers) return { ok: false, error: "the server is still starting" };
@@ -505,7 +505,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				return workspace ? answer((t) => t.close(workspace)) : Promise.resolve({ ok: false, error: "close-tower needs a workspace" });
 			case "open-main": {
 				const [what, sender] = [text(request.request, 100_000), text(request.sender)];
-				return workspace && what && sender ? answer(async (t) => ({ opened: await t.openMain({ workspace, request: what, sender, ...(text(request.label) ? { label: text(request.label)! } : {}), ...(text(request.role, 16) ? { role: text(request.role, 16)! } : {}) }) })) : Promise.resolve({ ok: false, error: "open-main needs a workspace, a request, and a sender" });
+				return workspace && what && sender ? answer(async (t) => ({ opened: await t.openMain({ workspace, request: what, sender, ...(runInfo?.kind === "local" ? { localRun: runInfo.id } : {}), ...(text(request.label) ? { label: text(request.label)! } : {}), ...(text(request.role, 16) ? { role: text(request.role, 16)! } : {}) }) })) : Promise.resolve({ ok: false, error: "open-main needs a workspace, a request, and a sender" });
 			}
 			case "close-main": {
 				const query = text(request.query);

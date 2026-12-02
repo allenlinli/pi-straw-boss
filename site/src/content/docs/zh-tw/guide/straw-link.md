@@ -51,6 +51,8 @@ Straw Link 把做同一個專案的隊友電腦上的塔台連起來。
 
 盒子的卡片用本機頁面的字詞，稱呼它的每個主智慧體的種類與它的塔台的 run（見[概念](/pi-straw-boss/docs/zh-tw/guide/concepts/#種類)）；已結束的塔台 run 收在一個預設收合的「塔的執行」裡。
 
+控制端的主智慧體透過[工作池](/pi-straw-boss/docs/zh-tw/guide/work-pool/#交給隊友的電腦)把工作交給盒子：盒子只收它信任到 `dispatch` 的控制端送來的項目，項目要求時替它開工作者，做完時告訴控制端。
+
 見[設定無人值守裝置](/pi-straw-boss/docs/zh-tw/guide/unattended-device/)。
 
 ## 在 pi 裡

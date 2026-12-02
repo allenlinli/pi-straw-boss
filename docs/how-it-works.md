@@ -1294,7 +1294,7 @@ e2e and UAT happen on the coordinator's own branch before the slip, with the bos
 
 Write `risk:` on its own line after `review:`: `light|medium|heavy @ <sha40> | scope: <change and users> | signals: <s1>; <s2>`. The scope is at most 160 characters; give one to six signals of at most 80 characters each. The worker declares at the final head, using the project rating command when named. The coordinator copies the declaration to the handoff and slip. After any review commit, declare again at the new head.
 
-With `integration.budget`, every car needs `risk:`. Light, medium and heavy cost 1, 2 and 4 points. Take up to `minCars` (default 4) regardless of points. Beyond that floor, stay within the budget and `maxHeavy` (default 1). `maxCars` is the ceiling: 32 by default with a budget, 4 without one. Apps may override the project settings; `maxWaitMin: 0` departs when the lane is free.
+With `integration.budget`, every car needs `risk:`. Light, medium and heavy cost 1, 2 and 4 points. Take up to `minCars` (default 4) regardless of points. Beyond that floor, stay within the budget and `maxHeavy` (default 1). `maxCars` is the ceiling: 32 by default with a budget, 4 without one. Set `budget: null` on an app to opt out of an inherited budget. Apps may override the project settings; `maxWaitMin: 0` departs when the lane is free.
 
 <details>
 <summary>Details</summary>

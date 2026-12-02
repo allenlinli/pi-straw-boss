@@ -33,3 +33,8 @@ test("the twin check catches what blocks Pages: a line count, a line's kind, a m
 	assert.deepEqual(twinDrift(["```", "`a` code", "```"], ["```", "程式", "```"]), { bad: [] }, "code lines are not compared");
 	assert.deepEqual(brokenBold("**粗體**。\n這是**「引號」**的字"), [2]);
 });
+
+test('budget opt-out and the copied train risk row are discoverable',()=>{
+ for (const file of ['prompts/apps-config.md','docs/how-it-works.md','docs/how-it-works.zh-TW.md',...['','zh-tw/'].map(lang=>`site/src/content/docs/${lang}reference/configuration.md`)]) assert.ok(readFileSync(join(REPO,file),'utf8').includes('`budget: null`'),file);
+ assert.match(readFileSync(join(REPO,'prompts/integrator.md'),'utf8'),/risk: \{tier, declared, signals, bumped\?\}/);
+});

@@ -21,6 +21,7 @@ const noted: { fwd: string; from: string; to: string[]; text: string }[] = [];
 beforeEach(() => {
 	world = new TowerWorld();
 	world.setFlag(true);
+	world.setDirect(false); // the tower run's own handling of a slip, which a direct slip falls back to (towerdirect.ts)
 	noted.length = 0;
 	dir = realpathSync(mkdtempSync(join(tmpdir(), "psb-integ-run-")));
 	mkdirSync(join(dir, ".straw-boss"));

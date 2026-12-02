@@ -13,8 +13,11 @@ import type { Slot } from "./record.ts";
 import { type LockDeps, takeLock, type Taken } from "./trainlock.ts";
 import { baseId, hashOf } from "./towerseen.ts";
 import { readExpects } from "./towerrunstore.ts";
-import { readLedger, type ServiceRecord } from "./towerstore.ts";
+import { readLedger, readQueue, type ServiceRecord } from "./towerstore.ts";
 import { routeNotice } from "./topicroute.ts";
+import { raisedWait } from "./allywait.ts";
+import { type DirectCall, directLine, directSlip, directWait, isSlipCall, type SlipDeps, type WaitDeps } from "./towerdirect.ts";
+import { readTowerRuns } from "./towerruns.ts";
 
 // The quiet gate of a tower identity's intake (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): a `call_tower` milestone is recorded in the logbook (logbook.ts) and wakes no run, unless
 // it answers the tower's own request (a main a tower opened, a session this tower asked); a `shared` heads-up is recorded and wakes a run only when it overlaps an open heads-up of another session (of any workspace
@@ -41,16 +44,30 @@ const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Found by its fixed sentence around the sender's own session id, whatever the length of the title before it (pi's titles run past 200 characters: quiet-F014). */
 const handedBefore = (body: string, from: string) =>
 	new RegExp(`^\\s*Straw Boss: main [^\\n]*? \\(session ${escaped(from)}\\) handed over to its successor in tab \\S+ \\(session \\S+\\), which took the handoff\\. `).test(body);
-export type Sort = { book: false } | { book: "milestone" | "heads-up"; wake: boolean } | { book: "reject"; why: string; /** The line to the sender, when it is no manifest's. */ line?: string };
+/** What the `tower-event` log line says of a queued message (docs/specs/2026-12-02-tower-direct.md §8): its `why` and the flags `slip`, `waits` and `boss`, read from the header and the slip's shape, never its text. */
+export function callFlags(text: string): Record<string, string> {
+	const f = fieldsOf(text);
+	if (f?.kind !== "call_tower") return {};
+	const body = bodyOf(text);
+	return { why: f.why ?? "none", ...(carriesSlip(body) ? { slip: "yes" } : {}), ...(f["waits-on"] ? { waits: f["waits-cancel"] === "yes" ? "cancel" : "yes" } : {}), ...(/^For the boss: /m.test(body) ? { boss: "yes" } : {}) };
+}
+export type Sort = { book: false } | { book: "milestone" | "heads-up"; wake: boolean; /** A withdrawn wait under the direct path, judged as any milestone: the `tower-direct` line names it. */ quiet?: true } | { book: "reject"; why: string; /** The line to the sender, when it is no manifest's. */ line?: string };
 
 /** How the gate takes a message: `book: false` is queued as before; a milestone or heads-up is recorded, and `wake` says it answers the tower's request; `reject` is a manifest refused for a resend. */
-export function sortCall(text: string, from: string, asked: { opened(id: string): boolean; expects(id: string): boolean; /** The fork record of a session id (fork.ts). */ fork?(id: string): Fork | undefined }): Sort {
+export function sortCall(text: string, from: string, asked: { opened(id: string): boolean; expects(id: string): boolean; /** The fork record of a session id (fork.ts). */ fork?(id: string): Fork | undefined }, direct = false): Sort {
 	const f = fieldsOf(text);
+	// A withdrawn wait (`waits-cancel=yes`): the main ran `wait-cancel` itself, so under the direct path (towerdirect.ts) it is a milestone like any other, judged by the same rules below (RV-F002: a session this
+	// tower asked, or a main a tower opened, still wakes it), and `quiet` marks it for the `tower-direct` line.
+	const cancel = direct && f?.kind === "call_tower" && f.why === "milestone" && f["waits-on"] !== undefined && f["waits-cancel"] === "yes";
+	const sorted = sortOne(text, from, asked, f, cancel);
+	return cancel && sorted.book === "milestone" ? { ...sorted, quiet: true } : sorted;
+}
+function sortOne(text: string, from: string, asked: Parameters<typeof sortCall>[2], f: ReturnType<typeof fieldsOf>, cancel: boolean): Sort {
 	// A fork's calls (docs/specs/2026-11-30-boss-fork.md, fork-review-F006) count only with their record and the sender the broker names: the request from the fork's source while its main is to open, the milestone
 	// from that main once it imported. A header alone proves neither: a request no record backs is refused, and a milestone is judged as any other.
 	const rec = f?.kind === "call_tower" && f.fork !== undefined ? asked.fork?.(f.fork) : undefined;
 	if (f?.kind === "call_tower" && f.why === "fork") return rec && rec.source.id === from && ["moved", "asked", "opened"].includes(rec.step) ? { book: false } : { book: "reject", why: "no fork of this sender waits for its main", line: `sb: your fork request names ${f.fork ? `fork ${cutText(f.fork, 40)}` : "no fork"}, which no record of this computer backs as yours: nothing was recorded or opened. Call boss_fork again with the same ids.` };
-	if (f?.kind !== "call_tower" || ROUTED.some((k) => f[k] !== undefined) || (f.why !== "milestone" && f.why !== "shared")) return { book: false };
+	if (f?.kind !== "call_tower" || ROUTED.some((k) => f[k] !== undefined && !(cancel && k === "waits-on")) || (f.why !== "milestone" && f.why !== "shared")) return { book: false };
 	const body = bodyOf(text), train = trainFromRequest(body);
 	// A train manifest is the tower's to open, whatever its why label: recognised first, then read; one that does not read is refused, never a heads-up, nor a car slip for the slips sb appended to it.
 	if (isManifest(body)) return "refusal" in train ? { book: "reject", why: train.refusal } : { book: false };
@@ -66,7 +83,8 @@ export function sortCall(text: string, from: string, asked: { opened(id: string)
 /** `sleep` waits between looks at a busy logbook lock; `lock` is the lock's own deps (trainlock.ts), for a test. */
 export interface GateDeps { slot: Slot; now(): number; log(event: string, facts: Record<string, string>): void; notice(workspace: string, text: string, key: string): boolean; sleep?(ms: number): Promise<void>; lock?: LockDeps }
 /** One message at the intake: the service, its connection and net reading, and the intake's own steps (queue the event and wake, remember the message as seen). */
-export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(routeNotice?: string): void; seen(): void }
+/** `queue` takes sb's note for the run, on the same event; `slip` is what the direct path of a car slip reads (towerdirect.ts), absent where the tower opens no integrator. */
+export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string, dlv?: string): void; seen(): void; slip?: SlipDeps; wait?: WaitDeps }
 type Clash = { short: string; notice: string };
 /** What a recorded call does: wake a run (why, and the clash it saw) or nothing. */
 type Verdict = { wake: false } | { wake: true; why: string; clash?: Clash };
@@ -207,6 +225,8 @@ export function createGate(d: GateDeps) {
 		d.log("tower-gate-route", { workspace: ws, from: from.id });
 		return true;
 	};
+	/** A wait of this sender on this device that fell back to the tower and is still in the queue (RV-F001): its withdrawal goes to the run too, so the run does not forward a wait the main withdrew. */
+	const waitQueued = (ws: string, sender: string, short: string | undefined) => readQueue(d.slot, ws).some((e) => e.kind === "intercom" && e.from?.id === sender && ((f) => f?.kind === "call_tower" && f["waits-on"] === short && f["waits-cancel"] !== "yes")(fieldsOf(e.text)));
 	return {
 		/**
 		 * False when the intake queues the message as before; else the gate's work on it, which ends once the call is recorded and queued or seen, true when the intake receipts it then: a retry of a call in flight
@@ -228,9 +248,22 @@ export function createGate(d: GateDeps) {
 				inflight.set(key, { hash, job });
 				return job;
 			}
-			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id), fork: (id) => readFork(forksDir(d.slot.stateDir), id) });
+			// A car slip goes by code to the project's integrator (towerdirect.ts), unless `towerRuns.direct` is false; what code cannot deliver reaches a run with sb's note.
+			const call = (): DirectCall => ({ ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, message: { id: message.id, text: message.content.text }, reply: (text, wake) => reply(i, from, head ?? {}, text, wake), queue: (note, dlv) => i.queue(note, dlv), seen: () => i.seen(), log: d.log });
+			const direct = () => readTowerRuns(d.slot.stateDir).direct;
+			if (i.wait && head?.kind === "call_tower" && raisedWait(message.content.text) && direct()) {
+				const job = directWait(i.wait, call()).finally(() => inflight.delete(key));
+				inflight.set(key, { hash, job });
+				return job;
+			}
+			if (i.slip && head?.kind === "call_tower" && head.why === "shared" && !ROUTED.some((k) => head[k] !== undefined) && !isManifest(bodyOf(message.content.text)) && isSlipCall(bodyOf(message.content.text)) && direct()) {
+				const job = directSlip(i.slip, call()).finally(() => inflight.delete(key));
+				inflight.set(key, { hash, job });
+				return job;
+			}
+			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id), fork: (id) => readFork(forksDir(d.slot.stateDir), id) }, head?.["waits-cancel"] === "yes" && direct() && !waitQueued(ws, from.id, head["waits-on"]));
 			if (!sort.book) return false;
-			const job = settle(i, from, message, sort, hash).finally(() => inflight.delete(key));
+			const job = settle(i, from, message, sort, hash).then((ok) => (sort.book === "milestone" && sort.quiet && ok && directLine(call(), "cancel", "delivered", "recorded"), ok)).finally(() => inflight.delete(key));
 			inflight.set(key, { hash, job });
 			return job;
 		},

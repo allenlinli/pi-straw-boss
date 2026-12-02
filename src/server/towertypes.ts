@@ -29,6 +29,7 @@ import type { PressDoor } from "./waitpress.ts";
 import type { Seen } from "./towerseen.ts";
 import type { CarBook } from "./carbook.ts";
 import type { ServiceRecord } from "./towerstore.ts";
+import type { SlipDeps } from "./towerdirect.ts";
 
 
 export interface TowersOptions {
@@ -171,6 +172,8 @@ export interface Live {
 	revive?: ReturnType<typeof opener>["revive"];
 	/** The opener an ally run opens mains with: its ledger is the ally runs' own (allyroute.ts), so the local brief never lists them. */
 	openAlly?: (input: OpenRequest) => Promise<Opened>;
+	/** What a car slip's direct path reads (toweridentity.ts `slipDeps`, towerdirect.ts). */
+	slip?: SlipDeps;
 	/** The start in flight: the wait for a resident tower, then the registration, then the tokens. */
 	starting?: Promise<void>;
 	registered?: Promise<boolean>;

@@ -424,7 +424,7 @@ flowchart TD
 
 #### 裝置之間的等待
 
-在等隊友裝置的主智慧體（合併、審查、憑證、只有那邊的人能做的登入）以 `call_tower` `why: blocked` 加上 `waitsOn {device, owner?, what}` 說出來。它的塔台 run 用 `tower_send` `waitsOn: {event}` 轉送這個事件，`event` 填第一行 `[event id: …]` 裡的值：程式從事件取出裝置、owner、what 與發起者，綁定發起者的請求，並把等待記在工作區的帳本（`tower/<ws>/linkwaits.json`），所以沒有模型要重打一次，也沒有 `tower_done` 能關掉它（這樣的事件既未轉送也未回答時，run 的 `tower_done` 會被拒絕，除非它的發起者已經消失、在同一個 run 裡撤回了它，或帳本已經記著它）。在裝置那端，等待交給等待路由器，絕不交給隊友 run；那邊沒有 server 跑的塔台時，它就是一則找不到塔台的塔台訊息（喚醒、開啟，或告知老闆），或交給常駐塔台。路由器通知寄件者點名的主智慧體，否則通知工作區的值守主智慧體（種類 `standing`，對接隊友無人塔台的那一方），絕不通知每位主智慧體，也不通知塔台；只有在沒有可通知的主智慧體，或被通知的主智慧體已離開兩輪掃描時（這時先找值守主智慧體），才在老闆的清單上放一張卡片。被通知的主智慧體持有這個等待，不論多久都不會變成卡片；決定不在它手上時，它自己用 `call_tower why=blocked` 問老闆。卡片寫出裝置在等什麼、引用一段它的訊息並標明是隊友原話、被通知的是誰，以及按完成和婉拒各會回傳什麼。每一步都回報給寄件者，其發起者會收到一行程式寫的訊息（`kind=link_wait_state`），裡面沒有那台裝置的任何文字；那邊由誰負責，在 `board_read` 裡看。
+在等隊友裝置的主智慧體（合併、審查、憑證、只有那邊的人能做的登入）以 `call_tower` `why: blocked` 加上 `waitsOn {device, owner?, what}` 說出來。從 0.135.0 起，sb server 用程式送出它（[規格](specs/2026-12-02-tower-direct.md)，`src/server/towerdirect.ts`）：主智慧體的原話照原樣送到裝置，附上等待、發起者的請求，並以訊息 id 的摘要記下這個等待，發起者會聽到它送到哪裡；`waits-cancel=yes` 的呼叫以 milestone 記進日誌，不喚醒任何東西。只有在裝置解析不到、沒有連結持有者在跑，或送出失敗時，run 才會收到這個呼叫，事件上附著 sb 的說明。那個 run 用 `tower_send` `waitsOn: {event}` 轉送這個事件，`event` 填第一行 `[event id: …]` 裡的值：程式從事件取出裝置、owner、what 與發起者，綁定發起者的請求，並把等待記在工作區的帳本（`tower/<ws>/linkwaits.json`），所以沒有模型要重打一次，也沒有 `tower_done` 能關掉它（這樣的事件既未轉送也未回答時，run 的 `tower_done` 會被拒絕，除非它的發起者已經消失、在同一個 run 裡撤回了它，或帳本已經記著它）。在裝置那端，等待交給等待路由器，絕不交給隊友 run；那邊沒有 server 跑的塔台時，它就是一則找不到塔台的塔台訊息（喚醒、開啟，或告知老闆），或交給常駐塔台。路由器通知寄件者點名的主智慧體，否則通知工作區的值守主智慧體（種類 `standing`，對接隊友無人塔台的那一方），絕不通知每位主智慧體，也不通知塔台；只有在沒有可通知的主智慧體，或被通知的主智慧體已離開兩輪掃描時（這時先找值守主智慧體），才在老闆的清單上放一張卡片。被通知的主智慧體持有這個等待，不論多久都不會變成卡片；決定不在它手上時，它自己用 `call_tower why=blocked` 問老闆。卡片寫出裝置在等什麼、引用一段它的訊息並標明是隊友原話、被通知的是誰，以及按完成和婉拒各會回傳什麼。每一步都回報給寄件者，其發起者會收到一行程式寫的訊息（`kind=link_wait_state`），裡面沒有那台裝置的任何文字；那邊由誰負責，在 `board_read` 裡看。
 
 <details>
 <summary>細節</summary>
@@ -1211,7 +1211,7 @@ Straw Boss 不指名任何 skill 套件。火車的 prompt 假設 `integrating` 
 
 #### 交接與分配
 
-協調者用 `call_tower` 的 `why=shared` 送出車廂單。塔台不回答 go：它把車廂單送給專案唯一的整合員，並在那個主智慧體回報閒置時關閉它。整合員自己不告訴協調者任何事：它用 `train_car` 設定車廂的狀態，由 sb server 送出通知，所以塔台不轉達任何回覆。從 0.74.0 起，塔台自己用程式開啟整合員（`src/integrator.ts`、`src/opener.ts`、`src/server/runtools.ts`）：塔台 run呼叫 `boss_open_main`，帶 `role: "integrator"`、以車廂單作為請求，以及它的寄件者。
+協調者用 `call_tower` 的 `why=shared` 送出車廂單。塔台不回答 go：它把車廂單送給專案唯一的整合員，並在那個主智慧體回報閒置時關閉它。整合員自己不告訴協調者任何事：它用 `train_car` 設定車廂的狀態，由 sb server 送出通知，所以塔台不轉達任何回覆。從 0.74.0 起，塔台自己用程式開啟整合員（`src/integrator.ts`、`src/opener.ts`、`src/server/runtools.ts`）：塔台 run呼叫 `boss_open_main`，帶 `role: "integrator"`、以車廂單作為請求，以及它的寄件者。從 0.135.0 起，sb server 的收件口用程式做這件事（[規格](specs/2026-12-02-tower-direct.md)，`src/server/towerdirect.ts`）：它檢查車廂單（它的解析、帶 app 的 `accept` 的 `checkSlip`、app 有預算或車廂單帶著時的 `risk:`、`coordinator` 是否就是寄件者），把不合格的直接退回寄件者，接著經同一道門轉送，蓋上寄件者與訊息 id 的摘要，在車廂帳記下這次轉送，並告知寄件者。只有在門指出專案自有的整合員、拒絕或失敗，或轉送沒被收下時，run 才會被喚醒，同一個事件上附著 sb 的說明。`config.json` 裡的 `towerRuns.direct: false` 關掉這兩條直送路徑，每個結果都是 server log 裡的一行 `tower-direct`。
 
 <details>
 <summary>細節</summary>
@@ -3760,9 +3760,9 @@ Herdr（0.9.5）會在一秒內，丟掉它不認得標籤的已回報智慧體�
 | `call_tower` `blocked`，或沒有 `why`（`unspecified`） | 1 秒時喚醒 | 相同 |
 | 塔台開啟的主智慧體（它的 pane 有 `sb_opened_by`，或開啟者的帳裡有它）送來的 `call_tower` `milestone`，或這個塔台問過的 session（`expects.json`）送來的 `milestone` 或 `shared` | `milestone` 最多等 30 秒（保留），然後喚醒 | 相同，並記下它喚醒了塔台 |
 | 其他任何 `call_tower` `milestone` | 最多等 30 秒，然後喚醒 | 只記下；期望回覆的寄件者會被告知不會有答案 |
-| 帶著車廂單（一行 `car:`，或一行裡的 `car: <app> \| tickets:`）或 `train:` 清單的 `call_tower` `shared` 或 `milestone` | 喚醒（`milestone` 在保留之後） | 相同；`train:` 清單（一個 `train:` 區塊，或旁邊有 `project:` 或 `code:` 的 `train:` 行）會先於其中任何車廂單被讀，讀不通的（沒有 `project:` 或 `code:`，或 `code:` 不是火車代碼）連同其中的車廂單一起被拒絕並要求重送，什麼都不記下 |
+| 帶著車廂單（一行 `car:`，或一行裡的 `car: <app> \| tickets:`）或 `train:` 清單的 `call_tower` `shared` 或 `milestone` | 喚醒（`milestone` 在保留之後）；讀得通的車廂單由程式送給整合員（[合併火車](#merge-train)） | 相同；`train:` 清單（一個 `train:` 區塊，或旁邊有 `project:` 或 `code:` 的 `train:` 行）會先於其中任何車廂單被讀，讀不通的（沒有 `project:` 或 `code:`，或 `code:` 不是火車代碼）連同其中的車廂單一起被拒絕並要求重送，什麼都不記下 |
 | 其他任何 `call_tower` `shared`（報備） | 1 秒時喚醒 | 記下；只在它和另一個 session（任何工作區）仍有效的報備，或寄件者的工作區裡另一個主智慧體或火車的看板那一行或未完成項目重疊時，才在一則指名雙方的 sb 通知之後於 1 秒時喚醒；否則告訴寄件者「recorded, no clash seen」 |
-| 帶有 `waits-on=`、`ask=`、`relay=`、`in-reply-to=`、`fwd=`、`origin=`、`remote=` 或 `handed-to=`（sb 為交接出去的主智慧體寫的通知；舊版 Straw Boss 的通知沒有 `handed-to=`，就依它的字句與其中寄件者自己的 session 辨認）的 `call_tower` | 依它的 `why` 喚醒 | 相同，從不記下 |
+| 帶有 `waits-on=`、`ask=`、`relay=`、`in-reply-to=`、`fwd=`、`origin=`、`remote=` 或 `handed-to=`（sb 為交接出去的主智慧體寫的通知；舊版 Straw Boss 的通知沒有 `handed-to=`，就依它的字句與其中寄件者自己的 session 辨認）的 `call_tower` | 依它的 `why` 喚醒；`waits-on=` 的呼叫由程式送到它的裝置，`waits-cancel=yes` 以不喚醒任何東西的 milestone 記下（[裝置之間的等待](#waits-between-devices)） | 相同，從不記下 |
 | 其他任何 intercom 訊息（`tower_send`、廣播、交接、沒有標頭的訊息）、老闆的話、server 通知（產能、`main_died`、停滯、run 結束後才失敗的工具、退回的等待、link 等待的路由器、ledger 清掃、保留下來的 worker）、`wakeAfter` 計時器 | 1 秒時喚醒 | 相同 |
 | 主塔台擱置的通知 | 安靜地排入：下一個 run 取走它 | 相同 |
 

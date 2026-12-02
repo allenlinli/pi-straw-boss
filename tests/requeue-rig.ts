@@ -30,6 +30,7 @@ export function requeueRig() {
 	beforeEach(() => {
 		world = new TowerWorld();
 		world.setFlag(true);
+		world.setDirect(false); // the runs' own settling of slips and waits, which the direct paths fall back to (towerdirect.ts)
 		dir = realpathSync(mkdtempSync(join(tmpdir(), "psb-run-requeue-")));
 		mkdirSync(join(dir, ".straw-boss"));
 		mkdirSync(join(dir, ".git"));

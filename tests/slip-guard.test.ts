@@ -19,6 +19,7 @@ let dir = "";
 beforeEach(() => {
 	world = new TowerWorld();
 	world.setFlag(true);
+	world.setDirect(false); // the tower run's own handling of a slip, which a direct slip falls back to (towerdirect.ts)
 	dir = realpathSync(mkdtempSync(join(tmpdir(), "psb-slip-guard-")));
 	mkdirSync(join(dir, ".straw-boss"));
 	mkdirSync(join(dir, ".git"));

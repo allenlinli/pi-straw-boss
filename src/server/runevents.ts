@@ -93,7 +93,7 @@ export function runEvents(d: RunEventsDeps) {
 		// The `call_tower` events (why=shared) this run took: a car slip is forwarded by naming one, and the code stamps the sender the broker named for it (docs/specs/2026-11-07-train-workers.md §5.5).
 		forwardEvent: (id: string) => {
 			const event = taken().find((e) => e.id === id), fields = event && fieldsOf(event.text);
-			return event && fields?.kind === "call_tower" && fields.why === "shared" ? { id: event.id, from: event.from!.id, text: event.text, at: Date.parse(event.at) } : undefined;
+			return event && fields?.kind === "call_tower" && fields.why === "shared" ? { id: event.id, from: event.from!.id, text: event.text, at: Date.parse(event.at), ...(event.dlv ? { dlv: event.dlv } : {}) } : undefined;
 		},
 		/** The waits-on calls this run took: `tower_send` names one by id and takes device, owner, what, and the raiser from it. */
 		waitEvents: (): WaitEvent[] => taken().map(waitOf).filter((e) => e !== undefined),

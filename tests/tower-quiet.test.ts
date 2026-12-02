@@ -197,7 +197,7 @@ test("a heads-up that overlaps an open heads-up of another workspace wakes the t
 	assert.match((await drain(s, (await claimed(s, id)).token))[0]!, /overlaps the heads-up of «ops-main» \(main-9\) of Beta.*on «infra-center»/);
 });
 
-test("blocked, unspecified, a car slip, a train manifest, and a waits-on cancel still wake a run as before", async () => {
+test("blocked, unspecified, a car slip that does not read, and a train manifest still wake a run as before; a waits-on cancel only with the direct path off", async () => {
 	const slip = "car: web | tickets: MP-1\nbase: develop", lines = "car: moldplan-frontend-2\ntickets: MP-5801\nbranch: agent/mp-5801";
 	const train = "train:\nproject: mp\ncode: 2026-11-28-a";
 	for (const [what, why, text] of [["blocked", "blocked", "need the db owner"], ["unspecified", undefined, "hello"], ["car slip", "shared", slip], ["car slip on lines", "shared", lines], ["train", "shared", train]] as const) {
@@ -218,7 +218,9 @@ test("blocked, unspecified, a car slip, a train manifest, and a waits-on cancel 
 		}
 	}
 	const cancel = stamp({ from: { name: "a", id: "main-1", role: "main", workspace: "Alpha" }, kind: "call_tower", scope: "tower", to: [tower0], reply: false, why: "milestone", waitsOn: { short: "abcdef", cancel: true } }, "withdrawn");
-	assert.deepEqual(sortCall(cancel, "main-1", { opened: () => false, expects: () => false }), { book: false });
+	assert.deepEqual(sortCall(cancel, "main-1", { opened: () => false, expects: () => false }), { book: false }, "towerRuns.direct false: queued as before");
+	// Under the direct path (docs/specs/2026-12-02-tower-direct.md §2) a withdrawal is recorded and wakes nothing; a car slip that reads goes to the integrator by code (tests/tower-direct.test.ts).
+	assert.deepEqual(sortCall(cancel, "main-1", { opened: () => false, expects: () => false }, true), { book: "milestone", wake: false, quiet: true });
 });
 
 test("an old main's call (Straw Boss 0.99.0, the same header) goes through the same gate", () => {
@@ -589,4 +591,15 @@ test("quiet-F014: an old handover notice is found by its sentence and the sender
 	assert.ok(title.length > 200);
 	assert.deepEqual(sortCall(`${head} ${text("main-1")}`, "main-1", none), { book: false });
 	assert.deepEqual(sortCall(`${head} ${text("main-9")}`, "main-1", none), { book: "milestone", wake: false });
+});
+
+test("a queued call's tower-event line names its why and flags slip, waits and boss, with no text", async () => {
+	await setup();
+	const a = main("main-1", "docs-main", "wA:p1");
+	tower().incoming(a, call(a, "b1", "need the db owner\nFor the boss: which db?", "blocked", true));
+	const lines = () => { try { return readFileSync(join(world.stateDir, "server.log"), "utf8").split("\n").filter((l) => l.includes(" tower-event ")); } catch { return []; } };
+	await until(() => lines().length === 1, "the tower-event line");
+	assert.match(lines()[0]!, /why=blocked/);
+	assert.match(lines()[0]!, /boss=yes/);
+	assert.doesNotMatch(lines()[0]!, /slip=yes|waits=yes|db owner/);
 });

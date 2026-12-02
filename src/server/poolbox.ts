@@ -1,5 +1,5 @@
 import { cutBytes } from "../link/canon.ts";
-import { receivedRefusal } from "../pool/target.ts";
+import { type receivedRefusal, rosterSender } from "../pool/target.ts";
 import { PUSH_ACK_MS, type PoolWire, reportOf } from "../link/pool.ts";
 import { type PoolOpen, poolOpenPlan } from "../pool/open.ts";
 import { type Item, withHistory } from "../pool/rule.ts";
@@ -79,6 +79,10 @@ export function createPoolBox(d: PoolBoxDeps) {
 	async function report(key: string, it: Item): Promise<void> {
 		const message = reportOf(it);
 		if (!message) return;
+		if (rosterSender(d.stateDir, it.from!) === "absent") {
+			if (markReported(key, it.id)) d.log("pool-report-dropped", { item: it.id, why: "sender left the team" });
+			return;
+		}
 		try { await d.send(it.from!.team, it.from!.device, message); markReported(key, it.id); } catch (error) { d.log("pool-report-failed", { item: it.id, text: (error as Error).message.slice(0, 160) }); }
 	}
 	return {

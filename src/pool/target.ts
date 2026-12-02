@@ -16,15 +16,20 @@ export function targetRefusal(m: { from: string; fromLabel: string; fromAttended
 	return undefined;
 }
 
-/** Session, CLI and server claims read the same signed roster and effective policy. Replay needs no private key to verify membership or attendance. */
-export function receivedRefusal(dir: string, f: From, now: number, policyPath?: string): string | undefined {
-	const link = join(dir, "link"), home = homedir(), dirs = { home, agentDir: process.env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent") };
-	let attended: boolean | undefined;
+/** `absent` only on a verified roster; an unreadable roster cannot end a delivery retry. */
+export function rosterSender(dir: string, f: From): boolean | "absent" | undefined {
+	const link = join(dir, "link");
 	try {
 		const self = readFileSync(join(link, "device.id"), "utf8").trim(), tf = new LinkStore(link).readTeam(f.team);
 		const roster = replayEncoded(Buffer.from(f.team, "hex"), tf.entries.map(e => Buffer.from(e, "base64url")));
-		if (roster.ok && roster.value.members.has(self)) attended = roster.value.members.get(f.device)?.attended;
+		if (roster.ok && roster.value.members.has(self)) return roster.value.members.get(f.device)?.attended ?? "absent";
 	} catch { /* No verified roster, no work. */ }
+	return undefined;
+}
+
+export function receivedRefusal(dir: string, f: From, now: number, policyPath?: string): string | undefined {
+	const sender = rosterSender(dir, f), attended = typeof sender === "boolean" ? sender : undefined;
+	const home = homedir(), dirs = { home, agentDir: process.env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent") };
 	return targetRefusal({ from: f.device, fromLabel: f.label, fromAttended: attended, level: readEffectiveConfig(readPolicy({ ...dirs, ...(policyPath ? { path: policyPath } : {}) }), dir, dirs).trust.get(f.device) ?? "none" }, heldHere(dir, now)?.device);
 }
 

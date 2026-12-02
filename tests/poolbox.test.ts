@@ -51,12 +51,13 @@ function boxWorld(open: (o: PoolWorkerOpen) => Promise<{ main: string }>, worker
 	};
 	apply();
 	const checkReceived: typeof receivedRefusal = (dir, from, at) => receivedRefusal(dir, from, at, join(root, "absent-policy"));
-	const box = createPoolBox({ stateDir: d.state, now: () => now, log: () => {}, checkReceived, send: async (_team, device, m) => { if (net.boxDown) throw new Error("the relay is unreachable"); deliver(DAVE, device, m); }, open: async (o) => (opens.push(o), open(o)) });
+	const events: string[] = [];
+	const box = createPoolBox({ stateDir: d.state, now: () => now, log: event => void events.push(event), checkReceived, send: async (_team, device, m) => { if (net.boxDown) throw new Error("the relay is unreachable"); deliver(DAVE, device, m); }, open: async (o) => (opens.push(o), open(o)) });
 	sinks[ALICE] = createPoolLink({ stateDir: a.state, now: () => now, log: () => {}, project: () => a.bound, tell: (to, text) => void told.push({ to, text }) });
 	sinks[DAVE] = createPoolLink({ stateDir: d.state, now: () => now, log: () => {}, project: () => d.bound, refuse: (m) => targetRefusal(m, undefined), confirmed: (it) => void box.confirmed(it) });
 	const posted = postItem(a.state, { project: join(a.bound, "app"), task: { subject: "Port the parser", description: "Move the parser to the new grammar.", anchor: "npm test -- parser", points: 2, metadata: { ticket: "MP-123" } }, by: "session:poster-1", name: "api work", now, device: { to: DAVE, ...(worker ? { worker: { branch: "feat/parser", base: "main" } } : {}) } });
 	const place = { stateDir: a.state, now: () => now, self: () => ALICE, attended: () => true, targets: () => [target], teamProject: () => a.bound, send: async (_t: string, device: string, m: PoolWire) => deliver(ALICE, device, m), log: () => {} };
-	return { a, d, box, checkReceived, apply, posted, told, sent, opens, place, net, key: poolKey(join(a.bound, "app")).key, boxKey: poolKey(join(d.bound, "app")).key, clock: (t: number) => void (now = t), deliver };
+	return { a, d, box, events, checkReceived, apply, posted, told, sent, opens, place, net, key: poolKey(join(a.bound, "app")).key, boxKey: poolKey(join(d.bound, "app")).key, clock: (t: number) => void (now = t), deliver };
 }
 
 test("a confirmed item with worker fields opens a worker main by code, claimed first for its reserved session id; a failed open sends it home with the reason", async () => {
@@ -125,7 +126,12 @@ for (const worker of [true, false]) for (const [change, reason] of [[{ level: "f
 	}
 	assert.equal(w.opens.length, 0);
 	assert.equal(readItem(w.d.state, w.boxKey, it.id)?.state, "dropped");
-	assert.match(readItem(w.a.state, w.key, it.id)!.history.at(-1)!.why!, reason);
+	if (w.net.missing) {
+		await w.box.tick();
+		assert.equal(w.events.filter(e => e === "pool-report-dropped").length, 1);
+		assert.ok(readItem(w.d.state, w.boxKey, it.id)?.from?.reported);
+		assert.equal(w.sent.filter(m => m.op === "refuse").length, 0);
+	} else assert.match(readItem(w.a.state, w.key, it.id)!.history.at(-1)!.why!, reason);
 });
 
 test("the box reads its trust of the sender again before it opens a worker: below dispatch now, the item goes home and nothing opens", async () => {

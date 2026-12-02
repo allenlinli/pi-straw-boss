@@ -63,7 +63,8 @@ export interface TrainDeps {
  */
 export async function directTrain(d: TrainDeps, c: DirectCall, asked: TrainId): Promise<boolean> {
 	const body = bodyOf(c.message.text), label = trainLabel(asked.code);
-	const fallback = (why: string, note: string) => (c.queue(`sb did not open this train itself: ${note} Handle it as before: boss_open_main with role "train", the manifest verbatim as the request, and the integrator's session id as the sender.`), directLine(c, "train", "fallback", why), true);
+	const queued = (why: string, note: string) => (c.queue(note), directLine(c, "train", "fallback", why), true);
+	const fallback = (why: string, note: string) => queued(why, `sb did not open this train itself: ${note} Handle it as before: boss_open_main with role "train", the manifest verbatim as the request, and the integrator's session id as the sender.`);
 	const net = await d.read().catch((cause: Error) => cause);
 	if (net instanceof Error) return fallback("net", `the net could not be read (${cut(net.message, 80)}).`);
 	let integ: Session;
@@ -73,7 +74,8 @@ export async function directTrain(d: TrainDeps, c: DirectCall, asked: TrainId): 
 		opened = await d.open({ request: body, sender: integ.id, senderId: true, role: TRAIN });
 	} catch (cause) {
 		const e = cause as Error;
-		if (!(e instanceof OpenLimitError)) return fallback(cut(e.message, 80), e.message);
+		// The open was tried and failed: the opener keeps the failure for this manifest (RV-F002), so another open of it only repeats it; the integrator hears it and decides.
+		if (!(e instanceof OpenLimitError)) return queued(cut(e.message, 80), `sb could not open this train: the open failed: ${e.message.replace(/\.?$/, ".")} Tell the integrator (session ${integ.id}) with tower_reply, so it can send a new manifest; do not open it again, since the opener keeps this failure for this manifest.`);
 		c.seen();
 		directLine(c, "train", "refused", e.message);
 		void c.reply(`sb: no train opened: ${e.message} No tower run woke.`, true).catch(() => undefined);

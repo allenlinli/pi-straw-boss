@@ -280,3 +280,16 @@ test("the same words from a main that is no integrator go to the tower as before
 	assert.equal(readQueue(world.slot, "wA")[1]!.note, undefined);
 	assert.equal(sentTo("main-1").length, 0);
 });
+
+// --- review round (RV-F002, RV-F003) ----------------------------------------------------------------------------------------------------------------------------------------------
+
+test("RV-F002: a train whose open failed goes to the tower with the error and the word to tell the integrator, never to open it again (the opener keeps the failure)", async () => {
+	const { directTrain } = await import("../src/server/towertrain.ts");
+	const got = { queued: [] as string[], lines: [] as Record<string, string>[] };
+	const call = { ws: "wA", from: INTEG, message: { id: "t1", text: callTower(INTEG, manifest()) }, reply: async () => undefined, queue: (n: string) => void got.queued.push(n), seen() {}, log: (_e: string, f: Record<string, string>) => void got.lines.push(f) };
+	const net = { sessions: [{ ...INTEG, herdrLocation: { paneId: "p9" } }], ps: [{ pane_id: "p9", tokens: { sb_role: "main", sb_duty: "integrator" } }] } as never;
+	await directTrain({ stateDir: dir, identity: "t", read: async () => net, open: async () => { throw new Error("The pi in pane wA:p3 did not become the train of its tab within 60 s"); }, close: async () => undefined }, call, { project: "acme", code: CODE });
+	assert.match(got.queued[0]!, /^sb could not open this train: the open failed: The pi in pane wA:p3 did not become the train of its tab within 60 s\. Tell the integrator \(session integ-1\) with tower_reply, so it can send a new manifest; do not open it again/);
+	assert.doesNotMatch(got.queued[0]!, /boss_open_main/);
+	assert.equal(got.lines[0]!.outcome, "fallback");
+});

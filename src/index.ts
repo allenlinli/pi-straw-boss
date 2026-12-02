@@ -146,7 +146,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const capFill = createCapFill(kit); // a main's capacity facts for the board, and its snoozes (capfill.ts)
 		const boardFill = createBoardFill(kit);
 		const tools = createTools(kit, { ...reach, mainDuty, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), boardFill, capFill, pair, waitAsk: () => mainWaitAsk(kit, { ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto }), bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
-		const netTools = () => (tools.addNetTools(), doctor.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
+		const netTools = () => (tools.addNetTools(), doctor.addTool(), pool.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
 		closeSelf = createClosing(kit, mainCloseout(kit, () => host.sessions())); // a main closed for good stops its unfinished subagent runs with it (closeout.ts)
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn });

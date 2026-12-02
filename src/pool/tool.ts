@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { Type } from "typebox";
 import { ledgerList } from "../forkimport.ts";
+import { panes } from "../herdr.ts";
 import { foldName } from "../namefold.ts";
 import type { Kit } from "../state.ts";
 import { type Topic, taskTargets, topicCovers } from "../topic.ts";
@@ -51,6 +52,12 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (who() !== "tower" && there.key !== own.key) throw new Error(`a main posts to its own project's pool (${own.project}); work in another project goes through call_tower why: route`);
 		return there;
 	};
+	/** A workspace tower posts only to the projects its workspace's panes are in (§3, "Who may post"). */
+	const towerMay = async (key: string, project: string) => {
+		if (who() !== "tower") return;
+		const ps = await panes(cfg.run, s.at.workspaceId).catch(() => []), keys = new Set(ps.flatMap((p) => (p.cwd ? [poolKey(p.cwd).key] : [])));
+		if (!keys.has(key)) throw new Error(`a workspace tower posts only to the projects its own workspace's panes are in, and none is in ${project}; ask that workspace's tower (tower_send)`);
+	};
 	const forOf = async (text?: string) => {
 		if (!text) return undefined;
 		const sessions = await s.c.listSessions().catch(() => []), f = foldName(text);
@@ -71,7 +78,9 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (p.action === "post") {
 			const refusal = refusePoster();
 			if (refusal) throw new Error(`Nothing was posted: ${refusal}`);
-			const { project } = projectOf(cwd, p.project as string | undefined), by = `session:${me()}`, o = { project, by, name: name(), now, ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(Array.isArray(p.after) ? { after: p.after as string[] } : {}) };
+			const { project, key: at } = projectOf(cwd, p.project as string | undefined);
+			await towerMay(at, project);
+			const by = `session:${me()}`, o = { project, by, name: name(), now, ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(Array.isArray(p.after) ? { after: p.after as string[] } : {}) };
 			if ((p.task === undefined) === (p.move === undefined)) throw new Error("post takes task (fresh work) or move (a movePath from todo move to \"pool\"), one of them");
 			const items = p.task !== undefined ? [postTask(guiDir, p.task, o)] : postMove(guiDir, resolve(cwd, p.move as string), { ...o, from: me() });
 			if (typeof p.move === "string") pending.delete(resolve(cwd, p.move));

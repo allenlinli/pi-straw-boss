@@ -109,3 +109,19 @@ test("return keeps the evidence and clears the owner; drop only by the poster or
 	assert.equal(dropped.isError, false, text(dropped));
 	assert.equal(readItem(world.stateDir, key, own.id)!.state, "dropped");
 });
+
+test("a workspace tower posts only to the projects of its own workspace's panes", async () => {
+	const r = repos(), m = world.agent({ id: "m1", name: "main m1", pane: "wT:p1", tab: "wT:t1" });
+	await m.start();
+	const tower = world.tower("tower-wT", "wT:t7", "wT:p7");
+	await tower.start();
+	for (const p of world.herdr.panes) if (p.pane_id === "wT:p1") p.cwd = r.wt;
+	assert.ok(tower.tools.has("pool"), "a pi tower has the pool tool");
+	const ok = await tower.call("pool", { action: "post", project: r.sb, task: { subject: "in its workspace" } });
+	assert.equal(ok.isError, false, text(ok));
+	const out = await tower.call("pool", { action: "post", project: r.ttt, task: { subject: "elsewhere" } });
+	assert.equal(out.isError, true);
+	assert.match(text(out), /workspace/);
+	assert.equal(readItems(world.stateDir, poolKey(r.ttt).key).length, 0);
+	void m;
+});

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
 import { repos } from "./topic-fixture.ts";
-import { claimItem, poolKey, postItem, purgeItems, readItem, readItems, returnItem } from "../src/pool/store.ts";
+import { claimItem, poolKey, postItem, purgeItems, readItem, readItems, returnItem, updateItem } from "../src/pool/store.ts";
 
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2, §4 "The call"): one key per repository, items written under their lock, the claim file a `todo/move-v1` the ledger imports with every field, and
 // two claimants that race: exactly one wins.
@@ -121,4 +121,14 @@ test("F012: an item lock is taken over only from an exited owner, never for its 
 	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: 2 ** 22 + 12345, token: "dead" }));
 	assert.equal(withItemLock(dir, key, it.id, () => 7), 7);
 	assert.equal(existsSync(lock), false);
+});
+
+test("F019: a return for 'not imported' re-checks the import under the lock, so an import that landed meanwhile keeps the claim", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-f19-")), r = repos(), key = poolKey(r.sb).key, now = Date.now();
+	const it = postItem(dir, { project: r.sb, task: { subject: "w" }, by: "boss", now });
+	const got = claimItem(dir, key, it.id, { by: "m19", now });
+	assert.ok(!("refusal" in got));
+	updateItem(dir, key, it.id, got.n, (x) => ({ ...x, claim: { ...x.claim!, imported: now + 1 } }));
+	assert.equal(returnItem(dir, key, it.id, { n: got.n, now: now + 2, why: "not imported in 30 min", unlessImported: true }), undefined);
+	assert.equal(readItem(dir, key, it.id)!.state, "claimed");
 });

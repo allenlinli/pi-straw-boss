@@ -14,7 +14,7 @@ import { type LockDeps, takeLock, type Taken } from "./trainlock.ts";
 import { baseId, hashOf } from "./towerseen.ts";
 import { readExpects } from "./towerrunstore.ts";
 import { readLedger, readQueue, type ServiceRecord } from "./towerstore.ts";
-import { routeNotice } from "./topicroute.ts";
+import { blindNotice, routeNotice } from "./topicroute.ts";
 import { raisedWait } from "./allywait.ts";
 import { type DirectCall, directLine, directSlip, directWait, isSlipCall, type SlipDeps, type WaitDeps } from "./towerdirect.ts";
 import { readTowerRuns } from "./towerruns.ts";
@@ -220,7 +220,7 @@ export function createGate(d: GateDeps) {
 	/** Queue the route guidance on the call itself so the run takes both in one turn; a net that cannot be read queues the call with a notice that says so, and the run reads the topics with board_read. */
 	const routed = async (i: Intake, from: Session, message: Incoming, route: string): Promise<boolean> => {
 		const ws = i.record.workspace, net = await netOf(i);
-		const text = net instanceof Error ? `sb route: ${fenced(from.name ?? from.id, 40)} (${from.id.slice(0, 8)}) hands off work in ${fenced(route, 200)}; sb could not read the net (${cutText(net.message, 80)}): board_read section towers shows each main's topic.` : routeNotice({ stateDir: d.slot.stateDir, net, workspace: ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, route });
+		const text = net instanceof Error ? blindNotice({ id: from.id, ...(from.name ? { name: from.name } : {}) }, route, net.message) : routeNotice({ stateDir: d.slot.stateDir, net, workspace: ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, route });
 		i.queue(text);
 		d.log("tower-gate-route", { workspace: ws, from: from.id });
 		return true;

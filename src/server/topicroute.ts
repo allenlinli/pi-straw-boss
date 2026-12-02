@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import { clean } from "../board.ts";
 import { fieldsOf } from "../header.ts";
+import { cutText, fenced } from "./logbook.ts";
 import type { Slot } from "./record.ts";
 import { readQueue } from "./towerstore.ts";
 import type { Pane, Session } from "../herdr.ts";
@@ -31,15 +32,26 @@ export function pendingRouteEvent(slot: Slot, workspace: string, run: string, se
 
 export interface RouteInput { stateDir: string; net: { sessions: Session[]; ps: Pane[] }; workspace: string; from: { id: string; name?: string }; route: string }
 
-/** The sb notice of a route call: who covers it here and elsewhere on this computer, or what to open. */
-export function routeNotice(i: RouteInput): string {
-	const topics = readTopics(topicsDir(i.stateDir)), mains = netMembers(i.net.sessions, i.net.ps).filter(holdsTopic);
-	const who = `${clean(i.from.name ?? i.from.id, 40)} (${i.from.id.slice(0, 8)})`, route = clean(i.route, 200);
-	const own = topics.get(i.from.id), line = (m: (typeof mains)[number]) => `${clean(nameOf(m.s), 40)} (session ${m.s.id}), topic ${topicLine(topics.get(m.s.id)!)}`;
+/** Who covers a route, by the one rule the notice and the direct path (towerdirect.ts) share: the sender's own topic, and the live mains of this computer, the sender excluded, whose topic covers the route. */
+export function routeMatch(i: RouteInput) {
+	const topics = readTopics(topicsDir(i.stateDir)), mains = netMembers(i.net.sessions, i.net.ps).filter(holdsTopic), own = topics.get(i.from.id);
 	const covering = mains.filter((m) => m.s.id !== i.from.id && topics.has(m.s.id) && routeCovered(topics.get(m.s.id)!, i.route));
+	return { topics, own, ownCovers: own !== undefined && routeCovered(own, i.route), covering };
+}
+export type RouteMatch = ReturnType<typeof routeMatch>;
+
+/** The notice of a route call whose net could not be read: the run reads the topics itself. */
+export const blindNotice = (from: { id: string; name?: string }, route: string, why: string) =>
+	`sb route: ${fenced(from.name ?? from.id, 40)} (${from.id.slice(0, 8)}) hands off work in ${fenced(route, 200)}; sb could not read the net (${cutText(why, 80)}): board_read section towers shows each main's topic.`;
+
+/** The sb notice of a route call: who covers it here and elsewhere on this computer, or what to open. */
+export function routeNotice(i: RouteInput, match: RouteMatch = routeMatch(i)): string {
+	const { topics, own, covering } = match;
+	const who = `${clean(i.from.name ?? i.from.id, 40)} (${i.from.id.slice(0, 8)})`, route = clean(i.route, 200);
+	const line = (m: (typeof covering)[number]) => `${clean(nameOf(m.s), 40)} (session ${m.s.id}), topic ${topicLine(topics.get(m.s.id)!)}`;
 	const here = covering.filter((m) => m.workspace.id === i.workspace), elsewhere = covering.filter((m) => m.workspace.id !== i.workspace);
 	const head = `sb route: ${who} hands off work in ${route}${own ? `, outside its topic ${topicLine(own)}` : ""}.`;
-	if (own && routeCovered(own, i.route)) return `${head} Its own topic already covers ${route}: answer it with tower_reply that it may do the work itself.`;
+	if (match.ownCovers) return `${head} Its own topic already covers ${route}: answer it with tower_reply that it may do the work itself.`;
 	const parts = [head];
 	if (here.length) parts.push(`Mains of this workspace whose topic covers it: ${here.map(line).join("; ")}. Hand the work to one with tower_reply (to: its session id; the request verbatim, with the boss's words), and tell ${who} where it went.`);
 	if (elsewhere.length) parts.push(`${here.length ? "Also" : "Mains"} of other workspaces: ${elsewhere.map((m) => `${line(m)} in ${clean(m.workspace.label, 40)}`).join("; ")}; reach one through its tower with tower_send.`);

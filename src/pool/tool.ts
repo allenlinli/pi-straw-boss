@@ -6,7 +6,7 @@ import { foldName } from "../namefold.ts";
 import type { Kit } from "../state.ts";
 import { type Topic, taskTargets, topicCovers } from "../topic.ts";
 import { claimReservation, deviceRoom } from "../workercap.ts";
-import { holdsFor } from "./lineage.ts";
+import { holdsFor, lineageHead } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
 import { claimable, claimedText, type Item, mayClaim, nextDue, type PoolMain } from "./rule.ts";
 import { claimItem, poolEnabled, poolKey, readItem, readItems, returnItem, updateItem } from "./store.ts";
@@ -81,6 +81,8 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			const { project, key: at } = projectOf(cwd, p.project as string | undefined);
 			await towerMay(at, project);
 			const by = `session:${me()}`, o = { project, by, name: name(), now, ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(Array.isArray(p.after) ? { after: p.after as string[] } : {}) };
+			const unknown = (o.after ?? []).filter((a) => !readItem(guiDir, at, a));
+			if (unknown.length) throw new Error(`after names no item of the pool of ${project}: ${unknown.join(", ")}`);
 			if ((p.task === undefined) === (p.move === undefined)) throw new Error("post takes task (fresh work) or move (a movePath from todo move to \"pool\"), one of them");
 			const items = p.task !== undefined ? [postTask(guiDir, p.task, o)] : postMove(guiDir, resolve(cwd, p.move as string), { ...o, from: me() });
 			if (typeof p.move === "string") pending.delete(resolve(cwd, p.move));
@@ -91,12 +93,13 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (p.action === "list") return { text: items.length ? items.map((i) => `${i.id} ${i.state}${i.claim ? ` by ${i.claim.by.slice(0, 8)}` : ""}${i.kind === "standing" ? ` standing due ${new Date(i.due ?? 0).toISOString()}` : ""} «${i.task.subject}» (${i.task.points ?? 1} pt)`).join("\n") : `The pool of ${project} is empty.`, details: { items } };
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {
-			const m = self(cwd), it = id ? items.find((x) => x.id === id) : [...items].filter((x) => claimable(x, items, now, me()) && !mayClaim(m, x)).sort((a, b) => Number(b.for?.session === me()) - Number(a.for?.session === me()) || a.posted.at - b.posted.at)[0];
+			const m = self(cwd), as = (x: Item) => (x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item follows its main's lineage
+			const it = id ? items.find((x) => x.id === id) : [...items].filter((x) => claimable(x, items, now, as(x)) && !mayClaim(m, x)).sort((a, b) => Number(as(b) !== me()) - Number(as(a) !== me()) || Number(b.for?.session === me()) - Number(a.for?.session === me()) || a.posted.at - b.posted.at)[0];
 			if (!it) throw new Error(id ? `No pool item ${id} in the pool of ${project}` : `Nothing in the pool of ${project} is yours to claim now`);
 			const refusal = mayClaim(m, it);
 			if (refusal) throw new Error(`Not claimed: ${refusal}`);
 			const uids = new Set((ledgerList(s.branch())?.tasks ?? []).flatMap((t) => (typeof t.uid === "string" ? [t.uid] : [])));
-			const got = claimItem(guiDir, key, it.id, { by: me(), now, uids });
+			const got = claimItem(guiDir, key, it.id, { by: me(), now, uids, who: as(it) });
 			if ("refusal" in got) throw new Error(`Not claimed: ${got.refusal}`);
 			// On an unattended device with a budget the claim holds its points under its task's uid, which the launch takes over; no room gives it back.
 			const room = claimReservation(deviceRoom(guiDir, me, d.attended), it.task.points ?? 1, got.item.claim!.uid!);

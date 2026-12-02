@@ -167,3 +167,19 @@ test("F017: a teammate's turn takes no pool action: claim, drop and list are ref
 	for (const p of [{ action: "list" }, { action: "claim" }, { action: "drop", item: it.id }]) await assert.rejects(tools.get("pool")!.execute("c", p, undefined, undefined, { cwd: r.sb }), /teammate/, JSON.stringify(p));
 	assert.equal(readItem(world.stateDir, poolKey(r.sb).key, it.id)!.state, "open");
 });
+
+test("small gap: an item directed at a main that handed over is claimable by its successor; an unknown after id is refused at post", async () => {
+	const { recordPath } = await import("../src/roles.ts");
+	const { mkdirSync } = await import("node:fs");
+	const r = repos(), { m } = await mainAt("succ", r.sb), now = Date.now();
+	const file = join(world.stateDir, "sessions", "2026-12-02T00-00-00-000Z_pred.jsonl");
+	mkdirSync(join(world.stateDir, "roles"), { recursive: true });
+	writeFileSync(recordPath(world.stateDir, file), JSON.stringify({ role: "main", pane: "w:p", tab: "w:t", workspace: "w", file, at: 1, handedOver: { at: 2, to: "succ" } }));
+	const directed = postItem(world.stateDir, { project: r.sb, task: { subject: "for pred" }, by: "boss", now, for: { session: "pred", until: now + 600_000 } });
+	const got = await m.call("pool", { action: "claim" });
+	assert.equal(got.isError, false, text(got));
+	assert.equal((got.result.details as { item: string }).item, directed.id);
+	const bad = await m.call("pool", { action: "post", task: { subject: "w" }, after: ["p_nonexistent"] });
+	assert.equal(bad.isError, true, text(bad));
+	assert.match(text(bad), /after/);
+});

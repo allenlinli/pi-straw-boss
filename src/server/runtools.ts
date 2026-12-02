@@ -95,7 +95,7 @@ export interface ToolHost {
 	/** Whether an ask of the head tower to this tower's workspace is open (headasks.ts): a tower answers with `tower_send {head: true, inReplyTo}` only to one. */
 	headAsked?(id: string): boolean;
 	/** The `call_tower` event (why=shared) this run took, by its id: the code stamps its sender into a forwarded car slip (docs/specs/2026-11-07-train-workers.md §5.5). Undefined when the run took no such event. */
-	forwardEvent?(id: string): { id: string; from: string; text: string; /** When the event came in. */ at?: number } | undefined;
+	forwardEvent?(id: string): { id: string; from: string; text: string; /** When the event came in. */ at?: number; /** The key a direct try made its delivery id from (RV-F003). */ dlv?: string } | undefined;
 	/**
 	 * The `call_tower` messages (why=shared) this run took, oldest first, each with the sender the broker named, its own text, and the 16-hex id its forward is stamped with: a local run's events, and for an ally run
 	 * what local sessions said to the tower for its device (allyroute.ts). The door of an integrator's open.
@@ -209,7 +209,7 @@ const PEERS_SLIP = (name: string, id: string) => `${clean(name, 40)} (session ${
  * What is forwarded is the event's own text, never the run's message, so a run cannot change a slip's `auth` here either (RR151-F002). A slip of a main opened for a teammate's device is not forwarded (the two witnesses of `slipOf`),
  * and a `tower_reply` goes only to an integrator the door named for this slip, which was not opened for a device either.
  */
-async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: string): Promise<{ fwd: string; fwdFrom: string; body: string } | undefined> {
+async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: string): Promise<{ fwd: string; fwdFrom: string; body: string; /** What the delivery id is made from: the event, or the key a direct try used (RV-F003). */ key: string } | undefined> {
 	const id = opt(args, "forward");
 	if (id === undefined) return undefined;
 	const event = host.forwardEvent?.(id);
@@ -218,7 +218,7 @@ async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: str
 	if (peers(event.from)) throw new Error(PEERS_SLIP(event.from, event.from));
 	if (to !== undefined && !namedFor.get(`${host.identity} ${event.id}`)?.includes(to)) throw new Error(`forward ${event.id} goes only to an integrator the door named for this slip: call boss_open_main with role "integrator", the slip as the request, and its sender, and forward to one of the sessions its answer names.${restartWord(host, event.at)}`);
 	if (to !== undefined && peers(to)) throw new Error(`Session ${to} was opened for a teammate's device, so no slip is forwarded to it. The boss closes it or renames it.`);
-	return { fwd: event.id, fwdFrom: event.from, body: bodyOf(event.text) };
+	return { fwd: event.id, fwdFrom: event.from, body: bodyOf(event.text), key: event.dlv ?? event.id };
 }
 const sentTo = (details: unknown): string[] => ((details as { results?: { id: string; status: string }[] } | undefined)?.results ?? []).filter((r) => r.status === "sent").map((r) => r.id);
 /** A forward the code stamped and the sessions in `to` confirmed: the car book keeps it, and the run's car slip guard counts its event as delivered (runevents.ts `unforwardedSlip`); one that reached nobody counts for nothing. */
@@ -593,7 +593,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			// What the send settles is known before it goes, and it goes under the delivery id of that event: a forward to several sessions that reached only some is sent to all of them again by the next try, and a session
 			// that had it keeps one copy (docs/specs/2026-11-29-tower-delivery.md, (b)).
 			const reply = args.reply === true, would = stamped ? slipSettles(host, stamped.fwd) : turnAct(host, extra), send = stamped || would.length ? sendOf("tower_send", await towerTarget(reach, opt(args, "workspace")), message, { reply }) : "";
-			const dlv = stamped ? deliveryId(stamped.fwd, send) : host.deliveryOf?.(would, send);
+			const dlv = stamped ? deliveryId(stamped.key, send) : host.deliveryOf?.(would, send);
 			const done = await reach.towerSend(message, opt(args, "workspace"), reply, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) });
 			// A send to every tower that finds none answers "Broadcast to 0 session(s)": for a forward that is no forward (FWD-F001).
 			if (stamped && !sentTo(done.details).length) throw new Error(`forward ${stamped.fwd} reached no session: nothing was forwarded, since no other workspace has a tower or a joined session to hear it. Forward the slip with boss_open_main {role: "integrator"}, or name the workspace whose tower takes it`);
@@ -633,7 +633,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const stamped = await forwardOf(host, args, target.id), sent = stamped?.body ?? message;
 			// What the reply settles, known before it goes: the event it names, else its turn's (a waits-on call only for its raiser); it goes under that event's delivery id (docs/specs/2026-11-29-tower-delivery.md, (b), (d)).
 			const answers = answering ?? ((t) => (t && !t.slip && (!t.wait || t.from === target.id) ? t : undefined))(host.took?.(extra.turn));
-			const reply = args.reply === true, settles = stamped ? slipSettles(host, stamped.fwd) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent, { reply }), dlv = stamped ? deliveryId(stamped.fwd, send) : host.deliveryOf?.(settles, send);
+			const reply = args.reply === true, settles = stamped ? slipSettles(host, stamped.fwd) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent, { reply }), dlv = stamped ? deliveryId(stamped.key, send) : host.deliveryOf?.(settles, send);
 			// A forward, and a reply that settles a slip, count only when the target itself took them (confirmsend.ts).
 			const result = await reach.post(target.id, sent, "tower_reply", "session", reply, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) }, stamped !== undefined || answered !== undefined);
 			if (result.status !== "sent") throw new Error(`${shown} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());

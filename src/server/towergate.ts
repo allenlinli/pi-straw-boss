@@ -84,7 +84,7 @@ function sortOne(text: string, from: string, asked: Parameters<typeof sortCall>[
 export interface GateDeps { slot: Slot; now(): number; log(event: string, facts: Record<string, string>): void; notice(workspace: string, text: string, key: string): boolean; sleep?(ms: number): Promise<void>; lock?: LockDeps }
 /** One message at the intake: the service, its connection and net reading, and the intake's own steps (queue the event and wake, remember the message as seen). */
 /** `queue` takes sb's note for the run, on the same event; `slip` is what the direct path of a car slip reads (towerdirect.ts), absent where the tower opens no integrator. */
-export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string): void; seen(): void; slip?: SlipDeps; wait?: WaitDeps }
+export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string, dlv?: string): void; seen(): void; slip?: SlipDeps; wait?: WaitDeps }
 type Clash = { short: string; notice: string };
 /** What a recorded call does: wake a run (why, and the clash it saw) or nothing. */
 type Verdict = { wake: false } | { wake: true; why: string; clash?: Clash };
@@ -249,7 +249,7 @@ export function createGate(d: GateDeps) {
 				return job;
 			}
 			// A car slip goes by code to the project's integrator (towerdirect.ts), unless `towerRuns.direct` is false; what code cannot deliver reaches a run with sb's note.
-			const call = (): DirectCall => ({ ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, message: { id: message.id, text: message.content.text }, reply: (text, wake) => reply(i, from, head ?? {}, text, wake), queue: (note) => i.queue(note), seen: () => i.seen(), log: d.log });
+			const call = (): DirectCall => ({ ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, message: { id: message.id, text: message.content.text }, reply: (text, wake) => reply(i, from, head ?? {}, text, wake), queue: (note, dlv) => i.queue(note, dlv), seen: () => i.seen(), log: d.log });
 			const direct = () => readTowerRuns(d.slot.stateDir).direct;
 			if (i.wait && head?.kind === "call_tower" && raisedWait(message.content.text) && direct()) {
 				const job = directWait(i.wait, call()).finally(() => inflight.delete(key));

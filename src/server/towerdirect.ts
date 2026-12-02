@@ -14,7 +14,7 @@ import { baseId, deliveryId } from "./towerseen.ts";
 // sender wrote it, stamped `fwd`/`fwd-from` and a delivery id. A tower run's `boss_open_main` (runtools.ts) and the intake's direct path call the same function, so the door has one implementation.
 
 /** A car slip's event: the 16-hex id its forward is stamped with, its sender as the broker named it, and its own text. */
-export interface SlipEvent { fwd: string; from: { id: string; name?: string }; text: string }
+export interface SlipEvent { fwd: string; from: { id: string; name?: string }; text: string; /** The key of the forward's delivery id when it is not `fwd`: a slip the direct path tried first (RV-F003). */ dlv?: string }
 /**
  * What one send is, for its delivery id (runs.ts `deliveryOf`): its tool, its target, its text, and the flags of its header that change how the receiver handles it, as the header carries them (`SEND_ARGS`). Two sends that
  * differ in any have two ids; a retry of the same send has the same (MIDRUN4-F010, MIDRUN5-F010: a send that expects a reply is no retry of one that does not).
@@ -64,7 +64,7 @@ export async function deliverSlip(host: SlipDoor, slip: { project?: string; even
 	const opened = await askOpener(host, slip, ally), named = opened.integrator ?? project ?? "";
 	// The route tables are the second witness that the main found is no device's (the first is its pane token, integrator.ts): a peer's main takes no project's slips, whatever name and kind it carries, in whichever workspace it was opened.
 	if ((host.openedAnywhere ?? host.openedFor)?.(opened.main) !== undefined) throw new Error(`The main that answers as the integrator of project ${named} (session ${opened.main}) was opened for a teammate's device, so no slip goes to it; a project's integrator is this computer's own. The boss closes it or renames it.`);
-	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.device ? `remote:${host.device}` : undefined, undefined, { ...stamped, dlv: deliveryId(stamped.fwd, sendOf("tower_reply", opened.main, body, { reply: false })) }, true);
+	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.device ? `remote:${host.device}` : undefined, undefined, { ...stamped, dlv: deliveryId(event.dlv ?? stamped.fwd, sendOf("tower_reply", opened.main, body, { reply: false })) }, true);
 	if (result.status !== "sent") throw new Error(`The integrator of project ${named} (session ${opened.main}) ${opened.repeated ? "runs" : "was opened"} but did not take the slip: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 	return { opened, named, body, stamped };
 }
@@ -78,7 +78,8 @@ export interface DirectCall {
 	message: { id: string; text: string };
 	/** A line to the sender; `wake` wakes it, else it goes `noWake` unless the sender expects a reply. */
 	reply(text: string, wake?: boolean): Promise<void>;
-	queue(note: string): void;
+	/** `dlv`: the key a direct forward's delivery id was made from, kept on the event for the run's forward (RV-F003). */
+	queue(note: string, dlv?: string): void;
 	seen(): void;
 	log(event: string, facts: Record<string, string>): void;
 }
@@ -130,7 +131,7 @@ export function slipRefusals(body: string, sender: string, dir: string): string[
  */
 export async function directSlip(d: SlipDeps, c: DirectCall): Promise<boolean> {
 	const body = bodyOf(c.message.text);
-	const fallback = (why: string, note: string) => (c.queue(`sb could not deliver this car slip itself: ${note}`), directLine(c, "slip", "fallback", why), true);
+	const fallback = (why: string, note: string) => (c.queue(`sb could not deliver this car slip itself: ${note}`, derivedId(c.message.id)), directLine(c, "slip", "fallback", why), true);
 	const refuse = (why: string, line: string) => (c.seen(), directLine(c, "slip", "refused", why), void c.reply(line, true).catch(() => undefined), true);
 	const net = await d.read().catch((cause: Error) => cause);
 	if (net instanceof Error) return fallback("net", `the net could not be read (${cut(net.message, 80)}). Handle it as before: boss_open_main with role "integrator", the slip, and its sender.`);

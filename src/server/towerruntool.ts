@@ -68,7 +68,7 @@ export function createTowerRunTool(core: TowersCore) {
 			slipEvents: () => {
 				const shared = (text: string) => ((f) => f?.kind === "call_tower" && f.why === "shared")(fieldsOf(text));
 				if (peer) return core.hub.runs.allyAnswers(request.token).filter((x) => shared(x.text)).map((x) => ({ fwd: createHash("sha256").update(x.id).digest("hex").slice(0, 16), from: x.from, text: x.text }));
-				return readQueue(slot, ws).flatMap((e) => (e.taken?.run === who.id && e.kind === "intercom" && e.from && shared(e.text) ? [{ fwd: e.id, from: e.from, text: e.text }] : []));
+				return readQueue(slot, ws).flatMap((e) => (e.taken?.run === who.id && e.kind === "intercom" && e.from && shared(e.text) ? [{ fwd: e.id, from: e.from, text: e.text, ...(e.dlv ? { dlv: e.dlv } : {}) }] : []));
 			},
 			// An integrator is the tower's own main whichever run's slip opened it: one opener (and so one queue) for both kinds of run, and no ally route, so its reports reach the local runs.
 			...(l.open ? { openIntegrator: l.open } : {}),

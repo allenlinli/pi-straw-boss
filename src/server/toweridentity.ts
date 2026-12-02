@@ -88,8 +88,8 @@ export function createTowerIdentity(core: TowersCore) {
 					log.line("tower-ally-answer", { workspace: ws, from: from.id });
 					core.hub.runs.pokeAllies(l.record.id);
 				} else if (verdict === "new") {
-					const queue = (note?: string) => {
-						const written = appendEvent(slot, l.record, { kind: "intercom", ...(note ? { note } : {}), from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, text: relayOnlyFromHead(slot, from.id, message.content.text), at: new Date(now()).toISOString(), messageId: message.id });
+					const queue = (note?: string, dlv?: string) => {
+						const written = appendEvent(slot, l.record, { kind: "intercom", ...(note ? { note } : {}), ...(dlv ? { dlv } : {}), from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, text: relayOnlyFromHead(slot, from.id, message.content.text), at: new Date(now()).toISOString(), messageId: message.id });
 						seen.add(from.id, message.id, message.content.text);
 						clearExpect(slot, l.record.workspace, from.id, now());
 						void markAnswered(l, from.id);

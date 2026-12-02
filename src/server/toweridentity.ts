@@ -80,7 +80,7 @@ export function createTowerIdentity(core: TowersCore) {
 	/** What a train's direct path reads (towertrain.ts): the local opener, noted in the car book, and the close of a main this tower opened, which the run's `boss_close_main` does too. */
 	const trainDeps = (l: Live): TrainDeps => ({
 		stateDir: slot.stateDir, identity: l.record.id, read: () => l.reach!.read(), open: l.open!, openedAnywhere: openedAnywhere(l),
-		close: async (session) => core.hub.forgetClosed(l.record.workspace, await l.control!.closeMain(session)),
+		close: async (session) => core.hub.forgetClosed(l.record.workspace, await l.control!.closeMain(session)), ...(core.o.closeWait ? { sleep: core.o.closeWait.sleep } : {}),
 	});
 	/** What a car notice an integrator hands on reads (towernotice.ts): the net, the send its target confirms, and the session a coordinator's work went on to. */
 	const noticeDeps = (l: Live): NoticeDeps => ({

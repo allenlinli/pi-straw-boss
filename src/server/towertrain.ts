@@ -54,6 +54,8 @@ export interface TrainDeps {
 	open(request: OpenRequest): Promise<Opened>;
 	openedAnywhere?(session: string): string | undefined;
 	close(session: string): Promise<unknown>;
+	/** The wait between looks at a train's pane before its close; the server's own sleep when not given. */
+	sleep?(ms: number): Promise<void>;
 }
 
 /**
@@ -103,7 +105,8 @@ const CLOSE_STEP_MS = 5000, CLOSE_STEPS = 24;
  * Closes a train after its done milestone, once its pane is idle (a close is refused while it works, and the milestone's receipt goes before: the train's turn waits for it). Undefined when it closed or is gone; else
  * why not, which the caller hands to the tower.
  */
-export async function closeTrain(d: Pick<TrainDeps, "read" | "close">, session: string, sleep: (ms: number) => Promise<void>): Promise<string | undefined> {
+export async function closeTrain(d: Pick<TrainDeps, "read" | "close" | "sleep">, session: string, fallback: (ms: number) => Promise<void>): Promise<string | undefined> {
+	const sleep = d.sleep ?? fallback;
 	for (let step = 0; ; step++) {
 		const net = await d.read().catch((cause: Error) => cause);
 		if (!(net instanceof Error)) {

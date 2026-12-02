@@ -162,6 +162,8 @@ export class TowerWorld extends ServerWorld {
 	stowTimers: Partial<StowTimers> = { idleMs: 3_600_000 };
 	/** The clock of a run's wait for the prompt's exit and the settle after it (`standing.ts` `wait`). A world's fake prompt never polls or leaves, so by default the wait costs no machine time and a run starts when its wake is acted on; a test of the wait sets a held clock. */
 	standingWait: { now: () => number; sleep: (ms: number) => Promise<void> } | undefined = fakeClock();
+	/** The clock of a train's close after its done milestone (towertrain.ts `closeTrain`): a test reads off it how long the wait for an idle pane took, and it costs no machine time. */
+	closeWait: ReturnType<typeof fakeClock> | undefined = fakeClock();
 	/** The device has no boss at it (main.ts `unattended`, from the link holder): set to stand for an unattended device. */
 	unattended: (() => boolean) | undefined;
 	/**
@@ -234,7 +236,7 @@ export class TowerWorld extends ServerWorld {
 			} }),
 			herdr: { run: this.herdr.runFor("none"), events: this.herdr.events, api: this.herdr.api, watch: (cb: () => void, lost?: () => void) => (this.takeovers.push(cb), lost && this.losts.push(lost), () => {}), ...(this.towerClock ? { now: this.towerClock.now } : {}) },
 			towers: {
-				recoverMs: 150, registerMs: 500, residentMs: 20, retryMs: [20], ally: this.ally, ...(this.refreshMs ? { refreshMs: this.refreshMs } : {}), ...(this.revokeMs ? { revokeMs: this.revokeMs } : {}), standing: { ...FAST_STANDING, ...this.standingTimers }, stow: this.stowTimers, ...(this.standingWait ? { standingWait: this.standingWait } : {}), ...(this.serverAllows ? {} : { allows: this.allows }), ...(this.unattended ? { unattended: this.unattended } : {}), expose: (t: Towers) => void (this.expose = t),
+				recoverMs: 150, registerMs: 500, residentMs: 20, retryMs: [20], ally: this.ally, ...(this.refreshMs ? { refreshMs: this.refreshMs } : {}), ...(this.revokeMs ? { revokeMs: this.revokeMs } : {}), standing: { ...FAST_STANDING, ...this.standingTimers }, stow: this.stowTimers, ...(this.standingWait ? { standingWait: this.standingWait } : {}), ...(this.closeWait ? { closeWait: this.closeWait } : {}), ...(this.serverAllows ? {} : { allows: this.allows }), ...(this.unattended ? { unattended: this.unattended } : {}), expose: (t: Towers) => void (this.expose = t),
 				link: async (body, from, served) => {
 					const b = body as Record<string, unknown>;
 					this.linkCalls.push({ body: b, from });

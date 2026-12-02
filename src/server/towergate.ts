@@ -108,6 +108,8 @@ export const logbookLockDir = (stateDir: string) => join(stateDir, "logbook-lock
 export function createGate(d: GateDeps) {
 	/** The calls being classified, by receiving tower, sender, and base message id, with the fingerprint of their text: a retry with the same text that comes meanwhile waits for the same end (quiet-F011). */
 	const inflight = new Map<string, { hash: string; job: Promise<boolean> }>();
+	/** The trains whose close after a done milestone is under way (towertrain.ts `closeTrain`), by session id. */
+	const closing = new Set<string>();
 	const sleep = d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
 	let own: string | undefined;
 	/** The logbook lock, or why it could not be had. */
@@ -286,7 +288,8 @@ export function createGate(d: GateDeps) {
 				const job = settle(i, from, message, sort, hash, ended ? { verdict: { wake: false } } : { verdict: { wake: true, why: "a train's milestone whose board has not ended" }, note: "sb did not close this train: its board does not say it ended (no completed land step, no train end). Judge its milestone as before: close it with boss_close_main after its done report, and tell its integrator what it asks." })
 					.then((ok) => {
 						if (ok && !ended) directLine(call(), "train", "fallback", "board");
-						if (ok && ended) void closeTrain(deps, from.id, sleep).then((why) => {
+						// One close per train: a second done milestone (or its retry under another id) is recorded, and the close already under way answers for both (RV-F003), so no second close races the first into a false notice.
+						if (ok && ended && !closing.has(from.id)) void (closing.add(from.id), closeTrain(deps, from.id, sleep).finally(() => closing.delete(from.id))).then((why) => {
 							if (why === undefined) return directLine(call(), "train", "delivered", "closed");
 							directLine(call(), "train", "fallback", `close: ${why}`);
 							d.notice(ws, `sb could not close ${label} (session ${from.id}) after its done milestone: ${why}. Close it with boss_close_main, or tell its integrator.`, `train-close:${ws}:${from.id}`);

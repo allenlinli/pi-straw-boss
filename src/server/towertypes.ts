@@ -68,7 +68,7 @@ export interface TowersOptions {
 	/** Whether this device has no boss at it (main.ts): its stand-ins stay idle whatever cards wait. */
 	unattended?: () => boolean;
 	/** The timers of the standing pane (standing.ts) and of the look that closes it between runs (towerstow.ts), for tests, and `standingWait`: */
-	standing?: Partial<StandingTimers>; stow?: Partial<StowTimers>; standingWait?: /* the clock of a run's wait for the prompt's exit (tests) */ { now: () => number; sleep: (ms: number) => Promise<void> };
+	standing?: Partial<StandingTimers>; stow?: Partial<StowTimers>; standingWait?: /* the clock of a run's wait for the prompt's exit (tests) */ { now: () => number; sleep: (ms: number) => Promise<void> }; closeWait?: /* the clock of a train's close after its done milestone (towertrain.ts `closeTrain`; tests) */ { sleep: (ms: number) => Promise<void> };
 	/** A request to the link holder as a tower identity (main.ts; absent in a world without one). `served`: the server's own request as that identity, as the link service's `request` takes it. */
 	link?: (body: unknown, from: string, served?: boolean) => Promise<unknown>;
 	/** The server's own part of `boss_server` for a run. */

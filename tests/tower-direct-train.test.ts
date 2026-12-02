@@ -293,3 +293,63 @@ test("RV-F002: a train whose open failed goes to the tower with the error and th
 	assert.doesNotMatch(got.queued[0]!, /boss_open_main/);
 	assert.equal(got.lines[0]!.outcome, "fallback");
 });
+
+/** A train opened by code whose board ended, and its done milestone sent `n` times under other ids. */
+async function endedTrain(status = "idle") {
+	await trainServer();
+	sendManifest(manifest());
+	await until(() => sentTo(INTEG.id).length === 1, "the train opened");
+	await board(CODE, true);
+	const p = world.herdr.panes.find((x) => x.tokens.sb_role === "train")!;
+	Object.assign(p, { agent_status: status });
+	return { id: "train-1", name: "train 1202q" };
+}
+const done = (t: { id: string; name: string }, id: string) => tower().incoming(t, { id, content: { text: callTower(t, "train 1202q landed nothing: merged nothing", "milestone").replace("reply=expected", "reply=none") } } as never);
+const answerClose = (frame: { payload?: unknown }, accepted: boolean, reason?: string) => tower().broker({ type: "extension_message", namespace: "straw-boss/control", fromSessionId: "train-1", payload: { version: 1, type: "close-main-result", to: "sb-tower-wa", reqId: (frame.payload as { reqId: string }).reqId, accepted, ...(reason ? { reason } : {}) } });
+const closeNotices = () => readQueue(world.slot, "wA").filter((e) => e.kind === "notice" && /sb could not close train 1202q/.test(e.text));
+
+test("RV-F003: a close the train refuses sends one train-close notice, and the tower wakes once", async () => {
+	const t = await endedTrain();
+	done(t, "d1");
+	await until(() => closeAsks().length === 1, "the close ask");
+	answerClose(closeAsks()[0]!, false, "it has a dialog open");
+	await until(() => closeNotices().length === 1, "the notice");
+	assert.match(closeNotices()[0]!.text, /after its done milestone: train 1202q will not close: it has a dialog open\. Close it with boss_close_main, or tell its integrator\./);
+	assert.match(logLines("tower-direct").at(-1)!, /kind=train from=train-1 outcome=fallback why="close: train 1202q will not close/);
+	await until(() => runs().length === 1, "one run");
+	assert.equal(readQueue(world.slot, "wA").length, 1, "the milestone itself woke nothing");
+});
+
+test("RV-F003: a train pane that stays busy for 2 minutes is not closed: one train-close notice, on the world's clock", async () => {
+	const t = await endedTrain("working");
+	done(t, "d1");
+	await until(() => closeNotices().length === 1, "the notice");
+	assert.match(closeNotices()[0]!.text, /it stayed working for 2 min/);
+	assert.ok(world.closeWait!.elapsed() >= 120_000, `the wait took ${world.closeWait!.elapsed()} ms of the world's clock`);
+	assert.equal(closeAsks().length, 0);
+});
+
+test("RV-F003: a milestone from a train this tower asked stays with the run: recorded as waking it, no close by code", async () => {
+	const t = await endedTrain();
+	const { addExpect } = await import("../src/server/towerrunstore.ts");
+	addExpect(world.slot, "wA", { to: t.id, name: t.name, at: Date.now(), first: "did the merge land?" }, Date.now());
+	done(t, "d1");
+	await until(() => readQueue(world.slot, "wA").length === 1, "the event");
+	assert.equal(readQueue(world.slot, "wA")[0]!.note, undefined);
+	assert.equal(closeAsks().length, 0);
+	assert.ok(!logLines("tower-direct").some((l) => /from=train-1/.test(l)));
+});
+
+test("RV-F003: two done milestones of one train start one close: one close ask, and no false could-not-close notice", async () => {
+	const t = await endedTrain();
+	done(t, "d1");
+	done(t, "d2");
+	await until(() => logLines("tower-gate-quiet").filter((l) => /from=train-1/.test(l)).length === 2, "both recorded");
+	await until(() => closeAsks().length >= 1, "the close ask");
+	answerClose(closeAsks()[0]!, true);
+	world.sessions = world.sessions.filter((x) => x.id !== "train-1");
+	await until(() => logLines("tower-direct").some((l) => /from=train-1 outcome=delivered why=closed/.test(l)), "closed");
+	assert.equal(closeAsks().length, 1, "one close loop per train");
+	assert.deepEqual(closeNotices(), []);
+	assert.equal(logLines("tower-direct").filter((l) => /from=train-1 outcome=fallback/.test(l)).length, 0);
+});

@@ -163,6 +163,13 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const openWait = (w: BossWait) => !w.state && !w.answered;
 
 /** The newest sign of progress of a train: its board's last write, or the last word of a gate that runs. */
+function occupiesLane(train: YardTrainRow): boolean {
+	if (train.state !== "live") return false;
+	const round = train.round ?? Math.max(...train.steps.map(s => s.round));
+	const steps = train.steps.filter(s => s.round === round && s.outcome !== "void");
+	const gates = steps.filter(s => s.kind === "full-check");
+	return steps.some(s => ["assemble", "review", "full-check"].includes(s.kind) && s.status !== "pending") && !(gates.length && gates.every(s => s.status === "completed"));
+}
 const movedAt = (t: YardTrainRow): number => Math.max(Date.parse(t.updated ?? "") || 0, ...t.steps.map((s) => (s.status === "in_progress" && s.gate ? Date.parse(s.gate.updated) || 0 : 0)));
 const told = (n: YardNotice | undefined, since: number): n is Extract<YardNotice, { state: unknown }> => n !== undefined && n.status === "delivered" && n.at !== undefined && Date.parse(n.at) > since;
 
@@ -245,7 +252,7 @@ export function factsOf(net: Net, x: FactsInput): Facts {
 			const f = at(home), name = `train "${word(t.code, 32)}" ("${word(y.project, 40)}")`, late = t.departs ? x.now - Date.parse(t.departs.oldest) - t.departs.maxWaitMin * 60_000 : 0;
 			if (home) moving.add(home);
 			if (t.status === "refused") (f.trains.push(`${name}: its departure was refused`), find(f, `forming:${y.project}:${t.code}:refused`, `${name}: its departure was refused`));
-			else if (late >= STUCK_MS && !(t.departs?.maxWaitMin === 0 && (y.forming.some(other => other !== t && other.app === t.app && other.status === "departing") || y.trains.some(other => other.app === t.app && other.state === "live" && other.steps.some(s => s.status === "in_progress" && ["assemble","review","full-check"].includes(s.kind)))))) (f.trains.push(`${name}: forming, ${ageOf(late)} past its departure wait`), find(f, `forming:${y.project}:${t.code}:late`, `${name}: forming, past its departure wait`));
+			else if (late >= STUCK_MS && !y.forming.some(other => other !== t && other.app === t.app && other.status === "departing") && !y.trains.some(other => other.app === t.app && occupiesLane(other))) (f.trains.push(`${name}: forming, ${ageOf(late)} past its departure wait`), find(f, `forming:${y.project}:${t.code}:late`, `${name}: forming, past its departure wait`));
 		}
 	}
 

@@ -26,7 +26,7 @@ test("main.md points to coordinating; the capacity notice and idle nudge tell th
 	gone("report idle", "A capacity notice on your work", "sb's: board it");
 	// A main need not wait for its idle nudge or a capacity notice to dispatch.
 	assert.ok(raw.includes("Dispatch: run `coordinating`"));
-	assert.ok(MAIN_CAP_HINT.includes("dispatch its ready work now, or say why not (blocked, shared files, the boss) on your board with board_set, and reply to whoever asked"), "RV-F003");
+	assert.ok(MAIN_CAP_HINT.includes("claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) on your board with board_set, and reply to whoever asked"), "RV-F003");
 	assert.ok(NUDGE_TEXT.includes("dispatch your ready todos now; none ready, take your next eligible work"));
 });
 

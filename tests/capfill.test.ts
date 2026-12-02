@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { capDir, PAUSE_EVENT, readCaps } from "../src/capacity.ts";
 import { World } from "./fakes.ts";
+import { ENTRY } from "../src/state.ts";
 
 // A main's capacity file (src/capfill.ts): written from its todo list and the pause seam, the pause cleared by `resumed` or a new turn and kept across a /reload, the file gone at the quit.
 
@@ -169,4 +170,25 @@ test("B2: a main has boss_snooze and no board_set", async () => {
 	const a = await main();
 	assert.ok(a.tools.has("boss_snooze"), "boss_snooze");
 	assert.ok(!a.tools.has("board_set"), "no board_set");
+});
+
+// RV-F002: a /reload keeps the line's own age, and a main that handed over writes no line (G4).
+test("B1: a /reload keeps line.at when the text is unchanged; a main with saved.successor writes no line", async () => {
+	const a = await main();
+	setTodos(a, [{ id: 1, subject: "Ship", status: "in_progress" }]);
+	await a.fire("turn_end");
+	const at = capOf("a1")!.line!.at;
+	const carry = [...a.entries];
+	await a.stop("reload");
+	const b = await main(carry);
+	clock += 600_000;
+	await b.fire("turn_end");
+	assert.equal(capOf("a1")!.line!.at, at, "the reloaded line keeps its age");
+	// The same main after boss_handover: its saved state names a successor (restored from its session entry at the reload).
+	const handed = [...b.entries, { customType: ENTRY, data: { successor: { pane: "wA:p9", tab: "wA:t9", at: clock, main: "next" } } }];
+	await b.stop("reload");
+	const c = await main(handed as never[]);
+	setTodos(c, [{ id: 1, subject: "Ship", status: "in_progress" }, { id: 2, subject: "More", status: "pending" }]);
+	await c.fire("turn_end");
+	assert.equal(capOf("a1")!.line, undefined, "a handed-over main has no line");
 });

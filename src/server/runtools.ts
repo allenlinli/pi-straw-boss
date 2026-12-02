@@ -266,6 +266,7 @@ export interface CallExtra { toolCallId?: string; /** The id of the taken event 
 
 export async function runTool(host: ToolHost, kind: Kind, name: string, args: Record<string, unknown>, extra: CallExtra = {}): Promise<ToolResult> {
 	if (!(TOOLS as readonly string[]).includes(name)) throw new Error(`No such tool: ${name}`);
+	if (name === "boss_open_main" && args.role === "worker") throw new Error("This box opens workers only from pool items; the sender posts with `pool post {device, worker}` (sb ≥0.135).");
 	if (kind === "ally") return allyTool(host, name, args, extra);
 	return localTool(host, name, args, extra);
 }
@@ -670,7 +671,6 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 		}
 		case "boss_open_main": {
 			if (args.role === INTEGRATOR) return openIntegrator(host, args, extra, ally);
-			if (args.role === "worker") throw new Error("Use pool post with device to open a worker");
 			if (ally && args.fork !== undefined) throw new Error("A fork opens a main for a main of this computer: an ally run does not open one");
 			const sender = str(args, "sender", 300), peer = ally ? peerSender(host.who, sender) : undefined;
 			const train = !ally && args.role === TRAIN ? await trainOpenOf(host, args) : undefined, request = train?.request ?? str(args, "request");

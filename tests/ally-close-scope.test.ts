@@ -52,3 +52,7 @@ for (const level of ["dispatch", "forward"]) {
 		assert.deepEqual(closes, [], "closeMain never reached");
 	});
 }
+
+test("a retired worker open tells the ally who must post", async () => {
+	await assert.rejects(runTool(host("dispatch").h, "ally", "boss_open_main", { role: "worker" }), { message: "This box opens workers only from pool items; the sender posts with `pool post {device, worker}` (sb ≥0.135)." });
+});

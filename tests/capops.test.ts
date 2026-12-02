@@ -67,13 +67,31 @@ test("an event goes to the tower of the main's workspace and to the standing mai
 	const notices: [string, string, string][] = [], told: [string, string][] = [];
 	const run: HerdrRun = async () => JSON.stringify({ result: { workspaces: [{ workspace_id: "w1", label: "one" }, { workspace_id: "w2", label: "two" }] } });
 	const towers = { status: () => [{ workspace: "w1" }], head: { status: () => ({ workspace: "wH" }) }, runs: { notice: (ws: string, text: string, key: string) => (notices.push([ws, text, key]), true) } } as never;
-	const o = { run, towers: () => towers, tellSession: async (session: string, text: string) => (told.push([session, text]), "delivered") };
+	// `towerRuns.direct: false`: the tower gets its copy of a quota pause as before (the direct-on twin is below).
+	const off = mkdtempSync(join(tmpdir(), "psb-capops-"));
+	writeFileSync(join(off, "config.json"), JSON.stringify({ towerRuns: { direct: false } }));
+	const o = { run, towers: () => towers, stateDir: off, tellSession: async (session: string, text: string) => (told.push([session, text]), "delivered") };
 	assert.equal(await tellCap({ kind: "quota", key: "s-a", text: "capacity quota · main \"api\"", subject: "s-a", workspace: "w1", standing: "s-st" }, o, 7), true);
 	assert.deepEqual(notices, [["w1", "capacity quota · main \"api\"", "capacity:quota:s-a:7"]]);
 	assert.deepEqual(told, [["s-st", "capacity quota · main \"api\""]]);
 	assert.equal(await tellCap({ kind: "silent", key: "t:d1", text: "silent" }, o, 8), true);
 	assert.deepEqual(notices[1]!.slice(0, 1), ["wH"], "no workspace: the head tower");
 	assert.equal(await tellCap({ kind: "stale", key: "s-b", text: "x", workspace: "w2" }, { ...o, towers: () => undefined }, 9), false, "no tower service and no standing main: nobody took it");
+});
+
+test("a quota pause and its resume go to the standing main and the device's holding main, never to a tower: it needs nothing of the tower until it resumes (docs/specs/2026-12-02-tower-direct.md, 3.4)", async () => {
+	const notices: string[] = [], told: [string, string][] = [];
+	const run: HerdrRun = async () => JSON.stringify({ result: { workspaces: [{ workspace_id: "w1", label: "one" }] } });
+	const towers = { status: () => [{ workspace: "w1" }], head: { status: () => ({ workspace: "wH" }) }, runs: { notice: (_ws: string, text: string) => (notices.push(text), true) } } as never;
+	const on = mkdtempSync(join(tmpdir(), "psb-capops-"));
+	const o = { run, towers: () => towers, stateDir: on, tellSession: async (session: string, text: string) => (told.push([session, text]), "delivered") };
+	assert.equal(await tellCap({ kind: "quota", key: "s-a", text: "capacity quota · main \"api\"", subject: "s-a", workspace: "w1", standing: "s-st" }, o, 7), true);
+	assert.equal(await tellCap({ kind: "resumed", key: "s-a", text: "capacity quota resumed · main \"api\"", subject: "s-a", workspace: "w1", standing: "s-st" }, o, 8), true);
+	assert.equal(await tellCap({ kind: "quota", key: "t:d1:e1", text: "capacity quota · main \"box\"", main: "s-hold", mainText: "q" }, o, 9), true);
+	assert.deepEqual(notices, [], "no tower copy");
+	assert.deepEqual(told.map(([s]) => s), ["s-st", "s-st", "s-hold"]);
+	assert.equal(await tellCap({ kind: "quota", key: "s-b", text: "capacity quota · main \"web\"", subject: "s-b", workspace: "w1" }, o, 10), true, "nobody else reads it: nothing to tell, so it is not tried again each minute");
+	assert.deepEqual(notices, []);
 });
 
 test("an under or stale event also goes to its main's own session, once when that main is the standing main told", async () => {

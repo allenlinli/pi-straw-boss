@@ -13,7 +13,7 @@ import type { Slot } from "./record.ts";
 import { type LockDeps, takeLock, type Taken } from "./trainlock.ts";
 import { baseId, hashOf } from "./towerseen.ts";
 import { readExpects } from "./towerrunstore.ts";
-import { readLedger, type ServiceRecord } from "./towerstore.ts";
+import { readLedger, readQueue, type ServiceRecord } from "./towerstore.ts";
 import { routeNotice } from "./topicroute.ts";
 import { raisedWait } from "./allywait.ts";
 import { type DirectCall, directLine, directSlip, directWait, isSlipCall, type SlipDeps, type WaitDeps } from "./towerdirect.ts";
@@ -221,6 +221,8 @@ export function createGate(d: GateDeps) {
 		d.log("tower-gate-route", { workspace: ws, from: from.id });
 		return true;
 	};
+	/** A wait of this sender on this device that fell back to the tower and is still in the queue (RV-F001): its withdrawal goes to the run too, so the run does not forward a wait the main withdrew. */
+	const waitQueued = (ws: string, sender: string, short: string | undefined) => readQueue(d.slot, ws).some((e) => e.kind === "intercom" && e.from?.id === sender && ((f) => f?.kind === "call_tower" && f["waits-on"] === short && f["waits-cancel"] !== "yes")(fieldsOf(e.text)));
 	return {
 		/**
 		 * False when the intake queues the message as before; else the gate's work on it, which ends once the call is recorded and queued or seen, true when the intake receipts it then: a retry of a call in flight
@@ -255,7 +257,7 @@ export function createGate(d: GateDeps) {
 				inflight.set(key, { hash, job });
 				return job;
 			}
-			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id), fork: (id) => readFork(forksDir(d.slot.stateDir), id) }, head?.["waits-cancel"] === "yes" && direct());
+			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id), fork: (id) => readFork(forksDir(d.slot.stateDir), id) }, head?.["waits-cancel"] === "yes" && direct() && !waitQueued(ws, from.id, head["waits-on"]));
 			if (!sort.book) return false;
 			const job = settle(i, from, message, sort, hash).then((ok) => (sort.book === "milestone" && sort.quiet && ok && directLine(call(), "cancel", "delivered", "recorded"), ok)).finally(() => inflight.delete(key));
 			inflight.set(key, { hash, job });

@@ -3,6 +3,10 @@ import { test } from "node:test";
 import { CAR_ROWS_EVENT, type CarRowV1, carRows, carsText, duration, factLine } from "../src/carline.ts";
 import { REMIND_MS, registerCarRows, UNRECEIVED } from "../src/carrows.ts";
 import { carsReply } from "../src/server/carops.ts";
+import { endedSlip } from "../src/server/trainyard.ts";
+import { carWorld, COORD as SENDER, TRAIN, repo } from "./train-car-rig.ts";
+import { CODE } from "./train-fixtures.ts";
+import { CarBook } from "../src/server/carbook.ts";
 import type { CarFact } from "../src/train/carfacts.ts";
 
 // Car rows in a session (docs/specs/2026-11-28-car-rows.md): the facts the server answers `cars-rows` with, worded in the session's language ("ladder", boss 2026-11-28), placed under the todo that names the car's
@@ -55,7 +59,7 @@ test("a row goes under the open todo that names its ticket: the one in progress 
 });
 
 type Handler = (event: Record<string, unknown>, ctx?: unknown) => unknown;
-function world(answer: () => CarFact[] | undefined = () => []) {
+function world(answer: () => CarFact[] | undefined = () => [], server?: (request: Record<string, unknown>) => Promise<({ ok: boolean } & Record<string, unknown>) | undefined>) {
 	const handlers = new Map<string, Handler[]>(), bus = new Map<string, ((d: unknown) => void)[]>(), sent: { message: Record<string, unknown>; options: unknown }[] = [], asked: Record<string, unknown>[] = [];
 	const queued: typeof sent = [];
 	let clock = NOW, tasks = [todo(1, "MP-5810 料號欄位", "in_progress")], reads = 0, busy = false;
@@ -66,7 +70,7 @@ function world(answer: () => CarFact[] | undefined = () => []) {
 	};
 	const rows = registerCarRows({
 		pi: pi as never, me: () => ME, enabled: () => true, branch: () => (reads++, branch(tasks)), lang: () => "zh-TW", now: () => clock, every: 0, held: new Map(),
-		call: async (request) => (asked.push(request), ((cars) => (cars ? { ok: true, cars } : undefined))(answer())),
+		call: async (request) => (asked.push(request), server ? await server(request) : ((cars) => (cars ? { ok: true, cars, ended: false } : undefined))(answer())),
 	});
 	const fire = (type: string, event: Record<string, unknown>) => (handlers.get(type) ?? []).forEach((h) => h(event, { isIdle: () => !busy }));
 	fire("session_start", {});
@@ -109,6 +113,29 @@ test("a slip sent with call_tower shows as sent until the server holds its car, 
 	held = [fact({ head: SHA_C, tickets: ["MP-5810"], phase: "waiting", stage: undefined })];
 	await w.rows.refresh();
 	assert.deepEqual(w.probe()!.rows.map((r) => r.phase), ["waiting"], "the server holds it: the sent row goes");
+});
+
+for (const state of ["landed", "dropped"] as const) test(`a ${state} car outlives its row: no unreceived reminder, even after two server restarts`, async () => {
+	const car = carWorld({ store: true });
+	try {
+		const { pushed } = repo(car), evidence = `${car.root}/red`;
+		car.freeze(evidence);
+		await car.opened();
+		car.forwarded();
+		const ref = { head: SHA_A, project: "acme" };
+		await car.integ.set({ state: "received", car: ref, fields: { train: "2026-11-06-x", departs: "next" } });
+		car.gone(TRAIN);
+		await car.integ.set({ state, car: ref, fields: state === "landed" ? { carrier: CODE, version: "1", commit: pushed } : { carrier: CODE, evidence, round: 1, reason: "red" } });
+		for (let i = 0; i < 2; i++) { car.cars.book.flush(); car.cars.book = new CarBook(car.deps); await car.cars.book.restored; }
+		car.cars.ended = (session, slip) => endedSlip(car.stateDir, car.cars.book, session, slip);
+		const w = world(undefined, (req) => car.call({ ...req, session: SENDER }));
+		w.shared(w.slip.replace("rest-api-v3", "web").replace(SHA_C, SHA_A));
+		w.shared(w.slip.replace("rest-api-v3", "web"));
+		car.tick(35 * MIN); w.tick(35 * MIN);
+		await w.rows.refresh();
+		assert.deepEqual(w.sent.map((x) => (x.message.details as { head: string }).head), [SHA_C]);
+		assert.deepEqual(w.probe()?.rows.map((r) => r.phase), ["sent"]);
+	} finally { car.done(); }
 });
 
 test("a resent slip passes 15 minutes while the coordinator is busy, then is received before its follow-ups run", async () => {

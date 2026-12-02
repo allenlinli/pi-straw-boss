@@ -107,7 +107,7 @@ export function carFacts(input: FactInput): CarFact[] {
 			const at = ms(end.at);
 			if (at === undefined || now - at > KEEP_ENDED_MS) return;
 			const word = end.state === "landed" ? { ...(typeof end.version === "string" ? { version: end.version.slice(0, 128) } : {}) } : ((r) => (r ? { reason: r } : {}))(firstLine(end.reason));
-			return void out.push({ ...base, phase: end.state as CarPhase, ...(code ? { train: code } : {}), since: at, ...word });
+			return void out.push({ ...base, phase: end.state as CarPhase, ...(typeof end.carrier === "string" ? { train: end.carrier } : code ? { train: code } : {}), since: at, ...word });
 		}
 		const riding = boards.find((b) => b.view.code === code) ?? boards[0];
 		if (riding) {

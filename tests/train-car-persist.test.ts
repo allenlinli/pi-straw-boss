@@ -125,6 +125,28 @@ for (const fate of ["forwarded", "received", "dropped", "returned"] as const) te
 	assert.deepEqual(lines(await w.integ.restart()), [`T-15 ${active ? "aaaa" : "bbbb"} ${COORD}->${INTEG} ${active ? fate : "forwarded"}`]);
 });
 
+for (const state of ["landed", "dropped"] as const) test(`restart never asks for a ${state} car when the byte cap keeps the forward but not its car file`, async () => {
+	const w = world(), saved = forged(w), life = saved.cars[0]!, end = life.file.states[1]!;
+	life.file.states[0]!.train = "2026-11-06-x";
+	life.file.states[1] = { state, at: end.at, by: end.by, carrier: CODE, ...(state === "landed" ? { version: "1", commit: SHA_C } : { round: 1, reason: "red", evidence: "/log" }) };
+	const forward = saved.forwards[0]!;
+	forward.slips.push({ app: "web", head: SHA_A, tickets: ["T-15"] });
+	const capped = savedOf(w.now(), { lives: [life], forwards: [forward], unconfirmed: [], held: [] }, 4096 + 520);
+	assert.equal(capped.cars.length, 0);
+	carStore(w.dir).save(capped);
+	await restart(w);
+	assert.deepEqual(lines(await w.integ.restart()), [`T-16 bbbb ${COORD}->${INTEG} forwarded`]);
+});
+
+test("restart reads an older save with a finished slip forwarded to two integrators; neither should resend it", async () => {
+	const w = world(), saved = forged(w), mixed = saved.forwards[0]!;
+	mixed.to.push(STRANGER);
+	mixed.slips.push({ app: "web", head: SHA_A, tickets: ["T-15"] });
+	carStore(w.dir).save(saved);
+	await restart(w);
+	assert.deepEqual(lines(await main(w, STRANGER, 555).restart()), [`T-16 bbbb ${COORD}->${STRANGER} forwarded`]);
+});
+
 test("restart: only a strictly later forward with the same sender, recipient, app, branch and ticket set supersedes a slip", async () => {
 	const w = world(), at = w.now(), store = carStore(w.dir);
 	const slip = { tickets: ["X", "Y"], app: "web", head: SHA_A, branch: "fix/xy" };

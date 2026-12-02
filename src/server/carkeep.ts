@@ -57,13 +57,29 @@ const forwardKey = (f: SavedForward) => `${f.fwd}\0${f.from}\0${f.to.join(",")}\
 /** What one record adds to the copy: its JSON inside the copy's sealed string, which folds it once more. */
 const sizeOf = (x: unknown) => Buffer.byteLength(JSON.stringify(JSON.stringify(x))) + 2;
 
+// An ended life suppresses its own forwards whichever integrator got them. A later forward may start a new life after a drop, never after landing.
+function finishedSlips() {
+	const through = new Map<string, number>(), key = (from: string, app: string, head: string) => `${from}\0${app}\0${head}`;
+	return {
+		note(file: CarFile, end = endOf(file)) {
+			if (end?.state !== "landed" && end?.state !== "dropped") return;
+			const k = key(file.coordinator, file.app, file.car.head);
+			through.set(k, Math.max(through.get(k) ?? -Infinity, end.state === "landed" ? Infinity : Date.parse(end.at)));
+		},
+		filter: (f: SavedForward): SavedForward => ({ ...f, slips: f.slips.filter((s) => f.at > (through.get(key(f.from, s.app, s.head)) ?? -Infinity)) }),
+	};
+}
+
 export interface Keep { forwards: readonly AnyForward[]; lives: readonly Life[]; unconfirmed: readonly Unconfirmed[]; held: readonly SavedForward[] }
 /** The saved copy of what the book keeps (see the header), under `maxBytes`: the cars newest first, then the forwards newest first, while they fit. The book's own cars and forwards, and what a start took back and still holds, are kept alike. */
 export function savedOf(now: number, k: Keep, maxBytes = Infinity): SavedBook {
 	const newest = <T>(list: readonly T[], at: (x: T) => string | number) => [...list].sort((a, b) => ageOf(at(a), now) - ageOf(at(b), now));
 	// History a start took back whose end it cut (a `landed` or `dropped`) is not saved again: a later start would take it for a car that has not ended (F013).
 	const cars = [...k.lives.filter((l) => liveLife(l.file, now)), ...k.unconfirmed.filter((l) => liveLife(l.file, now, l.endedAt) && !(l.endedAt && !endOf(l.file)))].map((l) => ({ life: savedLife(l), at: l.file.states.at(-1)?.at ?? "" }));
-	const loose = [...k.forwards, ...k.held].filter((f) => liveForward(f, now)).map((f) => savedForward(f)).filter((f) => f.slips.length);
+	// Do not save a finished car's slip as an orphan when its larger car file cannot fit. Keep other slips of that forward.
+	const finished = finishedSlips();
+	for (const { file } of k.lives) finished.note(file);
+	const loose = [...k.forwards, ...k.held].filter((f) => liveForward(f, now)).map(savedForward).map(finished.filter).filter((f) => f.slips.length);
 	let room = maxBytes - ENVELOPE;
 	const keptCars = new Set<SavedLife>(), keptForwards = new Map<string, SavedForward>();
 	const take = (size: number) => (size <= room ? ((room -= size), true) : false);
@@ -95,7 +111,7 @@ function forwardFrom(x: unknown, now: number): SavedForward | string {
 }
 
 /** A saved life as history: its states cut before a `dropped` or `landed` (F003), its notices pending (F002); or why it is not taken. */
-function lifeFrom(x: unknown, now: number): { life: Unconfirmed; noticeWrong?: string } | string {
+function lifeFrom(x: unknown, now: number): { life: Unconfirmed; end?: ReturnType<typeof endOf>; noticeWrong?: string } | string {
 	if (!isObject(x) || !isName(x.project) || typeof x.key !== "string") return "it is no car of the book";
 	const bad = validateCarFile(x.file);
 	if (bad.length) return bad.slice(0, 3).join("; ");
@@ -117,7 +133,7 @@ function lifeFrom(x: unknown, now: number): { life: Unconfirmed; noticeWrong?: s
 	}
 	if (cut >= 0) file.states = file.states.slice(0, cut);
 	if (!file.states.length) return "it holds no state before its dropped or landed, which a start does not take back";
-	return { life: { project, key: x.key, file, ...(notice ? { notice } : {}), ...(end ? { endedAt: end.at } : {}) }, ...(noticeWrong ? { noticeWrong } : {}) };
+	return { end, life: { project, key: x.key, file, ...(notice ? { notice } : {}), ...(end ? { endedAt: end.at } : {}) }, ...(noticeWrong ? { noticeWrong } : {}) };
 }
 
 /** What a start takes back of the saved copy (see the header); or why the copy is refused whole. */
@@ -125,7 +141,7 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 	if (!isObject(saved) || saved.v !== 3 || !Array.isArray(saved.forwards) || !Array.isArray(saved.cars)) return { refused: "its content is not a car book of this version" };
 	const dropped: Dropped[] = [], lives: Unconfirmed[] = [], keys = new Set<string>();
 	// The cars of each head and integrator (the session that set its first state): a slip forwarded to an integrator that holds a car of it is not held again.
-	const cars = new Set<string>(), received = new Map<string, Set<string>>();
+	const cars = new Set<string>(), received = new Map<string, Set<string>>(), finished = finishedSlips();
 	// Compare forward times, not receipt times: a slow receipt need not belong to a later forward.
 	const carKey = (s: SavedSlip, from: string) => JSON.stringify([from, s.app, s.branch, [...new Set(s.tickets)].sort()]);
 	for (const [i, x] of saved.cars.entries()) {
@@ -137,6 +153,7 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 		keys.add(key);
 		if (noticeWrong) dropped.push({ what: `the notice record of ${label}`, why: noticeWrong });
 		if (!liveLife(life.file, now, life.endedAt)) continue;
+		finished.note(life.file, got.end);
 		lives.push(life);
 		const to = life.file.states[0]!.by.session;
 		const route = `${life.file.car.head}\0${to}`;
@@ -152,8 +169,9 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 	const held: SavedForward[] = [], seen = new Set<string>();
 	let omitted = 0;
 	for (const [i, x] of saved.forwards.entries()) {
-		const f = forwardFrom(x, now);
-		if (typeof f === "string") { dropped.push({ what: `forward ${i + 1} (${isObject(x) ? String(x.fwd).slice(0, 16) : "?"})`, why: f }); continue; }
+		const raw = forwardFrom(x, now);
+		if (typeof raw === "string") { dropped.push({ what: `forward ${i + 1} (${isObject(x) ? String(x.fwd).slice(0, 16) : "?"})`, why: raw }); continue; }
+		const f = finished.filter(raw);
 		if (!liveForward(f, now)) continue;
 		forwards.push(f);
 		for (const slip of f.slips) {

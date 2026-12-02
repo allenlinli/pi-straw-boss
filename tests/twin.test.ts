@@ -14,6 +14,13 @@ test('both manuals and references explain the risk contract',()=>{
 });
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 
+test("the integrator and both languages document the optional carrier of landed and dropped cars", () => {
+	for (const file of ["prompts/integrator.md", "docs/how-it-works.md", "docs/how-it-works.zh-TW.md", ...["", "zh-tw/"].map((lang) => `site/src/content/docs/${lang}reference/commands.md`)]) {
+		const lines = readFileSync(join(REPO, file), "utf8").split("\n");
+		assert.ok(lines.some((line) => ["carrier", "dropped", "landed"].every((key) => line.includes(`\`${key}\``))), file);
+	}
+});
+
 test("the zh-TW twin matches docs/how-it-works.md line for line, in its headings, and in bold the pages can show", () => {
 	assert.deepEqual(twinProblems(REPO), []);
 });

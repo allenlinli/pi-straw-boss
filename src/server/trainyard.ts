@@ -64,6 +64,22 @@ const listDirs = (path: string): { names: string[]; failed?: string } => {
 	}
 };
 
+/** One overdue slip, for the coordinator's reminder only: display rows expire after 30 minutes. Never make a journal entry a car-book fact. */
+export function endedSlip(stateDir: string, book: YardDeps["book"], session: string, slip: unknown): boolean | null {
+	if (!isObject(slip) || !isName(slip.app) || typeof slip.head !== "string" || !SHA_RE.test(slip.head)) return null;
+	const projects = listDirs(trainboardDir(stateDir)), budget = { left: READ_BUDGET_BYTES };
+	let unknown = !!projects.failed || projects.names.length > MAX_PROJECTS;
+	for (const project of projects.names.slice(0, MAX_PROJECTS)) {
+		let file: CarView["file"] | undefined = book?.viewOf(project, slip.app, slip.head)?.file;
+		if (!file && carsFolderOk(stateDir, project)) {
+			const r = readCar(stateDir, project, carFileName(slip.app, slip.head), budget);
+			if (r.ok) file = r.file; else if (!r.gone) unknown = true;
+		}
+		if (file?.coordinator === session && file.app === slip.app && file.car.head === slip.head && file.states.some((s) => s.state === "landed" || s.state === "dropped")) return true;
+	}
+	return unknown ? null : false;
+}
+
 /** The boss's words in the train's own copies of the evidence (`car-<n>.json`, §5.3), by car head and kind: regular files under 32 KB, at most 32 of them, shaped as an evidence file. Anything else adds nothing. */
 function nodsOf(folder: string, clean: (value: string, max: number) => string, budget: ReadBudget): Map<string, Map<string, string>> {
 	const out = new Map<string, Map<string, string>>();

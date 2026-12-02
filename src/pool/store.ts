@@ -124,6 +124,11 @@ export function returnItem(stateDir: string, key: string, id: string, o: { n: nu
 		return { ...rest, task: backTask(it, o.copy), state: o.drop ? "dropped" : "open", ...(o.due ? { due: o.due.due, returns: o.due.returns, ...(o.due.held ? { held: { at: o.now } } : {}) } : {}), last: { at: o.now, outcome: o.drop ? "dropped" : "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: o.drop ? "dropped" : "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
 	});
 }
+/** An item and its claim files gone at once: a `pool run` the device had no room for (review F002). */
+export function removeItem(stateDir: string, key: string, id: string): void {
+	withItemLock(stateDir, key, id, () => rmSync(itemFile(stateDir, key, id), { force: true }));
+	try { for (const f of readdirSync(movesDir(stateDir, key))) if (f.startsWith(`${id}-`)) rmSync(join(movesDir(stateDir, key), f), { force: true }); } catch { /* no moves */ }
+}
 /** Every pool's `done` and `dropped` items past 7 days go, with their claim files. */
 export function purgeItems(stateDir: string, now: number): void {
 	for (const { key } of readPools(stateDir)) for (const it of readItems(stateDir, key)) {

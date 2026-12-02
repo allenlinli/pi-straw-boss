@@ -52,3 +52,24 @@ test("a claim's reservation is taken over by the launch of its task: no second r
 	assert.match(claimReservation({ ...device, room: () => ({ points: 4, at: Date.now() - 1000, mains: [] }) }, 1, "t_cccccccccc")!, /capacity points/);
 });
 // A main that handed over writes a capacity file with no open work (G4): tests/carry.test.ts, "a main that handed over counts no work".
+
+test("F002: a claimed item's own launch is not counted twice: budget 2, a 2-point claim, the row from joinCaps", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-cap-pool-f2-")), store = createReservations(dir, () => Date.now());
+	const claimed = item({ state: "claimed", claim: { n: 1, by: "m1", at: NOW, uid: "t_bbbbbbbbbb" } });
+	let row = joinCaps({ mains: [main("m1")], caps: [cap("m1")], budget: 2, load1: 0, cores: 8, unattended: true, now: Date.now() - 2000, pool: [] });
+	const device = { room: () => row, store, session: () => "m1", budget: () => 2, attended: () => false };
+	assert.equal(claimReservation(device, 2, "t_bbbbbbbbbb"), undefined, "the claim fits");
+	row = joinCaps({ mains: [main("m1")], caps: [cap("m1")], budget: 2, load1: 0, cores: 8, unattended: true, now: Date.now() - 1000, pool: [claimed] });
+	assert.equal(row.points, 2, "the row counts the claim");
+	assert.equal(createWorkerCap(device).admit("c1", { agent: "worker", name: "w1", item: "t_bbbbbbbbbb" }), undefined, "its own launch fits: the claim's points are the launch's");
+	assert.ok(createWorkerCap(device).admit("c2", { agent: "worker", name: "w2", item: "t_cccccccccc" }), "another launch does not: the claim still holds its points");
+});
+
+test("F002: a launch that names its todo as <session8>#<id> takes over the claim's reservation too", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-cap-pool-f2b-")), store = createReservations(dir, () => Date.now());
+	const device = { room: () => ({ points: 0, at: Date.now() - 1000, mains: [{ session: "m1", workers: [] }] }), store, session: () => "m1", budget: () => 4, attended: () => false };
+	assert.equal(claimReservation(device, 2, "t_dddddddddd"), undefined);
+	const branch = () => [{ type: "custom", customType: "todo/v1", data: { v: 1, nextId: 8, tasks: [{ id: 7, uid: "t_dddddddddd", subject: "w", status: "pending" }] } }];
+	assert.equal(createWorkerCap(device).admit("c1", { agent: "worker", name: "w1", item: "m1aaaaaa#7" }, branch), undefined);
+	assert.equal(store.live(-Infinity, () => false).filter((r) => r.worker.startsWith("pool:")).length, 0, "the claim's reservation went to the launch");
+});

@@ -19,7 +19,7 @@ function runningWorkers(): string[] | undefined {
 }
 
 /** The device's capacity as the sb server last wrote it (capacity.ts `readDevice`): points in use, when the row was sampled, and the mains it sampled with their running workers. */
-export interface Room { points: number; at?: number; mains?: readonly { session: string; workers?: readonly string[] }[] }
+export interface Room { points: number; at?: number; mains?: readonly { session: string; workers?: readonly string[] }[]; /** The pool claims the row counts in use (review F002). */ pool?: { claims?: readonly { uid: string; by: string; points: number }[] } }
 /** What the cap reads of the device: its fresh row, the reservations every main of it shares (capres.ts), this main's session id, the budget now, and whether a person is at it. */
 export interface DeviceSide { room(): Room | undefined; store: Reservations; session(): string | undefined; budget(): number | undefined; attended(): boolean }
 
@@ -32,7 +32,7 @@ export const deviceRoom = (stateDir: string, me: () => string | undefined, atten
 	return { room: () => readDevice(dir, Date.now()), store: createReservations(dir, Date.now), session: me, budget: () => readBudget(stateDir), attended };
 };
 /** The row shows a launch: it lists the main's session with a running worker of the launch's (folded) name. */
-const shows = (r: Room, h: Holder) => (h.self ? h.session !== "" && (r.mains ?? []).some((m) => m.session === h.session) : h.worker !== "" && (r.mains?.find((m) => m.session === h.session)?.workers ?? []).some((w) => nameKey(w) === h.worker));
+const shows = (r: Room, h: Holder) => (h.worker.startsWith("pool:") ? (r.pool?.claims ?? []).some((c) => `pool:${c.uid}` === h.worker) : h.self ? h.session !== "" && (r.mains ?? []).some((m) => m.session === h.session) : h.worker !== "" && (r.mains?.find((m) => m.session === h.session)?.workers ?? []).some((w) => nameKey(w) === h.worker));
 const sum = (xs: readonly number[]) => xs.reduce((n, x) => n + x, 0);
 const pts = (n: number) => Math.round(n * 100) / 100;
 
@@ -40,11 +40,13 @@ const pts = (n: number) => Math.round(n * 100) / 100;
  * The admission both a main's `subagent` call and the box's worker door (server/workerally.ts) run: a reservation of `need` for `who` is written first, then the row and the other reservations are read, and it stays when
  * all of it fits `budget`. `own`: the workers of a main no row lists yet, weighed by `weigh`, which its registry counts in place of its own launched reservations. Throws when the reservation cannot be written.
  */
-export function admitPoints(device: Pick<DeviceSide, "room" | "store">, budget: number, need: number, who: Holder, own?: { workers: string[]; weigh(name: string): number }): { id: string } | { refusal: string; used: number; held: number } {
+export function admitPoints(device: Pick<DeviceSide, "room" | "store">, budget: number, need: number, who: Holder, own?: { workers: string[]; weigh(name: string): number }, item?: string): { id: string } | { refusal: string; used: number; held: number } {
 	const id = device.store.add(need, who);
 	try {
 		const r = device.room(); // read after the reservation is published
-		const used = (r?.points ?? 0) + sum((own?.workers ?? []).map((w) => own!.weigh(w)));
+		// The launch of a claimed pool task takes over the points the row counts for that claim (review F002).
+		const credit = item ? (r?.pool?.claims ?? []).filter((c) => c.uid === item && c.by === who.session).reduce((n, c) => n + c.points, 0) : 0;
+		const used = Math.max(0, (r?.points ?? 0) - credit) + sum((own?.workers ?? []).map((w) => own!.weigh(w)));
 		const held = sum(device.store.live(r?.at ?? -Infinity, (h) => r !== undefined && shows(r, h)).filter((x) => x.id !== id && !(own && !who.self && x.session === who.session && x.launched)).map((x) => x.points));
 		if (used + held + need <= budget) return { id };
 		device.store.drop(id);
@@ -74,6 +76,15 @@ export function createWorkerCap(device?: DeviceSide) {
 		const mine = (todosOf(snapshotOf(list)) ?? []).filter((t) => t.status !== "completed" && t.owner !== undefined && nameKey(t.owner) === nameKey(name));
 		return (mine.find((t) => t.status === "in_progress") ?? mine[0])?.points ?? DEFAULT_POINTS;
 	};
+	/** A launch's `item` as a todo uid: a uid as it is, a `<session8>#<id>` ref through the main's own list (review F002). */
+	const uidOf = (item: unknown, branch?: () => readonly unknown[]): string | undefined => {
+		if (typeof item !== "string") return undefined;
+		const ref = /#(\d+)$/.exec(item);
+		if (!ref) return item;
+		let list: readonly unknown[] = [];
+		try { list = branch?.() ?? []; } catch { /* no list */ }
+		return (todosOf(snapshotOf(list)) ?? []).find((t) => t.id === Number(ref[1]))?.uid;
+	};
 	return {
 		/** pi's `tool_call` for `subagent`: on an unattended device with a budget, a refusal when `input.agent` is a worker the device's points leave no room for. `branch`: the main's session entries, for the todo's weight. */
 		admit(toolCallId: string, input: unknown, branch?: () => readonly unknown[]): { block: true; reason: string } | undefined {
@@ -81,13 +92,13 @@ export function createWorkerCap(device?: DeviceSide) {
 			if (typeof agent !== "string" || dutyOfAgent(agent) !== "worker" || !device || device.attended()) return undefined;
 			const budget = device.budget();
 			if (budget === undefined) return undefined;
-			const me = device.session() ?? "", need = weight(name, branch), item = (input as { item?: unknown }).item;
+			const me = device.session() ?? "", need = weight(name, branch), item = uidOf((input as { item?: unknown }).item, branch);
 			// A launch of a pool claim's task takes over the claim's reservation: the claim's goes, the launch's is written in its place, so the points are held once.
 			if (typeof item === "string") for (const r of device.store.live(-Infinity, () => false)) if (r.session === me && r.worker === `pool:${item}`) device.store.drop(r.id);
 			let got: ReturnType<typeof admitPoints>;
 			try {
 				const listed = device.room()?.mains?.some((m) => m.session === me), own = listed ? undefined : runningWorkers(); // no row counts this main's workers: its registry does
-				got = admitPoints(device, budget, need, { session: me, worker: typeof name === "string" ? nameKey(name) : "" }, own ? { workers: own, weigh: (w) => weight(w, branch) } : undefined);
+				got = admitPoints(device, budget, need, { session: me, worker: typeof name === "string" ? nameKey(name) : "" }, own ? { workers: own, weigh: (w) => weight(w, branch) } : undefined, typeof item === "string" ? item : undefined);
 			} catch (error) {
 				return { block: true, reason: `sb: the device's capacity reservation could not be written (${(error as Error).message}): no worker starts until it can.` };
 			}

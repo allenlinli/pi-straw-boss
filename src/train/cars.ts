@@ -17,18 +17,19 @@ const text = (value: unknown, max: number): value is string => typeof value === 
 const isTerminal = (state: string): state is TerminalState => (TERMINAL_STATES as readonly string[]).includes(state);
 
 /** What each state carries, and how each field is read. */
-const FIELDS: Record<CarState, { name: string; ok: (v: unknown) => boolean; help: string }[]> = {
+const carrier = { name: "carrier", optional: true, ok: isCode, help: "must be YYYY-MM-DD-<letters>" };
+const FIELDS: Record<CarState, { name: string; optional?: boolean; ok: (v: unknown) => boolean; help: string }[]> = {
 	received: [
 		{ name: "train", ok: isCode, help: "must be YYYY-MM-DD-<letters>" },
 		{ name: "departs", ok: (v) => text(v, 300), help: "must be the departure conditions in words, at most 300 characters" },
 	],
 	returned: [{ name: "reason", ok: (v) => text(v, MAX_REASON), help: `must be 1 to ${MAX_REASON} characters` }],
-	dropped: [
+	dropped: [carrier,
 		{ name: "round", ok: (v) => typeof v === "number" && Number.isInteger(v) && v >= 1, help: "must be a whole number from 1" },
 		{ name: "reason", ok: (v) => text(v, MAX_REASON), help: `must be 1 to ${MAX_REASON} characters` },
 		{ name: "evidence", ok: (v) => text(v, 1024), help: "must be a path of 1 to 1024 characters" },
 	],
-	landed: [
+	landed: [carrier,
 		{ name: "version", ok: (v) => text(v, 128), help: "must be a non-empty string" },
 		{ name: "commit", ok: (v) => SHA_RE.test(String(v)), help: "must be 40 hex" },
 	],
@@ -38,7 +39,8 @@ const FIELDS: Record<CarState, { name: string; ok: (v: unknown) => boolean; help
 export function validateStateFields(state: CarState, fields: Record<string, unknown>): string[] {
 	if (!(CAR_STATES as readonly string[]).includes(state)) return [`sb: state "${String(state)}" is not one of ${CAR_STATES.join(", ")}`];
 	const spec = FIELDS[state], out: string[] = [];
-	for (const { name, ok, help } of spec) {
+	for (const { name, optional, ok, help } of spec) {
+		if (optional && !present(fields[name])) continue;
 		if (!present(fields[name]) || fields[name] === "") out.push(`sb: ${state} needs ${name}`);
 		else if (!ok(fields[name])) out.push(`sb: ${state}.${name} ${help}`);
 	}
@@ -144,7 +146,7 @@ export function noticeText(state: CarState, c: NoticeContext): string {
 
 /** The line sent for one state entry of a car file: the received state of the same car names the train. Throws as `noticeText` does when a field is missing. */
 export function stateLine(file: CarFile, entry: StateEntry): string {
-	const received = file.states.find((s) => s.state === "received"), f = entry as Record<string, unknown>, train = received?.train ?? f.train;
+	const received = file.states.find((s) => s.state === "received"), f = entry as Record<string, unknown>, train = f.carrier ?? received?.train ?? f.train;
 	return noticeText(entry.state, {
 		ticket: file.car.tickets[0] ?? "?", head: file.car.head,
 		...(typeof train === "string" ? { train } : {}),

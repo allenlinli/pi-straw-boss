@@ -706,6 +706,7 @@ export class CarBook {
 		} else {
 			// A train's claim, limited to its own train: the car is one of the manifest the server was handed at the open, and the integrator received it.
 			const record = this.trainOf(project, train!.code)!;
+			if (fields.carrier !== undefined && fields.carrier !== record.code) throw refusal(`sb: this train sets only its own cars: carrier must be ${record.code}`);
 			if (!record.heads.includes(head)) throw refusal(`sb: car with head ${head.slice(0, 12)} is not in the manifest of train ${train!.code}: the server read the cars of the manifest at the open, and a train sets only those`);
 			const life = this.lifeFor(project, head, train!.code);
 			held = life?.[1];
@@ -716,8 +717,12 @@ export class CarBook {
 			const receipt = file.states.find((s) => s.state === "received");
 			if (!receipt) throw refusal(`sb: car ${label} was never received, so it is on no train`);
 			// The manifest is the tower's text, so it alone gives no right: the integrator this train was opened for must have received the car for this train.
-			if (receipt.train !== train!.code) throw refusal(`sb: car ${label} was not received for train ${train!.code} (the integrator received it for ${String(receipt.train).slice(0, 40)}), so this train does not set it`);
+			if (receipt.train !== train!.code && fields.carrier === undefined) throw refusal(`sb: car ${label} was not received for train ${train!.code} (the integrator received it for ${String(receipt.train).slice(0, 40)}), so this train does not set it`);
 			if (receipt.by.session !== record.integrator) throw refusal(`sb: car ${label} was not received by this train's integrator, so this train does not set it`);
+			if (receipt.train !== train!.code) {
+				const booked = this.trainOf(project, String(receipt.train)), live = booked && await this.trainLive(booked);
+				if (live) throw refusal(live);
+			}
 			if (state === "dropped" && (!isAbsolute(String(fields.evidence)) || !this.d.exists(String(fields.evidence)))) throw refusal(`sb: dropped.evidence ${String(fields.evidence).slice(0, 200)} is not a file that exists (give its absolute path)`);
 			if (state === "landed") await this.landed(project, record, head, String(fields.commit), label, file.app);
 		}
@@ -754,13 +759,16 @@ export class CarBook {
 		const ended = endOf(file);
 		if (ended) throw refusal(`sb: car ${label} is already ${ended.state}`);
 		if (receipt.by.session !== setter.session) throw refusal(`sb: car ${label} was received by ${receipt.by.name}, not this session: the integrator that received a car ends it`);
-		const code = String(receipt.train), record = this.trainOf(project, code);
-		const live = record ? await this.trainLive(record) : undefined;
-		if (live) throw refusal(live);
+		const booked = this.trainOf(project, String(receipt.train)), code = String(fields.carrier ?? receipt.train);
+		const record = fields.carrier === undefined ? booked : this.trainOf(project, code);
+		if (!record && (fields.carrier !== undefined || state === "landed")) throw refusal(`sb: this server holds no open of train ${code} (it was never opened here, or the server started again since); if the car rode another train, give its code in carrier`);
+		if (fields.carrier !== undefined && record) {
+			if (!record.heads.includes(head)) throw refusal(`sb: car ${label}'s head ${head} is not in the manifest of carrier ${code}`);
+			if (record.integrator !== setter.session) throw refusal(`sb: carrier ${code} was opened for another integrator`);
+		}
+		for (const t of new Set([booked, record])) if (t) { const live = await this.trainLive(t); if (live) throw refusal(live); }
 		if (state === "dropped" && (!isAbsolute(String(fields.evidence)) || !this.d.exists(String(fields.evidence)))) throw refusal(`sb: dropped.evidence ${String(fields.evidence).slice(0, 200)} is not a file that exists (give its absolute path)`);
-		if (state !== "landed") return;
-		if (!record) throw refusal(`sb: this server holds no open of train ${code.slice(0, 40)} (it was never opened here, or the server started again since), so the base and remote car ${label}'s commit would be checked on are unknown and it cannot be set landed`);
-		await this.landed(project, record, head, String(fields.commit), label, file.app);
+		if (state === "landed" && record) await this.landed(project, record, head, String(fields.commit), label, file.app);
 	}
 
 	/**

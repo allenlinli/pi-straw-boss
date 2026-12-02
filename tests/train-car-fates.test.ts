@@ -103,6 +103,40 @@ test("integrator landed checks the commit on the base's remote branch the open r
 	await refused(trainCar(integratorDeps(fresh), { car: "T-15", state: "dropped", round: 1, reason: "x", evidence: "/e", project: "acme" }, integratorCtx(forwardEntry(COORD))), "sb: car T-15 was never received, so it is on no train");
 });
 
+for (const state of ["landed", "dropped"] as const) test(`the integrator sets ${state} on the carrier that actually took the head`, async () => {
+	const w = world(), { pushed, local } = repo(w), ctx = integratorCtx(forwardEntry(COORD)), deps = integratorDeps(w);
+	const retired = "2026-11-06-x", evidence = join(w.root, "red.log");
+	w.freeze(evidence);
+	w.forwarded();
+	await trainCar(deps, { ...received, train: retired }, ctx);
+	const end = { car: "T-15", state, project: "acme", ...(state === "landed" ? { version: "1.2", commit: pushed } : { round: 1, reason: "red", evidence }) };
+	if (state === "landed") await refused(trainCar(deps, end, ctx), /holds no open of train .*carrier/);
+	await refused(trainCar(deps, { ...end, carrier: CODE }, ctx), `holds no open of train ${CODE}`);
+	await w.opened("develop", [SHA_C]);
+	await refused(trainCar(deps, { ...end, carrier: CODE }, ctx), /head .*not in the manifest/);
+	const carrier = "2026-11-06-r";
+	w.book.noteTrain({ project: "acme", code: carrier, heads: [SHA_A], base: "develop", url: repo(w).url, integrator: INTEG, session: TRAIN, pane: "wA:p2" });
+	await refused(trainCar(deps, { ...end, carrier }, ctx), `train ${carrier} is live`);
+	w.gone(TRAIN);
+	if (state === "landed") await refused(trainCar(deps, { ...end, carrier, commit: local }, ctx), /is not on develop/);
+	const answer = await trainCar(deps, { ...end, carrier }, ctx);
+	assert.match(answer.text, new RegExp(`Car T-15 is ${state}`));
+	assert.deepEqual(w.book.read("acme")[0]!.file.states.map((s) => [s.state, s.carrier ?? s.train]), [["received", retired], [state, carrier]]);
+	if (state === "dropped") assert.match((answer.details as Json).notice as string, /dropped from train 1106r/);
+});
+
+test("the carrier train sets its own manifested car with explicit carrier, not a different train's", async () => {
+	const w = world(), { pushed } = repo(w);
+	await w.opened(); w.forwarded();
+	await trainCar(integratorDeps(w), { ...received, train: "2026-11-06-x" }, integratorCtx(forwardEntry(COORD)));
+	const params = { car: "T-15", state: "landed", version: "1", commit: pushed } as const;
+	const r = rig({ manifest: `${MANIFEST_HEADER}  base: develop\n${slipBlock({ head: SHA_A })}\n` }), deps = trainDeps(w, r);
+	await refused(trainCar(deps, params, r.ctx as never), /not received for train/);
+	await refused(trainCar(deps, { ...params, carrier: "2026-11-06-u" }, r.ctx as never), /carrier must be/);
+	await trainCar(deps, { ...params, carrier: CODE }, r.ctx as never);
+	assert.equal(w.book.read("acme")[0]?.file.states.at(-1)?.carrier, CODE);
+});
+
 test("a train is live while Herdr lists its pane as that train, though the broker misses its session (a /reload, a broker restart); a pane list that cannot be read refuses; a pane that is gone or no longer that train lets the end through", async () => {
 	const { w, evidence, ctx } = await rode();
 	const dropped = { car: "T-15", state: "dropped", round: 1, reason: "unit red", evidence, project: "acme" } satisfies CarParams;

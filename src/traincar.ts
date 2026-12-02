@@ -144,8 +144,8 @@ export interface CarToolDeps {
 	/** The integrator's wait for the notice of a car it returned at receipt or ended after its train was gone (carwait.ts, #13): no step of a train waits for that notice, so the session does. */
 	returns?: Pick<ReturnWatch, "add">;
 }
-export interface CarParams { car?: string; state: CarState | "restart"; app?: string; head?: string; project?: string; train?: string; departs?: string; reason?: string; round?: number; evidence?: string; version?: string; commit?: string }
-const FIELD_KEYS = ["train", "departs", "reason", "round", "evidence", "version", "commit"] as const;
+export interface CarParams { car?: string; state: CarState | "restart"; app?: string; head?: string; project?: string; train?: string; carrier?: string; departs?: string; reason?: string; round?: number; evidence?: string; version?: string; commit?: string }
+const FIELD_KEYS = ["train", "carrier", "departs", "reason", "round", "evidence", "version", "commit"] as const;
 
 /** The slip blocks of a forwarded message body: a `car: <app> | tickets: …` that follows the tower's own words starts a block of its own line. */
 function slipsOf(body: string) {
@@ -170,7 +170,10 @@ const assembles = (rows: ReturnType<typeof rowsOfSnapshot>["rows"]) => rows.flat
 export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx): Promise<{ text: string; details: unknown }> {
 	const role = deps.role();
 	if (!role) throw new Error("sb: train_car is for a train and for the integrator; this session is neither");
-	if (params.state === "restart") return restartList(await deps.client.restart());
+	if (params.state === "restart") {
+		if (params.carrier !== undefined) throw new Error("sb: restart.carrier is not a field");
+		return restartList(await deps.client.restart());
+	}
 	const state = params.state;
 	if (!(CAR_STATES as readonly string[]).includes(state)) throw new Error(`sb: state "${String(state)}" is not one of ${CAR_STATES.join(", ")}`);
 	if (typeof params.car !== "string" || !params.car.trim()) throw new Error("sb: car is the car's first ticket (the first of the slip's tickets:, not its car:, which names the app)");
@@ -298,6 +301,7 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 				head: Type.Optional(Type.String({ description: "The car's head (the slip's head:, 40 hex), when its ticket is on two cars." })),
 				project: Type.Optional(Type.String({ description: "Integrator only, when no train todo names the project yet." })),
 				train: Type.Optional(Type.String({ description: "received: the train's code, YYYY-MM-DD-<letters>." })),
+				carrier: Type.Optional(Type.String({ description: "landed, dropped: the code of the train that actually carried this head when it differs from the receipt." })),
 				departs: Type.Optional(Type.String({ description: "received: the departure conditions in words." })),
 				reason: Type.Optional(Type.String({ description: "returned, dropped: why, the refusal's word verbatim when sb gave one (at most 600 characters)." })),
 				round: Type.Optional(Type.Number({ description: "dropped: the round the car is dropped from." })),

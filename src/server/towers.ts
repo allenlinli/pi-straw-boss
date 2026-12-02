@@ -225,7 +225,7 @@ export function createTowers(o: TowersOptions): Towers {
 			await lose(l, "closed by the boss");
 			return { workspace, id: l.record.id };
 		},
-		openMain: ({ workspace, request, sender, label, role }) => need(workspace).open!({ request, sender, ...(label ? { label } : {}), ...(role ? { role } : {}) }),
+		openMain: ({ workspace, localRun, request, sender, label, role }) => need(workspace).open!({ request, sender, ...(localRun ? { localRun } : {}), ...(label ? { label } : {}), ...(role ? { role } : {}) }),
 		closeMain: async ({ workspace, query }) => forgetClosed(workspace, await need(workspace).control!.closeMain(query)),
 		unitStop: (stop) => unitStop.handle(stop),
 		mains,

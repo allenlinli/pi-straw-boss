@@ -1,6 +1,9 @@
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import { clean } from "../board.ts";
+import { fieldsOf } from "../header.ts";
+import type { Slot } from "./record.ts";
+import { readQueue } from "./towerstore.ts";
 import type { Pane, Session } from "../herdr.ts";
 import { nameOf, netMembers } from "../reach.ts";
 import { entryName, holdsTopic, readTopics, type Topic, topicCovers, topicLine, topicsDir } from "../topic.ts";
@@ -15,6 +18,15 @@ export function routeCovered(topic: Pick<Topic, "repos">, route: string): boolea
 	if (isAbsolute(path)) return topicCovers(topic, path);
 	const want = route.trim().toLowerCase();
 	return topic.repos.some((e) => ((n) => n === want || want.startsWith(`${n}/`))(entryName(e).toLowerCase()));
+}
+
+/** A pending event for a route this run is handling. Offered is not taken; parked, stale and other runs' events do not count. Identify the route by its original header, including calls queued by older servers. */
+export function pendingRouteEvent(slot: Slot, workspace: string, run: string, sender: string): boolean {
+	const events = readQueue(slot, workspace).filter(e => e.kind === "intercom" && e.from?.id === sender && !e.drop && (!e.taken || e.taken.run === run));
+	return events.some(e => !e.taken) && events.some(e => {
+		const header = fieldsOf(e.text);
+		return header?.kind === "call_tower" && header.why === "route";
+	});
 }
 
 export interface RouteInput { stateDir: string; net: { sessions: Session[]; ps: Pane[] }; workspace: string; from: { id: string; name?: string }; route: string }

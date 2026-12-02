@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { wireId, writeEntry } from "../src/board.ts";
+import { wireId } from "../src/board.ts";
 import { capDir, type DeviceCap, writeDevice as writeDeviceRow } from "../src/capacity.ts";
 import type { LinkConfig } from "../src/link/config.ts";
 import { LinkHolder } from "../src/link/holder.ts";
@@ -14,6 +14,7 @@ import { FakeRelay } from "./link/fake-relay.ts";
 import { until } from "./link/fakes.ts";
 import { alice, bob, carol, clientFor, netOf, rosterOf, TEAM_HEX, writeDevice, writeTeam } from "./link/holder-world.ts";
 import { TEAM } from "./link/scenario.ts";
+import { writeNamedLine as writeLine } from "./lines.ts";
 
 // The capacity row on the wire (docs/specs/2026-11-24-capacity.md): numbers and times only, the paused mains by the ids the board already carries; sent only when every teammate's caps list
 // `board.capacity`; held by the receiver, and read by its capacity watch for a silent device.
@@ -62,7 +63,7 @@ test("the capacity row goes to teammates whose caps list it: numbers only, the p
 	const [a, b] = [rig("a"), rig("b")];
 	mainIn(a, "main-in", a.project, 1);
 	mainIn(a, "main-out", join(root, "elsewhere"), 2);
-	writeEntry(a.boardDir, "main-in", { now: "api work", items: [] }, Date.now());
+	writeLine(a.boardDir, "main-in", { now: "api work", items: [] }, Date.now());
 	writeDeviceRow(capDir(a.boardDir), row(Date.now()));
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => b.holder.boards().ok && (b.holder.boards() as { boards: { capacity?: unknown }[] }).boards.some((x) => x.capacity), 5000, "A's capacity at B");
@@ -79,7 +80,7 @@ test("the capacity row goes to teammates whose caps list it: numbers only, the p
 test("a teammate whose caps do not list board.capacity (an older build) gets the board without it", async () => {
 	const [a, b] = [rig("a", ["bob", "carol"]), rig("b", ["bob", "carol"])]; // carol never says caps
 	mainIn(a, "main-in", a.project, 1);
-	writeEntry(a.boardDir, "main-in", { now: "api work", items: [] }, Date.now());
+	writeLine(a.boardDir, "main-in", { now: "api work", items: [] }, Date.now());
 	writeDeviceRow(capDir(a.boardDir), row(Date.now()));
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => (b.holder.boards() as { boards: unknown[] }).boards?.length === 1, 5000, "A's board at B");
@@ -88,11 +89,11 @@ test("a teammate whose caps do not list board.capacity (an older build) gets the
 	await until(() => capsOf.get(bob.id)?.features.includes("board.capacity") ?? false, 5000, "bob's caps at A");
 	const boardsOfA = () => relay.stored.filter((x) => x.envelope.header.kind === "board" && x.envelope.header.from === alice.id).length;
 	const before = boardsOfA();
-	writeEntry(a.boardDir, "main-in", { now: "api work, later", items: [{ t: "fix", done: false, ticket: "MP-123" }] }, Date.now());
+	writeLine(a.boardDir, "main-in", { now: "api work, later", items: [{ t: "fix", done: false, ticket: "MP-123" }] }, Date.now());
 	await until(() => boardsOfA() > before, 5000, "a board A posts after bob's caps");
 	await until(() => JSON.stringify((b.holder.boards() as { boards: unknown[] }).boards[0]).includes("api work, later"), 5000, "that board at B");
 	const held = (b.holder.boards() as { boards: { capacity?: unknown; entries: { items: unknown[] }[] }[] }).boards[0]!;
-	assert.deepEqual(held.entries[0]!.items, [{ t: "fix", done: false }], "a team with an older decoder still reads the checklist");
+	assert.deepEqual(held.entries[0]!.items, [], "a main's line leaves as its name only, for an older decoder too (todo pool B1)");
 	assert.equal(held.capacity, undefined);
 	assert.equal(b.holder.allySeen()[0]!.timed, false);
 });

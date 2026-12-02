@@ -151,3 +151,15 @@ test("board_set snooze: a main demoted while the server is asked is refused, and
 	await a.fire("turn_end");
 	assert.equal(capOf("a1")?.snoozes, undefined, "a later promotion writes none");
 });
+
+// B1 (docs/specs/2026-12-02-todo-pool.md §8): the board line the auto-fill wrote to the board folder is the capacity file's `line` now; one file per main, one writer.
+test("B1: the main's line (now, items, count, who, plan) is in its capacity file, its age moves only with its text", async () => {
+	const a = await main();
+	a.name = "api work";
+	setTodos(a, [{ id: 1, subject: "schema", status: "completed" }, { id: 2, subject: "writer", status: "in_progress", activeForm: "writing the writer" }]);
+	await a.fire("turn_end");
+	const l = capOf("a1")!.line!;
+	assert.deepEqual([l.now, l.items, l.count, l.who, l.plan?.nodes.map((n) => n.id)], ["api work: writing the writer", [{ t: "writer", done: false }, { t: "schema", done: true }], { done: 1, total: 2 }, "api work", [2]]);
+	a.emit(PAUSE_EVENT, { v: 1, state: "paused", reason: "quota" });
+	assert.equal(capOf("a1")!.line!.at, l.at, "a pause moves the file, not the line's age");
+});

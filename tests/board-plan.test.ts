@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,6 +8,8 @@ import { PLAN } from "../src/boardplan.ts";
 import { deriveBoard } from "../src/boardauto.ts";
 import { seedBoard } from "../src/boardseed.ts";
 import { boardRows } from "../src/boardview.ts";
+import { lineEntries } from "../src/boardline.ts";
+import { writeLine } from "./lines.ts";
 import { capOfTodos } from "../src/capacity.ts";
 import { type Todo, todosOf } from "../src/items.ts";
 
@@ -149,4 +151,22 @@ test("allies get no plan: an auto entry leaves as the name and count only, whate
 	const d = deriveBoard({ name: "MP-1", todos: [todo(1, "secret customer work", "in_progress", { owner: "w" })] })!;
 	const shown = forAllies({ ...d.text, src: "todo", ...(d.count ? { count: d.count } : {}), who: d.who, plan: d.plan } as Parameters<typeof forAllies>[0]);
 	assert.deepEqual(shown, { now: "MP-1 (0/1)", items: [] });
+});
+
+test("B1: the board's rows come from the capacity files, with the board folder absent", () => {
+	const root = dirOf(), dir = join(root, "board");
+	try {
+		const d = deriveBoard({ name: "api", todos: [todo(1, "a", "completed"), todo(2, "b", "in_progress"), todo(3, "c", "pending", { blockedBy: [2] })] })!;
+		writeLine(dir, "s-cap", d.text, NOW, { ...(d.count ? { count: d.count } : {}), who: d.who!, plan: d.plan! });
+		const [entry] = lineEntries(dir, NOW);
+		assert.deepEqual([entry!.session, entry!.now, entry!.count, entry!.who, entry!.plan], ["s-cap", "api: b", { done: 1, total: 3 }, "api", d.plan]);
+		const rows = boardRows(lineEntries(dir, NOW), [{ session: "s-cap", name: "api", workspaceId: "w", workspace: "W", tab: "t", state: "working" }], NOW);
+		assert.deepEqual([rows[0]!.now, rows[0]!.plan, rows[0]!.count], ["api: b", d.plan, { done: 1, total: 3 }]);
+		assert.equal(existsSync(dir), false, "no board folder was made");
+		// A finished list's line is said for 30 minutes, then not at all.
+		const done = deriveBoard({ name: "api", todos: [todo(1, "a", "completed")] })!;
+		writeLine(dir, "s-cap", done.text, NOW, { count: done.count!, who: "api" });
+		assert.equal(lineEntries(dir, NOW + 29 * 60_000).length, 1);
+		assert.equal(lineEntries(dir, NOW + 31 * 60_000).length, 0);
+	} finally { rmSync(root, { recursive: true, force: true }); }
 });

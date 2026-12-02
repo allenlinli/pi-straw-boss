@@ -6,7 +6,6 @@ import { TowerWorld } from "./tower-world.ts";
 import { type Running, until } from "./server-world.ts";
 import { callControl } from "../src/server/socket.ts";
 import { fieldsOf, stamp, type Why } from "../src/header.ts";
-import { writeEntry } from "../src/board.ts";
 import { readBoard } from "../src/boardread.ts";
 import type { Session } from "../src/herdr.ts";
 import type { Pane } from "../src/herdr.ts";
@@ -19,6 +18,7 @@ import { createGate, logbookLockDir, sortCall } from "../src/server/towergate.ts
 import { addText, updateMemory } from "../src/server/towermemory.ts";
 import { addExpect, readExpects, readRun } from "../src/server/towerrunstore.ts";
 import { putLedger, readQueue, type ServiceRecord } from "../src/server/towerstore.ts";
+import { writeLine } from "./lines.ts";
 
 // The quiet tower (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): a milestone is recorded in the logbook and wakes no run unless it answers the tower's request; a heads-up is recorded and
 // wakes a run only when it overlaps another open heads-up or a board of the workspace, else its sender hears "recorded, no clash seen"; blocked wakes as before. A woken run's brief lists what it has not read.
@@ -179,7 +179,7 @@ test("a heads-up that names what another main of the workspace has on its board 
 	const s = await setup();
 	const a = main("main-1", "docs-main", "wA:p1");
 	main("main-2", "web-main", "wA:p2");
-	writeEntry(join(world.stateDir, "board"), "main-2", { now: "MP-5740 UAT on ws01", items: [{ t: "recheck ws01 print", done: false }] }, Date.now());
+	writeLine(join(world.stateDir, "board"), "main-2", { now: "MP-5740 UAT on ws01", items: [{ t: "recheck ws01 print", done: false }] }, Date.now());
 	tower().incoming(a, call(a, "h1", "redeploying ws01 for 15 min", "shared", false));
 	const id = await runOf(1);
 	const got = await drain(s, (await claimed(s, id)).token);
@@ -371,7 +371,7 @@ test("quiet-F004: a host and its endpoints (host:port, a URL) are one name, and 
 	assert.ok(resourcesOf("psql postgres://app@ws01.lan:5432/mp").includes("ws01.lan"));
 	assert.deepEqual(shared(resourcesOf("restarting ws01"), resourcesOf("restoring ws01:5432")), ["ws01"]);
 	const g = gateOf(slotAt()), a = at("main-1", "ops-main", "wB", "wB:p1"), b = at("main-2", "db-main", "wB", "wB:p2");
-	writeEntry(join(world.stateDir, "board"), "main-2", { now: "restoring ws01:5432", items: [] }, Date.now());
+	writeLine(join(world.stateDir, "board"), "main-2", { now: "restoring ws01:5432", items: [] }, Date.now());
 	const it = intake("wA", netOf([a, b], [pane("wB:p1"), pane("wB:p2")]));
 	await g.gate.take(it.i, a, call(a, "h1", "restarting ws01 for 10 min", "shared", false));
 	assert.equal(it.n.queued, 1, "another workspace's main calls this tower: the board of its own workspace is compared");

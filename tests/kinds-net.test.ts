@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { writeEntry } from "../src/board.ts";
 import { liveMains, readBoard } from "../src/boardread.ts";
 import type { Pane, Session } from "../src/herdr.ts";
 import { agentOfSession, scriptReads, subagents, subagentsOfAll } from "../src/netdata.ts";
 import { descendants, INDENT, markKids, netTokens } from "../src/order.ts";
 import { World } from "./fakes.ts";
+import { writeLine } from "./lines.ts";
 
 // docs/specs/2026-11-09-agent-kinds.md §8, Phase 2 "The role read": a child records its role in its session file at its first turn, and the net links a resumed child (new id, a
 // `-resume-` script with no role) by the script that carries its id, then its session file, then the pane that runs that file.
@@ -189,7 +189,7 @@ test("board_read rows carry each main's kind: coordinator, integrator, standing,
 			pane: { pane_id: `p-${id}`, tab_id: tab, workspace_id: "wA", cwd: dir, tokens } as Pane,
 		});
 		const members = [live("coord", "t1", { sb_role: "main", sb_duty: "coordinator" }), live("integ", "t2", { sb_role: "main", sb_duty: "integrator" }), live("watch", "t3", { sb_role: "main", sb_duty: "standing" }), live("old", "t4", { sb_role: "main" }), live("odd", "t5", { sb_role: "main", sb_duty: "wizard" }), live("tr", "t6", { sb_role: "train", sb_duty: "integrator" }), live("kid", "t7", { sb_role: "member", sb_duty: "standing" })];
-		writeEntry(dir, "gone", { now: "left half done", items: [] }, NOW - 5 * 60_000);
+		writeLine(dir, "gone", { now: "left half done", items: [] }, NOW - 5 * 60_000);
 		const net = { sessions: members.map((m) => m.s), ps: members.map((m) => m.pane) };
 		const out = await readBoard({ dir, now: NOW, net, link: { boards: async () => [], remoteScope: () => undefined }, scope: "local" }) as { local: { main: string; kind?: unknown; role?: string; state: string }[] };
 		const rows = Object.fromEntries(out.local.map((r) => [r.main || r.state, r.kind]));

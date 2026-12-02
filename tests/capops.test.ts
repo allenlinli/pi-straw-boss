@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { writeEntry } from "../src/board.ts";
 import { readBudget } from "../src/capacity.ts";
 import type { HerdrRun, Pane, Session } from "../src/herdr.ts";
 import { MAIN_CAP_HINT } from "../src/moments.ts";
 import { armedLoop, mainFacts, tellCap } from "../src/server/capops.ts";
+import { writeLine } from "./lines.ts";
 
 // The server's side of the capacity watch (src/server/capops.ts): `capacity.budget`, the facts of the live mains, and where an event goes.
 
@@ -37,7 +37,7 @@ test("capacity.budget: a number of points over 0 and at most 1000; anything else
 
 test("mainFacts: the live mains and trains with their duty, session file time and board entry time; towers and members are none", () => {
 	const d = tmp(), board = join(d, "board");
-	writeEntry(board, "m1", { now: "x", items: [] }, 1000);
+	writeLine(board, "m1", { now: "x", items: [] }, 1000);
 	const s = (id: string, p: string): Session => ({ id, name: `${id}-name`, status: "idle", herdrLocation: { status: "current", paneId: p, workspace: { id: "wA", label: "Alpha" }, tab: { id: `t-${id}`, label: "t" } } } as Session);
 	const pane = (id: string, role: string, more: Partial<Pane> = {}): Pane => ({ pane_id: id, tab_id: "t", workspace_id: "wA", agent: "pi", agent_status: "idle", tokens: { sb_role: role }, ...more });
 	const facts = mainFacts([s("m1", "p1"), s("st", "p2"), s("tr", "p3"), s("tw", "p4"), s("mb", "p5")], [pane("p1", "main", { agent_session: { value: "/s/m1.jsonl" } as never, agent_status: "working" }), pane("p2", "main", { tokens: { sb_role: "main", sb_duty: "standing" } }), pane("p3", "train"), pane("p4", "tower"), pane("p5", "member")], board, 5000, (file) => (file === "/s/m1.jsonl" ? 4000 : undefined), (id, pane) => pane === "p1" || id === "st");

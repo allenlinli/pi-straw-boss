@@ -1,7 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 import { availableParallelism, homedir, loadavg } from "node:os";
 import { join } from "node:path";
-import { readEntries, safeSession } from "../board.ts";
+import { safeSession } from "../board.ts";
+import { lineEntries } from "../boardline.ts";
 import { capDir, type MainFacts, readBudget, readStale } from "../capacity.ts";
 import type { WatchFact } from "../snooze.ts";
 import { type HerdrRun, panes as herdrPanes, type Session, workspaces as herdrWorkspaces } from "../herdr.ts";
@@ -32,7 +33,7 @@ export function armedLoop(dir: string, session: string, now: number): boolean {
 
 /** The live mains and trains of one reading, with every running subagent of each main's pane (no dashboard limit), when its session file last moved (and its own last move there, `worked`), and when its board entry was written. */
 export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof herdrPanes>>, boardDir: string, now: number, mtime: (file: string) => number | undefined, background?: (session: string, pane: string | undefined) => boolean, selfPoints?: ReadonlyMap<string, number>, watches?: (session: string) => WatchFact[], worked?: (file: string, mtime: number) => number | null | undefined): MainFacts[] {
-	const kids = subagentsOfAll(ps, now, Infinity), entries = new Map(readEntries(boardDir).map((e) => [e.session, e.updated]));
+	const kids = subagentsOfAll(ps, now, Infinity), entries = new Map(lineEntries(boardDir, now).map((e) => [e.session, e.updated]));
 	return netMembers(sessions, ps).filter((m) => m.role === "main" || m.role === "train").map((m): MainFacts => {
 		const pane = ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), subs = m.role === "main" ? kids(pane).filter((r) => !r.ended) : [], mark = sessionMark(m.s, pane), file = pane?.agent_session?.value;
 		const moved = file ? mtime(file) : undefined, own = file && moved !== undefined && m.role === "main" ? worked?.(file, moved) : undefined, written = entries.get(m.s.id);

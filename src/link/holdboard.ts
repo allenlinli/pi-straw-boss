@@ -1,7 +1,8 @@
 import type { HolderCore } from "./holdertypes.ts";
 import { Buffer } from "node:buffer";
 import { allyLabel } from "../boardauto.ts";
-import { cleanText, clean, BOARD, forAllies, purge, readEntries, wireId, type Entry } from "../board.ts";
+import { cleanText, clean, BOARD, forAllies, purge, wireId, type Entry } from "../board.ts";
+import { lineEntries } from "../boardline.ts";
 import { capDir, readDevice } from "../capacity.ts";
 import { readHold } from "../hold.ts";
 import { endHolds, readHolds } from "./holds.ts";
@@ -97,7 +98,7 @@ export class HolderBoard {
 		if (due.length === 0) return;
 		// Marked before the awaits, so a tick that starts while this one waits does not look again.
 		for (const run of due) run.boardSent.looked = now;
-		const config = this.c.o.config(), entries = readEntries(dir), net = await this.c.o.net();
+		const config = this.c.o.config(), entries = lineEntries(dir, now), net = await this.c.o.net();
 		purge(dir, new Set(net.sessions.map((x) => x.id)), now);
 		for (const run of due) {
 			try {

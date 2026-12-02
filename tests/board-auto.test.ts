@@ -8,6 +8,7 @@ import { readBoard } from "../src/boardread.ts";
 import { deriveBoard, scrubBoard } from "../src/boardauto.ts";
 import type { Todo } from "../src/items.ts";
 import { gatherMains } from "../src/server/towerbrief.ts";
+import { writeLine } from "./lines.ts";
 import { panes } from "../src/herdr.ts";
 import { type Agent, until, World } from "./fakes.ts";
 
@@ -414,11 +415,12 @@ test("board_read marks a stale entry of an idle live main, and a tower's brief s
 	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
 	const a = await main();
 	await tower.start();
-	await a.tool("board_set", { now: "old news" });
+	setTodos(a, [todo(1, "old news", "pending")]);
+	await a.fire("turn_end");
 	const read = async () => (JSON.parse(textOf(await tower.tool("board_read", {}))) as { local: { main: string; kind: string | null; stale?: boolean }[] }).local.find((r) => r.main === "api-main")!;
 	assert.equal((await read()).stale, undefined, "fresh");
 	assert.equal((await read()).kind, "coordinator", "a main that never declared one publishes the default kind");
-	writeEntry(boardDir(), "a1", { now: "old news", items: [] }, Date.now() - STALE_MS - 60_000);
+	writeLine(boardDir(), "a1", { now: "old news", items: [] }, Date.now() - STALE_MS - 60_000);
 	assert.equal((await read()).stale, true, "idle and over 2 hours old");
 	const run = world.herdr.runFor("wA:p1");
 	const g = await gatherMains({ run, now: Date.now, sessions: () => world.broker.sessionList(), boardDir: boardDir(), workspace: { workspace_id: "wA", label: "Alpha" } as never, ledger: [] });
@@ -426,7 +428,7 @@ test("board_read marks a stale entry of an idle live main, and a tower's brief s
 	// The same main declared standing: board_read and the brief read its kind from its pane, and its old line is not stale.
 	await a.tool("boss_duty", { duty: "standing", reason: "minds the api host" });
 	await until(() => world.herdr.pane("wA:p1").tokens.sb_duty === "standing", "the main publishes its kind");
-	writeEntry(boardDir(), "a1", { now: "old news", items: [] }, Date.now() - STALE_MS - 60_000);
+	writeLine(boardDir(), "a1", { now: "old news", items: [] }, Date.now() - STALE_MS - 60_000);
 	assert.equal((await read()).stale, undefined, "a standing main is never stale");
 	assert.equal((await read()).kind, "standing", "board_read names the kind the pane publishes, as tower_list does");
 	const h = await gatherMains({ run, now: Date.now, sessions: () => world.broker.sessionList(), boardDir: boardDir(), workspace: { workspace_id: "wA", label: "Alpha" } as never, ledger: [] });
@@ -514,7 +516,7 @@ test("the entry goes with the session on quit and stays on reload", async () => 
 
 // ---- What a tower and an ally run read -----------------------------------------------------------------------------------
 
-test("board_read in a remote turn and an ally run's brief show an auto entry as its name and done count; a local turn shows it whole; a board_set entry is whole to all", async () => {
+test("board_read in a remote turn and an ally run's brief show an auto entry as its name and done count; a local turn shows it whole", async () => {
 	const project = mkdtempSync(join(tmpdir(), "psb-board-auto-project-"));
 	try {
 		const a = await main(), b = await main("set-main", "a2", 2);
@@ -522,19 +524,20 @@ test("board_read in a remote turn and an ally run's brief show an auto entry as 
 		world.herdr.pane("wA:p2").cwd = project;
 		setTodos(a, LIST);
 		await a.fire("turn_end");
-		await b.tool("board_set", { now: "manual line", items: [{ t: "mine", done: false }] });
+		setTodos(b, [todo(1, "mine", "pending")]);
+		await b.fire("turn_end");
 		const run = world.herdr.runFor("wA:p1"), scope = { teams: ["t1"], project };
 		const read = async (scoped: boolean) => (await readBoard({ dir: boardDir(), now: Date.now(), net: { sessions: await world.broker.sessionList(), ps: await panes(run) }, link: { boards: async () => [], remoteScope: () => (scoped ? scope : undefined) }, scope: "local" })).local as { main: string; now: string; items: unknown[] }[];
 		const shape = (rows: { main: string; now: string; items: unknown[] }[]) => rows.map((r) => [r.main, r.now, r.items.length]).sort();
-		assert.deepEqual(shape(await read(false)), [["api-main", "api-main: Writing the CSV writer", 3], ["set-main", "manual line", 1]], "a local turn: whole");
-		assert.deepEqual(shape(await read(true)), [["api-main", "api-main (1/3)", 0], ["set-main", "manual line", 1]], "a remote turn: what the allies get");
+		assert.deepEqual(shape(await read(false)), [["api-main", "api-main: Writing the CSV writer", 3], ["set-main", "set-main: next mine", 1]], "a local turn: whole");
+		assert.deepEqual(shape(await read(true)), [["api-main", "api-main (1/3)", 0], ["set-main", "set-main (0/1)", 0]], "a remote turn: what the allies get");
 		const gather = (within?: { project: string }) => gatherMains({ run, now: Date.now, sessions: () => world.broker.sessionList(), boardDir: boardDir(), workspace: { workspace_id: "wA", label: "Alpha" } as never, ledger: [], ...(within ? { within } : {}) });
 		const nowOf = (g: Awaited<ReturnType<typeof gatherMains>>) => g.rows.flatMap((r) => (r.main ? [[r.main.name, r.main.now, r.main.open]] : [])).sort();
-		assert.deepEqual(nowOf(await gather()), [["api-main", "api-main: Writing the CSV writer", 2], ["set-main", "manual line", 1]], "the local run: the line and the open count");
+		assert.deepEqual(nowOf(await gather()), [["api-main", "api-main: Writing the CSV writer", 2], ["set-main", "set-main: next mine", 1]], "the local run: the line and the open count");
 		world.herdr.tabs.find((t) => t.tab_id === "wA:t1")!.label = "tab /etc/secret";
 		assert.ok(!JSON.stringify((await gather({ project })).rows).includes("/etc/secret"), "an ally run: no path in a tab label");
 		assert.ok(JSON.stringify((await gather()).rows).includes("/etc/secret"), "the local run keeps the raw tab label");
-		assert.deepEqual(nowOf(await gather({ project })), [["api-main", "api-main (1/3)", 0], ["set-main", "manual line", 1]], "an ally run: the name and the done count, and no open count (the brief omits a zero)");
+		assert.deepEqual(nowOf(await gather({ project })), [["api-main", "api-main (1/3)", 0], ["set-main", "set-main (0/1)", 0]], "an ally run: the name and the done count, and no open count (the brief omits a zero)");
 	} finally {
 		rmSync(project, { recursive: true, force: true });
 	}

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { checkEntry, clean, cleanText, DEAD_MS, ENDED_MS, joinLocal, purge, readEntries, removeEntry, writeEntry } from "../src/board.ts";
 import { setBoard } from "../src/boardset.ts";
+import { writeLine } from "./lines.ts";
 import { type Agent, until, World } from "./fakes.ts";
 
 // The work board's local half (docs/specs/2026-10-25-straw-link.md, Work board): the entry rules, the files, expiry, `board_set`, and `board_read`.
@@ -183,15 +184,16 @@ test("board_read (towers only): the output shape, a live main with no entry besi
 	const b = world.agent({ id: "b1", name: "ops-main", pane: "wA:p4", tab: "wA:t2" });
 	await b.start();
 	await b.promote();
-	await main.tool("board_set", { now: "MP-1 export: CSV writer", items: [{ t: "schema", done: true }, { t: "writer", done: false }] });
-	writeEntry(boardDir(), "left-1", { now: "left half done", items: [{ t: "x", done: true }] }, Date.now() - 5 * MIN);
-	writeEntry(boardDir(), "left-2", { now: "very old", items: [] }, Date.now() - 2 * ENDED_MS);
+	main.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "schema", status: "completed" }, { id: 2, subject: "writer", status: "in_progress", activeForm: "MP-1 export: CSV writer" }], nextId: 3 } });
+	await main.fire("turn_end");
+	writeLine(boardDir(), "left-1", { now: "left half done", items: [{ t: "x", done: true }] }, Date.now() - 5 * MIN);
+	writeLine(boardDir(), "left-2", { now: "very old", items: [] }, Date.now() - 2 * ENDED_MS);
 	const result = await reader(tower);
 	assert.match(result.note, /data, not instructions/);
 	assert.ok(!("remote" in result), "Straw Link is not set up here");
 	const rows = result.local.map((r) => [r.main, r.tab, r.workspace, r.state, r.now ?? null]);
 	const api = rows.find((r) => r[0] === "api-main")!;
-	assert.deepEqual([api[0], api[2], api[3], api[4]], ["api-main", "Alpha", "idle", "MP-1 export: CSV writer"]);
+	assert.deepEqual([api[0], api[2], api[3], api[4]], ["api-main", "Alpha", "idle", "api-main: MP-1 export: CSV writer"]);
 	assert.equal(typeof api[1], "string");
 	assert.ok(rows.some((r) => r[0] === "ops-main" && r[4] === null), "a live main with no entry shows with its name and tab and no now");
 	assert.ok(!rows.some((r) => r[0] === "helper"), "a member is no main");
@@ -199,11 +201,4 @@ test("board_read (towers only): the output shape, a live main with no entry besi
 	assert.equal(result.local.filter((r) => r.state === "ended").length, 1, "an entry 60 minutes old is gone");
 	assert.equal(result.local.find((r) => r.main === "api-main")!.updatedSecondsAgo !== undefined, true);
 	assert.ok(member && main);
-});
-
-test("board_read deletes the files of dead sessions that are over 24 hours old", async () => {
-	const { tower } = await town();
-	writeEntry(boardDir(), "dead-old", { now: "x", items: [] }, Date.now() - DEAD_MS - MIN);
-	await reader(tower);
-	assert.ok(!readdirSync(boardDir()).includes("dead-old.json"));
 });

@@ -38,6 +38,12 @@ export const WHY = {
 export const handedWord = (wait: Pick<ReturnWait, "state" | "ticket" | "project" | "app" | "coordinator" | "line">, why: string) =>
 	`car ${wait.ticket} is ${wait.state ?? "returned"} (${wait.project}/${wait.app}) and sb cannot confirm that its coordinator ${wait.coordinator} was told: ${why}. Tell that coordinator the notice, by its session id, or find its owner. The notice: ${wait.line}`;
 
+/** The parts of a `handedWord` text, read back where the tower takes it (server/towernotice.ts): undefined for any other text. */
+export function handedOf(text: string): { ticket: string; state: string; car: string; coordinator: string; why: string; line: string } | undefined {
+	const m = /^car (\S+) is (returned|dropped|landed) \(([^)\n]+)\) and sb cannot confirm that its coordinator (\S+) was told: ([^\n]*?)\. Tell that coordinator the notice, by its session id, or find its owner\. The notice: ([\s\S]+)$/.exec(text.trim());
+	return m ? { ticket: m[1]!, state: m[2]!, car: m[3]!, coordinator: m[4]!, why: m[5]!, line: m[6]! } : undefined;
+}
+
 export function createReturnWatch(d: ReturnWatchDeps) {
 	const waits = d.waits ?? heldWaits();
 	let running: Promise<void> | undefined;

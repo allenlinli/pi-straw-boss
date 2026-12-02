@@ -1,7 +1,7 @@
 import { readBoard } from "../boardread.ts";
 import { type Control, refuseStanding } from "../closemain.ts";
 import { deadList } from "../deadpane.ts";
-import { INTEGRATOR, liveIntegrator } from "../integrator.ts";
+import { INTEGRATOR } from "../integrator.ts";
 import { type Opened, type OpenRequest, type PeerSender, type Revived, type ReviveRequest } from "../opener.ts";
 import { type DeadRow, ReviveRefused, revivedText, rowLine } from "../revive.ts";
 import { bodyOf } from "../header.ts";
@@ -27,6 +27,7 @@ import { sendStanding } from "./standingsend.ts";
 import { deliveryId } from "./towerseen.ts";
 import { askOpener, deliverSlip, handedText, namedFor, sendOf, type SlipDoor, type SlipEvent } from "./towerdirect.ts";
 import { towerSender } from "./topicroute.ts";
+import { deviceToken, keepManifest, manifestKey, openedManifests, trainIntegrator } from "./towertrain.ts";
 
 // The tower tools a run calls (docs/specs/2026-10-26-sb-backend.md, Tower tools in a run). In a run each tool is a thin client of the server: the run's extension sends `run-tool { token, tool, args }`,
 // and the server does the work as the workspace's tower identity (its reach, its opener, its control channel, the link holder), so the header of everything a run sends names the identity and replies
@@ -405,11 +406,6 @@ async function allyEscalate(host: ToolHost, args: Record<string, unknown>): Prom
 
 // --- the integrator's door ----------------------------------------------------------------------------------------------------------------------------------------------------
 
-/** The device a session's pane says it was opened for (`sb_opened_by=link:<device id>`), when it says one. */
-const deviceToken = (net: Awaited<ReturnType<Reach["read"]>>, session: string): string | undefined => {
-	const token = net.ps.find((p) => p.pane_id === net.sessions.find((s) => s.id === session)?.herdrLocation?.paneId)?.tokens?.sb_opened_by;
-	return typeof token === "string" && token.startsWith("link:") ? token.replace(/^(link:)+/, "") : undefined;
-};
 /** A slip's text as a confirm compares it: line ends and trailing blanks aside. */
 const sameText = (a: string, b: string) => ((n: (t: string) => string) => n(a) === n(b))((t) => t.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trimEnd()).join("\n").trim());
 
@@ -446,16 +442,8 @@ async function trainOpenOf(host: ToolHost, args: Record<string, unknown>): Promi
 	const request = str(args, "request"), asked = trainFromRequest(request), sender = str(args, "sender", 300);
 	// A request the opener refuses (no project or code) goes on to it, which words the refusal.
 	if ("refusal" in asked) return { request, sender };
-	const net = await host.reach.read(), found = liveIntegrator(net.ps, net.sessions, asked.project);
-	if (!found) throw new Error(`No integrator of project ${asked.project} runs on this computer: a train is opened for the project's integrator, on the manifest it sent.`);
-	if ("refusal" in found) throw new Error(found.refusal);
-	const integ = found.session, named = `${clean(integ.name ?? integ.id, 40)} (session ${integ.id})`;
-	if (sender !== integ.id) {
-		if (net.sessions.some((x) => x.name === sender && x.id !== sender)) throw new Error(`sender has to be the session id of the integrator of project ${asked.project} (${integ.id}), not a name: a train is opened for its integrator's session alone.`);
-		throw new Error(`${clean(sender, 40)} is not the integrator of project ${asked.project} (${integ.id}): a train is opened for its integrator's session alone, on the manifest it sent.`);
-	}
-	if (deviceToken(net, integ.id) !== undefined || (host.openedAnywhere ?? host.openedFor)?.(integ.id) !== undefined) throw new Error(`${named} was opened for a teammate's device, so no train opens for it: a project's integrator is this computer's own.`);
-	const key = `${host.stateDir ?? ""}\n${host.identity}\n${asked.project}/${asked.code}`, kept = openedManifests.get(key);
+	const { integ, named } = trainIntegrator(await host.reach.read(), asked.project, sender, (id) => (host.openedAnywhere ?? host.openedFor)?.(id));
+	const key = manifestKey(host.stateDir ?? "", host.identity, asked.project, asked.code), kept = openedManifests.get(key);
 	if (kept && kept.integrator === integ.id) return { request: kept.text, sender: integ.id };
 	const event = [...(host.slipEvents?.() ?? [])].reverse().find((e) => {
 		if (e.from.id !== integ.id) return false;
@@ -464,10 +452,8 @@ async function trainOpenOf(host: ToolHost, args: Record<string, unknown>): Promi
 	});
 	if (!event) throw new Error(`No call_tower (why=shared) this run took from ${named} carries the manifest of train ${asked.code} of project ${asked.project}, and this server opened no train of that code for it: a train opens only on the manifest its integrator sent, as it came, never on a run's text. Ask ${clean(integ.name ?? integ.id, 40)} to send the tower its train: manifest again with call_tower (why=shared), then open the train on that message.`);
 	const text = bodyOf(event.text);
-	return { request: text, sender: integ.id, keep: () => void (openedManifests.size > 500 && openedManifests.clear(), openedManifests.set(key, { integrator: integ.id, text })) };
+	return { request: text, sender: integ.id, keep: () => keepManifest(key, integ.id, text) };
 }
-/** The manifest each train a run opened went on, by the server's state folder, the tower's identity, and `<project>/<code>`: a reopen of the code goes on it (`trainOpenOf`). Kept for the server's life, in memory, as the opener's ledger is. */
-const openedManifests = new Map<string, { integrator: string; text: string }>();
 
 /**
  * `boss_open_main` with `role: "integrator"`: the project's one integrator is found or opened as the tower's own main (opener.ts), and the slip is forwarded to it as its sender wrote it, under the stamp a forward carries

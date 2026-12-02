@@ -101,7 +101,7 @@ export interface SlipDeps {
 
 const cut = (text: string, n: number) => text.replace(/\s+/g, " ").trim().slice(0, n);
 /** The `tower-direct` log line: what kind, from whom, and what became of it, with a short why and no text. */
-export const directLine = (c: Pick<DirectCall, "ws" | "from" | "log">, kind: "slip" | "wait" | "cancel" | "route", outcome: "delivered" | "refused" | "fallback", why: string) =>
+export const directLine = (c: Pick<DirectCall, "ws" | "from" | "log">, kind: "slip" | "wait" | "cancel" | "route" | "train" | "notice", outcome: "delivered" | "refused" | "fallback", why: string) =>
 	c.log("tower-direct", { workspace: c.ws, kind, from: c.from.id, outcome, why: cut(why, 80) });
 /** The id a direct forward is stamped with: a direct call has no queue event, so it is named by its base message id, as an ally answer is (towerruntool.ts `slipEvents`). */
 export const derivedId = (messageId: string) => createHash("sha256").update(baseId(messageId)).digest("hex").slice(0, 16);

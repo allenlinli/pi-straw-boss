@@ -669,7 +669,7 @@ export class CarBook {
 			// The integrator's: the slip arrived as a tower's forward to this session; the car is what that slip says, and the session that sent it to the tower is the coordinator. Nothing of the car comes from the caller.
 			const sent = this.forwardOf(head, setter.session);
 			if (!sent && state !== "received") this.expiredForward(project, head, setter.session, state);
-			if (!sent) throw refusal(`sb: no forward by a tower carries head ${head.slice(0, 12)} to this session: a car slip reaches the integrator only as the tower's tower_send or tower_reply with forward: (the code stamps fwd-from).${this.restartWord()}`);
+			if (!sent) throw refusal(`sb: no forward by a tower carries head ${head.slice(0, 12)} to this session: a car slip reaches the integrator only as a forward from sb or the tower (the code stamps fwd-from).${this.restartWord()}`);
 			const slip = sent.slip;
 			if (slip.over) throw refusal(slip.over);
 			name = carFileName(slip.app, head);

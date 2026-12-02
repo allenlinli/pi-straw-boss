@@ -148,7 +148,7 @@ export function createCapWatch(d: CapDeps) {
 				kind, key: row.session, text: capText(kind, dev, now, row, undefined, since, working.has(row.session)), subject: row.session, workspace: row.workspace, ...(standing(row.session) ? { standing: standing(row.session)! } : {}),
 				...((kind === "under" || kind === "stale") && !working.has(row.session) ? { main: row.session } : {}),
 			});
-			// A teammate device's paused main (its board's capacity row) is told to this device's standing main and the head tower as a local one is, its key the device's and the entry id: not the team's, so a box in two
+			// A teammate device's paused main (its board's capacity row) is told to this device's standing main and its holding main, and to the head tower only when neither took it (capops.ts `tellCap`), as a local one is, its key the device's and the entry id: not the team's, so a box in two
 			// teams is told of once (T4 review F003; `key` is `<team>:<device>`, and an entry id is the device's own).
 			const allyRow = (a: AllySeen, id: string, until?: number) => ({ session: `${a.key.slice(a.key.indexOf(":") + 1)}:${id}`, name: a.mains?.find((m) => m.id === id)?.name ?? id, workspace: "", points: 0, ready: 0, open: 0, paused: until !== undefined ? { until } : {} }) as MainRow;
 			const allyOf = (kind: CapKind, a: AllySeen, row: MainRow): CapEvent => ((text, main) => ({ kind, key: row.session, text, ...(standing() ? { standing: standing()! } : {}), ...(main && kind === "quota" ? { main, mainText: `${text}${HOLDER_CAP_HINT}` } : {}) }))(capText(kind, dev, now, row, a), holderOf(a));

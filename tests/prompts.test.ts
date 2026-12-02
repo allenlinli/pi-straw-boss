@@ -324,7 +324,7 @@ test("train workers: no uat stage and no UAT page in the integrator or the train
 	}
 	const integrator = read("integrator.md");
 	assert.ok(integrator.includes("equal the forward's `fwd-from`"), "the coordinator is the forward's fwd-from, not the header's sender");
-	assert.ok(integrator.includes("One `train` todo per forming train (`metadata.sb`, `v`: 1") && integrator.includes("`in_progress` first (sb holds it until each `received` notice is told) and only then the manifest's call, `completed` on the tower's answer with `result`"), "the train todo's lifecycle");
+	assert.ok(integrator.includes("One `train` todo per forming train (`metadata.sb`, `v`: 1") && integrator.includes("`in_progress` first (sb holds it until each `received` notice is told) and only then the manifest's call, `completed` on the answer with `result`"), "the train todo's lifecycle (the answer is sb's or the tower's: docs/specs/2026-12-02-tower-direct.md, 3.2)");
 	for (const term of ["`received`", "`returned`", "`train check`", "`--accept <evidence>`", "`departs`", "`integration.maxTrains`", "`strict`", "`train:`", "`why: shared`", "`metadata.sb`", "you do not supervise it", "idle"]) assert.ok(integrator.includes(term), `integrator.md names ${term}`);
 	for (const state of ["`landed`", "`dropped`", "`returned`"]) assert.ok(read("train.md").includes(state), `train.md names ${state}`);
 });
@@ -394,7 +394,7 @@ test("train workers: every state a prompt names with fields names exactly the fi
 
 test("TB-F006, F008, F009: the prompts give the code's form, the todo order, absolute evidence paths, the version refusal and the car with no forward", () => {
 	const integrator = read("integrator.md"), train = read("train.md");
-	for (const term of ["`YYYY-MM-DD-<letters>`", "`in_progress` first", "(absolute paths)", "sb refuses your `train` todos while either does not declare the contract", "A slip with no tower forward cannot be received"]) assert.ok(integrator.includes(term), `integrator.md names ${term}`);
+	for (const term of ["`YYYY-MM-DD-<letters>`", "`in_progress` first", "(absolute paths)", "sb refuses your `train` todos while either does not declare the contract", "A slip with no forward cannot be received"]) assert.ok(integrator.includes(term), `integrator.md names ${term}`);
 	assert.ok(train.includes("sb refuses your `todo` and `MonitorCreate` calls while either does not declare the contract"), "train.md says the contract is sb's check, not the model's");
 	assert.ok(strip(read("planning.md"), false).includes("absolute paths in `accept:` and `evidence`"), "the coordinator writes absolute paths");
 });

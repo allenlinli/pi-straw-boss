@@ -37,7 +37,8 @@ export function validSignals(value: unknown): value is string[] {
 const declaration = /^(light|medium|heavy) @ ([0-9a-f]{40}) \| scope: ([^|]+) \| signals: (.+)$/;
 export function declarationRefusal(value: string, head?: string): string | undefined {
 	const match = declaration.exec(value);
-	if (!match || !match[3]!.trim() || [...match[3]!].length > 160 || !validSignals(match[4]!.split('; ')) || match[4]!.split('; ').some(s => s.includes(';'))) return 'sb: risk: give light, medium or heavy @ sha40 | scope: 1–160 characters | signals: 1–6 signals of 1–80 characters separated by ; ';
+	// Control, bidi and zero-width characters make the confirm preview and the slip read differently from the bytes; ttt refuses them too.
+	if (!match || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value) || !match[3]!.trim() || [...match[3]!].length > 160 || !validSignals(match[4]!.split('; ')) || match[4]!.split('; ').some(s => s.includes(';'))) return 'sb: risk: give light, medium or heavy @ sha40 | scope: 1–160 characters | signals: 1–6 signals of 1–80 characters separated by ; ';
 	if (!head) return 'sb: missing slip head: give the final 40-hex commit';
 	if (!SHA_RE.test(head)) return 'sb: malformed slip head: give the final 40-hex commit';
 	if (match[2] !== head) return `sb: risk @ ${match[2]} differs from slip head ${head}; re-declare at the new head (補申報)`;

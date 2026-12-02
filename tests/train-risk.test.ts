@@ -61,3 +61,8 @@ test('count-only departure forbids point and budget claims',async()=>{
  const {validDeparts}=await import('../src/train/board.ts');const d={maxCars:4,maxWaitMin:60,oldest:'2026-12-02T00:00:00Z'};
  assert.equal(validDeparts(d,false),true);assert.equal(validDeparts({...d,points:3,budget:6},false),false);assert.equal(validDeparts({...d,points:3,budget:6},true),true);
 });
+test('a risk line with control, bidi or zero-width characters is refused, as ttt refuses it',async()=>{
+ const {declarationRefusal}=await import('../src/train/risk.ts');const h='a'.repeat(40);
+ for(const bad of ['‮','​','⁦','\u0007'])assert.match(String(declarationRefusal(`light @ ${h} | scope: one${bad}view | signals: ui`,h)),/give light, medium or heavy/);
+ assert.equal(declarationRefusal(`light @ ${h} | scope: 一個畫面 ✓ | signals: ui; 文案`,h),undefined);
+});

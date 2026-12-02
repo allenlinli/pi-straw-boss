@@ -343,3 +343,23 @@ test("R2-F004: a failed pool open whose return cannot be written keeps its own e
 	assert.ok(world.herdr.commands("pane", "close").length > 0, "the pane closed");
 	rmSync(folder, { recursive: true, force: true });
 });
+
+test("R2-F008: a teammate's remote turn in a pi tower is refused boss_open_main pool", async () => {
+	const { computer, bob, remoteMessage } = await import("./link/remote-world.ts");
+	const { FakeRelay } = await import("./link/fake-relay.ts");
+	const { postItem, readItem, poolKey } = await import("../src/pool/store.ts");
+	const root = mkdtempSync(join(tmpdir(), "psb-pool-remote-"));
+	const c = computer(root, new FakeRelay(), "a", { ui: true });
+	try {
+		await c.tower.start();
+		const folder = realpathSync(mkdtempSync(join(tmpdir(), "psb-pool-"))), it = postItem(c.world.stateDir, { project: folder, task: { subject: "w" }, by: "boss", now: Date.now() });
+		for (const p of c.world.herdr.panes) p.cwd = folder;
+		await c.tower.fire("message_start", { message: remoteMessage(bob, "bob-mac") });
+		await assert.rejects(c.tower.tool("boss_open_main", { pool: it.id, sender: "sender-1", request: "x" }), /teammate/);
+		assert.equal(readItem(c.world.stateDir, poolKey(folder).key, it.id)!.state, "open");
+		rmSync(folder, { recursive: true, force: true });
+	} finally {
+		await c.world.stopAll();
+		rmSync(root, { recursive: true, force: true });
+	}
+});

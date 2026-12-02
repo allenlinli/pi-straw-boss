@@ -122,14 +122,17 @@ export class HolderBoard {
 		const held = policy.share === "status" ? this.holdsFor(run, state, net, device, now) : undefined;
 		if (held === null) return; // the caps of a teammate are not back yet (holdsFor)
 		const holds = held;
-		// The hash leaves out the reading's time and the load, which move at every reading: a board goes when its entries, its counts, or its holds change, and every 10 minutes while it carries capacity or a hold.
-		const hash = createHash("sha256").update(JSON.stringify([wanted, capacity && { ...capacity, at: 0, load1: 0 }, holds ?? null])).digest("hex");
+		// The items this device received from the team's devices (the work pool, Phase C): only while every member lists pool.v1, as an older build refuses a board of four fields.
+		const takes = policy.share === "status" && [...state.members.keys()].every((id) => id === device || this.sender.capsOf(run, id).includes(POOL_CAP));
+		const pool = ((rows) => (rows?.length ? rows : undefined))(takes ? this.c.o.pool?.board?.(run.team, (session) => ((x) => (x ? allyLabel(x.name) : undefined))(net.sessions.find((x) => x.id === session))) : undefined);
+		// The hash leaves out the reading's time and the load, which move at every reading: a board goes when its entries, its counts, its holds or its pool items change, and every 10 minutes while it carries capacity or a hold.
+		const hash = createHash("sha256").update(JSON.stringify([wanted, capacity && { ...capacity, at: 0, load1: 0 }, holds ?? null, pool ?? null])).digest("hex");
 		const changed = hash !== sent.hash || state.epoch !== sent.epoch;
 		if (!(changed ? now - sent.at >= (this.c.o.boardMinMs ?? BOARD_MIN_MS) : now - sent.at >= (capacity || holds ? CAP_REFRESH_MS : BOARD_REFRESH_MS))) return;
 		// `ts` rises by at least 1 per board, so a receiver's per-sender guard never drops a board for an equal clock reading.
 		const ts = Math.max(now, sent.ts + 1);
 		sent.at = now; // a failed post is tried again after the spacing, not on every tick
-		const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq: 0, ts, kind: "board", to: [], plaintext: encodePlaintext("board", { entries: wanted, ...(capacity ? { capacity } : {}), ...(holds ? { holds } : {}) }) });
+		const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq: 0, ts, kind: "board", to: [], plaintext: encodePlaintext("board", { entries: wanted, ...(capacity ? { capacity } : {}), ...(holds ? { holds } : {}), ...(pool ? { pool } : {}) }) });
 		try {
 			await run.client.postEnvelope(run.teamId, envelope);
 		} catch (error) {

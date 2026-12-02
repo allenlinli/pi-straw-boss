@@ -14,6 +14,8 @@ import { integrationBases, readWorkers } from "./workeropen.ts";
 import { readBudget } from "../capacity.ts";
 import { markBook } from "./workerbook.ts";
 import { sessionsDir } from "../revive.ts";
+import { shortId } from "../link/device.ts";
+import { NoTowerYet, type PoolWorkerOpen } from "./poolbox.ts";
 
 // The towers' side of the worker door (workerally.ts), kept out of towers.ts, which carries a line budget: the run's peer and asks, the workspace's checkout, the route, and the code's reply to the slip's ask.
 
@@ -64,6 +66,19 @@ export async function workerDoor(d: Deps): Promise<Opened> {
 		reply: (to, text) => (d.o.link ? d.o.link({ op: "send", device: peer.device, text, reply: false, inReplyTo: to }, l.record.id, true) : Promise.reject(new Error("no link holder"))),
 		log: (event, facts) => d.log.line(event, facts),
 	}, request.peer as OpenerPeer, request as OpenRequest & { slip: WorkerSlip });
+}
+
+/**
+ * A pool item's worker (docs/specs/2026-12-02-todo-pool.md §8, Phase C; the boss's decision 2): opened by code through the same door as a slip's, as the tower identity of a live tower in the item's project, for the
+ * device that pushed it, at `dispatch` (the push was judged so by code). No ally run takes part. NoTowerYet when no tower of the project runs here: `tower` is asked for one, and the item waits a minute.
+ */
+export async function poolWorkerDoor(t: { slot: Slot; live(): (LiveLike & { record: { cwd?: string } })[]; answered: ReturnType<typeof answeredAsks>; o: Deps["o"]; now(): number; log: Deps["log"]; run?: HerdrRun; tower?(project: string): void }, w: PoolWorkerOpen): Promise<Opened> {
+	const l = t.live().find((x) => x.openAlly && x.record.cwd !== undefined && inside(x.record.cwd, w.project));
+	if (!l) throw (t.tower?.(w.project), new NoTowerYet(`no tower of ${w.project.split("/").at(-1)} runs on this computer yet`));
+	const short = shortId(w.device), peer = { device: w.device, label: w.label, short, team: w.team, teamName: w.team.slice(0, 6) };
+	const who: RunWho = { id: `pool-${w.claim.item.id}`, kind: "ally", workspace: l.record.workspace, device: w.device, deviceLabel: w.label, deviceShort: short, team: w.team, level: "dispatch", pane: "" };
+	return workerDoor({ slot: t.slot, ws: l.record.workspace, who, peer, answered: t.answered, l, o: t.o, now: t.now, log: t.log, ...(t.run ? { run: t.run } : {}),
+		request: { request: w.brief, sender: `link:${w.device}`, peer: { id: `link:${w.device}`, label: w.label, short }, role: "worker", slip: { spec: w.spec, ...(w.ask ? { ask: w.ask } : {}) }, poolClaim: w.claim } });
 }
 
 interface ServiceLike {

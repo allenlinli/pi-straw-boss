@@ -63,7 +63,7 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 					const to = t.moved.to;
 					updateItem(guiDir, m.key, m.item, m.claim, (x) => ({ ...x, claim: { ...x.claim!, by: to }, history: [...x.history, { at: now, what: "moved", n: m.claim, by: to }].slice(-20) }));
 				} else if (t.status === "deleted") returnItem(guiDir, m.key, m.item, { n: m.claim, now, why: "its holder deleted its copy", copy: t, ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
-				else if (t.status === "completed") finishItem(guiDir, m.key, m.item, { n: m.claim, now, ...((sha) => (sha ? { sha } : {}))(shaOf(t)) });
+				else if (t.status === "completed") finishItem(guiDir, m.key, m.item, { n: m.claim, now, ...((sha) => (sha ? { sha } : {}))(shaOf(t)), evidence: t.evidence });
 				else if (it.claim.imported === undefined) updateItem(guiDir, m.key, m.item, m.claim, (x) => ({ ...x, claim: { ...x.claim!, imported: now } }));
 			} catch { /* the server's lease look reads the journal */ }
 		}

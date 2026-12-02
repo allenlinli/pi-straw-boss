@@ -15,14 +15,15 @@ type Log = (event: string, facts: Record<string, string | number | boolean>) => 
 interface Wire { stateDir: string; now(): number; log: Log; holder(): LinkHolder | undefined }
 
 /** The holder's `pool` option: pushes judged by trust and hold, mapped into the project the team binds here. */
-export const poolSink = (o: Wire & { confirmed?(it: Item): void }) => createPoolLink({
+export const poolSink = (o: Wire & { confirmed?(it: Item): void; tell?(session: string, text: string): void }) => createPoolLink({
 	stateDir: o.stateDir, now: o.now, log: o.log, project: (team) => o.holder()?.policyOf(team)?.project,
-	refuse: (m) => targetRefusal(m, heldHere(o.stateDir, o.now())?.device), ...(o.confirmed ? { confirmed: o.confirmed } : {}),
+	refuse: (m) => targetRefusal(m, heldHere(o.stateDir, o.now())?.device), ...(o.confirmed ? { confirmed: o.confirmed } : {}), ...(o.tell ? { tell: o.tell } : {}),
 });
 /** What the placement reads of the holder: this device, whether it is attended, its teammates, a team's folder, and the send. */
 export const placeOf = (o: Wire & { attended(): boolean }): PlaceDeps => ({
 	stateDir: o.stateDir, now: o.now, log: o.log, self: () => o.holder()?.deviceId, attended: o.attended, targets: () => o.holder()?.poolTargets() ?? [], teamProject: (team) => o.holder()?.policyOf(team)?.project,
 	send: (team, device, m) => { const h = o.holder(); return h ? h.sendPool(team, device, m) : Promise.reject(new Error("This computer's link holder is not running")); },
+	remote: (team, device) => o.holder()?.poolBoard(team, device),
 });
 /**
  * A main's `pool post` with `device` (the `pool-push` holder op): its own item, pushed by code. A worker item carries an ask for the main, opened before the push goes, as a worker slip's is (workersend.ts): the box's

@@ -1,4 +1,5 @@
 import type { HeadlessKit, IntercomLike } from "./kit.ts";
+import type { PoolWorkerOpen } from "./poolbox.ts";
 import type { Control } from "../closemain.ts";
 import type { Session } from "../herdr.ts";
 import type { Opened, opener, OpenRequest } from "../opener.ts";
@@ -117,6 +118,8 @@ export interface Towers extends Returns {
 	/** A main was closed from the page: every service drops the `opened` route of that session, except one that carries a stop the box accepted, which the revoker lets go itself with its done line and notice (a close the tower makes drops it itself). Never throws. */
 	forget(session: string): void;
 	owns(id: string): boolean; // the session id is the identity of one of the services: it has no pi and no bridge, so it is ended, not asked to quit
+	/** The worker of a pool item a teammate pushed here (docs/specs/2026-12-02-todo-pool.md §8, Phase C): opened by code through the worker door of a live tower in the item's project (workerwire.ts `poolWorkerDoor`). */
+	poolWorker(w: PoolWorkerOpen): Promise<Opened>;
 	/** The wait router's seams (linkwaits.ts): a workspace's tower identity, and a code-written line from it to local sessions. */
 	/** A watch line to a session (watches.ts), on the control channel as the workspace's tower identity: whether the session took it. */
 	watchSend(workspace: string, session: string, text: string, facts: { key: string; state: string; id?: string }): Promise<boolean>;

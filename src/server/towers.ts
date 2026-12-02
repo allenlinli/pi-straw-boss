@@ -10,7 +10,8 @@ import { createStanding } from "./standing.ts";
 import { createKids } from "./runkids.ts";
 import { resolvePi } from "./runchild.ts";
 import { digestOf, headLabel, openCards, waitList, waitRows } from "./waitlist.ts";
-import { workerEndsOf } from "./workerwire.ts";
+import { poolWorkerDoor, workerEndsOf } from "./workerwire.ts";
+import { openTower } from "./opentower.ts";
 import { dropOpened, readRoutes, setStop } from "./allyroute.ts";
 import { createRevoker, type OpenedMain } from "./revoke.ts";
 import { createUnitStop, kindOfPane, type MainFact } from "./unitstop.ts";
@@ -258,6 +259,7 @@ export function createTowers(o: TowersOptions): Towers {
 			if (sweep) void revoker.sweep(true);
 		},
 		owns: (id) => [...services.values()].some((l) => l.record.id === id),
+		poolWorker: (w) => poolWorkerDoor({ slot, live: () => [...services.values()].filter((l) => !l.stopped && l.state === "live" && !isHeadL(l)), answered, o: core.o, now, log, run, tower: (project) => void openTower({ run, towers: () => api, now, home: core.o.env.HOME ?? "", agentDir: core.o.env.PI_CODING_AGENT_DIR ?? "" }, project, undefined, core.o.unattended?.() !== true).catch((cause: Error) => error("pool-tower", cause.message)) }, w), // a pool item's worker, by code (Phase C)
 		watchSend: async (workspace, session, text, facts) => ((l) => (l && l.state === "live" && !l.stopped && !isHeadL(l) && l.control ? l.control.notify(session, { text, ...facts }) : Promise.resolve(false)))(services.get(workspace)),
 		async viewExisting(ws, holder) {
 			await activate();

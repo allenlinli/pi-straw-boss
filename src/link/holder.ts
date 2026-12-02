@@ -612,6 +612,8 @@ export class LinkHolder {
 	private sendBoards(): Promise<void> { return this.board.sendBoards(); }
 	allySeen() { return this.board.allySeen(); }
 	poolTargets() { return this.board.poolTargets(); }
+	/** The pool items a teammate's last board names (the items it received, Phase C). */
+	poolBoard(team: string, device: string) { return this.runs.get(team)?.boards.get(device)?.board.pool; }
 	boards(o: { only?: readonly string[]; device?: string } = {}): { ok: true; boards: AllyBoard[] } | { ok: false; error: string } { return this.board.boards(o); }
 	private compareHead(run: TeamRun, from: string, presence: Presence, roster: RosterState): void { return this.board.compareHead(run, from, presence, roster); }
 	unitsSeen(): (DeviceUnits & { label: string })[] { return this.views.unitsSeen(); }

@@ -1,8 +1,8 @@
 import { inside } from "../link/routing.ts";
-import { POOL_CAP, type PoolTarget, type PoolWire } from "../link/pool.ts";
+import { POOL_CAP, type PoolTarget, type PoolWire, type WirePoolItem } from "../link/pool.ts";
 import { pushItem } from "./away.ts";
 import type { Item } from "./rule.ts";
-import { readItems, readPools } from "./store.ts";
+import { readItems, readPools, updateItem } from "./store.ts";
 
 // Posting to a teammate's device (docs/specs/2026-12-02-todo-pool.md §3 "Who may post, and where", §7 `device: "auto"`), under today's trust rules unchanged: the target's policy must trust this computer at
 // `dispatch` and a box held by another controller refuses, both judged on the target by code (`targetRefusal`, the checks a worker slip and a hold pass); the home refuses before anything goes what it can see
@@ -47,6 +47,7 @@ export interface PlaceDeps {
 	/** Every teammate (the link holder's `poolTargets`). */ targets(): PoolTarget[];
 	/** The folder a team binds on this computer. */ teamProject(team: string): string | undefined;
 	send(team: string, device: string, m: PoolWire): Promise<void>;
+	/** The items a teammate's last board names (the box's received items, Phase C). */ remote?(team: string, device: string): WirePoolItem[] | undefined;
 }
 /** The teammate a post names by its id, short id or label, or why none. */
 export function targetOf(targets: readonly PoolTarget[], query: string): PoolTarget | { refusal: string } {
@@ -74,4 +75,13 @@ export async function autoLook(d: PlaceDeps): Promise<number> {
 		try { await placeItem(d, key, it.id, to); n++; d.log("pool-auto", { item: it.id, to: to.short }); } catch (error) { d.log("pool-auto-failed", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 	}
 	return n;
+}
+/** What a box's board says of the items this computer sent it (`sent → box 2 · claimed · worker feat/parser`): kept on the item for the views, written only when it changed. */
+export function syncRemote(d: PlaceDeps): void {
+	const now = d.now();
+	for (const { key } of readPools(d.stateDir)) for (const it of readItems(d.stateDir, key)) {
+		const a = it.away, row = it.state === "sent" && a ? d.remote?.(a.team, a.device)?.find((x) => x.item === it.id) : undefined;
+		if (!row || (a!.remote?.state === row.state && a!.remote.holder === row.holder && a!.remote.sha === row.sha)) continue;
+		try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state === "sent" && x.away ? { ...x, away: { ...x.away, remote: { state: row.state, ...(row.holder ? { holder: row.holder } : {}), ...(row.sha ? { sha: row.sha } : {}), at: now } } } : undefined)); } catch { /* busy: the next minute */ }
+	}
 }

@@ -2,9 +2,11 @@ import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { PoolIn, PoolSink } from "../link/holdertypes.ts";
-import { homeTake, pushBody, pushed, type PoolWire, receivedItem, reverted, targetTake } from "../link/pool.ts";
+import { doneText, homeTake, pushBody, pushed, type PoolWire, receivedItem, reverted, targetTake } from "../link/pool.ts";
 import type { Item } from "./rule.ts";
-import { findItem, poolEnabled, poolKey, putItem, updateItem } from "./store.ts";
+import { findItem, poolEnabled, poolKey, putItem, readItems, readPools, updateItem } from "./store.ts";
+
+const BOARD_POOL = 24;
 
 // The work pool across devices, its files (docs/specs/2026-12-02-todo-pool.md §8, Phase C): the link holder's sink for pool messages (the home's side of an ack or a refusal, the target's side of a push, a
 // confirm or a cancel) and the home's push. Each change is one write under the item's lock (store.ts); the rules are link/pool.ts. An item has one home at a time: the target's copy is offered only after the
@@ -16,6 +18,7 @@ export interface PoolLinkDeps {
 	/** The folder `team` binds on this computer. */ project(team: string): string | undefined;
 	/** Why this computer takes no push from the sender (place.ts), or none. */ refuse?(m: PoolIn): string | undefined;
 	/** A pushed item was confirmed here: it may be offered, and a worker opened for it. */ confirmed?(it: Item): void;
+	/** One message to a live session of this computer: a pushed item's poster, told once it is done there. */ tell?(session: string, text: string): void;
 }
 
 const isDir = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
@@ -55,11 +58,13 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 			const msg = m.message, now = d.now();
 			if (msg.op === "push") return push(m as PoolIn & { message: typeof msg });
 			const found = findItem(d.stateDir, msg.item);
-			if (msg.op === "ack" || msg.op === "refuse") {
-				// The home's side: the ack of a push still out writes `sent`; one of a push no longer out (taken back, or another push since) is cancelled.
+			if (msg.op === "ack" || msg.op === "refuse" || msg.op === "done") {
+				// The home's side: the ack of a push still out writes `sent`; one of a push no longer out (taken back, or another push since) is cancelled. A done tells the poster, once.
 				if (!found) return msg.op === "ack" ? [{ op: "cancel", pushId: msg.pushId, item: msg.item }] : [];
-				let back: PoolWire | undefined;
-				updateItem(d.stateDir, found.key, msg.item, undefined, (it) => { const r = homeTake(it, msg, m.from, now); back = r.reply; return r.item; });
+				let back: PoolWire | undefined, done = false;
+				const next = updateItem(d.stateDir, found.key, msg.item, undefined, (it) => { const r = homeTake(it, msg, m.from, now); back = r.reply; done = r.done === true; return r.item; });
+				if (next && done && next.posted.by.startsWith("session:")) d.tell?.(next.posted.by.slice(8), doneText(next));
+				if (next && done) d.log("pool-done-there", { item: next.id, by: m.from.slice(0, 6) });
 				return back ? [back] : [];
 			}
 			if (msg.op === "confirm" || msg.op === "cancel") {
@@ -71,6 +76,9 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 			}
 			return [];
 		},
+		// The items this computer received from the devices of `team`, for its board to that team: id, state, the holder's name and the sha; nothing of the task.
+		board: (team, names) => readPools(d.stateDir).flatMap((p) => readItems(d.stateDir, p.key)).filter((it) => it.from?.team === team && it.from.confirmed !== undefined).sort((a, b) => b.from!.at - a.from!.at).slice(0, BOARD_POOL)
+			.map((it) => ({ item: it.id, state: it.state, holder: (it.claim && names(it.claim.by)) ?? "", ...(it.last?.sha ? { sha: it.last.sha } : {}) })),
 	};
 }
 

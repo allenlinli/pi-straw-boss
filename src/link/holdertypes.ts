@@ -6,7 +6,7 @@ import type { LinkConfig } from "./config.ts";
 import type { DeviceKeys } from "./device.ts";
 import { PayloadTooLargeError, RelayError } from "./errors.ts";
 import type { Board, BoardWireEntry, MainStatus, OperateMessage, Presence, UnitStatus, WaitWire, WorkspaceState } from "./kinds.ts";
-import { POOL_CAP, type PoolWire } from "./pool.ts";
+import { POOL_CAP, type PoolWire, type WirePoolItem } from "./pool.ts";
 import type { TeamAdmin, InviteView, JoinRequestView, JoinView, Prefill, TeamView } from "./admin.ts";
 import type { Outbox } from "./outbox.ts";
 import type { RelayClient } from "./relay.ts";
@@ -112,7 +112,8 @@ export interface HolderOptions {
 }
 /** A pool message the holder took: its team, its sender with the roster's attended flag and the level this device gives it, and the message. */
 export interface PoolIn { team: string; from: string; fromLabel: string; fromAttended: boolean; level: string; message: PoolWire }
-export interface PoolSink { take(m: PoolIn): PoolWire[] }
+/** `board`: the items received from the devices of `team`, for this device's board (`names` gives a holding session's name). */
+export interface PoolSink { take(m: PoolIn): PoolWire[]; board?(team: string, names: (session: string) => string | undefined): WirePoolItem[] }
 
 /** An `operate` message the holder took (docs/specs/2026-11-07-link-operate.md §5.1): checked, decrypted and in the right direction for its sender. `dropped` is the relay's resync hint. */
 export interface OperateIn { team: string; from: string; fromAttended: boolean; message: OperateMessage; ts: number; dropped: number }

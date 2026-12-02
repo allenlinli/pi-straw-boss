@@ -2,7 +2,7 @@ import type { BoardItem } from "../board.ts";
 import { ticketField } from "../boardticket.ts";
 import { CanonError, bool, cutBytes, cutChars, dec, enc, int, list, readBool, readInt, readList, readStr, str } from "./canon.ts";
 import { idOk } from "./device.ts";
-import { decodePool, encodePool, type PoolWire } from "./pool.ts";
+import { decodePool, encodePool, type PoolWire, WIRE_POOL_STATES, type WirePoolItem } from "./pool.ts";
 
 // The message kinds of docs/specs/2026-10-25-straw-link.md (Message kinds): who may send each, whether it is ephemeral or goes to the
 // whole team, and its plaintext as a canonical structure. Every text field is cut to its limit, on the way out and on the way in, and a
@@ -59,6 +59,8 @@ export const LIMITS = {
 	boardItem: 80,
 	/** A board's holds (docs/specs/2026-11-26-device-hold.md): at most this many; the rest is cut when it is decoded. */
 	boardHolds: 8,
+	/** A board's received pool items (Phase C): at most this many; the rest is cut. */
+	boardPool: 24,
 	/** Not in the spec: a `caps` lists at most this many features; the rest is cut when it is decoded. 16 before 0.99.0: such a decoder keeps the first 16, and `hello` goes first, so it still sees it and every feature it knows. */
 	capsFeatures: 32,
 	/** An operate `open` (operate/1) keeps the 16 features it always did. */
@@ -114,7 +116,8 @@ export interface WireCap { at: number; points: number; budget?: number; load1: n
  */
 export interface WireHold { device: string; by: string; since: number; until?: number; role: "holds" | "held" }
 export const HOLD_ROLES = ["holds", "held"] as const;
-export interface Board { entries: BoardWireEntry[]; capacity?: WireCap; holds?: WireHold[] }
+/** `pool`, the board's optional fourth field (docs/specs/2026-12-02-todo-pool.md §8, Phase C): the items this device received from teammates, written only while every teammate lists `pool.v1`; the second and third may then be empty. */
+export interface Board { entries: BoardWireEntry[]; capacity?: WireCap; holds?: WireHold[]; pool?: WirePoolItem[] }
 export interface ConfirmRequest { dialogId: string; digest: string; tool: string; args: string; tower: string }
 export interface ConfirmAnswer { dialogId: string; digest: string; allow: boolean; answerId: string }
 export interface DialogOpen { dialogId: string; digest: string; owner: string; dialog: string }
@@ -256,7 +259,8 @@ const encoders: { [K in Kind]: (p: Plaintexts[K]) => Buffer } = {
 			const { ticket } = ticketField(i.ticket);
 			return enc(str(cutChars(i.t, LIMITS.boardItem)), bool(i.done), ...(ticket ? [str(ticket)] : []));
 		})),
-	))), ...(p.capacity || p.holds?.length ? [p.capacity ? encodeCap(p.capacity) : enc()] : []), ...(p.holds?.length ? [list(p.holds.slice(0, LIMITS.boardHolds).map(encodeHold))] : [])),
+	))), ...(p.capacity || p.holds?.length || p.pool?.length ? [p.capacity ? encodeCap(p.capacity) : enc()] : []), ...(p.holds?.length || p.pool?.length ? [list((p.holds ?? []).slice(0, LIMITS.boardHolds).map(encodeHold))] : []),
+		...(p.pool?.length ? [list(p.pool.slice(0, LIMITS.boardPool).map((x) => enc(str(x.item), str(x.state), str(cutChars(x.holder, LIMITS.boardLabel)), str(x.sha ?? ""))))] : [])),
 	"confirm-request": (p) => enc(str(short(p.dialogId)), str(short(p.digest)), str(short(p.tool)), str(cutChars(p.args, LIMITS.toolArguments)), str(short(p.tower))),
 	"confirm-answer": (p) => enc(str(short(p.dialogId)), str(short(p.digest)), bool(p.allow), str(short(p.answerId))),
 	"dialog-open": (p) => enc(str(short(p.dialogId)), str(short(p.digest)), str(short(p.owner)), str(cutBytes(p.dialog, LIMITS.dialog))),
@@ -321,11 +325,11 @@ const decoders: { [K in Kind]: (b: Buffer) => Plaintexts[K] } = {
 	},
 	board: (b) => {
 		const fields = dec(b);
-		if (fields.length < 1 || fields.length > 3) throw new CanonError(`a board has 1, 2, or 3 fields, got ${fields.length}`);
-		const [entries, cap, held] = fields as [Buffer, Buffer | undefined, Buffer | undefined];
-		// An empty second field beside a third is no capacity reading: a hold never waits on the capacity row.
-		const holds = held ? decodeHolds(held) : [];
-		return { ...(cap && !(held && dec(cap).length === 0) ? { capacity: decodeCap(cap) } : {}), ...(holds.length ? { holds } : {}), entries: readList(entries).slice(0, LIMITS.boardEntries).map((e) => {
+		if (fields.length < 1 || fields.length > 4) throw new CanonError(`a board has 1 to 4 fields, got ${fields.length}`);
+		const [entries, cap, held, got] = fields as [Buffer, Buffer | undefined, Buffer | undefined, Buffer | undefined];
+		// An empty second field beside a third is no capacity reading: a hold never waits on the capacity row. An item this build does not know is left out.
+		const holds = held ? decodeHolds(held) : [], pool = got ? readList(got).slice(0, LIMITS.boardPool).flatMap((x) => { const [item, state, holder, sha] = dec(x, 4).map((f) => readStr(f)) as [string, string, string, string]; return /^p_[a-z2-7]{10}$/.test(item) && (WIRE_POOL_STATES as readonly string[]).includes(state) ? [{ item, state, holder: cutChars(holder, LIMITS.boardLabel), ...(/^[0-9a-f]{7,64}$/.test(sha) ? { sha } : {}) }] : []; }) : [];
+		return { ...(cap && !(held && dec(cap).length === 0) ? { capacity: decodeCap(cap) } : {}), ...(holds.length ? { holds } : {}), ...(pool.length ? { pool } : {}), entries: readList(entries).slice(0, LIMITS.boardEntries).map((e) => {
 			const [id, workspace, tab, name, now, updated, items] = dec(e, 7) as [Buffer, Buffer, Buffer, Buffer, Buffer, Buffer, Buffer];
 			return {
 				id: s(id), workspace: cutChars(readStr(workspace), LIMITS.boardLabel), tab: cutChars(readStr(tab), LIMITS.boardLabel), name: cutChars(readStr(name), LIMITS.boardLabel), now: cutChars(readStr(now), LIMITS.boardNow), updated: readInt(updated),

@@ -81,6 +81,7 @@ export interface PoolMain {
 /** Why `m` may not claim `it`, or none (§4): a coordinator; a standing main for standing items and items for it; never an integrator, train, worker, tower, member or subagent. */
 export function mayClaim(m: PoolMain, it: Item): string | undefined {
 	if (!m.tabMain) return "only its tab's main claims pool work";
+	if (it.from?.worker) return "a pushed item with a worker is opened by the sb server for its worker (Phase C)";
 	const kind = m.kind ?? "coordinator";
 	if (kind === "standing") { if (it.kind !== "standing" && it.for?.session !== m.session) return "a standing main claims standing items and items for it only"; }
 	else if (kind !== "coordinator") return `a main of kind ${kind} claims no pool work`;

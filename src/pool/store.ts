@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { physical } from "../procs/worktree.ts";
 import { startOf } from "../startof.ts";
 import { repoAt } from "../topic.ts";
-import { claimable, type Claim, type Item, ITEM_STATES, nextDue, type PoolTask, withHistory } from "./rule.ts";
+import { claimable, type Claim, type Evidence, type Item, ITEM_STATES, nextDue, type PoolTask, withHistory } from "./rule.ts";
 
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2): one folder per project under `<state dir>/pool/<key>/`, an item per file under `items/`, written by rename under the item's lock (`<id>.lock`, created
 // `wx`, broken after 30 s), and the claim files under `moves/`: `todo/move-v1` files the claimant imports with `todo {action: "import", path, append: true}`. No pi imports: the server and the CLI write here too.
@@ -159,8 +159,9 @@ export function purgeItems(stateDir: string, now: number): void {
 	}
 }
 /** The claim's task completed (§4, "Done"): `done`, or for a standing item open again at its next due; `last` names who and the newest passing sha. Nothing when the claim is no longer `n`. */
-export function finishItem(stateDir: string, key: string, id: string, o: { n: number; now: number; sha?: string }): Item | undefined {
-	return updateItem(stateDir, key, id, o.n, (it) => {
+export function finishItem(stateDir: string, key: string, id: string, o: { n: number; now: number; sha?: string; /** The holder's evidence, kept on the item (a pushed item's done carries it home). */ evidence?: unknown }): Item | undefined {
+	return updateItem(stateDir, key, id, o.n, (x) => {
+		const it = Array.isArray(o.evidence) && o.evidence.length ? { ...x, task: { ...x.task, evidence: o.evidence as Evidence[] } } : x;
 		const { claim: _c, ...rest } = it, last = { at: o.now, outcome: "done" as const, by: it.claim?.by, ...(o.sha ? { sha: o.sha } : {}) };
 		const line = withHistory(it, { at: o.now, what: "done", n: o.n, by: it.claim?.by });
 		return it.kind === "standing" ? { ...rest, state: "open", due: o.now + (it.every ?? 0), returns: 0, runs: it.runs + 1, last, history: line } : { ...rest, state: "done", runs: it.runs + 1, last, history: line };

@@ -21,6 +21,9 @@ export type PoolWire = { pushId: string; item: string } & (
 	| { op: "refuse"; why: string }
 	| { op: "done"; sha?: string; evidence: Evidence[] });
 
+/** An item a box received as its board names it to the whole team (§8, Phase C): its id, its state there, the name of the main that holds it, and its newest passing sha. No task text and no ticket id. */
+export interface WirePoolItem { item: string; state: string; holder: string; sha?: string }
+export const WIRE_POOL_STATES = ["open", "claimed", "done", "dropped"] as const;
 /** A teammate as the pool's placement reads it from the holder: the roster's attended flag, whether every member of its team lists `pool.v1`, the hold its board echoes, and its capacity row (points, not hundredths). */
 export interface PoolTarget { team: string; device: string; label: string; short: string; attended: boolean; poolOk: boolean; heldBy?: string; cap?: { points: number; budget?: number; load1: number; cores: number; at: number } }
 
@@ -86,15 +89,27 @@ export function reverted(it: Item, now: number, why = "its device sent no ack in
 const ours = (it: Item | undefined, m: { pushId: string }, from: string) => it?.away !== undefined && it.away.pushId === m.pushId && it.away.device === from && (it.state === "sending" || it.state === "sent");
 
 /** A message at the item's home from `from`: an ack writes `sent` and is confirmed, and an ack of a push that is no longer out is cancelled; a refusal takes the item back with its reason. */
-export function homeTake(it: Item | undefined, m: PoolWire, from: string, now: number): { item?: Item; reply?: PoolWire } {
+export function homeTake(it: Item | undefined, m: PoolWire, from: string, now: number): { item?: Item; reply?: PoolWire; done?: true } {
 	const head = { pushId: m.pushId, item: m.item };
 	if (m.op === "ack") {
 		if (!ours(it, m, from)) return { reply: { ...head, op: "cancel" } };
 		return { ...(it!.state === "sending" ? { item: { ...it!, state: "sent", away: { ...it!.away!, acked: now }, history: withHistory(it!, { at: now, what: "sent", by: it!.away!.label }) } as Item } : {}), reply: { ...head, op: "confirm" } };
 	}
 	if (m.op === "refuse" && ours(it, m, from)) return { item: reverted(it!, now, `refused by ${it!.away!.label}: ${m.why || "no reason"}`) };
+	// Done on the box: done here, with its sha and evidence; a done of a push no longer out changes nothing, so its poster is told once.
+	if (m.op === "done" && ours(it, m, from)) return { done: true, item: { ...it!, state: "done", runs: it!.runs + 1, task: { ...it!.task, ...(m.evidence.length ? { evidence: m.evidence } : {}) }, last: { at: now, outcome: "done", by: it!.away!.label, ...(m.sha ? { sha: m.sha } : {}) }, history: withHistory(it!, { at: now, what: "done", by: it!.away!.label }) } };
 	return {};
 }
+/** What a box owes its home for a received item that ended here: `done` with its sha and evidence, or a refusal for one dropped here; none once reported or before the confirm. */
+export function reportOf(it: Item): PoolWire | undefined {
+	const f = it.from;
+	if (!f || f.reported !== undefined || f.confirmed === undefined) return undefined;
+	if (it.state === "done") return { op: "done", pushId: f.pushId, item: it.id, ...(it.last?.sha && SHA.test(it.last.sha) ? { sha: it.last.sha } : {}), evidence: evidenceOf(it.task.evidence) };
+	if (it.state === "dropped") return { op: "refuse", pushId: f.pushId, item: it.id, why: `dropped there${it.history.at(-1)?.why ? ` (${it.history.at(-1)!.why})` : ""}` };
+	return undefined;
+}
+/** The text the home's poster gets once a pushed item is done. */
+export const doneText = (it: Item) => `pool_done: pool item ${it.id} «${it.task.subject}» was done on ${it.away?.label ?? "a teammate's device"}${it.last?.sha ? ` (sha ${it.last.sha.slice(0, 12)})` : ""}${it.task.evidence?.length ? `; evidence: ${it.task.evidence.slice(-3).map((e) => `${e.command} ${e.result}`).join("; ")}` : ""}.`;
 
 /** The target's copy of a pushed item: open, but offered only once its home confirms it. */
 export function receivedItem(p: PushBody, o: { item: string; pushId: string; team: string; device: string; label: string; project: string; now: number }): Item {

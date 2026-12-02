@@ -10,8 +10,9 @@ import { snapshotOfBranch } from "./todo.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import { type Acceptance, acceptanceOf, checkAcceptRef, checkCar, checkEvidence, type EvidenceOptions, manifestBlocks, parseSlip, slipBlocks } from "./train/accept.ts";
 import { checkContract, type Contract, type SkillCommand } from "./train/contract.ts";
+import { loadRefusals, receiptRisk } from './train/risk.ts';
 import { type AppIntegration, carRepos, readAppIntegration } from "./train/appsconfig.ts";
-import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
+import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validDeparts, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
 import { type CarView, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
 import { fieldsOf } from "./headerfields.ts";
 import { type Effect, isObject, type Json, shortCode, STEP_REQUIRED, todoEffects, validateStep } from "./train/spec.ts";
@@ -19,7 +20,7 @@ import { heldInMove } from "./train/moves.ts";
 import { type FactStep, stepWaits, type TrainFacts, type Wait, waitMessage } from "./train/waits.ts";
 import { type Acceptor, buildBoard, buildYard, freezeStep, type Row } from "./trainboard.ts";
 import type { MainDuty } from "./mainduty.ts";
-import { manifestWithSlips } from "./manifestslips.ts";
+import { forwardedSlip, manifestWithSlips } from "./manifestslips.ts";
 import type { Roles } from "./roles.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { TRAIN, type TrainId, trainFromRequest, trainFromToken, trainToken } from "./trainrole.ts";
@@ -424,11 +425,16 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	// ---- the integrator's `train` todo (§7.4)
 
 	/** Checks both new and imported trains. Only a new departure needs receipt forwards from this branch. */
+	function budgetOf(ctx: Ctx, app: string): boolean | string {
+		const config = readAppIntegration(appsDir(ctx), app);
+		return config.ok ? config.sizing?.budget !== undefined : config.refusal;
+	}
 	function trainRefusals(sb: unknown, ctx: Ctx, status: string, id: number, project?: string): string[] {
 		const refusals = validateTrainTodo(sb, { status, id, project });
 		if (refusals.length || !isObject(sb) || !isObject(sb.spec)) return refusals;
 		const cars = sb.spec.cars as CarRow[], app = String(sb.app), config = readAppIntegration(appsDir(ctx), app);
-		return config.ok ? [...claimedRefusals(cars), ...evidenceRefusals(cars, ctx, app, config.accept)] : [config.refusal];
+		if (config.ok && sb.spec.departs !== undefined && !validDeparts(sb.spec.departs, config.sizing?.budget !== undefined)) return ["sb: count-only app: omit budget and points from spec.departs"];
+		return config.ok ? [...loadRefusals(cars,config.sizing), ...claimedRefusals(cars), ...evidenceRefusals(cars, ctx, app, config.accept)] : [config.refusal];
 	}
 
 	async function integratorTodo(input: Json, ctx: Ctx, state: TodoState): Promise<string[]> {
@@ -447,7 +453,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				if (typeof got === "string") refusals.push(got);
 				else {
 					views = got;
-					refusals.push(...receiptRefusals((sb.spec.cars as CarRow[]) ?? [], String(sb.app), got, forwardsOf(ctx.sessionManager.getBranch(), fieldsOf)));
+					refusals.push(...receiptRefusals((sb.spec.cars as CarRow[]) ?? [], String(sb.app), got, forwardsOf(ctx.sessionManager.getBranch(), fieldsOf), budgetOf(ctx,String(sb.app))));
 				}
 			}
 			if (refusals.length) return batch ? refusals.map((r) => r.replace(/^sb: /, `sb: tasks[${effect.item}]: `)) : refusals;
@@ -455,12 +461,15 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		return [];
 	}
 	/** For each car of a manifest: the slip's `coordinator` is the session a tower's forward on this branch names as its sender, and the car's `received` notice is told or escalated. */
-	function receiptRefusals(cars: readonly CarRow[], app: string, views: CarView[], forwards: ReturnType<typeof forwardsOf>): string[] {
+	function receiptRefusals(cars: readonly CarRow[], app: string, views: CarView[], forwards: ReturnType<typeof forwardsOf>, budgeted: boolean | string): string[] {
+		if (typeof budgeted === "string") return [budgeted];
 		return cars.flatMap((car) => {
 			const ticket = car.tickets[0] ?? "?", sent = forwardsFor(forwards, car.head);
 			const own = sent.length === 0 ? [`sb: car ${ticket} has no forward by the tower on this branch: a car slip reaches the integrator as the tower's forward, whose header names its sender (fwd-from)`]
 				: sent.some((f) => f.from === car.coordinator) ? [] : [coordinatorWord(ticket, car.coordinator, sent.at(-1)!.from)];
-			return [...own, ...receivedTold(views, { app, head: car.head, ticket })];
+			const block = forwardedSlip(forwards, car.head), slip = block ? parseSlip(block) : undefined;
+			const bad = receiptRisk(slip?.fields.risk, car.head, car.risk, budgeted);
+			return [...own, ...(slip?.problems ?? []), ...(bad ? [`sb: car ${ticket}: ${bad}`] : []), ...receivedTold(views, { app, head: car.head, ticket })];
 		});
 	}
 	/** A car's acceptance is what the checked evidence shows; the yard states it from there (TB-F003), so a todo that carries a word of its own about it is refused. */
@@ -541,7 +550,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				writeBoard(env.stateDir, capBoard(board));
 			} else if (env.isMain() && env.duty() === "integrator") {
 				const project = rows.map(sbOf).find((s) => s?.kind === "train")?.project;
-				if (typeof project === "string") writeYard(env.stateDir, buildYard({ project, rows, writer: writer(), now: env.now(), acceptance: acceptorOf(ctx) }));
+				if (typeof project === "string") writeYard(env.stateDir, buildYard({ project, rows, writer: writer(), now: env.now(), acceptance: acceptorOf(ctx), sizing: app => { const cfg=readAppIntegration(appsDir(ctx),app); return cfg.ok ? cfg.sizing : undefined; } }));
 			}
 		} catch (error) {
 			const text = `Straw Boss: the trainboard could not be written (${(error as Error).message}); the train goes on, and other trains cannot see it`;
@@ -659,7 +668,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const views = await fetchViews(id.project, "which cars of the manifest ended, so the manifest is not sent");
 		if (typeof views === "string") return { block: true, reason: views };
 		try {
-			const entries = ctx.sessionManager.getBranch(), out = manifestWithSlips(input.message, rowsOfSnapshot(snapshotOfBranch(entries)).rows, entries, views);
+			const entries = ctx.sessionManager.getBranch(), out = manifestWithSlips(input.message, rowsOfSnapshot(snapshotOfBranch(entries)).rows, entries, views, app => budgetOf(ctx,app));
 			if (out && "refusal" in out) return { block: true, reason: out.refusal };
 			if (out) input.message = out.message;
 			return undefined;

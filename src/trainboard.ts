@@ -1,3 +1,4 @@
+import {points, type Sizing} from "./train/risk.ts";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Board, type BoardRemoved, type BoardStep, type CarRow, MAX_CARS, MAX_REMOVED, MAX_STEPS, MAX_TRAINS, readJsonFile, type ReadBudget, type Writer, type Yard, type YardTrain, trainboardDir, carsDir } from "./train/board.ts";
@@ -103,7 +104,7 @@ export function stepToken(steps: readonly Pick<BoardStep, "id" | "kind" | "statu
 
 /** What the code verified of a car's acceptance (`acceptanceOf`); a word a model wrote on the car is never read. */
 export type Acceptor = (car: CarRow, app: string) => Acceptance;
-export interface YardInput { project: string; rows: readonly Row[]; writer: Writer; now: number; /** Left out, no car claims anything (`unverified`). */ acceptance?: Acceptor }
+export interface YardInput { sizing?: (app: string) => Sizing | undefined; project: string; rows: readonly Row[]; writer: Writer; now: number; /** Left out, no car claims anything (`unverified`). */ acceptance?: Acceptor }
 
 /** The car as the yard shows it: whatever `accepted` or `unverified` the todo carried is dropped, and the verified state is put in its place. */
 export function carWith(car: CarRow, app: string, acceptance: Acceptor | undefined): CarRow {
@@ -119,7 +120,9 @@ export function buildYard(i: YardInput): Yard {
 		if (!sb || sb.kind !== "train" || !STATUSES.has(row.status) || sb.project !== i.project || !isCode(sb.train) || !isName(sb.app) || !isObject(sb.spec) || !Array.isArray(sb.spec.cars)) continue;
 		const result = isObject(sb.result) ? sb.result : undefined;
 		const status = row.status === "pending" ? "forming" : row.status === "in_progress" ? "departing" : result?.outcome === "passed" ? "opened" : "refused";
-		const departs = isObject(sb.spec.departs) ? (sb.spec.departs as YardTrain["departs"]) : undefined;
+		let departs = isObject(sb.spec.departs) ? (sb.spec.departs as YardTrain["departs"]) : undefined;
+		const limits = i.sizing?.(sb.app), cars = sb.spec.cars as CarRow[];
+		if (limits?.budget !== undefined) departs = {maxCars:limits.maxCars,maxWaitMin:limits.maxWaitMin,oldest:cars.find(c=>c.arrived)?.arrived ?? new Date(i.now).toISOString(),...departs,budget:limits.budget,points:cars.reduce((n,c)=>n+(c.risk ? points[c.risk.tier] : 0),0)};
 		byCode.set(sb.train, { code: sb.train, app: sb.app, status, ...(status === "opened" && typeof result?.session === "string" ? { session: result.session } : {}), cars: (sb.spec.cars as CarRow[]).slice(0, MAX_CARS).map((c) => carWith(c, String(sb.app), i.acceptance)), ...(departs ? { departs } : {}) });
 	}
 	const trains = [...byCode.values()].sort((a, b) => compareCodes(a.code, b.code)).slice(-MAX_TRAINS);

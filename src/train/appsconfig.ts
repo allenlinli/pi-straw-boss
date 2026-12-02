@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { sizing, type Sizing } from './risk.ts';
 import { checkStages, parseAppAccept } from "./accept.ts";
 import { isName, isObject } from "./spec.ts";
 
@@ -23,7 +24,7 @@ export function appsFile(dir: string): { file: string; exists: boolean; both: st
 	return { file, exists: existsSync(file), both: `${first} or ${second}` };
 }
 
-export type Apps = { ok: true; file: string; apps: Record<string, unknown>[]; missing?: undefined } | { ok: false; file: string; refusal: string; missing?: true };
+export type Apps = { ok: true; file: string; defaults?: Record<string, unknown>; apps: Record<string, unknown>[]; missing?: undefined } | { ok: false; file: string; refusal: string; missing?: true };
 
 /** The `apps` list of `<dir>/.straw-boss/apps.json` (empty when the file names none). A file that is not there is `missing`; one that cannot be read or parsed, or whose `apps` is no list, is a refusal. */
 export function readApps(dir: string): Apps {
@@ -37,7 +38,7 @@ export function readApps(dir: string): Apps {
 	try { config = JSON.parse(text.replace(/^\uFEFF/, "")); } catch (error) { return { ok: false, file, refusal: `${file} cannot be parsed (${(error as Error).message}), so integration.accept of the app is unknown` }; }
 	const apps = isObject(config) ? config.apps : undefined;
 	if (apps !== undefined && !Array.isArray(apps)) return { ok: false, file, refusal: `${file}: apps must be a list, so integration.accept of the app is unknown` };
-	return { ok: true, file, apps: (apps ?? []).filter(isObject) };
+	return { ok: true, file, ...(isObject(config) && isObject(config.integration) ? {defaults:config.integration} : {}), apps: (apps ?? []).filter(isObject) };
 }
 
 /** The refusals of one app's `integration`: `stages` that list `uat` (or are otherwise wrong) and an `accept` that is not a list of kind names. */
@@ -48,7 +49,7 @@ function integrationRefusals(file: string, name: string, integration: Record<str
 	return out;
 }
 
-export type AppIntegration = { ok: true; accept: string[] } | { ok: false; refusal: string };
+export type AppIntegration = { ok: true; accept: string[]; sizing?: Sizing } | { ok: false; refusal: string };
 
 /** `integration.accept` of the app `app` in `<dir>/.straw-boss/apps.json`, after its `stages` and `accept` passed. Fails closed: a file, an app, or an `integration` that is not there is a refusal. */
 export function readAppIntegration(dir: string, app: string): AppIntegration {
@@ -58,7 +59,9 @@ export function readAppIntegration(dir: string, app: string): AppIntegration {
 	if (!entry) return { ok: false, refusal: `sb: ${read.file} has no app named ${app}, so integration.accept of the app is unknown` };
 	if (!isObject(entry.integration)) return { ok: false, refusal: `sb: ${read.file}: app ${app} has no integration, so it takes no train` };
 	const refusals = integrationRefusals(read.file, app, entry.integration), accept = parseAppAccept(entry.integration.accept);
-	return refusals.length || !accept.ok ? { ok: false, refusal: `sb: ${refusals.join("; ")}` } : { ok: true, accept: accept.accept };
+	const limits = sizing(read.defaults ?? {}, entry.integration);
+	if (typeof limits === 'string') return {ok:false,refusal:`sb: ${read.file}: app ${app}: ${limits}`};
+	return refusals.length || !accept.ok ? { ok: false, refusal: `sb: ${refusals.join("; ")}` } : { ok: true, accept: accept.accept, sizing: limits };
 }
 
 /** The refusal of a car slip's apps for the merge train: an `apps.json` that is not there or cannot be read, an app it does not name, and an app with no `integration` (it keeps today's flow, and takes no integrator). Fails closed. */

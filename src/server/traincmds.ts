@@ -114,7 +114,12 @@ function check(flags: Record<string, string | true>, io: TrainIo): number {
 				if (app) refusals.push(`sb: app ${app} could not be checked: ${noAppsWhere(cwd)}; run train check in the project's checkout`);
 			} else {
 				const found = app ? readAppIntegration(dir, app) : { ok: false as const, refusal: "sb: the project has an apps.json, so name the app to check against: --app <name>" };
-				if (found.ok) (required = [...new Set([...required, ...found.accept])], repos = carRepos(dir, app, cwd));
+				if (found.ok) {
+					required = [...new Set([...required, ...found.accept])]; repos = carRepos(dir, app, cwd);
+					const fields = slip ? parseSlip(slip.text!).fields : undefined;
+					if (fields?.car && fields.car !== app) refusals.push(`sb: --app ${app} differs from slip car: ${fields.car}`);
+					if (found.sizing?.budget !== undefined && !fields?.risk) refusals.push('sb: this app has a budget; supply a slip with a risk: declaration at its head');
+				}
 				else refusals.push(found.refusal);
 			}
 		}

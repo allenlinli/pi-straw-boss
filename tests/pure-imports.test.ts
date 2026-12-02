@@ -169,7 +169,7 @@ const rules = [
 	"boardauto", "boardplan", "straggler", "closeoutrule", "boardtext", "carline", "herdrmodel", "openlimits", "planowner", "towerroute", "waitbudget", "workerslip",
 	"link/crypto", "pool/rule", "pool/cap", "link/device", "link/holdertypes", "link/holdview", "link/operate", "procs/guard", "procs/killset", "procs/paths", "procs/proc",
 	"server/askmirror", "server/headgate", "server/operatescope", "server/phrase", "server/runtypes", "server/towertypes", "server/typegate", "server/waitcard",
-	"train/accept", "train/carfacts", "train/cars", "train/spec", "train/waits",
+	"train/accept", "train/carfacts", "train/cars", "train/risk", "train/spec", "train/waits",
 ];
 
 function sourceGraph(): Map<string, string[]> {

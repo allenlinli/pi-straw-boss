@@ -1208,7 +1208,7 @@ Straw Boss 不指名任何 skill 套件。火車的 prompt 假設 `integrating` 
 
 #### 欄位
 
-`apps.json` 有頂層的 `integration`（`skill`、`maxCars` 4、`maxWaitMin` 60、`maxTrains` 3）和每個 app 的 `integration`（`base`、可選的 `skill`、`stages`、`accept` 和 `targets`）。沒有這個欄位的 app 保持現在的流程。
+`apps.json` 有頂層的 `integration`（`skill`、`minCars` 4、`budget`、`maxHeavy` 1、`maxCars` 4（設預算時為 32）、`maxWaitMin` 60、`maxTrains` 3）和每個 app 的 `integration`（`base`、可選的 `skill`、`stages`、`accept` 和 `targets`）。沒有這個欄位的 app 保持現在的流程。
 
 #### Skill 契約
 
@@ -1291,6 +1291,10 @@ app 的 `integration.stages` 列出整合員帶每列火車走過的階段：`me
 ##### 交接前的驗收
 
 e2e 和 UAT 在送出車廂單之前，在協調者自己的分支上進行，並取得老闆的同意，如同專案 skill 的 `## Acceptance` 所說（`integration.accept` 指名 app 要求的種類）。車廂單帶有 `accept:`（證據：跑了什麼、在哪個 head 上、結果、老闆的話）和 `departs:`（車廂何時可以離開：`next`、`alone`、`with <car>`、`after <time>` 或 `by <time>`，以逗號分隔）；`cli.mjs train check --accept <file>|none [--slip <file>] [--app <name>] [--app-accept K,…]` 驗證兩者。app 要求什麼，是專案 `apps.json` 裡的 `integration.accept`，整合員的防護和火車自己會讀它，所以旗標只能往上加，絕不能削弱它：證據缺少必要種類、或對要求某些種類的 app 寫 `none` 的車廂，在火車出發之前就被拒絕（`train check` 在自己的資料夾裡有檔案時就讀那個檔案，否則讀它儲存庫主 checkout 裡的那份，因為連結的 worktree 常常沒有，再否則讀它資料夾之上最近的那份，因為本身是儲存庫的 app（submodule）在它的根目錄沒有；都沒有時，它指名的 app 會以無法檢查為由被拒絕，絕不放行；沒有 `--app-accept` 時，要求的就是 app 的 `integration.accept`）。給了 `--slip` 時，車廂單的 `head:` 必須是 git 在車廂 commit 所在之處認得的 commit，而且是它的 `branch:` 在 `origin` 上的頂端（`git ls-remote`，30 秒）：不認得的 commit、別的頂端，或沒有那個分支，都會被拒絕並指名兩個 commit；問不到 origin 則是 stderr 上的警告。車廂單的 `car:` 指名車廂的 app，用 `apps.json` 裡的名字，絕不是票號；`app:` 是同一個欄位，兩者都給卻不一致的車廂單會被拒絕，不是車廂單欄位的鍵也一樣，在塔台門口和 `train check` 都會被拒絕。`train_car` 的 `car` 是車廂的第一張票，也就是車廂單 `tickets:` 的第一個。
+
+`risk:` 寫在 `review:` 後的新一行：`light|medium|heavy @ <sha40> | scope: <change and users> | signals: <s1>; <s2>`。範圍最多 160 字；列一至六項依據，每項最多 80 字。工作者在最終提交申報；專案若有評級指令，先執行再申報。協調者將原文抄入交接與車廂單。審查後只要有新提交，就要在新的提交補申報。
+
+設了 `integration.budget`，每節車廂都要有 `risk:`。輕、中、重各計 1、2、4 點。前 `minCars` 節（預設 4）不受點數限制；超過才檢查總點數與重車上限 `maxHeavy`（預設 1）。`maxCars` 是節數上限：有預算時預設 32，沒有則預設 4。在 app 設定 `budget: null` 可停用繼承的預算。各 app 可覆寫專案設定；`maxWaitMin: 0` 表示車道一空就發車。
 
 <details>
 <summary>細節</summary>

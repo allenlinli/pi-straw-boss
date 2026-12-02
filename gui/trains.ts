@@ -114,6 +114,7 @@ export function conditionLines(car: Pick<YardCar, "tickets" | "departs">): strin
 export function formingWords(row: Pick<YardFormingRow, "departs">, now: number): string | undefined {
 	const d = row.departs;
 	if (!d) return undefined;
+	if (d.budget !== undefined) return m.yard_risk_points({points:d.points!,budget:d.budget});
 	const since = Date.parse(d.oldest), left = Math.ceil(d.maxWaitMin - (Number.isFinite(since) ? now - since : 0) / MIN);
 	return left > 0 ? m.yard_depart_full({ maxCars: d.maxCars, maxWaitMin: d.maxWaitMin, left }) : m.yard_depart_due({ maxCars: d.maxCars, maxWaitMin: d.maxWaitMin });
 }

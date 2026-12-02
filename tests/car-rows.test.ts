@@ -30,6 +30,7 @@ test("the ladder: the train's short code, the stages done of the app's ladder, t
 
 test("the other phases: waiting with the departure rule, landed with its version, returned and dropped with the reason", () => {
 	const waiting = fact({ phase: "waiting", train: "2026-11-27-m", app: "fe2", stage: undefined, departs: { maxCars: 4, maxWaitMin: 60, oldest: new Date(NOW - 37 * MIN).toISOString() } });
+	assert.equal(factLine({...waiting,departs:{...waiting.departs!,budget:24,points:9}},'en',NOW).wait,'9/24 points');
 	assert.deepEqual(factLine(waiting, "zh-TW", NOW), { line: "🚉 fe2 等發車", wait: "滿 4 節或 60 分（還 23 分）", tone: "wait" });
 	assert.deepEqual(factLine({ ...waiting, departs: { ...waiting.departs!, oldest: new Date(NOW - 61 * MIN).toISOString() } }, "en", NOW).wait, "leaves at 4 cars or 60 min (time is up)");
 	assert.deepEqual(factLine(fact({ phase: "landed", version: "1.62.0-beta.24", stage: undefined }), "zh-TW", NOW), { line: "✅ 1127l 已落地 1.62.0-beta.24", tone: "ok" });

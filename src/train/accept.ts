@@ -1,3 +1,4 @@
+import { declarationRefusal } from './risk.ts';
 import { acceptanceToken, acceptanceWord, isObject, isoTime, isName, kb, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE, spokenText } from "./spec.ts";
 
 // What a coordinator hands the train and what `train check --accept` proves about it (docs/specs/2026-11-07-train-workers.md §5.1 to §5.4): the slip's `departs` and `accept` lines, the acceptance evidence file, and
@@ -21,7 +22,7 @@ const text = (value: unknown, max = 1000): value is string => typeof value === "
  * The keys of a slip (the receive-car playbook's block); any other key refuses the slip. `car:` names the car's app (its `name` in apps.json), never a ticket: the tickets go in `tickets:`, and the first of them is what `train_car`'s
  * `car` names. `app:` is the same field under its plain name (0.77.3); a slip may give either, or both when they agree.
  */
-export const SLIP_KEYS = ["car", "app", "tickets", "branch", "head", "tested-on", "review", "light", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator"];
+export const SLIP_KEYS = ["car", "app", "tickets", "branch", "head", "tested-on", "review", "risk", "light", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator"];
 /** One `key: value` of a slip, in the order written; a segment with no key has `key` empty. Every entry is read for a request, including a repeated key and a keyless line. */
 export interface SlipEntry { key: string; value: string; line: number }
 export interface ParsedSlip { fields: Record<string, string>; tickets: string[]; entries: SlipEntry[]; problems: string[] }
@@ -51,7 +52,7 @@ export function parseSlip(slip: string): ParsedSlip {
 	const fields: Record<string, string> = {}, entries: SlipEntry[] = [], problems: string[] = [];
 	slip.split(/\r?\n/).forEach((line, index) => {
 		if (line.trim() === "") return;
-		const at = `sb: slip line ${index + 1}:`, { parts, open } = segments(line);
+		const at = `sb: slip line ${index + 1}:`, { parts, open } = /^\s*risk:/i.test(line) ? { parts: [line], open: undefined } : segments(line);
 		if (open) problems.push(`${at} unbalanced ${open === "quote" ? 'quote (")' : "parenthesis"}: the rest of the line cannot be told apart from its field`);
 		for (const part of parts) {
 			if (part.trim() === "") continue;
@@ -72,6 +73,12 @@ export function parseSlip(slip: string): ParsedSlip {
 	if (fields.app !== undefined) {
 		if (fields.car === undefined) fields.car = fields.app;
 		else if (fields.car !== fields.app) problems.push(`sb: slip: app: ${shown(fields.app)} and car: ${shown(fields.car)} name two apps: car: names the car's app (app: is the same field), and its tickets go in tickets:`);
+	}
+	if (fields.risk !== undefined) {
+		const line = entries.find(e => e.key === "risk")!.line;
+		if (!entries.some(e => e.key === "review" && e.line === line - 1) || entries.filter(e => e.line === line).length !== 1) problems.push("sb: place risk: on its own line immediately after review:");
+		const refusal = declarationRefusal(fields.risk, fields.head);
+		if (refusal) problems.push(refusal);
 	}
 	const tickets = (fields.tickets ?? "").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
 	return { fields, tickets, entries, problems };

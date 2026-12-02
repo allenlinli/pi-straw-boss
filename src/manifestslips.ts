@@ -1,5 +1,6 @@
 import { bodyOf, fieldsOf } from "./headerfields.ts";
 import { manifestBlocks, parseSlip, slipBlocks, slipLines } from "./train/accept.ts";
+import { receiptRisk } from "./train/risk.ts";
 import type { CarRow } from "./train/board.ts";
 import { type CarView, currentLife, endOf, forwardsOf } from "./train/cars.ts";
 import { isObject, type Json } from "./train/spec.ts";
@@ -21,7 +22,7 @@ const same = (a: string, b: string) => {
 };
 
 /** The slip block of a forward on the branch that carries this head, newest forward first (the server's book takes the newest forward of a head too). */
-function forwardedSlip(forwards: ReturnType<typeof forwardsOf>, head: string): string | undefined {
+export function forwardedSlip(forwards: ReturnType<typeof forwardsOf>, head: string): string | undefined {
 	for (const forward of [...forwards].reverse()) {
 		const block = slipBlocks(slipLines(bodyOf(forward.text))).blocks.find((b) => parseSlip(b).fields.head === head);
 		if (block) return block;
@@ -33,19 +34,22 @@ function forwardedSlip(forwards: ReturnType<typeof forwardsOf>, head: string): s
  * The integrator's `call_tower` message with every car's forwarded slip appended, or the refusal that sends nothing; undefined when the message is no train manifest (it names no `project:` and train `code:`, as the open reads them).
  * A slip block the message holds already must be the forwarded slip of a car of the train todo, word for word, and is not appended again. `views` is the sb server's book of the project (`cars-read`): a car whose life there has ended rides no train.
  */
-export function manifestWithSlips(message: string, rows: readonly Row[], entries: readonly unknown[], views: readonly CarView[]): { message: string } | { refusal: string } | undefined {
+export function manifestWithSlips(message: string, rows: readonly Row[], entries: readonly unknown[], views: readonly CarView[], budgetOf: (app: string) => boolean | string): { message: string } | { refusal: string } | undefined {
 	const id = trainFromRequest(message);
 	if ("refusal" in id) return undefined;
 	const sbOf = (r: Row) => (isObject(r.metadata?.sb) ? (r.metadata!.sb as Json) : undefined);
 	const todo = rows.filter((r) => { const s = sbOf(r); return s?.kind === "train" && s.project === id.project && s.train === id.code; }).at(-1);
 	if (!todo) return { refusal: `sb: no train todo of project ${id.project} names train ${id.code}: create it with its cars as the slips give them (and set it in_progress) before the manifest's call` };
 	const spec = sbOf(todo)!.spec, cars = (isObject(spec) && Array.isArray(spec.cars) ? spec.cars : []).filter((c): c is CarRow => isObject(c) && typeof c.head === "string");
+	const budgeted = budgetOf(String(sbOf(todo)!.app));
+	if (typeof budgeted === "string") return {refusal: budgeted};
 	const forwards = forwardsOf(entries, fieldsOf), slips = new Map<string, string>();
 	for (const car of cars) {
-		if (slips.has(car.head)) continue;
-		const block = forwardedSlip(forwards, car.head);
+		const block = slips.get(car.head) ?? forwardedSlip(forwards, car.head);
 		if (!block) return { refusal: `sb: car ${car.tickets?.[0] ?? "?"} (${short(car.head)}) of the train todo has no forward by the tower on this branch: sb appends each car's slip from the tower's forward, so its coordinator sends the slip to the tower again (call_tower why=shared), the tower forwards it, and then call again` };
-		const life = currentLife(views, parseSlip(block).fields.car ?? String(sbOf(todo)!.app), car.head), ended = life ? endOf(life.file) : undefined;
+		const parsed = parseSlip(block), bad = receiptRisk(parsed.fields.risk, car.head, car.risk, budgeted);
+		if (bad) return { refusal: `sb: car ${car.tickets[0]}: ${bad}` };
+		const life = currentLife(views, parsed.fields.car ?? String(sbOf(todo)!.app), car.head), ended = life ? endOf(life.file) : undefined;
 		if (ended) return { refusal: `sb: car ${car.tickets?.[0] ?? "?"} (${short(car.head)}) of the train todo is ${ended.state} in the sb server's book (set ${ended.at}): an ended car rides no train, so take it off the train todo, then call again` };
 		slips.set(car.head, block);
 	}

@@ -56,7 +56,7 @@ export interface YardTrainRow {
 	holds?: { lanes: string[]; targets: string[] };
 }
 
-export interface YardFormingRow { code: string; app: string; status: "forming" | "departing" | "refused"; cars: YardCar[]; departs?: { maxCars: number; maxWaitMin: number; oldest: string } }
+export interface YardFormingRow { code: string; app: string; status: "forming" | "departing" | "refused"; cars: YardCar[]; departs?: import("./risk.ts").Departs }
 
 export interface ProjectYard {
 	project: string;

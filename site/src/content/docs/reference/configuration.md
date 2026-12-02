@@ -61,6 +61,8 @@ On an unattended device, the root-owned `/etc/straw-link/policy.json` takes the 
 A project describes its apps in `.straw-boss/apps.json` at the git root (or `.claude/straw-boss/apps.json` when the first is absent).
 A main reads it when it splits work by app, and a merge train reads its `integration` fields.
 Without the file, a repository holding one codebase is its own single app.
+With `integration.budget`, every car needs `risk:`. Light, medium and heavy cost 1, 2 and 4 points. Take up to `minCars` (default 4) regardless of points. Beyond that floor, stay within the budget and `maxHeavy` (default 1). `maxCars` is the ceiling: 32 by default with a budget, 4 without one. Set `budget: null` on an app to opt out of an inherited budget. Apps may override the project settings; `maxWaitMin: 0` departs when the lane is free.
+
 
 ```json
 {

@@ -1,5 +1,6 @@
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { rowRefusal, type Risk, type Departs } from './risk.ts';
 import { FOLDER_CODE_RE, compareCodes, MAX_CAR_TICKETS, MAX_TICKET_CHARS, isCode, isObject, isoTime, jsonBytes, KINDS, MAX_SB_BYTES, type Holds, type Kind, type LoadSpec, isName, SHA_RE, kb } from "./spec.ts";
 import type { Clear, FactStep, StepStatus, TrainFacts, TrainState, Wait } from "./waits.ts";
 
@@ -14,7 +15,7 @@ export const STALE_MS = 10 * 60_000;
 export const KEEP_MS = 30 * 24 * 60 * 60_000;
 
 export interface Writer { session: string; pane?: string; pid: number; started: string }
-export interface CarRow { tickets: string[]; branch: string; head: string; coordinator: string; departs: string; accept: string; arrived?: string; /** The kinds the car's checked evidence shows; set by the code that checked it, never by a model (TB-F003). */ accepted?: string[]; /** The evidence could not be checked, so nothing is claimed of the car's acceptance. */ unverified?: true }
+export interface CarRow { risk?: Risk; tickets: string[]; branch: string; head: string; coordinator: string; departs: string; accept: string; arrived?: string; /** The kinds the car's checked evidence shows; set by the code that checked it, never by a model (TB-F003). */ accepted?: string[]; /** The evidence could not be checked, so nothing is claimed of the car's acceptance. */ unverified?: true }
 export interface BoardStep {
 	id: number; kind: Kind; name: string; status: StepStatus; round: number;
 	holds?: Holds; load?: LoadSpec; lock?: string; waits?: Wait[]; outcome?: "passed" | "failed" | "void"; why?: "superseded" | "skipped";
@@ -29,7 +30,7 @@ export const MAX_REMOVED = 32;
 export interface BoardEnd { v: 1; outcome: "landed" | "none"; commit?: string; reason: string; evidence: string; by: string; at: string }
 export const MAX_END_BYTES = 4 * 1024;
 export interface Board { v: 1; project: string; app: string; code: string; writer: Writer; updated: string; round: number; cars: CarRow[]; steps: BoardStep[]; clears?: Clear[]; removed?: BoardRemoved[] }
-export interface YardTrain { code: string; app: string; status: "forming" | "departing" | "opened" | "refused"; session?: string; cars: CarRow[]; departs?: { maxCars: number; maxWaitMin: number; oldest: string } }
+export interface YardTrain { code: string; app: string; status: "forming" | "departing" | "opened" | "refused"; session?: string; cars: CarRow[]; departs?: Departs }
 export interface Yard { v: 1; project: string; writer: Writer; updated: string; trains: YardTrain[] }
 
 const present = (value: unknown) => value !== undefined;
@@ -37,7 +38,7 @@ const text = (value: unknown, max: number): value is string => typeof value === 
 const whole = (value: unknown, min: number, max = Number.MAX_SAFE_INTEGER) => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 const unknown = (value: Record<string, unknown>, allowed: string[], path: string) => Object.keys(value).filter((k) => present(value[k]) && !allowed.includes(k)).map((k) => `sb: ${path}.${k} is not a field`);
 
-const CAR_FIELDS = ["tickets", "branch", "head", "coordinator", "departs", "accept", "arrived", "accepted", "unverified"];
+const CAR_FIELDS = ["risk", "tickets", "branch", "head", "coordinator", "departs", "accept", "arrived", "accepted", "unverified"];
 const CAP = { session: 128, pane: 64, ticket: MAX_TICKET_CHARS, tickets: MAX_CAR_TICKETS, branch: 255, coordinator: 128, departs: 300, accept: 1024, name: 64, kind: 32, reason: 600, by: 128, label: 64 };
 
 function writerRefusals(w: unknown, path: string): string[] {
@@ -53,6 +54,8 @@ function writerRefusals(w: unknown, path: string): string[] {
 function carRefusals(car: unknown, path: string): string[] {
 	if (!isObject(car)) return [`sb: ${path} must be an object`];
 	const out = unknown(car, CAR_FIELDS, path);
+	const risk = car.risk === undefined ? undefined : rowRefusal(car.risk);
+	if (risk) out.push(`sb: ${path}.${risk}`);
 	if (!(Array.isArray(car.tickets) && car.tickets.length > 0 && car.tickets.length <= CAP.tickets && car.tickets.every((t) => text(t, CAP.ticket)))) out.push(`sb: ${path}.tickets must be a list of 1 to ${CAP.tickets} tickets`);
 	if (!text(car.branch, CAP.branch)) out.push(`sb: ${path}.branch must be a non-empty string`);
 	if (!SHA_RE.test(String(car.head))) out.push(`sb: ${path}.head must be 40 hex`);
@@ -179,7 +182,7 @@ export function validateBoard(value: unknown): string[] {
 	return out;
 }
 
-const validDeparts = (d: unknown) => isObject(d) && whole(d.maxCars, 1) && whole(d.maxWaitMin, 0) && isoTime(d.oldest) && Object.keys(d).length === 3;
+export const validDeparts = (d: unknown, budgeted = true) => isObject(d) && whole(d.maxCars, 1) && whole(d.maxWaitMin, 0) && isoTime(d.oldest) && Object.keys(d).every(k=>['maxCars','maxWaitMin','oldest','budget','points'].includes(k)) && (d.budget === undefined ? d.points === undefined : budgeted && whole(d.budget,1) && whole(d.points,0));
 
 /** What the integrator's yard is refused for: the forming and departed trains of one project, each with its cars. */
 export function validateYard(value: unknown): string[] {

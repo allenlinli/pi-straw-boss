@@ -32,7 +32,7 @@ export interface CarFact {
 	/** What the step in progress waits for. */
 	waits?: Wait[];
 	/** The departure rule of the forming train a waiting car is in. */
-	departs?: { maxCars: number; maxWaitMin: number; oldest: string };
+	departs?: import("./risk.ts").Departs;
 	/** A landed car's version; a returned or dropped car's reason, its first line. */
 	version?: string; reason?: string;
 }

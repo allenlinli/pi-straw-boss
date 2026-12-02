@@ -73,7 +73,7 @@ export function factLine(f: CarFact, lang: Locale, now: number): { line: string;
 		}
 		case "waiting": {
 			const d = f.departs, left = d ? Math.ceil((Date.parse(d.oldest) + d.maxWaitMin * 60_000 - now) / 60_000) : 0;
-			return out(t.waiting(f.app), "wait", d ? t.departs(d.maxCars, d.maxWaitMin, left) : undefined);
+			return out(t.waiting(f.app), "wait", d?.budget !== undefined ? `${d.points}/${d.budget} ${lang === "en" ? "points" : "點"}` : d ? t.departs(d.maxCars, d.maxWaitMin, left) : undefined);
 		}
 		case "landed": return out(`✅${at} ${t.landed}${f.version ? ` ${cut(f.version, 32)}` : ""}`, "ok");
 		case "returned": return out(t.returned, "bad", f.reason && cut(f.reason, 120));

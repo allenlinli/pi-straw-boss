@@ -363,3 +363,14 @@ test("in the server: auto mode on opens the head tower, a calm reading wakes nob
 		await world.close();
 	}
 });
+
+test('a forming train only runs late after the app lane is free, even between steps',()=>{
+ const now=T0+4*3600_000;
+ for(const wait of [0,60]) {
+  const net=busyNet(now), yard=net.yards!.projects[0]!, live=yard.trains[0]!;
+  yard.forming.push({code:'next',app:'web',status:'forming',cars:[],departs:{maxCars:4,maxWaitMin:wait,oldest:new Date(T0).toISOString()}});
+  live.steps=[{kind:'assemble',name:'assemble',waits:[],round:1,id:1,status:'completed',outcome:'passed'},{kind:'full-check',name:'gate',waits:[],round:1,id:2,status:'pending'}];
+  const late=()=>JSON.stringify(factsOf(net,{now,since:now-WATCH_MS,notes:[],stalls:[],idleBefore:new Set()})).includes('past its departure wait');
+  assert.equal(late(),false); live.steps[1]!.status='completed'; live.steps[1]!.outcome='passed'; assert.equal(late(),true);
+ }
+});

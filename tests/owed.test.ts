@@ -74,6 +74,7 @@ test("a delivered call_peer clears only its resolved sender, even after a rename
 		assert.deepEqual(remaining([...asks, peer(asker.id, "sent")]), [`sb-${other.id}`, "native"]);
 		const note = sent(other.name);
 		const outbox = [{ ...note, data: { ...note.data, extension: { id: "pi-straw-boss", requestId: "out" }, messageId: "out" } }, { type: "custom", customType: "intercom_outbox_result", data: { status: "sent", to: asker.id, messageId: "out" } }];
+		assert.deepEqual(remaining([...asks, ...outbox]), [`sb-${other.id}`, "native"], "a sent extension outbox receipt carries the address even without a tool result");
 		assert.deepEqual(remaining([...asks, ...outbox, peer(asker.id, "sent")]), [`sb-${other.id}`, "native"], "the display-name receipt does not also clear the wrong peer");
 	}
 });
@@ -90,6 +91,8 @@ test("intercom send matches the delivered tool call's full or short id, not the 
 		assert.deepEqual(remaining(all), [`sb-${other.id}`]);
 		assert.deepEqual(owedList(scanOwed(all, "main-1", NOW, scanOwed(before, "main-1", NOW)), NOW).map((o) => o.id), [`sb-${other.id}`]);
 	}
+	const native = incoming("native", asker, "ready?", { expectsReply: true });
+	assert.deepEqual(remaining([...asks, native, sendTurn(sendCall("c", asker.id)), result("intercom", { delivered: true, replyTo: "native" })]), asks.map((a) => a.details.message.id), "a broker-inferred replyTo clears only that pending ask, not the sender's sb request");
 	assert.deepEqual(remaining([...asks, sent(`renamed (${asker.id.slice(0, 13)})`)]), [`sb-${other.id}`], "use the whole disambiguating prefix in a broker label");
 });
 
@@ -131,7 +134,7 @@ test("an sb message marked reply=expected is answered by a send to its sender, a
 	const list = owedOf([incoming("p1", { id: "main-ttt1", name: "ttt main" }, peer), incoming("n1", INTEG, "ready?", { expectsReply: true }), incoming("t1", TOWER, towerAsks("which branch?")), assistant()], "main-1", NOW);
 	assert.deepEqual(list.map((o) => [o.id, o.native, o.tower]), [["p1", false, false], ["n1", true, false], ["t1", false, true]]);
 	const text = reminder(list, NOW)!;
-	assert.match(text, /«can you look at the claim race\?» \(message p1\): answer with intercom send \(to: "main-ttt1"\)/);
+	assert.match(text, /«can you look at the claim race\?» \(message p1\): answer with intercom send \(to: "main-ttt1"\) without replyTo; this is an sb request, not an intercom pending ask/);
 	assert.match(text, /\(message n1\): answer with intercom reply \(replyTo: "n1"\)/);
 	assert.match(text, /\(message t1\): answer with call_tower/);
 });

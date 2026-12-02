@@ -8,19 +8,21 @@ const words = {
 	herdr: ["Herdr unavailable", "Herdr lists workspaces again"],
 } as const;
 type Problem = keyof typeof words;
-interface Episode { count: number; since: number; pid?: number; pidSince: number; remedyShown: boolean }
+interface Episode { count: number; since: number; pid?: number; pidSince: number; remedyShown: boolean; loud: boolean }
+/** A relapse this soon after a recovery is the same flapping problem: it stays in the footer until it lasts `LOUD_AFTER_MS`. */
+const QUIET_RELAPSE_MS = 600_000, LOUD_AFTER_MS = 180_000;
 const clock = (ms: number) => { const t = new Date(ms); return [t.getHours(), t.getMinutes()].map(n => String(n).padStart(2, "0")).join(":"); };
 
 /** Background observations only. No repeat timer: the next failed check supplies a current remedy, never a saved kill command. */
 export function paneWarnings(ui: Pick<ExtensionContext["ui"], "notify" | "setStatus">, now: () => number) {
-	const open = new Map<Problem, Episode>();
+	const open = new Map<Problem, Episode>(), quietUntil = new Map<Problem, number>();
 	let closed = false;
 	const render = () => ui.setStatus("sb-transport", open.size ? "sb: " + [...open].map(([key, e]) => `${words[key][0]} ×${e.count} since ${clock(e.since)}`).join(" · ") : undefined);
 	const fail = (key: Problem, short: string, remedy?: string, pid?: number) => {
 		if (closed) return true;
-		const at = now(), e = open.get(key) ?? { count: 0, since: at, pid, pidSince: at, remedyShown: false };
+		const at = now(), e = open.get(key) ?? { count: 0, since: at, pid, pidSince: at, remedyShown: false, loud: at >= (quietUntil.get(key) ?? 0) };
 		open.set(key, e);
-		if (e.count++ === 0) ui.notify(`Straw Boss: ${short}`, "warning");
+		if (e.count++ === 0 ? e.loud : !e.loud && at - e.since >= LOUD_AFTER_MS && (e.loud = true)) ui.notify(`Straw Boss: ${short}`, "warning");
 		if (e.pid !== pid) { e.pid = pid; e.pidSince = at; }
 		if (remedy && !e.remedyShown && at - e.pidSince >= 180_000) {
 			e.remedyShown = true;
@@ -29,7 +31,11 @@ export function paneWarnings(ui: Pick<ExtensionContext["ui"], "notify" | "setSta
 		render(); return true;
 	};
 	const recovered = (key: Problem, text: string = words[key][1]) => {
-		if (open.delete(key)) { ui.notify(`Straw Boss: ${text}`, "info"); render(); }
+		const e = open.get(key);
+		if (!e) return;
+		open.delete(key); quietUntil.set(key, now() + QUIET_RELAPSE_MS);
+		if (e.loud) ui.notify(`Straw Boss: ${text}`, "info");
+		render();
 	};
 	// pi-intercom's extension channel and the sb control reply carry these as plain messages, not typed errors. Match the transport's own words only.
 	const background = (error: unknown) => {

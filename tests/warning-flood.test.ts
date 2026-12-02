@@ -82,3 +82,23 @@ test("server looks defer the full current remedy until three minutes; /boss serv
 		assert.equal(a.statuses.get(key), undefined);
 	} finally { await w.stopAll(); await sw.close(); }
 });
+
+test("a flapping problem speaks once: a relapse within ten minutes of its recovery stays in the footer, and speaks again only after three minutes down", async () => {
+	const { paneWarnings } = await import("../src/pane-warnings.ts");
+	const clock = fakeClock(since), notes: string[] = [], statuses = new Map<string, string | undefined>();
+	const warn = paneWarnings({ notify: (text: string) => void notes.push(text), setStatus: (k: string, v: string | undefined) => void statuses.set(k, v) }, clock.now);
+	for (let n = 0; n < 5; n++) { warn.server(51289, "remedy", false); clock.advance(5_000); warn.recovered("server"); clock.advance(5_000); }
+	assert.deepEqual(notes, ["Straw Boss: the sb server is slow to answer (pid 51289); retrying quietly.", "Straw Boss: the sb server answers again"]);
+	warn.server(51289, "remedy", false);
+	assert.match(statuses.get(key)!, /server slow ×1/);
+	clock.advance(180_000); warn.server(51289, "remedy", false);
+	assert.equal(notes.length, 4, JSON.stringify(notes));
+	assert.match(notes[2]!, /slow to answer/); assert.equal(notes[3], "Straw Boss: remedy");
+	warn.recovered("server");
+	assert.equal(notes[4], "Straw Boss: the sb server answers again");
+	clock.advance(60_000); warn.server(51289, "remedy", false);
+	assert.equal(notes.length, 5, "a relapse inside ten minutes of a loud recovery stays quiet too");
+	warn.recovered("server"); clock.advance(600_001);
+	warn.server(51289, "remedy", false);
+	assert.equal(notes.length, 6, "ten quiet minutes later a new episode speaks again");
+});

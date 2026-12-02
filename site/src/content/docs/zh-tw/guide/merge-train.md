@@ -73,7 +73,7 @@ stateDiagram-v2
 
 ## 你要設定什麼
 
-- **`apps.json`**：頂層的 `integration`（`skill`、`maxCars` 4、`maxWaitMin` 60、`maxTrains` 3），以及每個 app 的 `integration`（`base`、`skill`、`stages`、`accept`、`targets`）。[`prompts/apps-config.md`](https://github.com/wayne930242/pi-straw-boss/blob/main/prompts/apps-config.md) 說明每個欄位。
+- **`apps.json`**：頂層的 `integration`（`skill`、`minCars` 4、`budget`、`maxHeavy` 1、`maxCars` 4（設預算時為 32）、`maxWaitMin` 60、`maxTrains` 3），以及每個 app 的 `integration`（`base`、`skill`、`stages`、`accept`、`targets`）。[`prompts/apps-config.md`](https://github.com/wayne930242/pi-straw-boss/blob/main/prompts/apps-config.md) 說明每個欄位。
 - **階段。** `merge` 一定有，之後可選 `deploy`。`auto` 目標憑設定裡的長期指示接受每列火車；`strict` 目標（預設）只在每張車廂單都帶著你對它的授權時才接受火車。
 - **專案 skill。** 每項具體檢查都在那裡，放在 `integrating` skill 的 Project skill contract 列出的標題底下：`## Light checks`、`## Train assembly`、`## Full gates`、`## Merge`、`## Post-merge`，以及視需要的 `## Deploy`、`## Deploy verify` 與 `## Acceptance`。Straw Boss 設定流程，不指名任何環境。
 
@@ -95,7 +95,7 @@ metadata:
 - 它們照上面那些 Project skill 標題（另有 `## Urgent lane` 與 `## Load`）找專案的檢查，標題一字不差。
 - 車廂的協調者在交接之前照 `## Acceptance` 跑完驗收；火車沒有任何階段等人。
 - 車廂以 `car:` 車廂單送來，帶著 `auth`、`accept`、`deploy`、`departs` 與 `coordinator`。
-- 設定有 `base`、`skill`、`stages`、`accept`、`targets`（`auto` 或 `strict`）、`maxCars` 與 `maxWaitMin`。
+- 設定有 `base`、`skill`、`stages`、`accept`、`targets`（`auto` 或 `strict`）、`minCars`、`budget`、`maxHeavy`、`maxCars` 與 `maxWaitMin`。
 
 版本是整數，只有在照前一版寫的宿主會出錯時才往上加。
 還能服務舊宿主的 skill 把兩版都列出來：`merge-train-contract: "1 2"`。

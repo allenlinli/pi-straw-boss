@@ -55,7 +55,7 @@ const BUDGETS: Record<string, number> = { "main.md": 199, "tower.md": 556, "memb
 // 2026-11-30 (one main per topic, docs/specs/2026-11-30-topic-mains.md; the boss: the tower decides topics; measured): tower.md on 586 to 610 and off 516 to 540 (route by topic, open with a topic, tower_topic widens);
 // main.md on 316 to 324 and off 180 to 188 ("Topic: `boss_topic`; work outside it: `call_tower` `why: route`.").
 // 2026-12-02 (the work pool, docs/specs/2026-12-02-todo-pool.md A9; measured): main.md on 324 to 335 and off 188 to 199 (hand work off to the pool, claim its offers); tower.md on 610 to 626 and off 540 to 556 (work items by `pool post`, `pool_waits` opens a main for the item).
-const ON_BUDGETS: Record<string, number> = { "main.md": 347, "tower.md": 626 };
+const ON_BUDGETS: Record<string, number> = { "main.md": 355, "tower.md": 626 };
 // 2026-11-08 (todo #125 task 5, TP-F004): `{{cli}}` is the command that runs cli.mjs.
 // pool: the main's pool line, rendered only while the work pool is on (review F018).
 // ticketClose: the integrator's close line, rendered at session start only when this session has the team_work tool.

@@ -1208,7 +1208,7 @@ The block binds: the **Handoff route** to `call_tower` `why: shared`, which the 
 
 #### Fields
 
-`apps.json` has a top-level `integration` (`skill`, `maxCars` 4, `maxWaitMin` 60, `maxTrains` 3) and a per-app `integration` (`base`, optional `skill`, `stages`, `accept`, and `targets`). An app without the field keeps today's flow.
+`apps.json` has a top-level `integration` (`skill`, `minCars` 4, `budget`, `maxHeavy` 1, `maxCars` 4 (32 with a budget), `maxWaitMin` 60, `maxTrains` 3) and a per-app `integration` (`base`, optional `skill`, `stages`, `accept`, and `targets`). An app without the field keeps today's flow.
 
 #### Skill contract
 

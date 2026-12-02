@@ -56,3 +56,8 @@ test('no budget preserves count-only settings and allows an app to opt out',()=>
   assert.equal(limits.budget,undefined);assert.deepEqual(loadRefusals(Array(10).fill({}),limits),[]);
  }
 });
+
+test('count-only departure forbids point and budget claims',async()=>{
+ const {validDeparts}=await import('../src/train/board.ts');const d={maxCars:4,maxWaitMin:60,oldest:'2026-12-02T00:00:00Z'};
+ assert.equal(validDeparts(d,false),true);assert.equal(validDeparts({...d,points:3,budget:6},false),false);assert.equal(validDeparts({...d,points:3,budget:6},true),true);
+});

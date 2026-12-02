@@ -73,7 +73,7 @@ Run `/boss cars` to see the cars and their states in the terminal. In the browse
 
 ## What you set
 
-- **`apps.json`**: a top-level `integration` (`skill`, `maxCars` 4, `maxWaitMin` 60, `maxTrains` 3) and a per-app `integration` (`base`, `skill`, `stages`, `accept`, `targets`). [`prompts/apps-config.md`](https://github.com/wayne930242/pi-straw-boss/blob/main/prompts/apps-config.md) describes every field.
+- **`apps.json`**: a top-level `integration` (`skill`, `minCars` 4, `budget`, `maxHeavy` 1, `maxCars` 4 (32 with a budget), `maxWaitMin` 60, `maxTrains` 3) and a per-app `integration` (`base`, `skill`, `stages`, `accept`, `targets`). [`prompts/apps-config.md`](https://github.com/wayne930242/pi-straw-boss/blob/main/prompts/apps-config.md) describes every field.
 - **Stages.** `merge` always, then optionally `deploy`. An `auto` target takes every train on the config's standing word; a `strict` target (the default) takes a train only where every car's slip carries your authorization for it.
 - **The project skill.** Every concrete check lives there, under the headings the `integrating` skill names in its Project skill contract: `## Light checks`, `## Train assembly`, `## Full gates`, `## Merge`, `## Post-merge`, and, as needed, `## Deploy`, `## Deploy verify`, and `## Acceptance`. Straw Boss sets the flow and names no environment.
 
@@ -95,7 +95,7 @@ Version 1 is what Straw Boss's prompts assume of the two skills:
 - They find the project's checks under the Project skill headings above (also `## Urgent lane` and `## Load`), exactly as written.
 - A car's coordinator runs its acceptance before handoff, as `## Acceptance` says; no stage of the train waits on a person.
 - A car arrives as a `car:` slip that carries `auth`, `accept`, `deploy`, `departs`, and `coordinator`.
-- The settings are `base`, `skill`, `stages`, `accept`, `targets` (`auto` or `strict`), `maxCars`, and `maxWaitMin`.
+- The settings are `base`, `skill`, `stages`, `accept`, `targets` (`auto` or `strict`), `minCars`, `budget`, `maxHeavy`, `maxCars`, and `maxWaitMin`.
 
 The version is a whole number, and it rises only when a host written for the version before would go wrong.
 A skill that still serves the older hosts lists both: `merge-train-contract: "1 2"`.

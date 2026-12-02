@@ -182,7 +182,7 @@ export function validateBoard(value: unknown): string[] {
 	return out;
 }
 
-const validDeparts = (d: unknown) => isObject(d) && whole(d.maxCars, 1) && whole(d.maxWaitMin, 0) && isoTime(d.oldest) && Object.keys(d).every(k=>['maxCars','maxWaitMin','oldest','budget','points'].includes(k)) && (d.budget === undefined ? d.points === undefined : whole(d.budget,1) && whole(d.points,0));
+export const validDeparts = (d: unknown, budgeted = true) => isObject(d) && whole(d.maxCars, 1) && whole(d.maxWaitMin, 0) && isoTime(d.oldest) && Object.keys(d).every(k=>['maxCars','maxWaitMin','oldest','budget','points'].includes(k)) && (d.budget === undefined ? d.points === undefined : budgeted && whole(d.budget,1) && whole(d.points,0));
 
 /** What the integrator's yard is refused for: the forming and departed trains of one project, each with its cars. */
 export function validateYard(value: unknown): string[] {

@@ -41,7 +41,7 @@ function boxWorld(open: (o: PoolWorkerOpen) => Promise<{ main: string }>, worker
 	const meta: Record<string, Omit<PoolIn, "team" | "message">> = { [ALICE]: { from: ALICE, fromLabel: "alice-mac", fromAttended: true, level: "dispatch" }, [DAVE]: { from: DAVE, fromLabel: "ci-box", fromAttended: false, level: "none" } };
 	/** The wire's faults: `drop` loses a message on its way, and `boxDown` makes the box's own sends fail. */
 	const net: { drop?: (m: PoolWire, from: string) => boolean; boxDown?: boolean; level?: string; missing?: boolean; unattended?: boolean; held?: boolean } = {};
-	const deliver = (from: string, to: string, message: PoolWire): void => { if (from === DAVE) sent.push(message); if (net.drop?.(message, from)) return; for (const r of sinks[to]!.take({ team: TEAM, ...meta[from]!, message })) deliver(to, from, r); };
+	const deliver = (from: string, to: string, message: PoolWire): void => { if (from === DAVE) { sent.push(message); if (to === ALICE && net.missing) throw new Error("That device is not a teammate"); } if (net.drop?.(message, from)) return; for (const r of sinks[to]!.take({ team: TEAM, ...meta[from]!, message })) deliver(to, from, r); };
 	const store = new LinkStore(join(d.state, "link"));
 	writeDevice(store, receiver, "ci-box");
 	const apply = () => {
@@ -132,6 +132,20 @@ for (const worker of [true, false]) for (const [change, reason] of [[{ level: "f
 		assert.ok(readItem(w.d.state, w.boxKey, it.id)?.from?.reported);
 		assert.equal(w.sent.filter(m => m.op === "refuse").length, 0);
 	} else assert.match(readItem(w.a.state, w.key, it.id)!.history.at(-1)!.why!, reason);
+});
+
+test("an idle main gets no offer when the received item's sender has lost dispatch", async () => {
+	const w = boxWorld(async o => ({ main: o.claim.id }), false);
+	await placeItem(w.place, w.key, w.posted.id, target, ASK);
+	assert.ok(readItem(w.d.state, w.boxKey, w.posted.id)?.from?.confirmed);
+	w.net.level = "forward";
+	w.apply();
+	const { createPoolWatch } = await import("../src/server/poolwatch.ts");
+	const told: string[] = [], session = "idle-main";
+	const watch = createPoolWatch({ stateDir: w.d.state, now: () => NOW + MIN, checkReceived: w.checkReceived, log: () => {}, tell: async (_to, text) => (told.push(text), true), tellTower: async () => true, cwdOf: () => join(w.d.bound, "app"), live: () => new Set([session]) });
+	await watch.tick([{ session, name: session, workspace: "w1", role: "main", state: "idle", workers: [], paneStatus: "idle", duty: "coordinator", worked: NOW - 20 * MIN }], [{ v: 1, session, updated: NOW, doing: [], ready: [], open: 0 }]);
+	assert.deepEqual(told, []);
+	assert.equal(readItem(w.d.state, w.boxKey, w.posted.id)?.state, "dropped");
 });
 
 test("the box reads its trust of the sender again before it opens a worker: below dispatch now, the item goes home and nothing opens", async () => {

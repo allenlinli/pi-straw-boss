@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CLAIM_IMPORT_MS, CLAIM_REMIND_MS, claimable, DEAD_HOLD_MS, idleFor, type Item, leaseVerdict, mayClaim, nextDue, offerText, pickOffer, type PoolMain, waitsText } from "../src/pool/rule.ts";
+
+// The pool's rules (docs/specs/2026-12-02-todo-pool.md §4, §6): which item may be claimed, by whom, which main is idle and offered, and what a claim's holder's state makes of the claim.
+
+const NOW = 1_764_633_600_000, MIN = 60_000;
+const item = (o: Partial<Item> = {}): Item => ({ v: 1, id: "p_aaaaaaaaaa", project: "/r/app", kind: "once", task: { subject: "Port the parser", points: 2 }, posted: { by: "session:s0", name: "api work", at: NOW - 12 * MIN }, state: "open", runs: 0, history: [], ...o });
+const main = (o: Partial<PoolMain> = {}): PoolMain => ({ session: "m1", name: "db work", kind: "coordinator", tabMain: true, paneStatus: "idle", brokerIdle: true, doing: 0, ready: 0, runs: 0, covers: () => true, fits: () => true, idleSince: NOW - 20 * MIN, ...o });
+
+test("after and for gate claimability; a standing item waits for its due", () => {
+	const dep = item({ id: "p_dep0000000", state: "open" }), it = item({ after: ["p_dep0000000"] });
+	assert.equal(claimable(it, [dep, it], NOW), false, "its after is not done");
+	assert.equal(claimable(it, [{ ...dep, state: "done" }, it], NOW), true);
+	const directed = item({ for: { session: "m2", until: NOW + 5 * MIN } });
+	assert.equal(claimable(directed, [directed], NOW, "m1"), false, "directed at another main until its until");
+	assert.equal(claimable(directed, [directed], NOW, "m2"), true);
+	assert.equal(claimable(directed, [directed], NOW + 6 * MIN, "m1"), true, "anyone after until");
+	const standing = item({ kind: "standing", every: 86_400_000, due: NOW + MIN });
+	assert.equal(claimable(standing, [standing], NOW), false, "not before its due");
+	assert.equal(claimable(standing, [standing], NOW + MIN), true);
+	assert.equal(claimable(item({ state: "claimed" }), [], NOW), false);
+	assert.equal(claimable(item({ state: "dropped" }), [], NOW), false);
+});
+
+test("a standing item's next due: done plus every; a return now; the third return in a row holds it two hours", () => {
+	const s = item({ kind: "standing", every: 3_600_000 });
+	assert.equal(nextDue(s, NOW, "done").due, NOW + 3_600_000);
+	assert.deepEqual(nextDue(s, NOW, "returned"), { due: NOW, returns: 1 });
+	assert.deepEqual(nextDue({ ...s, returns: 2 }, NOW, "returned"), { due: NOW + 2 * 3_600_000, returns: 3, held: true });
+	assert.equal(nextDue(s, NOW, "done").returns, 0, "a done ends the streak");
+});
+
+test("idle: pane not working, broker idle, nothing doing or ready, nothing running, not paused or held; a busy main may still claim", () => {
+	assert.equal(idleFor(main()), true);
+	for (const busy of [{ paneStatus: "working" }, { brokerIdle: false }, { doing: 1 }, { ready: 1 }, { runs: 1 }, { paused: true }, { held: true }] as Partial<PoolMain>[]) assert.equal(idleFor(main(busy)), false, JSON.stringify(busy));
+	assert.equal(mayClaim(main({ doing: 3, paneStatus: "working" }), item()), undefined, "a busy main may claim when it chooses");
+});
+
+test("who may claim: a coordinator; a standing main only standing items or items for it; never an integrator, worker, closing, rotating or uncovering main", () => {
+	assert.equal(mayClaim(main(), item()), undefined);
+	assert.match(mayClaim(main({ kind: "integrator" }), item())!, /integrator/);
+	assert.match(mayClaim(main({ kind: "worker" }), item())!, /worker/);
+	assert.match(mayClaim(main({ kind: "standing" }), item())!, /standing/);
+	assert.equal(mayClaim(main({ kind: "standing" }), item({ kind: "standing", every: 3_600_000, due: NOW })), undefined);
+	assert.equal(mayClaim(main({ kind: "standing" }), item({ for: { session: "m1", until: NOW + MIN } })), undefined);
+	assert.match(mayClaim(main({ closing: true }), item())!, /closing|handed/);
+	assert.match(mayClaim(main({ tabMain: false }), item())!, /main/);
+	assert.match(mayClaim(main({ covers: () => false }), item())!, /topic/);
+	assert.match(mayClaim(main({ fits: () => false }), item())!, /room|fit/);
+	assert.match(mayClaim(main({ paused: true }), item())!, /quota/);
+});
+
+test("the offer: one idle main per item, the topic-covering one, longest idle first; directed items to their main; one offer per main per look; not again within 30 min", () => {
+	const a = item({ id: "p_aaaaaaaaaa", posted: { by: "x", at: NOW - 30 * MIN } }), b = item({ id: "p_bbbbbbbbbb", posted: { by: "x", at: NOW - 10 * MIN } });
+	const m1 = main({ session: "m1", idleSince: NOW - 5 * MIN }), m2 = main({ session: "m2", idleSince: NOW - 50 * MIN }), m3 = main({ session: "m3", covers: () => false, idleSince: NOW - 90 * MIN }), busy = main({ session: "m4", paneStatus: "working", idleSince: NOW - 99 * MIN });
+	const offers = pickOffer([a, b], [m1, m2, m3, busy], NOW, {});
+	assert.deepEqual(offers.map((o) => [o.item.id, o.main.session]), [["p_aaaaaaaaaa", "m2"], ["p_bbbbbbbbbb", "m1"]], "oldest item first, longest idle covering main; one per main");
+	assert.deepEqual(pickOffer([a], [m1, m2], NOW, { "p_aaaaaaaaaa:m2": NOW - 10 * MIN }).map((o) => o.main.session), ["m1"], "m2 was offered it 10 min ago");
+	const directed = item({ id: "p_cccccccccc", for: { session: "m1", until: NOW + MIN } });
+	assert.deepEqual(pickOffer([directed], [m1, m2], NOW, {}).map((o) => o.main.session), ["m1"]);
+	assert.deepEqual(pickOffer([a], [main({ kind: "integrator" })], NOW, {}), [], "an integrator is never offered");
+});
+
+test("the lease: every row of §4's table", () => {
+	const claim = { n: 1, by: "h", at: NOW - 40 * MIN };
+	assert.equal(leaseVerdict({ kind: "live", claim: { ...claim, imported: NOW - 39 * MIN } }, NOW), "held");
+	assert.equal(leaseVerdict({ kind: "live", claim: { ...claim, at: NOW - CLAIM_REMIND_MS - 1 } }, NOW), "remind");
+	assert.equal(leaseVerdict({ kind: "live", claim: { ...claim, at: NOW - CLAIM_IMPORT_MS } }, NOW), "return");
+	assert.equal(leaseVerdict({ kind: "live", claim: { ...claim, at: NOW - MIN } }, NOW), "held");
+	assert.equal(leaseVerdict({ kind: "handed", claim }, NOW), "held", "the successor holds it");
+	assert.equal(leaseVerdict({ kind: "dead", claim, deadSince: NOW - 10 * MIN }, NOW), "held", "inside the revive window");
+	assert.equal(leaseVerdict({ kind: "dead", claim, deadSince: NOW - DEAD_HOLD_MS }, NOW), "return");
+	assert.equal(leaseVerdict({ kind: "closedout", claim, closeout: { at: NOW - 3_600_000 } }, NOW), "held");
+	assert.equal(leaseVerdict({ kind: "closedout", claim, closeout: { at: NOW - 3_600_000, taken: true } }, NOW), "held");
+	assert.equal(leaseVerdict({ kind: "closedout", claim, closeout: { at: NOW - 25 * 3_600_000 } }, NOW), "return", "24 h");
+	assert.equal(leaseVerdict({ kind: "closedout", claim, closeout: { at: NOW - 3_600_000, expired: true } }, NOW), "return");
+	assert.equal(leaseVerdict({ kind: "closed", claim }, NOW), "return");
+	assert.equal(leaseVerdict({ kind: "script", claim: { ...claim, pid: 4, lease: NOW + MIN }, pidAlive: true }, NOW), "held");
+	assert.equal(leaseVerdict({ kind: "script", claim: { ...claim, pid: 4, lease: NOW + MIN }, pidAlive: false }, NOW), "return");
+	assert.equal(leaseVerdict({ kind: "script", claim: { ...claim, pid: 4, lease: NOW - 1 }, pidAlive: true }, NOW), "return");
+	assert.equal(leaseVerdict({ kind: "dead", claim, deadSince: NOW - 99 * MIN, completed: true }, NOW), "done", "a journal that shows it completed");
+});
+
+test("the texts hold the item id and the exact call as valid JSON", () => {
+	const it = item(), offer = offerText(it, "app", NOW), waits = waitsText(it, "app", NOW);
+	assert.ok(offer.includes("p_aaaaaaaaaa") && offer.includes("«Port the parser»") && offer.includes("2 pts") && offer.includes("«api work»") && offer.includes("12 min ago"));
+	const call = /pool (\{[^}]*\})/.exec(offer)![1]!;
+	assert.deepEqual(JSON.parse(call), { action: "claim", item: "p_aaaaaaaaaa" });
+	assert.ok(waits.startsWith("pool_waits: p_aaaaaaaaaa"));
+	const open = /boss_open_main (\{[^}]*\})/.exec(waits)![1]!;
+	assert.deepEqual(JSON.parse(open), { pool: "p_aaaaaaaaaa", request: "Take pool item p_aaaaaaaaaa." });
+});

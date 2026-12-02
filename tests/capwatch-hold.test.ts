@@ -112,7 +112,7 @@ test("the controller: held-room to the holding main alone after 10 minutes of ro
 	assert.deepEqual(readHolding(w.dir, w.clock.now()).map((h) => [h.label, h.main, h.honoured]), [["box 2", "api", true]], "the views' file: the hold, its main's name, honoured");
 	await run(watch, w.clock, 1);
 	const room = w.told.filter((e) => e.kind === "held-room");
-	assert.deepEqual(room.map((e) => [e.main, e.mainOnly, e.text]), [["s-a", true, 'capacity held-room · device "box 2" (cccccc) · 6 / 16 pts · load 3.1 / 32 cores · you hold it: send worker slips or release it']]);
+	assert.deepEqual(room.map((e) => [e.main, e.mainOnly, e.text]), [["s-a", true, 'capacity held-room · device "box 2" (cccccc) · 6 / 16 pts · load 3.1 / 32 cores · you hold it: post pool work or release it']]);
 	w.allies = [box({ boardAgeMs: 40 * MIN })];
 	await run(watch, w.clock, 1);
 	const silent = w.told.find((e) => e.kind === "silent")!;

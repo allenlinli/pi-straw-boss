@@ -54,8 +54,8 @@ export const HELD_NUDGE = "sb: you have been idle 30 minutes, and this device is
 export const HELD_ARM_TEXT = "sb: you have nothing armed, and this device is held by a teammate's main: arm only the watches over work that runs now, not loops or watches that pick new tickets, and say in your todos that the device is held.";
 export const heldLine = (who: string) => `This device is held by ${who}: route no new work to this device's own mains; answer a request for new work from anyone else: held by ${who}.`;
 /** The holding main's room notice (server/capwatch.ts `held-room`): a box it holds has had room for 10 minutes. */
-export const heldRoomText = (label: string, short: string, points: number, budget: number, load: number, cores: number) => `capacity held-room · device ${JSON.stringify(label)} (${short}) · ${points} / ${budget} pts · load ${load} / ${cores} cores · you hold it: send worker slips or release it`;
+export const heldRoomText = (label: string, short: string, points: number, budget: number, load: number, cores: number) => `capacity held-room · device ${JSON.stringify(label)} (${short}) · ${points} / ${budget} pts · load ${load} / ${cores} cores · you hold it: post pool work or release it`;
 /** The holding main's end notice when the box's boss ended the hold there (link/holder.ts takes the box's `hold-ended` notice). */
-export const holdEndedThereText = (label: string, short: string) => `sb: the boss of ${JSON.stringify(label)} (${short}) ended your hold of it there: send it no more worker slips; hold it again with link_request hold only when the boss agrees.`;
+export const holdEndedThereText = (label: string, short: string) => `sb: the boss of ${JSON.stringify(label)} (${short}) ended your hold of it there: post no more pool work to it; hold it again with link_request hold only when the boss agrees.`;
 /** The end of an ally notice's copy for the main that holds that device (`silent`, `quota`). */
 export const HOLDER_CAP_HINT = " · you hold this device: move its work elsewhere or release it";

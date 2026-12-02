@@ -113,7 +113,7 @@ test("the final report, the gone receipt and the idle receipt end with the Sessi
 	putBook(slot.stateDir, Date.now() - 1000, { ask: ASK, main: SID, at: Date.now() - 1000, device: DEV, branch: "feat/x" });
 	workerReport({ slot, workspace: "wA", now: Date.now, log: () => {}, sweep: () => {}, send: async (_d: string, text: string) => void sent.push(text) }, readRoutes(slot, "wA", Date.now())[0]!, milestone("done"), () => {});
 	await new Promise((r) => setImmediate(r));
-	const line = `Session: ${SID} · resume: call_tower worker {device: <this box>, resume: "${SID}", message: <the follow-up>} (kept 7 days)`;
+	const line = `Session: ${SID}`;
 	assert.ok(sent[0]!.endsWith(`\n${line}`), sent[0]);
 	assert.equal(readBook(slot.stateDir, Date.now())[0]!.ended?.how, "report");
 	const marks: string[] = [];

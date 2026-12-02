@@ -95,7 +95,7 @@ test("open, report, worktree removed, resume: pi --session in the worktree made 
 	const head = git(dir, "rev-parse", "HEAD");
 	await b.report(`Done: feat/x at ${head}, pushed.`);
 	assert.equal(b.sent[0]!.ask, ASK1);
-	assert.match(b.sent[0]!.text, new RegExp(`\\nSession: ${SID} · resume: call_tower worker`));
+	assert.match(b.sent[0]!.text, new RegExp(`\\nSession: ${SID}`));
 	await b.sweep();
 	assert.equal(existsSync(dir), false, "the clean, pushed worktree was removed");
 	assert.equal(readBook(b.slot.stateDir, Date.now())[0]!.head, head, "the book has the last head");

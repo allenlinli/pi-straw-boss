@@ -56,7 +56,7 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// The work pool (docs/specs/2026-12-02-todo-pool.md §3, A3, 2026-12-02; measured): `pool` is new, registered at the join for every joined session (post, claim, return, drop, list), 1,095 characters, kept out of the trimmed set as the other new ones are: all 12,570 to 13,665.
 	// Todo pool B4 (2026-12-02; measured, -18): boss_wrap no longer says "clear your board" (the line goes with the session): all 13,112 to 13,094.
 	// Todo pool C2 (docs/specs/2026-12-02-todo-pool.md §3, Phase C, 2026-12-02; measured, +321): pool's `device` and `worker` ({branch, base?, model?}) and the clause that says what they do: all 13,094 to 13,415.
-	// C4 (one release later) removes call_tower's `worker`, which gives most of it back.
+	// C4: no change for this unlinked main; linked mains now have the same call_tower schema.
 	assert.ok(all <= 13_415, `all of sb's tools hold ${all} characters`);
 });
 

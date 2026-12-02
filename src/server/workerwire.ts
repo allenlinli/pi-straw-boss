@@ -45,9 +45,9 @@ interface Deps {
 	run?: HerdrRun;
 }
 
-export async function workerDoor(d: Deps): Promise<Opened> {
+async function workerDoor(d: Deps): Promise<Opened> {
 	const { request, who, peer, slot, ws, l } = d;
-	if (!request.slip || !request.peer || !l.openAlly) throw new Error("A worker is opened on a worker slip of the run's own device");
+	if (!request.slip || !request.peer || !l.openAlly) throw new Error("Opening a pool worker needs its checked fields, peer and box opener");
 	const ask = request.slip.ask;
 	if (ask) d.answered.add(who.id, ask); // the code answers it now, by the worker's report or by a refusal: the run's end sends no receipt for it
 	const net = await l.reach?.read().catch(() => undefined), live = net && new Set(net.sessions.map((x) => x.id)), panes = net && new Set(net.ps.map((p) => p.pane_id));

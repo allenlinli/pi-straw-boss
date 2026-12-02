@@ -61,4 +61,4 @@ export function markBook(stateDir: string, now: number, main: string, patch: Pic
 }
 
 /** The line a receipt ends with, by code: the session to name for a follow-up. None for an id that is no uuid (nothing could resume it). */
-export const sessionLine = (session: string) => (SESSION_ID.test(session) ? `\nSession: ${session} · resume: call_tower worker {device: <this box>, resume: "${session}", message: <the follow-up>} (kept 7 days)` : "");
+export const sessionLine = (session: string) => (SESSION_ID.test(session) ? `\nSession: ${session}` : "");

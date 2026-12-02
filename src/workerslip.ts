@@ -1,16 +1,12 @@
-// The worker slip (docs/specs/2026-11-26-ally-workers.md): the first line of a message a controller main sends with `call_tower` `worker`, written by code on the controller and read again by code on the box.
-//   worker: <label> | branch: <branch> | base: <ref> | model: <id> | points: <n>
-//   worker: <label> | resume: <session uuid> [| branch: <b>] [| model: <id>] [| points: <n>]   (a follow-up to a worker that ended, by its full session id)
-// `base`, `model` and `points` may be left out (the box picks the base, pi's default model, 1 point). The brief follows the line unchanged. Pure: the git checks of the branch and base are the box's (server/workeropen.ts).
-
+// Checked fields for the worker door and pool push.
 export interface WorkerSpec { label: string; branch: string; base?: string; model?: string; points: number; resume?: undefined }
 /** A resume slip: `branch` only cross-checks the box's record, and `points` or `model` left out are the record's (the session's own model). */
 export interface ResumeSpec { label: string; resume: string; branch?: string; model?: string; points?: number }
 export type Slip = WorkerSpec | ResumeSpec;
 /** A pi session id as the receipts print it: the full uuid, never a prefix and never a path. */
 export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export const WORKER_DEFAULT_POINTS = 1, WORKER_MIN_POINTS = 0.25, WORKER_MAX_POINTS = 10, WORKER_BRIEF_MAX = 60_000;
-const BRANCH = /^[A-Za-z0-9._/-]{1,100}$/, MODEL = /^[A-Za-z0-9._:/@-]{1,120}$/, BASE = /^(?:[0-9a-f]{40}|[A-Za-z0-9._/-]{1,100})$/, KEYS = ["worker", "resume", "branch", "base", "model", "points"] as const;
+export const WORKER_DEFAULT_POINTS = 1, WORKER_MIN_POINTS = 0.25, WORKER_MAX_POINTS = 10;
+const BRANCH = /^[A-Za-z0-9._/-]{1,100}$/, MODEL = /^[A-Za-z0-9._:/@-]{1,120}$/, BASE = /^(?:[0-9a-f]{40}|[A-Za-z0-9._/-]{1,100})$/;
 /** Branches a worker never takes: the integration lines and the trains' (apps.json `integration` adds its own on the box). */
 const RESERVED = [/^(?:main|master|develop|HEAD)$/i, /^release\//, /^pre-dev\//, /^train-/, /^agent-train\//, /^train\//];
 
@@ -48,31 +44,4 @@ export function workerSpec(s: Given): Slip {
 	if (typeof s.resume === "string") return { label: typeof s.label === "string" ? cleanLabel(s.label) : `resume ${s.resume.slice(0, 8)}`, resume: s.resume, ...(typeof s.branch === "string" ? { branch: s.branch } : {}), ...(typeof s.model === "string" ? { model: s.model } : {}), ...(s.points !== undefined ? { points: clampPoints(s.points as number) } : {}) };
 	const branch = s.branch as string;
 	return { label: typeof s.label === "string" ? cleanLabel(s.label) : branch, branch, ...(typeof s.base === "string" ? { base: s.base } : {}), ...(typeof s.model === "string" ? { model: s.model } : {}), points: clampPoints(s.points as number | undefined) };
-}
-/** The slip's first line. */
-export const workerLine = (s: Slip) => [`worker: ${cleanLabel(s.label)}`, ...(s.resume ? [`resume: ${s.resume}`] : []), ...(s.branch ? [`branch: ${s.branch}`] : []), ...(s.resume === undefined && s.base ? [`base: ${s.base}`] : []), ...(s.model ? [`model: ${s.model}`] : []), ...(s.points !== undefined ? [`points: ${s.points}`] : [])].join(" | ");
-/** The whole message: the line, then the brief. Throws on a spec or a brief that is refused. */
-export function workerMessage(s: Slip, brief: string): string {
-	if (!brief.trim()) throw new Error("sb: worker needs a brief (the message)");
-	if (brief.length > WORKER_BRIEF_MAX) throw new Error(`sb: a worker brief is at most ${WORKER_BRIEF_MAX} characters`);
-	return `${workerLine(s)}\n${brief}`;
-}
-/** A message read back: its spec and brief when its first line is a worker slip; `{ error }` when the line starts `worker:` but is refused; nothing when it is no slip. */
-export function parseWorker(text: string): { spec: Slip; brief: string } | { error: string } | undefined {
-	const nl = text.indexOf("\n"), first = (nl < 0 ? text : text.slice(0, nl)).trim(), brief = nl < 0 ? "" : text.slice(nl + 1);
-	if (!/^worker:/.test(first)) return undefined;
-	const fields: Record<string, string> = {};
-	for (const part of first.split("|")) {
-		const m = /^\s*([a-z]+):\s*(.*?)\s*$/.exec(part);
-		if (!m || !(KEYS as readonly string[]).includes(m[1]!) || m[1]! in fields) return { error: `sb: the worker line has a part that is not one of ${KEYS.join(", ")} (once each): «${part.trim().slice(0, 60)}»` };
-		fields[m[1]!] = m[2]!;
-	}
-	const points = fields.points === undefined ? undefined : Number(fields.points);
-	try {
-		const spec = workerSpec({ label: fields.worker, ...(fields.resume !== undefined ? { resume: fields.resume } : {}), ...(fields.branch !== undefined ? { branch: fields.branch } : {}), ...(fields.base !== undefined ? { base: fields.base } : {}), ...(fields.model !== undefined ? { model: fields.model } : {}), ...(points !== undefined ? { points } : {}) });
-		if (!brief.trim()) return { error: "sb: the worker message has no brief under its line" };
-		return { spec, brief };
-	} catch (error) {
-		return { error: (error as Error).message };
-	}
 }

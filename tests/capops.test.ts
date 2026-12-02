@@ -79,7 +79,7 @@ test("an event goes to the tower of the main's workspace and to the standing mai
 	assert.equal(await tellCap({ kind: "stale", key: "s-b", text: "x", workspace: "w2" }, { ...o, towers: () => undefined }, 9), false, "no tower service and no standing main: nobody took it");
 });
 
-test("a quota pause and its resume go to the standing main and the device's holding main, never to a tower: it needs nothing of the tower until it resumes (docs/specs/2026-12-02-tower-direct.md, 3.4)", async () => {
+test("a quota pause and its resume go to the standing main and the device's holding main, and to a tower only when nobody took them: it needs nothing of the tower until it resumes (docs/specs/2026-12-02-tower-direct.md, 3.4; RV-F001)", async () => {
 	const notices: string[] = [], told: [string, string][] = [];
 	const run: HerdrRun = async () => JSON.stringify({ result: { workspaces: [{ workspace_id: "w1", label: "one" }] } });
 	const towers = { status: () => [{ workspace: "w1" }], head: { status: () => ({ workspace: "wH" }) }, runs: { notice: (_ws: string, text: string) => (notices.push(text), true) } } as never;
@@ -90,8 +90,13 @@ test("a quota pause and its resume go to the standing main and the device's hold
 	assert.equal(await tellCap({ kind: "quota", key: "t:d1:e1", text: "capacity quota · main \"box\"", main: "s-hold", mainText: "q" }, o, 9), true);
 	assert.deepEqual(notices, [], "no tower copy");
 	assert.deepEqual(told.map(([s]) => s), ["s-st", "s-st", "s-hold"]);
-	assert.equal(await tellCap({ kind: "quota", key: "s-b", text: "capacity quota · main \"web\"", subject: "s-b", workspace: "w1" }, o, 10), true, "nobody else reads it: nothing to tell, so it is not tried again each minute");
-	assert.deepEqual(notices, []);
+	// RV-F001: the tower wakes only when nobody is found. A quota with no standing or holding main to tell, or none that took it, goes to the tower as before (box 2's mains ran out for 3 hours and nobody here heard).
+	assert.equal(await tellCap({ kind: "quota", key: "s-b", text: "capacity quota · main \"web\"", subject: "s-b", workspace: "w1" }, o, 10), true, "nobody else reads it: the tower does");
+	assert.deepEqual(notices, ["capacity quota · main \"web\""]);
+	assert.equal(await tellCap({ kind: "quota", key: "t:d2:e2", text: "capacity quota · main \"box\"" }, o, 11), true, "an ally's quota with no standing or holding main: the head tower");
+	const failing = { ...o, tellSession: async (session: string, text: string) => (told.push([session, text]), "failed") };
+	assert.equal(await tellCap({ kind: "resumed", key: "s-c", text: "capacity quota resumed · main \"ops\"", subject: "s-c", workspace: "w1", standing: "s-st" }, failing, 12), true, "a standing main that did not take it: the tower does");
+	assert.deepEqual(notices.slice(1), ["capacity quota · main \"box\"", "capacity quota resumed · main \"ops\""]);
 });
 
 test("an under or stale event also goes to its main's own session, once when that main is the standing main told", async () => {

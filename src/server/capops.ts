@@ -77,19 +77,23 @@ export interface StartCap {
 /** Tells an event: as a notice to the tower that hears of the main's workspace (the head tower for an ally device), to this device's standing main, and to the event's own main (`under`, `stale`)
  *  unless it is that standing main; the own main's copy ends with `MAIN_CAP_HINT`. A device hold's (docs/specs/2026-11-26-device-hold.md): the coordinators of `also` too, `mainOnly` to the main alone, and a held box's `stale` with the held hints. True when any took it. */
 export async function tellCap(e: CapEvent, o: Pick<StartCap, "run" | "towers" | "tellSession"> & { stateDir?: string }, at: number): Promise<boolean> {
-	// A quota pause, and its resume, need nothing of a tower (docs/specs/2026-12-02-tower-direct.md §5, 3.4): it gets no copy, unless `towerRuns.direct` is off for every kind.
+	// A quota pause, and its resume, need nothing of a tower (docs/specs/2026-12-02-tower-direct.md §5, 3.4): the tower gets its copy only when nobody else took it (RV-F001: the tower wakes only when nobody is
+	// found), or when `towerRuns.direct` is off for every kind.
 	const quiet = (e.kind === "quota" || e.kind === "resumed") && (o.stateDir === undefined || Object.values(readTowerRuns(o.stateDir).direct).some(Boolean));
-	const towers = quiet ? undefined : o.towers();
-	const to = towers ? stallTarget(e.workspace, await herdrWorkspaces(o.run).catch(() => []), towers.status().map((r) => r.workspace), towers.head.status()?.workspace) : undefined;
-	const tower = !e.mainOnly && to !== undefined && towers!.runs.notice(to, e.text, `capacity:${e.kind}:${e.key}:${at}`);
 	// The stale reminder's own copy offers its snooze (docs/specs/2026-11-28-stale-snooze.md): the main alone can snooze it.
 	const textFor = (session: string) => (session === e.main ? `${e.mainText ?? `${e.text}${e.held ? HELD_CAP_HINT : MAIN_CAP_HINT}`}${e.kind === "stale" ? SNOOZE_HINT : ""}` : session === e.standing && e.held ? `${e.text}${HELD_STANDING_HINT}` : e.text);
 	const tell = (session: string | undefined) => (session ? o.tellSession(session, textFor(session)).then((r) => r === "delivered" || r === "queued", () => false) : Promise.resolve(false));
+	const toTower = async () => {
+		const towers = o.towers();
+		const to = towers ? stallTarget(e.workspace, await herdrWorkspaces(o.run).catch(() => []), towers.status().map((r) => r.workspace), towers.head.status()?.workspace) : undefined;
+		return !e.mainOnly && to !== undefined && towers!.runs.notice(to, e.text, `capacity:${e.kind}:${e.key}:${at}`);
+	};
+	const tower = quiet ? false : await toTower();
 	const told = !e.mainOnly && (await tell(e.standing)), own = e.main !== e.standing || e.mainOnly ? await tell(e.main) : false;
 	let also = false;
 	for (const session of new Set(e.mainOnly ? [] : (e.also ?? []).filter((x) => x !== e.standing && x !== e.main))) also = (await tell(session)) || also;
-	// A quiet flag with nobody else to tell is told: nothing is left to try again each minute.
-	return tower || told || own || also || (quiet && !e.standing && !e.main && !e.also?.length);
+	const anyone = tower || told || own || also;
+	return anyone || (quiet && (await toTower()));
 }
 
 /** The watch of this server, ticking once a minute; none in a test run without seams. Returns its stop. */

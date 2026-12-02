@@ -1,5 +1,6 @@
 import { bodyOf, fieldsOf } from "./headerfields.ts";
 import { manifestBlocks, parseSlip, slipBlocks, slipLines } from "./train/accept.ts";
+import { receiptRisk } from "./train/risk.ts";
 import type { CarRow } from "./train/board.ts";
 import { type CarView, currentLife, endOf, forwardsOf } from "./train/cars.ts";
 import { isObject, type Json } from "./train/spec.ts";
@@ -42,10 +43,11 @@ export function manifestWithSlips(message: string, rows: readonly Row[], entries
 	const spec = sbOf(todo)!.spec, cars = (isObject(spec) && Array.isArray(spec.cars) ? spec.cars : []).filter((c): c is CarRow => isObject(c) && typeof c.head === "string");
 	const forwards = forwardsOf(entries, fieldsOf), slips = new Map<string, string>();
 	for (const car of cars) {
-		if (slips.has(car.head)) continue;
-		const block = forwardedSlip(forwards, car.head);
+		const block = slips.get(car.head) ?? forwardedSlip(forwards, car.head);
 		if (!block) return { refusal: `sb: car ${car.tickets?.[0] ?? "?"} (${short(car.head)}) of the train todo has no forward by the tower on this branch: sb appends each car's slip from the tower's forward, so its coordinator sends the slip to the tower again (call_tower why=shared), the tower forwards it, and then call again` };
-		const life = currentLife(views, parseSlip(block).fields.car ?? String(sbOf(todo)!.app), car.head), ended = life ? endOf(life.file) : undefined;
+		const parsed = parseSlip(block), bad = receiptRisk(parsed.fields.risk, car.head, car.risk);
+		if (bad) return { refusal: `sb: car ${car.tickets[0]}: ${bad}` };
+		const life = currentLife(views, parsed.fields.car ?? String(sbOf(todo)!.app), car.head), ended = life ? endOf(life.file) : undefined;
 		if (ended) return { refusal: `sb: car ${car.tickets?.[0] ?? "?"} (${short(car.head)}) of the train todo is ${ended.state} in the sb server's book (set ${ended.at}): an ended car rides no train, so take it off the train todo, then call again` };
 		slips.set(car.head, block);
 	}

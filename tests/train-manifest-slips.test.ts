@@ -79,3 +79,15 @@ test("a car the integrator ended before its train opens is refused at the manife
 	const unlinked = await integrator(undefined, undefined, null);
 	assert.match(String((await callTower(unlinked, pathOnly())).blocked), /^sb: this guard has no link to the sb server/);
 });
+
+const declaredSlip = SLIP_A.replace('\nmigrations:', `\nrisk: heavy @ ${SHA_A} | scope: storage | signals: migration\nmigrations:`);
+const deliveredCar = (): CarView => ({ ...life('T-15', SHA_A), notice: {v:1,states:{received:{attempts:[],deliveredAt:'2026-11-07T08:02:00Z'}}} });
+
+test('manifest rechecks the worker declaration after an in-progress todo is edited', async () => {
+ const row = car(['T-15'], SHA_A, 'fix/t-15');
+ const rated = (tier: string) => ({...row,risk:{tier,declared:tier,signals:['migration']}});
+ const r = await integrator([rated('heavy')], [declaredSlip], {views:[deliveredCar()]});
+ const start = await r.update(1,'in_progress'); assert.ok(start.ok,String(start.reason));
+ const edit = await r.update(1,'in_progress',{sb:trainTodo([rated('light')])}); assert.ok(edit.ok,String(edit.reason));
+ assert.match(String((await callTower(r,pathOnly())).blocked),/copy declared and signals exactly from the forwarded slip/);
+});

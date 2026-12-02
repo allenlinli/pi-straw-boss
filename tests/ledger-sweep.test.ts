@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileOf } from "../src/server/record.ts";
 import { TowerWorld } from "./tower-world.ts";
-import { readEntries } from "../src/board.ts";
+import { lineEntries } from "../src/boardline.ts";
 import { callControl } from "../src/server/socket.ts";
 import { HEAD_KEY, readQueue } from "../src/server/towerstore.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
@@ -76,7 +76,7 @@ test("the morning uses the existing head notice; only a head run that took it ma
 		assert.match(String((await send("wB")).error), /no tower of workspace wB/);
 		assert.equal(w.expose!.identityOf("wB"), undefined);
 		assert.deepEqual(calls, [[join(w.stateDir, "my janitor"), "--apply", "--json"]]);
-		assert.deepEqual(readEntries(join(w.stateDir, "board")).map((row) => row.now), ["session.jsonl: no live workspace"]);
+		assert.deepEqual(lineEntries(join(w.stateDir, "board")).map((row) => row.now), ["session.jsonl: no live workspace"]);
 		tick();
 		assert.equal(readQueue(w.slot, HEAD_KEY).length, 1);
 		now = morning(24, 29); tick();

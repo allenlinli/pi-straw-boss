@@ -1,6 +1,7 @@
 import { cut } from "./phrase.ts";
 import { allyLabel } from "../boardauto.ts";
-import { clean, forAllies, joinLocal, type LiveMain, readEntries } from "../board.ts";
+import { clean, forAllies, joinLocal, type LiveMain } from "../board.ts";
+import { lineEntries } from "../boardline.ts";
 import { type Pane, panes, type Session, workspaces, type Workspace } from "../herdr.ts";
 import { commanding, sessionMark, subagentsOfAll } from "../netdata.ts";
 import { nameOf, netMembers } from "../reach.ts";
@@ -172,7 +173,7 @@ export async function gatherMains(d: GatherDeps): Promise<{ rows: MainRow[]; ope
 	const label = (t: string) => (d.within ? allyLabel(t) : clean(t, 40));
 	const children = subagentsOfAll(ps, d.now());
 	const live: LiveMain[] = here.filter((m) => m.role === "main" || m.role === "train").map((m) => ({ session: m.s.id, ...(m.role === "train" ? { role: "train" as const } : {}), name: label(nameOf(m.s)), workspaceId: ws, workspace: label(d.workspace.label), tab: label(m.tab.label), state: sessionMark(m.s, paneOf(m.s)), commanding: commanding(sessionMark(m.s, paneOf(m.s)), children(paneOf(m.s)).map((r) => r.mark)) === "commanding", ...(m.duty ? { duty: m.duty } : {}), ...(paneOf(m.s)?.agent_status === "working" ? { paneWorking: true } : {}) }));
-	const board = joinLocal(readEntries(d.boardDir), live, d.now());
+	const board = joinLocal(lineEntries(d.boardDir, d.now()), live, d.now());
 	// A main's topic (docs/specs/2026-11-30-topic-mains.md) is this computer's own: a local brief shows it, never an ally run's.
 	const topics = d.within ? new Map<string, Topic>() : readTopics(topicsDir(dirname(d.boardDir))), owed = d.within ? new Map<string, unknown[]>() : readOwed(owedDir(dirname(d.boardDir)), d.now());
 	const tabs = Object.values(Object.groupBy(here, (m) => m.tab.id));

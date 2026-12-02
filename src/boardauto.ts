@@ -4,7 +4,7 @@ import { BOARD, clean } from "./boardtext.ts";
 import { type Plan, planOf } from "./boardplan.ts";
 import type { Todo } from "./items.ts";
 // The work board's auto-fill (docs/specs/2026-10-25-straw-link.md, Work board, Auto-fill): a main's todo list and name as a `BoardText`, with the text scrubbed
-// of what must not leave the computer. Pure: boardfill.ts reads the session and writes the entry.
+// of what must not leave the computer. Pure: capfill.ts reads the session and writes the line into the capacity file.
 
 /** What a scrubbed-out piece of text becomes. */
 export const HIDDEN = "…";
@@ -112,7 +112,7 @@ export interface Derived { text: BoardText; count?: Count; who?: string; plan?: 
 
 /**
  * The entry the todo list and the name make, or undefined when there is nothing to say: no todo list (a name alone is not work, and would stay on the board after the work is gone). `now` is `<name>: <task in progress>`, else `<name>: next <first pending>`, else
- * `<name>: done (n/n)` (written once; boardfill.ts and the readers drop it 30 minutes later); the items are the tasks, in progress first, then pending in id order, then completed, newest first. Text is cleaned and scrubbed, and only then cut to the board's caps.
+ * `<name>: done (n/n)` (written once; the readers drop it 30 minutes later, boardline.ts); the items are the tasks, in progress first, then pending in id order, then completed, newest first. Text is cleaned and scrubbed, and only then cut to the board's caps.
  */
 export function deriveBoard({ name, todos, root, more }: AutoInput): Derived | undefined {
 	const text = (t: string, max: number) => allyLabel(t, max, root);

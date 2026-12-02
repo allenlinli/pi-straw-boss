@@ -16,7 +16,7 @@ import { type Agent, PROMPT_DIR, settle, until, World } from "./fakes.ts";
 import { bob, TEAM_HEX } from "./link/holder-world.ts";
 
 // Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md, part 1): a coordinator or integrator main idle 30 minutes is asked once whether its work is done, and boss_wrap asks the boss in its pane before it
-// reports to the tower, clears the board, and closes the session. The clock is the test's own (`now`), and the look runs when the test calls it (`idleLook`).
+// reports to the tower and closes the session. The clock is the test's own (`now`), and the look runs when the test calls it (`idleLook`).
 
 let world = new World();
 afterEach(async () => {
@@ -302,12 +302,13 @@ test("boss_wrap in a teammate's remote turn is refused before the tool runs", as
 	assert.match(String(blocked.reason), /a remote turn cannot wrap up this main/);
 });
 
-test("boss_wrap asks the boss in the pane: no closes nothing and holds the nudge; yes tells the tower, clears the board, and closes the pane", async () => {
+test("boss_wrap asks the boss in the pane: no closes nothing and holds the nudge; yes tells the tower and closes the pane (its line goes with it)", async () => {
 	const tower = world.tower("tower-wA", "wA:t9", "wA:p9");
 	await tower.start();
 	const r = await mainRig();
-	await r.a.tool("board_set", { now: "shipping MP-1" });
-	const entry = join(world.stateDir, "board", "main-1.json");
+	r.a.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "shipping MP-1", status: "completed" }], nextId: 2 } });
+	await r.a.fire("turn_end");
+	const entry = join(world.stateDir, "capacity", "main-1.json"); // the board line is in the capacity file (todo pool B1)
 	assert.ok(existsSync(entry));
 	const first = r.a.tool("boss_wrap", { summary: "Shipped MP-1:\n the fix and its test." });
 	await until(() => r.a.dialogs.length === 1, "the boss is asked");
@@ -322,12 +323,12 @@ test("boss_wrap asks the boss in the pane: no closes nothing and holds the nudge
 	const second = r.a.tool("boss_wrap", { summary: "Shipped MP-1." });
 	await until(() => r.a.dialogs.length === 2, "asked again");
 	r.a.dialogs[1]!.settle(true);
-	assert.match(textOf(await second), /Wrapped up: the tower has your summary, and your board is cleared\. This session quits when this turn ends/);
+	assert.match(textOf(await second), /Wrapped up: the tower has your summary: your board line goes with this session, which quits when this turn ends/);
 	const told = world.broker.delivered.filter((d) => d.to === "tower-wA");
 	assert.equal(told.length, 1);
 	assert.match(told[0]!.message, /why=milestone/);
 	assert.match(told[0]!.message, /main-1 \(session main-1\) wrapped up, the boss agreeing: Shipped MP-1\./);
-	assert.ok(!existsSync(entry), "the board entry is gone");
+	await until(() => !existsSync(entry), "the line goes with the session");
 	await until(() => r.a.stopped, "the session quit");
 	await until(() => world.herdr.calls.some((c) => c[0] === "pane" && c[1] === "close" && c[2] === "wA:p1"), "its pane closed");
 });
@@ -415,7 +416,7 @@ test("RV-F001: a message queued or a monitor started while the boss was asked: h
 test("main.md holds no wrap-up rule: the nudge carries every step, and boss_wrap's description says what it does", () => {
 	const main = readFileSync(join(PROMPT_DIR, "main.md"), "utf8");
 	assert.ok(!main.includes("boss_wrap") && !main.includes("daily memory entry"));
-	assert.ok(main.includes("leave the board cleared."));
+	assert.ok(!main.includes("leave the board cleared."), "todo pool B4: the line goes with the todos and the session");
 	for (const step of ["answer the intercom asks you owe", "remove the worktrees you made", "complete or delete every todo", "stop your monitors and loops", "write a daily memory entry if you have a memory tool", "call boss_wrap with a summary"]) assert.ok(NUDGE_TEXT.includes(step), step);
 	assert.match(WRAP_DESCRIPTION, /auto mode approves/);
 });

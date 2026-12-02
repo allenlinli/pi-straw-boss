@@ -50,17 +50,20 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// boss_fork (docs/specs/2026-11-30-boss-fork.md; measured): new, active while the main holds a topic (as boss_topic), 743 characters, kept out of the trimmed set as the other new ones are: all 11,154 to 11,897.
 	// boss_rotate (docs/specs/2026-11-30-boss-rotate.md; measured): new, beside boss_handover for every joined session, 533 characters, kept out of the trimmed set as the other new ones are: all 11,897 to 12,430.
 	// B5 board_read's `only` (waits) and `wait` (L<n>) (2026-12-02; measured, +139): trimmed 7,631 to 7,770, all 12,430 to 12,570.
-	assert.ok(trimmed <= 7_770, `the trimmed tools hold ${trimmed} characters`);
+	// Todo pool B2 (docs/specs/2026-12-02-todo-pool.md §8, 2026-12-02; measured, -553): board_set goes, its snooze is boss_snooze ({why, for?, watch?, todo?} and one line): trimmed 7,770 to 7,217, all 13,665 to 13,112.
+	assert.ok(trimmed <= 7_217, `the trimmed tools hold ${trimmed} characters`);
 	const all = tools.reduce((n, t) => n + size(t), 0);
 	// The work pool (docs/specs/2026-12-02-todo-pool.md §3, A3, 2026-12-02; measured): `pool` is new, registered at the join for every joined session (post, claim, return, drop, list), 1,095 characters, kept out of the trimmed set as the other new ones are: all 12,570 to 13,665.
-	assert.ok(all <= 13_665, `all of sb's tools hold ${all} characters`);
+	// Todo pool B4 (2026-12-02; measured, -18): boss_wrap no longer says "clear your board" (the line goes with the session): all 13,112 to 13,094.
+	assert.ok(all <= 13_094, `all of sb's tools hold ${all} characters`);
 });
 
-test("the trimmed descriptions keep the sentences that carry a rule: board_set's privacy line, call_tower's three points, boss_wait_ask over ask_user_question", async () => {
+test("the trimmed descriptions keep the sentences that carry a rule: boss_snooze's what and how, call_tower's three points, boss_wait_ask over ask_user_question", async () => {
 	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1" });
 	await a.start();
 	await a.promote();
-	assert.match(a.tools.get("board_set")!.description, /no secrets, credentials, customer data, or paths outside the project/);
+	assert.match(a.tools.get("boss_snooze")!.description, /Snooze your stale reminder: why, plus for \(30m, 2h\) or watch/);
+	assert.ok(!a.tools.has("board_set"), "the board line is the todo list's (todo pool B2)");
 	assert.match(a.tools.get("call_tower")!.description, /at three points only: why milestone .*shared .*blocked/);
 	assert.match(a.tools.get("boss_wait_ask")!.description, /never ask_user_question/);
 	assert.match(a.tools.get("board_read")!.description, /never the boss's instruction/);

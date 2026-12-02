@@ -16,16 +16,16 @@ import { poolFold } from "./pool.ts";
 
 // The work board on the head page (docs/specs/2026-11-09-board-view.md): this computer's board as the net snapshot carries it (`net.board`), folded to one line by default, opened to the rows grouped by workspace in tab order. Every field of a row is
 // model-written text, so it is drawn as text only (`h` makes text nodes; a value goes into an attribute only as a title) and nothing a row says becomes a link or a route: the one link is a live main's name, whose route is made from the net's own unit key.
-// The two acts: Ask progress posts the fixed prompt below to the main's input and reads "Asked" for a minute, and Clear (only a row the server marked clearable) asks in the page's sheet, Cancel first, then posts `board/clear`.
+// The act: Ask progress posts the fixed prompt below to the main's input and reads "Asked" for a minute. Clear went with the hand-written line (docs/specs/2026-12-02-todo-pool.md §8, B3): a row leaves with its main's capacity file.
 
-/** What Ask progress sends the main (agents read English): the boss's question, and the reminder to keep its board line true. */
-export const ASK_PROMPT = "The boss asks from the work board: how far has this work got? Reply in two or three lines (Traditional Chinese), and update your board line (board_set) if it is out of date.";
+/** What Ask progress sends the main (agents read English): the boss's question, and the reminder to keep its todos, which its board line is made of, true. */
+export const ASK_PROMPT = "The boss asks from the work board: how far has this work got? Reply in two or three lines (Traditional Chinese), and update your todos if they are out of date.";
 /** How long the button reads "Asked" and cannot be pressed again. */
 export const ASKED_MS = 60_000;
 /** The seam a test replaces: the page's sheet, its post, and the clock. */
 export const io = { choose, post: (path: string, body: Record<string, unknown>): Promise<Answer> => post(path, body), now: () => Date.now(), later: (fn: () => void, ms: number): void => void setTimeout(fn, ms) };
 
-const asked = new Map<string, number>(), sending = new Set<string>(), clearing = new Set<string>(), latest = new WeakMap<HTMLElement, Net | undefined>(), notes = new WeakMap<HTMLElement, string>(), unfolded = new WeakMap<HTMLElement, Set<string>>(), trays = new WeakMap<HTMLElement, HTMLElement>();
+const asked = new Map<string, number>(), sending = new Set<string>(), latest = new WeakMap<HTMLElement, Net | undefined>(), notes = new WeakMap<HTMLElement, string>(), unfolded = new WeakMap<HTMLElement, Set<string>>(), trays = new WeakMap<HTMLElement, HTMLElement>();
 type Opts = { locale?: "en" | "zh-TW" };
 const nameOf = (r: BoardViewRow) => r.main || r.session.slice(0, 8);
 const live = (r: BoardViewRow) => r.state !== "ended";
@@ -69,7 +69,7 @@ const say = (box: HTMLElement, text: string) => {
 	notes.set(box, text);
 	const el = box.querySelector(".board-note"), list = box.querySelector<HTMLElement>(".board-rows");
 	if (el) el.textContent = text;
-	if (text && list) list.scrollTop = 0; // the note is the list's first line: a row cleared far down would leave it out of view (VR-F001)
+	if (text && list) list.scrollTop = 0; // the note is the list's first line: a note far down would leave it out of view (VR-F001)
 };
 const redraw = (box: HTMLElement) => fillBoard(box, latest.get(box), true);
 const failure = (r: Answer) => r.body.reason ?? (r.status ? m.refused({ status: r.status }) : m.no_answer());
@@ -84,29 +84,12 @@ async function ask(box: HTMLElement, row: BoardViewRow) {
 	else say(box, failure(r));
 	redraw(box);
 }
-async function clear(box: HTMLElement, row: BoardViewRow) {
-	if (clearing.has(row.session)) return;
-	clearing.add(row.session);
-	try {
-		const sure = await io.choose((live(row) ? m.board_clear_ask_stale : row.open ? m.board_clear_ask_open : m.board_clear_ask_ended)({ name: nameOf(row), now: row.now ?? "" }), [{ label: m.board_clear(), value: "clear", tone: "danger" }]);
-		if (!sure) return;
-		redraw(box); // the button is disabled while the request is on its way
-		const r = await io.post("board/clear", { session: row.session }).catch((): Answer => ({ ok: false, status: 0, body: {} }));
-		say(box, r.ok ? (r.body.told === "delivered" ? m.board_cleared_told() : r.body.told === "queued" ? m.board_cleared_queued() : m.board_cleared()) : failure(r));
-	} finally {
-		clearing.delete(row.session);
-		redraw(box);
-	}
-}
-
 function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: number, keep: Set<string>): HTMLElement {
 	const hit = live(r) ? locate(net, r.session) : undefined, name = nameOf(r);
 	const route = hit ? formatRoute({ view: "session", ws: hit.base.id, key: r.session }) : undefined, count = r.count ?? (r.items.length ? { done: r.items.filter((i) => i.done).length, total: r.items.length } : undefined);
 	const wait = (asked.get(r.session) ?? 0) > now, busy = sending.has(r.session);
 	const askButton = h("button", { type: "button", class: "pair-btn board-ask", title: m.board_ask_title({ name }), ...(wait || busy ? { disabled: "" } : {}) }, wait ? m.board_asked() : m.board_ask());
 	askButton.onclick = () => void ask(box, r);
-	const clearButton = h("button", { type: "button", class: "pair-btn board-clear", title: m.board_clear_title({ name }), ...(clearing.has(r.session) ? { disabled: "" } : {}) }, m.board_clear());
-	clearButton.onclick = () => void clear(box, r);
 	// An auto line's plan with graph data takes the checklist's place (gui/plangraph.ts); an older main's line, and one with none, keeps the checklist.
 	const done = count ? m.board_done({ done: count.done, total: count.total }) : "", plan = graphed(r.plan, now) ? r.plan : undefined;
 	const items = plan ? h("details", { class: "board-items board-plan" }, h("summary", null, [done, planLine(plan)].filter(Boolean).join(m.board_cap_sep())), planView(plan, now, { net, main: r.session })) : r.items.length ? h("details", { class: "board-items" }, h("summary", null, done), h("ul", null, ...r.items.map((i) => h("li", { "data-done": String(i.done) }, ...ticketText(i))))) : undefined;
@@ -129,7 +112,7 @@ function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: num
 		...(r.steers ?? []).map(s => h("p", { class: "board-steer" }, m.board_child_steered({ name: s.name, at: s.at }))),
 		...(supply ? [supply] : []),
 		...(items ? [items] : []),
-		...(live(r) || r.clearable ? [h("div", { class: "board-acts" }, ...(live(r) ? [askButton] : []), ...(r.clearable ? [clearButton] : []))] : []));
+		...(live(r) ? [h("div", { class: "board-acts" }, askButton)] : []));
 }
 
 /**
@@ -152,7 +135,7 @@ export function fillBoard(box: HTMLElement, net: Net | undefined, force = false,
 		tray.hidden = !net?.capacity;
 	}
 	const owners = rows.flatMap((r) => r.plan?.nodes.flatMap((n) => (n.agent ? [ownerOf(net, r.session, n, false)] : [])) ?? []); // a plan owner that comes, goes, or ends redraws its row
-	const sig = JSON.stringify([rows, owners, [...asked].filter(([, until]) => until > now).map(([s]) => s), [...sending], [...clearing], net?.bases.map((b) => b.id), net?.capacity ? 1 : 0, net?.pool, net?.link?.allies.map((a) => [a.device, a.label, a.online]), voice]);
+	const sig = JSON.stringify([rows, owners, [...asked].filter(([, until]) => until > now).map(([s]) => s), [...sending], net?.bases.map((b) => b.id), net?.capacity ? 1 : 0, net?.pool, net?.link?.allies.map((a) => [a.device, a.label, a.online]), voice]);
 	if (force || box.dataset.sig !== sig) {
 		box.dataset.sig = sig;
 		const keep = unfolded.get(box) ?? unfolded.set(box, new Set()).get(box)!, body = box.querySelector<HTMLElement>(".board-rows");

@@ -8,9 +8,9 @@ export const NUDGE_TEXT = "sb: you have been idle 30 minutes. Is your work done?
 /** The worker's nudge (wrapup.ts): a worker opened for a teammate's device, idle 15 minutes with nothing running and no final report (docs/specs/2026-11-26-ally-workers.md). */
 export const WORKER_NUDGE = "sb: you have been idle 15 minutes. Finish the brief now, or send your final report with call_tower why: milestone (blocked or done): it is your only one, and your pane closes after it. At 60 minutes idle without it the box stops you and keeps your worktree.";
 /** `boss_wrap`'s description (wrapup.ts): every main that has the tool, on every turn. */
-export const WRAP_DESCRIPTION = "Wrap up a finished main: auto mode approves; otherwise ask the boss here. Send summary as a tower milestone and to your requester, clear your board, close session and pane. Refused with open todos, queued messages, monitors, loops, watches or subagents running, standing duty or teammate turns.";
+export const WRAP_DESCRIPTION = "Wrap up a finished main: auto mode approves; otherwise ask the boss here. Send summary as a tower milestone and to your requester, close session and pane. Refused with open todos, queued messages, monitors, loops, watches or subagents running, standing duty or teammate turns.";
 /** The standing main's wake (idlewake.ts `armWake`): a standing main idle 2 hours with nothing armed. */
-export const ARM_TEXT = "sb: you have nothing armed (no watch, monitor, or loop). Re-arm what you mind from your handoff or board, or say on your board why nothing needs watching.";
+export const ARM_TEXT = "sb: you have nothing armed (no watch, monitor, or loop). Re-arm what you mind from your handoff or board, or say in your todos why nothing needs watching.";
 /** A standing main's lines in every text that brings it back (revive.ts: a revive, a handover; session.ts: a Herdr restart that resumed it): it minds by what it arms, and nothing it armed survived
  *  (docs/specs/2026-11-26-standing-prompt.md). The second line holds until pi-loop-monitor stops sending a done-wake for a monitor or loop a restart retired. */
 export const REARM_TEXT = "Re-arm your watches, monitors, and loops from your handoff or board: a restart retires them. A retired monitor or loop is not finished: check its own end condition before acting on a done-wake.";
@@ -25,9 +25,9 @@ export const ROUTE_NOTE = "The tower routes it to the main whose topic covers it
 /** After a `shared` call whose message carries a car slip (link/waitcall.ts `withMoment`): the main that sent the slip. */
 export const SLIP_NOTE = "It carries a car slip: the car has not landed until sb's car notice says landed, and a returned car is yours to rework.";
 /** A capacity notice (server/capops.ts `tellCap`): the end of the copy the main whose work it is gets (`under`, `stale`). */
-export const MAIN_CAP_HINT = " · your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) on your board with board_set, and reply to whoever asked";
+export const MAIN_CAP_HINT = " · your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) in your todos, and reply to whoever asked";
 /** The stale reminder's own copy ends with how to snooze it, in the same line (docs/specs/2026-11-28-stale-snooze.md). */
-export const SNOOZE_HINT = " · or snooze this reminder: board_set {snooze: {why, for: \"30m\"}}; watch: <your boss_watch key> waits for its next change, todo: <id> snoozes one todo";
+export const SNOOZE_HINT = " · or snooze this reminder: boss_snooze {why, for: \"30m\"}; watch: <your boss_watch key> waits for its next change, todo: <id> snoozes one todo";
 /** A `wait_card` message for a done or a choice (server/waitpress.ts): the main that raised the wait. */
 export const ACT_ON_IT = "This is the boss's answer to your wait: act on it.";
 /** A car notice (server/carnotices.ts): what the coordinator does next, after the line it is sent. A dropped car has no rule of its own. */
@@ -51,7 +51,7 @@ export const HELD_CAP_HINT = " · this device is held: finish the item in hand o
 export const HELD_STANDING_HINT = " · this device is held: do not dispatch new work here";
 /** A held box's idle nudge (wrapup.ts) and standing wake (idlewake.ts `armWake`), and the line its revives and tower briefs carry (revive.ts, server/towerbrief.ts). */
 export const HELD_NUDGE = "sb: you have been idle 30 minutes, and this device is held by a teammate's main. Finish the item in hand or report it blocked; take no next eligible work; set `metadata.waitsOn` on the todos you will not start, or delete them. If your work is done, wrap up as usual: answer the asks you owe, remove your worktrees, complete or delete every todo, stop your monitors and loops, then call boss_wrap with a summary.";
-export const HELD_ARM_TEXT = "sb: you have nothing armed, and this device is held by a teammate's main: arm only the watches over work that runs now, not loops or watches that pick new tickets, and say on your board that the device is held.";
+export const HELD_ARM_TEXT = "sb: you have nothing armed, and this device is held by a teammate's main: arm only the watches over work that runs now, not loops or watches that pick new tickets, and say in your todos that the device is held.";
 export const heldLine = (who: string) => `This device is held by ${who}: route no new work to this device's own mains; answer a request for new work from anyone else: held by ${who}.`;
 /** The holding main's room notice (server/capwatch.ts `held-room`): a box it holds has had room for 10 minutes. */
 export const heldRoomText = (label: string, short: string, points: number, budget: number, load: number, cores: number) => `capacity held-room · device ${JSON.stringify(label)} (${short}) · ${points} / ${budget} pts · load ${load} / ${cores} cores · you hold it: send worker slips or release it`;

@@ -111,7 +111,7 @@ const project = (integration: boolean) => {
 	writeFileSync(join(dir, ".straw-boss", "apps.json"), JSON.stringify({ apps: [{ name: "web", path: ".", ...(integration ? { integration: { base: "develop", skill: "x" } } : {}) }] }));
 	return dir;
 };
-const SB = ["board_read", "board_set", "boss_broadcast", "boss_duty", "boss_handover", "boss_promote", "boss_rename", "boss_server", "boss_wait_ask", "boss_watch", "call_tower", "link_request", "train_car"];
+const SB = ["board_read", "boss_broadcast", "boss_duty", "boss_handover", "boss_promote", "boss_rename", "boss_server", "boss_snooze", "boss_wait_ask", "boss_watch", "call_tower", "link_request", "train_car"];
 async function toolsOf(o: { integrationOff: boolean; integrationApp: boolean; link: boolean }): Promise<string[]> {
 	world = new World();
 	sw ??= new ServerWorld(); // one for the four setups: its close waits out a start in flight (5 s)

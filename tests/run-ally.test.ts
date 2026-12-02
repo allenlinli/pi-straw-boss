@@ -72,7 +72,7 @@ test("an ally run registers the ally tools only, reads its events as the server 
 	await until(() => seen.length === 1, "the turn");
 	const names = r.session.getAllTools().map((t) => t.name);
 	for (const n of ["tower_list", "board_read", "tower_send", "tower_reply", "tower_done", "boss_open_main", "boss_close_main"]) assert.ok(names.includes(n), `${n} is registered`);
-	for (const n of ["call_tower", "boss_server", "link_request", "boss_broadcast", "board_set", "boss_rename", "boss_promote"]) assert.ok(!names.includes(n), `${n} is not`);
+	for (const n of ["call_tower", "boss_server", "link_request", "boss_broadcast", "boss_snooze", "boss_rename", "boss_promote"]) assert.ok(!names.includes(n), `${n} is not`);
 	assert.match(seen[0]!, /You are an ally run: a pi session the sb server started/, "the ally role prompt");
 	assert.match(seen[0]!, /BRIEF-MARK/);
 	assert.ok(seen[0]!.includes(`verified=yes kind=tower_send`), "the header the server wrote");

@@ -2,7 +2,6 @@ import { mainName } from "./closeoutrule.ts";
 import type { NormalEnd } from "./closing.ts";
 import { Type } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { BoardFill } from "./boardfill.ts";
 import { armWake, idleClock as clockOf, idleWake, idleWakes } from "./idlewake.ts";
 import { todosOf } from "./items.ts";
 import { heldHere } from "./hold.ts";
@@ -17,7 +16,7 @@ import { createProbe, type ProbeDeps } from "./stillruns.ts";
 import { snapshotOfBranch } from "./todo.ts";
 
 // Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md, part 1; boss 2026-11-25): a coordinator or integrator main idle 30 minutes is asked once whether its work is done (the nudge, an idle wake of idlewake.ts),
-// and `boss_wrap` asks the boss in this pane before it reports, clears the board, and closes the session as /boss close does. Auto mode keeps the nudge and approves wrap without a dialog, and so does an unattended device, where nobody answers a dialog (boss 2026-12-02).
+// and `boss_wrap` asks the boss in this pane before it reports and closes the session as /boss close does. Auto mode keeps the nudge and approves wrap without a dialog, and so does an unattended device, where nobody answers a dialog (boss 2026-12-02).
 // A standing main has no end, so no nudge and no boss_wrap: its own wake (idlewake.ts `armWake`) tells it to re-arm what it minds. Each call is a `wrap` event of the ledger (server/ledger.ts).
 
 export const CLOSE_WRAPPED = "boss_close_wrapped", CLOSE_WRAPPED_DESCRIPTION = "Close a main of this device, of any workspace, that sent its wrap milestone (boss_wrap) but is still open: asks it to quit as /boss close would. Refused for a main that sent none, and while it has a running turn, a queued message, an open dialog, a monitor, or a subagent.";
@@ -28,7 +27,6 @@ export const idleClock = (now: () => number, idleMs = IDLE_MS) => clockOf(now, i
 
 export interface WrapDeps extends ProbeDeps {
 	reach: Pick<Reach, "callTower" | "send">;
-	boardFill: Pick<BoardFill, "clear">;
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	duty(): string;
 	remote(): boolean;
@@ -78,10 +76,9 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		try { d.control?.register(); } catch { /* no pi-intercom channel: the close is asked and goes unanswered, and says so */ }
 		const opener = s.openedBy && !s.openedBy.includes(":") ? s.openedBy : undefined;
 		const told = opener ? (await d.reach.send(opener, line).catch(() => ({ status: "failed" }))).status === "sent" : undefined;
-		try { d.boardFill.clear(); } catch { /* no board to clear */ }
 		const refused = d.closeSelf(false, "wrap"); // a normal end: no close-out (closing.ts)
-		if (refused) return (dropWrapped({ pi, s, guiDir }), reply(`Told the tower and cleared the board, but the session did not close: ${refused}`, { wrapped: false })); // RV-F001: it works on, so nobody else closes it
-		return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}, and your board is cleared. This session quits when this turn ends and its pane closes: end your turn now.`, { wrapped: true, ...(auto && { auto }) });
+		if (refused) return (dropWrapped({ pi, s, guiDir }), reply(`Told the tower, but the session did not close: ${refused}`, { wrapped: false })); // RV-F001: it works on, so nobody else closes it
+		return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}: your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.`, { wrapped: true, ...(auto && { auto }) });
 	};
 
 	let closer = false;

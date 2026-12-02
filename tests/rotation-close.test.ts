@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
-import { readEntries } from "../src/board.ts";
+import { lineEntries } from "../src/boardline.ts";
 import { createRotationClose, ROT_CAP_MS } from "../src/rotclose.ts";
 import { ENTRY } from "../src/state.ts";
 import { type Agent, settle, until, World } from "./fakes.ts";
@@ -44,7 +44,7 @@ const closing = () => world.herdr.calls.some((c) => c[1] === "report-metadata" &
 const closed = (m: Agent) => m.stopped && world.herdr.calls.some((c) => c[0] === "pane" && c[1] === "close" && c[2] === "wA:p1");
 const auto = (on: boolean, rev: number) => writeFileSync(join(world.stateDir, AUTO_FILE), `${JSON.stringify(seal({ v: 1, rev, on, ...(on ? { since: "2026-11-26T00:00:00Z" } : {}), by: { via: "pi", name: "test" } }))}\n`);
 
-test("the successor's own send to the old main is its takeover: the idle old main clears its board and closes itself and its pane, under auto mode too", async () => {
+test("the successor's own send to the old main is its takeover: the idle old main closes itself and its pane, under auto mode too", async () => {
 	const { m, handoff, look } = await town();
 	auto(true, 1);
 	await m.tool("boss_handover", { handoff, reason: "rotate" });
@@ -57,8 +57,9 @@ test("the successor's own send to the old main is its takeover: the idle old mai
 	await successor.fire("tool_result", { toolName: "intercom", toolCallId: "c", input: { action: "ask", to: "main-1", message: "where is the train record?" }, content: [], isError: false });
 	await world.quiet();
 	assert.equal(took(m), false, "a send to another session, one that failed, or an ask (a question before the takeover; RV6-F004) is no takeover");
-	await m.tool("board_set", { now: "minding the box", items: [{ t: "watch", done: false }] });
-	assert.equal(readEntries(join(world.stateDir, "board")).some((e) => e.session === "main-1"), true);
+	m.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "minding the box", status: "in_progress" }], nextId: 2 } });
+	await m.fire("turn_end");
+	assert.equal(lineEntries(join(world.stateDir, "board")).some((e) => e.session === "main-1"), false, "a main that handed over has no line: its successor's carries the list (G4)");
 	const { readHolds, setHold } = await import("../src/link/holds.ts"), linkDir = join(world.stateDir, "link");
 	setHold(linkDir, Date.now(), { team: "0f".repeat(16), device: "a".repeat(26), session: "main-1", since: 5 });
 	await tellOld(successor);
@@ -67,7 +68,7 @@ test("the successor's own send to the old main is its takeover: the idle old mai
 	assert.equal(successor.entries.some((e) => e.customType === ENTRY && (e.data as { handoverFrom?: unknown }).handoverFrom === null), true, "told once: the successor forgets it");
 	await look();
 	await until(() => closed(m), "the old main quit and its pane closed");
-	assert.equal(readEntries(join(world.stateDir, "board")).some((e) => e.session === "main-1"), false, "its board entry is cleared");
+	assert.equal(lineEntries(join(world.stateDir, "board")).some((e) => e.session === "main-1"), false, "no line after its close");
 	assert.equal(successor.stopped, false, "the successor runs on");
 });
 
@@ -184,7 +185,7 @@ test("RV6-F002: the successor's send in a teammate's turn is no takeover", async
 	const s = { saved: { handoverFrom: "main-1" } as Record<string, unknown>, remoteOrigin: undefined as string | undefined, isTower: false, closing: undefined, ownName: "" };
 	const pi = { on: (type: string, h: (event: unknown) => void) => void handlers.set(type, h), appendEntry: () => {}, getSessionName: () => "box watch" };
 	let remote = true;
-	createRotationClose({ pi, cfg: { now: Date.now }, s, me: () => "succ" } as never, { control: { register() {}, onTook() {}, notify: async (to: string) => (notified.push(to), true) } as never, running: async () => [], reach: {} as never, boardFill: { clear() {} }, closeSelf: () => undefined, remote: () => remote });
+	createRotationClose({ pi, cfg: { now: Date.now }, s, me: () => "succ" } as never, { control: { register() {}, onTook() {}, notify: async (to: string) => (notified.push(to), true) } as never, running: async () => [], reach: {} as never, closeSelf: () => undefined, remote: () => remote });
 	const send = async () => (handlers.get("tool_result")!({ toolName: "intercom", input: { action: "send", to: "main-1" }, isError: false }), await settle());
 	await send();
 	s.remoteOrigin = "link:bob";

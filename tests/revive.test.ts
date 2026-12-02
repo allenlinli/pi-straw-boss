@@ -11,7 +11,7 @@ import { adoptRefusal, reopenRefusal } from "../src/closeoutrule.ts";
 import { ENTRY } from "../src/state.ts";
 import { noteSignal } from "../src/signalseen.ts";
 
-// The tower's revive of a dead main (docs/specs/2026-11-23-tower-revive.md §4, §5): a crash leaves a role record with no `ended` mark, its board entry, and its session file, and no pane; the tower's
+// The tower's revive of a dead main (docs/specs/2026-11-23-tower-revive.md §4, §5): a crash leaves a role record with no `ended` mark, its capacity file (with its board line), and its session file, and no pane; the tower's
 // boss_revive_main brings the same session back in a new tab as the same identity, or refuses with the reason and opens nothing.
 
 let world = new World();
@@ -40,7 +40,7 @@ async function setup() {
 	return { root, agentDir, checkout, env, tower, sender };
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
-/** What a crash of a main leaves behind: its session file (header, name, sb entries), its role record without `ended`, and its board entry; no pane runs it and the broker does not list it. */
+/** What a crash of a main leaves behind: its session file (header, name, sb entries), its role record without `ended`, and its capacity file with its board line; no pane runs it and the broker does not list it. */
 function crashed(w: Setup, o: { id?: string; name?: string; record?: Record<string, unknown>; entries?: Record<string, unknown>[]; cwd?: string; ageMs?: number; file?: string } = {}) {
 	const id = o.id ?? DEAD, dir = join(w.agentDir, "sessions", "--alpha--");
 	mkdirSync(dir, { recursive: true });
@@ -50,8 +50,8 @@ function crashed(w: Setup, o: { id?: string; name?: string; record?: Record<stri
 	const at = Date.now() - (o.ageMs ?? 5 * 60_000);
 	mkdirSync(join(world.stateDir, "roles"), { recursive: true });
 	writeFileSync(recordPath(world.stateDir, file), JSON.stringify({ role: "main", pane: "wA:p40", tab: "wA:t40", workspace: "wA", terminal: "term-old", file, at, ...o.record }));
-	mkdirSync(join(world.stateDir, "board"), { recursive: true });
-	writeFileSync(join(world.stateDir, "board", `${id}.json`), JSON.stringify({ v: 1, session: id, updated: at, src: "set", now: "wiring the character sheet", items: [] }));
+	mkdirSync(join(world.stateDir, "capacity"), { recursive: true }); // the board line is in the capacity file (todo pool B1)
+	writeFileSync(join(world.stateDir, "capacity", `${id}.json`), JSON.stringify({ v: 1, session: id, updated: at, doing: [], ready: [], open: 0, line: { at, now: "wiring the character sheet", items: [] } }));
 	// The file has not moved for a while: no live pi writes it.
 	utimesSync(file, at / 1000, at / 1000);
 	return file;

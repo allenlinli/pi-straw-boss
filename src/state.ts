@@ -99,8 +99,6 @@ export interface State {
 	viewer: Channel | undefined;
 	/** `remote:<sender device id>` while the run is a Straw Link remote turn: what a message to a local session carries in its header as `origin=`. */
 	remoteOrigin: string | undefined;
-	/** The session id this session wrote its board entry under (board_set): pi-intercom clears the id from the environment before the shutdown hook runs, so it is remembered when written. */
-	boardId: string | undefined;
 	// Closing: `quit` is pi's shutdown for this session, `closing` says it was asked for (and whether the pane stays).
 	quit: (() => void) | undefined;
 	closing: { keepPane: boolean; /** A close-out started and wrote no record: the role record stays, so the main is no silent `closed` (closeout.ts). */ keepRole?: true } | undefined;
@@ -128,7 +126,7 @@ export function createKit(pi: ExtensionAPI, cfg: Config): Kit {
 		// SAFETY: as `c` above.
 		at: undefined as unknown as Place,
 		mainId: undefined, pinned: undefined, toolSet: undefined, info: {}, ownName: "", openedBy: undefined, restoredOpener: undefined, kids: new Set(),
-		ui: undefined, hasUI: false, saved: {}, duty: undefined, branch: () => [], file: undefined, restored: false, queue: Promise.resolve(), dashboard: undefined, viewer: undefined, quit: undefined, closing: undefined, remoteOrigin: undefined, boardId: undefined, autoOn: () => false,
+		ui: undefined, hasUI: false, saved: {}, duty: undefined, branch: () => [], file: undefined, restored: false, queue: Promise.resolve(), dashboard: undefined, viewer: undefined, quit: undefined, closing: undefined, remoteOrigin: undefined, autoOn: () => false,
 	};
 	const me = () => env.PI_INTERCOM_SESSION_ID ?? "";
 	const role = (): Role | undefined => {

@@ -125,7 +125,7 @@ test("main binds coordination and specifies worker entries and the result route"
 
 test("D19: the main calls the tower at three points only, routine progress stays on the board, and a milestone goes without a reply", () => {
 	const main = readFileSync(`${PROMPT_DIR}/main.md`, "utf8");
-	for (const term of ["`call_tower` only", "milestone (", "shared (", "blocked (", "Progress/incidents: board only"]) assert.ok(main.includes(term), `main.md names ${term}`);
+	for (const term of ["`call_tower` only", "milestone (", "shared (", "blocked (", "Progress/incidents: todos only"]) assert.ok(main.includes(term), `main.md names ${term}`);
 	// 0.92.0 (just-in-time prompts): the heads-up and the reply flag are call_tower's own description, read at the call.
 	for (const term of ["reply false unless needed", "a heads-up before you change anything outside your tab", "reply false; go ahead at once"]) assert.ok(CALL_TOWER_DESCRIPTION.includes(term), `call_tower names ${term}`);
 	assert.doesNotMatch(main, /call_tower reaches the tower \(report coordination friction there\)/);
@@ -459,7 +459,7 @@ test("capacity: the head routes device-silent to the workspace that works with t
 // and escalates to its tower when no dispatch follows; the towers act on sb's `under-30m`; nobody keeps a timer beyond sb's notices.
 test("capacity routing: the main answers its own notice, the standing main asks on the next one and escalates, the towers take sb's under-30m", () => {
 	const read = (f: string) => readFileSync(`${PROMPT_DIR}/${f}`, "utf8");
-	assert.ok(MAIN_CAP_HINT.includes("your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) on your board"), "the notice to the main itself (0.92.0; main.md no longer says it)");
+	assert.ok(MAIN_CAP_HINT.includes("your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) in your todos"), "the notice to the main itself (0.92.0; main.md no longer says it)");
 	assert.ok(read("standing.md").includes("a main still under at your next notice (`under-30m` too): ask it to dispatch or say why, then `call_tower` `why: blocked` naming it if no dispatch follows; no timer of your own"), "standing.md");
 	for (const file of ["tower.md", "tower-run.md"]) {
 		assert.ok(read(file).includes("`under-30m`"), `${file} names under-30m`);

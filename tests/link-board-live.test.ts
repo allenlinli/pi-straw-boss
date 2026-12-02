@@ -12,7 +12,7 @@ import { FakeRelay } from "./link/fake-relay.ts";
 import { TEAM } from "./link/scenario.ts";
 
 // The work board between two clients and a real straw-relay that has the `board` kind in its table (docs/specs/2026-10-25-straw-link.md, Work board,
-// Tests and anchor): a main on A calls board_set and B's tower sees the entry in board_read; the entry cleared on A disappears on B. Skipped where
+// Tests and anchor): a main on A fills its line from its todos and B's tower sees the entry in board_read; the entry cleared on A disappears on B. Skipped where
 // `go` or the relay checkout is missing; STRAW_RELAY_DIR names a checkout that has the kind (the branch feat/board-kind of straw-relay).
 
 const skip = relaySkip || (relayHasKind("board") ? false : "skipped: the straw-relay checkout has no `board` kind (merge feat/board-kind, or set STRAW_RELAY_DIR)");
@@ -50,10 +50,10 @@ describe("the work board against the real relay", { skip }, () => {
 		await main.start();
 		await main.promote();
 		const started = Date.now();
-		const answer = text(await main.tool("board_set", { now: "MP-1 export: CSV writer", items: [{ t: "schema", done: true }, { t: "writer", done: false }] }));
-		assert.match(answer, /team project-a \(1 device\)/);
+		main.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "schema", status: "completed" }, { id: 2, subject: "writer", status: "in_progress" }], nextId: 3 } });
+		await main.fire("turn_end");
 		const read = async () => JSON.parse(text(await b!.tower.tool("board_read"))) as Read;
-		await until(async () => (await read()).remote?.[0]?.entries.some((e) => e.now === "MP-1 export: CSV writer"), 20_000, "the entry at B");
+		await until(async () => (await read()).remote?.[0]?.entries.some((e) => e.now === "api main (1/2)"), 20_000, "the entry at B");
 		console.log(`# link-board-live: the entry reached B after ${Date.now() - started} ms`);
 		assert.equal((await read()).remote![0]!.device.label, "alice-mac");
 		await main.stop("quit");

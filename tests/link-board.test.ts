@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { removeEntry as removeBoardEntry, wireId, writeEntry } from "../src/board.ts";
+import { wireId } from "../src/board.ts";
 import type { LinkConfig, TeamPolicy } from "../src/link/config.ts";
 import { buildEnvelope } from "../src/link/envelope.ts";
 import { LinkHolder } from "../src/link/holder.ts";
@@ -19,6 +19,8 @@ import { until } from "./link/fakes.ts";
 import { MAX_BODY_BYTES, chunks } from "../src/link/wire.ts";
 import { alice, bob, carol, clientFor, netOf, rosterOf, stateOf, TEAM_HEX, writeDevice, writeTeam } from "./link/holder-world.ts";
 import { DEVICES, det, LABELS, teamKey, TEAM } from "./link/scenario.ts";
+import { writeNamedLine as writeLine } from "./lines.ts";
+import { capDir as capDirOf, removeCap } from "../src/capacity.ts";
 
 // The holder's half of the work board (docs/specs/2026-10-25-straw-link.md, Work board: Sharing with allies, Holding allies' boards).
 
@@ -101,9 +103,9 @@ const idOf = (session: string) => wireId(alice.id, session);
 test("the entries a team gets: live mains whose pane cwd is inside the team's project, with the entries they wrote; a main outside the project stays home, and no session id leaves", async () => {
 	const [a, b] = [rig("a"), rig("b")];
 	a.net = netWith(a.project, [{ id: "main-in", name: "api main", cwd: a.project, tab: "api" }, { id: "main-out", name: "other main", cwd: a.other }, { id: "main-bare", name: "no entry", cwd: a.project, tab: "docs" }]);
-	writeEntry(a.boardDir, "main-in", { now: "MP-1 export: CSV writer", items: [{ t: "schema", done: true }, { t: "writer", done: false }] }, Date.now() - 40_000);
-	writeEntry(a.boardDir, "main-out", { now: "private work", items: [] }, Date.now());
-	writeEntry(a.boardDir, "gone-session", { now: "ended work", items: [] }, Date.now());
+	writeLine(a.boardDir, "main-in", { now: "MP-1 export: CSV writer", items: [{ t: "schema", done: true }, { t: "writer", done: false }] }, Date.now() - 40_000);
+	writeLine(a.boardDir, "main-out", { now: "private work", items: [] }, Date.now());
+	writeLine(a.boardDir, "gone-session", { now: "ended work", items: [] }, Date.now());
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => held(b)?.entries.length === 2, 3000, "A's board at B");
 	const board = held(b)!;
@@ -111,7 +113,7 @@ test("the entries a team gets: live mains whose pane cwd is inside the team's pr
 		[idOf("main-bare"), "label-a", "docs", "no entry", ""],
 		[idOf("main-in"), "label-a", "api", "api main", "MP-1 export: CSV writer"],
 	].sort());
-	assert.deepEqual(board.entries.find((e) => e.main === "api main")!.items, [{ t: "schema", done: true }, { t: "writer", done: false }]);
+	assert.deepEqual(board.entries.find((e) => e.main === "api main")!.items, [], "a main's line leaves as its name (and count) only: no item, no ticket (todo pool B1)");
 	assert.ok(board.entries.find((e) => e.main === "api main")!.updatedSecondsAgo! >= 40);
 	assert.ok(board.entries.every((e) => !e.id.includes("main-")), "the entry id is a hash of the device and session, never the session id");
 	assert.equal(board.origin, "remote");
@@ -125,7 +127,7 @@ test("share presence sends no board; a team set to presence after a board went o
 	a.share = "presence";
 	a.net = netWith(a.project, [{ id: "m1", name: "api main", cwd: a.project }]);
 	const item = { t: "fix login", done: false, ticket: "MP-123" };
-	writeEntry(a.boardDir, "m1", { now: "work", items: [item] }, Date.now());
+	writeLine(a.boardDir, "m1", { now: "work", items: [item] }, Date.now());
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => b.holder.list()[0]?.devices[0]?.online, 3000, "A's presence");
 	a.skew += 20_000;
@@ -135,7 +137,7 @@ test("share presence sends no board; a team set to presence after a board went o
 	a.share = "status";
 	a.skew += 20_000;
 	await until(() => held(b)?.entries.length === 1, 3000, "the board once the team is at status");
-	assert.deepEqual(held(b)?.entries[0]?.items, [item]);
+	assert.deepEqual(held(b)?.entries[0]?.items, [], "no item and no ticket id leaves (todo pool, boss decision 1)");
 	a.share = "presence";
 	a.skew += 20_000;
 	await until(() => held(b)?.entries.length === 0, 3000, "an empty board after the switch to presence");
@@ -145,11 +147,11 @@ test("share presence sends no board; a team set to presence after a board went o
 test("send on change at most once per 15 seconds, a change inside the window goes out at its end, once at a stream start, and hourly unchanged", async () => {
 	const [a, b] = [rig("a"), rig("b")];
 	a.net = netWith(a.project, [{ id: "m1", name: "api main", cwd: a.project }]);
-	writeEntry(a.boardDir, "m1", { now: "step one", items: [] }, Date.now());
+	writeLine(a.boardDir, "m1", { now: "step one", items: [] }, Date.now());
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => held(b)?.entries[0]?.now === "step one", 3000, "the first board");
 	assert.equal(mine().length, 1, "once at the start");
-	writeEntry(a.boardDir, "m1", { now: "step two", items: [] }, Date.now());
+	writeLine(a.boardDir, "m1", { now: "step two", items: [] }, Date.now());
 	a.skew += 5_000;
 	await new Promise((r) => setTimeout(r, 150));
 	assert.equal(mine().length, 1, "a change inside the 15 second window waits");
@@ -175,11 +177,11 @@ test("send on change at most once per 15 seconds, a change inside the window goe
 test("an empty board goes out when the last bound entry goes, and clears the allies' copy", async () => {
 	const [a, b] = [rig("a"), rig("b")];
 	a.net = netWith(a.project, [{ id: "m1", name: "api main", cwd: a.project }]);
-	writeEntry(a.boardDir, "m1", { now: "work", items: [] }, Date.now());
+	writeLine(a.boardDir, "m1", { now: "work", items: [] }, Date.now());
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => held(b)?.entries.length === 1, 3000, "the board");
 	a.net = netWith(a.project, []);
-	removeBoardEntry(a.boardDir, "m1");
+	removeCap(capDirOf(a.boardDir), "m1");
 	a.skew += 20_000;
 	await until(() => held(b)?.entries.length === 0, 3000, "the empty board");
 });
@@ -187,7 +189,7 @@ test("an empty board goes out when the last bound entry goes, and clears the all
 test("an older ts is ignored, so an older board never replaces a newer one", async () => {
 	const [a, b] = [rig("a"), rig("b")];
 	a.net = netWith(a.project, [{ id: "m1", name: "api main", cwd: a.project }]);
-	writeEntry(a.boardDir, "m1", { now: "newest", items: [] }, Date.now());
+	writeLine(a.boardDir, "m1", { now: "newest", items: [] }, Date.now());
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => held(b)?.entries[0]?.now === "newest", 3000, "the board");
 	const head = stateOf(rosterOf(), alice).head;
@@ -220,7 +222,7 @@ test("a device removed from the roster loses its board at once", async () => {
 test("a board from a device offline for more than 2 hours, or older than 7 days, is not shown", async () => {
 	const [a, b] = [rig("a"), rig("b")];
 	a.net = netWith(a.project, [{ id: "m1", name: "api main", cwd: a.project }]);
-	writeEntry(a.boardDir, "m1", { now: "work", items: [] }, Date.now());
+	writeLine(a.boardDir, "m1", { now: "work", items: [] }, Date.now());
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => held(b)?.entries.length === 1, 3000, "the board");
 	assert.equal(held(b)!.online, true);
@@ -251,7 +253,7 @@ test("a relay without the kind refuses the post: the holder logs it once, sends 
 	relay.rejectKinds.add("board");
 	const [a, b] = [rig("a"), rig("b")];
 	a.net = netWith(a.project, [{ id: "m1", name: "api main", cwd: a.project }]);
-	writeEntry(a.boardDir, "m1", { now: "work", items: [] }, Date.now());
+	writeLine(a.boardDir, "m1", { now: "work", items: [] }, Date.now());
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => events(a).some((e) => e.event === "board-unsupported"), 3000, "the refusal in the log");
 	a.skew += 40 * MIN;
@@ -269,7 +271,7 @@ test("a board never starts a turn, enters the inbox, or offers anything to a tow
 	const [a, b] = [rig("a"), rig("b")];
 	a.net = netWith(a.project, [{ id: "m1", name: "api main", cwd: a.project }]);
 	b.net = netOf([["tower-b", "w-b", "label-b", b.project]]);
-	writeEntry(a.boardDir, "m1", { now: "work", items: [] }, Date.now());
+	writeLine(a.boardDir, "m1", { now: "work", items: [] }, Date.now());
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => held(b)?.entries.length === 1, 3000, "the board");
 	await b.holder.drain();
@@ -294,8 +296,8 @@ test("two teams: each gets its own board, by project and share; a device in both
 	}
 	relay.addTeam(TEAM2, [alice.id, bob.id], log2);
 	a.net = netWith(a.project, [{ id: "m-alpha", name: "alpha main", cwd: a.project }, { id: "m-beta", name: "beta main", cwd: a.other }]);
-	writeEntry(a.boardDir, "m-alpha", { now: "alpha work", items: [] }, Date.now());
-	writeEntry(a.boardDir, "m-beta", { now: "beta work", items: [] }, Date.now());
+	writeLine(a.boardDir, "m-alpha", { now: "alpha work", items: [] }, Date.now());
+	writeLine(a.boardDir, "m-beta", { now: "beta work", items: [] }, Date.now());
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => held(b, alice.id, [TEAM_HEX])?.entries.length === 1 && held(b, alice.id, [hex2])?.entries.length === 1, 3000, "both teams' boards");
 	assert.deepEqual(held(b, alice.id, [TEAM_HEX])!.entries.map((e) => e.now), ["alpha work"]);
@@ -348,7 +350,7 @@ test("a team that was set to presence while pi was closed gets one empty board a
 test("ticks that overlap while the net is slow send one board, not two", async () => {
 	const [a, b] = [rig("a"), rig("b")];
 	a.net = netWith(a.project, [{ id: "m1", name: "api main", cwd: a.project }]);
-	writeEntry(a.boardDir, "m1", { now: "work", items: [] }, Date.now());
+	writeLine(a.boardDir, "m1", { now: "work", items: [] }, Date.now());
 	a.netDelayMs = 150;
 	await Promise.all([a.holder.start(), b.holder.start()]);
 	await until(() => mine().length >= 1, 3000, "the board");

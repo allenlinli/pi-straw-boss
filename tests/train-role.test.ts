@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { isPiPane } from "../src/answerpane.ts";
 import { createCloser } from "../src/closer.ts";
-import { readEntries } from "../src/board.ts";
 import { collect, render } from "../src/dashboard.ts";
 import { ROLE_WORDS } from "../src/header.ts";
 import { collectNet, type Ref } from "../src/net.ts";
@@ -16,6 +15,8 @@ import { survey } from "../src/closeall.ts";
 import { isSessionRole, ownsBoard, TRAIN_EVENT } from "../src/trainrole.ts";
 import { until, World, towersOf } from "./fakes.ts";
 import { trainBase } from "./train-base-fixture.ts";
+import { writeLine } from "./lines.ts";
+import { lineEntries } from "../src/boardline.ts";
 
 // The readers of `sb_role` and what each does with the value `train` (docs/specs/2026-11-07-train-workers.md §3.3, table; task 3). One test per row, from one table: a row that is not taught fails
 // by its own name, and the last test fails when the table and the spec's list of readers drift apart. The readers that are the pure part of a module are exercised on fixtures, the others
@@ -73,7 +74,8 @@ const READERS: Record<string, () => Promise<void>> = {
 	},
 	"server/towerbrief.ts: the tower run's brief shows a train as a train, with its state and board line, and its opened line is no main's": async () => {
 		const { tower, train, pane } = await withTrain();
-		await train.tool("board_set", { now: "assembling 1106m", items: [{ t: "assemble", done: false }] });
+		train.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "assemble", status: "in_progress", activeForm: "assembling 1106m" }], nextId: 2 } });
+		await train.fire("turn_end");
 		const opened = world.herdr.pane(pane.pane_id);
 		const ledger = [{ key: "k", sender: "integ-acme", outcome: "opened" as const, at: Date.now(), opened: { tab: opened.tab_id, pane: pane.pane_id, main: train.id, sender: "integ-acme", train: { project: "acme", code: M } } }];
 		const g = await gatherMains({ run: world.herdr.runFor("wA:p7"), now: Date.now, sessions, boardDir: join(world.stateDir, "board"), workspace: { workspace_id: "wA", label: "Alpha" } as never, ledger });
@@ -81,11 +83,11 @@ const READERS: Record<string, () => Promise<void>> = {
 		assert.ok(row, JSON.stringify(g.rows));
 		assert.equal(row!.main, undefined, "a train is no main");
 		assert.equal(row!.train!.id, train.id);
-		assert.equal(row!.train!.now, "assembling 1106m");
+		assert.match(row!.train!.now!, /assembling 1106m$/);
 		assert.match(g.opened[0]!, /^train train 1106m \(tab .*\) was opened for integ-acme; close it after its milestone report$/);
 		const brief = buildBrief({ label: "Alpha", workspace: "wA", head: "Alpha", woken: "10:00", counts: { intercom: 1 }, identity: "tower", mains: g.rows, obligations: g.opened, digest: [], flags: [], tools: ["- x"] });
 		assert.match(brief, /train 1106m: train train 1106m \(/);
-		assert.match(brief, /; now: assembling 1106m/);
+		assert.match(brief, /; now: [^;]*assembling 1106m/);
 		assert.doesNotMatch(brief, /main train 1106m/);
 		assert.equal(tower.tokens.sb_role, "tower");
 	},
@@ -180,14 +182,15 @@ const READERS: Record<string, () => Promise<void>> = {
 		assert.equal(t.sb_main_tab, undefined);
 		assert.equal(t.sb_tab, undefined);
 	},
-	"board_set, board_read, boss_status: a train writes a board line and is listed as a train": async () => {
+	"board_read, boss_status: a train fills a board line and is listed as a train": async () => {
 		const { tower, train, pane } = await withTrain();
-		await train.tool("board_set", { now: "assembling 1106m", items: [{ t: "assemble", done: false }] });
+		train.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "assemble", status: "in_progress", activeForm: "assembling 1106m" }], nextId: 2 } });
+		await train.fire("turn_end");
 		const board = json(await tower.tool("board_read", { scope: "local" }));
 		const row = (board.local as Record<string, any>[]).find((r) => r.main === "train 1106m");
 		assert.ok(row, JSON.stringify(board));
 		assert.equal(row!.role, "train");
-		assert.equal(row!.now, "assembling 1106m");
+		assert.match(row!.now, /assembling 1106m$/);
 		const status = json(await towersOf(tower));
 		const tab = (status.tabs as Record<string, any>[]).find((t) => t.id === pane.tab_id)!;
 		assert.equal(tab.main, null, "a train is not the tab's main");
@@ -208,7 +211,7 @@ const READERS: Record<string, () => Promise<void>> = {
 		const { train } = await withTrain();
 		train.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "Assemble the cars", status: "in_progress", activeForm: "Assembling the cars" }, { id: 2, subject: "Land", status: "pending" }], nextId: 3 } });
 		await train.fire("turn_end");
-		const entry = readEntries(join(world.stateDir, "board")).find((e) => e.session === train.id);
+		const entry = lineEntries(join(world.stateDir, "board")).find((e) => e.session === train.id);
 		assert.ok(entry, "a board entry of the train");
 		assert.equal(entry!.src, "todo");
 		assert.match(entry!.now, /Assembling the cars/);

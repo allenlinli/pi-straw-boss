@@ -3,13 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
-import { writeEntry } from "../src/board.ts";
 import { boardCommand } from "../src/boardcmd.ts";
 import { readBoard } from "../src/boardread.ts";
 import { boardSeam } from "../src/boardview.ts";
 import { capDir, type DeviceCap, writeDevice } from "../src/capacity.ts";
 import type { Pane, Session } from "../src/herdr.ts";
 import { sessionGlobals } from "./fake-dom.ts";
+import { writeLine } from "./lines.ts";
 
 // The device capacity row where the board is read (docs/specs/2026-11-24-capacity.md): `board_read`'s rows and section `capacity`, `/boss board`'s line, and the head page's fold and rows.
 
@@ -34,8 +34,8 @@ const device = (over: Partial<DeviceCap> = {}): DeviceCap => ({
 
 test("board_read: each main's row carries its points, ready todos and pause, the server's stale mark replaces the board's own, and section capacity has the numbers", async () => {
 	const d = dir();
-	writeEntry(d, "m1", { now: "api", items: [] }, NOW - 5 * MIN);
-	writeEntry(d, "m2", { now: "old", items: [] }, NOW - 5 * 60 * MIN); // idle 5 h: the board's own rule says stale, the server says paused
+	writeLine(d, "m1", { now: "api", items: [] }, NOW - 5 * MIN);
+	writeLine(d, "m2", { now: "old", items: [] }, NOW - 5 * 60 * MIN); // idle 5 h: the board's own rule says stale, the server says paused
 	writeDevice(capDir(d), device());
 	const out = await readBoard({ dir: d, now: NOW, net, link: { boards: async () => [], remoteScope: () => undefined }, scope: "local" }) as { local: Record<string, unknown>[]; capacity: Record<string, unknown> };
 	assert.deepEqual(out.local.map((r) => [r.main, r.points, r.ready, r.paused, r.stale]), [["billing", 3, 2, undefined, true], ["reports", 0, 0, (out.local[1]!.paused as string), undefined]]);
@@ -51,7 +51,7 @@ test("board_read: each main's row carries its points, ready todos and pause, the
 
 test("the supply tray's unit names reach the head page's rows only: board_read's rows and section capacity carry none", async () => {
 	const d = dir(), units = [{ name: "api-build", points: 2 }, { name: "web-test", points: 1 }];
-	writeEntry(d, "m1", { now: "api", items: [] }, NOW - 5 * MIN);
+	writeLine(d, "m1", { now: "api", items: [] }, NOW - 5 * MIN);
 	writeDevice(capDir(d), device({ mains: [{ session: "m1", name: "billing", workspace: "wA", points: 3, ready: 2, open: 4, workers: ["api-build", "web-test"], units }] }));
 	const rows = boardSeam({ dir: d, now: () => NOW }).rows({ bases: [{ id: "wA", label: "Alpha", mark: "idle", tower: null, tabs: [{ id: "t", label: "billing-tab", units: [{ id: "m1", key: "m1", control: true, name: "billing", role: "main", mark: "working", subs: [] }] }], outposts: [], outside: [] }] } as never)!;
 	assert.deepEqual(rows.find((r) => r.session === "m1")?.units, units);
@@ -61,7 +61,7 @@ test("the supply tray's unit names reach the head page's rows only: board_read's
 
 test("/boss board prints the device line under its head and the numbers on each row", () => {
 	const d = dir();
-	writeEntry(d, "m1", { now: "api", items: [] }, NOW - 5 * MIN);
+	writeLine(d, "m1", { now: "api", items: [] }, NOW - 5 * MIN);
 	writeDevice(capDir(d), device());
 	const text = boardCommand({ dir: d, now: NOW, net });
 	assert.match(text, /^capacity 3 \/ 10 pts · load 0\.5 \/ 8 cores · ready 2 · under 15 min · 1 paused$/m);
@@ -85,7 +85,7 @@ test("the head page: the fold carries the device's numbers, each row its own, in
 test("device holds in the views (docs/specs/2026-11-26-device-hold.md): board_read's held and holds sections, /boss board's lines, and the head page's fold in both languages", async () => {
 	const { writeHold } = await import("../src/hold.ts");
 	const d = dir(), mac = "a".repeat(26), box = "c".repeat(25) + "a";
-	writeEntry(d, "m1", { now: "api", items: [] }, NOW - 5 * MIN);
+	writeLine(d, "m1", { now: "api", items: [] }, NOW - 5 * MIN);
 	writeDevice(capDir(d), device());
 	writeHold(capDir(d), { v: 1, at: NOW - MIN, held: { team: "0f".repeat(16), device: mac, label: "mac", short: "aaaaaa", by: "0123456789abcdef", byName: "work-on", since: NOW - 12 * MIN }, holds: [{ device: box, label: "box 2", short: "cccccc", main: "billing", since: NOW - 3 * MIN, honoured: true, boxBoardSecondsAgo: 40 }] });
 	const out = await readBoard({ dir: d, now: NOW, net, link: { boards: async () => [], remoteScope: () => undefined }, scope: "local" }) as Record<string, unknown>;
@@ -105,7 +105,7 @@ test("device holds in the views (docs/specs/2026-11-26-device-hold.md): board_re
 // The snoozable stale reminder (docs/specs/2026-11-28-stale-snooze.md): a main's active snoozes on its row, with their reasons: board_read (not in a remote turn), /boss board, and the head page in both languages.
 test("a snooze shows on the main's row: board_read, /boss board, and the head page, in both languages; none in a remote turn", async () => {
 	const d = dir(), snoozes = [{ at: NOW - MIN, why: "CI runs", until: NOW + 30 * MIN }, { at: NOW - MIN, why: "lands next", until: NOW + 600 * MIN, watch: "train-a", todo: 3 }];
-	writeEntry(d, "m1", { now: "api", items: [] }, NOW - 5 * MIN);
+	writeLine(d, "m1", { now: "api", items: [] }, NOW - 5 * MIN);
 	writeDevice(capDir(d), device({ mains: [{ session: "m1", name: "billing", workspace: "wA", points: 0, ready: 0, open: 2, snoozes }] }));
 	const out = await readBoard({ dir: d, now: NOW, net, link: { boards: async () => [], remoteScope: () => undefined }, scope: "local" }) as { local: Record<string, unknown>[] };
 	assert.deepEqual(out.local[0]!.snoozed, [{ until: new Date(NOW + 30 * MIN).toISOString(), why: "CI runs" }, { todo: 3, until: new Date(NOW + 600 * MIN).toISOString(), watch: "train-a", why: "lands next" }]);

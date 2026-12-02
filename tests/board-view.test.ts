@@ -3,18 +3,23 @@ import { mkdtempSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { ENDED_MS, joinLocal, readEntries, STALE_MS, writeEntry } from "../src/board.ts";
+import { ENDED_MS, joinLocal, STALE_MS } from "../src/board.ts";
 import { boardRows, boardSeam, boardText, mainsOfNet } from "../src/boardview.ts";
 import type { Pane, Session, Workspace } from "../src/herdr.ts";
 import { type Net, netSource } from "../src/net.ts";
 import { sliceNet } from "../src/operateslice.ts";
+import { writeLine } from "./lines.ts";
+import { lineEntries } from "../src/boardline.ts";
+import { capDir } from "../src/capacity.ts";
 
-// The work board on the boss's own page (docs/specs/2026-11-09-board-view.md, Data): the rows the server builds for the net snapshot and for `/boss board`. Ended entries stay while their file exists, the flags that make a row
-// clearable come from the server's reading, a live main with no line is a row, and no ally row is ever made.
+// The work board on the boss's own page (docs/specs/2026-11-09-board-view.md, Data): the rows the server builds for the net snapshot and for `/boss board`. Ended entries stay while their file exists, the stale flag
+// come from the server's reading, a live main with no line is a row, and no ally row is ever made.
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const state = () => (dirs.push(mkdtempSync(join(tmpdir(), "sb-boardview-"))), dirs.at(-1)!);
+/** A board folder of its own: the capacity files, which hold the lines (todo pool B1), sit beside it. */
+const boardOf = () => join(state(), "board"), fileOf = (dir: string, session: string) => join(capDir(dir), `${session}.json`);
 const MIN = 60_000, HOUR = 60 * MIN, NOW = Date.parse("2026-11-09T10:00:00Z");
 
 const ws = (id: string, label: string, tokens: Record<string, string> = {}): Workspace => ({ workspace_id: id, label, tokens });
@@ -31,47 +36,46 @@ const sessions = (status: Record<string, string> = {}) => [
 ];
 const herdr = async (args: string[]) => JSON.stringify({ result: args[0] === "pane" ? { panes } : { workspaces } });
 const read = async (dir: string, status: Record<string, string> = {}, now = NOW) => netSource({ run: herdr, sessions: async () => sessions(status), sessionDir: "/s", board: boardSeam({ dir, now: () => now }) }).read();
-const write = (dir: string, id: string, now: string, age: number, meta: Parameters<typeof writeEntry>[4] = {}, items = [{ t: "a", done: true }, { t: "b", done: false }]) => writeEntry(dir, id, { now, items }, NOW - age, meta);
+const write = (dir: string, id: string, now: string, age: number, meta: Parameters<typeof writeLine>[4] = {}, items = [{ t: "a", done: true }, { t: "b", done: false }]) => writeLine(dir, id, { now, items }, NOW - age, meta);
 
 test("the net snapshot carries the local board: a row per live main in tab order, the entry it wrote, and a main with no line as a row with its name and tab only", async () => {
-	const dir = state();
+	const dir = boardOf();
 	write(dir, "main-1", "MP-1 export", 12 * MIN);
 	const net = await read(dir);
 	const rows = net.board!;
 	assert.deepEqual(rows.map((r) => [r.workspace, r.tab, r.main, r.session]), [["Alpha", "tab wA:t1", "billing", "main-1"], ["Alpha", "tab wA:t2", "reports", "main-2"], ["Alpha", "tab wA:t3", "train 1109a", "train-1"], ["Beta", "tab wB:t1", "mobile", "main-b"]], "the tower is no main; a train is");
-	assert.deepEqual([rows[0]!.now, rows[0]!.items, rows[0]!.src, rows[0]!.updated, rows[0]!.state], ["MP-1 export", [{ t: "a", done: true }, { t: "b", done: false }], "set", NOW - 12 * MIN, "idle"]);
+	assert.deepEqual([rows[0]!.now, rows[0]!.items, rows[0]!.src, rows[0]!.updated, rows[0]!.state], ["MP-1 export", [{ t: "a", done: true }, { t: "b", done: false }], "todo", NOW - 12 * MIN, "idle"]);
 	assert.deepEqual(rows[1], { session: "main-2", workspace: "Alpha", tab: "tab wA:t2", main: "reports", state: "idle", items: [] }, "a live main with no line: name and tab only");
 	assert.equal(rows[2]!.role, "train");
-	assert.ok(!rows.some((r) => r.clearable), "nothing is clearable yet");
 });
 
 test("an ended entry stays listed while its file exists, however old: that is the point of the view (a tower's board_read hides it after 30 minutes)", async () => {
-	const dir = state();
+	const dir = boardOf();
 	write(dir, "gone-1", "old work", 5 * HOUR);
 	write(dir, "gone-2", "newer", 2 * MIN);
 	const rows = (await read(dir)).board!;
 	const gone = rows.filter((r) => r.state === "ended");
-	assert.deepEqual(gone.map((r) => [r.session, r.now, r.clearable]).sort(), [["gone-1", "old work", true], ["gone-2", "newer", true]]);
+	assert.deepEqual(gone.map((r) => [r.session, r.now]).sort(), [["gone-1", "old work"], ["gone-2", "newer"]]);
 	assert.ok(gone.every((r) => r.workspace === "" && r.main === "" && r.updated !== undefined));
 	// What towers get is unchanged.
-	assert.equal(joinLocal(readEntries(dir), [], NOW).filter((r) => r.session === "gone-1").length, 0, "the routing join still lets an ended entry go after 30 minutes");
-	assert.equal(joinLocal(readEntries(dir), [], NOW).filter((r) => r.session === "gone-2").length, 1);
+	assert.equal(joinLocal(lineEntries(dir), [], NOW).filter((r) => r.session === "gone-1").length, 0, "the routing join still lets an ended entry go after 30 minutes");
+	assert.equal(joinLocal(lineEntries(dir), [], NOW).filter((r) => r.session === "gone-2").length, 1);
 	assert.ok(5 * HOUR > ENDED_MS);
 });
 
-test("stale and clearable: a live idle main whose line is over 2 hours old; never a working, waiting, or commanding one, or a fresh line", async () => {
-	const dir = state();
+test("stale: a live idle main whose line is over 2 hours old; never a working, waiting, or commanding one, or a fresh line", async () => {
+	const dir = boardOf();
 	write(dir, "main-1", "idle and old", STALE_MS + MIN);
 	write(dir, "main-2", "idle and fresh", STALE_MS - MIN);
 	write(dir, "train-1", "working and old", STALE_MS + MIN);
 	write(dir, "main-b", "waiting and old", STALE_MS + MIN);
 	const rows = (await read(dir, { "train-1": "working" })).board!;
 	const by = Object.fromEntries(rows.map((r) => [r.session, r]));
-	assert.deepEqual([by["main-1"]!.stale, by["main-1"]!.clearable], [true, true]);
-	assert.deepEqual([by["main-2"]!.stale, by["main-2"]!.clearable], [undefined, undefined]);
-	assert.deepEqual([by["train-1"]!.state, by["train-1"]!.stale, by["train-1"]!.clearable], ["working", undefined, undefined]);
+	assert.deepEqual(by["main-1"]!.stale, true);
+	assert.deepEqual(by["main-2"]!.stale, undefined);
+	assert.deepEqual([by["train-1"]!.state, by["train-1"]!.stale], ["working", undefined]);
 	const asked = (await netSource({ run: async (args) => JSON.stringify({ result: args[0] === "pane" ? { panes: panes.map((p) => (p.pane_id === "wB:p1" ? { ...p, agent_status: "blocked" } : p)) } : { workspaces } }), sessions: async () => sessions(), sessionDir: "/s", board: boardSeam({ dir, now: () => NOW }) }).read()).board!;
-	assert.deepEqual([asked.find((r) => r.session === "main-b")!.state, asked.find((r) => r.session === "main-b")!.clearable], ["waiting", undefined], "a main that waits on a question is not idle");
+	assert.deepEqual([asked.find((r) => r.session === "main-b")!.state, asked.find((r) => r.session === "main-b")!.stale], ["waiting", undefined], "a main that waits on a question is not idle");
 });
 
 test("the page's board takes a main's kind from its unit: a standing main's old line is not stale", () => {
@@ -84,11 +88,11 @@ test("the page's board takes a main's kind from its unit: a standing main's old 
 test("an idle main that commands work (a subagent of it runs) is never stale, however old its line", () => {
 	const mains = [{ session: "m1", name: "billing", workspaceId: "wA", workspace: "Alpha", tab: "api", state: "commanding", commanding: true }, { session: "m2", name: "reports", workspaceId: "wA", workspace: "Alpha", tab: "ui", state: "idle" }];
 	const entries = ["m1", "m2"].map((id) => ({ v: 1 as const, session: id, now: "old", items: [], updated: NOW - 5 * HOUR, src: "set" as const }));
-	assert.deepEqual(boardRows(entries, mains, NOW).map((r) => [r.session, r.state, r.stale, r.clearable]), [["m1", "commanding", undefined, undefined], ["m2", "idle", true, true]]);
+	assert.deepEqual(boardRows(entries, mains, NOW).map((r) => [r.session, r.state, r.stale]), [["m1", "commanding", undefined], ["m2", "idle", true]]);
 });
 
 test("the snapshot does not change with the clock: a row carries when the line was written, not how long ago, so the page is sent only when the board moved", async () => {
-	const dir = state();
+	const dir = boardOf();
 	write(dir, "main-1", "work", 10 * MIN);
 	write(dir, "gone-1", "done", 40 * MIN);
 	const first = JSON.stringify((await read(dir, {}, NOW)).board), later = JSON.stringify((await read(dir, {}, NOW + 30_000)).board);
@@ -97,13 +101,13 @@ test("the snapshot does not change with the clock: a row carries when the line w
 });
 
 test("no board field when the seam is not given, and none from a net with no mains and no entries", async () => {
-	const dir = state();
+	const dir = boardOf();
 	assert.ok(!("board" in (await netSource({ run: herdr, sessions: async () => sessions(), sessionDir: "/s" }).read())));
 	assert.ok(!("board" in (await netSource({ run: async (args) => JSON.stringify({ result: args[0] === "pane" ? { panes: [] } : { workspaces: [] } }), sessions: async () => [], sessionDir: "/s", board: boardSeam({ dir, now: () => NOW }) }).read())));
 });
 
 test("model-written text is raw in the row (the boss's own view keeps it as board_read does outside a remote turn) but cut to the board's caps; markup stays a string", async () => {
-	const dir = state();
+	const dir = boardOf();
 	write(dir, "main-1", `<img src=x onerror=alert(1)> ${"y".repeat(200)}`, MIN);
 	const row = (await read(dir)).board!.find((r) => r.session === "main-1")!;
 	assert.ok(row.now!.startsWith("<img src=x onerror=alert(1)> y"));
@@ -111,7 +115,7 @@ test("model-written text is raw in the row (the boss's own view keeps it as boar
 });
 
 test("allies' boards never reach the rows: a net that carries ally boards in its link gives the same rows as the same net without it, and an operate slice carries no board", async () => {
-	const dir = state();
+	const dir = boardOf();
 	write(dir, "main-1", "mine", MIN);
 	const net = await read(dir);
 	const allies = { allies: [{ id: "ally", label: "Ally", boards: [{ main: "theirs", now: "their work" }] }], alerts: [], confirms: [], units: [] };
@@ -126,7 +130,7 @@ test("allies' boards never reach the rows: a net that carries ally boards in its
 });
 
 test("a box this computer operates is another computer's board: its mains add no row and no Ask target", () => {
-	const dir = state();
+	const dir = boardOf();
 	const unit = (key: string) => ({ id: key, key, control: true, name: key, role: "main" as const, mark: "idle" as const, subs: [] });
 	const base = (id: string, box?: object) => ({ id, label: id, mark: "idle" as const, tower: null, tabs: [{ id: `${id}:t`, label: "tab", units: [unit(`${id}-main`)] }], outposts: [], outside: [], ...(box ? { box } : {}) });
 	const box = { device: "d1", short: "d1", label: "Box", team: "t", scope: "box", can: [], state: "live" };
@@ -135,18 +139,18 @@ test("a box this computer operates is another computer's board: its mains add no
 	assert.equal(seam.rows({ bases: [base("remote", box)] as never }), undefined, "a box's mains alone leave no board");
 });
 
-test("a line whose session is still open but is no longer a main is an ended row that says it is open (it is told on Clear); a session that is not live at all is not", async () => {
-	const dir = state();
+test("a line whose session is still open but is no longer a main is an ended row that says it is open; a session that is not live at all is not", async () => {
+	const dir = boardOf();
 	write(dir, "member-1", "was a main once", 40 * MIN);
 	write(dir, "gone-1", "closed", 40 * MIN);
 	const rows = (await read(dir)).board!;
 	const by = Object.fromEntries(rows.filter((r) => r.state === "ended").map((r) => [r.session, r]));
-	assert.deepEqual([by["member-1"]!.open, by["member-1"]!.clearable], [true, true]);
-	assert.deepEqual([by["gone-1"]!.open, by["gone-1"]!.clearable], [undefined, true]);
+	assert.deepEqual(by["member-1"]!.open, true);
+	assert.deepEqual(by["gone-1"]!.open, undefined);
 });
 
 test("a session the broker lists but Herdr's reading has no pane for is open too: its ended row says so, as `/boss board` does (BV2-F002)", async () => {
-	const dir = state();
+	const dir = boardOf();
 	write(dir, "paneless-1", "between panes", 40 * MIN);
 	write(dir, "gone-1", "closed", 40 * MIN);
 	const paneless = { id: "paneless-1", name: "paneless", status: "idle" } as Session;
@@ -157,10 +161,10 @@ test("a session the broker lists but Herdr's reading has no pane for is open too
 });
 
 test("the entries are not parsed again while the folder and its files are unchanged; a new, rewritten, or removed file is read", async () => {
-	const dir = state();
+	const dir = boardOf();
 	write(dir, "main-1", "one", MIN);
 	let parsed = 0;
-	const seam = boardSeam({ dir, now: () => NOW, entries: (d) => (parsed++, readEntries(d)) });
+	const seam = boardSeam({ dir, now: () => NOW, entries: (d) => (parsed++, lineEntries(d)) });
 	const net = await read(dir);
 	const first = seam.rows(net);
 	for (let i = 0; i < 5; i++) assert.deepEqual(seam.rows(net), first);
@@ -171,11 +175,11 @@ test("the entries are not parsed again while the folder and its files are unchan
 	write(dir, "gone-1", "two, longer than before", 2 * MIN);
 	assert.equal(seam.rows(net)!.find((r) => r.session === "gone-1")!.now, "two, longer than before");
 	assert.equal(parsed, 3, "a rewritten file");
-	rmSync(join(dir, "gone-1.json"));
+	rmSync(fileOf(dir, "gone-1"));
 	assert.ok(!seam.rows(net)!.some((r) => r.session === "gone-1"));
 	assert.equal(parsed, 4, "a removed file");
 	// A rewrite that keeps the size and the modified time still changes the file (a new inode from the atomic rename), so it is read.
-	const file = join(dir, "main-1.json"), again = (text: string) => writeEntry(dir, "main-1", { now: text, items: [{ t: "a", done: true }, { t: "b", done: false }] }, NOW - MIN);
+	const file = fileOf(dir, "main-1"), again = (text: string) => writeLine(dir, "main-1", { now: text, items: [{ t: "a", done: true }, { t: "b", done: false }] }, NOW - MIN);
 	const fixed = new Date(NOW), pin = () => utimesSync(file, fixed, fixed);
 	again("aaa");
 	pin();
@@ -207,9 +211,9 @@ function writeEntryRow(session: string, now: string, age: number) {
 }
 
 test("the files keep their age: a utimes change does not matter, the entry's own updated does", async () => {
-	const dir = state();
+	const dir = boardOf();
 	write(dir, "gone-1", "x", STALE_MS + HOUR);
-	utimesSync(join(dir, "gone-1.json"), new Date(NOW), new Date(NOW));
+	utimesSync(fileOf(dir, "gone-1"), new Date(NOW), new Date(NOW));
 	assert.equal((await read(dir)).board!.find((r) => r.session === "gone-1")!.updated, NOW - STALE_MS - HOUR);
 });
 

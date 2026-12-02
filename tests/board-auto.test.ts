@@ -3,11 +3,13 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { ENDED_MS, type Entry, forAllies, joinLocal, purge, readEntries, removeEntry, STALE_MS, writeEntry } from "../src/board.ts";
+import { ENDED_MS, type Entry, forAllies, joinLocal, STALE_MS } from "../src/board.ts";
 import { readBoard } from "../src/boardread.ts";
 import { deriveBoard, scrubBoard } from "../src/boardauto.ts";
 import type { Todo } from "../src/items.ts";
 import { gatherMains } from "../src/server/towerbrief.ts";
+import { writeLine } from "./lines.ts";
+import { lineEntries } from "../src/boardline.ts";
 import { panes } from "../src/herdr.ts";
 import { type Agent, until, World } from "./fakes.ts";
 
@@ -149,7 +151,7 @@ test("deriveBoard scrubs the name, the task, and the items; an item that is most
 	assert.deepEqual(eight.text.items.at(-1), { t: "(1 hidden)", done: true }, "the note takes the last of the eight places");
 });
 
-test("what allies get: an auto entry is its line and the done count only, a board_set entry whole", () => {
+test("what allies get: an auto entry is its line and the done count only (a hand-written entry, which no writer makes since todo pool B2, whole)", () => {
 	const items = [{ t: "a", done: true }, { t: "b", done: false }];
 	assert.deepEqual(forAllies({ now: "n: doing x", items, src: "todo", count: { done: 1, total: 5 }, who: "n" }), { now: "n (1/5)", items: [] }, "the name and the count, no task text");
 	assert.deepEqual(forAllies({ now: "n", items: [], src: "todo", who: "n" }), { now: "n", items: [] }, "a name-only entry has no count");
@@ -166,18 +168,13 @@ let dir = "";
 beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "psb-board-auto-"))));
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-test("src and count are in the file for an auto entry, a board_set entry is src set, and a file from before src is a set entry", () => {
-	writeEntry(dir, "s1", { now: "auto", items: [] }, 1, { src: "todo", count: { done: 1, total: 3 } });
-	writeEntry(dir, "s2", { now: "manual", items: [] }, 1);
-	writeEntry(dir, "s3", { now: "manual", items: [] }, 1, { src: "set", count: { done: 1, total: 3 } });
-	writeFileSync(join(dir, "old.json"), JSON.stringify({ v: 1, session: "old", now: "before src", items: [], updated: 1 }));
-	writeFileSync(join(dir, "bad.json"), JSON.stringify({ v: 1, session: "bad", now: "x", items: [], updated: 1, src: "todo", count: { done: 9, total: 3 } }));
-	const by = Object.fromEntries(readEntries(dir).map((e) => [e.session, e]));
+test("a line's count is in its capacity file, and a count out of shape is dropped", () => {
+	const board = join(dir, "board");
+	writeLine(board, "s1", { now: "auto", items: [] }, 1, { count: { done: 1, total: 3 } });
+	writeLine(board, "bad", { now: "x", items: [] }, 1, { count: { done: 9, total: 3 } });
+	const by = Object.fromEntries(lineEntries(board, 1).map((e) => [e.session, e]));
 	assert.deepEqual([by.s1!.src, by.s1!.count], ["todo", { done: 1, total: 3 }]);
-	assert.deepEqual([by.s2!.src, by.s2!.count, by.s3!.src, by.s3!.count], ["set", undefined, "set", undefined]);
-	assert.deepEqual([by.old!.src, by.old!.count], ["set", undefined]);
 	assert.deepEqual([by.bad!.src, by.bad!.count], ["todo", undefined], "a count out of shape is dropped");
-	assert.equal(JSON.parse(readFileSync(join(dir, "s2.json"), "utf8")).src, "set");
 });
 
 // ---- A session in a world ------------------------------------------------------------------------------------------------
@@ -192,7 +189,8 @@ let clock = 1_800_000_000_000;
 const now = () => (clock += 1000);
 const state = (list: Todo[]) => ({ tasks: list, nextId: list.length + 1 });
 const setTodos = (agent: Agent, list: Todo[]) => agent.entries.push({ customType: "rpiv-todo-state", data: state(list) });
-const entryOf = (id: string) => readEntries(boardDir()).find((e) => e.session === id);
+/** A main's line, from its capacity file (todo pool B1) as every reader takes it, at the test's clock. */
+const entryOf = (id: string) => lineEntries(boardDir(), clock).find((e) => e.session === id);
 const textOf = (r: { content: { type: string; text?: string }[] }) => r.content.map((c) => c.text).join("");
 
 async function main(name = "api-main", id = "a1", n = 1) {
@@ -244,7 +242,7 @@ test("pi's default name (the session id) makes no prefix, and no name with no li
 	assert.equal(entryOf("b1")!.now, "Writing the CSV writer");
 });
 
-test("a stale auto entry goes when the todo list empties, named or not; a board_set entry stays", async () => {
+test("a stale auto entry goes when the todo list empties, named or not", async () => {
 	const b = await main("b1", "b1");
 	setTodos(b, LIST);
 	await b.fire("turn_end");
@@ -258,101 +256,6 @@ test("a stale auto entry goes when the todo list empties, named or not; a board_
 	setTodos(c, []);
 	await c.fire("turn_end");
 	assert.equal(entryOf("c1"), undefined, "a name no longer keeps a name-only line");
-	const d = await main("b3", "b3", 3);
-	setTodos(d, LIST);
-	await d.fire("turn_end");
-	await d.tool("board_set", { now: "manual" });
-	setTodos(d, []);
-	await d.fire("turn_end");
-	assert.equal(entryOf("b3")!.now, "manual", "a board_set entry is not an auto line");
-});
-
-test("board_set overrides until the todo list or the name moves, and auto: true hands the board back at once", async () => {
-	const a = await main();
-	setTodos(a, LIST);
-	await a.fire("turn_end");
-	const answer = textOf(await a.tool("board_set", { now: "manual line", items: [{ t: "mine", done: false }] }));
-	assert.match(answer, /It stands until your todo list or your name changes/);
-	assert.deepEqual([entryOf("a1")!.src, entryOf("a1")!.now], ["set", "manual line"]);
-	await a.fire("turn_end");
-	await a.fire("tool_execution_end", { toolCallId: "c", toolName: "bash" });
-	assert.equal(entryOf("a1")!.now, "manual line", "the same todo list: the override stands");
-	setTodos(a, [todo(1, "Write schema", "completed"), todo(2, "Write the CSV writer", "completed"), todo(3, "Ship", "in_progress")]);
-	await a.fire("turn_end");
-	assert.deepEqual([entryOf("a1")!.src, entryOf("a1")!.now], ["todo", "api-main: Ship"], "a move in the list ends it");
-	await a.tool("board_set", { now: "manual again" });
-	await a.tool("boss_rename", { name: "renamed" });
-	assert.deepEqual([entryOf("a1")!.src, entryOf("a1")!.now], ["todo", "renamed: Ship"], "so does a new name");
-	await a.tool("board_set", { now: "manual three" });
-	const back = textOf(await a.tool("board_set", { auto: true }));
-	assert.match(back, /handed back to auto-fill \(3 items\)\. It goes to: local towers; allies get its name and done count only/);
-	assert.deepEqual([entryOf("a1")!.src, entryOf("a1")!.now, entryOf("a1")!.count], ["todo", "renamed: Ship", { done: 2, total: 3 }]);
-});
-
-test("board_set auto: true takes no text, board_set without auto needs one, and a session with nothing to show loses its entry", async () => {
-	const a = await main();
-	await assert.rejects(a.tool("board_set", { auto: true, now: "x" }), /takes no now or items/);
-	await assert.rejects(a.tool("board_set", {}), /now is required unless auto or clear is true/);
-	await a.tool("board_set", { now: "manual" });
-	assert.ok(entryOf("a1"));
-	const a2 = world.agent({ id: "n2", name: "n2", pane: "wA:p2", tab: "wA:t2", deps: { now } });
-	await a2.start();
-	await a2.promote();
-	await a2.tool("board_set", { now: "manual" });
-	assert.match(textOf(await a2.tool("board_set", { auto: true })), /nothing to show yet/);
-	assert.equal(entryOf("n2"), undefined);
-});
-
-test("board_set clear: true deletes the entry, takes no text, and auto-fill leaves it off until the todo list or the name moves", async () => {
-	const a = await main();
-	setTodos(a, LIST);
-	await a.fire("turn_end");
-	assert.ok(entryOf("a1"));
-	await assert.rejects(a.tool("board_set", { clear: true, now: "x" }), /clear: true takes no now, items, or auto/);
-	await assert.rejects(a.tool("board_set", { clear: true, auto: true }), /clear: true takes no now, items, or auto/);
-	assert.ok(entryOf("a1"), "a refused call changes nothing");
-	assert.match(textOf(await a.tool("board_set", { clear: true })), /Board entry cleared/);
-	assert.equal(entryOf("a1"), undefined);
-	await a.fire("turn_end");
-	await a.fire("tool_execution_end", { toolCallId: "c", toolName: "bash" });
-	assert.equal(entryOf("a1"), undefined, "the same list and name: auto-fill does not write it back");
-	await a.tool("board_set", { now: "manual" });
-	await a.tool("board_set", { clear: true });
-	assert.equal(entryOf("a1"), undefined, "a board_set entry clears too");
-	setTodos(a, [todo(1, "Write schema", "completed"), todo(2, "Write the CSV writer", "completed"), todo(3, "Ship", "in_progress")]);
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1")!.now, "api-main: Ship", "a move in the list writes it again");
-	await a.tool("board_set", { clear: true });
-	await a.tool("boss_rename", { name: "renamed" });
-	assert.equal(entryOf("a1")!.now, "renamed: Ship", "so does a new name");
-	const member = world.agent({ id: "m1", name: "helper", pane: "wA:p2", tab: "wA:t1", deps: { now } });
-	await member.start();
-	await assert.rejects(member.tool("board_set", { clear: true }), /Only the main agent of a tab writes/);
-});
-
-test("the server's Clear (removeEntry from outside the session) does not bring the line back at once: auto-fill compares with what it last wrote, not with the file, and writes again only when the todo list or the name moves", async () => {
-	const a = await main();
-	setTodos(a, LIST);
-	await a.fire("turn_end");
-	assert.ok(entryOf("a1"));
-	removeEntry(boardDir(), "a1"); // what board/clear does (server/boardpanel.ts)
-	await a.fire("turn_end");
-	await a.fire("tool_execution_end", { toolCallId: "c", toolName: "bash" });
-	await a.fire("session_tree");
-	await a.fire("session_compact");
-	assert.equal(entryOf("a1"), undefined, "the same list and name: the cleared line is not written back");
-	setTodos(a, [todo(1, "Write schema", "completed"), todo(2, "Write the CSV writer", "completed"), todo(3, "Ship", "in_progress")]);
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1")!.now, "api-main: Ship", "a move in the list writes it");
-	removeEntry(boardDir(), "a1");
-	await a.tool("boss_rename", { name: "renamed" });
-	assert.equal(entryOf("a1")!.now, "renamed: Ship", "so does a new name");
-	// A board_set line is cleared the same way and stays cleared until the list or the name moves.
-	await a.tool("board_set", { now: "manual" });
-	removeEntry(boardDir(), "a1");
-	await a.fire("turn_end");
-	await a.fire("tool_execution_end", { toolCallId: "c", toolName: "bash" });
-	assert.equal(entryOf("a1"), undefined);
 });
 
 test("a finished todo list is written once as done (n/n) and goes 30 minutes later, without a second write", async () => {
@@ -363,10 +266,10 @@ test("a finished todo list is written once as done (n/n) and goes 30 minutes lat
 	assert.deepEqual([e.src, e.now, e.count], ["todo", "api-main: done (2/2)", { done: 2, total: 2 }]);
 	await a.fire("turn_end");
 	assert.equal(entryOf("a1")!.updated, e.updated, "written once");
-	clock += ENDED_MS - 5000;
+	clock += ENDED_MS - 60_000;
 	await a.fire("turn_end");
 	assert.ok(entryOf("a1"), "still there before 30 minutes");
-	clock += 10_000;
+	clock += 120_000;
 	await a.fire("turn_end");
 	assert.equal(entryOf("a1"), undefined, "gone after 30 minutes");
 	await a.fire("turn_end");
@@ -376,17 +279,16 @@ test("a finished todo list is written once as done (n/n) and goes 30 minutes lat
 	assert.equal(entryOf("a1")!.now, "api-main: More", "new work writes again");
 });
 
-test("a finished auto entry is hidden from a live main's row after 30 minutes and purged; an unfinished one is not", () => {
+test("a finished auto entry is hidden from a live main's row after 30 minutes and from the readers; an unfinished one is not", () => {
 	const mains = [{ session: "m", name: "main", workspaceId: "wA", workspace: "Alpha", tab: "t", state: "idle" }];
 	const entry = (count: { done: number; total: number }, updated: number): Entry => ({ v: 1, session: "m", now: "main: x", items: [], updated, src: "todo", count });
 	const T = 1_800_000_000_000;
 	assert.equal(joinLocal([entry({ done: 2, total: 2 }, T - ENDED_MS)], mains, T)[0]!.now, "main: x", "exactly 30 minutes is still shown");
 	assert.equal(joinLocal([entry({ done: 2, total: 2 }, T - ENDED_MS - 1)], mains, T)[0]!.now, undefined, "past 30 minutes the done line is not shown");
 	assert.equal(joinLocal([entry({ done: 1, total: 2 }, T - ENDED_MS - 1)], mains, T)[0]!.now, "main: x", "an unfinished list stays");
-	writeEntry(dir, "m", { now: "main: done (2/2)", items: [] }, T - ENDED_MS - 1, { src: "todo", count: { done: 2, total: 2 } });
-	writeEntry(dir, "n", { now: "main: Ship", items: [] }, T - ENDED_MS - 1, { src: "todo", count: { done: 1, total: 2 } });
-	purge(dir, new Set(["m", "n"]), T);
-	assert.deepEqual(readEntries(dir).map((e) => e.session), ["n"], "purge removes a finished auto entry of a live main, and keeps an unfinished one");
+	writeLine(join(dir, "board"), "m", { now: "main: done (2/2)", items: [] }, T - ENDED_MS - 1, { count: { done: 2, total: 2 } });
+	writeLine(join(dir, "board"), "n", { now: "main: Ship", items: [] }, T - ENDED_MS - 1, { count: { done: 1, total: 2 } });
+	assert.deepEqual(lineEntries(join(dir, "board"), T).map((e) => e.session), ["n"], "a finished line of a live main is read no more, an unfinished one is");
 });
 
 test("a live idle main's entry shows as stale after 2 hours; a working main's and a fresh one's does not", () => {
@@ -414,11 +316,12 @@ test("board_read marks a stale entry of an idle live main, and a tower's brief s
 	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
 	const a = await main();
 	await tower.start();
-	await a.tool("board_set", { now: "old news" });
+	setTodos(a, [todo(1, "old news", "pending")]);
+	await a.fire("turn_end");
 	const read = async () => (JSON.parse(textOf(await tower.tool("board_read", {}))) as { local: { main: string; kind: string | null; stale?: boolean }[] }).local.find((r) => r.main === "api-main")!;
 	assert.equal((await read()).stale, undefined, "fresh");
 	assert.equal((await read()).kind, "coordinator", "a main that never declared one publishes the default kind");
-	writeEntry(boardDir(), "a1", { now: "old news", items: [] }, Date.now() - STALE_MS - 60_000);
+	writeLine(boardDir(), "a1", { now: "old news", items: [] }, Date.now() - STALE_MS - 60_000);
 	assert.equal((await read()).stale, true, "idle and over 2 hours old");
 	const run = world.herdr.runFor("wA:p1");
 	const g = await gatherMains({ run, now: Date.now, sessions: () => world.broker.sessionList(), boardDir: boardDir(), workspace: { workspace_id: "wA", label: "Alpha" } as never, ledger: [] });
@@ -426,68 +329,30 @@ test("board_read marks a stale entry of an idle live main, and a tower's brief s
 	// The same main declared standing: board_read and the brief read its kind from its pane, and its old line is not stale.
 	await a.tool("boss_duty", { duty: "standing", reason: "minds the api host" });
 	await until(() => world.herdr.pane("wA:p1").tokens.sb_duty === "standing", "the main publishes its kind");
-	writeEntry(boardDir(), "a1", { now: "old news", items: [] }, Date.now() - STALE_MS - 60_000);
+	writeLine(boardDir(), "a1", { now: "old news", items: [] }, Date.now() - STALE_MS - 60_000);
 	assert.equal((await read()).stale, undefined, "a standing main is never stale");
 	assert.equal((await read()).kind, "standing", "board_read names the kind the pane publishes, as tower_list does");
 	const h = await gatherMains({ run, now: Date.now, sessions: () => world.broker.sessionList(), boardDir: boardDir(), workspace: { workspace_id: "wA", label: "Alpha" } as never, ledger: [] });
 	assert.equal(h.rows.find((r) => r.main?.name === "api-main")!.main!.stale, undefined);
 });
 
-test("a member and a demoted main write nothing, and a member's board_set auto is refused", async () => {
+test("a member and a demoted main write nothing", async () => {
 	const a = await main();
 	const member = world.agent({ id: "m1", name: "helper", pane: "wA:p2", tab: "wA:t1", deps: { now } });
 	await member.start();
 	setTodos(member, LIST);
 	await member.fire("turn_end");
-	await assert.rejects(member.tool("board_set", { auto: true }), /Only the main agent of a tab writes/);
 	assert.equal(entryOf("m1"), undefined);
 	setTodos(a, LIST);
 	await a.fire("turn_end");
 	const before = entryOf("a1")!;
 	await member.command("");
 	let demoted = false;
-	for (let i = 0; i < 100 && !demoted; i++) demoted = await a.tool("board_set", { now: "x" }).then(() => false, () => true) || (await new Promise((r) => setTimeout(r, 20)), false);
+	for (let i = 0; i < 100 && !demoted; i++) demoted = a.tokens.sb_role !== "main" || (await new Promise((r) => setTimeout(r, 20)), false);
 	assert.ok(demoted, "the old main learns it was replaced");
 	setTodos(a, [todo(1, "Elsewhere", "in_progress")]);
 	await a.fire("turn_end");
 	assert.deepEqual(entryOf("a1"), before, "a demoted main writes nothing");
-});
-
-test("a board_set entry that outlived a reload stands until the todo list moves; a tower has no board", async () => {
-	mkdirSync(boardDir(), { recursive: true });
-	writeEntry(boardDir(), "a1", { now: "set before the reload", items: [] }, 5);
-	const a = await main();
-	setTodos(a, LIST);
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1")!.now, "set before the reload", "the first reading only records the list");
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1")!.now, "set before the reload");
-	setTodos(a, [todo(1, "Other", "in_progress")]);
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1")!.now, "api-main: Other");
-	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
-	await tower.start();
-	setTodos(tower, LIST);
-	await tower.fire("turn_end");
-	assert.equal(entryOf("tower-wA"), undefined);
-});
-
-test("a board_set entry that outlived a reload is deleted when the reloaded session quits, even if it wrote nothing itself", async () => {
-	mkdirSync(boardDir(), { recursive: true });
-	writeEntry(boardDir(), "a1", { now: "left by the old instance", items: [] }, 5);
-	const a = await main();
-	await a.fire("turn_end");
-	assert.ok(entryOf("a1"), "the first reading keeps it");
-	await a.stop("quit");
-	assert.equal(entryOf("a1"), undefined, "quit deletes it");
-});
-
-test("a stale auto line left by a reload with no todo list is removed at the first reading", async () => {
-	mkdirSync(boardDir(), { recursive: true });
-	writeEntry(boardDir(), "a1", { now: "api-main", items: [] }, 5, { src: "todo", who: "api-main" });
-	const a = await main();
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1"), undefined);
 });
 
 test("the entry holds nothing scrubbed away: a path outside the project, a URL with credentials, a token, an email", async () => {
@@ -495,7 +360,7 @@ test("the entry holds nothing scrubbed away: a path outside the project, a URL w
 	a.cwd = "/work/app";
 	setTodos(a, [todo(1, "Fix /Users/me/customer-x/data.csv https://u:p@host.example.com/x sk-ant-api03-abcdefghijklmnop", "in_progress", "Fixing /work/app/src/a.ts for me@corp.example"), todo(2, "Read ghp_0123456789abcdefghijklmnopqrstuv", "pending")]);
 	await a.fire("turn_end");
-	const file = readFileSync(join(boardDir(), "a1.json"), "utf8");
+	const file = JSON.stringify(entryOf("a1")); // the line; the capacity file's own todo list is the stale reminder's, this computer's only
 	for (const secret of ["/Users/me", "customer-x", "u:p@", "sk-ant", "ghp_", "me@corp"]) assert.ok(!file.includes(secret), secret);
 	assert.equal(entryOf("a1")!.now, "api-main: Fixing src/a.ts for …");
 });
@@ -508,13 +373,13 @@ test("the entry goes with the session on quit and stays on reload", async () => 
 		await a.fire("turn_end");
 		assert.ok(entryOf("a1"));
 		await a.stop(reason);
-		assert.equal(readdirSync(boardDir()).length, reason === "quit" ? 0 : 1, reason);
+		assert.equal(lineEntries(boardDir(), clock).length, reason === "quit" ? 0 : 1, reason);
 	}
 });
 
 // ---- What a tower and an ally run read -----------------------------------------------------------------------------------
 
-test("board_read in a remote turn and an ally run's brief show an auto entry as its name and done count; a local turn shows it whole; a board_set entry is whole to all", async () => {
+test("board_read in a remote turn and an ally run's brief show an auto entry as its name and done count; a local turn shows it whole", async () => {
 	const project = mkdtempSync(join(tmpdir(), "psb-board-auto-project-"));
 	try {
 		const a = await main(), b = await main("set-main", "a2", 2);
@@ -522,19 +387,20 @@ test("board_read in a remote turn and an ally run's brief show an auto entry as 
 		world.herdr.pane("wA:p2").cwd = project;
 		setTodos(a, LIST);
 		await a.fire("turn_end");
-		await b.tool("board_set", { now: "manual line", items: [{ t: "mine", done: false }] });
+		setTodos(b, [todo(1, "mine", "pending")]);
+		await b.fire("turn_end");
 		const run = world.herdr.runFor("wA:p1"), scope = { teams: ["t1"], project };
 		const read = async (scoped: boolean) => (await readBoard({ dir: boardDir(), now: Date.now(), net: { sessions: await world.broker.sessionList(), ps: await panes(run) }, link: { boards: async () => [], remoteScope: () => (scoped ? scope : undefined) }, scope: "local" })).local as { main: string; now: string; items: unknown[] }[];
 		const shape = (rows: { main: string; now: string; items: unknown[] }[]) => rows.map((r) => [r.main, r.now, r.items.length]).sort();
-		assert.deepEqual(shape(await read(false)), [["api-main", "api-main: Writing the CSV writer", 3], ["set-main", "manual line", 1]], "a local turn: whole");
-		assert.deepEqual(shape(await read(true)), [["api-main", "api-main (1/3)", 0], ["set-main", "manual line", 1]], "a remote turn: what the allies get");
+		assert.deepEqual(shape(await read(false)), [["api-main", "api-main: Writing the CSV writer", 3], ["set-main", "set-main: next mine", 1]], "a local turn: whole");
+		assert.deepEqual(shape(await read(true)), [["api-main", "api-main (1/3)", 0], ["set-main", "set-main (0/1)", 0]], "a remote turn: what the allies get");
 		const gather = (within?: { project: string }) => gatherMains({ run, now: Date.now, sessions: () => world.broker.sessionList(), boardDir: boardDir(), workspace: { workspace_id: "wA", label: "Alpha" } as never, ledger: [], ...(within ? { within } : {}) });
 		const nowOf = (g: Awaited<ReturnType<typeof gatherMains>>) => g.rows.flatMap((r) => (r.main ? [[r.main.name, r.main.now, r.main.open]] : [])).sort();
-		assert.deepEqual(nowOf(await gather()), [["api-main", "api-main: Writing the CSV writer", 2], ["set-main", "manual line", 1]], "the local run: the line and the open count");
+		assert.deepEqual(nowOf(await gather()), [["api-main", "api-main: Writing the CSV writer", 2], ["set-main", "set-main: next mine", 1]], "the local run: the line and the open count");
 		world.herdr.tabs.find((t) => t.tab_id === "wA:t1")!.label = "tab /etc/secret";
 		assert.ok(!JSON.stringify((await gather({ project })).rows).includes("/etc/secret"), "an ally run: no path in a tab label");
 		assert.ok(JSON.stringify((await gather()).rows).includes("/etc/secret"), "the local run keeps the raw tab label");
-		assert.deepEqual(nowOf(await gather({ project })), [["api-main", "api-main (1/3)", 0], ["set-main", "manual line", 1]], "an ally run: the name and the done count, and no open count (the brief omits a zero)");
+		assert.deepEqual(nowOf(await gather({ project })), [["api-main", "api-main (1/3)", 0], ["set-main", "set-main (0/1)", 0]], "an ally run: the name and the done count, and no open count (the brief omits a zero)");
 	} finally {
 		rmSync(project, { recursive: true, force: true });
 	}

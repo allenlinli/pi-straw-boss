@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { writeEntry } from "../src/board.ts";
 import { readBudget } from "../src/capacity.ts";
 import type { HerdrRun, Pane, Session } from "../src/herdr.ts";
 import { MAIN_CAP_HINT } from "../src/moments.ts";
 import { armedLoop, mainFacts, tellCap } from "../src/server/capops.ts";
+import { writeLine } from "./lines.ts";
 
 // The server's side of the capacity watch (src/server/capops.ts): `capacity.budget`, the facts of the live mains, and where an event goes.
 
@@ -37,7 +37,7 @@ test("capacity.budget: a number of points over 0 and at most 1000; anything else
 
 test("mainFacts: the live mains and trains with their duty, session file time and board entry time; towers and members are none", () => {
 	const d = tmp(), board = join(d, "board");
-	writeEntry(board, "m1", { now: "x", items: [] }, 1000);
+	writeLine(board, "m1", { now: "x", items: [] }, 1000);
 	const s = (id: string, p: string): Session => ({ id, name: `${id}-name`, status: "idle", herdrLocation: { status: "current", paneId: p, workspace: { id: "wA", label: "Alpha" }, tab: { id: `t-${id}`, label: "t" } } } as Session);
 	const pane = (id: string, role: string, more: Partial<Pane> = {}): Pane => ({ pane_id: id, tab_id: "t", workspace_id: "wA", agent: "pi", agent_status: "idle", tokens: { sb_role: role }, ...more });
 	const facts = mainFacts([s("m1", "p1"), s("st", "p2"), s("tr", "p3"), s("tw", "p4"), s("mb", "p5")], [pane("p1", "main", { agent_session: { value: "/s/m1.jsonl" } as never, agent_status: "working" }), pane("p2", "main", { tokens: { sb_role: "main", sb_duty: "standing" } }), pane("p3", "train"), pane("p4", "tower"), pane("p5", "member")], board, 5000, (file) => (file === "/s/m1.jsonl" ? 4000 : undefined), (id, pane) => pane === "p1" || id === "st");
@@ -83,7 +83,7 @@ test("an under or stale event also goes to its main's own session, once when tha
 	assert.equal(await tellCap({ kind: "under", key: "s-a", text: "u", subject: "s-a", workspace: "w1", standing: "s-st", main: "s-a" }, o, 1), true);
 	// The main's own copy carries the rule for the moment (docs/specs/2026-11-26-just-in-time-prompts.md), which main.md no longer holds.
 	assert.deepEqual(told, [["s-st", "u"], ["s-a", `u${MAIN_CAP_HINT}`]]);
-	assert.match(MAIN_CAP_HINT, /claim from the pool, dispatch your ready work, or say why not \(blocked, shared files, the boss\) on your board/);
+	assert.match(MAIN_CAP_HINT, /claim from the pool, dispatch your ready work, or say why not \(blocked, shared files, the boss\) in your todos/);
 	assert.equal(await tellCap({ kind: "under", key: "s-st", text: "v", subject: "s-st", workspace: "w0", standing: "s-st", main: "s-st" }, o, 2), true);
 	assert.deepEqual(told.slice(2), [["s-st", `v${MAIN_CAP_HINT}`]], "the standing main is told once, as the main whose work it is");
 	assert.equal(await tellCap({ kind: "stale", key: "gone", text: "w", subject: "gone", workspace: "w2", main: "gone" }, o, 3), false, "the main alone did not take it");

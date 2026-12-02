@@ -221,7 +221,7 @@ export interface DeadRow {
 	/** The record's opener as the main's caps and close read it (`sb_opened_by`): a sender's session id, `link:<device>`, an integrator's mark, or none (the boss opened it). */
 	openedBy?: string;
 	train?: TrainId;
-	/** Its board line, when its board entry is still there. */
+	/** Its board line, when its capacity file still holds one (todo pool B1). */
 	board?: string;
 	/** How long ago its session file last moved. */
 	ageMs?: number;
@@ -262,7 +262,7 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		const verdict = classify({ now: d.now, record, ...(invalid ? { invalid } : {}), ...(mtimeMs !== undefined ? { mtimeMs } : {}), held, listed, recovering: Boolean(d.recovering), ...(seen ? { seen } : {}) });
 		const notes = d.allNotes || verdict.state === "dead" || verdict.state === "quit" || verdict.state === "restoring" ? sessionNotes(file) : {};
 		let board: string | undefined;
-		try { board = (JSON.parse(readFileSync(join(d.stateDir, "board", `${session}.json`), "utf8")) as { now?: unknown }).now as string | undefined; } catch { /* none */ }
+		try { board = (JSON.parse(readFileSync(join(d.stateDir, "capacity", `${session}.json`), "utf8")) as { line?: { now?: unknown } }).line?.now as string | undefined; } catch { /* none */ }
 		const kind = notes.duty ?? record.duty, train = record.role === "train" ? record.train : undefined;
 		return {
 			session, file, record, verdict, ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
@@ -326,7 +326,7 @@ export function reviveHandoff(i: { row: DeadRow; tower: { id: string; name: stri
 		`Straw Boss: this session ended ${how} without a close. Tower ${i.tower.name} (session ${i.tower.id}) revived it in tab ${i.tab} of workspace ${i.workspace}; ${reason}.`,
 		`You are the same session with the same id: your ${r.record.role === "train" ? "train role" : "role (main)"}, kind (${r.kind ?? "none"}), name, todos, board row, and the waits you held are as they were. What lived in your process did not come back: your monitors, loops, and watches, and the watchers of your subagents.`,
 		"Do this now, in order:",
-		"1. Read your todo list and board_read; set your board line again.",
+		"1. Read your todo list and board_read; your todos fill your board line again.",
 		"2. Recreate the monitors, loops, and watches your work needs.",
 		`3. ${r.openedBy && !r.openedBy.startsWith("integ:") ? `Tell ${line(r.openedBy).slice(0, 60)} (the session that asked for your work) that you are back.` : "Tell whoever waits on you that you are back."}`,
 		"4. Your subagents: Straw Boss checks the runs you launched and sends you one message about them; act on it.",

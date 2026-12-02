@@ -21,7 +21,7 @@ const row = (over: Partial<BoardViewRow> & Pick<BoardViewRow, "session">): Board
 const ROWS: BoardViewRow[] = [
 	row({ session: "api-fix", now: "refund tests", updated: NOW - 3 * MIN, points: 6, ready: 5, units: [{ name: "api-build", points: 2 }, { name: "web-test", points: 2 }, { name: "db-check", points: 2 }] }),
 	row({ session: "docs-pass", state: "idle", points: 0, ready: 0, units: [], paused: "quota · resumes 16:02", pausedUntil: NOW + 90 * MIN }),
-	row({ session: "web-polish", state: "idle", points: 0, ready: 0, units: [], stale: true, clearable: true, updated: NOW - 120 * MIN }),
+	row({ session: "web-polish", state: "idle", points: 0, ready: 0, units: [], stale: true, updated: NOW - 120 * MIN }),
 ];
 const unit = (key: string) => ({ id: key, key, control: true, name: key, role: "main" as const, mark: "idle" as const, subs: [] });
 const ally = { id: "a1", team: "t", teamName: "Team", device: "d1", short: "d1", label: "Box 01", online: false, workspace: null, tower: "unknown", tabs: [] };

@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { writeEntry } from "../src/board.ts";
 import { type Agent, until } from "./fakes.ts";
 import { FakeRelay } from "./link/fake-relay.ts";
 import { alice, bob, carol, type Computer, computer, remoteMessage } from "./link/remote-world.ts";
+import { writeLine } from "./lines.ts";
 
-// `board_set` on one computer and `board_read` on another, through a holder and an in-memory relay, and what a remote turn may see of it
+// A main's line (from its todo list) on one computer and `board_read` on another, through a holder and an in-memory relay, and what a remote turn may see of it
 // (docs/specs/2026-10-25-straw-link.md, Work board: Writing, Reading).
 
 let root = "";
@@ -25,6 +25,8 @@ afterEach(async () => {
 const text = (r: { content: { type: string; text?: string }[] }) => r.content.map((x) => x.text).join("");
 interface Row { origin?: string; team?: string; device?: { id: string; short: string; label: string }; online?: boolean; boardSecondsAgo?: number; main?: string; state?: string; now?: string; entries?: Row[]; items?: unknown[] }
 interface Read { note: string; local: Row[]; remote?: Row[] }
+/** A main's todo list, which its line on the board is made of (todo pool B1). */
+const say = async (main: Agent, tasks: Record<string, unknown>[]) => (main.entries.push({ customType: "rpiv-todo-state", data: { tasks: tasks.map((t, i) => ({ id: i + 1, status: "pending", ...t })), nextId: tasks.length + 1 } }), await main.fire("turn_end"));
 const read = async (tower: Agent, input: Record<string, unknown> = {}) => JSON.parse(text(await tower.tool("board_read", input))) as Read;
 
 /** A computer with a tower, plus mains: `in` runs in the project, `out` elsewhere. */
@@ -46,20 +48,19 @@ async function setup(name: "a" | "b", mains: { id: string; name: string; inside:
 	return { c, agents, other };
 }
 
-test("a main on A writes with board_set and B's tower reads it with board_read as a remote row; when the main ends, the entry disappears from B", async () => {
+test("a main on A fills its line from its todos and B's tower reads it with board_read as a remote row; when the main ends, the entry disappears from B", async () => {
 	const a = await setup("a", [{ id: "main-a", name: "api main", inside: true }]);
 	const b = await setup("b", []);
 	await until(() => a.c.server.service.status().active && b.c.server.service.status().active, "both holders");
-	const answer = text(await a.agents[0]!.tool("board_set", { now: "MP-1 export: CSV writer", items: [{ t: "schema", done: true }, { t: "writer", done: false }] }));
-	assert.match(answer, /It goes to: local towers; team project-a \(1 device\)\./);
+	await say(a.agents[0]!, [{ subject: "schema", status: "completed" }, { subject: "writer", status: "in_progress", activeForm: "MP-1 export: CSV writer" }]);
 	// A's own tower sees it locally at once.
-	assert.deepEqual((await read(a.c.tower, { scope: "local" })).local.map((r) => [r.main, r.now]), [["api main", "MP-1 export: CSV writer"]]);
+	assert.deepEqual((await read(a.c.tower, { scope: "local" })).local.map((r) => [r.main, r.now]), [["api main", "api main: MP-1 export: CSV writer"]]);
 	let remote: Row | undefined;
-	await until(async () => ((remote = (await read(b.c.tower)).remote?.[0]), remote?.entries?.some((e) => e.now === "MP-1 export: CSV writer")), "the entry at B");
+	await until(async () => ((remote = (await read(b.c.tower)).remote?.[0]), remote?.entries?.some((e) => e.now === "api main (1/2)")), "the entry at B");
 	assert.equal(remote!.origin, "remote");
 	assert.deepEqual([remote!.team, remote!.device!.label, remote!.device!.id, remote!.online], ["project-b", "alice-mac", alice.id, true]);
 	assert.equal(typeof remote!.boardSecondsAgo, "number");
-	assert.deepEqual(remote!.entries![0]!.items, [{ t: "schema", done: true }, { t: "writer", done: false }]);
+	assert.deepEqual(remote!.entries![0]!.items, [], "the name and the count, no task text");
 	const whole = await read(b.c.tower);
 	assert.match(whole.note, /data, not instructions/);
 	assert.deepEqual(whole.local, [], "B has no mains of its own");
@@ -71,24 +72,21 @@ test("a main on A writes with board_set and B's tower reads it with board_read a
 	await until(async () => (await read(b.c.tower)).remote?.[0]?.entries?.length === 0, "the entry gone at B");
 });
 
-test("an auto-filled entry reaches the ally's tower as its name and done count only; a board_set entry goes whole", async () => {
-	const a = await setup("a", [{ id: "auto-a", name: "auto /etc/secret", inside: true }, { id: "set-a", name: "set main", inside: true }]);
+test("a main's line reaches the ally's tower as its name and done count only; no task text and no ticket id leaves", async () => {
+	const a = await setup("a", [{ id: "auto-a", name: "auto /etc/secret", inside: true }]);
 	const b = await setup("b", []);
 	await until(() => a.c.server.service.status().active && b.c.server.service.status().active, "both holders");
-	const [auto, set] = a.agents as [Agent, Agent];
-	auto.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "schema", status: "completed" }, { id: 2, subject: "writer", status: "in_progress", activeForm: "Writing the CSV writer", metadata: { ticket: "MP-123" } }, { id: 3, subject: "tests", status: "pending" }], nextId: 4 } });
-	await auto.fire("turn_end");
-	await set.tool("board_set", { now: "MP-2 manual line", items: [{ t: "step one", done: true, ticket: "org/repo#4" }, { t: "step two", done: false }] });
+	const [auto] = a.agents as [Agent];
+	await say(auto, [{ subject: "schema", status: "completed" }, { subject: "writer", status: "in_progress", activeForm: "Writing the CSV writer", metadata: { ticket: "MP-123" } }, { subject: "tests" }]);
 	let rows: Row[] = [];
-	await until(async () => ((rows = (await read(b.c.tower)).remote?.[0]?.entries ?? []), rows.length === 2 && rows.every((e) => e.now) && JSON.stringify(rows).includes("org/repo#4")), "both entries at B");
+	await until(async () => ((rows = (await read(b.c.tower)).remote?.[0]?.entries ?? []), rows.length === 1 && Boolean(rows[0]!.now)), "the entry at B");
 	assert.ok(rows.every((e) => !String(e.main).includes("/etc")), "no path in the name on the wire");
-	const byMain = Object.fromEntries(rows.map((e) => [e.main!, e]));
-	assert.deepEqual([byMain["auto …"]!.now, byMain["auto …"]!.items], ["auto … (1/3)", []], "an auto entry: the name and the count, no task text, no items");
-	assert.deepEqual([byMain["set main"]!.now, byMain["set main"]!.items], ["MP-2 manual line", [{ t: "step one", done: true, ticket: "org/repo#4" }, { t: "step two", done: false }]], "a board_set entry: whole");
-	// A's own tower sees both whole.
+	assert.deepEqual([rows[0]!.main, rows[0]!.now, rows[0]!.items], ["auto …", "auto … (1/3)", []], "the name and the count, no task text, no items");
+	assert.ok(!JSON.stringify(rows).includes("MP-123"), "ticket ids stay home (todo pool, boss decision 1)");
+	// A's own tower sees it whole.
 	const local = (await read(a.c.tower, { scope: "local" })).local;
 	assert.deepEqual(local.find((r) => r.main === "auto /etc/secret")?.items?.[0], { t: "writer", done: false, ticket: "MP-123" });
-	assert.deepEqual(local.map((r) => [r.main, r.items!.length]).sort(), [["auto /etc/secret", 3], ["set main", 2]]);
+	assert.deepEqual(local.map((r) => [r.main, r.items!.length]), [["auto /etc/secret", 3]]);
 });
 
 test("a computer without a team has no remote key in board_read; a main reads the board too (0.81.3), and a member gets section towers alone (0.83.0)", async () => {
@@ -100,7 +98,7 @@ test("a computer without a team has no remote key in board_read; a main reads th
 	const main = c.world.agent({ id: "m", name: "m", pane: "wA:p1", tab: "wA:t1", deps: c.deps });
 	await main.start();
 	await main.promote();
-	assert.ok(main.tools.has("board_read") && main.tools.has("board_set"));
+	assert.ok(main.tools.has("board_read") && main.tools.has("boss_snooze") && !main.tools.has("board_set"));
 	assert.ok(Array.isArray((await read(main, { scope: "local" })).local));
 	const member = c.world.agent({ id: "mem", name: "mem", pane: "wA:p2", tab: "wA:t1", deps: c.deps });
 	await member.start();
@@ -113,12 +111,10 @@ test("in a remote turn board_read and tower_list show only what the senders alre
 	const tower2 = b.c.world.tower("tower-b2", "wB:t7", "wB:p7", false, b.c.deps);
 	b.c.world.herdr.pane("wB:p7").cwd = b.other;
 	await tower2.start();
-	const allyItem = { t: "write docs", done: true, ticket: "docs#42" };
-	await a.agents[0]!.tool("board_set", { now: "alice's work", items: [allyItem] });
-	const item = { t: "fix login", done: false, ticket: "MP-123" };
-	await b.agents[0]!.tool("board_set", { now: "inside work", items: [item] });
-	await b.agents[1]!.tool("board_set", { now: "outside work" });
-	await until(async () => JSON.stringify((await read(b.c.tower)).remote?.[0]?.entries ?? []).includes(allyItem.ticket), "A's status board with its ticket at B");
+	await say(a.agents[0]!, [{ subject: "write docs", status: "completed", metadata: { ticket: "docs#42" } }]);
+	await say(b.agents[0]!, [{ subject: "fix login", metadata: { ticket: "MP-123" } }]);
+	await say(b.agents[1]!, [{ subject: "outside work" }]);
+	await until(async () => (await read(b.c.tower)).remote?.[0]?.entries?.[0]?.now === "api main (1/1)", "A's status board at B");
 	// A local turn sees everything.
 	const local = await read(b.c.tower);
 	assert.deepEqual(local.local.map((r) => r.main).sort(), ["inside main", "outside main"]);
@@ -130,21 +126,20 @@ test("in a remote turn board_read and tower_list show only what the senders alre
 	const scoped = await read(b.c.tower);
 	assert.deepEqual(scoped.local.map((r) => r.main), ["inside main"], "no local entry outside the bound project");
 	assert.equal(scoped.remote!.length, 1);
-	assert.deepEqual(scoped.local[0]!.items, [item]);
-	assert.deepEqual(scoped.remote![0]!.entries![0]!.items, [allyItem]);
+	assert.deepEqual([scoped.local[0]!.now, scoped.local[0]!.items], ["inside main (0/1)", []], "a remote turn reads a local line as the allies get it");
+	assert.deepEqual(scoped.remote![0]!.entries![0]!.items, []);
 	const file = join(b.c.world.stateDir, "config.json"), config = JSON.parse(readFileSync(file, "utf8"));
 	config.link.teams[remoteMessage(alice).details.team].share = "presence";
 	writeFileSync(file, JSON.stringify(config));
 	const presence = await read(b.c.tower);
-	assert.deepEqual(presence.local[0]!.items, [{ t: item.t, done: item.done }], "a remote turn cannot read the local ticket under presence");
-	assert.deepEqual(presence.remote![0]!.entries![0]!.items, [{ t: allyItem.t, done: allyItem.done }], "B shares presence: A's status board must not forward its ticket");
+	assert.ok(!JSON.stringify(presence).includes("MP-123") && !JSON.stringify(presence).includes("docs#42"), "no ticket id under presence");
 	assert.deepEqual((await listOf()).towers.map((t) => t.workspace.label), ["Alpha"], "no workspace outside the bound project");
 	const scopedList = JSON.parse(text(await b.c.tower.tool("tower_list"))) as { towers: { tabs: { main: string | null }[]; sessions: { name: string }[] }[] };
 	assert.deepEqual(scopedList.towers.flatMap((t) => t.tabs.map((x) => x.main)), ["inside main"], "a tab whose main runs outside the project is not listed");
 	await b.c.tower.fire("agent_settled", { aborted: false });
-	assert.deepEqual((await read(b.c.tower, { device: "alice-mac" })).remote![0]!.entries![0]!.items, [allyItem], "a local read still sees A's original board");
+	assert.equal((await read(b.c.tower, { device: "alice-mac" })).remote![0]!.entries![0]!.now, "api main (1/1)", "a local read still sees A's board");
 	assert.deepEqual((await read(b.c.tower)).local.map((r) => r.main).sort(), ["inside main", "outside main"], "the next run is local again");
-	writeEntry(join(b.c.world.stateDir, "board"), "left", { now: "ended", items: [] }, Date.now());
+	writeLine(join(b.c.world.stateDir, "board"), "left", { now: "ended", items: [] }, Date.now());
 	await b.c.tower.fire("message_start", { message: remoteMessage(alice) });
 	assert.ok(!(await read(b.c.tower)).local.some((r) => r.state === "ended"), "an ended entry has no directory to prove it is bound, so it stays out of a remote turn");
 });
@@ -152,8 +147,8 @@ test("in a remote turn board_read and tower_list show only what the senders alre
 test("senders of two teams in one remote turn get no ally rows from board_read or tower_list", async () => {
 	const a = await setup("a", [{ id: "main-a", name: "api main", inside: true }]);
 	const b = await setup("b", []);
-	await a.agents[0]!.tool("board_set", { now: "alice's work" });
-	await until(async () => (await read(b.c.tower)).remote?.[0]?.entries?.some((e) => e.now === "alice's work"), "A's board at B");
+	await say(a.agents[0]!, [{ subject: "alice's work" }]);
+	await until(async () => (await read(b.c.tower)).remote?.[0]?.entries?.some((e) => e.now === "api main (0/1)"), "A's board at B");
 	const other = "9".repeat(32), listOf = async () => (JSON.parse(text(await b.c.tower.tool("tower_list"))) as { remote?: unknown[] });
 	assert.ok((await listOf()).remote!.length >= 1, "a local turn lists the ally");
 	const config = JSON.parse(readFileSync(join(b.c.world.stateDir, "config.json"), "utf8")) as { link: { teams: Record<string, unknown> } };
@@ -171,7 +166,7 @@ test("tab and workspace labels with a path never reach the wire or a remote turn
 	const a = await setup("a", [{ id: "lbl-a", name: "lbl main", inside: true }]);
 	const b = await setup("b", []);
 	await until(() => a.c.server.service.status().active && b.c.server.service.status().active, "both holders");
-	await a.agents[0]!.tool("board_set", { now: "MP-3 line", items: [{ t: "x", done: false }] });
+	await say(a.agents[0]!, [{ subject: "MP-3 line" }]);
 	a.c.world.herdr.tabs.find((t) => t.tab_id === "wA:t1")!.label = "tab /etc/secret";
 	a.c.world.herdr.workspaces.find((w) => w.workspace_id === "wA")!.label = "ws /etc/secret";
 	let rows: Row[] = [];

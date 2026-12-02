@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { readEntries } from "../board.ts";
+import { lineEntries } from "../boardline.ts";
 import { carriesSlip } from "../carslip.ts";
 import { type Fork, forksDir, readFork } from "../fork.ts";
 import { bodyOf, fieldsOf, type Party, ROLE_WORDS, stamp } from "../header.ts";
@@ -125,7 +125,7 @@ export function createGate(d: GateDeps) {
 	const boardClash = (net: { sessions: Session[]; ps: Pane[] }, e: Omit<BookEntry, "seq">): Clash | undefined => {
 		const ws = net.sessions.find((s) => s.id === e.from.id)?.herdrLocation?.workspace?.id ?? e.workspace;
 		const mains = new Map(net.sessions.filter((s) => s.id !== e.from.id && s.herdrLocation?.workspace?.id === ws && ((r) => r === "main" || r === "train")(net.ps.find((p) => p.pane_id === s.herdrLocation?.paneId)?.tokens?.sb_role)).map((s) => [s.id, s]));
-		for (const entry of readEntries(join(d.slot.stateDir, "board"))) {
+		for (const entry of lineEntries(join(d.slot.stateDir, "board"), d.now())) {
 			const main = mains.get(entry.session), text = [entry.now, ...entry.items.filter((x) => !x.done).map((x) => x.t)].join(" · ");
 			const on = main ? shared(e.resources ?? [], resourcesOf(text)) : [];
 			if (on.length) return { short: `the board of ${fenced(main!.name ?? main!.id, 40)} (${main!.id.slice(0, 8)}) on ${fenced(on.slice(0, 3).join(", "), 60)}`, notice: `Heads-up clash, seen by sb: ${who(e)}: ${words(e.text)} overlaps the board of ${fenced(main!.name ?? main!.id, 40)} (${main!.id}), a main of the sender's workspace: ${words(text)}, on ${fenced(on.slice(0, 5).join(", "), 120)}. ${CHECK}` };

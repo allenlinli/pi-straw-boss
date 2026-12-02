@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clean, safeSession, STALE_MS } from "./board.ts";
+import { BOARD, type BoardItem, clean, cleanPlan, cleanText, type Count, safeSession, STALE_MS } from "./board.ts";
+import type { Plan } from "./boardplan.ts";
 import { todoDeadlines } from "./todoledger.ts";
 import type { Todo } from "./items.ts";
 import { type PoolFacts, poolCap } from "./pool/cap.ts";
@@ -27,8 +28,13 @@ export interface Pause { reason: "quota"; at: number; until?: number; detail?: s
 export interface Job { owner?: string; points: number; until?: number; /** The todo's uid (a pool claim's task is known by it, docs/specs/2026-12-02-todo-pool.md §7). */ uid?: string }
 /** An open todo as the stale reminder names it (docs/specs/2026-11-28-stale-snooze.md): `until`, when `metadata.until` or `metadata.waitsOn` defers it (8.64e15 for a wait on a person). */
 export interface CapTodo { id: number; subject: string; until?: number }
+/**
+ * A main's line on the work board (docs/specs/2026-12-02-todo-pool.md §8, B1): derived from its todo list and name (boardauto.ts `deriveBoard`) and kept in its capacity file, so one file per main carries it. `at`: when the line last changed,
+ * which the board's age, its `ended` window and a finished list's 30 minutes count from; a pause or a snooze moves `updated`, never `at`.
+ */
+export interface Line { at: number; now: string; items: BoardItem[]; count?: Count; who?: string; plan?: Plan }
 /** What a main writes: its in-progress todos that have an owner (`doing`), its pending todos whose blockers are all done (`ready`), its open todos (the count, and each: `todos`), its pause, and its snoozes of the stale reminder. */
-export interface MainCap { v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[] }
+export interface MainCap { v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line }
 
 const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
 const pointsOf = (t: Pick<Todo, "points">) => t.points ?? DEFAULT_POINTS;
@@ -158,8 +164,15 @@ function capOf(path: string, name: string): MainCap[] {
 	const p = raw.pause as Record<string, unknown> | undefined, at = num(p?.at, 0, 8.64e15), until = num(p?.until, 0, 8.64e15), detail = clean(p?.detail, DETAIL);
 	const pause = p?.reason === "quota" && at !== undefined ? { reason: "quota" as const, at, ...(until !== undefined ? { until } : {}), ...(detail ? { detail } : {}) } : undefined;
 	const todos = Array.isArray(raw.todos) ? raw.todos.slice(0, TODOS).flatMap((t: Record<string, unknown> | null): CapTodo[] => (Number.isInteger(t?.id) && (t!.id as number) >= 1 ? [{ id: t!.id as number, subject: clean(t!.subject, SUBJECT), ...(num(t!.until, 0, 8.64e15) !== undefined ? { until: t!.until as number } : {}) }] : [])) : undefined;
-	const snoozes = readSnoozes(raw.snoozes);
-	return [{ v: 1, session, updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}) }];
+	const snoozes = readSnoozes(raw.snoozes), line = lineOf(raw.line);
+	return [{ v: 1, session, updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) }];
+}
+/** The reader's check of a line: the board's caps again by cutting, a count within 0..total..200, a plan through `cleanPlan`; none without a time and a `now`. */
+function lineOf(raw: unknown): Line | undefined {
+	const l = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>, at = num(l.at, 0, 8.64e15), text = cleanText(l), c = l.count as Partial<Count> | undefined;
+	if (at === undefined || !text.now) return undefined;
+	const count = Number.isSafeInteger(c?.done) && Number.isSafeInteger(c?.total) && c!.done! >= 0 && c!.done! <= c!.total! && c!.total! <= 200 ? { done: c!.done!, total: c!.total! } : undefined, who = clean(l.who, BOARD.label), plan = cleanPlan(l.plan);
+	return { at, ...text, ...(count ? { count } : {}), ...(who ? { who } : {}), ...(plan ? { plan } : {}) };
 }
 /** The files of sessions that are not live and older than a day go. */
 export function purgeCaps(dir: string, live: ReadonlySet<string>, now: number): void {
@@ -291,7 +304,7 @@ export function clock(at: number, now: number): string {
 export const pauseText = (p: { until?: number | undefined }, now: number) => (p.until !== undefined ? `quota · resumes ${clock(p.until, now)}` : "quota");
 /** A snooze in words (docs/specs/2026-11-28-stale-snooze.md): `snoozed until 14:30: CI runs`, `#3 snoozed until train-a changes: lands next`. */
 export const snoozeLine = (s: Snooze, now: number) => `${s.todo !== undefined ? `#${s.todo} ` : ""}snoozed until ${s.watch !== undefined ? `${s.watch} changes` : clock(s.until, now)}: ${s.why}`;
-/** `board_set`'s answer to a snooze: until when, and what replaces it. */
+/** `boss_snooze`'s answer: until when, and what replaces it. */
 export const snoozeSaid = (s: Snooze, now: number) => `${s.todo !== undefined ? `Todo #${s.todo}'s reminder` : "Reminder"} snoozed until ${s.watch !== undefined ? `watch ${s.watch} sends its next change (${clock(s.until, now)} at the latest)` : clock(s.until, now)} (${JSON.stringify(s.why)}). If your open todos are still unanswered then, sb reminds you again; a new snooze of ${s.todo !== undefined ? `todo #${s.todo}` : "the main"} replaces this one.`;
 /** The device line: `capacity 6 / 20 pts · load 0.24 / 32 cores · ready 5 · under 42 min · 1 paused`. */
 export function capLine(d: DeviceCap, now: number): string {

@@ -648,7 +648,7 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 ### 工作看板
 
-主智慧體在一個地方說明它在做什麼，而塔台在分配工作之前讀它（`src/board.ts`、`boardauto.ts`、`boardfill.ts`、`boardset.ts`、`boardread.ts`；設計是 `docs/specs/2026-10-25-straw-link.md` 的 Work board）。沒有 Straw Link 時它也能在一台電腦上運作，設定團隊時則跨到隊友的塔台。
+主智慧體在一個地方說明它在做什麼，而塔台在分配工作之前讀它（`src/board.ts`、`boardauto.ts`、`boardline.ts`、`capfill.ts`、`boardread.ts`；設計是 `docs/specs/2026-10-25-straw-link.md` 的 Work board）。從 0.134.0 起，這一行由主智慧體的 todo 清單和名稱導出，存在它的產能檔裡；沒有人手寫它。沒有 Straw Link 時它也能在一台電腦上運作，設定團隊時則跨到隊友的塔台。
 
 #### 條目
 
@@ -657,46 +657,39 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 <details>
 <summary>細節</summary>
 
-檔案也記下是誰寫的（`src`：`board_set` 是 `set`，自動填入是 `todo`，附上 todo 清單中已完成和全部任務的 `count`）；`src` 和 `count` 留在這台電腦上，不在 `board` 訊息裡。 自動條目也帶著它的 `plan`（`src/boardplan.ts`）：未完成的 todo，進行中的在前，最多 20 項，其餘只記數量（`cut`）；每項有 id、主旨（如同清單項目一樣清洗）、狀態、`owner`、負責它的 Herdr 子智慧體（`agent`：pi-todo-ledger 的 `metadata.herdr.id`，也就是網上那個子智慧體的 key，只在 `metadata.herdr.name` 仍是負責者時保留，因為只改負責者的更新會留下舊的綁定；從不放窗格 id）、它要接在哪些未完成 todo 之後（`after`），以及它的延後條件（`wait`：`metadata.waitsOn` 和 `metadata.until`），還有計畫的 graph。讀取端會再檢查一次（`cleanPlan`）；較舊的主智慧體寫的檔案沒有它，照舊讀取，較舊的讀取端則略過它。計畫和 `src` 一樣只留在本機：盟友拿不到任何一部分。主塔台頁面的工作板在計畫比清單說得更多時（有依賴、負責者、延後條件或 graph 名稱），用依賴分層的圖取代該條目的清單；session 頁面的 todo 區也照 session 自己的清單這樣畫，被操作的 box 也一樣（它的 todo 保留 `owner`、改寫成 key 的 `agent`、`blockedBy`、`graph`、`waitsOn` 和 `until`），並把完整清單收合在圖下方，已完成的任務、點數、驗收條件和最近一次執行紀錄點一下就看得到；網上找得到的負責者（`src/planowner.ts`：用 run id；在 session 頁面也可用名稱，但只找該主智慧體底下名稱完全相同的那一個子智慧體，從不找別的主智慧體、被操作的 box（它的 todo 經過 operate 清理）、截到 64 字元的負責者或工作板上截短的標籤，同名兩個時也不猜）連到它的 session 並有「切過去」，已離開網路的標示為已離開。
+這一行放在主智慧體的產能檔裡（`line`，附上它最後變動的時間 `at`），附上 todo 清單中已完成和全部任務的 `count` 與主智慧體的名稱（`who`）；隊友只拿到名稱和完成數。 這一行也帶著它的 `plan`（`src/boardplan.ts`）：未完成的 todo，進行中的在前，最多 20 項，其餘只記數量（`cut`）；每項有 id、主旨（如同清單項目一樣清洗）、狀態、`owner`、負責它的 Herdr 子智慧體（`agent`：pi-todo-ledger 的 `metadata.herdr.id`，也就是網上那個子智慧體的 key，只在 `metadata.herdr.name` 仍是負責者時保留，因為只改負責者的更新會留下舊的綁定；從不放窗格 id）、它要接在哪些未完成 todo 之後（`after`），以及它的延後條件（`wait`：`metadata.waitsOn` 和 `metadata.until`），還有計畫的 graph。讀取端會再檢查一次（`cleanPlan`）；較舊的主智慧體寫的檔案沒有它，照舊讀取，較舊的讀取端則略過它。計畫和 `src` 一樣只留在本機：盟友拿不到任何一部分。主塔台頁面的工作板在計畫比清單說得更多時（有依賴、負責者、延後條件或 graph 名稱），用依賴分層的圖取代該條目的清單；session 頁面的 todo 區也照 session 自己的清單這樣畫，被操作的 box 也一樣（它的 todo 保留 `owner`、改寫成 key 的 `agent`、`blockedBy`、`graph`、`waitsOn` 和 `until`），並把完整清單收合在圖下方，已完成的任務、點數、驗收條件和最近一次執行紀錄點一下就看得到；網上找得到的負責者（`src/planowner.ts`：用 run id；在 session 頁面也可用名稱，但只找該主智慧體底下名稱完全相同的那一個子智慧體，從不找別的主智慧體、被操作的 box（它的 todo 經過 operate 清理）、截到 64 字元的負責者或工作板上截短的標籤，同名兩個時也不猜）連到它的 session 並有「切過去」，已離開網路的標示為已離開。
 
 </details>
 
-#### `board_set({ now, items })`
+#### `boss_snooze({ why, for?, watch?, todo? })`
 
-`board_set({ now, items })` 取代該 session 的整筆條目；它會覆寫自動填入（見下）。它登記給不是塔台的已加入 session，除非呼叫時該 session 是所在分頁的主智慧體，否則拒絕（成員、被降級的主智慧體、塔台和子智慧體都不寫）。它只寫 `<state dir>/board/<own session id>.json`（資料夾 700，檔案 600，暫存檔改名覆蓋）；沒有任何參數能指名另一個 session 的檔案。它的回答說明文字去了哪裡：`local towers`，以及每個專案包含主智慧體的 pane 資料夾、且 `share` 是 `status` 的團隊的 `team <name> (<n> devices)`。`board_set({ auto: true })`（沒有文字）立刻把看板交還給自動填入。
-
-<details>
-<summary>細節</summary>
-
-`board_set({ clear: true })`（沒有文字、沒有 `auto`）刪除該 session 的條目，而自動填入在 todo 清單或名稱變動之前什麼都不寫；這是主智慧體工作結束或擱置時呼叫的，`prompts/main.md` 把它納入「完成」的一部分。被清掉的那一行，以及 30 分鐘後移除的已完成那一行，在 `/reload` 之後仍保持不在（session 保留一筆帶著被撤回的鍵的 `straw-boss-board` 條目）；reload 發現檔案上有的一行，會保留它自己的年齡，而 reload 之後沒有輪次就 quit，會刪掉它。指揮著工作（它的子智慧體在執行）的主智慧體永遠不會被標成 `stale`。
-
-</details>
+`boss_snooze({ why, for?, watch?, todo? })` 延後停滯提醒（見下方[裝置產能](#裝置產能)）；在 0.134.0 之前它是 `board_set { snooze }`，那一版拿掉了 `board_set`：主智慧體不再手寫、覆寫或清除它的那一行，因為它的 todo 清單就說明它在做什麼，而那一行在 quit 時隨產能檔一起消失。
 
 #### 自動填入
 
-自動填入（`src/boardauto.ts`、`src/boardfill.ts`）。看板在主智慧體自己的 session 裡自己填入；伺服器不參與。在一個輪次結束時、工具呼叫之後，以及 session 樹移動或 compaction 之後，主智慧體會讀它的 todo 清單（它分支上的 todo 快照，和卡片的 todo 摘要同一種讀法：pi-todo-ledger 最新且有效的 `todo/v1` 項目，沒有時讀 rpiv-todo 的紀錄；見[Todo](#todo)）和它的名稱（`boss_rename` 或 `/name`；pi 的預設名稱，也就是 session id，不算名稱），然後寫入條目。
+自動填入（`src/boardauto.ts`、`src/capfill.ts`）。看板在主智慧體自己的 session 裡自己填入；伺服器不參與。在一個輪次結束時、工具呼叫之後，以及 session 樹移動或 compaction 之後，主智慧體會讀它的 todo 清單（它分支上的 todo 快照，和卡片的 todo 摘要同一種讀法：pi-todo-ledger 最新且有效的 `todo/v1` 項目，沒有時讀 rpiv-todo 的紀錄；見[Todo](#todo)）和它的名稱（`boss_rename` 或 `/name`；pi 的預設名稱，也就是 session id，不算名稱），然後把這一行和它其他的產能資訊一起寫進產能檔。
 
 <details>
 <summary>細節</summary>
 
-`now` 是 `<name>: <task in progress>`（它的 `activeForm`，否則是它的 subject），否則是 `<name>: next <first pending>`，否則是 `<name>: done (n/n)`；沒有 todo 清單就沒有條目，只有名稱不算工作（工作消失後它會留在看板上）；沒有名稱時，那一行沒有前綴。完成的清單（`done (n/n)`）寫一次，30 分鐘後消失：主智慧體在下一次讀取時移除它，讀者不顯示它，而塔台的 `board_read` 會刪掉檔案。項目是任務，進行中的排最前，其次是依 id 順序的待處理，再來是已完成的（id 最高的在先），最多 8 個。`boss_rename` 會立刻重新填入那一行。
+`now` 是 `<name>: <task in progress>`（它的 `activeForm`，否則是它的 subject），否則是 `<name>: next <first pending>`，否則是 `<name>: done (n/n)`；沒有 todo 清單就沒有條目，只有名稱不算工作（工作消失後它會留在看板上）；沒有名稱時，那一行沒有前綴。完成的清單（`done (n/n)`）寫一次，30 分鐘後消失：之後沒有讀者會顯示它。項目是任務，進行中的排最前，其次是依 id 順序的待處理，再來是已完成的（id 最高的在先），最多 8 個。`boss_rename` 會立刻重新填入那一行。
 
 - **清理**。文字在截到看板上限之前，先被清理（NFKC、移除格式字元）並擦除（沒有東西會被拒絕，因為不是模型為看板寫的）：session 工作資料夾內的絕對路徑變成相對於它的路徑；其他任何路徑（POSIX、`~/`、`$HOME/`、`%USERPROFILE%\`、`C:\`、UNC，或離開資料夾的 `../`）變成 `…`；URL 變成它的主機（有 userinfo 或沒有主機時是 `…`）；電子郵件地址和密鑰形狀的 token（`sk-`、`ghp_`/`gho_`、`glpat-`、`xox?-`、`AKIA`、JWT、`npm_`、`sk_live_`/`rk_live_`/`pk_live_`、32 個以上的十六進位字元，不論有沒有 `0x`、兩種大小寫都有的 32 個以上字母和數字的連續字串、`Password=`/`Pwd=` 和它的值）變成 `…`。
 
   超過一半是 `…` 的任務會被丟掉，而 8 個位置的最後一個寫 `(n hidden)`（標成已完成，所以沒有讀者把它算進未完成的任務）。客戶名稱無法用模式找出：這是已記載的限制，而下面隊友的規則限制了它。含空格的路徑和沒有 scheme 的單純 `host/path` 都不會被辨認。
 - **標籤的單一關卡**。隊友讀得到的每個工作區標籤、分頁標籤、session 名稱、opened-by 和帳本行（線路上的看板和 presence、`tower` 訊息的工作區、確認請求的塔台名稱，以及遠端輪次或隊友 run 裡限定在綁定專案之內的工作區的 `tower_list` 和 `board_read`，還有隊友簡報），都要經過 `allyLabel`：先擦除，最後截斷。你自己的檢視保留原始文字。
-- **覆寫**。主智慧體只有在它將寫的條目和它上一次寫的不同時才寫，而不是和檔案不同，所以 `board_set` 會一直有效，直到 todo 清單或名稱變動，而 `board_set({ auto: true })` 立刻結束它（沒有東西可顯示時，它移除條目），`board_set({ clear: true })` 以同樣的方式停止自動填入，而且沒有條目。熬過 `/reload` 的 `board_set` 條目，同樣有效：新擴充裡的第一次讀取只記錄清單。成員和被降級的主智慧體什麼都不寫。`/reload` 之後，新的擴充會找到這個 session 留下的檔案，並當成自己的，所以之後的 quit 會刪掉它。
+- **單一寫入者**。主智慧體只有在那一行和它上一次寫的不同時才寫，並在 `/reload` 之後保留它的年齡。沒有手寫的覆寫：`board_set` 和它的 `auto`、`clear` 在 0.134.0 拿掉了。成員、被降級的主智慧體，以及已交棒的主智慧體（由接班者的檔案帶著清單）都不寫。
 
 </details>
 
 #### 到期
 
-主智慧體的 `session_shutdown` 在 `quit`、`new`、`resume` 和 `fork` 時刪除它自己的檔案，在 `reload` 時保留；重新載入的 session 仍會在它自己 quit 時刪除它。session 已不在運作、或不再是所在分頁的主智慧體的檔案，顯示為 `state: "ended"`，直到它最後一次更新後 30 分鐘，之後就完全不顯示。`idle`、Herdr 窗格不是 working、而且條目最後更新已超過 2 小時的運作中主智慧體，會以 `stale: true` 顯示它（`board_read` 和塔台的簡報這樣說）：文字很可能不是它現在在做的事。值守（standing）主智慧體的條目永遠不會 stale：它看守一個沒有終點的系統，它的那一行說的就是那個系統現在的狀態。
+主智慧體的 `session_shutdown` 在 `quit`、`new`、`resume` 和 `fork` 時刪除它自己的產能檔，連同那一行，在 `reload` 時保留；重新載入的 session 仍會在它自己 quit 時刪除它。session 已不在運作、或不再是所在分頁的主智慧體的檔案，顯示為 `state: "ended"`，直到它最後一次更新後 30 分鐘，之後就完全不顯示。`idle`、Herdr 窗格不是 working、而且條目最後更新已超過 2 小時的運作中主智慧體，會以 `stale: true` 顯示它（`board_read` 和塔台的簡報這樣說）：文字很可能不是它現在在做的事。值守（standing）主智慧體的條目永遠不會 stale：它看守一個沒有終點的系統，它的那一行說的就是那個系統現在的狀態。
 
 <details>
 <summary>細節</summary>
 
-只有 `board_read`（塔台或主智慧體的）和 Straw Link 持有者的 tick 會刪檔案，而且它們刪的是不在運作、已 24 小時沒更新的 session 的檔案，以及超過 30 分鐘的已完成自動條目（所有 todo 都完成）；`board_set` 不清除，因為它分不出哪些 session 在運作，而單看年齡會刪掉閒置的運作中主智慧體的條目。
+產能監看會刪掉不在運作、已 24 小時沒更新的 session 的檔案；讀者不刪檔案。舊版的 `<state dir>/board/` 資料夾從 0.134.0 起不再讀寫，留在磁碟上不動，和 0.131.0 的 `stash/` 一樣。
 
 </details>
 
@@ -704,7 +697,7 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 待辦綁定工單時，檢查清單項目的 `ticket` 欄位會帶入待辦的 `metadata.ticket`；看板不會查詢工單標題、說明或狀態。
 讀取時先去掉控制字元、格式字元和頭尾空白，只接受英文字母、數字、`-`、`_`、`#`、`/` 和 `.`，最多保留 40 個字元。編號為空或含其他字元，就不加欄位。
-Straw Link 只會在分享 `board_set` 清單時傳送工單編號，且團隊必須分享 `status`，所有隊友都支援 `board.ticket`。自動填入的看板不分享清單，`presence` 也不傳看板條目。
+工單編號只留在這台電腦：一行送給隊友時只有主智慧體的名稱和完成數，`presence` 也不傳看板條目（0.134.0 之前，分享的 `board_set` 清單可以帶編號）。
 
 `board_read({ scope?, device? })`（塔台和主智慧體能用；成員只拿到 `towers` 區段）回答 JSON：一則說明遠端條目是資料的 `note`、`local`（每個運作中主智慧體的工作區、分頁、名稱、`kind`、狀態、`now`、`items`、`updatedSecondsAgo`；沒有條目的運作中主智慧體只顯示它的名稱和分頁；閒置主智慧體的舊條目帶 `stale: true`，值守主智慧體的不會；`kind` 是 `coordinator`、`integrator` 或 `standing`，取自主智慧體的 `sb_duty`，和 `tower_list` 讀到的相同，火車、已結束的條目，以及沒有發布種類的主智慧體為 null；隊友的 `remote` 列沒有它），以及只在設定了 Straw Link 時才有的 `remote`（每個隊友裝置一列：`origin: "remote"`、團隊在這台電腦上的名稱、裝置的 id、短 id 和**取自名冊的**標籤、`online`、`boardSecondsAgo`，以及它的條目），以及 `towers`（0.83.0 之前 `boss_status` 給的內容：這個 session、這個工作區與它的塔台、主塔台與自動模式、每個分頁的主智慧體與種類，以及其他工作區的塔台；在遠端輪次裡和 `tower_list` 一樣限定範圍並清理），以及 `logbook`（遠端輪次裡沒有：`recent` 是這個工作區最近一天的里程碑與報備，新的在前，`elsewhere` 是其他工作區仍有效的報備；見[帳本](#帳本)）。`scope` 是 `local`、`remote` 或 `all`；`device` 讀一個隊友（和 `tower_send` 的解析方式相同，所以未知或有歧義的名稱是一個錯誤，並列出候選者），並略過本機的部分。遠端文字保留它的字元，但會失去控制和格式字元，並再截斷一次。
 
@@ -714,12 +707,12 @@ Straw Link 只會在分享 `board_set` 清單時傳送工單編號，且團隊�
 
 #### 分享
 
-分享是 `board` 訊息種類（`src/link/kinds.ts`）：ephemeral，送給整個團隊，來自任何成員，自成一個種類，所以較舊的客戶端會把它當成 `unknown-kind` 丟掉並繼續讀 presence。每筆條目是 `(entry id, workspace label, tab label, name, now, updated, items)`；自動填入的條目以主智慧體的名稱和完成數送出（`<name> (3/5)`），沒有任務文字也沒有項目，而 `board_set` 的條目則整筆送出；id 是 `sha256(device id ‖ session id)` 前 8 個位元組的十六進位，所以沒有本機的 session id 離開這台電腦。最多 24 筆條目（最新的在先），標籤和名稱 40 個字元。
+分享是 `board` 訊息種類（`src/link/kinds.ts`）：ephemeral，送給整個團隊，來自任何成員，自成一個種類，所以較舊的客戶端會把它當成 `unknown-kind` 丟掉並繼續讀 presence。每筆條目是 `(entry id, workspace label, tab label, name, now, updated, items)`；自動填入的條目以主智慧體的名稱和完成數送出（`<name> (3/5)`），沒有任務文字也沒有項目；id 是 `sha256(device id ‖ session id)` 前 8 個位元組的十六進位，所以沒有本機的 session id 離開這台電腦。最多 24 筆條目（最新的在先），標籤和名稱 40 個字元。
 
 <details>
 <summary>細節</summary>
 
-持有者在它 5 秒的 tick 查看看板資料夾，每個團隊每 15 秒一次（變動約在 20 秒內送出）：它送出 pane 資料夾在該團隊專案之內的運作中主智慧體，條件是 `share` 為 `status`（`presence` 不送），看板和它上次送出的不同（以雜湊比較，不含 `ts`），串流（重新）開始或 epoch 改變，以及沒變動時每小時一次；最後一筆綁定的條目消失時，會送一個空的看板，清掉隊友的副本。拒絕這個種類的 relay（`unknown-kind`）只記錄一次，並放著不管一小時；不通知任何人。`ts` 每個看板至少增加 1。
+持有者在它 5 秒的 tick 查看主智慧體的那幾行（它們的產能檔），每個團隊每 15 秒一次（變動約在 20 秒內送出）：它送出 pane 資料夾在該團隊專案之內的運作中主智慧體，條件是 `share` 為 `status`（`presence` 不送），看板和它上次送出的不同（以雜湊比較，不含 `ts`），串流（重新）開始或 epoch 改變，以及沒變動時每小時一次；最後一筆綁定的條目消失時，會送一個空的看板，清掉隊友的副本。拒絕這個種類的 relay（`unknown-kind`）只記錄一次，並放著不管一小時；不通知任何人。`ts` 每個看板至少增加 1。
 
 </details>
 
@@ -734,15 +727,15 @@ Straw Link 只會在分享 `board_set` 清單時傳送工單編號，且團隊�
 <details>
 <summary>細節</summary>
 
-這台電腦自己的看板則會顯示，所以老闆可以看到工作結束時有沒有清理掉那些行。網的快照以 `board` 帶著它（和 `yards` 一樣，它絕不送到 Straw Link、遠端輪次或 operate session；operate 表格拒絕 `board/**`）：依分頁順序，每個運作中的主智慧體一列（它寫過一行的話就帶那一行；沒有的話只有它的名稱和分頁），然後是每個 session 不是運作中主智慧體的條目各一列，**只要它的檔案還在**（塔台的 `board_read` 仍會在 30 分鐘後丟掉已結束的條目）。
+這台電腦自己的看板則會顯示，所以老闆可以看到工作結束時有沒有清理掉那些行。網的快照以 `board` 帶著它（和 `yards` 一樣，它絕不送到 Straw Link、遠端輪次或 operate session；operate 表格拒絕 `board/**`）：依分頁順序，每個運作中的主智慧體一列（它寫過一行的話就帶那一行；沒有的話只有它的名稱和分頁），然後是每個 session 不是運作中主智慧體的行各一列，**只要它的檔案還在**（當掉會留下它；quit 會帶走它）（塔台的 `board_read` 仍會在 30 分鐘後丟掉已結束的條目）。
 
-各列用和 `board_read` 相同的 `readEntries` 和 `joinLocal` 建立，是原始的（老闆自己的檢視保留文字，如同 `board_read` 在遠端輪次之外那樣），並截到看板的上限（資料夾只有在裡面的檔案變動時才重新解析：檢查的是它的名稱、大小、時間和 inode）；一列帶有該行寫入的時間（`updated`），而不是它的年齡，所以快照只在看板變動時才變動。
+各列用和 `board_read` 相同的 `lineEntries` 和 `joinLocal` 建立，是原始的（老闆自己的檢視保留文字，如同 `board_read` 在遠端輪次之外那樣），並截到看板的上限（產能資料夾只有在裡面的檔案變動時才重新解析：檢查的是它的名稱、大小、時間和 inode）；一列帶有該行寫入的時間（`updated`），而不是它的年齡，所以快照只在看板變動時才變動。
 
 主塔台的頁面在紀錄下方有**戰況板**區段（Geek 檢視叫*工作板*，鴉閣叫*管家手記*），折成一行（`12 lines (2 idle, 1 ended)`）；展開時，各列依工作區按分頁順序分組，已結束的排在最後。運作中主智慧體的名稱會開啟它的 session 頁面；一列所說的一切都以文字繪製。**詢問戰況**（Geek 與鴉閣叫*問進度*；運作中的主智慧體）把固定的英文 prompt 以 steering 訊息的形式 post 到主智慧體的輸入，並顯示「Asked」60 秒。
 
-**清除**（只有伺服器標為 `clearable` 的列：session 不是運作中的主智慧體，或閒置的運作中主智慧體的那一行超過 2 小時）在頁面的面板裡詢問，然後 post `board/clear {session}`：伺服器只接受指名看板資料夾裡某個檔案的 session id，自己再讀一次看板（絕不採信頁面的說法），拒絕寫入者在這期間又寫過的行，刪除檔案，並在它的 session 仍然開著時（閒置的主智慧體，或不再是主智慧體的 session，顯示為「not a main」）告訴寫入者一次：一則 `kind=board_clear` 訊息（`The boss cleared your work-board line…`），而回答會寫 `told: "delivered"`（它的連線收下了）、`"queued"`（broker 持有它）或 `false`，頁面把這些讀成「Cleared; it was told」、「Cleared; the reminder is queued」和「Cleared」；完全不在運作的 session 不會被告知任何事。
+**清除**從 0.134.0 起拿掉了：一行就是它的主智慧體的 todo 清單，一列會在主智慧體 quit 時隨它的產能檔消失。`board/clear` 回答 404，operate 表格仍拒絕 `board/**`。頁面上的工作池摺疊有**撤下**（[工作池](#工作池)）。
 
-請求在路上時，按鈕會停用。寫入者的自動填入是和它上次寫的內容比較，所以被清掉的那一行只有在它的 todo 清單或名稱變動時才會回來。`/boss board` 把同樣的列印成文字，`/boss board log` 則印出帳本（[帳本](#帳本)）。禪沒有變。
+`/boss board` 把同樣的列印成文字，`/boss board log` 則印出帳本（[帳本](#帳本)）。禪沒有變。
 
 </details>
 
@@ -755,7 +748,7 @@ Straw Link 只會在分享 `board_set` 清單時傳送工單編號，且團隊�
 
 **點數。** 點數寫在 todo 本身的 `points` 欄位；sb 也讀得懂舊的 `metadata.points`（0 到 10；盒子的規則是後端 2、前端 1、不編譯的工作 0.5）。主智慧體使用中的點數，是它進行中、`owner` 為它此刻執行中 subagent 的 todo 點數總和（沒寫點數的算 1），再加上沒有任何這種 todo 指名的每個執行中 subagent 各 1 點；主智慧體本身不計點，沒有 todo 指名的運作中火車算 1 點。它可接的工作是 `blockedBy` 全部完成、owner 也沒在執行的 pending todo；其中最小的那張，是一個空位至少要容得下的點數。
 
-**檔案。** 主智慧體自己的 session 依它的 todo 清單（讀法和自動填入相同）與停機狀態寫 `<state dir>/capacity/<session>.json`，兩者任一變動就重寫，結束時刪除（`/reload` 不刪）。主要的 sb server 每分鐘一次、不經模型，把這些檔案和它看到正在執行的 subagent 合併，寫出裝置列 `capacity/_device.json`：點數、`config.json` 的 `capacity.budget`（沒設：照樣顯示數字，只是不標產能閒置）、1 分鐘負載平均與核心數、可接數與最小的可接點數、未完成的 todo 數、裝置是否無人值守，以及每個主智慧體的數字、停機與停滯標記。超過 5 分鐘的列不算讀數。
+**檔案。** 主智慧體自己的 session 依它的 todo 清單（連同它的看板行）與停機狀態寫 `<state dir>/capacity/<session>.json`，兩者任一變動就重寫，結束時刪除（`/reload` 不刪）。主要的 sb server 每分鐘一次、不經模型，把這些檔案和它看到正在執行的 subagent 合併，寫出裝置列 `capacity/_device.json`：點數、`config.json` 的 `capacity.budget`（沒設：照樣顯示數字，只是不標產能閒置）、1 分鐘負載平均與核心數、可接數與最小的可接點數、未完成的 todo 數、裝置是否無人值守，以及每個主智慧體的數字、停機與停滯標記。超過 5 分鐘的列不算讀數。
 
 **在哪裡看得到。** `board_read` 在每個主智慧體的 `local` 列放上它的 `points`、`ready` 與 `paused`（`quota · resumes 16:02`），並在 `capacity` 區段放裝置的數字（遠端輪次只列它的列看得到的停機主智慧體）；`/boss board` 在標題下印出裝置那一行（`capacity 6 / 20 pts · load 0.24 / 32 cores · ready 5 · under 42 min · 1 paused`），並在每一列附上數字；主塔台頁面的看板摺疊行與各列也一樣。隊友隨看板一起拿到它（見下文）。
 
@@ -765,11 +758,11 @@ Straw Link 只會在分享 `board_set` 清單時傳送工單編號，且團隊�
 
 **停機接口。** 撞到模型額度而停下的主智慧體自己寫不了看板，所以由它 session 裡的擴充代為標記：pi-agent-basic 在 pi 的行程內事件匯流排發出 `straw-boss:pause`，`{ v: 1, state: "paused" | "resumed", reason: "quota", until?: <epoch ms>, detail?: <at most 120 characters> }`（`detail` 至多 120 字元）；sb 不 import basic 的任何東西，收到後把該主智慧體標成停機，直到收到 `resumed` 或該 session 開始新的一輪。`/reload` 保留這個標記，停機中的主智慧體永遠不算停滯。
 
-排定日後才做的 todo 可以設定 `metadata.until`（ISO 日期或日期時間；只寫日期時，從 UTC 午夜起算）。如果是在等人回覆，沒有預定日期，就把對方的名字填在 `metadata.waitsOn`，收到回覆後清除。名字只留在本機。等待期間，這項 todo 仍未完成，但不算可接工作，也不會讓主智慧體被標成停滯。主智慧體有執行中的 monitor 或啟用的 loop，也不會收到停滯通知；自己設的 `boss_watch` 則只擋到那個看守第一次有變化為止。主智慧體可以把提醒延後（[規格](specs/2026-11-28-stale-snooze.md)）：`board_set { snooze: { why, for?, watch?, todo? } }` 延後 `for` 這麼久（`30m`，1 分鐘到 24 小時），或延到 `watch`（主智慧體自己的某個 `boss_watch` 鍵）送出下一次變化為止（最晚 24 小時），對象是整個主智慧體，或未完成的 todo `todo`。同一範圍的新延後取代舊的；延後的 todo 仍算可接工作（要兩者都不算，就把它排到日後）。延後結束時，主智慧體若之後都沒動過，下一次查看就提醒；延到某個看守、而那個看守已結束的，以看守結束的時間為準。只有 sb server 有回應、而且由它執行這個提醒，回應回來時這個 session 仍是分頁的主智慧體，產能檔也寫得進去時，`board_set` 才記下延後（server 版本太舊，或是主要 Herdr 之外的 slot 的 server——它不執行提醒——都會說明，什麼都不記）。產能檔列出主智慧體帳本裡每一項未完成的 todo，不經看板自己那 200 列，所以每一項都能延後；超過 5,000 項時，檔案保留總數，列不下的 todo 算作尚未回應的工作，除非它們全都延後到現在之後（檔案先列最早到期的，並記下沒列出的最早何時到期）；單獨延後的 todo 一定在列出的範圍內。延後只留在這台電腦：主智慧體的產能檔在 `/reload` 後仍保留它們，`board_read`（`snoozed`，隊友的回合裡從不出現）、`/boss board`（`snoozed until 14:30: CI runs`）與主塔台頁面的各列都會顯示。
+排定日後才做的 todo 可以設定 `metadata.until`（ISO 日期或日期時間；只寫日期時，從 UTC 午夜起算）。如果是在等人回覆，沒有預定日期，就把對方的名字填在 `metadata.waitsOn`，收到回覆後清除。名字只留在本機。等待期間，這項 todo 仍未完成，但不算可接工作，也不會讓主智慧體被標成停滯。主智慧體有執行中的 monitor 或啟用的 loop，也不會收到停滯通知；自己設的 `boss_watch` 則只擋到那個看守第一次有變化為止。主智慧體可以把提醒延後（[規格](specs/2026-11-28-stale-snooze.md)）：`boss_snooze { why, for?, watch?, todo? }` 延後 `for` 這麼久（`30m`，1 分鐘到 24 小時），或延到 `watch`（主智慧體自己的某個 `boss_watch` 鍵）送出下一次變化為止（最晚 24 小時），對象是整個主智慧體，或未完成的 todo `todo`。同一範圍的新延後取代舊的；延後的 todo 仍算可接工作（要兩者都不算，就把它排到日後）。延後結束時，主智慧體若之後都沒動過，下一次查看就提醒；延到某個看守、而那個看守已結束的，以看守結束的時間為準。只有 sb server 有回應、而且由它執行這個提醒，回應回來時這個 session 仍是分頁的主智慧體，產能檔也寫得進去時，`boss_snooze` 才記下延後（server 版本太舊，或是主要 Herdr 之外的 slot 的 server——它不執行提醒——都會說明，什麼都不記）。產能檔列出主智慧體帳本裡每一項未完成的 todo，不經看板自己那 200 列，所以每一項都能延後；超過 5,000 項時，檔案保留總數，列不下的 todo 算作尚未回應的工作，除非它們全都延後到現在之後（檔案先列最早到期的，並記下沒列出的最早何時到期）；單獨延後的 todo 一定在列出的範圍內。延後只留在這台電腦：主智慧體的產能檔在 `/reload` 後仍保留它們，`board_read`（`snoozed`，隊友的回合裡從不出現）、`/boss board`（`snoozed until 14:30: CI runs`）與主塔台頁面的各列都會顯示。
 
 **旗標。** `under`：設了預算、點數加上最小的可接 todo 放得進預算，而且負載低於每核 0.7，持續 10 分鐘。`stale`：在無人值守的裝置上，手上有未完成 todo、什麼都沒在跑（沒有執行中的子智慧體或列車、點數用量為 0：指揮著工作的主智慧體永遠不 stale），而且 session 檔與看板條目都 30 分鐘沒動的主智慧體，不論它的狀態；其他裝置沿用上面的 2 小時規則；手上有未完成工作卻沒有看板條目的主智慧體，改以它最後一次動作起算。看板的自動那一行只有整本帳都完成時才寫 `done`，不只看前 200 列。session 檔以它最新一筆、不屬於主智慧體收下停滯通知的項目為準（見下）。監看只在檔案變了時才重讀 session 檔尾端與產能檔，所以 20 個沒變的主智慧體，一分鐘只花約 2 ms。這兩段時間是 `config.json` 的 `capacity.staleUnattendedMinutes`（30）與 `capacity.staleMinutes`（120），每分鐘讀一次。Herdr 窗格正在工作（`agent_status`）的主智慧體永遠不算 stale：它在動（2026-11-26；老闆：「herdr state 還在 working 的 agent 不必被詢問」）。讀得到裝置列的地方，以它的停滯標記取代看板自己的。`quota`：停機中。`device-silent` 由接收端判斷：最後一張看板有未完成工作、而且已離線，或看板帶產能卻超過 30 分鐘沒更新的隊友裝置。
 
-**事件。** 進入一個旗標時，發一則通知（`capacity <flag> · main "<name>" · <numbers>`）給負責該主智慧體工作區的塔台（找法同停滯監看；隊友裝置的則給主塔台），並發一則 `kind=capacity_notice` 訊息給這台裝置的值守主智慧體（若有），`under` 與 `stale` 也發給該主智慧體本身，除非它的 Herdr 窗格正在 working（老闆 2026-11-26「herdr state 還在 working 的 agent 不必被詢問」；T5R-F003），它收到的那份最後附上現在該做的事（`· your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) on your board with board_set, and reply to whoever asked`；0.92.0，[規格](specs/2026-11-26-just-in-time-prompts.md)）；產能閒置會對每個最小可接 todo 放得進的主智慧體各發一則，停滯只對手上有未完成 todo 的主智慧體發。停滯通知會列出尚未回應的 todo（`capacity stale · main "api" · 2 open todos unanswered: #3 "deploy the api", #5 "review the docs" · no move for 124 min · …`；延後結束後，前面先寫 `its snooze ended at 14:30 ("CI runs")`），主智慧體自己那份的最後說明怎麼延後（`· or snooze this reminder: board_set {snooze: {why, for: "30m"}}; …`）。一段停滯就是主智慧體最後一次動作加上它的未完成 todo：只要兩者都和上一則通知時一樣，每過一段時間就只對主智慧體本身再提醒一次，不論中間幾次查看看到什麼。延後結束則開始新的一段停滯，每次延後只一次（以 server 第一次看到的結束時間為準，之後看守再有訊息或 server 重啟都不變）；那則通知送出後，這次延後的結束就不再影響通知對象。收下通知不算動：通知在主智慧體 session 檔裡的那一筆（server 的訊息，`kind=capacity_notice`），以及主智慧體在那一輪呼叫工具或收到真正輸入（使用者訊息，或不是這則通知的 intercom 訊息；擴充套件的 context 不算）之前寫下的東西，都不算動作；呼叫工具，或在真正輸入之後的任何東西，才算。檔案尾端已讀不到的動作，沿用最後一次知道的那個。窗格正在工作的主智慧體永遠不算停滯，不論這些標記怎麼寫。同一個主智慧體或裝置的同一個旗標，30 分鐘內最多一則（停滯：每段時間一則）（恢復時間不同的額度停機算另一個旗標）（`capacity/_sent.json`，重啟後仍在），旗標解除時不發任何東西，只有額度恢復例外。沒人接的通知下一分鐘再試。裝置在第一則 `device-silent` 通知之後仍沉默 2 小時，會升級一次，送法相同：`capacity device-silent-2h · device "<label>" (<short>) · still silent 2 h after the first notice at 14:02 · … · needs the boss`；主塔台把 `device-silent` 通知轉給有主智慧體與該裝置合作的那個工作區的塔台，找不到這樣的工作區就為老闆記一筆等待，升級則是給老闆的等待。這些標記重啟後仍在，沉默結束時清掉。主智慧體在它自己那則 `under` 通知之後 30 分鐘仍然產能閒置，這一段閒置會升級一次，發給它的塔台與值守主智慧體：`capacity under-30m · main "<name>" · still under 30 min after its notice at 10:11 · … · ask it to dispatch or say why`（它的 Herdr 窗格正在 working 時改成 `its pane is working now: ask it nothing`，塔台的提示也不去問這樣的主智慧體）；值守主智慧體在下一則通知時若看到同一個主智慧體仍然閒置，就直接問它，沒有派工跟上就呼叫它的塔台，塔台也會去問它。這 30 分鐘由 sb 計時，標記重啟後仍在（10 分鐘的持續期從新的裝置列讀回），主智慧體不再閒置時清掉。隊友裝置上停機的主智慧體也算（2026-11-26，[值守規格](specs/2026-11-26-standing-prompt.md)；現場：box 2 的主智慧體用完模型額度停了 3 小時，這裡沒有人知道）：它看板的產能列以條目 id 列出停機的主智慧體，所以監看會為每一個發出 `quota`（`capacity quota · main "<name>" · device "<label>" (<short>) · quota · resumes 16:02`），給這台裝置的值守主智慧體與主塔台；停機解除而它的看板仍有這個主智慧體時，再發 `resumed`。這個旗標以裝置與條目為鍵，不含團隊，所以同屬兩個團隊的裝置只會通知一次。
+**事件。** 進入一個旗標時，發一則通知（`capacity <flag> · main "<name>" · <numbers>`）給負責該主智慧體工作區的塔台（找法同停滯監看；隊友裝置的則給主塔台），並發一則 `kind=capacity_notice` 訊息給這台裝置的值守主智慧體（若有），`under` 與 `stale` 也發給該主智慧體本身，除非它的 Herdr 窗格正在 working（老闆 2026-11-26「herdr state 還在 working 的 agent 不必被詢問」；T5R-F003），它收到的那份最後附上現在該做的事（`· your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) in your todos, and reply to whoever asked`；0.92.0，[規格](specs/2026-11-26-just-in-time-prompts.md)）；產能閒置會對每個最小可接 todo 放得進的主智慧體各發一則，停滯只對手上有未完成 todo 的主智慧體發。停滯通知會列出尚未回應的 todo（`capacity stale · main "api" · 2 open todos unanswered: #3 "deploy the api", #5 "review the docs" · no move for 124 min · …`；延後結束後，前面先寫 `its snooze ended at 14:30 ("CI runs")`），主智慧體自己那份的最後說明怎麼延後（`· or snooze this reminder: boss_snooze {why, for: "30m"}; …`）。一段停滯就是主智慧體最後一次動作加上它的未完成 todo：只要兩者都和上一則通知時一樣，每過一段時間就只對主智慧體本身再提醒一次，不論中間幾次查看看到什麼。延後結束則開始新的一段停滯，每次延後只一次（以 server 第一次看到的結束時間為準，之後看守再有訊息或 server 重啟都不變）；那則通知送出後，這次延後的結束就不再影響通知對象。收下通知不算動：通知在主智慧體 session 檔裡的那一筆（server 的訊息，`kind=capacity_notice`），以及主智慧體在那一輪呼叫工具或收到真正輸入（使用者訊息，或不是這則通知的 intercom 訊息；擴充套件的 context 不算）之前寫下的東西，都不算動作；呼叫工具，或在真正輸入之後的任何東西，才算。檔案尾端已讀不到的動作，沿用最後一次知道的那個。窗格正在工作的主智慧體永遠不算停滯，不論這些標記怎麼寫。同一個主智慧體或裝置的同一個旗標，30 分鐘內最多一則（停滯：每段時間一則）（恢復時間不同的額度停機算另一個旗標）（`capacity/_sent.json`，重啟後仍在），旗標解除時不發任何東西，只有額度恢復例外。沒人接的通知下一分鐘再試。裝置在第一則 `device-silent` 通知之後仍沉默 2 小時，會升級一次，送法相同：`capacity device-silent-2h · device "<label>" (<short>) · still silent 2 h after the first notice at 14:02 · … · needs the boss`；主塔台把 `device-silent` 通知轉給有主智慧體與該裝置合作的那個工作區的塔台，找不到這樣的工作區就為老闆記一筆等待，升級則是給老闆的等待。這些標記重啟後仍在，沉默結束時清掉。主智慧體在它自己那則 `under` 通知之後 30 分鐘仍然產能閒置，這一段閒置會升級一次，發給它的塔台與值守主智慧體：`capacity under-30m · main "<name>" · still under 30 min after its notice at 10:11 · … · ask it to dispatch or say why`（它的 Herdr 窗格正在 working 時改成 `its pane is working now: ask it nothing`，塔台的提示也不去問這樣的主智慧體）；值守主智慧體在下一則通知時若看到同一個主智慧體仍然閒置，就直接問它，沒有派工跟上就呼叫它的塔台，塔台也會去問它。這 30 分鐘由 sb 計時，標記重啟後仍在（10 分鐘的持續期從新的裝置列讀回），主智慧體不再閒置時清掉。隊友裝置上停機的主智慧體也算（2026-11-26，[值守規格](specs/2026-11-26-standing-prompt.md)；現場：box 2 的主智慧體用完模型額度停了 3 小時，這裡沒有人知道）：它看板的產能列以條目 id 列出停機的主智慧體，所以監看會為每一個發出 `quota`（`capacity quota · main "<name>" · device "<label>" (<short>) · quota · resumes 16:02`），給這台裝置的值守主智慧體與主塔台；停機解除而它的看板仍有這個主智慧體時，再發 `resumed`。這個旗標以裝置與條目為鍵，不含團隊，所以同屬兩個團隊的裝置只會通知一次。
 
 **在線路上。** 只有名冊上每個隊友最新的 `caps` 都列出 `board.capacity` 時，`board` 訊息才把裝置列當第二個欄位帶上（舊版會拒收兩個欄位的看板，所以它拿到的是只有一個欄位的看板）：以百分之一為單位的數字和時間，以及用看板本來就帶的條目 id 指出的停機主智慧體，限於該團隊拿得到的條目。這種看板至少每 10 分鐘送一次，讓隊友分得出沉默的裝置和安靜的裝置；決定要不要送的雜湊不計讀數時間與負載。隊友那一列在 `board_read` 裡以 `capacity` 帶著它。
 
@@ -4372,7 +4365,7 @@ Straw Boss 給智慧體一組工具（`boss_*`、`tower_*`、`call_tower`、`boa
 | `tower_reply` | 僅塔台 run（不含主塔台） | 以塔台的標頭，用 intercom 名稱或 session id 回答一個本機 session（主智慧體或成員）。`reply` 說明是否等待答案；`basis` 在自動模式下指出對 blocked 的 `call_tower` 的回答依據什麼；`forward` 是車廂單的路徑（[合併火車](#合併火車)）。 |
 | `tower_done` | 僅塔台 run | 以一份給下一次執行的交接筆記結束這次執行：每行一項，1 到 1,200 個字元。`wakeAfter`（5 到 240 分鐘）要求一次後續執行，只限本機 run。老闆在執行裡時，執行不會結束（[執行中的老闆](#執行中的老闆)）。 |
 | `board_read` | 塔台、主智慧體；成員只拿到 `towers` 區段 | 工作看板：這台電腦上，以及透過 Straw Link 在隊友電腦上，每個主智慧體的一行目前工作與檢查清單、未結的 link 等待，`towers` 區段（每個分頁的主智慧體與種類、這個工作區的塔台、主塔台、其他塔台；0.83.0 之前是 `boss_status`）、`logbook` 區段（sb 為塔台記下的里程碑與報備），以及主智慧體的審查串；`thread` 讀一個串的貼文；`only: "waits"` 只回傳 `waits` 區段，`wait: "L<n>"` 只回傳一個等待，以 JSON 形式（見[工作看板](#工作看板)）。 |
-| `board_set` | 已加入且不是塔台的 session（只有分頁的主智慧體可以寫） | 覆寫主智慧體自己的看板項目（它會依 todo 清單與名稱自己填）：`now` 與最多 8 個檢查清單項目，或 `auto: true` 交還給它；回答會說明它去了哪裡。 |
+| `boss_snooze` | 已加入且不是塔台的 session（只有分頁的主智慧體） | 延後停滯提醒：`why`，加上 `for`（`30m`）或 `watch`（一個 `boss_watch` 鍵，直到它下次變化）；`todo` 只延後一個 todo。它在 0.134.0 取代了 `board_set`；主智慧體的看板行由它的 todo 清單而來。 |
 | `link_request` | 設好 Straw Link 的受管電腦上的每個 session（session 啟動時決定），以及本機塔台 run | 以一個理由請求一個 Straw Link 動作（create、invite、invite-unattended、join、trust、leave、remove、role、rotate）。老闆在一個顯示動作、每個引數、理由與這個 session 的對話框裡核准每一個；沒有任何東西會未經詢問就執行。在無人值守裝置上與遠端輪次裡會被拒絕。 |
 | `call_tower` | 已加入的 session 與塔台 | 在標頭之下送一則訊息給這個工作區的塔台，或依 id 或完整標籤送給另一個工作區的。沒有塔台在跑時會開啟塔台分頁。`why`（在 pi 裡必填：`milestone`、`shared`、`blocked`，或 `route` 搭配 `route`，也就是主題之外那件工作所在的 repository）寫進標頭。`reply`（預設 true）說明是否期望塔台回答。`boss`（搭配 `why: blocked`）是只有老闆能做的決定，在本機主智慧體的面板裡問（見[主智慧體呼叫塔台時](#主智慧體呼叫塔台時)）。sb 把 `milestone` 或 `shared` 呼叫記進帳本，只照[帳本](#帳本)說的時機喚醒塔台。 |
 | `boss_duty` | 分頁的主智慧體（成員、火車、塔台與子智慧體會被拒絕或沒有這個工具） | 設定主智慧體的種類：`coordinator`、`integrator`（整合關閉時省略）或 `standing`，附一行理由（至多 200 字元）。對同一個種類、對在 `train` todo 還待處理或進行中時從 `integrator` 切換出去，以及在 Straw Link 遠端輪次裡，都會被拒絕。寫入種類項目、重新 brief（一次 steer，帶完整的新角色 prompt；system 段落不變）、發佈 `sb_duty`，並記到塔台的摘要裡。 |

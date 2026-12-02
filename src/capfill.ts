@@ -1,30 +1,43 @@
 import { join } from "node:path";
-import { capDir, capOfTodos, capTasksOf, type MainCap, openOf, PAUSE_EVENT, type Pause, pauseOf, readCaps, removeCap, snoozeSaid, writeCap } from "./capacity.ts";
+import { deriveBoard, moreOf } from "./boardauto.ts";
+import { todosOf } from "./items.ts";
+import { capDir, capOfTodos, capTasksOf, type Line, type MainCap, openOf, PAUSE_EVENT, type Pause, pauseOf, readCaps, removeCap, snoozeSaid, writeCap } from "./capacity.ts";
 import type { Ask } from "./host.ts";
 import { type Snooze, snoozeOf, withSnooze } from "./snooze.ts";
 import type { Kit } from "./state.ts";
 import { snapshotScan } from "./todo.ts";
 import { ownsBoard } from "./trainrole.ts";
-import { NOT_MAIN } from "./boardset.ts";
 
 // A main's capacity facts (docs/specs/2026-11-24-capacity.md): its own session writes `<state dir>/capacity/<session>.json` from its todo list (read as the board's auto-fill reads it) and from the pause seam, whenever
 // either changes. The seam is `straw-boss:pause` on pi's in-process event bus, which pi-agent-basic's quota resume emits in the session that stopped; nothing of basic is imported. A pause clears on `resumed` or when
 // the session starts a new turn. The sb server joins the files with what runs (server/capwatch.ts).
-// The stale reminder's snoozes (docs/specs/2026-11-28-stale-snooze.md) live here too, set by `board_set { snooze }`: kept across a /reload as the pause is, a todo's gone with the todo, a passed one at the next turn.
+// The stale reminder's snoozes (docs/specs/2026-11-28-stale-snooze.md) live here too, set by `boss_snooze`: kept across a /reload as the pause is, a todo's gone with the todo, a passed one at the next turn.
+
+/** Refused writes of a session that is not its tab's main. */
+export const NOT_MAIN = "Only the main agent of a tab has a line on the work board; a member, a demoted main, a tower, or a subagent does not";
 
 export interface CapFill {
 	refresh(): void;
-	/** `board_set`'s snooze, checked against the open todos and, for a watch, this session's own watches (the sb server's `watch-list`), kept, and written; throws with what to fix. */
+	/** `boss_snooze`, checked against the open todos and, for a watch, this session's own watches (the sb server's `watch-list`), kept, and written; throws with what to fix. */
 	snooze(input: { watch?: string }, ask: Ask | undefined): Promise<{ text: string; details: { snooze: Snooze } }>;
 }
 
 export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): CapFill {
 	const dir = capDir(join(guiDir, "board")), snapshotOf = snapshotScan();
-	let ctx: { sessionManager?: { getBranch(): readonly unknown[] } } | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], last: string | undefined, wrote: string | undefined, restored = false;
+	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], last: string | undefined, wrote: string | undefined, restored = false;
 	const branch = (): readonly unknown[] => { try { return ctx?.sessionManager?.getBranch() ?? []; } catch { return []; } }; // a replaced session's context throws
 	// The whole ledger is projected again only when its snapshot changed (snapshotScan hands back the same one until a todo write): a refresh runs at every tool call (Performance in the stale-snooze spec).
 	let seen: { snapshot: unknown; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined, handed: typeof seen;
 	const listed = () => ((snapshot) => (seen?.snapshot === snapshot && seen ? seen : (seen = { snapshot, list: capTasksOf(snapshot) })))(snapshotOf(branch()));
+	/** The name the user or the agent gave the session; pi's default (none, or the session id) is no name. */
+	const named = (id: string) => ((name) => (name === id || name === id.slice(0, 8) ? "" : name))(pi.getSessionName()?.trim() ?? "");
+	/** The board line (B1): what the auto-fill wrote to the board folder before, from the same list and name; its `at` moves only when its text does. A main that handed over has none (G4). */
+	const lineFor = (id: string, snapshot: unknown): Line | undefined => {
+		const d = state.saved.successor ? undefined : deriveBoard({ name: named(id), todos: todosOf(snapshot), more: moreOf(snapshot), root: ctx?.cwd ?? process.cwd() });
+		if (!d) return undefined;
+		const next = { now: d.text.now, items: d.text.items, ...(d.count ? { count: d.count } : {}), ...(d.who ? { who: d.who } : {}), ...(d.plan ? { plan: d.plan } : {}) };
+		return line && JSON.stringify((({ at: _a, ...l }) => l)(line)) === JSON.stringify(next) ? line : { at: cfg.now(), ...next };
+	};
 	const restore = (id: string) => {
 		// A /reload keeps the pause and the snoozes its file holds (the model is still stopped); read once, when the session's id is known (pi-intercom may set it after the start).
 		if (restored) return;
@@ -32,8 +45,10 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		const mine = readCaps(dir).find((x) => x.session === id);
 		pause ??= mine?.pause;
 		if (!snoozes.length) snoozes = mine?.snoozes ?? [];
+		line ??= mine?.line; // a /reload keeps the line's own age
+
 	};
-	/** Writes the file when its facts changed; a failed write is tried again at the next change, unless `strict` (board_set's snooze, review F004), which throws it. */
+	/** Writes the file when its facts changed; a failed write is tried again at the next change, unless `strict` (boss_snooze, review F004), which throws it. */
 	const refresh = (strict = false) => {
 		const id = me();
 		if (!id || !ownsBoard(role())) return;
@@ -47,9 +62,10 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))) }];
 				at.key = JSON.stringify(at.facts);
 			}
-			const facts = at.facts, key = `${at.key}${JSON.stringify([pause ?? null, snoozes])}`;
+			line = lineFor(id, snapshot);
+			const facts = at.facts, key = `${at.key}${JSON.stringify([pause ?? null, snoozes, line ?? null])}`;
 			if (key === last && wrote === id) return;
-			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(pause ? { pause } : {}), ...(snoozes.length ? { snoozes } : {}) };
+			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(pause ? { pause } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
 			writeCap(dir, cap);
 			[last, wrote] = [key, id];
 		} catch (error) {
@@ -64,7 +80,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		pause = said.state === "paused" ? said.pause : undefined;
 		refresh();
 	});
-	pi.on("session_start", (_e, c) => ((last = undefined), (restored = false), (pause = undefined), (snoozes = []), again(c)));
+	pi.on("session_start", (_e, c) => ((last = undefined), (restored = false), (line = undefined), (pause = undefined), (snoozes = []), again(c)));
 	pi.on("turn_start", (_e, c) => ((pause = undefined), (snoozes = snoozes.filter((s) => s.until > cfg.now())), again(c)));
 	pi.on("turn_end", (_e, c) => again(c));
 	pi.on("tool_execution_end", (_e, c) => again(c)); // the todo tool ends here

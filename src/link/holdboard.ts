@@ -1,7 +1,8 @@
 import type { HolderCore } from "./holdertypes.ts";
 import { Buffer } from "node:buffer";
 import { allyLabel } from "../boardauto.ts";
-import { cleanText, clean, BOARD, forAllies, purge, readEntries, wireId, type Entry } from "../board.ts";
+import { cleanText, clean, BOARD, forAllies, wireId, type Entry } from "../board.ts";
+import { lineEntries } from "../boardline.ts";
 import { capDir, readDevice } from "../capacity.ts";
 import { readHold } from "../hold.ts";
 import { endHolds, readHolds } from "./holds.ts";
@@ -87,7 +88,7 @@ export class HolderBoard {
 		}).sort((a, b) => b.updated - a.updated).slice(0, LIMITS.boardEntries);
 	}
 
-	/** One look at the board folder per tick: each team gets its own board when it changed (at most once per 15 s), once at a stream start, and once an hour unchanged. */
+	/** One look at the mains' lines (their capacity files, boardline.ts) per tick: each team gets its own board when it changed (at most once per 15 s), once at a stream start, and once an hour unchanged. */
 	async sendBoards(): Promise<void> {
 		const dir = this.c.o.boardDir;
 		if (!dir || !this.c.running() || !this.device) return;
@@ -97,8 +98,7 @@ export class HolderBoard {
 		if (due.length === 0) return;
 		// Marked before the awaits, so a tick that starts while this one waits does not look again.
 		for (const run of due) run.boardSent.looked = now;
-		const config = this.c.o.config(), entries = readEntries(dir), net = await this.c.o.net();
-		purge(dir, new Set(net.sessions.map((x) => x.id)), now);
+		const config = this.c.o.config(), entries = lineEntries(dir, now), net = await this.c.o.net();
 		for (const run of due) {
 			try {
 				await this.sendBoard(run, config.teams.get(run.team), net, entries);

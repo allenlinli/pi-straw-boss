@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
-import { clean, writeEntry } from "../board.ts";
+import { clean } from "../board.ts";
+import { writeCap } from "../capacity.ts";
 import { execFileExe } from "../exe.mjs";
 import { isHead, isSub, type World } from "../herdr.ts";
 import { repoRoot } from "../train/appsconfig.ts";
@@ -122,7 +123,8 @@ export function createLedgerSweep(o: LedgerSweepOptions) {
 			if (ws) matched.push({ workspace: ws, repo: clean(row.repo, 300), path: clean(row.path, 400), reason: clean(row.reason, 300), ...(row.owner_hint ? { owner_hint: clean(row.owner_hint, 120) } : {}) });
 			else {
 				const id = createHash("sha256").update(JSON.stringify([row.repo, row.path, row.reason])).digest("hex").slice(0, 24);
-				writeEntry(join(stateDir, "board"), `ledger-${id}`, { now: clean(`${basename(row.path) || "ledger item"}: ${row.reason}`, 120), items: [] }, o.now(), { src: "todo", who: "Ledger sweep" });
+				// An unmatched row stays a line of the head's work board: a line-only capacity file of no live session, shown as ended until the capacity watch's purge of a day-old file (todo pool B3: the board folder is no longer read).
+				writeCap(join(stateDir, "capacity"), { v: 1, session: `ledger-${id}`, updated: o.now(), doing: [], ready: [], open: 0, line: { at: o.now(), now: clean(`${basename(row.path) || "ledger item"}: ${row.reason}`, 120), items: [], who: "Ledger sweep" } });
 				unmatched++;
 			}
 		}

@@ -1,6 +1,7 @@
 import { dirname } from "node:path";
 import { allyLabel } from "./boardauto.ts";
-import { clean, forAllies, joinLocal, type LiveMain, purge, readEntries, withoutTickets } from "./board.ts";
+import { clean, forAllies, joinLocal, type LiveMain, withoutTickets } from "./board.ts";
+import { lineEntries } from "./boardline.ts";
 import { capDir, capSection, readDevice, rowCap } from "./capacity.ts";
 import { holdSections } from "./hold.ts";
 import { commanding, sessionMark, subagentsOfAll } from "./netdata.ts";
@@ -51,8 +52,7 @@ export async function readBoard(o: BoardReadInput): Promise<Record<string, unkno
 		// In a remote turn the labels are scrubbed from the raw text and cut last (the same gate as on the wire).
 		const label = (t: string) => (scope ? allyLabel(t) : clean(t, 40));
 		const mains = liveMains(o.net, o.now, label);
-		purge(o.dir, new Set(o.net.sessions.map((s) => s.id)), o.now);
-		let rows = joinLocal(readEntries(o.dir), mains, o.now);
+		let rows = joinLocal(lineEntries(o.dir, o.now), mains, o.now);
 		// In a remote turn: only entries of mains inside the project the senders' teams bind. An ended entry has no directory to prove it, so it stays out.
 		// And as the allies get them: an auto-filled entry as the main's name and done count only.
 		if (scope) rows = rows.filter((r) => scope.project !== undefined && r.cwd !== undefined && inside(r.cwd, scope.project)).map((r) => (r.now === undefined ? r : { ...r, ...forAllies({ now: r.now, items: r.items, src: r.src ?? "set", count: r.count, who: r.who }, scope.shareTickets === true) }));

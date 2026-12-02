@@ -4,7 +4,7 @@ import { clock } from "./autostate.ts";
 
 export type AgentKind = "main" | "subagent" | "train" | "run";
 const KIND: Record<AgentKind, string> = {
-	main: "Decide yourself only where the boss's words in your brief or this session cover it, quoting them; else park it: call_tower why: blocked with the decision in boss and what you need, then go on with work that does not need it, or stop this line and say so on your board.",
+	main: "Decide yourself only where the boss's words in your brief or this session cover it, quoting them; else park it: call_tower why: blocked with the decision in boss and what you need, then go on with work that does not need it, or stop this line and say so in your todos.",
 	subagent: "Decide within your brief; else caller_ping your dispatcher with the decision and stop.",
 	train: "call_tower blocked with reply: false naming what needs the boss, then end.",
 	run: "Record a wait for the boss with tower_memory; it is parked.",
@@ -27,7 +27,7 @@ const AGAIN: Record<AgentKind, string> = {
  * tower run are also told of `boss_wait_ask` for a card that was not parked and still waits.
  */
 export const offNotice = (at: string | undefined, kind: AgentKind) => `sb: auto mode ended at ${clock(at)}: the boss is back. A wait parked for them is not kept for them: it comes back to you as ${kind === "run" ? "an event" : "a wait_returned message"}, and its card is closed. ${AGAIN[kind]}${kind === "main" || kind === "run" ? ` A card that was not parked still waits for them: when the boss is with you and the answer cannot wait, call boss_wait_ask (its id, or none for every card ${kind === "run" ? "of your tower's (the head's run: any tower's)" : "you raised"}): sb shows the card and his answer resolves it everywhere.` : ""}`;
-export const CALL_TOWER_LINE = "Auto mode: no answer from the boss before it ends. Do not wait on this call: the tower parks it; go on with work that does not need it, or stop this line and say so on your board.";
+export const CALL_TOWER_LINE = "Auto mode: no answer from the boss before it ends. Do not wait on this call: the tower parks it; go on with work that does not need it, or stop this line and say so in your todos.";
 export const SHOW_DOC_LINE = "Auto mode: the boss sees this when they are back; do not wait for its form.";
 /** A Straw Link gate's denial and the trust question's answer under auto mode (D3, AM-F011): neutral, since a teammate is not told of auto mode (D5). */
 export const NO_CONFIRM = "no one can confirm this here now";

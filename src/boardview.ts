@@ -2,7 +2,8 @@ import { statSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PoolFacts } from "./pool/cap.ts";
 import { type PoolRow, poolRows } from "./pool/view.ts";
-import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, readEntries, type Src } from "./board.ts";
+import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, type Src } from "./board.ts";
+import { lineEntries } from "./boardline.ts";
 import type { Plan } from "./boardplan.ts";
 import { capDir, capLine, type DeviceCap, readDevice, rowCap, snoozeLine, underFor } from "./capacity.ts";
 import { isCoordinatorDuty } from "./duty.ts";
@@ -12,12 +13,12 @@ import type { Snooze } from "./snooze.ts";
 
 type Keyed = { key: string; subs: Keyed[] };
 
-// The work board on the boss's own page and in `/boss board` (docs/specs/2026-11-09-board-view.md): the rows of THIS computer's board, built with the code a tower's `board_read` uses (`readEntries` and `joinLocal`), unscrubbed (the boss's own
+// The work board on the boss's own page and in `/boss board` (docs/specs/2026-11-09-board-view.md): the rows of THIS computer's board, built with the code a tower's `board_read` uses (`lineEntries` and `joinLocal`), unscrubbed (the boss's own
 // view keeps raw text, as `board_read` does outside a remote turn) and cut to the board's caps by the reader. An ended entry stays while its file exists. Allies' boards are never an input here: the rows come from the files of this computer and its live mains.
 
 /**
  * One row. `updated` (epoch ms) is when the line was written, not how long ago: the snapshot carries it so a page is sent only when the board moved, and the page counts the age itself. `stale`: a live main that is idle, whose line is over 2 hours old
- * (as `board_read`); `clearable`: the row is `ended` or `stale`, which is all the Clear button needs (and the server decides again at the click, from its own reading); `open`: see below. A live main with no line is a row with its name and tab only.
+ * (as `board_read`); `open`: see below. A live main with no line is a row with its name and tab only.
  */
 export interface BoardViewRow {
 	steers?: LiveMain["steers"];
@@ -37,7 +38,6 @@ export interface BoardViewRow {
 	count?: Count;
 	updated?: number;
 	stale?: true;
-	clearable?: true;
 	/** An ended row whose session is still open: it is not a main now (a takeover made it a member, or Herdr missed its pane for a reading). Clear tells it (B5: unless the agent is closed). */
 	open?: true;
 	/** Capacity (docs/specs/2026-11-24-capacity.md): the main's points in use and ready todos, and its pause (`quota · resumes 16:02`), from the sb server's device row; `stale` is then the server's mark. */
@@ -81,21 +81,22 @@ export function boardRows(entries: Entry[], mains: LiveMain[], now: number, open
 		const updated = r.now === undefined ? undefined : written.get(r.session), plan = r.now === undefined ? undefined : plans.get(r.session), { stale, ...cap } = rowCap(dev, r.session, now), mr = dev?.mains.find((x) => x.session === r.session), until = mr?.paused?.until, units = unitsOf(mr?.units);
 		return {
 			session: r.session, ...(steers.has(r.session) && { steers: steers.get(r.session) }), workspace: r.workspace, tab: r.tab, main: r.main || r.who || "", ...(r.role ? { role: r.role } : {}), state: r.state, ...(r.now !== undefined ? { now: r.now } : {}), items: r.items, ...(plan ? { plan } : {}),
-			...(r.src ? { src: r.src } : {}), ...(r.count ? { count: r.count } : {}), ...(updated !== undefined ? { updated } : {}), ...((stale ?? r.stale) ? { stale: true as const } : {}), ...(r.state === "ended" || r.stale ? { clearable: true as const } : {}), ...(r.state === "ended" && open.has(r.session) ? { open: true as const } : {}), ...cap, ...(until !== undefined ? { pausedUntil: until } : {}), ...(units ? { units } : {}),
+			...(r.src ? { src: r.src } : {}), ...(r.count ? { count: r.count } : {}), ...(updated !== undefined ? { updated } : {}), ...((stale ?? r.stale) ? { stale: true as const } : {}), ...(r.state === "ended" && open.has(r.session) ? { open: true as const } : {}), ...cap, ...(until !== undefined ? { pausedUntil: until } : {}), ...(units ? { units } : {}),
 		};
 	});
 }
 
 /**
- * The entries of the board folder, parsed again only when the folder changed: the listing with each file's name, size, modified time and inode (a writer replaces a file by rename, so a rewrite is a new inode even at the same size and millisecond). The signature costs a
+ * The board lines of the capacity folder (boardline.ts), parsed again only when the folder changed: the listing with each file's name, size, modified time and inode (a writer replaces a file by rename, so a rewrite is a new inode even at the same size and millisecond). The signature costs a
  * `stat` per file, not a parse, and the net reads the board at every poll. A file that cannot be statted leaves nothing cached.
  */
-export function cachedEntries(read: (dir: string) => Entry[] = readEntries) {
+export function cachedEntries(read: (dir: string) => Entry[] = lineEntries) {
 	let last: { dir: string; sig: string; entries: Entry[] } | undefined;
 	return (dir: string): Entry[] => {
 		let sig: string | undefined;
 		try {
-			sig = readdirSync(dir).filter((n) => n.endsWith(".json")).sort().map((n) => { const st = statSync(join(dir, n)); return `${n}:${st.size}:${st.mtimeMs}:${st.ino}`; }).join("|");
+			const caps = capDir(dir);
+			sig = readdirSync(caps).filter((n) => n.endsWith(".json") && !n.startsWith("_")).sort().map((n) => { const st = statSync(join(caps, n)); return `${n}:${st.size}:${st.mtimeMs}:${st.ino}`; }).join("|");
 		} catch { /* no folder yet, or a file went away between the listing and the stat: read it plainly */ }
 		if (sig !== undefined && last?.dir === dir && last.sig === sig) return last.entries;
 		const entries = read(dir);

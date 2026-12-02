@@ -198,3 +198,5 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 | `cli.mjs pool post\|run\|claim\|done\|return\|renew\|list` | 從腳本使用[工作池](/pi-straw-boss/docs/zh-tw/guide/work-pool/)。`post --project DIR --subject TEXT [--points N] [--every 1d]`（或 `--json FILE`）放進一個項目；`run --project DIR --subject TEXT --points N --pid PID [--label L] [--lease 2h]` 替 `script:<label>` 放進並認領一個項目，裝置會一直把這份工作算進去，直到 `done --item ID --claim N`、`return`、pid 結束或租約到期（`renew` 續約）；`done`、`return` 和 `renew` 要指名 `run` 或 `claim` 印出的認領編號，期間已退回的認領會被拒絕；在沒有空位的無人值守裝置上，它以准入的理由結束，代碼 1。 |
 
 見 [sb server](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/)，以及從一般 shell 讀網的 [從 shell](/pi-straw-boss/docs/zh-tw/reference/how-it-works/from-a-shell/)。
+
+`train check --accept <file|none> --slip <file>`：在 `review:` 後另起一行寫 `risk:`：`light|medium|heavy @ <sha40> | scope: <變更與受影響的使用者> | signals: <依據一>; <依據二>`。範圍最多 160 字；列一至六項依據，每項最多 80 字。工作者在最終提交申報；專案若有評級指令，先執行再申報。協調者將原文抄入交接與車廂單。審查後只要有新提交，就要在新的提交補申報。

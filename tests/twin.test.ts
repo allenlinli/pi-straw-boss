@@ -9,6 +9,9 @@ import { brokenBold, sourceInHistory, sourceOf, twinDrift, twinProblems } from "
 // here too, so a twin that no longer matches line for line fails `npm test` before a push rather than only in the Pages workflow. Translation drift
 // (English commits not yet translated) is a warning there and is not checked here.
 
+test('both manuals and references explain the risk contract',()=>{
+ for (const file of ['docs/how-it-works.md','docs/how-it-works.zh-TW.md',...['','zh-tw/'].flatMap(lang=>['commands','configuration'].map(page=>`site/src/content/docs/${lang}reference/${page}.md`))]) assert.match(readFileSync(join(REPO,file),'utf8'),/`risk:`/,file);
+});
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 
 test("the zh-TW twin matches docs/how-it-works.md line for line, in its headings, and in bold the pages can show", () => {

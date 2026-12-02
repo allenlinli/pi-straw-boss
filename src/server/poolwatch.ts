@@ -5,7 +5,7 @@ import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
-import { claimable, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerText, pickOffer, type PoolMain, WAITS_AFTER_MS, WAITS_EVERY_MS, waitsText } from "../pool/rule.ts";
+import { claimable, heldText, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerText, pickOffer, type PoolMain, WAITS_AFTER_MS, WAITS_EVERY_MS, waitsText } from "../pool/rule.ts";
 import { claimFile, finishItem, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
@@ -109,6 +109,12 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			const capsBy = new Map(caps.map((c) => [c.session, c])), held = Boolean(heldHere(d.stateDir, now)), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, held));
 			for (const { key } of readPools(d.stateDir)) {
 				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
+				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).
+				for (const it of readItems(d.stateDir, key)) if (it.held && it.held.told === undefined) {
+					const near = facts.find((f) => f.role === "main" && covers(f.session, it)), poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, text = heldText(it, it.project);
+					const toPoster = poster ? await d.tell(poster, text).catch(() => false) : false, told = (await d.tellTower(near?.workspace ?? facts.find((f) => f.session === poster)?.workspace, text, `pool_held:${it.id}:${it.held.at}`).catch(() => false)) || toPoster;
+					if (told) updateItem(d.stateDir, key, it.id, undefined, (x) => (x.held ? { ...x, held: { ...x.held, told: now } } : undefined));
+				}
 				const items = readItems(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session));
 				for (const { item, main } of pickOffer(open, mains, now, sent)) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) sent[offerKey(item.id, main.session)] = now;
 				// No idle claimant took it in 15 minutes: one notice to the project's tower, once per 2 hours.

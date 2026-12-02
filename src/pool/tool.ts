@@ -8,7 +8,7 @@ import { type Topic, taskTargets, topicCovers } from "../topic.ts";
 import { claimReservation, deviceRoom } from "../workercap.ts";
 import { holdsFor } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
-import { claimable, claimedText, type Item, mayClaim, type PoolMain } from "./rule.ts";
+import { claimable, claimedText, type Item, mayClaim, nextDue, type PoolMain } from "./rule.ts";
 import { claimItem, poolEnabled, poolKey, readItem, readItems, returnItem, updateItem } from "./store.ts";
 
 // The `pool` tool (docs/specs/2026-12-02-todo-pool.md §3, §4): post fresh work or a move to `pool`, claim (the claim file to import), return, drop, list. A main posts to its own project's pool; a tower to any
@@ -108,7 +108,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (p.action === "return") {
 			if (it.state !== "claimed" || !it.claim || !mine(it.claim.by)) throw new Error(`Pool item ${id} is not yours to return`);
 			const copy = (ledgerList(s.branch())?.tasks ?? []).filter((t) => isObject(t.metadata) && isObject(t.metadata.pool) && t.metadata.pool.item === id && t.metadata.pool.claim === it.claim!.n).at(-1);
-			returnItem(guiDir, key, id, { n: it.claim.n, now, why: why ?? "given back", ...(copy ? { copy } : {}) });
+			returnItem(guiDir, key, id, { n: it.claim.n, now, why: why ?? "given back", ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
 			return { text: `Returned ${id} to the pool with your latest copy. Delete your own copy of it (todo update status deleted).`, details: { item: id } };
 		}
 		if (p.action === "drop") {

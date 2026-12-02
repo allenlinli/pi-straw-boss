@@ -29,7 +29,7 @@ export interface Item {
 	for?: { session: string; until: number }; after?: string[];
 	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;
 	runs: number; last?: { at: number; outcome: "done" | "returned" | "dropped"; by?: string; sha?: string };
-	/** Returns in a row of a standing item (three hold it). */ returns?: number;
+	/** Returns in a row of a standing item (three hold it), and when it was held and its poster and tower told (§6). */ returns?: number; held?: { at: number; told?: number };
 	history: { at: number; what: string; n?: number; by?: string; why?: string }[];
 }
 
@@ -127,6 +127,8 @@ export const offerText = (it: Item, project: string, now: number) =>
 /** The notice to the project's tower when nobody idle may claim it (§4, "When nobody claims"). */
 export const waitsText = (it: Item, project: string, now: number) =>
 	`pool_waits: ${it.id} «${it.task.subject}» in ${project} has waited ${Math.floor((now - Math.max(it.posted.at, it.due ?? 0)) / MIN)} min and no main here is idle. Open one for it: boss_open_main ${JSON.stringify({ pool: it.id, request: `Take pool item ${it.id}.` })}; or leave it.`;
+/** A standing item held after three returns in a row (§6), to its poster and the project's tower. */
+export const heldText = (it: Item, project: string) => `pool_held: standing item ${it.id} «${it.task.subject}» in ${project} went back to the pool ${it.returns ?? RETURNS_HELD} times in a row (last: ${it.history.at(-1)?.why ?? "returned"}); it is held until ${new Date(it.due ?? 0).toISOString()}. Find why its runs do not finish, or drop it with pool ${JSON.stringify({ action: "drop", item: it.id })}.`;
 /** The claim's answer: the import call. */
 export const claimedText = (it: Item, n: number, file: string) => `Claimed ${it.id} «${it.task.subject}» (claim ${n}). Now call todo ${JSON.stringify({ action: "import", path: file, append: true })}.`;
 /** The fence's refusal of a stale copy. */

@@ -119,3 +119,22 @@ test("a closed-out holder's claim waits for taken or 24 h; a claim not imported 
 	await watch.tick(w.facts, w.caps);
 	assert.equal(readItem(w.dir, w.key, a.id)!.state, "open", "24 h");
 });
+
+test("a standing item held after three returns in a row tells its poster and the project's tower once", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("poster-1", { paneStatus: "working" });
+	const s = postItem(w.dir, { project: w.r.sb, task: { subject: "nightly" }, by: "session:poster-1", now: w.at(), every: 86_400_000 });
+	for (let i = 0; i < 3; i++) {
+		claimItem(w.dir, w.key, s.id, { by: "script:cron", now: w.at(), pid: 2_147_483_000, lease: w.at() + 60_000 });
+		await watch.tick(w.facts, w.caps);
+	}
+	const held = readItem(w.dir, w.key, s.id)!;
+	assert.equal(held.returns, 3);
+	assert.ok(held.due! >= w.at() + 2 * 3_600_000 - 1);
+	const poster = w.told.filter((t) => t.to === "poster-1" && t.text.includes(s.id)), tower = w.towers.filter((t) => t.text.includes(s.id) && t.text.startsWith("pool_held"));
+	assert.equal(poster.length, 1);
+	assert.equal(tower.length, 1);
+	assert.equal(tower[0]!.workspace, "w1");
+	await watch.tick(w.facts, w.caps);
+	assert.equal(w.told.filter((t) => t.to === "poster-1" && t.text.includes(s.id)).length, 1, "once");
+});

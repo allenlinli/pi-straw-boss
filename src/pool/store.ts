@@ -118,10 +118,10 @@ export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
 	return { ...(rest as PoolTask), uid: it.task.uid ?? (rest.uid as string | undefined), ...(metadata ? { metadata } : {}) } as PoolTask;
 }
 /** A claim given back (`pool return`, the lease, a delete of the holder's copy): open again with the latest copy; a standing item due as `nextDue` says. `drop` drops it instead. */
-export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; drop?: boolean; due?: { due: number; returns: number } }): Item | undefined {
+export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; drop?: boolean; due?: { due: number; returns: number; held?: true } }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		const { claim: _c, ...rest } = it;
-		return { ...rest, task: backTask(it, o.copy), state: o.drop ? "dropped" : "open", ...(o.due ? { due: o.due.due, returns: o.due.returns } : {}), last: { at: o.now, outcome: o.drop ? "dropped" : "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: o.drop ? "dropped" : "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
+		return { ...rest, task: backTask(it, o.copy), state: o.drop ? "dropped" : "open", ...(o.due ? { due: o.due.due, returns: o.due.returns, ...(o.due.held ? { held: { at: o.now } } : {}) } : {}), last: { at: o.now, outcome: o.drop ? "dropped" : "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: o.drop ? "dropped" : "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
 	});
 }
 /** Every pool's `done` and `dropped` items past 7 days go, with their claim files. */

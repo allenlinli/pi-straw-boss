@@ -183,3 +183,23 @@ test("small gap: an item directed at a main that handed over is claimable by its
 	assert.equal(bad.isError, true, text(bad));
 	assert.match(text(bad), /after/);
 });
+
+test("R2-F005: a claim returned for no room on the device does not count toward a standing item's hold", async () => {
+	const { createPool } = await import("../src/pool/tool.ts");
+	const { writeDevice, capDir } = await import("../src/capacity.ts");
+	const { mkdirSync } = await import("node:fs");
+	const r = repos(), tools = new Map<string, { execute: (...a: unknown[]) => Promise<unknown> }>();
+	writeFileSync(join(world.stateDir, "config.json"), JSON.stringify({ capacity: { budget: 1 } }));
+	const cap = capDir(join(world.stateDir, "board"));
+	mkdirSync(cap, { recursive: true });
+	writeDevice(cap, { v: 1, at: Date.now(), points: 1, budget: 1, load1: 0, cores: 8, ready: 0, open: 0, unattended: true, mains: [] });
+	const pi = { registerTool: (t: { name: string; execute: (...a: unknown[]) => Promise<unknown> }) => tools.set(t.name, t), on: () => {}, events: { on: () => {}, emit: () => {} }, getSessionName: () => "m5", getActiveTools: () => [], setActiveTools: () => {} };
+	const kit = { pi, cfg: { now: () => Date.now(), cwd: () => r.sb, env: {} }, s: { isTower: false, isTrain: false, branch: () => [], saved: {} }, me: () => "m5", role: () => "main", guiDir: world.stateDir } as never;
+	const pool = createPool(kit, { duty: () => "coordinator", remote: () => false, topic: () => undefined, attended: () => false });
+	pool.addTool();
+	const it = postItem(world.stateDir, { project: r.sb, task: { subject: "nightly" }, by: "boss", now: Date.now() - 1000, every: 86_400_000 });
+	for (let i = 0; i < 3; i++) await assert.rejects(tools.get("pool")!.execute("c", { action: "claim", item: it.id }, undefined, undefined, { cwd: r.sb }), /capacity points/);
+	const back = readItem(world.stateDir, poolKey(r.sb).key, it.id)!;
+	assert.equal(back.returns ?? 0, 0);
+	assert.equal(back.held, undefined);
+});

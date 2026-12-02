@@ -1,6 +1,6 @@
 # Tower direct: code delivers, the tower wakes only when no owner is found
 
-Status: planned on `docs/tower-direct`, not built. Phase 2 builds on `fix/route-body` (the route guidance rides on the call's own queue event).
+Status: Phase 1 built on `feat/tower-direct-1` (0.135.0); Phases 2 and 3 planned. Phase 2 builds on `fix/route-body` (the route guidance rides on the call's own queue event).
 
 ## Decision
 
@@ -319,3 +319,19 @@ Everything comes from `<state>/server.log`. It rotates at 5 MB into `.1` and `.2
   - local runs per day fall by the delivered count;
   - fallbacks stay under 5% of each kind;
   - no car waits more than 10 minutes between slip and `received`: compare the `tower-direct kind=slip outcome=delivered` time with the car's `cars-set state=received`.
+
+## Open questions
+
+1. **What the device gets from a direct wait.** A tower run could reword the main's message before `tower_send`; code cannot. *Decided by the boss, 2026-12-02: the main's wait text goes to the device verbatim.* `forwardWait` (`src/server/allywait.ts`) sends the call's body as it came, as `forwardOpenedWait` already did.
+
+## Change log
+
+- 2026-12-02: open question 1 decided (verbatim). Phase 1 built:
+  - `tower-event` carries `why=` and the `slip`, `waits` (`yes` or `cancel`) and `boss` flags (`callFlags` in `towergate.ts`).
+  - `deliverSlip` and `askOpener` moved to `towerdirect.ts` as a pure move; `askOpener` keeps the opener's `ForwardAsBefore` as the thrown error's `cause`, so the direct path tells kept integrators apart without parsing words.
+  - The queue event's note field is `note`; a queue an older server wrote with `routeNotice` is still read.
+  - The `towerRuns.direct` switch landed with the slip path (1.3), since the slip path's tests needed it; there is no separate commit for it.
+  - A slip whose app `readAppIntegration` cannot answer (no apps.json, an app without `integration`) falls back to the tower rather than being refused: the opener words that refusal today, and the never-lose rule prefers the run.
+  - The coordinator check refuses a slip whose `coordinator:` names another session; a slip without the line is not refused here (the integrator's receipt still checks it).
+  - The direct wait's line to the raiser carries no `peer` header field, since the device was resolved by its short id, not by a route.
+  - Prompts: only `tower-run.md` and the `call_tower` `waitsOn` texts changed in Phase 1; `main.md`, `integrator.md` and the car book's wording (§6) wait for Phase 3, as both old and new servers still forward under the same stamp.

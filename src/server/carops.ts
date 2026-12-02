@@ -78,6 +78,7 @@ export interface StartCars {
 	/** The server's own intercom connection, when it is connected. */
 	client(): IntercomLike | undefined;
 	startOf(pid: number): string | undefined;
+	pendingStart?(pid: number): Promise<string | undefined>;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	stops: (() => void)[];
 	/** Replaces the book's seams (tests). */
@@ -123,7 +124,7 @@ export function startCars(o: StartCars): Cars {
 		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), git: runGit, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
 		// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base.
 		checkoutOf: async (seen) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd,
-		startOf: o.startOf, onChange: () => notices?.kick(),
+		startOf: o.startOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
 		// The book's saved copy in the server's own folder (todo #189): a restart keeps only a private resend list of it, which the sessions it names read (`cars-read` with no project); nothing is sent.
 		store: carStore(o.slot.dir), ...o.over,
 	});

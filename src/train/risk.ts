@@ -1,4 +1,4 @@
-import { isCode, isObject } from './spec.ts';
+import { isCode, isObject, SHA_RE } from './spec.ts';
 export type Departs = { maxCars: number; maxWaitMin: number; oldest: string; budget?: number; points?: number }
 export interface Risk { tier: Tier; declared: Tier; signals: readonly string[]; bumped?: string }
 export function rowRefusal(v: unknown): string | undefined {
@@ -38,7 +38,9 @@ const declaration = /^(light|medium|heavy) @ ([0-9a-f]{40}) \| scope: ([^|]+) \|
 export function declarationRefusal(value: string, head?: string): string | undefined {
 	const match = declaration.exec(value);
 	if (!match || !match[3]!.trim() || [...match[3]!].length > 160 || !validSignals(match[4]!.split('; ')) || match[4]!.split('; ').some(s => s.includes(';'))) return 'sb: risk: give light, medium or heavy @ sha40 | scope: 1–160 characters | signals: 1–6 signals of 1–80 characters separated by ; ';
-	if (match[2] !== head) return 'sb: risk: re-declare at the new head (補申報)';
+	if (!head) return 'sb: missing slip head: give the final 40-hex commit';
+	if (!SHA_RE.test(head)) return 'sb: malformed slip head: give the final 40-hex commit';
+	if (match[2] !== head) return `sb: risk @ ${match[2]} differs from slip head ${head}; re-declare at the new head (補申報)`;
 }
 
 export function receiptRisk(value: string | undefined, head: string, row: Risk | undefined): string | undefined {

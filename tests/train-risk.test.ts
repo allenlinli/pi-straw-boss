@@ -43,3 +43,9 @@ test('departure copies declared tier and ordered signals from the forwarded slip
  assert.match(String(receiptRisk(undefined,head,row)),/forwarded/);
  assert.equal(receiptRisk(undefined,head,undefined),undefined);
 });
+
+test('declaration refusal distinguishes missing head, malformed head and stale declaration',async()=>{
+ const {declarationRefusal}=await import('../src/train/risk.ts');const risk=`heavy @ ${head} | scope: migrate | signals: schema`;
+ assert.match(String(declarationRefusal(risk)),/missing.*head/);assert.match(String(declarationRefusal(risk,'abc')),/malformed.*head/);
+ const next='b'.repeat(40), why=String(declarationRefusal(risk,next));assert.ok(why.includes(head)&&why.includes(next)&&why.includes('re-declare'));
+});

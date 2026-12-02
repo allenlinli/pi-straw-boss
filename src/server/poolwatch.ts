@@ -1,0 +1,144 @@
+import { readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
+import { closeoutOf } from "../closeout.ts";
+import { heldHere } from "../hold.ts";
+import { lineageHead } from "../pool/lineage.ts";
+import { sweepMoves } from "../pool/post.ts";
+import { claimable, droppedText, heldText, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerText, pickOffer, type PoolMain, WAITS_AFTER_MS, WAITS_EVERY_MS, waitsText } from "../pool/rule.ts";
+import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
+import { readRecords } from "../roles.ts";
+import { idOfFile } from "../stragglerscan.ts";
+import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
+import { writeJson } from "../capacity.ts";
+
+// The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4), once a minute with the capacity watch (capwatch.ts): the lease of each claim from its holder's state (no heartbeat), one offer per idle
+// claimant and item per 30 minutes, and a `pool_waits` notice to the project's tower for an item nobody idle took in 15 minutes. The first look also posts the moves to `pool` no session posted (§3).
+
+type Json = Record<string, unknown>;
+const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const MIN = 60_000;
+export interface PoolWatchDeps {
+	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
+	/** One message from the server to a live session. */ tell(session: string, text: string): Promise<boolean>;
+	/** A notice to the tower of `workspace` (the head tower when it has none). */ tellTower(workspace: string | undefined, text: string, key: string): Promise<boolean>;
+	/** The sessions alive now (the broker's list). */ live(): ReadonlySet<string>;
+	/** A session's folder when it has no topic (the project it is in). */ cwdOf?(session: string): string | undefined;
+	/** pi-todo-ledger's move folder, swept at the first look. */ ledgerMoves?: string;
+	budget?(): number | undefined;
+}
+
+/** The newest copy of claim `n` of item `id` in a session file: the task of the latest `todo/v1` entry that carries it (read back from the end). */
+export function latestCopy(file: string | undefined, id: string, n: number): Json | undefined {
+	if (!file) return undefined;
+	let text: string;
+	try { text = readFileSync(file, "utf8"); } catch { return undefined; }
+	const lines = text.split("\n");
+	for (let i = lines.length - 1; i >= 0; i--) {
+		if (!lines[i]!.includes("todo/v1") || !lines[i]!.includes(id)) continue;
+		try {
+			const e = JSON.parse(lines[i]!), tasks = e?.customType === "todo/v1" && Array.isArray(e.data?.tasks) ? (e.data.tasks as unknown[]) : [];
+			const t = tasks.find((x) => isObject(x) && isObject(x.metadata) && isObject(x.metadata.pool) && x.metadata.pool.item === id && x.metadata.pool.claim === n);
+			if (isObject(t)) return t;
+		} catch { /* a torn line */ }
+	}
+	return undefined;
+}
+const pidAlive = (pid: number | undefined) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
+
+export function createPoolWatch(d: PoolWatchDeps) {
+	lockWait.ms = 0; // the server's event loop never spins on a busy item: the look skips it until the next minute (review R2-F004)
+	const sentFile = join(d.stateDir, "pool", "_sent.json");
+	let sent: Record<string, number> = (() => { try { const v = JSON.parse(readFileSync(sentFile, "utf8")); return isObject(v) ? (v as Record<string, number>) : {}; } catch { return {}; } })(), swept = false;
+	const topicOf = (session: string): Topic | undefined => readTopic(topicsDir(d.stateDir), session);
+	/** Whether a main is the item's claimant by place: its topic covers the item's targets, or, with no topic, its folder is in the item's project. */
+	const covers = (session: string, it: Item) => {
+		const t = topicOf(session), targets = ((x) => (x.length ? x : [it.project]))(taskTargets(it.task as Json, it.project));
+		if (t) return targets.every((p) => topicCovers(t, p));
+		const cwd = d.cwdOf?.(session);
+		return cwd !== undefined && poolKey(cwd).project === it.project;
+	};
+	/** The holder's state, read through its lineage head (§4, the lease table), and the journal it wrote. */
+	const holderOf = (it: Item, now: number): { facts: HolderFacts; file?: string } => {
+		const claim = it.claim!;
+		if (isScript(claim.by)) return { facts: { kind: "script", claim, pidAlive: pidAlive(claim.pid) } };
+		const head = lineageHead(d.stateDir, claim.by), live = d.live();
+		if (live.has(head)) return { facts: { kind: head === claim.by ? "live" : "handed", claim } };
+		if (claim.opening !== undefined && now < claim.opening) return { facts: { kind: "handed", claim } }; // its main is still opening (review F007)
+		const rec = readRecords(d.stateDir).find((r) => idOfFile(r.record.file) === head)?.record, out = closeoutOf(d.stateDir, head)?.record, file = rec?.file ?? out?.main.file;
+		const completed = latestCopy(file, it.id, claim.n)?.status === "completed";
+		if (out) return { facts: { kind: "closedout", claim, completed, closeout: { at: out.at, taken: Boolean(out.taken), expired: Boolean(out.expired) } }, ...(file ? { file } : {}) };
+		if (rec) return { facts: { kind: "dead", claim, completed, deadSince: claim.deadSince ?? now }, ...(file ? { file } : {}) };
+		return { facts: { kind: "closed", claim, completed } };
+	};
+	async function lease(key: string, it: Item, now: number): Promise<void> {
+		const { facts, file } = holderOf(it, now), n = it.claim!.n, verdict = leaseVerdict(facts, now);
+		if ((facts.kind === "live" || facts.kind === "handed") && it.claim!.deadSince !== undefined) updateItem(d.stateDir, key, it.id, n, (x) => (({ deadSince: _d, ...c }) => ({ ...x, claim: c }))(x.claim!)); // seen live again: a later death gets its own 30 minutes (review F006)
+		if (facts.kind === "dead" && it.claim!.deadSince === undefined) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, deadSince: now } }));
+		if (verdict === "held") return;
+		const copy = latestCopy(file, it.id, n);
+		if (verdict === "done") {
+			const sha = (Array.isArray(copy?.evidence) ? copy.evidence : []).filter((e: Json) => e?.result === "pass" && typeof e.sha === "string").map((e: Json) => e.sha as string).at(-1);
+			finishItem(d.stateDir, key, it.id, { n, now, ...(sha ? { sha } : {}) });
+			return d.log("pool-done", { item: it.id, by: it.claim!.by.slice(0, 8) });
+		}
+		if (verdict === "remind") {
+			const text = `sb: you claimed pool item ${it.id} «${it.task.subject}» ${Math.floor((now - it.claim!.at) / MIN)} min ago and have not imported it: call todo ${JSON.stringify({ action: "import", path: claimFile(d.stateDir, key, it.id, n), append: true })}, or give it back with pool ${JSON.stringify({ action: "return", item: it.id, why: "not now" })}. It goes back to the pool 30 min after the claim.`;
+			if (await d.tell(it.claim!.by, text).catch(() => false)) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, reminded: now } }));
+			return;
+		}
+		const why = facts.kind === "live" ? "not imported in 30 min" : facts.kind === "script" ? "its script ended or its lease ran out" : facts.kind === "dead" ? "its holder died and was not revived in 30 min" : facts.kind === "closedout" ? "its holder was closed for good and nobody took its work" : "its holder closed";
+		if (!returnItem(d.stateDir, key, it.id, { n, now, why: file && !copy && facts.kind !== "live" && facts.kind !== "script" ? `${why} (copy unreadable)` : why, ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}), ...(facts.kind === "live" ? { unlessImported: true as const } : {}) })) return;
+		d.log("pool-returned", { item: it.id, why });
+	}
+	const mainOf = (f: MainFacts, caps: ReadonlyMap<string, MainCap>, dev: DeviceCap | undefined, now: number, held: boolean): PoolMain => {
+		const c = caps.get(f.session), budget = d.budget?.();
+		return {
+			session: f.session, name: f.name, kind: f.duty ?? "coordinator", tabMain: f.role === "main", paused: Boolean(c?.pause), held, paneStatus: f.paneStatus, brokerIdle: f.state === "idle",
+			doing: c?.doing.length ?? 0, ready: (c?.ready ?? []).filter((j) => j.until === undefined || j.until <= now).length, runs: f.workers.length + (f.background ? 1 : 0) + (f.commanding ? 1 : 0),
+			covers: (it) => covers(f.session, it), fits: (it) => !(dev?.unattended && budget !== undefined) || dev.points + (it.task.points ?? 1) <= budget, idleSince: f.worked ?? f.fileMtime,
+		};
+	};
+	return {
+		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap): Promise<void> {
+			const now = d.now();
+			if (!poolEnabled(d.stateDir)) return; // pool.enabled: false: no lease, offer, notice or sweep (§8)
+			if (!swept && d.ledgerMoves) {
+				swept = true;
+				// Only a main's moves: one with a topic or a main's role record; a subagent's, or a stranger's, stays (review R2-F007).
+				const mainIds = new Set(readRecords(d.stateDir).filter((r) => r.record.role === "main").map((r) => idOfFile(r.record.file)));
+				const n = sweepMoves(d.stateDir, d.ledgerMoves, now, (from) => ((t) => (t || mainIds.has(from) ? (t?.repos.find((r) => isAbsolute(r)) ?? d.cwdOf?.(from)) : undefined))(topicOf(from)));
+				if (n) d.log("pool-swept", { items: n });
+			}
+			purgeItems(d.stateDir, now);
+			const capsBy = new Map(caps.map((c) => [c.session, c])), held = Boolean(heldHere(d.stateDir, now)), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, held));
+			const offered = new Set<string>();
+			for (const { key } of readPools(d.stateDir)) {
+				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
+				// A dropped item's holder is told once, and the item keeps no claim after (review F015).
+				for (const it of readItems(d.stateDir, key)) if (it.state === "dropped" && it.claim) {
+					const head = lineageHead(d.stateDir, it.claim.by);
+					// The claim goes first, so a busy item is told at a later look, once (review R2-F004).
+					try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.claim ? (({ claim: _c, ...rest }) => rest)(x) : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); continue; }
+					if (d.live().has(head)) await d.tell(head, droppedText(it, it.project)).catch(() => false);
+				}
+				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).
+				for (const it of readItems(d.stateDir, key)) if (it.held && it.held.told === undefined) {
+					const near = facts.find((f) => f.role === "main" && covers(f.session, it)), poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, text = heldText(it, it.project);
+					const toPoster = poster ? await d.tell(poster, text).catch(() => false) : false, told = (await d.tellTower(near?.workspace ?? facts.find((f) => f.session === poster)?.workspace, text, `pool_held:${it.id}:${it.held.at}`).catch(() => false)) || toPoster;
+					if (told) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.held ? { ...x, held: { ...x.held, told: now } } : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
+				}
+				const items = readItems(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session));
+				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items)) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item.id, main.session)] = now, offered.add(main.session)); // one offer per main per look, over every pool
+				// No idle claimant took it in 15 minutes: one notice to the project's tower, once per 2 hours.
+				for (const it of open) {
+					const since = Math.max(it.posted.at, it.due ?? 0), mark = `waits:${it.id}`, near = facts.find((f) => f.role === "main" && covers(f.session, it));
+					if (now - since < WAITS_AFTER_MS || now - (sent[mark] ?? -Infinity) < WAITS_EVERY_MS) continue;
+					if (await d.tellTower(near?.workspace, waitsText(it, it.project, now), `pool_waits:${it.id}`).catch(() => false)) sent[mark] = now;
+				}
+			}
+			sent = Object.fromEntries(Object.entries(sent).filter(([, at]) => now - at < 2 * WAITS_EVERY_MS));
+			try { writeJson(join(d.stateDir, "pool"), "_sent.json", sent); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
+		},
+	};
+}

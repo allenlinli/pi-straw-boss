@@ -9,6 +9,7 @@ import { repos } from "./topic-fixture.ts";
 import { capDir, readCaps } from "../src/capacity.ts";
 import { CARRY_MESSAGE, CARRY_MS, carryDir, heirOf, readCarry, writeCarry } from "../src/carry.ts";
 import { recordPath } from "../src/roles.ts";
+import { claimItem, poolKey, postItem, readItem } from "../src/pool/store.ts";
 
 // The todo carry (docs/specs/2026-12-02-todo-pool.md §5, G1 to G5): a rotation's or a handover's successor imports its predecessor's list before it creates a todo; the import ends the carry, by the handoff's file or
 // by the predecessor's session file; a carry lapses after 30 minutes; the first message names both imports and never says "recreate"; a main that handed over counts no work; and a handover's heir mark stands
@@ -47,7 +48,7 @@ function piRuntime(old: Agent, moves: string) {
 }
 
 /** A main with two todos that rotates; the old session's journal holds its last `todo/v1` entry, as pi's file would. */
-async function rotated(o: { unwritable?: boolean } = {}) {
+async function rotated(o: { unwritable?: boolean; before?: (m: Agent, r: ReturnType<typeof repos>) => Promise<void> } = {}) {
 	const r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-carry-moves-"));
 	const m = world.agent({ id: "main-1", name: "box watch", pane: "wA:p1", tab: "wA:t1", deps: { ask: async () => ({ ok: true, watches: [] }) } });
 	m.file = join(mkdtempSync(join(tmpdir(), "psb-carry-s-")), "2026-12-02T00-00-00-000Z_main-1.jsonl");
@@ -57,6 +58,7 @@ async function rotated(o: { unwritable?: boolean } = {}) {
 	await m.promote();
 	await m.run();
 	await m.call("todo", { action: "create", tasks: [{ subject: "spec", anchor: "npm run check" }, { subject: "code", anchor: "npm test" }] });
+	await o.before?.(m, r);
 	const handoff = join(mkdtempSync(join(tmpdir(), "psb-carry-h-")), "handoff.md");
 	writeFileSync(handoff, "# Handoff\n");
 	const last = m.entries.filter((e) => e.customType === "todo/v1").at(-1)!;
@@ -188,4 +190,21 @@ test("G5: a handover whose open fails takes back the heir mark and the carry", a
 	await assert.rejects(handedOver());
 	assert.equal(heirOf(world.stateDir, "main-1"), undefined);
 	assert.equal(readCarry(world.stateDir, "opened-wA:p101"), undefined);
+});
+
+test("a rotation keeps a pool claim: no claim is rewritten, the successor's import passes the fence, and its completion marks the item done", async () => {
+	let item = "", key = "";
+	const { n, path } = await rotated({ before: async (m, r) => {
+		key = poolKey(r.sb).key;
+		item = postItem(world.stateDir, { project: r.sb, task: { subject: "pooled" }, by: "boss", now: Date.now() }).id;
+		const got = claimItem(world.stateDir, key, item, { by: m.id, now: Date.now() });
+		assert.ok(!("refusal" in got));
+		assert.equal((await m.call("todo", { action: "import", path: got.file, append: true })).isError, false);
+	} });
+	assert.equal(readItem(world.stateDir, key, item)!.claim!.by, "main-1", "the claim still names the predecessor");
+	const imported = await n.call("todo", { action: "import", path });
+	assert.equal(imported.isError, false, errorOf(imported));
+	const pooled = (await n.call("todo", { action: "list" })).result.content[0]!.text!.match(/#(\d+) pooled/)![1]!;
+	assert.equal((await n.call("todo", { action: "update", id: Number(pooled), status: "completed" })).isError, false);
+	assert.equal(readItem(world.stateDir, key, item)!.state, "done", "the successor, the lineage head, finished the predecessor's claim");
 });

@@ -65,6 +65,9 @@ import { registerOwed } from "./owed.ts";
 import { createForks, registerForkGuard } from "./forkmain.ts";
 import { registerForkImport } from "./forkimport.ts";
 import { registerCarry } from "./carry.ts";
+import { createPool } from "./pool/tool.ts";
+import { registerChildPoolGuard, registerPoolFence } from "./pool/fence.ts";
+import { poolEnabled } from "./pool/store.ts";
 import { createParking, type Parking } from "./park.ts";
 
 export type { Deps } from "./state.ts";
@@ -102,7 +105,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		interceptUi(pi, auto); // any extension's select and confirm reach the same bridge, subagents included
 		// The doctor (doctorlive.ts): every session in a pane checks its own tools at each session start (a child never warns); /boss doctor goes to the ones that are no child, sb_doctor to the joined ones and the tower.
 		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell };
-		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), auto.attach()); // a child records its role for the net (childkind.ts)
+		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), registerChildPoolGuard(pi), auto.attach()); // a child records its role for the net (childkind.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
 		parking = createParking(pi, { tell: kit.tell });
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it
@@ -121,8 +124,10 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		// boss_fork (docs/specs/2026-11-30-boss-fork.md): the ledger guard that keeps a todo whose child still runs, for every move; the tool, added at the join beside boss_topic; the new main's import.
 		registerForkGuard(kit);
 		registerForkImport(kit, { callTower: (...a) => reach.callTower(...a) });
+		registerPoolFence(kit, () => (poolEnabled(guiDir) ? pool.refusal() : "the work pool is off on this computer (config.json pool.enabled: false)")); // the guard sb-pool: a pool claim's copy counts only where its claim is held, and its end reaches the pool (pool/fence.ts)
 		registerCarry(kit); // the guard sb-carry: a rotation's or a handover's successor imports its predecessor's todos before it creates any (carry.ts)
 		const forks = createForks(kit, { holds: holdsTopic, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), callTower: (...a) => reach.callTower(...a), read: () => reach.read(), post: (...a) => reach.post(...a), refresh: () => boardFill.refresh() });
+		const pool = createPool(kit, { duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), topic: (cwd) => topics.current(cwd), attended: () => link.attended() }); // the work pool (docs/specs/2026-12-02-todo-pool.md)
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;
 		mainDuty.promptsOff(() => briefing.off());
@@ -136,13 +141,13 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		let trainGuard: TrainGuard | undefined;
 		const addPeer = createPeerTool(kit, { post: reach.post, read: reach.read, openTower: reach.openTower, sync: () => membership.sync() }); // call_peer (callpeer.ts)
 		const addTrainCar = trainCarTool(kit, () => trainGuard, cars, (text) => reach.callTower(text, undefined, false, "blocked"));
-		const membership = createMembership(kit, { presence, election, guard, briefing, roles, openTower: reach.openTower, register: () => (netTools(), s.isTower || (watch.addTool(), ward.addTool(), pair.addTool(), wrap.addTool(), topics.addTool(), forks.addTool()), tools.addPromote(), tools.addDuty(), tools.addHandover(), rotate.addTool(), addTrainCar(), addPeer()), onMain: link.look, control: () => control });
+		const membership = createMembership(kit, { presence, election, guard, briefing, roles, openTower: reach.openTower, register: () => (netTools(), s.isTower || (watch.addTool(), ward.addTool(), pair.addTool(), wrap.addTool(), topics.addTool(), forks.addTool()), tools.addPromote(), tools.addDuty(), tools.addHandover(), rotate.addTool(), pool.addTool(), addTrainCar(), addPeer()), onMain: link.look, control: () => control });
 		// `look` (above) starts and upgrades the sb server (src/server/) and is the way to it; a session that is no part of that has none.
 		const pair = createBossPair(kit, { ask: cfg.ask ?? look?.ask, remote: () => Boolean(link.remoteScope()) }); // boss_pair and board_read's review threads (bosspair.ts)
 		const capFill = createCapFill(kit); // a main's capacity facts for the board, and its snoozes (capfill.ts)
 		const boardFill = createBoardFill(kit);
 		const tools = createTools(kit, { ...reach, mainDuty, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), boardFill, capFill, pair, waitAsk: () => mainWaitAsk(kit, { ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto }), bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
-		const netTools = () => (tools.addNetTools(), doctor.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
+		const netTools = () => (tools.addNetTools(), doctor.addTool(), pool.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
 		closeSelf = createClosing(kit, mainCloseout(kit, () => host.sessions())); // a main closed for good stops its unfinished subagent runs with it (closeout.ts)
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn });

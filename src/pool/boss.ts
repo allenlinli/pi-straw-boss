@@ -1,0 +1,39 @@
+import { resolve } from "node:path";
+import { postTask } from "./post.ts";
+import { withHistory } from "./rule.ts";
+import { findItem, poolKey, readItems, updateItem } from "./store.ts";
+
+// `/boss pool` (docs/specs/2026-12-02-todo-pool.md §3): the boss posts work to any project's pool, lists it, and drops an item. No pi imports: the words in, the line out.
+
+export const POOL_USAGE = "Usage: /boss pool [list] [--project DIR] | /boss pool post <subject> [--points N] [--every 1d] [--project DIR] | /boss pool drop <item>";
+export function bossPool(args: string, stateDir: string, cwd: string, now: number): string {
+	const words = args.trim().split(/\s+/).filter(Boolean), op = words[0] && !words[0].startsWith("--") ? words.shift()! : "list";
+	const flags: Record<string, string> = {}, rest: string[] = [];
+	for (let i = 0; i < words.length; i++) {
+		const f = /^--(points|every|project)$/.exec(words[i]!);
+		if (f && words[i + 1] !== undefined) flags[f[1]!] = words[++i]!;
+		else if (words[i]!.startsWith("--")) return POOL_USAGE;
+		else rest.push(words[i]!);
+	}
+	const project = poolKey(resolve(cwd, flags.project ?? "."));
+	try {
+		if (op === "list") {
+			const items = readItems(stateDir, project.key);
+			return items.length ? [`The pool of ${project.project}:`, ...items.map((i) => `${i.id} ${i.state}${i.claim ? ` (claim ${i.claim.n} by ${i.claim.by.slice(0, 12)})` : ""}${i.kind === "standing" ? " standing" : ""} «${i.task.subject}» ${i.task.points ?? 1} pt`)].join("\n") : `The pool of ${project.project} is empty.`;
+		}
+		if (op === "post") {
+			if (!rest.length) return POOL_USAGE;
+			const it = postTask(stateDir, { subject: rest.join(" "), ...(flags.points ? { points: Number(flags.points) } : {}) }, { project: project.project, by: "boss", name: "the boss", now, ...(flags.every ? { every: flags.every } : {}) });
+			return `Posted ${it.id} «${it.task.subject}» to the pool of ${it.project}.`;
+		}
+		if (op === "drop" && rest.length === 1) {
+			const found = findItem(stateDir, rest[0]!);
+			if (!found) return `No pool item ${rest[0]}.`;
+			const done = updateItem(stateDir, found.key, found.item.id, undefined, (x) => (x.state === "done" || x.state === "dropped" ? undefined : { ...x, state: "dropped", history: withHistory(x, { at: now, what: "dropped", by: "boss" }) }));
+			return done ? `Dropped ${found.item.id}.` : `${found.item.id} is ${found.item.state} already.`;
+		}
+		return POOL_USAGE;
+	} catch (error) {
+		return `Nothing changed: ${(error as Error).message}`;
+	}
+}

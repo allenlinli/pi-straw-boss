@@ -62,6 +62,7 @@ export default defineConfig({
 						"guide/phone",
 						"guide/head-tower",
 						"guide/auto-mode",
+						"guide/work-pool",
 						"guide/merge-train",
 						"guide/straw-link",
 						"guide/unattended-device",

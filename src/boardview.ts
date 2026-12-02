@@ -1,5 +1,7 @@
 import { statSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { PoolFacts } from "./pool/cap.ts";
+import { type PoolRow, poolRows } from "./pool/view.ts";
 import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, readEntries, type Src } from "./board.ts";
 import type { Plan } from "./boardplan.ts";
 import { capDir, capLine, type DeviceCap, readDevice, rowCap, snoozeLine, underFor } from "./capacity.ts";
@@ -47,8 +49,8 @@ export interface BoardViewRow {
 }
 /** The device row as the page shows it: numbers only. */
 /** `held` and `holds` (docs/specs/2026-11-26-device-hold.md): who holds this box, and the boxes this device holds with whether each honours it (hold.ts, the capacity watch's `_hold.json`). */
-export interface CapView { points: number; budget?: number; load1: number; cores: number; ready: number; underMinutes?: number; paused: number; held?: { label: string; short: string; main: string }; holds?: { label: string; short: string; main: string; honoured: boolean }[] }
-export const capView = (d: DeviceCap, now: number): CapView => ({ points: d.points, ...(d.budget !== undefined ? { budget: d.budget } : {}), load1: d.load1, cores: d.cores, ready: d.ready, ...(underFor(d, now) !== undefined ? { underMinutes: Math.floor(underFor(d, now)! / 60_000) } : {}), paused: d.mains.filter((r) => r.paused).length });
+export interface CapView { /** The work pool's facts (docs/specs/2026-12-02-todo-pool.md §7). */ pool?: PoolFacts; points: number; budget?: number; load1: number; cores: number; ready: number; underMinutes?: number; paused: number; held?: { label: string; short: string; main: string }; holds?: { label: string; short: string; main: string; honoured: boolean }[] }
+export const capView = (d: DeviceCap, now: number): CapView => ({ points: d.points, ...(d.budget !== undefined ? { budget: d.budget } : {}), load1: d.load1, cores: d.cores, ready: d.ready, ...(underFor(d, now) !== undefined ? { underMinutes: Math.floor(underFor(d, now)! / 60_000) } : {}), paused: d.mains.filter((r) => r.paused).length, ...(d.pool ? { pool: (({ units: _u, claims: _c, ...f }) => f)(d.pool) } : {}) });
 
 /** A device row's units as the page draws them: a name and finite points each, at most 32 (the file is the server's, read as it is). */
 const unitsOf = (v: unknown) => (Array.isArray(v) ? v.slice(0, 32).flatMap((u: { name?: unknown; points?: unknown } | null) => (typeof u?.name === "string" && u.name && typeof u.points === "number" && Number.isFinite(u.points) && u.points >= 0 ? [{ name: u.name.slice(0, 40), points: u.points }] : [])) : undefined);
@@ -117,6 +119,8 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 				return undefined;
 			}
 		},
+		/** The work pool's open and claimed items (pool/view.ts) for the head page's Pool fold; none when it is empty. */
+		pool: (): PoolRow[] | undefined => { try { return ((r) => (r.length ? r : undefined))(poolRows(dirname(o.dir))); } catch { return undefined; } },
 		/** The device row (capacity.ts) for the board's fold; none without a fresh one. */
 		capacity(): CapView | undefined {
 			const d = readDevice(capDir(o.dir), o.now()), h = readHold(capDir(o.dir), o.now()), mine = readHolding(capDir(o.dir), o.now());

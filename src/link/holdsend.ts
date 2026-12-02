@@ -150,7 +150,7 @@ export class HolderSend {
 				sent.at = now; // a failed post is tried again after the spacing (`due` is set again by the catch), not at every tick
 				sent.due = false;
 				const hello = sent.hello;
-				const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device.keys, seq: 0, ts, kind: "caps", to: [], plaintext: encodePlaintext("caps", { features: capsList({ hello, unitStop: !!this.c.o.unitStop, operate: listed, waits: !!this.c.o.waits, workers: !!this.c.o.waits && this.c.o.workers?.() === true }) }) });
+				const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device.keys, seq: 0, ts, kind: "caps", to: [], plaintext: encodePlaintext("caps", { features: capsList({ hello, unitStop: !!this.c.o.unitStop, operate: listed, waits: !!this.c.o.waits, workers: !!this.c.o.waits && this.c.o.workers?.() === true, pool: !!this.c.o.pool }) }) });
 				await run.client.postEnvelope(run.teamId, envelope);
 				sent.ts = ts;
 				if (hello) sent.hello = false; // the word goes once: a post that failed carries it in the next

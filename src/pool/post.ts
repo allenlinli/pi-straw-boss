@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { everyOf, FOR_MS, type Item, type PoolTask } from "./rule.ts";
+import { checkTask } from "./task.ts";
 import { isItemId, poolDir, poolKey, postItem } from "./store.ts";
 
 // Posting to the pool (docs/specs/2026-12-02-todo-pool.md §3): fresh work (sb mints the uid; a `boundBranch` with `start` is refused, only a launch sets one), and work moved from a list with
@@ -9,23 +10,8 @@ import { isItemId, poolDir, poolKey, postItem } from "./store.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const SUBJECT_MAX = 200;
-
-/** A fresh task checked: a subject, optional text fields, points 0 to 10, metadata an object without a started branch binding. Throws what to fix. */
-export function checkTask(raw: unknown): PoolTask {
-	if (!isObject(raw) || typeof raw.subject !== "string" || !raw.subject.trim() || raw.subject.length > SUBJECT_MAX) throw new Error(`task needs a subject of 1 to ${SUBJECT_MAX} characters`);
-	for (const f of ["description", "activeForm", "anchor"] as const) if (raw[f] !== undefined && typeof raw[f] !== "string") throw new Error(`task.${f} has to be text`);
-	if (raw.points !== undefined && !(typeof raw.points === "number" && raw.points >= 0 && raw.points <= 10)) throw new Error("task.points is a number from 0 to 10");
-	if (raw.metadata !== undefined && !isObject(raw.metadata)) throw new Error("task.metadata has to be an object");
-	const bound = isObject(raw.metadata) ? raw.metadata.boundBranch : undefined;
-	if (isObject(bound) && bound.start !== undefined) throw new Error("task.metadata.boundBranch may not carry start: only a launch sets it (pi-todo-ledger CONTRACT, Branch binding); post it without start");
-	if (isObject(raw.metadata) && raw.metadata.pool !== undefined) throw new Error("task.metadata.pool is sb's: leave it out");
-	const { subject, description, activeForm, anchor, points, metadata } = raw as PoolTask;
-	return { subject: subject.trim(), ...(description ? { description } : {}), ...(activeForm ? { activeForm } : {}), ...(anchor ? { anchor } : {}), ...(points !== undefined ? { points } : {}), ...(metadata ? { metadata } : {}) };
-}
-
-export interface PostOpts { project: string; by: string; name?: string; now: number; every?: string; for?: string; forMs?: number; after?: string[] }
-const common = (o: PostOpts) => ({ project: o.project, by: o.by, ...(o.name ? { name: o.name } : {}), now: o.now, ...(o.every ? { every: everyOf(o.every) } : {}), ...(o.for ? { for: { session: o.for, until: o.now + (o.forMs ?? FOR_MS) } } : {}) });
+export interface PostOpts { project: string; by: string; name?: string; now: number; every?: string; for?: string; forMs?: number; after?: string[]; device?: Item["device"] }
+const common = (o: PostOpts) => ({ project: o.project, by: o.by, ...(o.name ? { name: o.name } : {}), now: o.now, ...(o.device ? { device: o.device } : {}), ...(o.every ? { every: everyOf(o.every) } : {}), ...(o.for ? { for: { session: o.for, until: o.now + (o.forMs ?? FOR_MS) } } : {}) });
 /** Fresh work: one item. */
 export function postTask(stateDir: string, raw: unknown, o: PostOpts): Item {
 	const task = checkTask(raw);

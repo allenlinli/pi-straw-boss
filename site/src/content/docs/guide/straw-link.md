@@ -51,6 +51,8 @@ A controller can also **operate** a box: its towers, mains, and workers show as 
 
 A box's card names each main by its kind and its tower's runs, in the words of the local page ([Concepts](/pi-straw-boss/docs/guide/concepts/#kinds)); its finished tower runs sit in a closed fold, *Tower runs*.
 
+A main on a controller hands a box work through the [work pool](/pi-straw-boss/docs/guide/work-pool/#to-a-teammates-computer): the box takes an item only from a controller it trusts at `dispatch`, opens a worker for it when the item asks for one, and tells the controller when it is done.
+
 See [Setting up an unattended device](/pi-straw-boss/docs/guide/unattended-device/).
 
 ## In pi

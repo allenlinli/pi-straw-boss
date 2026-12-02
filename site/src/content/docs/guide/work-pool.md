@@ -49,6 +49,22 @@ A main that dies keeps its claim for 30 minutes, the time its tower has to reviv
 A main closed for good keeps it while its tower may still reopen or adopt its work, up to 24 hours.
 A copy left behind after its claim went back cannot be updated or completed, so two mains never finish one item.
 
+## To a teammate's computer
+
+A main on an attended computer can hand work to a teammate's box over [Straw Link](/pi-straw-boss/docs/guide/straw-link/):
+
+```text
+pool {"action": "post", "task": {"subject": "Port the parser", "anchor": "npm test -- parser", "points": 2}, "device": "box 2", "worker": {"branch": "feat/parser"}}
+```
+
+The box takes it only if its policy trusts this computer at `dispatch` and no other controller holds it, the same rules a worker slip meets.
+With `worker`, the box's sb server opens a worker main on that branch by itself, with no model in between; without it, the box's own idle mains are offered the item.
+`"device": "auto"` keeps the item here, and if nobody here claims it in 5 minutes, sb pushes it to the first box with room.
+
+A refused push, or one the box does not acknowledge in 10 minutes, comes back to your pool with the reason.
+When the work is done there, you are told once, with its commit and evidence, and `pool list` shows where each item went and who holds it.
+A box hands no work back to its controller: it asks with `link_wait`.
+
 ## On the page
 
 The head page's work board has a **Pool** fold: each item with its state, holder, points and due time, and **Drop** to end one.

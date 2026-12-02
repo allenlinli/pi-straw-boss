@@ -11,6 +11,7 @@ import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
 import { writeJson } from "../capacity.ts";
+import { revertDue, reverted } from "../link/pool.ts";
 
 // The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4), once a minute with the capacity watch (capwatch.ts): the lease of each claim from its holder's state (no heartbeat), one offer per idle
 // claimant and item per 30 minutes, and a `pool_waits` notice to the project's tower for an item nobody idle took in 15 minutes. The first look also posts the moves to `pool` no session posted (§3).
@@ -26,6 +27,7 @@ export interface PoolWatchDeps {
 	/** A session's folder when it has no topic (the project it is in). */ cwdOf?(session: string): string | undefined;
 	/** pi-todo-ledger's move folder, swept at the first look. */ ledgerMoves?: string;
 	budget?(): number | undefined;
+	/** Phase C (§7): the push of `auto` items nobody here took in 5 minutes to a teammate box with room (place.ts `autoLook`). */ auto?(): Promise<number>;
 }
 
 /** The newest copy of claim `n` of item `id` in a session file: the task of the latest `todo/v1` entry that carries it (read back from the end). */
@@ -79,7 +81,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		const copy = latestCopy(file, it.id, n);
 		if (verdict === "done") {
 			const sha = (Array.isArray(copy?.evidence) ? copy.evidence : []).filter((e: Json) => e?.result === "pass" && typeof e.sha === "string").map((e: Json) => e.sha as string).at(-1);
-			finishItem(d.stateDir, key, it.id, { n, now, ...(sha ? { sha } : {}) });
+			finishItem(d.stateDir, key, it.id, { n, now, ...(sha ? { sha } : {}), evidence: copy?.evidence });
 			return d.log("pool-done", { item: it.id, by: it.claim!.by.slice(0, 8) });
 		}
 		if (verdict === "remind") {
@@ -111,10 +113,12 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				if (n) d.log("pool-swept", { items: n });
 			}
 			purgeItems(d.stateDir, now);
-			const capsBy = new Map(caps.map((c) => [c.session, c])), held = Boolean(heldHere(d.stateDir, now)), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, held));
+			// A held box offers only its holder's items (§4, Phase C); the others wait for the hold to end.
+			const capsBy = new Map(caps.map((c) => [c.session, c])), hold = heldHere(d.stateDir, now), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, false));
 			const offered = new Set<string>();
 			for (const { key } of readPools(d.stateDir)) {
 				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
+				for (const it of readItems(d.stateDir, key)) if (revertDue(it, now)) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (revertDue(x, now) ? reverted(x, now) : undefined)); } catch { /* busy: the next look */ } // a push its device did not ack in 10 min (Phase C)
 				// A dropped item's holder is told once, and the item keeps no claim after (review F015).
 				for (const it of readItems(d.stateDir, key)) if (it.state === "dropped" && it.claim) {
 					const head = lineageHead(d.stateDir, it.claim.by);
@@ -128,7 +132,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					const toPoster = poster ? await d.tell(poster, text).catch(() => false) : false, told = (await d.tellTower(near?.workspace ?? facts.find((f) => f.session === poster)?.workspace, text, `pool_held:${it.id}:${it.held.at}`).catch(() => false)) || toPoster;
 					if (told) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.held ? { ...x, held: { ...x.held, told: now } } : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				}
-				const items = readItems(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session));
+				const items = readItems(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session) && !it.from?.worker && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts)
 				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items)) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item.id, main.session)] = now, offered.add(main.session)); // one offer per main per look, over every pool
 				// No idle claimant took it in 15 minutes: one notice to the project's tower, once per 2 hours.
 				for (const it of open) {
@@ -137,6 +141,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					if (await d.tellTower(near?.workspace, waitsText(it, it.project, now), `pool_waits:${it.id}`).catch(() => false)) sent[mark] = now;
 				}
 			}
+			await d.auto?.().catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			sent = Object.fromEntries(Object.entries(sent).filter(([, at]) => now - at < 2 * WAITS_EVERY_MS));
 			try { writeJson(join(d.stateDir, "pool"), "_sent.json", sent); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
 		},

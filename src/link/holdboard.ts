@@ -14,6 +14,7 @@ import { buildEnvelope } from "./envelope.ts";
 import { RelayError } from "./errors.ts";
 import { type BoardWireEntry, type WireCap, encodePlaintext, LIMITS, type Presence, type WireHold, type WorkspaceState } from "./kinds.ts";
 import type { RosterState } from "./roster.ts";
+import { POOL_CAP, type PoolTarget } from "./pool.ts";
 import { inside, oneTeamEach, resolveDevice, type MemberRef, type NetView } from "./routing.ts";
 
 import { type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyBoard, BOARD_OFFLINE_MS, BOARD_MAX_AGE_MS, BOARD_MIN_MS, BOARD_REFRESH_MS, BOARD_OFF_MS, CAP_REFRESH_MS, HOLD_GONE_MS, HOLD_CAPS_WAIT_MS, PRESENCE_ONLINE_MS, MAX_LISTED_DEVICES, type TeamRun } from "./holdertypes.ts";
@@ -121,14 +122,17 @@ export class HolderBoard {
 		const held = policy.share === "status" ? this.holdsFor(run, state, net, device, now) : undefined;
 		if (held === null) return; // the caps of a teammate are not back yet (holdsFor)
 		const holds = held;
-		// The hash leaves out the reading's time and the load, which move at every reading: a board goes when its entries, its counts, or its holds change, and every 10 minutes while it carries capacity or a hold.
-		const hash = createHash("sha256").update(JSON.stringify([wanted, capacity && { ...capacity, at: 0, load1: 0 }, holds ?? null])).digest("hex");
+		// The items this device received from the team's devices (the work pool, Phase C): only while every member lists pool.v1, as an older build refuses a board of four fields.
+		const takes = policy.share === "status" && [...state.members.keys()].every((id) => id === device || this.sender.capsOf(run, id).includes(POOL_CAP));
+		const pool = ((rows) => (rows?.length ? rows : undefined))(takes ? this.c.o.pool?.board?.(run.team, (session) => ((x) => (x ? allyLabel(x.name) : undefined))(net.sessions.find((x) => x.id === session))) : undefined);
+		// The hash leaves out the reading's time and the load, which move at every reading: a board goes when its entries, its counts, its holds or its pool items change, and every 10 minutes while it carries capacity or a hold.
+		const hash = createHash("sha256").update(JSON.stringify([wanted, capacity && { ...capacity, at: 0, load1: 0 }, holds ?? null, pool ?? null])).digest("hex");
 		const changed = hash !== sent.hash || state.epoch !== sent.epoch;
 		if (!(changed ? now - sent.at >= (this.c.o.boardMinMs ?? BOARD_MIN_MS) : now - sent.at >= (capacity || holds ? CAP_REFRESH_MS : BOARD_REFRESH_MS))) return;
 		// `ts` rises by at least 1 per board, so a receiver's per-sender guard never drops a board for an equal clock reading.
 		const ts = Math.max(now, sent.ts + 1);
 		sent.at = now; // a failed post is tried again after the spacing, not on every tick
-		const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq: 0, ts, kind: "board", to: [], plaintext: encodePlaintext("board", { entries: wanted, ...(capacity ? { capacity } : {}), ...(holds ? { holds } : {}) }) });
+		const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq: 0, ts, kind: "board", to: [], plaintext: encodePlaintext("board", { entries: wanted, ...(capacity ? { capacity } : {}), ...(holds ? { holds } : {}), ...(pool ? { pool } : {}) }) });
 		try {
 			await run.client.postEnvelope(run.teamId, envelope);
 		} catch (error) {
@@ -204,6 +208,23 @@ export class HolderBoard {
 				const mine = seen.board.holds?.find((h) => h.role === "holds" && h.device === self), echo = seen.board.holds?.find((h) => h.role === "held" && h.device === self), member = roster.members.get(id);
 				const holds = { ...(mine ? { claim: { by: mine.by, since: mine.since, ...(mine.until !== undefined ? { until: mine.until } : {}), ts: seen.ts, attended: Boolean(member?.attended), level: this.c.o.config().trust.get(id) ?? "none" } } : {}), ...(echo ? { echo: { by: echo.by, since: echo.since } } : {}), ...(c ? { cap: { points: c.points / 100, ...(c.budget !== undefined ? { budget: c.budget / 100 } : {}), load1: c.load1 / 100, cores: c.cores } } : {}) };
 				out.push({ key: `${run.team}:${id}`, label: restrictLabel(member?.label ?? shortId(id)), short: shortId(id), online, boardAgeMs: age, timed: c !== undefined, open, mains, ...(paused.length ? { paused } : {}), team: run.team, device: id, ...holds });
+			}
+		}
+		return out;
+	}
+
+	/** Every teammate as the work pool's placement reads it (docs/specs/2026-12-02-todo-pool.md §3, §7, Phase C): attended or not, whether all its team lists `pool.v1`, the hold its board echoes, its capacity row. */
+	poolTargets(): PoolTarget[] {
+		const self = this.device?.keys.id, out: PoolTarget[] = [];
+		for (const run of this.c.runs().values()) {
+			let roster: RosterState;
+			try { roster = this.c.loadTeam(run.team).state; } catch { continue; }
+			if (run.dead) continue;
+			const poolOk = [...roster.members.keys()].every((id) => id === self || this.sender.capsOf(run, id).includes(POOL_CAP));
+			for (const [id, m] of roster.members) {
+				if (id === self) continue;
+				const seen = run.boards.get(id), echo = seen?.board.holds?.find((h) => h.role === "held"), c = seen?.board.capacity;
+				out.push({ team: run.team, device: id, label: restrictLabel(m.label ?? shortId(id)), short: shortId(id), attended: m.attended === true, poolOk, ...(echo ? { heldBy: echo.device } : {}), ...(c ? { cap: { points: c.points / 100, ...(c.budget !== undefined ? { budget: c.budget / 100 } : {}), load1: c.load1 / 100, cores: c.cores, at: c.at } } : {}) });
 			}
 		}
 		return out;

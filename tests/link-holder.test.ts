@@ -1063,6 +1063,6 @@ test("caps list hello first and the resume feature with tower.worker; a decoder 
 	for (const off of [{ ...all, workers: false }]) assert.ok(!capsList(off).some((f) => f.startsWith("tower.worker")), "the resume cap follows tower.worker's condition");
 	const decoded = decodePlaintext("caps", encodePlaintext("caps", { features: list })) as { features: string[] };
 	assert.deepEqual(decoded.features, list, "a new decoder reads them all");
-	const old = decoded.features.slice(0, 16), known = CAPS_FEATURES.filter((f) => f !== "tower.worker.resume" && f !== "board.ticket");
+	const old = decoded.features.slice(0, 16), known = CAPS_FEATURES.filter((f) => f !== "tower.worker.resume" && f !== "board.ticket" && f !== "pool.v1"); // pool.v1 (the work pool's phase C) is listed only by a holder with a pool sink
 	assert.ok(old.includes("hello") && known.every((f) => old.includes(f)), "the 16 an older decoder keeps hold hello and all 14 features it knows");
 });

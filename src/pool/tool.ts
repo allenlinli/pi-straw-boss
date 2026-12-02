@@ -9,19 +9,21 @@ import { claimReservation, deviceRoom } from "../workercap.ts";
 import { holdsFor, lineageHead } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
 import { claimable, claimedText, type Item, mayClaim, nextDue, type PoolMain } from "./rule.ts";
-import { claimItem, poolEnabled, poolKey, readItem, readItems, returnItem, updateItem } from "./store.ts";
+import { claimItem, poolEnabled, poolKey, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
+import { branchProblem } from "../workerslip.ts";
 
 // The `pool` tool (docs/specs/2026-12-02-todo-pool.md §3, §4): post fresh work or a move to `pool`, claim (the claim file to import), return, drop, list. A main posts to its own project's pool; a tower to any
 // project by path. A move to `pool` that no `pool post` took is posted with the defaults at the end of the session's turn.
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "The project's work pool. post: hand off work, fresh (task) or todos you moved with todo {action:\"move\",ids,to:\"pool\"} (move: its movePath); every makes it standing (5m to 7d); for directs it to one main. claim: take an item (the oldest you may, or item), then import the file it names. return gives it back with your progress; drop ends it (poster or tower). list shows the items.";
+export const POOL_DESCRIPTION = "The project's work pool. post: hand off work, fresh (task) or todos you moved with todo {action:\"move\",ids,to:\"pool\"} (move: its movePath); every makes it standing (5m to 7d); for directs it to one main; device pushes it to a teammate's device by label (auto: here first, then a box with room after 5 min), worker opens a worker main there on that branch. claim: take an item (the oldest you may, or item), then import the file it names. return gives it back with your progress; drop ends it (poster or tower). list shows the items.";
 export const poolParameters = () => Type.Object({
 	action: Type.Union([Type.Literal("post"), Type.Literal("claim"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("list")]),
 	task: Type.Optional(Type.Object({ subject: Type.String(), description: Type.Optional(Type.String()), activeForm: Type.Optional(Type.String()), anchor: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())) })),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
 	after: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
+	device: Type.Optional(Type.String()), worker: Type.Optional(Type.Object({ branch: Type.String(), base: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
 });
 
 export interface PoolDeps {
@@ -29,6 +31,7 @@ export interface PoolDeps {
 	/** A teammate's turn runs here. */ remote(): boolean;
 	/** This main's topic, none for a session that holds none. */ topic(cwd: string): Topic | undefined;
 	/** Whether a person is at this device: on an unattended one with a budget, a claim holds its points in a reservation (§7). */ attended(): boolean;
+	/** Phase C (§3): the sb server pushes this main's item to the teammate's device it names (the `pool-push` holder op); its answer, or a throw with the refusal. */ push?(item: string): Promise<string>;
 }
 
 export function createPool(kit: Kit, d: PoolDeps) {
@@ -58,6 +61,15 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		const ps = await panes(cfg.run, s.at.workspaceId).catch(() => []), keys = new Set(ps.flatMap((p) => (p.cwd ? [poolKey(p.cwd).key] : [])));
 		if (!keys.has(key)) throw new Error(`a workspace tower posts to and drops from only the projects its own workspace's panes are in, and none is in ${project}; ask that workspace's tower (tower_send)`);
 	};
+	/** `device` and `worker` of a post (Phase C): where it goes and the worker opened there; a worker's branch is checked here as a slip's is, and again on the box. */
+	const deviceOf = (p: Json): Item["device"] => {
+		if (p.device === undefined) { if (p.worker !== undefined) throw new Error("worker goes with device: the teammate's device that opens it"); return undefined; }
+		if (typeof p.device !== "string" || !p.device.trim()) throw new Error("device names a teammate's device by its label, short id or id, or is \"auto\"");
+		if (who() !== "main" || p.every !== undefined || !d.push) throw new Error(p.every !== undefined ? "a standing item stays on this computer: post it without device" : "only a tab's main of a computer with Straw Link pushes pool work to a teammate's device");
+		const w = isObject(p.worker) ? p.worker : undefined, problem = w ? branchProblem(String(w.branch ?? "")) : undefined;
+		if (problem) throw new Error(`worker.branch ${problem}`);
+		return { to: p.device.trim(), ...(w ? { worker: { branch: String(w.branch), ...(typeof w.base === "string" && w.base ? { base: w.base } : {}), ...(typeof w.model === "string" && w.model ? { model: w.model } : {}) } } : {}) };
+	};
 	const forOf = async (text?: string) => {
 		if (!text) return undefined;
 		const sessions = await s.c.listSessions().catch(() => []), f = foldName(text);
@@ -80,17 +92,21 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (refusal) throw new Error(`Nothing was posted: ${refusal}`);
 			const { project, key: at } = projectOf(cwd, p.project as string | undefined);
 			await towerMay(at, project);
-			const by = `session:${me()}`, o = { project, by, name: name(), now, ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(Array.isArray(p.after) ? { after: p.after as string[] } : {}) };
+			const device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(Array.isArray(p.after) ? { after: p.after as string[] } : {}) };
 			const unknown = (o.after ?? []).filter((a) => !readItem(guiDir, at, a));
 			if (unknown.length) throw new Error(`after names no item of the pool of ${project}: ${unknown.join(", ")}`);
 			if ((p.task === undefined) === (p.move === undefined)) throw new Error("post takes task (fresh work) or move (a movePath from todo move to \"pool\"), one of them");
 			const items = p.task !== undefined ? [postTask(guiDir, p.task, o)] : postMove(guiDir, resolve(cwd, p.move as string), { ...o, from: me() });
 			if (typeof p.move === "string") pending.delete(resolve(cwd, p.move));
-			return { text: items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.` : "That move was posted already.", details: { items: items.map((i) => i.id) } };
+			const away: string[] = [];
+			// A push the server refuses: fresh work is taken back (nothing was posted); a move's items stay in this pool, since the move already tombstoned them in the list.
+			if (device && device.to !== "auto") for (const i of items) away.push(await d.push!(i.id).catch((error: Error) => { if (p.task !== undefined) throw (removeItem(guiDir, at, i.id), new Error(`Nothing was posted: ${error.message}`)); return `${i.id} stays in this pool: ${error.message}`; }));
+			const auto = device?.to === "auto" ? " If no main here claims it in 5 minutes, the sb server pushes it to a teammate box with room." : "";
+			return { text: items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.${auto}${away.length ? ` ${away.join(" ")}` : ""}` : "That move was posted already.", details: { items: items.map((i) => i.id) } };
 		}
 		if (d.remote()) throw new Error("a teammate's turn takes no pool action here: this computer's pool is its own"); // review F017
 		const { key, project } = projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined), items = readItems(guiDir, key);
-		if (p.action === "list") return { text: items.length ? items.map((i) => `${i.id} ${i.state}${i.claim ? ` by ${i.claim.by.slice(0, 8)}` : ""}${i.kind === "standing" ? ` standing due ${new Date(i.due ?? 0).toISOString()}` : ""} «${i.task.subject}» (${i.task.points ?? 1} pt)`).join("\n") : `The pool of ${project} is empty.`, details: { items } };
+		if (p.action === "list") return { text: items.length ? items.map((i) => `${i.id} ${i.state}${i.claim ? ` by ${i.claim.by.slice(0, 8)}` : ""}${i.away ? ` → ${i.away.label}${i.away.remote ? ` · ${i.away.remote.state}${i.away.remote.holder ? ` · ${i.away.remote.holder}` : ""}` : ""}` : ""}${i.from ? ` from ${i.from.label}` : ""}${i.kind === "standing" ? ` standing due ${new Date(i.due ?? 0).toISOString()}` : ""} «${i.task.subject}» (${i.task.points ?? 1} pt)`).join("\n") : `The pool of ${project} is empty.`, details: { items } };
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {
 			const m = self(cwd), as = (x: Item) => (x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item follows its main's lineage

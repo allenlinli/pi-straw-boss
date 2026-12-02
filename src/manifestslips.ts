@@ -21,7 +21,7 @@ const same = (a: string, b: string) => {
 };
 
 /** The slip block of a forward on the branch that carries this head, newest forward first (the server's book takes the newest forward of a head too). */
-function forwardedSlip(forwards: ReturnType<typeof forwardsOf>, head: string): string | undefined {
+export function forwardedSlip(forwards: ReturnType<typeof forwardsOf>, head: string): string | undefined {
 	for (const forward of [...forwards].reverse()) {
 		const block = slipBlocks(slipLines(bodyOf(forward.text))).blocks.find((b) => parseSlip(b).fields.head === head);
 		if (block) return block;

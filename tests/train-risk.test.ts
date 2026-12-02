@@ -33,3 +33,13 @@ test('worker declares at the slip head',()=>{
  assert.match(parseSlip(`head: ${head}\n${line}`).problems.join(' '),/after review/);
  assert.match(slip(`medium @ ${'b'.repeat(40)}`).problems.join(' '),/re-declare/);
 });
+
+test('departure copies declared tier and ordered signals from the forwarded slip', async()=>{
+ const { receiptRisk } = await import('../src/train/risk.ts');
+ const value=`heavy @ ${head} | scope: schema | signals: migration; shared API`;
+ const row={declared:'heavy',tier:'heavy',signals:['migration','shared API']} as const;
+ assert.equal(receiptRisk(value,head,row),undefined);
+ for(const bad of [undefined,{...row,declared:'light' as const},{...row,signals:['shared API','migration']}]) assert.match(String(receiptRisk(value,head,bad)),/forwarded/);
+ assert.match(String(receiptRisk(undefined,head,row)),/forwarded/);
+ assert.equal(receiptRisk(undefined,head,undefined),undefined);
+});

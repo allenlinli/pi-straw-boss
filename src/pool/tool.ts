@@ -4,6 +4,7 @@ import { ledgerList } from "../forkimport.ts";
 import { foldName } from "../namefold.ts";
 import type { Kit } from "../state.ts";
 import { type Topic, taskTargets, topicCovers } from "../topic.ts";
+import { claimReservation, deviceRoom } from "../workercap.ts";
 import { holdsFor } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
 import { claimable, claimedText, type Item, mayClaim, type PoolMain } from "./rule.ts";
@@ -26,7 +27,7 @@ export interface PoolDeps {
 	/** This main's kind (mainduty.ts), none for a tower. */ duty(): string | undefined;
 	/** A teammate's turn runs here. */ remote(): boolean;
 	/** This main's topic, none for a session that holds none. */ topic(cwd: string): Topic | undefined;
-	/** Whether the item's points fit the device's room, with its reservation (A7); left out, always. */ fits?(it: Item): boolean;
+	/** Whether a person is at this device: on an unattended one with a budget, a claim holds its points in a reservation (§7). */ attended(): boolean;
 }
 
 export function createPool(kit: Kit, d: PoolDeps) {
@@ -62,7 +63,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		return {
 			session: me(), name: name(), kind: d.duty() ?? "coordinator", tabMain: role() === "main" && !s.isTrain && !s.isTower, closing: Boolean(s.closing || s.saved.successor), doing: 0, ready: list.filter((t) => t.status === "pending").length, runs: 0,
 			covers: (it) => !topic || ((t) => !t.length || t.every((p) => topicCovers(topic, p)))(taskTargets(it.task as Json, it.project).concat(taskTargets(it.task as Json, it.project).length ? [] : [it.project])),
-			fits: (it) => d.fits?.(it) ?? true,
+			fits: () => true, // the room is the claim's reservation, taken below
 		};
 	};
 	async function body(p: Json, cwd: string): Promise<{ text: string; details?: unknown }> {
@@ -87,6 +88,9 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			const uids = new Set((ledgerList(s.branch())?.tasks ?? []).flatMap((t) => (typeof t.uid === "string" ? [t.uid] : [])));
 			const got = claimItem(guiDir, key, it.id, { by: me(), now, uids });
 			if ("refusal" in got) throw new Error(`Not claimed: ${got.refusal}`);
+			// On an unattended device with a budget the claim holds its points under its task's uid, which the launch takes over; no room gives it back.
+			const room = claimReservation(deviceRoom(guiDir, me, d.attended), it.task.points ?? 1, got.item.claim!.uid!);
+			if (room) throw (returnItem(guiDir, key, it.id, { n: got.n, now, why: "no room on the device" }), new Error(`Not claimed: ${room}`));
 			return { text: claimedText(got.item, got.n, got.file), details: { item: it.id, claim: got.n, path: got.file } };
 		}
 		if (!id) throw new Error(`${String(p.action)} needs item`);

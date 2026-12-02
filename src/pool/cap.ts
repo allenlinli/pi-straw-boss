@@ -1,0 +1,24 @@
+import { claimable, isScript, type Item } from "./rule.ts";
+
+// The pool in the device's capacity (docs/specs/2026-12-02-todo-pool.md §7): claimable items are ready work, and a claimed item's points are in use from the claim until its holder's capacity file shows a worker on
+// that task (`doing` lists the claim's uid) or the item ends, so idle mains do not claim more than the room. A script's claim is a unit of its own. Pure.
+
+export interface PoolFacts { open: number; claimable: number; claimed: number; claimedPoints: number; standingDue: number }
+export interface PoolCap { facts: PoolFacts; minReady?: number; /** Claimed points by holder session (a script's under its `script:<label>`). */ held: Map<string, number>; units: { name: string; points: number }[] }
+const pts = (it: Item) => it.task.points ?? 1;
+/** `items`: every pool's items on this device; `running`: the uids each main's capacity file lists as doing. */
+export function poolCap(items: readonly Item[], running: ReadonlySet<string>, now: number): PoolCap {
+	const free = items.filter((it) => claimable(it, items, now, it.for?.session)), claimed = items.filter((it) => it.state === "claimed" && it.claim);
+	const held = new Map<string, number>(), units: PoolCap["units"] = [];
+	let claimedPoints = 0;
+	for (const it of claimed) {
+		if (it.claim!.uid !== undefined && running.has(it.claim!.uid)) continue;
+		claimedPoints += pts(it);
+		held.set(it.claim!.by, (held.get(it.claim!.by) ?? 0) + pts(it));
+		if (isScript(it.claim!.by)) units.push({ name: it.claim!.by.slice(0, 40), points: pts(it) });
+	}
+	return {
+		facts: { open: items.filter((it) => it.state === "open").length, claimable: free.length, claimed: claimed.length, claimedPoints, standingDue: free.filter((it) => it.kind === "standing").length },
+		...(free.length ? { minReady: Math.min(...free.map(pts)) } : {}), held, units,
+	};
+}

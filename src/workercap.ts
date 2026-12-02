@@ -55,6 +55,13 @@ export function admitPoints(device: Pick<DeviceSide, "room" | "store">, budget: 
 	}
 }
 
+/** A pool claim's reservation (docs/specs/2026-12-02-todo-pool.md §7): on an unattended device with a budget, the claimed task's points held under `pool:<uid>` until its launch takes them over; the admission's refusal, or none. */
+export function claimReservation(device: DeviceSide, points: number, uid: string): string | undefined {
+	const budget = device.budget();
+	if (device.attended() || budget === undefined) return undefined;
+	const got = admitPoints(device, budget, points, { session: device.session() ?? "", worker: `pool:${uid}` });
+	return "refusal" in got ? `${got.refusal}: this item needs ${points}` : undefined;
+}
 export function createWorkerCap(device?: DeviceSide) {
 	/** Worker calls admitted whose tool has not returned yet, each with its reservation's id. */
 	const admitted = new Map<string, string>();
@@ -74,7 +81,9 @@ export function createWorkerCap(device?: DeviceSide) {
 			if (typeof agent !== "string" || dutyOfAgent(agent) !== "worker" || !device || device.attended()) return undefined;
 			const budget = device.budget();
 			if (budget === undefined) return undefined;
-			const me = device.session() ?? "", need = weight(name, branch);
+			const me = device.session() ?? "", need = weight(name, branch), item = (input as { item?: unknown }).item;
+			// A launch of a pool claim's task takes over the claim's reservation: the claim's goes, the launch's is written in its place, so the points are held once.
+			if (typeof item === "string") for (const r of device.store.live(-Infinity, () => false)) if (r.session === me && r.worker === `pool:${item}`) device.store.drop(r.id);
 			let got: ReturnType<typeof admitPoints>;
 			try {
 				const listed = device.room()?.mains?.some((m) => m.session === me), own = listed ? undefined : runningWorkers(); // no row counts this main's workers: its registry does

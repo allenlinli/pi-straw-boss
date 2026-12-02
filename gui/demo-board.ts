@@ -46,8 +46,8 @@ export function boardRows(now: number): BoardViewRow[] {
 	];
 }
 
-/** `?board` puts the board and the units of its live rows on the demo net, and answers the page's two acts (Ask progress, Clear) through `fetch` without a server. `update` hands a change of the net to the fixture, which sends the new snapshot. */
-export function boardFromUrl(net: Net, now: number, update: (change: (n: Net) => void) => void): void {
+/** `?board` puts the board and the units of its live rows on the demo net, and answers the page's act (Ask progress) through `fetch` without a server. `update` is the fixture's seam for a change of the net (unused since Clear went). */
+export function boardFromUrl(net: Net, now: number, _update: (change: (n: Net) => void) => void): void {
 	if (!new URLSearchParams(location.search).has("board")) return;
 	const rows = boardRows(now), mark = (r: BoardViewRow) => (r.state === "working" ? "working" : "idle") as Unit["mark"];
 	const base = (id: string, label: string, tab: string, keys: string[]) => ({ id, label, mark: "working" as const, tower: null, tabs: [{ id: `${id}:${tab}`, label: tab, units: keys.map((k) => { const r = rows.find((x) => x.session === k)!; return unit(k, r.main, r.role ?? "main", mark(r)); }) }], outposts: [], outside: [] });
@@ -64,16 +64,10 @@ export function boardFromUrl(net: Net, now: number, update: (change: (n: Net) =>
 	net.capacity = { points: 6, ...(unset ? {} : { budget: 20, underMinutes: 12 }), load1: 0.24, cores: 8, ready: 5, paused: 1 };
 	net.link?.allies.push({ id: "t/box01", team: "t", teamName: "moldplan", device: "box01", short: "b01", label: "Box 01", online: false, workspace: null, tower: "unknown", tabs: [] });
 	net.board = rows;
-	let cleared = 0;
 	const real = globalThis.fetch, json = (body: object) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 	globalThis.fetch = async (input, init) => {
 		const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 		if (/api\/sessions\/bd-[^/]+\/input$/.test(url)) return json({ accepted: true, woke: true });
-		if (url.endsWith("api/board/clear")) {
-			const { session } = JSON.parse(String(init?.body)) as { session: string };
-			update((n) => void (n.board = n.board?.filter((r) => r.session !== session)));
-			return json({ cleared: true, told: cleared++ === 0 ? "delivered" : "queued" });
-		}
 		return real(input, init);
 	};
 }

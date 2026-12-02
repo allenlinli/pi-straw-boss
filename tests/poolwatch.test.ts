@@ -191,3 +191,21 @@ test("F015: the holder of a dropped item is told once, and the item keeps no cla
 	assert.equal(readItem(w.dir, w.key, it.id)!.claim, undefined);
 	assert.doesNotMatch(staleText(readItem(w.dir, w.key, it.id)!), /claimed by/);
 });
+
+test("R2-F004: an item stuck behind a live lock is skipped at once, and the look goes on to offer the others", async () => {
+	const { startedLater, startOf } = await import("../src/startof.ts");
+	await startedLater(process.pid);
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("idle-r4");
+	const stuck = postItem(w.dir, { project: w.r.sb, task: { subject: "stuck" }, by: "boss", now: w.at() - 3 * MIN });
+	claimItem(w.dir, w.key, stuck.id, { by: "gone", now: w.at() });
+	updateItem(w.dir, w.key, stuck.id, undefined, (x) => ({ ...x, state: "dropped" }));
+	const other = postItem(w.dir, { project: w.r.sb, task: { subject: "other" }, by: "boss", now: w.at() });
+	const lock = join(w.dir, "pool", w.key, "items", `${stuck.id}.lock`);
+	mkdirSync(lock, { recursive: true });
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "busy", started: startOf(process.pid) }));
+	const t0 = Date.now();
+	await watch.tick(w.facts, w.caps);
+	assert.ok(Date.now() - t0 < 1000, "no spin");
+	assert.ok(w.told.some((t) => t.to === "idle-r4" && t.text.includes(other.id)));
+});

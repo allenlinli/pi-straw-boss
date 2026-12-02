@@ -132,3 +132,15 @@ test("F019: a return for 'not imported' re-checks the import under the lock, so 
 	assert.equal(returnItem(dir, key, it.id, { n: got.n, now: now + 2, why: "not imported in 30 min", unlessImported: true }), undefined);
 	assert.equal(readItem(dir, key, it.id)!.state, "claimed");
 });
+
+test("R2-F004: a lock whose owner pid was reused (its start time differs) is taken over", async () => {
+	const { withItemLock } = await import("../src/pool/store.ts");
+	const { startedLater } = await import("../src/startof.ts");
+	const { mkdirSync, writeFileSync } = await import("node:fs");
+	await startedLater(process.pid);
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-r2f4-")), r = repos(), key = poolKey(r.sb).key, it = postItem(dir, { project: r.sb, task: { subject: "w" }, by: "boss", now: Date.now() });
+	const lock = join(dir, "pool", key, "items", `${it.id}.lock`);
+	mkdirSync(lock, { recursive: true });
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "before-reboot", started: "1999-01-01T00:00:00Z" }));
+	assert.equal(withItemLock(dir, key, it.id, () => 5), 5);
+});

@@ -298,7 +298,7 @@ export function opener(env: OpenerEnv) {
 		if (!train && !integ && !worker && marked.length >= MAX_OPENED_MAINS) throw new OpenLimitError(`Workspace ${workspace.label} already has ${marked.length} mains opened by its tower (the limit is ${MAX_OPENED_MAINS}); try again when one has finished.`);
 		await assertSettingsSafe([dir]); // before the tab exists: pi reads the folder's .pi/settings.json before any extension can stop it (trust/settings.ts)
 		const resumed = worker?.resume;
-		const pooledAt = pool === undefined ? undefined : ((p) => { if ("refusal" in p) throw new OpenLimitError(`Nothing opened: ${p.refusal}`); return p; })(poolOpenPlan(env.stateDir, pool, Date.now())), unpool = () => pooledAt && poolOpenFailed(env.stateDir!, pooledAt, Date.now()); // claimed for the reserved id last, right before the tab
+		const pooledAt = pool === undefined ? undefined : ((p) => { if ("refusal" in p) throw new OpenLimitError(`Nothing opened: ${p.refusal}`); return p; })(poolOpenPlan(env.stateDir, pool, Date.now())), unpool = () => { try { if (pooledAt) poolOpenFailed(env.stateDir!, pooledAt, Date.now()); } catch { /* busy: its opening deadline returns it (review R2-F004) */ } }; // claimed for the reserved id last, right before the tab
 		const untake = adopted ? takeForAdopt(adopted) : undefined; // `taken` before its pi starts: a reopen after it is refused
 		const { tabId, paneId } = await createTab(run, workspace.workspace_id, dir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label).catch((error) => (untake?.(), unpool(), Promise.reject(error)));
 		try {

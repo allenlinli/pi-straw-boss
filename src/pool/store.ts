@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { physical } from "../procs/worktree.ts";
+import { startOf } from "../startof.ts";
 import { repoAt } from "../topic.ts";
 import { claimable, type Claim, type Item, nextDue, type PoolTask, withHistory } from "./rule.ts";
 
@@ -35,25 +36,29 @@ function put(file: string, value: unknown): void {
 /** `fn` under the item's lock (review F012), as `withTopicLock` (topic.ts) takes one: a folder made whole with its owner in one rename, taken over only from an owner that exited, never for its age, and
  * released only while it is still this call's. A held lock is retried for LOCK_WAIT_MS with no sleep (the server's and pi's main thread is never parked); past it the call is refused: try again. */
 export function withItemLock<T>(stateDir: string, key: string, id: string, fn: () => T): T {
-	const lock = `${itemFile(stateDir, key, id).slice(0, -".json".length)}.lock`, token = randomUUID(), until = Date.now() + LOCK_WAIT_MS;
+	const lock = `${itemFile(stateDir, key, id).slice(0, -".json".length)}.lock`, token = randomUUID(), until = Date.now() + lockWait.ms, started = startOf(process.pid);
 	mkdirSync(itemsDir(stateDir, key), { recursive: true, mode: 0o700 });
 	for (;;) {
 		const made = `${lock}.${token}.new`;
 		mkdirSync(made, { mode: 0o700 });
-		writeFileSync(join(made, "owner"), JSON.stringify({ pid: process.pid, token }), { mode: 0o600 });
+		writeFileSync(join(made, "owner"), JSON.stringify({ pid: process.pid, token, ...(started ? { started } : {}) }), { mode: 0o600 });
 		try { renameSync(made, lock); break; } catch (error) {
 			rmSync(made, { recursive: true, force: true });
 			if (!["EEXIST", "ENOTEMPTY", "EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
 		}
 		const held = lockOwner(lock);
-		if (held && !alive(held.pid)) { const gone = `${lock}.${token}.gone`; try { renameSync(lock, gone); rmSync(gone, { recursive: true, force: true }); } catch { /* another taker moved it first */ } continue; }
-		if (Date.now() > until) throw new Error(`pool item ${id} stays locked by process ${held?.pid ?? "unknown"}; try again`);
+		if (held && (!alive(held.pid) || reused(held))) { const gone = `${lock}.${token}.gone`; try { renameSync(lock, gone); rmSync(gone, { recursive: true, force: true }); } catch { /* another taker moved it first */ } continue; }
+		if (Date.now() >= until) throw new Error(`pool item ${id} stays locked by process ${held?.pid ?? "unknown"}; try again`);
 	}
 	try { return fn(); } finally { if (lockOwner(lock)?.token === token) rmSync(lock, { recursive: true, force: true }); }
 }
+/** An owner whose pid now runs another process (a reboot reused it): its start time differs from the recorded one (review R2-F004). */
+const reused = (o: { pid: number; started?: string }) => o.started !== undefined && ((now) => now !== undefined && now !== o.started)(startOf(o.pid));
+/** How long a held lock is retried, with no sleep; the server's look sets 0 and skips a busy item until the next minute (review R2-F004). */
+export const lockWait = { ms: LOCK_WAIT_MS };
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
-const lockOwner = (lock: string): { pid: number; token: string } | undefined => {
-	try { const o = JSON.parse(readFileSync(join(lock, "owner"), "utf8")) as { pid: number; token: string }; return Number.isSafeInteger(o.pid) && o.pid > 0 && typeof o.token === "string" ? o : undefined; } catch { return undefined; }
+const lockOwner = (lock: string): { pid: number; token: string; started?: string } | undefined => {
+	try { const o = JSON.parse(readFileSync(join(lock, "owner"), "utf8")) as { pid: number; token: string; started?: string }; return Number.isSafeInteger(o.pid) && o.pid > 0 && typeof o.token === "string" ? o : undefined; } catch { return undefined; }
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

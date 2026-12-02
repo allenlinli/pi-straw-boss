@@ -6,7 +6,7 @@ import { heldHere } from "../hold.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
 import { claimable, droppedText, heldText, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerText, pickOffer, type PoolMain, WAITS_AFTER_MS, WAITS_EVERY_MS, waitsText } from "../pool/rule.ts";
-import { claimFile, finishItem, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
+import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
@@ -47,6 +47,7 @@ export function latestCopy(file: string | undefined, id: string, n: number): Jso
 const pidAlive = (pid: number | undefined) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
 
 export function createPoolWatch(d: PoolWatchDeps) {
+	lockWait.ms = 0; // the server's event loop never spins on a busy item: the look skips it until the next minute (review R2-F004)
 	const sentFile = join(d.stateDir, "pool", "_sent.json");
 	let sent: Record<string, number> = (() => { try { const v = JSON.parse(readFileSync(sentFile, "utf8")); return isObject(v) ? (v as Record<string, number>) : {}; } catch { return {}; } })(), swept = false;
 	const topicOf = (session: string): Topic | undefined => readTopic(topicsDir(d.stateDir), session);
@@ -115,14 +116,15 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				// A dropped item's holder is told once, and the item keeps no claim after (review F015).
 				for (const it of readItems(d.stateDir, key)) if (it.state === "dropped" && it.claim) {
 					const head = lineageHead(d.stateDir, it.claim.by);
+					// The claim goes first, so a busy item is told at a later look, once (review R2-F004).
+					try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.claim ? (({ claim: _c, ...rest }) => rest)(x) : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); continue; }
 					if (d.live().has(head)) await d.tell(head, droppedText(it, it.project)).catch(() => false);
-					updateItem(d.stateDir, key, it.id, undefined, (x) => (x.claim ? (({ claim: _c, ...rest }) => rest)(x) : undefined));
 				}
 				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).
 				for (const it of readItems(d.stateDir, key)) if (it.held && it.held.told === undefined) {
 					const near = facts.find((f) => f.role === "main" && covers(f.session, it)), poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, text = heldText(it, it.project);
 					const toPoster = poster ? await d.tell(poster, text).catch(() => false) : false, told = (await d.tellTower(near?.workspace ?? facts.find((f) => f.session === poster)?.workspace, text, `pool_held:${it.id}:${it.held.at}`).catch(() => false)) || toPoster;
-					if (told) updateItem(d.stateDir, key, it.id, undefined, (x) => (x.held ? { ...x, held: { ...x.held, told: now } } : undefined));
+					if (told) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.held ? { ...x, held: { ...x.held, told: now } } : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				}
 				const items = readItems(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session));
 				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items)) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item.id, main.session)] = now, offered.add(main.session)); // one offer per main per look, over every pool

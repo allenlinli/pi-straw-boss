@@ -325,3 +325,21 @@ test("F018: with the pool off, boss_open_main pool opens nothing", async () => {
 	assert.deepEqual(world.herdr.commands("tab", "create"), []);
 	rmSync(folder, { recursive: true, force: true });
 });
+
+test("R2-F004: a failed pool open whose return cannot be written keeps its own error and still closes the pane", async () => {
+	const { postItem, poolKey } = await import("../src/pool/store.ts");
+	const { lockWait } = await import("../src/pool/store.ts");
+	const folder = realpathSync(mkdtempSync(join(tmpdir(), "psb-pool-"))), it = postItem(world.stateDir, { project: folder, task: { subject: "w" }, by: "boss", now: Date.now() });
+	world.herdr.onAgentStart = () => {
+		const lock = join(world.stateDir, "pool", poolKey(folder).key, "items", `${it.id}.lock`);
+		mkdirSync(lock, { recursive: true });
+		writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "busy" }));
+	};
+	const { tower } = await net();
+	inWorkspace(folder);
+	lockWait.ms = 0;
+	await assert.rejects(tower.tool("boss_open_main", { pool: it.id, sender: "sender-1", request: "x" }), (e: Error) => !/locked/.test(e.message));
+	lockWait.ms = 2000;
+	assert.ok(world.herdr.commands("pane", "close").length > 0, "the pane closed");
+	rmSync(folder, { recursive: true, force: true });
+});

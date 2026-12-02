@@ -289,5 +289,7 @@ test("a tower's hand-off stamped fwd-from is owed to that sender, answered with 
 	assert.deepEqual(owedOf([msg("h1", TOWER, handed("main-sb")), assistant, sent], "main-ttt", NOW), [], "a send to the sender clears it");
 	const peer = { id: "main-x", name: "x main" };
 	assert.deepEqual(owedOf([msg("p1", peer, handed("main-sb", "main", "main-x"))], "main-ttt", NOW).map((o) => o.from.id), ["main-x"], "only a tower's stamp names whom the work is owed to");
+	// towerroute-F001: `role=tower` is the sender's own header text; only the broker's id says a tower identity sent it.
+	assert.deepEqual(owedOf([msg("p2", peer, handed("main-victim", "tower", "main-x"))], "main-ttt", NOW).map((o) => o.from.id), ["main-x"], "a spoofed role=tower names nobody to owe the work to");
 	assert.deepEqual(owedOf([msg("h2", TOWER, handed("main-ttt"))], "main-ttt", NOW), [], "work handed back to its own sender owes nobody");
 });

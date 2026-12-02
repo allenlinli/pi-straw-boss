@@ -39,8 +39,8 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 			if (!from.id || from.id === me || typeof m.id !== "string") continue;
 			for (const old of [m.supersedes, m.retryOf]) if (typeof old === "string") open.delete(old);
 			const text = isObject(m.content) && typeof m.content.text === "string" ? m.content.text : "", head = fieldsOf(text);
-			// Work a tower handed on for a session (`fwd-from`, which only a tower's code stamps: docs/specs/2026-12-02-tower-direct.md §4) is owed to that session, answered with a send to it; to itself, to nobody.
-			const tower = m.expectsReply !== true && (head?.role === "tower" || from.id.startsWith("sb-tower-") || from.id.startsWith("sb-head")), forFrom = tower ? head?.["fwd-from"] : undefined;
+			// Work a tower handed on for a session (`fwd-from`: docs/specs/2026-12-02-tower-direct.md §4) is owed to that session, answered with a send to it, to itself to nobody; only the broker's id says a tower sent it (towerroute-F001).
+			const tower = m.expectsReply !== true && (head?.role === "tower" || from.id.startsWith("sb-tower-") || from.id.startsWith("sb-head")), forFrom = m.expectsReply !== true && (from.id.startsWith("sb-tower-") || from.id.startsWith("sb-head")) ? head?.["fwd-from"] : undefined;
 			// A handoff (a tower's open, a successor's) expects the done report the work ends with, which the opener tracks: reminding it every turn would only ask for an early one.
 			if ((m.expectsReply !== true && head?.reply !== "expected") || head?.kind === "handoff" || forFrom === me) continue;
 			const at = [m.receiverReceivedAt, m.injectedAt, m.timestamp].find((t): t is number => typeof t === "number" && Number.isFinite(t)) ?? now;

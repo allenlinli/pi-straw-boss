@@ -425,6 +425,10 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	// ---- the integrator's `train` todo (§7.4)
 
 	/** Checks both new and imported trains. Only a new departure needs receipt forwards from this branch. */
+	function budgetOf(ctx: Ctx, app: string): boolean | string {
+		const config = readAppIntegration(appsDir(ctx), app);
+		return config.ok ? config.sizing?.budget !== undefined : config.refusal;
+	}
 	function trainRefusals(sb: unknown, ctx: Ctx, status: string, id: number, project?: string): string[] {
 		const refusals = validateTrainTodo(sb, { status, id, project });
 		if (refusals.length || !isObject(sb) || !isObject(sb.spec)) return refusals;
@@ -449,7 +453,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				if (typeof got === "string") refusals.push(got);
 				else {
 					views = got;
-					refusals.push(...receiptRefusals((sb.spec.cars as CarRow[]) ?? [], String(sb.app), got, forwardsOf(ctx.sessionManager.getBranch(), fieldsOf)));
+					refusals.push(...receiptRefusals((sb.spec.cars as CarRow[]) ?? [], String(sb.app), got, forwardsOf(ctx.sessionManager.getBranch(), fieldsOf), budgetOf(ctx,String(sb.app))));
 				}
 			}
 			if (refusals.length) return batch ? refusals.map((r) => r.replace(/^sb: /, `sb: tasks[${effect.item}]: `)) : refusals;
@@ -457,13 +461,14 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		return [];
 	}
 	/** For each car of a manifest: the slip's `coordinator` is the session a tower's forward on this branch names as its sender, and the car's `received` notice is told or escalated. */
-	function receiptRefusals(cars: readonly CarRow[], app: string, views: CarView[], forwards: ReturnType<typeof forwardsOf>): string[] {
+	function receiptRefusals(cars: readonly CarRow[], app: string, views: CarView[], forwards: ReturnType<typeof forwardsOf>, budgeted: boolean | string): string[] {
+		if (typeof budgeted === "string") return [budgeted];
 		return cars.flatMap((car) => {
 			const ticket = car.tickets[0] ?? "?", sent = forwardsFor(forwards, car.head);
 			const own = sent.length === 0 ? [`sb: car ${ticket} has no forward by the tower on this branch: a car slip reaches the integrator as the tower's forward, whose header names its sender (fwd-from)`]
 				: sent.some((f) => f.from === car.coordinator) ? [] : [coordinatorWord(ticket, car.coordinator, sent.at(-1)!.from)];
 			const block = forwardedSlip(forwards, car.head), slip = block ? parseSlip(block) : undefined;
-			const bad = receiptRisk(slip?.fields.risk, car.head, car.risk);
+			const bad = receiptRisk(slip?.fields.risk, car.head, car.risk, budgeted);
 			return [...own, ...(slip?.problems ?? []), ...(bad ? [`sb: car ${ticket}: ${bad}`] : []), ...receivedTold(views, { app, head: car.head, ticket })];
 		});
 	}
@@ -663,7 +668,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const views = await fetchViews(id.project, "which cars of the manifest ended, so the manifest is not sent");
 		if (typeof views === "string") return { block: true, reason: views };
 		try {
-			const entries = ctx.sessionManager.getBranch(), out = manifestWithSlips(input.message, rowsOfSnapshot(snapshotOfBranch(entries)).rows, entries, views);
+			const entries = ctx.sessionManager.getBranch(), out = manifestWithSlips(input.message, rowsOfSnapshot(snapshotOfBranch(entries)).rows, entries, views, app => budgetOf(ctx,app));
 			if (out && "refusal" in out) return { block: true, reason: out.refusal };
 			if (out) input.message = out.message;
 			return undefined;

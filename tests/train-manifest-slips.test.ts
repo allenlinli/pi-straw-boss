@@ -91,3 +91,9 @@ test('manifest rechecks the worker declaration after an in-progress todo is edit
  const edit = await r.update(1,'in_progress',{sb:trainTodo([rated('light')])}); assert.ok(edit.ok,String(edit.reason));
  assert.match(String((await callTower(r,pathOnly())).blocked),/copy declared and signals exactly from the forwarded slip/);
 });
+
+test('count-only train departs with a worker declaration and no risk row',async()=>{
+ const r=await integrator([car(['T-15'],SHA_A,'fix/t-15')],[declaredSlip],{views:[deliveredCar()]});
+ const start=await r.update(1,'in_progress');assert.ok(start.ok,String(start.reason));
+ const sent=await callTower(r,pathOnly());assert.equal(sent.blocked,undefined);assert.ok(sent.message.includes(declaredSlip));
+});

@@ -43,10 +43,11 @@ export function declarationRefusal(value: string, head?: string): string | undef
 	if (match[2] !== head) return `sb: risk @ ${match[2]} differs from slip head ${head}; re-declare at the new head (補申報)`;
 }
 
-export function receiptRisk(value: string | undefined, head: string, row: Risk | undefined): string | undefined {
-	if (value === undefined) return row ? 'the forwarded slip has no risk declaration; omit the risk row' : undefined;
+export function receiptRisk(value: string | undefined, head: string, row: Risk | undefined, budgeted: boolean): string | undefined {
+	if (value === undefined) return budgeted ? 'the forwarded slip needs a risk declaration for this budgeted app' : row ? 'the forwarded slip has no risk declaration; omit the risk row' : undefined;
 	const bad = declarationRefusal(value, head);
 	if (bad) return bad;
+	if (!budgeted && !row) return undefined;
 	const match = declaration.exec(value)!;
 	if (row?.declared !== match[1] || JSON.stringify(row?.signals) !== JSON.stringify(match[4]!.split('; '))) return 'copy declared and signals exactly from the forwarded slip';
 }

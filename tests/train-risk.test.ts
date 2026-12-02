@@ -38,10 +38,10 @@ test('departure copies declared tier and ordered signals from the forwarded slip
  const { receiptRisk } = await import('../src/train/risk.ts');
  const value=`heavy @ ${head} | scope: schema | signals: migration; shared API`;
  const row={declared:'heavy',tier:'heavy',signals:['migration','shared API']} as const;
- assert.equal(receiptRisk(value,head,row),undefined);
- for(const bad of [undefined,{...row,declared:'light' as const},{...row,signals:['shared API','migration']}]) assert.match(String(receiptRisk(value,head,bad)),/forwarded/);
- assert.match(String(receiptRisk(undefined,head,row)),/forwarded/);
- assert.equal(receiptRisk(undefined,head,undefined),undefined);
+ assert.equal(receiptRisk(value,head,row,true),undefined);
+ for(const bad of [undefined,{...row,declared:'light' as const},{...row,signals:['shared API','migration']}]) assert.match(String(receiptRisk(value,head,bad,true)),/forwarded/);
+ assert.match(String(receiptRisk(undefined,head,row,false)),/forwarded/);
+ assert.equal(receiptRisk(undefined,head,undefined,false),undefined);
 });
 
 test('declaration refusal distinguishes missing head, malformed head and stale declaration',async()=>{

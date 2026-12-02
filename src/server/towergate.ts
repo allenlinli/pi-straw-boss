@@ -17,7 +17,7 @@ import { readLedger, readQueue, type ServiceRecord } from "./towerstore.ts";
 import { blindNotice, routeNotice } from "./topicroute.ts";
 import { raisedWait } from "./allywait.ts";
 import { type DirectCall, directLine, directRoute, directSlip, directWait, isSlipCall, type RouteDeps, type SlipDeps, type WaitDeps } from "./towerdirect.ts";
-import { readTowerRuns } from "./towerruns.ts";
+import { type DirectKind, readTowerRuns } from "./towerruns.ts";
 
 // The quiet gate of a tower identity's intake (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): a `call_tower` milestone is recorded in the logbook (logbook.ts) and wakes no run, unless
 // it answers the tower's own request (a main a tower opened, a session this tower asked); a `shared` heads-up is recorded and wakes a run only when it overlaps an open heads-up of another session (of any workspace
@@ -242,27 +242,27 @@ export function createGate(d: GateDeps) {
 				return Promise.resolve(false);
 			}
 			const head = fieldsOf(message.content.text);
-			// A car slip, a device wait, and a route go by code (towerdirect.ts), unless `towerRuns.direct` is false; what code cannot deliver reaches a run with sb's note.
+			// A car slip, a device wait, and a route go by code (towerdirect.ts), unless `towerRuns.direct` turns its kind off; what code cannot deliver reaches a run with sb's note.
 			const call = (): DirectCall => ({ ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, message: { id: message.id, text: message.content.text }, reply: (text, wake) => reply(i, from, head ?? {}, text, wake), queue: (note, dlv) => i.queue(note, dlv), seen: () => i.seen(), log: d.log });
-			const direct = () => readTowerRuns(d.slot.stateDir).direct;
+			const direct = (kind: DirectKind) => readTowerRuns(d.slot.stateDir).direct[kind];
 			// A route call (docs/specs/2026-11-30-topic-mains.md) goes to the one main whose topic covers it (docs/specs/2026-12-02-tower-direct.md §4); else, or with the switch off, it wakes a run as a blocked one does, with sb's
 			// guidance on the same event (topicroute.ts).
 			if (head?.kind === "call_tower" && head.why === "route") {
-				const job = (i.route && direct() ? directRoute(i.route, call(), head.route ?? "") : routed(i, from, message, head.route ?? "")).finally(() => inflight.delete(key));
+				const job = (i.route && direct("route") ? directRoute(i.route, call(), head.route ?? "") : routed(i, from, message, head.route ?? "")).finally(() => inflight.delete(key));
 				inflight.set(key, { hash, job });
 				return job;
 			}
-			if (i.wait && head?.kind === "call_tower" && raisedWait(message.content.text) && direct()) {
+			if (i.wait && head?.kind === "call_tower" && raisedWait(message.content.text) && direct("wait")) {
 				const job = directWait(i.wait, call()).finally(() => inflight.delete(key));
 				inflight.set(key, { hash, job });
 				return job;
 			}
-			if (i.slip && head?.kind === "call_tower" && head.why === "shared" && !ROUTED.some((k) => head[k] !== undefined) && !isManifest(bodyOf(message.content.text)) && isSlipCall(bodyOf(message.content.text)) && direct()) {
+			if (i.slip && head?.kind === "call_tower" && head.why === "shared" && !ROUTED.some((k) => head[k] !== undefined) && !isManifest(bodyOf(message.content.text)) && isSlipCall(bodyOf(message.content.text)) && direct("slip")) {
 				const job = directSlip(i.slip, call()).finally(() => inflight.delete(key));
 				inflight.set(key, { hash, job });
 				return job;
 			}
-			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id), fork: (id) => readFork(forksDir(d.slot.stateDir), id) }, head?.["waits-cancel"] === "yes" && direct() && !waitQueued(ws, from.id, head["waits-on"]));
+			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id), fork: (id) => readFork(forksDir(d.slot.stateDir), id) }, head?.["waits-cancel"] === "yes" && direct("wait") && !waitQueued(ws, from.id, head["waits-on"]));
 			if (!sort.book) return false;
 			const job = settle(i, from, message, sort, hash).then((ok) => (sort.book === "milestone" && sort.quiet && ok && directLine(call(), "cancel", "delivered", "recorded"), ok)).finally(() => inflight.delete(key));
 			inflight.set(key, { hash, job });

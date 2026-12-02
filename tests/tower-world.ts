@@ -199,7 +199,7 @@ export class TowerWorld extends ServerWorld {
 		writeFileSync(join(this.stateDir, "config.json"), JSON.stringify(enabled === undefined ? {} : { towerRuns: { enabled, ...(max ? { max } : {}), ...(headless ? { headless } : {}) } }));
 	}
 	/** `towerRuns.direct` (docs/specs/2026-12-02-tower-direct.md): merged into the config the last `setFlag` wrote. */
-	setDirect(direct: boolean) {
+	setDirect(direct: boolean | Partial<Record<"slip" | "wait" | "route" | "train", boolean>>) {
 		mkdirSync(this.stateDir, { recursive: true });
 		let config: { towerRuns?: Record<string, unknown> } = {};
 		try { config = JSON.parse(readFileSync(join(this.stateDir, "config.json"), "utf8")); } catch {}

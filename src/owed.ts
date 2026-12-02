@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { clean, safeSession } from "./board.ts";
 import { fieldsOf, bodyOf } from "./header.ts";
+import { applyReceipt, isObject, str, type Sends } from "./owedreceipt.ts";
 import type { Kit } from "./state.ts";
 
 // Owed replies (docs/specs/2026-11-30-topic-mains.md, Owed replies): an intercom ask that reached a main, or a message whose sb header says `reply=expected` (a tower's forward or handoff, any message marked reply), is
@@ -14,19 +15,12 @@ export const OWED_MESSAGE = "straw-boss-owed";
 export const FORK_OWED_ENTRY = "straw-boss-fork";
 export interface Owed { id: string; from: { id: string; name?: string }; at: number; text: string; /** An sb message of a tower: a call_tower to that tower answers it. A native ask is never one, even from a tower: pi-intercom answers it by its id. */ tower: boolean; /** A native intercom ask (pi-intercom's `expectsReply`), which `intercom reply` answers; else an sb message marked reply=expected, which pi-intercom has no reply for. */ native: boolean; /** An earlier turn ended with it unanswered. */ waited: boolean }
 
-type Json = Record<string, unknown>;
-const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
-/** Whether `to` (a send's target as pi-intercom recorded it: a name, an id, an id prefix, or a label) names `from`. */
-const names = (to: string, from: Owed["from"]) => to === from.id || (from.name !== undefined && to.toLowerCase() === from.name.toLowerCase()) || (to.length >= 8 && from.id.startsWith(to)) || to.includes(`(${from.id.slice(0, 8)}`);
-
 /** A scan of a branch, kept between turns (F012): the open items with the place each came at, the place of the last assistant message, how many entries it read, and the id of the last one. */
-export interface OwedScan { open: Map<string, Owed & { seq: number }>; last: number; count: number; tip?: string; /** The replies handed to a fork: never owed here again, wherever on the branch their message stands. */ handed?: Set<string> }
+export interface OwedScan { open: Map<string, Owed & { seq: number }>; last: number; count: number; tip?: string; sends: Sends; /** The replies handed to a fork: never owed here again, wherever on the branch their message stands. */ handed?: Set<string> }
 const idOf = (e: unknown) => (isObject(e) && typeof e.id === "string" ? e.id : undefined);
 
 /**
- * The owed items of a branch. An item clears when, after it, the branch has: pi-intercom's record of a send or reply to its sender (`intercom_sent`: its `replyTo` only, and without one an sb message of its target, never a native ask), an `intercom` result that answered it
- * (`details.replyTo`), for a tower's item a successful `call_tower` to that tower (`details.towerId`), or a later message from its asker that supersedes or retries it; a reply to one sender never clears another's
+ * The owed items of a branch. A delivered reply (owedreceipt.ts) clears a native ask by message id or an sb request by sender; a later message can supersede or retry one. A reply to one sender never clears another's
  * (F011). Past `OWED_MS` it lapses. `prior` is the last scan of the same branch: when the branch still holds what it read, only the entries after it are read; else the whole branch is read again.
  */
 export function scanOwed(entries: readonly unknown[], me: string, now: number, prior?: OwedScan): OwedScan {
@@ -35,7 +29,7 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 	const open = same ? new Map([...prior.open].filter(([, o]) => now - o.at <= OWED_MS).map(([k, o]) => [k, { ...o }])) : new Map<string, Owed & { seq: number }>();
 	let last = same ? prior.last : -1;
 	const handed = new Set(same ? prior.handed : []);
-	const clear = (pick: (o: Owed) => boolean) => { for (const [k, o] of open) if (pick(o)) open.delete(k); };
+	const sends = new Map(same ? prior.sends : []);
 	for (let i = same ? prior.count : 0; i < entries.length; i++) {
 		const e = entries[i];
 		if (!isObject(e)) continue;
@@ -56,24 +50,11 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 			for (const r of Array.isArray(e.data.owes) ? e.data.owes : []) if (isObject(r) && typeof r.id === "string" && isObject(r.from) && typeof r.from.id === "string" && typeof r.at === "number" && now - r.at <= OWED_MS) open.set(r.id, { id: r.id, from: { id: r.from.id, ...(str(r.from.name) ? { name: str(r.from.name)! } : {}) }, at: r.at, text: clean(String(r.text ?? ""), 120), tower: r.tower === true, native: false, waited: false, seq: i });
 			continue;
 		}
-		if (e.type === "custom" && e.customType === "intercom_sent" && isObject(e.data)) {
-			const reply = isObject(e.data.message) ? str(e.data.message.replyTo) : undefined, to = str(e.data.to);
-			// A reply names the one it answers and clears that one only; a send with none answers an sb message of its target, never a native ask, which pi-intercom answers by its id (review F011).
-			if (reply !== undefined) open.delete(reply);
-			else if (to !== undefined) clear((o) => !o.native && names(to, o.from));
-			continue;
-		}
-		const m = e.type === "message" && isObject(e.message) ? e.message : undefined;
-		if (m?.role === "assistant") last = i;
-		if (m?.role === "toolResult" && m.isError !== true) {
-			// Only a call that succeeded answers (review F011): pi-intercom's refusal carries `details.error` (and may name the replyTo it refused), an undelivered send `delivered: false`.
-			const details = isObject(m.details) ? m.details : {}, reply = str(details.replyTo), tower = str(details.towerId), failed = details.error === true || details.delivered === false;
-			if (m.toolName === "intercom" && reply && !failed) open.delete(reply);
-			if (m.toolName === "call_tower" && tower) clear((o) => o.tower && o.from.id === tower);
-		}
+		if (e.type === "message" && isObject(e.message) && e.message.role === "assistant") last = i;
+		if (open.size) applyReceipt(e, open, sends, last); else sends.clear();
 	}
 	for (const id of handed) open.delete(id);
-	return { open, last, count: entries.length, ...(idOf(entries.at(-1)) ? { tip: idOf(entries.at(-1))! } : {}), ...(handed.size ? { handed } : {}) };
+	return { open, last, sends, count: entries.length, ...(idOf(entries.at(-1)) ? { tip: idOf(entries.at(-1))! } : {}), ...(handed.size ? { handed } : {}) };
 }
 /** The items of a scan, oldest first: those still within `OWED_MS`, each `waited` when an assistant message came after it. */
 export const owedList = (scan: OwedScan, now: number): Owed[] => [...scan.open.values()].filter((o) => now - o.at <= OWED_MS).map(({ seq, ...o }) => ({ ...o, waited: scan.last > seq }));
@@ -87,7 +68,7 @@ export function reminder(items: readonly Owed[], now: number): string | undefine
 	return [
 		`sb: you owe ${due.length === 1 ? "a reply" : `${due.length} replies`} to message${due.length === 1 ? "" : "s"} that asked for one:`,
 		// F011: the way that reaches the asker. pi-intercom refuses a replyTo for a message that was no ask of its own, so an sb message marked reply=expected is answered by a send to its sender.
-		...due.map((o) => `- ${clean(o.from.name ?? o.from.id, 40)} (${o.from.id.slice(0, 8)}), ${age(o)}: «${o.text}» (message ${o.id}): ${o.native ? `answer with intercom reply (replyTo: "${o.id}")` : o.tower ? "answer with call_tower" : `answer with intercom send (to: "${o.from.id}")`}`),
+		...due.map((o) => `- ${clean(o.from.name ?? o.from.id, 40)} (${o.from.id.slice(0, 8)}), ${age(o)}: «${o.text}» (message ${o.id}): ${o.native ? `answer with intercom reply (replyTo: "${o.id}")` : o.tower ? "answer with call_tower" : `answer with intercom send (to: "${o.from.id}") without replyTo; this is an sb request, not an intercom pending ask`}`),
 		"Answer each now, even to say you cannot; an ask lapses 24 h after it came.",
 	].join("\n");
 }

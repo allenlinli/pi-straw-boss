@@ -925,7 +925,7 @@ sb server 把它啟動的 pane 清單（每個 pane 附它的資料夾）留在�
 
 **轉交。** 帶 `why: route` 和 `route`（repository 或 app 的路徑）的 `call_tower` 會在標頭裡帶 `why=route route=<path>`，主智慧體和塔台執行發出的都一樣。sb server 的塔台執行會像 `blocked` 一樣立刻醒來，並先收到一則 sb 通知：寫出主題涵蓋那個路徑、仍存活的主智慧體（單向：app 的主題永遠不涵蓋整個 repository），讓它用 `tower_reply` 把工作交過去；或是寫明沒有任何主智慧體涵蓋，讓它用 `boss_open_main` 加上 `topic` 開一個。常駐塔台收到這則呼叫，但沒有通知。
 
-**欠的回覆。** sb 從主智慧體的分支讀出每一則到達它的 intercom ask，以及每一則標頭寫著 `reply=expected` 的訊息（`handoff` 除外，它的回答是開啟者會追蹤的完工報告）。一筆會一直欠著，直到主智慧體回覆那位寄件者（成功且寫明它 id 的回覆，只銷這一筆，也是回答原生 ask（塔台的也一樣）的唯一方式；sb 訊息也可以是送給寄件者的傳送；塔台的 sb 訊息則是送給那座塔台的 `call_tower`）、提問者用新訊息取代或重送它，或過了 24 小時。每一輪開頭，主智慧體會收到一則不顯示的訊息，列出先前某一輪結束時還沒回的那些，每筆都附上找得到提問者的回覆方式：ask 用 `intercom reply`，sb 訊息用 `intercom send` 送給寄件者，塔台的用 `call_tower`。每一輪結束時，sb 寫入 `<state>/owed/<session id>.json`，`board_read` 以 `owed` 顯示，塔台執行的簡報則寫成 `owes N replies`。pi-intercom 0.19.0 不會在提問者取消時通知任何擴充，所以被取消的 ask 在 24 小時後才失效。
+**欠的回覆。** sb 從主智慧體的分支讀出每一則到達它的 intercom ask，以及每一則標頭寫著 `reply=expected` 的訊息（`handoff` 除外，它的回答是開啟者會追蹤的完工報告）。每輪開始時，sb 提醒主智慧體哪些請求在先前的回合還沒回覆。`intercom pending` 列出的原生 ask 要用 `intercom reply` 回覆，指定訊息 id，只銷那一筆。sb 的請求不是 broker 的 ask：用 `intercom send` 傳給寄件者的 session id，不要帶 `replyTo`；也可以用 `call_peer` 傳給同一位寄件者。只要送達，即使對方改了名字也算已回覆。遠端來源標記的是工作從哪裡發起，不是回覆地址。塔台送來的 sb 請求則用 `call_tower` 回給那座塔台。提問者若用新訊息取代或重送，舊請求就會清除；滿 24 小時也會失效。每一輪結束時，sb 寫入 `<state>/owed/<session id>.json`，`board_read` 以 `owed` 顯示，塔台執行的簡報則寫成 `owes N replies`。pi-intercom 0.19.0 不會在提問者取消時通知任何擴充，所以被取消的 ask 在 24 小時後才失效。
 
 </details>
 

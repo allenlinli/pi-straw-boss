@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { ENDED_MS, type Entry, forAllies, joinLocal, purge, readEntries, removeEntry, STALE_MS, writeEntry } from "../src/board.ts";
+import { ENDED_MS, type Entry, forAllies, joinLocal, STALE_MS } from "../src/board.ts";
 import { readBoard } from "../src/boardread.ts";
 import { deriveBoard, scrubBoard } from "../src/boardauto.ts";
 import type { Todo } from "../src/items.ts";
@@ -151,7 +151,7 @@ test("deriveBoard scrubs the name, the task, and the items; an item that is most
 	assert.deepEqual(eight.text.items.at(-1), { t: "(1 hidden)", done: true }, "the note takes the last of the eight places");
 });
 
-test("what allies get: an auto entry is its line and the done count only, a board_set entry whole", () => {
+test("what allies get: an auto entry is its line and the done count only (a hand-written entry, which no writer makes since todo pool B2, whole)", () => {
 	const items = [{ t: "a", done: true }, { t: "b", done: false }];
 	assert.deepEqual(forAllies({ now: "n: doing x", items, src: "todo", count: { done: 1, total: 5 }, who: "n" }), { now: "n (1/5)", items: [] }, "the name and the count, no task text");
 	assert.deepEqual(forAllies({ now: "n", items: [], src: "todo", who: "n" }), { now: "n", items: [] }, "a name-only entry has no count");
@@ -168,18 +168,13 @@ let dir = "";
 beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "psb-board-auto-"))));
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-test("src and count are in the file for an auto entry, a board_set entry is src set, and a file from before src is a set entry", () => {
-	writeEntry(dir, "s1", { now: "auto", items: [] }, 1, { src: "todo", count: { done: 1, total: 3 } });
-	writeEntry(dir, "s2", { now: "manual", items: [] }, 1);
-	writeEntry(dir, "s3", { now: "manual", items: [] }, 1, { src: "set", count: { done: 1, total: 3 } });
-	writeFileSync(join(dir, "old.json"), JSON.stringify({ v: 1, session: "old", now: "before src", items: [], updated: 1 }));
-	writeFileSync(join(dir, "bad.json"), JSON.stringify({ v: 1, session: "bad", now: "x", items: [], updated: 1, src: "todo", count: { done: 9, total: 3 } }));
-	const by = Object.fromEntries(readEntries(dir).map((e) => [e.session, e]));
+test("a line's count is in its capacity file, and a count out of shape is dropped", () => {
+	const board = join(dir, "board");
+	writeLine(board, "s1", { now: "auto", items: [] }, 1, { count: { done: 1, total: 3 } });
+	writeLine(board, "bad", { now: "x", items: [] }, 1, { count: { done: 9, total: 3 } });
+	const by = Object.fromEntries(lineEntries(board, 1).map((e) => [e.session, e]));
 	assert.deepEqual([by.s1!.src, by.s1!.count], ["todo", { done: 1, total: 3 }]);
-	assert.deepEqual([by.s2!.src, by.s2!.count, by.s3!.src, by.s3!.count], ["set", undefined, "set", undefined]);
-	assert.deepEqual([by.old!.src, by.old!.count], ["set", undefined]);
 	assert.deepEqual([by.bad!.src, by.bad!.count], ["todo", undefined], "a count out of shape is dropped");
-	assert.equal(JSON.parse(readFileSync(join(dir, "s2.json"), "utf8")).src, "set");
 });
 
 // ---- A session in a world ------------------------------------------------------------------------------------------------
@@ -284,17 +279,16 @@ test("a finished todo list is written once as done (n/n) and goes 30 minutes lat
 	assert.equal(entryOf("a1")!.now, "api-main: More", "new work writes again");
 });
 
-test("a finished auto entry is hidden from a live main's row after 30 minutes and purged; an unfinished one is not", () => {
+test("a finished auto entry is hidden from a live main's row after 30 minutes and from the readers; an unfinished one is not", () => {
 	const mains = [{ session: "m", name: "main", workspaceId: "wA", workspace: "Alpha", tab: "t", state: "idle" }];
 	const entry = (count: { done: number; total: number }, updated: number): Entry => ({ v: 1, session: "m", now: "main: x", items: [], updated, src: "todo", count });
 	const T = 1_800_000_000_000;
 	assert.equal(joinLocal([entry({ done: 2, total: 2 }, T - ENDED_MS)], mains, T)[0]!.now, "main: x", "exactly 30 minutes is still shown");
 	assert.equal(joinLocal([entry({ done: 2, total: 2 }, T - ENDED_MS - 1)], mains, T)[0]!.now, undefined, "past 30 minutes the done line is not shown");
 	assert.equal(joinLocal([entry({ done: 1, total: 2 }, T - ENDED_MS - 1)], mains, T)[0]!.now, "main: x", "an unfinished list stays");
-	writeEntry(dir, "m", { now: "main: done (2/2)", items: [] }, T - ENDED_MS - 1, { src: "todo", count: { done: 2, total: 2 } });
-	writeEntry(dir, "n", { now: "main: Ship", items: [] }, T - ENDED_MS - 1, { src: "todo", count: { done: 1, total: 2 } });
-	purge(dir, new Set(["m", "n"]), T);
-	assert.deepEqual(readEntries(dir).map((e) => e.session), ["n"], "purge removes a finished auto entry of a live main, and keeps an unfinished one");
+	writeLine(join(dir, "board"), "m", { now: "main: done (2/2)", items: [] }, T - ENDED_MS - 1, { count: { done: 2, total: 2 } });
+	writeLine(join(dir, "board"), "n", { now: "main: Ship", items: [] }, T - ENDED_MS - 1, { count: { done: 1, total: 2 } });
+	assert.deepEqual(lineEntries(join(dir, "board"), T).map((e) => e.session), ["n"], "a finished line of a live main is read no more, an unfinished one is");
 });
 
 test("a live idle main's entry shows as stale after 2 hours; a working main's and a fresh one's does not", () => {

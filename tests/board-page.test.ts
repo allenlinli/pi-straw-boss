@@ -6,7 +6,7 @@ import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { until } from "./fakes.ts";
 
 // The work board on the head page (docs/specs/2026-11-09-board-view.md, Head page): the fold's counts, the rows grouped by workspace in tab order, the name link of a live main only, Ask progress (the exact prompt to the main's input, "Asked" for
-// 60 s), Clear (only on a clearable row, in the page's sheet with Cancel first, then board/clear), and every field of a row as text.
+// 60 s; Clear went with the hand-written line in todo pool B3), and every field of a row as text.
 
 sessionGlobals();
 class Dialog extends El {
@@ -28,10 +28,10 @@ const NOW = Date.parse("2026-11-09T10:00:00Z"), MIN = 60_000, HOUR = 60 * MIN;
 const row = (over: Partial<BoardViewRow> & Pick<BoardViewRow, "session">): BoardViewRow => ({ workspace: "Alpha", tab: "api", main: "billing", state: "idle", items: [], ...over });
 const ROWS: BoardViewRow[] = [
 	row({ session: "s-1", main: "billing", state: "working", now: "MP-1 export", items: [{ t: "schema", done: true }, { t: "writer", done: false }], src: "set", updated: NOW - 12 * MIN }),
-	row({ session: "s-2", tab: "ui", main: "reports", now: "was busy", items: [], updated: NOW - 3 * HOUR, stale: true, clearable: true }),
+	row({ session: "s-2", tab: "ui", main: "reports", now: "was busy", items: [], updated: NOW - 3 * HOUR, stale: true }),
 	row({ session: "s-3", tab: "ops", main: "quiet" }),
 	row({ session: "s-4", workspace: "Beta", tab: "mobile", main: "mobile", role: "train", state: "waiting", now: "waiting on review", updated: NOW - 5 * MIN }),
-	row({ session: "gone-1", workspace: "", tab: "", main: "", state: "ended", now: "left behind", items: [{ t: "a", done: true }], updated: NOW - 9 * HOUR, clearable: true }),
+	row({ session: "gone-1", workspace: "", tab: "", main: "", state: "ended", now: "left behind", items: [{ t: "a", done: true }], updated: NOW - 9 * HOUR }),
 ];
 const unit = (key: string) => ({ id: key, key, control: true, name: key, role: "main" as const, mark: "idle" as const, subs: [] });
 const net = (board: BoardViewRow[] | null = ROWS): Net => ({ bases: [{ id: "wA", label: "Alpha", mark: "idle", tower: null, tabs: [{ id: "t1", label: "api", units: [unit("s-1"), unit("s-2"), unit("s-3")] }], outposts: [], outside: [] }, { id: "wB", label: "Beta", mark: "idle", tower: null, tabs: [{ id: "t2", label: "mobile", units: [unit("s-4")] }], outposts: [], outside: [] }], ...(board ? { board } : {}) });
@@ -128,7 +128,7 @@ test("Ask progress is on live mains only; it posts the exact prompt to the main'
 	assert.equal(rowEl(b, "gone-1").querySelector(".board-ask"), null, "an ended main cannot be asked");
 	const button = () => rowEl(b, "s-1").querySelector(".board-ask") as El;
 	assert.equal(button().textContent, "Ask for a sitrep");
-	assert.equal(ASK_PROMPT, "The boss asks from the work board: how far has this work got? Reply in two or three lines (Traditional Chinese), and update your board line (board_set) if it is out of date.");
+	assert.equal(ASK_PROMPT, "The boss asks from the work board: how far has this work got? Reply in two or three lines (Traditional Chinese), and update your todos if they are out of date.");
 	button().click();
 	await until(() => button().textContent === "Asked", "the button reads Asked");
 	assert.deepEqual(posts, [["sessions/s-1/input", { text: ASK_PROMPT, as: "send" }]]);
@@ -161,98 +161,14 @@ test("a send in flight disables the button (no double tap) and a refusal says wh
 	assert.deepEqual([button().textContent, button().hasAttribute("disabled")], ["Ask for a sitrep", false]);
 });
 
-test("Clear is on clearable rows only; it asks in the page's sheet with Cancel first and focused, and posts board/clear only after the choice", async () => {
-	reset();
-	const posts: [string, Record<string, unknown>][] = [];
-	io.post = async (path, body) => (posts.push([path, body]), { ok: true, status: 200, body: { cleared: true, told: "delivered" } });
-	const real = (await import("../gui/quit.ts")).choose;
-	io.choose = real;
-	const b = box();
-	fillBoard(b as never, net());
-	assert.deepEqual(b.querySelectorAll(".board-clear").length, 2);
-	assert.equal(rowEl(b, "s-1").querySelector(".board-clear"), null, "a working main's fresh line is not clearable");
-	assert.equal(rowEl(b, "s-3").querySelector(".board-clear"), null);
-	(rowEl(b, "s-2").querySelector(".board-clear") as El).click();
-	const sheet = () => page.body.find((el) => el instanceof Dialog)[0] as Dialog;
-	await until(() => sheet() !== undefined, "the sheet opens");
-	const buttons = sheet().querySelectorAll("button");
-	assert.deepEqual(buttons.map((x) => x.textContent), [m.cancel(), "Clear"]);
-	assert.equal(page.focused, buttons[0], "Cancel has the focus");
-	assert.match(sheet().textContent, /reports/);
-	assert.match(sheet().textContent, /was busy/);
-	assert.match(sheet().textContent, /will be told/, "a live main is told, and the sheet says so");
-	buttons[0]!.click();
-	await until(() => page.body.find((el) => el instanceof Dialog).length === 0, "the sheet is gone");
-	assert.deepEqual(posts, [], "Cancel posts nothing");
-	(rowEl(b, "gone-1").querySelector(".board-clear") as El).click();
-	await until(() => sheet() !== undefined, "the sheet opens for the ended row");
-	assert.match(sheet().textContent, /session has ended/);
-	assert.doesNotMatch(sheet().textContent, /will be told/);
-	sheet().querySelectorAll("button")[1]!.click();
-	await until(() => posts.length === 1, "the post");
-	assert.deepEqual(posts, [["board/clear", { session: "gone-1" }]]);
-	await until(() => b.querySelector(".board-note")!.textContent === m.board_cleared_told(), "the note says cleared and told");
-	// A refusal is read out.
-	io.post = async () => ({ ok: false, status: 409, body: { error: "refused", reason: "Only a line whose session has ended can be cleared." } });
-	(rowEl(b, "s-2").querySelector(".board-clear") as El).click();
-	await until(() => sheet() !== undefined, "the sheet");
-	sheet().querySelectorAll("button")[1]!.click();
-	await until(() => b.querySelector(".board-note")!.textContent === "Only a line whose session has ended can be cleared.", "the refusal");
-});
-
-test("the note after a clear says whether the writer was told, was only left a queued reminder, or was not told, in both languages (BV-F005)", async () => {
-	reset();
-	assert.deepEqual([m.board_cleared_told(), m.board_cleared_queued(), m.board_cleared()], ["Cleared; it was told.", "Cleared; the reminder is queued.", "Cleared."]);
-	assert.deepEqual([m.board_cleared_told({}, zh), m.board_cleared_queued({}, zh), m.board_cleared({}, zh)], ["已清掉，已通知它", "已清掉，提醒已排隊", "已清掉"]);
-	io.choose = (async () => "clear") as typeof io.choose;
-	for (const [told, note] of [["delivered", m.board_cleared_told()], ["queued", m.board_cleared_queued()], [false, m.board_cleared()]] as const) {
-		io.post = async () => ({ ok: true, status: 200, body: { cleared: true, told } });
-		const b = box();
-		fillBoard(b as never, net());
-		(rowEl(b, "s-2").querySelector(".board-clear") as El).click();
-		await until(() => b.querySelector(".board-note")!.textContent === note, `the note for told=${String(told)}`);
-	}
-});
-
-test("Clear is disabled while its request is on its way, and a second tap does nothing; a refusal frees it again (BV-F006)", async () => {
-	reset();
-	const posts: string[] = [];
-	let release!: (a: { ok: boolean; status: number; body: Record<string, unknown> }) => void, sheets = 0;
-	io.choose = (async () => (sheets++, "clear")) as typeof io.choose;
-	io.post = (path) => (posts.push(path), new Promise((done) => (release = done)));
-	const b = box();
-	fillBoard(b as never, net());
-	const button = () => rowEl(b, "s-2").querySelector(".board-clear") as El;
-	button().click();
-	await until(() => button().hasAttribute("disabled"), "disabled while the request is on its way");
-	button().click();
-	await new Promise((done) => setImmediate(done));
-	assert.deepEqual([posts, sheets], [["board/clear"], 1], "the second tap opened no sheet and posted nothing");
-	assert.equal((rowEl(b, "gone-1").querySelector(".board-clear") as El).hasAttribute("disabled"), false, "only that row's button");
-	release({ ok: false, status: 409, body: { error: "changed", reason: "The line was written again just now, so it stays." } });
-	await until(() => b.querySelector(".board-note")!.textContent === "The line was written again just now, so it stays.", "the reason is shown");
-	assert.equal(button().hasAttribute("disabled"), false, "free again");
-	// A cancelled sheet leaves nothing disabled.
-	io.choose = async () => undefined;
-	button().click();
-	await new Promise((done) => setImmediate(done));
-	assert.equal(button().hasAttribute("disabled"), false);
-	assert.equal(posts.length, 1);
-});
-
-test("a line whose session is open but no longer a main reads 'not a main' (not 'ended') and the sheet says the writer will be told (BV-F004)", async () => {
+test("a line whose session is open but no longer a main reads 'not a main' (not 'ended'), and has no act (BV-F004; Clear went in todo pool B3)", async () => {
 	reset();
 	const b = box();
-	fillBoard(b as never, { bases: [], board: [row({ session: "member-1", workspace: "", tab: "", main: "", state: "ended", open: true, now: "was a main", updated: NOW - 40 * MIN, clearable: true })] });
+	fillBoard(b as never, { bases: [], board: [row({ session: "member-1", workspace: "", tab: "", main: "", state: "ended", open: true, now: "was a main", updated: NOW - 40 * MIN })] });
 	assert.equal(rowEl(b, "member-1").querySelector(".board-state")!.textContent, m.board_open_word());
 	assert.equal(m.board_open_word(), "not a main");
 	assert.equal(m.board_open_word({}, zh), "已不是 main");
-	let asked = "";
-	io.choose = async (text) => ((asked = text), undefined);
-	(rowEl(b, "member-1").querySelector(".board-clear") as El).click();
-	await until(() => asked !== "", "the sheet");
-	assert.match(asked, /no longer a main/);
-	assert.match(asked, /will be told/);
+	assert.equal(rowEl(b, "member-1").querySelector(".board-acts"), null, "no Ask and no Clear");
 });
 
 test("every field is text: markup in a name, a line, an item, or a workspace never becomes an element, a link, or a route", () => {
@@ -288,15 +204,14 @@ test("a redraw with the same board keeps the elements (a tap never lands on a re
 	assert.equal(rowEl(b, "s-1").querySelector(".board-items")!.hasAttribute("open"), true, "the fold the boss opened stays open");
 });
 
-test("the result of a Clear or an Ask is brought into view: the row list scrolls back to its top, where the note is (VR-F001)", async () => {
+test("the result of an Ask is brought into view: the row list scrolls back to its top, where the note is (VR-F001)", async () => {
 	reset();
-	io.choose = (async () => "clear") as typeof io.choose;
-	io.post = async () => ({ ok: true, status: 200, body: { cleared: true, told: "delivered" } });
+	io.post = async () => ({ ok: false, status: 409, body: { reason: "The session is busy." } });
 	const b = box();
 	fillBoard(b as never, net());
 	const rows = b.querySelector(".board-rows") as El & { scrollTop: number };
 	rows.scrollTop = 400; // the boss scrolled down to a row below the first two
-	(rowEl(b, "s-2").querySelector(".board-clear") as El).click();
-	await until(() => b.querySelector(".board-note")!.textContent === m.board_cleared_told(), "the note");
+	(rowEl(b, "s-4").querySelector(".board-ask") as El).click();
+	await until(() => b.querySelector(".board-note")!.textContent === "The session is busy.", "the note");
 	assert.equal(rows.scrollTop, 0, "the note at the list's top is in view");
 });

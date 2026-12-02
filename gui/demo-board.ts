@@ -4,7 +4,7 @@ import type { Todo } from "../src/items.ts";
 import type { Net, Unit } from "../src/net.ts";
 import { getLocale } from "./paraglide/runtime.js";
 
-// The demo's work board (`?board` on the head page, docs/specs/2026-11-09-board-view.md): eight rows over two workspaces on top of the demo net, one of each kind the section draws: a live main with items, a stale idle main (clearable), an ended row,
+// The demo's work board (`?board` on the head page, docs/specs/2026-11-09-board-view.md): eight rows over two workspaces on top of the demo net, one of each kind the section draws: a live main with items, a stale idle main, an ended row,
 // an ended row whose session is still open (`open`), a live main with no line, a train row, one long line, and one whose line is markup (it must show as text). Ask progress and Clear are answered here, with no server: Ask is accepted; the first Clear
 // reads "cleared, told it" and every other one "cleared, the reminder is queued". `?board` takes the head tower's `talk` state unless `?head=` says another. The rows carry the supply board's figures (below).
 
@@ -37,12 +37,12 @@ export function boardRows(now: number): BoardViewRow[] {
 	return [
 		row("bd-work", "Board Alpha", "api", "api-fix", "working", { now: said("api-fix：修正稅前進位", "api-fix: Fixing the rounding before tax"), src: "todo", count: { done: 2, total: 10 }, plan: demoPlan(now), updated: now - 3 * MIN, items: [{ t: said("找出進位的位置", "Find where the rounding happens"), done: true }, { t: said("稅前進位修正", "Fix the rounding before tax"), done: true }, { t: said("退款情境測試", "Credit-note regression test"), done: false }, { t: said("更新 changelog", "Update the changelog"), done: false }] }),
 		row("bd-long", "Board Alpha", "api", "docs-pass", "working", { now: said("正在逐頁檢查整份文件：", "Going through the whole manual page by page: ") + said("安裝、設定、疑難排解、發佈流程、每個指令的範例與輸出、各平台的差異、升級指引、已知問題與對應的暫行辦法，然後再回頭核對每個章節的連結與目錄是否一致，最後把改動整理成一份給審稿人看的摘要。", "install, setup, troubleshooting, the release flow, an example and the output for every command, the differences between platforms, upgrade notes, the known problems and their workarounds, then back to check that every section's links and the table of contents agree, and last a summary of the changes for the reviewer to read."), src: "set", updated: now - 9 * MIN }),
-		row("bd-idle", "Board Alpha", "web", "web-polish", "idle", { now: said("等圖檔改完再接著做首頁", "Waiting for the images before the home page"), src: "set", updated: now - 5 * 60 * MIN, stale: true, clearable: true }),
+		row("bd-idle", "Board Alpha", "web", "web-polish", "idle", { now: said("等圖檔改完再接著做首頁", "Waiting for the images before the home page"), src: "set", updated: now - 5 * 60 * MIN, stale: true }),
 		row("bd-bare", "Board Alpha", "web", "web-new", "idle"),
 		row("bd-markup", "Board Beta", "mobile", "mobile-spike", "working", { now: "<img src=x onerror=alert(1)> **not bold** [not a link](https://example.com)", src: "set", updated: now - 40_000 }),
 		{ ...row("bd-train", "Board Beta", "trains", "train 1109a", "working", { now: said("第二輪：unit 測試跑到一半", "Round 2: the unit tests are half way"), src: "set", updated: now - 2 * MIN }), role: "train" },
-		row("bd-ended", "", "", "old-main", "ended", { now: said("上線檢查做完了", "The launch check is done"), src: "todo", updated: now - 26 * 60 * MIN, count: { done: 5, total: 5 }, clearable: true }),
-		row("bd-open", "", "", "web-helper", "ended", { now: said("改當成員，不再是 main", "Became a member, no longer a main"), src: "set", updated: now - 7 * 60 * MIN, clearable: true, open: true }),
+		row("bd-ended", "", "", "old-main", "ended", { now: said("上線檢查做完了", "The launch check is done"), src: "todo", updated: now - 26 * 60 * MIN, count: { done: 5, total: 5 } }),
+		row("bd-open", "", "", "web-helper", "ended", { now: said("改當成員，不再是 main", "Became a member, no longer a main"), src: "set", updated: now - 7 * 60 * MIN, open: true }),
 	];
 }
 

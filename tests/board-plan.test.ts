@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { cleanPlan, forAllies, readEntries, writeEntry } from "../src/board.ts";
+import { cleanPlan, forAllies } from "../src/board.ts";
 import { PLAN } from "../src/boardplan.ts";
 import { deriveBoard } from "../src/boardauto.ts";
-import { seedBoard } from "../src/boardseed.ts";
 import { boardRows } from "../src/boardview.ts";
 import { lineEntries } from "../src/boardline.ts";
 import { writeLine } from "./lines.ts";
@@ -26,8 +25,8 @@ test("ticket bindings come only from metadata and survive both board projections
 	const expected = ["owner/re_po.x#12", "KEY-" + "7".repeat(36), undefined, undefined, undefined, undefined];
 	const dir = dirOf();
 	try {
-		writeEntry(dir, "main", derived.text, NOW, { src: "todo", plan: derived.plan! });
-		const [row] = readEntries(dir);
+		writeLine(join(dir, "board"), "main", derived.text, NOW, { plan: derived.plan! });
+		const [row] = lineEntries(join(dir, "board"), NOW);
 		for (const items of [derived.text.items, row!.items, row!.plan!.nodes]) assert.deepEqual(items.map((i) => i.ticket), expected);
 		assert.doesNotMatch(JSON.stringify(row), /never show this|do something/);
 	} finally { rmSync(dir, { recursive: true, force: true }); }
@@ -100,20 +99,16 @@ test("todosOf keeps a todo's open blockers before it caps the ids at 50: 50 done
 	assert.deepEqual(capOfTodos(list).ready, [], "a todo that waits on an open one is not ready");
 });
 
-test("the file carries the plan for an auto entry only; a board_set entry never does, and the reader cuts a hostile plan again", () => {
-	const dir = dirOf();
+test("the line carries the plan, and the reader cuts a hostile plan again", () => {
+	const dir = dirOf(), board = join(dir, "board");
 	try {
 		const d = deriveBoard({ name: "n", todos: [todo(1, "a", "in_progress"), todo(2, "b", "pending", { blockedBy: [1] })] })!;
-		writeEntry(dir, "s-auto", d.text, NOW, { src: "todo", plan: d.plan! });
-		writeEntry(dir, "s-set", { now: "by hand", items: [] }, NOW, { src: "set", plan: d.plan! });
-		const read = new Map(readEntries(dir).map((e) => [e.session, e]));
-		assert.deepEqual(read.get("s-auto")!.plan, d.plan);
-		assert.equal(read.get("s-set")!.plan, undefined);
-		assert.equal(JSON.parse(readFileSync(join(dir, "s-set.json"), "utf8")).plan, undefined);
+		writeLine(board, "s-auto", d.text, NOW, { plan: d.plan! });
+		assert.deepEqual(lineEntries(board, NOW).find((e) => e.session === "s-auto")!.plan, d.plan);
 		// A file another process wrote: too many nodes, bad fields, controls, a free-text until.
 		const nodes = Array.from({ length: 40 }, (_, i) => ({ id: i, t: `n‮${i}`, status: i === 3 ? "completed" : "pending", owner: "x".repeat(99), after: [1, 1, -2, 1.5, "3"], wait: { on: "boss", until: "<b>soon</b>" } }));
-		writeFileSync(join(dir, "s-bad.json"), JSON.stringify({ v: 1, session: "s-bad", updated: NOW, now: "x", items: [], src: "todo", plan: { nodes, graph: "star", cut: -1, extra: "x" } }));
-		const bad = readEntries(dir).find((e) => e.session === "s-bad")!.plan!;
+		writeFileSync(join(dir, "capacity", "s-bad.json"), JSON.stringify({ v: 1, session: "s-bad", updated: NOW, doing: [], ready: [], open: 0, line: { at: NOW, now: "x", items: [], plan: { nodes, graph: "star", cut: -1, extra: "x" } } }));
+		const bad = lineEntries(board, NOW).find((e) => e.session === "s-bad")!.plan!;
 		assert.equal(bad.nodes.length, PLAN.nodes - 1, "cut to the cap first, then the completed node left out");
 		assert.deepEqual(bad.nodes[0], { id: 0, t: "n0", status: "pending", owner: "x".repeat(PLAN.label), after: [1], wait: { on: "boss" } });
 		assert.deepEqual(Object.keys(bad), ["nodes"], "no unknown graph, no negative cut, no extra field");
@@ -124,24 +119,17 @@ test("the file carries the plan for an auto entry only; a board_set entry never 
 	}
 });
 
-test("old and new builds read each other: a file without a plan is a checklist row; a file with one keeps every field an older reader checks, and v stays 1", () => {
-	const dir = dirOf();
+test("a line without a plan is a checklist row; a line with one carries it to the page", () => {
+	const dir = dirOf(), board = join(dir, "board");
 	try {
-		writeFileSync(join(dir, "s-old.json"), JSON.stringify({ v: 1, session: "s-old", updated: NOW, now: "n: a", items: [{ t: "a", done: false }], src: "todo", count: { done: 0, total: 1 }, who: "n" }));
+		writeLine(board, "s-old", { now: "n: a", items: [{ t: "a", done: false }] }, NOW, { count: { done: 0, total: 1 }, who: "n" });
 		const d = deriveBoard({ name: "n", todos: [todo(1, "a", "in_progress")] })!;
-		writeEntry(dir, "s-new", d.text, NOW, { src: "todo", plan: d.plan!, ...(d.count ? { count: d.count } : {}) });
-		const raw = JSON.parse(readFileSync(join(dir, "s-new.json"), "utf8"));
-		assert.equal(raw.v, 1);
-		assert.deepEqual([typeof raw.updated, typeof raw.now, Array.isArray(raw.items), raw.session], ["number", "string", true, "s-new"], "the fields an older reader requires");
+		writeLine(board, "s-new", d.text, NOW, { plan: d.plan!, ...(d.count ? { count: d.count } : {}) });
 		const mains = [{ session: "s-old", name: "old", workspaceId: "w", workspace: "W", tab: "t", state: "working" }, { session: "s-new", name: "new", workspaceId: "w", workspace: "W", tab: "t", state: "working" }];
-		const rows = new Map(boardRows(readEntries(dir), mains, NOW).map((r) => [r.session, r]));
-		assert.equal(rows.get("s-old")!.plan, undefined, "an older main's line: the page shows its checklist");
+		const rows = new Map(boardRows(lineEntries(board, NOW), mains, NOW).map((r) => [r.session, r]));
+		assert.equal(rows.get("s-old")!.plan, undefined, "no plan: the page shows its checklist");
 		assert.deepEqual(rows.get("s-old")!.items, [{ t: "a", done: false }]);
-		assert.deepEqual(rows.get("s-new")!.plan, d.plan, "a newer main's line carries its plan to the page");
-		// An older main's own line after an upgrade: it said what the list says, but has no plan, so the auto-fill writes it again.
-		const old = readEntries(dir).find((e) => e.session === "s-old")!, derived = deriveBoard({ name: "n", todos: [todo(1, "a", "in_progress")] })!;
-		assert.deepEqual(seedBoard({ own: old, derived, key: "k", withdrawn: undefined }), {});
-		assert.deepEqual(seedBoard({ own: readEntries(dir).find((e) => e.session === "s-new")!, derived, key: "k", withdrawn: undefined }), { last: "k" });
+		assert.deepEqual(rows.get("s-new")!.plan, d.plan, "a line with a plan carries it to the page");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

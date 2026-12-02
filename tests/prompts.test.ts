@@ -459,7 +459,7 @@ test("capacity: the head routes device-silent to the workspace that works with t
 // and escalates to its tower when no dispatch follows; the towers act on sb's `under-30m`; nobody keeps a timer beyond sb's notices.
 test("capacity routing: the main answers its own notice, the standing main asks on the next one and escalates, the towers take sb's under-30m", () => {
 	const read = (f: string) => readFileSync(`${PROMPT_DIR}/${f}`, "utf8");
-	assert.ok(MAIN_CAP_HINT.includes("your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) on your board"), "the notice to the main itself (0.92.0; main.md no longer says it)");
+	assert.ok(MAIN_CAP_HINT.includes("your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) in your todos"), "the notice to the main itself (0.92.0; main.md no longer says it)");
 	assert.ok(read("standing.md").includes("a main still under at your next notice (`under-30m` too): ask it to dispatch or say why, then `call_tower` `why: blocked` naming it if no dispatch follows; no timer of your own"), "standing.md");
 	for (const file of ["tower.md", "tower-run.md"]) {
 		assert.ok(read(file).includes("`under-30m`"), `${file} names under-30m`);

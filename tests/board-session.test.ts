@@ -40,3 +40,30 @@ test("the head's page draws the work board; a tower's or a main's page has the s
 		assert.equal(other.view.querySelectorAll(".board-row").length, 0);
 	}
 });
+
+// B3 (docs/specs/2026-12-02-todo-pool.md §8): the board line lives in the main's capacity file; nothing writes the board folder, and the head page has no Clear.
+test("B3: a main's session leaves no file under board/, and a stale row has no Clear button", async () => {
+	const { setTimeout: realTimeout } = await import("node:timers"), fake = globalThis.setTimeout;
+	Object.assign(globalThis, { setTimeout: realTimeout }); // the page's fake clock is for the DOM above; a session needs real timers
+	const { World } = await import("./fakes.ts");
+	const { existsSync, readdirSync } = await import("node:fs");
+	const { join } = await import("node:path");
+	const { lineEntries } = await import("../src/boardline.ts");
+	const world = new World();
+	try {
+		const a = world.agent({ id: "a1", name: "api-main", pane: "wA:p1", tab: "wA:t1" });
+		await a.start();
+		await a.promote();
+		a.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "Ship", status: "in_progress" }], nextId: 2 } });
+		await a.fire("turn_end");
+		await a.tool("boss_rename", { name: "renamed" });
+		assert.equal(lineEntries(join(world.stateDir, "board"))[0]?.now, "renamed: Ship", "the line is in the capacity file");
+		await a.stop("quit");
+		const dir = join(world.stateDir, "board");
+		assert.ok(!existsSync(dir) || readdirSync(dir).length === 0, "no file under board/");
+	} finally { await world.stopAll(); Object.assign(globalThis, { setTimeout: fake }); }
+	const head = await mounted(HEAD_KEY, "sb-head-unit", "tower");
+	board[0] = { ...board[0]!, stale: true } as never;
+	head.draw();
+	assert.equal(head.view.querySelectorAll(".board-clear").length, 0, "no Clear");
+});

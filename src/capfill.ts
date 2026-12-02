@@ -7,12 +7,14 @@ import { type Snooze, snoozeOf, withSnooze } from "./snooze.ts";
 import type { Kit } from "./state.ts";
 import { snapshotScan } from "./todo.ts";
 import { ownsBoard } from "./trainrole.ts";
-import { NOT_MAIN } from "./boardset.ts";
 
 // A main's capacity facts (docs/specs/2026-11-24-capacity.md): its own session writes `<state dir>/capacity/<session>.json` from its todo list (read as the board's auto-fill reads it) and from the pause seam, whenever
 // either changes. The seam is `straw-boss:pause` on pi's in-process event bus, which pi-agent-basic's quota resume emits in the session that stopped; nothing of basic is imported. A pause clears on `resumed` or when
 // the session starts a new turn. The sb server joins the files with what runs (server/capwatch.ts).
 // The stale reminder's snoozes (docs/specs/2026-11-28-stale-snooze.md) live here too, set by `boss_snooze`: kept across a /reload as the pause is, a todo's gone with the todo, a passed one at the next turn.
+
+/** Refused writes of a session that is not its tab's main. */
+export const NOT_MAIN = "Only the main agent of a tab has a line on the work board; a member, a demoted main, a tower, or a subagent does not";
 
 export interface CapFill {
 	refresh(): void;

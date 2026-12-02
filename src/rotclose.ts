@@ -1,7 +1,6 @@
 import type { NormalEnd } from "./closing.ts";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { BoardFill } from "./boardfill.ts";
 import type { Control } from "./closemain.ts";
 import type { Reach } from "./reach.ts";
 import { ENTRY, type Kit } from "./state.ts";
@@ -9,8 +8,8 @@ import { moveHolds } from "./link/holds.ts";
 
 // A main that handed over closes itself (docs/specs/2026-11-26-rotation-close.md). Field, 2026-11-26: after a rotation the old skald main could not close itself (boss_wrap was then refused under auto mode, /new is
 // forbidden, no other tool closes a session) and stayed open to forward a child's result. The rotation is the consent: once the successor's own extension says it took over (its call_peer to its caller, the old main, or an intercom send to it,
-// the step successorPrompt asks for, seen as a tool result of a `send` in a local turn, not read from its words) and nothing of the old main runs (no turn, queued message, dialog, monitor, loop, watch, or subagent), sb clears its board
-// and closes it and its pane as /boss close does, under auto mode too. While something runs it looks again each minute (wrapup.ts's look); a child's result that reaches it meanwhile goes to the successor, quoted
+// the step successorPrompt asks for, seen as a tool result of a `send` in a local turn, not read from its words) and nothing of the old main runs (no turn, queued message, dialog, monitor, loop, watch, or subagent), sb closes it
+// (its board line goes with its capacity file) and its pane as /boss close does, under auto mode too. While something runs it looks again each minute (wrapup.ts's look); a child's result that reaches it meanwhile goes to the successor, quoted
 // as the child's. After 6 hours still blocked it stops waiting and tells the tower blocked, once.
 
 /** How long the old main waits for what still runs before the tower hears it cannot close. */
@@ -22,7 +21,6 @@ export interface RotDeps {
 	/** What still runs (wrapup.ts `running`): a dialog, a monitor, a loop, a watch, a subagent. */
 	running(): Promise<string[]>;
 	reach: Pick<Reach, "send" | "callTower">;
-	boardFill: Pick<BoardFill, "clear">;
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	/** A teammate's turn (link): its send is no takeover (RV6-F002). */
 	remote(): boolean;
@@ -78,7 +76,6 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 			if (h.blockedTold !== undefined) return true; // it waited 6 hours and the tower knows: no close
 			const why = [...(ctx.isIdle() ? [] : ["a turn is running"]), ...(ctx.hasPendingMessages() ? ["messages wait in its queue"] : []), ...(await d.running())];
 			if (!why.length) {
-				try { d.boardFill.clear(); } catch { /* no board to clear */ }
 				const refused = d.closeSelf(false, "handover"); // a normal end: no close-out (closing.ts)
 				if (!refused) return true;
 				why.push(refused);

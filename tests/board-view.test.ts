@@ -12,8 +12,8 @@ import { writeLine } from "./lines.ts";
 import { lineEntries } from "../src/boardline.ts";
 import { capDir } from "../src/capacity.ts";
 
-// The work board on the boss's own page (docs/specs/2026-11-09-board-view.md, Data): the rows the server builds for the net snapshot and for `/boss board`. Ended entries stay while their file exists, the flags that make a row
-// clearable come from the server's reading, a live main with no line is a row, and no ally row is ever made.
+// The work board on the boss's own page (docs/specs/2026-11-09-board-view.md, Data): the rows the server builds for the net snapshot and for `/boss board`. Ended entries stay while their file exists, the stale flag
+// come from the server's reading, a live main with no line is a row, and no ally row is ever made.
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -47,7 +47,6 @@ test("the net snapshot carries the local board: a row per live main in tab order
 	assert.deepEqual([rows[0]!.now, rows[0]!.items, rows[0]!.src, rows[0]!.updated, rows[0]!.state], ["MP-1 export", [{ t: "a", done: true }, { t: "b", done: false }], "todo", NOW - 12 * MIN, "idle"]);
 	assert.deepEqual(rows[1], { session: "main-2", workspace: "Alpha", tab: "tab wA:t2", main: "reports", state: "idle", items: [] }, "a live main with no line: name and tab only");
 	assert.equal(rows[2]!.role, "train");
-	assert.ok(!rows.some((r) => r.clearable), "nothing is clearable yet");
 });
 
 test("an ended entry stays listed while its file exists, however old: that is the point of the view (a tower's board_read hides it after 30 minutes)", async () => {
@@ -56,7 +55,7 @@ test("an ended entry stays listed while its file exists, however old: that is th
 	write(dir, "gone-2", "newer", 2 * MIN);
 	const rows = (await read(dir)).board!;
 	const gone = rows.filter((r) => r.state === "ended");
-	assert.deepEqual(gone.map((r) => [r.session, r.now, r.clearable]).sort(), [["gone-1", "old work", true], ["gone-2", "newer", true]]);
+	assert.deepEqual(gone.map((r) => [r.session, r.now]).sort(), [["gone-1", "old work"], ["gone-2", "newer"]]);
 	assert.ok(gone.every((r) => r.workspace === "" && r.main === "" && r.updated !== undefined));
 	// What towers get is unchanged.
 	assert.equal(joinLocal(lineEntries(dir), [], NOW).filter((r) => r.session === "gone-1").length, 0, "the routing join still lets an ended entry go after 30 minutes");
@@ -64,7 +63,7 @@ test("an ended entry stays listed while its file exists, however old: that is th
 	assert.ok(5 * HOUR > ENDED_MS);
 });
 
-test("stale and clearable: a live idle main whose line is over 2 hours old; never a working, waiting, or commanding one, or a fresh line", async () => {
+test("stale: a live idle main whose line is over 2 hours old; never a working, waiting, or commanding one, or a fresh line", async () => {
 	const dir = boardOf();
 	write(dir, "main-1", "idle and old", STALE_MS + MIN);
 	write(dir, "main-2", "idle and fresh", STALE_MS - MIN);
@@ -72,11 +71,11 @@ test("stale and clearable: a live idle main whose line is over 2 hours old; neve
 	write(dir, "main-b", "waiting and old", STALE_MS + MIN);
 	const rows = (await read(dir, { "train-1": "working" })).board!;
 	const by = Object.fromEntries(rows.map((r) => [r.session, r]));
-	assert.deepEqual([by["main-1"]!.stale, by["main-1"]!.clearable], [true, true]);
-	assert.deepEqual([by["main-2"]!.stale, by["main-2"]!.clearable], [undefined, undefined]);
-	assert.deepEqual([by["train-1"]!.state, by["train-1"]!.stale, by["train-1"]!.clearable], ["working", undefined, undefined]);
+	assert.deepEqual(by["main-1"]!.stale, true);
+	assert.deepEqual(by["main-2"]!.stale, undefined);
+	assert.deepEqual([by["train-1"]!.state, by["train-1"]!.stale], ["working", undefined]);
 	const asked = (await netSource({ run: async (args) => JSON.stringify({ result: args[0] === "pane" ? { panes: panes.map((p) => (p.pane_id === "wB:p1" ? { ...p, agent_status: "blocked" } : p)) } : { workspaces } }), sessions: async () => sessions(), sessionDir: "/s", board: boardSeam({ dir, now: () => NOW }) }).read()).board!;
-	assert.deepEqual([asked.find((r) => r.session === "main-b")!.state, asked.find((r) => r.session === "main-b")!.clearable], ["waiting", undefined], "a main that waits on a question is not idle");
+	assert.deepEqual([asked.find((r) => r.session === "main-b")!.state, asked.find((r) => r.session === "main-b")!.stale], ["waiting", undefined], "a main that waits on a question is not idle");
 });
 
 test("the page's board takes a main's kind from its unit: a standing main's old line is not stale", () => {
@@ -89,7 +88,7 @@ test("the page's board takes a main's kind from its unit: a standing main's old 
 test("an idle main that commands work (a subagent of it runs) is never stale, however old its line", () => {
 	const mains = [{ session: "m1", name: "billing", workspaceId: "wA", workspace: "Alpha", tab: "api", state: "commanding", commanding: true }, { session: "m2", name: "reports", workspaceId: "wA", workspace: "Alpha", tab: "ui", state: "idle" }];
 	const entries = ["m1", "m2"].map((id) => ({ v: 1 as const, session: id, now: "old", items: [], updated: NOW - 5 * HOUR, src: "set" as const }));
-	assert.deepEqual(boardRows(entries, mains, NOW).map((r) => [r.session, r.state, r.stale, r.clearable]), [["m1", "commanding", undefined, undefined], ["m2", "idle", true, true]]);
+	assert.deepEqual(boardRows(entries, mains, NOW).map((r) => [r.session, r.state, r.stale]), [["m1", "commanding", undefined], ["m2", "idle", true]]);
 });
 
 test("the snapshot does not change with the clock: a row carries when the line was written, not how long ago, so the page is sent only when the board moved", async () => {
@@ -140,14 +139,14 @@ test("a box this computer operates is another computer's board: its mains add no
 	assert.equal(seam.rows({ bases: [base("remote", box)] as never }), undefined, "a box's mains alone leave no board");
 });
 
-test("a line whose session is still open but is no longer a main is an ended row that says it is open (it is told on Clear); a session that is not live at all is not", async () => {
+test("a line whose session is still open but is no longer a main is an ended row that says it is open; a session that is not live at all is not", async () => {
 	const dir = boardOf();
 	write(dir, "member-1", "was a main once", 40 * MIN);
 	write(dir, "gone-1", "closed", 40 * MIN);
 	const rows = (await read(dir)).board!;
 	const by = Object.fromEntries(rows.filter((r) => r.state === "ended").map((r) => [r.session, r]));
-	assert.deepEqual([by["member-1"]!.open, by["member-1"]!.clearable], [true, true]);
-	assert.deepEqual([by["gone-1"]!.open, by["gone-1"]!.clearable], [undefined, true]);
+	assert.deepEqual(by["member-1"]!.open, true);
+	assert.deepEqual(by["gone-1"]!.open, undefined);
 });
 
 test("a session the broker lists but Herdr's reading has no pane for is open too: its ended row says so, as `/boss board` does (BV2-F002)", async () => {

@@ -18,7 +18,7 @@ type Keyed = { key: string; subs: Keyed[] };
 
 /**
  * One row. `updated` (epoch ms) is when the line was written, not how long ago: the snapshot carries it so a page is sent only when the board moved, and the page counts the age itself. `stale`: a live main that is idle, whose line is over 2 hours old
- * (as `board_read`); `clearable`: the row is `ended` or `stale`, which is all the Clear button needs (and the server decides again at the click, from its own reading); `open`: see below. A live main with no line is a row with its name and tab only.
+ * (as `board_read`); `open`: see below. A live main with no line is a row with its name and tab only.
  */
 export interface BoardViewRow {
 	steers?: LiveMain["steers"];
@@ -38,7 +38,6 @@ export interface BoardViewRow {
 	count?: Count;
 	updated?: number;
 	stale?: true;
-	clearable?: true;
 	/** An ended row whose session is still open: it is not a main now (a takeover made it a member, or Herdr missed its pane for a reading). Clear tells it (B5: unless the agent is closed). */
 	open?: true;
 	/** Capacity (docs/specs/2026-11-24-capacity.md): the main's points in use and ready todos, and its pause (`quota · resumes 16:02`), from the sb server's device row; `stale` is then the server's mark. */
@@ -82,7 +81,7 @@ export function boardRows(entries: Entry[], mains: LiveMain[], now: number, open
 		const updated = r.now === undefined ? undefined : written.get(r.session), plan = r.now === undefined ? undefined : plans.get(r.session), { stale, ...cap } = rowCap(dev, r.session, now), mr = dev?.mains.find((x) => x.session === r.session), until = mr?.paused?.until, units = unitsOf(mr?.units);
 		return {
 			session: r.session, ...(steers.has(r.session) && { steers: steers.get(r.session) }), workspace: r.workspace, tab: r.tab, main: r.main || r.who || "", ...(r.role ? { role: r.role } : {}), state: r.state, ...(r.now !== undefined ? { now: r.now } : {}), items: r.items, ...(plan ? { plan } : {}),
-			...(r.src ? { src: r.src } : {}), ...(r.count ? { count: r.count } : {}), ...(updated !== undefined ? { updated } : {}), ...((stale ?? r.stale) ? { stale: true as const } : {}), ...(r.state === "ended" || r.stale ? { clearable: true as const } : {}), ...(r.state === "ended" && open.has(r.session) ? { open: true as const } : {}), ...cap, ...(until !== undefined ? { pausedUntil: until } : {}), ...(units ? { units } : {}),
+			...(r.src ? { src: r.src } : {}), ...(r.count ? { count: r.count } : {}), ...(updated !== undefined ? { updated } : {}), ...((stale ?? r.stale) ? { stale: true as const } : {}), ...(r.state === "ended" && open.has(r.session) ? { open: true as const } : {}), ...cap, ...(until !== undefined ? { pausedUntil: until } : {}), ...(units ? { units } : {}),
 		};
 	});
 }

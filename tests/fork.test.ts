@@ -6,7 +6,7 @@ import { afterEach, test } from "node:test";
 import { type Agent, bare, World } from "./fakes.ts";
 import { attachLedger, type Ledger, type Task } from "./ledger-fake.ts";
 import { repos } from "./topic-fixture.ts";
-import { readEntries } from "../src/board.ts";
+import { lineEntries } from "../src/boardline.ts";
 import { owedOf } from "../src/owed.ts";
 import { sortCall } from "../src/server/towergate.ts";
 import { readTopic, topicsDir } from "../src/topic.ts";
@@ -27,7 +27,7 @@ const branch = (a: Agent) => [...a.entries.map((e) => ({ type: "custom", customT
 const TOPIC = { name: "boss fork", scope: "the fork code and its tests" };
 const REGISTRY = Symbol.for("pi-subagents/runtime");
 /** The items of a session's board line, written at its turn's end. */
-const board = async (a: Agent) => (await a.fire("turn_end"), readEntries(join(world.stateDir, "board")).find((e) => e.session === a.id)?.items?.map((i) => i.t));
+const board = async (a: Agent) => (await a.fire("turn_end"), lineEntries(join(world.stateDir, "board")).find((e) => e.session === a.id)?.items?.map((i) => i.t));
 
 /**
  * A world with its tower and a main whose list is pi-todo-ledger's, in a checkout of pi-straw-boss; a pi the tower opens joins under the id it was started with (`--session-id`), with a ledger of its own.

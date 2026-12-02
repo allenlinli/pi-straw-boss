@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import type { ExtensionContext, SessionStartEvent } from "@earendil-works/pi-coding-agent";
-import { removeEntry } from "./board.ts";
 import type { Briefing } from "./briefing.ts";
 import type { Control } from "./closemain.ts";
 import type { Digest } from "./digest.ts";
@@ -408,8 +407,6 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		// the standing pane it sits in is the server's, and a quit of it leaves the pane as it found it (RV7-F002).
 		if (runMode.mode !== "normal") return;
 		// This session's board entry goes with the session on quit, new, resume, and fork (its id is done in this process); a reload keeps it.
-		if (event.reason !== "reload" && s.boardId) removeEntry(join(guiDir, "board"), s.boardId);
-		s.boardId = undefined;
 		if (s.closing && !s.closing.keepRole && s.saved.successor?.main) try { handOnClaims(guiDir, (ctx as { sessionManager?: { getSessionId?(): string } } | undefined)?.sessionManager?.getSessionId?.() || me(), s.saved.successor.main, cfg.now()); } catch { /* the lineage head still names the successor until the record goes */ } // pool claims follow a handover (pool/lineage.ts)
 		if (s.closing && !s.closing.keepRole) roles.forget(); // closed on purpose: a Herdr restore does not bring it back (roles.ts)
 		// Ended without a close: how is kept on the record, so a tower's revive tells a quit from a death (dead.ts). A crash or a pane Herdr closed runs none of this, and leaves no mark.

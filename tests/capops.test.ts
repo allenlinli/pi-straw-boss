@@ -83,7 +83,7 @@ test("an under or stale event also goes to its main's own session, once when tha
 	assert.equal(await tellCap({ kind: "under", key: "s-a", text: "u", subject: "s-a", workspace: "w1", standing: "s-st", main: "s-a" }, o, 1), true);
 	// The main's own copy carries the rule for the moment (docs/specs/2026-11-26-just-in-time-prompts.md), which main.md no longer holds.
 	assert.deepEqual(told, [["s-st", "u"], ["s-a", `u${MAIN_CAP_HINT}`]]);
-	assert.match(MAIN_CAP_HINT, /claim from the pool, dispatch your ready work, or say why not \(blocked, shared files, the boss\) on your board/);
+	assert.match(MAIN_CAP_HINT, /claim from the pool, dispatch your ready work, or say why not \(blocked, shared files, the boss\) in your todos/);
 	assert.equal(await tellCap({ kind: "under", key: "s-st", text: "v", subject: "s-st", workspace: "w0", standing: "s-st", main: "s-st" }, o, 2), true);
 	assert.deepEqual(told.slice(2), [["s-st", `v${MAIN_CAP_HINT}`]], "the standing main is told once, as the main whose work it is");
 	assert.equal(await tellCap({ kind: "stale", key: "gone", text: "w", subject: "gone", workspace: "w2", main: "gone" }, o, 3), false, "the main alone did not take it");

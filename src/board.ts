@@ -1,20 +1,16 @@
-import { BOARD, clean, cleanText, fold } from "./boardtext.ts";
+import { BOARD, clean, fold } from "./boardtext.ts";
 export { BOARD, clean, cleanText } from "./boardtext.ts";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { ticketField } from "./boardticket.ts";
 import { isGraph, type MainKind } from "./duty.ts";
 import { PLAN, type Plan, type PlanNode } from "./boardplan.ts";
 
-// The work board (docs/specs/2026-10-25-straw-link.md, Work board): each main writes one small entry about its own work, and towers read them all.
-// This file holds the entry rules, the files under `<state dir>/board/`, and the reader's join with the live net. It knows nothing of Straw Link: the
-// holder sends the entries to allies (link/holder.ts) and the tower's tool reads them (tools.ts).
+// The work board (docs/specs/2026-10-25-straw-link.md, Work board): each main's line about its own work, and towers read them all. Since phase B of the work pool (docs/specs/2026-12-02-todo-pool.md §8) a main's own
+// session derives its line from its todo list and name and keeps it in its capacity file (capfill.ts, boardline.ts); the folder `<state dir>/board/` is no longer read or written. This file holds the entry's shape, the text and plan
+// checks, and the reader's join with the live net. It knows nothing of Straw Link: the holder sends the entries to allies (link/holder.ts) and the tower's tool reads them (tools.ts).
 
 /** An entry whose session is gone shows as `ended` for this long after its last update, then not at all. */
 export const ENDED_MS = 30 * 60_000;
-/** The file of a session that is not live is deleted once its last update is older than this. */
-export const DEAD_MS = 24 * 3600_000;
 /** A live main that is idle now, and whose entry was last updated this long ago, shows the entry as `stale`: the text is probably not what it works on now. A main that commands work (a subagent of it runs) is never stale. */
 export const STALE_MS = 2 * 3600_000;
 
@@ -22,7 +18,7 @@ export interface BoardItem { t: string; done: boolean; ticket?: string }
 export const withoutTickets = (items: readonly BoardItem[]) => items.map(({ t, done }) => ({ t, done }));
 /** What a main writes. */
 export interface BoardText { now: string; items: BoardItem[] }
-/** Who wrote an entry: the main's `board_set`, or the auto-fill from its todo list (boardfill.ts). Local only: it is in the file, and never on the wire to allies. */
+/** Who wrote an entry: the derivation from the main's todo list (`todo`, every line since board_set went in todo pool B2), or a hand-written line (`set`, which no writer makes any more). Local only, never on the wire to allies. */
 export type Src = "todo" | "set";
 /** The todo list's tasks done and in all, kept with an auto entry. */
 export interface Count { done: number; total: number }
@@ -44,20 +40,6 @@ export function checkText(what: string, text: unknown, max: number): string {
 	if (length > max) throw new Error(`${what} has ${length} characters; at most ${max} fit`);
 	return folded;
 }
-/** The write rules: `now` 1 to 120 characters, 0 to 8 items of 1 to 80. Nothing is cut silently. */
-export function checkEntry(input: { now: unknown; items?: unknown }): BoardText {
-	const now = checkText("now", input.now, BOARD.now);
-	const raw = input.items ?? [];
-	if (!Array.isArray(raw)) throw new Error("items has to be a list");
-	if (raw.length > BOARD.items) throw new Error(`items has ${raw.length} entries; at most ${BOARD.items} fit`);
-	const items = raw.map((item, i) => {
-		const x = (typeof item === "object" && item !== null ? item : {}) as { t?: unknown; done?: unknown; ticket?: unknown };
-		if (typeof x.done !== "boolean") throw new Error(`item ${i + 1}: done has to be true or false`);
-		return { t: checkText(`item ${i + 1}`, x.t, BOARD.item), done: x.done, ...ticketField(x.ticket) };
-	});
-	return { now, items };
-}
-
 const id = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0, AGENT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 /** The reader's check of a plan: known fields only, the caps again by cutting, a node without an id, a subject, or a status left out, `until` only as a date; nothing for anything but a plan with a node. A file without one (an older main's) has none. */
 export function cleanPlan(raw: unknown): Plan | undefined {
@@ -73,69 +55,9 @@ export function cleanPlan(raw: unknown): Plan | undefined {
 }
 
 export const safeSession = (session: string) => SAFE_SESSION.test(session);
-const fileOf = (dir: string, session: string) => join(dir, `${session}.json`);
-
-/** Writes the whole entry of `session`, atomically (a temporary file renamed over it), in a folder only this user can open. A `board_set` entry is `src: "set"`, the default. */
-export function writeEntry(dir: string, session: string, text: BoardText, now: number, meta: { src?: Src; count?: Count; who?: string; plan?: Plan } = {}): Entry {
-	if (!safeSession(session)) throw new Error("This session has no id a board file can be named for");
-	const src = meta.src ?? "set", entry: Entry = { v: 1, session, now: text.now, items: text.items, updated: now, src, ...(src === "todo" && meta.count ? { count: meta.count } : {}), ...(src === "todo" && meta.who ? { who: meta.who } : {}), ...(src === "todo" && meta.plan ? { plan: meta.plan } : {}) };
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	try { chmodSync(dir, 0o700); } catch { /* a file system without modes */ }
-	const file = fileOf(dir, session), temp = `${file}.${process.pid}.tmp`;
-	try {
-		writeFileSync(temp, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
-		renameSync(temp, file);
-	} catch (error) {
-		rmSync(temp, { force: true });
-		throw error;
-	}
-	return entry;
-}
-/** Deletes the entry of `session`; there is no way to name another file. */
-export function removeEntry(dir: string, session: string): void {
-	if (safeSession(session)) rmSync(fileOf(dir, session), { force: true });
-}
-
-/** Every entry in the folder that passes the structure check, cut again by the reader's rules. A file that fails the check is ignored. */
-export function readEntries(dir: string): Entry[] {
-	let names: string[] = [];
-	try {
-		names = readdirSync(dir).filter((n) => n.endsWith(".json"));
-	} catch { /* no board yet */ }
-	return names.flatMap((name) => readOne(dir, name));
-}
-function readOne(dir: string, name: string): Entry[] {
-	try {
-		const raw = JSON.parse(readFileSync(join(dir, name), "utf8")) as Record<string, unknown>;
-		const session = name.slice(0, -".json".length);
-		// The file is named for its session, and says so: a file that disagrees is somebody's copy, not this session's entry.
-		if (raw?.v !== 1 || raw.session !== session || !safeSession(session) || typeof raw.updated !== "number" || !Number.isFinite(raw.updated) || typeof raw.now !== "string" || !Array.isArray(raw.items)) return [];
-		if (!raw.items.every((i) => typeof i === "object" && i !== null && typeof (i as BoardItem).t === "string" && typeof (i as BoardItem).done === "boolean")) return [];
-		const c = raw.count as Partial<Count> | undefined, src: Src = raw.src === "todo" ? "todo" : "set"; // a file without `src` is a board_set entry
-		const count = src === "todo" && Number.isSafeInteger(c?.done) && Number.isSafeInteger(c?.total) && c!.done! >= 0 && c!.done! <= c!.total! && c!.total! <= 200 ? { done: c!.done!, total: c!.total! } : undefined;
-		const who = src === "todo" ? clean(raw.who, BOARD.label) : "", plan = src === "todo" ? cleanPlan(raw.plan) : undefined;
-		return [{ v: 1, session, updated: raw.updated, src, ...(count ? { count } : {}), ...(who ? { who } : {}), ...(plan ? { plan } : {}), ...cleanText(raw) }];
-	} catch {
-		return [];
-	}
-}
 
 /** An auto entry whose todo list is all done (`<name>: done (n/n)`): it is said once, and goes 30 minutes after it was written. */
 export const finished = (e: { src: Src; count?: Count | undefined }): boolean => e.src === "todo" && e.count !== undefined && e.count.total > 0 && e.count.done === e.count.total;
-
-/** Deletes the files of sessions that are not live and whose last update is more than 24 hours old, and a finished auto entry older than 30 minutes, live or not: the one write to another session's file, and it only removes what has run out. */
-export function purge(dir: string, live: ReadonlySet<string>, now: number): void {
-	const due = (e: Entry) => (!live.has(e.session) && now - e.updated > DEAD_MS) || (finished(e) && now - e.updated > ENDED_MS);
-	// The owner may write its entry again between the listing and the removal: the file is read once more right before it goes.
-	for (const entry of readEntries(dir)) if (due(entry) && readOne(dir, `${entry.session}.json`).every(due)) removeEntry(dir, entry.session);
-	// A file the structure check refuses is no entry; one that stays untouched for a day goes too.
-	try {
-		const known = new Set(readEntries(dir).map((e) => `${e.session}.json`));
-		for (const name of readdirSync(dir)) if (name.endsWith(".json") && !known.has(name) && now - statSync(join(dir, name)).mtimeMs > DEAD_MS) rmSync(join(dir, name), { force: true });
-		// A temporary file a failed write or a killed process left behind.
-		for (const name of readdirSync(dir)) if (name.endsWith(".tmp") && now - statSync(join(dir, name)).mtimeMs > DEAD_MS) rmSync(join(dir, name), { force: true });
-	} catch { /* nothing to tidy */ }
-}
 
 /**
  * What allies' towers get of an entry (spec, Work board, Sharing; boss decision 2026-10-28): a `board_set` entry whole; an auto entry only the main's name and the done count

@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newestOf } from "../src/branchscan.ts";
-import { BOARD_ENTRY, withdrawnKey, withdrawnScan } from "../src/boardseed.ts";
 import { snapshotOfBranch, snapshotScan } from "../src/todo.ts";
 
 // The incremental reading of a session branch (src/branchscan.ts): the work board's refresh runs at every tool call, so the reader's own walk of the branch must cover only what was appended since the last
 // read (pi's `getBranch()` still builds the whole branch at each call), and give what the full walk gives whatever happened to the branch in between.
 
-const cleared = (key: unknown) => ({ type: "custom", customType: BOARD_ENTRY, data: { cleared: key } });
 const message = (n: number) => ({ type: "message", message: { role: "assistant", n } });
 const state = (tasks: unknown) => ({ type: "custom", customType: "rpiv-todo-state", data: { tasks, nextId: 9 } });
 const result = (tasks: unknown) => ({ type: "message", message: { role: "toolResult", toolName: "todo", details: { tasks, nextId: 9 } } });
@@ -43,29 +41,6 @@ test("newestOf walks again when the branch is not the one it read: another branc
 	assert.equal(scan([]), undefined);
 	assert.equal(scan([{}, {}]), undefined, "nothing of an earlier branch is remembered");
 	assert.equal(scan(a), "a");
-});
-
-test("withdrawnScan gives what withdrawnKey gives as a branch grows, with a later cleared entry and a switch of branch", () => {
-	const scan = withdrawnScan();
-	const branch: unknown[] = [];
-	const same = (why: string) => assert.equal(scan([...branch]), withdrawnKey(branch), why);
-	same("empty");
-	for (let i = 0; i < 50; i++) branch.push(message(i));
-	same("no cleared entry");
-	branch.push(cleared("k1"));
-	same("the first cleared entry");
-	assert.equal(scan([...branch]), "k1");
-	for (let i = 0; i < 20; i++) branch.push(message(i));
-	same("messages after it");
-	branch.push(cleared(3));
-	same("a cleared entry that is no key is not one");
-	branch.push(cleared("k2"), message(0));
-	same("a later cleared entry");
-	assert.equal(scan([...branch]), "k2");
-	branch.splice(60);
-	same("the leaf moved back before the second one");
-	branch.splice(10);
-	same("and before the first");
 });
 
 test("snapshotScan gives what snapshotOfBranch gives on every prefix of a branch, and after a switch of branch", () => {

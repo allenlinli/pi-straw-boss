@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { deriveBoard } from "../src/boardauto.ts";
-import { writeEntry } from "../src/board.ts";
+import { writeLine } from "./lines.ts";
 import { workspaces } from "../src/herdr.ts";
 import { gatherMains } from "../src/server/towerbrief.ts";
 import { LinkHolder } from "../src/link/holder.ts";
@@ -88,7 +88,7 @@ function poisonedNet(a: Rig): void {
 	a.net.sessions.push({ id: "main-1", name: NAME, herdrLocation: { status: "current", workspace: { id: "w-a", label: WS }, tab: { id: "w-a:t1", label: TAB }, paneId: "m0" } });
 	// The entry the main's todo list makes (the real derivation): its tasks must never reach an ally, and its name only scrubbed.
 	const derived = deriveBoard({ name: NAME, todos: [{ id: 1, subject: TODO, status: "in_progress" }, { id: 2, subject: `${TODO} 2`, status: "pending" }], root: a.project })!;
-	writeEntry(a.boardDir, "main-1", derived.text, Date.now(), { src: "todo", ...(derived.count ? { count: derived.count } : {}), ...(derived.who ? { who: derived.who } : {}) });
+	writeLine(a.boardDir, "main-1", derived.text, Date.now(), { src: "todo", ...(derived.count ? { count: derived.count } : {}), ...(derived.who ? { who: derived.who } : {}) });
 }
 
 /** The paths of the holder: what computer B holds of computer A after A has sent its board and its presence, and what B's tower and B's confirm list hold of A's messages. */
@@ -210,7 +210,7 @@ async function allyRunPaths(): Promise<Path[]> {
 	];
 	const derived = deriveBoard({ name: NAME, todos: [{ id: 1, subject: TODO, status: "in_progress" }], root: proj })!;
 	mkdirSync(join(world.stateDir, "board"), { recursive: true });
-	writeEntry(join(world.stateDir, "board"), "main-1", derived.text, Date.now(), { src: "todo", ...(derived.count ? { count: derived.count } : {}), ...(derived.who ? { who: derived.who } : {}) });
+	writeLine(join(world.stateDir, "board"), "main-1", derived.text, Date.now(), { src: "todo", ...(derived.count ? { count: derived.count } : {}), ...(derived.who ? { who: derived.who } : {}) });
 	const allyToken = world.expose!.runs.mint("wA", { kind: "ally", device: "d1", level: "reply", team: "team-1" });
 	// A local run's token comes from a claimed run; the ally's token is minted, and a local one is minted the same way.
 	const localToken = world.expose!.runs.mint("wA", { kind: "local" });

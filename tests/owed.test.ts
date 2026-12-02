@@ -57,6 +57,42 @@ test("a reply clears it (pi-intercom's record by replyTo, an sb message by a sen
 	assert.deepEqual(owedOf([incoming("m5", TOWER, handoff), assistant()], "main-1", NOW), [], "a handoff's answer is the done report its opener tracks, not a reply owed each turn");
 });
 
+// The asker changed its display name after the ask. pi-intercom writes just the new name in intercom_sent,
+// even though the tool addressed the session by id. A second peer shares the first eight characters of its id.
+const asker = { id: "01a234ba-8807-7167-9bb5-b3d6d8f61b83", name: "old name" };
+const other = { id: "01a234ba-505f-768a-a53c-4736e5fac605", name: "new name" };
+const sbAsk = (from: typeof asker, origin?: string) => incoming(`sb-${from.id}`, from, stamp({ from: { ...from, role: "main" }, kind: "call_peer", scope: "main", to: [], reply: true, origin }, "ready?"));
+const sendCall = (id: string, to: string) => ({ type: "toolCall", name: "intercom", id, arguments: { action: "send", to, message: "done" } });
+const sendTurn = (...calls: ReturnType<typeof sendCall>[]) => ({ type: "message", message: { role: "assistant", content: calls } });
+const remaining = (entries: object[]) => owedOf(entries, "main-1", NOW).map((o) => o.id);
+
+test("a delivered call_peer clears only its resolved sender, even after a rename and with remote provenance", () => {
+	for (const origin of [undefined, `remote:${"a".repeat(26)}`]) {
+		const asks = [sbAsk(asker, origin), sbAsk(other), incoming("native", asker, "ready?", { expectsReply: true })];
+		const peer = (id: string, status: string) => result("call_peer", { id, name: other.name, to: "sender", status });
+		assert.deepEqual(remaining([...asks, peer(asker.id, "failed")]), asks.map((a) => a.details.message.id));
+		assert.deepEqual(remaining([...asks, peer(asker.id, "sent")]), [`sb-${other.id}`, "native"]);
+		const note = sent(other.name);
+		const outbox = [{ ...note, data: { ...note.data, extension: { id: "pi-straw-boss", requestId: "out" }, messageId: "out" } }, { type: "custom", customType: "intercom_outbox_result", data: { status: "sent", to: asker.id, messageId: "out" } }];
+		assert.deepEqual(remaining([...asks, ...outbox, peer(asker.id, "sent")]), [`sb-${other.id}`, "native"], "the display-name receipt does not also clear the wrong peer");
+	}
+});
+
+test("intercom send matches the delivered tool call's full or short id, not the new display name", () => {
+	const asks = [sbAsk(asker), sbAsk(other)];
+	for (const to of [asker.id, asker.id.slice(0, 13)]) {
+		const turn = sendTurn(sendCall("c", to), sendCall("other-call", other.id));
+		const note = sent(other.name), label = { ...note, data: { ...note.data, messageId: "out" } };
+		const receipt = (d: object) => result("intercom", { recipientLabel: other.name, messageId: "out", ...d });
+		const before = [...asks, turn].map((e, i) => ({ ...e, id: `e${i}` }));
+		assert.deepEqual(remaining([...before, receipt({ error: true, delivered: false })]), asks.map((a) => a.details.message.id));
+		const all = [...before, label, receipt({ delivered: true })];
+		assert.deepEqual(remaining(all), [`sb-${other.id}`]);
+		assert.deepEqual(owedList(scanOwed(all, "main-1", NOW, scanOwed(before, "main-1", NOW)), NOW).map((o) => o.id), [`sb-${other.id}`]);
+	}
+	assert.deepEqual(remaining([...asks, sent(`renamed (${asker.id.slice(0, 13)})`)]), [`sb-${other.id}`], "use the whole disambiguating prefix in a broker label");
+});
+
 /** One turn of a main: the messages its `before_agent_start` handlers return, then the turn's end. */
 const turn = async (a: Agent) => {
 	const out = (await a.fireAll("before_agent_start", { prompt: "go", systemPromptOptions: { sections: {} } })) as { message?: { customType: string; content: string; display?: boolean } }[];

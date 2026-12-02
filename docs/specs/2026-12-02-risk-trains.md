@@ -81,3 +81,7 @@ moldplan-center sets FE2 and framework to 24, v3 and insight to 6, and `maxTrain
   - `handoff` takes `risk`.
   - A new `declare` action re-declares, through the same confirm-then-post flow as `handoff`.
   - `pickup` shows the latest declaration.
+
+## Change log
+
+2026-12-02: A budgeted app defaults to a ceiling of 32. After applying per-app overrides, refuse `minCars > maxCars` and report both values. A count-only app ignores the floor and may keep a ceiling below four.

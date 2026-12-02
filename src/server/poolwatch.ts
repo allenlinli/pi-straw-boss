@@ -107,6 +107,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			}
 			purgeItems(d.stateDir, now);
 			const capsBy = new Map(caps.map((c) => [c.session, c])), held = Boolean(heldHere(d.stateDir, now)), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, held));
+			const offered = new Set<string>();
 			for (const { key } of readPools(d.stateDir)) {
 				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
 				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).
@@ -116,7 +117,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					if (told) updateItem(d.stateDir, key, it.id, undefined, (x) => (x.held ? { ...x, held: { ...x.held, told: now } } : undefined));
 				}
 				const items = readItems(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session));
-				for (const { item, main } of pickOffer(open, mains, now, sent)) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) sent[offerKey(item.id, main.session)] = now;
+				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items)) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item.id, main.session)] = now, offered.add(main.session)); // one offer per main per look, over every pool
 				// No idle claimant took it in 15 minutes: one notice to the project's tower, once per 2 hours.
 				for (const it of open) {
 					const since = Math.max(it.posted.at, it.due ?? 0), mark = `waits:${it.id}`, near = facts.find((f) => f.role === "main" && covers(f.session, it));

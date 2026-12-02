@@ -89,12 +89,12 @@ export const offerKey = (item: string, session: string) => `${item}:${session}`;
  * The offers of one look: for each claimable item, oldest first (a directed item to its main first), one idle main that may claim it, the topic-covering one longest idle first; one offer per main per look,
  * and none to a main offered that item within 30 minutes (`sent`, by `offerKey`).
  */
-export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>): { item: Item; main: PoolMain }[] {
+export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>, pool: readonly Item[] = items): { item: Item; main: PoolMain }[] {
 	const out: { item: Item; main: PoolMain }[] = [], taken = new Set<string>();
 	const idle = mains.filter(idleFor).sort((a, b) => (a.idleSince ?? now) - (b.idleSince ?? now));
 	const order = [...items].sort((a, b) => Number(Boolean(b.for && now < b.for.until)) - Number(Boolean(a.for && now < a.for.until)) || a.posted.at - b.posted.at);
 	for (const it of order) {
-		const m = idle.find((x) => !taken.has(x.session) && claimable(it, items, now, x.session) && !mayClaim(x, it) && now - (sent[offerKey(it.id, x.session)] ?? -Infinity) >= OFFER_EVERY_MS);
+		const m = idle.find((x) => !taken.has(x.session) && claimable(it, pool, now, x.session) && !mayClaim(x, it) && now - (sent[offerKey(it.id, x.session)] ?? -Infinity) >= OFFER_EVERY_MS);
 		if (m) (taken.add(m.session), out.push({ item: it, main: m }));
 	}
 	return out;

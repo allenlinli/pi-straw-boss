@@ -7,7 +7,7 @@ import { repos } from "./topic-fixture.ts";
 import type { MainCap, MainFacts } from "../src/capacity.ts";
 import { closeoutPath } from "../src/closeout.ts";
 import { recordPath } from "../src/roles.ts";
-import { claimItem, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
+import { claimItem, finishItem, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
 
 // The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4): one offer to one idle main, not again within 30 minutes; none to a working pane; a 15-minute wait raises one `pool_waits` to the project's
@@ -137,4 +137,15 @@ test("a standing item held after three returns in a row tells its poster and the
 	assert.equal(tower[0]!.workspace, "w1");
 	await watch.tick(w.facts, w.caps);
 	assert.equal(w.told.filter((t) => t.to === "poster-1" && t.text.includes(s.id)).length, 1, "once");
+});
+
+test("F005: an item whose after is done is offered, and raises no false pool_waits", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("idle-5");
+	const a = postItem(w.dir, { project: w.r.sb, task: { subject: "first" }, by: "boss", now: w.at() });
+	claimItem(w.dir, w.key, a.id, { by: "x", now: w.at() });
+	finishItem(w.dir, w.key, a.id, { n: 1, now: w.at() });
+	const b = postItem(w.dir, { project: w.r.sb, task: { subject: "second" }, by: "boss", now: w.at(), after: [a.id] });
+	await watch.tick(w.facts, w.caps);
+	assert.ok(w.told.some((t) => t.to === "idle-5" && t.text.includes(b.id)));
 });

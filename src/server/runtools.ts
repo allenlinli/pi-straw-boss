@@ -25,7 +25,7 @@ import type { LinkWaits } from "./linkwaits.ts";
 import { markDelivered, markHandled, type Took, type WaitEvent } from "./runevents.ts";
 import { sendStanding } from "./standingsend.ts";
 import { deliveryId } from "./towerseen.ts";
-import { askOpener, deliverSlip, namedFor, sendOf, type SlipDoor, type SlipEvent } from "./towerdirect.ts";
+import { askOpener, deliverSlip, handedText, namedFor, sendOf, type SlipDoor, type SlipEvent } from "./towerdirect.ts";
 
 // The tower tools a run calls (docs/specs/2026-10-26-sb-backend.md, Tower tools in a run). In a run each tool is a thin client of the server: the run's extension sends `run-tool { token, tool, args }`,
 // and the server does the work as the workspace's tower identity (its reach, its opener, its control channel, the link holder), so the header of everything a run sends names the identity and replies
@@ -220,7 +220,7 @@ async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: str
 	if (event.route) {
 		if (to === undefined) throw new Error(`forward ${event.id} is a route call: hand its work to the one main that takes it with tower_reply (to, forward), not with tower_send`);
 		if (peers(event.from) || peers(to)) throw new Error(`${peers(event.from) ? `${clean(event.from, 40)}, the sender,` : `Session ${clean(to, 40)}`} was opened for a teammate's device, so the code forwards no route's work from it or to it.`);
-		return { fwd: event.id, fwdFrom: event.from, body: bodyOf(event.text), key: event.dlv ?? event.id, route: true };
+		return { fwd: event.id, fwdFrom: event.from, body: handedText(bodyOf(event.text), event.from), key: event.dlv ?? event.id, route: true };
 	}
 	if (peers(event.from)) throw new Error(PEERS_SLIP(event.from, event.from));
 	if (to !== undefined && !namedFor.get(`${host.identity} ${event.id}`)?.includes(to)) throw new Error(`forward ${event.id} goes only to an integrator the door named for this slip: call boss_open_main with role "integrator", the slip as the request, and its sender, and forward to one of the sessions its answer names.${restartWord(host, event.at)}`);

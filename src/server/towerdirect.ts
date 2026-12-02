@@ -12,6 +12,7 @@ import { clean } from "../board.ts";
 import { nameOf } from "../reach.ts";
 import { topicLine } from "../topic.ts";
 import { DELIVERY_UNKNOWN } from "./confirmsend.ts";
+import { handedNote } from "../moments.ts";
 import { cutText } from "./logbook.ts";
 import { blindNotice, type RouteMatch, routeMatch, routeNotice } from "./topicroute.ts";
 import { baseId, deliveryId, hashOf } from "./towerseen.ts";
@@ -186,6 +187,9 @@ export async function directWait(d: WaitDeps, c: DirectCall): Promise<boolean> {
 	return true;
 }
 
+/** A route's work as a main is handed it, by sb or by a run's `forward` (runtools.ts): its sender's words as they came, then sb's line naming that sender as the one the result goes to. */
+export const handedText = (body: string, sender: string) => `${body}\n\n${handedNote(sender)}`;
+
 /** What the route path reads: the topics' folder, the net, the hand-off (a `tower_reply` under the tower identity that its target must confirm), the witness of a main opened for a device, and the logbook. */
 export interface RouteDeps {
 	stateDir: string;
@@ -197,7 +201,7 @@ export interface RouteDeps {
 }
 
 /**
- * A route call handed on by code (§4): the work goes as its sender wrote it to the one live main of this computer whose topic covers the route (topicroute.ts `routeMatch`, the rule the run's notice reads), under the tower identity,
+ * A route call handed on by code (§4): the work goes as its sender wrote it (`handedText`, with sb's line naming whom the result goes to) to the one live main of this computer whose topic covers the route (topicroute.ts `routeMatch`, the rule the run's notice reads), under the tower identity,
  * stamped `fwd` (the derived id), `fwd-from` (the sender, whom that main owes the result: owed.ts) and `reply=expected`, under a delivery id made from the derived id, so a sender's retry, a restart before the receipt, or the
  * run's forward after a fallback (runtools.ts `forwardOf`) is one delivery at that main. A sender whose own topic covers the route is told to do it. Zero or several covering mains, a net that cannot be read, a sender or
  * main opened for a teammate's device, or a hand-off its main did not confirm wake the tower once, with sb's notice and the full call on one event. Marked seen only after the hand-off or the queue, as the slip is.
@@ -226,8 +230,8 @@ export async function directRoute(d: RouteDeps, c: DirectCall, route: string): P
 	if (match.covering.length !== 1) return fallback(match.covering.length ? "several" : "none", notice);
 	const to = match.covering[0]!.s, name = clean(nameOf(to), 40);
 	if (peer(to.id)) return fallback("peer-main", `${notice} sb did not hand it to ${name} (session ${to.id}): it was opened for a teammate's device.`);
-	const dlv = deliveryId(fwd, sendOf("tower_reply", to.id, body, { reply: true }));
-	const sent = await d.handOff(to.id, body, { fwd, fwdFrom: c.from.id, dlv }).catch((cause: Error) => ({ status: "failed", code: "error", detail: cause.message }));
+	const handed = handedText(body, c.from.id), dlv = deliveryId(fwd, sendOf("tower_reply", to.id, handed, { reply: true }));
+	const sent = await d.handOff(to.id, handed, { fwd, fwdFrom: c.from.id, dlv }).catch((cause: Error) => ({ status: "failed", code: "error", detail: cause.message }));
 	if (sent.status !== "sent") {
 		const unknown = sent.code === DELIVERY_UNKNOWN, what = cut(`${sent.code ?? sent.status} ${sent.detail ?? ""}`, 160);
 		return fallback(sent.code ?? sent.status, `${notice} sb handed it to ${name} (session ${to.id}) first, and ${unknown ? "its outcome is unknown, so it may have it" : "it did not take it"} (${what}). A forward to ${name} with tower_reply forward is the same delivery: it keeps one copy.`);

@@ -22,6 +22,8 @@ export const CALL_TOWER_DESCRIPTION = "Call your tower (or another by workspace)
 export const BLOCKED_NOTE = "If the tower records it as a wait card for the boss, his answer comes as a wait_card message: act on it (it says when to call secret_drop). Ask him again about it only with boss_wait_ask.";
 /** After a `route` call (link/waitcall.ts `withMoment`): the work is the tower's to place now. */
 export const ROUTE_NOTE = "The tower routes it to the main whose topic covers it, or opens one; leave it to them and go on with your own topic.";
+/** The end of a route's work a tower hands a main for its sender, by sb or a run's `forward` alike (server/towerdirect.ts `handedText`, docs/specs/2026-12-02-tower-direct.md §4): that main, which owes the result to the sender. */
+export const handedNote = (sender: string) => `(sb: handed to you because your topic covers this work. Send the result to session ${sender}, which asked for it, with intercom send (to: "${sender}"), not to the tower.)`;
 /** After a `shared` call whose message carries a car slip (link/waitcall.ts `withMoment`): the main that sent the slip. */
 export const SLIP_NOTE = "It carries a car slip: the car has not landed until sb's car notice says landed, and a returned car is yours to rework.";
 /** A capacity notice (server/capops.ts `tellCap`): the end of the copy the main whose work it is gets (`under`, `stale`). */

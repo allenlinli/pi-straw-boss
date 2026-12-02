@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { clean, safeSession } from "./board.ts";
 import { fieldsOf, bodyOf } from "./header.ts";
 import { applyReceipt, isObject, str, type Sends } from "./owedreceipt.ts";
+import { handedNote } from "./moments.ts";
 import type { Kit } from "./state.ts";
 
 // Owed replies (docs/specs/2026-11-30-topic-mains.md, Owed replies): an intercom ask that reached a main, or a message whose sb header says `reply=expected` (a tower's forward or handoff, any message marked reply), is
@@ -38,15 +39,14 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 			if (!from.id || from.id === me || typeof m.id !== "string") continue;
 			for (const old of [m.supersedes, m.retryOf]) if (typeof old === "string") open.delete(old);
 			const text = isObject(m.content) && typeof m.content.text === "string" ? m.content.text : "", head = fieldsOf(text);
+			// Work a tower handed on for a session (`fwd-from`, which only a tower's code stamps: docs/specs/2026-12-02-tower-direct.md §4) is owed to that session, answered with a send to it; to itself, to nobody.
+			const tower = m.expectsReply !== true && (head?.role === "tower" || from.id.startsWith("sb-tower-") || from.id.startsWith("sb-head")), forFrom = tower ? head?.["fwd-from"] : undefined;
 			// A handoff (a tower's open, a successor's) expects the done report the work ends with, which the opener tracks: reminding it every turn would only ask for an early one.
-			if ((m.expectsReply !== true && head?.reply !== "expected") || head?.kind === "handoff") continue;
+			if ((m.expectsReply !== true && head?.reply !== "expected") || head?.kind === "handoff" || forFrom === me) continue;
 			const at = [m.receiverReceivedAt, m.injectedAt, m.timestamp].find((t): t is number => typeof t === "number" && Number.isFinite(t)) ?? now;
 			if (now - at > OWED_MS) continue; // lapsed already: never held, never walked again
-			const tower = m.expectsReply !== true && (head?.role === "tower" || from.id.startsWith("sb-tower-") || from.id.startsWith("sb-head"));
-			// Work a tower handed on for a session (docs/specs/2026-12-02-tower-direct.md §4, `fwd-from`, which only a tower's code stamps): the result is owed to that session, answered with a send to it, not to the tower.
-			const handed = tower ? head?.["fwd-from"] : undefined;
-			if (handed === me) continue;
-			open.set(m.id, { id: m.id, from: handed ? { id: handed } : from, at, text: clean(bodyOf(text), 120), tower: tower && !handed, native: m.expectsReply === true, waited: false, seq: i });
+			const body = bodyOf(text), note = forFrom ? `\n\n${handedNote(forFrom)}` : "";
+			open.set(m.id, { id: m.id, from: forFrom ? { id: forFrom } : from, at, text: clean(note && body.endsWith(note) ? body.slice(0, -note.length) : body, 120), tower: tower && !forFrom, native: m.expectsReply === true, waited: false, seq: i });
 			continue;
 		}
 		if (e.type === "custom" && e.customType === FORK_OWED_ENTRY && isObject(e.data)) {

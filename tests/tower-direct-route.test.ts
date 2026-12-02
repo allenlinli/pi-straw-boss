@@ -50,6 +50,8 @@ const sentTo = (id: string) => tower().sent.filter((m) => m.to === id);
 const runs = () => [...world.pis.keys()].filter((k) => /^[0-9a-f]{16}$/.test(k));
 const derived = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 16);
 const WORK = "fix ttt's claim race; the boss: 「ttt 交給 ttt main」";
+/** What the covering main reads: the sender's words as they came, then sb's line naming whom the result goes to (a moment's text, not main.md's: docs/specs/2026-11-26-just-in-time-prompts.md). */
+const HANDED = `${WORK}\n\n(sb: handed to you because your topic covers this work. Send the result to session main-sb, which asked for it, with intercom send (to: "main-sb"), not to the tower.)`;
 /** The sender, and two mains whose topics cover `ttt` (or one, with `one`). */
 const cast = (one = false) => {
 	const sb = main("main-sb", "sb main", "wA:p1", "wA:t1"), ttt = main("main-ttt", "ttt main", "wA:p2", "wA:t2");
@@ -80,9 +82,9 @@ test("a run forwards a route event with tower_reply forward: the sender's text a
 	assert.equal(done.ok, true, JSON.stringify(done));
 	const got = sentTo("main-ttt").at(-1)!, f = fieldsOf(got.text)!;
 	assert.deepEqual([f.kind, f.role, f.fwd, f["fwd-from"], f.reply], ["tower_reply", "tower", run.event.id, "main-sb", "expected"]);
-	assert.equal(bodyOf(got.text), WORK);
+	assert.equal(bodyOf(got.text), HANDED);
 	const key = readQueue(world.slot, "wA").find((e) => e.id === run.event.id)?.dlv ?? run.event.id;
-	assert.equal(f.dlv, deliveryId(key, sendOf("tower_reply", "main-ttt", WORK, { reply: true })));
+	assert.equal(f.dlv, deliveryId(key, sendOf("tower_reply", "main-ttt", HANDED, { reply: true })));
 	const { readExpects } = await import("../src/server/towerrunstore.ts");
 	assert.deepEqual(readExpects(world.slot, "wA", Date.now()).map((e) => e.to), [], "the result goes to the sender, so the tower waits for no answer");
 });
@@ -97,8 +99,8 @@ test("one live main covers the route: it gets the full text under the tower iden
 	assert.match(logLines("tower-direct")[0]!, /kind=route from=main-sb outcome=delivered/);
 	const got = sentTo("main-ttt").at(-1)!, f = fieldsOf(got.text)!;
 	assert.deepEqual([f.kind, f.role, f.id, f.fwd, f["fwd-from"], f.reply], ["tower_reply", "tower", "sb-tower-wa", derived("r1"), "main-sb", "expected"]);
-	assert.equal(bodyOf(got.text), WORK);
-	assert.equal(f.dlv, deliveryId(derived("r1"), sendOf("tower_reply", "main-ttt", WORK, { reply: true })));
+	assert.equal(bodyOf(got.text), HANDED);
+	assert.equal(f.dlv, deliveryId(derived("r1"), sendOf("tower_reply", "main-ttt", HANDED, { reply: true })));
 	await until(() => sentTo("main-sb").length === 1, "the sender's line");
 	assert.match(bodyOf(sentTo("main-sb")[0]!.text), /^sb: handed your work in ttt to ttt main \(session main-ttt\), whose topic covers it; it sends you the result\. No tower run woke\.$/);
 	assert.equal(sentTo("main-sb")[0]!.noWake, true);
@@ -122,7 +124,7 @@ test("the covering main may be in another workspace of this computer", async () 
 	tower().incoming(sb, route(sb, "r1", "ttt", WORK));
 	await until(() => logLines("tower-direct").length === 1, "the direct line");
 	assert.match(logLines("tower-direct")[0]!, /outcome=delivered/);
-	assert.equal(bodyOf(sentTo("main-far").at(-1)!.text), WORK);
+	assert.equal(bodyOf(sentTo("main-far").at(-1)!.text), HANDED);
 	assert.deepEqual(runs(), []);
 });
 
@@ -259,7 +261,7 @@ test("a tower's hand-off stamped fwd-from is owed to that sender, answered with 
 	const { owedOf, reminder } = await import("../src/owed.ts");
 	const NOW = Date.UTC(2026, 11, 2, 2, 0);
 	const msg = (id: string, from: { id: string; name: string }, text: string) => ({ type: "custom_message", customType: "intercom_message", details: { from, message: { id, content: { text }, receiverReceivedAt: NOW - 60_000 } } });
-	const handed = (fwdFrom: string, role: "tower" | "main" = "tower", id = "sb-tower-wa") => stamp({ from: { name: "tower", id, role, workspace: "Alpha" }, kind: "tower_reply", scope: "session", to: [{ name: "ttt main", id: "main-ttt", role: "main" }], reply: true, fwd: derived("r1"), fwdFrom }, WORK);
+	const handed = (fwdFrom: string, role: "tower" | "main" = "tower", id = "sb-tower-wa") => stamp({ from: { name: "tower", id, role, workspace: "Alpha" }, kind: "tower_reply", scope: "session", to: [{ name: "ttt main", id: "main-ttt", role: "main" }], reply: true, fwd: derived("r1"), fwdFrom }, HANDED.replace(/main-sb/g, fwdFrom));
 	const TOWER = { id: "sb-tower-wa", name: "tower" };
 	const assistant = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "working" }] } };
 	const list = owedOf([msg("h1", TOWER, handed("main-sb")), assistant], "main-ttt", NOW);

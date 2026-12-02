@@ -26,9 +26,12 @@ export function current(stateDir: string, it: Item | undefined, m: PoolMark, ses
 }
 const holder = (it: Item) => it.claim?.by.slice(0, 8);
 
-export function registerPoolFence(kit: Kit): void {
+/** `poster`: why this session may not post pool work now (a teammate's turn, a train, a member: spec §3), or none. */
+export function registerPoolFence(kit: Kit, poster: () => string | undefined = () => undefined): void {
 	const { pi, cfg, guiDir, me } = kit;
 	const check = (change: LedgerChange) => {
+		// A move to `pool` is a post: refused before anything is tombstoned when this session may not post (review F003).
+		if (change.op === "move" && isObject(change.params) && change.params.to === "pool") { const no = poster(); if (no) return `sb: nothing moved to the pool: ${no}`; }
 		if (change.op === "move" || change.op === "delete" || change.op === "clear" || !Array.isArray(change.after)) return undefined;
 		const session = change.sessionId || me(), before = new Map((Array.isArray(change.before) ? change.before : []).filter(isObject).map((t) => [t.id, JSON.stringify(t)]));
 		for (const t of change.after) {

@@ -125,3 +125,17 @@ test("a workspace tower posts only to the projects of its own workspace's panes"
 	assert.equal(readItems(world.stateDir, poolKey(r.ttt).key).length, 0);
 	void m;
 });
+
+test("F003: a member's move to pool is refused by the guard and tombstones nothing; nothing is posted at its turn's end", async () => {
+	const r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-pool-f3-")), member = world.agent({ id: "mem3", pane: "wf3:p2", tab: "wf3:t1" });
+	member.cwd = r.sb;
+	const ledger = attachLedger(member, moves);
+	await member.start();
+	await member.call("todo", { action: "create", tasks: [{ subject: "teammate work" }] });
+	const moved = await member.call("todo", { action: "move", ids: [1], to: "pool" });
+	assert.equal(moved.isError, true, text(moved));
+	assert.match(text(moved), /pool/);
+	assert.equal(ledger.state.tasks[0]!.status, "pending", "not tombstoned");
+	await member.fire("agent_end", {});
+	assert.equal(readItems(world.stateDir, poolKey(r.sb).key).length, 0);
+});

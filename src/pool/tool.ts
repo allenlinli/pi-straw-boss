@@ -127,7 +127,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	// A move to `pool` this turn that no `pool post` took: posted with the defaults when the turn ends.
 	pi.on("tool_result", (event) => {
 		const input = event.input as Json | undefined, details = event.details as Json | undefined;
-		if (event.toolName === "todo" && !event.isError && input?.action === "move" && input.to === "pool" && typeof details?.movePath === "string") pending.add(details.movePath);
+		if (event.toolName === "todo" && !event.isError && input?.action === "move" && input.to === "pool" && typeof details?.movePath === "string" && !refusePoster()) pending.add(details.movePath); // a poster the spec refuses records nothing (review F003)
 	});
 	pi.on("agent_end", (_event, ctx) => {
 		const cwd = (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd();
@@ -138,6 +138,8 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		}
 	});
 	return {
+		/** Why this session may not post now, or none: the guard sb-pool refuses its move to `pool` on it (fence.ts). */
+		refusal: refusePoster,
 		addTool() {
 			if (registered) return;
 			registered = true;

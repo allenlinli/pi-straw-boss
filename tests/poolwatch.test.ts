@@ -149,3 +149,20 @@ test("F005: an item whose after is done is offered, and raises no false pool_wai
 	await watch.tick(w.facts, w.caps);
 	assert.ok(w.told.some((t) => t.to === "idle-5" && t.text.includes(b.id)));
 });
+
+test("F006: a revived holder's dead mark clears, so a second death gets its own 30 minutes", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.at() });
+	claimItem(w.dir, w.key, it.id, { by: "h6", now: w.at() });
+	updateItem(w.dir, w.key, it.id, 1, (x) => ({ ...x, claim: { ...x.claim!, imported: w.at() } }));
+	journal(w, "h6", { id: 1, subject: "w", status: "pending", metadata: { pool: { key: w.key, item: it.id, claim: 1 } } });
+	await watch.tick(w.facts, w.caps);
+	w.step(10 * MIN);
+	w.main("h6", { paneStatus: "working" });
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, it.id)!.claim!.deadSince, undefined, "cleared when seen live");
+	w.facts.length = 0;
+	w.step(110 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, it.id)!.state, "claimed", "a new death waits its 30 minutes");
+});

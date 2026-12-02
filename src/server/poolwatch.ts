@@ -71,6 +71,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	};
 	async function lease(key: string, it: Item, now: number): Promise<void> {
 		const { facts, file } = holderOf(it, now), n = it.claim!.n, verdict = leaseVerdict(facts, now);
+		if ((facts.kind === "live" || facts.kind === "handed") && it.claim!.deadSince !== undefined) updateItem(d.stateDir, key, it.id, n, (x) => (({ deadSince: _d, ...c }) => ({ ...x, claim: c }))(x.claim!)); // seen live again: a later death gets its own 30 minutes (review F006)
 		if (facts.kind === "dead" && it.claim!.deadSince === undefined) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, deadSince: now } }));
 		if (verdict === "held") return;
 		const copy = latestCopy(file, it.id, n);

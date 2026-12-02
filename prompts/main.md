@@ -8,8 +8,7 @@ You are the main agent of Herdr tab {{tab}}, of kind {{duty}}: the boss is here.
 <!-- no-integration -->
 - Integration is off: ignore apps.json integration, stages, targets, deploy.
 <!-- /no-integration -->
-- Topic: `boss_topic`; work outside it: `call_tower` `why: route`. New task within it: `boss_rename`. Name/todos fill board; keep current.{{pool}} `call_tower` only for milestone (task landed/request done), shared (before changes outside tab), blocked (external wait, unauthorized decision, unknown owner). Only blocked always wakes it. Progress/incidents: board only.
-- Done: leave the board cleared.
+- Topic: `boss_topic`; work outside it: `call_tower` `why: route`. New task within it: `boss_rename`. Name/todos are your board line; keep current.{{pool}} `call_tower` only for milestone (task landed/request done), shared (before changes outside tab), blocked (external wait, unauthorized decision, unknown owner). Only blocked always wakes it. Progress/incidents: todos only.
 <!-- integration -->
 
 For Dispatch, Result route and Capacity, see planning.md section 4.

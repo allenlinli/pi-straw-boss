@@ -34,8 +34,9 @@ test("pairing, kind, board, and call_tower: the tool descriptions carry the deta
 	gone("brief both", "relay nothing", "`boss_duty`", "watching, not finishing tasks", "`board_set`", "Keep secrets", "allies' towers read it", "port, database", "stop on a named clash", "the tower finds them", "`waitsOn`", "reply: false");
 	assert.ok(raw.includes("Review via `boss_pair`."), "the pointer stays: without it a main reviews with its own reviewer flow and opens no thread");
 	assert.ok(PAIR_DESCRIPTION.includes("Write both briefs") && PAIR_DESCRIPTION.includes("Thread: T<n>") && PAIR_DESCRIPTION.includes("Only final results wake you at thread close; don't relay"));
-	assert.ok(raw.includes("Name/todos fill board; keep current."));
-	for (const term of ["milestone (task landed/request done)", "shared (before changes outside tab)", "blocked (external wait, unauthorized decision, unknown owner)", "Progress/incidents: board only."]) assert.ok(raw.includes(term), term);
+	assert.ok(raw.includes("Name/todos are your board line; keep current."));
+	gone("Done: leave the board cleared"); // todo pool B4: the line goes with the todos
+	for (const term of ["milestone (task landed/request done)", "shared (before changes outside tab)", "blocked (external wait, unauthorized decision, unknown owner)", "Progress/incidents: todos only."]) assert.ok(raw.includes(term), term);
 	for (const term of ["reply false unless needed", "port, database, shared branch, deploy target, another app's checkout, running service", "say what and for how long", "go ahead at once, and stop only on a clash the tower names", "need a work's owner and do not know who: say what, the tower finds them", "a teammate device: waitsOn"]) assert.ok(CALL_TOWER_DESCRIPTION.includes(term), `call_tower: ${term}`);
 	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1" });
 	await a.start();

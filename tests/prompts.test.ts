@@ -125,7 +125,7 @@ test("main binds coordination and specifies worker entries and the result route"
 
 test("D19: the main calls the tower at three points only, routine progress stays on the board, and a milestone goes without a reply", () => {
 	const main = readFileSync(`${PROMPT_DIR}/main.md`, "utf8");
-	for (const term of ["`call_tower` only", "milestone (", "shared (", "blocked (", "Progress/incidents: board only"]) assert.ok(main.includes(term), `main.md names ${term}`);
+	for (const term of ["`call_tower` only", "milestone (", "shared (", "blocked (", "Progress/incidents: todos only"]) assert.ok(main.includes(term), `main.md names ${term}`);
 	// 0.92.0 (just-in-time prompts): the heads-up and the reply flag are call_tower's own description, read at the call.
 	for (const term of ["reply false unless needed", "a heads-up before you change anything outside your tab", "reply false; go ahead at once"]) assert.ok(CALL_TOWER_DESCRIPTION.includes(term), `call_tower names ${term}`);
 	assert.doesNotMatch(main, /call_tower reaches the tower \(report coordination friction there\)/);

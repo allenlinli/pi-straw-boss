@@ -18,7 +18,7 @@ export interface BoardItem { t: string; done: boolean; ticket?: string }
 export const withoutTickets = (items: readonly BoardItem[]) => items.map(({ t, done }) => ({ t, done }));
 /** What a main writes. */
 export interface BoardText { now: string; items: BoardItem[] }
-/** Who wrote an entry: the derivation from the main's todo list (`todo`, every line since board_set went in todo pool B2), or a hand-written line (`set`, which no writer makes any more). Local only, never on the wire to allies. */
+/** Who wrote an entry: the derivation from the main's todo list (`todo`, every line since todo pool B2), or a hand-written line (`set`, which no writer makes any more). Local only, never on the wire to allies. */
 export type Src = "todo" | "set";
 /** The todo list's tasks done and in all, kept with an auto entry. */
 export interface Count { done: number; total: number }
@@ -60,7 +60,7 @@ export const safeSession = (session: string) => SAFE_SESSION.test(session);
 export const finished = (e: { src: Src; count?: Count | undefined }): boolean => e.src === "todo" && e.count !== undefined && e.count.total > 0 && e.count.done === e.count.total;
 
 /**
- * What allies' towers get of an entry (spec, Work board, Sharing; boss decision 2026-10-28): a `board_set` entry whole; an auto entry only the main's name and the done count
+ * What allies' towers get of an entry (spec, Work board, Sharing; boss decision 2026-10-28): a hand-written entry whole (none since todo pool B2); an auto entry only the main's name and the done count
  * (`<name> (3/5)`), never a task's text and no items.
  */
 export function forAllies(e: { now: string; items: BoardItem[]; src: Src; count?: Count | undefined; who?: string | undefined }, shareTickets = false): BoardText {

@@ -150,3 +150,15 @@ test("F004: after a handover only the lineage head holds the claim, not the old 
 	assert.equal(holdsFor(world.stateDir, "old-4", "old-4"), false);
 	assert.equal(holdsFor(world.stateDir, "solo-4", "solo-4"), true, "a holder that never handed over is its own head");
 });
+
+test("F008: moving a claimed todo to pool is refused with a hint to pool return; the item stays one", async () => {
+	const r = repos(), { m, ledger } = await mainAt("m8", r.sb), key = poolKey(r.sb).key, it = postItem(world.stateDir, { project: r.sb, task: { subject: "w" }, by: "boss", now: NOW() });
+	const got = claimItem(world.stateDir, key, it.id, { by: "m8", now: NOW() });
+	assert.ok(!("refusal" in got));
+	await m.call("todo", { action: "import", path: got.file, append: true });
+	const mv = await m.call("todo", { action: "move", ids: [1], to: "pool" });
+	assert.equal(mv.isError, true, text(mv));
+	assert.match(text(mv), /pool return/);
+	assert.equal(ledger.state.tasks[0]!.status, "pending");
+	assert.equal(readItem(world.stateDir, key, it.id)!.claim!.by, "m8");
+});

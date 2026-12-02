@@ -779,7 +779,7 @@ Straw Link 只會在分享 `board_set` 清單時傳送工單編號，且團隊�
 
 一個專案的工作池放著沒人認領的 todo，以及會按時再來的 todo，讓同一個專案裡閒著的 main 不必等塔台派工，自己就能接下工作（`src/pool/`、`server/poolwatch.ts`；設計見 `docs/specs/2026-12-02-todo-pool.md`）。專案指一個 repository 連同它所有的 worktree；每台裝置各有自己的池子，放在 `<state dir>/pool/<key>/`。
 
-**放工作。** main 用 `pool {action: "post", task}` 把工作放進自己專案的池子，或先用 `todo {action: "move", ids, to: "pool"}` 移出手上的 todo，再用 `pool {action: "post", move}` 放進去：每個移出的 todo 成為一個項目，同一批裡的 `blockedBy` 變成 `after`。移出後沒人放進池子的，在 main 這一輪結束時自動放進去，sb 伺服器啟動時也會把剩下的放進去。`every`（`5m` 到 `7d`）讓項目變成常駐型，每到期一次就能再被認領；`for` 讓項目在 15 分鐘內只給某一個 main。pi 塔台可以依路徑放到任何專案；老闆用 `/boss pool post <subject>`，腳本用 `cli.mjs pool post`。新放的工作不能帶分支綁定的 `start`；子代理、成員、train 和隊友的回合都不能放工作。
+**放工作。** main 用 `pool {action: "post", task}` 把工作放進自己專案的池子，或先用 `todo {action: "move", ids, to: "pool"}` 移出手上的 todo，再用 `pool {action: "post", move}` 放進去：每個移出的 todo 成為一個項目，同一批裡的 `blockedBy` 變成 `after`。已認領的 todo 不能移到池子，要用 `pool return` 交還。移出後沒人放進池子的，在 main 這一輪結束時自動放進去，sb 伺服器啟動時也會把剩下的放進去。`every`（`5m` 到 `7d`）讓項目變成常駐型，每到期一次就能再被認領；`for` 讓項目在 15 分鐘內只給某一個 main。pi 塔台可以依路徑放到任何專案；老闆用 `/boss pool post <subject>`，腳本用 `cli.mjs pool post`。新放的工作不能帶分支綁定的 `start`；子代理、成員、train 和隊友的回合都不能放工作。
 
 **認領。** `pool {action: "claim", item?}` 在項目的鎖底下拿走指名的項目，或這個 main 可以認領的最舊一件（指名給它的優先），所以兩個認領者不會同時成功。回覆會給出認領檔，一個 `todo/move-v1` 檔，main 再用 `todo {action: "import", path, append: true}` 匯入：整個 todo 原樣帶過來，uid、anchor、evidence、分支綁定與執行紀錄都在。coordinator 可以認領主題涵蓋的任何項目；值守 main 只認領常駐型項目和指名給它的項目；integrator、train 和 worker main 都不認領。
 

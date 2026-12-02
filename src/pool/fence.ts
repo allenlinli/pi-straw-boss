@@ -32,6 +32,8 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 	const check = (change: LedgerChange) => {
 		// A move to `pool` is a post: refused before anything is tombstoned when this session may not post (review F003).
 		if (change.op === "move" && isObject(change.params) && change.params.to === "pool") { const no = poster(); if (no) return `sb: nothing moved to the pool: ${no}`; }
+		// A claimed copy goes back through `pool return`: a move would leave its item claimed by "pool" and post it again (review F008).
+		if (change.op === "move" && isObject(change.params) && change.params.to === "pool" && Array.isArray(change.params.ids) && (Array.isArray(change.before) ? change.before : []).some((t) => isObject(t) && (change.params.ids as unknown[]).includes(t.id) && poolMark(t))) return "sb: a claimed pool task is not moved to the pool: give it back with `pool return` (or delete its copy).";
 		if (change.op === "move" || change.op === "delete" || change.op === "clear" || !Array.isArray(change.after)) return undefined;
 		const session = change.sessionId || me(), before = new Map((Array.isArray(change.before) ? change.before : []).filter(isObject).map((t) => [t.id, JSON.stringify(t)]));
 		for (const t of change.after) {

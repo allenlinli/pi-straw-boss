@@ -35,13 +35,15 @@ function boxWorld(open: (o: PoolWorkerOpen) => Promise<{ main: string }>) {
 	let now = NOW;
 	const told: { to: string; text: string }[] = [], sent: PoolWire[] = [], sinks: Record<string, PoolSink> = {}, opens: PoolWorkerOpen[] = [];
 	const meta: Record<string, Omit<PoolIn, "team" | "message">> = { [ALICE]: { from: ALICE, fromLabel: "alice-mac", fromAttended: true, level: "dispatch" }, [DAVE]: { from: DAVE, fromLabel: "ci-box", fromAttended: false, level: "none" } };
-	const deliver = (from: string, to: string, message: PoolWire): void => { if (from === DAVE) sent.push(message); for (const r of sinks[to]!.take({ team: TEAM, ...meta[from]!, message })) deliver(to, from, r); };
-	const box = createPoolBox({ stateDir: d.state, now: () => now, log: () => {}, send: async (_team, device, m) => deliver(DAVE, device, m), open: async (o) => (opens.push(o), open(o)) });
+	/** The wire's faults: `drop` loses a message on its way, and `boxDown` makes the box's own sends fail. */
+	const net: { drop?: (m: PoolWire, from: string) => boolean; boxDown?: boolean } = {};
+	const deliver = (from: string, to: string, message: PoolWire): void => { if (from === DAVE) sent.push(message); if (net.drop?.(message, from)) return; for (const r of sinks[to]!.take({ team: TEAM, ...meta[from]!, message })) deliver(to, from, r); };
+	const box = createPoolBox({ stateDir: d.state, now: () => now, log: () => {}, send: async (_team, device, m) => { if (net.boxDown) throw new Error("the relay is unreachable"); deliver(DAVE, device, m); }, open: async (o) => (opens.push(o), open(o)) });
 	sinks[ALICE] = createPoolLink({ stateDir: a.state, now: () => now, log: () => {}, project: () => a.bound, tell: (to, text) => void told.push({ to, text }) });
 	sinks[DAVE] = createPoolLink({ stateDir: d.state, now: () => now, log: () => {}, project: () => d.bound, refuse: (m) => targetRefusal(m, undefined), confirmed: (it) => void box.confirmed(it) });
 	const posted = postItem(a.state, { project: join(a.bound, "app"), task: { subject: "Port the parser", description: "Move the parser to the new grammar.", anchor: "npm test -- parser", points: 2, metadata: { ticket: "MP-123" } }, by: "session:poster-1", name: "api work", now, device: { to: DAVE, worker: { branch: "feat/parser", base: "main" } } });
 	const place = { stateDir: a.state, now: () => now, self: () => ALICE, attended: () => true, targets: () => [target], teamProject: () => a.bound, send: async (_t: string, device: string, m: PoolWire) => deliver(ALICE, device, m), log: () => {} };
-	return { a, d, box, posted, told, sent, opens, place, key: poolKey(join(a.bound, "app")).key, boxKey: poolKey(join(d.bound, "app")).key, clock: (t: number) => void (now = t), deliver };
+	return { a, d, box, posted, told, sent, opens, place, net, key: poolKey(join(a.bound, "app")).key, boxKey: poolKey(join(d.bound, "app")).key, clock: (t: number) => void (now = t), deliver };
 }
 
 test("a confirmed item with worker fields opens a worker main by code, claimed first for its reserved session id; a failed open sends it home with the reason", async () => {
@@ -63,6 +65,48 @@ test("a confirmed item with worker fields opens a worker main by code, claimed f
 	await until(() => readItem(bad.a.state, bad.key, bad.posted.id)?.state === "open", "the item home again");
 	assert.match(readItem(bad.a.state, bad.key, bad.posted.id)!.history.at(-1)!.why!, /refused by ci-box: .*no workers section/);
 	assert.equal(readItem(bad.d.state, bad.boxKey, bad.posted.id)?.state, "dropped", "the box keeps no copy to offer");
+});
+
+test("a lost confirm strands nothing: the box acks its unconfirmed copy again, and the home confirms it, or cancels a push it took back", async () => {
+	const w = boxWorld(async (o) => ({ main: o.claim.id }));
+	let lost = 0;
+	w.net.drop = (m) => m.op === "confirm" && lost++ === 0;
+	await placeItem(w.place, w.key, w.posted.id, target, ASK);
+	assert.equal(readItem(w.a.state, w.key, w.posted.id)?.state, "sent");
+	assert.equal(readItem(w.d.state, w.boxKey, w.posted.id)?.from?.confirmed, undefined, "the confirm was lost");
+	const acks = () => w.sent.filter((m) => m.op === "ack").length, first = acks();
+	await w.box.tick();
+	assert.equal(acks(), first, "not in the push's first minute");
+	w.clock(NOW + 2 * MIN);
+	await w.box.tick();
+	await until(() => w.opens.length === 1, "the box's open after the confirm came again");
+	assert.equal(acks(), first + 1);
+
+	const back = boxWorld(async (o) => ({ main: o.claim.id }));
+	back.net.drop = (m) => m.op === "confirm";
+	await placeItem(back.place, back.key, back.posted.id, target);
+	const { updateItem } = await import("../src/pool/store.ts");
+	const { reverted } = await import("../src/link/pool.ts");
+	updateItem(back.a.state, back.key, back.posted.id, undefined, (it) => reverted(it, NOW + MIN, "taken back"));
+	back.net.drop = undefined;
+	back.clock(NOW + 2 * MIN);
+	await back.box.tick();
+	assert.equal(readItem(back.d.state, back.boxKey, back.posted.id)?.state, "dropped", "the home cancelled a push it took back");
+	assert.equal(back.opens.length, 0);
+});
+
+test("an item sent home while the box cannot reach its home is sent again at the next minute", async () => {
+	const w = boxWorld(async () => { throw new Error("this box opens no workers: config.json has no workers section"); });
+	w.net.boxDown = true;
+	await placeItem(w.place, w.key, w.posted.id, target);
+	await until(() => readItem(w.d.state, w.boxKey, w.posted.id)?.state === "dropped", "the box's copy dropped");
+	assert.equal(readItem(w.a.state, w.key, w.posted.id)?.state, "sent", "the refusal did not go");
+	assert.equal(readItem(w.d.state, w.boxKey, w.posted.id)?.from?.reported, undefined, "not reported while it did not go");
+	w.net.boxDown = false;
+	await w.box.tick();
+	assert.equal(readItem(w.a.state, w.key, w.posted.id)?.state, "open", "home again");
+	assert.match(readItem(w.a.state, w.key, w.posted.id)!.history.at(-1)!.why!, /refused by ci-box: .*no workers section/);
+	assert.notEqual(readItem(w.d.state, w.boxKey, w.posted.id)?.from?.reported, undefined);
 });
 
 test("an item with no worker fields is not opened: the box's idle mains are offered it", async () => {

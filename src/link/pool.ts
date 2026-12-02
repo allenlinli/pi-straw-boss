@@ -110,7 +110,10 @@ export function reportOf(it: Item): PoolWire | undefined {
 	const f = it.from;
 	if (!f || f.reported !== undefined || f.confirmed === undefined) return undefined;
 	if (it.state === "done") return { op: "done", pushId: f.pushId, item: it.id, ...(it.last?.sha && SHA.test(it.last.sha) ? { sha: it.last.sha } : {}), evidence: evidenceOf(it.task.evidence) };
-	if (it.state === "dropped") return { op: "refuse", pushId: f.pushId, item: it.id, why: `dropped there${it.history.at(-1)?.why ? ` (${it.history.at(-1)!.why})` : ""}` };
+	if (it.state === "dropped") {
+		const last = it.history.at(-1);
+		return { op: "refuse", pushId: f.pushId, item: it.id, why: line(last?.what === "refused" && last.why ? last.why : `dropped there${last?.why ? ` (${last.why})` : ""}`, 300) };
+	}
 	return undefined;
 }
 /** The text the home's poster gets once a pushed item is done. */

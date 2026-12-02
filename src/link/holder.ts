@@ -612,8 +612,6 @@ export class LinkHolder {
 	private sendBoards(): Promise<void> { return this.board.sendBoards(); }
 	allySeen() { return this.board.allySeen(); }
 	poolTargets() { return this.board.poolTargets(); }
-	/** This computer's trust of `device` now, as a push was judged (the pool box reads it again before an open, review RV-F004). */
-	trustLevel(device: string): string { return this.o.config().trust.get(device) ?? "none"; }
 	/** The pool items a teammate's last board names (the items it received, Phase C). */
 	poolBoard(team: string, device: string) { return this.runs.get(team)?.boards.get(device)?.board.pool; }
 	boards(o: { only?: readonly string[]; device?: string } = {}): { ok: true; boards: AllyBoard[] } | { ok: false; error: string } { return this.board.boards(o); }

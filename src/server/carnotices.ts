@@ -14,6 +14,8 @@ export const TICK_MS = 5000;
 const KEEP_MS = 24 * 3600_000, TOWER_RETRY_MS = 30_000, TOWER_TRIES = 10, SEND_TRIES = 1 + RETRY_MS.length;
 /** A coordinator found not live is looked for again after 30 s, then at twice the wait each time, up to every 10 min (CR-F005). */
 const AWAY_MS = 30_000, MAX_AWAY_MS = 600_000;
+/** The answer an attempt at a coordinator's successor is written under: one per state. */
+const SUCCESSOR = "successor ";
 
 export type Intercom = Pick<IntercomLike, "listSessions" | "send">;
 
@@ -25,6 +27,10 @@ export interface NoticeDeps {
 	/** The tower identity's session id of a Herdr workspace. */
 	tower(workspace: string): string;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
+	/** The session a coordinator's work went on to, after one rotation or handover after another (peertargets.ts `successorOf`); the coordinator itself when none. */
+	successor?(coordinator: string): string;
+	/** Whether the direct path takes car slips and their notices (`towerRuns.direct`, docs/specs/2026-12-02-tower-direct.md): off, a coordinator that cannot be told goes to the tower as before. */
+	direct?(): boolean;
 }
 
 const short = (text: string, n = 160) => text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, n);
@@ -105,12 +111,12 @@ export class CarNotices {
 		if (!done.delivered && n >= SEND_TRIES) await this.escalate(item, `${n} sends were not delivered (last: ${done.attempt.answer ?? done.attempt.outcome})`);
 	}
 
-	private async send(intercom: Intercom, item: ReturnType<CarBook["pending"]>[number], messageId: string): Promise<{ delivered: boolean; attempt: Pick<Attempt, "outcome" | "answer"> }> {
+	private async send(intercom: Intercom, item: ReturnType<CarBook["pending"]>[number], messageId: string, to = item.file.coordinator): Promise<{ delivered: boolean; attempt: Pick<Attempt, "outcome" | "answer"> }> {
 		const { file, entry } = item;
-		const line = this.line(item);
-		const by = entry.by, message = stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "car_notice", scope: "session", to: [{ name: file.coordinator, id: file.coordinator, role: "session" }], reply: false }, line);
+		const line = to === file.coordinator ? this.line(item) : `sb: a car notice for coordinator ${file.coordinator}, whose work you took over: ${this.line(item)}`;
+		const by = entry.by, message = stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "car_notice", scope: "session", to: [{ name: to, id: to, role: "session" }], reply: false }, line);
 		try {
-			const result = await intercom.send(file.coordinator, { text: message, messageId });
+			const result = await intercom.send(to, { text: message, messageId });
 			if (result.delivered && result.delivery === "socket_delivered") return { delivered: true, attempt: { outcome: "delivered", answer: "socket_delivered" } };
 			if (result.delivered && result.delivery === "queued") return { delivered: false, attempt: { outcome: "queued", answer: "queued" } };
 			if (result.delivered) return { delivered: false, attempt: { outcome: "unknown", answer: `delivered, delivery ${String(result.delivery)}` } };
@@ -135,6 +141,19 @@ export class CarNotices {
 		if (last && now - Date.parse(last.at) < TOWER_RETRY_MS) return;
 		const workspace = entry.by.workspace, intercom = this.d.intercom();
 		if (!workspace || !intercom) return;
+		// The coordinator's work went on to a live session (a rotation or a handover): the notice goes there by code, once per state, and the tower hears it only when that session does not take it.
+		const next = this.d.direct?.() !== false ? this.d.successor?.(file.coordinator) : undefined;
+		if (next !== undefined && next !== file.coordinator && !record.attempts.some((a) => a.answer?.startsWith(SUCCESSOR))) {
+			const live = await intercom.listSessions().then((all) => all.some((x) => x.id === next), () => undefined);
+			if (live === undefined) return; // the broker cannot be asked: the next look tries again
+			if (live) {
+				const at = iso(now), done = await this.send(intercom, item, `${idStem(item)}-successor`, next);
+				this.d.book.updateNotice(project, name, entry, (r) => { r.attempts.push({ at, outcome: done.attempt.outcome, answer: `${SUCCESSOR}${next}: ${done.attempt.answer ?? done.attempt.outcome}` }); if (done.delivered) r.deliveredAt = iso(this.d.now()); });
+				this.d.log?.("tower-direct", { workspace, kind: "notice", from: entry.by.session, outcome: done.delivered ? "delivered" : "fallback", why: `successor ${next}` });
+				if (done.delivered) return;
+				why = `${why}; its successor ${next} did not take it (${done.attempt.answer ?? done.attempt.outcome})`;
+			}
+		}
 		const to = this.d.tower(workspace), by = entry.by;
 		const text = `car ${file.car.tickets[0] ?? "?"} is ${state} (${project}/${file.app}) and its coordinator ${file.coordinator} could not be told: ${why}. The notice: ${this.line(item)}`;
 		const message = stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text);

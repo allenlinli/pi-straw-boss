@@ -18,6 +18,7 @@ import { blindNotice, routeNotice } from "./topicroute.ts";
 import { raisedWait } from "./allywait.ts";
 import { type DirectCall, directLine, directRoute, directSlip, directWait, isSlipCall, type RouteDeps, type SlipDeps, type WaitDeps } from "./towerdirect.ts";
 import { type DirectKind, readTowerRuns } from "./towerruns.ts";
+import { directNotice, isHandedNotice, type NoticeDeps } from "./towernotice.ts";
 import { closeTrain, directTrain, openedTrain, type TrainDeps, trainEnded } from "./towertrain.ts";
 
 // The quiet gate of a tower identity's intake (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): a `call_tower` milestone is recorded in the logbook (logbook.ts) and wakes no run, unless
@@ -84,8 +85,8 @@ function sortOne(text: string, from: string, asked: Parameters<typeof sortCall>[
 /** `sleep` waits between looks at a busy logbook lock; `lock` is the lock's own deps (trainlock.ts), for a test. */
 export interface GateDeps { slot: Slot; now(): number; log(event: string, facts: Record<string, string>): void; notice(workspace: string, text: string, key: string): boolean; sleep?(ms: number): Promise<void>; lock?: LockDeps }
 /** One message at the intake: the service, its connection and net reading, and the intake's own steps (queue the event and wake, remember the message as seen). */
-/** `queue` takes sb's note for the run, on the same event; `slip` is what the direct path of a car slip reads (towerdirect.ts), absent where the tower opens no integrator; `wait`, `route` and `train` are a device wait's, a route's and a train's. */
-export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string, dlv?: string): void; seen(): void; slip?: SlipDeps; wait?: WaitDeps; route?: RouteDeps; train?: TrainDeps }
+/** `queue` takes sb's note for the run, on the same event; `slip` is what the direct path of a car slip reads (towerdirect.ts), absent where the tower opens no integrator; `wait`, `route`, `train` and `notice` are a device wait's, a route's, a train's, and a car notice an integrator hands on. */
+export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string, dlv?: string): void; seen(): void; slip?: SlipDeps; wait?: WaitDeps; route?: RouteDeps; train?: TrainDeps; notice?: NoticeDeps }
 type Clash = { short: string; notice: string };
 /** What a recorded call does: wake a run (why, and the clash it saw) or nothing. */
 type Verdict = { wake: false } | { wake: true; why: string; clash?: Clash };
@@ -260,6 +261,12 @@ export function createGate(d: GateDeps) {
 			}
 			if (i.slip && head?.kind === "call_tower" && head.why === "shared" && !ROUTED.some((k) => head[k] !== undefined) && !isManifest(bodyOf(message.content.text)) && isSlipCall(bodyOf(message.content.text)) && direct("slip")) {
 				const job = directSlip(i.slip, call()).finally(() => inflight.delete(key));
+				inflight.set(key, { hash, job });
+				return job;
+			}
+			// A car notice an integrator could not confirm goes to its coordinator, or the session that took its work over, by code (towernotice.ts).
+			if (i.notice && head?.kind === "call_tower" && head.why === "blocked" && !ROUTED.some((k) => head[k] !== undefined) && isHandedNotice(bodyOf(message.content.text)) && direct("slip")) {
+				const job = directNotice(i.notice, call()).finally(() => inflight.delete(key));
 				inflight.set(key, { hash, job });
 				return job;
 			}

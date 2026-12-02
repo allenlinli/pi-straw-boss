@@ -13,6 +13,8 @@ import { type Slot, towerId } from "./record.ts";
 import { endedSlip, trainyardSeam } from "./trainyard.ts";
 import type { CarFact } from "../train/carfacts.ts";
 import type { Reply, Request } from "./socket.ts";
+import { handovers, successorOf } from "../peertargets.ts";
+import { readTowerRuns } from "./towerruns.ts";
 
 // The server's side of the car book (carbook.ts) and the notice sender (carnotices.ts): the control-socket commands `cars-register`, `cars-check`, `cars-set`, `cars-read`, and the wiring of both to the broker, Herdr and a timer.
 // Kept out of main.ts, which carries a line budget.
@@ -126,7 +128,8 @@ export function startCars(o: StartCars): Cars {
 		store: carStore(o.slot.dir), ...o.over,
 	});
 	o.stops.push(() => book.flush());
-	notices = new CarNotices({ book, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log });
+	// A coordinator that cannot be told, whose work a live session took over (a rotation or a handover), has the notice sent there by code (docs/specs/2026-12-02-tower-direct.md §3).
+	notices = new CarNotices({ book, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor: (id) => successorOf(id, handovers(o.slot.stateDir), ""), direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
 	notices.start();
 	o.stops.push(() => notices?.stop());
 	const yards = trainyardSeam({ env: process.env, stateDir: o.slot.stateDir, now: o.now, book: () => book });

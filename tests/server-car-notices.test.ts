@@ -31,14 +31,14 @@ class FakeIntercom implements Intercom {
 	};
 	to(id: string) { return this.sent.filter((s) => s.to === id); }
 }
-async function setup() {
+async function setup(o: { successor?: (id: string) => string; direct?: () => boolean } = {}) {
 	const w = carWorld();
 	worlds.push(w);
 	repo(w);
 	await w.opened();
 	w.forwarded();
 	const ic = new FakeIntercom();
-	const sender = new CarNotices({ book: w.book, now: w.now, intercom: () => ic, tower: (ws) => `sb-tower-${ws.toLowerCase()}` });
+	const sender = new CarNotices({ book: w.book, now: w.now, intercom: () => ic, tower: (ws) => `sb-tower-${ws.toLowerCase()}`, ...o });
 	const ctx: CarCtx = { cwd: "/", sessionManager: { getBranch: () => [forwardEntry(COORD)] } };
 	await trainCar({ role: () => "main", train: () => undefined, manifest: () => undefined, client: w.integ, home: w.root }, { car: "T-15", state: "received", train: "2026-11-06-m", departs: "next train", project: "acme" }, ctx);
 	const status = () => noticeStatus(w.book.read("acme")[0]!.notice, "received");
@@ -136,6 +136,46 @@ test("a coordinator that is not live: one blocked to the tower naming the car, t
 	assert.equal(status().kind, "delivered");
 	await sender.tick();
 	assert.equal(ic.to(COORD).length, 1, "once");
+});
+
+// Tower direct, Phase 3 (docs/specs/2026-12-02-tower-direct.md §3, 3.3): a coordinator that cannot be told, whose work went on to a live successor (a rotation or a handover), has the notice sent there by code; the tower hears it only when there is none.
+const SUCC = "sess-succ-1";
+test("a coordinator that is not live, whose work a live successor took over: the notice goes to the successor by code, delivered, and the tower hears nothing", async () => {
+	const { w, ic, sender, status } = await setup({ successor: (id) => (id === COORD ? SUCC : id), direct: () => true });
+	ic.sessions = [{ id: SUCC }, { id: "sb-tower-wa" }];
+	await sender.tick();
+	w.tick(30 * SECOND);
+	await sender.tick();
+	assert.equal(ic.to("sb-tower-wa").length, 0, "no blocked to the tower");
+	const sent = ic.to(SUCC);
+	assert.equal(sent.length, 1);
+	const fields = fieldsOf(sent[0]!.text)!;
+	assert.deepEqual([fields.kind, fields.from, fields.id], ["car_notice", "integ acme", INTEG]);
+	assert.match(sent[0]!.text, /sb: a car notice for coordinator sess-coord-1, whose work you took over: received: your car T-15/);
+	assert.equal(status().kind, "delivered");
+	for (let i = 0; i < 3; i++) (w.tick(60 * SECOND), await sender.tick());
+	assert.equal(ic.to(SUCC).length, 1, "once");
+	assert.equal(ic.to("sb-tower-wa").length, 0);
+});
+
+test("a successor that does not take the notice, or the direct path off for slips, leaves the notice to the tower as before", async () => {
+	const failing = await setup({ successor: (id) => (id === COORD ? SUCC : id), direct: () => true });
+	failing.ic.sessions = [{ id: SUCC }, { id: "sb-tower-wa" }];
+	failing.ic.answers = [{ delivered: false, delivery: "failed", reason: "gone" }];
+	await failing.sender.tick();
+	failing.w.tick(30 * SECOND);
+	await failing.sender.tick();
+	assert.equal(failing.ic.to(SUCC).length, 1);
+	assert.equal(failing.ic.to("sb-tower-wa").length, 1, "the tower is told");
+	assert.match(failing.ic.to("sb-tower-wa")[0]!.text, /could not be told: coordinator sess-coord-1 is not live; its successor sess-succ-1 did not take it \(gone\)/);
+	assert.equal(failing.status().kind, "escalated");
+	const off = await setup({ successor: (id) => (id === COORD ? SUCC : id), direct: () => false });
+	off.ic.sessions = [{ id: SUCC }, { id: "sb-tower-wa" }];
+	await off.sender.tick();
+	off.w.tick(30 * SECOND);
+	await off.sender.tick();
+	assert.equal(off.ic.to(SUCC).length, 0);
+	assert.equal(off.ic.to("sb-tower-wa").length, 1);
 });
 
 test("the broker cannot be asked: nothing is recorded and nothing is escalated; a tower that does not take the call is asked again 30 s later", async () => {

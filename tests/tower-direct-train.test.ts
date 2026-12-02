@@ -231,3 +231,52 @@ test("a train's milestone whose board does not say it ended wakes the tower once
 	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /sb did not close this train: its board does not say it ended/);
 	assert.equal(closeAsks().length, 0);
 });
+
+// --- car notices an integrator hands the tower (3.3) ------------------------------------------------------------------------------------------------------------------------------
+
+const handed = async (coordinator: string) => (await import("../src/carwait.ts")).handedWord({ state: "returned", ticket: "T-15", project: "acme", app: "web", coordinator, line: "returned: your car T-15 (aaaaaaaaaaaa) was returned: red unit tests. Rework the car and send a new slip." }, "the sb server restarted and holds neither the car nor its notice");
+const fromInteg = async (coordinator: string, id = "n1", from = INTEG) => tower().incoming(from, { id, content: { text: callTower(from, await handed(coordinator), "blocked").replace("reply=expected", "reply=none") } } as never);
+
+test("an integrator's returned notice sb could not confirm goes by code to its live coordinator, and the integrator hears it; no run", async () => {
+	await trainServer();
+	await fromInteg("main-1");
+	await until(() => logLines("tower-direct").length === 1, "the direct line");
+	assert.match(logLines("tower-direct")[0]!, /kind=notice from=integ-1 outcome=delivered why=main-1/);
+	const told = sentTo("main-1").at(-1)!;
+	assert.equal(fieldsOf(told)?.kind, "tower_reply");
+	assert.match(bodyOf(told), /^sb: integ acme \(session integ-1\) could not confirm that this car notice reached you: returned: your car T-15 \(a{12}\) was returned: red unit tests\. Rework the car and send a new slip\.$/);
+	await until(() => sentTo(INTEG.id).length === 1, "the integrator's line");
+	assert.match(bodyOf(sentTo(INTEG.id)[0]!), /sb: told coordinator main-1 the notice of car T-15/);
+	await until(() => tower().receipts.some((r) => r.messageId === "n1"), "the receipt");
+	assert.deepEqual(readQueue(world.slot, "wA"), []);
+	assert.deepEqual(runs(), []);
+});
+
+test("a coordinator that is gone, whose work a live main took over by a handover, gets its notice there; with no live successor the tower wakes once with sb's note", async () => {
+	await trainServer();
+	const { recordPath } = await import("../src/roles.ts");
+	const file = "/sessions/2026-12-02T00-00-00-000Z_gone-1.jsonl";
+	mkdirSync(join(world.stateDir, "roles"), { recursive: true });
+	writeFileSync(recordPath(world.stateDir, file), JSON.stringify({ role: "main", pane: "wA:p90", tab: "wA:t90", workspace: "wA", file, at: 1, handedOver: { at: 2, to: "main-1" } }));
+	await fromInteg("gone-1");
+	await until(() => logLines("tower-direct").length === 1, "the direct line");
+	assert.match(logLines("tower-direct")[0]!, /kind=notice from=integ-1 outcome=delivered why=main-1/);
+	assert.match(bodyOf(sentTo("main-1").at(-1)!), /this car notice for coordinator gone-1, whose work you took over, reached you: returned: your car T-15/);
+	await fromInteg("gone-2", "n2");
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /sb could not tell it itself: neither coordinator gone-2 nor a session that took its work over is live/);
+	assert.match(logLines("tower-direct")[1]!, /kind=notice from=integ-1 outcome=fallback/);
+});
+
+test("the same words from a main that is no integrator go to the tower as before, with sb's note; towerRuns.direct { slip: false } queues an integrator's too", async () => {
+	await trainServer();
+	await fromInteg("main-1", "n1", COORD);
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /its sender is no integrator of this computer/);
+	assert.equal(sentTo("main-1").length, 0);
+	world.setDirect({ slip: false });
+	await fromInteg("main-1", "n2");
+	await until(() => readQueue(world.slot, "wA").length === 2, "the second event");
+	assert.equal(readQueue(world.slot, "wA")[1]!.note, undefined);
+	assert.equal(sentTo("main-1").length, 0);
+});

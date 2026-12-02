@@ -18,6 +18,8 @@ import { workerPanes, workerReport } from "./workerwire.ts";
 import { addAnswer, ALLY_LEDGER, openedFor, routeOf, spendRoute } from "./allyroute.ts";
 import type { RouteDeps, SlipDeps, WaitDeps } from "./towerdirect.ts";
 import type { TrainDeps } from "./towertrain.ts";
+import type { NoticeDeps } from "./towernotice.ts";
+import { handovers, successorOf } from "../peertargets.ts";
 import { addEntry } from "./logbook.ts";
 import { sessionsDir } from "../revive.ts";
 import { clearExpect, readExpects } from "./towerrunstore.ts";
@@ -80,6 +82,11 @@ export function createTowerIdentity(core: TowersCore) {
 		stateDir: slot.stateDir, identity: l.record.id, read: () => l.reach!.read(), open: l.open!, openedAnywhere: openedAnywhere(l),
 		close: async (session) => core.hub.forgetClosed(l.record.workspace, await l.control!.closeMain(session)),
 	});
+	/** What a car notice an integrator hands on reads (towernotice.ts): the net, the send its target confirms, and the session a coordinator's work went on to. */
+	const noticeDeps = (l: Live): NoticeDeps => ({
+		read: () => l.reach!.read(), openedAnywhere: openedAnywhere(l), successor: (id) => successorOf(id, handovers(slot.stateDir), ""),
+		post: (to, text, dlv) => l.reach!.post(to, text, "tower_reply", "session", false, undefined, undefined, { dlv }, true),
+	});
 	const wire = (l: Live, client: IntercomLike) => {
 		client.on("message", (from: Session, message: Incoming) => {
 			// The head tower takes only the answers to its own asks (headgate.ts); the boss's words come through the run hub. Everything else is refused, with a receipt, and nothing is queued or woken.
@@ -115,7 +122,7 @@ export function createTowerIdentity(core: TowersCore) {
 					};
 					// A milestone or heads-up is recorded in the logbook and may wake nothing (towergate.ts); everything else is queued.
 					// The receipt goes once the gate classified and recorded the call (quiet-F002): a server that stops before then leaves it unreceipted, and the sender's retry comes back to the gate.
-					const taken = core.hub.gate.take({ record: l.record, client: l.client ?? client, ...(l.reach ? { read: l.reach.read } : {}), ...(l.slip ? { slip: l.slip } : {}), ...(l.reach ? { wait: waitDeps(l), route: routeDeps(l) } : {}), ...(l.reach && l.open && l.control ? { train: trainDeps(l) } : {}), queue, seen: () => seen.add(from.id, message.id, message.content.text) }, from, message);
+					const taken = core.hub.gate.take({ record: l.record, client: l.client ?? client, ...(l.reach ? { read: l.reach.read } : {}), ...(l.slip ? { slip: l.slip } : {}), ...(l.reach ? { wait: waitDeps(l), route: routeDeps(l) } : {}), ...(l.reach && l.open && l.control ? { train: trainDeps(l) } : {}), ...(l.reach ? { notice: noticeDeps(l) } : {}), queue, seen: () => seen.add(from.id, message.id, message.content.text) }, from, message);
 					if (taken) return void taken.then((ok) => void (ok && client.sendMessageReceipt?.({ messageId: message.id, status: "queued", timestamp: now() })), (cause: Error) => error("queue", `a call for ${l.record.id} could not be recorded: ${cause.message}`));
 					queue();
 				}

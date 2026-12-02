@@ -142,6 +142,13 @@ export function attachLedger(agent: Agent, moves: string): Ledger {
 			commit(after, snap.nextId);
 			return ok(`Imported ${after.length} tasks`, details(action, params));
 		}
+		// A clear (CONTRACT.md: `tasks: []`, guarded like any change).
+		if (action === "clear") {
+			const refused = await guarded({ op: "clear", params, before, after: [], sessionId: agent.id, cwd: ctx.cwd ?? "" });
+			if (refused) return refuse(refused, details(action, params));
+			commit([]);
+			return ok("Cleared", details(action, params));
+		}
 		if (action === "list") return ok(state.tasks.map((t) => `#${t.id} ${t.subject} (${t.status})`).join("\n") || "No tasks", details(action, params));
 		return refuse(`the fake ledger does not ${action}`, details(action, params));
 	}

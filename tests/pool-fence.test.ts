@@ -162,3 +162,14 @@ test("F008: moving a claimed todo to pool is refused with a hint to pool return;
 	assert.equal(ledger.state.tasks[0]!.status, "pending");
 	assert.equal(readItem(world.stateDir, key, it.id)!.claim!.by, "m8");
 });
+
+test("F011: todo clear is refused while the list holds a current claim", async () => {
+	const r = repos(), { m, ledger } = await mainAt("m11", r.sb), key = poolKey(r.sb).key, it = postItem(world.stateDir, { project: r.sb, task: { subject: "w" }, by: "boss", now: NOW() });
+	const got = claimItem(world.stateDir, key, it.id, { by: "m11", now: NOW() });
+	assert.ok(!("refusal" in got));
+	await m.call("todo", { action: "import", path: got.file, append: true });
+	const cl = await m.call("todo", { action: "clear" });
+	assert.equal(cl.isError, true, text(cl));
+	assert.match(text(cl), /pool return/);
+	assert.equal(ledger.state.tasks.length, 1);
+});

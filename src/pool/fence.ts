@@ -34,6 +34,8 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 		if (change.op === "move" && isObject(change.params) && change.params.to === "pool") { const no = poster(); if (no) return `sb: nothing moved to the pool: ${no}`; }
 		// A claimed copy goes back through `pool return`: a move would leave its item claimed by "pool" and post it again (review F008).
 		if (change.op === "move" && isObject(change.params) && change.params.to === "pool" && Array.isArray(change.params.ids) && (Array.isArray(change.before) ? change.before : []).some((t) => isObject(t) && (change.params.ids as unknown[]).includes(t.id) && poolMark(t))) return "sb: a claimed pool task is not moved to the pool: give it back with `pool return` (or delete its copy).";
+		// A clear would drop a claimed copy with no tombstone, leaving its item claimed (review F011).
+		if (change.op === "clear" && (Array.isArray(change.before) ? change.before : []).some((t) => isObject(t) && t.status !== "deleted" && t.status !== "completed" && poolMark(t))) return "sb: the list holds a claimed pool task: give it back with `pool return` (or delete its copy) before a clear.";
 		if (change.op === "move" || change.op === "delete" || change.op === "clear" || !Array.isArray(change.after)) return undefined;
 		const session = change.sessionId || me(), before = new Map((Array.isArray(change.before) ? change.before : []).filter(isObject).map((t) => [t.id, JSON.stringify(t)]));
 		for (const t of change.after) {

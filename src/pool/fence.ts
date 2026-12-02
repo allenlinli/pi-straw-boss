@@ -37,9 +37,9 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 		// A clear would drop a claimed copy with no tombstone, leaving its item claimed (review F011).
 		if (change.op === "clear" && (Array.isArray(change.before) ? change.before : []).some((t) => isObject(t) && t.status !== "deleted" && t.status !== "completed" && poolMark(t))) return "sb: the list holds a claimed pool task: give it back with `pool return` (or delete its copy) before a clear.";
 		if (change.op === "move" || change.op === "delete" || change.op === "clear" || !Array.isArray(change.after)) return undefined;
-		const session = change.sessionId || me(), before = new Map((Array.isArray(change.before) ? change.before : []).filter(isObject).map((t) => [t.id, JSON.stringify(t)]));
+		const was = (Array.isArray(change.before) ? change.before : []).filter(isObject), session = change.sessionId || me(), before = new Map(was.map((t) => [t.id, JSON.stringify(t)]));
 		for (const t of change.after) {
-			const m = poolMark(t);
+			const m = poolMark(t) ?? poolMark(was.find((b) => isObject(t) && b.id === t.id)); // a mark set to null is judged by the one it had (review F013)
 			if (!m || !isObject(t) || t.status === "deleted" || before.get(t.id) === JSON.stringify(t)) continue;
 			const it = readItem(guiDir, m.key, m.item);
 			if (!current(guiDir, it, m, session)) return staleText(it!, holder(it!));

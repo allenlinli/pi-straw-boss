@@ -173,3 +173,15 @@ test("F011: todo clear is refused while the list holds a current claim", async (
 	assert.match(text(cl), /pool return/);
 	assert.equal(ledger.state.tasks.length, 1);
 });
+
+test("F013: a stale copy cannot shed the fence by setting its pool mark to null", async () => {
+	const r = repos(), { m } = await mainAt("m13", r.sb), key = poolKey(r.sb).key, it = postItem(world.stateDir, { project: r.sb, task: { subject: "w" }, by: "boss", now: NOW() });
+	const got = claimItem(world.stateDir, key, it.id, { by: "m13", now: NOW() });
+	assert.ok(!("refusal" in got));
+	await m.call("todo", { action: "import", path: got.file, append: true });
+	returnItem(world.stateDir, key, it.id, { n: 1, now: NOW(), why: "lease" });
+	claimItem(world.stateDir, key, it.id, { by: "other", now: NOW() });
+	const upd = await m.call("todo", { action: "update", id: 1, metadata: { pool: null } });
+	assert.equal(upd.isError, true, text(upd));
+	assert.match(text(upd), /stale/);
+});

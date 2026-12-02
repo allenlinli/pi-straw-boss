@@ -85,3 +85,5 @@ moldplan-center sets FE2 and framework to 24, v3 and insight to 6, and `maxTrain
 ## Change log
 
 2026-12-02: A budgeted app defaults to a ceiling of 32. After applying per-app overrides, refuse `minCars > maxCars` and report both values. A count-only app ignores the floor and may keep a ceiling below four.
+
+2026-12-02 (review): A per-app `budget: null` turns off an inherited budget. Only budgeted apps get sizing range checks and an sb-enforced `maxCars` ceiling. Without a budget, the project keeps its count-based scheduling policy; sb adds no `maxCars` or `maxWaitMin` refusal. The existing 32-row limit on the todo format is unchanged.

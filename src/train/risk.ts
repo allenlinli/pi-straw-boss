@@ -8,10 +8,9 @@ export function rowRefusal(v: unknown): string | undefined {
 	if (v.tier !== expected) return 'risk.tier must match declared, or rise one tier (capped at heavy) on a bumped train';
 }
 export function loadRefusals(cars: readonly {risk?: Risk}[], cfg?: Sizing): string[] {
-	if (!cfg) return [];
+	if (!cfg || cfg.budget === undefined) return [];
 	const out: string[] = [];
 	if (cars.length > cfg.maxCars) out.push(`sb: maxCars: ${cars.length} cars exceed ${cfg.maxCars}`);
-	if (cfg.budget === undefined) return out;
 	let sum=0, heavy=0;
 	cars.forEach(({risk},i)=>{ if (!risk) out.push(`sb: spec.cars[${i}].risk is required by budget`); else {sum+=points[risk.tier]; if (risk.tier==='heavy') heavy++;} });
 	if (cars.length > cfg.minCars && sum > cfg.budget) out.push(`sb: budget: ${sum} points exceed ${cfg.budget}`);
@@ -20,14 +19,15 @@ export function loadRefusals(cars: readonly {risk?: Risk}[], cfg?: Sizing): stri
 }
 export interface Sizing { maxWaitMin: number; minCars: number; maxCars: number; maxHeavy: number; budget?: number }
 export function sizing(project: Record<string, unknown>, app: Record<string, unknown>): Sizing | string {
-	const cfg = { ...project, ...app }, budgeted = cfg.budget !== undefined;
+	const cfg = { ...project, ...app }, budgeted = cfg.budget !== undefined && app.budget !== null;
 	for (const [field,min,max] of [['minCars',1,32],['maxCars',1,32],['maxHeavy',0,Infinity],['budget',1,Infinity],['maxWaitMin',0,Infinity]] as const) {
+		if (!budgeted) continue;
 		const v = cfg[field];
 		if (v !== undefined && (typeof v !== 'number' || !Number.isSafeInteger(v) || v < min || v > max)) return `integration.${field} must be a whole number from ${min}${max === Infinity ? ' upwards' : ` to ${max}`}`;
 	}
-	const minCars = Number(cfg.minCars ?? 4), maxCars = Number(cfg.maxCars ?? (budgeted ? 32 : 4));
+	const minCars = typeof cfg.minCars === "number" ? cfg.minCars : 4, maxCars = typeof cfg.maxCars === "number" ? cfg.maxCars : (budgeted ? 32 : 4);
 	if (budgeted && minCars > maxCars) return `integration.minCars ${minCars} exceeds maxCars ${maxCars}`;
-	return {minCars,maxCars,maxWaitMin:Number(cfg.maxWaitMin ?? 60),maxHeavy:Number(cfg.maxHeavy ?? 1),...(budgeted ? {budget:Number(cfg.budget)} : {})};
+	return {minCars,maxCars,maxWaitMin:typeof cfg.maxWaitMin === "number" ? cfg.maxWaitMin : 60,maxHeavy:typeof cfg.maxHeavy === "number" ? cfg.maxHeavy : 1,...(budgeted ? {budget:Number(cfg.budget)} : {})};
 }
 export const points = { light: 1, medium: 2, heavy: 4 } as const;
 export type Tier = keyof typeof points;

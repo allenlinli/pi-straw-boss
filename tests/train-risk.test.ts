@@ -17,7 +17,7 @@ test('effective budget inherits and checks floor against ceiling',()=>{
  assert.deepEqual(sizing({},{maxCars:2}),{maxWaitMin:60,minCars:4,maxCars:2,maxHeavy:1});
 });
 test('settings reject invalid individual fields without treating zero as absent',()=>{
- for(const [field,value] of [['maxHeavy',-1],['budget',0],['budget',1.5],['minCars',33],['minCars',0],['maxCars',0],['maxWaitMin',-1]] as const) assert.match(String(sizing({},{[field]:value})),new RegExp(field));
+ for(const [field,value] of [['maxHeavy',-1],['budget',0],['budget',1.5],['minCars',33],['minCars',0],['maxCars',0],['maxWaitMin',-1]] as const) assert.match(String(sizing({budget:4},{[field]:value})),new RegExp(field));
  assert.equal(typeof sizing({},{maxWaitMin:0,maxHeavy:0}),'object');
 });
 const head='a'.repeat(40);
@@ -48,4 +48,11 @@ test('declaration refusal distinguishes missing head, malformed head and stale d
  const {declarationRefusal}=await import('../src/train/risk.ts');const risk=`heavy @ ${head} | scope: migrate | signals: schema`;
  assert.match(String(declarationRefusal(risk)),/missing.*head/);assert.match(String(declarationRefusal(risk,'abc')),/malformed.*head/);
  const next='b'.repeat(40), why=String(declarationRefusal(risk,next));assert.ok(why.includes(head)&&why.includes(next)&&why.includes('re-declare'));
+});
+
+test('no budget preserves count-only settings and allows an app to opt out',()=>{
+ for(const [project,app] of [[{},{maxCars:0,maxWaitMin:-2}],[{budget:6},{budget:null,maxCars:2}]] as const){
+  const limits=sizing(project,app);assert.notEqual(typeof limits,'string');if(typeof limits==='string')return;
+  assert.equal(limits.budget,undefined);assert.deepEqual(loadRefusals(Array(10).fill({}),limits),[]);
+ }
 });

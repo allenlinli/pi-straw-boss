@@ -46,3 +46,27 @@ test("off: the server's look offers nothing and sweeps nothing", async () => {
 	assert.deepEqual(told, []);
 	assert.equal(devicePool(dir), undefined);
 });
+
+test("F018 off: the main prompt says nothing of the pool, and a move to pool is refused and tombstones nothing", async () => {
+	const { attachLedger } = await import("./ledger-fake.ts");
+	const r = repos();
+	off(world.stateDir);
+	const m = world.agent({ id: "m18", pane: "w18:p1", tab: "w18:t1" });
+	m.cwd = r.sb;
+	const ledger = attachLedger(m, mkdtempSync(join(tmpdir(), "sb-pool-off18-")));
+	await m.start();
+	await m.promote();
+	const sections = JSON.stringify(await m.run());
+	assert.doesNotMatch(sections, /pool post/);
+	await m.call("todo", { action: "create", tasks: [{ subject: "w" }] });
+	const mv = await m.call("todo", { action: "move", ids: [1], to: "pool" });
+	assert.equal(mv.isError, true);
+	assert.equal(ledger.state.tasks[0]!.status, "pending");
+});
+
+test("F018 on: the main prompt names the pool", async () => {
+	const m = world.agent({ id: "m18b", pane: "w19:p1", tab: "w19:t1" });
+	await m.start();
+	await m.promote();
+	assert.match(JSON.stringify(await m.run()), /pool post/);
+});

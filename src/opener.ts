@@ -21,7 +21,7 @@ import { openedTopic, topicHandoff, topicProblem, withTopic } from "./topictower
 import { advanceFork, forkPlan, forksDir, handoffPath } from "./fork.ts";
 import { forkOpenHandoff } from "./forktext.ts";
 import { poolOpenFailed, poolOpenPlan, poolRequest } from "./pool/open.ts";
-import { findItem, poolKey } from "./pool/store.ts";
+import { findItem, poolEnabled, poolKey } from "./pool/store.ts";
 export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest, successorPrompt } from "./reviver.ts";
 
 // The one thing a tower does besides routing: when no session owns a request, it opens a main for it (docs/how-it-works.md, "Opening a main").
@@ -150,6 +150,7 @@ export function opener(env: OpenerEnv) {
 		const { run, sleep } = env;
 		const badTopic = topic === undefined ? undefined : topicProblem(topic, role); // opens nothing and is not remembered, so the request may come again fixed
 		if (badTopic) throw new OpenLimitError(badTopic);
+		if (pool !== undefined && !poolEnabled(env.stateDir ?? "")) throw new OpenLimitError("Nothing opened: the work pool is off on this computer (config.json pool.enabled: false)"); // review F018
 		if (role === WORKER && (!peer || !worker || duty !== undefined)) throw new OpenLimitError("A worker is opened for a teammate's device by the sb server's ally door, with no duty");
 		if (fork !== undefined && (role !== undefined || peer)) throw new OpenLimitError("A fork opens a main of this computer for the main that forked: no role, and no teammate's device");
 		if (role !== undefined && role !== TRAIN && role !== INTEGRATOR && role !== WORKER) throw new OpenLimitError(`role must be "train" or "integrator" when given, not ${JSON.stringify(role).slice(0, 40)}`);

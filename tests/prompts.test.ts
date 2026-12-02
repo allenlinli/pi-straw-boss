@@ -56,8 +56,9 @@ const BUDGETS: Record<string, number> = { "main.md": 199, "tower.md": 556, "memb
 // 2026-12-02 (the work pool, docs/specs/2026-12-02-todo-pool.md A9; measured): main.md on 324 to 335 and off 188 to 199 (hand work off to the pool, claim its offers); tower.md on 610 to 626 and off 540 to 556 (work items by `pool post`, `pool_waits` opens a main for the item).
 const ON_BUDGETS: Record<string, number> = { "main.md": 335, "tower.md": 626 };
 // 2026-11-08 (todo #125 task 5, TP-F004): `{{cli}}` is the command that runs cli.mjs.
+// pool: the main's pool line, rendered only while the work pool is on (review F018).
 // ticketClose: the integrator's close line, rendered at session start only when this session has the team_work tool.
-const PLACEHOLDERS = new Set(["tab", "workspace", "main", "tower", "head", "dir", "state", "cli", "duty", "ticketClose"]);
+const PLACEHOLDERS = new Set(["tab", "workspace", "main", "tower", "head", "dir", "state", "cli", "duty", "ticketClose", "pool"]);
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 test("every role prompt stays within its word budget", () => {

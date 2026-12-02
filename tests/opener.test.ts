@@ -314,3 +314,14 @@ test("F009: boss_open_main pool refuses an item of a project outside the workspa
 	assert.deepEqual(world.herdr.commands("tab", "create"), []);
 	rmSync(folder, { recursive: true, force: true });
 });
+
+test("F018: with the pool off, boss_open_main pool opens nothing", async () => {
+	const { postItem } = await import("../src/pool/store.ts");
+	const folder = realpathSync(mkdtempSync(join(tmpdir(), "psb-pool-"))), it = postItem(world.stateDir, { project: folder, task: { subject: "w" }, by: "boss", now: Date.now() });
+	const { tower } = await net();
+	inWorkspace(folder);
+	writeFileSync(join(world.stateDir, "config.json"), JSON.stringify({ pool: { enabled: false } }));
+	await assert.rejects(tower.tool("boss_open_main", { pool: it.id, sender: "sender-1", request: "x" }), /pool\.enabled/);
+	assert.deepEqual(world.herdr.commands("tab", "create"), []);
+	rmSync(folder, { recursive: true, force: true });
+});

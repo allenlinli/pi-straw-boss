@@ -293,3 +293,19 @@ test("a tower's hand-off stamped fwd-from is owed to that sender, answered with 
 	assert.deepEqual(owedOf([msg("p2", peer, handed("main-victim", "tower", "main-x"))], "main-ttt", NOW).map((o) => o.from.id), ["main-x"], "a spoofed role=tower names nobody to owe the work to");
 	assert.deepEqual(owedOf([msg("h2", TOWER, handed("main-ttt"))], "main-ttt", NOW), [], "work handed back to its own sender owes nobody");
 });
+
+test("towerroute-F002: a route call from a tower identity stays on today's path: the tower wakes with the notice as before, and a run hands it on with its own message, not a forward", async () => {
+	const s = await setup();
+	cast(true);
+	const far = { id: "sb-tower-wb", name: "tower" } as Session;
+	const call = { id: "t1", content: { text: stamp({ from: { name: "tower", id: far.id, role: "tower", workspace: "Beta" }, kind: "call_tower", scope: "tower", to: [tower0], reply: true, why: "route", route: "ttt" }, WORK) } };
+	tower().incoming(far, call);
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(logLines("tower-direct")[0]!, /kind=route from=sb-tower-wb outcome=fallback why=tower/);
+	assert.equal(sentTo("main-ttt").length, 0, "no hand-off: its main would owe a tower an intercom send");
+	const run = await takeRun(s);
+	assert.match(run.event.text, /Hand the work to one with tower_reply \(to: its session id; the request verbatim, with the boss's words\)/);
+	assert.doesNotMatch(run.event.text, /forward:/);
+	assert.match(String((await run.tool("tower_reply", { to: "main-ttt", message: "x", forward: run.event.id })).error), /a route call from a tower/);
+	assert.equal(sentTo("main-ttt").length, 0);
+});

@@ -14,7 +14,7 @@ import { topicLine } from "../topic.ts";
 import { DELIVERY_UNKNOWN } from "./confirmsend.ts";
 import { handedNote } from "../moments.ts";
 import { cutText } from "./logbook.ts";
-import { blindNotice, type RouteMatch, routeMatch, routeNotice } from "./topicroute.ts";
+import { blindNotice, type RouteMatch, routeMatch, routeNotice, towerSender } from "./topicroute.ts";
 import { baseId, deliveryId, hashOf } from "./towerseen.ts";
 
 // The door of a project's integrator (docs/specs/2026-12-02-tower-direct.md §1): a car slip goes to the project's one integrator, found or opened by the opener (opener.ts, `role: "integrator"`), and is forwarded to it as its
@@ -221,6 +221,8 @@ export async function directRoute(d: RouteDeps, c: DirectCall, route: string): P
 	}
 	const peer = (id: string) => ((t) => typeof t === "string" && t.startsWith("link:"))(net.ps.find((p) => p.pane_id === net.sessions.find((s) => s.id === id)?.herdrLocation?.paneId)?.tokens?.sb_opened_by) || d.openedAnywhere?.(id) !== undefined;
 	if (peer(c.from.id)) return fallback("peer", `${notice} sb did not hand it on itself: its sender was opened for a teammate's device.`);
+	// A tower's route goes to a run as before (towerroute-F002): the run hands it on and relays the result.
+	if (towerSender(c.from.id)) return fallback("tower", notice);
 	if (match.ownCovers) {
 		c.seen();
 		directLine(c, "route", "refused", "own-topic");

@@ -30,6 +30,12 @@ export function pendingRouteEvent(slot: Slot, workspace: string, run: string, se
 	});
 }
 
+/**
+ * A tower identity by its broker id (a workspace's tower, the head). Its route call stays on the path before docs/specs/2026-12-02-tower-direct.md (towerroute-F002): a run hands the work on in its own words and relays the result,
+ * since a main handed it by code would owe a tower an intercom send, which the tower's gate would not take as the answer it waits for.
+ */
+export const towerSender = (id: string) => id.startsWith("sb-tower-") || id.startsWith("sb-head");
+
 export interface RouteInput { stateDir: string; net: { sessions: Session[]; ps: Pane[] }; workspace: string; from: { id: string; name?: string }; route: string }
 
 /** Who covers a route, by the one rule the notice and the direct path (towerdirect.ts) share: the sender's own topic, and the live mains of this computer, the sender excluded, whose topic covers the route. */
@@ -53,9 +59,9 @@ export function routeNotice(i: RouteInput, match: RouteMatch = routeMatch(i)): s
 	const head = `sb route: ${who} hands off work in ${route}${own ? `, outside its topic ${topicLine(own)}` : ""}.`;
 	if (match.ownCovers) return `${head} Its own topic already covers ${route}: answer it with tower_reply that it may do the work itself.`;
 	const parts = [head];
-	const hand = `Hand the work to one with tower_reply (to: its session id; forward: the [event id: <id>] value on this event's first line), which sends the request as it came, stamped with its sender, who gets the result; tell ${who} where it went.`;
+	const asTower = towerSender(i.from.id), hand = asTower ? `Hand the work to one with tower_reply (to: its session id; the request verbatim, with the boss's words), and tell ${who} where it went.` : `Hand the work to one with tower_reply (to: its session id; forward: the [event id: <id>] value on this event's first line), which sends the request as it came, stamped with its sender, who gets the result; tell ${who} where it went.`;
 	if (here.length) parts.push(`Mains of this workspace whose topic covers it: ${here.map(line).join("; ")}. ${hand}`);
-	if (elsewhere.length) parts.push(`${here.length ? "Also" : "Mains"} of other workspaces: ${elsewhere.map((m) => `${line(m)} in ${clean(m.workspace.label, 40)}`).join("; ")}${here.length ? "; hand it to one of them the same way." : `. ${hand}`}`);
+	if (elsewhere.length) parts.push(`${here.length ? "Also" : "Mains"} of other workspaces: ${elsewhere.map((m) => `${line(m)} in ${clean(m.workspace.label, 40)}`).join("; ")}${asTower ? "; reach one through its tower with tower_send." : here.length ? "; hand it to one of them the same way." : `. ${hand}`}`);
 	if (!covering.length) parts.push(`No live main's topic covers it: open one with boss_open_main (the request verbatim, sender ${i.from.id}, topic {name, scope, repos: ["${route}"]}). Widen ${who}'s own topic with tower_topic instead only when it asks for that and the work belongs with it.`);
 	return parts.join(" ");
 }

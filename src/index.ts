@@ -65,6 +65,7 @@ import { registerOwed } from "./owed.ts";
 import { createForks, registerForkGuard } from "./forkmain.ts";
 import { registerForkImport } from "./forkimport.ts";
 import { registerCarry } from "./carry.ts";
+import { createPool } from "./pool/tool.ts";
 import { createParking, type Parking } from "./park.ts";
 
 export type { Deps } from "./state.ts";
@@ -123,6 +124,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		registerForkImport(kit, { callTower: (...a) => reach.callTower(...a) });
 		registerCarry(kit); // the guard sb-carry: a rotation's or a handover's successor imports its predecessor's todos before it creates any (carry.ts)
 		const forks = createForks(kit, { holds: holdsTopic, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), callTower: (...a) => reach.callTower(...a), read: () => reach.read(), post: (...a) => reach.post(...a), refresh: () => boardFill.refresh() });
+		const pool = createPool(kit, { duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), topic: (cwd) => topics.current(cwd) }); // the work pool (docs/specs/2026-12-02-todo-pool.md)
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;
 		mainDuty.promptsOff(() => briefing.off());
@@ -136,7 +138,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		let trainGuard: TrainGuard | undefined;
 		const addPeer = createPeerTool(kit, { post: reach.post, read: reach.read, openTower: reach.openTower, sync: () => membership.sync() }); // call_peer (callpeer.ts)
 		const addTrainCar = trainCarTool(kit, () => trainGuard, cars, (text) => reach.callTower(text, undefined, false, "blocked"));
-		const membership = createMembership(kit, { presence, election, guard, briefing, roles, openTower: reach.openTower, register: () => (netTools(), s.isTower || (watch.addTool(), ward.addTool(), pair.addTool(), wrap.addTool(), topics.addTool(), forks.addTool()), tools.addPromote(), tools.addDuty(), tools.addHandover(), rotate.addTool(), addTrainCar(), addPeer()), onMain: link.look, control: () => control });
+		const membership = createMembership(kit, { presence, election, guard, briefing, roles, openTower: reach.openTower, register: () => (netTools(), s.isTower || (watch.addTool(), ward.addTool(), pair.addTool(), wrap.addTool(), topics.addTool(), forks.addTool()), tools.addPromote(), tools.addDuty(), tools.addHandover(), rotate.addTool(), pool.addTool(), addTrainCar(), addPeer()), onMain: link.look, control: () => control });
 		// `look` (above) starts and upgrades the sb server (src/server/) and is the way to it; a session that is no part of that has none.
 		const pair = createBossPair(kit, { ask: cfg.ask ?? look?.ask, remote: () => Boolean(link.remoteScope()) }); // boss_pair and board_read's review threads (bosspair.ts)
 		const capFill = createCapFill(kit); // a main's capacity facts for the board, and its snoozes (capfill.ts)

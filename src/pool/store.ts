@@ -132,3 +132,16 @@ export function purgeItems(stateDir: string, now: number): void {
 		try { for (const f of readdirSync(movesDir(stateDir, key))) if (f.startsWith(`${it.id}-`)) rmSync(join(movesDir(stateDir, key), f), { force: true }); } catch { /* no moves */ }
 	}
 }
+/** The claim's task completed (§4, "Done"): `done`, or for a standing item open again at its next due; `last` names who and the newest passing sha. Nothing when the claim is no longer `n`. */
+export function finishItem(stateDir: string, key: string, id: string, o: { n: number; now: number; sha?: string }): Item | undefined {
+	return updateItem(stateDir, key, id, o.n, (it) => {
+		const { claim: _c, ...rest } = it, last = { at: o.now, outcome: "done" as const, by: it.claim?.by, ...(o.sha ? { sha: o.sha } : {}) };
+		const line = withHistory(it, { at: o.now, what: "done", n: o.n, by: it.claim?.by });
+		return it.kind === "standing" ? { ...rest, state: "open", due: o.now + (it.every ?? 0), returns: 0, runs: it.runs + 1, last, history: line } : { ...rest, state: "done", runs: it.runs + 1, last, history: line };
+	});
+}
+/** The pool that holds item `id`, searched over every pool of the state folder. */
+export function findItem(stateDir: string, id: string): { key: string; item: Item } | undefined {
+	for (const { key } of readPools(stateDir)) { const item = readItem(stateDir, key, id); if (item) return { key, item }; }
+	return undefined;
+}

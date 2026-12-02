@@ -40,7 +40,7 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	const tools = [...a.tools.values()].filter((t) => t.name !== "ask_user_question" && active(t as { name: string; defaultActive?: boolean }));
 	assert.ok(a.active?.includes("call_peer"), "a main carries call_peer");
 	assert.ok(!a.tools.has("boss_status"), "folded into board_read");
-	const trimmed = tools.filter((t) => t.name !== "boss_server" && t.name !== "boss_watch" && t.name !== "boss_pair" && t.name !== "boss_wrap" && t.name !== "sb_doctor" && t.name !== "sb_ward" && t.name !== "boss_topic" && t.name !== "boss_fork" && t.name !== "boss_rotate").reduce((n, t) => n + size(t), 0);
+	const trimmed = tools.filter((t) => t.name !== "boss_server" && t.name !== "boss_watch" && t.name !== "boss_pair" && t.name !== "boss_wrap" && t.name !== "sb_doctor" && t.name !== "sb_ward" && t.name !== "boss_topic" && t.name !== "boss_fork" && t.name !== "boss_rotate" && t.name !== "pool").reduce((n, t) => n + size(t), 0);
 	// The boss asks (docs/specs/2026-11-28-boss-asks.md; measured): call_tower's `boss.item`, the todo the question blocks, with no description (+26): trimmed 7,908 to 7,934 and all 11,962 to 11,988.
 	// With the quiet tower on top (both measured): trimmed 8,182 and all 12,232.
 	// The snoozable stale reminder (docs/specs/2026-11-28-stale-snooze.md; measured): board_set's `snooze` ({why, for?, watch?, todo?}, no descriptions: sb's notice says how) and a clause naming it (+206): trimmed 8,182 to 8,388 and all 12,232 to 12,438.
@@ -52,7 +52,8 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// B5 board_read's `only` (waits) and `wait` (L<n>) (2026-12-02; measured, +139): trimmed 7,631 to 7,770, all 12,430 to 12,570.
 	assert.ok(trimmed <= 7_770, `the trimmed tools hold ${trimmed} characters`);
 	const all = tools.reduce((n, t) => n + size(t), 0);
-	assert.ok(all <= 12_570, `all of sb's tools hold ${all} characters`);
+	// The work pool (docs/specs/2026-12-02-todo-pool.md §3, A3, 2026-12-02; measured): `pool` is new, registered at the join for every joined session (post, claim, return, drop, list), 1,095 characters, kept out of the trimmed set as the other new ones are: all 12,570 to 13,665.
+	assert.ok(all <= 13_665, `all of sb's tools hold ${all} characters`);
 });
 
 test("the trimmed descriptions keep the sentences that carry a rule: board_set's privacy line, call_tower's three points, boss_wait_ask over ask_user_question", async () => {

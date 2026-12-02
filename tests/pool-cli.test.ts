@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { repos } from "./topic-fixture.ts";
+import { writeDevice } from "../src/capacity.ts";
+import { runPool } from "../src/pool/cli.ts";
+import { findItem, readItems, poolKey } from "../src/pool/store.ts";
+
+// The pool's CLI (docs/specs/2026-12-02-todo-pool.md §3, §7 "Scripts"): post as a script, `pool run` posts and claims for `script:<label>` in one step and is refused with the admission's words on a full
+// unattended device, `done` ends it.
+
+const io = () => { const o = { out: "", err: "" }; return { o, io: { out: (t: string) => void (o.out += t), err: (t: string) => void (o.err += t) } }; };
+
+test("pool run exits 1 with the admission's refusal on a full unattended device", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-cli-")), r = repos(), now = Date.now();
+	writeFileSync(join(dir, "config.json"), JSON.stringify({ capacity: { budget: 2 } }));
+	mkdirSync(join(dir, "capacity"), { recursive: true });
+	writeDevice(join(dir, "capacity"), { v: 1, at: now, points: 2, budget: 2, load1: 0, cores: 8, ready: 0, open: 0, unattended: true, mains: [] });
+	const { o, io: sink } = io();
+	assert.equal(runPool(["run", "--project", r.sb, "--subject", "nightly", "--points", "1", "--pid", String(process.pid), "--label", "cron"], { stateDir: dir, ...sink, now: () => now }), 1);
+	assert.match(o.err, /capacity points/);
+	assert.equal(readItems(dir, poolKey(r.sb).key).length, 0, "nothing posted");
+});
+
+test("pool run on an attended device posts and claims for script:<label>; done ends it", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-cli-")), r = repos(), now = Date.now();
+	const { o, io: sink } = io();
+	assert.equal(runPool(["run", "--project", r.sb, "--subject", "nightly", "--points", "1", "--pid", String(process.pid), "--label", "cron"], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
+	const id = JSON.parse(o.out).item as string, found = findItem(dir, id)!;
+	assert.equal(found.item.state, "claimed");
+	assert.equal(found.item.claim!.by, "script:cron");
+	assert.equal(found.item.claim!.pid, process.pid);
+	assert.ok(found.item.claim!.lease! > now);
+	assert.equal(runPool(["done", "--item", id], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
+	assert.equal(findItem(dir, id)!.item.state, "done");
+	assert.equal(runPool(["post", "--project", r.sb, "--subject", "x", "--every", "1d"], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
+	assert.equal(readItems(dir, poolKey(r.sb).key).filter((i) => i.kind === "standing").length, 1);
+	assert.equal(runPool(["post", "--project", r.sb], { stateDir: dir, ...sink, now: () => now }), 2, "a usage error");
+});
+
+test("/boss pool posts as the boss, lists, and drops", async () => {
+	const { bossPool } = await import("../src/pool/boss.ts");
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-boss-")), r = repos(), now = Date.now();
+	assert.match(bossPool("post Port the parser --points 2 --every 1d", dir, r.wt, now), /^Posted p_/);
+	const [it] = readItems(dir, poolKey(r.sb).key);
+	assert.deepEqual([it!.posted.by, it!.kind, it!.task.points, it!.task.subject], ["boss", "standing", 2, "Port the parser"]);
+	assert.match(bossPool("", dir, r.sb, now), /Port the parser/);
+	assert.match(bossPool(`drop ${it!.id}`, dir, r.sb, now), /^Dropped/);
+	assert.match(bossPool("post --bogus x", dir, r.sb, now), /^Usage/);
+});

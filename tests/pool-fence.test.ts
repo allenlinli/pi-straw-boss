@@ -185,3 +185,17 @@ test("F013: a stale copy cannot shed the fence by setting its pool mark to null"
 	assert.equal(upd.isError, true, text(upd));
 	assert.match(text(upd), /stale/);
 });
+
+test("R2-F001: a claim taken before a rotation follows a later handover: X rotates into A, A hands over to B, A closes, B keeps it", async () => {
+	const r = repos(), key = poolKey(r.sb).key, it = postItem(world.stateDir, { project: r.sb, task: { subject: "w" }, by: "boss", now: NOW() });
+	handed("x-r2", "old-a2", true);
+	const a = world.agent({ id: "old-a2", name: "main a2", pane: "wa2:p1", tab: "wa2:t1" });
+	a.cwd = r.sb;
+	a.entries.push({ customType: "straw-boss", data: { successor: { pane: "wa2:p9", tab: "wa2:t9", at: 1, main: "new-b2", took: 2 } } });
+	await a.start();
+	await a.promote();
+	claimItem(world.stateDir, key, it.id, { by: "x-r2", now: NOW() });
+	await a.command("close");
+	await a.stop("quit");
+	assert.equal(readItem(world.stateDir, key, it.id)!.claim!.by, "new-b2");
+});

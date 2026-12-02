@@ -11,7 +11,7 @@ import type { Membership } from "./membership.ts";
 import { type CloseMain, type Control, handedNotice, refuseStanding, remoteCloseTarget } from "./closemain.ts";
 import { deadList } from "./deadpane.ts";
 import type { Link } from "./link/runtime.ts";
-import { callTowerTool, type ToolCtx } from "./link/waitcall.ts";
+import { callTowerTool, prepareTowerCall, type ToolCtx } from "./link/waitcall.ts";
 import { INTEGRATOR } from "./integrator.ts";
 import { foldName } from "./namefold.ts";
 import { openSuccessor, opener } from "./opener.ts";
@@ -82,7 +82,7 @@ export const closeParameters = () => Type.Object({
 export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, link, server, retryTower, towerCall, capFill, pair, waitAsk, bossAsk, topics, forks }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { mainDuty: MainDuty; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; /** The stale reminder's snoozes, and the board line a rename moves (capfill.ts). */ capFill: Pick<CapFill, "snooze" | "refresh">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4]; /** A promotion's topic proposal, and the topic a successor inherits (topicmain.ts). */ topics?: Pick<Topics, "propose" | "inherit">; /** The forks a successor takes over (forkmain.ts). */ forks?: { inherit(to: string, ctx?: unknown): Promise<string> } }) {
 	const tool = <P extends TSchema>(name: string, description: string, parameters: P, body: (params: Static<P>, signal?: AbortSignal, ctx?: ToolCtx, id?: string) => Promise<{ text: string; details?: unknown }>) =>
 		pi.registerTool({
-			name, label: name, description, parameters,
+			name, label: name, description, parameters, ...(name === "call_tower" ? { prepareArguments: (args: unknown) => prepareTowerCall(args) as Static<P> } : {}),
 			execute: async (id, params, signal, _update, ctx) => {
 				const { text, details } = await body(params, signal, ctx, id);
 				return { content: [{ type: "text", text }], details };

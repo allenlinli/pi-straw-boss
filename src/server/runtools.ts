@@ -599,6 +599,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			return json(waitsOnly.only || waitsOnly.wait !== undefined ? board : { ...board, towers: await reach.status() });
 		}
 		case "call_tower": {
+			if ("worker" in args) throw new Error("Use pool post with for (a main) or device (a teammate's box).");
 			// A route call (docs/specs/2026-11-30-topic-mains.md) carries its repository in the header: the proxy keeps `route` and checks it as the pi tool does (link/waitcall.ts routeMode); it is a flag of the delivery id.
 			const reply = args.reply !== false, why = opt(args, "why"), route = opt(args, "route")?.trim(), would = turnAct(host, extra);
 			if ((route !== undefined) !== (why === "route")) throw new Error("why route names the repo or app path the work is in as route, and route goes with why route only");

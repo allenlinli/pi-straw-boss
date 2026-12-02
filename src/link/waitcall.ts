@@ -19,6 +19,12 @@ export const withMoment = <R extends { text: string }>(r: R, message: string, wh
 	return note ? { ...r, text: `${r.text} ${note}` } : r;
 };
 
+/** Run before pi validates required fields as well as on a direct tool call. */
+export function prepareTowerCall<T>(args: T): T {
+	if (args && typeof args === "object" && "worker" in args) throw new Error("Use pool post with for (a main) or device (a teammate's box).");
+	return args;
+}
+
 /** `call_tower`'s parameters: `towerCall` (a tower's call, which may leave `why` out). The server's runtools.ts `SEND_ARGS` names what each is to a delivery id. */
 export const callTowerParameters = (towerCall: boolean) => {
 	// A main says why it calls (required); a tower's call is a blocked one, so it may leave it out and the header says unspecified.
@@ -51,6 +57,7 @@ export const callTowerParameters = (towerCall: boolean) => {
 export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["callTower"], link: Pick<Link, "waitOp">, bossAsk?: BossAsk): void {
 	tool("call_tower", CALL_TOWER_DESCRIPTION, callTowerParameters(towerCall),
 		async ({ waitsOn, linkWait, standing, boss, ...call }, signal, ctx, id) => {
+			prepareTowerCall(call);
 			if ([waitsOn, linkWait, standing, boss].filter(Boolean).length > 1) throw new Error("waitsOn, linkWait, standing, and boss do not go together");
 			const m: Modes = { callTower, link, bossAsk };
 			if ((call.route !== undefined || call.why === "route") && [waitsOn, linkWait, standing, boss].some(Boolean)) throw new Error("why route goes alone: no waitsOn, linkWait, standing, or boss");

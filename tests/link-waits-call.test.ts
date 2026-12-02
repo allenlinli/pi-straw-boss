@@ -74,3 +74,10 @@ test("D14: the boss's delegate escalates an approval with linkWait escalated and
 	assert.match(sent.text, /^L4 is escalated\. The card goes to the boss on waydosoft/);
 	assert.deepEqual(r.ops.at(-1), { op: "wait-act", id: "L4", state: "escalated", message: "the boss picks the window" });
 });
+
+test("an old worker call points to pool without calling the tower or link", async () => {
+	const r = rig();
+	for (const worker of [{ device: "box", branch: "fix/a" }, null]) await assert.rejects(r.call({ why: "milestone", message: "Fix A", worker }), /pool post.*for.*device/);
+	assert.deepEqual(r.calls, []);
+	assert.deepEqual(r.ops, []);
+});

@@ -199,3 +199,14 @@ test("R2-F001: a claim taken before a rotation follows a later handover: X rotat
 	await a.stop("quit");
 	assert.equal(readItem(world.stateDir, key, it.id)!.claim!.by, "new-b2");
 });
+
+test("R2-F006: todo clear passes when the list holds only stale copies whose claim went back", async () => {
+	const r = repos(), { m, ledger } = await mainAt("m26", r.sb), key = poolKey(r.sb).key, it = postItem(world.stateDir, { project: r.sb, task: { subject: "w" }, by: "boss", now: NOW() });
+	const got = claimItem(world.stateDir, key, it.id, { by: "m26", now: NOW() });
+	assert.ok(!("refusal" in got));
+	await m.call("todo", { action: "import", path: got.file, append: true });
+	returnItem(world.stateDir, key, it.id, { n: 1, now: NOW(), why: "lease" });
+	const cl = await m.call("todo", { action: "clear" });
+	assert.equal(cl.isError, false, text(cl));
+	assert.equal(ledger.state.tasks.length, 0);
+});

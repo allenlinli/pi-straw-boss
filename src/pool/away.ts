@@ -42,6 +42,9 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 		if (no) return (d.log("pool-push-refused", { item: msg.item, from: m.from.slice(0, 6), why: no.slice(0, 160) }), reply(msg, "refuse", no));
 		const mapped = mapProject(d.project(m.team), msg.push.repo);
 		if ("refusal" in mapped) return reply(msg, "refuse", mapped.refusal);
+		// An id is one item on this computer (review RV-F005): one in another pool here is refused, unless it is this same push again.
+		const elsewhere = findItem(d.stateDir, msg.item);
+		if (elsewhere && elsewhere.key !== poolKey(mapped.project).key) return elsewhere.item.from?.device === m.from && elsewhere.item.from.pushId === msg.pushId ? reply(msg, "ack") : reply(msg, "refuse", `this computer holds a pool item ${msg.item} already`);
 		let out = reply(msg, "ack");
 		const fresh = () => receivedItem(msg.push, { item: msg.item, pushId: msg.pushId, team: m.team, device: m.from, label: m.fromLabel, project: mapped.project, now });
 		putItem(d.stateDir, mapped.project, msg.item, (was) => {

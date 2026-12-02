@@ -64,6 +64,22 @@ test("a push's task passes a post's check: bad points, a non-text field or a bad
 	rmSync(dirname(proj), { recursive: true, force: true });
 });
 
+test("a push whose item id is already in any pool here is refused, unless it is the same push from the same device", async () => {
+	const { putItem } = await import("../src/pool/store.ts");
+	const dir = mkdtempSync(join(tmpdir(), "psb-linkpool-")), state = join(dir, "state"), bound = join(dir, "projects");
+	for (const r of ["app", "web"]) mkdirSync(join(bound, r), { recursive: true });
+	const sink = createPoolLink({ stateDir: state, now: () => NOW, log: () => {}, project: () => bound });
+	const push = (id: string, pushId: string, from = alice.id): PoolWire[] => sink.take({ team: TEAM_HEX, from, fromLabel: "alice-mac", fromAttended: true, level: "dispatch", message: { op: "push", pushId, item: id, push: { repo: "app", task: { subject: "Port the parser" }, posted: { at: NOW } } } });
+	putItem(state, poolKey(join(bound, "web")).project, "p_wwwwwwwwww", () => item({ id: "p_wwwwwwwwww", project: poolKey(join(bound, "web")).project }));
+	assert.equal(push("p_wwwwwwwwww", PUSH)[0]?.op, "refuse", "an item of another pool here");
+	assert.equal(readItem(state, poolKey(join(bound, "app")).key, "p_wwwwwwwwww"), undefined, "no second copy under that id");
+	assert.equal(push("p_bbbbbbbbbb", PUSH, eve.id)[0]?.op, "ack");
+	assert.equal(push("p_bbbbbbbbbb", OTHER)[0]?.op, "refuse", "another device's item");
+	assert.equal(readItem(state, poolKey(join(bound, "app")).key, "p_bbbbbbbbbb")?.from?.device, eve.id, "kept as it was");
+	assert.equal(push("p_bbbbbbbbbb", PUSH, eve.id)[0]?.op, "ack", "the same push from the same device is acked again");
+	rmSync(dir, { recursive: true, force: true });
+});
+
 test("push, ack and confirm: the home goes sending then sent; the target offers the item only after the confirm", () => {
 	const home = pushed(item(), { ...box, pushId: PUSH, now: NOW });
 	assert.equal(home.state, "sending");

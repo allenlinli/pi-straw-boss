@@ -212,3 +212,25 @@ test("the files keep their age: a utimes change does not matter, the entry's own
 	utimesSync(join(dir, "gone-1.json"), new Date(NOW), new Date(NOW));
 	assert.equal((await read(dir)).board!.find((r) => r.session === "gone-1")!.updated, NOW - STALE_MS - HOUR);
 });
+
+// The work pool (docs/specs/2026-12-02-todo-pool.md, A9): the board's seam carries the pool's open and claimed items for the head page's Pool fold, `/boss board` lists them, and Drop drops one.
+test("the pool rows: the seam's fold, /boss board's lines, the device line's pool facts, and Drop", async () => {
+	const { repos } = await import("./topic-fixture.ts");
+	const { claimItem, poolKey, postItem, readItem } = await import("../src/pool/store.ts");
+	const { boardCommand } = await import("../src/boardcmd.ts");
+	const { createBoardPanel } = await import("../src/server/boardpanel.ts");
+	const { capLine } = await import("../src/capacity.ts");
+	const dir = state(), boardDir = join(dir, "board"), r = repos(), key = poolKey(r.sb).key;
+	const open = postItem(dir, { project: r.sb, task: { subject: "Port the parser", points: 2 }, by: "boss", now: NOW }), taken = postItem(dir, { project: r.sb, task: { subject: "Nightly", points: 1 }, by: "boss", now: NOW, every: 86_400_000 });
+	claimItem(dir, key, taken.id, { by: "01c9a2b3-session", now: NOW });
+	const rows = boardSeam({ dir: boardDir, now: () => NOW }).pool()!;
+	assert.deepEqual(rows.map((x) => [x.id, x.state, x.subject, x.points, x.holder ?? null, x.project]), [[open.id, "open", "Port the parser", 2, null, "pi-straw-boss"], [taken.id, "claimed", "Nightly", 1, "01c9a2b3", "pi-straw-boss"]]);
+	const text = boardCommand({ dir: boardDir, now: NOW, net: { sessions: [], ps: [] } });
+	assert.ok(text.includes("Pool: 2 items") && text.includes(`${open.id} open`) && text.includes(`${taken.id} claimed by 01c9a2b3`), text);
+	assert.match(capLine({ v: 1, at: NOW, points: 1, load1: 0, cores: 8, ready: 1, open: 0, unattended: false, mains: [], pool: { open: 1, claimable: 1, claimed: 1, claimedPoints: 1, standingDue: 0 } }, NOW), /pool 1 open · 1 claimed \(1 pts\)/);
+	const panel = createBoardPanel({ dir: boardDir, read: async () => ({ bases: [] }), tell: async () => false });
+	assert.equal((await panel.drop({ item: open.id })).status, 200);
+	assert.equal(readItem(dir, key, open.id)!.state, "dropped");
+	assert.equal((await panel.drop({ item: open.id })).status, 409);
+	assert.equal((await panel.drop({ item: "../x" })).status, 400);
+});

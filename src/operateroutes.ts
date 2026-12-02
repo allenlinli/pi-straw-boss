@@ -61,6 +61,7 @@ export const ROUTES: readonly Row[] = [
 	{ method: "POST", path: "auto/**", cross: "refused", note: "Auto mode is this computer's own switch (a paired phone's too), never a box's." },
 	{ method: "POST", path: "asks/**", cross: "refused", note: "The questions to the boss are this computer's own store (docs/specs/2026-11-28-boss-asks.md): a box's are asked on the box." },
 	{ method: "POST", path: "board/**", cross: "refused", note: "The work board is this computer's own page (Clear): a box's board is another computer's." },
+	{ method: "POST", path: "pool/**", cross: "refused", note: "The work pool is this computer's own (Drop): a box's pool is another computer's." },
 ];
 
 const segment = (pattern: string, part: string | undefined) => part !== undefined && part !== "" && (pattern === "*" || pattern.split("|").includes(part));

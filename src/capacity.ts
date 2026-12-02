@@ -296,12 +296,12 @@ export const snoozeSaid = (s: Snooze, now: number) => `${s.todo !== undefined ? 
 /** The device line: `capacity 6 / 20 pts · load 0.24 / 32 cores · ready 5 · under 42 min · 1 paused`. */
 export function capLine(d: DeviceCap, now: number): string {
 	const under = underFor(d, now), paused = d.mains.filter((r) => r.paused).length;
-	return [`capacity ${pts(d.points)}${d.budget !== undefined ? ` / ${pts(d.budget)}` : ""} pts`, `load ${pts(d.load1)} / ${d.cores} cores`, `ready ${d.ready}`, ...(under !== undefined ? [`under ${Math.floor(under / MIN)} min`] : []), ...(paused ? [`${paused} paused`] : [])].join(" · ");
+	return [`capacity ${pts(d.points)}${d.budget !== undefined ? ` / ${pts(d.budget)}` : ""} pts`, `load ${pts(d.load1)} / ${d.cores} cores`, `ready ${d.ready}`, ...(under !== undefined ? [`under ${Math.floor(under / MIN)} min`] : []), ...(paused ? [`${paused} paused`] : []), ...(d.pool && (d.pool.open || d.pool.claimed) ? [`pool ${d.pool.open} open · ${d.pool.claimed} claimed${d.pool.claimedPoints ? ` (${pts(d.pool.claimedPoints)} pts)` : ""}`] : [])].join(" · ");
 }
 /** The device row as `board_read` gives it: numbers and times, and the paused mains among `shown` (the sessions of the rows the reader sees) by name. */
 export const capSection = (d: DeviceCap, now: number, shown: ReadonlySet<string>) => ({
 	points: d.points, ...(d.budget !== undefined ? { budget: d.budget } : {}), load1: d.load1, cores: d.cores, ready: d.ready, ...(d.minReady !== undefined ? { minReady: d.minReady } : {}), open: d.open, unattended: d.unattended,
-	...(underFor(d, now) !== undefined ? { underMinutes: Math.floor(underFor(d, now)! / MIN) } : {}), paused: d.mains.filter((r) => r.paused && shown.has(r.session)).map((r) => ({ main: r.name, ...(r.paused!.until !== undefined ? { until: new Date(r.paused!.until).toISOString() } : {}) })), secondsAgo: Math.max(0, Math.round((now - d.at) / 1000)),
+	...(underFor(d, now) !== undefined ? { underMinutes: Math.floor(underFor(d, now)! / MIN) } : {}), ...(d.pool ? { pool: (({ units: _u, ...f }) => f)(d.pool) } : {}), paused: d.mains.filter((r) => r.paused && shown.has(r.session)).map((r) => ({ main: r.name, ...(r.paused!.until !== undefined ? { until: new Date(r.paused!.until).toISOString() } : {}) })), secondsAgo: Math.max(0, Math.round((now - d.at) / 1000)),
 });
 /** A board row's capacity from the device row: its points and ready todos, its pause (`quota · resumes 16:02`), and the stale mark the server judged, which replaces the board's own (a paused main is never stale). Nothing without a row. */
 export function rowCap(d: DeviceCap | undefined, session: string, now: number): { points?: number; ready?: number; paused?: string; stale?: boolean; snoozes?: Snooze[] } {

@@ -57,7 +57,7 @@ test("standing.md carries what every standing turn needs and none of main.md's d
 // The full-suite fix (2026-12-01; measured): 5,425 to 5,564 (+139): main.md's Dispatch line keeps the dispatch rules a lite main reads before planning.md (owning app, todo, `blockedBy`, worktree, capacity budget).
 test("no growth from the fold: main.md + planning.md stays within its measured character budget, and main.md has at most 27 lines", () => {
 	const sum = read("main").length + read("planning").length;
-	assert.ok(sum <= 5593 /* 0.131.0 (measured): a bound todo's anchor is one command per code span (pi-todo-ledger witnessed runs) */, `the two files hold ${sum} characters`);
+	assert.ok(sum <= 5663 /* the work pool (2026-12-02, docs/specs/2026-12-02-todo-pool.md A9; measured, +70): main.md hands work off to the pool and claims its offers */ /* 0.131.0 (measured): a bound todo's anchor is one command per code span (pi-todo-ledger witnessed runs) */, `the two files hold ${sum} characters`);
 	assert.ok(lines(read("main")) <= 27, `main.md has ${lines(read("main"))} lines`);
 });
 

@@ -6,6 +6,9 @@ import { readEntries, removeEntry, safeSession } from "../board.ts";
 import type { Reply } from "../control.ts";
 import { stamp } from "../header.ts";
 import type { Net } from "../net.ts";
+import { dirname } from "node:path";
+import { withHistory } from "../pool/rule.ts";
+import { findItem, isItemId, updateItem } from "../pool/store.ts";
 
 // Clear on the head page's work board (docs/specs/2026-11-09-board-view.md, Server routes; boss decisions B3 and B5): `board/clear {session}` deletes one line of this computer's board. Everything is decided from the server's own reading at the
 // click, never from the page's claim: the body names a session id and nothing else is read from it, the file has to exist under the board's folder (no path comes from the body), and the row the server's reading makes of it has to be `ended` or
@@ -48,6 +51,14 @@ export function createBoardPanel(d: BoardPanelDeps) {
 			removeEntry(d.dir, session);
 			const told: Told = row.state === "ended" && !row.open ? false : await d.tell(session, row.state === "ended" ? OPEN_NOTICE : CLEARED_NOTICE).catch((): Told => false);
 			return { status: 200, body: { cleared: true, told } };
+		},
+		/** `pool/drop {item}` (docs/specs/2026-12-02-todo-pool.md, A9): the boss drops a pool item from the head page; it is never offered again. */
+		async drop(json: Record<string, unknown>): Promise<Reply> {
+			if (!isItemId(json.item)) return no(400, "bad_request", "Name the pool item to drop.");
+			const found = findItem(dirname(d.dir), json.item), now = Date.now();
+			if (!found) return no(404, "not_found", "No such pool item.");
+			const done = updateItem(dirname(d.dir), found.key, found.item.id, undefined, (x) => (x.state === "done" || x.state === "dropped" ? undefined : { ...x, state: "dropped", history: withHistory(x, { at: now, what: "dropped", by: "boss" }) }));
+			return done ? { status: 200, body: { dropped: true } } : no(409, "refused", `That item is ${found.item.state} already.`);
 		},
 	};
 }

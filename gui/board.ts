@@ -12,6 +12,7 @@ import { iconRef, unitIcon } from "./icons.ts";
 import { alliesOf, colsHead, fillMini, fillTray, icon, rowSupply } from "./supply.ts";
 import { graphed, planLine, planView, ticketText } from "./plangraph.ts";
 import { ownerOf } from "../src/planowner.ts";
+import { poolFold } from "./pool.ts";
 
 // The work board on the head page (docs/specs/2026-11-09-board-view.md): this computer's board as the net snapshot carries it (`net.board`), folded to one line by default, opened to the rows grouped by workspace in tab order. Every field of a row is
 // model-written text, so it is drawn as text only (`h` makes text nodes; a value goes into an attribute only as a title) and nothing a row says becomes a link or a route: the one link is a live main's name, whose route is made from the net's own unit key.
@@ -151,12 +152,12 @@ export function fillBoard(box: HTMLElement, net: Net | undefined, force = false,
 		tray.hidden = !net?.capacity;
 	}
 	const owners = rows.flatMap((r) => r.plan?.nodes.flatMap((n) => (n.agent ? [ownerOf(net, r.session, n, false)] : [])) ?? []); // a plan owner that comes, goes, or ends redraws its row
-	const sig = JSON.stringify([rows, owners, [...asked].filter(([, until]) => until > now).map(([s]) => s), [...sending], [...clearing], net?.bases.map((b) => b.id), net?.capacity ? 1 : 0, net?.link?.allies.map((a) => [a.device, a.label, a.online]), voice]);
+	const sig = JSON.stringify([rows, owners, [...asked].filter(([, until]) => until > now).map(([s]) => s), [...sending], [...clearing], net?.bases.map((b) => b.id), net?.capacity ? 1 : 0, net?.pool, net?.link?.allies.map((a) => [a.device, a.label, a.online]), voice]);
 	if (force || box.dataset.sig !== sig) {
 		box.dataset.sig = sig;
 		const keep = unfolded.get(box) ?? unfolded.set(box, new Set()).get(box)!, body = box.querySelector<HTMLElement>(".board-rows");
 		body?.setAttribute("aria-label", m.board_label());
-		body?.replaceChildren(h("p", { class: "board-note", role: "status" }, notes.get(box) ?? ""), tray, ...(net?.capacity ? [colsHead()] : []), ...boardGroups(rows).map((g) => h("section", { class: "board-group", "data-ended": String(g.ended) }, h("h4", null, g.label), h("ul", null, ...g.rows.map((r) => rowOf(box, net, r, now, keep))))), ...[alliesOf(net)].filter((x) => x !== undefined));
+		body?.replaceChildren(h("p", { class: "board-note", role: "status" }, notes.get(box) ?? ""), tray, ...(net?.capacity ? [colsHead()] : []), ...boardGroups(rows).map((g) => h("section", { class: "board-group", "data-ended": String(g.ended) }, h("h4", null, g.label), h("ul", null, ...g.rows.map((r) => rowOf(box, net, r, now, keep))))), ...[poolFold(net?.pool, io, (text) => (say(box, text), redraw(box))), alliesOf(net)].filter((x) => x !== undefined));
 	}
 	for (const age of box.querySelectorAll<HTMLElement>("[data-updated]")) age.textContent = ageText(now - Number(age.dataset.updated));
 }

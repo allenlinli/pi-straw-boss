@@ -39,7 +39,7 @@ import { PROMPT_DIR } from "./fakes.ts";
 // moment (a capacity notice, idle with ready todos, boss_pair's steps, boss_duty, board_set, call_tower's details, wait_card and wait_returned, the opened main's report, the car slip and its notices) moved to
 // the notice, message, tool description, or result that arrives at that moment; main.md keeps the triggers.
 // Its review RV-F001 (measured): main.md off 388 to 394, on 620 to 626: "Idle with ready todos: dispatch them." stays, since under auto mode with no capacity budget nothing else says it.
-const BUDGETS: Record<string, number> = { "main.md": 188, "tower.md": 540, "member.md": 140, "member-no-main.md": 150 };
+const BUDGETS: Record<string, number> = { "main.md": 199, "tower.md": 556, "member.md": 140, "member-no-main.md": 150 };
 // Its review fixes (SB-F001, F003, F005: the Approval line quotes words already given and asks only when they are missing, the tower reports nothing back on a forwarded slip): main.md 680 to 700, tower.md 390 to 395, integrator.md 320 to 340 (SB-F002 and F006: the deploy gate before `Merge`, a subagent briefed for one step).
 // Train workers (docs/specs/2026-11-07-train-workers.md §13.1, task 8): tower.md on 424 to 471 (forward with `forward`, open a train with `role: "train"`, a car notice's `blocked`; off stays 402); main.md on 715 to 720 (Batch owner, Handoff route, Record and Approval say who schedules, who departs, who notifies, and where the boss's nod is quoted); integrator.md 340 to 380 and train.md ~450 have their own budgets below.
 // Fix round of task 8 (prompts-review.md, TP-F001 to F018): budgets = measured: main.md on 720 to 725, tower.md on 471 to 469 (the resident tower forwards nothing), planning.md on 670 to 681 (the check command), integrator.md 380 to 412 (todo lifecycle, legacy trains), train.md 450 to 511 (holds, load and lock, the Record file, the metadata.sb keys).
@@ -53,7 +53,8 @@ const BUDGETS: Record<string, number> = { "main.md": 188, "tower.md": 540, "memb
 // 2026-11-27 (sb's subagent host; boss 「就算一般 agent 都可能臨時派一個不再 todo 上面的 agent 出去 scout」; measured): main.md on 626 to 631, off 394 to 399: "a quick scout needs none" (no todo).
 // 2026-11-30 (one main per topic, docs/specs/2026-11-30-topic-mains.md; the boss: the tower decides topics; measured): tower.md on 586 to 610 and off 516 to 540 (route by topic, open with a topic, tower_topic widens);
 // main.md on 316 to 324 and off 180 to 188 ("Topic: `boss_topic`; work outside it: `call_tower` `why: route`.").
-const ON_BUDGETS: Record<string, number> = { "main.md": 324, "tower.md": 610 };
+// 2026-12-02 (the work pool, docs/specs/2026-12-02-todo-pool.md A9; measured): main.md on 324 to 335 and off 188 to 199 (hand work off to the pool, claim its offers); tower.md on 610 to 626 and off 540 to 556 (work items by `pool post`, `pool_waits` opens a main for the item).
+const ON_BUDGETS: Record<string, number> = { "main.md": 335, "tower.md": 626 };
 // 2026-11-08 (todo #125 task 5, TP-F004): `{{cli}}` is the command that runs cli.mjs.
 // ticketClose: the integrator's close line, rendered at session start only when this session has the team_work tool.
 const PLACEHOLDERS = new Set(["tab", "workspace", "main", "tower", "head", "dir", "state", "cli", "duty", "ticketClose"]);
@@ -181,7 +182,7 @@ test("merge train: main hands integration cars over with why shared, planning st
 		const text = readFileSync(`${PROMPT_DIR}/${file}`, "utf8");
 		for (const term of file === "tower.md" ? ["`integration`", "integrator", "boss_open_main"] : ["`integration`", "integrator", "boss_open_main", "integrator.md"]) assert.ok(text.includes(term), `${file} names ${term}`);
 	}
-	for (const off of [false, true]) assert.ok(words(strip(readFileSync(`${PROMPT_DIR}/tower.md`, "utf8"), off)) <= (off ? 540 : 610)); // topics: +24/+24; wait cards: +31; 0.81.6 shared heads-up: +15/+11; 2026-11-23 revive: +21/+21; 2026-11-23 close panes: +30/+30, see BUDGETS
+	for (const off of [false, true]) assert.ok(words(strip(readFileSync(`${PROMPT_DIR}/tower.md`, "utf8"), off)) <= (off ? 556 : 626)); // the work pool (2026-12-02): +16/+16; topics: +24/+24; wait cards: +31; 0.81.6 shared heads-up: +15/+11; 2026-11-23 revive: +21/+21; 2026-11-23 close panes: +30/+30, see BUDGETS
 	assert.ok(readFileSync(`${PROMPT_DIR}/tower.md`, "utf8").includes("finding with evidence"));
 });
 
@@ -455,7 +456,7 @@ test("capacity: the head routes device-silent to the workspace that works with t
 // and escalates to its tower when no dispatch follows; the towers act on sb's `under-30m`; nobody keeps a timer beyond sb's notices.
 test("capacity routing: the main answers its own notice, the standing main asks on the next one and escalates, the towers take sb's under-30m", () => {
 	const read = (f: string) => readFileSync(`${PROMPT_DIR}/${f}`, "utf8");
-	assert.ok(MAIN_CAP_HINT.includes("your work: dispatch its ready work now, or say why not (blocked, shared files, the boss) on your board"), "the notice to the main itself (0.92.0; main.md no longer says it)");
+	assert.ok(MAIN_CAP_HINT.includes("your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) on your board"), "the notice to the main itself (0.92.0; main.md no longer says it)");
 	assert.ok(read("standing.md").includes("a main still under at your next notice (`under-30m` too): ask it to dispatch or say why, then `call_tower` `why: blocked` naming it if no dispatch follows; no timer of your own"), "standing.md");
 	for (const file of ["tower.md", "tower-run.md"]) {
 		assert.ok(read(file).includes("`under-30m`"), `${file} names under-30m`);

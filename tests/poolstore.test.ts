@@ -105,3 +105,20 @@ test("F014: a standing item returned on any path (a script, a failed open) count
 	assert.equal(back.returns, 3);
 	assert.ok(back.held, "held after three returns");
 });
+
+test("F012: an item lock is taken over only from an exited owner, never for its age, and a live owner's lock is never removed", async () => {
+	const { withItemLock } = await import("../src/pool/store.ts");
+	const { mkdirSync, writeFileSync, utimesSync } = await import("node:fs");
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-f12-")), r = repos(), key = poolKey(r.sb).key, it = postItem(dir, { project: r.sb, task: { subject: "w" }, by: "boss", now: Date.now() });
+	const lock = join(dir, "pool", key, "items", `${it.id}.lock`), old = new Date(Date.now() - 3600_000);
+	// A live owner (this process, another call's token), an hour old: not broken.
+	mkdirSync(lock, { recursive: true });
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "other" }));
+	utimesSync(lock, old, old);
+	assert.throws(() => withItemLock(dir, key, it.id, () => 1), /locked/);
+	assert.ok(existsSync(join(lock, "owner")), "the live owner's lock stays");
+	// An exited owner: taken over at once.
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: 2 ** 22 + 12345, token: "dead" }));
+	assert.equal(withItemLock(dir, key, it.id, () => 7), 7);
+	assert.equal(existsSync(lock), false);
+});

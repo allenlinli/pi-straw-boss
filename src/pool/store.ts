@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { physical } from "../procs/worktree.ts";
 import { repoAt } from "../topic.ts";
@@ -8,7 +8,7 @@ import { claimable, type Claim, type Item, nextDue, type PoolTask, withHistory }
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2): one folder per project under `<state dir>/pool/<key>/`, an item per file under `items/`, written by rename under the item's lock (`<id>.lock`, created
 // `wx`, broken after 30 s), and the claim files under `moves/`: `todo/move-v1` files the claimant imports with `todo {action: "import", path, append: true}`. No pi imports: the server and the CLI write here too.
 
-const LOCK_STALE_MS = 30_000, PURGE_MS = 7 * 24 * 3600_000;
+const LOCK_WAIT_MS = 2000, PURGE_MS = 7 * 24 * 3600_000;
 const B32 = "abcdefghijklmnopqrstuvwxyz234567";
 const mint = (prefix: string) => `${prefix}${[...randomBytes(10)].map((b) => B32[b % 32]).join("")}`;
 export const newItemId = () => mint("p_"), newUid = () => mint("t_");
@@ -32,21 +32,29 @@ function put(file: string, value: unknown): void {
 	const temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
 	try { writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 }); renameSync(temp, file); } catch (error) { rmSync(temp, { force: true }); throw error; }
 }
-const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-/** `fn` under the item's lock file, created `wx`; a lock older than 30 s is broken (§2). */
+/** `fn` under the item's lock (review F012), as `withTopicLock` (topic.ts) takes one: a folder made whole with its owner in one rename, taken over only from an owner that exited, never for its age, and
+ * released only while it is still this call's. A held lock is retried for LOCK_WAIT_MS with no sleep (the server's and pi's main thread is never parked); past it the call is refused: try again. */
 export function withItemLock<T>(stateDir: string, key: string, id: string, fn: () => T): T {
-	const lock = `${itemFile(stateDir, key, id).slice(0, -".json".length)}.lock`;
+	const lock = `${itemFile(stateDir, key, id).slice(0, -".json".length)}.lock`, token = randomUUID(), until = Date.now() + LOCK_WAIT_MS;
 	mkdirSync(itemsDir(stateDir, key), { recursive: true, mode: 0o700 });
-	for (let i = 0; ; i++) {
-		try { closeSync(openSync(lock, "wx", 0o600)); break; } catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+	for (;;) {
+		const made = `${lock}.${token}.new`;
+		mkdirSync(made, { mode: 0o700 });
+		writeFileSync(join(made, "owner"), JSON.stringify({ pid: process.pid, token }), { mode: 0o600 });
+		try { renameSync(made, lock); break; } catch (error) {
+			rmSync(made, { recursive: true, force: true });
+			if (!["EEXIST", "ENOTEMPTY", "EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
 		}
-		try { if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) { rmSync(lock, { force: true }); continue; } } catch { continue; }
-		if (i >= 3000) throw new Error(`pool item ${id} stays locked; try again`);
-		pause(10);
+		const held = lockOwner(lock);
+		if (held && !alive(held.pid)) { const gone = `${lock}.${token}.gone`; try { renameSync(lock, gone); rmSync(gone, { recursive: true, force: true }); } catch { /* another taker moved it first */ } continue; }
+		if (Date.now() > until) throw new Error(`pool item ${id} stays locked by process ${held?.pid ?? "unknown"}; try again`);
 	}
-	try { return fn(); } finally { rmSync(lock, { force: true }); }
+	try { return fn(); } finally { if (lockOwner(lock)?.token === token) rmSync(lock, { recursive: true, force: true }); }
 }
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
+const lockOwner = (lock: string): { pid: number; token: string } | undefined => {
+	try { const o = JSON.parse(readFileSync(join(lock, "owner"), "utf8")) as { pid: number; token: string }; return Number.isSafeInteger(o.pid) && o.pid > 0 && typeof o.token === "string" ? o : undefined; } catch { return undefined; }
+};
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** One item as written, or none when it fails the shape check. */

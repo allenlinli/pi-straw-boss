@@ -46,7 +46,8 @@ test("the standing prompts carry none of 0.90.0's sentences: main.md's blocked c
 	assert.ok(!main.includes("Re-ask a wait") && BLOCKED_NOTE.includes("only with boss_wait_ask") && returnedText("W1", "x", "2026-11-25T00:00:00Z", "main").includes("call_tower why: blocked and boss"), "one re-ask way (F003)");
 	for (const gone of ["ask him yourself with `ask_user_question`", "other than the boss", "parks it and it returns as `wait_returned` when he is back", "call `boss_wrap`", "daily memory entry"]) assert.ok(!main.includes(gone), `main.md: ${gone}`);
 	assert.ok(main.includes("blocked (external wait, unauthorized decision, unknown owner)"));
-	assert.ok(main.includes("leave the board cleared."));
+	// 0.134.0 (todo pool B): the board line is the todo list's, so there is no separate board to clear.
+	assert.ok(main.includes("Name/todos are your board line") && !main.includes("leave the board cleared."));
 	for (const off of [false, true]) {
 		const run = strip(read("tower-run.md"), off);
 		for (const gone of ["A local main's decision only the boss can make", "ask the boss itself with `ask_user_question`", "Any other decision only the boss can make"]) assert.ok(!run.includes(gone), `tower-run.md: ${gone}`);

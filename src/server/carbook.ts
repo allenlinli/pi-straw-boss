@@ -102,6 +102,8 @@ export interface BookDeps {
 	checkoutOf?(look: Look): Promise<string | undefined>;
 	/** The start time of a process, in the form `register` is given; undefined when it cannot be told. */
 	startOf(pid: number): string | undefined;
+	/** Windows: when the start-time cache is cold, wait for the read already in flight before refusing a registered pi. */
+	pendingStart?(pid: number): Promise<string | undefined>;
 	/** git in a folder, with the folder's own configuration kept out of it (carops.ts `runGit`), and `env` added to the environment the server scrubbed; rejects when git exits non-zero. */
 	git(cwd: string, args: string[], env?: Record<string, string>): Promise<string>;
 	exists(path: string): boolean;
@@ -515,7 +517,7 @@ export class CarBook {
 		const secret = this.d.secret?.() ?? randomBytes(32).toString("hex");
 		this.regs.set(secret, { session, pid: pid as number, started, pane, at: this.d.now() });
 		this.bySession.set(session, secret);
-		this.d.log?.("cars-register", { session: session.slice(0, 40), pid: pid as number });
+		this.d.log?.("cars-register", { session: session.slice(0, 40), pid: pid as number, pane });
 		return { secret };
 	}
 	/** Whether the server holds this secret (a pi asks, to register again after a restart). */
@@ -531,10 +533,26 @@ export class CarBook {
 	}
 	/** Who a secret is: the registration, checked against what Herdr and the broker say now. */
 	private async who(secret: unknown): Promise<{ reg: Registration; setter: Setter; look: Look; train?: { project: string; code: string } }> {
-		const reg = typeof secret === "string" ? this.regs.get(secret) : undefined;
-		if (!reg) throw refusal("sb: this request is not from a registered session: a car state is set from the pi session itself with the train_car tool");
-		const look = await this.d.look(reg.session);
-		if (!look || look.pane !== reg.pane || !look.foreground.includes(reg.pid)) throw refusal(`sb: session ${reg.session} is not the process that registered (it ended or moved)`);
+		const unregistered = "sb: this request is not from a registered session: a car state is set from the pi session itself with the train_car tool";
+		if (typeof secret !== "string") throw refusal(unregistered);
+		const reg = this.regs.get(secret);
+		if (!reg) throw refusal(unregistered);
+		let look = await this.d.look(reg.session);
+		// During a broker reconnect a live pi can be missing from the list. An empty process-info is also inconclusive. Re-read once, never on evidence of a different pane or process.
+		if (!look || (look.pane === reg.pane && !look.foreground.length)) look = await this.d.look(reg.session);
+		const deny = (leg: string, message: string) => {
+			this.d.log?.("cars-identity-refused", { session: reg.session.slice(0, 40), pid: reg.pid, pane: reg.pane, seenPane: look?.pane ?? "none", foreground: look?.foreground.slice(0, 12).join(",") || "none", leg });
+			return refusal(`sb: ${message}`);
+		};
+		const changed = `session ${reg.session} is not the process that registered (it ended or moved)`;
+		if (!look) throw deny("not-located", `cannot locate registered session ${reg.session} on the net in a Herdr pane; try again in a minute`);
+		if (look.pane !== reg.pane) throw deny("pane", changed);
+		if (!look.foreground.length) throw deny("no-foreground", `cannot verify the foreground of pane ${reg.pane} for session ${reg.session}; try again in a minute`);
+		if (!look.foreground.includes(reg.pid)) throw deny("pid", changed);
+		const started = this.d.startOf(reg.pid) ?? await this.d.pendingStart?.(reg.pid);
+		if (this.regs.get(secret) !== reg) throw refusal(unregistered);
+		if (started === undefined) throw deny("no-start", `cannot verify when pid ${reg.pid} started; try again in a minute`);
+		if (started !== reg.started) throw deny("start", changed);
 		const role = look.role === "train" ? "train" : look.role === "main" ? "main" : undefined;
 		if (!role) throw refusal(`sb: session ${look.name} is neither a train nor a main (its role is ${look.role ?? "none"})`);
 		if (role === "train" && !look.train) throw refusal(`sb: session ${look.name} is a train with no train token`);

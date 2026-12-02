@@ -21,6 +21,7 @@ const REACK_FIRST_MS = 60_000;
 
 export interface PoolBoxDeps {
 	stateDir: string; now(): number; log: Log;
+	/** This computer's trust of `device` now (the link holder's `trustLevel`), read again before an open (review RV-F004). */ level(device: string): string;
 	send(team: string, device: string, m: PoolWire): Promise<void>;
 	/** Opens the worker main for the claim (towers.ts `poolWorker`); throws NoTowerYet when no tower of the project runs here. */ open(o: PoolWorkerOpen): Promise<{ main: string }>;
 }
@@ -54,6 +55,8 @@ export function createPoolBox(d: PoolBoxDeps) {
 	async function confirmed(it: Item): Promise<void> {
 		const f = it.from, found = findItem(d.stateDir, it.id), now = d.now();
 		if (!f?.worker || f.confirmed === undefined || opening.has(it.id) || !found || found.item.state !== "open" || found.item.claim) return;
+		const level = d.level(f.device);
+		if (level !== "dispatch") return sendHome(found.item, `this computer now trusts ${f.label} at ${level}; a pool item needs dispatch`);
 		let spec: WorkerSpec;
 		try { spec = workerSpec({ branch: f.worker.branch, ...(f.worker.base ? { base: f.worker.base } : {}), ...(f.worker.model ? { model: f.worker.model } : {}), points: it.task.points ?? 1 }); } catch (error) { return sendHome(found.item, (error as Error).message.replace(/^sb: /, "")); }
 		const plan = poolOpenPlan(d.stateDir, it.id, now);

@@ -36,9 +36,9 @@ function boxWorld(open: (o: PoolWorkerOpen) => Promise<{ main: string }>) {
 	const told: { to: string; text: string }[] = [], sent: PoolWire[] = [], sinks: Record<string, PoolSink> = {}, opens: PoolWorkerOpen[] = [];
 	const meta: Record<string, Omit<PoolIn, "team" | "message">> = { [ALICE]: { from: ALICE, fromLabel: "alice-mac", fromAttended: true, level: "dispatch" }, [DAVE]: { from: DAVE, fromLabel: "ci-box", fromAttended: false, level: "none" } };
 	/** The wire's faults: `drop` loses a message on its way, and `boxDown` makes the box's own sends fail. */
-	const net: { drop?: (m: PoolWire, from: string) => boolean; boxDown?: boolean } = {};
+	const net: { drop?: (m: PoolWire, from: string) => boolean; boxDown?: boolean; level?: string } = {};
 	const deliver = (from: string, to: string, message: PoolWire): void => { if (from === DAVE) sent.push(message); if (net.drop?.(message, from)) return; for (const r of sinks[to]!.take({ team: TEAM, ...meta[from]!, message })) deliver(to, from, r); };
-	const box = createPoolBox({ stateDir: d.state, now: () => now, log: () => {}, send: async (_team, device, m) => { if (net.boxDown) throw new Error("the relay is unreachable"); deliver(DAVE, device, m); }, open: async (o) => (opens.push(o), open(o)) });
+	const box = createPoolBox({ stateDir: d.state, now: () => now, log: () => {}, level: () => net.level ?? "dispatch", send: async (_team, device, m) => { if (net.boxDown) throw new Error("the relay is unreachable"); deliver(DAVE, device, m); }, open: async (o) => (opens.push(o), open(o)) });
 	sinks[ALICE] = createPoolLink({ stateDir: a.state, now: () => now, log: () => {}, project: () => a.bound, tell: (to, text) => void told.push({ to, text }) });
 	sinks[DAVE] = createPoolLink({ stateDir: d.state, now: () => now, log: () => {}, project: () => d.bound, refuse: (m) => targetRefusal(m, undefined), confirmed: (it) => void box.confirmed(it) });
 	const posted = postItem(a.state, { project: join(a.bound, "app"), task: { subject: "Port the parser", description: "Move the parser to the new grammar.", anchor: "npm test -- parser", points: 2, metadata: { ticket: "MP-123" } }, by: "session:poster-1", name: "api work", now, device: { to: DAVE, worker: { branch: "feat/parser", base: "main" } } });
@@ -93,6 +93,20 @@ test("a lost confirm strands nothing: the box acks its unconfirmed copy again, a
 	await back.box.tick();
 	assert.equal(readItem(back.d.state, back.boxKey, back.posted.id)?.state, "dropped", "the home cancelled a push it took back");
 	assert.equal(back.opens.length, 0);
+});
+
+test("the box reads its trust of the sender again before it opens a worker: below dispatch now, the item goes home and nothing opens", async () => {
+	const w = boxWorld(async (o) => ({ main: o.claim.id }));
+	w.net.drop = (m) => m.op === "confirm";
+	await placeItem(w.place, w.key, w.posted.id, target, ASK);
+	w.net.drop = undefined;
+	w.net.level = "forward";
+	w.clock(NOW + 2 * MIN);
+	await w.box.tick();
+	await until(() => readItem(w.a.state, w.key, w.posted.id)?.state === "open", "the item home again");
+	assert.equal(w.opens.length, 0, "nothing opened");
+	assert.match(readItem(w.a.state, w.key, w.posted.id)!.history.at(-1)!.why!, /refused by ci-box: this computer now trusts alice-mac at forward; a pool item needs dispatch/);
+	assert.equal(readItem(w.d.state, w.boxKey, w.posted.id)?.state, "dropped");
 });
 
 test("an item sent home while the box cannot reach its home is sent again at the next minute", async () => {

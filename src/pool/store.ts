@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { physical } from "../procs/worktree.ts";
+import { receivedRefusal } from "./target.ts";
 import { startOf } from "../startof.ts";
 import { repoAt } from "../topic.ts";
 import { claimable, type Claim, type Evidence, type Item, ITEM_STATES, nextDue, type PoolTask, withHistory } from "./rule.ts";
@@ -101,7 +102,19 @@ export function putItem(stateDir: string, project: string, id: string, fn: (was:
 	return withItemLock(stateDir, key, id, () => { const next = fn(readItem(stateDir, key, id)); if (next) writeItem(stateDir, key, next); return next; });
 }
 
-export interface ClaimInput { by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
+export type ReceivedCheck = typeof receivedRefusal;
+const rejected = (it: Item, now: number, why: string): Item => ({ ...it, state: "dropped", history: withHistory(it, { at: now, what: "refused", why }) });
+
+/** Before the watch offers a received item, reject the same push under its lock if authorization has changed. The box reports the dropped copy on its minute. */
+export function mayOfferReceived(dir: string, key: string, it: Item, now: number, check: ReceivedCheck = receivedRefusal): boolean {
+	if (!it.from) return true;
+	const why = check(dir, it.from, now);
+	if (!why) return true;
+	updateItem(dir, key, it.id, undefined, x => x.state === "open" && x.from?.pushId === it.from!.pushId ? rejected(x, now, why) : undefined);
+	return false;
+}
+
+export interface ClaimInput { checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
 /** The claim (§4, "The call"): under the item's lock it must be claimable; the claim file is written first, then the item `claimed`. */
 export function claimItem(stateDir: string, key: string, id: string, o: ClaimInput): { item: Item; file: string; n: number } | { refusal: string } {
 	return withItemLock(stateDir, key, id, () => {
@@ -109,6 +122,11 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 		if (!it) return { refusal: `no pool item ${id}` };
 		if (it.state === "claimed") return { refusal: `pool item ${id} is claimed by ${it.claim?.by ?? "another"} (claim ${it.claim?.n ?? "?"})` };
 		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by)) return { refusal: `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its after items are not done"})` };
+		const refusal = it.from && (o.checkReceived ?? receivedRefusal)(stateDir, it.from, o.now);
+		if (refusal) {
+			writeItem(stateDir, key, rejected(it, o.now, refusal)); // the box minute reports this refusal home
+			return { refusal };
+		}
 		const n = (it.claims ?? it.claim?.n ?? 0) + 1, uid = it.kind === "standing" || (it.task.uid && o.uids?.has(it.task.uid)) || !it.task.uid ? newUid() : it.task.uid;
 		const file = claimFile(stateDir, key, id, n), task = { ...it.task, uid, id: 1, status: "pending", metadata: { ...(it.task.metadata ?? {}), pool: { key, item: id, claim: n } } };
 		put(file, { kind: "todo/move-v1", moveId: randomUUID(), from: `pool:${key}`, to: o.by, tasks: [task] });

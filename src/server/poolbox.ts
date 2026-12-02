@@ -1,3 +1,5 @@
+import { cutBytes } from "../link/canon.ts";
+import { receivedRefusal } from "../pool/target.ts";
 import { PUSH_ACK_MS, type PoolWire, reportOf } from "../link/pool.ts";
 import { type PoolOpen, poolOpenPlan } from "../pool/open.ts";
 import { type Item, withHistory } from "../pool/rule.ts";
@@ -5,8 +7,8 @@ import { findItem, readItems, readPools, returnItem, updateItem } from "../pool/
 import { type WorkerSpec, workerSpec } from "../workerslip.ts";
 
 // The box's side of the work pool across devices (docs/specs/2026-12-02-todo-pool.md §8, Phase C; the boss's decision 2, 「核准，三項都照建議」): a confirmed item with `worker` fields is claimed for a reserved
-// session id and its worker main opened by code, through the worker door of a tower of the item's project (workerwire.ts), with no ally run and so no model hop. The trust check is where it was: the push was
-// judged at `dispatch` by code (place.ts `targetRefusal`), and the door checks the config, the hold, the budget and the branch as for a slip. A refusal or a failed open sends the item home with the reason, and
+// session id and its worker main opened by code, through the worker door of a tower of the item's project (workerwire.ts), with no ally run and so no model hop. The claim checks the push's sender and the box's hold again,
+// and the door checks the config, the hold, the budget and the branch as for a slip. A refusal or a failed open sends the item home with the reason, and
 // the box keeps no copy. Each minute the box sends home what ended here, once it went: `done` with its sha and evidence, or a refusal for an item dropped here; and it acks again a copy whose confirm has not come (RV-F001). An item with no worker is its idle mains' (poolwatch.ts).
 
 type Log = (event: string, facts: Record<string, string | number | boolean>) => void;
@@ -21,7 +23,7 @@ const REACK_FIRST_MS = 60_000;
 
 export interface PoolBoxDeps {
 	stateDir: string; now(): number; log: Log;
-	/** This computer's trust of `device` now (the link holder's `trustLevel`), read again before an open (review RV-F004). */ level(device: string): string;
+	checkReceived?: typeof receivedRefusal;
 	send(team: string, device: string, m: PoolWire): Promise<void>;
 	/** Opens the worker main for the claim (towers.ts `poolWorker`); throws NoTowerYet when no tower of the project runs here. */ open(o: PoolWorkerOpen): Promise<{ main: string }>;
 }
@@ -37,6 +39,7 @@ export function createPoolBox(d: PoolBoxDeps) {
 	const markReported = (key: string, id: string) => updateItem(d.stateDir, key, id, undefined, (x) => (x.from && x.from.reported === undefined ? { ...x, from: { ...x.from, reported: d.now() } } : undefined));
 	/** The item goes home with `why`; the box drops its copy, marked reported only once the refusal went, so a refusal that could not go is sent again by the minute (`reportOf`). */
 	async function sendHome(it: Item, why: string): Promise<void> {
+		why = cutBytes(why, 300);
 		const found = findItem(d.stateDir, it.id), f = it.from!, now = d.now();
 		if (found) updateItem(d.stateDir, found.key, it.id, undefined, (x) => (x.state === "done" || !x.from ? undefined : { ...(({ claim: _c, ...rest }) => rest)(x), state: "dropped", history: withHistory(x, { at: now, what: "dropped", by: f.label, why: `sent home: ${why}`.slice(0, 200) }) }));
 		d.log("pool-sent-home", { item: it.id, why: why.slice(0, 160) });
@@ -55,12 +58,14 @@ export function createPoolBox(d: PoolBoxDeps) {
 	async function confirmed(it: Item): Promise<void> {
 		const f = it.from, found = findItem(d.stateDir, it.id), now = d.now();
 		if (!f?.worker || f.confirmed === undefined || opening.has(it.id) || !found || found.item.state !== "open" || found.item.claim) return;
-		const level = d.level(f.device);
-		if (level !== "dispatch") return sendHome(found.item, `this computer now trusts ${f.label} at ${level}; a pool item needs dispatch`);
 		let spec: WorkerSpec;
 		try { spec = workerSpec({ branch: f.worker.branch, ...(f.worker.base ? { base: f.worker.base } : {}), ...(f.worker.model ? { model: f.worker.model } : {}), points: it.task.points ?? 1 }); } catch (error) { return sendHome(found.item, (error as Error).message.replace(/^sb: /, "")); }
-		const plan = poolOpenPlan(d.stateDir, it.id, now);
-		if ("refusal" in plan) return;
+		const plan = poolOpenPlan(d.stateDir, it.id, now, d.checkReceived);
+		if ("refusal" in plan) {
+			const dropped = findItem(d.stateDir, it.id)?.item;
+			if (dropped?.state === "dropped" && dropped.from?.reported === undefined) await report(found.key, dropped);
+			return;
+		}
 		opening.add(it.id);
 		try {
 			const opened = await d.open({ project: found.item.project, team: f.team, device: f.device, label: f.label, spec, brief: poolBrief(found.item), ...(f.ask ? { ask: f.ask } : {}), claim: plan });
@@ -71,15 +76,18 @@ export function createPoolBox(d: PoolBoxDeps) {
 			await sendHome(found.item, error instanceof NoTowerYet ? `no tower of its project could be opened there in ${TOWER_WAIT_MS / 60_000} min` : (error as Error).message);
 		} finally { opening.delete(it.id); }
 	}
+	async function report(key: string, it: Item): Promise<void> {
+		const message = reportOf(it);
+		if (!message) return;
+		try { await d.send(it.from!.team, it.from!.device, message); markReported(key, it.id); } catch (error) { d.log("pool-report-failed", { item: it.id, text: (error as Error).message.slice(0, 160) }); }
+	}
 	return {
 		confirmed: (it: Item) => confirmed(it).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) })),
 		/** The minute (poolwatch.ts): what ended here goes home once; a worker item that waits for a tower is tried again. */
 		async tick(): Promise<void> {
 			for (const { key } of readPools(d.stateDir)) for (const it of readItems(d.stateDir, key)) {
-				const report = reportOf(it);
-				if (report) {
-					try { await d.send(it.from!.team, it.from!.device, report); markReported(key, it.id); } catch (error) { d.log("pool-report-failed", { item: it.id, text: (error as Error).message.slice(0, 160) }); }
-				} else if (it.from && it.from.confirmed === undefined && it.state === "open") await reack(it);
+				if (it.state === "dropped" || it.state === "done") await report(key, it);
+				else if (it.from && it.from.confirmed === undefined && it.state === "open") await reack(it);
 				else if (it.from?.worker && it.from.confirmed !== undefined && it.state === "open" && !it.claim) await confirmed(it).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
 			}
 		},

@@ -26,13 +26,7 @@ export function homeRefusal(o: { attended: boolean; self: string; target: PoolTa
 	try { checkTask(wireTask(o.item.task)); } catch (error) { return `its task would be refused there: ${(error as Error).message}`; } // the check the target makes (review RV-F002)
 	return undefined;
 }
-/** Why the target takes no push from its sender, or none: an attended sender this computer trusts at `dispatch`, and no hold by another controller. */
-export function targetRefusal(m: { from: string; fromLabel: string; fromAttended: boolean; level: string }, heldBy: string | undefined): string | undefined {
-	if (!m.fromAttended) return "a box posts no work to another device: pool items come from an attended controller";
-	if (m.level !== "dispatch") return `this computer trusts ${m.fromLabel} at ${m.level}; a pool item needs dispatch`;
-	if (heldBy && heldBy !== m.from) return "this computer is held by another controller: its capacity is that device's";
-	return undefined;
-}
+export { targetRefusal } from "./target.ts";
 /** Whether `t`'s fresh capacity row has room for `points`, under its budget and its load. */
 export const roomFor = (t: PoolTarget, points: number, now: number) => t.cap !== undefined && now - t.cap.at <= CAP_FRESH_MS && t.cap.budget !== undefined && t.cap.budget - t.cap.points >= points && t.cap.load1 < LOAD_MAX * Math.max(1, t.cap.cores);
 /** The box `auto` pushes `it` to: the first unattended teammate that takes pool items, held by none or by this computer, with room, and that did not refuse or send back the item in the last hour. */

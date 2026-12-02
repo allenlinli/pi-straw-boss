@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { writeHold } from "../src/hold.ts";
+import { LinkStore } from "../src/link/store.ts";
+import { receivedRefusal } from "../src/pool/target.ts";
+import { alice as receiver, bob as sender, rosterOf, TEAM_HEX, writeDevice, writeTeam } from "./link/holder-world.ts";
 import type { PoolIn, PoolSink } from "../src/link/holdertypes.ts";
 import { decodePlaintext, encodePlaintext } from "../src/link/kinds.ts";
 import type { PoolWire } from "../src/link/pool.ts";
@@ -10,15 +14,15 @@ import { opener } from "../src/opener.ts";
 import { createPoolLink } from "../src/pool/away.ts";
 import { poolOpenPlan } from "../src/pool/open.ts";
 import { placeItem, targetRefusal } from "../src/pool/place.ts";
-import { finishItem, poolKey, postItem, readItem } from "../src/pool/store.ts";
+import { claimItem, finishItem, poolKey, postItem, readItem } from "../src/pool/store.ts";
 import { createPoolBox, type PoolWorkerOpen } from "../src/server/poolbox.ts";
 import { until, World } from "./fakes.ts";
 
 // Phase C of the work pool, C3 (docs/specs/2026-12-02-todo-pool.md §8, Phase C; the boss's decisions 1 and 2): the box's side. A confirmed item with `worker` fields is claimed for a reserved session id and
-// its worker main opened by code, with no ally run (no model hop); the trust check stays where it was, at the push. When the item is done the box sends `done` home once, and the home marks it done and
+// its worker main opened by code, with no ally run (no model hop); the target checks the sender and hold again before the claim. When the item is done the box sends `done` home once, and the home marks it done and
 // tells its poster once. The box's board carries the states of the items it received, and no ticket id.
 
-const NOW = 1_764_633_600_000, MIN = 60_000, ALICE = "a".repeat(26), DAVE = "d".repeat(26), TEAM = "0f".repeat(16), ASK = "0123456789abcdef0123456789abcdef";
+const NOW = 1_764_633_600_000, MIN = 60_000, ALICE = sender.id, DAVE = receiver.id, TEAM = TEAM_HEX, ASK = "0123456789abcdef0123456789abcdef";
 let root = "", world = new World();
 beforeEach(() => void (root = mkdtempSync(join(tmpdir(), "psb-poolbox-"))));
 afterEach(async () => {
@@ -29,21 +33,30 @@ afterEach(async () => {
 const target = { team: TEAM, device: DAVE, label: "ci-box", short: "dddddd", attended: false, poolOk: true };
 
 /** alice (the home) and dave (a box), their sinks wired to each other; dave's confirm goes to its pool box, which opens through `open`. */
-function boxWorld(open: (o: PoolWorkerOpen) => Promise<{ main: string }>) {
+function boxWorld(open: (o: PoolWorkerOpen) => Promise<{ main: string }>, worker = true) {
 	const dirs = (who: string) => { const bound = join(root, `${who}-projects`); mkdirSync(join(bound, "app"), { recursive: true }); mkdirSync(join(root, who), { recursive: true }); return { bound, state: join(root, who) }; };
 	const a = dirs("alice"), d = dirs("dave");
 	let now = NOW;
 	const told: { to: string; text: string }[] = [], sent: PoolWire[] = [], sinks: Record<string, PoolSink> = {}, opens: PoolWorkerOpen[] = [];
 	const meta: Record<string, Omit<PoolIn, "team" | "message">> = { [ALICE]: { from: ALICE, fromLabel: "alice-mac", fromAttended: true, level: "dispatch" }, [DAVE]: { from: DAVE, fromLabel: "ci-box", fromAttended: false, level: "none" } };
 	/** The wire's faults: `drop` loses a message on its way, and `boxDown` makes the box's own sends fail. */
-	const net: { drop?: (m: PoolWire, from: string) => boolean; boxDown?: boolean; level?: string } = {};
+	const net: { drop?: (m: PoolWire, from: string) => boolean; boxDown?: boolean; level?: string; missing?: boolean; unattended?: boolean; held?: boolean } = {};
 	const deliver = (from: string, to: string, message: PoolWire): void => { if (from === DAVE) sent.push(message); if (net.drop?.(message, from)) return; for (const r of sinks[to]!.take({ team: TEAM, ...meta[from]!, message })) deliver(to, from, r); };
-	const box = createPoolBox({ stateDir: d.state, now: () => now, log: () => {}, level: () => net.level ?? "dispatch", send: async (_team, device, m) => { if (net.boxDown) throw new Error("the relay is unreachable"); deliver(DAVE, device, m); }, open: async (o) => (opens.push(o), open(o)) });
+	const store = new LinkStore(join(d.state, "link"));
+	writeDevice(store, receiver, "ci-box");
+	const apply = () => {
+		writeTeam(store, rosterOf(net.missing ? [] : ["bob"], net.unattended ? ["bob"] : []), receiver);
+		writeFileSync(join(d.state, "config.json"), JSON.stringify({ link: { trust: { [ALICE]: net.level ?? "dispatch" } } }));
+		if (net.held) writeHold(join(d.state, "capacity"), { v: 1, at: now, held: { team: TEAM, device: DAVE, label: "other", short: "other", by: ASK, byName: "main", since: now } });
+	};
+	apply();
+	const checkReceived: typeof receivedRefusal = (dir, from, at) => receivedRefusal(dir, from, at, join(root, "absent-policy"));
+	const box = createPoolBox({ stateDir: d.state, now: () => now, log: () => {}, checkReceived, send: async (_team, device, m) => { if (net.boxDown) throw new Error("the relay is unreachable"); deliver(DAVE, device, m); }, open: async (o) => (opens.push(o), open(o)) });
 	sinks[ALICE] = createPoolLink({ stateDir: a.state, now: () => now, log: () => {}, project: () => a.bound, tell: (to, text) => void told.push({ to, text }) });
 	sinks[DAVE] = createPoolLink({ stateDir: d.state, now: () => now, log: () => {}, project: () => d.bound, refuse: (m) => targetRefusal(m, undefined), confirmed: (it) => void box.confirmed(it) });
-	const posted = postItem(a.state, { project: join(a.bound, "app"), task: { subject: "Port the parser", description: "Move the parser to the new grammar.", anchor: "npm test -- parser", points: 2, metadata: { ticket: "MP-123" } }, by: "session:poster-1", name: "api work", now, device: { to: DAVE, worker: { branch: "feat/parser", base: "main" } } });
+	const posted = postItem(a.state, { project: join(a.bound, "app"), task: { subject: "Port the parser", description: "Move the parser to the new grammar.", anchor: "npm test -- parser", points: 2, metadata: { ticket: "MP-123" } }, by: "session:poster-1", name: "api work", now, device: { to: DAVE, ...(worker ? { worker: { branch: "feat/parser", base: "main" } } : {}) } });
 	const place = { stateDir: a.state, now: () => now, self: () => ALICE, attended: () => true, targets: () => [target], teamProject: () => a.bound, send: async (_t: string, device: string, m: PoolWire) => deliver(ALICE, device, m), log: () => {} };
-	return { a, d, box, posted, told, sent, opens, place, net, key: poolKey(join(a.bound, "app")).key, boxKey: poolKey(join(d.bound, "app")).key, clock: (t: number) => void (now = t), deliver };
+	return { a, d, box, checkReceived, apply, posted, told, sent, opens, place, net, key: poolKey(join(a.bound, "app")).key, boxKey: poolKey(join(d.bound, "app")).key, clock: (t: number) => void (now = t), deliver };
 }
 
 test("a confirmed item with worker fields opens a worker main by code, claimed first for its reserved session id; a failed open sends it home with the reason", async () => {
@@ -95,17 +108,38 @@ test("a lost confirm strands nothing: the box acks its unconfirmed copy again, a
 	assert.equal(back.opens.length, 0);
 });
 
+for (const worker of [true, false]) for (const [change, reason] of [[{ level: "forward" }, /forward/], [{ missing: true }, /roster/], [{ unattended: true }, /attended/], [{ held: true }, /held by another/]] as const) test(`${worker ? "open" : "claim"} refuses ${Object.keys(change)[0]} after receipt`, async () => {
+	const w = boxWorld(async o => ({ main: o.claim.id }), worker);
+	w.net.drop = m => m.op === "confirm";
+	await placeItem(w.place, w.key, w.posted.id, target, ASK);
+	Object.assign(w.net, change);
+	w.apply();
+	w.net.drop = undefined;
+	const it = readItem(w.d.state, w.boxKey, w.posted.id)!;
+	w.deliver(ALICE, DAVE, { op: "confirm", pushId: it.from!.pushId, item: it.id });
+	if (!worker) {
+		const got = claimItem(w.d.state, w.boxKey, it.id, { by: "box-main", now: NOW, checkReceived: w.checkReceived });
+		assert.ok("refusal" in got);
+		assert.match(got.refusal, reason);
+		await w.box.tick();
+	}
+	assert.equal(w.opens.length, 0);
+	assert.equal(readItem(w.d.state, w.boxKey, it.id)?.state, "dropped");
+	assert.match(readItem(w.a.state, w.key, it.id)!.history.at(-1)!.why!, reason);
+});
+
 test("the box reads its trust of the sender again before it opens a worker: below dispatch now, the item goes home and nothing opens", async () => {
 	const w = boxWorld(async (o) => ({ main: o.claim.id }));
 	w.net.drop = (m) => m.op === "confirm";
 	await placeItem(w.place, w.key, w.posted.id, target, ASK);
 	w.net.drop = undefined;
 	w.net.level = "forward";
+	w.apply();
 	w.clock(NOW + 2 * MIN);
 	await w.box.tick();
 	await until(() => readItem(w.a.state, w.key, w.posted.id)?.state === "open", "the item home again");
 	assert.equal(w.opens.length, 0, "nothing opened");
-	assert.match(readItem(w.a.state, w.key, w.posted.id)!.history.at(-1)!.why!, /refused by ci-box: this computer now trusts alice-mac at forward; a pool item needs dispatch/);
+	assert.match(readItem(w.a.state, w.key, w.posted.id)!.history.at(-1)!.why!, /refused by ci-box: this computer trusts alice-mac at forward; a pool item needs dispatch/);
 	assert.equal(readItem(w.d.state, w.boxKey, w.posted.id)?.state, "dropped");
 });
 
@@ -177,7 +211,7 @@ test("a held box offers its idle mains only its holder's items, and never an ite
 	const own = postItem(state, { project, task: { subject: "the box's own" }, by: "boss", now: NOW }), holders = got("p_hhhhhhhhhh", ALICE), other = got("p_oooooooooo", "o".repeat(26)), worker = got("p_wwwwwwwwww", ALICE, { branch: "feat/x" });
 	writeHold(join(state, "capacity"), { v: 1, at: NOW, held: { team: TEAM, device: ALICE, label: "alice-mac", short: "aaaaaa", by: "0123456789abcdef", byName: "work-on", since: NOW - 12 * MIN } });
 	const told: string[] = [], mains = ["m1", "m2", "m3", "m4"];
-	const watch = createPoolWatch({ stateDir: state, now: () => NOW + MIN, log: () => {}, tell: async (_to, text) => (told.push(text), true), tellTower: async () => true, cwdOf: () => project, live: () => new Set(mains) });
+	const watch = createPoolWatch({ stateDir: state, checkReceived: (_dir, f) => targetRefusal({ from: f.device, fromLabel: f.label, fromAttended: true, level: "dispatch" }, ALICE), now: () => NOW + MIN, log: () => {}, tell: async (_to, text) => (told.push(text), true), tellTower: async () => true, cwdOf: () => project, live: () => new Set(mains) });
 	await watch.tick(mains.map((session) => ({ session, name: session, workspace: "w1", role: "main", state: "idle", workers: [], paneStatus: "idle", duty: "coordinator", worked: NOW - 20 * MIN })), mains.map((session) => ({ v: 1, session, updated: NOW, doing: [], ready: [], open: 0 })));
 	assert.deepEqual([own, holders, other, worker].map((it) => told.some((t) => t.includes(it.id))), [false, true, false, false]);
 });

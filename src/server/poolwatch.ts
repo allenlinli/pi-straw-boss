@@ -27,6 +27,7 @@ export interface PoolWatchDeps {
 	/** A session's folder when it has no topic (the project it is in). */ cwdOf?(session: string): string | undefined;
 	/** pi-todo-ledger's move folder, swept at the first look. */ ledgerMoves?: string;
 	budget?(): number | undefined;
+	/** Phase C (§7): the push of `auto` items nobody here took in 5 minutes to a teammate box with room (place.ts `autoLook`). */ auto?(): Promise<number>;
 }
 
 /** The newest copy of claim `n` of item `id` in a session file: the task of the latest `todo/v1` entry that carries it (read back from the end). */
@@ -139,6 +140,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					if (await d.tellTower(near?.workspace, waitsText(it, it.project, now), `pool_waits:${it.id}`).catch(() => false)) sent[mark] = now;
 				}
 			}
+			await d.auto?.().catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			sent = Object.fromEntries(Object.entries(sent).filter(([, at]) => now - at < 2 * WAITS_EVERY_MS));
 			try { writeJson(join(d.stateDir, "pool"), "_sent.json", sent); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
 		},

@@ -83,13 +83,13 @@ export function readPools(stateDir: string): { key: string; project: string }[] 
 	return names.flatMap((key) => { try { const p = JSON.parse(readFileSync(join(poolDir(stateDir, key), "project.json"), "utf8")); return typeof p?.project === "string" ? [{ key, project: p.project as string }] : []; } catch { return []; } });
 }
 
-export interface PostInput { project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[] }
+export interface PostInput { project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
 /** A new item, open, with a uid minted when its task has none; a standing one is due at once. */
 export function postItem(stateDir: string, o: PostInput): Item {
 	const { project, key } = poolKey(o.project), id = newItemId();
 	put(join(poolDir(stateDir, key), "project.json"), { project, key });
 	const kind = o.every !== undefined ? "standing" : (o.kind ?? "once");
-	const it: Item = { v: 1, id, project, kind, task: { ...o.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(o.after?.length ? { after: o.after } : {}), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
+	const it: Item = { v: 1, id, project, kind, task: { ...o.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(o.after?.length ? { after: o.after } : {}), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
 	withItemLock(stateDir, key, id, () => writeItem(stateDir, key, it));
 	return it;
 }

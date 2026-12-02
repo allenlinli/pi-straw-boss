@@ -14,6 +14,7 @@ import { type AllySeen, type CapDeps, type CapEvent, createCapWatch } from "./ca
 import { stallTarget } from "./stallops.ts";
 import { createPoolWatch } from "./poolwatch.ts";
 import { devicePool } from "../pool/store.ts";
+import { autoLook, type PlaceDeps } from "../pool/place.ts";
 import { inTestRun } from "./testguard.ts";
 import { createWorked } from "./worked.ts";
 import type { Towers } from "./towertypes.ts";
@@ -61,6 +62,8 @@ export interface StartCap {
 	workerPoints?(): Map<string, number>;
 	/** One intercom message from the server to a live session (boardpanel.ts `tellVia`). */
 	tellSession(session: string, text: string): Promise<unknown>;
+	/** The work pool's placement across devices (poolwire.ts `placeOf`), while a link holder runs: the minute's `auto` look pushes with it. */
+	place?(): PlaceDeps | undefined;
 	/** This server's intercom id, the sender of its notices: a main's taking of a stale notice is told apart by it (worked.ts, r2-F003). */
 	from?: string;
 	/** The seams of a test; in a test run there is no watch without them. */
@@ -90,7 +93,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	// The work pool's look rides on the same minute (poolwatch.ts): the sessions alive and their folders come from the reading the mains were made of.
 	const pool = createPoolWatch({ stateDir: o.stateDir, now: o.now, log: o.log, tell: (to, text) => o.tellSession(to, text).then((r) => r === "delivered" || r === "queued", () => false), budget: () => readBudget(o.stateDir), live: () => new Set(cwds.keys()), cwdOf: (id) => cwds.get(id) || undefined,
 		tellTower: async (workspace, text, key) => { const t = o.towers(), to = t ? stallTarget(workspace, await herdrWorkspaces(o.run).catch(() => []), t.status().map((r) => r.workspace), t.head.status()?.workspace) : undefined; return to !== undefined && t!.runs.notice(to, text, key); },
-		ledgerMoves: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "todo-ledger", "moves") });
+		ledgerMoves: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "todo-ledger", "moves"), auto: async () => ((p) => (p ? autoLook(p) : 0))(o.place?.()) });
 	const watch = createCapWatch({
 		dir: capDir(boardDir), now: o.now, log: o.log, budget: () => readBudget(o.stateDir), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
 		load: () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() }), holds: () => readHolds(join(o.stateDir, "link"), o.now()),

@@ -1,0 +1,41 @@
+import { randomBytes } from "node:crypto";
+import { heldHere } from "../hold.ts";
+import type { LinkHolder } from "../link/holder.ts";
+import { createPoolLink } from "../pool/away.ts";
+import { type PlaceDeps, placeItem, targetOf, targetRefusal } from "../pool/place.ts";
+import type { Item } from "../pool/rule.ts";
+import { findItem } from "../pool/store.ts";
+import type { Asks } from "./asks.ts";
+import { WORKER_ASK_KEEP_MS } from "./workersend.ts";
+
+// The work pool across devices wired into the sb server (docs/specs/2026-12-02-todo-pool.md §8, Phase C), kept out of main.ts, which carries a line budget: the link holder's sink for pool messages, which judges a
+// push by this computer's trust of its sender and its hold (place.ts `targetRefusal`), and the placement's view of the holder for a push and the capacity minute's `auto` look.
+
+type Log = (event: string, facts: Record<string, string | number | boolean>) => void;
+interface Wire { stateDir: string; now(): number; log: Log; holder(): LinkHolder | undefined }
+
+/** The holder's `pool` option: pushes judged by trust and hold, mapped into the project the team binds here. */
+export const poolSink = (o: Wire & { confirmed?(it: Item): void }) => createPoolLink({
+	stateDir: o.stateDir, now: o.now, log: o.log, project: (team) => o.holder()?.policyOf(team)?.project,
+	refuse: (m) => targetRefusal(m, heldHere(o.stateDir, o.now())?.device), ...(o.confirmed ? { confirmed: o.confirmed } : {}),
+});
+/** What the placement reads of the holder: this device, whether it is attended, its teammates, a team's folder, and the send. */
+export const placeOf = (o: Wire & { attended(): boolean }): PlaceDeps => ({
+	stateDir: o.stateDir, now: o.now, log: o.log, self: () => o.holder()?.deviceId, attended: o.attended, targets: () => o.holder()?.poolTargets() ?? [], teamProject: (team) => o.holder()?.policyOf(team)?.project,
+	send: (team, device, m) => { const h = o.holder(); return h ? h.sendPool(team, device, m) : Promise.reject(new Error("This computer's link holder is not running")); },
+});
+/**
+ * A main's `pool post` with `device` (the `pool-push` holder op): its own item, pushed by code. A worker item carries an ask for the main, opened before the push goes, as a worker slip's is (workersend.ts): the box's
+ * refusal, the worker's final report and its receipts come back to the main as a `link_reply`.
+ */
+export async function pushOp(d: PlaceDeps, q: { from: string; name: string; item: string; ws?: string; identity?: string; asks?: Pick<Asks, "open"> }): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+	const found = findItem(d.stateDir, q.item), to = found?.item.device?.to;
+	if (!found || found.item.posted.by !== `session:${q.from}`) return { ok: false, error: `No pool item ${q.item} you posted is on this computer` };
+	if (!to || to === "auto") return { ok: false, error: `Pool item ${q.item} names no teammate's device` };
+	const target = targetOf(d.targets(), to);
+	if ("refusal" in target) return { ok: false, error: target.refusal };
+	const ask = found.item.device?.worker && q.ws && q.identity && q.asks ? randomBytes(16).toString("hex") : undefined;
+	if (ask) q.asks!.open({ ask, envelope: `pool:${q.item}`, device: target.device, team: target.team, for: q.from, forName: q.name, workspace: q.ws!, tower: q.identity!, at: d.now(), expires: d.now() + WORKER_ASK_KEEP_MS });
+	await placeItem(d, found.key, q.item, target, ask);
+	return { ok: true, text: `Pushed ${q.item} to ${target.label} (${target.short}). It is that computer's once it acks; a refusal there, or no ack in 10 minutes, brings it back here with the reason (pool list shows it).${ask ? " Its worker's report comes to you as a link_reply." : ""}` };
+}

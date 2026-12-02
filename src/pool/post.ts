@@ -24,8 +24,8 @@ export function checkTask(raw: unknown): PoolTask {
 	return { subject: subject.trim(), ...(description ? { description } : {}), ...(activeForm ? { activeForm } : {}), ...(anchor ? { anchor } : {}), ...(points !== undefined ? { points } : {}), ...(metadata ? { metadata } : {}) };
 }
 
-export interface PostOpts { project: string; by: string; name?: string; now: number; every?: string; for?: string; forMs?: number; after?: string[] }
-const common = (o: PostOpts) => ({ project: o.project, by: o.by, ...(o.name ? { name: o.name } : {}), now: o.now, ...(o.every ? { every: everyOf(o.every) } : {}), ...(o.for ? { for: { session: o.for, until: o.now + (o.forMs ?? FOR_MS) } } : {}) });
+export interface PostOpts { project: string; by: string; name?: string; now: number; every?: string; for?: string; forMs?: number; after?: string[]; device?: Item["device"] }
+const common = (o: PostOpts) => ({ project: o.project, by: o.by, ...(o.name ? { name: o.name } : {}), now: o.now, ...(o.device ? { device: o.device } : {}), ...(o.every ? { every: everyOf(o.every) } : {}), ...(o.for ? { for: { session: o.for, until: o.now + (o.forMs ?? FOR_MS) } } : {}) });
 /** Fresh work: one item. */
 export function postTask(stateDir: string, raw: unknown, o: PostOpts): Item {
 	const task = checkTask(raw);

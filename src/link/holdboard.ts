@@ -14,6 +14,7 @@ import { buildEnvelope } from "./envelope.ts";
 import { RelayError } from "./errors.ts";
 import { type BoardWireEntry, type WireCap, encodePlaintext, LIMITS, type Presence, type WireHold, type WorkspaceState } from "./kinds.ts";
 import type { RosterState } from "./roster.ts";
+import { POOL_CAP, type PoolTarget } from "./pool.ts";
 import { inside, oneTeamEach, resolveDevice, type MemberRef, type NetView } from "./routing.ts";
 
 import { type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyBoard, BOARD_OFFLINE_MS, BOARD_MAX_AGE_MS, BOARD_MIN_MS, BOARD_REFRESH_MS, BOARD_OFF_MS, CAP_REFRESH_MS, HOLD_GONE_MS, HOLD_CAPS_WAIT_MS, PRESENCE_ONLINE_MS, MAX_LISTED_DEVICES, type TeamRun } from "./holdertypes.ts";
@@ -204,6 +205,23 @@ export class HolderBoard {
 				const mine = seen.board.holds?.find((h) => h.role === "holds" && h.device === self), echo = seen.board.holds?.find((h) => h.role === "held" && h.device === self), member = roster.members.get(id);
 				const holds = { ...(mine ? { claim: { by: mine.by, since: mine.since, ...(mine.until !== undefined ? { until: mine.until } : {}), ts: seen.ts, attended: Boolean(member?.attended), level: this.c.o.config().trust.get(id) ?? "none" } } : {}), ...(echo ? { echo: { by: echo.by, since: echo.since } } : {}), ...(c ? { cap: { points: c.points / 100, ...(c.budget !== undefined ? { budget: c.budget / 100 } : {}), load1: c.load1 / 100, cores: c.cores } } : {}) };
 				out.push({ key: `${run.team}:${id}`, label: restrictLabel(member?.label ?? shortId(id)), short: shortId(id), online, boardAgeMs: age, timed: c !== undefined, open, mains, ...(paused.length ? { paused } : {}), team: run.team, device: id, ...holds });
+			}
+		}
+		return out;
+	}
+
+	/** Every teammate as the work pool's placement reads it (docs/specs/2026-12-02-todo-pool.md §3, §7, Phase C): attended or not, whether all its team lists `pool.v1`, the hold its board echoes, its capacity row. */
+	poolTargets(): PoolTarget[] {
+		const self = this.device?.keys.id, out: PoolTarget[] = [];
+		for (const run of this.c.runs().values()) {
+			let roster: RosterState;
+			try { roster = this.c.loadTeam(run.team).state; } catch { continue; }
+			if (run.dead) continue;
+			const poolOk = [...roster.members.keys()].every((id) => id === self || this.sender.capsOf(run, id).includes(POOL_CAP));
+			for (const [id, m] of roster.members) {
+				if (id === self) continue;
+				const seen = run.boards.get(id), echo = seen?.board.holds?.find((h) => h.role === "held"), c = seen?.board.capacity;
+				out.push({ team: run.team, device: id, label: restrictLabel(m.label ?? shortId(id)), short: shortId(id), attended: m.attended === true, poolOk, ...(echo ? { heldBy: echo.device } : {}), ...(c ? { cap: { points: c.points / 100, ...(c.budget !== undefined ? { budget: c.budget / 100 } : {}), load1: c.load1 / 100, cores: c.cores, at: c.at } } : {}) });
 			}
 		}
 		return out;

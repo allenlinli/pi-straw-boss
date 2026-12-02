@@ -15,7 +15,7 @@ import { herdrListens, intercomOf, RESTART_EVERY_MS, runsAs, serverEnv } from ".
 import { createAllows } from "./allows.ts";
 import { tellVia } from "./boardpanel.ts";
 import { allyPort } from "./allyport.ts";
-import { createPoolLink } from "../pool/away.ts";
+import { placeOf, poolSink } from "./poolwire.ts";
 import { createAsks } from "./asks.ts";
 import { startLinkWaits, type WaitsHub } from "./linkwaitsops.ts";
 import { cliBeside, createGuiHost, spawnRestart } from "./guihost.ts";
@@ -709,7 +709,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// The stall watch (stallwatch.ts): a pi that froze is told to its workspace's tower from the registry's tick; it signals nothing.
 	const stall = startStall({ dir: slot.dir, stateDir: slot.stateDir, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, ...(o.stall ? { over: o.stall } : {}) });
 	// The capacity watch (capops.ts, docs/specs/2026-11-24-capacity.md): the device row once a minute and its flags told to the towers and the standing main; the primary server's, as the link holder is.
-	if (slot.primary) ((stop) => stop && stops.push(stop))(startCap({ stateDir: slot.stateDir, monitorPanes: () => new Set(guiHost!.dialogs().hub.monitors().map((m) => m.pane)), watches: (id) => dog!.watches.facts(id), now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, unattended, workerPoints: () => workerPointsOf(slot, towers?.status().map((r) => r.workspace) ?? [], now()), allies: () => link?.holder?.allySeen() ?? [], tellSession: tellVia(() => client, serverId(slot), "capacity_notice"), from: serverId(slot) }));
+	if (slot.primary) ((stop) => stop && stops.push(stop))(startCap({ stateDir: slot.stateDir, monitorPanes: () => new Set(guiHost!.dialogs().hub.monitors().map((m) => m.pane)), watches: (id) => dog!.watches.facts(id), now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, unattended, workerPoints: () => workerPointsOf(slot, towers?.status().map((r) => r.workspace) ?? [], now()), allies: () => link?.holder?.allySeen() ?? [], tellSession: tellVia(() => client, serverId(slot), "capacity_notice"), from: serverId(slot), place: () => (link?.holder ? placeOf({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, attended: () => link?.policyMode() === "attended" }) : undefined) }));
 	// The auto watch (autowatch.ts): while auto mode is on, the head tower is woken about every 15 minutes with what the server's own state shows of each workspace; the primary server's, as auto mode is.
 	if (auto) ((stop) => stop && stops.push(stop))(startAutoWatch({ auto, slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, world: cfg.world, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, stalls: () => stall?.list() ?? [], book: () => cars?.book, ...(o.autoWatch ? { over: o.autoWatch } : {}) }));
 	procs = startProcs({ dir: slot.dir, stateDir: slot.stateDir, env, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, events: cfg.events, ...(stall ? { watch: (table) => stall.sample(table) } : {}), ...(o.procs ? { over: o.procs } : {}), stops, timers, leaving: () => Boolean(leaving) || phase === "stopping" || phase === "restarting" });
@@ -779,7 +779,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			onHolder: () => operateHost?.on(),
 			kit, stateDir: slot.stateDir, runsOn: () => readTowerRuns(slot.stateDir).enabled, version, pid, started: () => own.started,
 			notify: (text, level = "info") => log.line("link-notice", { level, text: phrase(text, 300) }), deps: o.link,
-			dialogAnswer: (a) => dialogsOut().answer(a), pool: createPoolLink({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), project: (team) => link?.holder?.policyOf(team)?.project }), // the work pool across devices (pool/away.ts)
+			dialogAnswer: (a) => dialogsOut().answer(a), pool: poolSink({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder }), // the work pool across devices (poolwire.ts)
 			// A `unit-stop` that passed the holder's checks: the tower service decides which main and whose, and the revoker carries it out (unitstop.ts). Its presence puts `unit-stop` in this box's caps.
 			unitStop: (a) => (towers ? towers.unitStop(a) : Promise.reject(new Error("The tower service is not running"))),
 			// The tower service takes part in the holder's work (B6): an ask answered by a `tower-reply` is the main's, messages for a tower identity the server runs wake an ally run, and a `forward` answer reaches its run.

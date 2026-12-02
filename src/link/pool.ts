@@ -21,6 +21,9 @@ export type PoolWire = { pushId: string; item: string } & (
 	| { op: "refuse"; why: string }
 	| { op: "done"; sha?: string; evidence: Evidence[] });
 
+/** A teammate as the pool's placement reads it from the holder: the roster's attended flag, whether every member of its team lists `pool.v1`, the hold its board echoes, and its capacity row (points, not hundredths). */
+export interface PoolTarget { team: string; device: string; label: string; short: string; attended: boolean; poolOk: boolean; heldBy?: string; cap?: { points: number; budget?: number; load1: number; cores: number; at: number } }
+
 const HEX32 = /^[0-9a-f]{32}$/, ITEM = /^p_[a-z2-7]{10}$/, REPO = /^[A-Za-z0-9._-]{1,100}$/, SHA = /^[0-9a-f]{7,64}$/;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** One line: controls and line breaks become spaces, cut to `max` bytes. */

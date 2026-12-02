@@ -14,6 +14,7 @@ import { sendWorker } from "./workersend.ts";
 import { workerSpec } from "../workerslip.ts";
 import { listServices } from "./towerstore.ts";
 import { nameOf } from "../reach.ts";
+import { placeOf, pushOp } from "./poolwire.ts";
 
 // The wait router wired into the sb server (docs/specs/2026-11-21-box-mac-waits.md): its seams to the link holder (sends as a workspace's tower identity, a device's caps), to the tower service (a line from a tower identity, a card), and
 // the holder ops sessions and runs ask it through (`device-resolve`, `wait-act`, `wait-cancel`, `waits-read`). Kept out of main.ts, which carries a line budget.
@@ -150,6 +151,12 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						if (!identity || !link || !o.asks?.open) return { ok: false, error: "The sb server runs no tower for your workspace or no link holder, so nothing was sent" };
 						const spec = workerSpec(typeof body.worker === "object" && body.worker !== null ? body.worker : {});
 						return { ok: true, ...(await sendWorker({ now: o.now, ws, identity, link: (b) => link.request(b, identity, true), asks: { open: o.asks.open.bind(o.asks) }, caps: (team, device) => link.holder?.capsFor(team, device) ?? [], log: o.log }, target, spec, String(body.message ?? ""), { id: from, name: nameOf(me) || from })) };
+					}
+					case "pool-push": {
+						// A main's `pool post` with `device` (docs/specs/2026-12-02-todo-pool.md §3, Phase C): its own item, pushed by code (poolwire.ts).
+						const n = await net(), me = n.sessions.find((s) => s.id === from), pane = me && n.ps.find((p) => p.pane_id === me.herdrLocation?.paneId), ws = pane?.workspace_id, identity = ws ? o.towers()?.identityOf(ws) : undefined;
+						if (!me || pane?.tokens?.sb_role !== "main") return { ok: false, error: "Only a main of this computer pushes pool work to a teammate's device" };
+						return await pushOp(placeOf({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended" }), { from, name: nameOf(me) || from, item: String(body.item ?? ""), ...(ws ? { ws } : {}), ...(identity ? { identity } : {}), ...(o.asks?.open ? { asks: { open: o.asks.open.bind(o.asks) } } : {}) });
 					}
 					default: return { ok: false, error: "unknown request" };
 				}

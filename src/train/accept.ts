@@ -75,6 +75,8 @@ export function parseSlip(slip: string): ParsedSlip {
 		else if (fields.car !== fields.app) problems.push(`sb: slip: app: ${shown(fields.app)} and car: ${shown(fields.car)} name two apps: car: names the car's app (app: is the same field), and its tickets go in tickets:`);
 	}
 	if (fields.risk !== undefined) {
+		const line = entries.find(e => e.key === "risk")!.line;
+		if (!entries.some(e => e.key === "review" && e.line === line - 1) || entries.filter(e => e.line === line).length !== 1) problems.push("sb: place risk: on its own line immediately after review:");
 		const refusal = declarationRefusal(fields.risk, fields.head);
 		if (refusal) problems.push(refusal);
 	}

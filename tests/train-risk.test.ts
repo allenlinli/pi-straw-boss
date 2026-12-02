@@ -4,7 +4,7 @@ import {parseSlip} from '../src/train/accept.ts';
 import { loadRefusals, rowRefusal } from '../src/train/risk.ts';
 test('floor overrides heavy cap and budget, but not missing declarations',()=>{
  const heavy={tier:'heavy',declared:'heavy',signals:['migration']} as const;
- const cfg={budget:4,minCars:2,maxCars:32,maxHeavy:1};
+ const cfg={maxWaitMin:60,budget:4,minCars:2,maxCars:32,maxHeavy:1};
  assert.deepEqual(loadRefusals([{risk:heavy},{risk:heavy}],cfg),[]);
  assert.match(loadRefusals(Array(3).fill({risk:heavy}),cfg).join(' '),/budget.*12.*4.*maxHeavy.*3.*1/);
  assert.match(loadRefusals([{}],cfg).join(' '),/risk/);
@@ -12,13 +12,24 @@ test('floor overrides heavy cap and budget, but not missing declarations',()=>{
 });
 import { sizing } from '../src/train/risk.ts';
 test('effective budget inherits and checks floor against ceiling',()=>{
- assert.deepEqual(sizing({budget:6},{maxHeavy:0}),{minCars:4,budget:6,maxCars:32,maxHeavy:0});
+ assert.deepEqual(sizing({budget:6},{maxHeavy:0}),{maxWaitMin:60,minCars:4,budget:6,maxCars:32,maxHeavy:0});
  assert.match(String(sizing({budget:6},{maxCars:2})),/minCars.*4.*maxCars.*2/);
- assert.deepEqual(sizing({},{maxCars:2}),{minCars:4,maxCars:2,maxHeavy:1});
+ assert.deepEqual(sizing({},{maxCars:2}),{maxWaitMin:60,minCars:4,maxCars:2,maxHeavy:1});
+});
+test('settings reject invalid individual fields without treating zero as absent',()=>{
+ for(const [field,value] of [['maxHeavy',-1],['budget',0],['budget',1.5],['minCars',33],['minCars',0],['maxCars',0],['maxWaitMin',-1]] as const) assert.match(String(sizing({},{[field]:value})),new RegExp(field));
+ assert.equal(typeof sizing({},{maxWaitMin:0,maxHeavy:0}),'object');
 });
 const head='a'.repeat(40);
+test('scope and signals count characters, not UTF-16 code units',()=>{
+ const problems=(scope:string,signals:string)=>parseSlip(`head: ${head}\nreview: passed\nrisk: light @ ${head} | scope: ${scope} | signals: ${signals}`).problems;
+ assert.deepEqual(problems('🚂'.repeat(160),Array(6).fill('🚂'.repeat(80)).join('; ')),[]);
+ for(const [scope,signals] of [['x'.repeat(161),'x'],['ok','x'.repeat(81)],['ok',''],['ok',Array(7).fill('x').join('; ')]]) assert.match(problems(scope!,signals!).join(' '),/risk/);
+});
 test('worker declares at the slip head',()=>{
  const slip=(risk:string)=>parseSlip(`head: ${head}\nreview: passed\nrisk: ${risk} | scope: parsing | signals: shared API`);
  assert.deepEqual(slip(`medium @ ${head}`).problems,[]);
+ const line=`risk: medium @ ${head} | scope: API | signals: schema`;
+ assert.match(parseSlip(`head: ${head}\n${line}`).problems.join(' '),/after review/);
  assert.match(slip(`medium @ ${'b'.repeat(40)}`).problems.join(' '),/re-declare/);
 });

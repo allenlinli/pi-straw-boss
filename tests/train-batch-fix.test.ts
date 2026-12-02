@@ -40,10 +40,10 @@ test("readAppIntegration gives the accept list of the app and fails closed on a 
 	writeApps(dir, "{");
 	assert.match((readAppIntegration(dir, "web") as { refusal: string }).refusal, /cannot be parsed/);
 	writeApps(dir, config({ base: "develop", accept: ["e2e", "uat"] }));
-	assert.deepEqual(readAppIntegration(dir, "web"), { ok: true, accept: ["e2e", "uat"] });
-	assert.deepEqual(readAppIntegration(dir, "web"), { ok: true, accept: ["e2e", "uat"] });
+	assert.deepEqual(readAppIntegration(dir, "web"), { ok: true, sizing: {minCars:4,maxCars:4,maxHeavy:1,maxWaitMin:60}, accept: ["e2e", "uat"] });
+	assert.deepEqual(readAppIntegration(dir, "web"), { ok: true, sizing: {minCars:4,maxCars:4,maxHeavy:1,maxWaitMin:60}, accept: ["e2e", "uat"] });
 	writeApps(dir, config({ base: "develop" }));
-	assert.deepEqual(readAppIntegration(dir, "web"), { ok: true, accept: [] });
+	assert.deepEqual(readAppIntegration(dir, "web"), { ok: true, sizing: {minCars:4,maxCars:4,maxHeavy:1,maxWaitMin:60}, accept: [] });
 	assert.match((readAppIntegration(dir, "api") as { refusal: string }).refusal, /has no app named api/);
 	writeApps(dir, config(undefined));
 	assert.match((readAppIntegration(dir, "web") as { refusal: string }).refusal, /app web has no integration/);
@@ -211,7 +211,7 @@ test("every apps.json reader takes .straw-boss first, then .claude/straw-boss, f
 	assert.match((readAppIntegration(dir, "web") as { refusal: string }).refusal, /\.claude\/straw-boss\/apps\.json/);
 	assert.equal(readMaxTrains(dir), 7);
 	writeApps(dir, ok);
-	assert.deepEqual(readAppIntegration(dir, "web"), { ok: true, accept: ["human"] }, "both: .straw-boss wins");
+	assert.deepEqual(readAppIntegration(dir, "web"), { ok: true, sizing: {minCars:4,maxCars:4,maxHeavy:1,maxWaitMin:60}, accept: ["human"] }, "both: .straw-boss wins");
 	assert.equal(openRefusal(dir, "web"), undefined);
 	assert.equal(readMaxTrains(dir), 5);
 });

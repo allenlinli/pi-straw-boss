@@ -61,7 +61,7 @@ export function readAppIntegration(dir: string, app: string): AppIntegration {
 	const refusals = integrationRefusals(read.file, app, entry.integration), accept = parseAppAccept(entry.integration.accept);
 	const limits = sizing(read.defaults ?? {}, entry.integration);
 	if (typeof limits === 'string') return {ok:false,refusal:`sb: ${read.file}: app ${app}: ${limits}`};
-	return refusals.length || !accept.ok ? { ok: false, refusal: `sb: ${refusals.join("; ")}` } : { ok: true, accept: accept.accept, ...(limits.budget !== undefined || limits.maxCars !== 4 || read.defaults?.maxCars !== undefined || entry.integration.maxCars !== undefined ? {sizing:limits} : {}) };
+	return refusals.length || !accept.ok ? { ok: false, refusal: `sb: ${refusals.join("; ")}` } : { ok: true, accept: accept.accept, sizing: limits };
 }
 
 /** The refusal of a car slip's apps for the merge train: an `apps.json` that is not there or cannot be read, an app it does not name, and an app with no `integration` (it keeps today's flow, and takes no integrator). Fails closed. */

@@ -542,7 +542,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				writeBoard(env.stateDir, capBoard(board));
 			} else if (env.isMain() && env.duty() === "integrator") {
 				const project = rows.map(sbOf).find((s) => s?.kind === "train")?.project;
-				if (typeof project === "string") writeYard(env.stateDir, buildYard({ project, rows, writer: writer(), now: env.now(), acceptance: acceptorOf(ctx) }));
+				if (typeof project === "string") writeYard(env.stateDir, buildYard({ project, rows, writer: writer(), now: env.now(), acceptance: acceptorOf(ctx), sizing: app => { const cfg=readAppIntegration(appsDir(ctx),app); return cfg.ok ? cfg.sizing : undefined; } }));
 			}
 		} catch (error) {
 			const text = `Straw Boss: the trainboard could not be written (${(error as Error).message}); the train goes on, and other trains cannot see it`;

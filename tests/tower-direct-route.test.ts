@@ -184,6 +184,22 @@ test("a hand-off whose outcome is unknown falls back to the tower with the event
 	assert.equal(bodyOf(forwarded!), bodyOf(direct!), "and the same text, so the main's dedupe keeps one copy");
 });
 
+test("receipt last: the sender's call is receipted only once its hand-off is done, so a server that stops meanwhile gets the retry", async () => {
+	await setup();
+	const { sb } = cast(true);
+	const client = tower(), send = client.send.bind(client);
+	let release!: () => void, entered = false;
+	const held = new Promise<void>((done) => (release = done));
+	client.send = async (to, options) => (fieldsOf(options.text)?.fwd ? ((entered = true), await held, send(to, options)) : send(to, options));
+	tower().incoming(sb, route(sb, "r1", "ttt", WORK));
+	await until(() => entered, "the hand-off under way");
+	for (let n = 0; n < 5; n++) await new Promise((done) => setImmediate(done));
+	assert.equal(tower().receipts.some((r) => r.messageId === "r1"), false, "no receipt while the hand-off is under way");
+	release();
+	await until(() => tower().receipts.some((r) => r.messageId === "r1"), "the receipt after the hand-off");
+	assert.equal(sentTo("main-ttt").length, 1);
+});
+
 test("a hand-off the main did not take falls back to the tower with sb's note; nothing is recorded as handed", async () => {
 	await setup();
 	const { sb } = cast(true);

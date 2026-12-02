@@ -10,6 +10,7 @@ import { snapshotOfBranch } from "./todo.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import { type Acceptance, acceptanceOf, checkAcceptRef, checkCar, checkEvidence, type EvidenceOptions, manifestBlocks, parseSlip, slipBlocks } from "./train/accept.ts";
 import { checkContract, type Contract, type SkillCommand } from "./train/contract.ts";
+import { loadRefusals } from './train/risk.ts';
 import { type AppIntegration, carRepos, readAppIntegration } from "./train/appsconfig.ts";
 import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
 import { type CarView, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
@@ -428,7 +429,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const refusals = validateTrainTodo(sb, { status, id, project });
 		if (refusals.length || !isObject(sb) || !isObject(sb.spec)) return refusals;
 		const cars = sb.spec.cars as CarRow[], app = String(sb.app), config = readAppIntegration(appsDir(ctx), app);
-		return config.ok ? [...claimedRefusals(cars), ...evidenceRefusals(cars, ctx, app, config.accept)] : [config.refusal];
+		return config.ok ? [...loadRefusals(cars,config.sizing), ...claimedRefusals(cars), ...evidenceRefusals(cars, ctx, app, config.accept)] : [config.refusal];
 	}
 
 	async function integratorTodo(input: Json, ctx: Ctx, state: TodoState): Promise<string[]> {

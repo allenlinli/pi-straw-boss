@@ -1,3 +1,23 @@
+import { isCode, isObject } from './spec.ts';
+export interface Departs { maxCars: number; maxWaitMin: number; oldest: string; budget?: number; points?: number }
+export interface Risk { tier: Tier; declared: Tier; signals: readonly string[]; bumped?: string }
+export function rowRefusal(v: unknown): string | undefined {
+	if (!isObject(v) || !Object.hasOwn(points,String(v.tier)) || !Object.hasOwn(points,String(v.declared)) || !validSignals(v.signals) || Object.keys(v).some(k=>!['declared','tier','signals','bumped'].includes(k))) return 'risk needs a tier, declared tier and 1–6 signals';
+	if (v.bumped !== undefined && !isCode(v.bumped)) return 'risk.bumped must name a train code';
+	const expected = v.bumped === undefined ? v.declared : v.declared === 'light' ? 'medium' : 'heavy';
+	if (v.tier !== expected) return 'risk.tier must match declared, or rise one tier (capped at heavy) on a bumped train';
+}
+export function loadRefusals(cars: readonly {risk?: Risk}[], cfg?: Sizing): string[] {
+	if (!cfg) return [];
+	const out: string[] = [];
+	if (cars.length > cfg.maxCars) out.push(`sb: maxCars: ${cars.length} cars exceed ${cfg.maxCars}`);
+	if (cfg.budget === undefined) return out;
+	let sum=0, heavy=0;
+	cars.forEach(({risk},i)=>{ if (!risk) out.push(`sb: spec.cars[${i}].risk is required by budget`); else {sum+=points[risk.tier]; if (risk.tier==='heavy') heavy++;} });
+	if (cars.length > cfg.minCars && sum > cfg.budget) out.push(`sb: budget: ${sum} points exceed ${cfg.budget}`);
+	if (cars.length > cfg.minCars && heavy > cfg.maxHeavy) out.push(`sb: maxHeavy: ${heavy} heavy cars exceed ${cfg.maxHeavy}`);
+	return out;
+}
 export interface Sizing { minCars: number; maxCars: number; maxHeavy: number; budget?: number }
 export function sizing(project: Record<string, unknown>, app: Record<string, unknown>): Sizing | string {
 	const cfg = { ...project, ...app }, budgeted = cfg.budget !== undefined;

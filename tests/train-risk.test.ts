@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {parseSlip} from '../src/train/accept.ts';
+import { loadRefusals, rowRefusal } from '../src/train/risk.ts';
+test('floor overrides heavy cap and budget, but not missing declarations',()=>{
+ const heavy={tier:'heavy',declared:'heavy',signals:['migration']} as const;
+ const cfg={budget:4,minCars:2,maxCars:32,maxHeavy:1};
+ assert.deepEqual(loadRefusals([{risk:heavy},{risk:heavy}],cfg),[]);
+ assert.match(loadRefusals(Array(3).fill({risk:heavy}),cfg).join(' '),/budget.*12.*4.*maxHeavy.*3.*1/);
+ assert.match(loadRefusals([{}],cfg).join(' '),/risk/);
+ assert.match(String(rowRefusal({...heavy,declared:'light',bumped:'2026-12-02-a'})),/tier/);
+});
 import { sizing } from '../src/train/risk.ts';
 test('effective budget inherits and checks floor against ceiling',()=>{
  assert.deepEqual(sizing({budget:6},{maxHeavy:0}),{minCars:4,budget:6,maxCars:32,maxHeavy:0});

@@ -129,3 +129,16 @@ test("a fork move of a claimed todo makes the fork's main the holder; completing
 	assert.ok(st.due! >= before + 3_600_000 && st.due! <= Date.now() + 3_600_000);
 	assert.equal(st.runs, 1);
 });
+
+test("F001: a handover's claim survives the old main's close: the claim moves to the successor before the role record goes", async () => {
+	const r = repos(), key = poolKey(r.sb).key, it = postItem(world.stateDir, { project: r.sb, task: { subject: "w" }, by: "boss", now: NOW() });
+	const a = world.agent({ id: "old-a", name: "main a", pane: "wa:p1", tab: "wa:t1" });
+	a.cwd = r.sb;
+	a.entries.push({ customType: "straw-boss", data: { successor: { pane: "wa:p9", tab: "wa:t9", at: 1, main: "new-b", took: 2 } } });
+	await a.start();
+	await a.promote();
+	claimItem(world.stateDir, key, it.id, { by: "old-a", now: NOW() });
+	await a.command("close");
+	await a.stop("quit");
+	assert.equal(readItem(world.stateDir, key, it.id)!.claim!.by, "new-b");
+});

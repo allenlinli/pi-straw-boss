@@ -6,7 +6,7 @@ import { type Fork, forksDir, readFork } from "../fork.ts";
 import { bodyOf, fieldsOf, type Party, ROLE_WORDS, stamp } from "../header.ts";
 import type { Pane, Session } from "../herdr.ts";
 import { startOf } from "../startof.ts";
-import { trainFromRequest } from "../trainrole.ts";
+import { trainFromRequest, trainLabel } from "../trainrole.ts";
 import type { Incoming, IntercomLike } from "./kit.ts";
 import { addEntry, allEntries, type BookEntry, cutText, fenced, openHeadsUps, resourcesOf, shared, untilOf } from "./logbook.ts";
 import type { Slot } from "./record.ts";
@@ -18,6 +18,7 @@ import { blindNotice, routeNotice } from "./topicroute.ts";
 import { raisedWait } from "./allywait.ts";
 import { type DirectCall, directLine, directRoute, directSlip, directWait, isSlipCall, type RouteDeps, type SlipDeps, type WaitDeps } from "./towerdirect.ts";
 import { type DirectKind, readTowerRuns } from "./towerruns.ts";
+import { closeTrain, directTrain, openedTrain, type TrainDeps, trainEnded } from "./towertrain.ts";
 
 // The quiet gate of a tower identity's intake (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): a `call_tower` milestone is recorded in the logbook (logbook.ts) and wakes no run, unless
 // it answers the tower's own request (a main a tower opened, a session this tower asked); a `shared` heads-up is recorded and wakes a run only when it overlaps an open heads-up of another session (of any workspace
@@ -83,8 +84,8 @@ function sortOne(text: string, from: string, asked: Parameters<typeof sortCall>[
 /** `sleep` waits between looks at a busy logbook lock; `lock` is the lock's own deps (trainlock.ts), for a test. */
 export interface GateDeps { slot: Slot; now(): number; log(event: string, facts: Record<string, string>): void; notice(workspace: string, text: string, key: string): boolean; sleep?(ms: number): Promise<void>; lock?: LockDeps }
 /** One message at the intake: the service, its connection and net reading, and the intake's own steps (queue the event and wake, remember the message as seen). */
-/** `queue` takes sb's note for the run, on the same event; `slip` is what the direct path of a car slip reads (towerdirect.ts), absent where the tower opens no integrator; `wait` and `route` are a device wait's and a route's. */
-export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string, dlv?: string): void; seen(): void; slip?: SlipDeps; wait?: WaitDeps; route?: RouteDeps }
+/** `queue` takes sb's note for the run, on the same event; `slip` is what the direct path of a car slip reads (towerdirect.ts), absent where the tower opens no integrator; `wait`, `route` and `train` are a device wait's, a route's and a train's. */
+export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string, dlv?: string): void; seen(): void; slip?: SlipDeps; wait?: WaitDeps; route?: RouteDeps; train?: TrainDeps }
 type Clash = { short: string; notice: string };
 /** What a recorded call does: wake a run (why, and the clash it saw) or nothing. */
 type Verdict = { wake: false } | { wake: true; why: string; clash?: Clash };
@@ -178,7 +179,7 @@ export function createGate(d: GateDeps) {
 	 * One call, classified, recorded, then queued or seen; the line to the sender goes last, so a lost one costs a line, not the call. True when the intake receipts it; false for a message whose base id this tower
 	 * recorded from its sender with other words (not a retry: dropped, as the intake's dedupe drops one, towerseen.ts).
 	 */
-	const settle = async (i: Intake, from: Session, message: Incoming, sort: Exclude<Sort, { book: false }>, hash: string): Promise<boolean> => {
+	const settle = async (i: Intake, from: Session, message: Incoming, sort: Exclude<Sort, { book: false }>, hash: string, over?: { verdict: Verdict; note?: string }): Promise<boolean> => {
 		const ws = i.record.workspace, text = message.content.text, now = d.now(), fields = fieldsOf(text)!, body = bodyOf(text);
 		const fail = (cause: Error) => d.log("tower-gate-error", { workspace: ws, from: from.id, error: cutText(cause.message, 200) });
 		if (sort.book === "reject") {
@@ -189,7 +190,7 @@ export function createGate(d: GateDeps) {
 		}
 		const base = { kind: sort.book, workspace: ws, label: i.record.label, at: now, from: { id: from.id, name: cutText(from.name ?? from.id, 80) }, text: cutText(body), msg: baseId(message.id), hash, ...(fields.reply === "expected" ? { reply: true as const } : {}) };
 		const draft = sort.book === "heads-up" ? { ...base, resources: resourcesOf(body), until: untilOf(body, now) } : base;
-		const read = await classify(i, from, sort, draft), held = sort.book === "heads-up" ? await lock() : undefined;
+		const read = over?.verdict ?? (await classify(i, from, sort, draft)), held = sort.book === "heads-up" ? await lock() : undefined;
 		let verdict: Verdict, e: BookEntry;
 		try {
 			// One step, with nothing awaited: the open heads-ups of every slot as they are now, then the write, so two heads-ups whose reads overlapped still see each other (quiet-F010).
@@ -209,7 +210,7 @@ export function createGate(d: GateDeps) {
 		if (e.woke) {
 			if (verdict.wake && verdict.clash) d.notice(ws, verdict.clash.notice, `clash:${ws}:${e.seq}`);
 			d.log("tower-gate-wake", { workspace: ws, kind: e.kind, from: from.id, seq: String(e.seq), why });
-			i.queue();
+			i.queue(over?.note);
 			return true;
 		}
 		i.seen();
@@ -262,8 +263,33 @@ export function createGate(d: GateDeps) {
 				inflight.set(key, { hash, job });
 				return job;
 			}
+			// A train manifest from the project's integrator opens its train by code (towertrain.ts); one that does not read is refused below, as before.
+			const manifest = head?.kind === "call_tower" && head.why === "shared" && !ROUTED.some((k) => head[k] !== undefined) && isManifest(bodyOf(message.content.text)) ? trainFromRequest(bodyOf(message.content.text)) : undefined;
+			if (i.train && manifest && !("refusal" in manifest) && direct("train")) {
+				const job = directTrain(i.train, call(), manifest).finally(() => inflight.delete(key));
+				inflight.set(key, { hash, job });
+				return job;
+			}
 			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id), fork: (id) => readFork(forksDir(d.slot.stateDir), id) }, head?.["waits-cancel"] === "yes" && direct("wait") && !waitQueued(ws, from.id, head["waits-on"]));
 			if (!sort.book) return false;
+			// A train's done milestone: recorded, and its pane closed by code once its board says it ended; else the run judges it, with sb's note (towertrain.ts).
+			const train = sort.book === "milestone" && !sort.quiet && i.train && direct("train") && !readExpects(d.slot, ws, now).some((x) => x.to === from.id) ? openedTrain(readLedger(d.slot, ws, now), from.id) : undefined;
+			if (train) {
+				const deps = i.train!, ended = trainEnded(d.slot.stateDir, train, now), label = trainLabel(train.code);
+				const job = settle(i, from, message, sort, hash, ended ? { verdict: { wake: false } } : { verdict: { wake: true, why: "a train's milestone whose board has not ended" }, note: "sb did not close this train: its board does not say it ended (no completed land step, no train end). Judge its milestone as before: close it with boss_close_main after its done report, and tell its integrator what it asks." })
+					.then((ok) => {
+						if (ok && !ended) directLine(call(), "train", "fallback", "board");
+						if (ok && ended) void closeTrain(deps, from.id, sleep).then((why) => {
+							if (why === undefined) return directLine(call(), "train", "delivered", "closed");
+							directLine(call(), "train", "fallback", `close: ${why}`);
+							d.notice(ws, `sb could not close ${label} (session ${from.id}) after its done milestone: ${why}. Close it with boss_close_main, or tell its integrator.`, `train-close:${ws}:${from.id}`);
+						});
+						return ok;
+					})
+					.finally(() => inflight.delete(key));
+				inflight.set(key, { hash, job });
+				return job;
+			}
 			const job = settle(i, from, message, sort, hash).then((ok) => (sort.book === "milestone" && sort.quiet && ok && directLine(call(), "cancel", "delivered", "recorded"), ok)).finally(() => inflight.delete(key));
 			inflight.set(key, { hash, job });
 			return job;

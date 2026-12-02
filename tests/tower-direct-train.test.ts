@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { bodyOf, fieldsOf } from "../src/header.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readTowerRuns } from "../src/server/towerruns.ts";
 import { readQueue } from "../src/server/towerstore.ts";
@@ -72,4 +73,161 @@ test("towerRuns.direct { slip: false }: a car slip is queued for the tower as be
 	assert.equal(readQueue(world.slot, "wA")[0]!.note, undefined);
 	assert.match(readQueue(world.slot, "wA")[0]!.text, /car: web/);
 	assert.match(logLines("tower-direct")[0]!, /kind=wait from=main-1 outcome=delivered/);
+});
+
+// --- trains (3.2) ----------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+const INTEG = { id: "integ-1", name: "integ acme" };
+const CODE = "2026-12-02-q";
+const carSlip = (ticket: string, head: string) => ["car: web", `tickets: ${ticket}`, `branch: fix/${ticket.toLowerCase()}`, `head: ${head}`, `tested-on: ${head}`, "migrations: none", "lane: normal", "deploy: none", "departs: next", "accept: none", `auth: "ship it"`, "coordinator: main-1"].join("\n");
+const manifest = (code = CODE, head = "a".repeat(40)) => `${["train:", "project: acme", `code: ${code}`, "app: web", "base: develop", "stages: merge", "integrator: integ-1"].join("\n")}\n\n${carSlip("T-15", head)}`;
+const sentTo = (id: string) => tower().sent.filter((m) => m.to === id).map((m) => m.text);
+const runs = () => [...world.pis.keys()].filter((k) => /^[0-9a-f]{16}$/.test(k));
+const trainTabs = () => world.herdr.commands("tab", "create").filter((a) => a.includes("STRAW_BOSS_ROLE=train"));
+type Noted = { code: string; heads: string[]; integrator: string };
+
+/** The server with the project's integrator in a tab of its own; a train's pi joins idle as `train-<n>`. */
+async function trainServer(noted: Noted[] = []) {
+	const s = await world.start({ towers: { ...world.options().options.towers, cars: { noteForward() {}, noteTrain: (t: Noted) => void noted.push(t), remoteOf: async () => undefined, appRemotesOf: async () => ({}), appNamesOf: async () => [] } as never } });
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	const orig = world.herdr.onAgentStart!;
+	let n = 0;
+	world.herdr.onAgentStart = (p, args) => {
+		orig(p, args);
+		if (args.includes("--sb-run")) return;
+		p.tokens.sb_role = "train";
+		Object.assign(p, { agent_status: "idle" });
+		world.sessions.push({ id: `train-${++n}`, name: args[args.indexOf("--name") + 1]!, herdrLocation: loc(p.pane_id, p.tab_id) });
+	};
+	world.herdr.addTab("wA:t9", "integ", "wA:p9");
+	Object.assign(world.herdr.pane("wA:p9").tokens, { sb_role: "main", sb_duty: "integrator" });
+	Object.assign(world.herdr.pane("wA:p9"), { cwd: dir });
+	world.sessions.push({ ...INTEG, herdrLocation: loc("wA:p9", "wA:t9") });
+	world.herdr.addPane("wA:p1", "wA:t1").tokens = { sb_role: "main" };
+	world.sessions.push({ ...COORD, herdrLocation: loc("wA:p1") });
+	return s;
+}
+const sendManifest = (text: string, id = "t1", from = INTEG) => tower().incoming(from, { id, content: { text: callTower(from, text) } } as never);
+
+test("a manifest from the project's integrator opens its train by code: the train has the manifest as it came, the car book its heads, the integrator hears the train's session id, and no run starts", async () => {
+	const noted: Noted[] = [];
+	await trainServer(noted);
+	sendManifest(manifest());
+	await until(() => logLines("tower-direct").length === 1, "the direct line");
+	assert.match(logLines("tower-direct")[0]!, /kind=train from=integ-1 outcome=delivered/);
+	assert.equal(trainTabs().length, 1);
+	assert.ok(sentTo("train-1").at(-1)!.endsWith(`Request, verbatim:\n${manifest()}`), "the train is handed the manifest as the integrator sent it");
+	assert.deepEqual(noted.map((n) => [n.code, n.heads, n.integrator]), [[CODE, ["a".repeat(40)], INTEG.id]]);
+	await until(() => sentTo(INTEG.id).length === 1, "the integrator's answer");
+	const answer = sentTo(INTEG.id)[0]!;
+	assert.equal(fieldsOf(answer)?.kind, "tower_reply");
+	assert.match(bodyOf(answer), /opened train 1202q of project acme \(session train-1\) on your manifest/);
+	assert.notEqual((tower().sent.find((m) => m.to === INTEG.id) as { noWake?: boolean }).noWake, true, "the integrator waits for this answer, so it wakes");
+	await until(() => tower().receipts.some((r) => r.messageId === "t1"), "the receipt");
+	assert.deepEqual(readQueue(world.slot, "wA"), []);
+	assert.deepEqual(runs(), []);
+});
+
+test("a second manifest with the same code is refused and the integrator hears the refusal; a retry of the first is opened once", async () => {
+	await trainServer();
+	sendManifest(manifest());
+	await until(() => sentTo(INTEG.id).length === 1, "the first answer");
+	sendManifest(manifest(), "t1~r1");
+	sendManifest(manifest(CODE, "b".repeat(40)), "t2");
+	await until(() => sentTo(INTEG.id).length === 2, "the second answer");
+	assert.match(bodyOf(sentTo(INTEG.id)[1]!), /no train opened: The train 1202q of project acme is already open; a code is used once/);
+	assert.equal(trainTabs().length, 1, "one train");
+	assert.match(logLines("tower-direct")[1]!, /kind=train from=integ-1 outcome=refused/);
+	assert.deepEqual(runs(), []);
+});
+
+test("a manifest from a main that is not the project's integrator, or from one named as it, goes to the tower once, with sb's note; nothing opens (the direct-on twin of train-run-open's F001)", async () => {
+	await trainServer();
+	sendManifest(manifest(), "t1", COORD);
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /sb did not open this train itself: main-1 is not the integrator of project acme \(integ-1\)/);
+	assert.match(logLines("tower-direct")[0]!, /kind=train from=main-1 outcome=fallback/);
+	world.herdr.addTab("wA:t5", "x", "wA:p5");
+	world.herdr.pane("wA:p5").tokens.sb_role = "main";
+	const spoof = { id: "spoof-1", name: INTEG.name };
+	world.sessions.push({ ...spoof, herdrLocation: loc("wA:p5", "wA:t5") });
+	sendManifest(manifest(), "t2", spoof);
+	await until(() => readQueue(world.slot, "wA").length === 2, "the second event");
+	assert.match(String(readQueue(world.slot, "wA")[1]!.note), /spoof-1 is not the integrator of project acme/);
+	assert.equal(trainTabs().length, 0);
+});
+
+test("an integrator opened for a teammate's device opens no train by code, by its pane token: the tower wakes with sb's note (the direct-on twin of train-run-open's F001; a main a route table holds is the ally runs' before the gate)", async () => {
+	await trainServer();
+	world.herdr.pane("wA:p9").tokens.sb_opened_by = `link:${"d".repeat(26)}`;
+	sendManifest(manifest());
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /No integrator of project acme runs on this computer/);
+	assert.equal(trainTabs().length, 0);
+});
+
+test("a run's reopen of a code sb opened by code goes on the manifest sb kept: nothing new opens (the direct-on twin of train-run-open's F002 reopen)", async () => {
+	const s = await trainServer();
+	sendManifest(manifest());
+	await until(() => sentTo(INTEG.id).length === 1, "the train opened");
+	tower().incoming(COORD, { id: "go", content: { text: "go" } } as never);
+	await until(() => runs().length === 1, "a run");
+	const [id, pi] = [...world.pis.entries()].find(([k]) => /^[0-9a-f]{16}$/.test(k))!;
+	let got: Reply | undefined;
+	await until(async () => ((got = await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })), got.ok && !got.wait), "the claim");
+	const again = await ask(s, { cmd: "run-tool", token: got!.token, tool: "boss_open_main", args: { role: "train", request: manifest(CODE, "c".repeat(40)).replace(/^train:\n/, ""), sender: INTEG.id } });
+	assert.equal(again.ok, true, JSON.stringify(again));
+	assert.equal((again.details as { repeated?: true }).repeated, true);
+	assert.equal(trainTabs().length, 1, "one train");
+});
+
+test("towerRuns.direct { train: false }: a manifest is queued for the tower as before, and nothing opens", async () => {
+	world.setDirect({ train: false });
+	await trainServer();
+	sendManifest(manifest());
+	await until(() => readQueue(world.slot, "wA").length === 1, "the event");
+	assert.equal(readQueue(world.slot, "wA")[0]!.note, undefined);
+	assert.deepEqual(logLines("tower-direct"), []);
+	assert.equal(trainTabs().length, 0);
+});
+
+/** The board of a train that ended (`train end`), or that still runs. */
+async function board(code: string, ended: boolean) {
+	const { writeBoard, writeEnd } = await import("../src/train/board.ts");
+	const at = new Date(Date.now() - 1000).toISOString();
+	writeBoard(world.stateDir, { v: 1, project: "acme", app: "web", code, writer: { session: "train-1", pid: 4242, started: at }, updated: at, round: 1, cars: [], steps: [] });
+	if (ended) writeEnd(world.stateDir, "acme", code, { v: 1, outcome: "none", reason: "merged nothing", evidence: "the board", by: "train-1", at: new Date().toISOString() });
+}
+const closeAsks = () => tower().frames.filter((f) => f.namespace === "straw-boss/control" && (f.payload as { type?: string }).type === "close-main");
+
+test("a train's done milestone closes its pane by code once its board says it ended: recorded in the logbook, no run", async () => {
+	await trainServer();
+	sendManifest(manifest());
+	await until(() => sentTo(INTEG.id).length === 1, "the train opened");
+	await board(CODE, true);
+	const TRAIN = { id: "train-1", name: "train 1202q" };
+	tower().incoming(TRAIN, { id: "d1", content: { text: callTower(TRAIN, "train 1202q landed nothing: merged nothing", "milestone").replace("reply=expected", "reply=none") } } as never);
+	await until(() => closeAsks().length === 1, "the close ask");
+	const frame = closeAsks()[0]!;
+	assert.equal((frame.payload as { to: string }).to, "train-1");
+	tower().broker({ type: "extension_message", namespace: "straw-boss/control", fromSessionId: "train-1", payload: { version: 1, type: "close-main-result", to: "sb-tower-wa", reqId: (frame.payload as { reqId: string }).reqId, accepted: true } });
+	world.sessions = world.sessions.filter((x) => x.id !== "train-1");
+	await until(() => logLines("tower-direct").some((l) => /kind=train from=train-1 outcome=delivered why=closed/.test(l)), "the close line");
+	const { readBook } = await import("../src/server/logbook.ts");
+	assert.deepEqual(readBook(world.stateDir, Date.now()).entries.filter((e) => e.from.id === "train-1").map((e) => [e.kind, e.woke ?? false]), [["milestone", false]]);
+	assert.deepEqual(readQueue(world.slot, "wA"), []);
+	assert.deepEqual(runs(), []);
+});
+
+test("a train's milestone whose board does not say it ended wakes the tower once, with sb's note, and nothing is closed", async () => {
+	await trainServer();
+	sendManifest(manifest());
+	await until(() => sentTo(INTEG.id).length === 1, "the train opened");
+	await board(CODE, false);
+	const TRAIN = { id: "train-1", name: "train 1202q" };
+	tower().incoming(TRAIN, { id: "d1", content: { text: callTower(TRAIN, "land was refused: end me", "milestone").replace("reply=expected", "reply=none") } } as never);
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /sb did not close this train: its board does not say it ended/);
+	assert.equal(closeAsks().length, 0);
 });

@@ -83,6 +83,8 @@ const DEV = "d".repeat(26);
 let dir = "";
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
 async function trainServer(noted: Noted[]) {
+	// The run's own open (`boss_open_main` with `role: "train"`): with the direct path on, the server opens the train itself (tests/tower-direct-train.test.ts holds the direct-on twins).
+	world.setDirect({ train: false });
 	dir = realpathSync(mkdtempSync(join(tmpdir(), "psb-train-run-")));
 	mkdirSync(join(dir, ".straw-boss"));
 	mkdirSync(join(dir, ".git"));

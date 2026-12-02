@@ -56,7 +56,9 @@ const runEvents = async (s: Running) => {
 	}
 };
 
-test("a route call wakes a run at once, with the covering main and the original call in one delivery", async () => {
+test("with towerRuns.direct false, a route call wakes a run at once, with the covering main and the original call in one delivery", async () => {
+	// With the switch on, sb hands it to that main itself: its twin is in tower-direct-route.test.ts (docs/specs/2026-12-02-tower-direct.md §4).
+	world.setDirect(false);
 	const s = await setup();
 	const sb = main("main-sb", "sb main", "wA:p1", "wA:t1"), ttt = main("main-ttt", "ttt main", "wA:p2", "wA:t2");
 	topic(sb.id, "sb tower and releases", ["pi-straw-boss"]);

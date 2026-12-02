@@ -16,7 +16,7 @@ import { readExpects } from "./towerrunstore.ts";
 import { readLedger, readQueue, type ServiceRecord } from "./towerstore.ts";
 import { blindNotice, routeNotice } from "./topicroute.ts";
 import { raisedWait } from "./allywait.ts";
-import { type DirectCall, directLine, directSlip, directWait, isSlipCall, type SlipDeps, type WaitDeps } from "./towerdirect.ts";
+import { type DirectCall, directLine, directRoute, directSlip, directWait, isSlipCall, type RouteDeps, type SlipDeps, type WaitDeps } from "./towerdirect.ts";
 import { readTowerRuns } from "./towerruns.ts";
 
 // The quiet gate of a tower identity's intake (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): a `call_tower` milestone is recorded in the logbook (logbook.ts) and wakes no run, unless
@@ -83,8 +83,8 @@ function sortOne(text: string, from: string, asked: Parameters<typeof sortCall>[
 /** `sleep` waits between looks at a busy logbook lock; `lock` is the lock's own deps (trainlock.ts), for a test. */
 export interface GateDeps { slot: Slot; now(): number; log(event: string, facts: Record<string, string>): void; notice(workspace: string, text: string, key: string): boolean; sleep?(ms: number): Promise<void>; lock?: LockDeps }
 /** One message at the intake: the service, its connection and net reading, and the intake's own steps (queue the event and wake, remember the message as seen). */
-/** `queue` takes sb's note for the run, on the same event; `slip` is what the direct path of a car slip reads (towerdirect.ts), absent where the tower opens no integrator. */
-export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string, dlv?: string): void; seen(): void; slip?: SlipDeps; wait?: WaitDeps }
+/** `queue` takes sb's note for the run, on the same event; `slip` is what the direct path of a car slip reads (towerdirect.ts), absent where the tower opens no integrator; `wait` and `route` are a device wait's and a route's. */
+export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string, dlv?: string): void; seen(): void; slip?: SlipDeps; wait?: WaitDeps; route?: RouteDeps }
 type Clash = { short: string; notice: string };
 /** What a recorded call does: wake a run (why, and the clash it saw) or nothing. */
 type Verdict = { wake: false } | { wake: true; why: string; clash?: Clash };
@@ -241,16 +241,17 @@ export function createGate(d: GateDeps) {
 				d.log("tower-dropped", { workspace: ws, from: from.id, why: "the same message id with other content" });
 				return Promise.resolve(false);
 			}
-			// A route call (docs/specs/2026-11-30-topic-mains.md) wakes a run as a blocked one does, with sb's guidance on the same event (topicroute.ts).
 			const head = fieldsOf(message.content.text);
+			// A car slip, a device wait, and a route go by code (towerdirect.ts), unless `towerRuns.direct` is false; what code cannot deliver reaches a run with sb's note.
+			const call = (): DirectCall => ({ ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, message: { id: message.id, text: message.content.text }, reply: (text, wake) => reply(i, from, head ?? {}, text, wake), queue: (note, dlv) => i.queue(note, dlv), seen: () => i.seen(), log: d.log });
+			const direct = () => readTowerRuns(d.slot.stateDir).direct;
+			// A route call (docs/specs/2026-11-30-topic-mains.md) goes to the one main whose topic covers it (docs/specs/2026-12-02-tower-direct.md §4); else, or with the switch off, it wakes a run as a blocked one does, with sb's
+			// guidance on the same event (topicroute.ts).
 			if (head?.kind === "call_tower" && head.why === "route") {
-				const job = routed(i, from, message, head.route ?? "").finally(() => inflight.delete(key));
+				const job = (i.route && direct() ? directRoute(i.route, call(), head.route ?? "") : routed(i, from, message, head.route ?? "")).finally(() => inflight.delete(key));
 				inflight.set(key, { hash, job });
 				return job;
 			}
-			// A car slip goes by code to the project's integrator (towerdirect.ts), unless `towerRuns.direct` is false; what code cannot deliver reaches a run with sb's note.
-			const call = (): DirectCall => ({ ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, message: { id: message.id, text: message.content.text }, reply: (text, wake) => reply(i, from, head ?? {}, text, wake), queue: (note, dlv) => i.queue(note, dlv), seen: () => i.seen(), log: d.log });
-			const direct = () => readTowerRuns(d.slot.stateDir).direct;
 			if (i.wait && head?.kind === "call_tower" && raisedWait(message.content.text) && direct()) {
 				const job = directWait(i.wait, call()).finally(() => inflight.delete(key));
 				inflight.set(key, { hash, job });

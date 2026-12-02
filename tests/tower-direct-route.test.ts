@@ -66,7 +66,7 @@ const takeRun = async (s: Running) => {
 	const got = await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` });
 	const event = (await ask(s, { cmd: "run-poll", token: got.token, idle: true })).event as { id: string; text: string };
 	await ask(s, { cmd: "run-taken", token: got.token, id: event.id });
-	return { token: got.token, event, tool: (tool: string, args: Record<string, unknown>) => ask(s, { cmd: "run-tool", token: got.token, tool, args }) };
+	return { token: got.token, brief: String(got.brief), event, tool: (tool: string, args: Record<string, unknown>) => ask(s, { cmd: "run-tool", token: got.token, tool, args }) };
 };
 
 test("a run forwards a route event with tower_reply forward: the sender's text as it came, stamped with its sender, reply expected, under the delivery key of the event; tower_send forwards no route", async () => {
@@ -81,8 +81,174 @@ test("a run forwards a route event with tower_reply forward: the sender's text a
 	const got = sentTo("main-ttt").at(-1)!, f = fieldsOf(got.text)!;
 	assert.deepEqual([f.kind, f.role, f.fwd, f["fwd-from"], f.reply], ["tower_reply", "tower", run.event.id, "main-sb", "expected"]);
 	assert.equal(bodyOf(got.text), WORK);
-	const key = readQueue(world.slot, "wA", true).find((e) => e.id === run.event.id)?.dlv ?? run.event.id;
+	const key = readQueue(world.slot, "wA").find((e) => e.id === run.event.id)?.dlv ?? run.event.id;
 	assert.equal(f.dlv, deliveryId(key, sendOf("tower_reply", "main-ttt", WORK, { reply: true })));
 	const { readExpects } = await import("../src/server/towerrunstore.ts");
 	assert.deepEqual(readExpects(world.slot, "wA", Date.now()).map((e) => e.to), [], "the result goes to the sender, so the tower waits for no answer");
+});
+
+// --- the direct route (§4) ---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+test("one live main covers the route: it gets the full text under the tower identity, stamped with the sender and reply expected; the sender hears where it went; the logbook has the hand-off for the next run's brief; no run starts", async () => {
+	const s = await setup();
+	const { sb } = cast(true);
+	tower().incoming(sb, route(sb, "r1", "ttt", WORK));
+	await until(() => logLines("tower-direct").length === 1, "the direct line");
+	assert.match(logLines("tower-direct")[0]!, /kind=route from=main-sb outcome=delivered/);
+	const got = sentTo("main-ttt").at(-1)!, f = fieldsOf(got.text)!;
+	assert.deepEqual([f.kind, f.role, f.id, f.fwd, f["fwd-from"], f.reply], ["tower_reply", "tower", "sb-tower-wa", derived("r1"), "main-sb", "expected"]);
+	assert.equal(bodyOf(got.text), WORK);
+	assert.equal(f.dlv, deliveryId(derived("r1"), sendOf("tower_reply", "main-ttt", WORK, { reply: true })));
+	await until(() => sentTo("main-sb").length === 1, "the sender's line");
+	assert.match(bodyOf(sentTo("main-sb")[0]!.text), /^sb: handed your work in ttt to ttt main \(session main-ttt\), whose topic covers it; it sends you the result\. No tower run woke\.$/);
+	assert.equal(sentTo("main-sb")[0]!.noWake, true);
+	const { readBook, bookText } = await import("../src/server/logbook.ts");
+	assert.deepEqual(readBook(world.stateDir, Date.now()).entries.map((e) => [e.kind, e.from.id, e.to?.id, e.route, e.text]), [["route", "main-sb", "main-ttt", "ttt", WORK]]);
+	assert.match(bookText(world.stateDir, Date.now()), /route from «sb main» \(main-sb\) to «ttt main» \(main-ttt\) in «ttt»: «fix ttt's claim race/);
+	await until(() => tower().receipts.some((r) => r.messageId === "r1"), "the receipt");
+	assert.deepEqual(readQueue(world.slot, "wA"), []);
+	assert.deepEqual(runs(), []);
+	// The next run's brief shows the hand-off among the logbook rows no run read.
+	tower().incoming(sb, { id: "b1", content: { text: stamp({ from: { name: sb.name!, id: sb.id, role: "main", workspace: "Alpha" }, kind: "call_tower", scope: "tower", to: [tower0], reply: true, why: "blocked" }, "who owns the release?") } });
+	const run = await takeRun(s);
+	assert.match(run.brief, /Logbook since your last run: milestones, heads-ups and route hand-offs[^\n]*\n- \d\d:\d\d route from «sb main» \(main-sb\) to «ttt main» \(main-ttt\) in «ttt»: «fix ttt's claim race/);
+});
+
+test("the covering main may be in another workspace of this computer", async () => {
+	await setup();
+	const sb = main("main-sb", "sb main", "wA:p1", "wA:t1"), far = main("main-far", "ttt far", "wB:p1", "wB:t1", { id: "wB", label: "Beta" });
+	topic(sb.id, "sb", ["pi-straw-boss"]);
+	topic(far.id, "ttt", ["ttt"]);
+	tower().incoming(sb, route(sb, "r1", "ttt", WORK));
+	await until(() => logLines("tower-direct").length === 1, "the direct line");
+	assert.match(logLines("tower-direct")[0]!, /outcome=delivered/);
+	assert.equal(bodyOf(sentTo("main-far").at(-1)!.text), WORK);
+	assert.deepEqual(runs(), []);
+});
+
+test("the sender's own topic covers the route: it hears to do the work itself, and no run starts", async () => {
+	await setup();
+	const { sb } = cast(true);
+	tower().incoming(sb, route(sb, "r1", "pi-straw-boss/src", "add a flag"));
+	await until(() => sentTo("main-sb").length === 1, "the sender's line");
+	assert.match(bodyOf(sentTo("main-sb")[0]!.text), /^sb: your own topic «sb tower and releases» \(pi-straw-boss\) covers pi-straw-boss\/src: do the work yourself\. No tower run woke\.$/);
+	assert.notEqual(sentTo("main-sb")[0]!.noWake, true, "it must act, so it wakes");
+	assert.match(logLines("tower-direct")[0]!, /kind=route from=main-sb outcome=refused/);
+	assert.equal(sentTo("main-ttt").length, 0);
+	assert.deepEqual(runs(), []);
+});
+
+test("no live main covers the route: the tower wakes once, with sb's notice and the full call on one event", async () => {
+	const s = await setup();
+	const { sb } = cast(true);
+	tower().incoming(sb, route(sb, "r1", "/w/anchorloop", WORK));
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /No live main's topic covers it: open one with boss_open_main/);
+	assert.match(logLines("tower-direct")[0]!, /kind=route from=main-sb outcome=fallback why=none/);
+	const run = await takeRun(s);
+	assert.match(run.event.text, /No live main's topic covers it/);
+	assert.ok(run.event.text.includes(WORK), "the full call is on the same event");
+	assert.equal(sentTo("main-ttt").length, 0);
+});
+
+test("several live mains cover the route: the tower wakes once with the notice naming them, and no main is handed anything", async () => {
+	const s = await setup();
+	const { sb } = cast();
+	tower().incoming(sb, route(sb, "r1", "ttt", WORK));
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(logLines("tower-direct")[0]!, /outcome=fallback why=several/);
+	const run = await takeRun(s);
+	assert.match(run.event.text, /Mains of this workspace whose topic covers it: ttt main \(session main-ttt\).*; ttt main 2 \(session main-ttt2\)/);
+	assert.equal(sentTo("main-ttt").length + sentTo("main-ttt2").length, 0);
+});
+
+test("a hand-off whose outcome is unknown falls back to the tower with the event's delivery key, so the run's forward to that main is the same delivery and the main keeps one copy", async () => {
+	const s = await setup();
+	const { sb } = cast(true);
+	const client = tower(), send = client.send.bind(client);
+	let lose = true;
+	client.send = async (to, options) => (lose && fieldsOf(options.text)?.fwd ? (client.sent.push({ to, text: options.text }), { id: options.messageId ?? "m", delivered: false, reason: "Receiver did not confirm receipt within 5000ms", delivery: "unknown" as const }) : send(to, options));
+	tower().incoming(sb, route(sb, "r1", "ttt", WORK));
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	const e = readQueue(world.slot, "wA")[0]!;
+	assert.equal(e.dlv, derived("r1"));
+	assert.match(String(e.note), /sb handed it to ttt main \(session main-ttt\) first, and its outcome is unknown, so it may have it/);
+	assert.match(logLines("tower-direct")[0]!, /outcome=fallback why=delivery_unknown/);
+	lose = false;
+	const run = await takeRun(s);
+	assert.equal((await run.tool("tower_reply", { to: "main-ttt", message: "x", forward: run.event.id })).ok, true);
+	const [direct, forwarded] = sentTo("main-ttt").map((m) => m.text);
+	assert.equal(fieldsOf(forwarded!)?.dlv, fieldsOf(direct!)?.dlv, "the same delivery id");
+	assert.equal(bodyOf(forwarded!), bodyOf(direct!), "and the same text, so the main's dedupe keeps one copy");
+});
+
+test("a hand-off the main did not take falls back to the tower with sb's note; nothing is recorded as handed", async () => {
+	await setup();
+	const { sb } = cast(true);
+	tower().deliver = { delivered: false, reason: "Session left", delivery: "failed" };
+	tower().incoming(sb, route(sb, "r1", "ttt", WORK));
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /first, and it did not take it \(delivery_failed Session left\)/);
+	const { readBook } = await import("../src/server/logbook.ts");
+	assert.deepEqual(readBook(world.stateDir, Date.now()).entries, []);
+});
+
+test("a retry of a route call under the same id is handed on once; a server that stopped before its receipt hands the retry on under the same delivery id", async () => {
+	await setup();
+	const { sb } = cast(true);
+	const m = route(sb, "r1", "ttt", WORK);
+	tower().incoming(sb, m);
+	tower().incoming(sb, m);
+	await until(() => logLines("tower-direct").length >= 1, "the direct line");
+	tower().incoming(sb, { ...m, id: "r1~r1" });
+	await until(() => sentTo("main-sb").length >= 1, "the sender's line");
+	await until(() => tower().receipts.filter((r) => r.messageId.startsWith("r1")).length >= 2, "the receipts");
+	assert.equal(sentTo("main-ttt").length, 1);
+	// The intake's memory gone (a restart before the receipt): the same message is handed on again with the same stamp, which the main's dedupe and the logbook's keep as one.
+	const { directRoute } = await import("../src/server/towerdirect.ts");
+	const posted: Record<string, string>[] = [], booked: string[] = [];
+	const deps = { stateDir: world.stateDir, read: async () => ({ sessions: world.sessions, ps: await (await import("../src/herdr.ts")).panes(world.herdr.runFor("none")) }), handOff: async (_to: string, _b: string, st: Record<string, string>) => (posted.push(st), { status: "sent" }), book: (e: { msg: string }) => void booked.push(e.msg) };
+	for (const id of ["r1", "r1~r2"]) await directRoute(deps as never, fakeCall(m.content.text, id).call, "ttt");
+	assert.deepEqual(posted[0], posted[1]);
+	assert.deepEqual(booked, ["r1", "r1"]);
+});
+
+test("towerRuns.direct false: a route call one main covers is queued for the tower with sb's notice, as before", async () => {
+	world.setDirect(false);
+	await setup();
+	const { sb } = cast(true);
+	tower().incoming(sb, route(sb, "r1", "ttt", WORK));
+	await until(() => readQueue(world.slot, "wA").length === 1, "the event");
+	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /Mains of this workspace whose topic covers it: ttt main/);
+	assert.deepEqual(logLines("tower-direct"), []);
+	assert.equal(sentTo("main-ttt").length, 0);
+});
+
+/** A direct call with fakes for the gate's steps. */
+const fakeCall = (text: string, id = "r1") => {
+	const got = { queued: [] as { note: string; dlv?: string }[], seen: 0, replies: [] as string[], lines: [] as Record<string, string>[] };
+	return { got, call: { ws: "wA", from: { id: "main-sb", name: "sb main" }, message: { id, text }, reply: async (t: string) => void got.replies.push(t), queue: (note: string, dlv?: string) => void got.queued.push({ note, ...(dlv ? { dlv } : {}) }), seen: () => void got.seen++, log: (_e: string, f: Record<string, string>) => void got.lines.push(f) } };
+};
+
+test("the route path's own fallbacks: an unreadable net, a sender or a covering main opened for a teammate's device; each queues one event with its note and the delivery key", async () => {
+	const { directRoute } = await import("../src/server/towerdirect.ts");
+	const sb = { id: "main-sb", name: "sb main", herdrLocation: { workspace: { id: "wA", label: "Alpha" }, tab: { id: "t1", label: "sb" }, paneId: "p1" } };
+	const ttt = { id: "main-ttt", name: "ttt main", herdrLocation: { workspace: { id: "wA", label: "Alpha" }, tab: { id: "t2", label: "ttt" }, paneId: "p2" } };
+	topic("main-ttt", "ttt fixes", ["ttt"]);
+	const net = (tokens: Record<string, Record<string, string>> = {}) => async () => ({ sessions: [sb, ttt] as never, ps: [{ pane_id: "p1", tokens: { sb_role: "main", ...tokens.p1 } }, { pane_id: "p2", tokens: { sb_role: "main", ...tokens.p2 } }] as never });
+	const deps = (over: Record<string, unknown>) => ({ stateDir: world.stateDir, read: net(), handOff: async () => ({ status: "sent" }), book() {}, ...over }) as never;
+	const text = route(sb as never, "r1", "ttt", WORK).content.text;
+	const blind = fakeCall(text);
+	await directRoute(deps({ read: async () => { throw new Error("herdr is down"); } }), blind.call, "ttt");
+	assert.match(blind.got.queued[0]!.note, /sb could not read the net \(herdr is down\): board_read section towers shows each main's topic/);
+	assert.deepEqual([blind.got.queued[0]!.dlv, blind.got.seen, blind.got.lines[0]!.outcome], [derived("r1"), 0, "fallback"]);
+	const peer = fakeCall(text);
+	await directRoute(deps({ read: net({ p1: { sb_opened_by: "link:dddd" } }) }), peer.call, "ttt");
+	assert.match(peer.got.queued[0]!.note, /its sender was opened for a teammate's device/);
+	const peerMain = fakeCall(text);
+	await directRoute(deps({ openedAnywhere: (id: string) => (id === "main-ttt" ? "dddd" : undefined) }), peerMain.call, "ttt");
+	assert.match(peerMain.got.queued[0]!.note, /sb did not hand it to ttt main \(session main-ttt\): it was opened for a teammate's device/);
+	const ok = fakeCall(text);
+	await directRoute(deps({}), ok.call, "ttt");
+	assert.deepEqual([ok.got.queued.length, ok.got.seen, ok.got.lines[0]!.outcome], [0, 1, "delivered"]);
 });

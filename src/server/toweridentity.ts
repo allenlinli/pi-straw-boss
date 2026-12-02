@@ -16,7 +16,8 @@ import { callFlags } from "./towergate.ts";
 import { forwardOpenedWait, forwardWait, raisedWait } from "./allywait.ts";
 import { workerPanes, workerReport } from "./workerwire.ts";
 import { addAnswer, ALLY_LEDGER, openedFor, routeOf, spendRoute } from "./allyroute.ts";
-import type { SlipDeps, WaitDeps } from "./towerdirect.ts";
+import type { RouteDeps, SlipDeps, WaitDeps } from "./towerdirect.ts";
+import { addEntry } from "./logbook.ts";
 import { sessionsDir } from "../revive.ts";
 import { clearExpect, readExpects } from "./towerrunstore.ts";
 import { hasWaitOn, noteMessage } from "./towermemory.ts";
@@ -43,11 +44,13 @@ export function createTowerIdentity(core: TowersCore) {
 			for (const id of noteMessage(slot, ws, now(), session)) log.line("tower-memory", { workspace: ws, op: "answered", id });
 		} catch (cause) { error("memory", (cause as Error).message); }
 	};
+	/** The route tables' witness of a main an ally run opened for a teammate's device, in this tower's workspace or any other this server serves. */
+	const openedAnywhere = (l: Live) => (session: string) => [l.record.workspace, ...[...services.values()].map((x) => x.record.workspace)].map((w) => openedFor(slot, w, session, now())).find((d) => d !== undefined);
 	/** What a car slip's direct path reads (towerdirect.ts): the local opener as the integrator's door, the car book, and the workspace's checkout, as a run's `boss_open_main` has them (towerruntool.ts). */
 	const slipDeps = (l: Live): SlipDeps => {
-		const ws = l.record.workspace, opened = (session: string) => [ws, ...[...services.values()].map((x) => x.record.workspace)].map((w) => openedFor(slot, w, session, now())).find((d) => d !== undefined);
+		const ws = l.record.workspace;
 		return {
-			door: { reach: l.reach!, identity: l.record.id, ...(l.open ? { openIntegrator: l.open } : {}), openedFor: (session) => openedFor(slot, ws, session, now()), openedAnywhere: opened },
+			door: { reach: l.reach!, identity: l.record.id, ...(l.open ? { openIntegrator: l.open } : {}), openedFor: (session) => openedFor(slot, ws, session, now()), openedAnywhere: openedAnywhere(l) },
 			noteForward: (f) => core.o.cars?.noteForward(f),
 			integrationOff: () => integrationOff(core.o.env, slot.stateDir),
 			checkout: async () => (await workspaces(run)).find((w) => w.workspace_id === ws)?.worktree?.checkout_path ?? l.record.cwd,
@@ -62,6 +65,14 @@ export function createTowerIdentity(core: TowersCore) {
 			tell: (to, line, wait) => l.reach!.post(to, line, "link_wait_state", "session", false, undefined, undefined, { ...(wait ? { wait } : {}) }),
 			...(core.o.link ? { link: core.o.link } : {}), ...(core.o.asks ? { asks: core.o.asks } : {}), ...(core.o.waits ? { waits: core.o.waits } : {}),
 		}, from, event, text),
+	});
+	/** What a route's direct path reads (towerdirect.ts `directRoute`): the topics, the net, the hand-off as a `tower_reply` its target confirms, and the logbook, where the hand-off is recorded for the next run's brief. */
+	const routeDeps = (l: Live): RouteDeps => ({
+		stateDir: slot.stateDir,
+		read: () => l.reach!.read(),
+		handOff: (to, body, stamp) => l.reach!.post(to, body, "tower_reply", "session", true, undefined, undefined, stamp, true),
+		openedAnywhere: openedAnywhere(l),
+		book: (e) => void addEntry(slot.dir, { kind: "route", workspace: l.record.workspace, label: l.record.label, at: now(), ...e }, now()),
 	});
 	const wire = (l: Live, client: IntercomLike) => {
 		client.on("message", (from: Session, message: Incoming) => {
@@ -98,7 +109,7 @@ export function createTowerIdentity(core: TowersCore) {
 					};
 					// A milestone or heads-up is recorded in the logbook and may wake nothing (towergate.ts); everything else is queued.
 					// The receipt goes once the gate classified and recorded the call (quiet-F002): a server that stops before then leaves it unreceipted, and the sender's retry comes back to the gate.
-					const taken = core.hub.gate.take({ record: l.record, client: l.client ?? client, ...(l.reach ? { read: l.reach.read } : {}), ...(l.slip ? { slip: l.slip } : {}), ...(l.reach ? { wait: waitDeps(l) } : {}), queue, seen: () => seen.add(from.id, message.id, message.content.text) }, from, message);
+					const taken = core.hub.gate.take({ record: l.record, client: l.client ?? client, ...(l.reach ? { read: l.reach.read } : {}), ...(l.slip ? { slip: l.slip } : {}), ...(l.reach ? { wait: waitDeps(l), route: routeDeps(l) } : {}), queue, seen: () => seen.add(from.id, message.id, message.content.text) }, from, message);
 					if (taken) return void taken.then((ok) => void (ok && client.sendMessageReceipt?.({ messageId: message.id, status: "queued", timestamp: now() })), (cause: Error) => error("queue", `a call for ${l.record.id} could not be recorded: ${cause.message}`));
 					queue();
 				}

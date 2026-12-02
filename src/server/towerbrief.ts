@@ -110,7 +110,7 @@ export function briefOf(i: BriefInput): { text: string; bookShown: number } {
 	const obligations = i.obligations.length ? ["Open obligations:", ...rowsOf(i.obligations, CAPS.obligations, 200, 2300)].join("\n") : "";
 	const digest = i.digest.length ? ["Since your last run:", ...i.digest.slice(-CAPS.digest).map((l) => `- ${cut(one(l), CAPS.digestLine)}`), ...(i.digest.length > CAPS.digest ? [`(+${i.digest.length - CAPS.digest} older lines left out)`] : [])].join("\n") : "";
 	// The logbook before the rest (boss 2026-11-28): what sb recorded without waking a run, which this run reads first.
-	const book = i.book?.length ? ["Logbook since your last run: milestones and heads-ups sb recorded without waking a run, the senders' own words in «»; read these first (board_read logbook lists the open heads-ups):", ...rowsOf(i.book, CAPS.book, CAPS.bookRow, 3000, BOOK_MORE)].join("\n") : "";
+	const book = i.book?.length ? ["Logbook since your last run: milestones, heads-ups and route hand-offs sb recorded without waking a run, the senders' own words in «»; read these first (board_read logbook lists the open heads-ups):", ...rowsOf(i.book, CAPS.book, CAPS.bookRow, 3000, BOOK_MORE)].join("\n") : "";
 	const note = i.note ? [`Handoff note from the last run (${i.note.age} ago):`, cut(i.note.text, CAPS.note)].join("\n") : "";
 	const tools = cut(["Tools:", ...i.tools, "Call tower_done with a handoff note when nothing is left for you."].join("\n"), 4 * CAPS.tools);
 	const flags = [...i.flags, `A run ends after ${RUN_CAP_MINUTES} minutes.`].join("\n");

@@ -275,7 +275,7 @@ test("the logbook: resources, ends, expiry, and the readers (board_read's sectio
 	const section = bookSection(dir, "wB", now)!;
 	assert.match(section.recent[0]!, /heads-up from «ops-main» \(main-9\), ended: «ws04 acl»/);
 	assert.match(section.elsewhere[0]!, /^Alpha: \d\d:\d\d heads-up from «docs-main» \(main-1\), open until/);
-	assert.match(bookText(dir, now), /^Logbook \(milestones and heads-ups sb recorded for the towers[^\n]*\nAlpha \(wA\):\n {2}\d\d:\d\d heads-up from «docs-main»/);
+	assert.match(bookText(dir, now), /^Logbook \(milestones, heads-ups and route hand-offs sb recorded for the towers[^\n]*\nAlpha \(wA\):\n {2}\d\d:\d\d heads-up from «docs-main»/);
 });
 
 test("board_read carries section logbook for the reader's workspace, and none in a remote turn", async () => {

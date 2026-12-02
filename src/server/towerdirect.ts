@@ -8,7 +8,13 @@ import { checkSlip, parseSlip, slipBlocks, slipLines } from "../train/accept.ts"
 import { readAppIntegration } from "../train/appsconfig.ts";
 import { coordinatorWord, slipFacts, slipsInText } from "../train/cars.ts";
 import { declarationRefusal } from "../train/risk.ts";
-import { baseId, deliveryId } from "./towerseen.ts";
+import { clean } from "../board.ts";
+import { nameOf } from "../reach.ts";
+import { topicLine } from "../topic.ts";
+import { DELIVERY_UNKNOWN } from "./confirmsend.ts";
+import { cutText } from "./logbook.ts";
+import { blindNotice, type RouteMatch, routeMatch, routeNotice } from "./topicroute.ts";
+import { baseId, deliveryId, hashOf } from "./towerseen.ts";
 
 // The door of a project's integrator (docs/specs/2026-12-02-tower-direct.md §1): a car slip goes to the project's one integrator, found or opened by the opener (opener.ts, `role: "integrator"`), and is forwarded to it as its
 // sender wrote it, stamped `fwd`/`fwd-from` and a delivery id. A tower run's `boss_open_main` (runtools.ts) and the intake's direct path call the same function, so the door has one implementation.
@@ -177,5 +183,62 @@ export async function directWait(d: WaitDeps, c: DirectCall): Promise<boolean> {
 	if ("fallback" in sent) return fallback(sent.fallback);
 	c.seen();
 	directLine(c, "wait", "delivered" in sent ? "delivered" : "refused", "delivered" in sent ? sent.delivered : sent.refused);
+	return true;
+}
+
+/** What the route path reads: the topics' folder, the net, the hand-off (a `tower_reply` under the tower identity that its target must confirm), the witness of a main opened for a device, and the logbook. */
+export interface RouteDeps {
+	stateDir: string;
+	read(): Promise<{ sessions: Session[]; ps: Pane[] }>;
+	handOff(to: string, body: string, stamp: { fwd: string; fwdFrom: string; dlv: string }): Promise<{ status: string; code?: string; detail?: string }>;
+	openedAnywhere?(session: string): string | undefined;
+	/** The hand-off as a logbook entry of kind `route` (logbook.ts), which the next run's brief shows. */
+	book(entry: { from: { id: string; name: string }; to: { id: string; name: string }; route: string; text: string; msg: string; hash: string }): void;
+}
+
+/**
+ * A route call handed on by code (§4): the work goes as its sender wrote it to the one live main of this computer whose topic covers the route (topicroute.ts `routeMatch`, the rule the run's notice reads), under the tower identity,
+ * stamped `fwd` (the derived id), `fwd-from` (the sender, whom that main owes the result: owed.ts) and `reply=expected`, under a delivery id made from the derived id, so a sender's retry, a restart before the receipt, or the
+ * run's forward after a fallback (runtools.ts `forwardOf`) is one delivery at that main. A sender whose own topic covers the route is told to do it. Zero or several covering mains, a net that cannot be read, a sender or
+ * main opened for a teammate's device, or a hand-off its main did not confirm wake the tower once, with sb's notice and the full call on one event. Marked seen only after the hand-off or the queue, as the slip is.
+ */
+export async function directRoute(d: RouteDeps, c: DirectCall, route: string): Promise<boolean> {
+	const body = bodyOf(c.message.text), fwd = derivedId(c.message.id), shown = clean(route, 200);
+	const fallback = (why: string, note: string) => (c.queue(note, fwd), directLine(c, "route", "fallback", why), true);
+	const net = await d.read().catch((cause: Error) => cause);
+	if (net instanceof Error) return fallback("net", blindNotice(c.from, route, net.message));
+	let match: RouteMatch, notice: string;
+	try {
+		const input = { stateDir: d.stateDir, net, workspace: c.ws, from: c.from, route };
+		match = routeMatch(input);
+		notice = routeNotice(input, match);
+	} catch (cause) {
+		return fallback("topics", blindNotice(c.from, route, (cause as Error).message));
+	}
+	const peer = (id: string) => ((t) => typeof t === "string" && t.startsWith("link:"))(net.ps.find((p) => p.pane_id === net.sessions.find((s) => s.id === id)?.herdrLocation?.paneId)?.tokens?.sb_opened_by) || d.openedAnywhere?.(id) !== undefined;
+	if (peer(c.from.id)) return fallback("peer", `${notice} sb did not hand it on itself: its sender was opened for a teammate's device.`);
+	if (match.ownCovers) {
+		c.seen();
+		directLine(c, "route", "refused", "own-topic");
+		void c.reply(`sb: your own topic ${topicLine(match.own!)} covers ${shown}: do the work yourself. No tower run woke.`, true).catch(() => undefined);
+		return true;
+	}
+	if (match.covering.length !== 1) return fallback(match.covering.length ? "several" : "none", notice);
+	const to = match.covering[0]!.s, name = clean(nameOf(to), 40);
+	if (peer(to.id)) return fallback("peer-main", `${notice} sb did not hand it to ${name} (session ${to.id}): it was opened for a teammate's device.`);
+	const dlv = deliveryId(fwd, sendOf("tower_reply", to.id, body, { reply: true }));
+	const sent = await d.handOff(to.id, body, { fwd, fwdFrom: c.from.id, dlv }).catch((cause: Error) => ({ status: "failed", code: "error", detail: cause.message }));
+	if (sent.status !== "sent") {
+		const unknown = sent.code === DELIVERY_UNKNOWN, what = cut(`${sent.code ?? sent.status} ${sent.detail ?? ""}`, 160);
+		return fallback(sent.code ?? sent.status, `${notice} sb handed it to ${name} (session ${to.id}) first, and ${unknown ? "its outcome is unknown, so it may have it" : "it did not take it"} (${what}). A forward to ${name} with tower_reply forward is the same delivery: it keeps one copy.`);
+	}
+	try {
+		d.book({ from: { id: c.from.id, name: cut(c.from.name ?? c.from.id, 80) }, to: { id: to.id, name }, route: cut(route, 200), text: cutText(body), msg: baseId(c.message.id), hash: hashOf(c.message.text) });
+	} catch (cause) {
+		c.log("tower-direct-error", { workspace: c.ws, error: cut((cause as Error).message, 200) });
+	}
+	c.seen();
+	directLine(c, "route", "delivered", name);
+	void c.reply(`sb: handed your work in ${shown} to ${name} (session ${to.id}), whose topic covers it; it sends you the result. No tower run woke.`, false).catch(() => undefined);
 	return true;
 }

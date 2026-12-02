@@ -2,7 +2,9 @@ import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { PoolIn, PoolSink } from "../link/holdertypes.ts";
+import { inside } from "../link/routing.ts";
 import { doneText, homeTake, pushBody, pushed, type PoolWire, receivedItem, reverted, targetTake } from "../link/pool.ts";
+import { physical } from "../procs/worktree.ts";
 import type { Item } from "./rule.ts";
 import { findItem, poolEnabled, poolKey, putItem, readItems, readPools, updateItem } from "./store.ts";
 
@@ -22,13 +24,13 @@ export interface PoolLinkDeps {
 }
 
 const isDir = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
-/** The target's project for a push: the folder its team binds when that is the repository named, else the folder of that name inside it; or why there is none. */
+/** The target's project for a push: the folder its team binds when that is the repository named, else the folder of that name inside it; or why there is none. Either stays inside the bound folder, where
+ * each really is (review RV-F003): a symlink that leads out, or the repository above a bound subfolder, is refused. */
 export function mapProject(bound: string | undefined, repo: string): { project: string } | { refusal: string } {
 	if (!bound) return { refusal: "this computer binds no project for the team" };
-	const own = poolKey(bound).project;
-	if (basename(own) === repo) return { project: own };
-	if (isDir(join(bound, repo))) return { project: poolKey(join(bound, repo)).project };
-	return { refusal: `this computer holds no project ${repo} in the folder its team binds (${basename(own)})` };
+	const own = poolKey(bound).project, project = basename(own) === repo ? own : isDir(join(bound, repo)) ? poolKey(join(bound, repo)).project : undefined;
+	if (!project) return { refusal: `this computer holds no project ${repo} in the folder its team binds (${basename(own)})` };
+	return inside(project, physical(bound)) ? { project } : { refusal: `the project ${repo} there is outside the folder its team binds (${basename(physical(bound))})` };
 }
 
 export function createPoolLink(d: PoolLinkDeps): PoolSink {

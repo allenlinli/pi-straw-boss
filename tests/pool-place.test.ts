@@ -107,6 +107,23 @@ test("the target refuses a project it does not hold, and the item returns home w
 	assert.match(home.history.at(-1)!.why!, /refused by ci-box: this computer holds no project app/);
 });
 
+test("the target's project stays inside the folder its team binds: a symlinked repo that leads out, or a bound subfolder whose repository is its parent, is refused", async () => {
+	const { execFileSync } = await import("node:child_process");
+	const { symlinkSync } = await import("node:fs");
+	const { mapProject } = await import("../src/pool/away.ts");
+	const bound = join(root, "bound"), outside = join(root, "elsewhere", "app");
+	mkdirSync(join(bound, "web"), { recursive: true });
+	mkdirSync(outside, { recursive: true });
+	symlinkSync(outside, join(bound, "app"));
+	assert.match((mapProject(bound, "app") as { refusal: string }).refusal ?? "", /outside the folder its team binds/, "a link inside the bound folder that leads out is out");
+	assert.ok("project" in mapProject(bound, "web"), "a real folder of that name inside it is the project");
+	const repo = join(root, "repos", "app"), sub = join(repo, "packages");
+	mkdirSync(sub, { recursive: true });
+	execFileSync("git", ["init", "-q", repo]);
+	assert.match((mapProject(sub, "app") as { refusal: string }).refusal ?? "", /outside the folder its team binds/, "the repository above a bound subfolder is not the team's");
+	assert.ok("project" in mapProject(repo, "app"), "the bound folder that is the repository itself is the project");
+});
+
 test("auto: after 5 minutes nobody here took it, the look pushes it to the box with room, and to none when no box has room", async () => {
 	const w = world(), full = target({ device: EVE, label: "eve-box", cap: { points: 6, budget: 6, load1: 0.1, cores: 8, at: NOW } });
 	w.posted.device = { to: "auto" };

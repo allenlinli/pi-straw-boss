@@ -69,3 +69,10 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 		}
 	});
 }
+/** A subagent child posts no pool work (spec §3): its move to `pool` is refused before anything is tombstoned (review R2-F007). Imports and other moves pass. */
+export function registerChildPoolGuard(pi: Kit["pi"]): void {
+	const check = (change: LedgerChange) => (change.op === "move" && isObject(change.params) && change.params.to === "pool" ? "sb: a subagent posts no pool work; tell your main what to hand off" : undefined);
+	const register = () => pi.events?.emit?.(GUARD_EVENT, { v: 1, id: "sb-pool", imports: true, moves: true, check });
+	register();
+	pi.events?.on(READY_EVENT, (data) => { if (isObject(data) && data.v === 1) register(); });
+}

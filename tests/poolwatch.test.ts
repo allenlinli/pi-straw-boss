@@ -209,3 +209,16 @@ test("R2-F004: an item stuck behind a live lock is skipped at once, and the look
 	assert.ok(Date.now() - t0 < 1000, "no spin");
 	assert.ok(w.told.some((t) => t.to === "idle-r4" && t.text.includes(other.id)));
 });
+
+test("R2-F007: the start sweep posts only moves from a main (a role record or a topic), not a child's", async () => {
+	const w = world(), moves = mkdtempSync(join(tmpdir(), "sb-poolwatch-moves-"));
+	writeFileSync(join(moves, "kid.json"), JSON.stringify({ kind: "todo/move-v1", moveId: "kid", from: "child-1", to: "pool", tasks: [{ id: 1, subject: "child", status: "pending" }] }));
+	const file = join(w.dir, "sessions", "2026-12-02T00-00-00-000Z_main-7.jsonl");
+	mkdirSync(join(w.dir, "roles"), { recursive: true });
+	writeFileSync(recordPath(w.dir, file), JSON.stringify({ role: "main", pane: "w:p", tab: "w:t", workspace: "w", file, at: 1 }));
+	writeFileSync(join(moves, "main.json"), JSON.stringify({ kind: "todo/move-v1", moveId: "main", from: "main-7", to: "pool", tasks: [{ id: 1, subject: "main's", status: "pending" }] }));
+	const watch = createPoolWatch({ ...w.deps, ledgerMoves: moves });
+	await watch.tick(w.facts, w.caps);
+	const { readItems } = await import("../src/pool/store.ts");
+	assert.deepEqual(readItems(w.dir, w.key).map((i) => i.task.subject), ["main's"]);
+});

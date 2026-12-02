@@ -203,3 +203,14 @@ test("R2-F005: a claim returned for no room on the device does not count toward 
 	assert.equal(back.returns ?? 0, 0);
 	assert.equal(back.held, undefined);
 });
+
+test("R2-F007: a subagent child's move to pool is refused and tombstones nothing", async () => {
+	const r = repos(), kid = world.agent({ id: "kid7", pane: "wk:p3", tab: "wk:t1", env: { PI_SUBAGENT_ID: "sub-7" } });
+	kid.cwd = r.sb;
+	const ledger = attachLedger(kid, mkdtempSync(join(tmpdir(), "sb-pool-kid-")));
+	await kid.start();
+	await kid.call("todo", { action: "create", tasks: [{ subject: "child work" }] });
+	const mv = await kid.call("todo", { action: "move", ids: [1], to: "pool" });
+	assert.equal(mv.isError, true, text(mv));
+	assert.equal(ledger.state.tasks[0]!.status, "pending");
+});

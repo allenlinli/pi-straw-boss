@@ -66,7 +66,7 @@ import { createForks, registerForkGuard } from "./forkmain.ts";
 import { registerForkImport } from "./forkimport.ts";
 import { registerCarry } from "./carry.ts";
 import { createPool } from "./pool/tool.ts";
-import { registerPoolFence } from "./pool/fence.ts";
+import { registerChildPoolGuard, registerPoolFence } from "./pool/fence.ts";
 import { poolEnabled } from "./pool/store.ts";
 import { createParking, type Parking } from "./park.ts";
 
@@ -105,7 +105,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		interceptUi(pi, auto); // any extension's select and confirm reach the same bridge, subagents included
 		// The doctor (doctorlive.ts): every session in a pane checks its own tools at each session start (a child never warns); /boss doctor goes to the ones that are no child, sb_doctor to the joined ones and the tower.
 		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell };
-		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), auto.attach()); // a child records its role for the net (childkind.ts)
+		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), registerChildPoolGuard(pi), auto.attach()); // a child records its role for the net (childkind.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
 		parking = createParking(pi, { tell: kit.tell });
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it

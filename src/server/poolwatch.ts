@@ -105,7 +105,9 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			if (!poolEnabled(d.stateDir)) return; // pool.enabled: false: no lease, offer, notice or sweep (§8)
 			if (!swept && d.ledgerMoves) {
 				swept = true;
-				const n = sweepMoves(d.stateDir, d.ledgerMoves, now, (from) => topicOf(from)?.repos.find((r) => isAbsolute(r)) ?? d.cwdOf?.(from));
+				// Only a main's moves: one with a topic or a main's role record; a subagent's, or a stranger's, stays (review R2-F007).
+				const mainIds = new Set(readRecords(d.stateDir).filter((r) => r.record.role === "main").map((r) => idOfFile(r.record.file)));
+				const n = sweepMoves(d.stateDir, d.ledgerMoves, now, (from) => ((t) => (t || mainIds.has(from) ? (t?.repos.find((r) => isAbsolute(r)) ?? d.cwdOf?.(from)) : undefined))(topicOf(from)));
 				if (n) d.log("pool-swept", { items: n });
 			}
 			purgeItems(d.stateDir, now);

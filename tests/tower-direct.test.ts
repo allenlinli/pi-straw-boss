@@ -217,3 +217,126 @@ test("towerRuns.direct false: a waitsOn call and a withdrawal are queued for the
 	assert.equal(world.linkCalls.filter((c) => c.body.op === "send").length, 0);
 	assert.deepEqual(logLines("tower-direct"), []);
 });
+
+// --- review round 1 (RV-F001 to RV-F004, and the test gaps) ------------------------------------------------------------------------------------------------------------------
+
+test("RV-F001: a cancel after its wait fell back to the tower reaches the run, so a withdrawn wait is not forwarded (the direct-on twin of BMWR-F003)", async () => {
+	await started();
+	tower().incoming(COORD, { id: "w1", content: { text: waitsCall("please merge") } } as never);
+	await until(() => readQueue(world.slot, "wA").length === 1, "the wait's fallback");
+	tower().incoming(COORD, { id: "c1", content: { text: callTower(COORD, "never mind", "milestone", " waits-on=abcdef waits-cancel=yes") } } as never);
+	await until(() => readQueue(world.slot, "wA").length === 2, "the cancel queued beside it");
+	assert.match(readQueue(world.slot, "wA")[1]!.text, /waits-cancel=yes/);
+});
+
+test("RV-F002: a cancel milestone from a main a tower opened wakes the run, as its other milestones do", async () => {
+	await started();
+	world.herdr.pane("wA:p1").tokens.sb_opened_by = "main-0";
+	tower().incoming(COORD, { id: "c1", content: { text: callTower(COORD, "withdrawn: merged it myself", "milestone", " waits-on=abcdef waits-cancel=yes") } } as never);
+	await until(() => readQueue(world.slot, "wA").length === 1, "the cancel woke the tower");
+	const { readBook } = await import("../src/server/logbook.ts");
+	assert.equal(readBook(world.stateDir, Date.now()).entries[0]?.woke, true);
+});
+
+test("RV-F003: a slip that fell back carries its direct delivery key, so the run's forward has the same delivery id as the direct try", async () => {
+	await started();
+	integrator("own-1", "wA:p9", false);
+	tower().incoming(COORD, { id: "m1", content: { text: callTower(COORD, good) } } as never);
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.equal(readQueue(world.slot, "wA")[0]!.dlv, fwdOf("m1"));
+	const { deliverSlip, sendOf } = await import("../src/server/towerdirect.ts"), { deliveryId } = await import("../src/server/towerseen.ts");
+	const posts: Record<string, unknown>[] = [];
+	await deliverSlip({ identity: "t", openIntegrator: async () => ({ tab: "t", pane: "p", main: "integ-1", sender: "main-1", integrator: "acme" }), reach: { post: async (...a: unknown[]) => (posts.push(a[7] as Record<string, unknown>), { status: "sent" }) } as never }, { event: { fwd: "e1", dlv: "d1", from: { id: "main-1" }, text: callTower(COORD, good) } }, false);
+	assert.equal(posts[0]!.dlv, deliveryId("d1", sendOf("tower_reply", "integ-1", good, { reply: false })));
+	assert.equal(posts[0]!.fwd, "e1");
+});
+
+test("RV-F004: a wait whose derived event the ledger holds already is not sent again", async () => {
+	await started();
+	resolveAs();
+	sendOk();
+	const { towerDir } = await import("../src/server/towerstore.ts");
+	mkdirSync(towerDir(world.slot, "wA"), { recursive: true });
+	writeFileSync(join(towerDir(world.slot, "wA"), "linkwaits.json"), JSON.stringify({ v: 1, next: 2, entries: [{ n: 1, dir: "out", kind: "wait", device: DEV, team: "t1", label: "mac", short: "abcdef", owner: "work-on", what: "merge !13", text: "", since: 1, at: Date.now(), state: "open", event: fwdOf("w1"), raiser: { id: "main-1", name: "docs-main" } }] }));
+	tower().incoming(COORD, { id: "w1", content: { text: waitsCall("please merge") } } as never);
+	await until(() => logLines("tower-direct").length === 1, "the direct line");
+	assert.match(logLines("tower-direct")[0]!, /outcome=delivered why=L1/);
+	assert.equal(world.linkCalls.filter((c) => c.body.op === "send").length, 0);
+});
+
+test("a sender opened for a teammate's device (its pane token) is no direct slip: it goes to the tower with sb's note (the direct-on twin of integrator-run-open's peer sender)", async () => {
+	await started();
+	integrator("integ-1", "wA:p9", true);
+	world.herdr.pane("wA:p1").tokens.sb_opened_by = `link:${DEV}`;
+	tower().incoming(COORD, { id: "m1", content: { text: callTower(COORD, good) } } as never);
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /opened for a teammate's device/);
+	assert.equal(sentTo("integ-1").length, 0);
+	assert.deepEqual(noted, []);
+});
+
+test("a peer's main that answers as the integrator gets no slip on the direct path (the direct-on twin of integrator-run-open's peer integrator)", async () => {
+	await started();
+	integrator("ally-main", "wA:p21", true);
+	world.herdr.pane("wA:p21").tokens.sb_opened_by = `link:${DEV}`;
+	tower().incoming(COORD, { id: "m1", content: { text: callTower(COORD, good) } } as never);
+	await until(() => logLines("tower-direct").length === 1, "the direct line");
+	assert.equal(sentTo("ally-main").length, 0);
+	assert.ok(noted.every((n) => !n.to.includes("ally-main")));
+});
+
+test("a forward the integrator did not confirm is no delivery: the slip goes to the tower with sb's note (the direct-on twin of slip-guard's unconfirmed forward)", async () => {
+	await started();
+	integrator("integ-1", "wA:p9", true);
+	const client = tower(), send = client.send.bind(client);
+	client.send = async (to, options) => (fieldsOf(options.text)?.fwd ? (client.sent.push({ to, text: options.text }), { id: options.messageId ?? "m", delivered: false, reason: "Receiver did not confirm receipt within 5000ms", delivery: "unknown" as const }) : send(to, options));
+	tower().incoming(COORD, { id: "m1", content: { text: callTower(COORD, good) } } as never);
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /did not take the slip/);
+	assert.deepEqual(noted, []);
+});
+
+test("an apps.json that cannot be read is no refusal: the slip goes to the tower with sb's note", async () => {
+	await started();
+	integrator("integ-1", "wA:p9", true);
+	rmSync(join(dir, ".straw-boss", "apps.json"));
+	tower().incoming(COORD, { id: "m1", content: { text: callTower(COORD, good) } } as never);
+	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
+	assert.match(logLines("tower-direct")[0]!, /outcome=fallback why=apps/);
+});
+
+/** A direct call with fakes for the gate's steps. */
+const fakeCall = (text: string) => {
+	const got = { queued: [] as string[], seen: 0, replies: [] as string[], lines: [] as Record<string, string>[] };
+	return { got, call: { ws: "wA", from: { id: "main-1", name: "docs-main" }, message: { id: "m1", text }, reply: async (t: string) => void got.replies.push(t), queue: (n: string) => void got.queued.push(n), seen: () => void got.seen++, log: (_e: string, f: Record<string, string>) => void got.lines.push(f) } };
+};
+const net = (tokens: Record<string, string> = {}) => async () => ({ sessions: [{ id: "main-1", herdrLocation: { paneId: "p1" } }] as never, ps: [{ pane_id: "p1", tokens }] as never });
+
+test("the slip path's own refusals and fallbacks: integration off is told the sender, an unreadable net or checkout goes to the tower", async () => {
+	const { directSlip } = await import("../src/server/towerdirect.ts");
+	const deps = (over: Record<string, unknown>) => ({ door: { identity: "t", reach: { post: async () => ({ status: "sent" }) } as never }, noteForward() {}, integrationOff: () => false, checkout: async () => dir, read: net(), ...over });
+	const off = fakeCall(callTower(COORD, good));
+	await directSlip(deps({ integrationOff: () => true }), off.call);
+	assert.deepEqual([off.got.queued.length, off.got.seen, off.got.lines[0]!.outcome], [0, 1, "refused"]);
+	assert.match(off.got.replies[0]!, /integration is off on this computer/);
+	const blind = fakeCall(callTower(COORD, good));
+	await directSlip(deps({ read: async () => { throw new Error("herdr is down"); } }), blind.call);
+	assert.match(blind.got.queued[0]!, /the net could not be read \(herdr is down\)/);
+	const lost = fakeCall(callTower(COORD, good));
+	await directSlip(deps({ checkout: async () => undefined }), lost.call);
+	assert.match(lost.got.queued[0]!, /checkout could not be read/);
+});
+
+test("the wait path: an unreadable net and a peer sender go to the tower; a refused raiser is told and wakes nothing", async () => {
+	const { directWait } = await import("../src/server/towerdirect.ts");
+	const text = waitsCall("please merge");
+	const blind = fakeCall(text);
+	await directWait({ read: async () => { throw new Error("herdr is down"); }, forward: async () => ({ delivered: "L1" }) }, blind.call);
+	assert.match(blind.got.queued[0]!, /the net could not be read/);
+	const peer = fakeCall(text);
+	await directWait({ read: net({ sb_opened_by: `link:${DEV}` }), forward: async () => ({ delivered: "L1" }) }, peer.call);
+	assert.match(peer.got.queued[0]!, /opened for a teammate's device/);
+	const refused = fakeCall(text);
+	await directWait({ read: net(), forward: async () => ({ refused: "raiser" }) }, refused.call);
+	assert.deepEqual([refused.got.queued.length, refused.got.seen, refused.got.lines[0]!.outcome], [0, 1, "refused"]);
+});

@@ -32,7 +32,7 @@ const WORDS = {
 	en: {
 		usage: "/boss link hold <box> [--main <name|key>] [--hours n] | release <box> | holds | held [end]",
 		holdTitle: (box: string) => `Hold ${box}?`,
-		holdBody: (box: string, main: string, hours: string) => `${main} holds ${box}${hours ? ` for ${hours} h` : " while it runs"}. The box tells its own mains to start no new work, gives its free room to that main, and opens worker slips from this computer only.`,
+		holdBody: (box: string, main: string, hours: string) => `${main} holds ${box}${hours ? ` for ${hours} h` : " while it runs"}. The box tells its own mains to start no new work, gives its free room to that main, and accepts pool work from this computer only.`,
 		thisSession: "this session",
 		endTitle: "End the hold here?", endBody: (who: string) => `${who} holds this box. Ending it here makes the box take its own work again and tells that device; its board's hold is refused here from now on.`,
 		declined: "Nothing was changed",

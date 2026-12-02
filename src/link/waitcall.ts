@@ -5,7 +5,6 @@ import { carriesSlip } from "../carslip.ts";
 import { BLOCKED_NOTE, CALL_TOWER_DESCRIPTION, ROUTE_NOTE, SLIP_NOTE } from "../moments.ts";
 import type { Reach } from "../reach.ts";
 import { waitOwner, waitWhat } from "./kinds.ts";
-import { workerMessage, workerSpec } from "../workerslip.ts";
 import type { Link } from "./runtime.ts";
 
 // `call_tower`, a joined session's call to its tower, with the two parts of a link wait (docs/specs/2026-11-21-box-mac-waits.md): `waitsOn` says the task ends at a step only a teammate device can take, and the tower forwards it as a
@@ -20,8 +19,14 @@ export const withMoment = <R extends { text: string }>(r: R, message: string, wh
 	return note ? { ...r, text: `${r.text} ${note}` } : r;
 };
 
-/** `call_tower`'s parameters: `towerCall` (a tower's call, which may leave `why` out), `workers` (Straw Link is set up, so `worker` is offered). The server's runtools.ts `SEND_ARGS` names what each is to a delivery id. */
-export const callTowerParameters = (towerCall: boolean, workers: boolean) => {
+/** Run before pi validates required fields as well as on a direct tool call. */
+export function prepareTowerCall<T>(args: T): T {
+	if (args && typeof args === "object" && "worker" in args) throw new Error("Use pool post with for (a main) or device (a teammate's box).");
+	return args;
+}
+
+/** `call_tower`'s parameters: `towerCall` (a tower's call, which may leave `why` out). The server's runtools.ts `SEND_ARGS` names what each is to a delivery id. */
+export const callTowerParameters = (towerCall: boolean) => {
 	// A main says why it calls (required); a tower's call is a blocked one, so it may leave it out and the header says unspecified.
 	const whyType = Type.Union([Type.Literal("milestone"), Type.Literal("shared"), Type.Literal("blocked"), Type.Literal("route")]);
 	const whyField = towerCall ? Type.Optional(whyType) : whyType;
@@ -46,30 +51,19 @@ export const callTowerParameters = (towerCall: boolean, workers: boolean) => {
 			what: Type.Optional(Type.String({ description: "One line of at most 200 bytes; default the message's first line." })),
 		}, { description: "To that device's standing main, not your tower: question (why blocked) or notice (why milestone). A notice on a wait you hold from that device: linkWait note." })),
 		boss: bossParameter(),
-		...(workers ? { worker: Type.Optional(Type.Object({
-			device: Type.String(),
-			branch: Type.Optional(Type.String({ description: "New, or on origin (rework). Optional with resume (a cross-check)." })),
-			resume: Type.Optional(Type.String({ description: "A worker that ended: the full session id its receipt's Session line names; message is the follow-up. No base with it." })),
-			base: Type.Optional(Type.String({ description: "origin branch or 40-hex; default origin's default." })),
-			model: Type.Optional(Type.String({ description: "On that box's workers.models." })),
-			points: Type.Optional(Type.Number({ description: "0.25-10, default 1." })),
-			label: Type.Optional(Type.String()),
-		}, { description: "Instead of your tower: a worker on that teammate's box; message is its whole brief. Its final report or refusal comes back as a link_reply." })) } : {}),
 	});
 };
 /** `bossAsk` (bossask.ts) draws a `boss` question in a local main's pane; without it (a tower run) the question goes to the tower in the message. */
-/** `workers`: Straw Link is set up here (`s.toolSet.link`), so `worker` is offered; elsewhere the parameter is left out of the always-on schema. */
-export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["callTower"], link: Pick<Link, "waitOp">, bossAsk?: BossAsk, workers = false): void {
-	tool("call_tower", CALL_TOWER_DESCRIPTION, callTowerParameters(towerCall, workers),
-		async ({ waitsOn, linkWait, standing, boss, ...rest }, signal, ctx, id) => {
-			const { worker, ...call } = rest as typeof rest & { worker?: WorkerArg };
-			if ([waitsOn, linkWait, standing, boss, worker].filter(Boolean).length > 1) throw new Error("waitsOn, linkWait, standing, boss, and worker do not go together");
+export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["callTower"], link: Pick<Link, "waitOp">, bossAsk?: BossAsk): void {
+	tool("call_tower", CALL_TOWER_DESCRIPTION, callTowerParameters(towerCall),
+		async ({ waitsOn, linkWait, standing, boss, ...call }, signal, ctx, id) => {
+			prepareTowerCall(call);
+			if ([waitsOn, linkWait, standing, boss].filter(Boolean).length > 1) throw new Error("waitsOn, linkWait, standing, and boss do not go together");
 			const m: Modes = { callTower, link, bossAsk };
-			if ((call.route !== undefined || call.why === "route") && [waitsOn, linkWait, standing, boss, worker].some(Boolean)) throw new Error("why route goes alone: no waitsOn, linkWait, standing, boss, or worker");
+			if ((call.route !== undefined || call.why === "route") && [waitsOn, linkWait, standing, boss].some(Boolean)) throw new Error("why route goes alone: no waitsOn, linkWait, standing, or boss");
 			if (call.route !== undefined || call.why === "route") return routeMode(m, call);
 			if (boss) return bossMode(m, call, boss, signal, ctx, id);
 			if (standing) return standingMode(m, call, standing);
-			if (worker) return workerMode(m, call, worker);
 			if (linkWait) return linkWaitMode(m, call, linkWait);
 			if (!waitsOn) return plainMode(m, call);
 			return waitsOn.cancel ? cancelMode(m, call, waitsOn) : waitsOnMode(m, call, waitsOn);
@@ -80,7 +74,6 @@ export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["
 interface Modes { callTower: Reach["callTower"]; link: Pick<Link, "waitOp">; bossAsk?: BossAsk }
 interface Call { message: string; why?: "milestone" | "shared" | "blocked" | "route"; workspace?: string; reply?: boolean; route?: string }
 interface WaitsOn { device: string; owner?: string; what?: string; cancel?: boolean }
-interface WorkerArg { device: string; branch?: string; resume?: string; base?: string; model?: string; points?: number; label?: string }
 
 /** Work outside this main's topic (docs/specs/2026-11-30-topic-mains.md): the tower routes it to the main of that topic or opens one; the header carries the repository, which the sb server matches with the topics. */
 async function routeMode({ callTower }: Modes, { message, why, workspace, reply, route }: Call) {
@@ -104,14 +97,6 @@ async function bossMode({ callTower, bossAsk }: Modes, { message, why, workspace
 async function standingMode({ link }: Modes, { message, why }: Call, standing: { device: string; what?: string }) {
 	if (why !== "blocked" && why !== "milestone") throw new Error("standing goes with why blocked (a question) or milestone (a notice)");
 	const sent = await link.waitOp({ op: "standing-send", device: standing.device, kind: why === "blocked" ? "question" : "notice", what: standing.what ?? "", message });
-	return { text: String(sent.text), details: sent.details };
-}
-
-/** A worker on a teammate's box (docs/specs/2026-11-26-ally-workers.md): the code checks the slip here, and the sb server sends it with an ask for this main. */
-async function workerMode({ link }: Modes, { message }: Call, worker: WorkerArg) {
-	const { device, ...spec } = worker;
-	workerMessage(workerSpec(spec), message); // refused here, before anything goes, when the slip or the brief is
-	const sent = await link.waitOp({ op: "worker-send", device, worker: spec, message });
 	return { text: String(sent.text), details: sent.details };
 }
 

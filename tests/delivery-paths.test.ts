@@ -126,8 +126,8 @@ test("MIDRUN4-F010 (I4): each send of a run's tools that settles an event carrie
 	}
 });
 
-/** The schema of each tool `SEND_ARGS` names, as the model is given it: a tower run's `call_tower` (which may leave `why` out) on a computer with Straw Link (so `worker` is in it). */
-const SCHEMAS: Record<keyof typeof SEND_ARGS, { properties: Record<string, { type?: string; anyOf?: { const?: unknown }[] }> }> = { tower_send: towerSendParameters(), tower_reply: towerReplyParameters(), call_tower: callTowerParameters(true, true), head_tower_send: headSendParameters() };
+/** The schema of each tool `SEND_ARGS` names, as the model is given it: a tower run's `call_tower` (which may leave `why` out). */
+const SCHEMAS: Record<keyof typeof SEND_ARGS, { properties: Record<string, { type?: string; anyOf?: { const?: unknown }[] }> }> = { tower_send: towerSendParameters(), tower_reply: towerReplyParameters(), call_tower: callTowerParameters(true), head_tower_send: headSendParameters() };
 /** Each tool's send with one argument set: the base arguments of a send that settles the run's turn, the argument added. */
 const WITH: Record<keyof typeof SEND_ARGS, (h: ReturnType<typeof hostOf>, arg: Record<string, unknown>) => Promise<unknown>> = {
 	tower_send: (h, arg) => runTool(h.host, "local", "tower_send", { message: "A", workspace: "wB", ...arg }, { turn: TURN }),

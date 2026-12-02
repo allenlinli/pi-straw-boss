@@ -57,7 +57,7 @@ A main on an attended computer can hand work to a teammate's box over [Straw Lin
 pool {"action": "post", "task": {"subject": "Port the parser", "anchor": "npm test -- parser", "points": 2}, "device": "box 2", "worker": {"branch": "feat/parser"}}
 ```
 
-The box takes it only if its policy trusts this computer at `dispatch` and no other controller holds it, the same rules a worker slip meets.
+The box takes it only if its policy trusts this computer at `dispatch` and no other controller holds it.
 With `worker`, the box's sb server opens a worker main on that branch by itself, with no model in between; without it, the box's own idle mains are offered the item.
 `"device": "auto"` keeps the item here, and if nobody here claims it in 5 minutes, sb pushes it to the first box with room.
 

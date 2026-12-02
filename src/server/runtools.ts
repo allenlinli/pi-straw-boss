@@ -2,12 +2,10 @@ import { readBoard } from "../boardread.ts";
 import { type Control, refuseStanding } from "../closemain.ts";
 import { deadList } from "../deadpane.ts";
 import { ForwardAsBefore, INTEGRATOR, liveIntegrator } from "../integrator.ts";
-import { type Opened, type OpenRequest, type PeerSender, type Revived, type ReviveRequest, WORKER } from "../opener.ts";
+import { type Opened, type OpenRequest, type PeerSender, type Revived, type ReviveRequest } from "../opener.ts";
 import { type DeadRow, ReviveRefused, revivedText, rowLine } from "../revive.ts";
 import { bodyOf } from "../header.ts";
 import { headsIn, slipsInText } from "../train/cars.ts";
-import { parseWorker, type Slip } from "../workerslip.ts";
-import { bookOf } from "./workerbook.ts";
 import { remoteTowers } from "../link/remotelist.ts";
 import type { AllyBoard, AllyTeam } from "../link/holdertypes.ts";
 import { clean } from "../board.ts";
@@ -239,7 +237,7 @@ export const sendOf = (tool: string, target: string, text: string, flags: Record
 export const SEND_ARGS = {
 	tower_send: { message: "text", workspace: "target", reply: "flag", forward: "event", basis: "apart", device: "apart", waitsOn: "apart", standing: "apart", for: "apart", inReplyTo: "apart", head: "apart" },
 	tower_reply: { to: "target", message: "text", reply: "flag", forward: "event", slip: "event", event: "event", basis: "apart" },
-	call_tower: { message: "text", workspace: "target", reply: "flag", why: "flag", route: "flag", waitsOn: "apart", linkWait: "apart", standing: "apart", boss: "apart", worker: "apart" },
+	call_tower: { message: "text", workspace: "target", reply: "flag", why: "flag", route: "flag", waitsOn: "apart", linkWait: "apart", standing: "apart", boss: "apart" },
 	head_tower_send: { workspace: "target", message: "text", reply: "flag", supersedes: "flag" },
 } as const satisfies Record<string, Record<string, "text" | "target" | "event" | "flag" | "apart">>;
 /** The target of a send to a workspace's tower as its id (`*`: every tower): its label, its id, or a sub workspace of it name one target, so the same send under another name keeps its delivery id. */
@@ -268,6 +266,7 @@ export interface CallExtra { toolCallId?: string; /** The id of the taken event 
 
 export async function runTool(host: ToolHost, kind: Kind, name: string, args: Record<string, unknown>, extra: CallExtra = {}): Promise<ToolResult> {
 	if (!(TOOLS as readonly string[]).includes(name)) throw new Error(`No such tool: ${name}`);
+	if (name === "boss_open_main" && args.role === "worker") throw new Error("This box opens workers only from pool items; the sender posts with `pool post {device, worker}` (sb ≥0.135).");
 	if (kind === "ally") return allyTool(host, name, args, extra);
 	return localTool(host, name, args, extra);
 }
@@ -308,11 +307,6 @@ async function allyTool(host: ToolHost, name: string, args: Record<string, unkno
 		if (args.role === INTEGRATOR) {
 			const slip = await slipOf(host, args, true);
 			if (gated) await askOpener(host, slip, true, true);
-		} else if (args.role === WORKER) {
-			// A worker (docs/specs/2026-11-26-ally-workers.md) runs the device's brief with every right of a main: only at `dispatch`, for the run's own sender, on a slip its device sent. Refused before the gate.
-			if (level !== "dispatch") throw new Error(`An ally run opens a worker only for a device this computer trusts at dispatch; this one has ${level}`);
-			if (!peerSender(who, str(args, "sender", 300))) throw new Error("An ally run opens a worker for its own sender only: give sender as the header's id=");
-			workerSlipOf(host, args);
 		} else if (args.role !== undefined) throw new Error("An ally run opens no train: a train is opened by the tower of this computer on an integrator's manifest");
 		else {
 			const sender = str(args, "sender", 300);
@@ -420,18 +414,6 @@ const sameText = (a: string, b: string) => ((n: (t: string) => string) => n(a) =
  * can reach a local run (it named another workspace's tower, its route aged out, or a local run's newer expectation outranked it), and its slip would then go on without `origin=remote` and without the gate; either witness, its pane
  * token or any workspace's route table, refuses it here. Below `dispatch` the boss's confirm shows the call's arguments, so the ally run's request has to be the slip's own text: what the boss allows is what is forwarded (R151-F004).
  */
-/** The worker slip among the run's own taken messages (never the model's words); `branch` picks one when several came. */
-function workerSlipOf(host: ToolHost, args: Record<string, unknown>): { spec: Slip; brief: string; ask?: string } {
-	const read = (host.allyMessages?.() ?? []).map((m) => ({ m, got: parseWorker(m.text) ?? parseWorker(bodyOf(m.text)) })).filter((x) => x.got !== undefined);
-	// A resume slip without a branch is the branch the book records for its session on this box (workerbook.ts), for the run's own device only.
-	const branchOf = (spec: Slip) => spec.branch ?? (spec.resume !== undefined && host.stateDir && host.who.device ? bookOf(host.stateDir, Date.now(), spec.resume, host.who.device)?.branch : undefined);
-	const branch = opt(args, "branch"), slips = read.flatMap(({ m, got }) => (got && "spec" in got && (branch === undefined || branchOf(got.spec) === branch) ? [{ spec: got.spec, brief: got.brief, ...(m.ask ? { ask: m.ask } : {}) }] : []));
-	if (slips.length === 1) return slips[0]!;
-	if (slips.length > 1) throw new Error(`This run took ${slips.length} worker slips: give branch to name the one to open`);
-	const bad = read.find((x) => x.got && "error" in x.got)?.got as { error: string } | undefined;
-	throw new Error(bad ? `The worker slip cannot be opened: ${bad.error}` : `No message this run took carries a worker slip${branch ? ` for branch ${branch}` : ""} (its first line: worker: <label> | branch: <b> | …, or worker: <label> | resume: <session> | …)`);
-}
-
 async function slipOf(host: ToolHost, args: Record<string, unknown>, ally: boolean): Promise<{ project?: string; event: SlipEvent }> {
 	const project = args.project === undefined || args.project === null ? undefined : String(args.project).slice(0, 200), sender = str(args, "sender", 300), request = str(args, "request"), heads = headsIn(request);
 	if (!heads.length) throw new Error("An integrator is opened on a car slip: pass the slip as it came as the request (its head: line names the car)");
@@ -618,6 +600,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			return json(waitsOnly.only || waitsOnly.wait !== undefined ? board : { ...board, towers: await reach.status() });
 		}
 		case "call_tower": {
+			if ("worker" in args) throw new Error("Use pool post with for (a main) or device (a teammate's box).");
 			// A route call (docs/specs/2026-11-30-topic-mains.md) carries its repository in the header: the proxy keeps `route` and checks it as the pi tool does (link/waitcall.ts routeMode); it is a flag of the delivery id.
 			const reply = args.reply !== false, why = opt(args, "why"), route = opt(args, "route")?.trim(), would = turnAct(host, extra);
 			if ((route !== undefined) !== (why === "route")) throw new Error("why route names the repo or app path the work is in as route, and route goes with why route only");
@@ -688,13 +671,6 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 		}
 		case "boss_open_main": {
 			if (args.role === INTEGRATOR) return openIntegrator(host, args, extra, ally);
-			if (args.role === WORKER) {
-				const peer = ally ? peerSender(host.who, str(args, "sender", 300)) : undefined;
-				if (!peer) throw new Error("A worker is opened for a teammate's device by its ally run; on this computer, dispatch a worker subagent instead");
-				const { spec, brief, ask } = workerSlipOf(host, args);
-				const opened = await host.open({ request: brief, sender: peer.id, peer, role: WORKER, slip: { spec, ...(ask ? { ask } : {}) } });
-				return { text: `${spec.resume ? "Resumed" : "Opened"} tab ${opened.tab} with worker ${spec.label} (session ${opened.main})${spec.branch ? ` on branch ${spec.branch}` : ""}. Its final report goes back to ${peer.label} by code, answering the device's ask; nothing more is yours to send for it. Close the message with tower_done.`, details: opened, settles: turnAct(host, extra) };
-			}
 			if (ally && args.fork !== undefined) throw new Error("A fork opens a main for a main of this computer: an ally run does not open one");
 			const sender = str(args, "sender", 300), peer = ally ? peerSender(host.who, sender) : undefined;
 			const train = !ally && args.role === TRAIN ? await trainOpenOf(host, args) : undefined, request = train?.request ?? str(args, "request");

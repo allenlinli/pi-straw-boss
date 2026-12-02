@@ -50,7 +50,7 @@ export function createHoldOps(p: HoldPort) {
 		const until = h === undefined ? undefined : p.now() + Math.round(h * 3600_000);
 		return {
 			ok: true, team: team.team, device: member.id, label: member.label, short: member.short, ...(until !== undefined ? { until } : {}),
-			lines: [`Box: ${member.label} (${member.short}) of team ${team.name}`, `Until: ${until !== undefined ? new Date(until).toISOString() : "it lasts while the holding main runs; it lapses 30 minutes after this computer goes silent"}`, "The box tells its own mains to start no new work, gives its free room to the holding main, and opens worker slips from this device only, if its policy trusts this device at dispatch."],
+			lines: [`Box: ${member.label} (${member.short}) of team ${team.name}`, `Until: ${until !== undefined ? new Date(until).toISOString() : "it lasts while the holding main runs; it lapses 30 minutes after this computer goes silent"}`, "The box tells its own mains to start no new work, gives its free room to the holding main, and accepts pool work from this device only, if its policy trusts this device at dispatch."],
 		};
 	}
 	/** The session `main` names (an id, an id prefix of 8 or more, or a name) among the live ones, else `session`. */

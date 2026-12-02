@@ -350,6 +350,7 @@ test("train workers: planning, apps-config, main and the tower prompts say the n
 	assert.ok(run.includes("use `tower_reply` in the same run (`to`: that app's integrator, `message`: the slip as it came, `forward`: the first line's `[event id: <id>]` value)") && run.includes("open no main. `tower_send` cannot reach an integrator"), "tower-run.md forwards with tower_reply and the model-visible queue id, never with tower_send");
 	// An ally run has the same door for a slip of a main it opened, and no other way to an integrator.
 	const ally = read("ally-run.md");
+	assert.match(ally, /`worker:`.*[Oo]pen nothing.*0\.135 or newer.*`pool post \{device, worker\}`/);
 	assert.ok(ally.includes("A car slip from a main you opened") && ally.includes("`role: \"integrator\"`") && ally.includes("A request to open an integrator gets none"), "ally-run.md sends a slip of its main through the door and opens no integrator otherwise");
 	assert.ok(run.includes("answer the integrator with `tower_reply`: the train's session id, or the refusal"), "the integrator hears the train's open");
 	assert.ok(read("tower.md").includes("needs the tower runs (`towerRuns.enabled`)") && !read("tower.md").includes("`forward:"), "the resident tower forwards nothing");

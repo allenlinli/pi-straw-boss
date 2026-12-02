@@ -57,7 +57,7 @@ todo 會完整帶過來：標題、說明、anchor、evidence、分支綁定與�
 pool {"action": "post", "task": {"subject": "Port the parser", "anchor": "npm test -- parser", "points": 2}, "device": "box 2", "worker": {"branch": "feat/parser"}}
 ```
 
-盒子要在它的政策信任這台電腦到 `dispatch`、而且沒有被其他控制端接管時才收，規則和工作者單一樣。
+盒子要在它的政策信任這台電腦到 `dispatch`、而且沒有被其他控制端接管時才收。
 帶 `worker` 時，盒子的 sb server 會自己在那個分支開一個工作者主智慧體，中間不經過任何模型；不帶時，項目提供給盒子上閒置的主智慧體。
 `"device": "auto"` 先把項目留在本機，5 分鐘內本機沒人認領，sb 就把它推給第一台有空位的盒子。
 

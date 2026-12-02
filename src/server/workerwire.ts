@@ -10,10 +10,8 @@ export { workerReport } from "./workerrelay.ts";
 import type { Slot } from "./record.ts";
 import type { RunWho } from "./rungate.ts";
 import { openWorker, type WorkerSlip } from "./workerally.ts";
-import { integrationBases, readWorkers } from "./workeropen.ts";
-import { readBudget } from "../capacity.ts";
-import { markBook } from "./workerbook.ts";
-import { sessionsDir } from "../revive.ts";
+import { integrationBases } from "./workeropen.ts";
+import { renewBook } from "./workerbook.ts";
 import { shortId } from "../link/device.ts";
 import { NoTowerYet, type PoolWorkerOpen } from "./poolbox.ts";
 
@@ -21,8 +19,6 @@ import { NoTowerYet, type PoolWorkerOpen } from "./poolbox.ts";
 
 /** The points of every worker the ally runs of these workspaces opened, by session: a worker's row counts its own (capacity.ts `joinCaps`). */
 export const workerPointsOf = (slot: Slot, workspaces: readonly string[], now: number): Map<string, number> => new Map(workspaces.flatMap((ws) => readRoutes(slot, ws, now).flatMap((r) => (r.worker ? [[r.to, r.worker.points] as const] : []))));
-/** Whether this box opens workers (the `tower.worker` cap): config.json has `workers` and a `capacity.budget`. */
-export const workersOn = (stateDir: string) => readWorkers(stateDir) !== undefined && readBudget(stateDir) !== undefined;
 /** The panes of the workers ally runs opened in a workspace: the opener counts them toward neither of the mains' limits. */
 export const workerPanes = (slot: Slot, workspace: string, now: number): Set<string> => new Set(readRoutes(slot, workspace, now).flatMap((r) => (r.worker && r.pane ? [r.pane] : [])));
 
@@ -45,9 +41,9 @@ interface Deps {
 	run?: HerdrRun;
 }
 
-export async function workerDoor(d: Deps): Promise<Opened> {
+async function workerDoor(d: Deps): Promise<Opened> {
 	const { request, who, peer, slot, ws, l } = d;
-	if (!request.slip || !request.peer || !l.openAlly) throw new Error("A worker is opened on a worker slip of the run's own device");
+	if (!request.slip || !request.peer || !l.openAlly) throw new Error("Opening a pool worker needs its checked fields, peer and box opener");
 	const ask = request.slip.ask;
 	if (ask) d.answered.add(who.id, ask); // the code answers it now, by the worker's report or by a refusal: the run's end sends no receipt for it
 	const net = await l.reach?.read().catch(() => undefined), live = net && new Set(net.sessions.map((x) => x.id)), panes = net && new Set(net.ps.map((p) => p.pane_id));
@@ -60,9 +56,6 @@ export async function workerDoor(d: Deps): Promise<Opened> {
 		room: () => openedRoom(slot, ws, peer.device, d.now(), live),
 		open: l.openAlly,
 		route: (opened, worker, routeAsk) => addRoute(slot, ws, { ...peer, to: opened.main, name: `worker ${worker.label}`.slice(0, 40), kind: "opened", at: d.now(), pane: opened.pane, ...(who.level ? { level: who.level } : {}), ...(routeAsk ? { ask: routeAsk } : {}), worker }, d.now(), live, panes),
-		team: who.team, workspace: ws, sessionsRoot: sessionsDir(d.o.env),
-		live: () => ({ routes: readRoutes(slot, ws, d.now()).flatMap((r) => (r.worker ? [{ to: r.to, ...(r.final !== undefined ? { final: r.final } : {}), path: r.worker.path }] : [])), ...(live ? { listed: live } : {}) }),
-		fileOf: async (pane) => ((await l.reach?.read().catch(() => undefined))?.ps.find((p) => p.pane_id === pane) as Pane | undefined)?.agent_session?.value,
 		reply: (to, text) => (d.o.link ? d.o.link({ op: "send", device: peer.device, text, reply: false, inReplyTo: to }, l.record.id, true) : Promise.reject(new Error("no link holder"))),
 		log: (event, facts) => d.log.line(event, facts),
 	}, request.peer as OpenerPeer, request as OpenRequest & { slip: WorkerSlip });
@@ -96,12 +89,11 @@ export function workerEndsOf(o: { slot: Slot; now(): number; log: Deps["log"]; l
 			const net = await of(workspace)?.reach?.read().catch(() => undefined), pane = net?.ps.find((p) => p.pane_id === route.pane);
 			// A subagent of its pane that runs (a scout, a reviewer) is work too, whatever the pane shows (RV-F002).
 			const kids = net && pane ? subagentsOfAll(net.ps as Pane[], o.now(), Infinity)(pane as Pane).filter((r) => !r.ended).length : 0;
-			const file = (pane as Pane | undefined)?.agent_session?.value;
-			return { listed: net ? net.sessions.some((s) => s.id === route.to) : true, pane: net ? pane !== undefined : undefined, working: pane?.agent_status === "working" || kids > 0, ...(file ? { file } : {}) };
+			return { listed: net ? net.sessions.some((s) => s.id === route.to) : true, pane: net ? pane !== undefined : undefined, working: pane?.agent_status === "working" || kids > 0 };
 		},
 		close: async (ws, main, mode) => void (await of(ws)!.control!.closeMain(main, mode === "interrupt" ? { interrupt: true } : undefined)),
 		send: (ws, device, text, ask) => (o.link ? o.link({ op: "send", device, text, reply: false, inReplyTo: ask }, of(ws)?.record.id ?? "", true) : Promise.reject(new Error("no link holder"))),
 		stopped: (ws, main) => markFinal(o.slot, ws, main, o.now()),
-		book: (main, patch, renew) => markBook(o.slot.stateDir, o.now(), main, patch, renew),
+		renew: (main) => renewBook(o.slot.stateDir, o.now(), main),
 	});
 }

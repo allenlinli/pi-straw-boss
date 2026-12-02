@@ -5,17 +5,15 @@ import { gate, turnOfDoor as turnOf, WorkerRepeat } from "./workergate.ts";
 export { gate, turnOfDoor, WorkerRepeat } from "./workergate.ts";
 import { type Opened, type OpenRequest, OpenLimitError, type PeerSender } from "../opener.ts";
 import { admitPoints } from "../workercap.ts";
-import type { Slip } from "../workerslip.ts";
+import type { WorkerSpec } from "../workerslip.ts";
 import { modelRefusal, dropWorktree, type Git, prepareWorktree } from "./workeropen.ts";
 import { bookOfAsk, putBook } from "./workerbook.ts";
-import { resumeWorker } from "./workerresume.ts";
 
-// The box's door for a worker (docs/specs/2026-11-26-ally-workers.md, Device side): an ally run at `dispatch` calls `boss_open_main` `role: "worker"` on a `worker:` slip its device sent (runtools.ts reads it from the run's
-// messages); this checks the config, the model, the route cap, and the capacity budget, makes the worktree, opens the worker's tab (opener.ts), and writes its route. Every refusal or failure answers the slip's ask by code
-// with the reason, so the controller main hears it whatever the ally run does next. One open at a time per state folder, so two slips cannot both pass the budget.
+// The box opens a worker for a confirmed pool item, checking capacity and preparing its worktree.
+// Serialize opens so two workers cannot both take the last point of room.
 
 /** What a worker open carries past the opener's own fields (runtools.ts sets it from the run's taken messages, never from the model's arguments). */
-export interface WorkerSlip { spec: Slip; ask?: string }
+export interface WorkerSlip { spec: WorkerSpec; ask?: string }
 export interface WorkerDoor {
 	stateDir: string;
 	home: string;
@@ -37,21 +35,11 @@ export interface WorkerDoor {
 	reply(ask: string, text: string): Promise<unknown>;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	git?: Git;
-	/** The run's team and the workspace, for the book. */
-	team?: string;
-	workspace?: string;
-	/** The session file Herdr names for the worker's pane (its `agent_session`), when it is known yet; the sweep reads it again. */
-	fileOf?(pane: string): Promise<string | undefined>;
-	/** pi's sessions folder: a resumed session file must be inside it (revive.ts `fileRefusal`). */
-	sessionsRoot?: string;
-	/** The live worker routes of the workspace and the sessions the broker lists: a resume of a session that runs, or closes, is refused, as is one whose worktree another worker holds. */
-	live?(): { routes: { to: string; final?: number; path?: string }[]; listed?: ReadonlySet<string> };
 }
 
 
 export function openWorker(d: WorkerDoor, peer: PeerSender, request: OpenRequest & { slip: WorkerSlip }): Promise<Opened> {
 	const { spec, ask } = request.slip;
-	if (spec.resume !== undefined) return resumeWorker(d, peer, { ...request, slip: { spec, ...(ask ? { ask } : {}) } });
 	return turnOf(d.stateDir, async () => {
 		let reservation: string | undefined, made: Awaited<ReturnType<typeof prepareWorktree>> | undefined, checkout = "", opened: Opened | undefined;
 		const store = createReservations(capDir(join(d.stateDir, "board")), d.now);
@@ -68,8 +56,7 @@ export function openWorker(d: WorkerDoor, peer: PeerSender, request: OpenRequest
 			reservation = got.id;
 			made = await prepareWorktree({ checkout, spec, home: d.home, ...(d.reserved ? { reserved: d.reserved(checkout) } : {}), ...(d.git ? { git: d.git } : {}) });
 			opened = await d.open({ ...request, role: "worker", worker: { dir: made.dir, branch: made.branch, base: made.base, points: spec.points, label: spec.label, ...(spec.model ? { model: spec.model } : {}), ...(made.rework ? { rework: true } : {}) } });
-			const file = await d.fileOf?.(opened.pane).catch(() => undefined);
-			if (ask) putBook(d.stateDir, d.now(), { ask, main: opened.main, at: d.now(), device: peer.id.replace(/^link:/, ""), ...(d.team ? { team: d.team } : {}), ...(d.workspace ? { workspace: d.workspace } : {}), branch: made.branch, label: spec.label, path: made.dir, base: made.base, baseSha: made.baseSha, points: spec.points, ...(spec.model ? { model: spec.model } : {}), ...(file ? { file } : {}) });
+			if (ask) putBook(d.stateDir, d.now(), { ask, main: opened.main, at: d.now() });
 			d.route(opened, { points: spec.points, branch: made.branch, path: made.dir, base: made.base, baseSha: made.baseSha, label: spec.label }, ask);
 			try { store.claim(reservation, opened.main); } catch { /* it expires; the row counts the worker */ }
 			d.log("worker-opened", { main: opened.main, branch: made.branch, points: spec.points, rework: made.rework === true });

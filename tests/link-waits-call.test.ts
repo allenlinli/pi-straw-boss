@@ -12,7 +12,7 @@ function rig(answers: Record<string, (op: Record<string, unknown>) => Record<str
 	let body: Body | undefined;
 	callTowerTool(((_name: string, _d: string, _p: unknown, b: Body) => void (body = b)) as never, false,
 		(async (message: string, _ws: string | undefined, _reply: boolean, why?: string, extra?: unknown) => (calls.push({ message, ...(why ? { why } : {}), ...(extra ? { extra } : {}) }), { text: "Sent to the tower of Alpha.", details: { towerId: "sb-tower-wa" } })) as never,
-		{ waitOp: async (op: Record<string, unknown>) => { ops.push(op); const a = answers[String(op.op)]?.(op); if (!a || a.ok === false) throw new Error(String(a?.error ?? "refused")); return a; } }, undefined, true);
+		{ waitOp: async (op: Record<string, unknown>) => { ops.push(op); const a = answers[String(op.op)]?.(op); if (!a || a.ok === false) throw new Error(String(a?.error ?? "refused")); return a; } });
 	return { calls, ops, call: (p: Record<string, unknown>) => body!(p) };
 }
 const MAC = { ok: true, id: "ibzkd5ijmtravej475kmrykvye", short: "ibzkd5", label: "mac", team: "t1" };
@@ -75,14 +75,9 @@ test("D14: the boss's delegate escalates an approval with linkWait escalated and
 	assert.deepEqual(r.ops.at(-1), { op: "wait-act", id: "L4", state: "escalated", message: "the boss picks the window" });
 });
 
-test("call_tower worker (docs/specs/2026-11-26-ally-workers.md): a bad slip or an empty brief is refused before anything goes; a good one goes to worker-send, and the tower gets no call", async () => {
-	const r = rig({ "worker-send": () => ({ ok: true, text: "Worker MP-1 (branch fix/a, 1 point) went to box.", details: { worker: "fix/a" } }) });
-	await assert.rejects(r.call({ message: "brief", worker: { device: "box", branch: "develop" } }), /integration or train branch/);
-	await assert.rejects(r.call({ message: " ", worker: { device: "box", branch: "fix/a" } }), /needs a brief/);
-	await assert.rejects(r.call({ message: "brief", worker: { device: "box", branch: "fix/a" }, standing: { device: "box" } }), /do not go together/);
-	assert.equal(r.ops.length, 0, "nothing reached the router");
-	const sent = await r.call({ message: "Fix MP-1.", worker: { device: "box", branch: "fix/a", label: "MP-1" } });
-	assert.match(sent.text, /^Worker MP-1/);
-	assert.deepEqual(r.ops, [{ op: "worker-send", device: "box", worker: { branch: "fix/a", label: "MP-1" }, message: "Fix MP-1." }]);
-	assert.equal(r.calls.length, 0);
+test("an old worker call points to pool without calling the tower or link", async () => {
+	const r = rig();
+	for (const worker of [{ device: "box", branch: "fix/a" }, null]) await assert.rejects(r.call({ why: "milestone", message: "Fix A", worker }), /pool post.*for.*device/);
+	assert.deepEqual(r.calls, []);
+	assert.deepEqual(r.ops, []);
 });

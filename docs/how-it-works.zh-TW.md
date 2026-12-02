@@ -804,11 +804,11 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 **誰可以接管。** box 依自己的 policy 判斷，絕不依訊息本身，檢查和遠端停止相同：box 是無人值守，送出者是名冊上有人值守的成員，而且 box 的 policy 以 `dispatch` 信任它。只要該送出者最新的看板指名這台 box、看板自己的 `ts` 不超過 30 分鐘、`until` 還沒到，而且 box 的老闆沒有在那裡結束它，接管就生效。生效中的接管維持不變；否則最早的 `since` 勝出，第二個接管者被拒，也不會收到任何通知。sb server 的產能監看每分鐘把判定寫進 `capacity/_hold.json`，session 把它當作 5 分鐘內有效。重啟後，link holder 要稍晚才從 relay 拿回看板，所以看板裡暫時找不到的接管者保有它的接管 5 分鐘，不會誤報結束；剛啟動的控制者在隊友的 `caps` 回來之前，90 秒內不送看板。
 
-**在 box 上。** box 對它的主塔台、值守主智慧體與每個協調者主智慧體各說一次（`sb: this device is held by main "work-on" on "mac" (k3f9qa) since 01:52; … start no new work of your own, pause loops/watches that pick tickets; sb tells you when it ends.`），之後才在那裡開始的協調者也一樣；結束時也只說一次，附上原因（`released`、`lapsed`、`revoked`、`ended here`）和恢復接工作的提醒。標記存在 `capacity/_sent.json`，所以重啟後兩者都不重發。接管期間，box 不為自己的主智慧體發 `under`，因為它的空間屬於接管者。`stale` 主智慧體收到的那份會說：做完手上那件或回報卡住、不開新工作，把不會開始的 todo 刪掉或設 `metadata.waitsOn`；值守主智慧體那份則說不要再派新工作到這裡。閒置提醒、值守主智慧體的喚醒、復活與塔台的簡報都帶上接管的說明。box 的工作者入口只接受接管者送來的工作者單（`held by <label>: its capacity is that device's`）。
+**在 box 上。** box 對它的主塔台、值守主智慧體與每個協調者主智慧體各說一次（`sb: this device is held by main "work-on" on "mac" (k3f9qa) since 01:52; … start no new work of your own, pause loops/watches that pick tickets; sb tells you when it ends.`），之後才在那裡開始的協調者也一樣；結束時也只說一次，附上原因（`released`、`lapsed`、`revoked`、`ended here`）和恢復接工作的提醒。標記存在 `capacity/_sent.json`，所以重啟後兩者都不重發。接管期間，box 不為自己的主智慧體發 `under`，因為它的空間屬於接管者。`stale` 主智慧體收到的那份會說：做完手上那件或回報卡住、不開新工作，把不會開始的 todo 刪掉或設 `metadata.waitsOn`；值守主智慧體那份則說不要再派新工作到這裡。閒置提醒、值守主智慧體的喚醒、復活與塔台的簡報都帶上接管的說明。box 的工作者入口只接受接管者送來的工作池項目（`held by <label>: its capacity is that device's`）。
 
 **結束。** 主智慧體以 `link_request` `release`（`device`）解除自己的接管，不經對話框，因為這只會縮小它接管的範圍。控制者的老闆以 `/boss link release <box>` 解除。接管的主智慧體從 pi-intercom 的清單消失 2 分鐘，它的接管就結束。換手時接管移給接班者（`src/rotclose.ts`）。控制者沉默時，接管在 30 分鐘後失效。從名冊移除，或信任降到 `dispatch` 以下，在下一次檢查時撤銷。box 的老闆以 `/boss link held end`（會先問過）在那裡結束它：box 從此不理會那筆接管，恢復接自己的工作，並送一則 `hold-ended` 通知給控制者，那裡接管的主智慧體會收到一次。
 
-**在哪裡看得到。** 在 box 上：`board_read` 的 `held` 區段（`device`、`label`、`short`、`main`、`sinceSecondsAgo`）、`/boss board` 標題下一行 `held by …`、主塔台頁面的看板摺疊行，以及 `/boss link held`。在控制者上：`board_read` 的 `holds` 區段（每台 box 與它的主智慧體、`honoured`、`boxBoardSecondsAgo`）、一行 `holds "box 2" (k3f9qa) · work-on · honoured`、摺疊行裡相同的內容，以及 `/boss link holds`。遠端列帶著 `holds` 與 `heldBy`，所以第三台裝置看得到兩邊。當它接管、而且看板回應了接管的 box，有 1 點空間且負載低於每核 0.7 達 10 分鐘，接管的主智慧體會收到 `capacity held-room · device "box 2" (k3f9qa) · 6 / 16 pts · load 3.1 / 32 cores · you hold it: send worker slips or release it`。它也會收到那台 box 的 `device-silent` 與 `quota` 通知。
+**在哪裡看得到。** 在 box 上：`board_read` 的 `held` 區段（`device`、`label`、`short`、`main`、`sinceSecondsAgo`）、`/boss board` 標題下一行 `held by …`、主塔台頁面的看板摺疊行，以及 `/boss link held`。在控制者上：`board_read` 的 `holds` 區段（每台 box 與它的主智慧體、`honoured`、`boxBoardSecondsAgo`）、一行 `holds "box 2" (k3f9qa) · work-on · honoured`、摺疊行裡相同的內容，以及 `/boss link holds`。遠端列帶著 `holds` 與 `heldBy`，所以第三台裝置看得到兩邊。當它接管、而且看板回應了接管的 box，有 1 點空間且負載低於每核 0.7 達 10 分鐘，接管的主智慧體會收到 `capacity held-room · device "box 2" (k3f9qa) · 6 / 16 pts · load 3.1 / 32 cores · you hold it: post pool work or release it`。它也會收到那台 box 的 `device-silent` 與 `quota` 通知。
 
 </details>
 
@@ -4233,20 +4233,9 @@ server 把執行限制在它被認領的等級與裝置現在的等級兩者較�
 
 #### 為裝置開啟的工作者
 
-控制者的主智慧體以 `call_tower` `worker` 把一個工作者送到隊友的 box（`device`、`branch`，以及可選的 `base`、`model`、`points`、`label`；訊息就是完整的任務說明）。程式在任務說明上方寫出單據的第一行 `worker: <label> | branch: <b> | base: <ref> | model: <id> | points: <n>`，以工作區的塔台身分送出，並為那個主智慧體開一個存活 7 天的 ask；box 的 `caps` 沒有列出 `tower.worker`，或單據、任務說明被拒時，什麼都不送（[規格](specs/2026-11-26-ally-workers.md)）。在 box 上，隊友 run 只在 `dispatch` 時以 `role: "worker"` 呼叫 `boss_open_main`，其餘由伺服器以程式完成：每個結果（拒絕、工作者的最終報告、收據）都回答那個 ask，並以 `link_reply` 依 session id 送到那個主智慧體。
+有人值守的 main 用 `pool post` 把工作送往隊友的 `device`。帶上 `worker {branch, base?, model?}` 時，對方的 sb 伺服器會檢查派工權限、容量和分支，認領項目後在獨立的 worktree 開啟工作者。不帶 `worker` 時，由對方的 main 認領。
 
-<details>
-<summary>細節</summary>
-
-**開啟。** 伺服器從 run 取走的訊息讀單據，從不從模型的參數讀（有好幾張時以 `branch` 指定一張）。它需要 `config.json` 裡有 `workers` 與 `capacity.budget`（兩者都有時 box 才列出 `tower.worker`）、`model` 在 `workers.models` 上（沒給則用 pi 的預設）、路由上限還有空位（每個裝置 24 條開啟的列，總共 40 條）、checkout 在團隊綁定的專案內，以及預算還有空間，不論裝置有沒有人值守：工作者的 `points`（0.25 到 10，預設 1）在讀裝置列之前，先以 box 自己的名義（`self`）保留在 `capacity/_reserved` 下。接著它 fetch `origin`，在 `~/.herdr/worktrees/<repo>/<branch>`（`/` 換成 `-`；必須還不存在）建立 worktree：origin 已有這個分支時從 `origin/<branch>` 開始（重做），否則從 `base`（origin 的分支或 40 位十六進位的 commit；預設為 origin 的預設分支）。`main`、`master`、`develop`、`release/*`、`pre-dev/*`、`train-*`、`agent-train/*` 與應用程式的 `integration.base` 都不能當分支，origin 沒有或內容不同的本機分支也一樣被拒。Git 不經 shell、帶 `GIT_TERMINAL_PROMPT=0` 與逾時執行。
-
-**分頁。** 開啟器在 `assertSettingsSafe` 之後於 worktree 裡啟動 `pi --model <id>`，並帶 `sb_open_duty=worker`：這個主智慧體的種類是 `worker`，它的提示只有 `prompts/worker.md`，交接內容帶著這個時刻的規則與逐字的任務說明。工作者不佔工作區兩個開啟主智慧體的名額，也不佔它的發送者那一個（見證是它的路由，而不是窗格 token），它自己的點數算在它那一列的裝置產能上（`joinCaps`），它自己的 todo 也不是裝置的就緒工作。它不能改種類、不能呼叫 `boss_wrap`，也不能啟動 `worker` 子智慧體；scout 與 reviewer 可以幫忙。拒絕或開啟失敗會以原因回答 ask、移除 worktree 與這次開啟建立的分支，且不留帳本列，所以同一張單據可以再送一次。
-
-**結束。** 工作者的第一個 `call_tower` `why: milestone` 就是它的最終報告：伺服器以程式把它當作 `tower-reply` 送給那個 ask（沒有隊友 run 經手；送不出去時退回隊友回答的路徑），下一次巡查關掉分頁，並在 worktree 乾淨且 HEAD 已在 `origin/<branch>` 上、或仍停在基底時移除它；否則保留 worktree 並告知塔台。閒置 15 分鐘，工作者在每段閒置期被提醒一次；閒置 60 分鐘仍沒有報告，box 中斷它，以程式寫的收據回答 ask，並保留 worktree。pi 已經不在的工作者（連續兩次巡查）會收到一張收據，寫明它的分支、head，以及它的 worktree 的下落。最終報告與兩種收據的最後都有一行由程式寫的 `Session: <uuid> · resume: call_tower worker {device, resume: "<uuid>"} (kept 7 days)`；被拒的開啟沒有這一行，因為什麼都沒有執行。
-
-**續接。** 後續工作以 `call_tower` `worker {device, resume: "<uuid>", branch?, model?, points?}` 送到同一個 pi session，訊息就是後續工作：單據的那一行是 `worker: <label> | resume: <uuid> [| branch: <b>] [| model: <id>] [| points: <n>]`；box 的 `caps` 沒有列出 `tower.worker.resume`、id 不是完整的 uuid、帶了 `base`，或訊息是空的，就什麼都不送。box 的帳本（`workers-opened.json`）在每個工作者最後一次結束後保留它 7 天，綁定開啟它的裝置：另一個裝置的 id 讀起來就像不認得的 id。這道門會帶著原因拒絕：仍在執行或報告後正在關閉的工作者；已不存在、在 pi 的 sessions 資料夾外、屬於子智慧體或 id 不符的 session 檔；資料夾不是依儲存庫與分支重新推得之 worktree 的 session；在別的分支上或被另一個執行中的工作者佔用的 worktree；記錄的模型已不在 `workers.models` 上（除非給了 `model`）；以及和開啟一樣的預算、保留與路由上限。保留下來的 worktree 直接沿用；已移除的會從 `origin/<branch>` 重建，分支從未推送時則從記錄的基底重建。接著 pi 在新分頁以 `--session <file>` 啟動（不帶 `--name`；只有給了 model 才帶 `--model`），必須以那個 session 回來，並收到逐字的後續工作與 worktree 如何回來的說明；新的路由列回答新的 ask，15 與 60 分鐘的計時重新開始。
-
-</details>
+工作者以 `call_tower` 的 `milestone` 回報結果。伺服器把報告或結束收據送回派工者；`Session:` 列出工作者的 session id。後續工作另發一筆工作池項目。
 
 #### 那個主智慧體的車廂單
 

@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { World } from "./fakes.ts";
+import { attachLedger } from "./ledger-fake.ts";
+import { repos } from "./topic-fixture.ts";
+import { claimItem, poolKey, postItem, purgeItems, readItem, readItems, returnItem } from "../src/pool/store.ts";
+
+// The pool's store (docs/specs/2026-12-02-todo-pool.md §2, §4 "The call"): one key per repository, items written under their lock, the claim file a `todo/move-v1` the ledger imports with every field, and
+// two claimants that race: exactly one wins.
+
+let world = new World();
+afterEach(async () => {
+	await world.stopAll();
+	world = new World();
+});
+const NOW = 1_764_633_600_000;
+const state = () => mkdtempSync(join(tmpdir(), "sb-pool-"));
+
+test("a linked worktree and its main checkout give one key; a folder in no checkout is its own", () => {
+	const r = repos();
+	assert.equal(poolKey(r.wt).key, poolKey(r.sb).key);
+	assert.equal(poolKey(join(r.sb, "apps", "fe2")).key, poolKey(r.sb).key);
+	assert.notEqual(poolKey(r.ttt).key, poolKey(r.sb).key);
+	assert.equal(poolKey(r.plain).project, r.plain);
+	assert.match(poolKey(r.sb).key, /^[0-9a-f]{16}$/);
+});
+
+test("two processes claim one item: exactly one wins, the other is refused naming the holder", async () => {
+	const dir = state(), r = repos(), it = postItem(dir, { project: r.sb, task: { subject: "race" }, by: "session:p", now: NOW });
+	const store = fileURLToPath(new URL("../src/pool/store.ts", import.meta.url)), key = poolKey(r.sb).key;
+	const one = (by: string) => new Promise<string>((resolve) => {
+		const code = `import { claimItem } from ${JSON.stringify(store)}; const r = claimItem(${JSON.stringify(dir)}, ${JSON.stringify(key)}, ${JSON.stringify(it.id)}, { by: ${JSON.stringify(by)}, now: Date.now() }); process.stdout.write("refusal" in r ? "refused: " + r.refusal : "won");`;
+		const c = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"] });
+		let out = "";
+		c.stdout.on("data", (b) => (out += b));
+		c.on("close", () => resolve(out));
+	});
+	const outs = await Promise.all([one("s-a"), one("s-b")]);
+	assert.equal(outs.filter((o) => o === "won").length, 1, outs.join(" | "));
+	const lost = outs.find((o) => o !== "won")!, holder = readItem(dir, key, it.id)!.claim!.by;
+	assert.ok(lost.includes(holder), `${lost} names ${holder}`);
+});
+
+test("the claim file imports through the ledger with every field; origin is pool:<key>; a uid the claimant holds gets a fresh one", async () => {
+	const dir = state(), r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-pool-moves-"));
+	const task = { uid: "t_abcdefghij", subject: "Port the parser", description: "the long story", anchor: "npm test -- parser", points: 2, owner: "w1", evidence: [{ command: "npm test -- parser", sha: "c986d17a", result: "fail" as const, at: "2026-12-01T10:00:00.000Z" }], metadata: { boundBranch: { repo: `${r.sb}/.git`, ref: "feat/parser", start: "5f0c" }, herdr: { runs: [{ id: "r1" }] }, ticket: "MP-123" } };
+	const it = postItem(dir, { project: r.sb, task, by: "session:p", now: NOW }), key = poolKey(r.sb).key;
+	const m = world.agent({ id: "claimer-1", pane: "wA:p1", tab: "wA:t1" });
+	const ledger = attachLedger(m, moves);
+	await m.start();
+	const got = claimItem(dir, key, it.id, { by: m.id, now: NOW });
+	assert.ok(!("refusal" in got));
+	const moved = JSON.parse(readFileSync(got.file, "utf8"));
+	assert.deepEqual([moved.kind, moved.from, moved.to], ["todo/move-v1", `pool:${key}`, m.id]);
+	const res = await m.call("todo", { action: "import", path: got.file, append: true });
+	assert.equal(res.isError, false, JSON.stringify(res.result));
+	const t = ledger.state.tasks[0]! as unknown as Record<string, unknown>;
+	for (const f of ["uid", "subject", "description", "anchor", "points", "owner", "evidence"] as const) assert.deepEqual(t[f], (task as Record<string, unknown>)[f], f);
+	assert.deepEqual((t.metadata as Record<string, unknown>).boundBranch, task.metadata.boundBranch);
+	assert.deepEqual((t.metadata as Record<string, unknown>).herdr, task.metadata.herdr);
+	assert.deepEqual((t.metadata as Record<string, unknown>).pool, { key, item: it.id, claim: 1 });
+	assert.deepEqual(t.origin, { session: `pool:${key}`, id: 1 });
+	// The item back, then claimed by a list that already holds that uid: a fresh one.
+	returnItem(dir, key, it.id, { n: 1, now: NOW + 1, why: "test" });
+	const again = claimItem(dir, key, it.id, { by: m.id, now: NOW + 2, uids: new Set(["t_abcdefghij"]) });
+	assert.ok(!("refusal" in again));
+	const t2 = JSON.parse(readFileSync(again.file, "utf8")).tasks[0];
+	assert.notEqual(t2.uid, "t_abcdefghij");
+	assert.match(t2.uid, /^t_[a-z2-7]{10}$/);
+	assert.equal(t2.metadata.pool.claim, 2);
+});
+
+test("history keeps 20 lines; done and dropped items are purged after 7 days", () => {
+	const dir = state(), r = repos(), key = poolKey(r.sb).key, it = postItem(dir, { project: r.sb, task: { subject: "h" }, by: "boss", now: NOW });
+	for (let i = 0; i < 15; i++) {
+		const c = claimItem(dir, key, it.id, { by: `s${i}`, now: NOW + i });
+		assert.ok(!("refusal" in c));
+		returnItem(dir, key, it.id, { n: i + 1, now: NOW + i, why: "again" });
+	}
+	assert.equal(readItem(dir, key, it.id)!.history.length, 20);
+	const gone = postItem(dir, { project: r.sb, task: { subject: "x" }, by: "boss", now: NOW });
+	const c = claimItem(dir, key, gone.id, { by: "s", now: NOW });
+	assert.ok(!("refusal" in c));
+	returnItem(dir, key, gone.id, { n: 1, now: NOW, why: "x", drop: true });
+	purgeItems(dir, NOW + 8 * 86_400_000);
+	assert.equal(readItem(dir, key, gone.id), undefined);
+	assert.ok(!existsSync(c.file), "its claim files go with it");
+	assert.equal(readItems(dir, key).length, 1);
+});

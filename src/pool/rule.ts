@@ -27,7 +27,7 @@ export interface Item {
 	v: 1; id: string; project: string; kind: "once" | "standing"; task: PoolTask;
 	posted: { by: string; name?: string; at: number };
 	for?: { session: string; until: number }; after?: string[];
-	every?: number; due?: number; state: ItemState; claim?: Claim;
+	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;
 	runs: number; last?: { at: number; outcome: "done" | "returned" | "dropped"; by?: string; sha?: string };
 	/** Returns in a row of a standing item (three hold it). */ returns?: number;
 	history: { at: number; what: string; n?: number; by?: string; why?: string }[];

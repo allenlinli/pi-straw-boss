@@ -22,7 +22,15 @@ export interface Evidence { command: string; sha?: string; result: "pass" | "fai
 /** A pi-todo-ledger task without `id`, `status`, `blockedBy`, `origin` and `moved`: every other field passes through as it is (§2). */
 export interface PoolTask { uid?: string; subject: string; description?: string; activeForm?: string; anchor?: string; points?: number; owner?: string; graph?: string; metadata?: Json; evidence?: Evidence[]; [key: string]: unknown }
 export interface Claim { n: number; by: string; at: number; /** The uid of the claim file's task. */ uid?: string; imported?: number; pid?: number; /** A script's lease end. */ lease?: number; /** When the server first saw the holder dead. */ deadSince?: number; /** When the import reminder went. */ reminded?: number; /** A main opened for the claim (`boss_open_main {pool}`): held until then while its pi starts (review F007). */ opening?: number }
-export type ItemState = "open" | "claimed" | "done" | "dropped";
+/** Phase C (§8): `sending` while a teammate's device has not acked the push, `sent` once it did; both on the item's home only. */
+export type ItemState = "open" | "claimed" | "done" | "dropped" | "sending" | "sent";
+export const ITEM_STATES: readonly ItemState[] = ["open", "claimed", "done", "dropped", "sending", "sent"];
+/** A worker main the target opens for the item (§8, Phase C): its branch, base and model, checked there as a worker slip is. */
+export interface PoolWorker { branch: string; base?: string; model?: string }
+/** On the item's home: the teammate's device it was pushed to, the push, and what that device's board last said of it. */
+export interface Away { team: string; device: string; label: string; pushId: string; at: number; acked?: number; ask?: string; remote?: { state: string; holder?: string; sha?: string; at: number } }
+/** On the target: the device that pushed the item here and the push; offered only once `confirmed`; `reported` once its done went home. */
+export interface From { team: string; device: string; label: string; pushId: string; at: number; confirmed?: number; reported?: number; worker?: PoolWorker; ask?: string }
 export interface Item {
 	v: 1; id: string; project: string; kind: "once" | "standing"; task: PoolTask;
 	posted: { by: string; name?: string; at: number };
@@ -31,6 +39,8 @@ export interface Item {
 	runs: number; last?: { at: number; outcome: "done" | "returned" | "dropped"; by?: string; sha?: string };
 	/** Returns in a row of a standing item (three hold it), and when it was held and its poster and tower told (§6). */ returns?: number; held?: { at: number; told?: number };
 	history: { at: number; what: string; n?: number; by?: string; why?: string }[];
+	/** Where the post sends it (Phase C): a teammate's device id or `auto`, and a worker for it there. */ device?: { to: string; worker?: PoolWorker };
+	away?: Away; from?: From;
 }
 
 /** The holder a claim's `by` names: a session id, or `script:<label>`. */
@@ -41,7 +51,7 @@ export const isScript = (by: string) => by.startsWith("script:");
  * left out, a directed item counts as claimable only past its `until`.
  */
 export function claimable(it: Item, pool: readonly Item[], now: number, who?: string): boolean {
-	if (it.state !== "open") return false;
+	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
 	const byId = new Map(pool.map((x) => [x.id, x]));
 	if ((it.after ?? []).some((id) => byId.get(id)?.state !== "done")) return false;
 	if (it.kind === "standing" && (it.due ?? 0) > now) return false;

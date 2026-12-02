@@ -2,6 +2,7 @@ import type { BoardItem } from "../board.ts";
 import { ticketField } from "../boardticket.ts";
 import { CanonError, bool, cutBytes, cutChars, dec, enc, int, list, readBool, readInt, readList, readStr, str } from "./canon.ts";
 import { idOk } from "./device.ts";
+import { decodePool, encodePool, type PoolWire } from "./pool.ts";
 
 // The message kinds of docs/specs/2026-10-25-straw-link.md (Message kinds): who may send each, whether it is ephemeral or goes to the
 // whole team, and its plaintext as a canonical structure. Every text field is cut to its limit, on the way out and on the way in, and a
@@ -77,7 +78,7 @@ const short = (s: string) => cutBytes(s, LIMITS.short);
  * `awaitsReply` is the optional fifth field: an ask id, 16 random bytes in hex. Written only to a device whose `caps` list `tower.awaitsReply`. `wait` is the optional sixth (docs/specs/2026-11-21-box-mac-waits.md §2.3), written only to
  * a device whose `caps` list `tower.wait`; with it the fifth field may be empty, which means no ask.
  */
-export interface TowerMessage { fromWorkspace: string; toWorkspace: string; replyExpected: boolean; text: string; awaitsReply?: string; wait?: WaitWire }
+export interface TowerMessage { fromWorkspace: string; toWorkspace: string; replyExpected: boolean; text: string; awaitsReply?: string; wait?: WaitWire; /** The optional seventh field (docs/specs/2026-12-02-todo-pool.md §8, Phase C): a work pool message, written only while every teammate lists `pool.v1`; the fifth and sixth may then be empty. */ pool?: PoolWire }
 /** The states a link wait moves through on the wire: the sender opens or cancels it, the receiver tells, takes, answers, or declines it, and either end lets it expire. `escalated` (D14, 0.81.7): an approval's delegate leaves it to the boss; written only to a device whose `caps` list `tower.approval`. */
 export const WAIT_STATES = ["open", "told", "taken", "done", "declined", "cancelled", "expired", "escalated"] as const;
 export type WaitWireState = (typeof WAIT_STATES)[number];
@@ -242,8 +243,10 @@ const encoders: { [K in Kind]: (p: Plaintexts[K]) => Buffer } = {
 		if (p.awaitsReply !== undefined) {
 			if (!askIdOk(p.awaitsReply)) throw new RangeError("an ask id is 32 lowercase hex digits");
 			fields.push(str(p.awaitsReply));
-		} else if (p.wait !== undefined) fields.push(str(""));
+		} else if (p.wait !== undefined || p.pool !== undefined) fields.push(str(""));
 		if (p.wait !== undefined) fields.push(encodeWait(p.wait));
+		else if (p.pool !== undefined) fields.push(enc());
+		if (p.pool !== undefined) fields.push(encodePool(p.pool));
 		return enc(...fields);
 	},
 	presence: (p) => enc(str(short(p.label)), int(p.headSeq), p.headHash, list(p.workspaces.map((w) => enc(str(short(w.label)), str(short(w.tower)), list(w.tabs.map((t) => enc(str(short(t.label)), str(short(t.state))))))))),
@@ -290,16 +293,19 @@ const s = (f: Buffer, max: number = LIMITS.short) => cutBytes(readStr(f), max);
 const decoders: { [K in Kind]: (b: Buffer) => Plaintexts[K] } = {
 	tower: (b) => {
 		const fields = dec(b);
-		if (fields.length < 4 || fields.length > 6) throw new CanonError(`a tower has 4, 5, or 6 fields, got ${fields.length}`);
-		const [from, to, reply, text, asked, wait] = fields as [Buffer, Buffer, Buffer, Buffer, Buffer | undefined, Buffer | undefined];
+		if (fields.length < 4 || fields.length > 7) throw new CanonError(`a tower has 4 to 7 fields, got ${fields.length}`);
+		const [from, to, reply, text, asked, held, pool] = fields as [Buffer, Buffer, Buffer, Buffer, Buffer | undefined, Buffer | undefined, Buffer | undefined];
+		// An empty sixth field beside a seventh is no wait, as an empty fifth beside a sixth is no ask.
+		const wait = held && !(pool && dec(held).length === 0) ? held : undefined;
 		const out: TowerMessage = { fromWorkspace: s(from), toWorkspace: s(to), replyExpected: readBool(reply), text: s(text, LIMITS.towerText) };
 		if (asked) {
 			const id = readStr(asked);
 			// An empty fifth field is no ask, and only beside a sixth: a five-field tower always carries one.
-			if (!(id === "" && wait) && !askIdOk(id)) throw new CanonError("an ask id is 32 lowercase hex digits");
+			if (!(id === "" && held) && !askIdOk(id)) throw new CanonError("an ask id is 32 lowercase hex digits");
 			if (id) out.awaitsReply = id;
 		}
 		if (wait) out.wait = decodeWait(wait);
+		if (pool) out.pool = decodePool(pool);
 		return out;
 	},
 	presence: (b) => {

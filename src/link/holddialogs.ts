@@ -12,6 +12,7 @@ import { type ConfirmAnswer, type ConfirmRequest, type DialogAnswer, type Dialog
 import type { Role, RosterState } from "./roster.ts";
 import { inside, towerAt } from "./routing.ts";
 import { DialogViews, newAnswerId } from "./dialogs-out.ts";
+import { POOL_CAP, type PoolWire } from "./pool.ts";
 
 import { OperateSendError, STOP_MODES, STOP_MAX_AGE_MS, type UnitStopResult, type ConfirmRequestInput, type ConfirmView, CONFIRM_MAX_MS, CONFIRM_MAX, UNITS_MAX, NOTICES_KEPT, NOTICE_KEEP_MS, LIVE_POST_MS, CAPS_OFF_MS, POST_WAIT_MS, PRESENCE_ONLINE_MS, refusal, type TeamRun } from "./holdertypes.ts";
 import type { HolderSend } from "./holdsend.ts";
@@ -184,6 +185,23 @@ export class HolderDialogs {
 			// A notice's ref goes only to a device whose caps list it (C4); an older build reads the three fields it knows.
 			const body = kind === "notice" && (payload as Notice).ref !== undefined && !this.sender.capsOf(run, device).includes("notice.ref") ? (({ ref: _ref, ...rest }) => rest)(payload as Notice) : payload;
 			return buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq, ts: this.c.now(), kind, to: [device], plaintext: encodePlaintext(kind, body as never) });
+		});
+	}
+	/**
+	 * A work pool message (docs/specs/2026-12-02-todo-pool.md §8, Phase C) to one device of a team, as the seventh field of a queued `tower` (no relay change). Only while every other member's fresh caps list `pool.v1`: an older
+	 * build refuses a tower of seven fields, and the box's board names the items it holds to the whole team.
+	 */
+	async sendPool(team: string, device: string, message: PoolWire): Promise<void> {
+		const run = this.c.runs().get(team);
+		if (!run || run.dead || !this.c.running() || !this.device) throw new Error("That team is not running on this device");
+		const { state } = this.c.loadTeam(team), self = this.device.keys.id;
+		if (!state.members.has(device) || device === self) throw new Error("That device is not a teammate");
+		const lacking = [...state.members].filter(([id]) => id !== self && !this.sender.capsOf(run, id).includes(POOL_CAP)).map(([id, m]) => `${m.label ?? shortId(id)} (${shortId(id)})`);
+		if (lacking.length) throw new Error(`Not every device of the team takes pool items: ${lacking.join(", ")} list${lacking.length === 1 ? "s" : ""} no ${POOL_CAP} in fresh caps (an older pi-straw-boss, or not heard from for 2 hours)`);
+		await run.outbox.submit((seq) => {
+			const { state: now } = this.c.loadTeam(team), key = now.keys.get(now.epoch);
+			if (!key) throw new Error(`This device holds no key for epoch ${now.epoch}`);
+			return buildEnvelope({ team: run.teamId, epoch: now.epoch, teamKey: key, head: now.head, from: this.device!.keys, seq, ts: this.c.now(), kind: "tower", to: [device], plaintext: encodePlaintext("tower", { fromWorkspace: "", toWorkspace: "", replyExpected: false, text: "", pool: message }) });
 		});
 	}
 	/** A `unit-status` to one device of a team (ephemeral: no queue, no acknowledgement; the receiver keeps the latest). A relay that does not know the kind refuses it, and the reporter's next pass tries again. */

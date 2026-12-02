@@ -15,6 +15,7 @@ import { herdrListens, intercomOf, RESTART_EVERY_MS, runsAs, serverEnv } from ".
 import { createAllows } from "./allows.ts";
 import { tellVia } from "./boardpanel.ts";
 import { allyPort } from "./allyport.ts";
+import { createPoolLink } from "../pool/away.ts";
 import { createAsks } from "./asks.ts";
 import { startLinkWaits, type WaitsHub } from "./linkwaitsops.ts";
 import { cliBeside, createGuiHost, spawnRestart } from "./guihost.ts";
@@ -778,7 +779,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			onHolder: () => operateHost?.on(),
 			kit, stateDir: slot.stateDir, runsOn: () => readTowerRuns(slot.stateDir).enabled, version, pid, started: () => own.started,
 			notify: (text, level = "info") => log.line("link-notice", { level, text: phrase(text, 300) }), deps: o.link,
-			dialogAnswer: (a) => dialogsOut().answer(a),
+			dialogAnswer: (a) => dialogsOut().answer(a), pool: createPoolLink({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), project: (team) => link?.holder?.policyOf(team)?.project }), // the work pool across devices (pool/away.ts)
 			// A `unit-stop` that passed the holder's checks: the tower service decides which main and whose, and the revoker carries it out (unitstop.ts). Its presence puts `unit-stop` in this box's caps.
 			unitStop: (a) => (towers ? towers.unitStop(a) : Promise.reject(new Error("The tower service is not running"))),
 			// The tower service takes part in the holder's work (B6): an ask answered by a `tower-reply` is the main's, messages for a tower identity the server runs wake an ally run, and a `forward` answer reaches its run.

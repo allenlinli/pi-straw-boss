@@ -12,6 +12,7 @@ import { openEnvelope, parseEnvelope, recordTaken, type Header, type ReceiveStat
 import { RelayError, UnauthorizedError } from "./errors.ts";
 import { type Board, type Caps, type ConfirmAnswer, type ConfirmRequest, type DialogAnswer, type DialogClose, type DialogOpen, KINDS, kindOk, type MainStatus, type Notice, type OperateMessage, operateDirectionOk, type Presence, type TowerMessage, type TowerReply, type UnitStatus, type UnitStop } from "./kinds.ts";
 import { TeamAdmin } from "./admin.ts";
+import type { PoolWire } from "./pool.ts";
 import { Outbox, type QueuedEnvelope } from "./outbox.ts";
 import { Requests } from "./request.ts";
 import { encodeEntry, replayEncoded, type Role, type RosterEntry, type RosterState } from "./roster.ts";
@@ -416,7 +417,7 @@ export class LinkHolder {
 	}
 
 	private async receive(run: TeamRun, event: EnvelopeEvent, retried: boolean): Promise<Disposition> {
-		const { store } = this.o;
+		const { store } = this.o, replies: PoolWire[] = [];
 		const outcome = await store.withLock((): { d: Disposition } | { ahead: true } => {
 			// A displaced holder must not act: the record is read again under the lock.
 			if (!this.o.isHolder()) return (this.displaced(), { d: "keep" });
@@ -428,11 +429,13 @@ export class LinkHolder {
 				if (opened.reason === "roster-ahead" || opened.reason === "roster-mismatch") this.tellOnce(`mismatch/${run.team}/${header.from}`, `Straw Link: a message from ${shortId(header.from)} names a roster this device cannot match (${opened.reason}); the relay may be showing different rosters`);
 				return { d: "ack" };
 			}
-			if ((header.kind === "tower" || header.kind === "tower-reply") && this.inboxFull(run.team, header.from)) {
+			const pool = header.kind === "tower" ? (opened.message as TowerMessage).pool : undefined;
+			if (pool) replies.push(...this.takePool(run, roster, header, pool)); // a work pool message (Phase C) never enters the inbox
+			else if ((header.kind === "tower" || header.kind === "tower-reply") && this.inboxFull(run.team, header.from)) {
 				this.tellOnce(`full/${run.team}/${header.from}`, `Straw Link: the inbox holds too many messages from ${shortId(header.from)}; the relay keeps the rest until some are taken`);
 				return { d: "keep" };
 			}
-			if (header.kind === "tower") this.stage(run, roster, header, opened.message as TowerMessage);
+			else if (header.kind === "tower") this.stage(run, roster, header, opened.message as TowerMessage);
 			else if (header.kind === "tower-reply") this.takeReply(run, roster, header, opened.message as TowerReply);
 			else if (header.kind === "confirm-request") this.takeConfirmRequest(run, roster, header, opened.message as ConfirmRequest);
 			else if (header.kind === "confirm-answer") this.takeConfirmAnswer(run, roster, header, opened.message as ConfirmAnswer);
@@ -454,7 +457,20 @@ export class LinkHolder {
 			return this.receive(run, event, true);
 		}
 		if (outcome.d === "ack") void this.drain();
+		for (const reply of replies) void this.sendPool(run.team, event.envelope.header.from, reply).catch((error: Error) => store.log({ event: "pool-reply-failed", team: run.team, op: reply.op, error: error.message.slice(0, 200) }));
 		return outcome.d;
+	}
+	/** A pool message (docs/specs/2026-12-02-todo-pool.md §8, Phase C) to the sink, under the lock: what it answers goes back to the sender once the lock is let go. A build with no sink drops it. */
+	private takePool(run: TeamRun, roster: RosterState, header: Header, message: PoolWire): PoolWire[] {
+		if (!this.o.pool) return (this.o.store.log({ event: "drop", team: run.team, reason: "pool-unsupported", from: header.from }), []);
+		const sender = roster.members.get(header.from);
+		this.o.store.log({ event: "pool-in", team: run.team, from: header.from, op: message.op, item: message.item });
+		try {
+			return this.o.pool.take({ team: run.team, from: header.from, fromLabel: sender?.label ?? shortId(header.from), fromAttended: sender?.attended === true, level: this.o.config().trust.get(header.from) ?? "none", message });
+		} catch (error) {
+			this.o.store.log({ event: "pool-sink-failed", team: run.team, error: (error as Error).message.slice(0, 200) });
+			return [];
+		}
 	}
 
 	/** Whether the inbox has no room for another message from `from`: the files are counted, and opened only when there are enough to matter. */
@@ -578,6 +594,7 @@ export class LinkHolder {
 	controllersKnown(): boolean { return this.dialogs.controllersKnown(); }
 	deviceOnline(team: string, device: string): boolean { return this.dialogs.deviceOnline(team, device); }
 	sendDialog(team: string, device: string, kind: "dialog-open" | "dialog-close" | "notice", payload: DialogOpen | DialogClose | Notice): Promise<void> { return this.dialogs.sendDialog(team, device, kind, payload); }
+	sendPool(team: string, device: string, message: PoolWire): Promise<void> { return this.dialogs.sendPool(team, device, message); }
 	sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[]): Promise<void> { return this.dialogs.sendUnitStatus(team, device, units, mains); }
 	sendLive(team: string, device: string, message: OperateMessage): Promise<{ delivered: number }> { return this.dialogs.sendLive(team, device, message); }
 	private takeUnitStatus(run: TeamRun, roster: RosterState, header: Header, p: { units: UnitStatus[]; mains?: MainStatus[] }): void { return this.dialogs.takeUnitStatus(run, roster, header, p); }

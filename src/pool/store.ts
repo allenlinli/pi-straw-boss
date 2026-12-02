@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { physical } from "../procs/worktree.ts";
 import { startOf } from "../startof.ts";
 import { repoAt } from "../topic.ts";
-import { claimable, type Claim, type Item, nextDue, type PoolTask, withHistory } from "./rule.ts";
+import { claimable, type Claim, type Item, ITEM_STATES, nextDue, type PoolTask, withHistory } from "./rule.ts";
 
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2): one folder per project under `<state dir>/pool/<key>/`, an item per file under `items/`, written by rename under the item's lock (`<id>.lock`, created
 // `wx`, broken after 30 s), and the claim files under `moves/`: `todo/move-v1` files the claimant imports with `todo {action: "import", path, append: true}`. No pi imports: the server and the CLI write here too.
@@ -66,7 +66,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 export function readItem(stateDir: string, key: string, id: string): Item | undefined {
 	try {
 		const v = JSON.parse(readFileSync(itemFile(stateDir, key, id), "utf8")) as Item;
-		return v?.v === 1 && v.id === id && isObject(v.task) && typeof v.task.subject === "string" && ["open", "claimed", "done", "dropped"].includes(v.state) && Array.isArray(v.history) ? v : undefined;
+		return v?.v === 1 && v.id === id && isObject(v.task) && typeof v.task.subject === "string" && ITEM_STATES.includes(v.state) && Array.isArray(v.history) ? v : undefined;
 	} catch { return undefined; }
 }
 export const writeItem = (stateDir: string, key: string, it: Item) => put(itemFile(stateDir, key, it.id), it);
@@ -92,6 +92,13 @@ export function postItem(stateDir: string, o: PostInput): Item {
 	const it: Item = { v: 1, id, project, kind, task: { ...o.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(o.after?.length ? { after: o.after } : {}), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
 	withItemLock(stateDir, key, id, () => writeItem(stateDir, key, it));
 	return it;
+}
+
+/** An item written as it is into its project's pool (one a teammate pushed here, Phase C); `fn` sees what the pool holds under that id first and returns the item to write, or none. */
+export function putItem(stateDir: string, project: string, id: string, fn: (was: Item | undefined) => Item | undefined): Item | undefined {
+	const { project: at, key } = poolKey(project);
+	put(join(poolDir(stateDir, key), "project.json"), { project: at, key });
+	return withItemLock(stateDir, key, id, () => { const next = fn(readItem(stateDir, key, id)); if (next) writeItem(stateDir, key, next); return next; });
 }
 
 export interface ClaimInput { by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }

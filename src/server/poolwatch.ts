@@ -11,6 +11,7 @@ import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
 import { writeJson } from "../capacity.ts";
+import { revertDue, reverted } from "../link/pool.ts";
 
 // The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4), once a minute with the capacity watch (capwatch.ts): the lease of each claim from its holder's state (no heartbeat), one offer per idle
 // claimant and item per 30 minutes, and a `pool_waits` notice to the project's tower for an item nobody idle took in 15 minutes. The first look also posts the moves to `pool` no session posted (§3).
@@ -115,6 +116,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			const offered = new Set<string>();
 			for (const { key } of readPools(d.stateDir)) {
 				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
+				for (const it of readItems(d.stateDir, key)) if (revertDue(it, now)) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (revertDue(x, now) ? reverted(x, now) : undefined)); } catch { /* busy: the next look */ } // a push its device did not ack in 10 min (Phase C)
 				// A dropped item's holder is told once, and the item keeps no claim after (review F015).
 				for (const it of readItems(d.stateDir, key)) if (it.state === "dropped" && it.claim) {
 					const head = lineageHead(d.stateDir, it.claim.by);

@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { repos } from "./topic-fixture.ts";
+import type { MainCap, MainFacts } from "../src/capacity.ts";
+import { closeoutPath } from "../src/closeout.ts";
+import { recordPath } from "../src/roles.ts";
+import { claimItem, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
+import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
+
+// The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4): one offer to one idle main, not again within 30 minutes; none to a working pane; a 15-minute wait raises one `pool_waits` to the project's
+// tower; the lease: a dead holder's claim returns at 30 minutes with the progress its journal recorded, a journal that shows it completed marks it done, a closed-out holder's claim waits for `taken` or 24 h, a claim
+// not imported is reminded at 10 minutes and returned at 30, and a script whose pid ended is returned. The clock is the test's own.
+
+const MIN = 60_000;
+function world() {
+	const r = repos(), dir = mkdtempSync(join(tmpdir(), "sb-poolwatch-")), key = poolKey(r.sb).key;
+	let now = 1_764_633_600_000;
+	const told: { to: string; text: string }[] = [], towers: { workspace?: string; text: string }[] = [];
+	const facts: MainFacts[] = [], caps: MainCap[] = [];
+	const deps: PoolWatchDeps = {
+		stateDir: dir, now: () => now, log: () => {}, tell: async (to, text) => (told.push({ to, text }), true), tellTower: async (workspace, text) => (towers.push({ workspace, text }), true),
+		cwdOf: () => r.sb, live: () => new Set(facts.map((f) => f.session)),
+	};
+	const main = (session: string, o: Partial<MainFacts> = {}) => { facts.push({ session, name: `main ${session}`, workspace: "w1", role: "main", state: "idle", workers: [], paneStatus: "idle", duty: "coordinator", worked: now - 20 * MIN, ...o }); caps.push({ v: 1, session, updated: now, doing: [], ready: [], open: 0 }); };
+	return { r, dir, key, deps, told, towers, facts, caps, main, at: () => now, step: (ms: number) => void (now += ms) };
+}
+/** A session file with one `todo/v1` entry holding the claimed task, and the role record that names it. */
+function journal(w: ReturnType<typeof world>, session: string, task: Record<string, unknown>) {
+	const file = join(w.dir, "sessions", `2026-12-02T00-00-00-000Z_${session}.jsonl`);
+	mkdirSync(join(w.dir, "sessions"), { recursive: true });
+	writeFileSync(file, `${JSON.stringify({ type: "custom", customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [task] } })}\n`);
+	mkdirSync(join(w.dir, "roles"), { recursive: true });
+	writeFileSync(recordPath(w.dir, file), JSON.stringify({ role: "main", pane: "w1:p9", tab: "w1:t9", workspace: "w1", file, at: 1 }));
+	return file;
+}
+
+test("one offer to one idle main, not again within 30 minutes; none to a working pane", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("idle-1");
+	w.main("busy-1", { paneStatus: "working", worked: w.at() - 90 * MIN });
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "Port the parser", points: 2 }, by: "boss", now: w.at() });
+	await watch.tick(w.facts, w.caps);
+	assert.deepEqual(w.told.map((t) => t.to), ["idle-1"]);
+	assert.ok(w.told[0]!.text.includes(it.id) && w.told[0]!.text.includes('pool {"action":"claim"'));
+	w.step(10 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(w.told.length, 1, "not again within 30 minutes");
+	w.step(21 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(w.told.length, 2, "again after 30");
+});
+
+test("a 15-minute wait with no idle main raises one pool_waits to the project's tower", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("busy-1", { paneStatus: "working" });
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.at() });
+	await watch.tick(w.facts, w.caps);
+	assert.equal(w.towers.length, 0);
+	w.step(16 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(w.towers.length, 1);
+	assert.equal(w.towers[0]!.workspace, "w1");
+	assert.ok(w.towers[0]!.text.startsWith(`pool_waits: ${it.id}`));
+	w.step(30 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(w.towers.length, 1, "once per 2 hours");
+});
+
+test("a dead holder's claim returns at 30 minutes with its journal's progress; a completed one is marked done", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.at() }), c = claimItem(w.dir, w.key, it.id, { by: "dead-1", now: w.at() });
+	assert.ok(!("refusal" in c));
+	updateItem(w.dir, w.key, it.id, 1, (x) => ({ ...x, claim: { ...x.claim!, imported: w.at() } }));
+	journal(w, "dead-1", { id: 1, subject: "w", status: "in_progress", owner: "w1", evidence: [{ command: "npm test", sha: "abc", result: "fail", at: "2026-12-02T00:00:00Z" }], metadata: { pool: { key: w.key, item: it.id, claim: 1 } } });
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, it.id)!.state, "claimed", "inside the revive window");
+	w.step(31 * MIN);
+	await watch.tick(w.facts, w.caps);
+	const back = readItem(w.dir, w.key, it.id)!;
+	assert.equal(back.state, "open");
+	assert.deepEqual(back.task.evidence, [{ command: "npm test", sha: "abc", result: "fail", at: "2026-12-02T00:00:00Z" }]);
+	assert.equal(back.task.owner, undefined);
+	const it2 = postItem(w.dir, { project: w.r.sb, task: { subject: "w2" }, by: "boss", now: w.at() });
+	claimItem(w.dir, w.key, it2.id, { by: "dead-2", now: w.at() });
+	journal(w, "dead-2", { id: 1, subject: "w2", status: "completed", evidence: [{ command: "npm test", sha: "def", result: "pass", at: "2026-12-02T00:00:00Z" }], metadata: { pool: { key: w.key, item: it2.id, claim: 1 } } });
+	w.step(31 * MIN);
+	await watch.tick(w.facts, w.caps);
+	await watch.tick(w.facts, w.caps);
+	const done = readItem(w.dir, w.key, it2.id)!;
+	assert.equal(done.state, "done");
+	assert.equal(done.last!.sha, "def");
+});
+
+test("a closed-out holder's claim waits for taken or 24 h; a claim not imported is reminded at 10 and returned at 30; a script whose pid ended returns", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	const a = postItem(w.dir, { project: w.r.sb, task: { subject: "closed" }, by: "boss", now: w.at() });
+	claimItem(w.dir, w.key, a.id, { by: "gone-1", now: w.at() });
+	const file = journal(w, "gone-1", { id: 1, subject: "closed", status: "pending", metadata: { pool: { key: w.key, item: a.id, claim: 1 } } });
+	mkdirSync(join(w.dir, "closeouts"), { recursive: true });
+	writeFileSync(closeoutPath(w.dir, file), JSON.stringify({ v: 1, at: w.at(), step: "closed", main: { session: "gone-1", file, name: "gone", workspace: "w1" }, role: null, lineage: [file], runs: [] }));
+	w.main("live-1", { paneStatus: "working" });
+	const b = postItem(w.dir, { project: w.r.sb, task: { subject: "unimported" }, by: "boss", now: w.at() });
+	claimItem(w.dir, w.key, b.id, { by: "live-1", now: w.at() });
+	const s = postItem(w.dir, { project: w.r.sb, task: { subject: "script" }, by: "boss", now: w.at() });
+	claimItem(w.dir, w.key, s.id, { by: "script:cron", now: w.at(), pid: 2_147_483_000, lease: w.at() + 3_600_000 });
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, s.id)!.state, "open", "the script's pid is gone");
+	w.step(11 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(w.told.filter((t) => t.to === "live-1" && t.text.includes(b.id)).length, 1, "reminded once at 10 min");
+	w.step(20 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, b.id)!.state, "open", "returned at 30");
+	assert.equal(readItem(w.dir, w.key, a.id)!.state, "claimed", "closed out under 24 h: held");
+	w.step(24 * 60 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, a.id)!.state, "open", "24 h");
+});

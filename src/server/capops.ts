@@ -11,6 +11,7 @@ import { commanding, sessionMark, subagentsOfAll } from "../netdata.ts";
 import { nameOf, netMembers } from "../reach.ts";
 import { type AllySeen, type CapDeps, type CapEvent, createCapWatch } from "./capwatch.ts";
 import { stallTarget } from "./stallops.ts";
+import { createPoolWatch } from "./poolwatch.ts";
 import { inTestRun } from "./testguard.ts";
 import { createWorked } from "./worked.ts";
 import type { Towers } from "./towertypes.ts";
@@ -83,16 +84,22 @@ export async function tellCap(e: CapEvent, o: Pick<StartCap, "run" | "towers" | 
 /** The watch of this server, ticking once a minute; none in a test run without seams. Returns its stop. */
 export function startCap(o: StartCap): (() => void) | undefined {
 	if (inTestRun() && !o.over) return undefined;
-	const boardDir = join(o.stateDir, "board"), worked = o.from !== undefined ? createWorked(o.from) : undefined;
+	const boardDir = join(o.stateDir, "board"), worked = o.from !== undefined ? createWorked(o.from) : undefined, cwds = new Map<string, string>();
+	// The work pool's look rides on the same minute (poolwatch.ts): the sessions alive and their folders come from the reading the mains were made of.
+	const pool = createPoolWatch({ stateDir: o.stateDir, now: o.now, log: o.log, tell: (to, text) => o.tellSession(to, text).then((r) => r === "delivered" || r === "queued", () => false), budget: () => readBudget(o.stateDir), live: () => new Set(cwds.keys()), cwdOf: (id) => cwds.get(id) || undefined,
+		tellTower: async (workspace, text, key) => { const t = o.towers(), to = t ? stallTarget(workspace, await herdrWorkspaces(o.run).catch(() => []), t.status().map((r) => r.workspace), t.head.status()?.workspace) : undefined; return to !== undefined && t!.runs.notice(to, text, key); },
+		ledgerMoves: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "todo-ledger", "moves") });
 	const watch = createCapWatch({
 		dir: capDir(boardDir), now: o.now, log: o.log, budget: () => readBudget(o.stateDir), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
 		load: () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() }), holds: () => readHolds(join(o.stateDir, "link"), o.now()),
 		mains: async () => {
 			const sessions = await o.sessions(), panes = await herdrPanes(o.run), monitors = o.monitorPanes(), now = o.now();
+			cwds.clear();
+			for (const x of sessions) cwds.set(x.id, panes.find((p) => p.pane_id === x.herdrLocation?.paneId)?.cwd ?? "");
 			return mainFacts(sessions, panes, boardDir, now, (file) => { try { return statSync(file).mtimeMs; } catch { return undefined; } },
 				(id, pane) => (pane !== undefined && monitors.has(pane)) || armedLoop(join(homedir(), ".pi", "loops"), id, now), o.workerPoints?.(), o.watches, worked);
 		},
-		tell: (e) => tellCap(e, o, o.now()),
+		tell: (e) => tellCap(e, o, o.now()), pool: (facts, caps, dev) => pool.tick(facts, caps, dev),
 		...o.over,
 	});
 	let busy = false;

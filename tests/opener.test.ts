@@ -264,3 +264,36 @@ test("an adopt with another sender, or of a session with no close-out, opens not
 	assert.deepEqual(world.herdr.commands("tab", "create"), []);
 	rmSync(folder, { recursive: true, force: true });
 });
+
+// A pool item (docs/specs/2026-12-02-todo-pool.md §4, "When nobody claims"): the opener claims it for the reserved id and the first message names the claim file; a failed open returns it.
+test("boss_open_main pool reserves the session id, claims the item for it, and the first message names the claim file", async () => {
+	const { postItem, readItem, poolKey } = await import("../src/pool/store.ts");
+	const folder = realpathSync(mkdtempSync(join(tmpdir(), "psb-pool-"))), it = postItem(world.stateDir, { project: folder, task: { subject: "Port the parser" }, by: "boss", now: Date.now() });
+	let claimedAtStart: string | undefined;
+	world.herdr.onAgentStart = (pane, args) => {
+		claimedAtStart = readItem(world.stateDir, poolKey(folder).key, it.id)?.claim?.by;
+		const id = args[args.indexOf("--session-id") + 1]!;
+		void world.agent({ id, name: "main · pool", pane: pane.pane_id, env: { STRAW_BOSS_ROLE: "main" } }).start();
+	};
+	const { tower } = await net();
+	const result = await tower.tool("boss_open_main", { pool: it.id, sender: "sender-1", request: `Take pool item ${it.id}.` });
+	const id = (result.details as { main: string }).main;
+	assert.equal(claimedAtStart, id, "claimed for the reserved id before the pi starts");
+	const create = world.herdr.commands("tab", "create")[0]!;
+	assert.equal(create[create.indexOf("--cwd") + 1], folder, "in the item's project");
+	const handoff = world.broker.delivered.find((d) => d.to === id)!.message;
+	assert.ok(handoff.includes(JSON.stringify({ action: "import", path: join(world.stateDir, "pool", poolKey(folder).key, "moves", `${it.id}-1.json`), append: true })), handoff);
+	rmSync(folder, { recursive: true, force: true });
+});
+
+test("a failed pool open returns the item with open failed", async () => {
+	const { postItem, readItem, poolKey } = await import("../src/pool/store.ts");
+	const folder = realpathSync(mkdtempSync(join(tmpdir(), "psb-pool-"))), it = postItem(world.stateDir, { project: folder, task: { subject: "w" }, by: "boss", now: Date.now() });
+	world.herdr.onAgentStart = () => {}; // the pi never joins
+	const { tower } = await net();
+	await assert.rejects(tower.tool("boss_open_main", { pool: it.id, sender: "sender-1", request: "x" }));
+	const back = readItem(world.stateDir, poolKey(folder).key, it.id)!;
+	assert.equal(back.state, "open");
+	assert.equal(back.history.at(-1)!.why, "open failed");
+	rmSync(folder, { recursive: true, force: true });
+});

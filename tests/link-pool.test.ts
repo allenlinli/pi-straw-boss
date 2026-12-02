@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { dec, enc, str } from "../src/link/canon.ts";
 import { LinkHolder } from "../src/link/holder.ts";
@@ -45,6 +45,23 @@ test("a pool message is the tower's seventh field: it round trips, with the fift
 	assert.throws(() => decodePool(enc(str("push"), str(PUSH), str("p_aaaaaaaaaa"), str(JSON.stringify({ repo: "../x", task: { subject: "s" }, posted: { at: 1 } })))), /one folder name/);
 	assert.throws(() => decodePool(enc(str("push"), str(PUSH), str("p_aaaaaaaaaa"), str("{"))), /body is JSON/);
 	assert.ok(CAPS_FEATURES.includes(POOL_CAP) && CAPS_FEATURES.length <= LIMITS.capsFeatures);
+});
+
+test("a push's task passes a post's check: bad points, a non-text field or a bad metadata is refused, and the uid and the cleaned evidence come over", async () => {
+	const { homeRefusal } = await import("../src/pool/place.ts");
+	const proj = join(mkdtempSync(join(tmpdir(), "psb-linkpool-")), "app");
+	mkdirSync(proj);
+	const raw = (task: Record<string, unknown>) => enc(str("push"), str(PUSH), str("p_aaaaaaaaaa"), str(JSON.stringify({ repo: "app", task, posted: { at: NOW } })));
+	assert.throws(() => decodePool(raw({ subject: "s", points: -3 })), /points is a number from 0 to 10/);
+	assert.throws(() => decodePool(raw({ subject: "s", points: 11 })), /points is a number from 0 to 10/);
+	assert.throws(() => decodePool(raw({ subject: "s", description: 5 })), /description has to be text/);
+	assert.throws(() => decodePool(raw({ subject: "s", metadata: ["x"] })), /metadata has to be an object/);
+	const evidence = Array.from({ length: 7 }, (_, i) => ({ command: `npm test\n-- ${i}`, result: "pass", at: "2026-12-02T10:00:00Z", sha: "c986d17a" }));
+	const got = decodePool(raw({ uid: "t_6lzdgomikq", subject: "  Port the parser ", points: 2, graph: "x", evidence, metadata: { ticket: "MP-123" } }));
+	assert.ok(got.op === "push");
+	assert.deepEqual(got.push.task, { uid: "t_6lzdgomikq", subject: "Port the parser", points: 2, metadata: { ticket: "MP-123" }, evidence: evidence.slice(-5).map((e) => ({ ...e, command: e.command.replace("\n", " ") })) });
+	assert.match(homeRefusal({ attended: true, self: alice.id, target: { team: TEAM_HEX, device: dave.id, label: "ci-box", short: "dddddd", attended: false, poolOk: true }, item: item({ project: proj, task: { subject: "s", points: -1 } }), teamProject: dirname(proj) }) ?? "", /points is a number from 0 to 10/, "the home refuses it before anything goes");
+	rmSync(dirname(proj), { recursive: true, force: true });
 });
 
 test("push, ack and confirm: the home goes sending then sent; the target offers the item only after the confirm", () => {

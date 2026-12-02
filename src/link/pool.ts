@@ -1,6 +1,7 @@
 import { CanonError, cutBytes, dec, enc, readStr, str } from "./canon.ts";
 import type { Evidence, Item, PoolTask, PoolWorker } from "../pool/rule.ts";
 import { withHistory } from "../pool/rule.ts";
+import { checkTask } from "../pool/task.ts";
 
 // The link messages of the work pool across devices (docs/specs/2026-12-02-todo-pool.md §8, Phase C): the home pushes an item to a teammate's device, the target stores it and acks, the home writes `sent`
 // and confirms, and only then may the target offer it. The home takes back a push not acked in 10 minutes and cancels an ack that comes later; it never takes back a `sent` item. A message rides the queued
@@ -27,7 +28,7 @@ export const WIRE_POOL_STATES = ["open", "claimed", "done", "dropped"] as const;
 /** A teammate as the pool's placement reads it from the holder: the roster's attended flag, whether every member of its team lists `pool.v1`, the hold its board echoes, and its capacity row (points, not hundredths). */
 export interface PoolTarget { team: string; device: string; label: string; short: string; attended: boolean; poolOk: boolean; heldBy?: string; cap?: { points: number; budget?: number; load1: number; cores: number; at: number } }
 
-const HEX32 = /^[0-9a-f]{32}$/, ITEM = /^p_[a-z2-7]{10}$/, REPO = /^[A-Za-z0-9._-]{1,100}$/, SHA = /^[0-9a-f]{7,64}$/;
+const UID = /^[A-Za-z0-9_-]{1,64}$/, HEX32 = /^[0-9a-f]{32}$/, ITEM = /^p_[a-z2-7]{10}$/, REPO = /^[A-Za-z0-9._-]{1,100}$/, SHA = /^[0-9a-f]{7,64}$/;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** One line: controls and line breaks become spaces, cut to `max` bytes. */
 const line = (text: string, max: number) => cutBytes(text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " "), max).trim();
@@ -45,7 +46,11 @@ function pushBodyOf(v: unknown): PushBody {
 	if (!isObject(v.posted) || typeof v.posted.at !== "number") throw new CanonError("a push says when it was posted");
 	const w = v.worker, worker = isObject(w) && typeof w.branch === "string" ? { branch: line(w.branch, 100), ...(typeof w.base === "string" ? { base: line(w.base, 100) } : {}), ...(typeof w.model === "string" ? { model: line(w.model, 120) } : {}) } : undefined;
 	if (v.ask !== undefined && (typeof v.ask !== "string" || !HEX32.test(v.ask))) throw new CanonError("an ask id is 32 lowercase hex digits");
-	const task = wireTask({ ...(v.task as PoolTask), subject: line(v.task.subject, 200), ...(v.task.evidence !== undefined ? { evidence: evidenceOf(v.task.evidence) } : {}) });
+	// The task passes the check a post passes (pool/task.ts; review RV-F002): points 0 to 10, text fields text, metadata an object; it keeps its uid and its evidence, cleaned.
+	const raw = wireTask({ ...(v.task as PoolTask), subject: line(v.task.subject, 200) }), uid = typeof raw.uid === "string" && UID.test(raw.uid) ? raw.uid : undefined;
+	let checked: PoolTask;
+	try { checked = checkTask(raw); } catch (error) { throw new CanonError(`a push's task: ${(error as Error).message}`); }
+	const task: PoolTask = { ...(uid ? { uid } : {}), ...checked, ...(v.task.evidence !== undefined ? { evidence: evidenceOf(v.task.evidence) } : {}) };
 	return { repo: v.repo, task, posted: { at: v.posted.at, ...((n) => (n ? { name: line(n, 40) } : {}))(text(v.posted.name, 160)) }, ...(worker ? { worker } : {}), ...(typeof v.ask === "string" ? { ask: v.ask } : {}) };
 }
 export function encodePool(m: PoolWire): Buffer {

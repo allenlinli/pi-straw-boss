@@ -1,8 +1,9 @@
 import { inside } from "../link/routing.ts";
-import { POOL_CAP, type PoolTarget, type PoolWire, type WirePoolItem } from "../link/pool.ts";
+import { POOL_CAP, type PoolTarget, type PoolWire, type WirePoolItem, wireTask } from "../link/pool.ts";
 import { pushItem } from "./away.ts";
 import type { Item } from "./rule.ts";
 import { readItems, readPools, updateItem } from "./store.ts";
+import { checkTask } from "./task.ts";
 
 // Posting to a teammate's device (docs/specs/2026-12-02-todo-pool.md §3 "Who may post, and where", §7 `device: "auto"`), under today's trust rules unchanged: the target's policy must trust this computer at
 // `dispatch` and a box held by another controller refuses, both judged on the target by code (`targetRefusal`, the checks a worker slip and a hold pass); the home refuses before anything goes what it can see
@@ -22,6 +23,7 @@ export function homeRefusal(o: { attended: boolean; self: string; target: PoolTa
 	if (o.target.heldBy && o.target.heldBy !== o.self) return `${o.target.label} (${o.target.short}) is held by another controller: its capacity is that device's`;
 	if (!o.target.poolOk) return `not every device of the team takes pool items yet (${POOL_CAP}): an older pi-straw-boss, or one not heard from for 2 hours`;
 	if (!o.teamProject || !inside(o.item.project, o.teamProject)) return "the item's project is not in the folder the team binds on this computer";
+	try { checkTask(wireTask(o.item.task)); } catch (error) { return `its task would be refused there: ${(error as Error).message}`; } // the check the target makes (review RV-F002)
 	return undefined;
 }
 /** Why the target takes no push from its sender, or none: an attended sender this computer trusts at `dispatch`, and no hold by another controller. */

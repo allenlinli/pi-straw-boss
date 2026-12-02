@@ -73,3 +73,14 @@ test("F002: a launch that names its todo as <session8>#<id> takes over the claim
 	assert.equal(createWorkerCap(device).admit("c1", { agent: "worker", name: "w1", item: "m1aaaaaa#7" }, branch), undefined);
 	assert.equal(store.live(-Infinity, () => false).filter((r) => r.worker.startsWith("pool:")).length, 0, "the claim's reservation went to the launch");
 });
+
+test("R2-F002: after a rotation the successor's launch of its predecessor's claim takes over the claim's points and reservation", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-cap-pool-r2f2-")), store = createReservations(dir, () => Date.now());
+	const claimed = item({ state: "claimed", claim: { n: 1, by: "m0", at: NOW, uid: "t_eeeeeeeeee" } });
+	let row = joinCaps({ mains: [main("m1")], caps: [cap("m1")], budget: 2, load1: 0, cores: 8, unattended: true, now: Date.now() - 2000, pool: [] });
+	const before = { room: () => row, store, session: () => "m0", budget: () => 2, attended: () => false };
+	assert.equal(claimReservation(before, 2, "t_eeeeeeeeee"), undefined);
+	row = joinCaps({ mains: [main("m1")], caps: [cap("m1")], budget: 2, load1: 0, cores: 8, unattended: true, now: Date.now() - 1000, pool: [claimed] });
+	const device = { room: () => row, store, session: () => "m1", budget: () => 2, attended: () => false, head: (by: string) => (by === "m0" ? "m1" : by) };
+	assert.equal(createWorkerCap(device).admit("c1", { agent: "worker", name: "w1", item: "t_eeeeeeeeee" }), undefined);
+});

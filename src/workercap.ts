@@ -3,6 +3,7 @@ import { capDir, DEFAULT_POINTS, nameKey, readBudget, readDevice } from "./capac
 import { createReservations, type Holder, type Reservations } from "./capres.ts";
 import { dutyOfAgent } from "./duty.ts";
 import { todosOf } from "./items.ts";
+import { lineageHead } from "./pool/lineage.ts";
 import { snapshotScan } from "./todo.ts";
 
 // Worker admission (docs/specs/2026-11-24-capacity.md, The cap). sb holds back no worker by count: on an attended device (the boss's own, who watches it) nothing gates a worker, and its
@@ -21,7 +22,7 @@ function runningWorkers(): string[] | undefined {
 /** The device's capacity as the sb server last wrote it (capacity.ts `readDevice`): points in use, when the row was sampled, and the mains it sampled with their running workers. */
 export interface Room { points: number; at?: number; mains?: readonly { session: string; workers?: readonly string[] }[]; /** The pool claims the row counts in use (review F002). */ pool?: { claims?: readonly { uid: string; by: string; points: number }[] } }
 /** What the cap reads of the device: its fresh row, the reservations every main of it shares (capres.ts), this main's session id, the budget now, and whether a person is at it. */
-export interface DeviceSide { room(): Room | undefined; store: Reservations; session(): string | undefined; budget(): number | undefined; attended(): boolean }
+export interface DeviceSide { room(): Room | undefined; store: Reservations; session(): string | undefined; budget(): number | undefined; attended(): boolean; /** The lineage head of a claim's holder (pool/lineage.ts): a successor's launch takes over its predecessor's claim (review R2-F002). */ head?(by: string): string }
 
 // A worker starts while the points in use, the points the device's reservations hold (launches of any main that no row shows yet), and its own fit the budget. Its reservation is written
 // before the row and the sum are read, so two mains that launch at once see each other. The server samples only the mains of its own Herdr slot: a main the row does not list (another slot,
@@ -29,7 +30,7 @@ export interface DeviceSide { room(): Room | undefined; store: Reservations; ses
 /** The device row, reservations, and budget of the state folder `stateDir`, for the main whose session id `me` gives; `attended` says whether a person is at the device (the link's policy). */
 export const deviceRoom = (stateDir: string, me: () => string | undefined, attended: () => boolean): DeviceSide => {
 	const dir = capDir(join(stateDir, "board"));
-	return { room: () => readDevice(dir, Date.now()), store: createReservations(dir, Date.now), session: me, budget: () => readBudget(stateDir), attended };
+	return { room: () => readDevice(dir, Date.now()), store: createReservations(dir, Date.now), session: me, budget: () => readBudget(stateDir), attended, head: (by) => lineageHead(stateDir, by) };
 };
 /** The row shows a launch: it lists the main's session with a running worker of the launch's (folded) name. */
 const shows = (r: Room, h: Holder) => (h.worker.startsWith("pool:") ? (r.pool?.claims ?? []).some((c) => `pool:${c.uid}` === h.worker) : h.self ? h.session !== "" && (r.mains ?? []).some((m) => m.session === h.session) : h.worker !== "" && (r.mains?.find((m) => m.session === h.session)?.workers ?? []).some((w) => nameKey(w) === h.worker));
@@ -40,12 +41,12 @@ const pts = (n: number) => Math.round(n * 100) / 100;
  * The admission both a main's `subagent` call and the box's worker door (server/workerally.ts) run: a reservation of `need` for `who` is written first, then the row and the other reservations are read, and it stays when
  * all of it fits `budget`. `own`: the workers of a main no row lists yet, weighed by `weigh`, which its registry counts in place of its own launched reservations. Throws when the reservation cannot be written.
  */
-export function admitPoints(device: Pick<DeviceSide, "room" | "store">, budget: number, need: number, who: Holder, own?: { workers: string[]; weigh(name: string): number }, item?: string): { id: string } | { refusal: string; used: number; held: number } {
+export function admitPoints(device: Pick<DeviceSide, "room" | "store" | "head">, budget: number, need: number, who: Holder, own?: { workers: string[]; weigh(name: string): number }, item?: string): { id: string } | { refusal: string; used: number; held: number } {
 	const id = device.store.add(need, who);
 	try {
 		const r = device.room(); // read after the reservation is published
 		// The launch of a claimed pool task takes over the points the row counts for that claim (review F002).
-		const credit = item ? (r?.pool?.claims ?? []).filter((c) => c.uid === item && c.by === who.session).reduce((n, c) => n + c.points, 0) : 0;
+		const credit = item ? (r?.pool?.claims ?? []).filter((c) => c.uid === item && (device.head?.(c.by) ?? c.by) === who.session).reduce((n, c) => n + c.points, 0) : 0;
 		const used = Math.max(0, (r?.points ?? 0) - credit) + sum((own?.workers ?? []).map((w) => own!.weigh(w)));
 		const held = sum(device.store.live(r?.at ?? -Infinity, (h) => r !== undefined && shows(r, h)).filter((x) => x.id !== id && !(own && !who.self && x.session === who.session && x.launched)).map((x) => x.points));
 		if (used + held + need <= budget) return { id };
@@ -94,7 +95,7 @@ export function createWorkerCap(device?: DeviceSide) {
 			if (budget === undefined) return undefined;
 			const me = device.session() ?? "", need = weight(name, branch), item = uidOf((input as { item?: unknown }).item, branch);
 			// A launch of a pool claim's task takes over the claim's reservation: the claim's goes, the launch's is written in its place, so the points are held once.
-			if (typeof item === "string") for (const r of device.store.live(-Infinity, () => false)) if (r.session === me && r.worker === `pool:${item}`) device.store.drop(r.id);
+			if (typeof item === "string") for (const r of device.store.live(-Infinity, () => false)) if ((device.head?.(r.session) ?? r.session) === me && r.worker === `pool:${item}`) device.store.drop(r.id);
 			let got: ReturnType<typeof admitPoints>;
 			try {
 				const listed = device.room()?.mains?.some((m) => m.session === me), own = listed ? undefined : runningWorkers(); // no row counts this main's workers: its registry does

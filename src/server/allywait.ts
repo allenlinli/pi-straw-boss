@@ -40,20 +40,28 @@ export interface OpenedWaitDeps {
 }
 type Sent = { ok: boolean; error?: string; details?: { team?: string; device?: string; id?: string; asked?: boolean; waited?: boolean } };
 
+type Target = { device: string; team: string; label: string; short: string };
+/** The wait sent to `target` as a local run's `tower_send` `waitsOn` sends it: the main's words as they came, the wait field and the raiser's ask, the out wait recorded for the raiser with `event`, and the raiser told. */
+async function sendWait(d: OpenedWaitDeps, target: Target, from: { id: string; name: string }, event: string, text: string): Promise<{ n: string } | { error: string }> {
+	const raised = raisedWait(text)!, ask = randomBytes(16).toString("hex"), owner = waitOwner(raised.owner), what = waitWhat(raised.what) || "(no summary)", named = `${restrictLabel(target.label)} (${target.short})`;
+	const wait = { id: d.waits!.newId(), state: "open" as const, owner, what, handle: d.waits!.handleOf(from.id) };
+	const sent = (await d.link!({ op: "send", device: target.device, text: bodyOf(text), reply: true, awaitsReply: ask, wait }, d.identity, true).catch((e: Error) => ({ ok: false, error: e.message }))) as Sent;
+	if (!sent.ok) return { error: String(sent.error ?? "no reason").slice(0, 300) };
+	const x = sent.details ?? {}, asked = x.asked === true && !!x.team && !!x.device && !!x.id;
+	if (asked) d.asks?.open({ ask, envelope: x.id!, device: x.device!, team: x.team!, for: from.id, forName: from.name, workspace: d.ws, tower: d.identity, at: d.now(), expires: d.now() + ASK_KEEP_MS });
+	const n = d.waits!.sent(d.ws, { wait: wait.id, ...(asked ? { ask } : {}), ...(x.id ? { envelope: x.id } : {}), device: target.device, team: x.team ?? target.team, label: target.label, short: target.short, raiser: from, owner, what, event, plain: x.waited !== true });
+	const how = x.waited === true ? "it routes it to its owner or its boss and says each step, which you hear here" : "its build takes no wait field, so it went as text that opens with [waits on you: …], which its ally run escalates";
+	await d.tell(from.id, `Your wait ${n} (${what}) went to ${named}: ${how}.${asked ? " Its answer comes to you directly." : ""}`, n).catch(() => undefined);
+	return { n };
+}
+
 /** Forwards the wait an opened main raised on the device that opened it, or refuses one on any other device; either way the main is told, and nothing goes to a run. */
 export async function forwardOpenedWait(d: OpenedWaitDeps, route: Route, from: { id: string; name: string }, event: string, text: string): Promise<void> {
 	const raised = raisedWait(text)!, opener = `${restrictLabel(route.label)} (${route.short})`;
 	const no = async (why: string, line: string): Promise<void> => void (d.log("ally-wait-refused", { workspace: d.ws, from: from.id, why }), await d.tell(from.id, `Your wait was not forwarded: ${line}`).catch(() => undefined));
 	if (raised.short !== route.short) return no("not-opener", refusal(route, raised.short).replace(/^A/, "a"));
 	if (!d.link || !d.waits) return no("no-router", "this computer's sb server runs no link holder or wait router.");
-	const ask = randomBytes(16).toString("hex"), owner = waitOwner(raised.owner), what = waitWhat(raised.what) || "(no summary)";
-	const wait = { id: d.waits.newId(), state: "open" as const, owner, what, handle: d.waits.handleOf(from.id) };
-	const sent = (await d.link({ op: "send", device: route.device, text: bodyOf(text), reply: true, awaitsReply: ask, wait }, d.identity, true).catch((e: Error) => ({ ok: false, error: e.message }))) as Sent;
-	if (!sent.ok) return no("send-failed", `the message to ${opener} was not sent (${String(sent.error ?? "no reason").slice(0, 300)}).`);
-	const x = sent.details ?? {}, asked = x.asked === true && !!x.team && !!x.device && !!x.id;
-	if (asked) d.asks?.open({ ask, envelope: x.id!, device: x.device!, team: x.team!, for: from.id, forName: from.name, workspace: d.ws, tower: d.identity, at: d.now(), expires: d.now() + ASK_KEEP_MS });
-	const n = d.waits.sent(d.ws, { wait: wait.id, ...(asked ? { ask } : {}), ...(x.id ? { envelope: x.id } : {}), device: route.device, team: x.team ?? route.team, label: route.label, short: route.short, raiser: from, owner, what, event, plain: x.waited !== true });
-	d.log("ally-wait-sent", { workspace: d.ws, from: from.id, wait: n });
-	const how = x.waited === true ? "it routes it to its owner or its boss and says each step, which you hear here" : "its build takes no wait field, so it went as text that opens with [waits on you: …], which its ally run escalates";
-	await d.tell(from.id, `Your wait ${n} (${what}) went to ${opener}: ${how}.${asked ? " Its answer comes to you directly." : ""}`, n).catch(() => undefined);
+	const sent = await sendWait(d, { device: route.device, team: route.team, label: route.label, short: route.short }, from, event, text);
+	if ("error" in sent) return no("send-failed", `the message to ${opener} was not sent (${sent.error}).`);
+	d.log("ally-wait-sent", { workspace: d.ws, from: from.id, wait: sent.n });
 }

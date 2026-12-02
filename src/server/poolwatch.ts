@@ -6,7 +6,8 @@ import { heldHere } from "../hold.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
 import { claimable, droppedText, heldText, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerText, pickOffer, type PoolMain, WAITS_AFTER_MS, WAITS_EVERY_MS, waitsText } from "../pool/rule.ts";
-import { mayOfferReceived, type ReceivedCheck, claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
+import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
+import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
@@ -15,7 +16,6 @@ import { revertDue, reverted } from "../link/pool.ts";
 
 // The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4), once a minute with the capacity watch (capwatch.ts): the lease of each claim from its holder's state (no heartbeat), one offer per idle
 // claimant and item per 30 minutes, and a `pool_waits` notice to the project's tower for an item nobody idle took in 15 minutes. The first look also posts the moves to `pool` no session posted (§3).
-
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const MIN = 60_000;

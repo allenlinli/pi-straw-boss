@@ -5,7 +5,8 @@ import { heldHere } from "../hold.ts";
 import { readEffectiveConfig, readPolicy } from "../link/policy.ts";
 import { replayEncoded } from "../link/roster.ts";
 import { LinkStore } from "../link/store.ts";
-import type { From } from "./rule.ts";
+import { updateItem } from "./store.ts";
+import { type Item, type From, withHistory } from "./rule.ts";
 
 export function targetRefusal(m: { from: string; fromLabel: string; fromAttended: boolean | undefined; level: string }, heldBy: string | undefined): string | undefined {
 	if (m.fromAttended === undefined) return "the sender is not in this team's current roster";
@@ -25,4 +26,22 @@ export function receivedRefusal(dir: string, f: From, now: number, policyPath?: 
 		if (roster.ok && roster.value.members.has(self)) attended = roster.value.members.get(f.device)?.attended;
 	} catch { /* No verified roster, no work. */ }
 	return targetRefusal({ from: f.device, fromLabel: f.label, fromAttended: attended, level: readEffectiveConfig(readPolicy({ ...dirs, ...(policyPath ? { path: policyPath } : {}) }), dir, dirs).trust.get(f.device) ?? "none" }, heldHere(dir, now)?.device);
+}
+
+export type ReceivedCheck = typeof receivedRefusal;
+const rejected = (it: Item, now: number, why: string): Item => ({ ...it, state: "dropped", history: withHistory(it, { at: now, what: "refused", why }) });
+
+/** Before the watch offers a received item, reject the same push under its lock if authorization has changed. The box reports the dropped copy on its minute. */
+export function mayOfferReceived(dir: string, key: string, it: Item, now: number, check: ReceivedCheck = receivedRefusal): boolean {
+	if (!it.from) return true;
+	const why = check(dir, it.from, now);
+	if (!why) return true;
+	updateItem(dir, key, it.id, undefined, x => x.state === "open" && x.from?.pushId === it.from!.pushId ? rejected(x, now, why) : undefined);
+	return false;
+}
+
+export function refuseClaim(dir: string, it: Item, now: number, check: ReceivedCheck = receivedRefusal, write: (next: Item) => void): string | undefined {
+	const why = it.from && check(dir, it.from, now);
+	if (why) write(rejected(it, now, why));
+	return why;
 }

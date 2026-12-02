@@ -1,15 +1,14 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type ReceivedCheck, refuseClaim } from "./target.ts";
 import { physical } from "../procs/worktree.ts";
-import { receivedRefusal } from "./target.ts";
 import { startOf } from "../startof.ts";
 import { repoAt } from "../topic.ts";
 import { claimable, type Claim, type Evidence, type Item, ITEM_STATES, nextDue, type PoolTask, withHistory } from "./rule.ts";
 
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2): one folder per project under `<state dir>/pool/<key>/`, an item per file under `items/`, written by rename under the item's lock (`<id>.lock`, created
 // `wx`, broken after 30 s), and the claim files under `moves/`: `todo/move-v1` files the claimant imports with `todo {action: "import", path, append: true}`. No pi imports: the server and the CLI write here too.
-
 const LOCK_WAIT_MS = 2000, PURGE_MS = 7 * 24 * 3600_000;
 const B32 = "abcdefghijklmnopqrstuvwxyz234567";
 const mint = (prefix: string) => `${prefix}${[...randomBytes(10)].map((b) => B32[b % 32]).join("")}`;
@@ -94,26 +93,12 @@ export function postItem(stateDir: string, o: PostInput): Item {
 	withItemLock(stateDir, key, id, () => writeItem(stateDir, key, it));
 	return it;
 }
-
 /** An item written as it is into its project's pool (one a teammate pushed here, Phase C); `fn` sees what the pool holds under that id first and returns the item to write, or none. */
 export function putItem(stateDir: string, project: string, id: string, fn: (was: Item | undefined) => Item | undefined): Item | undefined {
 	const { project: at, key } = poolKey(project);
 	put(join(poolDir(stateDir, key), "project.json"), { project: at, key });
 	return withItemLock(stateDir, key, id, () => { const next = fn(readItem(stateDir, key, id)); if (next) writeItem(stateDir, key, next); return next; });
 }
-
-export type ReceivedCheck = typeof receivedRefusal;
-const rejected = (it: Item, now: number, why: string): Item => ({ ...it, state: "dropped", history: withHistory(it, { at: now, what: "refused", why }) });
-
-/** Before the watch offers a received item, reject the same push under its lock if authorization has changed. The box reports the dropped copy on its minute. */
-export function mayOfferReceived(dir: string, key: string, it: Item, now: number, check: ReceivedCheck = receivedRefusal): boolean {
-	if (!it.from) return true;
-	const why = check(dir, it.from, now);
-	if (!why) return true;
-	updateItem(dir, key, it.id, undefined, x => x.state === "open" && x.from?.pushId === it.from!.pushId ? rejected(x, now, why) : undefined);
-	return false;
-}
-
 export interface ClaimInput { checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
 /** The claim (§4, "The call"): under the item's lock it must be claimable; the claim file is written first, then the item `claimed`. */
 export function claimItem(stateDir: string, key: string, id: string, o: ClaimInput): { item: Item; file: string; n: number } | { refusal: string } {
@@ -122,11 +107,8 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 		if (!it) return { refusal: `no pool item ${id}` };
 		if (it.state === "claimed") return { refusal: `pool item ${id} is claimed by ${it.claim?.by ?? "another"} (claim ${it.claim?.n ?? "?"})` };
 		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by)) return { refusal: `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its after items are not done"})` };
-		const refusal = it.from && (o.checkReceived ?? receivedRefusal)(stateDir, it.from, o.now);
-		if (refusal) {
-			writeItem(stateDir, key, rejected(it, o.now, refusal)); // the box minute reports this refusal home
-			return { refusal };
-		}
+		const refusal = refuseClaim(stateDir, it, o.now, o.checkReceived, next => writeItem(stateDir, key, next));
+		if (refusal) return { refusal };
 		const n = (it.claims ?? it.claim?.n ?? 0) + 1, uid = it.kind === "standing" || (it.task.uid && o.uids?.has(it.task.uid)) || !it.task.uid ? newUid() : it.task.uid;
 		const file = claimFile(stateDir, key, id, n), task = { ...it.task, uid, id: 1, status: "pending", metadata: { ...(it.task.metadata ?? {}), pool: { key, item: id, claim: n } } };
 		put(file, { kind: "todo/move-v1", moveId: randomUUID(), from: `pool:${key}`, to: o.by, tasks: [task] });

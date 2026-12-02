@@ -110,7 +110,7 @@ export const handoff = (workspace: string, sender: Pick<Session, "id" | "name">,
 export const trainHandoff = (workspace: string, sender: Pick<Session, "id" | "name">, request: string, tower: { id: string; name: string }, train: TrainId) =>
 	[
 		`Straw Boss: the tower of workspace ${workspace} opened this tab for you: you are the ${trainLabel(train.code)} of project ${train.project}, a worker of your own and not the main agent of a tab.`,
-		"The integrator's manifest below is your work. Report to the tower that opened this tab with call_tower (blocked, shared, or milestone, as your prompt describes); the tower closes this tab after your milestone report, so end it with the result and nothing you still have to do.",
+		"The integrator's manifest below is your work. Report to the tower that opened this tab with call_tower (blocked, shared, or milestone, as your prompt describes); sb, or the tower, closes this tab after your milestone report, so end it with the result and nothing you still have to do.",
 		`Integrator: ${sender.name ?? sender.id} (session id ${sender.id})`,
 		`Tower: ${tower.name} (session id ${tower.id})`,
 		"Request, verbatim:",

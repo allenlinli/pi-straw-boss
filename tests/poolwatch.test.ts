@@ -166,3 +166,14 @@ test("F006: a revived holder's dead mark clears, so a second death gets its own 
 	await watch.tick(w.facts, w.caps);
 	assert.equal(readItem(w.dir, w.key, it.id)!.state, "claimed", "a new death waits its 30 minutes");
 });
+
+test("F007: a claim made for a main still opening is held until its opening deadline", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.at() });
+	claimItem(w.dir, w.key, it.id, { by: "reserved-7", now: w.at(), opening: w.at() + 15 * MIN });
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, it.id)!.state, "claimed", "the new pi has not joined yet");
+	w.step(16 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, it.id)!.state, "open", "past the deadline with no main");
+});

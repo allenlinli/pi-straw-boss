@@ -21,7 +21,7 @@ type Json = Record<string, unknown>;
 export interface Evidence { command: string; sha?: string; result: "pass" | "fail"; at: string; ref?: string }
 /** A pi-todo-ledger task without `id`, `status`, `blockedBy`, `origin` and `moved`: every other field passes through as it is (§2). */
 export interface PoolTask { uid?: string; subject: string; description?: string; activeForm?: string; anchor?: string; points?: number; owner?: string; graph?: string; metadata?: Json; evidence?: Evidence[]; [key: string]: unknown }
-export interface Claim { n: number; by: string; at: number; /** The uid of the claim file's task. */ uid?: string; imported?: number; pid?: number; /** A script's lease end. */ lease?: number; /** When the server first saw the holder dead. */ deadSince?: number; /** When the import reminder went. */ reminded?: number }
+export interface Claim { n: number; by: string; at: number; /** The uid of the claim file's task. */ uid?: string; imported?: number; pid?: number; /** A script's lease end. */ lease?: number; /** When the server first saw the holder dead. */ deadSince?: number; /** When the import reminder went. */ reminded?: number; /** A main opened for the claim (`boss_open_main {pool}`): held until then while its pi starts (review F007). */ opening?: number }
 export type ItemState = "open" | "claimed" | "done" | "dropped";
 export interface Item {
 	v: 1; id: string; project: string; kind: "once" | "standing"; task: PoolTask;

@@ -63,6 +63,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		if (isScript(claim.by)) return { facts: { kind: "script", claim, pidAlive: pidAlive(claim.pid) } };
 		const head = lineageHead(d.stateDir, claim.by), live = d.live();
 		if (live.has(head)) return { facts: { kind: head === claim.by ? "live" : "handed", claim } };
+		if (claim.opening !== undefined && now < claim.opening) return { facts: { kind: "handed", claim } }; // its main is still opening (review F007)
 		const rec = readRecords(d.stateDir).find((r) => idOfFile(r.record.file) === head)?.record, out = closeoutOf(d.stateDir, head)?.record, file = rec?.file ?? out?.main.file;
 		const completed = latestCopy(file, it.id, claim.n)?.status === "completed";
 		if (out) return { facts: { kind: "closedout", claim, completed, closeout: { at: out.at, taken: Boolean(out.taken), expired: Boolean(out.expired) } }, ...(file ? { file } : {}) };

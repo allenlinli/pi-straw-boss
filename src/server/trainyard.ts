@@ -229,7 +229,7 @@ export function readYards(deps: YardDeps, join_: YardJoin): Yards | undefined {
 			}
 		});
 		const forming = yard.ok ? yard.yard.trains.filter((t) => t.status !== "opened").map((t): YardFormingRow => ({
-			code: t.code, app: t.app, status: t.status as YardFormingRow["status"], cars: t.cars.slice(0, MAX_VIEW_CARS).map((c) => carView(c, t.app)), ...(t.departs ? { departs: { maxCars: t.departs.maxCars, maxWaitMin: t.departs.maxWaitMin, oldest: t.departs.oldest } } : {}),
+			code: t.code, app: t.app, status: t.status as YardFormingRow["status"], cars: t.cars.slice(0, MAX_VIEW_CARS).map((c) => carView(c, t.app)), ...(t.departs ? { departs: { ...t.departs } } : {}),
 		})) : [];
 		const lives = lifeLookup(stateDir, project, budget, deps.book), seen = deps.seen ?? seenAt;
 		// The car rows are extra: a throw while they are joined leaves the yard as it was, with no rows (TY-F001's rule).

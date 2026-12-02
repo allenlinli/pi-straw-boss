@@ -245,7 +245,7 @@ export function factsOf(net: Net, x: FactsInput): Facts {
 			const f = at(home), name = `train "${word(t.code, 32)}" ("${word(y.project, 40)}")`, late = t.departs ? x.now - Date.parse(t.departs.oldest) - t.departs.maxWaitMin * 60_000 : 0;
 			if (home) moving.add(home);
 			if (t.status === "refused") (f.trains.push(`${name}: its departure was refused`), find(f, `forming:${y.project}:${t.code}:refused`, `${name}: its departure was refused`));
-			else if (late >= STUCK_MS) (f.trains.push(`${name}: forming, ${ageOf(late)} past its departure wait`), find(f, `forming:${y.project}:${t.code}:late`, `${name}: forming, past its departure wait`));
+			else if (late >= STUCK_MS && !(t.departs?.maxWaitMin === 0 && (y.forming.some(other => other !== t && other.app === t.app && other.status === "departing") || y.trains.some(other => other.app === t.app && other.state === "live" && other.steps.some(s => s.status === "in_progress" && ["assemble","review","full-check"].includes(s.kind)))))) (f.trains.push(`${name}: forming, ${ageOf(late)} past its departure wait`), find(f, `forming:${y.project}:${t.code}:late`, `${name}: forming, past its departure wait`));
 		}
 	}
 

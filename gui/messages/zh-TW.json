@@ -1140,6 +1140,7 @@
 	"yard_forming": "編組中",
 	"yard_departing": "出發中",
 	"yard_refused": "被拒絕",
+	"yard_risk_points": "{points}/{budget} 點",
 	"yard_depart_full": "滿 {maxCars} 節或 {maxWaitMin} 分（還 {left} 分）",
 	"yard_depart_due": "滿 {maxCars} 節或 {maxWaitMin} 分（時間到）",
 	"yard_car_alone": "{ticket}：單獨出車",

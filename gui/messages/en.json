@@ -1339,6 +1339,7 @@
 	"yard_forming": "Forming",
 	"yard_departing": "Departing",
 	"yard_refused": "Refused",
+	"yard_risk_points": "{points}/{budget} points",
 	"yard_depart_full": "Leaves at {maxCars} cars or {maxWaitMin} min ({left} min left)",
 	"yard_depart_due": "Leaves at {maxCars} cars or {maxWaitMin} min (time is up)",
 	"yard_car_alone": "{ticket}: leaves alone",

@@ -5,7 +5,7 @@ import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
-import { claimable, heldText, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerText, pickOffer, type PoolMain, WAITS_AFTER_MS, WAITS_EVERY_MS, waitsText } from "../pool/rule.ts";
+import { claimable, droppedText, heldText, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerText, pickOffer, type PoolMain, WAITS_AFTER_MS, WAITS_EVERY_MS, waitsText } from "../pool/rule.ts";
 import { claimFile, finishItem, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
@@ -112,6 +112,12 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			const offered = new Set<string>();
 			for (const { key } of readPools(d.stateDir)) {
 				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
+				// A dropped item's holder is told once, and the item keeps no claim after (review F015).
+				for (const it of readItems(d.stateDir, key)) if (it.state === "dropped" && it.claim) {
+					const head = lineageHead(d.stateDir, it.claim.by);
+					if (d.live().has(head)) await d.tell(head, droppedText(it, it.project)).catch(() => false);
+					updateItem(d.stateDir, key, it.id, undefined, (x) => (x.claim ? (({ claim: _c, ...rest }) => rest)(x) : undefined));
+				}
 				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).
 				for (const it of readItems(d.stateDir, key)) if (it.held && it.held.told === undefined) {
 					const near = facts.find((f) => f.role === "main" && covers(f.session, it)), poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, text = heldText(it, it.project);

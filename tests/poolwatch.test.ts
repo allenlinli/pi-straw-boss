@@ -8,6 +8,7 @@ import type { MainCap, MainFacts } from "../src/capacity.ts";
 import { closeoutPath } from "../src/closeout.ts";
 import { recordPath } from "../src/roles.ts";
 import { claimItem, finishItem, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
+import { staleText } from "../src/pool/rule.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
 
 // The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4): one offer to one idle main, not again within 30 minutes; none to a working pane; a 15-minute wait raises one `pool_waits` to the project's
@@ -176,4 +177,17 @@ test("F007: a claim made for a main still opening is held until its opening dead
 	w.step(16 * MIN);
 	await watch.tick(w.facts, w.caps);
 	assert.equal(readItem(w.dir, w.key, it.id)!.state, "open", "past the deadline with no main");
+});
+
+test("F015: the holder of a dropped item is told once, and the item keeps no claim after", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("h15", { paneStatus: "working" });
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.at() });
+	claimItem(w.dir, w.key, it.id, { by: "h15", now: w.at() });
+	updateItem(w.dir, w.key, it.id, undefined, (x) => ({ ...x, state: "dropped", history: [...x.history, { at: w.at(), what: "dropped", by: "boss" }] }));
+	await watch.tick(w.facts, w.caps);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(w.told.filter((t) => t.to === "h15" && t.text.includes(it.id)).length, 1);
+	assert.equal(readItem(w.dir, w.key, it.id)!.claim, undefined);
+	assert.doesNotMatch(staleText(readItem(w.dir, w.key, it.id)!), /claimed by/);
 });

@@ -41,6 +41,13 @@ const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Found by its fixed sentence around the sender's own session id, whatever the length of the title before it (pi's titles run past 200 characters: quiet-F014). */
 const handedBefore = (body: string, from: string) =>
 	new RegExp(`^\\s*Straw Boss: main [^\\n]*? \\(session ${escaped(from)}\\) handed over to its successor in tab \\S+ \\(session \\S+\\), which took the handoff\\. `).test(body);
+/** What the `tower-event` log line says of a queued message (docs/specs/2026-12-02-tower-direct.md §8): its `why` and the flags `slip`, `waits` and `boss`, read from the header and the slip's shape, never its text. */
+export function callFlags(text: string): Record<string, string> {
+	const f = fieldsOf(text);
+	if (f?.kind !== "call_tower") return {};
+	const body = bodyOf(text);
+	return { why: f.why ?? "none", ...(carriesSlip(body) ? { slip: "yes" } : {}), ...(f["waits-on"] ? { waits: f["waits-cancel"] === "yes" ? "cancel" : "yes" } : {}), ...(/^For the boss: /m.test(body) ? { boss: "yes" } : {}) };
+}
 export type Sort = { book: false } | { book: "milestone" | "heads-up"; wake: boolean } | { book: "reject"; why: string; /** The line to the sender, when it is no manifest's. */ line?: string };
 
 /** How the gate takes a message: `book: false` is queued as before; a milestone or heads-up is recorded, and `wake` says it answers the tower's request; `reject` is a manifest refused for a resend. */

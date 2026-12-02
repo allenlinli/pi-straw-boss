@@ -590,3 +590,14 @@ test("quiet-F014: an old handover notice is found by its sentence and the sender
 	assert.deepEqual(sortCall(`${head} ${text("main-1")}`, "main-1", none), { book: false });
 	assert.deepEqual(sortCall(`${head} ${text("main-9")}`, "main-1", none), { book: "milestone", wake: false });
 });
+
+test("a queued call's tower-event line names its why and flags slip, waits and boss, with no text", async () => {
+	await setup();
+	const a = main("main-1", "docs-main", "wA:p1");
+	tower().incoming(a, call(a, "b1", "need the db owner\nFor the boss: which db?", "blocked", true));
+	const lines = () => { try { return readFileSync(join(world.stateDir, "server.log"), "utf8").split("\n").filter((l) => l.includes(" tower-event ")); } catch { return []; } };
+	await until(() => lines().length === 1, "the tower-event line");
+	assert.match(lines()[0]!, /why=blocked/);
+	assert.match(lines()[0]!, /boss=yes/);
+	assert.doesNotMatch(lines()[0]!, /slip=yes|waits=yes|db owner/);
+});

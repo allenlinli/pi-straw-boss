@@ -12,6 +12,7 @@ import { trustDir } from "../trust/files.ts";
 import { HEAD_ORDER, HEAD_TOKEN } from "./head.ts";
 import { headIntake, relayOnlyFromHead } from "./headside.ts";
 import { pendingRouteEvent } from "./topicroute.ts";
+import { callFlags } from "./towergate.ts";
 import { forwardOpenedWait, raisedWait } from "./allywait.ts";
 import { workerPanes, workerReport } from "./workerwire.ts";
 import { addAnswer, ALLY_LEDGER, routeOf, spendRoute } from "./allyroute.ts";
@@ -71,7 +72,7 @@ export function createTowerIdentity(core: TowersCore) {
 						seen.add(from.id, message.id, message.content.text);
 						clearExpect(slot, l.record.workspace, from.id, now());
 						void markAnswered(l, from.id);
-						log.line("tower-event", { workspace: l.record.workspace, kind: "intercom", from: from.id, seq: written.seq });
+						log.line("tower-event", { workspace: l.record.workspace, kind: "intercom", ...callFlags(message.content.text), from: from.id, seq: written.seq });
 						core.hub.runs.poke(l.record.workspace);
 					};
 					// A milestone or heads-up is recorded in the logbook and may wake nothing (towergate.ts); everything else is queued.

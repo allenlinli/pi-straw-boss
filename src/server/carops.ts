@@ -10,14 +10,14 @@ import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
 import { CarNotices } from "./carnotices.ts";
 import { carStore } from "./carstore.ts";
 import { type Slot, towerId } from "./record.ts";
-import { trainyardSeam } from "./trainyard.ts";
+import { endedSlip, trainyardSeam } from "./trainyard.ts";
 import type { CarFact } from "../train/carfacts.ts";
 import type { Reply, Request } from "./socket.ts";
 
 // The server's side of the car book (carbook.ts) and the notice sender (carnotices.ts): the control-socket commands `cars-register`, `cars-check`, `cars-set`, `cars-read`, and the wiring of both to the broker, Herdr and a timer.
 // Kept out of main.ts, which carries a line budget.
 
-export interface Cars { book: CarBook; notices: CarNotices; /** The car rows of a session (docs/specs/2026-11-28-car-rows.md): the cars it coordinates or received, from the yards the page reads. */ rows?(session: string): CarFact[] }
+export interface Cars { book: CarBook; notices: CarNotices; /** The car rows of a session (docs/specs/2026-11-28-car-rows.md): the cars it coordinates or received, from the yards the page reads. */ rows?(session: string): CarFact[]; ended?(session: string, slip: unknown): boolean | null }
 
 /** How long one reading of the yards answers every session's `cars-rows` (each session asks every 15 s). */
 const ROWS_FRESH_MS = 5_000;
@@ -56,6 +56,7 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 		// A read for display only: it grants nothing, and says what the page already shows anyone with the GUI, so it takes the session's id without its secret.
 		case "cars-rows":
 			if (typeof request.session !== "string" || !/^[\w.:-]{1,128}$/.test(request.session)) return Promise.resolve({ ok: false, error: "sb: cars-rows needs a session id" });
+			if (request.slip !== undefined) return Promise.resolve({ ok: true, ended: cars.ended?.(request.session, request.slip) ?? null });
 			return Promise.resolve({ ok: true, cars: cars.rows?.(request.session) ?? [] });
 		// With no project, the read is the session's own resend list of the slips the server held before its restart (todo #189), and nothing else.
 		case "cars-read":
@@ -135,5 +136,5 @@ export function startCars(o: StartCars): Cars {
 		if (!read || now - read.at > ROWS_FRESH_MS || now < read.at) read = { at: now, cars: (yards.yards({ trains: [], mains: new Set(), integrators: new Set() })?.projects ?? []).flatMap((p) => p.cars ?? []) };
 		return read.cars.filter((c) => c.coordinator === session || c.integrator === session);
 	};
-	return { book, notices, rows };
+	return { book, notices, rows, ended: (session, slip) => endedSlip(o.slot.stateDir, book, session, slip) };
 }

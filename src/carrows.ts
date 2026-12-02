@@ -76,6 +76,9 @@ export function registerCarRows(d: CarRowsDeps) {
 			if (s.reminded !== undefined || now - s.at < REMIND_MS) continue;
 			// A busy pi queues follow-ups. Keep the slip here instead: a later poll may see its receipt before pi can read the reminder.
 			if (!ctx?.isIdle()) break;
+			const check = await d.call({ cmd: "cars-rows", session: d.me(), slip: { app: s.app, head: s.head } }).catch(() => undefined);
+			if (check?.ended === true) { held.set(d.me(), sent().filter((x) => x !== s)); continue; }
+			if (check?.ended !== false || !ctx?.isIdle() || !sent().includes(s)) continue;
 			s.reminded = now;
 			d.pi.sendMessage({ customType: UNRECEIVED, content: unreceivedText(s), display: true, details: { app: s.app, head: s.head, tickets: s.tickets } }, { triggerTurn: true, deliverAs: "followUp" });
 		}

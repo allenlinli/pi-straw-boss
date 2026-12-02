@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { checkEntry, clean, cleanText, DEAD_MS, ENDED_MS, joinLocal, purge, readEntries, removeEntry, writeEntry } from "../src/board.ts";
 import { setBoard } from "../src/boardset.ts";
 import { writeLine } from "./lines.ts";
+import { lineEntries } from "../src/boardline.ts";
 import { type Agent, until, World } from "./fakes.ts";
 
 // The work board's local half (docs/specs/2026-10-25-straw-link.md, Work board): the entry rules, the files, expiry, `board_set`, and `board_read`.
@@ -131,46 +132,21 @@ async function town() {
 	return { tower, main, member, kid };
 }
 
-test("board_set is the main's: a member, a tower, and a subagent cannot write, and the file is the main's own session id", async () => {
-	const { tower, main, member, kid } = await town();
-	assert.ok(!tower.tools.has("board_set") && !kid.tools.has("board_set") && !kid.tools.has("board_read"), "a tower and a subagent have no board_set");
-	// 0.81.3 (box-mac-waits §14): board_read is a net tool, so a main reads the board (a link_wait wake sends it to section waits); a member has the tool and gets section towers alone (0.83.0: boss_status folded in).
-	assert.ok(member.tools.has("board_set") && main.tools.has("board_set") && main.tools.has("board_read") && member.tools.has("board_read"), "mains and members have board_set and board_read");
-	assert.deepEqual(Object.keys((await member.tool("board_read", {})).details as object), ["towers"]);
-	await assert.rejects(member.tool("board_set", { now: "I help" }), /Only the main agent of a tab writes/);
-	await assert.rejects(main.tool("board_set", { now: "x".repeat(121) }), /at most 120/);
-	const answer = textOf(await main.tool("board_set", { now: "MP-1 export: CSV writer", items: [{ t: "schema", done: true }, { t: "writer", done: false }] }));
-	assert.match(answer, /It goes to: local towers\./);
-	assert.deepEqual(readdirSync(boardDir()), ["a1.json"]);
-	assert.deepEqual(JSON.parse(readFileSync(join(boardDir(), "a1.json"), "utf8")).items, [{ t: "schema", done: true }, { t: "writer", done: false }]);
-	await main.tool("board_set", { now: "replaced" });
-	assert.deepEqual(readEntries(boardDir()).map((e) => [e.now, e.items.length]), [["replaced", 0]], "board_set replaces the whole entry");
-});
-
-test("a main's session_shutdown deletes its entry on quit, new, resume, and fork, and keeps it on reload", async () => {
+test("a main's session_shutdown deletes its line (its capacity file) on quit, new, resume, and fork, and keeps it on reload", async () => {
 	for (const reason of ["quit", "new", "resume", "fork", "reload"]) {
 		const w = new World();
 		world = w;
 		const main = w.agent({ id: "a1", name: "api-main", pane: "wA:p1", tab: "wA:t1" });
 		await main.start();
 		await main.promote();
-		await main.tool("board_set", { now: "work" });
-		assert.equal(readEntries(join(w.stateDir, "board")).length, 1);
+		main.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "work", status: "pending" }], nextId: 2 } });
+		await main.fire("turn_end");
+		assert.equal(lineEntries(join(w.stateDir, "board")).length, 1);
 		await main.stop(reason);
-		assert.equal(readEntries(join(w.stateDir, "board")).length, reason === "reload" ? 1 : 0, reason);
+		assert.equal(lineEntries(join(w.stateDir, "board")).length, reason === "reload" ? 1 : 0, reason);
 		await w.stopAll();
 	}
 	world = new World();
-});
-
-test("board_set is refused for a main that /boss in a member of its tab replaced", async () => {
-	const { main, member } = await town();
-	await main.tool("board_set", { now: "mine" });
-	await member.command("");
-	let refused = "";
-	await until(async () => !refused && (await main.tool("board_set", { now: "still mine?" }).then(() => undefined, (error: Error) => (refused = error.message))), "the old main to learn it was replaced");
-	assert.match(refused, /Only the main agent of a tab writes/);
-	assert.deepEqual(readEntries(boardDir()).map((e) => e.now), ["mine"], "the replaced main's entry stays as it was");
 });
 
 /** A tower reading the board: the local rows join each main's name, tab, workspace, and state from the net. */

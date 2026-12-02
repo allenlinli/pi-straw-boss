@@ -306,7 +306,8 @@ test("boss_wrap asks the boss in the pane: no closes nothing and holds the nudge
 	const tower = world.tower("tower-wA", "wA:t9", "wA:p9");
 	await tower.start();
 	const r = await mainRig();
-	await r.a.tool("board_set", { now: "shipping MP-1" });
+	r.a.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "shipping MP-1", status: "completed" }], nextId: 2 } });
+	await r.a.fire("turn_end");
 	const entry = join(world.stateDir, "board", "main-1.json");
 	assert.ok(existsSync(entry));
 	const first = r.a.tool("boss_wrap", { summary: "Shipped MP-1:\n the fix and its test." });

@@ -98,7 +98,7 @@ test("a computer without a team has no remote key in board_read; a main reads th
 	const main = c.world.agent({ id: "m", name: "m", pane: "wA:p1", tab: "wA:t1", deps: c.deps });
 	await main.start();
 	await main.promote();
-	assert.ok(main.tools.has("board_read") && main.tools.has("board_set"));
+	assert.ok(main.tools.has("board_read") && main.tools.has("boss_snooze") && !main.tools.has("board_set"));
 	assert.ok(Array.isArray((await read(main, { scope: "local" })).local));
 	const member = c.world.agent({ id: "mem", name: "mem", pane: "wA:p2", tab: "wA:t1", deps: c.deps });
 	await member.start();

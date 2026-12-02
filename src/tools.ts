@@ -1,12 +1,10 @@
 import { lstatSync } from "node:fs";
-import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { Type, type Static, type TSchema } from "typebox";
 import { readBoard } from "./boardread.ts";
 import type { BoardFill } from "./boardfill.ts";
 import type { CapFill } from "./capfill.ts";
 import type { BossPair } from "./bosspair.ts";
-import { NOT_MAIN, setBoard, whereTo } from "./boardset.ts";
 import type { Digest } from "./digest.ts";
 import { COORDINATOR_DUTIES, isCoordinatorDuty } from "./duty.ts";
 import { INTEG_NAME, type MainDuty } from "./mainduty.ts";
@@ -30,7 +28,7 @@ import { clearHeir, endCarry, writeCarry, writeHeir } from "./carry.ts";
 import { ticketHandoff } from "./teamwork.ts";
 import { todosOf } from "./items.ts";
 import { integrationOff } from "./trainswitch.ts";
-import { isRoleLabel, ownsBoard, trainLabel } from "./trainrole.ts";
+import { isRoleLabel, trainLabel } from "./trainrole.ts";
 import { trustDir } from "./trust/files.ts";
 import { slotOf } from "./server/record.ts";
 import { noteLedger } from "./server/ledger.ts";
@@ -66,7 +64,7 @@ export const towerSendParameters = () => Type.Object({
 	forward: Type.Optional(Type.String({ description: FORWARD_DESCRIPTION })),
 });
 /** Every tool sb registers, all of them after the child return (index.ts): a role that lists one fails `/boss roles-check` (rolescheck.ts). tests/roles-check.test.ts pins it to the recorded registry. */
-export const PARENT_ONLY: readonly string[] = ["board_read", "board_set", "boss_auto", "boss_broadcast", "boss_close_main", "boss_close_wrapped", "boss_duty", "boss_fork", "boss_handover", "boss_open_main", "boss_pair", "boss_promote", "boss_rename", "boss_revive_main", "boss_rotate", "boss_server", "boss_topic", "boss_wait_ask", "boss_watch", "boss_wrap", "call_peer", "call_tower", "ledger_sweep", "link_request", "pool", "sb_doctor", "sb_ward", "tower_done", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "train_car"];
+export const PARENT_ONLY: readonly string[] = ["board_read", "boss_auto", "boss_broadcast", "boss_close_main", "boss_close_wrapped", "boss_duty", "boss_fork", "boss_handover", "boss_open_main", "boss_pair", "boss_promote", "boss_rename", "boss_revive_main", "boss_rotate", "boss_server", "boss_snooze", "boss_topic", "boss_wait_ask", "boss_watch", "boss_wrap", "call_peer", "call_tower", "ledger_sweep", "link_request", "pool", "sb_doctor", "sb_ward", "tower_done", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "train_car"];
 /** `boss_revive_main` (docs/specs/2026-11-23-tower-revive.md §4): its description and parameters, the same for a tower session and a tower run (runmode.ts proxies the latter to the server). */
 export const REVIVE_DESCRIPTION = "List the mains and trains of this workspace that have a role record, with their state (live, dead, quit, restoring, stale, invalid), or revive a dead one: the same pi session comes back in a new tab as the same Straw Boss identity (its role, kind, name, board row, todos, and the waits it held), and it picks up its own subagents. Call it when a main_died notice names one and its work is not done, or when a request names a main that died. Revive a quit one only when a request names it. Refused, with the reason, for members, towers, mains opened for a teammate's device, a session a live pane runs, a second try of one death, and a session that died twice in a day after a revive.";
 export const reviveParameters = () => Type.Object({
@@ -82,7 +80,7 @@ export const closeParameters = () => Type.Object({
 	pane: Type.Optional(Type.String({ description: "A dead agent pane's Herdr id (as the list shows it, e.g. w1:p3)." })),
 });
 /** The tools the agent calls: what a joined session has (status, call_tower, broadcast, rename, promote), and the tower's boss_open_main. */
-export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, link, server, retryTower, towerCall, boardFill, capFill, pair, waitAsk, bossAsk, topics, forks }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { mainDuty: MainDuty; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; boardFill: BoardFill; /** The stale reminder's snoozes (capfill.ts). */ capFill: Pick<CapFill, "snooze">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4]; /** A promotion's topic proposal, and the topic a successor inherits (topicmain.ts). */ topics?: Pick<Topics, "propose" | "inherit">; /** The forks a successor takes over (forkmain.ts). */ forks?: { inherit(to: string, ctx?: unknown): Promise<string> } }) {
+export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, link, server, retryTower, towerCall, boardFill, capFill, pair, waitAsk, bossAsk, topics, forks }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { mainDuty: MainDuty; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; boardFill: BoardFill; /** The stale reminder's snoozes, and the board line a rename moves (capfill.ts). */ capFill: Pick<CapFill, "snooze" | "refresh">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4]; /** A promotion's topic proposal, and the topic a successor inherits (topicmain.ts). */ topics?: Pick<Topics, "propose" | "inherit">; /** The forks a successor takes over (forkmain.ts). */ forks?: { inherit(to: string, ctx?: unknown): Promise<string> } }) {
 	const tool = <P extends TSchema>(name: string, description: string, parameters: P, body: (params: Static<P>, signal?: AbortSignal, ctx?: ToolCtx, id?: string) => Promise<{ text: string; details?: unknown }>) =>
 		pi.registerTool({
 			name, label: name, description, parameters,
@@ -172,35 +170,10 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				},
 			});
 			if (!s.isTower) waitAsk?.();
-			// The work board fills itself from the main's todo list and name (boardfill.ts); board_set overrides it, whole, until the todos move, and `auto` hands it back. Nothing here names another session's file.
-			if (!s.isTower) tool("board_set", "Main only. now/items override until todos change; auto follows todos/name. Clear done/shelved work; snooze delays stale reminders. Towers and allies see it: no secrets, credentials, customer data, or paths outside the project. Not a done report; send that to whoever asked.",
-				Type.Object({
-					now: Type.Optional(Type.String({ description: "1 line, 1–120 chars." })),
-					items: Type.Optional(Type.Array(Type.Object({ t: Type.String({ description: "1–80 chars." }), done: Type.Boolean(), ticket: Type.Optional(Type.String({ description: "Bound ticket id." })) }), { description: "Replaces list; max 8." })),
-					auto: Type.Optional(Type.Boolean()),
-					clear: Type.Optional(Type.Boolean()),
-					snooze: Type.Optional(Type.Object({ why: Type.String(), for: Type.Optional(Type.String()), watch: Type.Optional(Type.String()), todo: Type.Optional(Type.Number()) })),
-				}),
-				async ({ now, items, auto, clear, snooze }) => {
-					if (snooze !== undefined) return now !== undefined || items !== undefined || auto || clear ? Promise.reject(new Error("snooze takes no now, items, auto, or clear")) : capFill.snooze(snooze, cfg.ask ?? server?.ask); // the stale reminder's snooze (capfill.ts)
-					const cwd = (await cfg.world().catch(() => undefined))?.panes.find((p) => p.pane_id === s.at?.paneId)?.cwd ?? process.cwd();
-					const home = cfg.link?.home ?? homedir(), agentDir = cfg.env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent");
-					if (clear) {
-						if (now !== undefined || items !== undefined || auto) throw new Error("clear: true takes no now, items, or auto");
-						if (!ownsBoard(role())) throw new Error(NOT_MAIN);
-						boardFill.clear();
-						return { text: "Board entry cleared. Auto-fill leaves it off until your todo list or your name changes; the towers (and allies' towers) no longer see a line from you.", details: { clear: true } };
-					}
-					if (auto) {
-						if (now !== undefined || items !== undefined) throw new Error("auto: true takes no now or items; the board follows your todo list and your name");
-						if (!ownsBoard(role())) throw new Error(NOT_MAIN);
-						const derived = boardFill.handBack(), where = whereTo({ stateDir: guiDir, cwd, home, agentDir });
-						return { text: derived ? `Board handed back to auto-fill (${derived.text.items.length} item${derived.text.items.length === 1 ? "" : "s"}). It goes to: ${where}; allies get its name and done count only.` : "Board handed back to auto-fill. There is nothing to show yet (no todo list); it fills when you have one.", details: { auto: true, now: derived?.text.now ?? null, items: derived?.text.items.length ?? 0, sharedWith: where } };
-					}
-					if (now === undefined) throw new Error("now is required unless auto or clear is true");
-					s.boardId = me();
-					return setBoard({ dir: join(guiDir, "board"), stateDir: guiDir, session: me(), isMain: ownsBoard(role()), now: cfg.now(), cwd, input: { now, items }, home, agentDir, autoFill: true });
-				});
+			// The stale reminder's snooze (docs/specs/2026-11-28-stale-snooze.md); `board_set { snooze }` until the board line went (docs/specs/2026-12-02-todo-pool.md §8, B2). A main's line is its todo list's (capfill.ts).
+			if (!s.isTower) tool("boss_snooze", "Main only. Snooze your stale reminder: why, plus for (30m, 2h) or watch (your boss_watch key, until its next change); todo snoozes one todo.",
+				Type.Object({ why: Type.String(), for: Type.Optional(Type.String()), watch: Type.Optional(Type.String()), todo: Type.Optional(Type.Number()) }),
+				(input) => capFill.snooze(input, cfg.ask ?? server?.ask));
 			// A main names its own tab: pi-auto-tab-name leaves a tab alone once anyone else labelled it.
 			if (!s.isTower) tool("boss_rename", "Name this session for your current work (max 40 chars; 16 fit the tab label).",
 				Type.Object({ name: Type.String() }),
@@ -216,7 +189,8 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					pi.setSessionName(phrase);
 					// pi's `session_info_changed` may reach sb's handler inside the call above (load order), which migrates first: the reply tells either way.
 					const migrated = role() !== "main" ? undefined : before === undefined && s.duty === "integrator" ? "name" : mainDuty.migrate(phrase);
-					boardFill.refresh(); // the board's line starts with the name
+					boardFill.refresh();
+					capFill.refresh(); // the board's line starts with the name
 					const label = tabLabel(phrase);
 					const failed = role() !== "main" ? undefined : await cfg.run(["tab", "rename", s.at.tabId, label]).then(() => "", (err: unknown) => String(err)); // "" when relabelled
 					const tab = failed === undefined ? "" : failed ? ` The tab kept its label: ${failed}` : ` The tab is now labelled "${label}".`;

@@ -57,7 +57,8 @@ test("the successor's own send to the old main is its takeover: the idle old mai
 	await successor.fire("tool_result", { toolName: "intercom", toolCallId: "c", input: { action: "ask", to: "main-1", message: "where is the train record?" }, content: [], isError: false });
 	await world.quiet();
 	assert.equal(took(m), false, "a send to another session, one that failed, or an ask (a question before the takeover; RV6-F004) is no takeover");
-	await m.tool("board_set", { now: "minding the box", items: [{ t: "watch", done: false }] });
+	m.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "minding the box", status: "in_progress" }], nextId: 2 } });
+	await m.fire("turn_end");
 	assert.equal(readEntries(join(world.stateDir, "board")).some((e) => e.session === "main-1"), true);
 	const { readHolds, setHold } = await import("../src/link/holds.ts"), linkDir = join(world.stateDir, "link");
 	setHold(linkDir, Date.now(), { team: "0f".repeat(16), device: "a".repeat(26), session: "main-1", since: 5 });

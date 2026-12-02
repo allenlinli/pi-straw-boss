@@ -9,6 +9,7 @@ import { deriveBoard, scrubBoard } from "../src/boardauto.ts";
 import type { Todo } from "../src/items.ts";
 import { gatherMains } from "../src/server/towerbrief.ts";
 import { writeLine } from "./lines.ts";
+import { lineEntries } from "../src/boardline.ts";
 import { panes } from "../src/herdr.ts";
 import { type Agent, until, World } from "./fakes.ts";
 
@@ -193,7 +194,8 @@ let clock = 1_800_000_000_000;
 const now = () => (clock += 1000);
 const state = (list: Todo[]) => ({ tasks: list, nextId: list.length + 1 });
 const setTodos = (agent: Agent, list: Todo[]) => agent.entries.push({ customType: "rpiv-todo-state", data: state(list) });
-const entryOf = (id: string) => readEntries(boardDir()).find((e) => e.session === id);
+/** A main's line, from its capacity file (todo pool B1) as every reader takes it, at the test's clock. */
+const entryOf = (id: string) => lineEntries(boardDir(), clock).find((e) => e.session === id);
 const textOf = (r: { content: { type: string; text?: string }[] }) => r.content.map((c) => c.text).join("");
 
 async function main(name = "api-main", id = "a1", n = 1) {
@@ -245,7 +247,7 @@ test("pi's default name (the session id) makes no prefix, and no name with no li
 	assert.equal(entryOf("b1")!.now, "Writing the CSV writer");
 });
 
-test("a stale auto entry goes when the todo list empties, named or not; a board_set entry stays", async () => {
+test("a stale auto entry goes when the todo list empties, named or not", async () => {
 	const b = await main("b1", "b1");
 	setTodos(b, LIST);
 	await b.fire("turn_end");
@@ -259,101 +261,6 @@ test("a stale auto entry goes when the todo list empties, named or not; a board_
 	setTodos(c, []);
 	await c.fire("turn_end");
 	assert.equal(entryOf("c1"), undefined, "a name no longer keeps a name-only line");
-	const d = await main("b3", "b3", 3);
-	setTodos(d, LIST);
-	await d.fire("turn_end");
-	await d.tool("board_set", { now: "manual" });
-	setTodos(d, []);
-	await d.fire("turn_end");
-	assert.equal(entryOf("b3")!.now, "manual", "a board_set entry is not an auto line");
-});
-
-test("board_set overrides until the todo list or the name moves, and auto: true hands the board back at once", async () => {
-	const a = await main();
-	setTodos(a, LIST);
-	await a.fire("turn_end");
-	const answer = textOf(await a.tool("board_set", { now: "manual line", items: [{ t: "mine", done: false }] }));
-	assert.match(answer, /It stands until your todo list or your name changes/);
-	assert.deepEqual([entryOf("a1")!.src, entryOf("a1")!.now], ["set", "manual line"]);
-	await a.fire("turn_end");
-	await a.fire("tool_execution_end", { toolCallId: "c", toolName: "bash" });
-	assert.equal(entryOf("a1")!.now, "manual line", "the same todo list: the override stands");
-	setTodos(a, [todo(1, "Write schema", "completed"), todo(2, "Write the CSV writer", "completed"), todo(3, "Ship", "in_progress")]);
-	await a.fire("turn_end");
-	assert.deepEqual([entryOf("a1")!.src, entryOf("a1")!.now], ["todo", "api-main: Ship"], "a move in the list ends it");
-	await a.tool("board_set", { now: "manual again" });
-	await a.tool("boss_rename", { name: "renamed" });
-	assert.deepEqual([entryOf("a1")!.src, entryOf("a1")!.now], ["todo", "renamed: Ship"], "so does a new name");
-	await a.tool("board_set", { now: "manual three" });
-	const back = textOf(await a.tool("board_set", { auto: true }));
-	assert.match(back, /handed back to auto-fill \(3 items\)\. It goes to: local towers; allies get its name and done count only/);
-	assert.deepEqual([entryOf("a1")!.src, entryOf("a1")!.now, entryOf("a1")!.count], ["todo", "renamed: Ship", { done: 2, total: 3 }]);
-});
-
-test("board_set auto: true takes no text, board_set without auto needs one, and a session with nothing to show loses its entry", async () => {
-	const a = await main();
-	await assert.rejects(a.tool("board_set", { auto: true, now: "x" }), /takes no now or items/);
-	await assert.rejects(a.tool("board_set", {}), /now is required unless auto or clear is true/);
-	await a.tool("board_set", { now: "manual" });
-	assert.ok(entryOf("a1"));
-	const a2 = world.agent({ id: "n2", name: "n2", pane: "wA:p2", tab: "wA:t2", deps: { now } });
-	await a2.start();
-	await a2.promote();
-	await a2.tool("board_set", { now: "manual" });
-	assert.match(textOf(await a2.tool("board_set", { auto: true })), /nothing to show yet/);
-	assert.equal(entryOf("n2"), undefined);
-});
-
-test("board_set clear: true deletes the entry, takes no text, and auto-fill leaves it off until the todo list or the name moves", async () => {
-	const a = await main();
-	setTodos(a, LIST);
-	await a.fire("turn_end");
-	assert.ok(entryOf("a1"));
-	await assert.rejects(a.tool("board_set", { clear: true, now: "x" }), /clear: true takes no now, items, or auto/);
-	await assert.rejects(a.tool("board_set", { clear: true, auto: true }), /clear: true takes no now, items, or auto/);
-	assert.ok(entryOf("a1"), "a refused call changes nothing");
-	assert.match(textOf(await a.tool("board_set", { clear: true })), /Board entry cleared/);
-	assert.equal(entryOf("a1"), undefined);
-	await a.fire("turn_end");
-	await a.fire("tool_execution_end", { toolCallId: "c", toolName: "bash" });
-	assert.equal(entryOf("a1"), undefined, "the same list and name: auto-fill does not write it back");
-	await a.tool("board_set", { now: "manual" });
-	await a.tool("board_set", { clear: true });
-	assert.equal(entryOf("a1"), undefined, "a board_set entry clears too");
-	setTodos(a, [todo(1, "Write schema", "completed"), todo(2, "Write the CSV writer", "completed"), todo(3, "Ship", "in_progress")]);
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1")!.now, "api-main: Ship", "a move in the list writes it again");
-	await a.tool("board_set", { clear: true });
-	await a.tool("boss_rename", { name: "renamed" });
-	assert.equal(entryOf("a1")!.now, "renamed: Ship", "so does a new name");
-	const member = world.agent({ id: "m1", name: "helper", pane: "wA:p2", tab: "wA:t1", deps: { now } });
-	await member.start();
-	await assert.rejects(member.tool("board_set", { clear: true }), /Only the main agent of a tab writes/);
-});
-
-test("the server's Clear (removeEntry from outside the session) does not bring the line back at once: auto-fill compares with what it last wrote, not with the file, and writes again only when the todo list or the name moves", async () => {
-	const a = await main();
-	setTodos(a, LIST);
-	await a.fire("turn_end");
-	assert.ok(entryOf("a1"));
-	removeEntry(boardDir(), "a1"); // what board/clear does (server/boardpanel.ts)
-	await a.fire("turn_end");
-	await a.fire("tool_execution_end", { toolCallId: "c", toolName: "bash" });
-	await a.fire("session_tree");
-	await a.fire("session_compact");
-	assert.equal(entryOf("a1"), undefined, "the same list and name: the cleared line is not written back");
-	setTodos(a, [todo(1, "Write schema", "completed"), todo(2, "Write the CSV writer", "completed"), todo(3, "Ship", "in_progress")]);
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1")!.now, "api-main: Ship", "a move in the list writes it");
-	removeEntry(boardDir(), "a1");
-	await a.tool("boss_rename", { name: "renamed" });
-	assert.equal(entryOf("a1")!.now, "renamed: Ship", "so does a new name");
-	// A board_set line is cleared the same way and stays cleared until the list or the name moves.
-	await a.tool("board_set", { now: "manual" });
-	removeEntry(boardDir(), "a1");
-	await a.fire("turn_end");
-	await a.fire("tool_execution_end", { toolCallId: "c", toolName: "bash" });
-	assert.equal(entryOf("a1"), undefined);
 });
 
 test("a finished todo list is written once as done (n/n) and goes 30 minutes later, without a second write", async () => {
@@ -364,10 +271,10 @@ test("a finished todo list is written once as done (n/n) and goes 30 minutes lat
 	assert.deepEqual([e.src, e.now, e.count], ["todo", "api-main: done (2/2)", { done: 2, total: 2 }]);
 	await a.fire("turn_end");
 	assert.equal(entryOf("a1")!.updated, e.updated, "written once");
-	clock += ENDED_MS - 5000;
+	clock += ENDED_MS - 60_000;
 	await a.fire("turn_end");
 	assert.ok(entryOf("a1"), "still there before 30 minutes");
-	clock += 10_000;
+	clock += 120_000;
 	await a.fire("turn_end");
 	assert.equal(entryOf("a1"), undefined, "gone after 30 minutes");
 	await a.fire("turn_end");
@@ -435,61 +342,23 @@ test("board_read marks a stale entry of an idle live main, and a tower's brief s
 	assert.equal(h.rows.find((r) => r.main?.name === "api-main")!.main!.stale, undefined);
 });
 
-test("a member and a demoted main write nothing, and a member's board_set auto is refused", async () => {
+test("a member and a demoted main write nothing", async () => {
 	const a = await main();
 	const member = world.agent({ id: "m1", name: "helper", pane: "wA:p2", tab: "wA:t1", deps: { now } });
 	await member.start();
 	setTodos(member, LIST);
 	await member.fire("turn_end");
-	await assert.rejects(member.tool("board_set", { auto: true }), /Only the main agent of a tab writes/);
 	assert.equal(entryOf("m1"), undefined);
 	setTodos(a, LIST);
 	await a.fire("turn_end");
 	const before = entryOf("a1")!;
 	await member.command("");
 	let demoted = false;
-	for (let i = 0; i < 100 && !demoted; i++) demoted = await a.tool("board_set", { now: "x" }).then(() => false, () => true) || (await new Promise((r) => setTimeout(r, 20)), false);
+	for (let i = 0; i < 100 && !demoted; i++) demoted = a.tokens.sb_role !== "main" || (await new Promise((r) => setTimeout(r, 20)), false);
 	assert.ok(demoted, "the old main learns it was replaced");
 	setTodos(a, [todo(1, "Elsewhere", "in_progress")]);
 	await a.fire("turn_end");
 	assert.deepEqual(entryOf("a1"), before, "a demoted main writes nothing");
-});
-
-test("a board_set entry that outlived a reload stands until the todo list moves; a tower has no board", async () => {
-	mkdirSync(boardDir(), { recursive: true });
-	writeEntry(boardDir(), "a1", { now: "set before the reload", items: [] }, 5);
-	const a = await main();
-	setTodos(a, LIST);
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1")!.now, "set before the reload", "the first reading only records the list");
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1")!.now, "set before the reload");
-	setTodos(a, [todo(1, "Other", "in_progress")]);
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1")!.now, "api-main: Other");
-	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
-	await tower.start();
-	setTodos(tower, LIST);
-	await tower.fire("turn_end");
-	assert.equal(entryOf("tower-wA"), undefined);
-});
-
-test("a board_set entry that outlived a reload is deleted when the reloaded session quits, even if it wrote nothing itself", async () => {
-	mkdirSync(boardDir(), { recursive: true });
-	writeEntry(boardDir(), "a1", { now: "left by the old instance", items: [] }, 5);
-	const a = await main();
-	await a.fire("turn_end");
-	assert.ok(entryOf("a1"), "the first reading keeps it");
-	await a.stop("quit");
-	assert.equal(entryOf("a1"), undefined, "quit deletes it");
-});
-
-test("a stale auto line left by a reload with no todo list is removed at the first reading", async () => {
-	mkdirSync(boardDir(), { recursive: true });
-	writeEntry(boardDir(), "a1", { now: "api-main", items: [] }, 5, { src: "todo", who: "api-main" });
-	const a = await main();
-	await a.fire("turn_end");
-	assert.equal(entryOf("a1"), undefined);
 });
 
 test("the entry holds nothing scrubbed away: a path outside the project, a URL with credentials, a token, an email", async () => {
@@ -497,7 +366,7 @@ test("the entry holds nothing scrubbed away: a path outside the project, a URL w
 	a.cwd = "/work/app";
 	setTodos(a, [todo(1, "Fix /Users/me/customer-x/data.csv https://u:p@host.example.com/x sk-ant-api03-abcdefghijklmnop", "in_progress", "Fixing /work/app/src/a.ts for me@corp.example"), todo(2, "Read ghp_0123456789abcdefghijklmnopqrstuv", "pending")]);
 	await a.fire("turn_end");
-	const file = readFileSync(join(boardDir(), "a1.json"), "utf8");
+	const file = JSON.stringify(entryOf("a1")); // the line; the capacity file's own todo list is the stale reminder's, this computer's only
 	for (const secret of ["/Users/me", "customer-x", "u:p@", "sk-ant", "ghp_", "me@corp"]) assert.ok(!file.includes(secret), secret);
 	assert.equal(entryOf("a1")!.now, "api-main: Fixing src/a.ts for …");
 });
@@ -510,7 +379,7 @@ test("the entry goes with the session on quit and stays on reload", async () => 
 		await a.fire("turn_end");
 		assert.ok(entryOf("a1"));
 		await a.stop(reason);
-		assert.equal(readdirSync(boardDir()).length, reason === "quit" ? 0 : 1, reason);
+		assert.equal(lineEntries(boardDir(), clock).length, reason === "quit" ? 0 : 1, reason);
 	}
 });
 

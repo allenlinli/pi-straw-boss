@@ -26,7 +26,7 @@ test("main.md points to coordinating; the capacity notice and idle nudge tell th
 	gone("report idle", "A capacity notice on your work", "sb's: board it");
 	// A main need not wait for its idle nudge or a capacity notice to dispatch.
 	assert.ok(raw.includes("Dispatch: run `coordinating`"));
-	assert.ok(MAIN_CAP_HINT.includes("claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) on your board with board_set, and reply to whoever asked"), "RV-F003");
+	assert.ok(MAIN_CAP_HINT.includes("claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) in your todos, and reply to whoever asked"), "RV-F003");
 	assert.ok(NUDGE_TEXT.includes("dispatch your ready todos now; none ready, take your next eligible work"));
 });
 
@@ -42,7 +42,7 @@ test("pairing, kind, board, and call_tower: the tool descriptions carry the deta
 	await a.promote();
 	assert.match(a.tools.get("boss_duty")!.description, /standing watches one system or machine indefinitely, not finishing tasks/);
 	assert.ok(STANDING_HINT.includes("`boss_duty standing`"), "the hint at the first boss_watch");
-	assert.match(a.tools.get("board_set")!.description, /until todos change.*no secrets, credentials, customer data, or paths outside the project\. Not a done report; send that to whoever asked\./);
+	assert.ok(!a.tools.has("board_set") && a.tools.has("boss_snooze"), "the line is the todo list's; the snooze has its own tool (todo pool B2)");
 });
 
 test("waits: call_tower's blocked result names the wait_card answer and boss_wait_ask, the wait_card message says to act, wait_returned says how to ask again", () => {

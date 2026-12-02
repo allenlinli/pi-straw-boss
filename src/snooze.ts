@@ -1,4 +1,4 @@
-// A snooze of the stale reminder (docs/specs/2026-11-28-stale-snooze.md): a main says, with `board_set { snooze }`, that its reminder waits for a time or for the next change of one of its `boss_watch`
+// A snooze of the stale reminder (docs/specs/2026-11-28-stale-snooze.md): a main says, with `boss_snooze`, that its reminder waits for a time or for the next change of one of its `boss_watch`
 // watches, for the whole main or for one todo. Its own session keeps the snoozes in its capacity file (capfill.ts); the sb server's capacity watch reads them there and judges each against the watches it holds.
 
 const MIN = 60_000;
@@ -17,7 +17,7 @@ export function lengthMs(text: string): number | undefined {
 	return m ? Math.round(Number(m[1]) * { ms: 1, s: 1000, m: MIN, h: 60 * MIN }[(m[2] ?? "ms") as "ms"]) : undefined;
 }
 
-/** `board_set`'s `snooze`, checked: `why`, then `for`, `watch` (one of `watches`, the keys of the main's own watches), and `todo` (one of `open`). Throws with what to fix. */
+/** `boss_snooze`'s input, checked: `why`, then `for`, `watch` (one of `watches`, the keys of the main's own watches), and `todo` (one of `open`). Throws with what to fix. */
 export function snoozeOf(input: unknown, o: { now: number; watches: readonly string[]; open: readonly number[] }): Snooze {
 	if (typeof input !== "object" || input === null || Array.isArray(input)) throw new Error("snooze takes { why, for?, watch?, todo? }");
 	const i = input as Record<string, unknown>, why = fold(i.why);

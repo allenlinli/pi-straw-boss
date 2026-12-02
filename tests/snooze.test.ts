@@ -181,7 +181,7 @@ test("the main's own stale copy offers the snooze in the same line; the tower's 
 	await tellCap({ kind: "stale", key: "s-a", text: "h", subject: "s-a", workspace: "w1", main: "s-a", held: true }, o, 2);
 	await tellCap({ kind: "under", key: "s-a", text: "u", subject: "s-a", workspace: "w1", main: "s-a" }, o, 3);
 	assert.deepEqual(told, [["s-st", "s"], ["s-a", `s${MAIN_CAP_HINT}${SNOOZE_HINT}`], ["s-a", `h${HELD_CAP_HINT}${SNOOZE_HINT}`], ["s-a", `u${MAIN_CAP_HINT}`]]);
-	assert.ok(SNOOZE_HINT.startsWith(" · or snooze this reminder: board_set {snooze: {why, for: \"30m\"}}"), SNOOZE_HINT);
+	assert.ok(SNOOZE_HINT.startsWith(" · or snooze this reminder: boss_snooze {why, for: \"30m\"}"), SNOOZE_HINT);
 	assert.ok(!SNOOZE_HINT.includes("\n"));
 	for (const term of ["watch:", "boss_watch", "todo:"]) assert.ok(SNOOZE_HINT.includes(term), term);
 	const d = joinCaps({ mains: [{ session: "a", name: "a", workspace: "w", role: "main", state: "idle", workers: [], fileMtime: 1, entryUpdated: 1 }], caps: [{ v: 1, session: "a", updated: NOW, doing: [], ready: [], open: 1, snoozes: [{ at: NOW, why: "CI", until: NOW + MIN }] }], load1: 0, cores: 1, unattended: true, now: NOW });

@@ -304,7 +304,7 @@ export function clock(at: number, now: number): string {
 export const pauseText = (p: { until?: number | undefined }, now: number) => (p.until !== undefined ? `quota · resumes ${clock(p.until, now)}` : "quota");
 /** A snooze in words (docs/specs/2026-11-28-stale-snooze.md): `snoozed until 14:30: CI runs`, `#3 snoozed until train-a changes: lands next`. */
 export const snoozeLine = (s: Snooze, now: number) => `${s.todo !== undefined ? `#${s.todo} ` : ""}snoozed until ${s.watch !== undefined ? `${s.watch} changes` : clock(s.until, now)}: ${s.why}`;
-/** `board_set`'s answer to a snooze: until when, and what replaces it. */
+/** `boss_snooze`'s answer: until when, and what replaces it. */
 export const snoozeSaid = (s: Snooze, now: number) => `${s.todo !== undefined ? `Todo #${s.todo}'s reminder` : "Reminder"} snoozed until ${s.watch !== undefined ? `watch ${s.watch} sends its next change (${clock(s.until, now)} at the latest)` : clock(s.until, now)} (${JSON.stringify(s.why)}). If your open todos are still unanswered then, sb reminds you again; a new snooze of ${s.todo !== undefined ? `todo #${s.todo}` : "the main"} replaces this one.`;
 /** The device line: `capacity 6 / 20 pts · load 0.24 / 32 cores · ready 5 · under 42 min · 1 paused`. */
 export function capLine(d: DeviceCap, now: number): string {

@@ -28,23 +28,6 @@ const SHELVED = [todo(1, "Done part", "completed"), todo(2, "Shelved part", "pen
 const DONE = [todo(1, "x", "completed"), todo(2, "y", "completed")];
 const kept = (a: { entries: { customType: string }[] }) => a.entries.filter((e) => e.customType === "straw-boss-board");
 
-test("RV-F001 R1: a cleared line stays cleared across /reload", async () => {
-	const a = await main();
-	setTodos(a, SHELVED);
-	await a.fire("turn_end");
-	assert.ok(entryOf("a1"));
-	await a.tool("board_set", { clear: true });
-	assert.equal(entryOf("a1"), undefined);
-	const carry = [...a.entries];
-	await a.stop("reload");
-	const b = await main(carry);
-	await b.fire("turn_end");
-	assert.equal(entryOf("a1"), undefined, "same todos after the reload: nothing is written again");
-	setTodos(b, [...SHELVED, todo(3, "New", "pending")]);
-	await b.fire("turn_end");
-	assert.ok(entryOf("a1"), "a moved todo list writes it again");
-});
-
 test("RV-F001 R2: a finished line removed after 30 minutes does not come back on /reload", async () => {
 	const a = await main();
 	setTodos(a, DONE);

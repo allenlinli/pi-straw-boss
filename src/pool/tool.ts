@@ -109,6 +109,12 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		}
 		throw new Error(`unknown action ${String(p.action)}`);
 	}
+	// Registered inactive with the net tools, and active only while the session is a tab's main or a tower (a member promotes first), as boss_topic is.
+	pi.on("before_agent_start", () => {
+		if (!registered) return;
+		const active = pi.getActiveTools(), want = who() ? [...new Set([...active, "pool"])] : active.filter((n) => n !== "pool");
+		if (want.length !== active.length) pi.setActiveTools(want);
+	});
 	// A move to `pool` this turn that no `pool post` took: posted with the defaults when the turn ends.
 	pi.on("tool_result", (event) => {
 		const input = event.input as Json | undefined, details = event.details as Json | undefined;
@@ -126,7 +132,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (registered) return;
 			registered = true;
 			pi.registerTool({
-				name: "pool", label: "pool", description: POOL_DESCRIPTION, parameters: poolParameters(),
+				name: "pool", label: "pool", description: POOL_DESCRIPTION, parameters: poolParameters(), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
 					const { text, details } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());
 					return { content: [{ type: "text" as const, text }], details };

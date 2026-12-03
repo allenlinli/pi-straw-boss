@@ -26,7 +26,7 @@ const NOW = 1_764_633_600_000, MIN = 60_000, PUSH = "00112233445566778899aabbccd
 const { alice, dave, eve } = DEVICES;
 const item = (o: Partial<Item> = {}): Item => ({ v: 1, id: "p_aaaaaaaaaa", project: "/r/app", kind: "once", task: { subject: "Port the parser", points: 2, metadata: { ticket: "MP-123" } }, posted: { by: "session:s0", name: "api work", at: NOW - 12 * MIN }, state: "open", runs: 0, history: [], ...o });
 const box = { team: TEAM_HEX, device: dave.id, label: "ci-box" };
-const main = (o: Partial<PoolMain> = {}): PoolMain => ({ session: "m1", name: "db work", kind: "coordinator", tabMain: true, paneStatus: "idle", brokerIdle: true, doing: 0, ready: 0, runs: 0, covers: () => true, fits: () => true, idleSince: NOW - 20 * MIN, ...o });
+const main = (o: Partial<PoolMain> = {}): PoolMain => ({ session: "m1", name: "db work", kind: "coordinator", tabMain: true, paneStatus: "idle", brokerIdle: true, doing: 0, ready: 0, runs: 0, covers: () => true, fits: () => true, offers: () => true, idleSince: NOW - 20 * MIN, ...o });
 
 test("a pool message is the tower's seventh field: it round trips, with the fifth and sixth fields empty, and an old six-field tower still decodes", () => {
 	const m: PoolWire = { op: "push", pushId: PUSH, item: "p_aaaaaaaaaa", push: { repo: "app", task: { subject: "Port the parser", points: 2 }, posted: { name: "api work", at: NOW }, worker: { branch: "feat/parser" } } };

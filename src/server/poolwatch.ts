@@ -5,7 +5,7 @@ import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
-import { claimable, droppedText, heldText, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerText, pickOffer, type PoolMain, WAITS_AFTER_MS, WAITS_EVERY_MS, waitsText } from "../pool/rule.ts";
+import { claimable, droppedText, heldText, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
 import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
 import { readRecords } from "../roles.ts";
@@ -14,8 +14,9 @@ import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../t
 import { writeJson } from "../capacity.ts";
 import { revertDue, reverted } from "../link/pool.ts";
 
-// The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4), once a minute with the capacity watch (capwatch.ts): the lease of each claim from its holder's state (no heartbeat), one offer per idle
-// claimant and item per 30 minutes, and a `pool_waits` notice to the project's tower for an item nobody idle took in 15 minutes. The first look also posts the moves to `pool` no session posted (§3).
+// The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4), once a minute with the capacity watch (capwatch.ts): the lease of each claim from its holder's state (no heartbeat), one offer of an item to
+// each idle main whose topic covers the item's own targets, one main at a time, and a `pool_waits` notice to the project's tower for an item with no target (at once) or that no covering main took; an item that tower
+// marked unplaceable goes to the head tower once. The first look also posts the moves to `pool` no session posted (§3).
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const MIN = 60_000;
@@ -23,6 +24,7 @@ export interface PoolWatchDeps {
 	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** One message from the server to a live session. */ tell(session: string, text: string): Promise<boolean>;
 	/** A notice to the tower of `workspace` (the head tower when it has none). */ tellTower(workspace: string | undefined, text: string, key: string): Promise<boolean>;
+	/** A notice to the head tower. */ tellHead(text: string, key: string): Promise<boolean>;
 	/** The sessions alive now (the broker's list). */ live(): ReadonlySet<string>;
 	/** A session's folder when it has no topic (the project it is in). */ cwdOf?(session: string): string | undefined;
 	/** pi-todo-ledger's move folder, swept at the first look. */ ledgerMoves?: string;
@@ -53,13 +55,19 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	const sentFile = join(d.stateDir, "pool", "_sent.json");
 	let sent: Record<string, number> = (() => { try { const v = JSON.parse(readFileSync(sentFile, "utf8")); return isObject(v) ? (v as Record<string, number>) : {}; } catch { return {}; } })(), swept = false;
 	const topicOf = (session: string): Topic | undefined => readTopic(topicsDir(d.stateDir), session);
-	/** Whether a main is the item's claimant by place: its topic covers the item's targets, or, with no topic, its folder is in the item's project. */
-	const covers = (session: string, it: Item) => {
-		const t = topicOf(session), targets = ((x) => (x.length ? x : [it.project]))(taskTargets(it.task as Json, it.project));
+	/** The item's own targets: its task's `metadata.cwd` and anchor paths; a teammate's push names its project, so that is its target. */
+	const ownTargets = (it: Item) => ((t) => (t.length || !it.from ? t : [it.project]))(taskTargets(it.task as Json, it.project));
+	/** Whether a main covers `targets`: its topic covers each, or, with no topic, its folder is in each one's project. */
+	const coversAll = (session: string, targets: readonly string[]) => {
+		const t = topicOf(session);
 		if (t) return targets.every((p) => topicCovers(t, p));
-		const cwd = d.cwdOf?.(session);
-		return cwd !== undefined && poolKey(cwd).project === it.project;
+		const cwd = d.cwdOf?.(session), at = cwd ? poolKey(cwd).project : undefined;
+		return at !== undefined && targets.every((p) => poolKey(p).project === at);
 	};
+	/** Whether a main is the item's claimant by place (the claim rule): it covers the item's targets, or its project when it has none. */
+	const covers = (session: string, it: Item) => coversAll(session, ((x) => (x.length ? x : [it.project]))(ownTargets(it)));
+	/** Whether code offers the item to a main: it covers the item's own targets; an item with none is offered to nobody (the project's tower decides). */
+	const offers = (session: string, it: Item) => ((x) => x.length > 0 && coversAll(session, x))(ownTargets(it));
 	/** The holder's state, read through its lineage head (§4, the lease table), and the journal it wrote. */
 	const holderOf = (it: Item, now: number): { facts: HolderFacts; file?: string } => {
 		const claim = it.claim!;
@@ -98,7 +106,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		return {
 			session: f.session, name: f.name, kind: f.duty ?? "coordinator", tabMain: f.role === "main", paused: Boolean(c?.pause), held, paneStatus: f.paneStatus, brokerIdle: f.state === "idle",
 			doing: c?.doing.length ?? 0, ready: (c?.ready ?? []).filter((j) => j.until === undefined || j.until <= now).length, runs: f.workers.length + (f.background ? 1 : 0) + (f.commanding ? 1 : 0),
-			covers: (it) => covers(f.session, it), fits: (it) => !(dev?.unattended && budget !== undefined) || dev.points + (it.task.points ?? 1) <= budget, idleSince: f.worked ?? f.fileMtime,
+			covers: (it) => covers(f.session, it), offers: (it) => offers(f.session, it), fits: (it) => !(dev?.unattended && budget !== undefined) || dev.points + (it.task.points ?? 1) <= budget, idleSince: f.worked ?? f.fileMtime,
 		};
 	};
 	return {
@@ -115,7 +123,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			purgeItems(d.stateDir, now);
 			// A held box offers only its holder's items (§4, Phase C); the others wait for the hold to end.
 			const capsBy = new Map(caps.map((c) => [c.session, c])), hold = heldHere(d.stateDir, now), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, false));
-			const offered = new Set<string>();
+			const offered = new Set<string>(), rounds = new Set<string>();
 			for (const { key } of readPools(d.stateDir)) {
 				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
 				for (const it of readItems(d.stateDir, key)) if (revertDue(it, now)) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (revertDue(x, now) ? reverted(x, now) : undefined)); } catch { /* busy: the next look */ } // a push its device did not ack in 10 min (Phase C)
@@ -133,16 +141,25 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					if (told) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.held ? { ...x, held: { ...x.held, told: now } } : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				}
 				const items = readItems(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts)
-				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items)) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item.id, main.session)] = now, offered.add(main.session)); // one offer per main per look, over every pool
-				// No idle claimant took it in 15 minutes: one notice to the project's tower, once per 2 hours.
+				for (const it of items) if (it.state === "open") rounds.add(`${it.id}#${offerRound(it)}:`);
+				const offeredNow = new Set<string>();
+				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items)) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item, main.session)] = now, offered.add(main.session), offeredNow.add(item.id)); // one offer per main per look, over every pool
+				// No target, or no covering main took it: one notice to the project's tower, once per 2 hours.
 				for (const it of open) {
-					const since = Math.max(it.posted.at, it.due ?? 0), mark = `waits:${it.id}`, near = facts.find((f) => f.role === "main" && covers(f.session, it));
-					if (now - since < WAITS_AFTER_MS || now - (sent[mark] ?? -Infinity) < WAITS_EVERY_MS) continue;
-					if (await d.tellTower(near?.workspace, waitsText(it, it.project, now), `pool_waits:${it.id}`).catch(() => false)) sent[mark] = now;
+					const why = waitsWhy(it, now, sent, { offered: offeredNow.has(it.id), targeted: ownTargets(it).length > 0 }), mark = `waits:${it.id}`;
+					if (!why || now - (sent[mark] ?? -Infinity) < WAITS_EVERY_MS) continue;
+					const near = facts.find((f) => f.role === "main" && covers(f.session, it));
+					if (await d.tellTower(near?.workspace, waitsText(it, it.project, now, why), `pool_waits:${it.id}`).catch(() => false)) sent[mark] = now;
+				}
+				// A tower of the project could not place it: the head tower is told once.
+				for (const it of items) if (it.unplaceable && it.unplaceable.told === undefined && it.state === "open") {
+					if (!(await d.tellHead(unplaceableText(it, it.project), `pool_unplaceable:${it.id}:${it.unplaceable.at}`).catch(() => false))) continue;
+					try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.unplaceable && x.unplaceable.told === undefined ? { ...x, unplaceable: { ...x.unplaceable, told: now } } : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				}
 			}
 			await d.auto?.().catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
-			sent = Object.fromEntries(Object.entries(sent).filter(([, at]) => now - at < 2 * WAITS_EVERY_MS));
+			// An offer is kept while its item is open in that round, so a main is never offered it twice; a `waits:` mark for 4 hours.
+			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (k.startsWith("waits:") ? now - at < 2 * WAITS_EVERY_MS : rounds.has(k.slice(0, k.indexOf(":") + 1)))));
 			try { writeJson(join(d.stateDir, "pool"), "_sent.json", sent); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
 		},
 	};

@@ -142,7 +142,7 @@ test("an idle main gets no offer when the received item's sender has lost dispat
 	w.apply();
 	const { createPoolWatch } = await import("../src/server/poolwatch.ts");
 	const told: string[] = [], session = "idle-main";
-	const watch = createPoolWatch({ stateDir: w.d.state, now: () => NOW + MIN, checkReceived: w.checkReceived, log: () => {}, tell: async (_to, text) => (told.push(text), true), tellTower: async () => true, cwdOf: () => join(w.d.bound, "app"), live: () => new Set([session]) });
+	const watch = createPoolWatch({ stateDir: w.d.state, now: () => NOW + MIN, checkReceived: w.checkReceived, log: () => {}, tell: async (_to, text) => (told.push(text), true), tellTower: async () => true, tellHead: async () => true, cwdOf: () => join(w.d.bound, "app"), live: () => new Set([session]) });
 	await watch.tick([{ session, name: session, workspace: "w1", role: "main", state: "idle", workers: [], paneStatus: "idle", duty: "coordinator", worked: NOW - 20 * MIN }], [{ v: 1, session, updated: NOW, doing: [], ready: [], open: 0 }]);
 	assert.deepEqual(told, []);
 	assert.equal(readItem(w.d.state, w.boxKey, w.posted.id)?.state, "dropped");
@@ -231,7 +231,7 @@ test("a held box offers its idle mains only its holder's items, and never an ite
 	const own = postItem(state, { project, task: { subject: "the box's own" }, by: "boss", now: NOW }), holders = got("p_hhhhhhhhhh", ALICE), other = got("p_oooooooooo", "o".repeat(26)), worker = got("p_wwwwwwwwww", ALICE, { branch: "feat/x" });
 	writeHold(join(state, "capacity"), { v: 1, at: NOW, held: { team: TEAM, device: ALICE, label: "alice-mac", short: "aaaaaa", by: "0123456789abcdef", byName: "work-on", since: NOW - 12 * MIN } });
 	const told: string[] = [], mains = ["m1", "m2", "m3", "m4"];
-	const watch = createPoolWatch({ stateDir: state, checkReceived: (_dir, f) => targetRefusal({ from: f.device, fromLabel: f.label, fromAttended: true, level: "dispatch" }, ALICE), now: () => NOW + MIN, log: () => {}, tell: async (_to, text) => (told.push(text), true), tellTower: async () => true, cwdOf: () => project, live: () => new Set(mains) });
+	const watch = createPoolWatch({ stateDir: state, checkReceived: (_dir, f) => targetRefusal({ from: f.device, fromLabel: f.label, fromAttended: true, level: "dispatch" }, ALICE), now: () => NOW + MIN, log: () => {}, tell: async (_to, text) => (told.push(text), true), tellTower: async () => true, tellHead: async () => true, cwdOf: () => project, live: () => new Set(mains) });
 	await watch.tick(mains.map((session) => ({ session, name: session, workspace: "w1", role: "main", state: "idle", workers: [], paneStatus: "idle", duty: "coordinator", worked: NOW - 20 * MIN })), mains.map((session) => ({ v: 1, session, updated: NOW, doing: [], ready: [], open: 0 })));
 	assert.deepEqual([own, holders, other, worker].map((it) => told.some((t) => t.includes(it.id))), [false, true, false, false]);
 });

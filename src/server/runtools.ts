@@ -19,6 +19,7 @@ import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { topicsDir, type TopicInput } from "../topic.ts";
 import { towerTopic, type TowerTopicArgs } from "../topictower.ts";
+import { findItem, markUnplaceable, poolKey } from "../pool/store.ts";
 import { ASK_KEEP_MS, type AskEntry } from "./asks.ts";
 import { waitOwner, waitWhat } from "../link/kinds.ts";
 import type { LinkWaits } from "./linkwaits.ts";
@@ -185,7 +186,7 @@ async function refuseClose(host: ToolHost, query: string): Promise<string> {
 
 /** The tools an ally run may call at all; `call_tower`, `boss_server`, and `link_request` are refused by its kind. */
 const ALLY = new Set(["boss_status", "tower_list", "board_read", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "ally_escalate"]);
-export const TOOLS = ["boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate", "tower_topic"] as const;
+export const TOOLS = ["boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate", "tower_topic", "pool_unplaceable"] as const;
 /** The tools an ally run's gate lets through without a confirm below `dispatch`: reading, writing to its sender (checked below), and `ally_escalate`, which writes no peer text into any session. */
 const FREE = new Set(["boss_status", "tower_list", "board_read", "ally_escalate"]);
 
@@ -686,6 +687,15 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 		}
 		case "tower_topic":
 			return { ...towerTopic({ dir: topicsDir(dirname(host.boardDir)), net: await host.reach.read(), workspace: host.who.workspace, tower: host.identity, now: host.now() }, args as unknown as TowerTopicArgs), settles: turnAct(host, extra) };
+		case "pool_unplaceable": {
+			// A tower of the project (its workspace's panes are in it) marks it, as `pool {action: "unplaceable"}` in a pi tower; the server's pool look tells the head tower once.
+			const id = str(args, "item", 32), stateDir = dirname(host.boardDir), found = findItem(stateDir, id);
+			if (!found) throw new Error(`No pool item ${id} on this computer`);
+			if (!(await host.reach.read()).ps.some((p) => p.workspace_id === host.who.workspace && p.cwd !== undefined && poolKey(p.cwd).key === found.key)) throw new Error(`A workspace tower marks only items of the projects its own workspace's panes are in, and none is in ${found.item.project}; ask that workspace's tower (tower_send)`);
+			const refusal = markUnplaceable(stateDir, found.key, id, { by: host.identity, why: str(args, "why", 300), now: host.now() });
+			if (refusal) throw new Error(`Not marked: ${refusal}`);
+			return { text: `Marked ${id} unplaceable; the sb server tells the head tower once at its next look.`, details: { item: id }, settles: turnAct(host, extra) };
+		}
 		default: {
 			// boss_server
 			const action = args.action;

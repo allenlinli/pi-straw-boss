@@ -41,7 +41,7 @@ test("off: the server's look offers nothing and sweeps nothing", async () => {
 	postItem(dir, { project: r.sb, task: { subject: "y" }, by: "boss", now: Date.now() });
 	writeFileSync(join(moves, "a.json"), JSON.stringify({ kind: "todo/move-v1", moveId: "a", from: "s1", to: "pool", tasks: [{ id: 1, subject: "z", status: "pending" }] }));
 	const told: string[] = [];
-	const watch = createPoolWatch({ stateDir: dir, now: () => Date.now() + 3_600_000, log: () => {}, tell: async (to) => (told.push(to), true), tellTower: async (_w, t) => (told.push(t), true), live: () => new Set(["m1"]), cwdOf: () => r.sb, ledgerMoves: moves });
+	const watch = createPoolWatch({ stateDir: dir, now: () => Date.now() + 3_600_000, log: () => {}, tell: async (to) => (told.push(to), true), tellTower: async (_w, t) => (told.push(t), true), tellHead: async () => true, live: () => new Set(["m1"]), cwdOf: () => r.sb, ledgerMoves: moves });
 	await watch.tick([{ session: "m1", name: "m1", workspace: "w1", role: "main", state: "idle", workers: [], paneStatus: "idle" }], [{ v: 1, session: "m1", updated: 0, doing: [], ready: [], open: 0 }]);
 	assert.deepEqual(told, []);
 	assert.equal(devicePool(dir), undefined);

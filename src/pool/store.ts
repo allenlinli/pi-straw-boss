@@ -5,7 +5,7 @@ import { type ReceivedCheck, refuseClaim } from "./target.ts";
 import { physical } from "../procs/worktree.ts";
 import { startOf } from "../startof.ts";
 import { repoAt } from "../topic.ts";
-import { claimable, type Claim, type Evidence, type Item, ITEM_STATES, nextDue, type PoolTask, withHistory } from "./rule.ts";
+import { claimable, type Claim, type Evidence, type Item, ITEM_STATES, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
 
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2): one folder per project under `<state dir>/pool/<key>/`, an item per file under `items/`, written by rename under the item's lock (`<id>.lock`, created
 // `wx`, broken after 30 s), and the claim files under `moves/`: `todo/move-v1` files the claimant imports with `todo {action: "import", path, append: true}`. No pi imports: the server and the CLI write here too.
@@ -166,6 +166,18 @@ export function finishItem(stateDir: string, key: string, id: string, o: { n: nu
 		const line = withHistory(it, { at: o.now, what: "done", n: o.n, by: it.claim?.by });
 		return it.kind === "standing" ? { ...rest, state: "open", due: o.now + (it.every ?? 0), returns: 0, runs: it.runs + 1, last, history: line } : { ...rest, state: "done", runs: it.runs + 1, last, history: line };
 	});
+}
+/** A tower's mark that no main of the item's project can take it (§4, "When nobody claims"): the sb server tells the head tower once at its next look. The caller checks it is a tower of the project. */
+export function markUnplaceable(stateDir: string, key: string, id: string, o: { by: string; why: string; now: number }): string | undefined {
+	const why = o.why.trim().slice(0, 300);
+	if (!why) return "unplaceable needs why: what you tried and why no main here can take it";
+	let refusal: string | undefined;
+	updateItem(stateDir, key, id, undefined, (x) => {
+		if (x.state !== "open") return void (refusal = `pool item ${id} is ${x.state}, not waiting for a main`);
+		if (x.unplaceable && x.unplaceable.round === offerRound(x)) return void (refusal = `pool item ${id} was marked unplaceable already; the head tower is told once`);
+		return { ...x, unplaceable: { at: o.now, by: o.by, why, round: offerRound(x) }, history: withHistory(x, { at: o.now, what: "unplaceable", by: o.by, why }) };
+	});
+	return refusal;
 }
 /** The pool that holds item `id`, searched over every pool of the state folder. */
 export function findItem(stateDir: string, id: string): { key: string; item: Item } | undefined {

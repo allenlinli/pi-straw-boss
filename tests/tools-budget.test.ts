@@ -57,7 +57,8 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// Todo pool B4 (2026-12-02; measured, -18): boss_wrap no longer says "clear your board" (the line goes with the session): all 13,112 to 13,094.
 	// Todo pool C2 (docs/specs/2026-12-02-todo-pool.md §3, Phase C, 2026-12-02; measured, +321): pool's `device` and `worker` ({branch, base?, model?}) and the clause that says what they do: all 13,094 to 13,415.
 	// C4: no change for this unlinked main; linked mains now have the same call_tower schema.
-	assert.ok(all <= 13_415, `all of sb's tools hold ${all} characters`);
+	// Offers by target (docs/specs/2026-12-02-todo-pool.md change log, 2026-12-03; measured, +160): pool's `decline` and `unplaceable` actions and their clauses: all 13,415 to 13,575.
+	assert.ok(all <= 13_575, `all of sb's tools hold ${all} characters`);
 });
 
 test("the trimmed descriptions keep the sentences that carry a rule: boss_snooze's what and how, call_tower's three points, boss_wait_ask over ask_user_question", async () => {

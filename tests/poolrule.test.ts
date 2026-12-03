@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLAIM_IMPORT_MS, CLAIM_REMIND_MS, claimable, DEAD_HOLD_MS, idleFor, type Item, leaseVerdict, mayClaim, nextDue, offerText, pickOffer, type PoolMain, waitsText } from "../src/pool/rule.ts";
+import { CLAIM_IMPORT_MS, CLAIM_REMIND_MS, claimable, DEAD_HOLD_MS, idleFor, type Item, leaseVerdict, mayClaim, nextDue, offerKey, offerText, pickOffer, type PoolMain, unplaceableText, waitsText, waitsWhy } from "../src/pool/rule.ts";
 
 // The pool's rules (docs/specs/2026-12-02-todo-pool.md §4, §6): which item may be claimed, by whom, which main is idle and offered, and what a claim's holder's state makes of the claim.
 
 const NOW = 1_764_633_600_000, MIN = 60_000;
 const item = (o: Partial<Item> = {}): Item => ({ v: 1, id: "p_aaaaaaaaaa", project: "/r/app", kind: "once", task: { subject: "Port the parser", points: 2 }, posted: { by: "session:s0", name: "api work", at: NOW - 12 * MIN }, state: "open", runs: 0, history: [], ...o });
-const main = (o: Partial<PoolMain> = {}): PoolMain => ({ session: "m1", name: "db work", kind: "coordinator", tabMain: true, paneStatus: "idle", brokerIdle: true, doing: 0, ready: 0, runs: 0, covers: () => true, fits: () => true, idleSince: NOW - 20 * MIN, ...o });
+const main = (o: Partial<PoolMain> = {}): PoolMain => ({ session: "m1", name: "db work", kind: "coordinator", tabMain: true, paneStatus: "idle", brokerIdle: true, doing: 0, ready: 0, runs: 0, covers: () => true, fits: () => true, offers: () => true, idleSince: NOW - 20 * MIN, ...o });
 
 test("after and for gate claimability; a standing item waits for its due", () => {
 	const dep = item({ id: "p_dep0000000", state: "open" }), it = item({ after: ["p_dep0000000"] });
@@ -51,15 +51,60 @@ test("who may claim: a coordinator; a standing main only standing items or items
 	assert.match(mayClaim(main({ paused: true }), item())!, /quota/);
 });
 
-test("the offer: one idle main per item, the topic-covering one, longest idle first; directed items to their main; one offer per main per look; not again within 30 min", () => {
+test("the offer: one idle main per item, longest idle first, among those whose topic covers its own targets; directed items to their main; one offer per main per look", () => {
 	const a = item({ id: "p_aaaaaaaaaa", posted: { by: "x", at: NOW - 30 * MIN } }), b = item({ id: "p_bbbbbbbbbb", posted: { by: "x", at: NOW - 10 * MIN } });
-	const m1 = main({ session: "m1", idleSince: NOW - 5 * MIN }), m2 = main({ session: "m2", idleSince: NOW - 50 * MIN }), m3 = main({ session: "m3", covers: () => false, idleSince: NOW - 90 * MIN }), busy = main({ session: "m4", paneStatus: "working", idleSince: NOW - 99 * MIN });
+	const m1 = main({ session: "m1", idleSince: NOW - 5 * MIN }), m2 = main({ session: "m2", idleSince: NOW - 50 * MIN }), m3 = main({ session: "m3", offers: () => false, idleSince: NOW - 90 * MIN }), busy = main({ session: "m4", paneStatus: "working", idleSince: NOW - 99 * MIN });
 	const offers = pickOffer([a, b], [m1, m2, m3, busy], NOW, {});
 	assert.deepEqual(offers.map((o) => [o.item.id, o.main.session]), [["p_aaaaaaaaaa", "m2"], ["p_bbbbbbbbbb", "m1"]], "oldest item first, longest idle covering main; one per main");
-	assert.deepEqual(pickOffer([a], [m1, m2], NOW, { "p_aaaaaaaaaa:m2": NOW - 10 * MIN }).map((o) => o.main.session), ["m1"], "m2 was offered it 10 min ago");
 	const directed = item({ id: "p_cccccccccc", for: { session: "m1", until: NOW + MIN } });
 	assert.deepEqual(pickOffer([directed], [m1, m2], NOW, {}).map((o) => o.main.session), ["m1"]);
 	assert.deepEqual(pickOffer([a], [main({ kind: "integrator" })], NOW, {}), [], "an integrator is never offered");
+});
+
+test("an item with no target of its own is offered to no main, and goes to the tower at once", () => {
+	const it = item(), mains = [main({ session: "m1", offers: () => false }), main({ session: "m2", offers: undefined })];
+	assert.deepEqual(pickOffer([it], mains, NOW, {}), [], "a main whose topic covers the project is not offered an untargeted item");
+	assert.equal(waitsWhy({ ...it, posted: { ...it.posted, at: NOW } }, NOW, {}, { offered: false, targeted: false }), "untargeted", "at once, not after 15 min");
+	assert.match(waitsText(it, "app", NOW, "untargeted"), /no target/);
+	assert.equal(waitsWhy({ ...it, posted: { ...it.posted, at: NOW - 15 * MIN } }, NOW, {}, { offered: false, targeted: true }), "waited", "a targeted item nobody idle covers waits its 15 min");
+	assert.equal(waitsWhy({ ...it, posted: { ...it.posted, at: NOW } }, NOW, {}, { offered: false, targeted: true }), undefined);
+});
+
+test("a targeted item goes only to a main whose topic covers its targets", () => {
+	const it = item({ task: { subject: "fe2", metadata: { cwd: "/r/app/apps/fe2" } } });
+	const near = main({ session: "near", idleSince: NOW - MIN, offers: (x) => (x.task.metadata as { cwd?: string } | undefined)?.cwd?.startsWith("/r/app/apps/fe2") === true }), far = main({ session: "far", idleSince: NOW - 99 * MIN, offers: () => false });
+	assert.deepEqual(pickOffer([it], [far, near], NOW, {}).map((o) => o.main.session), ["near"]);
+	assert.deepEqual(pickOffer([it], [far], NOW, {}), []);
+});
+
+test("no repeat offer to the same main: the item waits 30 min for it, then goes to the next covering main, then the tower", () => {
+	const it = item(), m1 = main({ session: "m1", idleSince: NOW - 90 * MIN }), m2 = main({ session: "m2", idleSince: NOW - 5 * MIN });
+	const sent = { [offerKey(it, "m1")]: NOW - 10 * MIN };
+	assert.deepEqual(pickOffer([it], [m1, m2], NOW, sent), [], "m1's offer still waits");
+	assert.equal(waitsWhy(it, NOW, sent, { offered: false, targeted: true }), undefined, "no tower while an offer waits");
+	const later = { [offerKey(it, "m1")]: NOW - 31 * MIN };
+	assert.deepEqual(pickOffer([it], [m1, m2], NOW, later).map((o) => o.main.session), ["m2"], "m1 is not offered it again");
+	const both = { ...later, [offerKey(it, "m2")]: NOW - 31 * MIN };
+	assert.deepEqual(pickOffer([it], [m1, m2], NOW, both), [], "none is left");
+	assert.equal(waitsWhy(it, NOW, both, { offered: false, targeted: true }), "unclaimed");
+	const next = { ...it, claims: 1 };
+	assert.deepEqual(pickOffer([next], [m1], NOW, both).map((o) => o.main.session), ["m1"], "a claim starts a new round: a returned item is offered afresh");
+});
+
+test("a decline moves the item on at once: to the next covering main, or the tower", () => {
+	const it = item({ declines: [{ by: "m1", at: NOW - MIN, round: 0, why: "not my scope" }] }), m1 = main({ session: "m1", idleSince: NOW - 90 * MIN }), m2 = main({ session: "m2", idleSince: NOW - 5 * MIN });
+	const sent = { [offerKey(it, "m1")]: NOW - 2 * MIN };
+	assert.deepEqual(pickOffer([it], [m1, m2], NOW, sent).map((o) => o.main.session), ["m2"], "not after 30 min: now");
+	assert.equal(waitsWhy(it, NOW, sent, { offered: false, targeted: true }), "unclaimed", "nobody else: the tower");
+	assert.match(waitsText(it, "app", NOW, "unclaimed"), /not my scope/);
+});
+
+test("an item for a main is offered to that main only, target or none", () => {
+	const it = item({ for: { session: "m1", until: NOW + 10 * MIN } }), m1 = main({ session: "m1", offers: () => false }), m2 = main({ session: "m2", idleSince: NOW - 99 * MIN });
+	assert.deepEqual(pickOffer([it], [m2, m1], NOW, {}).map((o) => o.main.session), ["m1"]);
+	assert.deepEqual(pickOffer([it], [m2], NOW, {}), []);
+	assert.equal(waitsWhy({ ...it, posted: { ...it.posted, at: NOW } }, NOW, {}, { offered: false, targeted: false }), undefined, "no tower at once while it is its main's");
+	assert.deepEqual(pickOffer([it], [m1], NOW, { [offerKey(it, "m1")]: NOW - 40 * MIN }), [], "and once");
 });
 
 test("the lease: every row of §4's table", () => {
@@ -83,11 +128,16 @@ test("the lease: every row of §4's table", () => {
 });
 
 test("the texts hold the item id and the exact call as valid JSON", () => {
-	const it = item(), offer = offerText(it, "app", NOW), waits = waitsText(it, "app", NOW);
+	const it = item(), offer = offerText(it, "app", NOW);
 	assert.ok(offer.includes("p_aaaaaaaaaa") && offer.includes("«Port the parser»") && offer.includes("2 pts") && offer.includes("«api work»") && offer.includes("12 min ago"));
-	const call = /pool (\{[^}]*\})/.exec(offer)![1]!;
-	assert.deepEqual(JSON.parse(call), { action: "claim", item: "p_aaaaaaaaaa" });
-	assert.ok(waits.startsWith("pool_waits: p_aaaaaaaaaa"));
-	const open = /boss_open_main (\{[^}]*\})/.exec(waits)![1]!;
-	assert.deepEqual(JSON.parse(open), { pool: "p_aaaaaaaaaa", request: "Take pool item p_aaaaaaaaaa." });
+	const calls = [...offer.matchAll(/pool (\{[^}]*\})/g)].map((m) => JSON.parse(m[1]!));
+	assert.deepEqual(calls, [{ action: "claim", item: "p_aaaaaaaaaa" }, { action: "decline", item: "p_aaaaaaaaaa", why: "…" }], "the claim call and the decline call");
+	for (const why of ["untargeted", "unclaimed", "waited"] as const) {
+		const waits = waitsText(it, "app", NOW, why);
+		assert.ok(waits.startsWith("pool_waits: p_aaaaaaaaaa"), why);
+		assert.deepEqual(JSON.parse(/boss_open_main (\{[^}]*\})/.exec(waits)![1]!), { pool: "p_aaaaaaaaaa", request: "Take pool item p_aaaaaaaaaa." });
+		assert.deepEqual([...waits.matchAll(/pool (\{[^}]*\})/g)].map((m) => JSON.parse(m[1]!).action), ["claim", "unplaceable"]);
+	}
+	const marked = unplaceableText({ ...it, unplaceable: { at: NOW, by: "tower-w1", why: "no main covers billing", round: 0 } }, "app");
+	assert.ok(marked.startsWith("pool_unplaceable: p_aaaaaaaaaa") && marked.includes("no main covers billing"));
 });

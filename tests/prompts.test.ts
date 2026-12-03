@@ -40,7 +40,7 @@ import { PROMPT_DIR } from "./fakes.ts";
 // moment (a capacity notice, idle with ready todos, boss_pair's steps, boss_duty, board_set, call_tower's details, wait_card and wait_returned, the opened main's report, the car slip and its notices) moved to
 // the notice, message, tool description, or result that arrives at that moment; main.md keeps the triggers.
 // Its review RV-F001 (measured): main.md off 388 to 394, on 620 to 626: "Idle with ready todos: dispatch them." stays, since under auto mode with no capacity budget nothing else says it.
-const BUDGETS: Record<string, number> = { "main.md": 199, "tower.md": 556, "member.md": 140, "member-no-main.md": 150 };
+const BUDGETS: Record<string, number> = { "main.md": 199, "tower.md": 568, "member.md": 140, "member-no-main.md": 150 };
 // Its review fixes (SB-F001, F003, F005: the Approval line quotes words already given and asks only when they are missing, the tower reports nothing back on a forwarded slip): main.md 680 to 700, tower.md 390 to 395, integrator.md 320 to 340 (SB-F002 and F006: the deploy gate before `Merge`, a subagent briefed for one step).
 // Train workers (docs/specs/2026-11-07-train-workers.md §13.1, task 8): tower.md on 424 to 471 (forward with `forward`, open a train with `role: "train"`, a car notice's `blocked`; off stays 402); main.md on 715 to 720 (Batch owner, Handoff route, Record and Approval say who schedules, who departs, who notifies, and where the boss's nod is quoted); integrator.md 340 to 380 and train.md ~450 have their own budgets below.
 // Fix round of task 8 (prompts-review.md, TP-F001 to F018): budgets = measured: main.md on 720 to 725, tower.md on 471 to 469 (the resident tower forwards nothing), planning.md on 670 to 681 (the check command), integrator.md 380 to 412 (todo lifecycle, legacy trains), train.md 450 to 511 (holds, load and lock, the Record file, the metadata.sb keys).
@@ -55,7 +55,9 @@ const BUDGETS: Record<string, number> = { "main.md": 199, "tower.md": 556, "memb
 // 2026-11-30 (one main per topic, docs/specs/2026-11-30-topic-mains.md; the boss: the tower decides topics; measured): tower.md on 586 to 610 and off 516 to 540 (route by topic, open with a topic, tower_topic widens);
 // main.md on 316 to 324 and off 180 to 188 ("Topic: `boss_topic`; work outside it: `call_tower` `why: route`.").
 // 2026-12-02 (the work pool, docs/specs/2026-12-02-todo-pool.md A9; measured): main.md on 324 to 335 and off 188 to 199 (hand work off to the pool, claim its offers); tower.md on 610 to 626 and off 540 to 556 (work items by `pool post`, `pool_waits` opens a main for the item).
-const ON_BUDGETS: Record<string, number> = { "main.md": 355, "tower.md": 626 };
+// 2026-12-03 (offers by target, docs/specs/2026-12-02-todo-pool.md change log; boss 「是否能讓塔台判斷要把工作丟給誰」; measured): tower.md on 626 to 638 and off 556 to 568 (`pool_waits`: the covering main claims it,
+// else boss_open_main `pool`; none fits: `pool unplaceable` with why).
+const ON_BUDGETS: Record<string, number> = { "main.md": 355, "tower.md": 638 };
 // 2026-11-08 (todo #125 task 5, TP-F004): `{{cli}}` is the command that runs cli.mjs.
 // pool: the main's pool line, rendered only while the work pool is on (review F018).
 // ticketClose: the integrator's close line, rendered at session start only when this session has the team_work tool.
@@ -184,7 +186,7 @@ test("merge train: main hands integration cars over with why shared, planning st
 		const text = readFileSync(`${PROMPT_DIR}/${file}`, "utf8");
 		for (const term of file === "tower.md" ? ["`integration`", "integrator", "boss_open_main"] : ["`integration`", "integrator", "boss_open_main", "integrator.md"]) assert.ok(text.includes(term), `${file} names ${term}`);
 	}
-	for (const off of [false, true]) assert.ok(words(strip(readFileSync(`${PROMPT_DIR}/tower.md`, "utf8"), off)) <= (off ? 556 : 626)); // the work pool (2026-12-02): +16/+16; topics: +24/+24; wait cards: +31; 0.81.6 shared heads-up: +15/+11; 2026-11-23 revive: +21/+21; 2026-11-23 close panes: +30/+30, see BUDGETS
+	for (const off of [false, true]) assert.ok(words(strip(readFileSync(`${PROMPT_DIR}/tower.md`, "utf8"), off)) <= (off ? 568 : 638)); // offers by target (2026-12-03): +12/+12; the work pool (2026-12-02): +16/+16; topics: +24/+24; wait cards: +31; 0.81.6 shared heads-up: +15/+11; 2026-11-23 revive: +21/+21; 2026-11-23 close panes: +30/+30, see BUDGETS
 	assert.ok(readFileSync(`${PROMPT_DIR}/tower.md`, "utf8").includes("finding with evidence"));
 });
 
@@ -245,10 +247,12 @@ test("wait cards: tower-run.md records a boss wait as a card (fields, language, 
 });
 
 // 2026-11-24 (capacity review prompts-review F003; measured): 896 to 936 (+40): a `capacity device-silent` notice goes to the tower of the workspace whose mains work with that device, else a wait for the boss; `device-silent-2h` is a wait for the boss.
-test("the head's morning ledger sweep stays within its measured 936-word prompt budget", () => {
+// 2026-12-03 (offers by target; boss 「head tower 的最終手段是開一個 workspace and tower 來處理這個新工作」; measured): 936 to 969 (+33): a `pool_unplaceable` notice goes to the tower of a workspace whose mains cover the work, else a
+// wait for the boss to open a workspace.
+test("the head's morning ledger sweep stays within its measured 969-word prompt budget", () => {
 	const head = readFileSync(`${PROMPT_DIR}/head-run.md`, "utf8");
 	assert.match(head, /On the server's `ledger_sweep` notice only, call `ledger_sweep` once.*never ask the boss/);
-	assert.ok(words(head) <= 936, `head-run.md has ${words(head)} words`);
+	assert.ok(words(head) <= 969, `head-run.md has ${words(head)} words`);
 });
 
 test("wait cards: head-run.md and main.md say the same in their words", () => {

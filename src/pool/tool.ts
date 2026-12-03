@@ -8,8 +8,8 @@ import { type Topic, taskTargets, topicCovers } from "../topic.ts";
 import { claimReservation, deviceRoom } from "../workercap.ts";
 import { holdsFor, lineageHead } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
-import { claimable, claimedText, type Item, mayClaim, nextDue, type PoolMain } from "./rule.ts";
-import { claimItem, poolEnabled, poolKey, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
+import { claimable, claimedText, HISTORY, type Item, mayClaim, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
+import { claimItem, markUnplaceable, poolEnabled, poolKey, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
 import { branchProblem } from "../workerslip.ts";
 
 // The `pool` tool (docs/specs/2026-12-02-todo-pool.md §3, §4): post fresh work or a move to `pool`, claim (the claim file to import), return, drop, list. A main posts to its own project's pool; a tower to any
@@ -17,14 +17,18 @@ import { branchProblem } from "../workerslip.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "The project's work pool. post: hand off work, fresh (task) or todos you moved with todo {action:\"move\",ids,to:\"pool\"} (move: its movePath); every makes it standing (5m to 7d); for directs it to one main; device pushes it to a teammate's device by label (auto: here first, then a box with room after 5 min), worker opens a worker main there on that branch. claim: take an item (the oldest you may, or item), then import the file it names. return gives it back with your progress; drop ends it (poster or tower). list shows the items.";
+export const POOL_DESCRIPTION = "The project's work pool. post: hand off work, fresh (task) or todos you moved with todo {action:\"move\",ids,to:\"pool\"} (move: its movePath); every makes it standing (5m to 7d); for directs it to one main; device pushes it to a teammate's device by label (auto: here first, then a box with room after 5 min), worker opens a worker main there on that branch. claim: take an item (the oldest you may, or item), then import the file it names; decline (why) an offer not yours. return gives it back with your progress; drop ends it (poster or tower); unplaceable (a tower, why): no main here can take it. list shows the items.";
 export const poolParameters = () => Type.Object({
-	action: Type.Union([Type.Literal("post"), Type.Literal("claim"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("list")]),
+	action: Type.Union([Type.Literal("post"), Type.Literal("claim"), Type.Literal("decline"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
 	task: Type.Optional(Type.Object({ subject: Type.String(), description: Type.Optional(Type.String()), activeForm: Type.Optional(Type.String()), anchor: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())) })),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
 	after: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
 	device: Type.Optional(Type.String()), worker: Type.Optional(Type.Object({ branch: Type.String(), base: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
 });
+
+/** A local tower run's one pool call (it has no `pool` tool): the mark `pool {action: "unplaceable"}` makes in a pi tower, checked and written by the sb server (server/runtools.ts). */
+export const POOL_UNPLACEABLE_DESCRIPTION = "A pool_waits item no main of your workspace can take, and none you can open for it: mark it with why (what you tried); the head tower is told once.";
+export const poolUnplaceableParameters = () => Type.Object({ item: Type.String({ description: "The pool item id from the pool_waits notice." }), why: Type.String({ description: "One line: what you tried and why no main here can take it." }) });
 
 export interface PoolDeps {
 	/** This main's kind (mainduty.ts), none for a tower. */ duty(): string | undefined;
@@ -102,7 +106,10 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			// A push the server refuses: fresh work is taken back (nothing was posted); a move's items stay in this pool, since the move already tombstoned them in the list.
 			if (device && device.to !== "auto") for (const i of items) away.push(await d.push!(i.id).catch((error: Error) => { if (p.task !== undefined) throw (removeItem(guiDir, at, i.id), new Error(`Nothing was posted: ${error.message}`)); return `${i.id} stays in this pool: ${error.message}`; }));
 			const auto = device?.to === "auto" ? " If no main here claims it in 5 minutes, the sb server pushes it to a teammate box with room." : "";
-			return { text: items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.${auto}${away.length ? ` ${away.join(" ")}` : ""}` : "That move was posted already.", details: { items: items.map((i) => i.id) } };
+			// An item with no target of its own is offered to no main: the project's tower decides who takes it (§4).
+			const loose = o.for || (device && device.to !== "auto") ? [] : items.filter((i) => !taskTargets(i.task as Json, i.project).length).map((i) => i.id);
+			const hint = loose.length ? ` ${loose.join(", ")}: no target: the tower decides who takes it; add metadata.cwd or an anchor path to have it offered to the main whose topic covers it.` : "";
+			return { text: items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.${auto}${hint}${away.length ? ` ${away.join(" ")}` : ""}` : "That move was posted already.", details: { items: items.map((i) => i.id) } };
 		}
 		if (d.remote()) throw new Error("a teammate's turn takes no pool action here: this computer's pool is its own"); // review F017
 		const { key, project } = projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined), items = readItems(guiDir, key);
@@ -125,6 +132,19 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (!id) throw new Error(`${String(p.action)} needs item`);
 		const it = readItem(guiDir, key, id);
 		if (!it) throw new Error(`No pool item ${id} in the pool of ${project}`);
+		if (p.action === "decline") {
+			if (who() !== "main") throw new Error("only a tab's main declines a pool offer");
+			if (it.state !== "open") throw new Error(`Pool item ${id} is ${it.state}: there is nothing to decline`);
+			updateItem(guiDir, key, id, undefined, (x) => (x.state !== "open" || (x.declines ?? []).some((d) => d.by === me() && d.round === offerRound(x)) ? undefined : { ...x, declines: [...(x.declines ?? []), { by: me(), at: now, round: offerRound(x), ...(why ? { why } : {}) }].slice(-HISTORY), history: withHistory(x, { at: now, what: "declined", by: me(), ...(why ? { why } : {}) }) }));
+			return { text: `Declined ${id}; sb offers it to the next main whose topic covers it, or to the tower.`, details: { item: id } };
+		}
+		if (p.action === "unplaceable") {
+			if (who() !== "tower") throw new Error(`Only a tower of the project marks pool item ${id} unplaceable; a main declines it (pool {action: "decline"})`);
+			await towerMay(key, project);
+			const refusal = markUnplaceable(guiDir, key, id, { by: me(), why: why ?? "", now });
+			if (refusal) throw new Error(`Not marked: ${refusal}`);
+			return { text: `Marked ${id} unplaceable; the sb server tells the head tower once at its next look.`, details: { item: id } };
+		}
 		if (p.action === "return") {
 			if (it.state !== "claimed" || !it.claim || !mine(it.claim.by)) throw new Error(`Pool item ${id} is not yours to return`);
 			const copy = (ledgerList(s.branch())?.tasks ?? []).filter((t) => isObject(t.metadata) && isObject(t.metadata.pool) && t.metadata.pool.item === id && t.metadata.pool.claim === it.claim!.n).at(-1);

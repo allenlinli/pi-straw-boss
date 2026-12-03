@@ -8,8 +8,11 @@ export const CLAIM_REMIND_MS = 10 * MIN, CLAIM_IMPORT_MS = 30 * MIN;
 export const DEAD_HOLD_MS = 30 * MIN;
 /** A closed-out holder's claim waits this long for a reopen or an adopt (the straggler spec's 24 h). */
 export const CLOSEOUT_HOLD_MS = 24 * HOUR;
-/** A directed item is its main's alone this long by default; one offer per item and main per 30 minutes; a pool wait is raised after 15 minutes, once per 2 hours. */
-export const FOR_MS = 15 * MIN, OFFER_EVERY_MS = 30 * MIN, WAITS_AFTER_MS = 15 * MIN, WAITS_EVERY_MS = 2 * HOUR;
+/**
+ * A directed item is its main's alone this long by default; an offer waits this long for its main's claim or decline before the next main whose topic covers the item gets it; a pool wait of an item with a target and
+ * no offer is raised after 15 minutes, once per 2 hours.
+ */
+export const FOR_MS = 15 * MIN, OFFER_WAIT_MS = 30 * MIN, WAITS_AFTER_MS = 15 * MIN, WAITS_EVERY_MS = 2 * HOUR;
 /** A standing item's cadence bounds, and the hold after three returns in a row. */
 export const EVERY_MIN_MS = 5 * MIN, EVERY_MAX_MS = 7 * 24 * HOUR, RETURN_HOLD_MS = 2 * HOUR, RETURNS_HELD = 3;
 /** A script's claim lasts this long unless renewed. */
@@ -41,6 +44,8 @@ export interface Item {
 	history: { at: number; what: string; n?: number; by?: string; why?: string }[];
 	/** Where the post sends it (Phase C): a teammate's device id or `auto`, and a worker for it there. */ device?: { to: string; worker?: PoolWorker };
 	away?: Away; from?: From;
+	/** Mains that declined it (`pool decline`), each in the offer round it was offered in: a claim starts a new round. */ declines?: { by: string; at: number; round: number; why?: string }[];
+	/** A tower of the project could not place it (`pool unplaceable`): the head tower is told once (`told`), and the project's tower hears no more `pool_waits` of it this round. */ unplaceable?: { at: number; by: string; why: string; round: number; told?: number };
 }
 
 /** The holder a claim's `by` names: a session id, or `script:<label>`. */
@@ -76,6 +81,8 @@ export interface PoolMain {
 	/** Points in use, and ready todos that do not wait. */ doing: number; ready: number;
 	/** Subagents, trains, monitors and loops it runs. */ runs: number;
 	covers(it: Item): boolean; fits(it: Item): boolean;
+	/** Its topic covers the item's own targets (with no topic, its folder's project holds each); false for an item with none. Only the server's look sets it: a main without it is offered only items directed at it. */
+	offers?(it: Item): boolean;
 	idleSince?: number;
 }
 /** Why `m` may not claim `it`, or none (§4): a coordinator; a standing main for standing items and items for it; never an integrator, train, worker, tower, member or subagent. */
@@ -95,20 +102,45 @@ export function mayClaim(m: PoolMain, it: Item): string | undefined {
 /** Idle, so offered work: it may claim, its pane is not working and the broker shows it idle, nothing doing or ready, nothing running. */
 export const idleFor = (m: PoolMain): boolean => m.tabMain && !m.closing && !m.paused && !m.held && m.paneStatus !== "working" && m.brokerIdle !== false && m.doing === 0 && m.ready === 0 && m.runs === 0;
 
-export const offerKey = (item: string, session: string) => `${item}:${session}`;
+/** The offer round of an item: each claim starts a new one, so a returned item, or a standing item's next run, is offered afresh. */
+export const offerRound = (it: Pick<Item, "claims">) => it.claims ?? 0;
+/** The key of the offer of `it` to `session` in the server's `_sent.json`, in the item's current round. */
+export const offerKey = (it: Pick<Item, "id" | "claims">, session: string) => `${it.id}#${offerRound(it)}:${session}`;
+/** The mains offered `it` this round, and when. */
+export function offeredTo(it: Pick<Item, "id" | "claims">, sent: Readonly<Record<string, number>>): { session: string; at: number }[] {
+	const p = `${it.id}#${offerRound(it)}:`;
+	return Object.entries(sent).flatMap(([k, at]) => (k.startsWith(p) ? [{ session: k.slice(p.length), at }] : []));
+}
+/** The mains that declined `it` this round. */
+export const declinedBy = (it: Pick<Item, "claims" | "declines">) => new Set((it.declines ?? []).filter((x) => x.round === offerRound(it)).map((x) => x.by));
+/** An offer of `it` still waits for its main: sent under 30 minutes ago and not declined. */
+const pending = (it: Item, sent: Readonly<Record<string, number>>, now: number) => ((no) => offeredTo(it, sent).some((o) => !no.has(o.session) && now - o.at < OFFER_WAIT_MS))(declinedBy(it));
+const directed = (it: Item, now: number) => Boolean(it.for && now < it.for.until);
 /**
- * The offers of one look: for each claimable item, oldest first (a directed item to its main first), one idle main that may claim it, the topic-covering one longest idle first; one offer per main per look,
- * and none to a main offered that item within 30 minutes (`sent`, by `offerKey`).
+ * The offers of one look (§4, "The offer"): for each claimable item, oldest first (a directed item first), one idle main that may claim it, longest idle first: a directed item's own main, any other item a main whose
+ * topic covers the item's own targets (`offers`), so an item with no target is offered to nobody. Each main is offered an item once per round: an item waits 30 minutes for the main offered it, then goes to the next,
+ * and a decline moves it on at once. One offer per main per look.
  */
 export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>, pool: readonly Item[] = items): { item: Item; main: PoolMain }[] {
 	const out: { item: Item; main: PoolMain }[] = [], taken = new Set<string>();
 	const idle = mains.filter(idleFor).sort((a, b) => (a.idleSince ?? now) - (b.idleSince ?? now));
-	const order = [...items].sort((a, b) => Number(Boolean(b.for && now < b.for.until)) - Number(Boolean(a.for && now < a.for.until)) || a.posted.at - b.posted.at);
+	const order = [...items].sort((a, b) => Number(directed(b, now)) - Number(directed(a, now)) || a.posted.at - b.posted.at);
 	for (const it of order) {
-		const m = idle.find((x) => !taken.has(x.session) && claimable(it, pool, now, x.session) && !mayClaim(x, it) && now - (sent[offerKey(it.id, x.session)] ?? -Infinity) >= OFFER_EVERY_MS);
+		if (pending(it, sent, now)) continue;
+		const asked = new Set(offeredTo(it, sent).map((o) => o.session)), no = declinedBy(it);
+		const m = idle.find((x) => !taken.has(x.session) && !asked.has(x.session) && !no.has(x.session) && claimable(it, pool, now, x.session) && !mayClaim(x, it) && (directed(it, now) || x.offers?.(it) === true));
 		if (m) (taken.add(m.session), out.push({ item: it, main: m }));
 	}
 	return out;
+}
+/** Why the project's tower hears of an open item now (§4, "When nobody claims"): it has no target, so code offers it to nobody; the mains offered it declined it or let 30 minutes pass; or it waited 15 minutes with none offered. */
+export type WaitsWhy = "untargeted" | "unclaimed" | "waited";
+/** `offered`: a main was offered it in this look. `targeted`: the item has targets of its own (or a teammate's push named its project). None while an offer waits, or once a tower marked it unplaceable this round. */
+export function waitsWhy(it: Item, now: number, sent: Readonly<Record<string, number>>, o: { offered: boolean; targeted: boolean }): WaitsWhy | undefined {
+	if (o.offered || pending(it, sent, now) || (it.unplaceable && it.unplaceable.round === offerRound(it))) return undefined;
+	if (!directed(it, now) && !o.targeted) return "untargeted";
+	if (offeredTo(it, sent).length || declinedBy(it).size) return "unclaimed";
+	return now - Math.max(it.posted.at, it.due ?? 0) >= WAITS_AFTER_MS ? "waited" : undefined;
 }
 
 /** A claim's holder as the server reads it (§4, the lease table). `completed`: its journal shows the claimed task completed. */
@@ -132,12 +164,20 @@ export function leaseVerdict(h: HolderFacts, now: number): LeaseVerdict {
 
 const ago = (at: number, now: number) => `${Math.max(0, Math.floor((now - at) / MIN))} min ago`;
 const pts = (it: Item) => `${it.task.points ?? 1} pt${(it.task.points ?? 1) === 1 ? "" : "s"}`;
-/** The offer to one idle main (§4, "The offer"). */
+/** The offer to one idle main (§4, "The offer"): once per round; a decline moves the item on. */
 export const offerText = (it: Item, project: string, now: number) =>
-	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}» ${ago(it.posted.at, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}, then import the file it names; or leave it.`;
-/** The notice to the project's tower when nobody idle may claim it (§4, "When nobody claims"). */
-export const waitsText = (it: Item, project: string, now: number) =>
-	`pool_waits: ${it.id} «${it.task.subject}» in ${project} has waited ${Math.floor((now - Math.max(it.posted.at, it.due ?? 0)) / MIN)} min and no main here is idle. Open one for it: boss_open_main ${JSON.stringify({ pool: it.id, request: `Take pool item ${it.id}.` })}; or leave it.`;
+	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}» ${ago(it.posted.at, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}, then import the file it names; not yours: pool ${JSON.stringify({ action: "decline", item: it.id, why: "…" })}.`;
+const waitsWords: Record<WaitsWhy, (it: Item, now: number) => string> = {
+	untargeted: () => "has no target (no metadata.cwd or anchor path), so sb offers it to no main",
+	unclaimed: (it) => ((d) => `was offered to the mains whose topic covers it and none took it${d?.why ? ` (last decline: ${d.why})` : ""}`)((it.declines ?? []).filter((x) => x.round === offerRound(it)).at(-1)),
+	waited: (it, now) => `has waited ${Math.floor((now - Math.max(it.posted.at, it.due ?? 0)) / MIN)} min and no main whose topic covers it is idle`,
+};
+/** The notice to the project's tower (§4, "When nobody claims"): the tower decides who takes it, or marks it unplaceable for the head tower. */
+export const waitsText = (it: Item, project: string, now: number, why: WaitsWhy) =>
+	`pool_waits: ${it.id} «${it.task.subject}» in ${project} ${waitsWords[why](it, now)}. Have the main that should take it claim it (pool ${JSON.stringify({ action: "claim", item: it.id })}), or open one: boss_open_main ${JSON.stringify({ pool: it.id, request: `Take pool item ${it.id}.` })}; nobody here: pool ${JSON.stringify({ action: "unplaceable", item: it.id, why: "…" })}.`;
+/** The notice to the head tower of an item a project's tower could not place. */
+export const unplaceableText = (it: Item, project: string) =>
+	`pool_unplaceable: ${it.id} «${it.task.subject}» in ${project}: its tower could not place it (${it.unplaceable?.why ?? "no reason given"}). Route it to the tower of another workspace whose mains cover its work; none fits: a wait for the boss to open a workspace for it.`;
 /** A standing item held after three returns in a row (§6), to its poster and the project's tower. */
 /** To the holder of an item dropped while it held it (review F015). */
 export const droppedText = (it: Item, project: string) => `pool_dropped: pool item ${it.id} «${it.task.subject}» in ${project} was dropped${it.history.at(-1)?.why ? ` (${it.history.at(-1)!.why})` : ""}; stop its work and delete your copy of it.`;

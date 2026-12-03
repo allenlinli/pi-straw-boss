@@ -58,6 +58,7 @@ const KINDS: Record<string, readonly ("read" | "act" | "send" | "link")[]> = {
 	call_tower: ["send"], tower_reply: ["send"], tower_send: ["send", "link"], boss_open_main: ["act", "send"],
 	tower_done: ["act"], boss_wait_ask: ["act"], boss_auto: ["act"], ledger_sweep: ["act"],
 	tower_topic: ["act"], // a main's topic file (docs/specs/2026-11-30-topic-mains.md), no message
+	pool_unplaceable: ["act"], // a pool item's mark (docs/specs/2026-12-02-todo-pool.md §4); the server's look tells the head tower, keyed per mark
 };
 
 test("MIDRUN4-F010: every tower tool of a run is named with what it does, and every send of a run's tool to a session carries a delivery id", () => {

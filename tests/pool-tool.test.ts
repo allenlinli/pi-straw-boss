@@ -214,3 +214,60 @@ test("R2-F007: a subagent child's move to pool is refused and tombstones nothing
 	assert.equal(mv.isError, true, text(mv));
 	assert.equal(ledger.state.tasks[0]!.status, "pending");
 });
+
+test("post: a task with no target says the tower decides who takes it; one with a target does not", async () => {
+	const r = repos(), { m } = await mainAt("m1", r.sb);
+	const loose = await m.call("pool", { action: "post", task: { subject: "release pi-roundtable" } });
+	assert.match(text(loose), /no target: the tower decides who takes it; add metadata\.cwd or an anchor path/);
+	const aimed = await m.call("pool", { action: "post", task: { subject: "fe2", metadata: { cwd: `${r.sb}/apps/fe2` } } });
+	assert.doesNotMatch(text(aimed), /no target/);
+});
+
+test("decline: an offered main records it once, and the item stays open for the next; a tower declines nothing", async () => {
+	const r = repos(), { m } = await mainAt("m1", r.sb), key = poolKey(r.sb).key;
+	const it = postItem(world.stateDir, { project: r.sb, task: { subject: "w", metadata: { cwd: r.sb } }, by: "boss", now: Date.now() });
+	const no = await m.call("pool", { action: "decline", item: it.id, why: "not my scope" });
+	assert.equal(no.isError, false, text(no));
+	await m.call("pool", { action: "decline", item: it.id, why: "again" });
+	const after = readItem(world.stateDir, key, it.id)!;
+	assert.equal(after.state, "open");
+	assert.deepEqual(after.declines?.map((d) => [d.by, d.round, d.why]), [["m1", 0, "not my scope"]]);
+	const tower = world.tower("tower-wm1", "wm1:t7", "wm1:p7");
+	await tower.start();
+	assert.equal((await tower.call("pool", { action: "decline", project: r.sb, item: it.id })).isError, true);
+});
+
+test("unplaceable: a tower of the project marks it and the head tower is told once; a main's mark is refused", async () => {
+	const { createPoolWatch } = await import("../src/server/poolwatch.ts");
+	const r = repos(), { m } = await mainAt("m1", r.sb), key = poolKey(r.sb).key;
+	const it = postItem(world.stateDir, { project: r.sb, task: { subject: "nobody's" }, by: "boss", now: Date.now() });
+	const refused = await m.call("pool", { action: "unplaceable", item: it.id, why: "x" });
+	assert.equal(refused.isError, true);
+	assert.match(text(refused), /tower/);
+	assert.equal(readItem(world.stateDir, key, it.id)!.unplaceable, undefined);
+	const tower = world.tower("tower-wm1", "wm1:t7", "wm1:p7");
+	await tower.start();
+	for (const p of world.herdr.panes) if (p.pane_id === "wm1:p1") p.cwd = r.sb;
+	assert.equal((await tower.call("pool", { action: "unplaceable", project: r.sb, item: it.id })).isError, true, "a why is needed");
+	const ok = await tower.call("pool", { action: "unplaceable", project: r.sb, item: it.id, why: "no main covers billing" });
+	assert.equal(ok.isError, false, text(ok));
+	const head: string[] = [];
+	const watch = createPoolWatch({ stateDir: world.stateDir, now: () => Date.now(), log: () => {}, tell: async () => true, tellTower: async () => true, tellHead: async (t) => (head.push(t), true), live: () => new Set(), cwdOf: () => r.sb });
+	await watch.tick([], []);
+	await watch.tick([], []);
+	assert.equal(head.length, 1);
+	assert.match(head[0]!, /no main covers billing/);
+});
+
+test("pool_unplaceable: a tower run marks an item of its workspace's project; another project's is refused", async () => {
+	const { runTool } = await import("../src/server/runtools.ts");
+	const r = repos(), key = poolKey(r.sb).key, now = Date.now();
+	const here = postItem(world.stateDir, { project: r.sb, task: { subject: "here" }, by: "boss", now }), there = postItem(world.stateDir, { project: r.ttt, task: { subject: "there" }, by: "boss", now });
+	const host = { boardDir: join(world.stateDir, "board"), identity: "tower-wR", now: () => now, who: { workspace: "wR" }, took: () => undefined, reach: { read: async () => ({ ps: [{ pane_id: "wR:p1", workspace_id: "wR", cwd: r.wt }] }) } } as never;
+	await assert.rejects(runTool(host, "local", "pool_unplaceable", { item: there.id, why: "x" }), /own workspace's panes/);
+	assert.equal(readItem(world.stateDir, poolKey(r.ttt).key, there.id)!.unplaceable, undefined);
+	const ok = await runTool(host, "local", "pool_unplaceable", { item: here.id, why: "no main covers billing" });
+	assert.match(ok.text, /head tower/);
+	assert.deepEqual([readItem(world.stateDir, key, here.id)!.unplaceable?.by, readItem(world.stateDir, key, here.id)!.unplaceable?.why], ["tower-wR", "no main covers billing"]);
+	await assert.rejects(runTool(host, "local", "pool_unplaceable", { item: here.id, why: "again" }), /already/);
+});

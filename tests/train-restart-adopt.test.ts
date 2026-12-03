@@ -54,7 +54,7 @@ const tabs = () => world.herdr.commands("tab", "create").length;
 async function riding() {
 	const w = carWorld({ store: true });
 	cars.push(w);
-	repo(w);
+	const { pushed } = repo(w);
 	world.herdr.addTab("wA:t7", "tower", "wA:p7");
 	await world.agent({ id: INTEG, name: "integ acme", pane: "wA:p1", tab: "wA:t1" }).start();
 	world.autoMains({}, (pane) => (pane.env?.includes("STRAW_BOSS_ROLE=train") ? TRAIN : `opened-${pane.pane_id}`));
@@ -69,11 +69,11 @@ async function riding() {
 	w.panes.set(opened.pane, { role: "train", train: { project: "acme", code: CODE } });
 	w.forwarded();
 	await trainCar(integratorDeps(w), received, integratorCtx(forwardEntry(COORD)));
-	return { w, rows, opened };
+	return { w, rows, opened, pushed };
 }
 
-test("after an sb server restart the integrator's reopen on the same manifest takes the live train back: no new tab, and its train_car works again", async () => {
-	const { w, rows, opened } = await riding();
+test("after an sb server restart the integrator's reopen on the same manifest takes the live train back: no new tab, and its train_car works again, landed included", async () => {
+	const { w, rows, opened, pushed } = await riding();
 	const before = tabs();
 	const open = await restart(w, rows);
 	const secret = await register(w, opened.pane);
@@ -85,11 +85,14 @@ test("after an sb server restart the integrator's reopen on the same manifest ta
 	assert.deepEqual(again, { tab: opened.tab, pane: opened.pane, main: TRAIN, sender: INTEG, train: { project: "acme", code: CODE }, repeated: true });
 	assert.equal(tabs(), before, "no tab opens");
 	const record = w.book.trainOf("acme", CODE)!;
-	assert.deepEqual([record.session, record.integrator, record.base, record.heads, record.url], [TRAIN, INTEG, "develop", [SHA_A], undefined]);
+	// trainrestart-F003: the record is the first open's, remotes included, from its ledger row: the train can land.
+	assert.deepEqual([record.session, record.integrator, record.base, record.heads, record.url, record.appUrls, record.apps], [TRAIN, INTEG, "develop", [SHA_A], PUBLIC_URL, {}, ["web"]]);
 	// The coordinator sends its slip again, the integrator receives the car from the tower's new forward, and the train sets its fate.
 	w.forwarded();
 	await trainCar(integratorDeps(w), received, integratorCtx(forwardEntry(COORD)));
-	assert.deepEqual(await returned(w, secret).then((r) => [r?.ok, r?.error]), [true, undefined]);
+	const land = await w.call({ cmd: "cars-set", secret, state: "landed", car: { project: "acme", app: "web", head: SHA_A }, fields: { version: "4.2.0", commit: pushed } });
+	assert.deepEqual([land?.ok, land?.error], [true, undefined]);
+	assert.deepEqual(w.book.pending().filter((p) => p.entry.state === "landed").map((p) => p.file.car.tickets[0]), ["T-15"], "its coordinator is told");
 	// A second reopen is answered the same way, from the ledger.
 	assert.equal((await open({ request: manifest([SHA_A], "\nReopened after the sb server restart.\n"), sender: INTEG, senderId: true, role: "train" })).repeated, true);
 	assert.equal(tabs(), before);

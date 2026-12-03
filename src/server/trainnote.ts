@@ -13,7 +13,10 @@ export interface TrainNoteDeps {
 	error(what: string, message: string): void;
 }
 
-/** The opener, noting each train it opens in the car book. A repeated open (the opener's ledger answers it) is noted without a remote, the project's or an app's: the train may have changed the checkout since, and the book keeps the first note of a code. */
+/**
+ * The opener, noting each train it opens in the car book. A repeated open (the opener's ledger answers it, or takes a live train back) is noted from what the first open went on, as its ledger row keeps it (`kept`): the remotes read then, never the checkout
+ * now, which the train may have changed (trainrestart-F003). A row without them (written before 0.135.1) is noted from the request, with no remote. The book keeps the first note of a code.
+ */
 export function noteTrains(open: Open, d: TrainNoteDeps): Open {
 	return async (input) => {
 		let before: { facts: ReturnType<typeof openingFacts>; url: string | undefined; appUrls: Record<string, string | null>; apps: string[] } | undefined;
@@ -21,10 +24,11 @@ export function noteTrains(open: Open, d: TrainNoteDeps): Open {
 			try { const checkout = await d.checkout(); before = { facts: openingFacts(input.request), url: await d.cars.remoteOf(checkout), appUrls: await d.cars.appRemotesOf(checkout), apps: await d.cars.appNamesOf(checkout) }; } catch (cause) { d.error("cars", (cause as Error).message); }
 		}
 		// The remotes read before the open go into its ledger row (opener.ts `Opened.kept`): what a train taken back or ended after a restart is checked against (trainrestart-F002). No caller sees them.
-		const { kept: _kept, ...opened } = await open(before ? { ...input, remote: { ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps } } : input);
+		const { kept, ...opened } = await open(before ? { ...input, remote: { ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps } } : input);
 		if (opened.train && before) {
-			const { facts, url, appUrls, apps } = before;
-			try { d.cars?.noteTrain({ project: opened.train.project, code: opened.train.code, session: opened.main, pane: opened.pane, integrator: opened.sender, ...(facts.base ? { base: facts.base } : {}), heads: facts.heads, ...(url && !opened.repeated ? { url } : {}), ...(opened.repeated ? {} : { appUrls, apps }) }); } catch (cause) { d.error("cars", (cause as Error).message); }
+			const fresh = { ...before.facts, ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps };
+			const { base, heads, url, appUrls, apps } = !opened.repeated ? fresh : kept && Array.isArray(kept.heads) ? kept : before.facts as typeof fresh;
+			try { d.cars?.noteTrain({ project: opened.train.project, code: opened.train.code, session: opened.main, pane: opened.pane, integrator: opened.sender, ...(base ? { base } : {}), heads, ...(url ? { url } : {}), ...(appUrls ? { appUrls } : {}), ...(apps ? { apps } : {}) }); } catch (cause) { d.error("cars", (cause as Error).message); }
 		}
 		return opened;
 	};

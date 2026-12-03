@@ -783,7 +783,7 @@ export class CarBook {
 	private async landedNow(project: string, record: TrainRecord | undefined, integrator: string, head: string, commit: string, label: string, app: string, code: string): Promise<void> {
 		if (record) return this.landed(project, record, head, commit, label, app);
 		const open = this.d.openOf?.(project, code), kept = open?.kept, none = (why: string) => refusal(`sb: the open of train ${code} ${why}, so ${label}'s commit cannot be checked against the base and remote read before the train existed`);
-		if (!open || !kept) throw none("is not in any tower's opener ledger with what it went on (it was opened before sb 0.135.1 kept that, or its row is gone)");
+		if (!open || !kept) throw none("is not in any tower's opener ledger with what it went on (it was opened before sb 0.136.0 kept that, or its row is gone)");
 		if (open.sender !== integrator) throw none(`was for integrator ${open.sender}, not ${integrator}`);
 		if (!kept.heads.includes(head)) throw none(`names no car with head ${head.slice(0, 12)}`);
 		if (!kept.url && !(kept.appUrls && Object.hasOwn(kept.appUrls, app) && kept.appUrls[app])) throw none("keeps no remote it was read from");

@@ -15,7 +15,7 @@ export interface TrainNoteDeps {
 
 /**
  * The opener, noting each train it opens in the car book. A repeated open (the opener's ledger answers it, or takes a live train back) is noted from what the first open went on, as its ledger row keeps it (`kept`): the remotes read then, never the checkout
- * now, which the train may have changed (trainrestart-F003). A row without them (written before 0.135.1) is noted from the request, with no remote. The book keeps the first note of a code.
+ * now, which the train may have changed (trainrestart-F003). A row without them (written before 0.136.0) is noted from the request, with no remote. The book keeps the first note of a code.
  */
 export function noteTrains(open: Open, d: TrainNoteDeps): Open {
 	return async (input) => {

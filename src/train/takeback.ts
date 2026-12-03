@@ -2,7 +2,7 @@ import { openingFacts } from "./opening.ts";
 
 /**
  * What a train's open went on, as the opener's ledger keeps it (`Opened.kept`): the base and car heads its manifest named, and the remote of the project and of each app that is a repository of its own, with the apps' names, as the sb server read them from the
- * tower's checkout before the train existed (server/trainnote.ts). It is the only record of them a train taken back or ended after a restart is checked against (boss 2026-12-03, review trainrestart-F002); rows written before 0.135.1 have none.
+ * tower's checkout before the train existed (server/trainnote.ts). It is the only record of them a train taken back or ended after a restart is checked against (boss 2026-12-03, review trainrestart-F002); rows written before 0.136.0 have none.
  */
 export interface TrainOpening { base?: string; heads: string[]; url?: string; appUrls?: Record<string, string | null>; apps?: string[] }
 /** A train's open as the opener's ledger keeps it (opener.ts `LedgerRow`): its outcome, the session it started, its pane, the integrator it was opened for, and what it went on. */

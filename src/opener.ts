@@ -20,8 +20,8 @@ import type { WorkerSpec } from "./workerslip.ts";
 import { readTopic, topicsDir, type TopicInput } from "./topic.ts";
 import { adoptPlan, adoptText, takeForAdopt } from "./closeout.ts";
 import { openedTopic, topicHandoff, topicProblem, withTopic } from "./topictower.ts";
-import { advanceFork, forkPanes, forkPlan, forksDir, handoffPath } from "./fork.ts";
-import { forkOpenHandoff } from "./forktext.ts";
+import { advanceFork, forkPanes, forkPlan, forksDir, handoffPath, readFork } from "./fork.ts";
+import { forkHeld, forkOpenHandoff } from "./forktext.ts";
 import { type PoolOpen, poolOpenFailed, poolOpenPlan, poolRequest } from "./pool/open.ts";
 import { findItem, poolEnabled, poolKey } from "./pool/store.ts";
 export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest, successorPrompt } from "./reviver.ts";
@@ -144,7 +144,12 @@ export function opener(env: OpenerEnv) {
 	}
 	const open = async (input: OpenRequest): Promise<Opened> => {
 		const turn: { end?: () => void } = {};
-		try { return await openHeld(input, turn); } finally { turn.end?.(); }
+		try { return await openHeld(input, turn); } catch (error) {
+			// A fork's refusal or failure says where its todos wait and who opens it again (2026-12-04): never that its source keeps them.
+			const f = input.fork !== undefined && env.stateDir && error instanceof Error ? readFork(forksDir(env.stateDir), input.fork) : undefined;
+			if (f && f.step !== "imported") (error as Error).message = `${(error as Error).message.replace(/[.\s]*$/, ".")} ${forkHeld(f)}`;
+			throw error;
+		} finally { turn.end?.(); }
 	};
 	const openHeld = async ({ request, sender: asked, localRun, label: asked_label, peer, role, project, within, dry, duty, worker, topic, fork, senderId, adopt, pool, poolClaim, remote }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
 		const { run, sleep } = env;

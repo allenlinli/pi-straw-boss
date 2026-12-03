@@ -471,3 +471,10 @@ test("capacity routing: the main answers its own notice, the standing main asks 
 		assert.doesNotMatch(read(file), /send `under` and `stale` to the main/, `${file} relays no notice sb told the main itself`);
 	}
 });
+
+test("tower-run.md: a fork's open is the tower's to repeat, and its source never keeps or works the moved todos (2026-12-04)", () => {
+	const run = readFileSync(`${PROMPT_DIR}/tower-run.md`, "utf8");
+	assert.ok(run.includes("Never tell a fork's source to keep or work the moved todos: they are held in the fork's move file, off its list."));
+	assert.ok(run.includes("A refused open names its cause: fix that and open it again"));
+	assert.ok(!run.includes("anchorloop"));
+});

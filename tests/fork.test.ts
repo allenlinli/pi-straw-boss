@@ -503,3 +503,27 @@ test("a fork opens beside its source's own opened main and other tower-opened ma
 	await tower.tool("boss_open_main", { request: "other work", sender: "main-1" }); // the fork's main is no opened main of main-1's
 	await assert.rejects(tower.tool("boss_open_main", { request: "more work", sender: "main-1" }), /already has an opened main running .*one at a time/, "a sender's one at a time still holds for what is no fork");
 });
+
+test("a fork's refusal says its todos are held in its move file and the source must not work them, and never to keep them on the source's tab", async () => {
+	const { r, tower, m } = await setup();
+	await m.call("todo", { action: "update", id: 3, metadata: { cwd: r.ttt } });
+	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })).details as { id: string }).id;
+	const asked = bare(request("tower-wA")[0]!);
+	assert.ok(asked.includes(`held in its move file ${record(id).movePath}`) && /never tell «sb work» to keep or work them/.test(asked), asked);
+	const refused = await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: asked, topic: { ...TOPIC, repos: [r.sb] } }).then(() => "", (e: Error) => e.message);
+	assert.match(refused, /does not cover todo #3/);
+	assert.ok(refused.includes(`fork ${id.slice(0, 8)}'s todos stay held in its move file ${record(id).movePath}`), refused);
+	assert.match(refused, /the source must not work them[\s\S]*Open it again[\s\S]*never tell it to keep or work them/);
+	for (const text of [asked, refused]) assert.doesNotMatch(text, /keep (them|the todos|todos)[^.]* on (your|its|the source's) (tab|list)/i);
+});
+
+test("the source is told at each turn that its fork waits to open and its todos are not its own to work, until its main opened", async () => {
+	const { tower, m } = await setup();
+	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })).details as { id: string }).id;
+	const turn = async () => ((await m.fireAll("before_agent_start", { messageType: "user", prompt: "go", systemPromptOptions: { sections: {} } })) as { message?: { customType: string; content: string } }[]).filter((x) => x.message?.customType === "straw-boss-fork");
+	const [waiting] = await turn();
+	assert.ok(waiting?.message!.content.includes(`fork ${id} (todos #2 «fork code», #3 «fork tests») waits for the tower to open its main`), String(waiting?.message?.content));
+	assert.ok(waiting!.message!.content.includes(`held in its move file ${record(id).movePath}`) && /do not work them/.test(waiting!.message!.content));
+	await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) });
+	assert.deepEqual(await turn(), [], "no reminder once its main is opened");
+});

@@ -6,7 +6,7 @@ import { advanceFork, createFork, crossings, dropFork, type Fork, FORK_IDS, fork
 import { panes } from "./herdr.ts";
 import { subagents } from "./netdata.ts";
 import { FORK_MESSAGE, forkMark, importRefusal, ledgerList } from "./forkimport.ts";
-import { forkHandoff, forkRequest, forkTaken, forkTakenReminder } from "./forktext.ts";
+import { forkHandoff, forkRequest, forkTaken, forkTakenReminder, forkWaiting } from "./forktext.ts";
 import { owedOf } from "./owed.ts";
 import type { Reach } from "./reach.ts";
 import type { Kit } from "./state.ts";
@@ -91,7 +91,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 			return { fork: f, refusal: (error as Error).message };
 		}
 	};
-	const askWords = (r: { refusal?: string }) => (r.refusal ? `the tower did not take the request (${clean(r.refusal, 200)}): call boss_fork again with the same ids to ask again` : "asked the tower of this workspace to open its main; the tower decides the topic and tells you which main took the work");
+	const askWords = (r: { refusal?: string }) => (r.refusal ? `the tower did not take the request (${clean(r.refusal, 200)}): call boss_fork again with the same ids to ask again; the todos stay held in the fork's move file meanwhile` : "asked the tower of this workspace to open its main; the tower decides the topic and tells you which main took the work");
 
 	/**
 	 * The proof that tombstones `tombs` (all moved to `to`) are fork `f`'s of this main (fork-review-F005): its record names this main, exactly these ids, and the move that tombstoned them. A plain `todo move` has no
@@ -137,9 +137,11 @@ export function createForks(kit: Kit, d: ForkDeps) {
 			const active = pi.getActiveTools(), want = d.holds() ? [...new Set([...active, "boss_fork"])] : active.filter((n) => n !== "boss_fork");
 			if (want.length !== active.length) pi.setActiveTools(want);
 		}
-		// A successor's forks it took over at its handover, until the tower opened each one's main.
-		const taken = d.holds() && me() ? readForks(dir, cfg.now()).filter((f) => f.source.id === me() && f.origin !== undefined && stepAt(f.step) < stepAt("opened")) : [];
-		return taken.length ? { message: { customType: FORK_MESSAGE, content: forkTakenReminder(taken), display: false } } : undefined;
+		// A successor's forks it took over at its handover, and the source's own forks that wait for their main (2026-12-04), until the tower opened each one's main.
+		const open = d.holds() && me() ? readForks(dir, cfg.now()).filter((f) => f.source.id === me() && stepAt(f.step) >= stepAt("moved") && stepAt(f.step) < stepAt("opened")) : [];
+		const taken = open.filter((f) => f.origin !== undefined), own = open.filter((f) => f.origin === undefined);
+		const text = [...(taken.length ? [forkTakenReminder(taken)] : []), ...(own.length ? [forkWaiting(own)] : [])].join("\n");
+		return text ? { message: { customType: FORK_MESSAGE, content: text, display: false } } : undefined;
 	});
 	return {
 		/** This main's forks that are still open, each made whole from its tombstones (a pickup's `restore`) for a successor to take; a fork that cannot be made whole stays, with the line that says why. */

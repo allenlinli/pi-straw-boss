@@ -67,8 +67,12 @@ export function forkRequest(f: Fork, own?: Topic): string {
 		`sb fork: ${who(f)} splits work off ${own ? `its topic ${topicLine(own)}` : "its work"} into a new main, and moved todos ${moved} into fork ${f.id} for it. Why: ${clean(f.why, 200)}.`,
 		`Proposed topic: «${f.topic.name}»: ${f.topic.scope} (repos ${repos}). You decide the topic; it must cover the repos the moved todos work in.`,
 		`Open its main: boss_open_main ${args}. Then tell «${clean(f.source.name, 40)}» with tower_reply which main took the work.`,
+		`Until its main opens, the todos stay held in its move file ${f.movePath ?? ""}, off «${clean(f.source.name, 40)}»'s list: never tell «${clean(f.source.name, 40)}» to keep or work them. A refused open is opened again once its cause is fixed.`,
 	].join("\n");
 }
+/** What a refused or failed open of fork `f` adds to its error (2026-12-04, the owner gap): the todos are its record's, held in its move file, and the open is the tower's to try again. */
+export const forkHeld = (f: Pick<Fork, "id" | "movePath">) =>
+	`Meanwhile fork ${short(f.id)}'s todos stay held in its move file ${f.movePath ?? ""}, off its source's list: the source must not work them. Open it again (the same boss_open_main call) once the cause is fixed; tell the source with tower_reply that the fork waits to open, and never tell it to keep or work them.`;
 
 /** The new main's first message, in place of the opener's handoff: the import first, then the handoff file, the replies, and the report. */
 export function forkOpenHandoff(workspace: string, f: Fork, request: string, tower: { id: string; name: string }, topicText: string | undefined, handoff: string): string {
@@ -99,6 +103,9 @@ const taken = (f: Fork) => `fork ${f.id} (todos ${f.tasks.map((t) => `#${t.id} �
 /** The notice the old main sends its successor once it took the handoff: the forks that are its own now, and how to pick each up. */
 export const forkTaken = (from: { name: string; id: string }, forks: readonly Fork[]) =>
 	`sb fork: main «${clean(from.name, 40)}» (session ${from.id}) handed you ${forks.length === 1 ? "a fork" : `${forks.length} forks`} with its handover; each one's todos wait for a main the tower opens. ${forks.map(taken).join("; ")}. Call each boss_fork now: sb asks the tower and reminds you at each turn until the tower opened its main.`;
+/** The reminder at a source's turn while a fork of its own waits for its main: the todos are held in the move file, not its to work. */
+export const forkWaiting = (forks: readonly Fork[]) =>
+	`sb: ${forks.map((f) => `fork ${f.id} (todos ${f.tasks.map((t) => `#${t.id} «${clean(t.subject, 60)}»`).join(", ")}) waits for the tower to open its main; its todos are held in its move file ${f.movePath ?? ""}`).join("; ")}. They are off your list: do not work them or take them back. The tower opens ${forks.length === 1 ? "it" : "each"}; if it told you it could not, call boss_fork with the same ids to ask again. This reminder ends once ${forks.length === 1 ? "its main is" : "each one's main is"} opened.`;
 /** The reminder at a successor's turn while a fork it took over has no main yet. */
 export const forkTakenReminder = (forks: readonly Fork[]) =>
 	`sb: ${forks.length === 1 ? "a fork" : `${forks.length} forks`} you took over at your handover ${forks.length === 1 ? "has" : "have"} no main yet: ${forks.map(taken).join("; ")}. Call boss_fork with those ids to ask the tower (again); this reminder ends once the tower opened its main.`;

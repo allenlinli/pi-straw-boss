@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { derivedId } from "../src/server/towerdirect.ts";
 import { readNotes, readRun } from "../src/server/towerrunstore.ts";
 import { readQueue } from "../src/server/towerstore.ts";
 import { fakeClock } from "./fake-clock.ts";
@@ -159,6 +160,7 @@ test("review F004: after a server restart a boss message the dead run acted on i
 
 test("a headless run the last server left behind: its events come back as after a crash, but for the ones its record says it acted on", async () => {
 	r.world.setFlag(true, undefined, true);
+	r.world.setDirect(false); // setFlag wrote a new config.json: the slip reaches the run as it did before the direct paths (the direct-on twin below)
 	const s = await r.world.start();
 	await s.handle.ready;
 	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false })).ok, true);
@@ -183,8 +185,44 @@ test("a headless run the last server left behind: its events come back as after 
 	assert.deepEqual(readQueue(r.world.slot, "wA").map((e) => [e.text, e.flag]), [[SLIP, "crash"]]);
 });
 
+test("the direct-on twin: a car slip that sb could not deliver itself reaches the headless run, and when the last server left that run behind it comes back as after a crash, with sb's note and its delivery key", async () => {
+	r.world.setFlag(true, undefined, true);
+	const s = await r.world.start();
+	await s.handle.ready;
+	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false })).ok, true);
+	await until(() => towerClient(), "the tower identity to register");
+	// The project keeps an integrator of its own, opened before the door (no marker): the door forwards nothing (ForwardAsBefore), so the slip goes to the tower with sb's note (towerdirect.ts `directSlip`).
+	r.world.herdr.addTab("wA:t9", "integ", "wA:p9");
+	Object.assign(r.world.herdr.pane("wA:p9").tokens, { sb_role: "main", sb_duty: "integrator" });
+	r.world.sessions = [{ ...RM, herdrLocation: loc("wA:p1") as never }, { ...COORD, herdrLocation: loc("wA:p2") as never }, { id: "own-1", name: "integ FE2", herdrLocation: loc("wA:p9") as never }];
+	towerClient().incoming(RM, { id: "m1", content: { text: NEWS } } as never);
+	towerClient().incoming(COORD, { id: "m2", content: { text: SLIP } } as never);
+	await until(() => queued().length === 2, "the news and the slip that fell back");
+	const note = String(queued()[1]!.note);
+	assert.match(note, /^sb could not deliver this car slip itself: .*already runs an integrator of its own/);
+	await until(() => r.world.kids.size === 1, "the headless run to spawn");
+	const k = [...r.world.kids.values()][0]!;
+	const got = await ask(s, { cmd: "claim", runId: k.run, pane: "", pid: k.pid, nonce: k.nonce, liveBrief: true });
+	assert.equal(got.ok, true, JSON.stringify(got));
+	const token = String(got.token), events: Event[] = [];
+	for (let e = (await ask(s, { cmd: "run-poll", token, idle: true })).event as Event | undefined; e; e = (await ask(s, { cmd: "run-poll", token, idle: true })).event as Event | undefined) (await ask(s, { cmd: "run-taken", token, id: e.id }), events.push(e));
+	assert.deepEqual(events.map((e) => e.text), [NEWS, `${note}\n\n${SLIP}`], "the run reads sb's note with the slip");
+	assert.equal((await ask(s, { cmd: "run-tool", token, tool: "tower_reply", args: { to: COORD.id, message: "FE2 is cut" }, turn: events[0]!.id })).ok, true);
+	await s.handle.shutdown(0);
+	await s.handle.done;
+	r.world.clients.length = 0;
+	const second = await r.world.start();
+	await second.handle.ready;
+	await until(() => readRun(r.world.slot, "wA", k.run)?.outcome === "quit", "the next server to close the run's record");
+	const back = readQueue(r.world.slot, "wA");
+	assert.deepEqual(back.map((e) => [e.text, e.flag]), [[SLIP, "crash"]]);
+	assert.equal(back[0]!.note, note, "the next run still reads why sb did not deliver it");
+	assert.equal(back[0]!.dlv, derivedId("m2"), "and forwards it under the direct try's delivery key, so the integrator keeps one copy");
+});
+
 test("review F004: a headless run the last server left behind keeps a boss message it acted on from the next run too", async () => {
 	r.world.setFlag(true, undefined, true);
+	r.world.setDirect(false); // setFlag wrote a new config.json: the slip reaches the run as it did before the direct paths
 	const s = await r.world.start();
 	await s.handle.ready;
 	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wA", view: false })).ok, true);

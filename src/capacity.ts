@@ -278,6 +278,35 @@ export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: numb
 	};
 }
 
+/** The device's pressure level (docs/specs/2026-12-03-priority-load.md §3), from the load monitor's sample (server/loadsampler.ts). Measured only: nothing waits on it yet. */
+export type Pressure = "green" | "amber" | "red";
+/** A sample as the level reads it; a signal left out or not a number is unknown, and counts as green. `busyPct` (Windows) stands for the load per core when given; `memPct` is the memory available. */
+export interface PressureReading { load1?: number | undefined; cores?: number | undefined; busyPct?: number | undefined; memPct?: number | undefined }
+/** The level, since when, the samples in a row at amber or worse (`hot`), since when the red figures have held, and since when the current level's leave figures have. */
+export interface PressureState { level: Pressure; since: number; hot: number; redFrom?: number; clearFrom?: number }
+/** Enter and leave figures (load per core, busy %, memory % available) and the times: amber on 2 samples, red held 3 min; amber leaves to green after 5 min clear, red to amber after 10; each holds its dwell. */
+export const PRESSURE = { amber: { perCore: 1, busy: 85, mem: 25 }, amberOut: { perCore: 0.85, busy: 75, mem: 30 }, red: { perCore: 2, busy: 97, mem: 10 }, redOut: { perCore: 1.75, busy: 90, mem: 13 }, amberSamples: 2, redHoldMs: 3 * MIN, amberMs: 5 * MIN, redMs: 10 * MIN } as const;
+const finite = (v: number | undefined): v is number => typeof v === "number" && Number.isFinite(v);
+/** The CPU at or over a figure: the busy share when read, else the load per core; unknown is never over. */
+const cpuAt = (r: PressureReading, f: { perCore: number; busy: number }) => (finite(r.busyPct) ? r.busyPct >= f.busy : finite(r.load1) && finite(r.cores) && r.cores > 0 ? r.load1 / r.cores >= f.perCore : false);
+const memUnder = (r: PressureReading, mem: number) => finite(r.memPct) && r.memPct < mem;
+/** Over an enter figure: the CPU at it or the memory under it. Under a leave figure: both clear of it (an unknown signal is clear). */
+const over = (r: PressureReading, f: { perCore: number; busy: number; mem: number }) => cpuAt(r, f) || memUnder(r, f.mem);
+const clearOf = (level: Pressure, r: PressureReading) => level === "red" ? !over(r, PRESSURE.redOut) : level === "amber" ? !over(r, PRESSURE.amberOut) : true;
+/**
+ * The next level from the last state and one sample at `now`. Amber is entered on 2 samples in a row over its figures, red when its figures have held 3 minutes (from green or amber). Red leaves to amber, never
+ * to green, once under its leave figures for 10 minutes and 10 minutes after it was entered; amber leaves to green after 5 and 5. A sample between a level's leave and enter figures changes nothing and restarts its clear time.
+ */
+export function pressureOf(prev: PressureState | undefined, r: PressureReading, now: number): PressureState {
+	const was = prev ?? { level: "green" as Pressure, since: now, hot: 0 }, hot = over(r, PRESSURE.amber) ? was.hot + 1 : 0, redFrom = over(r, PRESSURE.red) ? (was.redFrom ?? now) : undefined;
+	const enter = (level: Pressure): PressureState => ({ level, since: now, hot, ...(redFrom !== undefined ? { redFrom } : {}), ...(clearOf(level, r) ? { clearFrom: now } : {}) });
+	if (was.level !== "red" && redFrom !== undefined && now - redFrom >= PRESSURE.redHoldMs) return enter("red");
+	if (was.level === "green") return hot >= PRESSURE.amberSamples ? enter("amber") : { level: "green", since: was.since, hot, ...(redFrom !== undefined ? { redFrom } : {}) };
+	const clearFrom = clearOf(was.level, r) ? (was.clearFrom ?? now) : undefined, span = was.level === "red" ? PRESSURE.redMs : PRESSURE.amberMs;
+	if (clearFrom !== undefined && now - clearFrom >= span && now - was.since >= span) return enter(was.level === "red" ? "amber" : "green");
+	return { level: was.level, since: was.since, hot, ...(redFrom !== undefined ? { redFrom } : {}), ...(clearFrom !== undefined ? { clearFrom } : {}) };
+}
+
 /** The device has room: a budget is set, its points and its smallest ready todo fit in it, and the load is under 0.7 per core. Not yet held for 10 minutes; see `DeviceCap.under`. */
 export const roomFor = (d: Pick<DeviceCap, "budget" | "points" | "minReady" | "load1" | "cores">): boolean =>
 	d.budget !== undefined && d.minReady !== undefined && d.points + d.minReady <= d.budget && d.load1 < LOAD_SHARE * d.cores;

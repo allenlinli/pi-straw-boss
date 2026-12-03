@@ -205,7 +205,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		return d.busy ? terminal("An answer is on its way; check the terminal.") : { ...rest, answer };
 	};
 	const hub: LocalHub & {
-		localRetry(session: string, turn: string): Promise<boolean>; readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; target(key: string): Target | undefined;
+		localRetry(session: string, turn: string): Promise<boolean>; readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; openIds(): string[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; target(key: string): Target | undefined;
 		has(key: string, owner: string, at?: { pane?: string; file?: string }): boolean; replay(answerId: string, key: string): Sent | undefined; ended(key: string, dialog: string, answerId: string): Sent | undefined; send(key: string, t: Target, a: Answer): Promise<Sent>;
 		probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; pull(key: string, step: "begin" | "finish", ref?: string): Promise<Pull | undefined>; commands(key: string, prefix: string): Promise<Cmd[] | undefined>; close(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; closeCheck(key: string): Promise<{ reason?: string } | undefined>; parkable(key: string): boolean | undefined; park(key: string, op: "park" | "unpark"): Promise<ParkResult | undefined>; doc(cap: string): { key: string; doc: Doc } | undefined; form(cap: string, answerId: string, fields: Fields, answer?: BlockAnswer): Promise<FormResult | undefined>;
 	} = {
@@ -224,6 +224,8 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 			const d = bound.get(key)?.b.dialogs.find((x) => x.id === target.answer.dialog);
 			return d ? [{ key, owner: d.owner, target }] : [];
 		}),
+		/** The ids of the dialogs the bridges relay now, bound or not: the server's backstop reads the net only once one of them has waited (no net reading needed to know there are none). */
+		openIds: () => [...bridges.values()].flatMap((b) => b.dialogs.map((d) => d.id)),
 		/** Read from the bridges' own lists, not from the last binding, so a reading that is half done never reads as a close. */
 		outcome(dialogId) {
 			let by: string | undefined;

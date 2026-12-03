@@ -72,6 +72,8 @@ const LAN_CMDS = ["gui-lan", "gui-lan-pair", "gui-lan-pending", "gui-lan-approve
 const LAN_SECONDARY = "Wi-Fi access is served by the default Herdr's sb server";
 /** How long a start waits for remote access to come back before it goes on. */
 const RESUME_WAIT_MS = 3000;
+/** A net reading this recent is shared by the timers that read the net (the auto backstop, the dialog forwarder). */
+export const SHARE_MS = 2000;
 
 export interface GuiHostOptions {
 	slot: Slot;
@@ -389,13 +391,12 @@ export function createGuiHost(o: GuiHostOptions) {
 
 	/** The net source of the GUI that runs, for the operate bridge's view of the registry (operatebox.ts). */
 	let current: ReturnType<typeof netSource> | undefined;
-	/** A reading of the net for the dialog forwarder (src/link/dialogs-out.ts): it binds the hub's relayed dialogs to units whether or not a page listens. */
-	let forwardNet: ReturnType<typeof netSource> | undefined;
 	return {
 		/** How many of this computer's own pages have a stream open now (runkids.ts ZF-2). */
 		pages: () => gui?.pages() ?? 0,
 		/** The hub and a net reading that binds its dialogs, for the forwarder an unattended device runs. */
-		dialogs: () => ({ hub: theHub(), read: async () => void (await (forwardNet ??= netSource({ ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), run: cfg.run, world: cfg.world, sessions, hub: theHub() })).read()), /** The unit the hub files dialogs under `key` (known after a `read`): its pane for the dispatcher, its name and role for the label a controller is told. */ lookup: (key: string) => forwardNet?.lookup(key) }),
+		// The reading binds the hub's relayed dialogs to units whether or not a page listens. It is the pages' own source: a reading made in the last 2 s, or one in flight, is shared (S3).
+		dialogs: () => ({ hub: theHub(), read: async () => void (await sharedNet().recent(SHARE_MS)), /** The unit the hub files dialogs under `key` (known after a `read`): its pane for the dispatcher, its name and role for the label a controller is told. */ lookup: (key: string) => current?.lookup(key) }),
 		/** The readings of the net for the watchdog routes (watchread.ts): every reading a GUI makes, the last one, the registry of the last reading, and a reading made now, which a stopped GUI's source (or a new one) gives. */
 		watchNet: () => ({ onRead: (cb: (net: Net) => void) => (watchers.add(cb), () => void watchers.delete(cb)), last: () => lastNet, lookup: (key: string): Found | undefined => current?.lookup(key), read: async (): Promise<Net> => told(await sharedNet().read()) }),
 		/** The operate bridge's way in while a GUI runs (src/server/operatebox.ts): the GUI's in-process operate entry, and the registry's units and keys as the last net reading knows them. */

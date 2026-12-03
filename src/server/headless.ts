@@ -1,5 +1,5 @@
 import { GUARD_MS, RESTORE_WAIT_MS } from "../guard.ts";
-import { herdrApi, herdrCall, herdrRun, herdrWorld, socketRun, worldOf } from "../herdr.ts";
+import { herdrApi, herdrCall, herdrRun, type HerdrWorld, herdrWorld, socketRun, worldOf } from "../herdr.ts";
 import { herdrEvents, herdrWatch } from "../server-watch.ts";
 import type { Config, Deps } from "../state.ts";
 
@@ -7,6 +7,12 @@ import type { Config, Deps } from "../state.ts";
 export type HeadlessDeps = Pick<Deps, "run" | "world" | "api" | "call" | "sleep" | "now" | "events" | "watch" | "guardMs" | "couple" | "autoTower" | "detectMs" | "stateDir" | "restoreMs">;
 
 const unavailable = (what: string) => (() => { throw new Error(`${what} is not available in a headless process`); }) as never;
+
+/**
+ * The server's world: one `session.snapshot` request per reading (S3 of docs/specs/2026-12-03-priority-load.md), as `herdrWorld` asks of what timers read. A test that gives its own `run` (a fake Herdr
+ * that answers the listings) keeps the listings; one that gives a world keeps it.
+ */
+export const serverWorld = (d: Pick<HeadlessDeps, "run" | "world">, call: NonNullable<HeadlessDeps["call"]>): HerdrWorld => d.world ?? (d.run ? worldOf(d.run) : herdrWorld(call));
 
 /** The configuration of a pi session, with what only a screen (the clipboard, a browser) uses left unavailable. */
 export function headlessConfig(d: HeadlessDeps, env: NodeJS.ProcessEnv): Config {

@@ -209,7 +209,7 @@ export function netSource(env: { auto?: () => AutoSnap | undefined; autoable?: (
 	const gone = new Map<string, { ref: Ref; at: number }>(), sessions = async () => (live = await env.sessions()), dismissed = new Set<string>(), ended = new Set<string>();
 	const lately = trackActivity();
 	const drop = (u: { subs: Unit[] }) => (u.subs.forEach((c) => c.ended && ended.add(c.key)), (u.subs = u.subs.filter((c) => !(c.ended && dismissed.has(c.key))))); // finished subagents the page dismissed
-	async function read(): Promise<Net> {
+	async function read(lite = false): Promise<Net> {
 		const next = new Map<string, Ref>(), at = Date.now(), net = await collectNet({ ...env, sessions, refs: next });
 		await withPending(net, (key) => next.get(key)?.file, env.hub?.relayed(live, next)); // what waiting units wait on, and the dialogs bridges relay; a subagent watching a monitor is not finished, so this comes before the finished are counted
 		ended.clear();
@@ -219,19 +219,24 @@ export function netSource(env: { auto?: () => AutoSnap | undefined; autoable?: (
 		for (const [key, old] of gone) if (next.has(key) || at - old.at > RECENT_MS) gone.delete(key);
 		refs = next;
 		const seen = lately(net); // after the dialogs and the finished: the marks the page shows
+		if (lite) return seen; // a timer's reading (the backstop, the dialog forwarder): the registry and the dialogs' binding, not what only the page draws
 		const board = env.board?.rows(seen, live.map((x) => x.id)), cap = board && env.board?.capacity?.(), pool = board && env.board?.pool?.(), boarded = board ? { ...seen, board, ...(cap ? { capacity: cap } : {}), ...(pool ? { pool } : {}) } : seen, snap = env.auto?.(), able = env.autoable?.() ? { ...boarded, autoable: true as const } : boarded, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
 		if (!yards) return shown;
 		const load = env.trainyard!.load();
 		return { ...shown, yards, ...(load ? { load } : {}) };
 	}
 	// A reading also binds dialogs, updates activity and replaces the live registry. Run these steps in request order.
-	let queue: Promise<void> = Promise.resolve();
+	let queue: Promise<void> = Promise.resolve(), latest: { done?: number; result: Promise<Net> } | undefined;
+	const queued = (lite: boolean) => {
+		const result = queue.then(() => read(lite)), entry: { done?: number; result: Promise<Net> } = { result };
+		latest = entry;
+		queue = result.then(() => void (entry.done = Date.now()), () => void (latest === entry && (latest = undefined))); // the caller gets the error; later reads still run
+		return result;
+	};
 	return {
-		read() {
-			const result = queue.then(read);
-			queue = result.then(() => {}, () => {}); // the caller gets the error; later reads still run
-			return result;
-		},
+		read: () => queued(false),
+		/** A reading for a timer that only needs the registry and the dialogs bound: the one in flight, or one finished less than `maxAgeMs` ago, is shared (S3 of docs/specs/2026-12-03-priority-load.md). */
+		recent: (maxAgeMs: number): Promise<Net> => (latest && (latest.done === undefined || Date.now() - latest.done < maxAgeMs) ? latest.result : queued(true)),
 		lookup(key: string): Found | undefined {
 			const live = refs.get(key), old = gone.get(key)?.ref;
 			if (live) return { ...live, live: true };

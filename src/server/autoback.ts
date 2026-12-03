@@ -14,6 +14,8 @@ export interface BackstopDeps {
 	auto: Pick<AutoMode, "view" | "note">;
 	/** A fresh reading of the net, which binds the hub's dialogs to units. */
 	read(): Promise<void>;
+	/** The dialogs the bridges relay now, by id, read without the net: the net is read only once one of them has been open for 30 s (S3 of docs/specs/2026-12-03-priority-load.md). */
+	open?(): string[];
 	answerable(): Offer[];
 	send(key: string, target: Offer["target"], answer: Answer): Promise<unknown>;
 	tell(session: string, text: string): Promise<unknown>;
@@ -36,12 +38,19 @@ export function createBackstop(d: BackstopDeps) {
 			const view = d.auto.view();
 			if (!view.on) return forget();
 			if (view.since !== since) (forget(), (since = view.since));
+			const firstMs = d.firstMs ?? BACKSTOP_MS;
+			if (d.open) {
+				const ids = new Set(d.open()), at = d.now();
+				for (const id of first.keys()) if (!ids.has(id)) first.delete(id);
+				for (const id of ids) if (!first.has(id)) first.set(id, at);
+				if (![...first].some(([id, began]) => at - began >= firstMs && !done.has(id) && !listed.has(id))) return;
+			}
 			await d.read();
 			const offers = d.answerable(), now = d.now(), open = new Set(offers.map((o) => o.target.answer.dialog));
-			for (const id of first.keys()) if (!open.has(id)) first.delete(id);
+			if (!d.open) for (const id of first.keys()) if (!open.has(id)) first.delete(id);
 			for (const o of offers) {
 				const id = o.target.answer.dialog, began = first.get(id) ?? (first.set(id, now), now);
-				if (now - began < (d.firstMs ?? BACKSTOP_MS) || done.has(id) || listed.has(id)) continue;
+				if (now - began < firstMs || done.has(id) || listed.has(id)) continue;
 				// The boss's own `/boss stop|send|close` confirm waits for them: auto mode never cancels it.
 				if (o.target.answer.command) continue;
 				const note = (kind: "still-waiting" | "re-asked" | "backstop") => d.auto.note({ session: o.key, tool: o.owner, kind, gist: gistOf(o) });

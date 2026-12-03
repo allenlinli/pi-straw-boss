@@ -126,3 +126,63 @@ test("S2: owners.json is written once over 6 ticks whose only change is a snapsh
 	await procs.hello({ pid: 1000, id: "w2" });
 	assert.equal((JSON.parse(readFileSync(file, "utf8")) as { owners: unknown[] }).owners.length, 2, "a new owner is written at once");
 });
+
+test("S3: the auto backstop reads the net only once a relayed dialog has been open for 30 s", async () => {
+	const { createAutoMode } = await import("../src/server/automode.ts");
+	const { BACKSTOP_MS, createBackstop } = await import("../src/server/autoback.ts");
+	const clock = fakeClock(NOW);
+	const auto = createAutoMode({ dir, now: clock.now, log: () => {} });
+	auto.start();
+	auto.switchOn({ via: "pi", name: "test" });
+	let ids: string[] = [], reads = 0;
+	const back = createBackstop({ auto, now: clock.now, read: async () => void reads++, open: () => ids, answerable: () => [], send: async () => ({}), tell: async () => ({}) });
+	for (let i = 0; i < 12; i++) (await back.tick(), clock.advance(5000));
+	assert.equal(reads, 0, "no dialog: a minute of ticks reads nothing");
+	ids = ["d1"];
+	await back.tick();
+	clock.advance(BACKSTOP_MS - 1);
+	await back.tick();
+	assert.equal(reads, 0, "not before the dialog has waited 30 s");
+	clock.advance(1);
+	await back.tick();
+	assert.equal(reads, 1);
+	ids = [];
+	await back.tick();
+	assert.equal(reads, 1, "it closed: no read");
+});
+
+test("S3: the server's world is one session.snapshot request per reading", async () => {
+	const { serverWorld } = await import("../src/server/headless.ts");
+	const calls: string[] = [];
+	const call = (async (method: string) => (calls.push(method), { snapshot: { panes: [], workspaces: [], tabs: [] } })) as never;
+	const world = serverWorld({}, call);
+	await world();
+	await world("w1");
+	assert.deepEqual(calls, ["session.snapshot", "session.snapshot"]);
+});
+
+test("S3: the timers' readings share one in flight or one younger than 2 s; a page's reading is always its own, and a timer takes it", async () => {
+	const { netSource } = await import("../src/net.ts");
+	let worlds = 0, sessions = 0;
+	const net = netSource({ run: async () => "{}", world: async () => (worlds++, { panes: [], workspaces: [], tabs: [] }), sessions: async () => (sessions++, []) });
+	const real = Date.now;
+	let t = NOW;
+	Date.now = () => t;
+	try {
+		await Promise.all([net.recent(2000), net.recent(2000)]);
+		assert.equal(worlds, 1, "two at once share one");
+		t += 1999;
+		await net.recent(2000);
+		assert.equal(worlds, 1, "a reading 1.999 s old is shared");
+		t += 1;
+		await net.recent(2000);
+		assert.equal(worlds, 2, "2 s old: a new one");
+		await net.read();
+		await net.read();
+		assert.equal(worlds, 4, "a page reads afresh each time");
+		await net.recent(2000);
+		assert.equal(worlds, 4, "and the timer takes the page's");
+	} finally {
+		Date.now = real;
+	}
+});

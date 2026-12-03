@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { allyLabel } from "../boardauto.ts";
 import { herdrApi, herdrCall, herdrRun, panes, socketRun, workspaces } from "../herdr.ts";
 import { inside } from "../link/routing.ts";
-import { type HeadlessDeps, headlessConfig } from "./headless.ts";
+import { type HeadlessDeps, headlessConfig, serverWorld } from "./headless.ts";
 import { createHeadlessKit, type IntercomLike } from "./kit.ts";
 import { herdrEvents, herdrWatch, type HerdrWatch } from "../server-watch.ts";
 import { alive as pidAlive, type Run } from "../remote.ts";
@@ -628,7 +628,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// Herdr: a new server taking over the socket is noticed (B4 finds the tower tabs again then); a detached server leaves 60 s after its Herdr is gone.
 	const herdrCfg = { ...o.herdr, call: o.herdr?.call ?? herdrCall(slot.herdr), api: o.herdr?.api ?? herdrApi(slot.herdr), watch: o.herdr?.watch ?? o.watch ?? herdrWatch(slot.herdr), events: o.herdr?.events ?? herdrEvents(slot.herdr), stateDir: slot.stateDir };
 	const kitEnv = { ...env, PI_INTERCOM_SESSION_ID: serverId(slot) };
-	const cfg = headlessConfig({ ...herdrCfg, run: o.herdr?.run ?? socketRun(herdrRun, herdrCfg.call, undefined) }, kitEnv);
+	const cfg = headlessConfig({ ...herdrCfg, run: o.herdr?.run ?? socketRun(herdrRun, herdrCfg.call, undefined), world: serverWorld(o.herdr ?? {}, herdrCfg.call) }, kitEnv);
 	// SAFETY: the kit hands a client to the modules that run the net; it is attached at the first connection, before any of them is built (the link holder is built right after it).
 	const kit = createHeadlessKit({ client: OFFLINE, env: kitEnv, cfg, log: () => {} });
 	const gui = o.gui === false ? {} : o.gui ?? {};
@@ -842,7 +842,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		timers.push(setInterval(() => void Promise.all([dialogsOut().tick(), unitsOut().tick()]), o.unitsMs ?? 15_000));
 		// Auto mode's backstop (autoback.ts): a wait older than 30 s that a session on an older sb did not cancel gets the GUI's cancel, once, with an intercom message.
 		if (auto) {
-			const back = createBackstop({ auto, now, read: () => guiHost!.dialogs().read(), answerable: () => guiHost!.dialogs().hub.answerable(), send: (key, target, answer) => guiHost!.dialogs().hub.send(key, target, answer), tell: tellVia(() => client, serverId(slot), "auto_notice"), kindOf: (key) => { const role = guiHost!.dialogs().lookup(key)?.role; return role === "train" ? "train" : role === "subagent" ? "subagent" : role === "run" || role === "ally" ? "run" : "main"; } });
+			const back = createBackstop({ auto, now, read: () => guiHost!.dialogs().read(), open: () => guiHost!.dialogs().hub.openIds(), answerable: () => guiHost!.dialogs().hub.answerable(), send: (key, target, answer) => guiHost!.dialogs().hub.send(key, target, answer), tell: tellVia(() => client, serverId(slot), "auto_notice"), kindOf: (key) => { const role = guiHost!.dialogs().lookup(key)?.role; return role === "train" ? "train" : role === "subagent" ? "subagent" : role === "run" || role === "ally" ? "run" : "main"; } });
 			timers.push(setInterval(() => void back.tick().catch((error: Error) => log.line("error", { code: "auto-backstop", text: phrase(error.message, 200) })), o.unitsMs ?? 5000));
 		}
 	} else log.line("dialog-forwarder", { state: "skipped", primary: slot.primary, leaving: Boolean(leaving), phase });

@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clean, safeSession } from "./board.ts";
-import type { Pane } from "./herdr.ts";
+import type { Pane, Session } from "./herdr.ts";
 import { checkTopic, entryName, repoAt, taskTargets, type Topic, type TopicInput, topicCovers, withTopicLock } from "./topic.ts";
 
 // A fork (docs/specs/2026-11-30-boss-fork.md): a main moves named todos to a session id sb reserves, the tower opens the main under that id with the topic it records, and that main imports them. Its record is
@@ -96,6 +96,9 @@ export function dropFork(dir: string, id: string): void {
 	if (!safeSession(id)) return;
 	for (const f of [fileOf(dir, id), handoffPath(dir, id)]) rmSync(f, { force: true });
 }
+/** The panes whose session is a fork's main, by the record that names its session id: a fork's main takes no place of its source's among the mains a tower opened (opener.ts, reviver.ts; 2026-12-04). */
+export const forkPanes = (stateDir: string | undefined, sessions: readonly Pick<Session, "id" | "herdrLocation">[]): Set<string> =>
+	new Set(stateDir ? sessions.flatMap((x) => (x.herdrLocation?.paneId && readFork(forksDir(stateDir), x.id) ? [x.herdrLocation.paneId] : [])) : []);
 /** Every record of the folder that passes the check; the imported ones older than a week are removed on the way. */
 export function readForks(dir: string, now: number): Fork[] {
 	let names: string[] = [];

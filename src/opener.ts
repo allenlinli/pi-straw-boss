@@ -20,7 +20,7 @@ import type { WorkerSpec } from "./workerslip.ts";
 import { readTopic, topicsDir, type TopicInput } from "./topic.ts";
 import { adoptPlan, adoptText, takeForAdopt } from "./closeout.ts";
 import { openedTopic, topicHandoff, topicProblem, withTopic } from "./topictower.ts";
-import { advanceFork, forkPlan, forksDir, handoffPath } from "./fork.ts";
+import { advanceFork, forkPanes, forkPlan, forksDir, handoffPath } from "./fork.ts";
 import { forkOpenHandoff } from "./forktext.ts";
 import { type PoolOpen, poolOpenFailed, poolOpenPlan, poolRequest } from "./pool/open.ts";
 import { findItem, poolEnabled, poolKey } from "./pool/store.ts";
@@ -298,10 +298,12 @@ export function opener(env: OpenerEnv) {
 		// A train carries `sb_opened_by` as a main does (the tower closes it by that mark), but it counts toward neither of the mains' limits. It is the role that says it (a train in its first moments has none yet):
 		// a main's pane with an `sb_train` token left on it (a crashed train's, or one a process of the same user wrote) is still a main.
 		// An integrator the tower opened is the tower's own main: its marker names its project and no sender, and it takes none of the mains' places either (it has its own count, above).
-		const workers = env.workerPanes?.() ?? new Set<string>(), marked = here.filter((p) => !workers.has(p.pane_id) && p.tokens?.sb_opened_by && !integratorOf(p.tokens.sb_opened_by) && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train));
-		const ofSender = train || integ || worker ? 0 : marked.filter((p) => p.tokens!.sb_opened_by === sender.id).length;
+		// A fork always opens (2026-12-04): its source splits its own work on the boss's request, so no limit of mains refuses it, and its main, whose session id its record names, takes no place of its source's after.
+		const capped = !train && !integ && !worker && !plan, forked = capped ? forkPanes(env.stateDir, await env.sessions()) : new Set<string>();
+		const workers = env.workerPanes?.() ?? new Set<string>(), marked = here.filter((p) => !workers.has(p.pane_id) && !forked.has(p.pane_id) && p.tokens?.sb_opened_by && !integratorOf(p.tokens.sb_opened_by) && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train));
+		const ofSender = capped ? marked.filter((p) => p.tokens!.sb_opened_by === sender.id).length : 0;
 		if (ofSender) throw new OpenLimitError(`Sender ${sender.name ?? sender.id} already has ${ofSender === 1 ? "an opened main" : `${ofSender} opened mains`} running in workspace ${workspace.label}; a sender gets one at a time. Wait for it to finish, or send the request to it.`);
-		if (!train && !integ && !worker && marked.length >= MAX_OPENED_MAINS) throw new OpenLimitError(`Workspace ${workspace.label} already has ${marked.length} mains opened by its tower (the limit is ${MAX_OPENED_MAINS}); try again when one has finished.`);
+		if (capped && marked.length >= MAX_OPENED_MAINS) throw new OpenLimitError(`Workspace ${workspace.label} already has ${marked.length} mains opened by its tower (the limit is ${MAX_OPENED_MAINS}); try again when one has finished.`);
 		await assertSettingsSafe([dir]); // before the tab exists: pi reads the folder's .pi/settings.json before any extension can stop it (trust/settings.ts)
 		if (localRun && !role && !pool && !fork && !adopt && env.pendingRouteEvent?.(localRun, sender.id)) throw new OpenLimitError("Read the pending event first: a message from this route's sender comes at your next idle moment. Then open the main with the full request.");
 		const pooledAt = pool === undefined ? (worker ? poolClaim : undefined) : ((p) => { if ("refusal" in p) throw new OpenLimitError(`Nothing opened: ${p.refusal}`); return p; })(poolOpenPlan(env.stateDir, pool, Date.now())), unpool = () => { try { if (pooledAt) poolOpenFailed(env.stateDir!, pooledAt, Date.now()); } catch { /* busy: its opening deadline returns it (review R2-F004) */ } }; // claimed for the reserved id last, right before the tab

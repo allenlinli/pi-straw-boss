@@ -486,3 +486,20 @@ test("an integrator, a tower, a train, a member and a device's worker cannot for
 	await peer.start();
 	await assert.rejects(peer.tool("boss_fork", { ids: [1], topic: TOPIC, why: "split" }), /A main opened for a teammate's device \(link:DEVICE01\) does not fork/);
 });
+
+// A fork always opens (2026-12-04, the boss on the fork that waited on two unrelated tower-opened mains: 「他媽的只有兩個主代理是什麼設計」): no limit refuses it, not its source's own opened main nor the other mains
+// a tower opened, and its main takes no place of its source's afterwards (its record names its session).
+test("a fork opens beside its source's own opened main and other tower-opened mains, and its main counts toward no limit", async () => {
+	const { tower, m } = await setup();
+	world.herdr.addTab("wA:t40", "own");
+	world.herdr.addPane("wA:p40", "wA:t40").tokens = { sb_role: "main", sb_opened_by: "main-1" }; // the source's own opened main
+	world.herdr.addTab("wA:t41", "other");
+	world.herdr.addPane("wA:p41", "wA:t41").tokens = { sb_role: "main", sb_opened_by: "other-41" }; // another sender's
+	const id = ((await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "split" })).details as { id: string }).id;
+	const opened = await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) });
+	assert.equal((opened.details as { main: string }).main, id, "the fork opened");
+	assert.equal(record(id).step, "opened");
+	world.herdr.panes = world.herdr.panes.filter((p) => p.pane_id !== "wA:p40"); // the source's own opened main finished
+	await tower.tool("boss_open_main", { request: "other work", sender: "main-1" }); // the fork's main is no opened main of main-1's
+	await assert.rejects(tower.tool("boss_open_main", { request: "more work", sender: "main-1" }), /already has an opened main running .*one at a time/, "a sender's one at a time still holds for what is no fork");
+});

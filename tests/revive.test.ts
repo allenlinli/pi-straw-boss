@@ -495,3 +495,21 @@ test("live-3: a closed-out main whose workspace is gone is reopened by the tower
 	assert.match(textOf(await w.tower.tool("boss_revive_main", { action: "revive", session: DEAD, reason: "its workspace was closed" })), /Revived main dnd main/);
 	assert.equal(JSON.parse(readFileSync(recordPath(world.stateDir, file), "utf8")).workspace, "wA");
 });
+
+test("a fork's main takes no place of its source's (2026-12-04): a live one blocks no revive of the source's other main, and a dead one revives beside the source's opened main", async () => {
+	const w = await setup();
+	revives(w);
+	const { createFork, forksDir } = await import("../src/fork.ts");
+	const fork = (id: string) => createFork(forksDir(world.stateDir), { v: 1, id, source: { id: "sender-1", name: "source", workspace: "wA", cwd: w.checkout }, ids: [1], tasks: [{ id: 1, subject: "split work" }], topic: { name: "split", scope: "split work", repos: [w.checkout] }, why: "split", replies: [], step: "opened", at: Date.now(), asks: 1 });
+	const forked = "f0000000-0000-4000-8000-0000000000f1";
+	fork(forked);
+	livePane("wA:p70", "wA:t70", { sb_role: "main", sb_opened_by: "sender-1" }, forked); // the source's live fork main
+	crashed(w, { record: { openedBy: "sender-1" } });
+	await w.tower.tool("boss_revive_main", { action: "revive", session: DEAD, reason: "its own main" });
+	assert.equal(world.herdr.commands("tab", "create").length, 1, "the fork's main took no place of sender-1's");
+	const dead = "f0000000-0000-4000-8000-0000000000f2";
+	fork(dead);
+	crashed(w, { id: dead, name: "fork main", record: { openedBy: "sender-1", pane: "wA:p80", tab: "wA:t80" } });
+	await w.tower.tool("boss_revive_main", { action: "revive", session: dead, reason: "the fork's main" });
+	assert.equal(world.herdr.commands("tab", "create").length, 2, "a fork's main revives beside its source's opened main");
+});

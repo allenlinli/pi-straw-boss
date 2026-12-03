@@ -13,7 +13,7 @@ import { reopenClosed } from "./closeout.ts";
 import { heldLine } from "./moments.ts";
 import { carryLines } from "./carry.ts";
 import { forkPanes, forksDir, readFork } from "./fork.ts";
-import { MAIN_WAIT_MS, MAX_OPENED_MAINS, OpenLimitError } from "./openlimits.ts";
+import { MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
 import type { OpenerEnv, Revived, ReviveRequest } from "./opener.ts";
 import { type DeadRow, deathKey, failedIn, gatherDead, keyOf, MAX_REVIVES, pick, readLedger, REVIVABLE, REVIVE_TOKEN, ReviveRefused, REARM_TEXT, reviveHandoff, revivedIn, roleRefusal, sessionHeader, sessionNotes, sessionsDir, takeLock, updateLedger } from "./revive.ts";
 
@@ -94,14 +94,13 @@ async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest
 			if (rivals.some((p) => trainFromToken(p.tokens?.sb_train)?.code === train.code && trainFromToken(p.tokens?.sb_train)?.project === train.project)) throw new ReviveRefused(`a live pane carries ${trainLabel(train.code)} of project ${train.project}`);
 			if (env.integrationOff?.()) throw new ReviveRefused("a train is not revived: integration is off on this computer");
 		}
-		// The caps of an opened main (§5): a tower-opened main takes its place back, so a sender that has another opened main now, or a workspace at the limit, refuses it. A boss-opened main counts toward neither.
+		// The cap of an opened main (§5): a tower-opened main takes its place back, so a sender that has another opened main now refuses it; a workspace has no limit (2026-12-04). A boss-opened main counts toward none.
 		const here = rivals.filter((p) => p.workspace_id === workspace.workspace_id);
 		// A fork's main takes no place (2026-12-04): its record names its session, the one revived here or a rival's.
-		const forked = forkPanes(env.stateDir, first.sessions), marked = here.filter((p) => !forked.has(p.pane_id) && p.tokens?.sb_opened_by && !integratorOf(p.tokens.sb_opened_by) && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train));
+		const forked = forkPanes(env.stateDir, first.sessions);
 		if (!train && row.openedBy && !integratorOf(row.openedBy) && !readFork(forksDir(env.stateDir), row.session)) {
-			const ofSender = marked.filter((p) => p.tokens!.sb_opened_by === row.openedBy).length;
+			const ofSender = here.filter((p) => !forked.has(p.pane_id) && p.tokens?.sb_opened_by === row.openedBy && p.tokens!.sb_role !== TRAIN && !(p.tokens!.sb_role === undefined && p.tokens!.sb_train)).length;
 			if (ofSender) throw new ReviveRefused(`its sender ${row.openedBy.slice(0, 40)} already has an opened main running in workspace ${workspace.label} (a sender gets one at a time): close one first`);
-			if (marked.length >= MAX_OPENED_MAINS) throw new ReviveRefused(`workspace ${workspace.label} already has ${marked.length} mains opened by its tower (the limit is ${MAX_OPENED_MAINS})`);
 		}
 		const cwd = sessionHeader(row.file)?.cwd ?? dir;
 		await assertSettingsSafe([cwd]);

@@ -134,7 +134,7 @@ test("a local run's standing open says the main tells its sender once and is not
 	assert.match(String(opened.text), /a standing main \(session opened-1\) and handed it the request\. It tells docs-main once and sends no done report; do not close it, only the boss does\./);
 });
 
-test("a local run: the integrator opens beside two opened mains, one of them the slip sender's own, and neither limit moves", async () => {
+test("a local run: the integrator opens beside two opened mains, one of them the slip sender's own, and the sender's limit does not move", async () => {
 	const s = await started();
 	world.sessions = [{ ...COORD1, herdrLocation: loc("wA:p1") as never }, { ...COORD2, herdrLocation: loc("wA:p2") as never }];
 	for (const [tab, pane, by] of [["wA:t11", "wA:p11", "main-1"], ["wA:t12", "wA:p12", "main-2"]] as const) {
@@ -148,8 +148,6 @@ test("a local run: the integrator opens beside two opened mains, one of them the
 	const opened = await run.tool("boss_open_main", { ...DOOR, request: slipA, sender: "main-1" });
 	assert.equal(opened.ok, true, JSON.stringify(opened));
 	assert.equal(tabs().length, 1);
-	world.sessions.push({ id: "main-3", name: "third", herdrLocation: loc("wA:p3") as never });
-	assert.match(String((await run.tool("boss_open_main", { request: "more work", sender: "third" })).error), /already has 2 mains opened by its tower \(the limit is 2\)/, "the integrator is not one of the two");
 	assert.match(String((await run.tool("boss_open_main", { request: "more work", sender: "docs-main" })).error), /already has an opened main running/, "the sender's one main is not widened");
 	assert.equal(tabs().length, 1);
 });

@@ -30,8 +30,8 @@ export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest
 // It is narrow on purpose: one new tab in the tower's own workspace, started without focus, in which Straw Boss starts pi. It types into no pane
 // that already exists, and `STRAW_BOSS_ROLE=main` makes that pi promote itself once it has joined (index.ts).
 
-import { MAIN_WAIT_MS, MAX_OPENED_MAINS, OpenLimitError } from "./openlimits.ts";
-export { MAIN_WAIT_MS, MAX_OPENED_MAINS, OpenLimitError } from "./openlimits.ts";
+import { MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
+export { MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
 /** `role: "worker"` (docs/specs/2026-11-26-ally-workers.md): a main of kind worker in a worktree of its own, opened for a teammate's device. */
 export const WORKER = "worker";
 /** The wait before the second look for a project's integrator where its ledger says one ran and none is seen. */
@@ -72,7 +72,7 @@ export interface OpenerEnv {
 	recovering?(): boolean;
 	/** The waits a session holds, one line each, for its revive handoff (the server reads its link waits and the tower's wait cards). */
 	waitsOf?(session: string): string[];
-	/** The panes of the workers this workspace's ally runs opened (their routes, allyroute.ts): a worker counts toward neither of the mains' limits. The route is the witness, not a pane token a local process could write. */
+	/** The panes of the workers this workspace's ally runs opened (their routes, allyroute.ts): a worker counts toward no sender's limit. The route is the witness, not a pane token a local process could write. */
 	workerPanes?(): ReadonlySet<string>;
 }
 /** `boss_revive_main revive` (docs/specs/2026-11-23-tower-revive.md §4): the session by id, prefix, or name; the run's reason; `by` is the tower that asks. */
@@ -196,7 +196,7 @@ export function opener(env: OpenerEnv) {
 		const workspace = (await workspaces(run)).find((w) => w.workspace_id === env.workspaceId);
 		if (!workspace) throw new Error(`Workspace ${env.workspaceId} is not open any more`);
 		// Limits come from live Herdr panes carrying the marker below, so they hold across a tower restart: a closed tab takes its marker with it, and
-		// a main that died leaves one that expires with its token TTL. A restored main keeps its old marker (the asking session, now another id), so it counts toward the workspace cap only. Opens are serialised, so the count and the marker cannot race.
+		// a main that died leaves one that expires with its token TTL. A restored main keeps its old marker (the asking session, now another id), so it counts toward no live sender's limit. Opens are serialised, so the count and the marker cannot race.
 		if (adopted && label === undefined && !isRoleLabel(adopted.record.main.name.trim())) label = adopted.record.main.name;
 		if (pool !== undefined && (role !== undefined || peer || fork !== undefined || adopt !== undefined)) throw new OpenLimitError("A pool item opens a coordinator main of this computer: no role, no teammate's device, no fork or adopt");
 		const poolAt = pool === undefined ? undefined : findItem(env.stateDir ?? "", pool);
@@ -295,15 +295,14 @@ export function opener(env: OpenerEnv) {
 			// A dry look (an ally run's, before the boss is asked): every refusal above was told, and nothing opens.
 			if (dry) return { tab: "", pane: "", main: "", sender: sender.id, integrator: integ, repeated: true };
 		}
-		// A train carries `sb_opened_by` as a main does (the tower closes it by that mark), but it counts toward neither of the mains' limits. It is the role that says it (a train in its first moments has none yet):
+		// A train carries `sb_opened_by` as a main does (the tower closes it by that mark), but it counts toward no sender's limit. It is the role that says it (a train in its first moments has none yet):
 		// a main's pane with an `sb_train` token left on it (a crashed train's, or one a process of the same user wrote) is still a main.
 		// An integrator the tower opened is the tower's own main: its marker names its project and no sender, and it takes none of the mains' places either (it has its own count, above).
 		// A fork always opens (2026-12-04): its source splits its own work on the boss's request, so no limit of mains refuses it, and its main, whose session id its record names, takes no place of its source's after.
 		const capped = !train && !integ && !worker && !plan, forked = capped ? forkPanes(env.stateDir, await env.sessions()) : new Set<string>();
-		const workers = env.workerPanes?.() ?? new Set<string>(), marked = here.filter((p) => !workers.has(p.pane_id) && !forked.has(p.pane_id) && p.tokens?.sb_opened_by && !integratorOf(p.tokens.sb_opened_by) && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train));
-		const ofSender = capped ? marked.filter((p) => p.tokens!.sb_opened_by === sender.id).length : 0;
+		// A workspace has no limit of opened mains (2026-12-04, the boss: 「用意是防止協調台不停地自動開新主代理 不需要這個防護，這件事情完全沒發生過」); a sender gets one at a time.
+		const workers = env.workerPanes?.() ?? new Set<string>(), ofSender = capped ? here.filter((p) => !workers.has(p.pane_id) && !forked.has(p.pane_id) && p.tokens?.sb_opened_by === sender.id && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train)).length : 0;
 		if (ofSender) throw new OpenLimitError(`Sender ${sender.name ?? sender.id} already has ${ofSender === 1 ? "an opened main" : `${ofSender} opened mains`} running in workspace ${workspace.label}; a sender gets one at a time. Wait for it to finish, or send the request to it.`);
-		if (capped && marked.length >= MAX_OPENED_MAINS) throw new OpenLimitError(`Workspace ${workspace.label} already has ${marked.length} mains opened by its tower (the limit is ${MAX_OPENED_MAINS}); try again when one has finished.`);
 		await assertSettingsSafe([dir]); // before the tab exists: pi reads the folder's .pi/settings.json before any extension can stop it (trust/settings.ts)
 		if (localRun && !role && !pool && !fork && !adopt && env.pendingRouteEvent?.(localRun, sender.id)) throw new OpenLimitError("Read the pending event first: a message from this route's sender comes at your next idle moment. Then open the main with the full request.");
 		const pooledAt = pool === undefined ? (worker ? poolClaim : undefined) : ((p) => { if ("refusal" in p) throw new OpenLimitError(`Nothing opened: ${p.refusal}`); return p; })(poolOpenPlan(env.stateDir, pool, Date.now())), unpool = () => { try { if (pooledAt) poolOpenFailed(env.stateDir!, pooledAt, Date.now()); } catch { /* busy: its opening deadline returns it (review R2-F004) */ } }; // claimed for the reserved id last, right before the tab

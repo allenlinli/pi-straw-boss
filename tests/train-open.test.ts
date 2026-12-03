@@ -9,8 +9,8 @@ import { opener } from "../src/opener.ts";
 import { type Board, trainboardDir, writeBoard } from "../src/train/board.ts";
 import { World } from "./fakes.ts";
 
-// The tower opens a train with boss_open_main and role "train" (docs/specs/2026-11-07-train-workers.md §3.3, task 3): a tab of its own, counted per project against maxTrains and not
-// among the tower's two opened mains, no limit per sender, once per code, and only while the merge train is on.
+// The tower opens a train with boss_open_main and role "train" (docs/specs/2026-11-07-train-workers.md §3.3, task 3): a tab of its own, counted per project against maxTrains and taking
+// no place of a sender's opened main, no limit per sender, once per code, and only while the merge train is on.
 
 let world = new World();
 afterEach(async () => {
@@ -67,17 +67,16 @@ test("the tab is named by the code whatever label the caller sends", async () =>
 	assert.equal(world.herdr.commands("tab", "create")[0]![5], "train 1106m");
 });
 
-test("a train opens beside two opened mains and does not use up their places; the mains' limit and per-sender limit do not count trains", async () => {
+test("a train opens beside opened mains and takes no place of its sender's: the per-sender limit does not count trains", async () => {
 	world.autoMains();
 	const { tower } = await net();
 	await tower.tool("boss_open_main", { request: "one", sender: "sender-1" });
 	await tower.tool("boss_open_main", { request: "two", sender: "sender-2" });
-	await assert.rejects(tower.tool("boss_open_main", { request: "three", sender: "sender-3" }), /already has 2 mains opened by its tower \(the limit is 2\)/);
 	await tower.tool("boss_open_main", { role: "train", request: manifest(M), sender: "sender-3" });
 	await tower.tool("boss_open_main", { role: "train", request: manifest(N), sender: "sender-3" });
-	await assert.rejects(tower.tool("boss_open_main", { request: "four", sender: "sender-4" }), /limit is 2/, "two live trains took no place of the mains");
+	await tower.tool("boss_open_main", { request: "three", sender: "sender-3" }); // two live trains took no place of sender-3's main
 	assert.equal(trains().length, 2);
-	assert.equal(world.herdr.commands("tab", "create").length, 4);
+	assert.equal(world.herdr.commands("tab", "create").length, 5);
 });
 
 test("trains take none of the places of the mains: with two trains live a sender still opens its own main, and one train sender opens a main as well", async () => {
@@ -99,13 +98,11 @@ test("a sender that has an opened main still opens a train, and a main still ope
 	assert.equal(trains().length, 1);
 });
 
-test("a pane that carries sb_train but is a main's still counts toward the two mains: only the role train leaves the count", async () => {
+test("a pane that carries sb_train but is a main's still counts toward its sender's one: only the role train leaves the count", async () => {
 	world.autoMains();
 	const { tower } = await net();
 	await tower.tool("boss_open_main", { request: "one", sender: "sender-1" });
-	await tower.tool("boss_open_main", { request: "two", sender: "sender-2" });
 	for (const pane of world.herdr.panes.filter((p) => p.tokens.sb_opened_by)) pane.tokens.sb_train = "acme/2026-11-06-z"; // left behind by a crashed train, or written by a process of the same user
-	await assert.rejects(tower.tool("boss_open_main", { request: "three", sender: "sender-3" }), /already has 2 mains opened by its tower \(the limit is 2\)/);
 	await assert.rejects(tower.tool("boss_open_main", { request: "again", sender: "sender-1" }), /already has an opened main running/);
 });
 

@@ -104,19 +104,17 @@ test("a second slip goes to the same integrator: nothing opens, whoever sends it
 	assert.equal(tabs().length, 2);
 });
 
-test("the integrator takes none of the two mains' places and none of its sender's: it opens beside two opened mains, one of them the sender's own, and they keep their limits", async () => {
+test("the integrator takes no place of its sender's: it opens beside two opened mains, one of them the sender's own, and the sender keeps its limit", async () => {
 	world.autoMains();
 	await net();
 	const open = towerOpener();
 	await open({ request: "one", sender: "sender-1" });
 	await open({ request: "two", sender: "sender-2" });
-	await assert.rejects(open({ request: "three", sender: "sender-3" }), /already has 2 mains opened by its tower \(the limit is 2\)/);
 	pis();
 	const integ = await open(car());
 	assert.equal(integ.integrator, "acme");
 	assert.equal(tabs().length, 3);
 	world.autoMains();
-	await assert.rejects(open({ request: "three", sender: "sender-3" }), /the limit is 2/, "the integrator is not one of the two");
 	await assert.rejects(open({ request: "again", sender: "sender-1" }), /already has an opened main running/, "the sender's own limit still holds");
 });
 

@@ -100,18 +100,15 @@ test("a sender gets one opened main at a time, also after the tower restarted; t
 	assert.equal(world.herdr.commands("tab", "create").length, 2);
 });
 
-test("a workspace has at most two live mains opened by towers, counted from live panes so a restarted tower keeps counting", async () => {
+// The workspace's limit of two opened mains is gone (the boss, 2026-12-04: 「用意是防止協調台不停地自動開新主代理 不需要這個防護，這件事情完全沒發生過」): only a sender's one at a time stays.
+test("a workspace has no limit of mains opened by towers: each sender gets its own, however many are live", async () => {
 	world.autoMains();
 	const { tower } = await net();
+	for (const n of [40, 41, 42]) (world.herdr.addTab(`wA:t${n}`, `other ${n}`), (world.herdr.addPane(`wA:p${n}`, `wA:t${n}`).tokens = { sb_role: "main", sb_opened_by: `other-${n}` }));
 	await tower.tool("boss_open_main", { request: "one", sender: "sender-1" });
 	await tower.tool("boss_open_main", { request: "two", sender: "sender-2" });
-	await assert.rejects(tower.tool("boss_open_main", { request: "three", sender: "sender-3" }), /already has 2 mains opened by its tower \(the limit is 2\)/);
-	const fresh = await restart(tower);
-	await assert.rejects(fresh.tool("boss_open_main", { request: "three", sender: "sender-3" }), /limit is 2/);
-	assert.equal(world.herdr.commands("tab", "create").length, 2);
-	world.herdr.panes = world.herdr.panes.filter((p) => p.pane_id !== NEW.pane);
-	await fresh.tool("boss_open_main", { request: "three", sender: "sender-3" });
-	assert.equal(world.herdr.commands("tab", "create").length, 3);
+	await tower.tool("boss_open_main", { request: "three", sender: "sender-3" });
+	assert.equal(world.herdr.commands("tab", "create").length, 3, "six opened mains live in the workspace now");
 });
 
 test("concurrent opens by one sender or past the cap cannot both pass the check", async () => {

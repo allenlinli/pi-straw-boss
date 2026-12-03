@@ -1,7 +1,8 @@
 import type { Requester } from "../autostate.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { boardPath } from "../train/board.ts";
 import { HEAD_KEY } from "../headkey.ts";
 import type { LedgerRow } from "../opener.ts";
 import { renameInto, secretDir, type Slot } from "./record.ts";
@@ -323,17 +324,19 @@ export function purgeAll(slot: Slot): number {
 	return gone;
 }
 
-/** The opener's ledger of one workspace: the entries of the last 24 h. `file` is the ally runs' ledger when it is theirs (allyroute.ts). */
+/** Whether a ledger row is kept at `now`: one of the last 24 h, and a train's open while its trainboard is kept, so a train left overnight can still be taken back after a restart (trainrestart-F004). */
+const live = (slot: Slot, e: LedgerRow, now: number) => now - e.at <= KEEP_MS || (e.outcome === "opened" && !!e.opened?.train && ((t) => { try { return existsSync(dirname(boardPath(slot.stateDir, t.project, t.code))); } catch { return false; } })(e.opened.train));
+/** The opener's ledger of one workspace: the entries of the last 24 h, and trains' opens while their trainboards are kept. `file` is the ally runs' ledger when it is theirs (allyroute.ts). */
 export function readLedger(slot: Slot, workspace: string, now: number, file: string = OPENED): LedgerRow[] {
 	const found = readJson<{ entries?: LedgerRow[] }>(join(towerDir(slot, workspace), file));
-	return (Array.isArray(found?.entries) ? found.entries : []).filter((e) => typeof e?.key === "string" && typeof e.at === "number" && now - e.at <= KEEP_MS);
+	return (Array.isArray(found?.entries) ? found.entries : []).filter((e) => typeof e?.key === "string" && typeof e.at === "number" && live(slot, e, now));
 }
 /** The newest open of a train in any tower's opener ledger, as `readLedger` keeps rows, with what it went on (`kept`, opener.ts): a `landed` of a train `train end` ended is checked against it (carbook.ts `landedNow`, trainrestart-F002). */
 export function trainOpenOf(slot: Slot, project: string, code: string, now: number): LedgerRow["opened"] {
 	let names: string[] = [];
 	try { names = readdirSync(towersDir(slot)); } catch { /* none */ }
 	const rows = names.flatMap((name) => ((found) => (Array.isArray(found?.entries) ? found.entries : []))(readJson<{ entries?: LedgerRow[] }>(join(towersDir(slot), name, OPENED))));
-	return rows.filter((e) => typeof e?.at === "number" && now - e.at <= KEEP_MS && e.outcome === "opened" && e.opened?.train?.project === project && e.opened.train.code === code).sort((a, b) => a.at - b.at).at(-1)?.opened;
+	return rows.filter((e) => typeof e?.at === "number" && live(slot, e, now) && e.outcome === "opened" && e.opened?.train?.project === project && e.opened.train.code === code).sort((a, b) => a.at - b.at).at(-1)?.opened;
 }
 export function putLedger(slot: Slot, workspace: string, entry: LedgerRow, now: number, file: string = OPENED): void {
 	const entries = [...readLedger(slot, workspace, now, file).filter((e) => e.key !== entry.key), entry];

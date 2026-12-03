@@ -17,7 +17,7 @@ export interface TrainHolder { tab: string; pane: string; session?: string }
  */
 export function takeBack(rows: readonly KeptOpen[], train: { project: string; code: string }, request: string, sender: string, holders: readonly TrainHolder[]): { main: string; tab: string; pane: string; kept: TrainOpening } | { why: string } {
 	const row = rows.filter((r) => r.outcome === "opened" && r.opened?.train?.project === train.project && r.opened.train.code === train.code).at(-1);
-	if (!row?.opened) return { why: `this tower's opener keeps no open of train ${train.code} from the last 24 h, so nothing says which session is that train` };
+	if (!row?.opened) return { why: `this tower's opener keeps no open of train ${train.code} (a row lives 24 h, and while the train's trainboard is kept), so nothing says which session is that train: close its pane, then end it with cli.mjs train end, or revive it with boss_revive_main` };
 	if (row.opened.sender !== sender) return { why: `it was opened for integrator ${row.opened.sender}, not ${sender}` };
 	const kept = row.opened.kept, now = openingFacts(request), sorted = (a: readonly string[]) => JSON.stringify([...a].sort());
 	if (!kept || !Array.isArray(kept.heads)) return { why: "its open was recorded before sb kept the manifest it opened on, so only the same request word for word is answered as that open" };

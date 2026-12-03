@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { type LedgerRow, opener } from "../src/opener.ts";
 import { CarBook } from "../src/server/carbook.ts";
+import type { Slot } from "../src/server/record.ts";
+import { putLedger, readLedger, trainOpenOf } from "../src/server/towerstore.ts";
 import { noteTrains } from "../src/server/trainnote.ts";
+import { writeBoard } from "../src/train/board.ts";
+import { takeBack } from "../src/train/takeback.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { World } from "./fakes.ts";
 import { carWorld, type CarWorld, COORD, INTEG, PUBLIC_URL, repo, startOf, TRAIN } from "./train-car-rig.ts";
@@ -122,4 +126,20 @@ test("a reopen while the train's session no longer runs in its pane is refused: 
 	await assert.rejects(open({ request: manifest([SHA_A], "\nReopened after the sb server restart.\n"), sender: INTEG, senderId: true, role: "train" }), new RegExp(`It is not taken back: its session ${TRAIN} does not run in a pane that carries its train token`));
 	assert.equal(w.book.trainOf("acme", CODE), undefined);
 	assert.equal(tabs(), before);
+});
+
+test("trainrestart-F004: a train's open stays in the opener ledger past 24 h while its trainboard is kept, so a train left overnight is still taken back; without it the refusal names the way out", () => {
+	const w = carWorld();
+	cars.push(w);
+	const slot: Slot = { stateDir: w.stateDir, dir: w.dir, herdr: "/nowhere", primary: true, hash: "h", slot8: "h" }, now = Date.parse("2026-11-08T12:00:00Z"), old = now - 30 * 3600_000;
+	const row = (key: string, code: string): LedgerRow => ({ key, sender: INTEG, outcome: "opened", at: old, opened: { tab: "t", pane: "wA:p2", main: TRAIN, sender: INTEG, train: { project: "acme", code }, kept: { base: "develop", heads: [SHA_A], url: PUBLIC_URL } } });
+	writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: TRAIN, pid: 4242, started: "2026-11-07T06:00:00.000Z" }, updated: "2026-11-07T07:00:00.000Z", round: 1, cars: [], steps: [] });
+	putLedger(slot, "wA", row("k1", CODE), old);
+	putLedger(slot, "wA", row("k2", "2026-11-06-x"), old);
+	putLedger(slot, "wA", { key: "k3", sender: "s", outcome: "opened", at: old, opened: { tab: "t", pane: "p", main: "m", sender: "s" } }, old);
+	assert.deepEqual(readLedger(slot, "wA", now).map((r) => r.key), ["k1"], "the train whose trainboard is kept; not one with none, nor a main's");
+	assert.equal(trainOpenOf(slot, "acme", CODE, now)?.main, TRAIN);
+	const back = takeBack([], { project: "acme", code: CODE }, manifest(), INTEG, [{ tab: "t", pane: "wA:p2", session: TRAIN }]);
+	assert.ok("why" in back);
+	assert.match(back.why, /keeps no open of train 2026-11-06-m \(a row lives 24 h, and while the train's trainboard is kept\)[^]*close its pane, then end it with cli\.mjs train end, or revive it with boss_revive_main/);
 });

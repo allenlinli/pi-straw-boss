@@ -21,6 +21,7 @@ import { createAsks } from "./asks.ts";
 import { startLinkWaits, type WaitsHub } from "./linkwaitsops.ts";
 import { cliBeside, createGuiHost, spawnRestart } from "./guihost.ts";
 import { runningTrains, trainsRefusal } from "./restartguard.ts";
+import { createCostMeter, loopLag } from "./costmeter.ts";
 import { dropReason, type IntercomModule, loadIntercom, LoaderError } from "./intercom.ts";
 import { DialogForwarder } from "../link/dialogs-out.ts";
 import { dispatcherLookup, unitLabel } from "./dispatcher.ts";
@@ -160,6 +161,8 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// Liveness is judged the way requesters judge it: an injected check is for tests, and a server never takes a record of another pid for a live one by default.
 	const touchMs = o.touchMs ?? TOUCH_MS, alive = o.alive ?? pidAlive, startOf = o.startOf ?? processStartOf;
 	const log = createLog(fileOf(slot, "log"), { now });
+	// What the server spends its time on (costmeter.ts, S7): its timers and control requests, one `server-cost` line every 10 minutes.
+	const lag = loopLag(), meter = createCostMeter({ now, log: (event, facts) => log.line(event, facts), ...(lag ? { lag: lag.read } : {}) });
 	let finish!: (code: number) => void, markReady!: (ok: boolean) => void;
 	const done = new Promise<number>((resolve) => (finish = resolve));
 	const ready = new Promise<boolean>((resolve) => (markReady = resolve));
@@ -587,7 +590,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	const listening = now();
 	try {
 		control = await listenControl({
-			endpoint, secret, platform, now, hello: facts, handle: handleRequest,
+			endpoint, secret, platform, now, hello: facts, handle: (request) => meter.run(`req:${String(request.cmd)}`, () => handleRequest(request)),
 			refused: (why) => log.line("refused", { why }),
 		});
 	} catch (error) {
@@ -612,7 +615,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		updateRecord(slot, (r) => (r.pid === pid && r.secret === secret ? { ...r, started } : undefined));
 		guiHost?.started();
 	});
-	timers.push(setInterval(() => {
+	timers.push(setInterval(() => meter.run("record-touch", () => {
 		try {
 			if (phase === "restarting" || phase === "stopping") return;
 			const current = readRecord(slot);
@@ -625,7 +628,9 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		} catch (error) {
 			recordError("record", (error as Error).message);
 		}
-	}, touchMs));
+	}), touchMs));
+	timers.push(setInterval(() => meter.tick(), 60_000));
+	stops.push(() => lag?.stop());
 
 	// Herdr: a new server taking over the socket is noticed (B4 finds the tower tabs again then); a detached server leaves 60 s after its Herdr is gone.
 	const herdrCfg = { ...o.herdr, call: o.herdr?.call ?? herdrCall(slot.herdr), api: o.herdr?.api ?? herdrApi(slot.herdr), watch: o.herdr?.watch ?? o.watch ?? herdrWatch(slot.herdr), events: o.herdr?.events ?? herdrEvents(slot.herdr), stateDir: slot.stateDir };
@@ -637,7 +642,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// A state file that cannot be read or written is reported and the server goes on: refusals follow the file, and nothing is cancelled without the server's own record (§1).
 	const autoSafely = (work: () => void) => { try { work(); } catch (error) { recordError("auto", (error as Error).message); } };
 	autoSafely(() => auto?.start());
-	timers.push(setInterval(() => autoSafely(() => (auto ?? follower)?.tick()), 2000));
+	timers.push(setInterval(() => meter.run("auto-tick", () => autoSafely(() => (auto ?? follower)?.tick())), 2000));
 	guiHost = createGuiHost({
 		...(auto ? { auto: autoPanel(auto, unattended) } : {}),
 		listen: o.gui !== false, onAllow: (note) => allows.note(note),
@@ -716,10 +721,10 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	if (slot.primary) ((stop) => stop && stops.push(stop))(startCap({ stateDir: slot.stateDir, monitorPanes: () => new Set(guiHost!.dialogs().hub.monitors().map((m) => m.pane)), watches: (id) => dog!.watches.facts(id), now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, unattended, workerPoints: () => workerPointsOf(slot, towers?.status().map((r) => r.workspace) ?? [], now()), allies: () => link?.holder?.allySeen() ?? [], tellSession: tellVia(() => client, serverId(slot), "capacity_notice"), from: serverId(slot), place: () => (link?.holder ? placeOf({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, attended: () => link?.policyMode() === "attended" }) : undefined), box: poolBox }));
 	// The auto watch (autowatch.ts): while auto mode is on, the head tower is woken about every 15 minutes with what the server's own state shows of each workspace; the primary server's, as auto mode is.
 	if (auto) ((stop) => stop && stops.push(stop))(startAutoWatch({ auto, slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, world: cfg.world, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, stalls: () => stall?.list() ?? [], book: () => cars?.book, ...(o.autoWatch ? { over: o.autoWatch } : {}) }));
-	procs = startProcs({ dir: slot.dir, stateDir: slot.stateDir, env, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, events: cfg.events, ...(stall ? { watch: (table) => stall.sample(table) } : {}), ...(o.procs ? { over: o.procs } : {}), stops, leaving: () => Boolean(leaving) || phase === "stopping" || phase === "restarting" });
+	procs = startProcs({ meter, dir: slot.dir, stateDir: slot.stateDir, env, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, events: cfg.events, ...(stall ? { watch: (table) => stall.sample(table) } : {}), ...(o.procs ? { over: o.procs } : {}), stops, leaving: () => Boolean(leaving) || phase === "stopping" || phase === "restarting" });
 	let downSince: number | undefined;
 	const herdrUp = o.herdrUp ?? (() => herdrListens({ slot, platform }));
-	timers.push(setInterval(() => void herdrUp().then((up) => {
+	timers.push(setInterval(() => void meter.run("herdr-poll", herdrUp).then((up) => {
 		if (up) return void (downSince = undefined);
 		downSince ??= now();
 		if (mode === "detached" && phase !== "restarting" && phase !== "stopping" && now() - downSince >= (o.herdrGoneMs ?? HERDR_GONE_MS)) {
@@ -845,11 +850,11 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	if (slot.primary && !leaving && phase === "starting") {
 		dialogsOut().start();
 		// A controller that gained `dispatch` mid-dialog gets it, a dialog unanswered for 30 minutes is told, and each controller's unit-status goes out when it changed or a minute has passed.
-		timers.push(setInterval(() => void Promise.all([dialogsOut().tick(), unitsOut().tick()]), o.unitsMs ?? 15_000));
+		timers.push(setInterval(() => void meter.run("dialogs-units", () => Promise.all([dialogsOut().tick(), unitsOut().tick()])), o.unitsMs ?? 15_000));
 		// Auto mode's backstop (autoback.ts): a wait older than 30 s that a session on an older sb did not cancel gets the GUI's cancel, once, with an intercom message.
 		if (auto) {
 			const back = createBackstop({ auto, now, read: () => guiHost!.dialogs().read(), open: () => guiHost!.dialogs().hub.openIds(), answerable: () => guiHost!.dialogs().hub.answerable(), send: (key, target, answer) => guiHost!.dialogs().hub.send(key, target, answer), tell: tellVia(() => client, serverId(slot), "auto_notice"), kindOf: (key) => { const role = guiHost!.dialogs().lookup(key)?.role; return role === "train" ? "train" : role === "subagent" ? "subagent" : role === "run" || role === "ally" ? "run" : "main"; } });
-			timers.push(setInterval(() => void back.tick().catch((error: Error) => log.line("error", { code: "auto-backstop", text: phrase(error.message, 200) })), o.unitsMs ?? 5000));
+			timers.push(setInterval(() => void meter.run("auto-backstop", () => back.tick()).catch((error: Error) => log.line("error", { code: "auto-backstop", text: phrase(error.message, 200) })), o.unitsMs ?? 5000));
 		}
 	} else log.line("dialog-forwarder", { state: "skipped", primary: slot.primary, leaving: Boolean(leaving), phase });
 	if (!leaving && phase === "starting") {

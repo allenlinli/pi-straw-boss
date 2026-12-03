@@ -6,6 +6,7 @@ import type { HerdrEvents } from "../server-watch.ts";
 import { inTestRun } from "./testguard.ts";
 import { createProcs, type Procs, type ProcsDeps, ProcsRefusal, protectedSet } from "./procs.ts";
 import type { Reply, Request } from "./socket.ts";
+import type { CostMeter } from "./costmeter.ts";
 
 // The server's side of the owner registry (procs.ts): the control-socket commands and the wiring of the registry to Herdr's events and a timer. Kept out of main.ts, which carries a line budget.
 
@@ -57,6 +58,8 @@ export interface StartProcs {
 	/** The seams of a test (the process table, the kill sequence, the tick); the registry reads no table of this machine in a test run unless the test gives one. */
 	over?: Partial<ProcsDeps> & { tickMs?: number };
 	stops: (() => void)[];
+	/** Times each tick for the server's cost line (costmeter.ts). */
+	meter?: Pick<CostMeter, "run">;
 	/** The server is leaving or restarting: no timer starts. */
 	leaving(): boolean;
 }
@@ -86,7 +89,7 @@ export function startProcs(o: StartProcs): Procs {
 	}
 	// The next tick is set after each one, at the rate its cost allows (10 s, or 30 s after a tick that took over a second, until 10 fast ones: S2).
 	const later = () => {
-		if (!o.leaving()) next = setTimeout(() => void procs.tick().catch(error).finally(later), o.over?.tickMs ?? procs.tickMs());
+		if (!o.leaving()) next = setTimeout(() => void (o.meter ? o.meter.run("procs-tick", () => procs.tick()) : procs.tick()).catch(error).finally(later), o.over?.tickMs ?? procs.tickMs());
 	};
 	void procs.start().catch(error).then(later);
 	return procs;

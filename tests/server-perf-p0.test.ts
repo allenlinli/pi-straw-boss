@@ -309,3 +309,29 @@ test("S6: a worker's launch script lowers itself to nice 10 before pi starts; a 
 		assert.equal(readFileSync(scriptPath, "utf8").includes("renice -n 10 -p $$"), want, agent);
 	}
 });
+
+test("S7: the cost meter writes one server-cost line per 10 minutes with the five dearest jobs, the server's CPU share, memory and longest stall", async () => {
+	const { COST_EVERY_MS, createCostMeter } = await import("../src/server/costmeter.ts");
+	const clock = fakeClock(NOW), lines: Record<string, unknown>[] = [];
+	let cpu = 0;
+	const meter = createCostMeter({ now: clock.now, log: (event, facts) => void (event === "server-cost" && lines.push(facts)), cpu: () => ({ user: cpu, system: 0 }), rss: () => 300 * 1048576, lag: () => 42 });
+	assert.equal(COST_EVERY_MS, 600_000);
+	for (let i = 0; i < 6; i++) meter.run("procs-tick", () => clock.advance(700));
+	await meter.run("req:procs-hello", async () => clock.advance(30));
+	assert.throws(() => meter.run("record-touch", () => (clock.advance(5), assert.fail("boom"))), /boom/);
+	meter.run("Not A Name!", () => clock.advance(1));
+	for (const job of ["a-1", "a-2", "a-3"]) meter.run(job, () => clock.advance(2));
+	cpu = 60_000_000; // 60 s of CPU in the window
+	clock.advance(COST_EVERY_MS - clock.elapsed() - 1);
+	meter.tick();
+	assert.equal(lines.length, 0, "not before 10 minutes");
+	clock.advance(1);
+	meter.tick();
+	meter.tick();
+	assert.equal(lines.length, 1, "one line per window");
+	assert.deepEqual(lines[0], { windowMs: 600_000, jobs: 7, calls: 12, cpuPct: 10, rssMb: 300, lagMaxMs: 42, top: "procs-tick 6x 4200ms, req:procs-hello 1x 30ms, record-touch 1x 5ms, a-1 1x 2ms, a-2 1x 2ms" });
+	clock.advance(COST_EVERY_MS);
+	meter.tick();
+	assert.equal(lines.length, 2);
+	assert.equal(lines[1]!.top, "none", "the jobs start again each window");
+});

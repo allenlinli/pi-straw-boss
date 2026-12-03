@@ -189,15 +189,15 @@ test("with `existing`, no workspace is made for a project or a name that has non
 	await s.handle.ready;
 	const project = join(world.root, "home", "project");
 	mkdirSync(project, { recursive: true });
-	assert.equal(await openTowerFor(deps(), project, undefined, true), null);
-	assert.equal(await openTowerFor(deps(), project, "chosen by the sender", true), null);
+	assert.equal(await openTowerFor(deps(), project, undefined, "existing"), null);
+	assert.equal(await openTowerFor(deps(), project, "chosen by the sender", "existing"), null);
 	assert.equal(world.herdr.workspaces.length, base);
 	world.herdr.workspaces.push({ workspace_id: "wQ", label: "mine", tokens: {} });
 	world.herdr.addTab("wQ:t1", "work");
 	world.herdr.addPane("wQ:p1", "wQ:t1");
 	Object.assign(world.herdr.pane("wQ:p1"), { cwd: realpathSync(project) });
-	assert.deepEqual(await openTowerFor(deps(), realpathSync(project), undefined, true), { workspace: "wQ", created: false });
-	await assert.rejects(openTowerFor(deps(), join(world.root, "home", "missing"), undefined, true), /does not exist/);
+	assert.deepEqual(await openTowerFor(deps(), realpathSync(project), undefined, "existing"), { workspace: "wQ", created: false });
+	await assert.rejects(openTowerFor(deps(), join(world.root, "home", "missing"), undefined, "existing"), /does not exist/);
 });
 
 test("a sub workspace with a pane in the project is not woken, and neither is its parent, which `ensure` would give the tower to (IWR-F006, M06)", async () => {
@@ -213,8 +213,8 @@ test("a sub workspace with a pane in the project is not woken, and neither is it
 	world.herdr.addTab("wSub:t1", "work");
 	world.herdr.addPane("wSub:p1", "wSub:t1");
 	Object.assign(world.herdr.pane("wSub:p1"), { cwd: realpathSync(project) });
-	assert.equal(await openTowerFor(deps(), realpathSync(project), undefined, true), null);
-	assert.equal(await openTowerFor(deps(), realpathSync(project), "wSub", true), null);
+	assert.equal(await openTowerFor(deps(), realpathSync(project), undefined, "existing"), null);
+	assert.equal(await openTowerFor(deps(), realpathSync(project), "wSub", "existing"), null);
 	assert.ok(!world.expose!.status().some((r) => r.workspace === "wParent" || r.workspace === "wSub"), "no tower for either");
 });
 

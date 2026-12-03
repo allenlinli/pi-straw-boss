@@ -12,6 +12,7 @@ import { asked, checkSupersedes, endTry, isAct, noteToolCall, openAsk, parkAsk }
 import { basisOf } from "./autotower.ts";
 import { UNATTENDED } from "./autoops.ts";
 import { autoAnswer, headHost, headTool, type HeadPort } from "./headtools.ts";
+import { workspaceOpen } from "./headopen.ts";
 import { runApprover } from "./runapprove.ts";
 import { addRoute, answeredAsks, dropAsk, type Peer, openedFor, routedAsk } from "./allyroute.ts";
 import { gatherDead, noteMissed, sessionsDir } from "../revive.ts";
@@ -141,6 +142,7 @@ export function createTowerRunTool(core: TowersCore) {
 						const typed = typeof request.typed === "string" && Number.isInteger(request.seq) ? { text: request.typed, run: who.id, seq: request.seq as number } : undefined;
 						return autoAnswer(on, core.o.auto.bossAuto(on, { ...(event ? { event } : {}), ...(typed ? { typed } : {}) }, { session: who.id }));
 					},
+					openWorkspace: (a) => workspaceOpen({ stateDir: slot.stateDir, run, ensure: (r) => core.hub.ensure(r), now, home: core.o.env.HOME ?? "", agentDir: core.o.env.PI_CODING_AGENT_DIR ?? "", log: (e, f) => log.line(e, f), notice: (w, t, k) => core.hub.runs.notice(w, t, k) }, a),
 				} satisfies HeadPort);
 				const done = await headTool(head, name, args, extra);
 				return (core.hub.runs.acted(who.id, done.settles ?? []), done);

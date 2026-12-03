@@ -25,6 +25,8 @@ export interface HeadPort {
 	park?(d: { workspace: string; label: string; message: string; ask: string; key: string }): void;
 	/** `boss_auto`: switches auto mode on or off only on the boss's own matching words in this turn, which the server reads itself (automode.ts `bossAuto`); throws when it refuses. */
 	auto(on: boolean): ToolResult;
+	/** `workspace_open`: a new workspace with its tower, the head's last resort (headopen.ts). */
+	openWorkspace(args: Record<string, unknown>): Promise<ToolResult>;
 }
 /** The result of `boss_auto` as the model reads it: a refusal throws, and either direction switches at once (AR-D1). */
 export function autoAnswer(on: boolean, out: { ok: true; [key: string]: unknown } | { ok: false; error: string }): ToolResult {
@@ -59,8 +61,9 @@ export async function headTool(host: HeadHost, name: string, args: Record<string
 			if (typeof args.on !== "boolean") throw new Error("on has to be true or false");
 			return { ...(await host.head.auto(args.on)), settles: turnAct(host, extra) };
 		}
+		case "workspace_open": return { ...(await host.head.openWorkspace(args)), settles: turnAct(host, extra) };
 		case "board_read": case "tower_memory": case "boss_server": return runTool(host, "local", name, args, extra);
-		default: throw new Error(`${name} is not available to the head tower: it lists, reads the board, forwards with tower_send, keeps its memory, switches auto mode on the boss's words with boss_auto, and sees the server`);
+		default: throw new Error(`${name} is not available to the head tower: it lists, reads the board, forwards with tower_send, keeps its memory, switches auto mode on the boss's words with boss_auto, opens a workspace as a last resort with workspace_open, and sees the server`);
 	}
 }
 

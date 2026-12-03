@@ -36,7 +36,7 @@ todo {"action": "import", "path": "<the claim file>", "append": true}
 The todo arrives whole: its subject, description, anchor, evidence, branch binding and run history.
 Two mains that claim at once cannot both win.
 An item with no target, or one no covering main took, is a `pool_waits` notice to the project's tower, which decides who takes it or opens a main for it.
-When no main of its workspace can take it, the tower marks it unplaceable and the head tower routes it.
+When no main of its workspace can take it, the tower marks it unplaceable and the head tower routes it, or, as its last resort, opens a new workspace with its own tower for it.
 
 ## Standing work
 

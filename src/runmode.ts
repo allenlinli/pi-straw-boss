@@ -22,7 +22,7 @@ import type { ServerLook } from "./server-look.ts";
 import { towerRunsEnabled } from "./server/towerruns.ts";
 import { systemLoadPerCore, underLoad } from "./server/load.ts";
 import { markRun } from "./runmark.ts";
-import { registerBossAuto, registerHeadSend, registerLedgerSweep } from "./runhead.ts";
+import { registerBossAuto, registerHeadSend, registerLedgerSweep, registerWorkspaceOpen } from "./runhead.ts";
 import { refusedForRun } from "./runallow.ts";
 import { startOf as processStart } from "./startof.ts";
 import { promptSet } from "./trainswitch.ts";
@@ -335,7 +335,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		tools.addTowerComms();
 		if (claim!.kind === "local") (registerLinkRequest(), pi.registerTool({ name: "pool_unplaceable", label: "pool_unplaceable", description: POOL_UNPLACEABLE_DESCRIPTION, parameters: poolUnplaceableParameters(), execute: async (id, params) => ((done) => ({ content: [{ type: "text" as const, text: done.text }], details: done.details }))(await tool("pool_unplaceable", params, id)) }));
 		if (claim!.kind === "ally") pi.registerTool({ name: "ally_escalate", label: "ally_escalate", description: ALLY_ESCALATE_DESCRIPTION, parameters: allyEscalateParameters(), execute: async (id, params) => ((done) => ({ content: [{ type: "text" as const, text: done.text }], details: done.details }))(await tool("ally_escalate", params, id)) });
-		if (claim!.kind === "head") (registerHeadSend(pi, tool), registerBossAuto(pi, tool), registerLedgerSweep(pi, tool));
+		if (claim!.kind === "head") (registerHeadSend(pi, tool), registerBossAuto(pi, tool), registerLedgerSweep(pi, tool), registerWorkspaceOpen(pi, tool));
 		// `boss_wait_ask` (waitask.ts): a local run shows its tower's cards, the head's run any tower's. Registered here and not proxied to `run-tool`, because it draws a dialog: its requests are a session's (the hello secret), never this
 		// run's token. An ally run has none: the boss is not its sender. A hand run's turn that an event started is no turn of his either.
 		if (claim!.kind !== "ally") registerWaitAsk(pi, {

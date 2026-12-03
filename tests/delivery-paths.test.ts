@@ -58,6 +58,7 @@ const KINDS: Record<string, readonly ("read" | "act" | "send" | "link")[]> = {
 	call_tower: ["send"], tower_reply: ["send"], tower_send: ["send", "link"], boss_open_main: ["act", "send"],
 	tower_done: ["act"], boss_wait_ask: ["act"], boss_auto: ["act"], ledger_sweep: ["act"],
 	tower_topic: ["act"], // a main's topic file (docs/specs/2026-11-30-topic-mains.md), no message
+	workspace_open: ["act"], // the head's last resort (server/headopen.ts): a new workspace and its tower; its tower's notice is queued by the server, keyed per item and round
 	pool_unplaceable: ["act"], // a pool item's mark (docs/specs/2026-12-02-todo-pool.md §4); the server's look tells the head tower, keyed per mark
 };
 
@@ -99,7 +100,7 @@ const hostOf = () => {
 	} as unknown as ToolHost;
 	const asks: { id: string; dlv?: string }[] = [];
 	const head: HeadPort = {
-		ensureTower: async () => ({ id: "sb-tower-wb", opened: false }), endTry: () => false, checkSupersedes() {}, relay: () => undefined, boss: () => undefined, auto: () => ({ text: "" }),
+		ensureTower: async () => ({ id: "sb-tower-wb", opened: false }), endTry: () => false, checkSupersedes() {}, relay: () => undefined, boss: () => undefined, auto: () => ({ text: "" }), openWorkspace: async () => ({ text: "" }),
 		openAsk: (d) => ((had) => had ? { ...had, again: true as const } : (asks.push({ id: `H${asks.length + 1}`, ...(d.dlv ? { dlv: d.dlv } : {}) }), asks.at(-1)!))(d.dlv ? asks.find((a) => a.dlv === d.dlv) : undefined),
 	};
 	return { host, head: headHost(host, head), ids, asks };

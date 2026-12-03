@@ -45,3 +45,15 @@ export function registerBossAuto(pi: ExtensionAPI, tool: (name: string, args: un
 		},
 	});
 }
+
+/** What the head's `workspace_open` tells the model. */
+export const WORKSPACE_OPEN_DESCRIPTION = "Last resort for a pool_unplaceable item no workspace's tower takes: open a new workspace with its own tower at the project's folder (an open one is never reused); its tower is told to place item. The boss's board shows it.";
+
+/** The head's `workspace_open` (server/headopen.ts): its last resort, a new workspace with its tower for work no workspace takes. */
+export function registerWorkspaceOpen(pi: ExtensionAPI, tool: (name: string, args: unknown, toolCallId?: string) => Promise<{ text: string; details?: unknown }>): void {
+	pi.registerTool({
+		name: "workspace_open", label: "workspace_open", description: WORKSPACE_OPEN_DESCRIPTION,
+		parameters: Type.Object({ project: Type.String({ description: "The project's folder, an absolute path." }), why: Type.String({ description: "One line: why no open workspace takes it." }), item: Type.Optional(Type.String({ description: "The pool item id of the notice." })) }),
+		execute: async (id, params) => ((done) => ({ content: [{ type: "text", text: done.text }], details: done.details }))(await tool("workspace_open", params, id)),
+	});
+}

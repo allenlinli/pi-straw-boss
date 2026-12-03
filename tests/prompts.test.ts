@@ -248,11 +248,11 @@ test("wait cards: tower-run.md records a boss wait as a card (fields, language, 
 
 // 2026-11-24 (capacity review prompts-review F003; measured): 896 to 936 (+40): a `capacity device-silent` notice goes to the tower of the workspace whose mains work with that device, else a wait for the boss; `device-silent-2h` is a wait for the boss.
 // 2026-12-03 (offers by target; boss 「head tower 的最終手段是開一個 workspace and tower 來處理這個新工作」; measured): 936 to 969 (+33): a `pool_unplaceable` notice goes to the tower of a workspace whose mains cover the work, else a
-// wait for the boss to open a workspace.
-test("the head's morning ledger sweep stays within its measured 969-word prompt budget", () => {
+// wait for the boss to open a workspace. Then (measured): 969 to 978 (+9): none fits, the last resort is `workspace_open` with the project's folder, why, and the item.
+test("the head's morning ledger sweep stays within its measured 978-word prompt budget", () => {
 	const head = readFileSync(`${PROMPT_DIR}/head-run.md`, "utf8");
 	assert.match(head, /On the server's `ledger_sweep` notice only, call `ledger_sweep` once.*never ask the boss/);
-	assert.ok(words(head) <= 969, `head-run.md has ${words(head)} words`);
+	assert.ok(words(head) <= 978, `head-run.md has ${words(head)} words`);
 });
 
 test("wait cards: head-run.md and main.md say the same in their words", () => {

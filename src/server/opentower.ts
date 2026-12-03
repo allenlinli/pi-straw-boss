@@ -36,9 +36,9 @@ const labelOf = (root: string) => {
 /**
  * Gives the project a tower. A workspace of Herdr with a pane inside the project (and, when the sender named a workspace, that label) is the one to open; none is made for a named workspace, because its label would be
  * the sender's. With none, a workspace is made at the project's real path, its root pane marked as the tower's, and `ensure-tower` is told that pane is a shell nobody has used.
- * With `existing`, none is made for any name: the answer is `null`.
+ * With `existing`, none is made for any name: the answer is `null`. With `new` (the head tower's `workspace_open`, its last resort for work no workspace takes), none is reused: a workspace is always made at the project root.
  */
-export async function openTowerFor(d: OpenTowerDeps, project: string, toWorkspace?: string, existing = false): Promise<{ workspace: string; created: boolean } | null> {
+export async function openTowerFor(d: OpenTowerDeps, project: string, toWorkspace?: string, how: "reuse" | "existing" | "new" = "reuse"): Promise<{ workspace: string; created: boolean } | null> {
 	let root: string;
 	try {
 		root = realpathSync.native(project);
@@ -48,7 +48,8 @@ export async function openTowerFor(d: OpenTowerDeps, project: string, toWorkspac
 	// The folder is checked again by its real path, now: a policy project that became a link to the home folder or to ~/.pi gets no tower.
 	const problem = projectProblem(root, { home: d.home, agentDir: d.agentDir });
 	if (problem) throw new OpenTowerError(`${project} cannot be opened: ${problem}`, "project");
-	const [all, here] = await Promise.all([workspaces(d.run), panes(d.run)]);
+	if (how === "new" && toWorkspace) throw new Error("A new workspace takes no name of an open one");
+	const [all, here] = how === "new" ? [[], []] : await Promise.all([workspaces(d.run), panes(d.run)]);
 	// A name is a workspace id first (a reply to an ask a tower made for a main), else a label.
 	const byId = !!toWorkspace && all.some((w) => w.workspace_id === toWorkspace);
 	const found = all.find((w) => !isSub(w) && !isHead(w) && (!toWorkspace || (byId ? w.workspace_id === toWorkspace : w.label === toWorkspace)) && here.some((p) => p.workspace_id === w.workspace_id && p.cwd !== undefined && inside(p.cwd, root)));
@@ -56,7 +57,7 @@ export async function openTowerFor(d: OpenTowerDeps, project: string, toWorkspac
 		await d.ensure({ workspace: found.workspace_id, cwd: root });
 		return { workspace: found.workspace_id, created: false };
 	}
-	if (existing) return null;
+	if (how === "existing") return null;
 	if (toWorkspace) throw new Error(`No workspace named "${toWorkspace}" (label or id) is open inside ${project}; the server makes none for a name the sender chose`);
 	// The listing took a moment: the project must still lead to the same folder as when it was checked, or the workspace would be made in another one.
 	if (realpathOr(project) !== root) throw new OpenTowerError(`The project ${project} moved while its tower was being opened`, "project");
@@ -85,7 +86,7 @@ const realpathOr = (path: string): string | undefined => {
 export async function openTower(d: { run: HerdrRun; towers: () => { ensure: OpenTowerDeps["ensure"] } | undefined; now(): number; home: string; agentDir: string }, project: string, toWorkspace?: string, existing = false): Promise<void | "no-workspace"> {
 	const towers = d.towers();
 	if (!towers) throw new OpenTowerError("the tower service is not running yet", "service");
-	const opened = await openTowerFor({ run: d.run, ensure: (r) => towers.ensure(r), now: d.now, home: d.home, agentDir: d.agentDir }, project, toWorkspace, existing);
+	const opened = await openTowerFor({ run: d.run, ensure: (r) => towers.ensure(r), now: d.now, home: d.home, agentDir: d.agentDir }, project, toWorkspace, existing ? "existing" : "reuse");
 	if (!opened) return "no-workspace";
 }
 

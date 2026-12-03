@@ -11,7 +11,7 @@ export const RUN_TOWER_TOOLS = ["call_tower", "boss_server", "tower_list", "boar
 /** The `--tools` value of a local run's pi. */
 export const LOCAL_RUN_TOOLS: readonly string[] = [...RUN_FILE_TOOLS, ...RUN_TOWER_TOOLS];
 /** The tower tools of the head tower's run (docs/specs/2026-11-04-head-tower.md, Tools and limits): it lists, reads the board, forwards, keeps its memory, ends its run, and sees the server; it opens no tab, routes inside no workspace, and writes to no peer. */
-export const HEAD_TOWER_TOOLS = ["tower_list", "board_read", "tower_send", "tower_memory", "tower_done", "boss_server", "boss_auto", "boss_wait_ask", "ledger_sweep"] as const;
+export const HEAD_TOWER_TOOLS = ["tower_list", "board_read", "tower_send", "tower_memory", "tower_done", "boss_server", "boss_auto", "boss_wait_ask", "ledger_sweep", "workspace_open"] as const;
 /** The `--tools` value of the head tower's run. */
 export const HEAD_RUN_TOOLS: readonly string[] = [...RUN_FILE_TOOLS, ...HEAD_TOWER_TOOLS];
 const ALLOWED = new Set(LOCAL_RUN_TOOLS);

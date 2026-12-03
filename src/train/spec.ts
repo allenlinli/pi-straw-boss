@@ -107,7 +107,9 @@ export const foldText = (text: string): string => text.normalize("NFKD").replace
 
 /** The words of a text in each reading of its capitals (and with none read as a boundary): `UATpage` is `uat page` where an all-caps run stands whole and `ua tpage` where its last capital leads the next word; digits split off in the second pair of readings. */
 function wordLists(text: string): string[][] {
-	const folded = foldText(text);
+	// Keep commit ids opaque: splitting 89e5e2e22a at digits invents an e2e request.
+	// A placeholder keeps the words on either side from forming a phrase across the id.
+	const folded = foldText(text).replace(/(?<![a-z0-9])[a-f0-9]{7,40}(?![a-z0-9])/gi, token => /\d/.test(token) ? "sha" : token);
 	const std = folded.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
 	const whole = folded.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z]+)(?=[a-z])/g, "$1 ").replace(/([a-z])([A-Z])/g, "$1 $2");
 	// The unsplit reading as well: a capital inside a word (`UaT`) is no boundary, and case is ignored.

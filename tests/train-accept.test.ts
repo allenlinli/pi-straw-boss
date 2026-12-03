@@ -22,6 +22,21 @@ test("a complete evidence file passes: every required kind, passed, a path that 
 	assert.deepEqual(run(evidence({}, { kind: "other", label: "load" }), ["load"]), [], "`other` with a label satisfies a required kind of that name");
 });
 
+test("a commit id in the review or evidence does not ask the train for e2e", () => {
+	const review = "RESEND after train 1202y drop (89e5e2e22a)";
+	assert.deepEqual(checkSlip(slip({ review }), { appAccept: [] }), []);
+	assert.deepEqual(run(evidence({}, { what: review })), []);
+});
+
+test("only a whole 7–40 hex token hides its embedded e2e", () => {
+	const refusals = (review: string) => checkSlip(slip({ review }), { appAccept: [] }).join("\n");
+	for (const sha of ["e2e9f3a", "e2e9f3a1b", "89E5E2E2".repeat(5)]) assert.equal(refusals(`${sha} after train`), "", sha);
+	for (const word of ["e2e", "E2E", "e-2-e", "e2e9f3a1b e2e", "1e2e01", "aE2e01", "89e5e2e22a".repeat(4) + "1", "runE2E", "uat", "end to end"]) {
+		assert.match(refusals(`${word} after train`), /asks for (e2e|uat|end-to-end)/, word);
+	}
+	assert.match(refusals("fixed e2e flake; merge after deploy freeze"), /asks for e2e/);
+});
+
 test("a required kind with no entry is refused, and every missing kind is named", () => {
 	assert.match(run(evidence(), ["e2e", "uat"]).join("\n"), /^sb: acceptance evidence lacks a uat entry \(the app requires e2e, uat\)$/);
 	assert.match(run(evidence({ accepted: [] }), ["e2e", "uat"]).join("\n"), /lacks a e2e entry[^]*lacks a uat entry/);

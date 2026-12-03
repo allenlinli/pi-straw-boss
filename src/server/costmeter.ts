@@ -27,19 +27,44 @@ export interface CostMeter {
 	tick(): void;
 }
 
-/** The event loop's longest stall per window (perf_hooks' native histogram, no allocation per sample), and its stop; undefined where it cannot be made. */
-export function loopLag(): { read(): number | undefined; stop(): void } | undefined {
+/** A reader of the shared histogram: its own window since its last read (the longest stall, and the 99th percentile's highest of the drains in it), and its stop. */
+export interface LagReader { read(): number | undefined; window(): { p99: number; max: number } | undefined; stop(): void }
+type Histogram = Pick<ReturnType<typeof monitorEventLoopDelay>, "enable" | "disable" | "reset" | "max" | "count" | "percentile">;
+/**
+ * One event-loop histogram for the whole server (review F002): perf_hooks' native one at 20 ms, 50 wakeups a second (3,000 a minute), made on the first reader and disabled with the last. Each reader
+ * (the cost meter every 10 minutes, the load sampler every minute) keeps its own window: a read drains the histogram into every reader's window and resets it, so no reader's reset hides a stall from another.
+ * A window's p99 is the highest p99 of the drains in it, an upper bound; its max is exact.
+ */
+export function sharedLoopDelay(make: () => Histogram = () => monitorEventLoopDelay({ resolution: 20 })) {
+	let h: Histogram | undefined;
+	const windows = new Set<{ p99: number; max: number }>();
+	const drain = () => {
+		if (h && h.count > 0) {
+			const max = h.max / 1e6, p99 = h.percentile(99) / 1e6;
+			if (Number.isFinite(max) && Number.isFinite(p99)) for (const w of windows) (w.max = Math.max(w.max, max), w.p99 = Math.max(w.p99, p99));
+		}
+		h?.reset();
+	};
+	return {
+		reader(): LagReader {
+			if (!h) (h = make(), h.enable());
+			const w = { p99: 0, max: 0 };
+			windows.add(w);
+			const window = () => {
+				drain();
+				const out = w.max > 0 ? { p99: Math.round(w.p99), max: Math.round(w.max) } : undefined;
+				w.p99 = w.max = 0;
+				return out;
+			};
+			return { window, read: () => window()?.max, stop: () => { windows.delete(w); if (!windows.size && h) (h.disable(), (h = undefined)); } };
+		},
+	};
+}
+const serverLag = sharedLoopDelay();
+/** A reader of the server's one event-loop histogram (`sharedLoopDelay`); undefined where it cannot be made. */
+export function loopLag(): LagReader | undefined {
 	try {
-		const h = monitorEventLoopDelay({ resolution: 20 });
-		h.enable();
-		return {
-			read: () => {
-				const max = h.max / 1e6;
-				h.reset();
-				return Number.isFinite(max) && max > 0 ? Math.round(max) : undefined;
-			},
-			stop: () => h.disable(),
-		};
+		return serverLag.reader();
 	} catch {
 		return undefined;
 	}

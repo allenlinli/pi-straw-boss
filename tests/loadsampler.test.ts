@@ -166,3 +166,25 @@ test("the level is the sampler's: logged on each change and every 10 minutes, an
 	await sampler.sample();
 	assert.deepEqual(w.logs.filter((l) => l.event === "server-health").map((l) => l.facts.lagMaxMs), [1500]);
 });
+
+// Review F002: one event-loop histogram for the server (the cost meter's, 50 wakeups a second, 3,000 a minute); the sampler reads its own window of it and adds no timer of its own.
+test("the sampler and the cost meter read one shared event-loop histogram, each its own window, and it stops with its last reader", async () => {
+	const { sharedLoopDelay } = await import("../src/server/costmeter.ts");
+	let made = 0, enabled = false, max = 0, p99 = 0, count = 0;
+	const fake = { enable: () => (enabled = true), disable: () => (enabled = false), reset: () => ((max = 0), (p99 = 0), (count = 0)), get max() { return max * 1e6; }, get count() { return count; }, percentile: () => p99 * 1e6 };
+	const shared = sharedLoopDelay(() => (made++, fake as never));
+	const meter = shared.reader(), sampler = shared.reader();
+	assert.equal(made, 1, "one histogram for both");
+	assert.ok(enabled);
+	(max = 900), (p99 = 30), (count = 5);
+	assert.deepEqual(sampler.window(), { p99: 30, max: 900 }, "the sampler's minute");
+	(max = 40), (p99 = 10), (count = 5);
+	assert.deepEqual(sampler.window(), { p99: 10, max: 40 }, "its next minute: the stall is behind it");
+	assert.equal(meter.read(), 900, "the meter's window since its own last read still holds the stall");
+	assert.equal(meter.read(), undefined, "nothing since");
+	meter.stop();
+	assert.ok(enabled, "the sampler still reads");
+	sampler.stop();
+	assert.equal(enabled, false, "the last reader gone: disabled");
+	assert.doesNotMatch(readFileSync(new URL("../src/server/loadsampler.ts", import.meta.url), "utf8"), /monitorEventLoopDelay/, "the sampler makes no histogram of its own");
+});

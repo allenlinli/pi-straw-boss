@@ -2,8 +2,8 @@ import { execFile } from "node:child_process";
 import { appendFile, mkdir, readdir, readFile, unlink } from "node:fs/promises";
 import { availableParallelism, cpus, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
-import { monitorEventLoopDelay } from "node:perf_hooks";
 import { type Pressure, type PressureState, pressureOf } from "../capacity.ts";
+import { loopLag } from "./costmeter.ts";
 import { busyShare, cpuTimes, meminfo, swapUsedMb } from "./load.ts";
 
 // The local load monitor (docs/specs/2026-12-03-priority-load.md §8): once a minute, inside the sb server, on an unref'd timer, it reads the machine's CPU and memory and the server's own cost with Node
@@ -48,20 +48,9 @@ export const dayOf = (at: number) => ((d) => `${d.getFullYear()}-${String(d.getM
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 const realOs: SamplerOs = { loadavg, cores: availableParallelism, cpus, totalmem, availableMemory: () => process.availableMemory() };
 const sysctlSwap = () => new Promise<string>((resolve, reject) => void execFile("/usr/sbin/sysctl", ["-n", "vm.swapusage"], { timeout: 2000, encoding: "utf8" }, (error, out) => (error ? reject(error) : resolve(out))));
-/** The event loop's delay (perf_hooks' native histogram, nothing allocated per sample), its own and apart from the cost meter's, reset at each read. */
-function loopDelay(): { lag: SamplerSelf["lag"]; stop(): void } | undefined {
-	try {
-		const h = monitorEventLoopDelay({ resolution: 20 });
-		h.enable();
-		return { lag: () => { const out = h.count > 0 ? { p99: Math.round(h.percentile(99) / 1e6), max: Math.round(h.max / 1e6) } : undefined; h.reset(); return out; }, stop: () => h.disable() };
-	} catch {
-		return undefined;
-	}
-}
-
 export function createLoadSampler(d: SamplerDeps): LoadSampler {
-	const platform = d.platform ?? process.platform, os = { ...realOs, ...d.os }, keep = d.keepDays ?? KEEP_DAYS, delay = d.self?.lag ? undefined : loopDelay();
-	const self: SamplerSelf = { cpu: () => process.cpuUsage(), rss: () => process.memoryUsage.rss(), lag: delay?.lag ?? (() => undefined), ...d.self };
+	const platform = d.platform ?? process.platform, os = { ...realOs, ...d.os }, keep = d.keepDays ?? KEEP_DAYS, delay = d.self?.lag ? undefined : loopLag(); // its window of the server's one histogram (costmeter.ts, review F002): no timer of its own
+	const self: SamplerSelf = { cpu: () => process.cpuUsage(), rss: () => process.memoryUsage.rss(), lag: delay ? () => delay.window() : () => undefined, ...d.self };
 	const told = new Set<Metric | "file">();
 	let busy = false, state: PressureState | undefined, last: { at: number; sample: LoadSample } | undefined, lastCpu: { idle: number; total: number } | undefined, lastSelf: { at: number; used: number } | undefined;
 	let swapAt: number | undefined, swapMb: number | undefined, day: string | undefined, logged: { level: Pressure; at: number } | undefined;

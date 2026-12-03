@@ -77,7 +77,6 @@ test("S2: a hello of a pid in the last table reads no table; a repeated hello of
 	assert.equal(w.reads, reads, "the start time came from the tick's table");
 	assert.equal(protects, 1, "the first hello is checked against the protected set");
 	for (let i = 0; i < 5; i++) await procs.hello({ pid: 100, id: "w1", started: lstart(3_600_000) });
-	await procs.hello({ pid: 100, id: "w1" });
 	assert.equal(w.reads, reads, "a beat's hello again reads nothing");
 	assert.equal(protects, 1);
 	w.table.push(P(600, 1, { started: lstart(1000) }));
@@ -334,4 +333,18 @@ test("S7: the cost meter writes one server-cost line per 10 minutes with the fiv
 	meter.tick();
 	assert.equal(lines.length, 2);
 	assert.equal(lines[1]!.top, "none", "the jobs start again each window");
+});
+
+test("F001: a repeated hello without a start time gets a fresh table: a pid reused since the last table is not taken for the live owner", async () => {
+	const { w, procs } = procsWorld();
+	await procs.tick();
+	await procs.hello({ pid: 100, id: "w1", started: lstart(3_600_000) });
+	// pid 100 ends and is reused before the next tick: the last table still shows the old process
+	w.table = w.table.map((p) => (p.pid === 100 ? { ...p, started: lstart(1000) } : p));
+	const reads = w.reads;
+	await procs.hello({ pid: 100, id: "w1" });
+	await procs.settled();
+	assert.ok(w.reads > reads, "no start time given: the table is read afresh");
+	const row = procs.list().find((o) => o.id === "w1")!;
+	assert.equal(row.started, lstart(1000), "the owner is the process that runs now");
 });

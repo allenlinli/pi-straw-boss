@@ -400,7 +400,8 @@ export function createProcs(d: ProcsDeps): Procs {
 			// A pid in the last table with the start time the pi gave is taken from it (a pi says hello again when a beat fails, so a slow server would read more tables exactly when it is slow);
 			// a newer one gets a fresh table. The hello of the live owner it already is was checked against the protected set at its first hello (and every reap still spares that set).
 			const known = owners.get(id), row = lastTable?.find((p) => p.pid === h.pid && !p.zombie);
-			const again = Boolean(known && !known.ended && known.pid === h.pid && row?.started === known.started && (h.started ?? known.started) === known.started);
+			// Only a hello that names its start time is taken from the last table: one without could be a pid reused since that table was read.
+			const again = Boolean(h.started !== undefined && known && !known.ended && known.pid === h.pid && row?.started === known.started && h.started === known.started);
 			const table = again || (row && h.started !== undefined && row.started === h.started) ? lastTable : await readNow();
 			const started = table ? table.find((p) => p.pid === h.pid && !p.zombie)?.started : probe(h.pid);
 			if (!started || (h.started !== undefined && h.started !== started)) throw new ProcsRefusal("procs-hello: that pid is not a process of this account with that start time");

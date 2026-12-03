@@ -6,7 +6,7 @@ import { checkAcceptRef, checkCar, checkEvidence, parseAppAccept, parseSlip } fr
 import { appsFile, carRepos, enclosingAppsDir, projectAppsDir, readAppIntegration, repoRoot } from "../train/appsconfig.ts";
 import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readTrainboards, type Writer, writeBoard } from "../train/board.ts";
 import { isName, isObject, SHA_RE, validateStep } from "../train/spec.ts";
-import { noticeStatus, stateLine, type Attempt } from "../train/cars.ts";
+import { endOf as carEnd, noticeStatus, stateLine, type Attempt } from "../train/cars.ts";
 import { carsFolderOk, listCars, MAX_CAR_FILES } from "../trainboard.ts";
 import { holding, loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait } from "../train/waits.ts";
 import { gateDeps, type GateDeps, type GateFile, readGate, runGate, writerAlive } from "./traingate.ts";
@@ -39,8 +39,6 @@ export interface TrainIo {
 	signal?: AbortSignal;
 	/** Where `status --watch` writes its lines when given (cli.ts gives stdout): a write it holds back is waited for (`drain`), and a pipe that closes or fails ends the watch. */
 	stream?: Pick<NodeJS.EventEmitter, "once" | "off"> & { write(text: string): boolean };
-	/** `train end --outcome landed`: the sb server lands the cars its integrator received for the train (`cars-ended`, carbook.ts `landEnded`); undefined when no sb server runs, a rejection when it could not be asked. */
-	land?(project: string, train: string, version?: string): Promise<{ ok: boolean; landed?: string[]; refused?: string[]; error?: string } | undefined>;
 }
 
 const MAX_INPUT = 256 * 1024;
@@ -378,17 +376,16 @@ function clear(flags: Record<string, string | true>, io: TrainIo): number {
 /**
  * Ends a stale train (0.80.17): one whose session is gone and whose board is 10 minutes old, which no land step will end, because its cars all left or its session died after the merge. `landed` names the commit the cars landed in;
  * `none` says nothing merged. The end goes to `end.json` beside the board, whose schema stays the one every version reads (SBR-F001); the train reads as ended from then on: it holds nothing, the watch no longer reports it, and it is
- * deleted 7 days after the end. A train that still holds a deploy target is refused (F007): what the target runs is read and the target cleared first; a lane it still holds goes with the end. A `landed` end then asks the sb server to land the cars
- * its integrator received for the train in that commit, each checked and told to its coordinator (`cars` in the answer; `--version` names what they landed in, `train <code>` by default); the end stands whatever the server answers.
+ * deleted 7 days after the end. A train that still holds a deploy target is refused (F007): what the target runs is read and the target cleared first; a lane it still holds goes with the end. A `landed` end lists the cars its integrator received for
+ * the train and has not ended (`cars`, from the journal on disk) with their coordinators: the integrator sets each with `train_car landed` on its registered path, which the server checks. Nothing here sets a car (review trainrestart-F001).
  */
 async function end(flags: Record<string, string | true>, io: TrainIo): Promise<number> {
-	const { project, train, outcome, reason, evidence, commit, version } = flags;
+	const { project, train, outcome, reason, evidence, commit } = flags;
 	if (![project, train, outcome, reason, evidence].every((v) => typeof v === "string") || (commit !== undefined && typeof commit !== "string"))
 		return usage(io, "train end needs --project P --train CODE --outcome landed|none --reason TEXT --evidence TEXT, and --commit SHA with landed");
 	if (outcome !== "landed" && outcome !== "none") return usage(io, "--outcome is landed or none");
 	if (outcome === "landed" && !SHA_RE.test(String(commit ?? "").toLowerCase())) return usage(io, "--outcome landed needs --commit, the 40-hex commit the train's cars landed in");
 	if (outcome === "none" && commit !== undefined) return usage(io, "--commit goes with --outcome landed; a train that merged nothing has no commit");
-	if (version !== undefined && (outcome !== "landed" || typeof version !== "string" || !version.trim() || version.length > 128)) return usage(io, "--version goes with --outcome landed and is 1 to 128 characters: what the cars landed in");
 	const why = String(reason).replace(/\s+/g, " ").trim(), proof = String(evidence).replace(/\s+/g, " ").trim();
 	if (!why || why.length > 600) return usage(io, "--reason is 1 to 600 characters");
 	if (!proof || proof.length > 600) return usage(io, "--evidence is 1 to 600 characters");
@@ -413,16 +410,10 @@ async function end(flags: Record<string, string | true>, io: TrainIo): Promise<n
 	} catch (error) {
 		return refuse(`the end was not written: ${(error as Error).message}`);
 	}
-	let cars: { landed: string[]; refused: string[] } | { error: string } | undefined;
-	if (outcome === "landed" && io.land) {
-		const later = "; its integrator sets each car with train_car landed";
-		try {
-			const reply = await io.land(board.project, board.code, typeof version === "string" ? version.trim() : undefined);
-			if (!reply) io.err(`sb: no sb server runs, so none of the train's cars was landed${later}\n`);
-			else cars = reply.ok ? { landed: reply.landed ?? [], refused: reply.refused ?? [] } : { error: `${reply.error ?? "the sb server refused"}${later}` };
-		} catch (error) { cars = { error: `the sb server could not be asked to land the train's cars (${(error as Error).message.slice(0, 200)})${later}` }; }
-	}
-	io.out(`${JSON.stringify({ ok: true, project: board.project, train: board.code, end: ending, ...(cars ? { cars } : {}) })}\n`);
+	// The cars its integrator received for this train and has not ended, as the journal shows them: what the integrator now sets with train_car landed.
+	const cars = outcome === "landed" ? listCars(io.stateDir, board.project).cars.flatMap(({ file }) => (file.states.some((st) => st.state === "received" && st.train === board.code) && !carEnd(file) ? [{ ticket: file.car.tickets[0] ?? file.car.head.slice(0, 12), app: file.app, head: file.car.head, coordinator: file.coordinator }] : [])) : undefined;
+	const next = cars ? `its integrator sets each car with train_car landed (commit ${ending.commit}): the sb server checks each and tells its coordinator` : undefined;
+	io.out(`${JSON.stringify({ ok: true, project: board.project, train: board.code, end: ending, ...(cars ? { cars, next } : {}) })}\n`);
 	return 0;
 }
 

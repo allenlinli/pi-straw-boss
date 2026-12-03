@@ -117,7 +117,8 @@ test("A1: train end ends a stale train with landed and a commit, or none; refuse
 	assert.match(err.join(""), /has ended already \(its land step completed\)/);
 	// the stale one ends
 	assert.equal(await go(CODE, false, ...landed), 0, err.join(""));
-	assert.deepEqual(JSON.parse(out.join("")), { ok: true, project: PROJECT, train: CODE, end: end({ evidence: "merge-base --is-ancestor passes" }) });
+	// A landed end lists the cars its integrator received for the train, which it then sets with train_car landed (0.135.1): this world's journal holds none.
+	assert.deepEqual(JSON.parse(out.join("")), { ok: true, project: PROJECT, train: CODE, end: end({ evidence: "merge-base --is-ancestor passes" }), cars: [], next: `its integrator sets each car with train_car landed (commit ${SHA_B}): the sb server checks each and tells its coordinator` });
 	const after = readBoard(boardPath(stateDir, PROJECT, CODE));
 	assert.ok(after.ok);
 	if (after.ok) {

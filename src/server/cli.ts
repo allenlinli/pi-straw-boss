@@ -52,7 +52,7 @@ const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout SECONDS]
        cli.mjs train status [--project P] [--state live,stale,ended,unreadable] [--json] [--watch [--every SECONDS]]   (--watch: one JSONL progress line per look, changed or not)
        cli.mjs train notices [--project P] [--pending] [--json]   (the journal on disk, which a train could also have written; not the server's own record)
        cli.mjs train clear --project P --train CODE (--lane APP | --target NAME) --reason TEXT
-       cli.mjs train end --project P --train CODE --outcome landed|none --reason TEXT --evidence TEXT [--commit SHA [--version TEXT]]   (a stale train; --commit with landed, whose received cars sb lands in it)
+       cli.mjs train end --project P --train CODE --outcome landed|none --reason TEXT --evidence TEXT [--commit SHA]   (a stale train; --commit with landed, then lists the cars its integrator sets landed)
        cli.mjs prompt --workspace ID [--state-dir DIR]   (the tower prompt of a standing pane: the server types it)
        cli.mjs pool post | run | claim | done | return | renew | list …   (the work pool: cli.mjs pool for its usage)`;
 export class UsageError extends Error {}
@@ -64,7 +64,7 @@ const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
 };
 // `train` has a word of its own, and each word its flags.
 const TRAIN: Record<string, { value: string[]; switch: string[] }> = {
-	gate: { value: ["spec"], switch: [] }, check: { value: ["step", "accept", "app", "app-accept", "slip"], switch: [] }, status: { value: ["project", "state", "every"], switch: ["json", "watch"] }, clear: { value: ["project", "train", "lane", "target", "reason"], switch: [] }, end: { value: ["project", "train", "outcome", "reason", "evidence", "commit", "version"], switch: [] }, notices: { value: ["project"], switch: ["pending", "json"] },
+	gate: { value: ["spec"], switch: [] }, check: { value: ["step", "accept", "app", "app-accept", "slip"], switch: [] }, status: { value: ["project", "state", "every"], switch: ["json", "watch"] }, clear: { value: ["project", "train", "lane", "target", "reason"], switch: [] }, end: { value: ["project", "train", "outcome", "reason", "evidence", "commit"], switch: [] }, notices: { value: ["project"], switch: ["pending", "json"] },
 };
 export interface Args { command: string; flags: Record<string, string | true> }
 export function parseArgs(argv: string[]): Args {
@@ -195,8 +195,6 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	const ctx = makeCtx({ env, slot, version, cli: deps.cli ?? selfPath(), by, ...deps.ctx });
 	const json = (value: unknown) => out(`${JSON.stringify(value)}\n`);
 	const server = deps.server ?? (async (options) => (await loadMain()).runServer(options));
-	/** `train end --outcome landed`: the running sb server lands the train's received cars (`cars-ended`; each is checked, so the answer may take a while); undefined when none runs. */
-	const landCars: TrainIo["land"] = async (project, train, version) => ((record) => record && callControl(record.socket, record.secret, { cmd: "cars-ended", project, train, ...(version ? { version } : {}) }, 300_000).then((r) => r.reply as never))(readRecord(slot));
 
 	try {
 		switch (command) {
@@ -213,7 +211,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			case "pane": return await runPane(ctx, flags, { out, err, env, run: deps.herdrCli ?? herdrRun, ...(deps.pane ? { over: deps.pane } : {}) });
 			case "ward": return runWard({ err });
 			case "doctor": return await runDoctor(flags, { env, run: deps.herdrCli ?? herdrRun }, { out, err });
-			case "train": return await runTrain(flags, { out, err, env, stateDir: slot.stateDir, ...(deps.out ? {} : { stream: process.stdout }), land: landCars, ...deps.train });
+			case "train": return await runTrain(flags, { out, err, env, stateDir: slot.stateDir, ...(deps.out ? {} : { stream: process.stdout }), ...deps.train });
 		}
 	} catch (error) {
 		if (error instanceof ServerError) return fail(error);

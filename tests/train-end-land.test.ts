@@ -9,8 +9,8 @@ import { cleanup, forwardEntry, slipBlock } from "./train-guard-rig.ts";
 
 // A train lost in an sb server restart (live, 2026-12-03: FE2 train 2026-12-02-d). Its integrator ended it with `cli.mjs train end --outcome landed --commit …`, which returned ok, and then every
 // `train_car landed` of its five received cars was refused ("this server holds no open of train …"), with or without carrier: the cars stayed received and their coordinators never heard they landed.
-// Now `train end --outcome landed` lands the cars the integrator received for that train, each with its notice, and the integrator sets the fates of a train `train end` ended itself; each landed
-// commit is checked on the base's remote branch, read from the integrator's workspace checkout as the check at `received` reads it.
+// Now the integrator sets the fates of a train `train end` ended itself, on its registered path, once no pane carries the train's code; `train end --outcome landed` lists the cars it received for
+// that train and their coordinators, and lands none: `end.json` is a file any process of the user can write (review trainrestart-F001).
 
 const worlds: CarWorld[] = [];
 afterEach(() => (worlds.splice(0).forEach((w) => w.done()), cleanup()));
@@ -26,7 +26,7 @@ const board: Board = {
 };
 const ending = (commit: string) => ({ v: 1 as const, outcome: "landed" as const, commit, reason: "the train was lost in an sb server restart after its merge", evidence: "git merge-base --is-ancestor on origin/develop", by: "cli train end (tester)", at: "2026-11-07T08:30:00.000Z" });
 
-/** The server holds no open of train CODE (it started again since the open), and its integrator received car T-15 (head A) for that train in this server's life. */
+/** The server holds no open of train CODE (it started again since the open), its integrator received car T-15 (head A) for that train in this server's life, and the train's pi has ended. */
 async function lost() {
 	const w = carWorld();
 	worlds.push(w);
@@ -34,6 +34,7 @@ async function lost() {
 	w.forwarded();
 	await trainCar(integratorDeps(w), received, integratorCtx(forwardEntry(COORD)));
 	assert.equal(w.book.trainOf("acme", CODE), undefined);
+	w.gone(TRAIN);
 	writeBoard(w.stateDir, board);
 	return { w, ...r };
 }
@@ -50,7 +51,7 @@ test("the integrator lands a car of a train that train end ended, with or withou
 	assert.deepEqual(w.book.pending().map((p) => p.entry.state), ["received", "landed"], "its coordinator is told");
 });
 
-test("train end --outcome landed lands the cars the integrator received for that train and tells their coordinators; a car of another train, or one that ended, stays as it is", async () => {
+test("train end --outcome landed lists the cars the integrator received for that train and their coordinators, and lands none of them", async () => {
 	const { w, pushed } = await lost();
 	// A car received for another train is not this train's.
 	const other = slipBlock({ tickets: "T-16", head: SHA_B, branch: "fix/t-16" });
@@ -58,27 +59,25 @@ test("train end --outcome landed lands the cars the integrator received for that
 	await trainCar(integratorDeps(w), { ...received, car: "T-16", train: "2026-11-06-x" }, integratorCtx(forwardEntry(COORD, other)));
 	const out: string[] = [], err: string[] = [];
 	const code = await run(["train", "end", "--project", "acme", "--train", CODE, "--outcome", "landed", "--commit", pushed, "--reason", "lost in a restart", "--evidence", "merge-base on origin/develop"], {
-		out: (t) => out.push(t), err: (t) => err.push(t), stateDir: w.stateDir,
-		train: { now: () => Date.parse("2026-11-07T08:30:00Z"), alive: () => false, user: "tester", land: async (project, train, version) => (await w.call({ cmd: "cars-ended", project, train, ...(version ? { version } : {}) })) as never },
+		out: (t) => out.push(t), err: (t) => err.push(t), stateDir: w.stateDir, train: { now: () => Date.parse("2026-11-07T08:30:00Z"), alive: () => false, user: "tester" },
 	});
 	assert.equal(code, 0, err.join(""));
 	const said = JSON.parse(out.join(""));
 	assert.equal(said.ok, true);
-	assert.deepEqual(said.cars, { landed: ["T-15"], refused: [] });
-	const view = w.book.read("acme").find((v) => v.file.car.head === SHA_A)!;
-	assert.deepEqual(view.file.states.map((s) => s.state), ["received", "landed"]);
-	const land = view.file.states[1]!;
-	assert.deepEqual([land.commit, land.version, land.by.session], [pushed, `train ${CODE}`, INTEG]);
-	assert.deepEqual(w.book.read("acme").find((v) => v.file.car.head === SHA_B)!.file.states.map((s) => s.state), ["received"]);
-	assert.deepEqual(w.book.pending().filter((p) => p.entry.state === "landed").map((p) => p.file.car.tickets[0]), ["T-15"], "its coordinator is told");
-	// Asked again, nothing is left to land.
-	assert.deepEqual((await w.call({ cmd: "cars-ended", project: "acme", train: CODE }))?.landed, []);
+	assert.deepEqual(said.cars, [{ ticket: "T-15", app: "web", head: SHA_A, coordinator: COORD }]);
+	assert.match(said.next, new RegExp(`its integrator sets each car with train_car landed \\(commit ${pushed}\\)`));
+	assert.deepEqual(states(w).sort(), ["received", "received"], "nothing landed");
+	assert.deepEqual(w.book.pending().filter((p) => p.entry.state === "landed"), []);
 });
 
-test("cars-ended lands nothing for a train that train end did not end landed", async () => {
+test("trust: a raw shell of the same user that forges end.json lands nothing: the server has no command for it, and the integrator's own landed is refused while a pane carries the train's code", async () => {
 	const { w, pushed } = await lost();
-	assert.match(String((await w.call({ cmd: "cars-ended", project: "acme", train: CODE }))?.error), /train 2026-11-06-m was not ended by train end with outcome landed/);
-	writeEnd(w.stateDir, "acme", CODE, { ...ending(pushed), outcome: "none", commit: undefined } as never);
-	assert.match(String((await w.call({ cmd: "cars-ended", project: "acme", train: CODE }))?.error), /was not ended by train end with outcome landed/);
+	writeEnd(w.stateDir, "acme", CODE, { ...ending(pushed), by: "forged" });
+	assert.match(String((await w.call({ cmd: "cars-ended", project: "acme", train: CODE }))?.error), /unknown command cars-ended/);
+	// The train still runs (its pane carries the code), whatever end.json says.
+	w.panes.set("wA:p2", { role: "train", train: { project: "acme", code: CODE } });
+	await assert.rejects(trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD))), /pane wA:p2 carries train 2026-11-06-m/);
+	w.herdr.down = true;
+	await assert.rejects(trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD))), /cannot tell whether train 2026-11-06-m is live/);
 	assert.deepEqual(states(w), ["received"]);
 });

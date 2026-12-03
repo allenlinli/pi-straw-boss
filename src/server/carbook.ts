@@ -99,6 +99,8 @@ export interface BookDeps {
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 	/** 32 random bytes in hex (tests give a fixed one). */
 	secret?(): string;
+	/** The panes Herdr lists now that carry a train's `sb_train` token; a rejection when the list cannot be read. */
+	trainPanes?(project: string, code: string): Promise<string[]>;
 	/** Called when a state was added: the sender looks at once. */
 	onChange?(): void;
 	/** The saved copy of the book (carstore.ts): read when the book is made, written after each change. Left out, the book keeps everything in memory only. */
@@ -761,32 +763,6 @@ export class CarBook {
 		this.d.log?.("cars-set", { project, state: next.states.at(-1)!.state, car: label.slice(0, 40) });
 		queueMicrotask(() => this.d.onChange?.());
 	}
-	/**
-	 * `train end --outcome landed` (cli.mjs, traincmds.ts; live 2026-12-03): a train lost in a restart, whose session is gone, ended by hand. Each car its integrator received for that train in this server's life that has not ended lands in the commit the end
-	 * names, with its notice, as that integrator's own `landed` would set it (`version` the caller's, else `train <code>`), after the same check (`landedNow`). The end is read from `end.json` beside the train's board, which a process of the same user can write:
-	 * it only says which cars to try, and git, run here, decides each. What landed and what was refused, with why.
-	 */
-	async landEnded(req: { project: unknown; train: unknown; version?: unknown }): Promise<{ landed: string[]; refused: string[] }> {
-		const project = req.project, code = req.train;
-		if (!isName(project) || !isCode(code)) throw refusal("sb: cars-ended needs a project and a train code");
-		const end = this.trainEnded(project, code);
-		if (end?.outcome !== "landed" || !end.commit) throw refusal(`sb: train ${code} was not ended by train end with outcome landed, so none of its cars lands by it`);
-		const version = typeof req.version === "string" && req.version.trim() && req.version.length <= 128 ? req.version.trim() : `train ${code}`, out = { landed: [] as string[], refused: [] as string[] };
-		for (const [name, held] of [...(this.cars.get(project)?.entries() ?? [])]) {
-			const file = held.file, receipt = file.states.find((s) => s.state === "received");
-			if (name.includes(PAST) || receipt?.train !== code || endOf(file)) continue;
-			const label = file.car.tickets[0] ?? name;
-			await (this.chain = this.chain.then(async () => {
-				if (this.cars.get(project)?.get(name) !== held) return void out.refused.push(`${label}: its state changed meanwhile`);
-				const look = await this.d.look(receipt.by.session);
-				await this.landedNow(project, this.trainOf(project, code), look, file.car.head, end.commit!, label, file.app, code);
-				const next = addState(file, { state: "landed", fields: { version, commit: end.commit }, by: { ...receipt.by }, at: iso(this.d.now()) });
-				this.keep(project, name, { file: next, ...(held.notice ? { notice: held.notice } : {}) }, undefined, label);
-				out.landed.push(label);
-			}).catch((error: Error) => void out.refused.push(`${label}: ${error.message.replace(/^sb: /, "").slice(0, 300)}`)));
-		}
-		return out;
-	}
 	/** How `train end` ended a train (`end.json` beside its board), when it did and its board was not written after (a train that resumed); otherwise undefined. */
 	private trainEnded(project: string, code: string): BoardEnd | undefined {
 		try {
@@ -819,6 +795,12 @@ export class CarBook {
 		const record = fields.carrier === undefined ? booked : this.trainOf(project, code);
 		// A train `train end` ended that this server holds no open of: its integrator sets its cars' fates, `landed` checked against its workspace checkout (`landedNow`); a carrier that names that train is the same.
 		const byEnd = !record && code === String(receipt.train) && this.trainEnded(project, code) !== undefined;
+		if (byEnd) {
+			// end.json is a file any process of the user can write: the train is gone only when no pane carries its code (review trainrestart-F001).
+			let held: string[];
+			try { held = this.d.trainPanes ? await this.d.trainPanes(project, code) : ["(no pane list)"]; } catch (error) { throw refusal(`sb: cannot tell whether train ${code} is live (Herdr's pane list could not be read: ${String((error as Error)?.message ?? error).slice(0, 200)}): try again`); }
+			if (held.length) throw refusal(`sb: pane ${held.join(", ")} carries train ${code}, so it runs whatever its end.json says: the train sets its cars' fates; once its pane is closed, its integrator sets them`);
+		}
 		if (!record && !byEnd && (fields.carrier !== undefined || state === "landed")) throw refusal(`sb: this server holds no open of train ${code} (it was never opened here, or the server started again since): a train whose session is gone is ended with cli.mjs train end, and then its integrator sets its cars' fates; if the car rode another train, give its code in carrier`);
 		if (fields.carrier !== undefined && record) {
 			if (!record.heads.includes(head)) throw refusal(`sb: car ${label}'s head ${head} is not in the manifest of carrier ${code}`);

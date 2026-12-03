@@ -38,6 +38,8 @@ export function carWorld(o: { store?: boolean } = {}) {
 		startOf, secret: () => `secret-${++counter}`, log: (event: string, facts: Record<string, unknown>) => void logs.push(`${event} ${JSON.stringify(facts)}`),
 		// The integrator's workspace is the tower's: its checkout is where the check at `received` reads the remote and the app's base (nothing is read while `repo()` and `appBase()` have not made them).
 		checkoutOf: async () => checkout,
+		// The panes that carry a train's `sb_train` token, as Herdr lists them.
+		trainPanes: async (project: string, code: string) => { if (herdr.down) throw new Error("herdr: connection closed"); return [...panes].filter(([, f]) => f.train?.project === project && f.train.code === code).map(([id]) => id); },
 		...(o.store ? { store: carStore(dir) } : {}),
 	};
 	const book = new CarBook(deps as never);

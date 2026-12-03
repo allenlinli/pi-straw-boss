@@ -10,6 +10,8 @@ Status: designed on `docs/priority-load` from `origin/main` 7dc48898 (0.135.0). 
 
 > 「負載監測要注意，windows or linux 系統不要因為腳本無效就出狀況，並且一定要採取效能高的做法。現有 sb server 如果有效能問題或是提供空間，也很值得做」 (2026-12-03)
 
+> 「也要注意優先性重排的時候，不要讓依賴鍊倒轉」 (2026-12-03)
+
 > 「本來就不該有上限，我自己盯。只有無人塔台要有點數上限，而且不該寫死」 (2026-11-24, [capacity](2026-11-24-capacity.md#boss-words-binding))
 
 > 「照建議：程式碼先轉，塔台只在找不到人時才醒（分段做）」 (2026-12-02, [tower-direct](2026-12-02-tower-direct.md))
@@ -183,7 +185,16 @@ base:   high 3, normal 2, low 1           (urgent never queues)
 | A main, for a pool item | `pool {action: "post", …, priority}` on post, or `pool {action: "priority", id, tier}` later (poster only) |
 | The boss | his words to the head tower, which records a mark (§2): a single ticket is `match: {ticket: ["MP-6400"]}` |
 
-**Why an insert never reorders the rest.** The key of an item depends only on its own `queuedAt`, `tier` and `id`. An insert adds one key, and changing one item's tier (an insert, a mark that starts or ends) changes only that item's key. For any two other items the comparison reads none of the changed fields, so their relative order is the same before and after. A high item inserted at 12:00 lands ahead of the normal items queued after 11:00 and the low ones queued after 10:00, and behind everything older. Nothing else moves, and no one's wait restarts: `queuedAt` survives a tier change, a mark's end, and an unused grant.
+**Why an insert never reorders the rest.** The key of an item depends only on its own `queuedAt`, `tier` and `id`, and on the keys of the items that wait on it (below). An insert adds one key, and changing one item's tier (an insert, a mark that starts or ends) changes only that item's key and the keys of its prerequisites. For any two items outside that chain the comparison reads none of the changed fields, so their relative order is the same before and after. A high item inserted at 12:00 lands ahead of the normal items queued after 11:00 and the low ones queued after 10:00, and behind everything older. Nothing else moves, and no one's wait restarts: `queuedAt` survives a tier change, a mark's end, and an unused grant.
+
+**Dependency chains never invert.** A reorder must never put a dependent ahead of what it waits on, nor leave a prerequisite starving behind other work while a higher item waits on it (priority inversion). Dependencies come from todo `blockedBy`, pool `after`, and a ticket's `blockedBy` carried into its queued launch.
+
+- **A blocked item is never granted.** An item with an unfinished prerequisite keeps its key and its `queuedAt`, so it ages, but a grant skips it; the grant goes to the next item in order.
+- **A prerequisite stands in its dependents' place:** `key*(p) = min(key(p), key*(d) for every queued or blocked d that waits on p)`, taken transitively. Ordering uses `key*`. So a prerequisite is always ordered at or before every item that waits on it, and a low-tier prerequisite of a high or marked item moves up with it instead of starving.
+- **Urgent passes down the chain.** A prerequisite of an urgent item counts as urgent, so it never queues either.
+- **Inheritance raises only, and ends with the dependency.** When the dependent finishes, drops, or stops waiting on `p`, `p` returns to its own key, keeping its `queuedAt`, as when a mark ends.
+- **Cycles:** todo already refuses them. A cycle across pool `after` is cut at the item with the oldest `queuedAt`, logged once as `priority-cycle`, and its members are ordered by their own keys.
+- `key*` is computed in the pure `orderKey` over the queue's dependency graph, in O(items + edges) per look, with no live state, so it is as stable as `key`.
 
 **No thrash from inserts or load:**
 
@@ -321,7 +332,7 @@ Each phase is one minor release of sb, ends with `npm run check` and `npm test`,
 
 ### P2. Priority, order and marks
 - **Files:** `src/priority.ts` (new, pure: tiers, effective tier, `orderKey`, mark matching), `src/capacity.ts` (`capTasksOf` reads `metadata.priority`, `ticket`, `labels`; `Job.tier`), `src/pool/rule.ts` (`pickOffer` by `orderKey`), `src/pool/tool.ts` (`priority` on post, the `priority` action), the marks store `capacity/_marks.json`, the head tool `priority_mark`, `/boss mark`, the board's mark and device lines, the `todo:namespace` validator, `prompts/planning.md` (copy the ticket's tier, id and labels), `prompts/head-run.md` (marks).
-- **Red tests:** an `orderKey` table; a property test that for random queues, inserting one item or changing one item's tier leaves the relative order of every other item unchanged; `pickOffer` takes a high item before an older normal one, and a low item that waited 120 minutes before a fresh high one; a mark raises matching items, never lowers, stops matching at `until` without a tick, and on revoke; an item whose mark ended keeps its `queuedAt`; `priority_mark` refuses a caller that is not the head tower, a mark without `until` or `why`, and a tier below `high`; the validator refuses an own `urgent` outside its two sources.
+- **Red tests:** an `orderKey` table; a property test that for random queues, inserting one item or changing one item's tier leaves the relative order of every item outside its prerequisite chain unchanged; a property test that for random dependency graphs no grant goes to an item with an unfinished prerequisite and every prerequisite's `key*` is at or before each dependent's; a low prerequisite of a high item is granted before an older normal item; a prerequisite of an urgent item passes the red gate; when the dependent drops, the prerequisite returns to its own key with its `queuedAt`; a pool `after` cycle is cut once and logged; `pickOffer` takes a high item before an older normal one, and a low item that waited 120 minutes before a fresh high one; a mark raises matching items, never lowers, stops matching at `until` without a tick, and on revoke; an item whose mark ended keeps its `queuedAt`; `priority_mark` refuses a caller that is not the head tower, a mark without `until` or `why`, and a tier below `high`; the validator refuses an own `urgent` outside its two sources.
 - **Outside sb:** ttt and pi-team-work print the tier, id and labels (their repositories).
 - **Depends on:** P1, D1, D2, D6.
 

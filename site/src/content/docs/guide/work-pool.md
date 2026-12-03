@@ -24,7 +24,8 @@ You post as yourself with `/boss pool post <subject> [--points N] [--project DIR
 
 ## Claiming
 
-Once a minute the sb server offers each waiting item to one idle main of the project: its pane is not working, it has no ready todo and nothing running, and its topic covers the item.
+Once a minute the sb server offers each waiting item to one idle main: its pane is not working, it has no ready todo and nothing running, and its topic covers the item's own targets (`metadata.cwd` and the paths its anchor names).
+Each main is offered an item once; one that is not its own declines it with `pool {"action": "decline", "item": "p_k3f9qa2bcd", "why": "…"}`, and the item goes to the next.
 The main claims it and imports the file the claim names:
 
 ```text
@@ -34,7 +35,8 @@ todo {"action": "import", "path": "<the claim file>", "append": true}
 
 The todo arrives whole: its subject, description, anchor, evidence, branch binding and run history.
 Two mains that claim at once cannot both win.
-An item no idle main took in 15 minutes is a `pool_waits` notice to the project's tower, which may open a main for it.
+An item with no target, or one no covering main took, is a `pool_waits` notice to the project's tower, which decides who takes it or opens a main for it.
+When no main of its workspace can take it, the tower marks it unplaceable and the head tower routes it.
 
 ## Standing work
 

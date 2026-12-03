@@ -98,7 +98,7 @@ export function createCarClient(d: CarClientDeps) {
 	}
 	return {
 		ensure,
-		/** Registers if it has not (the extension tries early, before a shell can: see carbook.ts). Resolves quietly when it cannot. */
+		/** Registers if it has not (the extension tries early, before a shell can: see carregistration.ts). Resolves quietly when it cannot. */
 		async register(): Promise<boolean> { try { await ensure(); return true; } catch { return false; } },
 		registered: () => held.has(keyOf()),
 		/** Drops `refused`, the secret the server said it does not know (a restart), if the store still holds it: the next `ensure` registers again. */

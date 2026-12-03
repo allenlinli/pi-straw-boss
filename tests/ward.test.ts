@@ -47,7 +47,7 @@ function world() {
 	// The registry is empty until a reading (no page, no watch): only `read` fills it (ward-review F009).
 	const reading = { done: 0 };
 	const net: WatchNet = { onRead: () => () => {}, last: () => ({ bases: [] }) as Net, lookup: (key) => (reading.done && units[key] ? { key, name: key.slice(0, 8), ...units[key]! } : undefined), read: async () => (reading.done++, { bases: [] }) as Net };
-	// The registration secrets the car book handed (carbook.ts `sessionOf`): one per session's pi process.
+	// The registration secrets the car book handed (carregistration.ts `sessionOf`): one per session's pi process.
 	// The role the car book reads now (its live look), which may differ from the net's last reading.
 	const bookRole: Record<string, string> = {};
 	const secrets: Record<string, string> = { [`s-${MAIN}`]: MAIN, [`s-${MEMBER}`]: MEMBER, [`s-${WORKER}`]: WORKER };

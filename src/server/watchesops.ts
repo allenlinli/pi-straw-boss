@@ -14,7 +14,7 @@ import { createWardRead, WARD, type WardDeps, type WardRead } from "./ward.ts";
 export const REPORT_RETIRED = "watch-report is retired in pi-straw-boss 0.83.0 with the watchdog: the main watches with boss_watch, and the sb server wakes it";
 /** `main`: the live main a session id is in the server's own reading of the net, with its workspace and pane, or why it is none (ward-review F003). */
 /** `fresh`: the server reads the net now first, as a ward's add does (ward-review F009: with no page and no watch, nothing else reads it); a list or a stop reads it only when the last reading does not show a live main. */
-/** `owner`: the session a registration secret is (carbook.ts `sessionOf`, the secret `cars-register` handed the pi process), or why none (F003, boss decision (a)): a ward is added, listed with its file, and stopped only by its main's own pi process. */
+/** `owner`: the session a registration secret is (carregistration.ts `sessionOf`, the secret `cars-register` handed the pi process), or why none (F003, boss decision (a)): a ward is added, listed with its file, and stopped only by its main's own pi process. */
 export interface WardRoutes extends Pick<WardRead, "resolve" | "held"> { main(session: string, fresh?: boolean): Promise<{ workspace: string; pane?: string } | string>; owner(secret: unknown): Promise<{ session: string; role: string } | string> }
 /** `snoozes`: this server runs the stale reminder that reads the snoozes (the primary's capacity watch), which `watch-list` says, so a main confirms a snooze only where it counts (review F003, r2-F004). */
 export interface WatchRoutes { read: { read(q: WatchQuery): Promise<Reply> }; watches: Pick<Watches, "add" | "stop" | "list" | "has" | "facts">; ward?: WardRoutes; snoozes?: boolean }
@@ -93,7 +93,7 @@ export interface StartWatches {
 	/** `watches.json` goes in this server's own folder; the `link:` keys and `waiting` read the waits' ledgers of its state folder and the Link holder (linkwatch.ts). */
 	slot: Slot;
 	holder?(): Pick<LinkHolder, "unitsSeen" | "boards"> | undefined;
-	/** What a ward reads besides the session file (ward.ts), and the session a registration secret is (carbook.ts `sessionOf`); none keeps no wards. */
+	/** What a ward reads besides the session file (ward.ts), and the session a registration secret is (carregistration.ts `sessionOf`); none keeps no wards. */
 	ward?: Omit<WardDeps, "now"> & Pick<WardRoutes, "owner">;
 	/** The seams of a test: the hold's length, the read interval, the timer. */
 	over?: Partial<Pick<WatchReadDeps, "holdMs" | "readMs" | "timer">>;

@@ -331,7 +331,7 @@ export function readLedger(slot: Slot, workspace: string, now: number, file: str
 	const found = readJson<{ entries?: LedgerRow[] }>(join(towerDir(slot, workspace), file));
 	return (Array.isArray(found?.entries) ? found.entries : []).filter((e) => typeof e?.key === "string" && typeof e.at === "number" && live(slot, e, now));
 }
-/** The newest open of a train in any tower's opener ledger, as `readLedger` keeps rows, with what it went on (`kept`, opener.ts): a `landed` of a train `train end` ended is checked against it (carbook.ts `landedNow`, trainrestart-F002). */
+/** The newest open of a train in any tower's opener ledger, as `readLedger` keeps rows, with what it went on (`kept`, opener.ts): a `landed` of a train `train end` ended is checked against it (carlanding.ts `landedNow`, trainrestart-F002). */
 export function trainOpenOf(slot: Slot, project: string, code: string, now: number): LedgerRow["opened"] {
 	let names: string[] = [];
 	try { names = readdirSync(towersDir(slot)); } catch { /* none */ }

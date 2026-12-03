@@ -265,12 +265,13 @@ test("S5: on macOS and Linux a start time is read without blocking: a slow ps le
 	for (const platform of ["darwin", "linux"] as const) {
 		let asked = 0;
 		const times = createStartOf({ platform, ps: () => assert.fail("no ps on the main thread"), psAsync: (pid) => (asked++, new Promise((done) => setTimeout(() => done(`T-${pid}`), 60))) });
-		const began = performance.now();
-		const timer = new Promise<number>((done) => setTimeout(() => done(performance.now() - began), 10));
-		const [first, second, late] = await Promise.all([times.startedLater(42), times.startedLater(42), timer]);
+		// Order, not wall time: a loaded machine delays both timers, but a read that does not block lets the 10 ms timer fire before the 60 ms read is in.
+		const order: string[] = [];
+		const timer = new Promise<void>((done) => setTimeout(() => (order.push("timer"), done()), 10));
+		const [first, second] = await Promise.all([times.startedLater(42).then((v) => (order.push("read"), v)), times.startedLater(42), timer]);
 		assert.deepEqual([first, second], ["T-42", "T-42"]);
 		assert.equal(asked, 1, "one ps for both");
-		assert.ok(late < 55, `the 10 ms timer fired at ${late.toFixed(1)} ms, before the read was in`);
+		assert.deepEqual(order, ["timer", "read"], "the 10 ms timer fired before the read was in");
 		assert.equal(await times.startedOrWait(42, 1000), "T-42");
 		assert.equal(asked, 2, "not kept: a pid is reused");
 	}

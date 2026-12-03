@@ -143,6 +143,16 @@ async function detectPaneShell(paneId: PaneId): Promise<PaneShell | undefined> {
 	return classifyPaneShell(shell?.name ?? shell?.argv0);
 }
 
+/** The launch script: bash, the preamble, the line to run first, then the command. */
+export function scriptText(command: string, options?: { scriptPreamble?: string | undefined; before?: string | undefined }): string {
+	const scriptLines = ["#!/bin/bash"];
+	if (options?.scriptPreamble)
+		scriptLines.push(options.scriptPreamble.trimEnd());
+	if (options?.before) scriptLines.push(options.before);
+	scriptLines.push(command);
+	return `${scriptLines.join("\n")}\n`;
+}
+
 export async function runScriptInPane(
 	paneId: PaneId,
 	command: string,
@@ -153,6 +163,8 @@ export async function runScriptInPane(
 		resolveShell?: ScriptShellResolver | undefined;
 		/** Defaults to the host platform; injected by tests. */
 		platform?: NodeJS.Platform | undefined;
+		/** A line run before the command (sb: a worker's lower priority, workernice.ts). */
+		before?: string | undefined;
 	},
 ): Promise<string> {
 	const scriptPath =
@@ -172,11 +184,7 @@ export async function runScriptInPane(
 	});
 	mkdirSync(dirname(scriptPath), { recursive: true });
 
-	const scriptLines = ["#!/bin/bash"];
-	if (options?.scriptPreamble)
-		scriptLines.push(options.scriptPreamble.trimEnd());
-	scriptLines.push(command);
-	writeFileSync(scriptPath, `${scriptLines.join("\n")}\n`, { mode: 0o755 });
+	writeFileSync(scriptPath, scriptText(command, options), { mode: 0o755 });
 
 	await runInPane(paneId, launch);
 	return scriptPath;

@@ -276,3 +276,36 @@ test("S5: on macOS and Linux a start time is read without blocking: a slow ps le
 		assert.equal(asked, 2, "not kept: a pid is reused");
 	}
 });
+
+test("S6: a worker's launch script lowers itself to nice 10 before pi starts; a scout's, workerNice 0, and Windows do not; a bad setting is 10", async () => {
+	const { niceLine, readWorkerNice, WORKER_NICE } = await import("../src/host/workernice.ts");
+	const { HerdrSurfaceProvider } = await import("../src/host/herdr/herdr-surface-provider.ts");
+	const { scriptText } = await import("../src/host/herdr/terminal.ts");
+	const { writeFileSync } = await import("node:fs");
+	const launch = (agent: string) => `cd '/w/x' && PI_SUBAGENT_SELF_SPAWN=0 PI_SUBAGENT_NAME='impl' PI_SUBAGENT_AGENT='${agent}' PI_SUBAGENT_AUTO_EXIT=1 pi --session '/s' 'task'; echo '__SUBAGENT_DONE_'$?'__'`;
+	assert.equal(WORKER_NICE, 10);
+	assert.equal(niceLine(launch("worker"), 10, "darwin"), "renice -n 10 -p $$ >/dev/null 2>&1 || true");
+	assert.equal(niceLine(launch("worker"), 10, "linux"), "renice -n 10 -p $$ >/dev/null 2>&1 || true");
+	for (const agent of ["scout", "planner", "reviewer", "visual-tester"]) assert.equal(niceLine(launch(agent), 10, "darwin"), undefined, agent);
+	assert.equal(niceLine(launch("worker"), 0, "darwin"), undefined, "workerNice 0 turns it off");
+	assert.equal(niceLine(launch("worker"), 10, "win32"), undefined, "a no-op on Windows");
+	assert.equal(niceLine("cd /w && pi --resume", 10, "darwin"), undefined, "a line that names no agent");
+	assert.equal(readWorkerNice(join(dir, "none")), 10);
+	for (const [value, want] of [[0, 0], [5, 5], [19, 19], [20, 10], [-1, 10], [2.5, 10], ["10", 10]] as const) {
+		writeFileSync(join(dir, "config.json"), JSON.stringify({ capacity: { workerNice: value } }));
+		assert.equal(readWorkerNice(dir), want, String(value));
+	}
+	const provider = (nice: () => number, platform: NodeJS.Platform = "darwin") => new HerdrSurfaceProvider({ paneConfig: {} as never, platform, workerNice: nice });
+	const before = provider(() => 10).workerLine(launch("worker"));
+	const text = scriptText(launch("worker"), { scriptPreamble: "# launch", before });
+	assert.ok(text.indexOf("renice -n 10 -p $$") > text.indexOf("# launch") && text.indexOf("renice") < text.indexOf("pi --session"), text);
+	assert.equal(provider(() => 0).workerLine(launch("worker")), undefined);
+	assert.equal(provider(() => { throw new Error("unreadable"); }).workerLine(launch("worker")), undefined, "never fails a launch");
+	assert.equal(scriptText("pi", {}), "#!/bin/bash\npi\n");
+	// the provider writes the line into the script it launches (the pane itself is not reached here: no Herdr in a test)
+	for (const [agent, want] of [["worker", true], ["scout", false]] as const) {
+		const scriptPath = join(dir, `${agent}.sh`);
+		await provider(() => 10, "linux").runScript("pane-1", launch(agent), { scriptPath, scriptPreamble: "# launch" }).catch(() => undefined);
+		assert.equal(readFileSync(scriptPath, "utf8").includes("renice -n 10 -p $$"), want, agent);
+	}
+});

@@ -44,6 +44,9 @@ import {
 } from "./herdr-pane.ts";
 import { isHerdrAvailable } from "./herdr-cli.ts";
 import { runScriptInPane, terminalSetupHint } from "./terminal.ts";
+import { join } from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { niceLine, readWorkerNice } from "../workernice.ts";
 
 export class HerdrSurfaceProvider implements SurfaceProvider {
 	readonly name = "herdr";
@@ -51,6 +54,7 @@ export class HerdrSurfaceProvider implements SurfaceProvider {
 
 	readonly #resolveScriptShell: ScriptShellResolver | undefined;
 	readonly #platform: NodeJS.Platform | undefined;
+	readonly #workerNice: () => number;
 
 	constructor(options: {
 		paneConfig: PaneConfig;
@@ -58,10 +62,13 @@ export class HerdrSurfaceProvider implements SurfaceProvider {
 		resolveScriptShell?: ScriptShellResolver;
 		/** Defaults to the host platform; injected by tests. */
 		platform?: NodeJS.Platform;
+		/** sb: the niceness of a worker's launch (`capacity.workerNice` of sb's config.json, read at each launch); injected by tests. */
+		workerNice?: () => number;
 	}) {
 		this.#paneConfig = options.paneConfig;
 		this.#resolveScriptShell = options.resolveScriptShell;
 		this.#platform = options.platform;
+		this.#workerNice = options.workerNice ?? (() => readWorkerNice(join(getAgentDir(), "straw-boss")));
 	}
 
 	isAvailable(): boolean {
@@ -104,7 +111,17 @@ export class HerdrSurfaceProvider implements SurfaceProvider {
 			...options,
 			resolveShell: this.#resolveScriptShell,
 			platform: this.#platform,
+			before: this.workerLine(command),
 		});
+	}
+
+	/** sb: a worker's launch runs below normal priority (workernice.ts); none for other agents, at 0, on Windows, or when the setting cannot be read. */
+	workerLine(command: string): string | undefined {
+		try {
+			return niceLine(command, this.#workerNice(), this.#platform ?? process.platform);
+		} catch {
+			return undefined;
+		}
 	}
 
 	readScreen(surfaceId: string, lines?: number): Promise<string> {

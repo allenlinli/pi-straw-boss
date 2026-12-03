@@ -46,7 +46,7 @@ export function runPool(argv: string[], io: PoolCliIo): number {
 		if (sub === "post" || sub === "run") {
 			const task = f.json ? JSON.parse(readFileSync(resolve(f.json), "utf8")) : { subject: f.subject, ...(f.points ? { points: Number(f.points) } : {}), ...(f.description ? { description: f.description } : {}), ...(f.anchor ? { anchor: f.anchor } : {}) };
 			const project = resolve(f.project!), points = Number(task.points ?? 1);
-			const it = postTask(dir, task, { project, by, name: label, now, ...(f.every ? { every: f.every } : {}) });
+			const it = postTask(dir, task, { project, by, name: label, now, aim: project, ...(f.every ? { every: f.every } : {}) }); // --project is the target of a task that names none (§4)
 			if (sub === "post") return json({ item: it.id, project: it.project });
 			const key = poolKey(project).key, got = claimItem(dir, key, it.id, { by, now, pid: Number(f.pid), lease: lease() });
 			if ("refusal" in got) return refuse(got.refusal);

@@ -23,8 +23,8 @@ export function bossPool(args: string, stateDir: string, cwd: string, now: numbe
 		}
 		if (op === "post") {
 			if (!rest.length) return POOL_USAGE;
-			const it = postTask(stateDir, { subject: rest.join(" "), ...(flags.points ? { points: Number(flags.points) } : {}) }, { project: project.project, by: "boss", name: "the boss", now, ...(flags.every ? { every: flags.every } : {}) });
-			return `Posted ${it.id} «${it.task.subject}» to the pool of ${it.project}.`;
+			const it = postTask(stateDir, { subject: rest.join(" "), ...(flags.points ? { points: Number(flags.points) } : {}) }, { project: project.project, by: "boss", name: "the boss", now, ...(flags.every ? { every: flags.every } : {}), ...(flags.project ? { aim: resolve(cwd, flags.project) } : {}) });
+			return `Posted ${it.id} «${it.task.subject}» to the pool of ${it.project}.${flags.project ? "" : " It has no target: the tower decides who takes it; add --project DIR to have it offered to the main whose topic covers that folder."}`;
 		}
 		if (op === "drop" && rest.length === 1) {
 			const found = findItem(stateDir, rest[0]!);

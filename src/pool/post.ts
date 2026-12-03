@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { everyOf, FOR_MS, type Item, type PoolTask } from "./rule.ts";
 import { checkTask } from "./task.ts";
 import { isItemId, poolDir, poolKey, postItem } from "./store.ts";
+import { taskTargets } from "../topic.ts";
 
 // Posting to the pool (docs/specs/2026-12-02-todo-pool.md §3): fresh work (sb mints the uid; a `boundBranch` with `start` is refused, only a launch sets one), and work moved from a list with
 // `todo {action: "move", to: "pool"}`, each task one item and the batch's `blockedBy` its `after`. A move is posted once: its `moveId` is marked in the pool, so the turn's end, the server's sweep and a `pool post`
@@ -10,13 +11,15 @@ import { isItemId, poolDir, poolKey, postItem } from "./store.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export interface PostOpts { project: string; by: string; name?: string; now: number; every?: string; for?: string; forMs?: number; after?: string[]; device?: Item["device"] }
+/** `aim`: a folder the poster named (`--project`, the swept main's place) that becomes the task's `metadata.cwd` when the task names no target of its own, so it is offered to the main whose topic covers it (§4). */
+export interface PostOpts { project: string; by: string; name?: string; now: number; every?: string; for?: string; forMs?: number; after?: string[]; device?: Item["device"]; aim?: string }
+const aimed = (task: PoolTask, o: PostOpts): PoolTask => (o.aim && !taskTargets(task as Json, o.project).length ? { ...task, metadata: { ...(task.metadata ?? {}), cwd: o.aim } } : task);
 const common = (o: PostOpts) => ({ project: o.project, by: o.by, ...(o.name ? { name: o.name } : {}), now: o.now, ...(o.device ? { device: o.device } : {}), ...(o.every ? { every: everyOf(o.every) } : {}), ...(o.for ? { for: { session: o.for, until: o.now + (o.forMs ?? FOR_MS) } } : {}) });
 /** Fresh work: one item. */
 export function postTask(stateDir: string, raw: unknown, o: PostOpts): Item {
 	const task = checkTask(raw);
 	if (o.after?.some((id) => !isItemId(id))) throw new Error("after lists pool item ids (p_…)");
-	return postItem(stateDir, { ...common(o), task, ...(o.after?.length ? { after: o.after } : {}) });
+	return postItem(stateDir, { ...common(o), task: aimed(task, o), ...(o.after?.length ? { after: o.after } : {}) });
 }
 
 /** A ledger move file whose destination is `pool`: its id, source and tasks; throws when it is none. */
@@ -40,7 +43,7 @@ export function postMove(stateDir: string, file: string, o: PostOpts & { from?: 
 	const ids = new Map<number, string>(), out: Item[] = [];
 	for (const t of [...m.tasks].sort((a, b) => Number(a.id) - Number(b.id))) {
 		const after = (Array.isArray(t.blockedBy) ? t.blockedBy : []).flatMap((d) => (ids.has(d as number) ? [ids.get(d as number)!] : []));
-		const it = postItem(stateDir, { ...common(o), task: poolTaskOf(t), ...(after.length ? { after } : {}) });
+		const it = postItem(stateDir, { ...common(o), task: aimed(poolTaskOf(t), o), ...(after.length ? { after } : {}) });
 		ids.set(Number(t.id), it.id);
 		out.push(it);
 	}
@@ -60,7 +63,7 @@ export function sweepMoves(stateDir: string, ledgerMoves: string, now: number, p
 		try { m = readPoolMove(file); } catch { continue; }
 		const project = projectOf(m.from);
 		if (!project) continue;
-		try { n += postMove(stateDir, file, { project, by: `session:${m.from}`, now }).length; } catch { /* the next sweep tries again */ }
+		try { n += postMove(stateDir, file, { project, by: `session:${m.from}`, now, aim: project }).length; } catch { /* the next sweep tries again */ }
 	}
 	return n;
 }

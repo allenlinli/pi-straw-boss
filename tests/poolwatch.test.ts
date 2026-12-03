@@ -312,4 +312,5 @@ test("R2-F007: the start sweep posts only moves from a main (a role record or a 
 	await watch.tick(w.facts, w.caps);
 	const { readItems } = await import("../src/pool/store.ts");
 	assert.deepEqual(readItems(w.dir, w.key).map((i) => i.task.subject), ["main's"]);
+	assert.equal((readItems(w.dir, w.key)[0]!.task.metadata as { cwd?: string } | undefined)?.cwd, w.r.sb, "R-F001: a swept task with no target gets its main's place as its target");
 });

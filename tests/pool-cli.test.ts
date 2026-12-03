@@ -78,3 +78,19 @@ test("R2-F003: pool run's reservation is marked launched, so a row that lists th
 	assert.equal(held.length, 1);
 	assert.equal(held[0]!.launched, true);
 });
+
+test("R-F001: a boss or script post that names no target gets its --project folder as its target; the boss without --project is told the tower decides", async () => {
+	const { bossPool } = await import("../src/pool/boss.ts");
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-target-")), r = repos(), now = Date.now(), fe2 = join(r.sb, "apps", "fe2");
+	const { o, io: sink } = io();
+	assert.equal(runPool(["post", "--project", fe2, "--subject", "fe2 nightly"], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
+	const script = findItem(dir, JSON.parse(o.out).item as string)!.item;
+	assert.equal((script.task.metadata as { cwd?: string } | undefined)?.cwd, fe2);
+	o.out = "";
+	assert.equal(runPool(["post", "--project", r.sb, "--subject", "ttt check", "--anchor", `cd ${r.ttt} && npm test`], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
+	assert.equal(findItem(dir, JSON.parse(o.out).item as string)!.item.task.metadata, undefined, "a task with a target of its own keeps it");
+	const aimed = bossPool(`post billing export --project ${fe2}`, dir, r.sb, now);
+	assert.doesNotMatch(aimed, /no target/);
+	assert.equal((readItems(dir, poolKey(r.sb).key).find((i) => i.task.subject === "billing export")!.task.metadata as { cwd?: string }).cwd, fe2);
+	assert.match(bossPool("post release notes", dir, r.sb, now), /no target: the tower decides who takes it; add --project DIR/);
+});

@@ -10,6 +10,8 @@ import { assertSettingsSafe, SettingsRefused } from "./trust/settings.ts";
 import { inside } from "./link/routing.ts";
 import { checkoutProject, noTrainRefusal, openRefusal, repoRoot } from "./train/appsconfig.ts";
 import { slipsInText } from "./train/cars.ts";
+import { openingFacts } from "./train/opening.ts";
+import { takeBack } from "./train/takeback.ts";
 import { appFromRequest, isRoleLabel, readMaxTrains, TRAIN, type TrainId, trainFromRequest, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
 import { waitPastTrust } from "./trust/wait.ts";
 import { reviveMain } from "./reviver.ts";
@@ -76,8 +78,8 @@ export interface OpenerEnv {
 /** `boss_revive_main revive` (docs/specs/2026-11-23-tower-revive.md §4): the session by id, prefix, or name; the run's reason; `by` is the tower that asks. */
 export interface ReviveRequest { session: string; reason: string; /** The remote turn a pi tower was asked in (`s.remoteOrigin`): the handoff frames the reason as a peer's words (RVR-F011). */ origin?: string }
 export interface Revived { tab: string; pane: string; main: string; file: string; name?: string; kind?: MainKind; train?: TrainId; openedBy?: string; /** The old tab was the tower's and held only the dead pane at a bare shell, so it was closed (D3). */ closedOld?: string }
-/** A request's outcome as the ledger keeps it: the key is the hash of the sender and the request. */
-export interface LedgerRow { key: string; sender: string; outcome: "opened" | "failed"; at: number; opened?: Opened; error?: string }
+/** A request's outcome as the ledger keeps it: the key is the hash of the sender and the request. A train's row keeps the base and the car heads its manifest named (`openingFacts`), which a reopen of the code is compared with (`takeBack`); rows written before 0.135.1 have none. */
+export interface LedgerRow { key: string; sender: string; outcome: "opened" | "failed"; at: number; opened?: Opened; error?: string; manifest?: { base?: string; heads: string[] } }
 /** A teammate's device that is the sender (an ally run opens a main for the device it serves): not a session of this computer, so it is not looked up among them, and the main reports to the tower alone. Only the server sets it, from the run's own claim. */
 export interface PeerSender { id: string; label: string; short: string }
 /**
@@ -243,7 +245,13 @@ export function opener(env: OpenerEnv) {
 			// live trainboards (a train whose pane is gone and whose board still says live is running). It takes none of the places of the mains, and has no limit per sender.
 			const everywhere = await panes(run);
 			const codes = new Set(everywhere.flatMap((p) => ((t) => (t && t.project === train!.project ? [t.code] : []))(trainFromToken(p.tokens?.sb_train))));
-			if (codes.has(train.code)) throw new OpenLimitError(`The ${trainLabel(train.code)} of project ${train.project} is already open; a code is used once`);
+			if (codes.has(train.code)) {
+				// After an sb server restart, its integrator's reopen on the same manifest takes the live train back (train/takeback.ts); anything else is refused as before.
+				const sessions = await env.sessions(), held = everywhere.filter((p) => ((t) => t?.project === train!.project && t.code === train!.code)(trainFromToken(p.tokens?.sb_train)));
+				const back = takeBack(env.ledger?.entries() ?? [], train, request, sender.id, held.map((p) => ({ tab: p.tab_id, pane: p.pane_id, session: sessions.find((s) => s.herdrLocation?.paneId === p.pane_id)?.id })));
+				if ("main" in back) return { ...back, sender: sender.id, train, repeated: true };
+				throw new OpenLimitError(`The ${trainLabel(train.code)} of project ${train.project} is already open; a code is used once. It is not taken back: ${back.why}`);
+			}
 			// A code is used once for good: the folder of its trainboard stays after the train ends, and holds the code.
 			if (env.stateDir && existsSync(join(trainboardDir(env.stateDir), train.project, train.code))) throw new OpenLimitError(`The ${trainLabel(train.code)} of project ${train.project} was already used (its trainboard is kept); a code is used once, so the next train takes a new code`);
 			const max = (env.maxTrains ?? readMaxTrains)(dir);
@@ -351,7 +359,7 @@ export function opener(env: OpenerEnv) {
 		queue = pending.catch(() => {});
 		seen.set(key, pending);
 		// A refused request (a limit, or a folder pi must not start in) created nothing and may be asked again; every other outcome stays in the ledger.
-		const row = (outcome: LedgerRow["outcome"], more: Pick<LedgerRow, "opened" | "error">): LedgerRow => ({ key, sender: input.sender, outcome, at: Date.now(), ...more });
+		const row = (outcome: LedgerRow["outcome"], more: Pick<LedgerRow, "opened" | "error">): LedgerRow => ({ key, sender: input.sender, outcome, at: Date.now(), ...more, ...(input.role === TRAIN ? { manifest: openingFacts(input.request) } : {}) });
 		pending.then((opened) => env.ledger?.put(row("opened", { opened })), (error: Error) => {
 			if (error instanceof OpenLimitError || error instanceof SettingsRefused) return seen.get(key) === pending && seen.delete(key);
 			env.ledger?.put(row("failed", { error: error.message.slice(0, 300) }));

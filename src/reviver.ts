@@ -82,7 +82,7 @@ async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest
 		if (failed) throw new ReviveRefused(`a revive of it failed at ${new Date(failed.at).toISOString()} (${failed.error ?? "no reason kept"}); a tower does not try it again for 24 h, and the boss decides a retry`);
 		const recent = revivedIn(ledger, now);
 		if (recent.length >= MAX_REVIVES) throw new ReviveRefused(`it was revived ${recent.length} times in the last 24 h (the limit is ${MAX_REVIVES}): it keeps dying, so the boss looks at it first`);
-		// A train has its own checks (§4, P4): its board says it is still under way, its writer is gone, and no pane carries its code; the open's "a code is used once" is set aside on this path only.
+		// A train has its own checks (§4, P4): its board says it is still under way, its writer is gone, and no pane carries its code; the open's "a code is used once" is set aside on this path, and on the opener's take-back of a train whose session still runs (train/takeback.ts).
 		const train = row.train;
 		if (train) {
 			const read = readTrainboards(env.stateDir, { project: train.project }).trains.find((b) => b.code === train.code);

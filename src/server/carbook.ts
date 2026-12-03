@@ -3,10 +3,9 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join, parse } from "node:path";
-import { manifestBlocks } from "../train/accept.ts";
 import { carsDir, trainboardDir } from "../train/board.ts";
 import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/appsconfig.ts";
-import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
+import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { writePrivate } from "../trainboard.ts";
 import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, RESTART_KEEP_MS, restartEntries, restoredOf, savedOf, TRAIN_KEEP_MS, type Unconfirmed } from "./carkeep.ts";
@@ -28,7 +27,7 @@ import type { BookStore, Loaded, SavedForward } from "./carstore.ts";
 // The car files and notice records under the trainboard are a display journal for the yard (they are written here, never read here): a train can write there. The book's own saved copy (todo #189, carstore.ts) is another file, in the server's
 // own folder, and a restart keeps only a private resend list of it, never restored trust: a process of the same user can write it and read its key, so a start takes nothing from it as a fact and sends nothing (carkeep.ts). Its cars come back as
 // history, `unconfirmed (restart)`, on which nothing rests, and its forwards as slips held, never as forwards. A session a held car or slip names (its coordinator, the forward's sender, or its integrator) reads it in the `restart` section of
-// `cars-read` (`restartFor`); nobody else does. The coordinator's resend and the tower's forward set everything again. Train opens do not come back: a train is this book's again when the tower opens it again. So a forward made before the start
+// `cars-read` (`restartFor`); nobody else does. The coordinator's resend and the tower's forward set everything again. Train opens do not come back from it: a train is this book's again when its integrator asks the tower to open it again on the same manifest, and the opener takes the live train back (train/takeback.ts). So a forward made before the start
 // is gone, and the integrator's refusal says so (todo #154): for as long as such a forward would have been kept, it names the server's start and the way back, which is the fact again (the coordinator sends the slip, the tower forwards it).
 
 const KEEP_MS = FORWARD_KEEP_MS, MAX_FILES = 256;
@@ -66,17 +65,7 @@ export const hostOf = (url: string): string | undefined => {
 	for (const re of URL_OK) { const host = re.exec(url)?.groups?.host; if (host !== undefined) return host.toLowerCase(); }
 	return undefined;
 };
-/**
- * What the server reads from the manifest text the tower opens a train on: the base its header names and the heads of its cars. A car is a slip block of the manifest as the train and the integrator's manifest call read it
- * (`manifestBlocks`: a block starts at the start of a line, `car: <app>` with tickets, branch and a 40-hex head, one field a line or in one line), whole and within the bound of a car; a `head:` anywhere else (the brief, a slip quoted inside
- * a line, a slip's review text) names no car (F003). There is no other form.
- */
-export function openingFacts(request: string): { base?: string; heads: string[] } {
-	const head = request.split(/\r?\n(?=\s*(?:car:|app:[^|\n]*\|\s*(?:car|tickets):))/i)[0] ?? request;
-	const base = /(?:^|\n)[ \t>*-]*["']?base["']?[ \t]*[:=][ \t]*["']?([A-Za-z0-9][A-Za-z0-9._/-]{0,199})/i.exec(head)?.[1];
-	const heads = manifestBlocks(request).blocks.flatMap((block) => ((slip) => (slip && !slip.over && !slip.problems?.length ? [slip.head] : []))(slipFacts(block)));
-	return { ...(base ? { base } : {}), heads: [...new Set(heads)].slice(0, 64) };
-}
+export { openingFacts } from "../train/opening.ts";
 
 export const refusal = (text: string) => new Error(text);
 
@@ -557,7 +546,7 @@ export class CarBook {
 		if (!role) throw refusal(`sb: session ${look.name} is neither a train nor a main (its role is ${look.role ?? "none"})`);
 		if (role === "train" && !look.train) throw refusal(`sb: session ${look.name} is a train with no train token`);
 		// A pane token is Herdr state any process of the user can write: the train is the session this server opened for that code, not the one whose pane says so.
-		if (role === "train" && this.trainOf(look.train!.project, look.train!.code)?.session !== reg.session) throw refusal(`sb: this server did not open train ${look.train!.code} of project ${look.train!.project} for session ${reg.session}${this.d.store && this.d.now() - this.since < KEEP_MS ? `. The sb server started at ${iso(this.since)} and takes no train's open back from disk: the server holds the train again once its integrator asks the tower to open it with the same manifest and the tower opens it again (a repeated open reads no remote, so landed cannot be checked for that train)` : ""}`);
+		if (role === "train" && this.trainOf(look.train!.project, look.train!.code)?.session !== reg.session) throw refusal(`sb: this server did not open train ${look.train!.code} of project ${look.train!.project} for session ${reg.session}${this.d.store && this.d.now() - this.since < KEEP_MS ? `. The sb server started at ${iso(this.since)} and holds no train's open from before that: it takes this train back, with this session and no new tab, once its integrator asks the tower to open train ${look.train!.code} again on the same manifest (the same base and cars) while this session runs in this pane; tell the tower (call_tower why=blocked) quoting this refusal. A train taken back reads no remote, so landed cannot be checked for it` : ""}`);
 		return { reg, setter: { role, name: look.name, session: reg.session, ...(look.workspace ? { workspace: look.workspace } : {}) }, look, ...(look.train ? { train: look.train } : {}) };
 	}
 

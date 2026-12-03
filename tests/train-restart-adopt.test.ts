@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { type LedgerRow, opener } from "../src/opener.ts";
+import { CarBook } from "../src/server/carbook.ts";
+import { noteTrains } from "../src/server/trainnote.ts";
+import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
+import { World } from "./fakes.ts";
+import { carWorld, type CarWorld, COORD, INTEG, repo, startOf, TRAIN } from "./train-car-rig.ts";
+import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
+import { cleanup, forwardEntry } from "./train-guard-rig.ts";
+
+// An sb server restart in the middle of a train (live, 2026-12-03: Herdr shut down, the server exited, a train started it again). The new server holds no train's open, so the train's
+// `train_car` is refused and tells it the way back: its integrator asks the tower to open the train again on the same manifest. That reopen used to be refused too ("a code is used once"),
+// so nothing could move. The opener now takes the live train back on that reopen: the same integrator, the same base and cars as the open its ledger keeps, and that open's session still in a
+// pane that carries the code's token. A different manifest, another integrator, or a session that no longer runs is refused as before.
+
+let world = new World();
+const cars: CarWorld[] = [];
+afterEach(async () => {
+	await world.stopAll();
+	world = new World();
+	cars.splice(0).forEach((w) => w.done());
+	cleanup();
+});
+
+const manifest = (heads: string[] = [SHA_A], tail = "") => `train:\n  project: acme\n  app: web\n  code: ${CODE}\n  base: develop\n\n${heads.map((h, i) => `car: web | tickets: T-${15 + i} | branch: fix/t-${15 + i} | head: ${h}`).join("\n\n")}\n${tail}`;
+const integratorDeps = (w: CarWorld): CarToolDeps => ({ role: () => "main", train: () => undefined, manifest: () => undefined, client: w.integ, home: w.root });
+const integratorCtx = (...entries: unknown[]): CarCtx => ({ cwd: "/", sessionManager: { getBranch: () => entries } });
+const received = { car: "T-15", state: "received", train: CODE, departs: "next train", project: "acme" } satisfies CarParams;
+type Reply = { ok: boolean; error?: string; [k: string]: unknown } | undefined;
+
+/** The sb server's opener of workspace wA, its ledger kept on disk across the restart (`rows`), wrapped as the server wraps it to note each train in the car book it holds now. */
+function server(w: CarWorld, rows: LedgerRow[]) {
+	const open = opener({
+		run: world.herdr.runFor("wA:p7"), sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 2))), workspaceId: "wA", cwd: w.checkout, sessions: () => world.broker.sessionList() as never,
+		send: async () => ({ status: "sent" }), tower: () => ({ id: "tower-wA", name: "tower · wA" }), stateDir: world.stateDir, maxTrains: () => 3, appsRefusal: () => undefined,
+		ledger: { entries: () => [...rows], put: (row) => void rows.splice(0, rows.length, ...rows.filter((r) => r.key !== row.key), row) },
+	});
+	return noteTrains(open, { cars: w.book, checkout: async () => w.checkout, error: (what, message) => assert.fail(`${what}: ${message}`) });
+}
+/** The sb server starts again: a new book on the same store, and a new opener on the same ledger. */
+async function restart(w: CarWorld, rows: LedgerRow[]) {
+	const book = new CarBook({ ...w.deps, secret: () => `secret-restart-${Math.random()}` } as never);
+	w.cars.book = book;
+	(w as { book: CarBook }).book = book;
+	await book.restored;
+	return server(w, rows);
+}
+const register = async (w: CarWorld, pane: string) => ((await w.call({ cmd: "cars-register", session: TRAIN, pid: 222, pane, started: startOf(222) })) as { secret?: string } | undefined)?.secret;
+const returned = (w: CarWorld, secret: unknown): Promise<Reply> => w.call({ cmd: "cars-set", secret, state: "returned", car: { project: "acme", app: "web", head: SHA_A }, fields: { reason: "red after the restart" } });
+const tabs = () => world.herdr.commands("tab", "create").length;
+
+/** Train CODE opened by the server on the integrator's manifest, car T-15 received for it; the train runs in its own pane. */
+async function riding() {
+	const w = carWorld({ store: true });
+	cars.push(w);
+	repo(w);
+	world.herdr.addTab("wA:t7", "tower", "wA:p7");
+	await world.agent({ id: INTEG, name: "integ acme", pane: "wA:p1", tab: "wA:t1" }).start();
+	world.autoMains({}, (pane) => (pane.env?.includes("STRAW_BOSS_ROLE=train") ? TRAIN : `opened-${pane.pane_id}`));
+	const rows: LedgerRow[] = [];
+	const opened = await server(w, rows)({ request: manifest(), sender: INTEG, senderId: true, role: "train" });
+	assert.equal(opened.main, TRAIN);
+	// The train's pi as Herdr and the broker list it (the car book's look).
+	w.looks.set(TRAIN, { ...w.looks.get(TRAIN)!, pane: opened.pane });
+	w.panes.set(opened.pane, { role: "train", train: { project: "acme", code: CODE } });
+	w.forwarded();
+	await trainCar(integratorDeps(w), received, integratorCtx(forwardEntry(COORD)));
+	return { w, rows, opened };
+}
+
+test("after an sb server restart the integrator's reopen on the same manifest takes the live train back: no new tab, and its train_car works again", async () => {
+	const { w, rows, opened } = await riding();
+	const before = tabs();
+	const open = await restart(w, rows);
+	const secret = await register(w, opened.pane);
+	const refused = await returned(w, secret);
+	assert.equal(refused?.ok, false);
+	assert.match(String(refused?.error), new RegExp(`this server did not open train ${CODE} of project acme for session ${TRAIN}\\. The sb server started at \\S+ and holds no train's open from before that: it takes this train back, with this session and no new tab, once its integrator asks the tower to open train ${CODE} again on the same manifest`));
+	// The integrator's reopen is worded anew (its text is not the first open's): the base and the cars are the same.
+	const again = await open({ request: manifest([SHA_A], "\nReopened after the sb server restart.\n"), sender: INTEG, senderId: true, role: "train" });
+	assert.deepEqual(again, { tab: opened.tab, pane: opened.pane, main: TRAIN, sender: INTEG, train: { project: "acme", code: CODE }, repeated: true });
+	assert.equal(tabs(), before, "no tab opens");
+	const record = w.book.trainOf("acme", CODE)!;
+	assert.deepEqual([record.session, record.integrator, record.base, record.heads, record.url], [TRAIN, INTEG, "develop", [SHA_A], undefined]);
+	// The coordinator sends its slip again, the integrator receives the car from the tower's new forward, and the train sets its fate.
+	w.forwarded();
+	await trainCar(integratorDeps(w), received, integratorCtx(forwardEntry(COORD)));
+	assert.deepEqual(await returned(w, secret).then((r) => [r?.ok, r?.error]), [true, undefined]);
+	// A second reopen is answered the same way, from the ledger.
+	assert.equal((await open({ request: manifest([SHA_A], "\nReopened after the sb server restart.\n"), sender: INTEG, senderId: true, role: "train" })).repeated, true);
+	assert.equal(tabs(), before);
+});
+
+test("a reopen on another manifest, or from another integrator, is refused and takes nothing back", async () => {
+	const { w, rows } = await riding();
+	const before = tabs();
+	const open = await restart(w, rows);
+	await assert.rejects(open({ request: manifest([SHA_A, SHA_B]), sender: INTEG, senderId: true, role: "train" }), /The train 1106m of project acme is already open; a code is used once\. It is not taken back: this manifest names base develop and 2 cars, not the base develop and the 1 car it opened on/);
+	await assert.rejects(open({ request: manifest().replace("base: develop", "base: main"), sender: INTEG, senderId: true, role: "train" }), /It is not taken back: this manifest names base main/);
+	await world.agent({ id: "sess-integ-2", name: "integ two", pane: "wA:p3", tab: "wA:t1" }).start();
+	await assert.rejects(open({ request: manifest(), sender: "sess-integ-2", senderId: true, role: "train" }), /It is not taken back: it was opened for integrator sess-integ-1, not sess-integ-2/);
+	assert.equal(w.book.trainOf("acme", CODE), undefined, "the server holds no train");
+	assert.equal(tabs(), before);
+});
+
+test("a reopen while the train's session no longer runs in its pane is refused: the pane token alone is no train", async () => {
+	const { w, rows, opened } = await riding();
+	const before = tabs();
+	const open = await restart(w, rows);
+	// The train's pi ended; its pane keeps the code's token (or a process of the same user wrote one).
+	await world.agents.find((a) => a.id === TRAIN)!.stop();
+	const pane = world.herdr.panes.find((p) => p.pane_id === opened.pane)!;
+	pane.tokens.sb_train = `acme/${CODE}`;
+	// Worded anew: the same text word for word is answered from the ledger as the first open was, and a session that does not run holds nothing in the car book.
+	await assert.rejects(open({ request: manifest([SHA_A], "\nReopened after the sb server restart.\n"), sender: INTEG, senderId: true, role: "train" }), new RegExp(`It is not taken back: its session ${TRAIN} does not run in a pane that carries its train token`));
+	assert.equal(w.book.trainOf("acme", CODE), undefined);
+	assert.equal(tabs(), before);
+});

@@ -381,3 +381,29 @@ test("F003: a snapshot that adopts a new orphan is written at once, not after it
 	await procs.tick();
 	assert.deepEqual(saved(), [101], "a new child below the owner waits for its minute");
 });
+
+test("F005: two registrations of one session at once: the one that lands first holds, the other is refused, and no second secret stays valid", async () => {
+	const { CarBook } = await import("../src/server/carbook.ts");
+	const { carWorld, INTEG, startOf } = await import("./train-car-rig.ts");
+	const w = carWorld();
+	try {
+		let gate: Promise<void> = Promise.resolve(), open!: () => void, restarted = false;
+		// The server reads start times without blocking (S5): a promise. Once pi 111 has restarted under the same pid, its old registration no longer runs.
+		const book = new CarBook({ ...w.deps, startOf: async (pid: number) => (await gate, pid === 111 && restarted ? "start-111-again" : startOf(pid)) } as never);
+		const first = await book.register({ session: INTEG, pid: 111, started: startOf(111), pane: "wA:p1" });
+		w.looks.set(INTEG, { ...w.looks.get(INTEG)!, foreground: [111, 333] });
+		restarted = true;
+		gate = new Promise<void>((resolve) => (open = resolve));
+		const both = [book.register({ session: INTEG, pid: 333, started: startOf(333), pane: "wA:p1" }), book.register({ session: INTEG, pid: 333, started: startOf(333), pane: "wA:p1" })].map((p) => p.then((r) => r.secret, (e: Error) => e));
+		await new Promise((resolve) => setImmediate(resolve));
+		open();
+		const [a, b] = await Promise.all(both);
+		const won = [a, b].filter((x): x is string => typeof x === "string"), lost = [a, b].filter((x): x is Error => x instanceof Error);
+		assert.equal(won.length, 1, "one registration holds");
+		assert.match(lost[0]!.message, /registered meanwhile; try again/);
+		assert.equal(book.check(first.secret), false, "the old registration is gone");
+		assert.equal(book.check(won[0]), true);
+	} finally {
+		w.done();
+	}
+});

@@ -114,6 +114,6 @@ Straw Boss 自己檢查這項宣告，因為模型讀 skill 分不出程序是�
 ## 指令
 
 `node dist/server/cli.mjs train status` 列出每列火車、它的步驟、等待、鎖與車廂。
-`train check` 在車廂單送出前驗證它與它的驗收證據，`train clear` 釋放 session 已不在的火車仍持有的東西。`train end` 結束一列不會再有 land 步驟來結束的過時火車（它的車廂都離開了，或它的 session 在合併後死掉），結果是附 commit 的 `landed` 或 `none`，加上原因與證據；`train status --state stale` 列出剩下的。
+`train check` 在車廂單送出前驗證它與它的驗收證據，`train clear` 釋放 session 已不在的火車仍持有的東西。`train end` 結束一列不會再有 land 步驟來結束的過時火車（它的車廂都離開了，或它的 session 在合併後死掉），結果是附 commit 的 `landed` 或 `none`，加上原因與證據；`landed` 的結束會列出整合員為這列火車收下的車廂，整合員再逐一用 `train_car landed` 設定。`train status --state stale` 列出剩下的。sb server 重啟後，仍在跑的火車的 `train_car` 會被拒，直到它的整合員請塔台用同一份清單再開一次：塔台把在跑的火車收回來，不開新分頁，它也能照常落地。
 
 規則見[合併火車](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#合併火車)。

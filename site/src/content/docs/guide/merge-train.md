@@ -114,6 +114,6 @@ No main or tower then takes the integrator role, a merge or a deploy waits for y
 ## Commands
 
 `node dist/server/cli.mjs train status` lists every train, its steps, waits, locks, and cars.
-`train check` validates a slip and its acceptance evidence before it is sent, and `train clear` releases what a train whose session is gone still holds. `train end` ends a stale train that no land step will end (its cars all left, or its session died after the merge), as `landed` with the commit or `none`, with a reason and evidence; `train status --state stale` lists the ones left.
+`train check` validates a slip and its acceptance evidence before it is sent, and `train clear` releases what a train whose session is gone still holds. `train end` ends a stale train that no land step will end (its cars all left, or its session died after the merge), as `landed` with the commit or `none`, with a reason and evidence; a `landed` end lists the cars the integrator received for the train, and the integrator then sets each with `train_car landed`. `train status --state stale` lists the ones left. After an sb server restart a live train's `train_car` is refused until its integrator asks the tower to open it again on the same manifest: the tower takes the running train back, with no new tab, and it can land as before.
 
 The rules are in [Merge train](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#merge-train).

@@ -10,7 +10,8 @@ import { readHolds } from "../link/holds.ts";
 import { HELD_CAP_HINT, HELD_STANDING_HINT, MAIN_CAP_HINT, SNOOZE_HINT } from "../moments.ts";
 import { commanding, sessionMark, subagentsOfAll } from "../netdata.ts";
 import { nameOf, netMembers } from "../reach.ts";
-import { type AllySeen, type CapDeps, type CapEvent, createCapWatch } from "./capwatch.ts";
+import { type AllySeen, type CapDeps, type CapEvent, createCapWatch, loadOf } from "./capwatch.ts";
+import { startLoadSampler } from "./loadsampler.ts";
 import { stallTarget } from "./stallops.ts";
 import { createPoolWatch } from "./poolwatch.ts";
 import { devicePool } from "../pool/store.ts";
@@ -105,9 +106,11 @@ export function startCap(o: StartCap): (() => void) | undefined {
 		tellTower: async (workspace, text, key) => { const t = o.towers(), to = t ? stallTarget(workspace, await herdrWorkspaces(o.run).catch(() => []), t.status().map((r) => r.workspace), t.head.status()?.workspace) : undefined; return to !== undefined && t!.runs.notice(to, text, key); },
 		tellHead: async (text, key) => { const t = o.towers(), to = t?.head.status()?.workspace; return to !== undefined && t!.runs.notice(to, text, key); },
 		ledgerMoves: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "todo-ledger", "moves"), auto: async () => { const p = o.place?.(); if (p) (await autoLook(p), syncRemote(p)); await o.box?.tick(); return 0; } });
+	// The local load monitor (loadsampler.ts) samples once a minute on its own timer; the watch reads its latest sample (a test's seams bring their own load).
+	const sampler = o.over ? undefined : startLoadSampler({ dir: join(capDir(boardDir), "load"), now: o.now, log: o.log });
 	const watch = createCapWatch({
 		dir: capDir(boardDir), now: o.now, log: o.log, budget: () => readBudget(o.stateDir), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
-		load: () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() }), holds: () => readHolds(join(o.stateDir, "link"), o.now()),
+		load: () => loadOf(sampler?.latest(), o.now(), () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() })), holds: () => readHolds(join(o.stateDir, "link"), o.now()),
 		mains: async () => {
 			const sessions = await o.sessions(), panes = await herdrPanes(o.run), monitors = o.monitorPanes(), now = o.now();
 			cwds.clear();
@@ -127,5 +130,5 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	const timer = setInterval(tick, o.every ?? 60_000);
 	timer.unref?.();
 	tick();
-	return () => clearInterval(timer);
+	return () => (clearInterval(timer), sampler?.stop());
 }

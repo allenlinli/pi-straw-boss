@@ -198,7 +198,7 @@ export interface MainRow { session: string; name: string; workspace: string; poi
 	/** The later of its own move in its session file and its entry's write, and its open todos as one number: a stale episode's identity, which a notice records (capwatch.ts, r2-F002). */
 	basis?: number; todosKey?: number }
 /** The device row. `under`: since when the device has had room for its smallest ready todo (held 10 minutes before it is flagged). */
-export interface DeviceCap { v: 1; at: number; points: number; budget?: number; load1: number; cores: number; ready: number; minReady?: number; open: number; unattended: boolean; under?: number; mains: MainRow[]; /** The work pool's facts (docs/specs/2026-12-02-todo-pool.md §7), and its scripts' units (local only). */ pool?: PoolFacts & { units?: { name: string; points: number }[]; /** The claims in use (local only): a launch of one takes its points over (review F002). */ claims?: { uid: string; by: string; points: number }[] } }
+export interface DeviceCap { v: 1; at: number; points: number; budget?: number; load1: number; cores: number; /** The load monitor's level (server/loadsampler.ts), when a fresh sample gave one. */ pressure?: Pressure; ready: number; minReady?: number; open: number; unattended: boolean; under?: number; mains: MainRow[]; /** The work pool's facts (docs/specs/2026-12-02-todo-pool.md §7), and its scripts' units (local only). */ pool?: PoolFacts & { units?: { name: string; points: number }[]; /** The claims in use (local only): a launch of one takes its points over (review F002). */ claims?: { uid: string; by: string; points: number }[] } }
 
 /** A worker's or owner's name as they are matched: case- and space-folded. */ export const nameKey = (name: string) => name.trim().toLowerCase();
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -249,7 +249,7 @@ export function staleFacts(m: StaleMain, c: Pick<MainCap, "open" | "pause" | "de
  * The device row from the live mains and their files. A main's points: each in-progress todo whose owner is one of its running workers counts its points (1 when it names none), and each running
  * worker no such todo names counts 1; the main itself counts nothing. A live train no main's todo names counts 1. Ready: the pending todos whose blockers are done and whose owner does not run.
  */
-export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: number | undefined; load1: number; cores: number; unattended: boolean; now: number; stale?: StaleMs; ends?: SnoozeEnds; /** Every pool item of the device: claimable ones are ready work, claimed points in use until a worker runs them. */ pool?: Item[] }): DeviceCap {
+export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: number | undefined; load1: number; cores: number; pressure?: Pressure | undefined; unattended: boolean; now: number; stale?: StaleMs; ends?: SnoozeEnds; /** Every pool item of the device: claimable ones are ready work, claimed points in use until a worker runs them. */ pool?: Item[] }): DeviceCap {
 	const caps = new Map(o.caps.map((c) => [c.session, c])), trains = o.mains.filter((m) => m.role === "train").map((m) => nameKey(m.name)), named = new Set<string>();
 	const mains = o.mains.filter((m) => m.role === "main").map((m): MainRow => {
 		const c = caps.get(m.session), own = new Set(m.workers.map(nameKey)), runs = (owner?: string) => owner !== undefined && (own.has(nameKey(owner)) || trains.includes(nameKey(owner)));
@@ -272,7 +272,7 @@ export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: numb
 	const pool = o.pool && poolCap(o.pool, new Set(o.caps.flatMap((c) => c.doing.flatMap((j) => (j.uid ? [j.uid] : [])))), o.now), loose = trains.filter((t) => !named.has(t)).length * DEFAULT_POINTS + (pool?.facts.claimedPoints ?? 0);
 	const smallest = [...mains.flatMap((r) => (r.minReady !== undefined ? [r.minReady] : [])), ...(pool?.minReady !== undefined ? [pool.minReady] : [])];
 	return {
-		v: 1, at: o.now, points: round(mains.reduce((n, r) => n + r.points, 0) + loose), ...(o.budget !== undefined ? { budget: o.budget } : {}), load1: round(o.load1), cores: o.cores,
+		v: 1, at: o.now, points: round(mains.reduce((n, r) => n + r.points, 0) + loose), ...(o.budget !== undefined ? { budget: o.budget } : {}), load1: round(o.load1), cores: o.cores, ...(o.pressure ? { pressure: o.pressure } : {}),
 		ready: mains.reduce((n, r) => n + r.ready, 0) + (pool?.facts.claimable ?? 0), ...(smallest.length ? { minReady: Math.min(...smallest) } : {}), open: mains.reduce((n, r) => n + r.open, 0), unattended: o.unattended, mains,
 		...(pool ? { pool: { ...pool.facts, ...(pool.units.length ? { units: pool.units } : {}), ...(pool.claims.length ? { claims: pool.claims } : {}) } } : {}),
 	};
@@ -338,11 +338,11 @@ export const snoozeSaid = (s: Snooze, now: number) => `${s.todo !== undefined ? 
 /** The device line: `capacity 6 / 20 pts · load 0.24 / 32 cores · ready 5 · under 42 min · 1 paused`. */
 export function capLine(d: DeviceCap, now: number): string {
 	const under = underFor(d, now), paused = d.mains.filter((r) => r.paused).length;
-	return [`capacity ${pts(d.points)}${d.budget !== undefined ? ` / ${pts(d.budget)}` : ""} pts`, `load ${pts(d.load1)} / ${d.cores} cores`, `ready ${d.ready}`, ...(under !== undefined ? [`under ${Math.floor(under / MIN)} min`] : []), ...(paused ? [`${paused} paused`] : []), ...(d.pool && (d.pool.open || d.pool.claimed) ? [`pool ${d.pool.open} open · ${d.pool.claimed} claimed${d.pool.claimedPoints ? ` (${pts(d.pool.claimedPoints)} pts)` : ""}`] : [])].join(" · ");
+	return [`capacity ${pts(d.points)}${d.budget !== undefined ? ` / ${pts(d.budget)}` : ""} pts`, `load ${pts(d.load1)} / ${d.cores} cores`, ...(d.pressure && d.pressure !== "green" ? [d.pressure] : []), `ready ${d.ready}`, ...(under !== undefined ? [`under ${Math.floor(under / MIN)} min`] : []), ...(paused ? [`${paused} paused`] : []), ...(d.pool && (d.pool.open || d.pool.claimed) ? [`pool ${d.pool.open} open · ${d.pool.claimed} claimed${d.pool.claimedPoints ? ` (${pts(d.pool.claimedPoints)} pts)` : ""}`] : [])].join(" · ");
 }
 /** The device row as `board_read` gives it: numbers and times, and the paused mains among `shown` (the sessions of the rows the reader sees) by name. */
 export const capSection = (d: DeviceCap, now: number, shown: ReadonlySet<string>) => ({
-	points: d.points, ...(d.budget !== undefined ? { budget: d.budget } : {}), load1: d.load1, cores: d.cores, ready: d.ready, ...(d.minReady !== undefined ? { minReady: d.minReady } : {}), open: d.open, unattended: d.unattended,
+	points: d.points, ...(d.budget !== undefined ? { budget: d.budget } : {}), load1: d.load1, cores: d.cores, ...(d.pressure ? { pressure: d.pressure } : {}), ready: d.ready, ...(d.minReady !== undefined ? { minReady: d.minReady } : {}), open: d.open, unattended: d.unattended,
 	...(underFor(d, now) !== undefined ? { underMinutes: Math.floor(underFor(d, now)! / MIN) } : {}), ...(d.pool ? { pool: (({ units: _u, claims: _c, ...f }) => f)(d.pool) } : {}), paused: d.mains.filter((r) => r.paused && shown.has(r.session)).map((r) => ({ main: r.name, ...(r.paused!.until !== undefined ? { until: new Date(r.paused!.until).toISOString() } : {}) })), secondsAgo: Math.max(0, Math.round((now - d.at) / 1000)),
 });
 /** A board row's capacity from the device row: its points and ready todos, its pause (`quota · resumes 16:02`), and the stale mark the server judged, which replaces the board's own (a paused main is never stale). Nothing without a row. */

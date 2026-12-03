@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { capDir, type MainCap, type MainFacts, readDevice, writeCap } from "../src/capacity.ts";
-import { type AllySeen, type CapEvent, createCapWatch } from "../src/server/capwatch.ts";
+import { capDir, capLine, capSection, type MainCap, type MainFacts, type Pressure, readDevice, writeCap } from "../src/capacity.ts";
+import { type AllySeen, type CapEvent, createCapWatch, loadOf } from "../src/server/capwatch.ts";
 import { fakeClock } from "./fake-clock.ts";
 
 // The capacity watch (src/server/capwatch.ts) on a world the test edits, with the fake clock: a flag is told once when it is entered, at most once per main per kind per 30 minutes, never when
@@ -19,13 +19,13 @@ function world(o: { budget?: number; unattended?: boolean } = {}) {
 	dirs.push(root);
 	const clock = fakeClock(Date.parse("2026-11-24T10:00:00Z"));
 	const w = {
-		dir, clock, told: [] as CapEvent[], logs: [] as string[], reach: true, budget: o.budget as number | undefined, unattended: o.unattended ?? false, load1: 0.2,
+		dir, clock, told: [] as CapEvent[], logs: [] as string[], reach: true, budget: o.budget as number | undefined, unattended: o.unattended ?? false, load1: 0.2, pressure: undefined as Pressure | undefined,
 		mains: [{ session: "s-a", name: "api", workspace: "w1", role: "main", state: "working", workers: ["w1"], fileMtime: clock.now(), entryUpdated: clock.now() }, { session: "s-st", name: "standing", workspace: "w0", role: "main", state: "idle", duty: "standing", workers: [], fileMtime: clock.now(), entryUpdated: clock.now() }] as MainFacts[],
 		allies: [] as AllySeen[],
 		cap: (session: string, over: Partial<MainCap> = {}) => writeCap(dir, { v: 1, session, updated: clock.now(), doing: [], ready: [], open: 0, ...over }),
 	};
 	const make = () => createCapWatch({
-		dir, now: clock.now, log: (event) => void w.logs.push(event), budget: () => w.budget, load: () => ({ load1: w.load1, cores: 8 }), unattended: () => w.unattended,
+		dir, now: clock.now, log: (event) => void w.logs.push(event), budget: () => w.budget, load: () => ({ load1: w.load1, cores: 8, ...(w.pressure ? { pressure: w.pressure } : {}) }), unattended: () => w.unattended,
 		mains: async () => w.mains, allies: () => w.allies, tell: async (e) => (w.reach ? (w.told.push(e), true) : false),
 	});
 	return { w, make };
@@ -295,4 +295,32 @@ test("under while the main's Herdr pane is working (T5R-F003): its tower and the
 	assert.deepEqual(w.told.map((e) => [e.kind, e.workspace, e.standing, e.main]), [["under", "w1", "s-st", undefined], ["under-30m", "w1", "s-st", undefined]]);
 	assert.match(w.told[1]!.text, / · its pane is working now: ask it nothing$/);
 	assert.doesNotMatch(w.told[1]!.text, /ask it to dispatch/);
+});
+
+// The load monitor (docs/specs/2026-12-03-priority-load.md §8, P1): the watch reads the latest sample, not its own loadavg, and the device row and its line carry the pressure level.
+test("the device row carries the load monitor's level, and its line shows amber and red only", async () => {
+	const { w, make } = world();
+	const watch = make();
+	await watch.tick();
+	assert.equal(readDevice(w.dir, w.clock.now())!.pressure, undefined, "no sample yet: no level");
+	w.pressure = "red";
+	w.load1 = 30;
+	await watch.tick();
+	const dev = readDevice(w.dir, w.clock.now())!;
+	assert.equal(dev.pressure, "red");
+	assert.match(capLine(dev, w.clock.now()), /^capacity 1 pts · load 30 \/ 8 cores · red · ready 0$/);
+	assert.equal(capSection(dev, w.clock.now(), new Set()).pressure, "red");
+	w.pressure = "green";
+	await watch.tick();
+	assert.doesNotMatch(capLine(readDevice(w.dir, w.clock.now())!, w.clock.now()), /green/);
+});
+
+test("loadOf: the latest sample while it is under 5 minutes old, else the fallback reading; Windows' missing load1 reads 0", () => {
+	const now = Date.parse("2026-12-03T04:00:00Z"), sample = { t: "", load1: 34.5, cores: 14, level: "amber" as const };
+	const fallback = () => ({ load1: 1, cores: 2 });
+	assert.deepEqual(loadOf({ at: now - 4 * MIN, sample }, now, fallback), { load1: 34.5, cores: 14, pressure: "amber" });
+	assert.deepEqual(loadOf({ at: now - 6 * MIN, sample }, now, fallback), { load1: 1, cores: 2 }, "a stale sample: the fallback, no level");
+	assert.deepEqual(loadOf(undefined, now, fallback), { load1: 1, cores: 2 });
+	assert.deepEqual(loadOf({ at: now, sample: { cores: 8, level: "red" } }, now, fallback), { load1: 0, cores: 8, pressure: "red" });
+	assert.deepEqual(loadOf({ at: now, sample: { level: "green" } }, now, fallback), { load1: 1, cores: 2, pressure: "green" }, "no cores read: the fallback's numbers, the sample's level");
 });

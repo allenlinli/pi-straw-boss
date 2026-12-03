@@ -1,8 +1,9 @@
 import { snoozeId } from "../snooze.ts";
-import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, joinCaps, LOAD_SHARE, type MainCap, type MainFacts, type MainRow, pauseText, purgeCaps, readCaps, type SnoozeEnds, readDevice, readSent, roomFor, SILENT_MS, STALE_DEFAULTS, type StaleMs, THROTTLE_MS, UNDER_HOLD_MS, underFor, writeDevice, writeSent } from "../capacity.ts";
+import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, joinCaps, LOAD_SHARE, type MainCap, type MainFacts, type MainRow, pauseText, purgeCaps, readCaps, type SnoozeEnds, readDevice, readSent, roomFor, SILENT_MS, STALE_DEFAULTS, type StaleMs, THROTTLE_MS, UNDER_HOLD_MS, underFor, writeDevice, writeSent } from "../capacity.ts";
 import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf, writeHold } from "../hold.ts";
 import type { EndedHold, Hold } from "../link/holds.ts";
 import type { Item } from "../pool/rule.ts";
+import type { LoadSample } from "./loadsampler.ts";
 import { heldRoomText, heldText, holdEndedText, holdEndedThereText, HOLDER_CAP_HINT } from "../moments.ts";
 
 // The capacity watch (docs/specs/2026-11-24-capacity.md): once a minute the sb server, with no model, joins the mains' capacity files with what runs, writes the device row, and raises the flags. A flag
@@ -48,7 +49,8 @@ export interface CapDeps {
 	budget(): number | undefined;
 	/** `capacity.staleMinutes` and `capacity.staleUnattendedMinutes` of config.json; today's 120 and 30 without it. */
 	stale?(): StaleMs;
-	load(): { load1: number; cores: number };
+	/** The machine's load, and its pressure level when the load monitor has a fresh sample (`loadOf`). */
+	load(): { load1: number; cores: number; pressure?: Pressure };
 	unattended(): boolean;
 	/** The live mains and trains; undefined when the net cannot be read (nothing is written then). */
 	mains(): Promise<MainFacts[] | undefined>;
@@ -97,6 +99,13 @@ export function knownMoves<F extends Pick<MainFacts, "session" | "worked" | "mov
 	return facts.map((m) => (m.movedUnknown && m.worked === undefined && (sent[NOTICE_MOVED + m.session] ?? 0) > 0 ? { ...m, worked: sent[NOTICE_MOVED + m.session]! } : m));
 }
 
+/** The watch's load from the load monitor's latest sample (server/loadsampler.ts) while it is under 5 minutes old, with its level; else `fallback` (the server's own loadavg), with no level. Windows' sample has no load1: 0, as its loadavg says. */
+export function loadOf(latest: { at: number; sample: Pick<LoadSample, "load1" | "cores" | "level"> } | undefined, now: number, fallback: () => { load1: number; cores: number }): { load1: number; cores: number; pressure?: Pressure } {
+	if (!latest || now - latest.at > DEVICE_FRESH_MS) return fallback();
+	const s = latest.sample;
+	return { ...(s.cores !== undefined ? { load1: s.load1 ?? 0, cores: s.cores } : fallback()), pressure: s.level };
+}
+
 export function createCapWatch(d: CapDeps) {
 	// `untold`: the flags whose last try nobody took, logged once per entry while they are tried again each minute.
 	// The hold is read back from a fresh device row, so a restart neither restarts the 10 minutes nor ends an `under-30m` episode.
@@ -122,7 +131,7 @@ export function createCapWatch(d: CapDeps) {
 			purgeCaps(d.dir, new Set(facts.map((m) => m.session)), now);
 			// The first end seen of each snooze, by its identity (review F001; docs/specs/2026-11-28-stale-snooze.md).
 			const caps = readCaps(d.dir), ends: SnoozeEnds = Object.fromEntries(Object.entries(sent).flatMap(([k, at]) => (k.startsWith(SNOOZE_END) ? [[k.slice(SNOOZE_END.length), at]] : [])));
-			const { load1, cores } = d.load(), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), load1, cores, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
+			const { load1, cores, pressure } = d.load(), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
 			for (const [id, at] of Object.entries(ends)) sent[SNOOZE_END + id] = at;
 			const every = dev.unattended ? spans.unattendedMs : spans.attendedMs; // the stale reminder's interval, its repeat, and its throttle
 			underSince = roomFor(dev) ? (underSince ?? now) : undefined;

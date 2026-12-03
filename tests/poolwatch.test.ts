@@ -117,6 +117,15 @@ test("a decline moves the item on at once: the next covering main, then the towe
 	assert.match(w.towers[0]!.text, /not my scope/);
 });
 
+test("R-F002: an unplaceable mark of an earlier round sends the head nothing", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "back again" }, by: "boss", now: w.now() });
+	updateItem(w.dir, w.key, it.id, undefined, (x) => ({ ...x, claims: 1, unplaceable: { at: w.now(), by: "tower-w1", why: "old", round: 0 } }));
+	await watch.tick(w.facts, w.caps);
+	assert.deepEqual(w.head, []);
+	assert.equal(w.towers.length, 1, "the new round's pool_waits goes to the project's tower");
+});
+
 test("an item for a main is offered to that main only", async () => {
 	const w = world(), watch = createPoolWatch(w.deps);
 	w.main("other", { worked: w.now() - 99 * MIN });

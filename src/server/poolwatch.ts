@@ -152,7 +152,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					if (await d.tellTower(near?.workspace, waitsText(it, it.project, now, why), `pool_waits:${it.id}`).catch(() => false)) sent[mark] = now;
 				}
 				// A tower of the project could not place it: the head tower is told once.
-				for (const it of items) if (it.unplaceable && it.unplaceable.told === undefined && it.state === "open") {
+				for (const it of items) if (it.unplaceable && it.unplaceable.told === undefined && it.unplaceable.round === offerRound(it) && it.state === "open") {
 					if (!(await d.tellHead(unplaceableText(it, it.project), `pool_unplaceable:${it.id}:${it.unplaceable.at}`).catch(() => false))) continue;
 					try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.unplaceable && x.unplaceable.told === undefined ? { ...x, unplaceable: { ...x.unplaceable, told: now } } : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				}

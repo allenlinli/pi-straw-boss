@@ -848,7 +848,7 @@ sb server 把它啟動的 pane 清單（每個 pane 附它的資料夾）留在�
 
 #### 它取消什麼
 
-開啟時，看到伺服器的 `auto-check` 的 session，會取消它開著的等待：接受取消的擁有者會收到一個，其餘的隨輪次一起結束（中止，然後由一則訊息開始下一個輪次），結果變成 sb 的文字。伺服器的後盾會對每個對話框取消一次，對象是舊的 session 留下、超過 30 秒的等待，並把沒有取消的列為仍在等待。每個 session 在開啟時被告知一次，結束時被告知一次。
+開啟時，看到伺服器的 `auto-check` 的 session，會取消它開著的等待：接受取消的擁有者會收到一個，其餘的隨輪次一起結束（中止，然後由一則訊息開始下一個輪次），結果變成 sb 的文字。伺服器的後盾會對每個對話框取消一次，對象是舊的 session 留下、超過 30 秒的等待，並把沒有取消的列為仍在等待；它要等到 bridge 轉來的某個對話框開了 30 秒才讀取網路，而且和對話框轉送器、頁面共用 2 秒內的讀取結果。每個 session 在開啟時被告知一次，結束時被告知一次。
 
 #### 塔台
 
@@ -1423,7 +1423,7 @@ sb server 在啟動時及之後每 24 小時檢查自己的資料目錄。
 
 ## 子代理宿主
 
-pi-straw-boss 自己當子代理的宿主，跑在 Maestro 引擎上（`@nubl/maestro`，釘在 weihung fork 的一個 commit），用簡單模式：每個子代理一件任務，開在 Herdr 的分割窗格，結果以一則訊息送回來。一般的 `pi install npm:pi-straw-boss` 就會裝好它；派工只需要 Herdr。
+pi-straw-boss 自己當子代理的宿主，跑在 Maestro 引擎上（`@nubl/maestro`，釘在 weihung fork 的一個 commit），用簡單模式：每個子代理一件任務，開在 Herdr 的分割窗格，結果以一則訊息送回來。一般的 `pi install npm:pi-straw-boss` 就會裝好它；派工只需要 Herdr。`worker` 在 macOS 與 Linux 上以 nice 10 啟動（啟動腳本在 pi 開始前先 renice 自己，所以工作者跑的東西都繼承它）：資源吃緊時，sb server、broker、塔台和你正在打字的 session 會先被服務。`config.json` 的 `capacity.workerNice` 設定它（0 到 19；0 表示關閉）；Windows、其他代理，以及 renice 失敗時，維持一般優先權。
 
 - **工具。** `subagent`（`name`、`task`、`agent`、`model`：精確 id、備援清單或 `task:<category>`、`thinking`、`cwd`、`item`、`solutionSpace`、`systemPrompt`、`skills`、`tools`、`fork`、`interactive`）、`subagent_cancel`、`subagent_resume`、`subagents_list` 與 `/subagent`；子代理有 `caller_ping`，不會自己結束的子代理還有 `subagent_done`。名稱和參數都沿用 pi-herdr-agents，所以 prompt 和 skill 不必改。不註冊的有：常駐專員（`subagent_send`、`subagent_stop`）、`subagent_interrupt`、受管 worktree（`worktree_list`、`worktree_remove`、`/worktree`）、任務模型寫入器（`subagents_write_task_models`、`/subagents-init`）、Herdr Core 與 Herdr 側欄外掛。帶了 `persistent`、`notify`、`worktree` 或 `accept` 的呼叫，或指名一個定義成常駐的角色，會被拒絕，並說明改用什麼做法。
 - **補充指示給執行中的子代理。** 這項工具需要 pi-intercom 0.19.0 以上版本；sb server 仍可使用 0.18.1。`subagent_steer({ name, message })` 或 `subagent_steer({ id, message })` 只能傳給這個 session 派出或恢復的子代理。同時有兩個同名子代理時，用完整的 run id 指定。忙碌的子代理會在下一步讀到訊息，閒置的則開始新回合。子代理的 pi 收到指示後，會透過 pi-intercom 回報並記入活動紀錄。這份回執能證明指示已進入子代理的 pi，前提是信任同一作業系統帳號下的程序：這些程序本來就能寫入 session 檔案，也能在子代理的窗格輸入文字。十秒內沒有確認就回傳 `unconfirmed`，不要逕自重送。如果訊息已失效或子代理已結束，拒絕訊息會附上 `subagent_resume` 的參數。火車也能補充指示給自己的子代理，包括它派出的審查員。成員、塔台、盟友執行及遠端回合不能使用這項工具。
@@ -3199,18 +3199,18 @@ pi-herdr-agents 沒有「父層還活著」的紀錄，所以對它的 worktree 
 
 ### 擁有者標記
 
-每個載入 `src/hygiene.ts` 擴充套件的 pi（主智慧體、worker、任何 session）都會在自己的 `process.env` 裡設定 `STRAW_BOSS_OWNER=<owner id>`。pi 的 bash 會把這個環境傳給它的 shell，所以每個後代行程都帶著它。id 對 pi-herdr-agents 的 worker 是 `<subagent id>-<pid>`，對其他任何 pi 是 `pi-<pid>`。讀取者只找那一個鍵（Linux 上是 `/proc/<pid>/environ`，macOS 上是 `ps` 的 environment 選項），並在記憶體中比對：任何行程的指令列或環境都絕不會被記錄、回傳或顯示。server 自己的 spawn 環境會丟掉這個鍵，而常駐的塔台 run（server 擁有的 pane）與 Windows 沒有標記。
+每個載入 `src/hygiene.ts` 擴充套件的 pi（主智慧體、worker、任何 session）都會在自己的 `process.env` 裡設定 `STRAW_BOSS_OWNER=<owner id>`。pi 的 bash 會把這個環境傳給它的 shell，所以每個後代行程都帶著它。id 對 pi-herdr-agents 的 worker 是 `<subagent id>-<pid>`，對其他任何 pi 是 `pi-<pid>`。讀取者只找那一個鍵（Linux 上是 `/proc/<pid>/environ`，macOS 上是 `ps` 的 environment 選項），並在記憶體中比對：任何行程的指令列或環境都絕不會被記錄、回傳或顯示。server 自己的 spawn 環境會丟掉這個鍵，而常駐的塔台 run（server 擁有的 pane）與 Windows 沒有標記。回收時只讀以前沒讀過的行程的環境，依（pid、啟動時間、程式名稱）判斷：程式名稱變了表示 exec 過，會再讀一次；行程啟動後 2 秒內讀到的「沒有標記」不會被保留。
 
 ### 註冊 worker
 
-設有 `PI_SUBAGENT_ID` 的 pi（包括 Straw Boss 啟動的工作者）會在 `session_start` 時，透過控制 socket 對 sb server 送出 `procs-hello {pid, started, subagentId, sessionFile, pane, terminal, cwd}`，每 30 秒打一次 beat，結束時送出 `procs-bye`（重新載入或切換 session 會保留行程，所以不算 bye）。server 在自己的行程表中找到該 pid 並檢查啟動時間；它從 `cwd` 找出 worktree 根目錄（往上最近的 `.git` 是帶有 `gitdir:` 的檔案；在主 checkout 裡的 worker 沒有 worktree，也沒有 cwd 規則）。紀錄存放在 `<slot dir>/procs/owners.json`（權限 600）。
+設有 `PI_SUBAGENT_ID` 的 pi（包括 Straw Boss 啟動的工作者）會在 `session_start` 時，透過控制 socket 對 sb server 送出 `procs-hello {pid, started, subagentId, sessionFile, pane, terminal, cwd}`，每 30 秒打一次 beat，結束時送出 `procs-bye`（重新載入或切換 session 會保留行程，所以不算 bye）。server 在自己的行程表中找到該 pid 並檢查啟動時間；它從 `cwd` 找出 worktree 根目錄（往上最近的 `.git` 是帶有 `gitdir:` 的檔案；在主 checkout 裡的 worker 沒有 worktree，也沒有 cwd 規則）。pid 在上一張行程表裡的 hello 直接從表中取得啟動時間，存活擁有者重複送來的 hello 不再比對受保護集合；較新的 pid 會讀一張新表。紀錄存放在 `<slot dir>/procs/owners.json`（權限 600），擁有者開始或結束時立刻寫入，快照或重複的 hello 最多每分鐘寫一次（server 結束時寫入還在等的變更）。
 
 <details>
 <summary>細節</summary>
 
 如果 server 拒絕 hello，worker 會說一次，而它啟動的東西不會被清理；沒有 server 在執行時，會在下一次 beat 再試一次 hello。server 會拒絕 pid 是 Herdr server、pane 的 shell、shell、server 或 broker，或底下有 Herdr 或 pane 的 shell 的 hello。session 的資料夾、session 檔與通知函式在它啟動時讀取，絕不在 await 之後讀，所以進行中的重新載入不會在過期的情境上出錯。
 
-**server 保存什麼。** 每 10 秒（第一次 tick 花了超過一秒時改為 30 秒；這個成本會以 `procs-tick-cost` 記錄一次），server 依 ppid 對每個存活擁有者的後代做快照，格式為（pid、啟動時間、pgid）。之後才換親的行程仍被視為該擁有者的。身分在每個地方都是 `(pid, start time)`，而且每個動作在執行之前都會再檢查一次。
+**server 保存什麼。** 每 10 秒（上一次 tick 花了超過一秒時改為 30 秒，連續 10 次快的 tick 後回到 10 秒；第一次 tick 的成本記為 `procs-tick-cost`，每次改變頻率記為 `procs-tick-rate`），server 依 ppid 對每個存活擁有者的後代做快照，格式為（pid、啟動時間、pgid）。之後才換親的行程仍被視為該擁有者的。身分在每個地方都是 `(pid, start time)`，而且每個動作在執行之前都會再檢查一次。
 
 **擁有者何時結束。** 在 `procs-bye` 時、它的 pid 已經消失或被重用時，或 Herdr 回報它的 pane 發生 `pane.exited` 或 `pane.closed` 且終端機 id 相符時（Herdr 會重用 pane id，所以終端機不同的 pane 的事件會被忽略）。在 server 停止期間結束的擁有者，會在 server 啟動時依 `owners.json` 清理。
 
@@ -3302,7 +3302,7 @@ sb server 是獨立成一個行程的 Straw Boss 後端，讓塔台、連線持�
 <details>
 <summary>細節</summary>
 
-唯一的執行期依賴 `tsx` 從這個套件解析（它的 ESM 進入點 `dist/esm/api/index.mjs`，從 tsx 的 `exports` 讀取：從 CommonJS 進入點執行的 `tsImport` 在 Node 22.22.1 與 22.22.2 上失敗，在 22.23.4 與 24 上可行），而且只透過它有範圍的 `tsImport()` 來載入 pi-intercom 的 TypeScript 用戶端（pi-intercom 0.18.1 或更新版本，啟動時檢查：這個版本要求它，較舊的 pi-intercom 會讓 server 無法啟動），所以 server 自己的程式碼從不被轉換；載入失敗時會記錄一行，指名 Node 版本。server 透過 headless kit 以 `sb-server-<8 hex>` 連到 broker，並在 Herdr 停止回應後 60 秒離開。
+唯一的執行期依賴 `tsx` 從這個套件解析（它的 ESM 進入點 `dist/esm/api/index.mjs`，從 tsx 的 `exports` 讀取：從 CommonJS 進入點執行的 `tsImport` 在 Node 22.22.1 與 22.22.2 上失敗，在 22.23.4 與 24 上可行），而且只透過它有範圍的 `tsImport()` 來載入 pi-intercom 的 TypeScript 用戶端（pi-intercom 0.18.1 或更新版本，啟動時檢查：這個版本要求它，較舊的 pi-intercom 會讓 server 無法啟動），所以 server 自己的程式碼從不被轉換；載入失敗時會記錄一行，指名 Node 版本。server 透過 headless kit 以 `sb-server-<8 hex>` 連到 broker，並在 Herdr 停止回應後 60 秒離開。它的 broker 用戶端給心跳 20 秒回應（`PI_INTERCOM_LIVENESS_TIMEOUT_MS`，除非已經設定）；失去連線的塔台身分要等 server 自己的連線恢復（broker 離開時是新連線）才重新註冊；`intercom-lost` 與 `tower-lost-intercom` 會寫出原因（`heartbeat-timeout`、`socket-<code>`、`refused`、`closed`）。每 10 分鐘有一行 `server-cost`，列出 server 花最多時間的五項工作（它的計時器與依指令分類的控制請求），以及它的 CPU 占比、記憶體與事件迴圈最長的停頓。
 
 **檔案**放在 slot 的資料夾裡，全部權限 600，資料夾權限 700：`server.json`（紀錄：pid 與啟動時間、版本、模式 `detached` 或 `serve`、桌面開關是否開啟、控制 socket 或 Windows 具名管道與它的 hello 密鑰、server 啟動時使用的 PI_INTERCOM 範圍與傳輸、`stopped`、`restarting {began, since, reason, by}`、`lastRestart`、`lastError`）、`server.lock`（持有者的 pid 與啟動時間；已死的持有者在下一次查看時失去它，而超過 120 秒的鎖即使持有者還活著也會被取走）、`start-error.json`（上次啟動失敗的原因：`loader`、`intercom` 或 `acl`；在啟動嘗試開始時以及 `hello` 之後清除）、`openings.json`（頁面的開啟／基地所建立的工作區，依開啟 id）、`server.log`（5 MB，3 個檔案；只有事件與錯誤，絕不含訊息文字或密鑰），以及 `server.sock`（超過約 100 位元組的 socket 路徑放不進 `sun_path`，此時 socket 是使用者自己的私人資料夾中的 `/tmp/sb-<uid>/<hash>.sock`；server 絕不會 unlink 仍在接受連線的 socket）。
 

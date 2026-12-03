@@ -21,7 +21,7 @@ import { createAsks } from "./asks.ts";
 import { startLinkWaits, type WaitsHub } from "./linkwaitsops.ts";
 import { cliBeside, createGuiHost, spawnRestart } from "./guihost.ts";
 import { runningTrains, trainsRefusal } from "./restartguard.ts";
-import { type IntercomModule, loadIntercom, LoaderError } from "./intercom.ts";
+import { dropReason, type IntercomModule, loadIntercom, LoaderError } from "./intercom.ts";
 import { DialogForwarder } from "../link/dialogs-out.ts";
 import { dispatcherLookup, unitLabel } from "./dispatcher.ts";
 import { towerOpener } from "./opentower.ts";
@@ -305,6 +305,8 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	};
 	let phase: "starting" | "ready" | "restarting" | "stopping" = "starting", client: IntercomLike | undefined, leaving: Promise<void> | undefined, guiHost: ReturnType<typeof createGuiHost> | undefined, towers: Towers | undefined;
 	const at = () => new Date(now()).toISOString();
+	/** The server's own broker connection is up (S4); assigned with the connect loop below. */
+	let online: () => Promise<void> = async () => {};
 
 	// Written whole by rename, with `restarting` kept from the record (a restart began it) and only its `since` moved.
 	const writeOwn = () => {
@@ -695,7 +697,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	waitsHub = startLinkWaits({ slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });
 	towers = createTowers({
 		ally: allyPort(() => link), allows, asks, cars: cars.book, waits: waitsHub.router,
-		slot, cfg, env, connect: () => mod.connect(), log, pid, startedAt, enabled: () => towerRuns().enabled, server: serverTools, unattended,
+		slot, cfg, env, connect: () => mod.connect(), online: () => online(), log, pid, startedAt, enabled: () => towerRuns().enabled, server: serverTools, unattended,
 		link: async (body, from) => (!slot.primary ? { ok: false, code: "no_link", error: NO_LINK } : link ? link.request(body, from, true) : { ok: false, code: "no_holder", error: "The link holder is not running in the sb server yet; ask again in a moment" }),
 		sessions: () => (client ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))),
 		promptCommand: (workspace) => promptCommand(cliBeside(), slot.stateDir, workspace), ...((auto ?? follower) ? { auto: (auto ?? follower)! } : {}), ...o.towers,
@@ -792,6 +794,9 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		linkFirst = link.start();
 		void linkFirst.then(() => operateHost?.on(), () => undefined); // a page that was connected before Link came up gets its clock now
 	};
+	/** The tower identities waiting for the server's own connection to come back (S4): `online` answers once the close events of the poll that brought a drop have run. */
+	const reconnected: (() => void)[] = [];
+	online = () => new Promise<void>((resolve) => setImmediate(resolve)).then(() => (client?.isConnected() || leaving ? undefined : new Promise<void>((resolve) => void reconnected.push(resolve))));
 	let connecting = false, resolveFirst!: (ok: boolean) => void;
 	const first = new Promise<boolean>((resolve) => (resolveFirst = resolve));
 	let connectBegan = now();
@@ -805,9 +810,9 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				kit.attach(next);
 				client = next;
 				next.on("message", () => {});
-				next.on("disconnected", () => {
+				next.on("disconnected", (cause: unknown) => {
 					if (client === next) {
-						log.line("intercom-lost");
+						log.line("intercom-lost", dropReason(cause));
 						connecting = false;
 						void connectLoop();
 					}
@@ -815,6 +820,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				next.on("error", () => {});
 				await next.connect({ name: "sb server", cwd: slot.dir, model: "straw-boss-server", pid, startedAt, lastActivity: now() }, serverId(slot));
 				log.line("intercom-connected", { id: serverId(slot), intercom: mod.version, ms: now() - connectBegan });
+				reconnected.splice(0).forEach((resolve) => resolve());
 				startLink();
 				resolveFirst(true);
 				break;

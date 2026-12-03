@@ -1,5 +1,6 @@
 import type { Live } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
+import { dropReason } from "./intercom.ts";
 import { mkdirSync } from "node:fs";
 import { createHeadlessKit, type Incoming, type IntercomLike } from "./kit.ts";
 import { createCloseMain } from "../closemain.ts";
@@ -131,7 +132,7 @@ export function createTowerIdentity(core: TowersCore) {
 				error("queue", `an event for ${l.record.id} could not be queued: ${(cause as Error).message}`);
 			}
 		});
-		client.on("disconnected", () => void reconnect(l, client));
+		client.on("disconnected", (cause: unknown) => void reconnect(l, client, cause));
 		client.on("error", () => {});
 	};
 	const registration = (l: Live) => ({ name: l.record.name, cwd: dirOf(l.record.workspace), model: "straw-boss-tower", pid: core.o.pid, startedAt: core.o.startedAt, lastActivity: now(), herdrPaneId: l.record.pane, acknowledgesReceipts: true });
@@ -179,16 +180,19 @@ export function createTowerIdentity(core: TowersCore) {
 			} catch (cause) {
 				error("tower-register", `${l.record.id}: ${(cause as Error).message}`);
 				await sleep(retry[Math.min(attempt, retry.length - 1)]!);
+				await core.o.online?.();
 			}
 		}
 		return false;
 	})());
 
-	const reconnect = async (l: Live, dropped: IntercomLike) => {
+	const reconnect = async (l: Live, dropped: IntercomLike, cause?: unknown) => {
 		if (l.stopped || core.n.stopped || dropped !== l.client) return;
-		log.line("tower-lost-intercom", { workspace: l.record.workspace });
+		log.line("tower-lost-intercom", { workspace: l.record.workspace, ...dropReason(cause) });
 		l.registered = undefined;
 		l.state = "registering";
+		// A broker that went away took the server's own connection too: nothing is written to it until the server's new connection is up (a register sent to a closing broker fails with EPIPE).
+		await core.o.online?.();
 		if (await register(l)) (l.state = "live", core.hub.runs.poke(l.record.workspace));
 	};
 	const release = async (l: Live) => {

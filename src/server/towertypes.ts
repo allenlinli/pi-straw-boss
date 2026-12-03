@@ -38,6 +38,8 @@ export interface TowersOptions {
 	env: NodeJS.ProcessEnv;
 	/** A new client of the broker (the server's `IntercomModule.connect`); each identity has one of its own. */
 	connect: IntercomModule["connect"];
+	/** Resolves once the server's own broker connection is up: at once when it is, else at its next `intercom-connected`. An identity that lost its connection registers again only then (S4). */
+	online?(): Promise<void>;
 	log: Log;
 	pid: number;
 	startedAt: number;

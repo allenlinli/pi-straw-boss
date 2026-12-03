@@ -186,3 +186,77 @@ test("S3: the timers' readings share one in flight or one younger than 2 s; a pa
 		Date.now = real;
 	}
 });
+
+test("S4: the server's clients get 20 s to answer a heartbeat unless the user set it, and each drop says why", async () => {
+	const { dropReason, heartbeatWindow, LIVENESS_TIMEOUT_MS } = await import("../src/server/intercom.ts");
+	const vars: NodeJS.ProcessEnv = {};
+	heartbeatWindow(vars);
+	assert.equal(vars.PI_INTERCOM_LIVENESS_TIMEOUT_MS, String(LIVENESS_TIMEOUT_MS));
+	assert.equal(LIVENESS_TIMEOUT_MS, 20_000);
+	const mine: NodeJS.ProcessEnv = { PI_INTERCOM_LIVENESS_TIMEOUT_MS: "9000" };
+	heartbeatWindow(mine);
+	assert.equal(mine.PI_INTERCOM_LIVENESS_TIMEOUT_MS, "9000");
+	assert.deepEqual(dropReason(new Error("List sessions timeout")), { why: "heartbeat-timeout", text: "List sessions timeout" });
+	assert.deepEqual(dropReason(Object.assign(new Error("write EPIPE"), { code: "EPIPE" })), { why: "socket-EPIPE", text: "write EPIPE" });
+	assert.deepEqual(dropReason(new Error("Client disconnected")), { why: "closed", text: "Client disconnected" });
+});
+
+test("S4: loadIntercom sets the heartbeat window before it makes a client", async () => {
+	const { loadIntercom } = await import("../src/server/intercom.ts");
+	const { mkdirSync, writeFileSync } = await import("node:fs");
+	const root = join(dir, "agent", "npm", "node_modules", "pi-straw-boss"), intercom = join(dir, "agent", "npm", "node_modules", "pi-intercom");
+	for (const [file, text] of [[join(root, "package.json"), "{}"], [join(intercom, "package.json"), JSON.stringify({ version: "0.19.0" })], [join(intercom, "broker", "client.ts"), ""]] as const) (mkdirSync(join(file, ".."), { recursive: true }), writeFileSync(file, text));
+	const clientVars: NodeJS.ProcessEnv = {};
+	let seen: string | undefined;
+	const tsImport = async (specifier: string) => (specifier.endsWith("client.ts") ? { IntercomClient: class { constructor() { seen = clientVars.PI_INTERCOM_LIVENESS_TIMEOUT_MS; } } } : specifier.endsWith("spawn.ts") ? { spawnBrokerIfNeeded: async () => undefined } : { loadConfig: () => ({ brokerCommand: "b", brokerArgs: [] }) });
+	const mod = await loadIntercom({ env: { PI_CODING_AGENT_DIR: join(dir, "agent") }, root, tsImport, clientEnv: clientVars });
+	await mod.connect();
+	assert.equal(seen, "20000");
+});
+
+test("S4: a tower identity whose broker went away registers again only on the server's new connection, never on the closing broker", async () => {
+	const { TowerWorld } = await import("./tower-world.ts");
+	const { StubClient } = await import("./intercom-fakes.ts");
+	const { sleep, until } = await import("./server-world.ts");
+	const { callControl } = await import("../src/server/socket.ts");
+	const world = new TowerWorld();
+	world.setFlag(true);
+	try {
+		let down = false;
+		const attempts: string[] = [];
+		const s = await world.start({
+			sleep: async (ms) => sleep(Math.min(ms, 20)),
+			intercom: async () => ({ dir: "/fake/pi-intercom", version: "0.19.0", connect: async () => {
+				const c = new StubClient(), connect = c.connect.bind(c);
+				c.connected = false; // as pi-intercom's client: not connected until its register is answered
+				c.listSessions = async () => world.sessions;
+				c.connect = async (session, id) => {
+					attempts.push(`${id}${down ? " (down)" : ""}`);
+					if (down) throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+					return connect(session, id);
+				};
+				world.clients.push(c);
+				return c;
+			} }),
+		});
+		await s.handle.ready;
+		const reply = (await callControl(s.handle.endpoint, world.record()!.secret, { cmd: "ensure-tower", workspace: "wA" })).reply!;
+		assert.equal(reply.ok, true, JSON.stringify(reply));
+		const tower = world.client("sb-tower-wa")!, own = world.client(world.record()!.intercomId!)!;
+		// the broker goes away: every connection drops at once, and a register sent now would fail
+		down = true;
+		tower.drop(new Error("Client disconnected"));
+		own.drop(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }));
+		await until(() => attempts.filter((a) => a.endsWith("(down)")).length >= 3, "the server's own retries");
+		assert.deepEqual(attempts.filter((a) => a.startsWith("sb-tower-wa") && a.endsWith("(down)")), [], "the tower wrote nothing while the server's own connection was down");
+		down = false;
+		await until(() => world.clients.some((c) => c !== tower && c.sessionId === "sb-tower-wa" && c.connected), "the identity registered again");
+		const order = attempts.filter((a) => !a.endsWith("(down)"));
+		assert.ok(order.lastIndexOf("sb-tower-wa") > order.lastIndexOf(world.record()!.intercomId!), `the server's connection first: ${order.join(", ")}`);
+		const log = readFileSync(join(world.slot.dir, "server.log"), "utf8");
+		assert.match(log, /intercom-lost .*why=socket-ECONNRESET/);
+		assert.match(log, /tower-lost-intercom .*why=closed/);
+	} finally {
+		await world.close();
+	}
+});

@@ -72,6 +72,21 @@ export function findIntercomDir(env: NodeJS.ProcessEnv, root: string): { dir: st
 	return { dir, version };
 }
 
+/**
+ * How long the server's own clients give the broker to answer a heartbeat (pi-intercom reads `PI_INTERCOM_LIVENESS_TIMEOUT_MS` at each beat and caps it at its 30 s interval; its own default is 5 s).
+ * A loaded machine answered 5 to 20 s late and every identity dropped at once (S4 of docs/specs/2026-12-03-priority-load.md). A value the user set is kept.
+ */
+export const LIVENESS_TIMEOUT_MS = 20_000;
+export function heartbeatWindow(env: NodeJS.ProcessEnv = process.env): void {
+	if (!env.PI_INTERCOM_LIVENESS_TIMEOUT_MS) env.PI_INTERCOM_LIVENESS_TIMEOUT_MS = String(LIVENESS_TIMEOUT_MS);
+}
+/** Why a broker connection dropped, from the error pi-intercom's client gives its `disconnected` event: a heartbeat that was not answered, a socket error, or a close. */
+export function dropReason(error: unknown): { why: string; text: string } {
+	const e = error as { code?: unknown; message?: unknown } | undefined, text = String(e?.message ?? error ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").slice(0, 160);
+	const why = /timeout/i.test(text) ? "heartbeat-timeout" : typeof e?.code === "string" ? `socket-${e.code}` : /refused/i.test(text) ? "refused" : "closed";
+	return { why, text };
+}
+
 export interface IntercomModule {
 	dir: string;
 	version: string;
@@ -87,9 +102,11 @@ export interface LoadOptions {
 	tsImport?: TsImport;
 	/** A dry-run may contact a broker already up but must not start one. */
 	startBroker?: boolean;
+	/** The environment pi-intercom's client reads its heartbeat window from: this process's. */
+	clientEnv?: NodeJS.ProcessEnv;
 }
 /** Checks that the server can reach pi-intercom, and returns the way to. Throws a LoaderError when it cannot; nothing is loaded yet. */
-export async function loadIntercom({ env, root, from, tsImport, startBroker = true }: LoadOptions): Promise<IntercomModule> {
+export async function loadIntercom({ env, root, from, tsImport, startBroker = true, clientEnv = process.env }: LoadOptions): Promise<IntercomModule> {
 	const api = findTsx(from);
 	const { dir, version } = findIntercomDir(env, root);
 	let load = tsImport;
@@ -118,6 +135,7 @@ export async function loadIntercom({ env, root, from, tsImport, startBroker = tr
 				const { brokerCommand, brokerArgs } = config.loadConfig();
 				await spawn.spawnBrokerIfNeeded(brokerCommand, brokerArgs);
 			}
+			heartbeatWindow(clientEnv);
 			return new client.IntercomClient();
 		},
 	};

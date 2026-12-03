@@ -348,3 +348,16 @@ test("F001: a repeated hello without a start time gets a fresh table: a pid reus
 	const row = procs.list().find((o) => o.id === "w1")!;
 	assert.equal(row.started, lstart(1000), "the owner is the process that runs now");
 });
+
+test("F002: a tower run keeps pi-intercom's own heartbeat window when the server set 20 s for itself; a window the user set goes with the run", async () => {
+	const { heartbeatWindow, LIVENESS_SET } = await import("../src/server/intercom.ts");
+	const { runEnv } = await import("../src/server/runchild.ts");
+	const server: NodeJS.ProcessEnv = { PATH: "/bin" };
+	heartbeatWindow(server);
+	assert.equal(server[LIVENESS_SET], "1");
+	assert.equal(runEnv(server, "n1").PI_INTERCOM_LIVENESS_TIMEOUT_MS, undefined, "the server's own window stays the server's");
+	const user: NodeJS.ProcessEnv = { PATH: "/bin", PI_INTERCOM_LIVENESS_TIMEOUT_MS: "9000" };
+	heartbeatWindow(user);
+	assert.equal(user[LIVENESS_SET], undefined);
+	assert.equal(runEnv(user, "n1").PI_INTERCOM_LIVENESS_TIMEOUT_MS, "9000");
+});

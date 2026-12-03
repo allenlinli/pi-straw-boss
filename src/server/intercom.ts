@@ -77,8 +77,12 @@ export function findIntercomDir(env: NodeJS.ProcessEnv, root: string): { dir: st
  * A loaded machine answered 5 to 20 s late and every identity dropped at once (S4 of docs/specs/2026-12-03-priority-load.md). A value the user set is kept.
  */
 export const LIVENESS_TIMEOUT_MS = 20_000;
+/** Set beside the window when the server set it itself: a tower run drops both (runchild.ts `runEnv`) and keeps pi-intercom's own default. */
+export const LIVENESS_SET = "STRAW_BOSS_LIVENESS_SET";
 export function heartbeatWindow(env: NodeJS.ProcessEnv = process.env): void {
-	if (!env.PI_INTERCOM_LIVENESS_TIMEOUT_MS) env.PI_INTERCOM_LIVENESS_TIMEOUT_MS = String(LIVENESS_TIMEOUT_MS);
+	if (env.PI_INTERCOM_LIVENESS_TIMEOUT_MS) return;
+	env.PI_INTERCOM_LIVENESS_TIMEOUT_MS = String(LIVENESS_TIMEOUT_MS);
+	env[LIVENESS_SET] = "1";
 }
 /** Why a broker connection dropped, from the error pi-intercom's client gives its `disconnected` event: a heartbeat that was not answered, a socket error, or a close. */
 export function dropReason(error: unknown): { why: string; text: string } {

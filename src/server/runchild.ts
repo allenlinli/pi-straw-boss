@@ -27,6 +27,8 @@ export const NONCE_ENV = "STRAW_BOSS_RUN_NONCE";
 export function runEnv(env: NodeJS.ProcessEnv, nonce: string, herdr?: string): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = {};
 	for (const [k, v] of Object.entries(env)) if (!DROPPED.some((re) => re.test(k))) out[k] = v;
+	// The 20 s heartbeat window the server set for its own clients (intercom.ts `heartbeatWindow`, marked by STRAW_BOSS_LIVENESS_SET) is not a run's: it keeps pi-intercom's default. One the user set goes with it.
+	if (env.STRAW_BOSS_LIVENESS_SET === "1") delete out.PI_INTERCOM_LIVENESS_TIMEOUT_MS;
 	if (herdr) out.HERDR_SOCKET_PATH = herdr;
 	out[NONCE_ENV] = nonce;
 	return out;

@@ -2,8 +2,8 @@ import { join } from "node:path";
 import { clean } from "../board.ts";
 import { writeCap } from "../capacity.ts";
 import type { HerdrRun } from "../herdr.ts";
-import { offerRound } from "../pool/rule.ts";
-import { findItem, poolKey } from "../pool/store.ts";
+import { offerRound, withHistory } from "../pool/rule.ts";
+import { findItem, poolKey, updateItem } from "../pool/store.ts";
 import { openTowerFor, type OpenTowerDeps } from "./opentower.ts";
 import type { ToolResult } from "./runtools.ts";
 
@@ -30,7 +30,13 @@ export async function workspaceOpen(d: WorkspaceOpenDeps, args: Record<string, u
 	if (id !== undefined && !found) throw new Error(`No pool item ${id} on this computer`);
 	if (found && found.item.state !== "open") throw new Error(`Pool item ${id} is ${found.item.state}, not waiting for a main`);
 	if (found && poolKey(project).key !== found.key) throw new Error(`Pool item ${id} is in ${found.item.project}: open that project's folder for it`);
-	const opened = (await openTowerFor({ run: d.run, ensure: d.ensure, now: d.now, home: d.home, agentDir: d.agentDir }, project, undefined, "new"))!;
+	// One open per item and round (R-F003): its `workspace-opened` line is written under the item's lock before the open, and taken back when the open fails.
+	const mark = (it: { history: { what: string; n?: number }[]; claims?: number }) => it.history.some((h) => h.what === "workspace-opened" && h.n === offerRound(it));
+	if (found && !updateItem(d.stateDir, found.key, found.item.id, undefined, (x) => (mark(x) ? undefined : { ...x, history: withHistory(x, { at: d.now(), what: "workspace-opened", n: offerRound(x), by: "head", why }) }))) throw new Error(`The head tower opened a workspace for pool item ${id} already in this round: tell that workspace's tower with tower_send`);
+	const opened = (await openTowerFor({ run: d.run, ensure: d.ensure, now: d.now, home: d.home, agentDir: d.agentDir }, project, undefined, "new").catch((cause: Error) => {
+		if (found) try { updateItem(d.stateDir, found.key, found.item.id, undefined, (x) => ({ ...x, history: x.history.filter((h) => !(h.what === "workspace-opened" && h.n === offerRound(x))) })); } catch { /* the line stays: the head names the item again after the boss looks */ }
+		throw cause;
+	}))!;
 	const it = found?.item, told = it ? d.notice(opened.workspace, `sb: the head tower opened this workspace for pool item ${it.id} «${it.task.subject}» in ${it.project} (${why}). Place it: have a main claim it (pool ${JSON.stringify({ action: "claim", item: it.id })}), or open one: boss_open_main ${JSON.stringify({ pool: it.id, request: `Take pool item ${it.id}.` })}.`, `workspace_open:${it.id}:${offerRound(it)}`) : false;
 	d.log("head-workspace-open", { workspace: opened.workspace, project: poolKey(project).project, why: why.slice(0, 120), ...(it ? { item: it.id, told } : {}) });
 	// One line on the boss's board: a line-only capacity file of no live session, as the ledger sweep leaves one (ledgersweep.ts), shown until the capacity watch purges it a day later.

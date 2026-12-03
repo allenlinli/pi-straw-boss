@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { postItem } from "../src/pool/store.ts";
+import { findItem, postItem } from "../src/pool/store.ts";
 import { workspaceOpen, type WorkspaceOpenDeps } from "../src/server/headopen.ts";
 import { headHost, headTool, type HeadPort } from "../src/server/headtools.ts";
 import { openTowerFor } from "../src/server/opentower.ts";
@@ -65,6 +65,9 @@ test("the head opens one for a pool item: its tower is told, the open is logged,
 	assert.match(JSON.parse(readFileSync(join(world.stateDir, "capacity", lines[0]!), "utf8")).line.now, /billing/);
 	await assert.rejects(headTool(head, "workspace_open", { project: join(world.root, "home"), why: "x", item: it.id }), /open that project's folder/, "an item of another project opens nothing");
 	assert.equal(world.herdr.workspaces.length, base + 2);
+	await assert.rejects(headTool(head, "workspace_open", { project: dir, why: "again", item: it.id }), /opened a workspace for pool item .* already/, "R-F003: one open per item and round");
+	assert.equal(world.herdr.workspaces.length, base + 2);
+	assert.ok(findItem(world.stateDir, it.id)!.item.history.some((h) => h.what === "workspace-opened" && h.n === 0));
 });
 
 test("a workspace tower's run, and an ally run, have no workspace_open", async () => {

@@ -361,3 +361,23 @@ test("F002: a tower run keeps pi-intercom's own heartbeat window when the server
 	assert.equal(user[LIVENESS_SET], undefined);
 	assert.equal(runEnv(user, "n1").PI_INTERCOM_LIVENESS_TIMEOUT_MS, "9000");
 });
+
+test("F003: a snapshot that adopts a new orphan is written at once, not after its minute", async () => {
+	const { w, procs } = procsWorld();
+	const file = join(dir, "procs", "owners.json");
+	const saved = () => (JSON.parse(readFileSync(file, "utf8")) as { owners: { snapshot: { pid: number }[] }[] }).owners[0]!.snapshot.map((s) => s.pid);
+	await procs.hello({ pid: 100, id: "w1" });
+	w.clock.advance(10_000);
+	await procs.tick();
+	assert.deepEqual(saved(), [], "101 below the owner: a snapshot change that waits for its minute");
+	// 101 leaves its parent's tree (adopted by init) while the owner lives: only the snapshot knows it now
+	w.table = w.table.map((p) => (p.pid === 101 ? { ...p, ppid: 1 } : p));
+	w.clock.advance(10_000);
+	await procs.tick();
+	assert.deepEqual(saved(), [101]);
+	// the same orphan at the next tick is nothing new
+	w.table.push(P(150, 100));
+	w.clock.advance(10_000);
+	await procs.tick();
+	assert.deepEqual(saved(), [101], "a new child below the owner waits for its minute");
+});

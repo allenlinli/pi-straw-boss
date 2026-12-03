@@ -115,6 +115,8 @@ export function createProcs(d: ProcsDeps): Procs {
 	let tickEvery = TICK_MS, ticking: Promise<void> | undefined, fast = 0;
 	/** The table of the last read (a tick's, or a hello's own): a hello of a process in it takes its start time from it (S2). */
 	let lastTable: Proc[] | undefined;
+	/** The adopted orphans each owner's snapshot held at the last tick (S2: a new one is written at once). */
+	const orphans = new WeakMap<OwnerRecord, Set<string>>();
 	const readNow = async () => {
 		const table = await read();
 		if (table) lastTable = table;
@@ -348,7 +350,7 @@ export function createProcs(d: ProcsDeps): Procs {
 		if (!table) return;
 		void d.watch?.(table).catch((error: Error) => d.log("procs-error", { text: `the tick's watch failed: ${String(error?.message).slice(0, 160)}` }));
 		await lookAtWorkspaces();
-		let changed = false;
+		let changed = false, adopted = false;
 		for (const r of [...owners.values()]) {
 			if (r.ended) continue;
 			if (!alive(table, r)) {
@@ -361,6 +363,10 @@ export function createProcs(d: ProcsDeps): Procs {
 			// The adopted orphans (kept) go first: they are what the snapshot exists for, and the cap drops the tail.
 			const next = [...kept, ...below].slice(0, SNAPSHOT_MAX);
 			if (next.length !== r.snapshot.length || next.some((s, i) => !sameProc(s, r.snapshot[i] ?? { pid: -1, started: "" }))) (r.snapshot = next, changed = true);
+			// An orphan the owner's tree no longer shows is known only by the snapshot: one adopted since the last tick is written at once (a server that stops within the minute would lose it).
+			const was = orphans.get(r), now = new Set(kept.map((k) => `${k.pid}/${k.started}`));
+			if ([...now].some((k) => !was?.has(k))) adopted = true;
+			orphans.set(r, now);
 			r.seenAt = d.now();
 		}
 		// An owner whose reap could not run (no table) is tried again, and so is one whose cwd rule was left out because Herdr's panes were not known.
@@ -371,7 +377,8 @@ export function createProcs(d: ProcsDeps): Procs {
 				void end(r, reason);
 			} else if (r.ended && r.ended.retry !== undefined && !r.ended.left && !running.has(r)) void reapEnded(r, r.ended.reason);
 		}
-		if (changed) saveLater();
+		if (adopted) save();
+		else if (changed) saveLater();
 	}
 
 	return {

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join, parse } from "node:path";
+import type { KeptOpen } from "../train/takeback.ts";
 import { type BoardEnd, boardPath, carsDir, endOf as boardEnd, readBoard, readEnd, trainboardDir } from "../train/board.ts";
 import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/appsconfig.ts";
 import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
@@ -99,6 +100,8 @@ export interface BookDeps {
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 	/** 32 random bytes in hex (tests give a fixed one). */
 	secret?(): string;
+	/** A train's open as the towers' opener ledgers keep it (towerstore.ts `trainOpenOf`): its session, pane, integrator, and what it went on; undefined when no ledger keeps it. */
+	openOf?(project: string, code: string): KeptOpen["opened"];
 	/** The panes Herdr lists now that carry a train's `sb_train` token; a rejection when the list cannot be read. */
 	trainPanes?(project: string, code: string): Promise<string[]>;
 	/** Called when a state was added: the sender looks at once. */
@@ -703,7 +706,7 @@ export class CarBook {
 			if (receipt && state === "received") throw refusal(`sb: car ${label} is already received`);
 			if (!receipt && (state === "dropped" || state === "landed")) throw refusal(`sb: car ${label} was never received, so it is on no train`);
 			if (!slip.coordinator) throw refusal("sb: the slip names no coordinator");
-			if (receipt) await this.endsReceived(project, file!, receipt, setter, state, fields, head, label, look);
+			if (receipt) await this.endsReceived(project, file!, receipt, setter, state, fields, head, label);
 			else if (slip.coordinator !== sent.from) {
 				const word = coordinatorWord(label, slip.coordinator, sent.from);
 				if (state === "received") throw refusal(word);
@@ -771,23 +774,24 @@ export class CarBook {
 		} catch { return undefined; }
 	}
 	/**
-	 * The check of a `landed` commit (`landed`): against the base and remote the open read, when this server holds the open; else, for a train `train end` ended, against the base and remote the integrator's workspace checkout names now, read as the check at
-	 * `received` reads them (`baseOf`).
+	 * The check of a `landed` commit (`landed`): against the base and remote the open read, when this server holds the open; else, for a train `train end` ended, against the base and remotes its open's row in the tower's opener ledger keeps, which the
+	 * server read before the train existed (boss 2026-12-03, review trainrestart-F002). Nothing the checkout names now is read: the train could have rewritten it. A row of another integrator, without the car's head, or without a remote is refused.
 	 */
-	private async landedNow(project: string, record: TrainRecord | undefined, look: Look | undefined, head: string, commit: string, label: string, app: string, code: string): Promise<void> {
+	private async landedNow(project: string, record: TrainRecord | undefined, integrator: string, head: string, commit: string, label: string, app: string, code: string): Promise<void> {
 		if (record) return this.landed(project, record, head, commit, label, app);
-		if (!look) throw refusal(`sb: the integrator that received ${label} is not running, so the base of its workspace checkout cannot be read: it sets the car with train_car landed`);
-		const where = await this.baseOf(look, app);
-		if ("unread" in where) throw refusal(`sb: the remote of ${where.own ? `app ${app.slice(0, 64)}'s own repository in ` : ""}the integrator's workspace checkout could not be read, so ${label}'s commit cannot be checked`);
-		if ("refused" in where) throw refusal(`sb: ${where.refused}, so ${label}'s commit cannot be checked`);
-		await this.landed(project, { project, code, session: "", pane: "", integrator: look.id, base: where.base, heads: [head], at: iso(this.d.now()), ...(where.own ? { appUrls: { [app]: where.url } } : { url: where.url }) }, head, commit, label, app);
+		const open = this.d.openOf?.(project, code), kept = open?.kept, none = (why: string) => refusal(`sb: the open of train ${code} ${why}, so ${label}'s commit cannot be checked against the base and remote read before the train existed`);
+		if (!open || !kept) throw none("is not in any tower's opener ledger with what it went on (it was opened before sb 0.135.1 kept that, or its row is gone)");
+		if (open.sender !== integrator) throw none(`was for integrator ${open.sender}, not ${integrator}`);
+		if (!kept.heads.includes(head)) throw none(`names no car with head ${head.slice(0, 12)}`);
+		if (!kept.url && !(kept.appUrls && Object.hasOwn(kept.appUrls, app) && kept.appUrls[app])) throw none("keeps no remote it was read from");
+		await this.landed(project, { project, code, session: open.main, pane: open.pane ?? "", integrator: open.sender, ...(kept.base ? { base: kept.base } : {}), heads: kept.heads, ...(kept.url ? { url: kept.url } : {}), ...(kept.appUrls ? { appUrls: kept.appUrls } : {}), ...(kept.apps ? { apps: kept.apps } : {}), at: iso(this.d.now()) }, head, commit, label, app);
 	}
 	/**
 	 * The integrator ends a car it received (boss W45): only once the train it was received for is gone, since a live train sets its cars' fates itself (`trainLive`); with no
 	 * record of the open (never opened here, or this server started again since) `dropped` and `returned` are let through, and `landed` is refused, since the base and remote its commit is checked against were read at that open. `landed` is the
 	 * same git check a train's is. A car already ended is not ended again.
 	 */
-	private async endsReceived(project: string, file: CarFile, receipt: StateEntry, setter: Setter, state: CarState, fields: Record<string, unknown>, head: string, label: string, look: Look): Promise<void> {
+	private async endsReceived(project: string, file: CarFile, receipt: StateEntry, setter: Setter, state: CarState, fields: Record<string, unknown>, head: string, label: string): Promise<void> {
 		const ended = endOf(file);
 		if (ended) throw refusal(`sb: car ${label} is already ${ended.state}`);
 		if (receipt.by.session !== setter.session) throw refusal(`sb: car ${label} was received by ${receipt.by.name}, not this session: the integrator that received a car ends it`);
@@ -808,7 +812,7 @@ export class CarBook {
 		}
 		for (const t of new Set([booked, record])) if (t) { const live = await this.trainLive(t); if (live) throw refusal(live); }
 		if (state === "dropped" && (!isAbsolute(String(fields.evidence)) || !this.d.exists(String(fields.evidence)))) throw refusal(`sb: dropped.evidence ${String(fields.evidence).slice(0, 200)} is not a file that exists (give its absolute path)`);
-		if (state === "landed") await this.landedNow(project, record, look, head, String(fields.commit), label, file.app, code);
+		if (state === "landed") await this.landedNow(project, record, receipt.by.session, head, String(fields.commit), label, file.app, code);
 	}
 
 	/**

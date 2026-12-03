@@ -2,7 +2,8 @@ import type { Opened, OpenRequest } from "../opener.ts";
 import { type CarBook, openingFacts } from "./carbook.ts";
 
 // What the server reads when the tower opens a train (docs/specs/2026-11-07-train-workers.md §24): the base and the heads of the cars from the manifest the integrator sent, and the project's remote from the tower workspace's checkout, with the remote of each app there that is a repository of its own (a submodule; 0.80.2). All are read BEFORE
-// the opener creates the train's tab, so no process of the train can have changed the checkout's configuration yet; they are the only source the `landed` check and a train's right to a car rest on. Nothing is read again later.
+// the opener creates the train's tab, so no process of the train can have changed the checkout's configuration yet; they are the only source the `landed` check and a train's right to a car rest on. Nothing is read again later. They also go into the open's row of the tower's opener ledger
+// (opener.ts `Opened.kept`, on disk): after a restart, the `landed` of a train `train end` ended is checked against that row and never against what the checkout names then (boss 2026-12-03, review trainrestart-F002).
 
 type Open = (input: OpenRequest) => Promise<Opened>;
 export interface TrainNoteDeps {
@@ -19,7 +20,8 @@ export function noteTrains(open: Open, d: TrainNoteDeps): Open {
 		if (input.role === "train" && d.cars) {
 			try { const checkout = await d.checkout(); before = { facts: openingFacts(input.request), url: await d.cars.remoteOf(checkout), appUrls: await d.cars.appRemotesOf(checkout), apps: await d.cars.appNamesOf(checkout) }; } catch (cause) { d.error("cars", (cause as Error).message); }
 		}
-		const opened = await open(input);
+		// The remotes read before the open go into its ledger row (opener.ts `Opened.kept`): what a train taken back or ended after a restart is checked against (trainrestart-F002). No caller sees them.
+		const { kept: _kept, ...opened } = await open(before ? { ...input, remote: { ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps } } : input);
 		if (opened.train && before) {
 			const { facts, url, appUrls, apps } = before;
 			try { d.cars?.noteTrain({ project: opened.train.project, code: opened.train.code, session: opened.main, pane: opened.pane, integrator: opened.sender, ...(facts.base ? { base: facts.base } : {}), heads: facts.heads, ...(url && !opened.repeated ? { url } : {}), ...(opened.repeated ? {} : { appUrls, apps }) }); } catch (cause) { d.error("cars", (cause as Error).message); }

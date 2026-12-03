@@ -5,7 +5,7 @@ import { CarBook } from "../src/server/carbook.ts";
 import { noteTrains } from "../src/server/trainnote.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { World } from "./fakes.ts";
-import { carWorld, type CarWorld, COORD, INTEG, repo, startOf, TRAIN } from "./train-car-rig.ts";
+import { carWorld, type CarWorld, COORD, INTEG, PUBLIC_URL, repo, startOf, TRAIN } from "./train-car-rig.ts";
 import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
 import { cleanup, forwardEntry } from "./train-guard-rig.ts";
 
@@ -61,6 +61,9 @@ async function riding() {
 	const rows: LedgerRow[] = [];
 	const opened = await server(w, rows)({ request: manifest(), sender: INTEG, senderId: true, role: "train" });
 	assert.equal(opened.main, TRAIN);
+	// trainrestart-F002: the open's ledger row keeps the base, the heads and the remote the server read before the train existed; the caller sees none of it.
+	assert.deepEqual(rows.map((r) => r.opened?.kept), [{ base: "develop", heads: [SHA_A], url: PUBLIC_URL, appUrls: {}, apps: ["web"] }]);
+	assert.equal((opened as { kept?: unknown }).kept, undefined);
 	// The train's pi as Herdr and the broker list it (the car book's look).
 	w.looks.set(TRAIN, { ...w.looks.get(TRAIN)!, pane: opened.pane });
 	w.panes.set(opened.pane, { role: "train", train: { project: "acme", code: CODE } });

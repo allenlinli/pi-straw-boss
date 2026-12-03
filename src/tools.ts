@@ -304,7 +304,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				async (input) => {
 					if (input.pool !== undefined && (s.remoteOrigin || link.remoteScope())) throw new Error("A teammate's turn takes no pool action here: this computer's pool is its own"); // review R2-F008
 					if (input.role === INTEGRATOR) throw new Error("role integrator works in a tower run of the sb server (the server holds the call_tower messages a slip came in, and forwards it)");
-					const opened = await open(input);
+					const { kept: _kept, ...opened } = await open(input); // what a train went on stays in the opener (its ledger)
 					const text = opened.train
 						? opened.repeated ? `A train was already opened for this request (tab ${opened.tab}); nothing new opened.` : `Opened tab ${opened.tab} with ${trainLabel(opened.train.code)} (session ${opened.main}) and handed it the manifest. It reports to you; close it with boss_close_main after its milestone report.`
 						: opened.repeated ? `A main was already opened for this request (tab ${opened.tab}); nothing new opened.` : input.duty === "standing" ? `Opened tab ${opened.tab} with a standing main (session ${opened.main}) and handed it the request. It tells ${opened.sender} once and sends no done report; do not close it, only the boss does.` : `Opened tab ${opened.tab} with a main agent (session ${opened.main}) and handed it the request. It reports to ${opened.sender} and to you.`;

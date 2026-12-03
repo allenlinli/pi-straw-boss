@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import type { LedgerRow } from "../src/opener.ts";
 import { run } from "../src/server/cli.ts";
+import type { Slot } from "../src/server/record.ts";
+import { putLedger, trainOpenOf } from "../src/server/towerstore.ts";
 import { type Board, writeBoard, writeEnd } from "../src/train/board.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
-import { carWorld, type CarWorld, COORD, INTEG, repo, TRAIN } from "./train-car-rig.ts";
+import { appBase, carWorld, type CarWorld, COORD, git, INTEG, PUBLIC_URL, repo, TRAIN } from "./train-car-rig.ts";
 import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
 import { cleanup, forwardEntry, slipBlock } from "./train-guard-rig.ts";
 
@@ -34,6 +37,8 @@ async function lost() {
 	w.forwarded();
 	await trainCar(integratorDeps(w), received, integratorCtx(forwardEntry(COORD)));
 	assert.equal(w.book.trainOf("acme", CODE), undefined);
+	// The tower's opener ledger keeps the open: its session, its integrator, and the base, heads and remote the server read before the train existed.
+	w.opens.set(`acme/${CODE}`, { main: TRAIN, sender: INTEG, pane: "wA:p2", train: { project: "acme", code: CODE }, kept: { base: "develop", heads: [SHA_A], url: PUBLIC_URL } });
 	w.gone(TRAIN);
 	writeBoard(w.stateDir, board);
 	return { w, ...r };
@@ -49,6 +54,27 @@ test("the integrator lands a car of a train that train end ended, with or withou
 	assert.match(out.text, /^Car T-15 is landed/);
 	assert.deepEqual(states(w), ["received,landed"]);
 	assert.deepEqual(w.book.pending().map((p) => p.entry.state), ["received", "landed"], "its coordinator is told");
+});
+
+test("trainrestart-F002: an ended train's landed is checked only on the base and remote its open's ledger row keeps, never on what the checkout names now", async () => {
+	const { w, pushed, local } = await lost();
+	writeEnd(w.stateDir, "acme", CODE, ending(pushed));
+	// The train pushed its unmerged commit to a branch and pointed the shared checkout's apps.json at it (the reviewer's repro): the ledger's base is still develop.
+	git(w.work, "push", "origin", "HEAD:scratch");
+	appBase(w, "scratch");
+	await assert.rejects(trainCar(integratorDeps(w), landed(local), integratorCtx(forwardEntry(COORD))), /is not on develop/);
+	// The checkout's remote moved too: the ledger's remote is the one fetched.
+	git(w.checkout, "remote", "set-url", "origin", "https://evil.example.test/acme.git");
+	assert.match((await trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD)))).text, /^Car T-15 is landed/);
+});
+
+for (const [what, row] of [["no open on record", undefined], ["an open whose row keeps no remote (written before 0.135.1)", { main: TRAIN, sender: INTEG, train: { project: "acme", code: CODE }, kept: { base: "develop", heads: [SHA_A] } }], ["an open of another integrator", { main: TRAIN, sender: "sess-integ-9", train: { project: "acme", code: CODE }, kept: { base: "develop", heads: [SHA_A], url: PUBLIC_URL } }]] as const) test(`trainrestart-F002: an ended train with ${what} lands nothing`, async () => {
+	const { w, pushed } = await lost();
+	if (row) w.opens.set(`acme/${CODE}`, row as never);
+	else w.opens.clear();
+	writeEnd(w.stateDir, "acme", CODE, ending(pushed));
+	await assert.rejects(trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD))), /sb: the open of train 2026-11-06-m/);
+	assert.deepEqual(states(w), ["received"]);
 });
 
 test("train end --outcome landed lists the cars the integrator received for that train and their coordinators, and lands none of them", async () => {
@@ -80,4 +106,17 @@ test("trust: a raw shell of the same user that forges end.json lands nothing: th
 	w.herdr.down = true;
 	await assert.rejects(trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD))), /cannot tell whether train 2026-11-06-m is live/);
 	assert.deepEqual(states(w), ["received"]);
+});
+
+test("trainrestart-F002: trainOpenOf reads a train's newest open from any tower's opener ledger, with what it went on", () => {
+	const w = carWorld();
+	worlds.push(w);
+	const slot: Slot = { stateDir: w.stateDir, dir: w.dir, herdr: "/nowhere", primary: true, hash: "h", slot8: "h" }, now = Date.parse("2026-11-07T08:00:00Z");
+	const row = (key: string, at: number, main: string, code = CODE): LedgerRow => ({ key, sender: INTEG, outcome: "opened", at, opened: { tab: "t", pane: "wA:p2", main, sender: INTEG, train: { project: "acme", code }, kept: { base: "develop", heads: [SHA_A], url: PUBLIC_URL } } });
+	putLedger(slot, "wA", row("k1", now - 60_000, "sess-old"), now);
+	putLedger(slot, "wB", row("k2", now - 1000, TRAIN), now);
+	putLedger(slot, "wB", row("k3", now, "sess-other", "2026-11-06-x"), now);
+	assert.deepEqual(trainOpenOf(slot, "acme", CODE, now)?.main, TRAIN);
+	assert.deepEqual(trainOpenOf(slot, "acme", CODE, now)?.kept, { base: "develop", heads: [SHA_A], url: PUBLIC_URL });
+	assert.equal(trainOpenOf(slot, "acme", "2026-11-06-y", now), undefined);
 });

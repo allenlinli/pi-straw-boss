@@ -28,6 +28,7 @@ export function carWorld(o: { store?: boolean } = {}) {
 	const panes = new Map<string, PaneFacts>();
 	const herdr = { down: false };
 	const logs: string[] = [];
+	const opens = new Map<string, { main: string; sender: string; pane?: string; train?: { project: string; code: string }; kept?: { base?: string; heads: string[]; url?: string; appUrls?: Record<string, string | null>; apps?: string[] } }>();
 	const existing = new Set<string>();
 	let counter = 0;
 	// The server fetches only from an https, ssh or scp-like remote (never a path on this computer), so the world's remote is `PUBLIC_URL` and git, in this world only, reads it from the bare repository `repo()` made (and is let to use the file transport, which the server's
@@ -38,6 +39,8 @@ export function carWorld(o: { store?: boolean } = {}) {
 		startOf, secret: () => `secret-${++counter}`, log: (event: string, facts: Record<string, unknown>) => void logs.push(`${event} ${JSON.stringify(facts)}`),
 		// The integrator's workspace is the tower's: its checkout is where the check at `received` reads the remote and the app's base (nothing is read while `repo()` and `appBase()` have not made them).
 		checkoutOf: async () => checkout,
+		// The opens the towers' opener ledgers keep, by `<project>/<code>`: the session, the integrator, and the base, heads and remote read at the open.
+		openOf: (project: string, code: string) => opens.get(`${project}/${code}`),
 		// The panes that carry a train's `sb_train` token, as Herdr lists them.
 		trainPanes: async (project: string, code: string) => { if (herdr.down) throw new Error("herdr: connection closed"); return [...panes].filter(([, f]) => f.train?.project === project && f.train.code === code).map(([id]) => id); },
 		...(o.store ? { store: carStore(dir) } : {}),
@@ -53,7 +56,7 @@ export function carWorld(o: { store?: boolean } = {}) {
 	panes.set("wA:p2", { role: "train", train: { project: "acme", code: CODE } });
 	const client = (session: string, pid: number, pane: string, held = new Map<string, string>()) => createCarClient({ call, session: () => session, pane: () => pane, pid, held, started: startOf });
 	return {
-		root, stateDir, dir, work, checkout, book, cars, call, looks, panes, herdr, logs, existing, client, deps, rewrites,
+		root, stateDir, dir, work, checkout, book, cars, call, looks, panes, herdr, logs, opens, existing, client, deps, rewrites,
 		integ: client(INTEG, 111, "wA:p1"), train: client(TRAIN, 222, "wA:p2"),
 		tick: (ms: number) => void (clock += ms), now: () => clock,
 		/** The server (the book it holds now) opened train CODE for the train session, with its base, on a manifest that lists `heads`; the tower's checkout is read at the open. */

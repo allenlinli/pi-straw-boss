@@ -328,6 +328,13 @@ export function readLedger(slot: Slot, workspace: string, now: number, file: str
 	const found = readJson<{ entries?: LedgerRow[] }>(join(towerDir(slot, workspace), file));
 	return (Array.isArray(found?.entries) ? found.entries : []).filter((e) => typeof e?.key === "string" && typeof e.at === "number" && now - e.at <= KEEP_MS);
 }
+/** The newest open of a train in any tower's opener ledger, as `readLedger` keeps rows, with what it went on (`kept`, opener.ts): a `landed` of a train `train end` ended is checked against it (carbook.ts `landedNow`, trainrestart-F002). */
+export function trainOpenOf(slot: Slot, project: string, code: string, now: number): LedgerRow["opened"] {
+	let names: string[] = [];
+	try { names = readdirSync(towersDir(slot)); } catch { /* none */ }
+	const rows = names.flatMap((name) => ((found) => (Array.isArray(found?.entries) ? found.entries : []))(readJson<{ entries?: LedgerRow[] }>(join(towersDir(slot), name, OPENED))));
+	return rows.filter((e) => typeof e?.at === "number" && now - e.at <= KEEP_MS && e.outcome === "opened" && e.opened?.train?.project === project && e.opened.train.code === code).sort((a, b) => a.at - b.at).at(-1)?.opened;
+}
 export function putLedger(slot: Slot, workspace: string, entry: LedgerRow, now: number, file: string = OPENED): void {
 	const entries = [...readLedger(slot, workspace, now, file).filter((e) => e.key !== entry.key), entry];
 	ensureDir(towerDir(slot, workspace));

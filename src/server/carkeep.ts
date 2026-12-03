@@ -10,7 +10,8 @@ import type { SavedBook, SavedForward, SavedLife, SavedSlip } from "./carstore.t
 //   - A saved forward comes back as slips held (one slip to one integrator each, at most `MAX_HELD_ROWS`), never as a forward: the book holds no forward the tower did not make in this server's life.
 //   - The cars held (received and not ended) and the slips held (forwarded to an integrator that set no state of them) are the resend list (`restartEntries`). Only a session a line names reads it, in the `restart` section of `cars-read`: the
 //     coordinator, which for a slip is the forward's sender (the stamp's fwd-from), never the slip's own field, and the integrator. The coordinator's resend and the tower's forward set everything again.
-//   - Train opens are not kept: a train is the book's again only when the tower opens it again (a repeated open, or the opener's take-back of the live train on the same manifest, whose remote is not read), so `landed` is checked only against a remote an open in this server's life read (F006).
+//   - Train opens are not kept here: a train is the book's again only when the tower opens it again (a repeated open, or the opener's take-back of the live train on the same manifest). `landed` is checked only against a remote read before the train existed (F006):
+//     the one an open in this server's life read, or, for a train `train end` ended, the one its open's row in the tower's opener ledger keeps (trainrestart-F002), never what the checkout names after the open.
 // Only live records are saved: a forward for the 24 hours it counts, a car until three days after it ended or a week after its last state. The newest that fit under the byte cap of the copy are kept (F005).
 
 /** How long a forward counts (carbook.ts), and how many are kept. */

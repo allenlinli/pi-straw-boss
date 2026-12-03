@@ -1,16 +1,16 @@
 import { iso } from "./phrase.ts";
+import { type BookDeps, type Look, type PaneFacts, type TrainRecord, refusal } from "./carcontext.ts";
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join, parse } from "node:path";
-import type { KeptOpen } from "../train/takeback.ts";
 import { type BoardEnd, boardPath, carsDir, endOf as boardEnd, readBoard, readEnd, trainboardDir } from "../train/board.ts";
 import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/appsconfig.ts";
 import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { writePrivate } from "../trainboard.ts";
 import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, RESTART_KEEP_MS, restartEntries, restoredOf, savedOf, TRAIN_KEEP_MS, type Unconfirmed } from "./carkeep.ts";
-import type { BookStore, Loaded, SavedForward } from "./carstore.ts";
+import type { Loaded, SavedForward } from "./carstore.ts";
 
 // The server's book of cars (docs/specs/2026-11-07-train-workers.md §5.5, §24; todo #125 task 5a). Every car state is set here, and every check that rests on a state or a notice asks here. The train's shell runs as the same user as pi and this server: it can
 // open the control socket, name any session, pid and pane, and write any file under the state folder. Node gives the server no peer credentials of a socket. So no secret and no file proves who a caller is, and nothing the guard or the integrator relies on
@@ -68,53 +68,8 @@ export const hostOf = (url: string): string | undefined => {
 };
 export { openingFacts } from "../train/opening.ts";
 
-export const refusal = (text: string) => new Error(text);
+export { type BookDeps, type Look, type PaneFacts, type TrainRecord, refusal } from "./carcontext.ts";
 
-/** What the server knows of a session from the broker and Herdr: the pane token role, the train token, the pane and its folder, and the pids of the pane's foreground processes (pi is one). */
-export interface Look { id: string; name: string; role?: string; train?: { project: string; code: string }; pane: string; workspace?: string; cwd?: string; foreground: number[] }
-/** What Herdr's pane list says of one pane: its `sb_role` token and the train its `sb_train` token names. */
-export interface PaneFacts { role?: string; train?: { project: string; code: string } }
-
-export interface BookDeps {
-	/** The state folder: the trainboard (the display journal) lives under it. */
-	stateDir: string;
-	/** The server's own folder: the mirror each `landed` check fetches into is made under it and removed after the check. */
-	dir: string;
-	/** The user's known_hosts as the server read it when it started: each check writes it for ssh to use (RR2-F002). Absent, ssh knows no host and an ssh remote cannot be checked. */
-	knownHosts?: string;
-	now(): number;
-	/** When this server started, as the refusal of a forward it does not hold tells it (todo #154); the moment the book was made when absent. */
-	startedAt?: number;
-	look(session: string): Promise<Look | undefined>;
-	/** The pane as Herdr lists it now; undefined when Herdr lists no such pane, and a rejection when the list cannot be read. */
-	paneOf(pane: string): Promise<PaneFacts | undefined>;
-	/** The checkout folder of the Herdr workspace a session runs in (where the open reads a project's remote); left out, or undefined, the session's own folder is used. */
-	checkoutOf?(look: Look): Promise<string | undefined>;
-	/** The start time of a process, in the form `register` is given; undefined when it cannot be told. The server reads it without blocking (S5): a promise. */
-	startOf(pid: number): string | undefined | Promise<string | undefined>;
-	/** Windows: when the start-time cache is cold, wait for the read already in flight before refusing a registered pi. */
-	pendingStart?(pid: number): Promise<string | undefined>;
-	/** git in a folder, with the folder's own configuration kept out of it (carops.ts `runGit`), and `env` added to the environment the server scrubbed; rejects when git exits non-zero. */
-	git(cwd: string, args: string[], env?: Record<string, string>): Promise<string>;
-	exists(path: string): boolean;
-	log?(event: string, facts: Record<string, string | number | boolean>): void;
-	/** 32 random bytes in hex (tests give a fixed one). */
-	secret?(): string;
-	/** A train's open as the towers' opener ledgers keep it (towerstore.ts `trainOpenOf`): its session, pane, integrator, and what it went on; undefined when no ledger keeps it. */
-	openOf?(project: string, code: string): KeptOpen["opened"];
-	/** The panes Herdr lists now that carry a train's `sb_train` token; a rejection when the list cannot be read. */
-	trainPanes?(project: string, code: string): Promise<string[]>;
-	/** Called when a state was added: the sender looks at once. */
-	onChange?(): void;
-	/** The saved copy of the book (carstore.ts): read when the book is made, written after each change. Left out, the book keeps everything in memory only. */
-	store?: BookStore;
-}
-
-/**
- * A train the tower opened: what the server read from the manifest it was handed (the base and the heads of the cars) and from the tower's checkout (the remote), both before the train's process existed, and the open's own result.
- * `url` is absent for a train the server only learns of from a repeated open after a restart: the checkout may have been changed by the train since.
- */
-export interface TrainRecord { project: string; code: string; session: string; pane: string; integrator: string; base?: string; heads: string[]; url?: string; /** The remote of each app that is a repository of its own (`appRemotesOf`), read with `url`; absent when `url` would be. */ appUrls?: Record<string, string | null>; /** The names the checkout's apps.json listed at that open (R0802D-F001). */ apps?: string[]; at: string }
 /** A forward the tower's code stamped (runtools.ts): the event it came in, the session that sent it there, the sessions it went to, and the slips it carries as the server read them. */
 export interface ForwardRecord { fwd: string; from: string; to: string[]; slips: SlipFacts[]; at: number }
 interface Registration { session: string; pid: number; started: string; pane: string; at: number }

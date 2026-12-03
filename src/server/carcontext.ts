@@ -1,0 +1,50 @@
+import type { KeptOpen } from "../train/takeback.ts";
+import type { BookStore } from "./carstore.ts";
+
+export const refusal = (text: string) => new Error(text);
+
+/** What the server knows of a session from the broker and Herdr: the pane token role, the train token, the pane and its folder, and the pids of the pane's foreground processes (pi is one). */
+export interface Look { id: string; name: string; role?: string; train?: { project: string; code: string }; pane: string; workspace?: string; cwd?: string; foreground: number[] }
+/** What Herdr's pane list says of one pane: its `sb_role` token and the train its `sb_train` token names. */
+export interface PaneFacts { role?: string; train?: { project: string; code: string } }
+
+export interface BookDeps {
+	/** The state folder: the trainboard (the display journal) lives under it. */
+	stateDir: string;
+	/** The server's own folder: the mirror each `landed` check fetches into is made under it and removed after the check. */
+	dir: string;
+	/** The user's known_hosts as the server read it when it started: each check writes it for ssh to use (RR2-F002). Absent, ssh knows no host and an ssh remote cannot be checked. */
+	knownHosts?: string;
+	now(): number;
+	/** When this server started, as the refusal of a forward it does not hold tells it (todo #154); the moment the book was made when absent. */
+	startedAt?: number;
+	look(session: string): Promise<Look | undefined>;
+	/** The pane as Herdr lists it now; undefined when Herdr lists no such pane, and a rejection when the list cannot be read. */
+	paneOf(pane: string): Promise<PaneFacts | undefined>;
+	/** The checkout folder of the Herdr workspace a session runs in (where the open reads a project's remote); left out, or undefined, the session's own folder is used. */
+	checkoutOf?(look: Look): Promise<string | undefined>;
+	/** The start time of a process, in the form `register` is given; undefined when it cannot be told. The server reads it without blocking (S5): a promise. */
+	startOf(pid: number): string | undefined | Promise<string | undefined>;
+	/** Windows: when the start-time cache is cold, wait for the read already in flight before refusing a registered pi. */
+	pendingStart?(pid: number): Promise<string | undefined>;
+	/** git in a folder, with the folder's own configuration kept out of it (carops.ts `runGit`), and `env` added to the environment the server scrubbed; rejects when git exits non-zero. */
+	git(cwd: string, args: string[], env?: Record<string, string>): Promise<string>;
+	exists(path: string): boolean;
+	log?(event: string, facts: Record<string, string | number | boolean>): void;
+	/** 32 random bytes in hex (tests give a fixed one). */
+	secret?(): string;
+	/** A train's open as the towers' opener ledgers keep it (towerstore.ts `trainOpenOf`): its session, pane, integrator, and what it went on; undefined when no ledger keeps it. */
+	openOf?(project: string, code: string): KeptOpen["opened"];
+	/** The panes Herdr lists now that carry a train's `sb_train` token; a rejection when the list cannot be read. */
+	trainPanes?(project: string, code: string): Promise<string[]>;
+	/** Called when a state was added: the sender looks at once. */
+	onChange?(): void;
+	/** The saved copy of the book (carstore.ts): read when the book is made, written after each change. Left out, the book keeps everything in memory only. */
+	store?: BookStore;
+}
+
+/**
+ * A train the tower opened: what the server read from the manifest it was handed (the base and the heads of the cars) and from the tower's checkout (the remote), both before the train's process existed, and the open's own result.
+ * `url` is absent for a train the server only learns of from a repeated open after a restart: the checkout may have been changed by the train since.
+ */
+export interface TrainRecord { project: string; code: string; session: string; pane: string; integrator: string; base?: string; heads: string[]; url?: string; /** The remote of each app that is a repository of its own (`appRemotesOf`), read with `url`; absent when `url` would be. */ appUrls?: Record<string, string | null>; /** The names the checkout's apps.json listed at that open (R0802D-F001). */ apps?: string[]; at: string }

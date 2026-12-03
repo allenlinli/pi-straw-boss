@@ -29,6 +29,7 @@ import { localeOf } from "../locale.ts";
 import { runPrompt } from "../towerprompt/prompt.ts";
 import { serverSource } from "../towerprompt/serversource.ts";
 import { runPool } from "../pool/cli.ts";
+import { runCapacity } from "./capcli.ts";
 
 // `up --dir <folder> --label <name>` adds the desk steps (docs/specs/2026-10-26-desk-mode.md S5, S6; desk.ts): Herdr's pi integration, the home base, and its tower, which the server makes.
 // `cli.mjs` is what shells, supervisors, and the server's own start run (docs/specs/2026-10-26-sb-backend.md, Process model and lifecycle): `up`, `serve`, `stop`, `status`,
@@ -54,7 +55,8 @@ const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout SECONDS]
        cli.mjs train clear --project P --train CODE (--lane APP | --target NAME) --reason TEXT
        cli.mjs train end --project P --train CODE --outcome landed|none --reason TEXT --evidence TEXT [--commit SHA]   (a stale train; --commit with landed, then lists the cars its integrator sets landed)
        cli.mjs prompt --workspace ID [--state-dir DIR]   (the tower prompt of a standing pane: the server types it)
-       cli.mjs pool post | run | claim | done | return | renew | list …   (the work pool: cli.mjs pool for its usage)`;
+       cli.mjs pool post | run | claim | done | return | renew | list …   (the work pool: cli.mjs pool for its usage)
+       cli.mjs capacity load | waits [--since 24h] [--json]   (the load monitor's samples: hourly load and memory, hours per level, admission waits)`;
 export class UsageError extends Error {}
 /** `watch` is retired in 0.83.0 (docs/specs/2026-11-23-lite-b2-d-e-f.md §3, e_cli=retire): a monitor that still starts it fails at once and says where to go. */
 export const WATCH_RETIRED = "`watch` is retired in 0.83.0: a main or a train watches with the boss_watch tool (key, quiet, idle, until), and the sb server wakes it with one message per change. Stop this monitor.";
@@ -165,6 +167,7 @@ const CANNOT_RUN = new Set(["acl", "loader", "intercom"]);
 /** Runs one command; resolves with its exit code. */
 export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	const env = deps.env ?? process.env, out = deps.out ?? ((text) => void process.stdout.write(text)), err = deps.err ?? ((text) => void process.stderr.write(text));
+	if (argv[0] === "capacity") return ((slot) => runCapacity(argv.slice(1), { stateDir: slot.stateDir, logFile: fileOf(slot, "log"), now: Date.now, out, err }))(slotOf(deps.stateDir ?? stateDirOf(env), env)); // the load monitor's reports (capcli.ts)
 	if (argv[0] === "pool") return runPool(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, out, err }); // the work pool (pool/cli.ts), its own words and flags
 	let args: Args;
 	try {

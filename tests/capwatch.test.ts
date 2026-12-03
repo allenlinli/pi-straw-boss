@@ -321,6 +321,8 @@ test("loadOf: the latest sample while it is under 5 minutes old, else the fallba
 	assert.deepEqual(loadOf({ at: now - 4 * MIN, sample }, now, fallback), { load1: 34.5, cores: 14, pressure: "amber" });
 	assert.deepEqual(loadOf({ at: now - 6 * MIN, sample }, now, fallback), { load1: 1, cores: 2 }, "a stale sample: the fallback, no level");
 	assert.deepEqual(loadOf(undefined, now, fallback), { load1: 1, cores: 2 });
-	assert.deepEqual(loadOf({ at: now, sample: { cores: 8, level: "red" } }, now, fallback), { load1: 0, cores: 8, pressure: "red" });
+	assert.deepEqual(loadOf({ at: now, sample: { cores: 8, level: "red" } }, now, fallback, "win32"), { load1: 0, cores: 8, pressure: "red" }, "Windows: its loadavg is 0 too");
+	assert.deepEqual(loadOf({ at: now, sample: { cores: 8, level: "amber" } }, now, fallback, "linux"), { load1: 1, cores: 8, pressure: "amber" }, "elsewhere an unknown load1 is the live loadavg, never 0 (review F001)");
+	assert.deepEqual(loadOf({ at: now, sample: { cores: 8, level: "amber" } }, now, fallback, "darwin"), { load1: 1, cores: 8, pressure: "amber" });
 	assert.deepEqual(loadOf({ at: now, sample: { level: "green" } }, now, fallback), { load1: 1, cores: 2, pressure: "green" }, "no cores read: the fallback's numbers, the sample's level");
 });

@@ -99,11 +99,11 @@ export function knownMoves<F extends Pick<MainFacts, "session" | "worked" | "mov
 	return facts.map((m) => (m.movedUnknown && m.worked === undefined && (sent[NOTICE_MOVED + m.session] ?? 0) > 0 ? { ...m, worked: sent[NOTICE_MOVED + m.session]! } : m));
 }
 
-/** The watch's load from the load monitor's latest sample (server/loadsampler.ts) while it is under 5 minutes old, with its level; else `fallback` (the server's own loadavg), with no level. Windows' sample has no load1: 0, as its loadavg says. */
-export function loadOf(latest: { at: number; sample: Pick<LoadSample, "load1" | "cores" | "level"> } | undefined, now: number, fallback: () => { load1: number; cores: number }): { load1: number; cores: number; pressure?: Pressure } {
+/** The watch's load from the load monitor's latest sample (server/loadsampler.ts) while it is under 5 minutes old, with its level; else `fallback` (the server's own loadavg), with no level. Windows' sample has no load1: 0, as its loadavg says; elsewhere an unknown load1 is the live loadavg, never 0 (review F001). */
+export function loadOf(latest: { at: number; sample: Pick<LoadSample, "load1" | "cores" | "level"> } | undefined, now: number, fallback: () => { load1: number; cores: number }, platform: NodeJS.Platform = process.platform): { load1: number; cores: number; pressure?: Pressure } {
 	if (!latest || now - latest.at > DEVICE_FRESH_MS) return fallback();
 	const s = latest.sample;
-	return { ...(s.cores !== undefined ? { load1: s.load1 ?? 0, cores: s.cores } : fallback()), pressure: s.level };
+	return { ...(s.cores !== undefined ? { load1: s.load1 ?? (platform === "win32" ? 0 : fallback().load1), cores: s.cores } : fallback()), pressure: s.level };
 }
 
 export function createCapWatch(d: CapDeps) {

@@ -74,3 +74,12 @@ test("usage: an unknown word or a bad --since is exit 2; no samples yet is said,
 	assert.equal(await w.run("load"), 0);
 	assert.match(w.out.join(""), /no load samples/);
 });
+
+// Review F004: a day file is named by the local date when it was written, which a time-zone change or a clock step can put a day off the sample's own: the files from the day before the span are read too.
+test("a sample inside the span is read from the file of the day before it", async () => {
+	const w = world();
+	writeFileSync(join(w.root, "capacity", "load", `${dayOf(NOW - 86_400_000)}.jsonl`), `${JSON.stringify({ t: new Date(NOW - 30 * MIN).toISOString(), load1: 5, cores: 14, level: "green" })}\n`);
+	assert.equal(await w.run("load", "--since", "1h", "--json"), 0);
+	const rows = JSON.parse(w.out.join("")) as { samples: number }[];
+	assert.deepEqual(rows.map((r) => r.samples), [1]);
+});

@@ -19,7 +19,8 @@ const num = (v: unknown): v is number => typeof v === "number" && Number.isFinit
 /** Every sample since `since`, oldest first; a line that is not a sample is skipped. */
 async function samples(dir: string, since: number): Promise<(LoadSample & { at: number })[]> {
 	let names: string[];
-	try { names = (await readdir(dir)).filter((n) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n) && n.slice(0, 10) >= dayOf(since)).sort(); } catch { return []; }
+	// A day early: a file is named by the local date it was written on, which a time-zone change or a clock step can put a day off its samples' own (review F004).
+	try { names = (await readdir(dir)).filter((n) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n) && n.slice(0, 10) >= dayOf(since - 86_400_000)).sort(); } catch { return []; }
 	const out: (LoadSample & { at: number })[] = [];
 	for (const n of names) {
 		for (const line of (await readFile(join(dir, n), "utf8").catch(() => "")).split("\n")) {

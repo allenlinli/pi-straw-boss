@@ -17,6 +17,8 @@ import { writeJson } from "./record.ts";
 
 export const OWNERS_FILE = "owners.json";
 export const TICK_MS = 10_000, SLOW_TICK_MS = 30_000, SLOW_AFTER_MS = 1000;
+/** Fast ticks in a row that bring a slow tick back to 10 s; and the least time between two writes of owners.json for a change no restart needs at once (a snapshot, a beat's hello). */
+export const FAST_AGAIN = 10, SAVE_EVERY_MS = 60_000;
 const ID = /^[A-Za-z0-9._-]{1,64}$/;
 /** How many times a reap whose cwd rule was left out (Herdr's panes unknown) is tried again at a tick. */
 export const DEFER_MAX = 3;
@@ -87,8 +89,10 @@ export interface Procs {
 	 * is verified by its start time and spared with what it runs under, no owner record's snapshot is taken, and a target's child is one only when it works in the root itself.
 	 */
 	reapCheckout(path: string, bounded?: { caller: Ref }): Promise<ReapResult>;
-	/** How long the next tick should wait: 10 s, or 30 s after a first tick that cost more than a second. */
+	/** How long the next tick should wait: 10 s, or 30 s after a tick that cost more than a second, until 10 fast ticks in a row. */
 	tickMs(): number;
+	/** Writes owners.json now when a change is waiting for its minute (the server's exit). */
+	flush(): void;
 	/** Resolves once every reap started so far has finished. */
 	settled(): Promise<void>;
 }
@@ -108,7 +112,14 @@ export function createProcs(d: ProcsDeps): Procs {
 	const busy = new Set<string>();
 	/** The ended owners whose reap is running now. */
 	const running = new Set<OwnerRecord>();
-	let tickEvery = TICK_MS, ticking: Promise<void> | undefined;
+	let tickEvery = TICK_MS, ticking: Promise<void> | undefined, fast = 0;
+	/** The table of the last read (a tick's, or a hello's own): a hello of a process in it takes its start time from it (S2). */
+	let lastTable: Proc[] | undefined;
+	const readNow = async () => {
+		const table = await read();
+		if (table) lastTable = table;
+		return table;
+	};
 	/**
 	 * The owner marker each process carried when it was read, by (pid, start time, program): a process's starting environment does not change, so a reap reads only the processes it has not
 	 * seen (S1 of docs/specs/2026-12-03-priority-load.md). A new program name under the same pid and start time is an exec and is read again; a pid that left the table is dropped.
@@ -134,14 +145,22 @@ export function createProcs(d: ProcsDeps): Procs {
 		return out;
 	}
 
+	let savedAt = -Infinity, dirty = false;
 	// A write that fails (no space, the folder gone) is one log line: the registry goes on in memory, and nothing of the server depends on this file.
 	const save = () => {
+		dirty = false;
+		savedAt = d.now();
 		try {
 			mkdirSync(folder, { recursive: true, mode: 0o700 });
 			writeJson(file, { v: 1, owners: [...owners.values()] });
 		} catch (error) {
 			d.log("procs-error", { text: `owners.json was not written (${(error as NodeJS.ErrnoException).code ?? (error as Error).name})` });
 		}
+	};
+	/** A change a restart can do without for a minute (a snapshot, a repeated hello): written at most once a minute, and at the exit. An owner that starts or ends is written at once. */
+	const saveLater = () => {
+		dirty = true;
+		if (d.now() - savedAt >= SAVE_EVERY_MS) save();
 	};
 	const load = () => {
 		try {
@@ -222,7 +241,7 @@ export function createProcs(d: ProcsDeps): Procs {
 	}
 	/** The kill set of one owner on a fresh table, and the kill sequence over it. */
 	async function reapSet(subject: OwnerRecord, reason: string, explicit = false, bounded?: { spare: number[] }): Promise<ReapResult> {
-		const table = await read();
+		const table = await readNow();
 		if (!table) throw new Error("the process table could not be read; nothing was signalled");
 		// By record, not by id: a new hello under the id of the ended owner is a live owner this reap must spare.
 		const live = [...owners.values()].filter((o) => !o.ended && o !== subject && alive(table, o)).map(owned);
@@ -311,8 +330,21 @@ export function createProcs(d: ProcsDeps): Procs {
 		return true;
 	};
 
+	/** A tick, and its cost: one over a second moves the tick to 30 s, and 10 fast ones in a row bring it back to 10 s (S2). */
 	async function takeTick(): Promise<void> {
-		const table = await read();
+		const began = d.now();
+		try {
+			await tickOnce();
+		} finally {
+			const cost = d.now() - began, was = tickEvery;
+			if (cost > SLOW_AFTER_MS) (fast = 0, tickEvery = SLOW_TICK_MS);
+			else if (++fast >= FAST_AGAIN) tickEvery = TICK_MS;
+			if (tickEvery !== was) d.log("procs-tick-rate", { everyMs: tickEvery, ms: cost });
+			if (dirty && d.now() - savedAt >= SAVE_EVERY_MS) save();
+		}
+	}
+	async function tickOnce(): Promise<void> {
+		const table = await readNow();
 		if (!table) return;
 		void d.watch?.(table).catch((error: Error) => d.log("procs-error", { text: `the tick's watch failed: ${String(error?.message).slice(0, 160)}` }));
 		await lookAtWorkspaces();
@@ -339,13 +371,13 @@ export function createProcs(d: ProcsDeps): Procs {
 				void end(r, reason);
 			} else if (r.ended && r.ended.retry !== undefined && !r.ended.left && !running.has(r)) void reapEnded(r, r.ended.reason);
 		}
-		if (changed) save();
+		if (changed) saveLater();
 	}
 
 	return {
 		async start() {
 			load();
-			const table = await read();
+			const table = await readNow();
 			for (const r of [...owners.values()]) {
 				// A reap that a restart cut off (the record is ended but not finished) is run again; one that left something stays for `reap`.
 				if (r.ended) {
@@ -358,7 +390,6 @@ export function createProcs(d: ProcsDeps): Procs {
 			const began = d.now();
 			await takeTick();
 			const cost = d.now() - began;
-			if (cost > SLOW_AFTER_MS) tickEvery = SLOW_TICK_MS;
 			d.log("procs-tick-cost", { ms: cost, owners: owners.size, procs: table?.length ?? 0, everyMs: tickEvery });
 		},
 		async hello(h) {
@@ -366,11 +397,14 @@ export function createProcs(d: ProcsDeps): Procs {
 			const id = h.id ?? `p${h.pid}`;
 			if (!ID.test(id)) throw new ProcsRefusal("procs-hello: the owner id is 1 to 64 letters, digits, and . _ -");
 			// The pid must be a process of this account that has the start time the pi gave (or, without one, the one it has now). Where there is no table (Windows) the start time is asked of the pid.
-			const table = await read();
+			// A pid in the last table with the start time the pi gave is taken from it (a pi says hello again when a beat fails, so a slow server would read more tables exactly when it is slow);
+			// a newer one gets a fresh table. The hello of the live owner it already is was checked against the protected set at its first hello (and every reap still spares that set).
+			const known = owners.get(id), row = lastTable?.find((p) => p.pid === h.pid && !p.zombie);
+			const again = Boolean(known && !known.ended && known.pid === h.pid && row?.started === known.started && (h.started ?? known.started) === known.started);
+			const table = again || (row && h.started !== undefined && row.started === h.started) ? lastTable : await readNow();
 			const started = table ? table.find((p) => p.pid === h.pid && !p.zombie)?.started : probe(h.pid);
 			if (!started || (h.started !== undefined && h.started !== started)) throw new ProcsRefusal("procs-hello: that pid is not a process of this account with that start time");
-			if (table) await refuseProtected(h.pid, table, h.pane);
-			const known = owners.get(id);
+			if (table && !again) await refuseProtected(h.pid, table, h.pane);
 			if (known && !known.ended && (known.pid !== h.pid || known.started !== started)) {
 				// Another pi under the id of a live one: an id collision (a nested pi inherits its parent's subagent id) must not end the live owner and kill its tree.
 				if (table ? alive(table, known) : probe(known.pid) === known.started) throw new ProcsRefusal(`procs-hello: the owner id ${id} is in use by pid ${known.pid}; an id needs the pid or the session in it`);
@@ -384,7 +418,8 @@ export function createProcs(d: ProcsDeps): Procs {
 				...(text(h.subagentId) ? { subagentId: text(h.subagentId)! } : {}), ...(h.role === "train" ? { role: "train" as const } : {}), ...(text(h.pane) ? { pane: text(h.pane)! } : {}), ...(text(h.terminal) ? { terminal: text(h.terminal)! } : {}), ...(cwd ? { cwd } : {}),
 			};
 			owners.set(id, record);
-			save();
+			if (keep) saveLater();
+			else save();
 			d.log("procs-hello", { owner: id, pid: h.pid, worktree: record.roots.length > 0 });
 			return { id };
 		},
@@ -434,7 +469,7 @@ export function createProcs(d: ProcsDeps): Procs {
 			const r = owners.get(id);
 			if (!r) throw new ProcsRefusal(`no owner ${id}`);
 			if (!r.ended) {
-				const table = await read();
+				const table = await readNow();
 				if (table && alive(table, r)) throw new ProcsRefusal(`owner ${id} (pid ${r.pid}) is alive; reap works on an owner that has ended`);
 			}
 			// Not explicit: an owner is named, not a checkout, and its caller does not know whether a session works in that root now.
@@ -444,7 +479,7 @@ export function createProcs(d: ProcsDeps): Procs {
 		},
 		async reapCheckout(path, bounded) {
 			// Only a linked worktree, or a checkout that is gone and was a known owner's, is reaped: never `/`, a home folder, a main checkout, or a folder above checkouts.
-			const physicalPath = real(path), table = await read();
+			const physicalPath = real(path), table = await readNow();
 			const holders = (where: string) => [...owners.values()].filter((r) => !r.ended && table && alive(table, r) && r.roots.some((root) => overlap(where, root)));
 			const spare: number[] = [];
 			let root: string | undefined;
@@ -474,6 +509,7 @@ export function createProcs(d: ProcsDeps): Procs {
 			return result;
 		},
 		tickMs: () => tickEvery,
+		flush: () => void (dirty && save()),
 		settled: async () => void (await Promise.allSettled([...pending])),
 	};
 }

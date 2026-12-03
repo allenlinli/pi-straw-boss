@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -66,4 +66,63 @@ test("S1: a reap reads the environment of the processes it has not seen, a pid w
 	w.table = w.table.filter((p) => p.pid !== 500);
 	await procs.reapOwner("w4");
 	assert.deepEqual(w.asked.at(-1), [302]);
+});
+
+test("S2: a hello of a pid in the last table reads no table; a repeated hello of a live owner skips the protected set; a newer pid gets a fresh table", async () => {
+	let protects = 0;
+	const { w, procs } = procsWorld({ protect: async () => (protects++, []) });
+	await procs.tick();
+	const reads = w.reads;
+	await procs.hello({ pid: 100, id: "w1", started: lstart(3_600_000) });
+	assert.equal(w.reads, reads, "the start time came from the tick's table");
+	assert.equal(protects, 1, "the first hello is checked against the protected set");
+	for (let i = 0; i < 5; i++) await procs.hello({ pid: 100, id: "w1", started: lstart(3_600_000) });
+	await procs.hello({ pid: 100, id: "w1" });
+	assert.equal(w.reads, reads, "a beat's hello again reads nothing");
+	assert.equal(protects, 1);
+	w.table.push(P(600, 1, { started: lstart(1000) }));
+	await procs.hello({ pid: 600, id: "w6", started: lstart(1000) });
+	assert.equal(w.reads, reads + 1, "a pid newer than the last table gets a fresh one");
+	await assert.rejects(procs.hello({ pid: 100, id: "w1", started: lstart(10) }), /start time/);
+});
+
+test("S2: the tick goes to 30 s after one slow tick, at any tick, and back to 10 s after 10 fast ones in a row", async () => {
+	let slow = false;
+	const clock = fakeClock(NOW);
+	const { w, procs: p2 } = procsWorld({ read: async () => (slow && clock.advance(1500), [P(100, 1)]), now: clock.now });
+	await p2.start();
+	assert.equal(p2.tickMs(), 10_000);
+	for (let i = 0; i < 3; i++) await p2.tick();
+	slow = true;
+	await p2.tick();
+	slow = false;
+	assert.equal(p2.tickMs(), 30_000, "a tick that turned slow after the start moves the rate");
+	for (let i = 0; i < 9; i++) await p2.tick();
+	assert.equal(p2.tickMs(), 30_000, "nine fast ticks are not enough");
+	await p2.tick();
+	assert.equal(p2.tickMs(), 10_000);
+	assert.deepEqual(w.log.filter((l) => l.event === "procs-tick-rate").map((l) => l.facts.everyMs), [30_000, 10_000]);
+});
+
+test("S2: owners.json is written once over 6 ticks whose only change is a snapshot, and the last change is written at the exit", async () => {
+	const { w, procs } = procsWorld();
+	const file = join(dir, "procs", "owners.json");
+	const snap = () => (JSON.parse(readFileSync(file, "utf8")) as { owners: { snapshot: unknown[] }[] }).owners[0]!.snapshot.length;
+	await procs.hello({ pid: 100, id: "w1" });
+	const seen = [snap()];
+	for (let i = 0; i < 6; i++) {
+		w.table.push(P(700 + i, 100));
+		w.clock.advance(10_000);
+		await procs.tick();
+		if (snap() !== seen.at(-1)) seen.push(snap());
+	}
+	assert.deepEqual(seen, [0, 7], "one write in the minute: the hello's, then the sixth tick's");
+	w.table.push(P(800, 100));
+	w.clock.advance(10_000);
+	await procs.tick();
+	assert.equal(snap(), 7, "not yet: the last write was 10 s ago");
+	procs.flush();
+	assert.equal(snap(), 8, "the exit writes what waited");
+	await procs.hello({ pid: 1000, id: "w2" });
+	assert.equal((JSON.parse(readFileSync(file, "utf8")) as { owners: unknown[] }).owners.length, 2, "a new owner is written at once");
 });

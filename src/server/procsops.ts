@@ -57,7 +57,6 @@ export interface StartProcs {
 	/** The seams of a test (the process table, the kill sequence, the tick); the registry reads no table of this machine in a test run unless the test gives one. */
 	over?: Partial<ProcsDeps> & { tickMs?: number };
 	stops: (() => void)[];
-	timers: ReturnType<typeof setInterval>[];
 	/** The server is leaving or restarting: no timer starts. */
 	leaving(): boolean;
 }
@@ -76,15 +75,19 @@ export function startProcs(o: StartProcs): Procs {
 		workspaces: async () => (await herdrWorkspaces(o.run)).flatMap((w) => (w.worktree?.is_linked_worktree && w.worktree.checkout_path ? [{ workspace_id: w.workspace_id, checkout_path: w.worktree.checkout_path }] : [])),
 		...(o.watch ? { watch: o.watch } : {}), ...quiet, ...o.over,
 	});
+	// owners.json is written at the exit: a change that waits for its minute is not lost (S2).
+	let next: ReturnType<typeof setTimeout> | undefined;
+	o.stops.push(() => (clearTimeout(next), procs.flush()));
 	if (o.platform === "win32") return procs;
 	try {
 		o.stops.push(o.events(["pane.exited", "pane.closed"], (event) => void (event ? procs.paneEvent(event) : procs.tick()).catch(error)));
 	} catch (e) {
 		error(e);
 	}
-	void procs.start().catch(error).then(() => {
-		// One timer at the rate the first tick's cost allows (10 s, or 30 s after a tick that took over a second).
-		if (!o.leaving()) o.timers.push(setInterval(() => void procs.tick().catch(error), o.over?.tickMs ?? procs.tickMs()));
-	});
+	// The next tick is set after each one, at the rate its cost allows (10 s, or 30 s after a tick that took over a second, until 10 fast ones: S2).
+	const later = () => {
+		if (!o.leaving()) next = setTimeout(() => void procs.tick().catch(error).finally(later), o.over?.tickMs ?? procs.tickMs());
+	};
+	void procs.start().catch(error).then(later);
 	return procs;
 }

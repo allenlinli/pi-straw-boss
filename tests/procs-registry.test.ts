@@ -136,6 +136,7 @@ test("the registry survives a server restart: snapshots are read back, and an ow
 	await first.procs.hello({ pid: 100, id: "w1", pane: "p1" });
 	await first.procs.hello({ pid: 200, id: "w2" });
 	await first.procs.tick();
+	first.procs.flush(); // a snapshot waits up to a minute for its write; the server's exit writes it (S2)
 	const file = join(dir, "procs", "owners.json");
 	assert.equal(statSync(file).mode & 0o777, 0o600);
 	assert.equal(JSON.parse(readFileSync(file, "utf8")).owners.find((o: { id: string }) => o.id === "w1").snapshot.length, 2);
@@ -274,21 +275,20 @@ test("T2R-F001: a checkout that is gone is reaped through the known root above i
 
 test("T2R-F013 and F006: a subscription that throws is one error line and the registry still starts; a test run reads no table of this machine unless a test gives one", async () => {
 	const { startProcs } = await import("../src/server/procsops.ts");
-	const logs: { event: string; facts: Record<string, unknown> }[] = [], timers: ReturnType<typeof setInterval>[] = [], stops: (() => void)[] = [];
+	const logs: { event: string; facts: Record<string, unknown> }[] = [], stops: (() => void)[] = [];
 	const procs = startProcs({
-		dir, stateDir: dir, env: {}, pid: 9000, platform: "darwin", now: () => 1, log: (event, facts) => void logs.push({ event, facts }), run: async () => "{}", leaving: () => false, stops, timers,
+		dir, stateDir: dir, env: {}, pid: 9000, platform: "darwin", now: () => 1, log: (event, facts) => void logs.push({ event, facts }), run: async () => "{}", leaving: () => false, stops,
 		events: () => { throw new Error("events.subscribe refused"); }, over: { tickMs: 3_600_000 },
 	});
 	for (let i = 0; i < 50 && !logs.some((l) => l.event === "procs-tick-cost"); i++) await new Promise((done) => setImmediate(done));
 	try {
 		assert.equal(logs.filter((l) => l.event === "error").length, 1);
 		assert.match(String(logs.find((l) => l.event === "error")!.facts.text), /events\.subscribe refused/);
-		assert.deepEqual(stops, [], "no subscription to stop");
-		assert.equal(timers.length, 1, "the tick timer is still started");
+		assert.equal(stops.length, 1, "no subscription to stop: only the tick's own stop (its timer and the last write of owners.json)");
 		assert.equal(logs.find((l) => l.event === "procs-tick-cost")!.facts.procs, 0, "no ps of this machine in a test run");
 		assert.deepEqual(procs.list(), []);
 	} finally {
-		for (const t of timers) clearInterval(t);
+		for (const stop of stops) stop();
 	}
 });
 
@@ -401,6 +401,7 @@ test("T2R-F011: the adopted orphans of a full snapshot are the ones kept; a corr
 	w.table = w.table.map((p) => (p.pid === 102 ? { ...p, ppid: 1 } : p));
 	for (let i = 0; i < 3; i++) w.table.push(P(500 + i, 100));
 	await procs.tick();
+	procs.flush(); // a snapshot waits up to a minute for its write (S2)
 	assert.ok(JSON.parse(readFileSync(join(dir, "procs", "owners.json"), "utf8")).owners[0].snapshot.some((s: Ref) => s.pid === 102), "an adopted orphan is in the snapshot");
 	// a corrupt file
 	const bad = mkdtempSync(join(tmpdir(), "psb-procs-bad-"));

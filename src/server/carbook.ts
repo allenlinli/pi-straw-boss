@@ -90,8 +90,8 @@ export interface BookDeps {
 	paneOf(pane: string): Promise<PaneFacts | undefined>;
 	/** The checkout folder of the Herdr workspace a session runs in (where the open reads a project's remote); left out, or undefined, the session's own folder is used. */
 	checkoutOf?(look: Look): Promise<string | undefined>;
-	/** The start time of a process, in the form `register` is given; undefined when it cannot be told. */
-	startOf(pid: number): string | undefined;
+	/** The start time of a process, in the form `register` is given; undefined when it cannot be told. The server reads it without blocking (S5): a promise. */
+	startOf(pid: number): string | undefined | Promise<string | undefined>;
 	/** Windows: when the start-time cache is cold, wait for the read already in flight before refusing a registered pi. */
 	pendingStart?(pid: number): Promise<string | undefined>;
 	/** git in a folder, with the folder's own configuration kept out of it (carops.ts `runGit`), and `env` added to the environment the server scrubbed; rejects when git exits non-zero. */
@@ -502,11 +502,14 @@ export class CarBook {
 		if (!look) throw refusal(`sb: session ${session} is not live on the net, so it cannot register`);
 		if (look.pane !== pane) throw refusal(`sb: session ${session} does not run in pane ${pane}`);
 		if (!look.foreground.includes(pid as number)) throw refusal(`sb: pid ${pid} is not a foreground process of pane ${pane}; only the pi of the pane registers`);
-		const real = this.d.startOf(pid as number);
+		const real = await this.d.startOf(pid as number);
 		if (real === undefined) throw refusal(`sb: the start time of pid ${pid} cannot be read, so it cannot register`);
 		if (real !== started) throw refusal(`sb: pid ${pid} started at ${real}, not ${started}`);
 		const known = this.bySession.get(session), old = known ? this.regs.get(known) : undefined;
-		if (old && look.foreground.includes(old.pid) && this.d.startOf(old.pid) === old.started) throw refusal(`sb: session ${session} is already registered to a live process (pid ${old.pid}); a registration is not replaced while that process runs`);
+		const oldRuns = Boolean(old && look.foreground.includes(old.pid) && (await this.d.startOf(old.pid)) === old.started);
+		// The read of the old start time is the one wait between the check and the replace: a registration of the same session that landed meanwhile is not overwritten.
+		if (this.bySession.get(session) !== known) throw refusal(`sb: session ${session} registered meanwhile; try again`);
+		if (old && oldRuns) throw refusal(`sb: session ${session} is already registered to a live process (pid ${old.pid}); a registration is not replaced while that process runs`);
 		if (known) this.regs.delete(known);
 		const secret = this.d.secret?.() ?? randomBytes(32).toString("hex");
 		this.regs.set(secret, { session, pid: pid as number, started, pane, at: this.d.now() });
@@ -543,7 +546,7 @@ export class CarBook {
 		if (look.pane !== reg.pane) throw deny("pane", changed);
 		if (!look.foreground.length) throw deny("no-foreground", `cannot verify the foreground of pane ${reg.pane} for session ${reg.session}; try again in a minute`);
 		if (!look.foreground.includes(reg.pid)) throw deny("pid", changed);
-		const started = this.d.startOf(reg.pid) ?? await this.d.pendingStart?.(reg.pid);
+		const started = (await this.d.startOf(reg.pid)) ?? await this.d.pendingStart?.(reg.pid);
 		if (this.regs.get(secret) !== reg) throw refusal(unregistered);
 		if (started === undefined) throw deny("no-start", `cannot verify when pid ${reg.pid} started; try again in a minute`);
 		if (started !== reg.started) throw deny("start", changed);

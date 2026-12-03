@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { execFileSyncExe } from "./exe.mjs";
+import { execFileExe, execFileSyncExe } from "./exe.mjs";
 import { POWERSHELL_FLAGS, PROGRESS_OFF, START_OF_PS } from "./server/acl.ts";
 import { powershellEnv, powershellPath, system32 } from "./winpath.ts";
 
@@ -41,7 +41,16 @@ const laterBy = (ms: number) => new Promise<void>((done) => setTimeout(done, ms)
  * a growing wait, because session start is when the machine is busiest); another PID's answer is kept for ten minutes, a failed one for 5 s, then 10 s, 20 s, up to 60 s
  * while it keeps failing (a PID that PowerShell cannot answer for is not asked every few seconds). A PID known to be dead is forgotten (`forget`).
  */
-export function createStartOf({ platform = process.platform, ps = (pid: number) => String(execFileSyncExe("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, LC_ALL: "C", TZ: "UTC" } })), launch = spawnQuietly, now = Date.now, wait = laterBy } = {}) {
+const PS_ENV = () => ({ ...process.env, LC_ALL: "C", TZ: "UTC" });
+/** `ps -o lstart=` without blocking: the sb server reads start times on its main thread (S5 of docs/specs/2026-12-03-priority-load.md). A failed or empty read is undefined. */
+const psLater = (pid: number) => new Promise<string | undefined>((done) => {
+	try {
+		execFileExe("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", deadline: 2000, env: PS_ENV() }, (error, stdout) => done(error ? undefined : String(stdout).trim() || undefined));
+	} catch {
+		done(undefined);
+	}
+});
+export function createStartOf({ platform = process.platform, ps = (pid: number) => String(execFileSyncExe("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"], env: PS_ENV() })), psAsync = psLater, launch = spawnQuietly, now = Date.now, wait = laterBy } = {}) {
 	const known = new Map<number, { value: string | undefined; at: number; fails: number }>(), asking = new Map<number, Promise<string | undefined>>();
 	const valid = (pid: number) => Number.isSafeInteger(pid) && pid > 0;
 	const failedFor = (pid: number, fails: number) => (pid === process.pid ? MAX_FAIL_MS : Math.min(FIRST_FAIL_MS * 2 ** (fails - 1), MAX_FAIL_MS));
@@ -87,8 +96,16 @@ export function createStartOf({ platform = process.platform, ps = (pid: number) 
 			return undefined;
 		}
 	};
+	/** macOS and Linux: one `ps` at a time per pid, never on the main thread, and not kept (a pid is reused). */
+	const reading = new Map<number, Promise<string | undefined>>();
+	const psRead = (pid: number) => {
+		if (!valid(pid)) return Promise.resolve(undefined);
+		let pending = reading.get(pid);
+		if (!pending) (pending = psAsync(pid).finally(() => reading.delete(pid))), reading.set(pid, pending);
+		return pending;
+	};
 	const startedLater = (pid: number, { hold = true }: { hold?: boolean } = {}): Promise<string | undefined> => {
-		if (platform !== "win32") return Promise.resolve(startOf(pid));
+		if (platform !== "win32") return psRead(pid);
 		const seen = fresh(pid);
 		if (seen) return Promise.resolve(seen.value);
 		const pending = ask(pid);
@@ -109,10 +126,10 @@ export function createStartOf({ platform = process.platform, ps = (pid: number) 
 	/**
 	 * `startedLater`, but a start time that is about to be told some other way is waited for first: a Windows start through the launch PowerShell reads the starter's own start time in its one
 	 * PowerShell start (`remember`), and asking for it here at once would be a second PowerShell start (VM pass 4, F2). Only when nothing tells it within `graceMs` is it asked for.
-	 * On macOS and Linux it is `ps`, at once.
+	 * On macOS and Linux it is `ps`, read without blocking.
 	 */
 	const startedOrWait = (pid: number, graceMs: number): Promise<string | undefined> => {
-		if (platform !== "win32") return Promise.resolve(startOf(pid));
+		if (platform !== "win32") return psRead(pid);
 		const seen = fresh(pid);
 		if (seen) return Promise.resolve(seen.value);
 		return new Promise<string | undefined>((resolve) => {

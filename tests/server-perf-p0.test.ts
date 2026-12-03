@@ -260,3 +260,19 @@ test("S4: a tower identity whose broker went away registers again only on the se
 		await world.close();
 	}
 });
+
+test("S5: on macOS and Linux a start time is read without blocking: a slow ps leaves a 10 ms timer on time, and two reads of one pid share one ps", async () => {
+	const { createStartOf } = await import("../src/startof.ts");
+	for (const platform of ["darwin", "linux"] as const) {
+		let asked = 0;
+		const times = createStartOf({ platform, ps: () => assert.fail("no ps on the main thread"), psAsync: (pid) => (asked++, new Promise((done) => setTimeout(() => done(`T-${pid}`), 60))) });
+		const began = performance.now();
+		const timer = new Promise<number>((done) => setTimeout(() => done(performance.now() - began), 10));
+		const [first, second, late] = await Promise.all([times.startedLater(42), times.startedLater(42), timer]);
+		assert.deepEqual([first, second], ["T-42", "T-42"]);
+		assert.equal(asked, 1, "one ps for both");
+		assert.ok(late < 55, `the 10 ms timer fired at ${late.toFixed(1)} ms, before the read was in`);
+		assert.equal(await times.startedOrWait(42, 1000), "T-42");
+		assert.equal(asked, 2, "not kept: a pid is reused");
+	}
+});

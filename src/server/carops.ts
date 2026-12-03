@@ -78,7 +78,7 @@ export interface StartCars {
 	startedAt?: number;
 	/** The server's own intercom connection, when it is connected. */
 	client(): IntercomLike | undefined;
-	startOf(pid: number): string | undefined;
+	startOf(pid: number): string | undefined | Promise<string | undefined>;
 	pendingStart?(pid: number): Promise<string | undefined>;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	stops: (() => void)[];

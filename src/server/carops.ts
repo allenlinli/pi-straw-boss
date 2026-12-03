@@ -55,6 +55,9 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 			return Promise.resolve(cars.book.check(request.secret) ? { ok: true } : { ok: false, error: "sb: this request is not from a registered session" });
 		case "cars-set":
 			return cars.book.set({ secret: request.secret, state: request.state as never, car: request.car as never, fields: request.fields as never }).then((r) => ({ ok: true, ...r }), reply);
+		// `train end --outcome landed` (cli.mjs): the train's received cars land in its end's commit, each checked (carbook.ts `landEnded`).
+		case "cars-ended":
+			return cars.book.landEnded({ project: request.project, train: request.train, version: request.version }).then((r) => ({ ok: true, ...r }), reply);
 		// A read for display only: it grants nothing, and says what the page already shows anyone with the GUI, so it takes the session's id without its secret.
 		case "cars-rows":
 			if (typeof request.session !== "string" || !/^[\w.:-]{1,128}$/.test(request.session)) return Promise.resolve({ ok: false, error: "sb: cars-rows needs a session id" });

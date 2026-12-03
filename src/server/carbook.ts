@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join, parse } from "node:path";
-import { carsDir, trainboardDir } from "../train/board.ts";
+import { type BoardEnd, boardPath, carsDir, endOf as boardEnd, readBoard, readEnd, trainboardDir } from "../train/board.ts";
 import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/appsconfig.ts";
 import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
@@ -701,7 +701,7 @@ export class CarBook {
 			if (receipt && state === "received") throw refusal(`sb: car ${label} is already received`);
 			if (!receipt && (state === "dropped" || state === "landed")) throw refusal(`sb: car ${label} was never received, so it is on no train`);
 			if (!slip.coordinator) throw refusal("sb: the slip names no coordinator");
-			if (receipt) await this.endsReceived(project, file!, receipt, setter, state, fields, head, label);
+			if (receipt) await this.endsReceived(project, file!, receipt, setter, state, fields, head, label, look);
 			else if (slip.coordinator !== sent.from) {
 				const word = coordinatorWord(label, slip.coordinator, sent.from);
 				if (state === "received") throw refusal(word);
@@ -737,7 +737,15 @@ export class CarBook {
 		try { next = addState(file, { state, fields, by: setter, at: iso(this.d.now()) }); } catch (error) { throw refusal((error as Error).message); }
 		// A new life starts with a notice record of its own, written at once so the journal never shows the new file beside the old life's record.
 		const entry = next.states.at(-1)!, stored: Held = { file: next, ...(held?.notice ? { notice: held.notice } : before ? { notice: { v: 1, states: {} } } : {}) };
-		const forProject = this.cars.get(project) ?? new Map<string, Held>();
+		this.keep(project, name, stored, before, label);
+		let notice: string | undefined;
+		try { notice = stateLine(next, entry); } catch { notice = undefined; }
+		return { state, at: entry.at, file: name, coordinator: next.coordinator, ...(notice ? { notice } : {}), ...(unchecked ? { unchecked } : {}) };
+	}
+
+	/** A state set: the life goes into the book (a new life after the one `before` it), the history a start took back of the car goes, and the journal, the saved copy and the sender hear of it. */
+	private keep(project: string, name: string, stored: Held, before: Held | undefined, label: string): void {
+		const next = stored.file, forProject = this.cars.get(project) ?? new Map<string, Held>();
 		if (before) {
 			// The new life goes last in the book, where a new car would, and the life before right after it under a key of its own: a reader that takes the first entry of a head (a client older than lives, `.find`) gets the life the car lives now (car-forward-F004).
 			const past = `${name}${PAST}${[...forProject.keys()].filter((k) => k.startsWith(`${name}${PAST}`)).length + 1}`;
@@ -747,35 +755,78 @@ export class CarBook {
 		} else forProject.set(name, stored);
 		this.cars.set(project, forProject);
 		// The car is this book's again: the history a start took back of it is replaced (F001).
-		for (const [key, u] of this.unconfirmed) if (u.project === project && u.file.app === next.app && u.file.car.head === head) this.unconfirmed.delete(key);
+		for (const [key, u] of this.unconfirmed) if (u.project === project && u.file.app === next.app && u.file.car.head === next.car.head) this.unconfirmed.delete(key);
 		this.writeCar(project, name, stored);
 		this.dirty();
-		this.d.log?.("cars-set", { project, state, car: label.slice(0, 40) });
+		this.d.log?.("cars-set", { project, state: next.states.at(-1)!.state, car: label.slice(0, 40) });
 		queueMicrotask(() => this.d.onChange?.());
-		let notice: string | undefined;
-		try { notice = stateLine(next, entry); } catch { notice = undefined; }
-		return { state, at: entry.at, file: name, coordinator: next.coordinator, ...(notice ? { notice } : {}), ...(unchecked ? { unchecked } : {}) };
 	}
-
+	/**
+	 * `train end --outcome landed` (cli.mjs, traincmds.ts; live 2026-12-03): a train lost in a restart, whose session is gone, ended by hand. Each car its integrator received for that train in this server's life that has not ended lands in the commit the end
+	 * names, with its notice, as that integrator's own `landed` would set it (`version` the caller's, else `train <code>`), after the same check (`landedNow`). The end is read from `end.json` beside the train's board, which a process of the same user can write:
+	 * it only says which cars to try, and git, run here, decides each. What landed and what was refused, with why.
+	 */
+	async landEnded(req: { project: unknown; train: unknown; version?: unknown }): Promise<{ landed: string[]; refused: string[] }> {
+		const project = req.project, code = req.train;
+		if (!isName(project) || !isCode(code)) throw refusal("sb: cars-ended needs a project and a train code");
+		const end = this.trainEnded(project, code);
+		if (end?.outcome !== "landed" || !end.commit) throw refusal(`sb: train ${code} was not ended by train end with outcome landed, so none of its cars lands by it`);
+		const version = typeof req.version === "string" && req.version.trim() && req.version.length <= 128 ? req.version.trim() : `train ${code}`, out = { landed: [] as string[], refused: [] as string[] };
+		for (const [name, held] of [...(this.cars.get(project)?.entries() ?? [])]) {
+			const file = held.file, receipt = file.states.find((s) => s.state === "received");
+			if (name.includes(PAST) || receipt?.train !== code || endOf(file)) continue;
+			const label = file.car.tickets[0] ?? name;
+			await (this.chain = this.chain.then(async () => {
+				if (this.cars.get(project)?.get(name) !== held) return void out.refused.push(`${label}: its state changed meanwhile`);
+				const look = await this.d.look(receipt.by.session);
+				await this.landedNow(project, this.trainOf(project, code), look, file.car.head, end.commit!, label, file.app, code);
+				const next = addState(file, { state: "landed", fields: { version, commit: end.commit }, by: { ...receipt.by }, at: iso(this.d.now()) });
+				this.keep(project, name, { file: next, ...(held.notice ? { notice: held.notice } : {}) }, undefined, label);
+				out.landed.push(label);
+			}).catch((error: Error) => void out.refused.push(`${label}: ${error.message.replace(/^sb: /, "").slice(0, 300)}`)));
+		}
+		return out;
+	}
+	/** How `train end` ended a train (`end.json` beside its board), when it did and its board was not written after (a train that resumed); otherwise undefined. */
+	private trainEnded(project: string, code: string): BoardEnd | undefined {
+		try {
+			const file = boardPath(this.d.stateDir, project, code), board = readBoard(file), end = readEnd(file).end;
+			return board.ok ? boardEnd(board.board, end) : undefined;
+		} catch { return undefined; }
+	}
+	/**
+	 * The check of a `landed` commit (`landed`): against the base and remote the open read, when this server holds the open; else, for a train `train end` ended, against the base and remote the integrator's workspace checkout names now, read as the check at
+	 * `received` reads them (`baseOf`).
+	 */
+	private async landedNow(project: string, record: TrainRecord | undefined, look: Look | undefined, head: string, commit: string, label: string, app: string, code: string): Promise<void> {
+		if (record) return this.landed(project, record, head, commit, label, app);
+		if (!look) throw refusal(`sb: the integrator that received ${label} is not running, so the base of its workspace checkout cannot be read: it sets the car with train_car landed`);
+		const where = await this.baseOf(look, app);
+		if ("unread" in where) throw refusal(`sb: the remote of ${where.own ? `app ${app.slice(0, 64)}'s own repository in ` : ""}the integrator's workspace checkout could not be read, so ${label}'s commit cannot be checked`);
+		if ("refused" in where) throw refusal(`sb: ${where.refused}, so ${label}'s commit cannot be checked`);
+		await this.landed(project, { project, code, session: "", pane: "", integrator: look.id, base: where.base, heads: [head], at: iso(this.d.now()), ...(where.own ? { appUrls: { [app]: where.url } } : { url: where.url }) }, head, commit, label, app);
+	}
 	/**
 	 * The integrator ends a car it received (boss W45): only once the train it was received for is gone, since a live train sets its cars' fates itself (`trainLive`); with no
 	 * record of the open (never opened here, or this server started again since) `dropped` and `returned` are let through, and `landed` is refused, since the base and remote its commit is checked against were read at that open. `landed` is the
 	 * same git check a train's is. A car already ended is not ended again.
 	 */
-	private async endsReceived(project: string, file: CarFile, receipt: StateEntry, setter: Setter, state: CarState, fields: Record<string, unknown>, head: string, label: string): Promise<void> {
+	private async endsReceived(project: string, file: CarFile, receipt: StateEntry, setter: Setter, state: CarState, fields: Record<string, unknown>, head: string, label: string, look: Look): Promise<void> {
 		const ended = endOf(file);
 		if (ended) throw refusal(`sb: car ${label} is already ${ended.state}`);
 		if (receipt.by.session !== setter.session) throw refusal(`sb: car ${label} was received by ${receipt.by.name}, not this session: the integrator that received a car ends it`);
 		const booked = this.trainOf(project, String(receipt.train)), code = String(fields.carrier ?? receipt.train);
 		const record = fields.carrier === undefined ? booked : this.trainOf(project, code);
-		if (!record && (fields.carrier !== undefined || state === "landed")) throw refusal(`sb: this server holds no open of train ${code} (it was never opened here, or the server started again since); if the car rode another train, give its code in carrier`);
+		// A train `train end` ended that this server holds no open of: its integrator sets its cars' fates, `landed` checked against its workspace checkout (`landedNow`); a carrier that names that train is the same.
+		const byEnd = !record && code === String(receipt.train) && this.trainEnded(project, code) !== undefined;
+		if (!record && !byEnd && (fields.carrier !== undefined || state === "landed")) throw refusal(`sb: this server holds no open of train ${code} (it was never opened here, or the server started again since): a train whose session is gone is ended with cli.mjs train end, and then its integrator sets its cars' fates; if the car rode another train, give its code in carrier`);
 		if (fields.carrier !== undefined && record) {
 			if (!record.heads.includes(head)) throw refusal(`sb: car ${label}'s head ${head} is not in the manifest of carrier ${code}`);
 			if (record.integrator !== setter.session) throw refusal(`sb: carrier ${code} was opened for another integrator`);
 		}
 		for (const t of new Set([booked, record])) if (t) { const live = await this.trainLive(t); if (live) throw refusal(live); }
 		if (state === "dropped" && (!isAbsolute(String(fields.evidence)) || !this.d.exists(String(fields.evidence)))) throw refusal(`sb: dropped.evidence ${String(fields.evidence).slice(0, 200)} is not a file that exists (give its absolute path)`);
-		if (state === "landed" && record) await this.landed(project, record, head, String(fields.commit), label, file.app);
+		if (state === "landed") await this.landedNow(project, record, look, head, String(fields.commit), label, file.app, code);
 	}
 
 	/**

@@ -46,8 +46,13 @@ export interface PlaceDeps {
 	/** The items a teammate's last board names (the box's received items, Phase C). */ remote?(team: string, device: string): WirePoolItem[] | undefined;
 }
 /** The teammate a post names by its id, short id or label, or why none. */
-export function targetOf(targets: readonly PoolTarget[], query: string): PoolTarget | { refusal: string } {
+export function targetOf(targets: readonly PoolTarget[], query: string, project: string, teamProject: PlaceDeps["teamProject"]): PoolTarget | { refusal: string } {
 	const q = query.trim(), hit = targets.filter((t) => t.device === q || (q.length >= 6 && t.device.startsWith(q)) || t.short === q || t.label === q);
+	if (hit.length > 1 && hit.every((t) => t.device === hit[0]!.device)) {
+		const matching = hit.filter((t) => { const folder = teamProject(t.team); return folder && inside(project, folder); });
+		if (matching.length === 1) return matching[0]!;
+		return { refusal: `${JSON.stringify(q)} belongs to teams ${hit.map((t) => t.team).join(", ")}; ${matching.length ? "several bind" : "none binds"} the post's project ${project}` };
+	}
 	return hit.length === 1 ? hit[0]! : { refusal: hit.length ? `${JSON.stringify(q)} names several teammates: give its id` : `no teammate is named ${JSON.stringify(q)}` };
 }
 /** The home pushes item `id` to `target`: refused here for what this computer can see, and judged again there. */

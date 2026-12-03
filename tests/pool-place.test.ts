@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import type { PoolIn, PoolSink } from "../src/link/holdertypes.ts";
 import type { PoolTarget, PoolWire } from "../src/link/pool.ts";
 import { createPoolLink } from "../src/pool/away.ts";
-import { AUTO_AFTER_MS, autoLook, homeRefusal, pickAuto, placeItem, targetRefusal } from "../src/pool/place.ts";
+import { AUTO_AFTER_MS, autoLook, homeRefusal, pickAuto, placeItem, targetOf, targetRefusal } from "../src/pool/place.ts";
 import type { Item } from "../src/pool/rule.ts";
 import { poolKey, postItem, readItem } from "../src/pool/store.ts";
 
@@ -54,6 +54,17 @@ test("auto picks the first unattended, unheld box with fresh room for the item's
 	const refused = item({ history: [{ at: NOW - 20 * MIN, what: "returned", by: "ci-box", why: "refused by ci-box: no" }] });
 	assert.equal(pickAuto(refused, [room], ALICE, NOW), undefined, "it refused this item 20 minutes ago");
 	assert.equal(pickAuto(refused, [target({ cap: { points: 1, budget: 6, load1: 0.5, cores: 8, at: NOW + 49 * MIN } })], ALICE, NOW + 50 * MIN)?.device, DAVE, "an hour later it is asked again");
+});
+
+test("a device shared by teams resolves by the post's project, not roster order", () => {
+	const a = target({ team: "alpha" }), b = target({ team: "beta" }), project = process.cwd();
+	const bound = (team: string) => team === "beta" ? project : tmpdir();
+	for (const name of [a.label, a.short, a.device]) assert.equal(targetOf([a, b], name, project, bound), b);
+	for (const folder of [undefined, project]) {
+		const result = targetOf([a, b], a.device, project, () => folder);
+		assert.ok("refusal" in result && /alpha/.test(result.refusal) && /beta/.test(result.refusal));
+	}
+	assert.deepEqual(targetOf([a, { ...b, device: EVE }], a.label, project, bound), { refusal: '"ci-box" names several teammates: give its id' });
 });
 
 // ---- two computers, their sinks wired to each other -------------------------------------------------------------------------------------------------------------

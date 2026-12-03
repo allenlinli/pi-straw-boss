@@ -32,7 +32,7 @@ export async function pushOp(d: PlaceDeps, q: { from: string; name: string; item
 	const found = findItem(d.stateDir, q.item), to = found?.item.device?.to;
 	if (!found || found.item.posted.by !== `session:${q.from}`) return { ok: false, error: `No pool item ${q.item} you posted is on this computer` };
 	if (!to || to === "auto") return { ok: false, error: `Pool item ${q.item} names no teammate's device` };
-	const target = targetOf(d.targets(), to);
+	const target = targetOf(d.targets(), to, found.item.project, d.teamProject);
 	if ("refusal" in target) return { ok: false, error: target.refusal };
 	const ask = found.item.device?.worker && q.ws && q.identity && q.asks ? randomBytes(16).toString("hex") : undefined;
 	if (ask) q.asks!.open({ ask, envelope: `pool:${q.item}`, device: target.device, team: target.team, for: q.from, forName: q.name, workspace: q.ws!, tower: q.identity!, at: d.now(), expires: d.now() + 7 * ASK_KEEP_MS });

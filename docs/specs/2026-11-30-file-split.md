@@ -198,7 +198,7 @@ Dependencies run one way: worktree → tabs, worktree → primary, screen → ta
 Optional, after the four targets (phase M):
 
 - `server/main.ts`: `towerCommand` (468-583) moves to `server/towerroutes.ts` as `towerReply(towers, deps, request)`, the shape of `entryReply` in `entrycmds.ts`. `main.ts` keeps the call on its line 462. About 872 → 760.
-- `server/carbook.ts`: the git landing checks and the mirror move to `server/carlanding.ts` (`class CarLanding` over `BookDeps`: `remoteOf`, `appRemotesOf`, `appNamesOf`, `trainLive`, `landed`, `checkLanded`, `unlanded`, `baseOf`, `withBase`, `dropMirror`, and the helpers 28-237). About 813 → 470 + 360.
+- `server/carbook.ts` now holds the car book and its façade. `server/carlanding.ts` owns the train records, remote and base selection, and receipt and landing checks; `server/carmirror.ts` owns `withBase`, `dropMirror`, and mirror inspection. Session registration is in `server/carregistration.ts`; the shared dependencies and train record are in `server/carcontext.ts`.
 - `server/client.ts`: `decide`, `heldText`, `stateOf`, `detachWarning`, `endCommand` (pure) may move to `server/clientverdict.ts`; `spawnDetached` stays, since `tests/exe.test.ts:137` names `src/server/client.ts` for its spawn.
 - `server/linkwaits.ts`: no split.
 

@@ -188,3 +188,16 @@ test("the sampler and the cost meter read one shared event-loop histogram, each 
 	assert.equal(enabled, false, "the last reader gone: disabled");
 	assert.doesNotMatch(readFileSync(new URL("../src/server/loadsampler.ts", import.meta.url), "utf8"), /monitorEventLoopDelay/, "the sampler makes no histogram of its own");
 });
+
+// Review F003: the folder removed under a running server (a prune, a hand) is made again on the next sample, not on the next day.
+test("an append that fails because the folder is gone makes the folder again on the next sample", async () => {
+	const { w, sampler, lines } = world();
+	await sampler.sample();
+	rmSync(w.dir, { recursive: true });
+	w.at += MIN;
+	await sampler.sample();
+	assert.deepEqual(w.logs.filter((l) => l.event === "load-write-failed").length, 1, "the lost line is logged");
+	w.at += MIN;
+	await sampler.sample();
+	assert.equal(lines().length, 1, "the next sample is written, the same day");
+});

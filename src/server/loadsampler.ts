@@ -116,6 +116,7 @@ export function createLoadSampler(d: SamplerDeps): LoadSampler {
 			}
 			await appendFile(join(d.dir, `${name}.jsonl`), `${JSON.stringify(sample)}\n`, { mode: 0o600 });
 		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") day = undefined; // the folder went: the next sample makes it again (review F003)
 			if (!told.has("file")) (told.add("file"), d.log("load-write-failed", { text: String((error as Error).message).slice(0, 200) }));
 		}
 	}

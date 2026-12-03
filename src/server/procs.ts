@@ -24,6 +24,10 @@ export const DEFER_MAX = 3;
 const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh"]);
 /** The most descendants one owner's snapshot keeps. */
 const SNAPSHOT_MAX = 2000;
+/** A process read this soon after its start may have been read between its fork and its exec (the parent's environment): its "no marker" is not kept. */
+const MARKER_SETTLE_MS = 2000;
+/** `ps` prints `lstart` in UTC (the table's reader sets TZ=UTC); NaN for text that is no such time. */
+const startMs = (started: string) => Date.parse(`${started} UTC`);
 
 /** What a worker's pi says about itself. */
 export interface Hello { pid: number; started?: string; id?: string; subagentId?: string; /** "train": the pi of a train, an owner like a worker's (docs/specs/2026-11-07-train-workers.md §3.3). */ role?: "train"; sessionFile?: string; pane?: string; terminal?: string; cwd?: string }
@@ -105,6 +109,30 @@ export function createProcs(d: ProcsDeps): Procs {
 	/** The ended owners whose reap is running now. */
 	const running = new Set<OwnerRecord>();
 	let tickEvery = TICK_MS, ticking: Promise<void> | undefined;
+	/**
+	 * The owner marker each process carried when it was read, by (pid, start time, program): a process's starting environment does not change, so a reap reads only the processes it has not
+	 * seen (S1 of docs/specs/2026-12-03-priority-load.md). A new program name under the same pid and start time is an exec and is read again; a pid that left the table is dropped.
+	 */
+	const markerSeen = new Map<number, { started: string; comm: string; id: string | undefined }>();
+	async function markersCached(procs: readonly Proc[]): Promise<Map<number, string>> {
+		const out = new Map<number, string>(), ask: Proc[] = [], here = new Set<number>();
+		for (const p of procs) {
+			here.add(p.pid);
+			const seen = markerSeen.get(p.pid);
+			if (seen && seen.started === p.started && seen.comm === p.comm) (seen.id && out.set(p.pid, seen.id));
+			else ask.push(p);
+		}
+		for (const pid of markerSeen.keys()) if (!here.has(pid)) markerSeen.delete(pid);
+		if (!ask.length) return out;
+		const got = await markersOf(ask.map((p) => p.pid)), at = d.now();
+		for (const p of ask) {
+			const id = got.get(p.pid);
+			if (id) out.set(p.pid, id);
+			// A marker is kept at once; "none" only for a process that was read well after it started (and whose start time reads as one).
+			if (id || at - startMs(p.started) >= MARKER_SETTLE_MS) markerSeen.set(p.pid, { started: p.started, comm: p.comm, id });
+		}
+		return out;
+	}
 
 	// A write that fails (no space, the folder gone) is one log line: the registry goes on in memory, and nothing of the server depends on this file.
 	const save = () => {
@@ -210,7 +238,7 @@ export function createProcs(d: ProcsDeps): Procs {
 		// A bounded reap walks to a child only where the child works in the root: so the folders of what the orphans in the root started are read too.
 		const placed = bounded ? descendants(table, [...places].filter(([, at]) => !at.removed && owner.roots.some((root) => under(at.path, root))).map(([pid]) => pid)) : [];
 		for (const [pid, cwd] of placed.length ? await cwdsOf(placed.filter((p) => !p.zombie).map((p) => p.pid)) : []) places.set(pid, { path: cwd.path, removed: classifyCwd(cwd, inode(cwd.path)) === "removed" });
-		const markers = await markersOf(table.filter((p) => !p.zombie).map((p) => p.pid));
+		const markers = await markersCached(table.filter((p) => !p.zombie));
 		const protect = (await d.protect?.(table)) ?? [];
 		const { targets, spared } = killSet({ owner, live, table, places, markers, protect, reapers: reapersOf(table), self: [...self, ...(bounded?.spare ?? [])], held, ...(d.ownUid !== undefined ? { ownUid: d.ownUid } : {}), ...(bounded ? { children: "placed" as const } : {}) });
 		const report: KillReport = targets.length ? await reap(targets.map((t) => refOf(t.proc)), ...(bounded ? [{ groups: false }] : [])) : { termed: 0, killed: 0, skipped: 0, groups: 0, left: [] };

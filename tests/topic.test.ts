@@ -225,6 +225,34 @@ test("the tower records topics: tower_topic confirms a provisional one, widens i
 	assert.equal(towers.towers.flatMap((t) => t.tabs).find((t) => t.main === "sb main")?.topic, "«sb main» (pi-straw-boss, ttt)");
 });
 
+test("a tower may record a first list without explicitly removing a cwd that was never recorded", async () => {
+	await mainIn(repos().wt);
+	world.herdr.pane("wA:p1").cwd = "/checkout";
+	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+	await tower.start();
+	assert.equal(readTopic(topicsDir(world.stateDir), "main-1"), undefined);
+	await tower.tool("tower_topic", { main: "main-1", scope: "handbook", repos: ["notes"], why: "first assignment" });
+	assert.deepEqual(readTopic(topicsDir(world.stateDir), "main-1")?.repos, ["notes"]);
+});
+
+for (const defect of ["annotation", "implicit removal"]) test(`tower_topic refuses ${defect} without changing the stored revision`, async () => {
+	const r = repos(), a = await mainIn(r.wt);
+	await a.run();
+	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+	await tower.start();
+	const update = (args: Record<string, unknown>) => tower.tool("tower_topic", { main: "main-1", why: "request from the editor", ...args });
+	const dir = topicsDir(world.stateDir), before = readTopic(dir, "main-1");
+	if (defect === "annotation") {
+		for (const entry of [r.ttt + " (review only)", "notes (review only)"]) await assert.rejects(update({ repos: [r.sb, entry] }), /scope/i);
+	} else {
+		await assert.rejects(update({ repos: ["notes"] }), /removeRepos/);
+		await assert.rejects(update({ repos: ["notes"], removeRepos: ["unrelated"] }), /removeRepos/);
+	}
+	assert.deepEqual(readTopic(dir, "main-1"), before);
+	await update({ repos: ["notes"], removeRepos: [r.sb] });
+	assert.deepEqual(readTopic(dir, "main-1")?.repos, ["notes"]);
+});
+
 test("a promotion proposes a topic, flagged provisional; it never replaces the tower's record", async () => {
 	const r = repos();
 	const a = world.agent({ id: "main-1", name: "evals", pane: "wA:p1", tab: "wA:t1" });

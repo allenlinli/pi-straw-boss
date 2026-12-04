@@ -21,6 +21,16 @@ test("the integrator and both languages document the optional carrier of landed 
 	}
 });
 
+test("the topic guide and tower_topic reference explain origin aliases and absolute entries in both manuals", () => {
+	for (const [file, absolute] of [["how-it-works.md", /absolute path/i], ["how-it-works.zh-TW.md", /絕對路徑/]] as const) {
+		const lines = readFileSync(join(REPO, "docs", file), "utf8").split("\n");
+		for (const marker of ["<state>/topics/<session id>.json", "| `tower_topic` |"]) {
+			const row = lines.find(line => line.includes(marker))!;
+			assert.ok(row.includes("`origin`") && row.includes("`.git`") && absolute.test(row), `${file}: ${marker}`);
+		}
+	}
+});
+
 test("the zh-TW twin matches docs/how-it-works.md line for line, in its headings, and in bold the pages can show", () => {
 	assert.deepEqual(twinProblems(REPO), []);
 });

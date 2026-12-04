@@ -69,7 +69,7 @@ test("no budget: the numbers are written, under is never flagged", async () => {
 	assert.equal(d.ready, 1);
 });
 
-test("quota: told when it is entered, its resume told once, the next pause to the same resume time within 30 minutes held, one to another time told", async () => {
+test("quota: told when it is entered, its resume told once, the next pause to the same resume time within 30 minutes told, one to another time told", async () => {
 	const { w, make } = world();
 	const watch = make(), until = w.clock.now() + 3 * 3600_000;
 	w.cap("s-a", { open: 2, pause: { reason: "quota", at: w.clock.now(), until, detail: "weekly limit" } });
@@ -82,15 +82,15 @@ test("quota: told when it is entered, its resume told once, the next pause to th
 	assert.equal(w.told[1]!.text, 'capacity quota resumed · main "api"');
 	w.cap("s-a", { open: 2, pause: { reason: "quota", at: w.clock.now(), until } });
 	await run(watch, w.clock, 2);
-	assert.equal(w.told.length, 2, "a second pause 5 minutes later, to the same resume time, is held");
+	assert.equal(w.told.length, 3, "a second pause to the same resume time is new after resumed");
 	w.cap("s-a", { open: 2 });
 	await run(watch, w.clock, 1);
 	w.cap("s-a", { open: 2, pause: { reason: "quota", at: w.clock.now(), until: until + 24 * 3600_000 } });
 	await run(watch, w.clock, 2);
-	assert.deepEqual(w.told.map((e) => e.kind), ["quota", "resumed", "quota"], "a new pause to another resume time is told inside the 30 minutes");
+	assert.deepEqual(w.told.map((e) => e.kind), ["quota", "resumed", "quota", "quota"], "a new pause to another resume time is told inside the 30 minutes");
 	w.cap("s-a", { open: 2, pause: { reason: "quota", at: w.clock.now(), until: until + 48 * 3600_000 } });
 	await run(watch, w.clock, 2);
-	assert.deepEqual(w.told.map((e) => e.kind), ["quota", "resumed", "quota", "quota"], "a pause whose resume time moves while it holds is told again");
+	assert.deepEqual(w.told.map((e) => e.kind), ["quota", "resumed", "quota", "quota", "quota"], "a pause whose resume time moves while it holds is told again");
 });
 
 test("stale: never for a main whose Herdr pane is working (boss 2026-11-26 「herdr state 還在 working 的 agent 不必被詢問」); the same main is told once its pane is idle", async () => {

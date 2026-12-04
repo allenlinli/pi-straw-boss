@@ -113,6 +113,7 @@ export function createCapWatch(d: CapDeps) {
 	/** Since when each box this device holds has had room (`held-room`), by `<team>:<device>`; when each teammate device was last among the allies, and when this watch started (R-F001). */
 	const roomSince = new Map<string, number>(), seenAt = new Map<string, number>(), started = d.now();
 	/** Told, or held by the throttle: true. False when nobody took it, so the next look tries again. */
+	const quotaSession = (mark: string) => mark.slice("quota:".length, mark.lastIndexOf("@"));
 	const markOf = (e: CapEvent) => `${e.kind}:${e.key}${e.tag !== undefined ? `@${e.tag}` : ""}`;
 	// A quota with a known resume time is the same notice until that time, even if an ally's board arrives late after restart.
 	const heldUntil = (mark: string, at: number, every: number) => Math.max(at + every, mark.startsWith("quota:") ? Number(mark.slice(mark.lastIndexOf("@") + 1)) || 0 : 0);
@@ -121,7 +122,11 @@ export function createCapWatch(d: CapDeps) {
 		if (sent[mark] !== undefined && now < heldUntil(mark, sent[mark], e.every ?? THROTTLE_MS)) return d.log("capacity-held", { kind: e.kind, key: e.key }), true;
 		const told = await d.tell(e).catch(() => false);
 		if (told || !untold.has(mark)) d.log(told ? "capacity-told" : "capacity-untold", { kind: e.kind, key: e.key });
-		if (told) (sent[mark] = now, untold.delete(mark));
+		if (told) {
+			sent[mark] = now;
+			untold.delete(mark);
+			if (e.kind === "resumed") for (const k of Object.keys(sent)) if (k.startsWith("quota:") && quotaSession(k) === e.key) delete sent[k];
+		}
 		else untold.add(mark);
 		return told;
 	};
@@ -228,7 +233,7 @@ export function createCapWatch(d: CapDeps) {
 			// An ally's main is back when its board still has it and its pause is gone.
 			const allyMains = new Map<string, { a: AllySeen; row: MainRow }>(allies.flatMap((a) => (a.mains ?? []).map((m) => ((row) => [row.session, { a, row }] as const)(allyRow(a, m.id)))));
 			for (const mark of active) {
-				const kind = mark.slice(0, mark.indexOf(":")), session = mark.slice(mark.indexOf(":") + 1).split("@")[0]!, row = rows.get(session), theirs = allyMains.get(session);
+				const kind = mark.slice(0, mark.indexOf(":")), session = quotaSession(mark), row = rows.get(session), theirs = allyMains.get(session);
 				if (kind !== "quota" || flagged.some((e) => e.kind === "quota" && e.key === session)) continue;
 				if (row && last.has(session)) await send(of("resumed", row), now);
 				else if (theirs) await send(allyOf("resumed", theirs.a, theirs.row), now);

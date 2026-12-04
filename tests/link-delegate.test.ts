@@ -59,7 +59,7 @@ const toolEnv = (s: Side, over: Partial<Parameters<typeof memoryTool>[0]> = {}):
 	intercomEvents: () => [{ id: "e1", from: { id: RAISER, name: "mp5166-perf" } }], raiser: async (id: string) => (id === RAISER ? raiserRow : undefined), locale: () => "en" as const,
 	delegate: (c) => s.router.delegateCard(s.ws, { run: "r1", ...c }), ...over,
 });
-const CARD_ARGS = { op: "add", kind: "wait", for: "boss", type: "action", from: RAISER, happened: "The perf box's disk trim job is ready to switch on.", do: "Approve switching on the weekly fstrim on ci-sandbox-01.", command: "mpi ssh ci-sandbox-01 sudo systemctl enable --now fstrim.timer", after: "The tower asks mp5166-perf to apply it." };
+const CARD_ARGS = { op: "add", kind: "wait", for: "boss", type: "action", from: RAISER, happened: "The perf box's disk trim job is ready to switch on.", do: "Approve switching on the weekly fstrim on ci-sandbox-01.", command: "ssh ci-sandbox-01 sudo systemctl enable --now fstrim.timer", after: "The tower asks mp5166-perf to apply it." };
 const cards = (s: Side) => loadMemory(s.slot, s.ws).memory.entries.filter((e) => e.kind === "wait" && e.for === "boss");
 const ledger = (s: Side) => readWaits(s.slot, s.ws).entries;
 
@@ -72,7 +72,7 @@ test("(a) a box boss wait with a live delegate becomes a link wait to the Mac's 
 	const [sent] = b.sends;
 	assert.deepEqual([sent!.device, sent!.wait?.kind, sent!.wait?.state, sent!.inReplyTo], [MAC, "approval", "open", undefined]);
 	assert.match(sent!.text, /Approve switching on the weekly fstrim on ci-sandbox-01\./, "the card's content travels (D11)");
-	assert.match(sent!.text, /command: mpi ssh ci-sandbox-01 sudo systemctl enable --now fstrim\.timer/);
+	assert.match(sent!.text, /command: ssh ci-sandbox-01 sudo systemctl enable --now fstrim\.timer/);
 	await pump(b, BOX, "waydosoft", m);
 	assert.deepEqual(ledger(m).map((w) => [w.dir, w.kind, w.state, w.toldTo?.map((x) => x.name)]), [["in", "approval", "told", ["work-on"]]]);
 	const [wake] = m.posts;

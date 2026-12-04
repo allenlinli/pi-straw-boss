@@ -11,7 +11,7 @@ export interface Preflight { refusal?: string; warnings: string[] }
 type Raw = { id?: unknown; uid?: unknown; status?: unknown; anchor?: unknown; metadata?: { anchor?: unknown }; blockedBy?: unknown };
 
 /** Words that open a command line: an anchor that starts with one is runnable as written. */
-const COMMANDS = /^(?:npm|npx|pnpm|yarn|bun|bunx|node|deno|tsc|vitest|jest|go|cargo|make|just|uv|uvx|pytest|python3?|pip|dotnet|mvn|gradle|git|gh|glab|curl|bash|sh|zsh|rg|grep|ls|test|diff|jq|docker|kubectl|helm|terraform|ansible(?:-playbook)?|herdr|pi|sb|mpi|playwright|agent-browser|swift|xcodebuild|ruby|bundle|rake|php|composer|mix|elixir|ttt)\b/i;
+const COMMANDS = /^(?:npm|npx|pnpm|yarn|bun|bunx|node|deno|tsc|vitest|jest|go|cargo|make|just|uv|uvx|pytest|python3?|pip|dotnet|mvn|gradle|git|gh|glab|curl|bash|sh|zsh|rg|grep|ls|test|diff|jq|docker|kubectl|helm|terraform|ansible(?:-playbook)?|herdr|pi|sb|playwright|agent-browser|swift|xcodebuild|ruby|bundle|rake|php|composer|mix|elixir|ttt)\b/i;
 /** Marks of a concrete check: code or a path, a flag, a file name, a number, an address, a quote, a comparison. */
 const CONCRETE = /[`$/\\=<>≥≤]|(?:^|\s)--?[A-Za-z]|\w\.[A-Za-z]{1,6}\b|\d|https?:|["'“”‘’「」『』]|::|#\w/;
 /** Whole anchors that name no check: what "done" means, said again. */

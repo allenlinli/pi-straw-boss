@@ -123,7 +123,7 @@ export function briefOf(i: BriefInput): { text: string; bookShown: number } {
 	});
 	const mains = ["Mains you supervise:", ...(mainLines.length ? rowsOf(mainLines, CAPS.mains, CAPS.mainRow, 2400) : ["- none: no tab of this workspace has joined"])].join("\n")
 		+ (i.dead?.length ? `\n${["Mains that ended without a close (boss_revive_main revives a dead one):", ...rowsOf(i.dead, 6, 400, 1600)].join("\n")}` : "");
-	// The tools, the tower_done line, the crash flags, and the 20-minute line are never cut. When the rest does not fit, the memory beyond its floor goes first, then the mains, the digest, the note, the logbook, the rest of the memory, and the obligations.
+	// The tools, the tower_done line, the crash flags, and the 20-minute line are never cut. When the rest does not fit, the memory beyond its floor goes first, then the mains, the digest, the note, the topic writes, the logbook, the rest of the memory, and the obligations.
 	const talk = cut([i.conversation ?? "", ...(i.since?.length ? ["Since you last talked with the boss:", ...i.since.slice(0, 3)] : [])].filter(Boolean).join("\n"), CAPS.talk);
 	const parts: Record<string, string> = { talk, book, writes, mains, obligations, memory: i.memory ?? "", digest, note };
 	const size = () => [who, ...Object.values(parts), tools, flags].filter(Boolean).join("\n\n").length;

@@ -3,6 +3,7 @@ import { availableParallelism, devNull, loadavg, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
 import { checkAcceptRef, checkCar, checkEvidence, parseAppAccept, parseSlip } from "../train/accept.ts";
+import { type Fetched, slipNeeds, type VersionSource } from "../train/needscheck.ts";
 import { appsFile, carRepos, enclosingAppsDir, projectAppsDir, readAppIntegration, repoRoot } from "../train/appsconfig.ts";
 import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readTrainboards, type Writer, writeBoard } from "../train/board.ts";
 import { isName, isObject, SHA_RE, validateStep } from "../train/spec.ts";
@@ -28,6 +29,8 @@ export interface TrainIo {
 	user?: string;
 	/** `git merge-base --is-ancestor` in `cwd` (in the app's own repository when the app is a submodule of the project), and whether a file is there: replaced by tests. */
 	isAncestor?: (older: string, newer: string) => boolean;
+	/** The version a needed app's target runs (`needs:`, train/needscheck.ts `fetchVersion`): replaced by tests. */
+	versions?: (source: VersionSource) => Promise<Fetched>;
 	/** Whether git knows a commit, and the tip of a branch on origin, for a slip's head (A5): replaced by tests. */
 	hasCommit?: (sha: string) => boolean;
 	remoteTip?: (branch: string) => { sha: string } | { none: true } | { error: string };
@@ -54,7 +57,7 @@ function readInput(file: string): string {
 export async function runTrain(flags: Record<string, string | true>, io: TrainIo): Promise<number> {
 	switch (flags.sub) {
 		case "gate": return typeof flags.spec === "string" ? runGate(flags.spec, gateDeps(io.env, { out: (line) => io.out(`${line}\n`), ...io.gate })) : usage(io, "train gate needs --spec <file>");
-		case "check": return check(flags, io);
+		case "check": return await check(flags, io);
 		case "status": return status(flags, io);
 		case "notices": return notices(flags, io);
 		case "clear": return clear(flags, io);
@@ -65,7 +68,7 @@ export async function runTrain(flags: Record<string, string | true>, io: TrainIo
 
 // ---- check
 
-function check(flags: Record<string, string | true>, io: TrainIo): number {
+async function check(flags: Record<string, string | true>, io: TrainIo): Promise<number> {
 	const cwd = io.cwd ?? process.cwd();
 	if ((flags.step === undefined) === (flags.accept === undefined)) return usage(io, "train check needs --step <spec.json> or --accept <file> (with --app, --slip, and --app-accept, which only adds to the app's integration.accept in apps.json), one of them");
 	if (flags.step !== undefined && (flags["app-accept"] !== undefined || flags.slip !== undefined || flags.app !== undefined)) return usage(io, "--app, --app-accept and --slip go with --accept");
@@ -143,8 +146,11 @@ function check(flags: Record<string, string | true>, io: TrainIo): number {
 			}
 		}
 	}
-	io.out(`${JSON.stringify({ ok: refusals.length === 0, refusals })}\n`);
-	return refusals.length ? 2 : 0;
+	// A slip's `needs:` (todo #254): a config that cannot answer refuses; a version not yet deployed, or not readable now, holds the car (exit 3), which a later check passes.
+	const needs = flags.slip !== undefined && !refusals.length ? await slipNeeds(readInput(resolve(cwd, String(flags.slip))), projectAppsDir(cwd) ?? enclosingAppsDir(cwd), io.versions) : { refusals: [], held: [] };
+	refusals.push(...needs.refusals);
+	io.out(`${JSON.stringify({ ok: refusals.length === 0 && needs.held.length === 0, refusals, ...(needs.held.length ? { held: needs.held } : {}) })}\n`);
+	return refusals.length ? 2 : needs.held.length ? 3 : 0;
 }
 
 // No prompt may hold the check: git's own and the credential manager's are off, and ssh runs in batch mode unless the caller set its own ssh command (F008).

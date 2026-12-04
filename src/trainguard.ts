@@ -9,6 +9,7 @@ import { startOf } from "./startof.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import { type Acceptance, acceptanceOf, checkAcceptRef, checkCar, checkEvidence, type EvidenceOptions, manifestBlocks, parseSlip, slipBlocks } from "./train/accept.ts";
+import { type Fetched, slipNeeds, type VersionSource } from "./train/needscheck.ts";
 import { checkContract, type Contract, type SkillCommand } from "./train/contract.ts";
 import { loadRefusals, receiptRisk } from './train/risk.ts';
 import { type AppIntegration, carRepos, readAppIntegration } from "./train/appsconfig.ts";
@@ -209,6 +210,8 @@ export interface GuardEnv {
 	cars?: CarSource;
 	/** Whether the `integrating` and `deploying` skills pi loaded declare the merge-train contract the train's prompts assume (train/contract.ts, TB-F008): a train's and the integrator's mutating calls are refused with its reason when they do not. Left out, nothing is checked. */
 	contract?(): Contract;
+	/** The version a needed app's target runs (train/needscheck.ts `fetchVersion`); tests replace it. */
+	versions?(source: VersionSource): Promise<Fetched>;
 }
 /** The sb server's answer about the cars of a project, over its socket. */
 export interface CarSource { read(project: string): Promise<CarView[]> }
@@ -670,6 +673,9 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		try {
 			const entries = ctx.sessionManager.getBranch(), out = manifestWithSlips(input.message, rowsOfSnapshot(snapshotOfBranch(entries)).rows, entries, views, app => budgetOf(ctx,app));
 			if (out && "refusal" in out) return { block: true, reason: out.refusal };
+			// A car whose `needs:` the needed app's auto target does not run yet, or cannot say now, holds the departure (todo #254); it stays received.
+			const needs = out ? await slipNeeds(manifestBlocks(out.message).blocks, appsDir(ctx), env.versions) : { refusals: [], held: [] }, word = [...needs.refusals, ...needs.held];
+			if (word.length) return { block: true, reason: `${word.join("\n")}\nsb: the manifest is not sent: take the car off the train todo, or call again once it is deployed` };
 			if (out) input.message = out.message;
 			return undefined;
 		} catch (error) {

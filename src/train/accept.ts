@@ -1,3 +1,4 @@
+import { needsOf } from "./needs.ts";
 import { declarationRefusal } from './risk.ts';
 import { acceptanceToken, acceptanceWord, isObject, isoTime, isName, kb, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE, spokenText } from "./spec.ts";
 
@@ -22,7 +23,9 @@ const text = (value: unknown, max = 1000): value is string => typeof value === "
  * The keys of a slip (the receive-car playbook's block); any other key refuses the slip. `car:` names the car's app (its `name` in apps.json), never a ticket: the tickets go in `tickets:`, and the first of them is what `train_car`'s
  * `car` names. `app:` is the same field under its plain name (0.77.3); a slip may give either, or both when they agree.
  */
-export const SLIP_KEYS = ["car", "app", "tickets", "branch", "head", "tested-on", "review", "risk", "light", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator"];
+export const SLIP_KEYS = ["car", "app", "tickets", "branch", "head", "tested-on", "review", "risk", "light", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator", "needs"];
+/** The keys a slip may repeat: one `needs:` per needed app (needs.ts). */
+const REPEATED = new Set(["needs"]);
 /** One `key: value` of a slip, in the order written; a segment with no key has `key` empty. Every entry is read for a request, including a repeated key and a keyless line. */
 export interface SlipEntry { key: string; value: string; line: number }
 export interface ParsedSlip { fields: Record<string, string>; tickets: string[]; entries: SlipEntry[]; problems: string[] }
@@ -64,8 +67,9 @@ export function parseSlip(slip: string): ParsedSlip {
 			}
 			const key = m[1]!.toLowerCase(), value = m[2]!.trim();
 			entries.push({ key, value, line: index + 1 });
-			if (!SLIP_KEYS.includes(key)) problems.push(`${at} ${key} is not a slip field (${SLIP_KEYS.join(", ")})`);
-			if (key in fields) problems.push(`${at} ${key} twice`);
+			if (/^needs-./.test(key)) problems.push(`${at} ${key} is not a slip field: write needs: <app>@<semver> (needs: ${key.slice(6)}@${value || "<semver>"})`);
+			else if (!SLIP_KEYS.includes(key)) problems.push(`${at} ${key} is not a slip field (${SLIP_KEYS.join(", ")})`);
+			if (key in fields && !REPEATED.has(key)) problems.push(`${at} ${key} twice`);
 			else fields[key] = value;
 		}
 	});
@@ -81,6 +85,7 @@ export function parseSlip(slip: string): ParsedSlip {
 		if (refusal) problems.push(refusal);
 	}
 	const tickets = (fields.tickets ?? "").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
+	problems.push(...needsOf(entries, fields.car).problems);
 	return { fields, tickets, entries, problems };
 }
 
@@ -168,7 +173,7 @@ export function asksTrain(value: string): { word: string; phrase: string } | und
 const matched = (where: string, a: { word: string; phrase: string }) => `${where}, matched ${JSON.stringify(a.word)} with ${JSON.stringify(a.phrase)}`;
 
 /** Slip keys whose value is read by its own rule and not as free text: the commit and id fields, `departs` and `accept` (parsed to a closed grammar and a `.json` name), and `uat` (always refused). */
-const NOT_SCANNED = new Set(["head", "tested-on", "coordinator", "departs", "accept", "uat"]);
+const NOT_SCANNED = new Set(["head", "tested-on", "coordinator", "departs", "accept", "uat", "needs"]);
 const base = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const namesCheckpoints = (path: string) => base(path).toLowerCase().split(/[^a-z0-9]+/).some((token) => /^(checkpoints?|conditions?)$/.test(token));
 

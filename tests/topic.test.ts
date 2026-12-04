@@ -235,6 +235,17 @@ test("a tower may record a first list without explicitly removing a cwd that was
 	assert.deepEqual(readTopic(topicsDir(world.stateDir), "main-1")?.repos, ["notes"]);
 });
 
+test("tower_topic refuses ambiguous relative paths and suggests the last segment as a repo name", async () => {
+	const r = repos(), a = await mainIn(r.wt);
+	await a.run();
+	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+	await tower.start();
+	await assert.rejects(tower.tool("tower_topic", { main: "main-1", repos: [r.sb, "apps/editor"], why: "edit the guide" }), /write the repo name, e.g. editor.*absolute path/i);
+	// A legacy entry means the app inside its repository, never a grant on a different repository named for its last segment.
+	assert.equal(entryName("ttt/apps/fe2"), "ttt/apps/fe2");
+	assert.ok(covers("ttt/apps/fe2", join(r.ttt, "apps/fe2")) && !covers("apps/ttt", r.ttt));
+});
+
 for (const defect of ["annotation", "implicit removal"]) test(`tower_topic refuses ${defect} without changing the stored revision`, async () => {
 	const r = repos(), a = await mainIn(r.wt);
 	await a.run();

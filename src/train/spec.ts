@@ -2,7 +2,8 @@
 // check says how it passes. Pure: nothing here reads a file, a clock, or a process, and every refusal is a string in the words the guard hands the model, so the guard (task 4), the CLI (`train check`, task 2)
 // and the page read one validator. A train runs no acceptance (D11, D13): it is refused here, in the kind, the name, and the check type, with `acceptanceWord`.
 
-export const KINDS = ["assemble", "review", "full-check", "merge", "ci", "deploy", "deploy-verify", "rollback", "land"] as const;
+/** `hold`: the train waits on purpose (a release cut, a window); while a hold step is in progress and no other step is, the train is held and takes no `maxTrains` place (board.ts `heldOf`). */
+export const KINDS = ["assemble", "review", "full-check", "merge", "ci", "deploy", "deploy-verify", "rollback", "land", "hold"] as const;
 export type Kind = (typeof KINDS)[number];
 export const CHECK_TYPES = ["run", "git", "report", "notice"] as const;
 export type CheckType = (typeof CHECK_TYPES)[number];

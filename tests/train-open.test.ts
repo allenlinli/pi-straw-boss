@@ -233,6 +233,19 @@ test("a live trainboard counts toward maxTrains when its pane is gone; an ended 
 	assert.equal(trains().length, 1);
 });
 
+test("a held train (its hold step in progress, nothing else) counts toward no maxTrains place, by its pane or its board; one that works beside its hold still counts (todo #255)", async () => {
+	world.autoMains();
+	const { tower } = await net();
+	for (const code of [M, N, O]) await tower.tool("boss_open_main", { role: "train", request: manifest(code), sender: "sender-1" });
+	const hold = { id: 2, kind: "hold", name: "wait for the release cut", status: "in_progress", round: 1 } as const;
+	writtenBoard(M, { steps: [{ id: 1, kind: "merge", name: "merge", status: "completed", round: 1, outcome: "passed" }, { ...hold, id: 2 }, { id: 3, kind: "deploy", name: "deploy", status: "in_progress", round: 1 }] });
+	await assert.rejects(tower.tool("boss_open_main", { role: "train", request: manifest(P), sender: "sender-1" }), /Project acme already has 3 live trains \(maxTrains is 3\)/);
+	writtenBoard(M, { steps: [{ id: 1, kind: "merge", name: "merge", status: "completed", round: 1, outcome: "passed" }, hold, { id: 3, kind: "deploy", name: "deploy", status: "pending", round: 1 }] });
+	await tower.tool("boss_open_main", { role: "train", request: manifest(P), sender: "sender-1" });
+	assert.equal(trains().length, 4, "the held train's pane stays, and a fourth opened");
+	await assert.rejects(tower.tool("boss_open_main", { role: "train", request: manifest("2026-11-06-q"), sender: "sender-1" }), /Project acme already has 3 live trains \(maxTrains is 3; 1 held train counts for none\)/);
+});
+
 test("a project's trainboard folder that cannot be listed opens no train: its live trains cannot be counted (RR-F004)", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
 	world.autoMains();
 	const { tower } = await net();

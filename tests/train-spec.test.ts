@@ -13,7 +13,7 @@ const expectRefused = (value: unknown, pattern: RegExp, opts?: Parameters<typeof
 const check = (extra: Json, base: Json = runCheck()) => sb({}, { check: { ...base, ...extra } });
 
 test("the kinds are the nine of §6.2 and no others; the check types are run, git, report, notice", () => {
-	assert.deepEqual([...KINDS], ["assemble", "review", "full-check", "merge", "ci", "deploy", "deploy-verify", "rollback", "land"]);
+	assert.deepEqual([...KINDS], ["assemble", "review", "full-check", "merge", "ci", "deploy", "deploy-verify", "rollback", "land", "hold"]);
 	assert.deepEqual([...CHECK_TYPES], ["run", "git", "report", "notice"]);
 });
 
@@ -36,7 +36,7 @@ test("a kind decides nothing: one check passes the same under every kind, and a 
 });
 
 test("kinds that are not a step's are refused with the list; an answer, e2e and uat are no train's", () => {
-	expectRefused(sb({ kind: "answer" }), /^sb: kind "answer" is not a step kind \(assemble, review, full-check, merge, ci, deploy, deploy-verify, rollback, land\)/);
+	expectRefused(sb({ kind: "answer" }), /^sb: kind "answer" is not a step kind \(assemble, review, full-check, merge, ci, deploy, deploy-verify, rollback, land, hold\)/);
 	expectRefused(sb({ kind: "" }), /kind "" is not a step kind/);
 	expectRefused(sb({ kind: undefined }), /metadata\.sb\.kind/);
 	expectRefused(sb({ kind: "e2e" }), /^sb: the train runs no acceptance: .*e2e/);
@@ -240,7 +240,7 @@ test("a todo call is checked for what it leaves in the list: a todo without a st
 	const call = (input: unknown) => checkTodoCall(input, list, here);
 	assert.deepEqual(call({ action: "create", subject: "s", metadata: { sb: sb() } }), []);
 	assert.deepEqual(call({ action: "list" }), []);
-	assert.match(call({ action: "create", subject: "s" })[0]!, /^sb: every todo of a train is a step: add metadata\.sb \(kinds: assemble, review, full-check, merge, ci, deploy, deploy-verify, rollback, land\)/);
+	assert.match(call({ action: "create", subject: "s" })[0]!, /^sb: every todo of a train is a step: add metadata\.sb \(kinds: assemble, review, full-check, merge, ci, deploy, deploy-verify, rollback, land, hold\)/);
 	assert.match(call({ action: "create", subject: "s", metadata: { other: 1 } })[0]!, /every todo of a train is a step/);
 	assert.match(call({ action: "update", id: 1, metadata: { sb: null } })[0]!, /every todo of a train is a step/);
 	assert.match(call({ action: "create", subject: "s", metadata: { sb: sb({ kind: "e2e" }) } })[0]!, /^sb: the train runs no acceptance/);

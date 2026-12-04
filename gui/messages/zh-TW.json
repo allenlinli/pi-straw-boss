@@ -1167,6 +1167,7 @@
 	"yard_kind_deploy_verify": "部署驗證",
 	"yard_kind_rollback": "回滾",
 	"yard_kind_land": "落地",
+	"yard_kind_hold": "暫停",
 	"yard_s_pending": "未開始",
 	"yard_s_running": "進行中",
 	"yard_s_waiting": "等待中",

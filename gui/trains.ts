@@ -40,7 +40,7 @@ const short = (code: string) => { try { return shortCode(code); } catch { return
 const list = (items: string[]) => items.join(m.yard_sep_list());
 const KIND: Record<YardStep["kind"], () => string> = {
 	assemble: m.yard_kind_assemble, review: m.yard_kind_review, "full-check": m.yard_kind_full_check, merge: m.yard_kind_merge, ci: m.yard_kind_ci, deploy: m.yard_kind_deploy,
-	"deploy-verify": m.yard_kind_deploy_verify, rollback: m.yard_kind_rollback, land: m.yard_kind_land,
+	"deploy-verify": m.yard_kind_deploy_verify, rollback: m.yard_kind_rollback, land: m.yard_kind_land, hold: m.yard_kind_hold,
 };
 const STATE: Record<StepState, () => string> = { pending: m.yard_s_pending, running: m.yard_s_running, waiting: m.yard_s_waiting, passed: m.yard_s_passed, failed: m.yard_s_failed, void: m.yard_s_superseded };
 const CAR: Record<CarState, () => string> = { received: m.yard_car_received, returned: m.yard_car_returned, dropped: m.yard_car_dropped, landed: m.yard_car_landed };

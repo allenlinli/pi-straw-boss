@@ -28,7 +28,7 @@ const check = (r: Rig, over: Json = {}) => ({ type: "git", cwd: r.cwd, contains:
 
 test("a train's todo with no metadata.sb is refused with §7.1's word; a batch create names the item that has none; a read passes", async () => {
 	const r = rig();
-	await refused(r.todo({ action: "create", subject: "write the report" }), "sb: every todo of a train is a step: add metadata.sb (kinds: assemble, review, full-check, merge, ci, deploy, deploy-verify, rollback, land)");
+	await refused(r.todo({ action: "create", subject: "write the report" }), "sb: every todo of a train is a step: add metadata.sb (kinds: assemble, review, full-check, merge, ci, deploy, deploy-verify, rollback, land, hold)");
 	await refused(r.todo({ action: "create", subject: "x", metadata: { note: "no sb" } }), /every todo of a train is a step/);
 	const batch = await r.todo({ action: "create", tasks: [{ subject: "ok", metadata: { sb: run(r) } }, { subject: "no sb" }] });
 	assert.match(asRefusal(batch), /^sb: tasks\[1\]: every todo of a train is a step/);
@@ -61,7 +61,7 @@ test("a todo of kind `uat` or `e2e`, or a `run` named `accept`, is blocked with 
 
 test("an unknown kind, a check type a train does not run, and a malformed common field are refused in §7.1's words", async () => {
 	const r = rig();
-	await refused(r.create(run(r, { kind: "answer" })), /^sb: kind "answer" is not a step kind \(assemble, review, full-check, merge, ci, deploy, deploy-verify, rollback, land\)$/);
+	await refused(r.create(run(r, { kind: "answer" })), /^sb: kind "answer" is not a step kind \(assemble, review, full-check, merge, ci, deploy, deploy-verify, rollback, land, hold\)$/);
 	await refused(r.create(sb({}, { check: { type: "page", url: "x" } })), /^sb: check type "page" is not one a train runs \(run, git, report, notice\)$/);
 	await refused(r.create(sb({}, { check: { type: "git", cwd: "/w" } })), "sb: a git check needs contains");
 	await refused(r.create(sb({ v: 2 }, { check: runCheck() })), "sb: metadata.sb.v must be 1");

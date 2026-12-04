@@ -2,7 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { alive } from "./remote.ts";
-import { boardState, readTrainboards, trainboardDir } from "./train/board.ts";
+import { readTrainboards, trainboardDir } from "./train/board.ts";
+import { placeTrains } from "./train/held.ts";
 import { createTab, report, panes, startPi, type HerdrRun, type Pane, type Session, type Sleep, workspaces } from "./herdr.ts";
 import { ForwardAsBefore, INTEGRATOR, integMark, integratorHandoff, integratorOf, keptIntegrators, ledgerProjects, liveIntegrator, MAX_OPENED_INTEGRATORS } from "./integrator.ts";
 import { type CoordinatorDuty, isCoordinatorDuty, type MainKind } from "./duty.ts";
@@ -268,8 +269,8 @@ export function opener(env: OpenerEnv) {
 			// A folder that cannot be listed hides live trains: the count would be a guess, so nothing opens (RR-F004).
 			if (read.unlisted.length) throw new OpenLimitError(`The live trains of project ${train.project} cannot be counted: ${read.unlisted.join("; ")}`);
 			const boards = read.trains;
-			for (const b of boards) if (b.ok && boardState(b.board, { now: Date.now(), alive: alive(b.board.writer.pid), ...(b.end ? { end: b.end } : {}) }) === "live") codes.add(b.code);
-			if (codes.size >= max) throw new OpenLimitError(`Project ${train.project} already has ${codes.size} live train${codes.size === 1 ? "" : "s"} (maxTrains is ${max}); try again when one has finished.`);
+			const held = placeTrains(boards, codes, Date.now(), (b) => alive(b.writer.pid)); // a held train takes no place (todo #255)
+			if (codes.size >= max) throw new OpenLimitError(`Project ${train.project} already has ${codes.size} live train${codes.size === 1 ? "" : "s"} (maxTrains is ${max}${held.size ? `; ${held.size} held train${held.size === 1 ? "" : "s"} count${held.size === 1 ? "s" : ""} for none` : ""}); try again when one has finished.`);
 		}
 		if (integ && found) {
 			// A project that already runs integrators under names of their own (0.73: the boss's, one per app, such as integ FE2 and integ v3) keeps them: the door opens none beside them, counts none of them, and picks none, so the tower

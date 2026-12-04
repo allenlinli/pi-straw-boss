@@ -1366,6 +1366,7 @@
 	"yard_kind_deploy_verify": "Deploy verify",
 	"yard_kind_rollback": "Rollback",
 	"yard_kind_land": "Land",
+	"yard_kind_hold": "Hold",
 	"yard_s_pending": "not started",
 	"yard_s_running": "running",
 	"yard_s_waiting": "waiting",

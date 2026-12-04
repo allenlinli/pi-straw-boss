@@ -174,12 +174,24 @@ test("landed, for a submodule app whose checkout named no remote the server fetc
 	assert.deepEqual([x.asked("ls-remote"), x.asked("fetch")], [[], []]);
 });
 
+test("received refuses an already-landed submodule head with no checkout or prior car record", async () => {
+	const x = world(), { w } = x;
+	git(w.checkout, "submodule", "deinit", "-q", "-f", "apps/web");
+	git(w.checkout, "config", "--file", ".gitmodules", "submodule.apps/web.url", "../web.git");
+	git(w.checkout, "remote", "add", "alternate", "https://git.example.test/other/sandbox.git");
+	git(w.checkout, "config", `branch.${git(w.checkout, "branch", "--show-current")}.remote`, "alternate");
+	await assert.rejects(x.receive("T-41", x.onBase), (e: Error) => e.message === landedWord("T-41", x.onBase, `is on develop of ${onWeb} already`));
+	assert.deepEqual(x.asked("fetch"), [WEB_URL]);
+	assert.deepEqual(states(w), []);
+});
+
 test("landed uses the matching .gitmodules URL recorded at open when the app has no checkout", async () => {
 	const x = world(), { w } = x, file = join(w.checkout, ".gitmodules");
 	git(w.checkout, "submodule", "deinit", "-q", "-f", "apps/web");
 	rmSync(join(w.checkout, ".git", "modules"), { recursive: true });
 	writeFileSync(file, `[submodule "web"]\n path = apps/other\n url = ${PUBLIC_URL}\n[submodule "sandbox.api"]\n path = "apps/web"\n url = ${WEB_URL}\n`);
 	const { landed } = await ridden(x);
+	x.calls.length = 0; // Count only the fetch for landed, not the receipt's check.
 	writeFileSync(file, ""); // Landing uses the snapshot, not this file or the project's remote.
 	const reply = await landed(x.onBase);
 	assert.equal(reply?.ok, true, String(reply?.error));

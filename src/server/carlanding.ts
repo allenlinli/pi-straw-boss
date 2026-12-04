@@ -49,6 +49,11 @@ const remoteWord = (own: string | undefined) => (own === undefined ? "the projec
 /** Failed `landed` checks of one car on one train that close it (RR2-F001), within this window; the failures older than it are forgotten. */
 const FAIL_LIMIT = 3, FAIL_WINDOW_MS = 10 * 60_000;
 
+interface AppRemoteCache {
+	modules?: Awaited<ReturnType<typeof submoduleUrls>>;
+	project?: Promise<string | undefined>;
+}
+
 export class CarLanding {
 	private readonly d: BookDeps;
 	private readonly trains = new Map<string, TrainRecord>();
@@ -73,10 +78,18 @@ export class CarLanding {
 		if (!checkout || !isAbsolute(checkout)) return undefined;
 		try { return safeUrl((await this.d.git(checkout, ["config", "--get", "remote.origin.url"])).trim()); } catch { return undefined; }
 	}
-	/** The first remote `remoteOf` reads in the folders of an app's own repository (`appRepos`: the checkout's, then the main checkout's). */
-	private async ownRemote(repos: readonly string[]): Promise<string | undefined> {
+	/** Undefined: the app shares the project's repository. Null: the app has its own repository but no safe remote. Only apps at the same open share a cache. */
+	private async appRemote(checkout: string, name: string, cache: AppRemoteCache = {}): Promise<string | null | undefined> {
+		const repos = appRepos(checkout, name);
+		if (!repos.length && !(await this.gitlink(checkout, name))) return undefined;
 		for (const repo of repos) { const url = await this.remoteOf(repo); if (url) return url; }
-		return undefined;
+		const { root, paths: [path] } = appLinkPaths(checkout, name);
+		cache.modules ??= await submoduleUrls(root, this.d.git);
+		const named = path && cache.modules.get(path);
+		if (!named) return null;
+		if (!named.startsWith("./") && !named.startsWith("../")) return safeUrl(named) ?? null;
+		cache.project ??= this.remoteOf(root);
+		return safeUrl(relativeSubmoduleUrl(await cache.project, named) ?? "") ?? null;
 	}
 	/**
 	 * Whether the project's own git says `app` is a submodule though no checkout of it is found (R0802-F002: `git submodule deinit`, a clone without `--recurse-submodules`): the app's `dir`, or a folder above it below the root, is a gitlink in the index of `checkout` (mode 160000) or a
@@ -103,22 +116,11 @@ export class CarLanding {
 	async appRemotesOf(checkout: string | undefined): Promise<Record<string, string | null>> {
 		if (!checkout || !isAbsolute(checkout)) return {};
 		const apps = readApps(checkout), out: [string, string | null][] = [];
-		let modules: Awaited<ReturnType<typeof submoduleUrls>> | undefined, project: Promise<string | undefined> | undefined;
+		const cache: AppRemoteCache = {};
 		// One git at a time: a project of many submodule apps starts no burst of processes at an open.
 		for (const name of new Set(apps.ok ? apps.apps.flatMap((a) => (typeof a.name === "string" ? [a.name] : [])) : [])) {
-			const repos = appRepos(checkout, name);
-			if (!repos.length && !(await this.gitlink(checkout, name))) continue;
-			let url = await this.ownRemote(repos);
-			if (!url) {
-				const { root, paths: [path] } = appLinkPaths(checkout, name);
-				modules ??= await submoduleUrls(root, this.d.git);
-				const named = path && modules.get(path);
-				if (named?.startsWith("./") || named?.startsWith("../")) {
-					project ??= this.remoteOf(root);
-					url = safeUrl(relativeSubmoduleUrl(await project, named) ?? "");
-				} else if (named) url = safeUrl(named);
-			}
-			out.push([name, url ?? null]);
+			const url = await this.appRemote(checkout, name, cache);
+			if (url !== undefined) out.push([name, url]);
 		}
 		return Object.fromEntries(out);
 	}
@@ -253,9 +255,9 @@ export class CarLanding {
 	}
 	/**
 	 * A car lands once (#15): `received` is refused for a head that git, run here, finds on the base's branch of the project's remote already. Nothing the book remembers is asked, so it holds after a restart, when the book no longer knows that the car landed, and
-	 * for a head somebody pushed to the base by hand. The remote and the base are read now: the remote of the checkout of the integrator's workspace (where an open reads it), or of the app's own checkout inside it when the app is a repository of its own (a submodule of the
+	 * for a head somebody pushed to the base by hand. The remote and the base are read now: the remote of the checkout of the integrator's workspace (where an open reads it), or the remote read by `appRemote` when the app is a repository of its own (a submodule of the
 	 * project: its commits are on its own remote, and on the project's remote this check found none of them, so it let a landed car in; R0801-F004, 0.80.2), and the app's `integration.base` in that checkout's apps.json. The fetch is the one of
-	 * `landed`, into a mirror of its own. When the checkout's remote cannot be read nothing is checked (`cars-received-unchecked` is logged, and the integrator's tool says so): an open can still read a submodule's URL from `.gitmodules` for `landed`. When the remote is read but the app names no usable `integration.base`, `received` is refused (car-forward-F003; the boss's rule that a car is never landed twice wins), and so it is when git fails for any reason but reaching the remote. When
+	 * `landed`, into a mirror of its own. When the checkout's remote cannot be read nothing is checked (`cars-received-unchecked` is logged, and the integrator's tool says so). When the remote is read but the app names no usable `integration.base`, `received` is refused (car-forward-F003; the boss's rule that a car is never landed twice wins), and so it is when git fails for any reason but reaching the remote. When
 	 * `ls-remote` or the fetch fails because the remote cannot be reached or authenticated (the server's git has no credential helper, RR3-F002; repository not found counts), the car is received unchecked with that class as the reason (0.77.2). A head that is not in the base's history is the usual car. A car merged by squash or rebase has no head on the base and is not found here.
 	 */
 	async unlanded(project: string, app: string, head: string, label: string, look: Look): Promise<{ unchecked?: string }> {
@@ -296,16 +298,16 @@ export class CarLanding {
 	}
 	/**
 	 * Where a car of `app` lands, read now and from nothing the book holds: the remote of the checkout of the session's workspace (its own folder when the workspace has none) and the app's `integration.base` in that checkout's apps.json. `own` says the app is a repository of its
-	 * own there (`appRepos`, or a submodule with no checkout: `gitlink`): the remote is then that of the app's checkout, and never the project's. `unread` when the remote cannot be read, `refused` (why) when the remote is read and the base is not there or not usable.
+	 * own there (`appRepos`, or a submodule with no checkout: `gitlink`): the remote is then read by `appRemote`, never replaced by the project's. `unread` when the remote cannot be read, `refused` (why) when the remote is read and the base is not there or not usable.
 	 */
 	private async baseOf(look: Look, app: string): Promise<{ own: boolean } & ({ url: string; base: string } | { unread: true } | { refused: string })> {
 		let checkout: string | undefined;
 		try { checkout = await this.d.checkoutOf?.(look); } catch { checkout = undefined; }
 		checkout ??= look.cwd;
-		// A submodule with no checkout is still a repository of its own, with no remote to read (R0802-F002).
-		const repos = checkout && isAbsolute(checkout) ? appRepos(checkout, app) : [], own = repos.length > 0 || (!!checkout && isAbsolute(checkout) && (await this.gitlink(checkout, app)));
-		const url = own ? await this.ownRemote(repos) : await this.remoteOf(checkout);
-		if (!checkout || !url) return { own, unread: true };
+		if (!checkout || !isAbsolute(checkout)) return { own: false, unread: true };
+		const appUrl = await this.appRemote(checkout, app), own = appUrl !== undefined;
+		const url = own ? appUrl : await this.remoteOf(checkout);
+		if (!url) return { own, unread: true };
 		const apps = readApps(checkout), entry = apps.ok ? apps.apps.find((a) => a.name === app) : undefined;
 		if (!apps.ok) return { own, refused: "the apps.json of the integrator's workspace checkout cannot be read" };
 		if (!entry) return { own, refused: `the apps.json of the integrator's workspace checkout names no app ${app}` };

@@ -1,10 +1,11 @@
 import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { checkText, clean, safeSession } from "./board.ts";
+import { locateRepo, namedRepo } from "./procs/repo-location.ts";
 import { lex } from "./procs/guard.ts";
-import { checkoutOf, type Disk, physical, realDisk, repositoryOf, under } from "./procs/worktree.ts";
+import { type Disk, physical, realDisk, under } from "./procs/worktree.ts";
 
 // A main's topic (docs/specs/2026-11-30-topic-mains.md): a short name, a one-line scope, and the repositories or app folders it owns. The tower records it (`by: "tower"`); a promotion proposes one, and sb derives
 // one once for a main that has none. One file per main in `<state>/topics/`. Pure work on the disk: no pi imports, so the server reads the same files.
@@ -49,27 +50,26 @@ export function checkRepos(raw: unknown): string[] {
 
 /** Where a path is as a repository: the checkout it is in, the repository that checkout belongs to (a linked worktree's main checkout), and the path inside it. None outside every git checkout. */
 export interface RepoAt { root: string; repo: string; rel: string }
+const targetAt = (path: string, disk: Disk) => locateRepo(expand(path), disk);
 export function repoAt(path: string, disk: Disk = realDisk): RepoAt | undefined {
-	const p = physical(expand(path)), c = checkoutOf(p, disk);
-	if (c.kind === "none") return undefined;
-	return { root: c.root, repo: repositoryOf(c, disk), rel: relative(c.root, p) };
+	return targetAt(path, disk)?.at;
 }
 const insideRel = (rel: string, base: string) => base === "" || rel === base || rel.startsWith(`${base}/`);
 
 /** Whether a topic entry covers `path`: the same repository and inside the entry's folder; a name, a repository of that folder name (and its app folder); a folder in no checkout, a path below it. */
-function coversTarget(entry: string, path: string, disk: Disk, target: RepoAt | undefined): boolean {
+function coversTarget(entry: string, path: string, disk: Disk, location: ReturnType<typeof targetAt>): boolean {
+	const target = location?.at;
 	if (isAbsolute(entry)) {
 		const e = repoAt(entry, disk);
 		if (!e) return under(physical(path), physical(entry));
 		return target !== undefined && target.repo === e.repo && insideRel(target.rel, e.rel);
 	}
-	if (!target) return false;
 	const [name, ...sub] = entry.split("/");
-	return basename(target.repo).toLowerCase() === name!.toLowerCase() && insideRel(target.rel, sub.join("/"));
+	return !!location && insideRel(location.at.rel, sub.join("/")) && namedRepo(location, name!, disk);
 }
-export const covers = (entry: string, path: string, disk: Disk = realDisk) => coversTarget(entry, path, disk, repoAt(path, disk));
+export const covers = (entry: string, path: string, disk: Disk = realDisk) => coversTarget(entry, path, disk, targetAt(path, disk));
 export const topicCovers = (topic: Pick<Topic, "repos">, path: string, disk: Disk = realDisk) => {
-	const target = repoAt(path, disk);
+	const target = targetAt(path, disk);
 	return topic.repos.some((e) => coversTarget(e, path, disk, target));
 };
 /** How an entry reads on the board and in a refusal: a path as its repository's folder name and app folder, a name as given. */

@@ -37,6 +37,29 @@ test("a linked worktree is the repository it belongs to: an entry of the main ch
 	assert.ok(routeCovered({ repos: [join(r.ttt, "apps", "fe2")] }, "ttt/apps/fe2") && !routeCovered({ repos: ["ttt/apps/fe2"] }, "ttt/apps/web"), "the same app, and not another");
 });
 
+test("origin name covers a differently named clone and its linked worktree without changing repository identity", (t) => {
+	const { root, common, linked } = linkedModuleFixture(t, "");
+	const clone = join(root, "project"), file = join(common, "config");
+	let reads = 0;
+	const disk = { ...realDisk, read(p: string) { if (p.endsWith("/config")) reads++; return realDisk.read(p); } };
+	for (const url of ["git@git.example:group/Ai-Eval.git", "https://git.example/nested/AI-EVAL.git", "ssh://git@git.example:22/ai-eval"]) {
+		writeFileSync(file, `[remote "origin"]\n URL = "${url}" ; note\n`);
+		const before = reads;
+		for (const path of [clone, linked]) {
+			assert.ok(covers("ai-eval/app", join(path, "app/src"), disk), url);
+			assert.ok(!covers("ai-eval/app", path, disk));
+			assert.ok(covers("project", path, disk) && covers(clone, path, disk));
+			assert.equal(repoAt(path)!.repo, repoAt(clone)!.root);
+			assert.equal(entryName(path), "project");
+		}
+		assert.equal(reads - before, 1);
+	}
+	for (const config of ['[remote "upstream"]\nurl = git@host:ai-eval.git', '[remote "origin"]\nurl = garbage/ai-eval.git', '[remote "origin"]\nurl = "https://host/ai-eval.git', '']) {
+		writeFileSync(file, config);
+		assert.ok(!covers("ai-eval", linked, disk) && covers("project", linked, disk));
+	}
+});
+
 for (const configured of [false, true]) test(`submodule worktrees use the submodule checkout (core.worktree: ${configured})`, (t) => {
 	const temp = mkdtempSync(join(tmpdir(), "sb-submodule-"));
 	t.after(() => rmSync(temp, { recursive: true, force: true }));

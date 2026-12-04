@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { localConfig } from "./gitconfig.ts";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
@@ -68,37 +68,28 @@ export function checkoutOf(cwd: string, disk: Disk = realDisk, real: (path: stri
 	}
 }
 
-const configs = new WeakMap<Disk, Map<string, { stamp: string; path?: string }>>();
-function configuredCheckout(common: string, disk: Disk): string | undefined {
-	const file = join(common, "config"), stamp = disk.stamp?.(file);
-	let cache = configs.get(disk);
-	const hit = cache?.get(common);
-	if (hit && stamp === hit.stamp) return hit.path;
-	const config = disk.read(file);
-	let path: string | undefined;
-	if (config) {
-		// Git handles quoting, comments and case. Ignore includes and unrelated configuration.
-		const value = spawnSync("git", ["config", "--no-includes", "--file", "-", "--null", "--get", "core.worktree"], { input: config, encoding: "utf8" });
-		if (value.status === 0 && value.stdout.length > 1) path = resolve(common, value.stdout.slice(0, -1));
-	}
-	if (stamp !== undefined) {
-		if (!cache) configs.set(disk, cache = new Map());
-		cache.set(common, { stamp, ...(path ? { path } : {}) });
-	} else cache?.delete(common);
-	return path;
+type Located = Exclude<Checkout, { kind: "none" }>;
+const linkedCommon = (c: Extract<Located, { kind: "linked" }>) => resolve(c.root, c.gitdir, "..", "..");
+
+export function commonDir(c: Located, disk: Disk): string | undefined {
+	if (c.kind === "linked") return physical(linkedCommon(c));
+	const git = join(c.root, ".git");
+	if (c.kind === "main") return git;
+	const ptr = /^gitdir:\s*(.+?)\s*$/m.exec(disk.read(git) ?? "")?.[1];
+	return ptr ? physical(resolve(c.root, ptr)) : undefined;
 }
 
 /** Resolve the repository checkout without changing the linked checkout's own root or kind. */
 export function repositoryOf(checkout: Exclude<Checkout, { kind: "none" }>, disk: Disk): string {
 	if (checkout.kind !== "linked") return checkout.root;
-	const common = resolve(checkout.root, checkout.gitdir, "..", "..");
+	const common = linkedCommon(checkout);
 	for (let dir = common; dirname(dir) !== dir; dir = dirname(dir)) {
 		if (basename(dir) !== "modules") continue;
 		const admin = dirname(dir), worktrees = dirname(admin);
 		const main = basename(admin) === ".git";
 		if (!main && !(basename(worktrees) === "worktrees" && basename(dirname(worktrees)) === ".git")) continue;
-		const configured = configuredCheckout(common, disk);
-		if (configured) return physical(configured);
+		const configured = localConfig(physical(common), disk).worktree;
+		if (configured) return physical(resolve(common, configured));
 		const back = main ? undefined : disk.read(join(admin, "gitdir"))?.trim();
 		if (!main && !back) break;
 		const parent = back ? dirname(resolve(admin, back)) : dirname(admin);

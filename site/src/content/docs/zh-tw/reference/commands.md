@@ -202,4 +202,4 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 
 見 [sb server](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/)，以及從一般 shell 讀網的 [從 shell](/pi-straw-boss/docs/zh-tw/reference/how-it-works/from-a-shell/)。
 
-`train check --accept <file|none> --slip <file>`：在 `review:` 後另起一行寫 `risk:`：`light|medium|heavy @ <sha40> | scope: <變更與受影響的使用者> | signals: <依據一>; <依據二>`。範圍最多 160 字；列一至六項依據，每項最多 80 字。工作者在最終提交申報；專案若有評級指令，先執行再申報。協調者將原文抄入交接與車廂單。審查後只要有新提交，就要在新的提交補申報。
+`train check --accept <file|none> --slip <file>`：在 `review:` 後另起一行寫 `risk:`：`light|medium|heavy @ <sha40> | scope: <變更與受影響的使用者> | signals: <依據一>; <依據二>`。範圍最多 160 字；列一至六項依據，每項最多 80 字。工作者在最終提交申報；專案若有評級指令，先執行再申報。協調者將原文抄入交接與車廂單。審查後只要有新提交，就要在新的提交補申報。車廂單的 `needs: <app>@<semver>`（每個 app 一行）會對照被需要的 app 的 auto 目標回報的版本（它在 `integration.targets` 裡那一項的 `version`）：結束碼 0 表示通過，2 表示拒絕（被需要的 app 沒有任何版本來源），3 表示暫緩（`held`：版本較低，或此刻讀不到）；車廂維持已收下，等之後的檢查通過才出發。

@@ -86,9 +86,26 @@ export async function fetchVersion(s: VersionSource): Promise<Fetched> {
 				text = answer.stdout;
 			} catch { return { error: "version command failed or exceeded its limits" }; }
 		} else {
-			const answer = await fetch(s.url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout), redirect: "follow" });
-			if (!answer.ok) return { error: `HTTP ${answer.status}` };
-			text = (await answer.text()).slice(0, BYTE_LIMIT);
+			const answer = await fetch(s.url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout), redirect: "error" });
+			if (!answer.ok || Number(answer.headers.get("content-length")) > BYTE_LIMIT) {
+				await answer.body?.cancel();
+				return { error: answer.ok ? "version response exceeds 1 MB" : `HTTP ${answer.status}` };
+			}
+			const reader = answer.body?.getReader();
+			if (!reader) return { error: "empty version response" };
+			const decoder = new TextDecoder();
+			let size = 0;
+			text = "";
+			try {
+				for (;;) {
+					const chunk = await reader.read();
+					if (chunk.done) break;
+					size += chunk.value.byteLength;
+					if (size > BYTE_LIMIT) { await reader.cancel(); return { error: "version response exceeds 1 MB" }; }
+					text += decoder.decode(chunk.value, { stream: true });
+				}
+				text += decoder.decode();
+			} finally { reader.releaseLock(); }
 		}
 		const version = versionAt(JSON.parse(text), s.path);
 		return version === undefined ? { error: `no version at ${s.path}` } : { version };

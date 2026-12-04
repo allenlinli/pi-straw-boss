@@ -31,6 +31,17 @@ test("command version source runs in checkout with env, once per check", async (
 	}
 });
 
+test("URL source refuses redirects and oversized declared or streamed bodies", async t => {
+	const source = { target: "stage", url: "https://example.test/meta", path: "version" };
+	let response: Response;
+	const stub = t.mock.method(globalThis, "fetch", async () => response);
+	for (const declared of [true, false]) {
+		response = new Response('{"version":"1.2.3"}' + (declared ? '' : ' '.repeat(1_000_000)), {headers: declared ? {'content-length': '1000001'} : {}});
+		assert.match(JSON.stringify(await fetchVersion(source)), /exceeds/);
+	}
+	assert.ok(["manual", "error"].includes(stub.mock.calls[0]!.arguments[1]!.redirect!));
+});
+
 const NEEDY = slipBlock({ accept: "none", needs: "api@1.66.0" });
 const answering = (got: Fetched) => { const asked: VersionSource[] = []; return { asked, read: async (s: VersionSource) => (asked.push(s), got) }; };
 

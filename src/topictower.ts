@@ -11,7 +11,7 @@ export const TOWER_TOPIC_DESCRIPTION =
 	"repos replaces the full list; name omitted entries in removeRepos. Put annotations in scope. Tell the main with your reply.";
 
 export interface TowerTopicArgs { main: string; name?: string; scope?: string; repos?: string[]; removeRepos?: string[]; why: string }
-export interface TowerTopicEnv { dir: string; net: { sessions: Session[]; ps: Pane[] }; workspace: string; tower: string; now: number; cwdOf?(session: Session): string | undefined }
+export interface TowerTopicEnv { dir: string; net: { sessions: Session[]; ps: Pane[] }; workspace: string; tower: string; now: number; event?: { id: string; from?: string }; cwdOf?(session: Session): string | undefined }
 
 /** One live main of the tower's workspace by session id, an id prefix of 8 or more, or its name (any case); anything else is refused with the mains it could be. */
 export function mainOf(env: Pick<TowerTopicEnv, "net" | "workspace">, query: string): Session {
@@ -34,7 +34,7 @@ export function towerTopic(env: TowerTopicEnv, args: TowerTopicArgs): { text: st
 	if (input.scope === undefined || input.repos === undefined) throw new Error(`${nameOf(main)} has no topic yet and sb cannot see its folder: give scope and repos`);
 	const parts = checkTopic(input), widened = before ? parts.repos.filter((r) => !before.repos.includes(r)) : parts.repos;
 	// The version it read (F009): a main's narrowing or another tower call meanwhile refuses this one, which the tower makes again on what is there now.
-	const topic = writeTopic(env.dir, { v: 1, session: main.id, ...parts, by: "tower", at: env.now, tower: env.tower, why }, { expect: revOf(read) });
+	const topic = writeTopic(env.dir, { v: 1, session: main.id, ...parts, by: "tower", at: env.now, tower: env.tower, why }, { expect: revOf(read), source: { workspace: env.workspace, ...(env.event ? { event: env.event } : {}) } });
 	const verb = !before || before.by !== "tower" ? "Recorded" : widened.length ? "Widened" : "Changed";
 	return { text: `${verb} the topic of ${nameOf(main)} (${main.id.slice(0, 8)}): ${topicLine(topic)}. sb holds it to this topic from its next tool call; tell it with your reply.`, details: { ...topic, widened } };
 }

@@ -685,8 +685,10 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const done = await host.memory(args);
 			return args.op === "read" ? done : { ...done, settles: turnAct(host, extra) };
 		}
-		case "tower_topic":
-			return { ...towerTopic({ dir: topicsDir(dirname(host.boardDir)), net: await host.reach.read(), workspace: host.who.workspace, tower: host.identity, now: host.now() }, args as unknown as TowerTopicArgs), settles: turnAct(host, extra) };
+		case "tower_topic": {
+			const event = host.took?.(extra.turn);
+			return { ...towerTopic({ dir: topicsDir(dirname(host.boardDir)), net: await host.reach.read(), workspace: host.who.workspace, tower: host.identity, now: host.now(), ...(event ? { event } : {}) }, args as unknown as TowerTopicArgs), settles: turnAct(host, extra) };
+		}
 		case "pool_unplaceable": {
 			// A tower of the project (its workspace's panes are in it) marks it, as `pool {action: "unplaceable"}` in a pi tower; the server's pool look tells the head tower once.
 			const id = str(args, "item", 32), stateDir = dirname(host.boardDir), found = findItem(stateDir, id);

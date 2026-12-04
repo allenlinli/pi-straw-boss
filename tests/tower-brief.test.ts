@@ -48,6 +48,17 @@ test("a section has its own cap: 20 digest lines of 80 characters, a note of 1,2
 	assert.ok(obligations.includes("(+2 more)"));
 });
 
+test("the local topic history is optional, bounded and counted without displacing the final tools", () => {
+	assert.doesNotMatch(buildBrief(base()), /Recent topic writes/);
+	const topicWrites = Array.from({ length: 30 }, (_, n) => `topic ${n}: updated docs`);
+	const section = buildBrief({ ...base(), topicWrites }).split("Recent topic writes")[1]!.split("\n\n")[0]!;
+	assert.equal(section.match(/^- topic/gm)?.length, 6);
+	assert.match(section, /\(\+24 more\)/);
+	const full = buildBrief({ ...base(), topicWrites: topicWrites.map(s => s.repeat(90)), memory: "m".repeat(8000), obligations: topicWrites });
+	assert.ok(full.length <= BRIEF_MAX);
+	assert.match(full, /Call tower_done[\s\S]*A run ends after 20 minutes\.$/);
+});
+
 test("a tab with no join says so, and ages read as minutes, hours, days", () => {
 	assert.match(buildBrief(base()), /- none: no tab of this workspace has joined/);
 	assert.deepEqual([0, 59 * 60_000, 3 * 3600_000 + 5 * 60_000, 26 * 3600_000].map(ageOf), ["0m", "59m", "3h 5m", "1d 2h"]);

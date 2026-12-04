@@ -17,6 +17,7 @@ import { lastNote, listRuns, readExpects, readNotes, readTimer } from "./towerru
 import { returnFlags } from "./runevents.ts";
 import { localeOf } from "../locale.ts";
 import { markShown, memorySection, memorySummary, readMemory } from "./towermemory.ts";
+import { recentLines, type TopicWrite } from "../topichistory.ts";
 import { BOOK_KEY, entryLine, markRead, readBook, unreadOf } from "./logbook.ts";
 import { readLedger } from "./towerstore.ts";
 import type { TowersCore } from "./towercore.ts";
@@ -79,7 +80,8 @@ export function createTowerRef(core: TowersCore) {
 			const ws = l.record.workspace, all = await workspaces(run), target = all.find((w) => w.workspace_id === ws);
 			if (!target || !l.client) throw new Error("the tower's workspace or its intercom connection is gone");
 			if (isHeadL(l)) return headBrief({ slot, run, now, auto: autoLine, record: () => l.record, sessions: () => l.client!.listSessions(), towerState, locale: localeOf(core.o.env, slot.stateDir) }, { woken, run: rec, ...(split ? { split } : {}) });
-			const mains = await gatherMains({ run, now, sessions: () => l.client!.listSessions(), boardDir: join(slot.stateDir, "board"), workspace: target, ledger: readLedger(slot, ws, now()) });
+			const writes: TopicWrite[] = [];
+			const mains = await gatherMains({ run, now, history: (rows) => writes.push(...rows), sessions: () => l.client!.listSessions(), boardDir: join(slot.stateDir, "board"), workspace: target, ledger: readLedger(slot, ws, now()) });
 			const lines = await digest.peek(ws).catch(() => []), note = lastNote(slot, ws, "local"), timer = readTimer(slot, ws), book = unreadOf(readBook(slot.dir, now()), ws);
 			const counts: Record<string, number> = {};
 			for (const e of events) counts[e.kind] = (counts[e.kind] ?? 0) + 1;
@@ -91,7 +93,7 @@ export function createTowerRef(core: TowersCore) {
 			const built = briefOf({
 				label: l.record.label, workspace: ws, head: headState(), woken: `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`, counts, identity: l.record.id,
 				...(autoLine() ? { auto: autoLine()! } : {}), ...(refresh ? { refreshed: true as const } : {}), ...(talk ? { conversation: talk.line, since: talk.since } : {}),
-				memory: section.text, mains: mains.rows, dead: deadWatch.rows(ws).map((r) => rowLine(r, now())), obligations: [...mains.opened, ...(core.o.asks?.openOf(ws) ?? []).map((a) => `an ask for the main ${a.forName} is open (sent ${ageOf(now() - a.at)} ago): its answer goes to that main, not to you`), ...readExpects(slot, ws, now()).map((e) => `waiting for a reply from ${e.name} (asked ${ageOf(now() - e.at)} ago): ${e.first}`), ...(timer && timer.at <= now() ? ["your wakeAfter follow-up is due"] : [])], digest: lines.map((x) => x.line), book: book.map((e) => entryLine(e, now())),
+				topicWrites: recentLines(writes, ws, l.record.id, now()), memory: section.text, mains: mains.rows, dead: deadWatch.rows(ws).map((r) => rowLine(r, now())), obligations: [...mains.opened, ...(core.o.asks?.openOf(ws) ?? []).map((a) => `an ask for the main ${a.forName} is open (sent ${ageOf(now() - a.at)} ago): its answer goes to that main, not to you`), ...readExpects(slot, ws, now()).map((e) => `waiting for a reply from ${e.name} (asked ${ageOf(now() - e.at)} ago): ${e.first}`), ...(timer && timer.at <= now() ? ["your wakeAfter follow-up is due"] : [])], digest: lines.map((x) => x.line), book: book.map((e) => entryLine(e, now())),
 				...(note ? { note: { text: note.note, age: ageOf(now() - Date.parse(note.at)) } } : {}),
 				flags: [
 					...returnFlags(events),

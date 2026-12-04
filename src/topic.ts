@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { checkText, clean, safeSession } from "./board.ts";
 import { locateRepo, namedRepo } from "./procs/repo-location.ts";
 import { lex } from "./procs/guard.ts";
+import { historyOf, recordWrite, type TopicWrite, type WriteSource } from "./topichistory.ts";
 import { type Disk, physical, realDisk, under } from "./procs/worktree.ts";
 
 // A main's topic (docs/specs/2026-11-30-topic-mains.md): a short name, a one-line scope, and the repositories or app folders it owns. The tower records it (`by: "tower"`); a promotion proposes one, and sb derives
@@ -126,22 +127,24 @@ export function deriveTopic(o: { session: string; name?: string; tab?: string; c
 
 const fileOf = (dir: string, session: string) => join(dir, `${session}.json`);
 /** The topic of `session`, or none: a file that fails the structure check is none. */
-export function readTopic(dir: string, session: string): Topic | undefined {
+export function readTopic(dir: string, session: string, history?: (rows: TopicWrite[]) => void): Topic | undefined {
 	if (!safeSession(session)) return undefined;
 	try {
 		const raw = JSON.parse(readFileSync(fileOf(dir, session), "utf8")) as Record<string, unknown>;
 		if (raw?.v !== 1 || raw.session !== session || typeof raw.at !== "number" || (raw.by !== "tower" && raw.by !== "proposed" && raw.by !== "derived")) return undefined;
 		const parts = checkTopic(raw);
-		return { v: 1, session, ...parts, by: raw.by, at: raw.at, ...(typeof raw.tower === "string" ? { tower: clean(raw.tower, 128) } : {}), ...(typeof raw.why === "string" ? { why: clean(raw.why, 200) } : {}), ...(typeof raw.narrowed === "number" ? { narrowed: raw.narrowed } : {}), ...(Number.isSafeInteger(raw.rev) && (raw.rev as number) > 0 ? { rev: raw.rev as number } : {}) };
+		const topic: Topic = { v: 1, session, ...parts, by: raw.by, at: raw.at, ...(typeof raw.tower === "string" ? { tower: clean(raw.tower, 128) } : {}), ...(typeof raw.why === "string" ? { why: clean(raw.why, 200) } : {}), ...(typeof raw.narrowed === "number" ? { narrowed: raw.narrowed } : {}), ...(Number.isSafeInteger(raw.rev) && (raw.rev as number) > 0 ? { rev: raw.rev as number } : {}) };
+		history?.(historyOf(raw.writes, topic));
+		return topic;
 	} catch {
 		return undefined;
 	}
 }
 /** Every topic in the folder that passes the check, by session. */
-export function readTopics(dir: string): Map<string, Topic> {
+export function readTopics(dir: string, history?: (rows: TopicWrite[]) => void): Map<string, Topic> {
 	let names: string[] = [];
 	try { names = readdirSync(dir).filter((n) => n.endsWith(".json")); } catch { /* no topics yet */ }
-	return new Map(names.flatMap((n) => ((t) => (t ? [[t.session, t] as const] : []))(readTopic(dir, n.slice(0, -5)))));
+	return new Map(names.flatMap((n) => ((t) => (t ? [[t.session, t] as const] : []))(readTopic(dir, n.slice(0, -5), history))));
 }
 /** The version of a topic as read: its `rev`, 0 for a first record, -1 for none. An update names it, and is refused when the file moved on meanwhile. */
 export const revOf = (t: Topic | undefined) => (t ? (t.rev ?? 0) : -1);
@@ -194,13 +197,13 @@ const locked = withTopicLock;
  * temporary file, so it never replaces a tower's record that landed meanwhile and is never seen half written; it returns the topic that stands. `expect` (an update) is the version its writer read (`revOf`): the
  * write is refused with a TopicConflict when the file moved on meanwhile. Without either, the write replaces what is there.
  */
-export function writeTopic(dir: string, topic: Topic, o: { exclusive?: boolean; expect?: number } = {}): Topic {
+export function writeTopic(dir: string, topic: Topic, o: { exclusive?: boolean; expect?: number; source?: WriteSource } = {}): Topic {
 	if (!safeSession(topic.session)) throw new Error("This session has no id a topic file can be named for");
 	const parts = checkTopic(topic), { rev: _rev, ...rest } = topic;
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	try { chmodSync(dir, 0o700); } catch { /* a file system without modes */ }
 	const file = fileOf(dir, topic.session), temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-	const put = (whole: Topic) => writeFileSync(temp, `${JSON.stringify(whole)}\n`, { mode: 0o600 });
+	const put = (whole: Topic & { writes?: TopicWrite[] }) => writeFileSync(temp, `${JSON.stringify(whole)}\n`, { mode: 0o600 });
 	// The first record goes under the same lock as every update (review F009): a tower that read "no record" and writes in the lock is never overtaken by a derivation landing before its rename.
 	if (o.exclusive) return locked(file, () => {
 		const now = readTopic(dir, topic.session);
@@ -218,11 +221,13 @@ export function writeTopic(dir: string, topic: Topic, o: { exclusive?: boolean; 
 		}
 	});
 	return locked(file, () => {
-		const now = readTopic(dir, topic.session);
+		let writes: TopicWrite[] = [];
+		const now = readTopic(dir, topic.session, (rows) => { writes = rows; });
 		if (o.expect !== undefined && revOf(now) !== o.expect) throw new TopicConflict(`The topic of ${topic.session.slice(0, 8)} changed meanwhile${now ? ` (now ${now.by === "tower" ? "the tower's record" : now.by}, «${now.name}»)` : ""}: read it again and retry`);
 		const whole: Topic = { ...rest, ...parts, ...(now ? { rev: revOf(now) + 1 } : {}) };
 		try {
-			put(whole);
+			if (o.source) writes = recordWrite(writes, now, whole, o.source);
+			put({ ...whole, writes });
 			renameSync(temp, file);
 		} catch (error) {
 			rmSync(temp, { force: true });

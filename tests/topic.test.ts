@@ -7,6 +7,7 @@ import { afterEach, test } from "node:test";
 import { World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
 import { covers, entryName, targetName, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, revOf, topicCovers, TopicConflict, topicsDir, withTopicLock, writeTopic, type Topic } from "../src/topic.ts";
+import { realDisk } from "../src/procs/worktree.ts";
 import { routeCovered, routeNotice } from "../src/server/topicroute.ts";
 
 // A main's topic (docs/specs/2026-11-30-topic-mains.md): the store, the repository identity, the migration of a main without one, boss_topic (reword and narrow, never widen), and the tower's records
@@ -52,6 +53,18 @@ for (const configured of [false, true]) test(`submodule worktrees use the submod
 		assert.equal(targetName(join(path, "src")), `${name}/src`);
 		for (const entry of [name, checkout]) assert.ok(covers(entry, path), entry);
 		for (const entry of [parent, "moldplan-center", "apps"]) assert.ok(!covers(entry, path), entry);
+	}
+	let walks = 0, reads = 0;
+	const gitfile = join(repoAt(linked)!.root, ".git");
+	const counted = { ...realDisk, kind(p: string) { if (p === gitfile) walks++; return realDisk.kind(p); }, read(p: string) { if (p.endsWith("/config")) reads++; return realDisk.read(p); } };
+	assert.ok(topicCovers({ repos: ["first", "second", name] }, linked, counted));
+	assert.equal(walks, 1);
+	if (configured) {
+		assert.ok(covers(name, linked, counted));
+		assert.equal(reads, 1);
+		writeFileSync(join(common, "config"), "[core]\nworktree = /different-checkout\n");
+		assert.ok(!covers(name, linked, counted));
+		assert.equal(reads, 2);
 	}
 	assert.equal(entryName(name), name);
 });

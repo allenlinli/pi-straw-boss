@@ -11,8 +11,11 @@ export type Checkout =
 	| { kind: "none" };
 
 /** The two facts the walk needs from the disk; injected so a table test needs no disk. */
-export interface Disk { kind(path: string): "file" | "dir" | undefined; read(path: string): string | undefined }
+export interface Disk { kind(path: string): "file" | "dir" | undefined; read(path: string): string | undefined; stamp?(path: string): string | undefined }
 export const realDisk: Disk = {
+	stamp: (path) => {
+		try { const s = statSync(path, { bigint: true }); return `${s.mtimeNs}:${s.size}`; } catch { return undefined; }
+	},
 	kind: (path) => {
 		try {
 			return statSync(path).isDirectory() ? "dir" : "file";
@@ -65,19 +68,33 @@ export function checkoutOf(cwd: string, disk: Disk = realDisk, real: (path: stri
 	}
 }
 
+const configs = new WeakMap<Disk, Map<string, { stamp: string; path?: string }>>();
+function configuredCheckout(common: string, disk: Disk): string | undefined {
+	const file = join(common, "config"), stamp = disk.stamp?.(file);
+	let cache = configs.get(disk);
+	const hit = cache?.get(common);
+	if (hit && stamp === hit.stamp) return hit.path;
+	const config = disk.read(file);
+	let path: string | undefined;
+	if (config) {
+		// Git handles quoting, comments and case. Ignore includes and unrelated configuration.
+		const value = spawnSync("git", ["config", "--no-includes", "--file", "-", "--null", "--get", "core.worktree"], { input: config, encoding: "utf8" });
+		if (value.status === 0 && value.stdout.length > 1) path = resolve(common, value.stdout.slice(0, -1));
+	}
+	if (stamp !== undefined) {
+		if (!cache) configs.set(disk, cache = new Map());
+		cache.set(common, { stamp, ...(path ? { path } : {}) });
+	} else cache?.delete(common);
+	return path;
+}
+
 /** Resolve the repository checkout without changing the linked checkout's own root or kind. */
 export function repositoryOf(checkout: Exclude<Checkout, { kind: "none" }>, disk: Disk): string {
 	if (checkout.kind !== "linked") return checkout.root;
 	const common = resolve(checkout.root, checkout.gitdir, "..", "..");
 	for (let dir = common; dirname(dir) !== dir; dir = dirname(dir)) {
 		if (basename(dir) === "modules" && basename(dirname(dir)) === ".git") {
-			const config = disk.read(join(common, "config"));
-			if (config) {
-				// Let Git handle quoting, comments and case; do not follow includes or read other config files.
-				const value = spawnSync("git", ["config", "--no-includes", "--file", "-", "--null", "--get", "core.worktree"], { input: config, encoding: "utf8" });
-				if (value.status === 0 && value.stdout.length > 1) return physical(resolve(common, value.stdout.slice(0, -1)));
-			}
-			return physical(join(dirname(dirname(dir)), relative(dir, common)));
+			return physical(configuredCheckout(common, disk) ?? join(dirname(dirname(dir)), relative(dir, common)));
 		}
 	}
 	return physical(dirname(common));

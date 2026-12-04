@@ -57,8 +57,7 @@ export function repoAt(path: string, disk: Disk = realDisk): RepoAt | undefined 
 const insideRel = (rel: string, base: string) => base === "" || rel === base || rel.startsWith(`${base}/`);
 
 /** Whether a topic entry covers `path`: the same repository and inside the entry's folder; a name, a repository of that folder name (and its app folder); a folder in no checkout, a path below it. */
-export function covers(entry: string, path: string, disk: Disk = realDisk): boolean {
-	const target = repoAt(path, disk);
+function coversTarget(entry: string, path: string, disk: Disk, target: RepoAt | undefined): boolean {
 	if (isAbsolute(entry)) {
 		const e = repoAt(entry, disk);
 		if (!e) return under(physical(path), physical(entry));
@@ -68,8 +67,11 @@ export function covers(entry: string, path: string, disk: Disk = realDisk): bool
 	const [name, ...sub] = entry.split("/");
 	return basename(target.repo).toLowerCase() === name!.toLowerCase() && insideRel(target.rel, sub.join("/"));
 }
-export const topicCovers = (topic: Pick<Topic, "repos">, path: string, disk: Disk = realDisk) => topic.repos.some((e) => covers(e, path, disk));
-
+export const covers = (entry: string, path: string, disk: Disk = realDisk) => coversTarget(entry, path, disk, repoAt(path, disk));
+export const topicCovers = (topic: Pick<Topic, "repos">, path: string, disk: Disk = realDisk) => {
+	const target = repoAt(path, disk);
+	return topic.repos.some((e) => coversTarget(e, path, disk, target));
+};
 /** How an entry reads on the board and in a refusal: a path as its repository's folder name and app folder, a name as given. */
 export function entryName(entry: string, disk: Disk = realDisk): string {
 	if (!isAbsolute(entry)) return entry;

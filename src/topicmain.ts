@@ -3,13 +3,13 @@ import { safeSession } from "./board.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { deriveTopic, narrowTopic, pathsIn, readTopic, revOf, type Topic, TopicConflict, topicLine, type TopicInput, topicsDir, writeTopic } from "./topic.ts";
-
+import { topicRequest } from "./topiccalls.ts";
 // A main's own side of its topic (docs/specs/2026-11-30-topic-mains.md): the topic sb holds it to (the tower's record, a proposal, or the one sb derives once for a main that has none), `boss_topic` to show, reword
 // or narrow it, and a promotion's proposal. Only the tower widens one (topictower.ts).
 
 export const BOSS_TOPIC_DESCRIPTION =
 	"Your topic: the name, one-line scope, and repos or app folders sb holds this main to. Once the tower records it, sb refuses workers, worktrees and todos outside it; while it is provisional, sb lets them through and tells you to ask the tower to confirm. No arguments shows it. name or scope rewords it; repos narrows it to entries it already covers. " +
-	"Only the tower widens a topic: for work outside it, call_tower why route.";
+	"Only the tower widens a topic: ask it to confirm or widen yours with call_tower why blocked; use why route only to hand off work.";
 /** The three parts of a topic; their limits (40, 160, 8 entries) are the code's to check and word (topic.ts). */
 export const topicParameter = () => Type.Object({
 	name: Type.Optional(Type.String()),
@@ -91,9 +91,9 @@ export function createTopics(kit: Kit, holds: () => boolean, settle: () => void 
 					if (!isMain()) throw new Error("Only a tab's main has a topic; an integrator (its remit is its project's merge train), a member, a train, or a tower does not");
 					const now = current(ctx?.cwd)!;
 					const text = (t: Topic) => `${topicLine(t)}: ${t.scope}`;
-					if (params.name === undefined && params.scope === undefined && params.repos === undefined) return { content: [{ type: "text", text: `Your topic: ${text(now)}${now.by === "tower" ? "" : ". The tower records a provisional topic when it routes you work; ask it with call_tower why route to confirm or widen it."}` }], details: now };
+					if (params.name === undefined && params.scope === undefined && params.repos === undefined) return { content: [{ type: "text", text: `Your topic: ${text(now)}${now.by === "tower" ? "" : ". The tower records a provisional topic when it routes you work; ask it with call_tower why blocked to confirm or widen it."}` }], details: now };
 					const out = narrowTopic(now, params, cfg.now());
-					if ("widens" in out) throw new Error(`Only the tower widens a topic, and ${out.widens.join(", ")} is outside yours. Ask it: call_tower {"why":"route","route":${JSON.stringify(out.widens[0])},"reply":true,"message":"widen my topic to take ${out.widens.join(", ")}: <why>"}`);
+					if ("widens" in out) throw new Error(`Only the tower widens a topic, and ${out.widens.join(", ")} is outside yours. Ask it: ${topicRequest(`widen my topic to take ${out.widens.join(", ")}: <why>`)}`);
 					const written = writeTopic(dir, out.topic, { expect: revOf(now) }); // refused when the tower wrote meanwhile: read it again
 					return { content: [{ type: "text", text: `Your topic is now ${text(written)}.` }], details: written };
 				},

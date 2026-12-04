@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { lex } from "./procs/guard.ts";
+import { topicRequest, handOffWork } from "./topiccalls.ts";
 import { type Topic, placeOf, repoAt, targetName, taskTargets, topicCovers, topicsDir, topicView } from "./topic.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import type { Kit } from "./state.ts";
@@ -138,12 +139,11 @@ export type GateTool = keyof typeof FIELD;
 export function refusalText(topic: Topic, what: string, target: string, tool: GateTool): string {
 	// The place keeps its folder inside the repository (an app's), so the tower matches the main whose topic covers that folder, not the whole repository.
 	const repo = targetName(target), view = topicView(topic);
-	const route = JSON.stringify({ why: "route", route: placeOf(target), reply: false, message: "<the work, with the boss's words verbatim>" });
 	return [
 		`sb: outside this main's topic. Topic «${topic.name}» covers ${view.repos.join(", ")}; this ${what} works in ${repo} (${target}), so sb refused it.`,
 		"Hand it to the tower, which routes it to the main of that topic or opens one:",
-		`call_tower ${route}`,
-		`Only the tower widens a topic: to take ${repo} into yours, say so in that message. If the boss said to do it here, repeat the call with ${tool === "bash" ? FIELD.bash : `${FIELD[tool]} holding his words verbatim`}.`,
+		handOffWork(placeOf(target)),
+		`To take this work yourself instead, ask the tower to widen your topic:\n${topicRequest(`widen my topic to take ${repo}: <why>`)}\nIf the boss said to do it here, repeat the call with ${tool === "bash" ? FIELD.bash : `${FIELD[tool]} holding his words verbatim`}.`,
 	].join("\n");
 }
 
@@ -153,11 +153,10 @@ export function refusalText(topic: Topic, what: string, target: string, tool: Ga
  */
 export function provisionalText(topic: Topic, what: string, target: string): string {
 	const repo = targetName(target), view = topicView(topic);
-	const route = JSON.stringify({ why: "route", route: placeOf(target), reply: true, message: `confirm my topic with ${repo}, or route this work: <the work, with the boss's words verbatim>` });
 	return [
 		`sb: this ${what} works in ${repo} (${target}), outside this main's provisional topic «${topic.name}» (${view.repos.join(", ")}; ${view.provisional === "proposed" ? "proposed, not yet recorded by the tower" : "derived by sb"}). sb let it through: it refuses only against a topic the tower recorded.`,
-		"Ask the tower to confirm your topic with it, or to route the work to the main of that topic:",
-		`call_tower ${route}`,
+		`To keep the work, ask the tower to confirm your topic:\n${topicRequest(`confirm my topic with ${repo}: <why>`)}`,
+		`To hand off the work instead:\n${handOffWork(placeOf(target))}`,
 		`sb tells you this once for ${repo}.`,
 	].join("\n");
 }

@@ -116,6 +116,13 @@ test("one live main covers the route: it gets the full text under the tower iden
 	assert.match(run.brief, /Logbook since your last run: milestones, heads-ups and route hand-offs[^\n]*\n- \d\d:\d\d route from «sb main» \(main-sb\) to «ttt main» \(main-ttt\) in «ttt»: «fix ttt's claim race/);
 });
 
+test("a blocked own-topic request wakes a tower run even with one covering main", async () => {
+	const s = await setup(), { sb, ttt } = cast(true), message = "widen my topic to take ttt: related work";
+	tower().incoming(sb, { id: "b1", content: { text: stamp({ from: { name: sb.name!, id: sb.id, role: "main", workspace: "Alpha" }, kind: "call_tower", scope: "tower", to: [tower0], reply: true, why: "blocked" }, message) } });
+	assert.ok((await takeRun(s)).event.text.includes(message));
+	assert.deepEqual(sentTo(ttt.id), []);
+});
+
 test("the covering main may be in another workspace of this computer", async () => {
 	await setup();
 	const sb = main("main-sb", "sb main", "wA:p1", "wA:t1"), far = main("main-far", "ttt far", "wB:p1", "wB:t1", { id: "wB", label: "Beta" });

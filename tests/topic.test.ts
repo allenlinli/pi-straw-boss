@@ -188,7 +188,7 @@ test("migration: a main with no topic keeps working; sb derives a provisional to
 	assert.deepEqual(board.local.find((x) => x.main === "sb main")?.topic, { name: "sb main", scope: t.scope, repos: ["pi-straw-boss"], provisional: "derived" });
 	assert.ok(a.active?.includes("boss_topic"), "boss_topic is active for a main");
 	assert.match(a.tools.get("boss_topic")!.description, /Once the tower records it, sb refuses workers, worktrees and todos outside it; while it is provisional, sb lets them through and tells you to ask the tower to confirm\./, "the description says when sb refuses");
-	assert.match(textOf(await a.tool("boss_topic", {})), /Your topic: «sb main» \(pi-straw-boss\) \[provisional: derived\].*call_tower why route/);
+	assert.match(textOf(await a.tool("boss_topic", {})), /Your topic: «sb main» \(pi-straw-boss\) \[provisional: derived\].*call_tower why blocked/);
 });
 
 test("boss_topic rewords and narrows the topic, and refuses a widening with the call_tower args that ask the tower; a member has no topic", async () => {
@@ -198,7 +198,7 @@ test("boss_topic rewords and narrows the topic, and refuses a widening with the 
 	assert.match(textOf(await a.tool("boss_topic", { name: "sb tower", scope: "tower and releases" })), /Your topic is now «sb tower» \(pi-straw-boss\).*: tower and releases/);
 	await assert.rejects(a.tool("boss_topic", { repos: [r.sb, r.ttt] }), (e: Error) => {
 		assert.match(e.message, /Only the tower widens a topic, and .*ttt is outside yours/);
-		assert.match(e.message, new RegExp(`call_tower \\{"why":"route","route":"${r.ttt}","reply":true`));
+		assert.deepEqual(JSON.parse(e.message.split("call_tower ")[1]!), { why: "blocked", reply: true, message: `widen my topic to take ${r.ttt}: <why>` });
 		return true;
 	});
 	assert.deepEqual(readTopic(topicsDir(world.stateDir), "main-1")?.repos, [r.sb], "nothing widened");

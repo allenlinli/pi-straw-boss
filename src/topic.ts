@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { checkText, clean, safeSession } from "./board.ts";
 import { lex } from "./procs/guard.ts";
-import { checkoutOf, type Disk, physical, realDisk, under } from "./procs/worktree.ts";
+import { checkoutOf, type Disk, physical, realDisk, repositoryOf, under } from "./procs/worktree.ts";
 
 // A main's topic (docs/specs/2026-11-30-topic-mains.md): a short name, a one-line scope, and the repositories or app folders it owns. The tower records it (`by: "tower"`); a promotion proposes one, and sb derives
 // one once for a main that has none. One file per main in `<state>/topics/`. Pure work on the disk: no pi imports, so the server reads the same files.
@@ -52,9 +52,7 @@ export interface RepoAt { root: string; repo: string; rel: string }
 export function repoAt(path: string, disk: Disk = realDisk): RepoAt | undefined {
 	const p = physical(expand(path)), c = checkoutOf(p, disk);
 	if (c.kind === "none") return undefined;
-	// A linked worktree's `.git` names `<repo>/.git/worktrees/<name>`: three folders up is the repository.
-	const repo = c.kind === "linked" ? physical(resolve(c.root, c.gitdir, "..", "..", "..")) : c.root;
-	return { root: c.root, repo, rel: relative(c.root, p) };
+	return { root: c.root, repo: repositoryOf(c, disk), rel: relative(c.root, p) };
 }
 const insideRel = (rel: string, base: string) => base === "" || rel === base || rel.startsWith(`${base}/`);
 

@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, test } from "node:test";
 import { World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
-import { covers, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, revOf, topicCovers, TopicConflict, topicsDir, withTopicLock, writeTopic, type Topic } from "../src/topic.ts";
+import { covers, entryName, targetName, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, revOf, topicCovers, TopicConflict, topicsDir, withTopicLock, writeTopic, type Topic } from "../src/topic.ts";
 import { routeCovered, routeNotice } from "../src/server/topicroute.ts";
 
 // A main's topic (docs/specs/2026-11-30-topic-mains.md): the store, the repository identity, the migration of a main without one, boss_topic (reword and narrow, never widen), and the tower's records
@@ -34,6 +34,26 @@ test("a linked worktree is the repository it belongs to: an entry of the main ch
 	assert.ok(routeCovered({ repos: ["ttt"] }, "ttt/apps/fe2") && routeCovered({ repos: [r.ttt] }, "ttt/apps/fe2"), "a repository covers its app");
 	assert.ok(!routeCovered({ repos: ["ttt/apps/fe2"] }, "ttt") && !routeCovered({ repos: [join(r.ttt, "apps", "fe2")] }, "ttt") && !routeCovered({ repos: [join(r.ttt, "apps", "fe2")] }, r.ttt), "an app topic does not cover the repository");
 	assert.ok(routeCovered({ repos: [join(r.ttt, "apps", "fe2")] }, "ttt/apps/fe2") && !routeCovered({ repos: ["ttt/apps/fe2"] }, "ttt/apps/web"), "the same app, and not another");
+});
+
+for (const configured of [false, true]) test(`submodule worktrees use the submodule checkout (core.worktree: ${configured})`, (t) => {
+	const temp = mkdtempSync(join(tmpdir(), "sb-submodule-"));
+	t.after(() => rmSync(temp, { recursive: true, force: true }));
+	const parent = join(temp, "moldplan-center"), name = "moldplan-framework";
+	const checkout = join(parent, "apps", name), linked = join(temp, "feature");
+	const common = join(parent, ".git/modules/apps", configured ? "custom-id" : name), admin = join(common, "worktrees/feature");
+	for (const dir of [admin, checkout, linked]) mkdirSync(dir, { recursive: true });
+	if (configured) writeFileSync(join(common, "config"), `[core]\n\tworktree = "${relative(common, checkout)}"\n`);
+	writeFileSync(join(checkout, ".git"), `gitdir: ${relative(checkout, common)}\n`);
+	writeFileSync(join(linked, ".git"), `gitdir: ${admin}\n`);
+	writeFileSync(join(admin, "gitdir"), `${join(linked, ".git")}\n`);
+	for (const path of [linked, checkout]) {
+		assert.equal(entryName(path), name);
+		assert.equal(targetName(join(path, "src")), `${name}/src`);
+		for (const entry of [name, checkout]) assert.ok(covers(entry, path), entry);
+		for (const entry of [parent, "moldplan-center", "apps"]) assert.ok(!covers(entry, path), entry);
+	}
+	assert.equal(entryName(name), name);
 });
 
 test("the paths a command or an anchor names: absolute and ~ words, and the folder after cd, -C, --prefix and --dir; a relative word is the caller's own folder", () => {

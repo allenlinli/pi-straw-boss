@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 // Which checkout a working folder belongs to. A linked worktree has a `.git` *file* (`gitdir: <repo>/.git/worktrees/<name>`), a main checkout a `.git` folder, a submodule a `.git` file into `.git/modules/`.
 
@@ -62,6 +63,24 @@ export function checkoutOf(cwd: string, disk: Disk = realDisk, real: (path: stri
 		}
 		if (dirname(dir) === dir) return { kind: "none" };
 	}
+}
+
+/** Resolve the repository checkout without changing the linked checkout's own root or kind. */
+export function repositoryOf(checkout: Exclude<Checkout, { kind: "none" }>, disk: Disk): string {
+	if (checkout.kind !== "linked") return checkout.root;
+	const common = resolve(checkout.root, checkout.gitdir, "..", "..");
+	for (let dir = common; dirname(dir) !== dir; dir = dirname(dir)) {
+		if (basename(dir) === "modules" && basename(dirname(dir)) === ".git") {
+			const config = disk.read(join(common, "config"));
+			if (config) {
+				// Let Git handle quoting, comments and case; do not follow includes or read other config files.
+				const value = spawnSync("git", ["config", "--no-includes", "--file", "-", "--null", "--get", "core.worktree"], { input: config, encoding: "utf8" });
+				if (value.status === 0 && value.stdout.length > 1) return physical(resolve(common, value.stdout.slice(0, -1)));
+			}
+			return physical(join(dirname(dirname(dir)), relative(dir, common)));
+		}
+	}
+	return physical(dirname(common));
 }
 
 export { under, rootOfRemoved } from "./paths.ts";

@@ -93,9 +93,19 @@ export function repositoryOf(checkout: Exclude<Checkout, { kind: "none" }>, disk
 	if (checkout.kind !== "linked") return checkout.root;
 	const common = resolve(checkout.root, checkout.gitdir, "..", "..");
 	for (let dir = common; dirname(dir) !== dir; dir = dirname(dir)) {
-		if (basename(dir) === "modules" && basename(dirname(dir)) === ".git") {
-			return physical(configuredCheckout(common, disk) ?? join(dirname(dirname(dir)), relative(dir, common)));
-		}
+		if (basename(dir) !== "modules") continue;
+		const admin = dirname(dir), worktrees = dirname(admin);
+		let parent: string;
+		if (basename(admin) === ".git") parent = dirname(admin);
+		else if (basename(worktrees) === "worktrees" && basename(dirname(worktrees)) === ".git") {
+			const configured = configuredCheckout(common, disk);
+			if (configured) return physical(configured);
+			const back = disk.read(join(admin, "gitdir"))?.trim();
+			if (!back) break;
+			parent = dirname(resolve(admin, back));
+			return physical(join(parent, relative(dir, common)));
+		} else continue;
+		return physical(configuredCheckout(common, disk) ?? join(parent, relative(dir, common)));
 	}
 	return physical(dirname(common));
 }

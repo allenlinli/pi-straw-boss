@@ -69,6 +69,26 @@ for (const configured of [false, true]) test(`submodule worktrees use the submod
 	assert.equal(entryName(name), name);
 });
 
+function linkedModuleFixture(t: { after(fn: () => void): void }, layout: string) {
+	const root = mkdtempSync(join(tmpdir(), "sb-module-layout-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const common = join(root, "project/.git", layout), admin = join(common, "worktrees/feature"), linked = join(root, "feature");
+	for (const dir of [admin, linked]) mkdirSync(dir, { recursive: true });
+	writeFileSync(join(linked, ".git"), `gitdir: ${admin}\n`);
+	writeFileSync(join(admin, "gitdir"), `${join(linked, ".git")}\n`);
+	return { root, common, linked };
+}
+
+test("a linked superproject owns its own submodule checkout", (t) => {
+	const { root, common, linked } = linkedModuleFixture(t, "worktrees/outer/modules/apps/module-id");
+	const checkout = join(root, "outer-checkout/apps/framework");
+	mkdirSync(checkout, { recursive: true });
+	writeFileSync(join(checkout, ".git"), `gitdir: ${common}\n`);
+	writeFileSync(join(common, "config"), `[core]\nworktree = ${relative(common, checkout)}\n`);
+	assert.equal(entryName(linked), "framework");
+	assert.ok(covers(checkout, linked));
+});
+
 test("the paths a command or an anchor names: absolute and ~ words, and the folder after cd, -C, --prefix and --dir; a relative word is the caller's own folder", () => {
 	assert.deepEqual(pathsIn("cd /w/ttt && npm test", "/here"), ["/w/ttt"]);
 	assert.deepEqual(pathsIn("git -C ../ttt status; npm --prefix=/w/x run check", "/w/sb"), ["/w/ttt", "/w/x"]);

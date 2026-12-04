@@ -31,6 +31,14 @@ test("command version source runs in checkout with env, once per check", async (
 	}
 });
 
+test("needs selects the apps.json name, not the checkout directory or target", async () => {
+	const r = rig({ main: true, train: false, apps: APPS().replace('"dir":"api"', '"dir":"backend"') });
+	for (const app of ["api", "backend", "sandbox"]) {
+		const got = await needsCheck([{ car: "A", needs: [{ app, version: "1.2.3" }] }], r.cwd, answering({ version: "1.2.3" }).read);
+		assert.equal(got.refusals.length, app === "api" ? 0 : 1);
+	}
+});
+
 test("URL source refuses redirects and oversized declared or streamed bodies", async t => {
 	const source = { target: "stage", url: "https://example.test/meta", path: "version" };
 	let response: Response;

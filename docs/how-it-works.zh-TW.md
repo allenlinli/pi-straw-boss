@@ -1251,7 +1251,7 @@ Straw Boss 不指名任何 skill 套件。火車的 prompt 假設 `integrating` 
 
 #### 階段
 
-要用指令讀版本，可將 `version` 設為 `{"argv":["scripts/deploy-info","test-env","--json"],"env":{"OUTPUT_FORMAT":"json"},"path":"meta.version","timeoutSec":30}`。整合員依專案的 `apps.json` 設定，在該工作目錄的根目錄以整合員的權限執行指令，不經 shell。`env` 可覆寫繼承的環境變數。`argv` 與 `url` 必須擇一；兩者都可設定 `timeoutSec`（1 至 60 秒的整數，預設 10 秒）。每次檢查只讀取同一來源一次，不重試；讀不到版本時，車廂留下等候。
+`needs: api@1.2.3` 的 `api` 是 `apps.json` 裡的 app `name`，不是目錄名或部署目標名。要用指令讀版本，可將 `version` 設為 `{"argv":["scripts/deploy-info","test-env","--json"],"env":{"OUTPUT_FORMAT":"json"},"path":"meta.version","timeoutSec":30}`。整合員依專案的 `apps.json` 設定，在該工作目錄的根目錄以整合員的權限執行指令，不經 shell。`env` 可覆寫繼承的環境變數。`argv` 與 `url` 必須擇一；兩者都可設定 `timeoutSec`（1 至 60 秒的整數，預設 10 秒）。每次檢查只讀取同一來源一次，不重試；讀不到版本時，車廂留下等候。
 
 app 的 `integration.stages` 列出整合員帶每列火車走過的階段：`merge`（預設，永遠在最前面），然後可選的 `deploy`。自 0.65.0 起沒有 `uat` 階段：驗收移到協調者那裡（[交接前的驗收](#火車作為它們自己的工作者)）。`strict` 目標（沒列出的預設）只接收每個車廂的 `auth` 都指名它的火車；`auto` 目標接收每一列火車。Straw Boss 不指名任何環境：有哪些目標、一個運作中的目標在車廂單的 `auth` 之外還需要什麼，是專案 skill 的事（`## Deploy`、`## Deploy verify`、`## Acceptance`）。目標也可以寫成物件 `{"mode": "auto", "version": {"url": "https://…/meta", "path": "meta.version"}}`：`mode` 就是那個字，`version` 說目標在哪裡回報它正在跑的版本（一個 JSON 回應，以及其中那個值的點號路徑），車廂的 `needs:` 就拿它來比（[交接前的驗收](#火車作為它們自己的工作者)）。設計紀錄：[`docs/specs/2026-11-05-train-stages.md`](specs/2026-11-05-train-stages.md)。
 

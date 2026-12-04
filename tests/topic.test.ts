@@ -89,6 +89,14 @@ test("a linked superproject owns its own submodule checkout", (t) => {
 	assert.ok(covers(checkout, linked));
 });
 
+test("nested submodule fallback uses checkout paths rather than admin directories", (t) => {
+	const { root, common, linked } = linkedModuleFixture(t, "modules/apps/framework/modules/libs/leaf");
+	const checkout = join(root, "project/apps/framework/libs/leaf");
+	mkdirSync(checkout, { recursive: true });
+	writeFileSync(join(checkout, ".git"), `gitdir: ${common}\n`);
+	assert.ok(covers(checkout, linked));
+});
+
 test("the paths a command or an anchor names: absolute and ~ words, and the folder after cd, -C, --prefix and --dir; a relative word is the caller's own folder", () => {
 	assert.deepEqual(pathsIn("cd /w/ttt && npm test", "/here"), ["/w/ttt"]);
 	assert.deepEqual(pathsIn("git -C ../ttt status; npm --prefix=/w/x run check", "/w/sb"), ["/w/ttt", "/w/x"]);

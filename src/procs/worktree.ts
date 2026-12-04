@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 // Which checkout a working folder belongs to. A linked worktree has a `.git` *file* (`gitdir: <repo>/.git/worktrees/<name>`), a main checkout a `.git` folder, a submodule a `.git` file into `.git/modules/`.
 
@@ -95,17 +95,15 @@ export function repositoryOf(checkout: Exclude<Checkout, { kind: "none" }>, disk
 	for (let dir = common; dirname(dir) !== dir; dir = dirname(dir)) {
 		if (basename(dir) !== "modules") continue;
 		const admin = dirname(dir), worktrees = dirname(admin);
-		let parent: string;
-		if (basename(admin) === ".git") parent = dirname(admin);
-		else if (basename(worktrees) === "worktrees" && basename(dirname(worktrees)) === ".git") {
-			const configured = configuredCheckout(common, disk);
-			if (configured) return physical(configured);
-			const back = disk.read(join(admin, "gitdir"))?.trim();
-			if (!back) break;
-			parent = dirname(resolve(admin, back));
-			return physical(join(parent, relative(dir, common)));
-		} else continue;
-		return physical(configuredCheckout(common, disk) ?? join(parent, relative(dir, common)));
+		const main = basename(admin) === ".git";
+		if (!main && !(basename(worktrees) === "worktrees" && basename(dirname(worktrees)) === ".git")) continue;
+		const configured = configuredCheckout(common, disk);
+		if (configured) return physical(configured);
+		const back = main ? undefined : disk.read(join(admin, "gitdir"))?.trim();
+		if (!main && !back) break;
+		const parent = back ? dirname(resolve(admin, back)) : dirname(admin);
+		// Nested modules/ directories are administrative. A module named differently from its checkout path needs core.worktree.
+		return physical(join(parent, ...relative(dir, common).split(sep).filter(part => part !== "modules")));
 	}
 	return physical(dirname(common));
 }

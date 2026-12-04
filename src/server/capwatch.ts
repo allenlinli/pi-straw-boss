@@ -114,9 +114,11 @@ export function createCapWatch(d: CapDeps) {
 	const roomSince = new Map<string, number>(), seenAt = new Map<string, number>(), started = d.now();
 	/** Told, or held by the throttle: true. False when nobody took it, so the next look tries again. */
 	const markOf = (e: CapEvent) => `${e.kind}:${e.key}${e.tag !== undefined ? `@${e.tag}` : ""}`;
+	// A quota with a known resume time is the same notice until that time, even if an ally's board arrives late after restart.
+	const heldUntil = (mark: string, at: number, every: number) => Math.max(at + every, mark.startsWith("quota:") ? Number(mark.slice(mark.lastIndexOf("@") + 1)) || 0 : 0);
 	const send = async (e: CapEvent, now: number): Promise<boolean> => {
 		const mark = markOf(e);
-		if (now - (sent[mark] ?? -Infinity) < (e.every ?? THROTTLE_MS)) return d.log("capacity-held", { kind: e.kind, key: e.key }), true;
+		if (sent[mark] !== undefined && now < heldUntil(mark, sent[mark], e.every ?? THROTTLE_MS)) return d.log("capacity-held", { kind: e.kind, key: e.key }), true;
 		const told = await d.tell(e).catch(() => false);
 		if (told || !untold.has(mark)) d.log(told ? "capacity-told" : "capacity-untold", { kind: e.kind, key: e.key });
 		if (told) (sent[mark] = now, untold.delete(mark));
@@ -179,7 +181,14 @@ export function createCapWatch(d: CapDeps) {
 			const noted = (r: MainRow) => void ((sent[NOTICE + r.session] = now), (sent[NOTICE_MOVED + r.session] = r.basis ?? 0), (sent[NOTICE_TODOS + r.session] = r.todosKey ?? 0));
 			for (const e of flagged) {
 				const mark = markOf(e);
-				if (e.kind !== "stale") { if (active.has(mark) || (await send(e, now))) next.add(mark); continue; }
+				if (e.kind !== "stale") {
+					const unknown = e.kind === "quota" && !e.tag ? `quota-open:${e.key}` : undefined;
+					if (active.has(mark) || (unknown && sent[unknown] !== undefined) || (await send(e, now))) {
+						next.add(mark);
+						if (unknown) sent[unknown] = now;
+					}
+					continue;
+				}
 				// A stale main: a new episode (no notice yet, or its move or its open todos changed since the last) is told as every flag is; the same episode again to the main alone, each interval after
 				// the last notice, whatever looks in between saw it not stale. A snooze's end not told yet starts a new one at once, with its own tag (the throttle does not hold it back); once told, it routes nothing.
 				const r = dev.mains.find((x) => x.session === e.key)!, s = r.session, last = sent[NOTICE + s], wake = r.woke && sent[WAKE + r.woke.id] === undefined ? WAKE + r.woke.id : undefined;
@@ -224,13 +233,18 @@ export function createCapWatch(d: CapDeps) {
 				if (row && last.has(session)) await send(of("resumed", row), now);
 				else if (theirs) await send(allyOf("resumed", theirs.a, theirs.row), now);
 			}
+			// An undated pause has no expiry of its own. Forget it on confirmed clearance or after a day without its main.
+			for (const [k, seen] of Object.entries(sent)) if (k.startsWith("quota-open:")) {
+				const id = k.slice("quota-open:".length);
+				if (!next.has(`quota:${id}@`) && (rows.has(id) || allyMains.has(id) || now - seen >= 24 * 3600_000)) delete sent[k];
+			}
 			active = next;
 			untold = new Set(flagged.map(markOf).filter((m) => untold.has(m)));
 			last = rows;
 			const spell = (k: string) => [FIRST, ESCALATED].find((p) => k.startsWith(p)), episode = (k: string) => [UFIRST, UESCALATED].find((p) => k.startsWith(p));
 			// A snooze's marks last while a main's file still holds it; a main's notice while the main is live, or a day.
 			const live = new Set(facts.map((m) => m.session)), snoozed = new Set(caps.flatMap((c) => (c.snoozes ?? []).map((s) => snoozeId(c.session, s)))), ofSnooze = (k: string) => [SNOOZE_END, WAKE].find((p) => k.startsWith(p)), notice = (k: string) => [NOTICE_MOVED, NOTICE_TODOS, NOTICE].find((p) => k.startsWith(p));
-			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? silentKeys.has(k.slice(spell(k)!.length)) : now - at < (k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
+			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? silentKeys.has(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
 			try { writeSent(d.dir, sent); } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 			return dev;
 		},

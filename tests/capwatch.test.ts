@@ -183,6 +183,22 @@ test("T4 review F003: a box in two teams is one device: its paused main is told 
 	assert.deepEqual(w.told.map((e) => [e.kind, e.key]), [["quota", "d2:e1"], ["resumed", "d2:e1"]]);
 });
 
+test("a restart after the throttle and a late ally board do not repeat a quota notice", async () => {
+	const { w, make } = world(), until = w.clock.now() + 48 * 3600_000;
+	const box = { key: "team:d2", label: "box 2", short: "d2", online: true, timed: true, open: true, boardAgeMs: 0, paused: [{ id: "e1", until }] };
+	w.allies = [box];
+	await run(make(), w.clock, 32);
+	const again = make();
+	w.allies = [];
+	await again.tick();
+	w.allies = [box];
+	await again.tick();
+	assert.deepEqual(w.told.map(e => e.kind), ["quota"]);
+	box.paused[0]!.until += MIN;
+	await again.tick();
+	assert.deepEqual(w.told.map(e => e.kind), ["quota", "quota"]);
+});
+
 test("the throttle outlives a restart of the server, and an event nobody took is tried again at the next look", async () => {
 	const { w, make } = world();
 	w.cap("s-a", { open: 1, pause: { reason: "quota", at: w.clock.now() } });
@@ -194,7 +210,8 @@ test("the throttle outlives a restart of the server, and an event nobody took is
 	w.reach = true;
 	await run(first, w.clock, 1);
 	assert.equal(w.told.length, 1, "the next look tells it");
-	await run(make(), w.clock, 10); // another restart within 30 minutes: held by the file
+	w.clock.advance(45 * MIN); // the undated pause outlasts the send throttle and the watch
+	await run(make(), w.clock, 10);
 	assert.equal(w.told.length, 1);
 });
 

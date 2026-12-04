@@ -43,7 +43,7 @@ async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<strin
 	const coordinator = u.file.coordinator, next = d.successor(coordinator), integrator = u.file.states[0]!.by.session, moved = next !== coordinator;
 	if (!live.has(coordinator) && !(moved && live.has(next))) return { why: `its coordinator ${coordinator}${moved ? ` and the session its work went on to (${next}) are` : " is"} not live`, missing: true };
 	const facts = u.slip ? slipFacts(u.slip) : undefined;
-	if (!u.slip || !facts) return { why: "the sb server's saved copy keeps no slip of it (an older sb saved it)" };
+	if (!u.slip || !facts) return { why: "its saved slip cannot be parsed" };
 	if (facts.app !== u.file.app || facts.head !== u.file.car.head || facts.branch !== u.file.car.branch || facts.tickets.join(" ") !== u.file.car.tickets.join(" ")) return { why: "its saved slip names another car" };
 	const dir = live.has(integrator) ? await d.checkout(integrator).catch(() => undefined) : undefined;
 	if (!dir) return { why: `its integrator ${integrator} is not live, so its project's apps.json cannot be read`, missing: true };

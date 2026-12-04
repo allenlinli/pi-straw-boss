@@ -3,7 +3,7 @@ import { CarRegistration } from "./carregistration.ts";
 import { CarLanding } from "./carlanding.ts";
 import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontext.ts";
 import { isAbsolute, join } from "node:path";
-import { carsDir, trainboardDir } from "../train/board.ts";
+import { boardPath, boardState, carsDir, readBoard, readEnd, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isName, isObject, SHA_RE } from "../train/spec.ts";
 import { slipBlocks, slipLines } from "../train/accept.ts";
@@ -118,7 +118,10 @@ export class CarBook {
 		try { got = restoredOf(loaded.book, this.d.now()); } catch (error) { return refuse(`its content cannot be read (${(error as Error).message})`); }
 		if ("refused" in got) return refuse(got.refused);
 		for (const d of got.dropped) this.d.log?.("cars-restore-dropped", { what: d.what.slice(0, 120), why: d.why.slice(0, 300) });
-		for (const life of got.lives) this.unconfirmed.set(`${life.project}\0${life.key}`, life);
+		for (const life of got.lives) {
+			this.unconfirmed.set(`${life.project}\0${life.key}`, life);
+			if (life.endedAt) this.logSkipped(life, "car already ended");
+		}
 		this.held = got.held;
 		this.kept = { kind: "restored" };
 		// One line, and nothing sent: the sessions the resend list names read it themselves (`restartFor`), and the tower's brief counts it (`restartHint`).
@@ -430,10 +433,32 @@ export class CarBook {
 	}
 
 	/** The cars a start took back that were received and have not ended, of which the book holds no life now: what carrehydrate.ts takes back or returns (todo #256). */
-	heldCars(): Unconfirmed[] { return [...this.unconfirmed.values()].filter((u) => !u.key.includes(PAST) && !u.endedAt && !endOf(u.file) && u.file.states[0]?.state === "received" && !this.viewOf(u.project, u.file.app, u.file.car.head)); }
+	heldCars(): Unconfirmed[] { return [...this.unconfirmed.values()].filter((u) => !u.key.includes(PAST) && !u.endedAt && !endOf(u.file) && u.file.states[0]?.state === "received" && !this.viewOf(u.project, u.file.app, u.file.car.head) && this.waiting(u)); }
+	private readonly legacy = new WeakSet<Unconfirmed>();
+	private logSkipped(u: Unconfirmed, why: string): void {
+		this.d.log?.("cars-rehydrated", { project: u.project, car: (u.file.car.tickets[0] ?? u.key).slice(0, 40), outcome: "skipped", why });
+	}
+	/** Train records can rule out a take-back, never authorize one. A legacy receipt remains private resend history. */
+	private waiting(u: Unconfirmed): boolean {
+		const receipt = u.file.states[0]!, code = String(receipt.train), { project } = u, { head } = u.file.car;
+		const path = boardPath(this.d.stateDir, project, code), b = readBoard(path), now = this.d.now();
+		const board = b.ok && b.board.code === code && b.board.project === project ? b.board : undefined;
+		const yard = readYard(yardPath(this.d.stateDir, project));
+		const departed = this.trainOf(project, code)?.heads.includes(head) || this.d.openOf?.(project, code)?.kept?.heads.includes(head) || board?.cars.some(c => c.head === head) || (yard.ok && yard.yard.project === project && yard.yard.trains.some(t => t.code === code && t.status === "opened" && t.cars.some(c => c.head === head)));
+		const why = board && boardState(board, { now, alive: false, end: readEnd(path).end }) === "ended" ? "train ended" : board?.removed?.some(c => c.head === head) ? "car dropped from train" : departed ? "car departed" : !liveForward({ at: Date.parse(receipt.at) }, now) ? "receipt expired" : undefined;
+		if (why) {
+			this.unconfirmed.delete(`${project}\0${u.key}`);
+			this.dirty();
+			this.logSkipped(u, why);
+			return false;
+		}
+		if (u.slip) return true;
+		if (!this.legacy.has(u)) { this.logSkipped(u, "legacy receipt without slip"); this.legacy.add(u); }
+		return false;
+	}
 	/** A car a start took back made this book's life again (carrehydrate.ts): with the forward of its slip when it rides on, and the sender looks at once. False when the car is held no longer (the integrator set it again meanwhile). */
 	adopt(u: Unconfirmed, life: { file: CarFile; notice?: NoticeRecord; slip?: string }, forward?: ForwardRecord): boolean {
-		if (this.unconfirmed.get(`${u.project}\0${u.key}`) !== u || this.viewOf(u.project, u.file.app, u.file.car.head)) return false;
+		if (this.unconfirmed.get(`${u.project}\0${u.key}`) !== u || this.viewOf(u.project, u.file.app, u.file.car.head) || !this.waiting(u)) return false;
 		if (forward) this.forwards = [...this.forwards, forward].slice(-MAX_FORWARDS);
 		this.keep(u.project, u.key, life, undefined, u.file.car.tickets[0] ?? u.key);
 		return true;

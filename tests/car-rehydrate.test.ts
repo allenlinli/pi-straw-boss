@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { CarBook } from "../src/server/carbook.ts";
 import { AWAY_MS, rehydrator } from "../src/server/carrehydrate.ts";
+import { writeBoard } from "../src/train/board.ts";
 import type { CarView } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { carWorld, type CarWorld, COORD, INTEG, repo } from "./train-car-rig.ts";
@@ -42,6 +43,38 @@ async function restarted() {
 	(w as { book: CarBook }).book = book;
 	return { w, book };
 }
+test("restart never notifies for a receipt on a landed train, even without a saved delivery", async () => {
+	const { w, book } = await restarted(), at = new Date(w.now()).toISOString();
+	writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: INTEG, pid: 1, started: at }, updated: at, round: 1, cars: [], steps: [{ id: 1, kind: "land", name: "land", status: "completed", round: 1, outcome: "passed" }] });
+	assert.equal(await back(w, book, [INTEG]).tick(), true);
+	assert.deepEqual(book.pending(), []);
+	assert.equal(await w.integ.restart(), undefined);
+});
+
+test("a departed manifest excludes only its own heads", async () => {
+	const { w, book } = await restarted();
+	w.opens.set(`acme/${CODE}`, { main: "train", sender: INTEG, kept: { heads: [SHA_B] } });
+	assert.equal(await back(w, book, [COORD, INTEG]).tick(), true);
+	assert.deepEqual(states(book.read("acme")), ["T-15:received"]);
+	assert.deepEqual(book.pending(), []);
+});
+
+test("a day-old receipt expires without checking its coordinator", async () => {
+	const { w, book } = await restarted();
+	w.tick(24 * 3600_000);
+	assert.equal(await back(w, book, []).tick(), true);
+	assert.deepEqual(book.pending(), []);
+	assert.deepEqual((await w.integ.restart())?.entries, []);
+});
+
+test("legacy receipts stay on the private resend list, never the notification queue", async () => {
+	const { w, book } = await restarted();
+	for (const u of book.heldCars()) delete u.slip;
+	assert.equal(await back(w, book, []).tick(), true);
+	assert.deepEqual(book.pending(), []);
+	assert.equal((await w.integ.restart())?.entries.length, 2);
+});
+
 const back = (w: CarWorld, book: CarBook, live: string[]) => rehydrator({ book, now: w.now, sessions: async () => live, successor: (id) => (id === COORD2 ? "sess-coord-2b" : id), checkout: async () => w.checkout });
 
 test("todo #256: a received car whose slip passes and whose coordinator is live comes back as the book's own, with no second received notice; a second look and a second start take nothing twice", async () => {

@@ -2,8 +2,9 @@ import { carFileName, type CarFile, endOf, type NoticeRecord, type RestartEntry,
 import { isName, isObject, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE } from "../train/spec.ts";
 import type { ForwardRecord } from "./carbook.ts";
 import type { SavedBook, SavedForward, SavedLife, SavedSlip } from "./carstore.ts";
+import { iso } from "./phrase.ts";
 
-// What the car book keeps across a restart (todo #189), and what a start makes of it: a private resend list, never restored trust and never a push (review round 4). A process of the same user can write the copy and read its key, so nothing in
+// What the car book keeps across a restart (todo #189), and what a start makes of it: a private resend list, never restored trust and never a push (review round 4), until carrehydrate.ts checks a received car again (todo #256). A process of the same user can write the copy and read its key, so nothing in
 // it is a fact, and nothing is sent at the start.
 //   - A saved car comes back as history, `unconfirmed (restart)`: a reader sees its states, and nothing rests on them (no set, no notice, no step). Its notices come back pending, with their attempts, and never as delivered or told to the tower
 //     (F002); a `dropped` or `landed` and what follows it do not come back at all (F003). A car the integrator sets again from a live forward replaces its history.
@@ -30,10 +31,15 @@ const FWD_RE = /^[0-9a-f]{16}$/, SESSION_RE = /^[A-Za-z0-9_.:@-]{1,128}$/, PAST_
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.trim() !== "" && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v);
 const quoted = (v: unknown) => `«${String(v).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 40)}»`;
 
-/** One life of the book, as the book holds it. */
-export interface Life { project: string; key: string; file: CarFile; notice?: NoticeRecord }
-/** A saved life a start took back: history only. `endedAt` is when its saved states ended, kept for its age when the end itself is not taken back. */
-export interface Unconfirmed { project: string; key: string; file: CarFile; notice?: NoticeRecord; endedAt?: string }
+/** The longest slip block a car keeps (the forward's own words, for the check of a car taken back after a restart, carrehydrate.ts). */
+export const MAX_SLIP_CHARS = 8 * 1024;
+/** One life of the book, as the book holds it; `slip` is the block of the forward it was received from. */
+export interface Life { project: string; key: string; file: CarFile; notice?: NoticeRecord; slip?: string }
+/**
+ * A saved life a start took back: history only, until carrehydrate.ts takes a received car back or returns it (todo #256). `endedAt` is when its saved states ended, kept for its age when the end itself is not taken back. `told` is the saved
+ * notice record with its deliveries, kept only for a car that had not ended, so a car taken back is not told its received notice again; `slip` the slip block it was received from.
+ */
+export interface Unconfirmed { project: string; key: string; file: CarFile; notice?: NoticeRecord; endedAt?: string; told?: NoticeRecord; slip?: string }
 export interface Dropped { what: string; why: string }
 /** What a start takes back: the cars as history, the slips held (one slip to one integrator each), how many slips held were left out over the cap, and what did not parse. */
 export interface Restored { lives: Unconfirmed[]; held: SavedForward[]; omitted: number; dropped: Dropped[] }
@@ -53,7 +59,7 @@ const savedForward = (f: AnyForward): SavedForward => ({
 	fwd: f.fwd, from: f.from, to: [...f.to], at: f.at,
 	slips: f.slips.filter((s) => !s.over && !s.problems?.length).map((s) => ({ app: s.app, tickets: [...s.tickets], head: s.head, branch: s.branch })),
 });
-const savedLife = (l: Unconfirmed | Life): SavedLife => ({ project: l.project, key: l.key, file: l.file, ...(l.notice ? { notice: l.notice } : {}) });
+const savedLife = (l: Unconfirmed | Life): SavedLife => ((notice) => ({ project: l.project, key: l.key, file: l.file, ...(notice ? { notice } : {}), ...(l.slip ? { slip: l.slip } : {}) }))(("told" in l ? l.told : undefined) ?? l.notice);
 const forwardKey = (f: SavedForward) => `${f.fwd}\0${f.from}\0${f.to.join(",")}\0${f.at}\0${f.slips.map((s) => s.head).join(",")}`;
 /** What one record adds to the copy: its JSON inside the copy's sealed string, which folds it once more. */
 const sizeOf = (x: unknown) => Buffer.byteLength(JSON.stringify(JSON.stringify(x))) + 2;
@@ -134,7 +140,8 @@ function lifeFrom(x: unknown, now: number): { life: Unconfirmed; end?: ReturnTyp
 	}
 	if (cut >= 0) file.states = file.states.slice(0, cut);
 	if (!file.states.length) return "it holds no state before its dropped or landed, which a start does not take back";
-	return { end, life: { project, key: x.key, file, ...(notice ? { notice } : {}), ...(end ? { endedAt: end.at } : {}) }, ...(noticeWrong ? { noticeWrong } : {}) };
+	const told = !end && x.notice !== undefined && !noticeWrong ? (structuredClone(x.notice) as unknown as NoticeRecord) : undefined, slip = typeof x.slip === "string" && x.slip.trim() !== "" && x.slip.length <= MAX_SLIP_CHARS ? x.slip : undefined;
+	return { end, life: { project, key: x.key, file, ...(notice ? { notice } : {}), ...(end ? { endedAt: end.at } : {}), ...(told ? { told } : {}), ...(slip ? { slip } : {}) }, ...(noticeWrong ? { noticeWrong } : {}) };
 }
 
 /** What a start takes back of the saved copy (see the header); or why the copy is refused whole. */
@@ -218,4 +225,19 @@ export function restartEntries(unconfirmed: Iterable<Unconfirmed>, held: readonl
 		out.push({ app: slip.app, tickets: [...slip.tickets], head: slip.head, coordinator: f.from, integrator: to, at: new Date(f.at).toISOString(), state: "forwarded" });
 	}
 	return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.tickets.join(",").localeCompare(b.tickets.join(",")));
+}
+
+/** What the start took back from the saved copy (todo #189): none (`memory`: the book has no store), no copy (`none`), a copy refused whole, or one it made a resend list of. */
+export type Kept = { kind: "memory" } | { kind: "none" } | { kind: "refused"; reason: string } | { kind: "restored" };
+/**
+ * What the refusal of a forward the book does not hold adds while a forward made before the server's start (`since`) would still be kept (todo #154; live, 0.75.0: a slip forwarded 8 minutes before an install restarted the server could be neither
+ * received nor returned, and the refusal named no cause). Since todo #189 a start that took back its saved copy keeps a private resend list, which the coordinator reads with `train_car state=restart`, so this says so; else that the start may
+ * have lost the forward (it had no copy or refused it). The tower's forward to the server is the fact, so the way back is that forward again. After a forward's keep no earlier forward would count, and nothing is added.
+ */
+export function restartWord(k: Kept, since: number, now: number): string {
+	const way = ": ask the car's coordinator to send its slip to the tower again (call_tower why=shared); the tower forwards it again, and then the state is set.", at = iso(since);
+	if (now - since >= FORWARD_KEEP_MS) return "";
+	if (k.kind === "memory") return ` The sb server started at ${at} and keeps a tower's forwards in memory only, so a forward made before that is gone with the restart${way}`;
+	if (k.kind === "restored") return ` The sb server started at ${at} and holds no forward made before that; the slips it held then are a private resend list their coordinator reads with train_car state=restart (a car of such a slip shows unconfirmed (restart) until then)${way}`;
+	return ` The sb server started at ${at} and ${k.kind === "refused" ? `could not restore its saved book (${k.reason})` : "found no saved book of forwards"}, so a forward made before that may be gone${way}`;
 }

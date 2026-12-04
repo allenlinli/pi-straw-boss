@@ -7,7 +7,8 @@ import type { HerdrRun } from "../herdr.ts";
 import { panes, workspaces } from "../herdr.ts";
 import { trainFromToken } from "../trainrole.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
-import { CarNotices } from "./carnotices.ts";
+import { CarNotices, TICK_MS } from "./carnotices.ts";
+import { rehydrator } from "./carrehydrate.ts";
 import { carStore } from "./carstore.ts";
 import { type Slot, towerId } from "./record.ts";
 import { endedSlip, trainyardSeam } from "./trainyard.ts";
@@ -121,10 +122,11 @@ function knownHostsOfUser(): string {
 /** The book and the sender of this server; the sender runs on a 5 s timer until the server leaves. */
 export function startCars(o: StartCars): Cars {
 	let notices: CarNotices | undefined;
+	// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base, and a restart reads the apps.json a held car is checked against.
+	const checkoutOf = async (seen: Look) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd;
 	const book = new CarBook({
 		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), openOf: (project, code) => trainOpenOf(o.slot, project, code, o.now()), trainPanes: async (project, code) => (await panes(o.run)).filter((p) => ((t) => t?.project === project && t.code === code)(trainFromToken(p.tokens?.sb_train))).map((p) => p.pane_id), git: runGit, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
-		// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base.
-		checkoutOf: async (seen) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd,
+		checkoutOf,
 		startOf: o.startOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
 		// The book's saved copy in the server's own folder (todo #189): a restart keeps only a private resend list of it, which the sessions it names read (`cars-read` with no project); nothing is sent.
 		store: carStore(o.slot.dir), ...o.over,
@@ -134,6 +136,11 @@ export function startCars(o: StartCars): Cars {
 	notices = new CarNotices({ book, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor: (id) => successorOf(id, handovers(o.slot.stateDir), ""), direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
 	notices.start();
 	o.stops.push(() => notices?.stop());
+	// The received cars the saved copy brought back are taken back, or returned, once the broker can say who is live (todo #256); the look stops when none is left.
+	const successor = (id: string) => successorOf(id, handovers(o.slot.stateDir), ""), back = rehydrator({ book, now: o.now, log: o.log, successor, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
+	const timer = setInterval(() => void back.tick().then((done) => done && clearInterval(timer), (e: Error) => o.log("cars-rehydrate", { error: e.message.slice(0, 200) })), TICK_MS);
+	timer.unref?.();
+	o.stops.push(() => clearInterval(timer));
 	const yards = trainyardSeam({ env: process.env, stateDir: o.slot.stateDir, now: o.now, book: () => book });
 	let read: { at: number; cars: CarFact[] } | undefined;
 	const rows = (session: string): CarFact[] => {

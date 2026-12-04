@@ -15,7 +15,7 @@ export interface SavedSlip { app: string; tickets: string[]; head: string; branc
 /** A forward as it is saved: the stamp's two fields (the event and the session that sent it to the tower), the sessions it went to, when, and its slips. */
 export interface SavedForward { fwd: string; from: string; to: string[]; at: number; slips: SavedSlip[] }
 /** One life of a car: its key in the book (`<file name>` or `<file name>#<n>`), its car file and its notice record. */
-export interface SavedLife { project: string; key: string; file: CarFile; notice?: NoticeRecord }
+export interface SavedLife { project: string; key: string; file: CarFile; notice?: NoticeRecord; /** The slip block it was received from (todo #256); copies through 0.138.0 keep none. */ slip?: string }
 export interface SavedBook { v: 3; savedAt: string; forwards: SavedForward[]; cars: SavedLife[] }
 /** What the load found: the content under a matching seal, or why the file is refused; neither when there is no file. */
 export interface Loaded { book?: unknown; refused?: string }

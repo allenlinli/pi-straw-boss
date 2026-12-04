@@ -4,10 +4,8 @@ import type { Pane, Session } from "../herdr.ts";
 import { ForwardAsBefore, INTEGRATOR } from "../integrator.ts";
 import type { Opened, OpenRequest } from "../opener.ts";
 import type { Reach } from "../reach.ts";
-import { checkSlip, parseSlip, slipBlocks, slipLines } from "../train/accept.ts";
-import { readAppIntegration } from "../train/appsconfig.ts";
-import { coordinatorWord, slipFacts, slipsInText } from "../train/cars.ts";
-import { declarationRefusal } from "../train/risk.ts";
+import { slipsInText } from "../train/cars.ts";
+import { slipRefusals } from "../train/slipcheck.ts";
 import { clean } from "../board.ts";
 import { nameOf } from "../reach.ts";
 import { topicLine } from "../topic.ts";
@@ -108,28 +106,6 @@ export const derivedId = (messageId: string) => createHash("sha256").update(base
 
 /** Whether a message is a car slip the direct path takes: a `call_tower` why=shared that is no train manifest and carries at least one slip as the integrator reads one (the gate has checked it is no routed flow). */
 export const isSlipCall = (body: string) => slipsInText(body).length > 0;
-
-/**
- * The checks the tower might have made by eye, in code, before anything is forwarded: how each slip parses (`checkSlip` with the app's `integration.accept`), its `risk:` line when the app is budgeted or the slip carries one, and its
- * `coordinator` against the sender the broker named. An apps.json that cannot answer is no refusal of the slip: `unread`, and the call goes to the tower.
- */
-export function slipRefusals(body: string, sender: string, dir: string): string[] | { unread: string } {
-	const out: string[] = [];
-	for (const block of slipBlocks(slipLines(body)).blocks) {
-		const facts = slipFacts(block);
-		if (!facts) continue;
-		const app = readAppIntegration(dir, facts.app);
-		if (!app.ok) return { unread: app.refusal };
-		out.push(...checkSlip(block, { appAccept: app.accept }));
-		const risk = parseSlip(block).fields.risk;
-		if (app.sizing?.budget !== undefined || risk !== undefined) {
-			const bad = declarationRefusal(risk ?? "", facts.head);
-			if (bad) out.push(bad);
-		}
-		if (facts.coordinator !== undefined && facts.coordinator !== sender) out.push(coordinatorWord(facts.tickets[0] ?? facts.app, facts.coordinator, sender));
-	}
-	return [...new Set(out)];
-}
 
 /**
  * A car slip delivered by code (§1): checked, then sent through the door to the project's integrator as it came, the forward noted in the car book, and the sender told. A bad slip goes back to its sender and integration off is

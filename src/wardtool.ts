@@ -47,7 +47,7 @@ export function createWard({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?: Ask
 				name: "sb_ward", label: "sb_ward", description: WARD_DESCRIPTION, defaultActive: false,
 				parameters: Type.Object({
 					pane: Type.String(),
-					item: Type.Optional(Type.String({ description: "MP-123" })),
+					item: Type.Optional(Type.String({ description: "PROJ-123" })),
 					until: Type.Optional(Type.String({ description: "2h; default 6h" })),
 					stop: Type.Optional(Type.Boolean()),
 				}),

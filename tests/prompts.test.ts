@@ -246,10 +246,10 @@ test("wait cards: tower.md says the boss is not an agent, and the card's words a
 	assert.ok(tower.indexOf("The boss is not an agent:") > tower.indexOf("caveman-style"), "after the terse line");
 });
 
-test("wait cards: tower-run.md records a boss wait as a card (fields, language, refusals, the press, no double notice), with the fonstar example, and the one-line rule is gone", () => {
+test("wait cards: tower-run.md records a boss wait as a card (fields, language, refusals, the press, no double notice), with the sandbox example, and the one-line rule is gone", () => {
 	const run = readFileSync(`${PROMPT_DIR}/tower-run.md`, "utf8");
 	assert.ok(!run.includes("write what they have to do in one line they can act on"), "the old one-line rule is replaced");
-	for (const term of ["Record a wait for the boss as a card", "`type` (action", "choice when they pick", "secret when a session needs a secret from them", "`happened`", "`do`", "`url` or `command`", "`after`", "`options`", "`secret.name`", "never the value", "`from`", "the `[intercom from ...]` line", "or `self`", "the language your brief names (sb's locale)", "who has not followed the work", "A refusal lists what to fix. Fix every line and call again.", "The boss pressed", "chose", "declined", "A declined wait is over: tell the raiser what happens instead", "Do not send the raiser the same news yourself", "fonstar-staging", "tailscale"]) assert.ok(run.toLowerCase().includes(term.toLowerCase()), `tower-run.md names ${term}`);
+	for (const term of ["Record a wait for the boss as a card", "`type` (action", "choice when they pick", "secret when a session needs a secret from them", "`happened`", "`do`", "`url` or `command`", "`after`", "`options`", "`secret.name`", "never the value", "`from`", "the `[intercom from ...]` line", "or `self`", "the language your brief names (sb's locale)", "who has not followed the work", "A refusal lists what to fix. Fix every line and call again.", "The boss pressed", "chose", "declined", "A declined wait is over: tell the raiser what happens instead", "Do not send the raiser the same news yourself", "sandbox-staging", "tailscale"]) assert.ok(run.toLowerCase().includes(term.toLowerCase()), `tower-run.md names ${term}`);
 });
 
 // 2026-11-24 (capacity review prompts-review F003; measured): 896 to 936 (+40): a `capacity device-silent` notice goes to the tower of the workspace whose mains work with that device, else a wait for the boss; `device-silent-2h` is a wait for the boss.

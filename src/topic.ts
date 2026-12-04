@@ -26,7 +26,7 @@ export const holdsTopic = (m: { role?: string | null; duty?: string | null }) =>
 const expand = (path: string) => (path === "~" || path.startsWith("~/") ? homedir() + path.slice(1) : path);
 const BAD = /[\p{Cc}\p{Cf}]/u;
 
-/** One repos entry: an absolute path (`~` expands) or a repository's folder name with an optional app folder below it (`moldplan-center/apps/fe2`); anything else is refused. */
+/** One repos entry: an absolute path (`~` expands) or a repository's folder name with an optional app folder below it (`acme-app/apps/web`); anything else is refused. */
 export function checkEntry(raw: unknown, at: number): string {
 	if (typeof raw !== "string") throw new Error(`repos entry ${at} has to be text`);
 	const t = raw.trim();
@@ -80,7 +80,7 @@ export function entryName(entry: string, disk: Disk = realDisk): string {
 }
 /** The folder a target is: the path, or the folder of a file. A refusal names it and routes it, its app folder kept (F003: never the whole repository). */
 export const placeOf = (path: string, disk: Disk = realDisk) => ((p) => (disk.kind(p) === "file" ? dirname(p) : p))(physical(expand(path)));
-/** A target path as a refusal names it: its repository's folder name and the folder inside it (`ttt/apps/fe2`), or the path when it is in no checkout. */
+/** A target path as a refusal names it: its repository's folder name and the folder inside it (`ttt/apps/web`), or the path when it is in no checkout. */
 export const targetName = (path: string, disk: Disk = realDisk) => ((at) => (at ? [basename(at.repo), at.rel].filter(Boolean).join("/") : path))(repoAt(placeOf(path, disk), disk));
 
 /**

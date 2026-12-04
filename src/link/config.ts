@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { projectProblem } from "./routing.ts";
 
 // What the user chose, in `<pi agent dir>/straw-boss/config.json` under `link` (docs/specs/2026-10-25-straw-link.md, Storage and policy):
-//   { "link": { "relay": "https://relay.example", "teams": { "<team id, hex>": { "project": "~/projects/moldplan-center", "share": "status" } }, "trust": {…} } }
+//   { "link": { "relay": "https://relay.example", "teams": { "<team id, hex>": { "project": "~/projects/acme-app", "share": "status" } }, "trust": {…} } }
 // `project` is the directory a workspace's cwd has to be inside to take the team's messages; `share` is `presence` or `status` (the default).
 // `trust` raises named senders above `reply` for the remote-turn gate (turn.ts). A team that is wrong is left out and listed in `problems`, never half used.
 

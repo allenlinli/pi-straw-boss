@@ -273,7 +273,7 @@ export function opener(env: OpenerEnv) {
 			if (codes.size >= max) throw new OpenLimitError(`Project ${train.project} already has ${codes.size} live train${codes.size === 1 ? "" : "s"} (maxTrains is ${max}${held.size ? `; ${held.size} held train${held.size === 1 ? "" : "s"} count${held.size === 1 ? "s" : ""} for none` : ""}); try again when one has finished.`);
 		}
 		if (integ && found) {
-			// A project that already runs integrators under names of their own (0.73: the boss's, one per app, such as integ FE2 and integ v3) keeps them: the door opens none beside them, counts none of them, and picks none, so the tower
+			// A project that already runs integrators under names of their own (0.73: the boss's, one per app, such as integ web and integ api) keeps them: the door opens none beside them, counts none of them, and picks none, so the tower
 			// forwards the slip as before. They are the unmarked mains of kind integrator in this workspace or in this checkout (an app's own repository below it counts); one named integ <project> alone is the project's one, below.
 			const root = repoRoot(dir), mine = (p: Pane) => p.workspace_id === workspace.workspace_id || here.some((h) => h.pane_id === p.pane_id) || Boolean(p.cwd && (repoRoot(p.cwd) === root || inside(p.cwd, root)));
 			const look = async () => ((everywhere: Pane[], sessions: Session[]) => ({ everywhere, sessions, kept: keptIntegrators(everywhere, sessions, mine), running: liveIntegrator(everywhere, sessions, integ!) }))(await panes(run), await env.sessions());

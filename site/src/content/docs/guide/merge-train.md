@@ -64,7 +64,7 @@ A returned or dropped car that its coordinator sends again with the same head, i
 Integrators:
 
 - A project has one integrator on the whole computer. Its project is `integration.project` at the top of `apps.json`, else the repository's folder name; set it when your integrator already runs under another name.
-- Integrators you already run under names of their own (such as `integ FE2` and `integ v3`) stay: the tower opens none beside them and forwards each slip to the one that runs that app's trains.
+- Integrators you already run under names of their own (such as `integ web` and `integ api`) stay: the tower opens none beside them and forwards each slip to the one that runs that app's trains.
 - On a shared box, a main opened for a teammate's device sends its car slip the same way.
 
 ## Find a car

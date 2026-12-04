@@ -436,7 +436,7 @@ async function slipOf(host: ToolHost, args: Record<string, unknown>, ally: boole
  * Whose train it is and the manifest it opens on. A train is opened for the project's one integrator on this computer (integrator.ts `liveIntegrator`, the project read from the manifest), named by its session id and
  * never by a name, and not for a main opened for a teammate's device (its pane token or a route table, as the slip door checks). The manifest is that integrator's own `call_tower` (why=shared) this run took, the newest whose
  * `train:` manifest has the request's project and code, as it came (sb appended each car's slip to it, `head:` lines included). The server reads the cars a train may set from that text at the open (trainnote.ts), so the run's
- * restating of it decides nothing: on 2026-11-30 a run passed train 1130q's cars as `1. MP-6031 branch … head 34d6f3b1…`, the server read no head, and the train could set none of its cars. Without that message no train opens: a run's
+ * restating of it decides nothing: on 2026-11-30 a run passed train 1130q's cars as `1. PROJ-123 branch … head 34d6f3b1…`, the server read no head, and the train could set none of its cars. Without that message no train opens: a run's
  * text never authorizes one. A reopen of a code (the opener's ledger answers it) goes on the manifest this server kept from the first open (`openedManifests`), never on a run's text, whether or not the message is still there.
  */
 async function trainOpenOf(host: ToolHost, args: Record<string, unknown>): Promise<{ request: string; sender: string; keep?: () => void }> {

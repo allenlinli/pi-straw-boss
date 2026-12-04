@@ -53,7 +53,7 @@ const noticeName = (name: string) => name.replace(/\.json$/, ".notice.json");
 /** What follows a car file's name in the key of an earlier life (`<name>#<n>`); no file name holds it. */
 const PAST = "#";
 const changedAt = (held: Held) => held.file.states.at(-1)?.at ?? "";
-/** The `MAX_FILES` cars whose newest state is newest, in the book's order: the book's order after a restart is the journal's file names, so a plain slice of it would drop a car that just changed (MP-5664 was invisible to the integrator that received it). */
+/** The `MAX_FILES` cars whose newest state is newest, in the book's order: the book's order after a restart is the journal's file names, so a plain slice of it would drop a car that just changed (PROJ-123 was invisible to the integrator that received it). */
 const newestFiles = (list: Held[]): Held[] => {
 	if (list.length <= MAX_FILES) return list;
 	const keep = new Set([...list].sort((a, b) => (changedAt(a) < changedAt(b) ? 1 : changedAt(a) > changedAt(b) ? -1 : 0)).slice(0, MAX_FILES));

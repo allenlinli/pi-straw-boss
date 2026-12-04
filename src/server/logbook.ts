@@ -79,16 +79,16 @@ const names = (t: string) => {
 };
 /** The hosts of this computer, whose port is the thing an endpoint names. */
 const LOCAL = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1"]);
-/** An endpoint's host and port: a URL's authority (`postgres://app@ws01:5432/mp`), or a `host:port` (`ws01:5432`, `app@ws01:5432/mp`). */
+/** An endpoint's host and port: a URL's authority (`postgres://app@box-01:5432/app`), or a `host:port` (`box-01:5432`, `app@box-01:5432/app`). */
 const endpointOf = (t: string, url: boolean): { host: string; port?: string } | undefined => {
 	const m = (url ? /^(?:[^@/]*@)?(\[[^\]]+\]|[^:/]+)(?::(\d{1,5}))?(?:\/|$)/ : /^(?:[^@/:]+@)?([a-z0-9][a-z0-9.-]*):(\d{2,5})(?:\/|$)/).exec(t);
 	return m ? { host: m[1]!.replace(/^\[|\]$/g, ""), ...(m[2] ? { port: m[2] } : {}) } : undefined;
 };
 /**
- * The names a heads-up's text gives the things it touches, as the code compares them: lowercased, a URL's scheme and an `origin/` cut. A word counts when it has a letter and a digit (`ws01`, `v3`, `mp-5827`,
- * `1.62.0-beta.29`), is a number of three digits or more (a port, a migration), or has a separator inside it (`moldplan-center`, `atlas.moldplan.app`, `feat/x`, `~/.herdr/...`). A bare branch or stage word
- * (`main`, `staging`) names nothing alone: every repository has one, and on the field's heads-ups it matched pushes to different repositories. An endpoint names its host too (quiet-F004: `ws01:5432` and a URL on
- * `ws01` are `ws01`), and an endpoint of this computer (`localhost:3000`) its port. Two heads-ups overlap when they share a name; a false match wakes the tower, which is the safe way to be wrong.
+ * The names a heads-up's text gives the things it touches, as the code compares them: lowercased, a URL's scheme and an `origin/` cut. A word counts when it has a letter and a digit (`box-01`, `v3`, `proj-123`,
+ * `1.62.0-beta.29`), is a number of three digits or more (a port, a migration), or has a separator inside it (`acme-app`, `api.example.test`, `feat/x`, `~/.herdr/...`). A bare branch or stage word
+ * (`main`, `staging`) names nothing alone: every repository has one, and on the field's heads-ups it matched pushes to different repositories. An endpoint names its host too (quiet-F004: `box-01:5432` and a URL on
+ * `box-01` are `box-01`), and an endpoint of this computer (`localhost:3000`) its port. Two heads-ups overlap when they share a name; a false match wakes the tower, which is the safe way to be wrong.
  */
 export function resourcesOf(text: string): string[] {
 	const out = new Set<string>();

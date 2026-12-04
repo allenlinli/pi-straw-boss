@@ -9,7 +9,7 @@ import { isName } from "./train/spec.ts";
 /** The role of an open that is a project's integrator. */
 export const INTEGRATOR = "integrator";
 /**
- * At most this many integrators opened by its tower are alive in one workspace. Measured 2026-11-10 from 40 days of the boss's logs: the busiest workspace ran two at once (integ FE2 and integ v3), and none ran three;
+ * At most this many integrators opened by its tower are alive in one workspace. Measured 2026-11-10 from 40 days of the boss's logs: the busiest workspace ran two at once (integ web and integ api), and none ran three;
  * a third project in one workspace waits until one has closed.
  */
 export const MAX_OPENED_INTEGRATORS = 2;
@@ -61,7 +61,7 @@ export function liveIntegrator(everywhere: readonly Pane[], sessions: readonly S
 }
 
 /**
- * The integrators a project already runs under names of their own, which the door leaves alone (0.73 and before: the boss, or a tower on a request, opened a main of kind integrator per app, such as `integ FE2` and `integ v3`
+ * The integrators a project already runs under names of their own, which the door leaves alone (0.73 and before: the boss, or a tower on a request, opened a main of kind integrator per app, such as `integ web` and `integ api`
  * in one checkout). They are the live mains of kind integrator that `mine` places in the project (the tower's workspace, or its checkout), which no tower marked as a project's integrator and which were not opened for a teammate's device.
  */
 export function keptIntegrators(everywhere: readonly Pane[], sessions: readonly Session[], mine: (pane: Pane) => boolean): { session: Session; pane: Pane }[] {

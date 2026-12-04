@@ -198,7 +198,7 @@ export function createWardRead(d: WardDeps) {
 		held: () => readers.size,
 		/** The record of a new ward: the pane runs pi with a session file, it is not the caller's own pane or session, and the item (if any) is a plain key. */
 		async resolve(a: WardAsk): Promise<WardRec | string> {
-			if (a.item !== undefined && !ITEM.test(a.item)) return "item is a plain key of 1 to 64 letters, digits, and . _ : # / - (MP-123)";
+			if (a.item !== undefined && !ITEM.test(a.item)) return "item is a plain key of 1 to 64 letters, digits, and . _ : # / - (PROJ-123)";
 			if (a.here && a.pane === a.here) return `${a.pane} is your own pane`;
 			const pane = (await panes(d.run)).find((p) => p.pane_id === a.pane);
 			if (!pane) return `no pane ${a.pane} in Herdr's list`;

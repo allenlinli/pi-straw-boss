@@ -88,7 +88,7 @@ export function listenControl({ endpoint, secret, hello, handle, refused, idleMs
 		sockets.add(conn);
 		conn.on("close", () => sockets.delete(conn));
 		conn.on("error", () => {});
-		// Idle means no request in flight: a `landed` or `received` check may fetch a base for minutes, and closing its connection loses the answer while the check goes on (0.80.15 FE2).
+		// Idle means no request in flight: a `landed` or `received` check may fetch a base for minutes, and closing its connection loses the answer while the check goes on (0.80.15 web).
 		let buffer = "", state: "new" | "challenged" | "authed" | "closed" = "new", clientNonce = "", work: Promise<void> = Promise.resolve(), inFlight = 0;
 		conn.setEncoding("utf8").setTimeout(idleMs, () => inFlight === 0 && conn.destroy());
 		const serverNonce = randomBytes(16).toString("hex");

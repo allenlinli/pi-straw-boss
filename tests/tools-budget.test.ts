@@ -58,7 +58,8 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// Todo pool C2 (docs/specs/2026-12-02-todo-pool.md §3, Phase C, 2026-12-02; measured, +321): pool's `device` and `worker` ({branch, base?, model?}) and the clause that says what they do: all 13,094 to 13,415.
 	// C4: no change for this unlinked main; linked mains now have the same call_tower schema.
 	// Offers by target (docs/specs/2026-12-02-todo-pool.md change log, 2026-12-03; measured, +160): pool's `decline` and `unplaceable` actions and their clauses: all 13,415 to 13,575.
-	assert.ok(all <= 13_575, `all of sb's tools hold ${all} characters`);
+	// Own-topic requests (todo #252, 2026-12-04; measured, +60): boss_topic tells a main to ask for a topic change as `why: blocked` without a route, and examples use PROJ-123: all 13,575 to 13,635.
+	assert.ok(all <= 13_635, `all of sb's tools hold ${all} characters`);
 });
 
 test("the trimmed descriptions keep the sentences that carry a rule: boss_snooze's what and how, call_tower's three points, boss_wait_ask over ask_user_question", async () => {

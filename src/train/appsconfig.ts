@@ -10,7 +10,7 @@ import { isName, isObject } from "./spec.ts";
 const MIGRATION = "see docs/how-it-works.md, Moving a project to 0.65.0";
 
 /** The git root of `dir` (the nearest folder at or above it holding `.git`), else `dir` itself. */
-function gitRoot(dir: string): string {
+export function gitRoot(dir: string): string {
 	for (let d = dir; ; d = dirname(d)) {
 		if (existsSync(join(d, ".git"))) return d;
 		if (dirname(d) === d) return dir;

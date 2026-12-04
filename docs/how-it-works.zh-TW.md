@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 028a5e47 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ cd9d6d78 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1251,7 +1251,9 @@ Straw Boss 不指名任何 skill 套件。火車的 prompt 假設 `integrating` 
 
 #### 階段
 
-app 的 `integration.stages` 列出整合員帶每列火車走過的階段：`merge`（預設，永遠在最前面），然後可選的 `deploy`。自 0.65.0 起沒有 `uat` 階段：驗收移到協調者那裡（[交接前的驗收](#火車作為它們自己的工作者)）。`strict` 目標（沒列出的預設）只接收每個車廂的 `auth` 都指名它的火車；`auto` 目標接收每一列火車。Straw Boss 不指名任何環境：有哪些目標、一個運作中的目標在車廂單的 `auth` 之外還需要什麼，是專案 skill 的事（`## Deploy`、`## Deploy verify`、`## Acceptance`）。目標也可以寫成物件 `{"mode": "auto", "version": {"url": "https://…/meta", "path": "Meta.version"}}`：`mode` 就是那個字，`version` 說目標在哪裡回報它正在跑的版本（一個 JSON 回應，以及其中那個值的點號路徑），車廂的 `needs:` 就拿它來比（[交接前的驗收](#火車作為它們自己的工作者)）。設計紀錄：[`docs/specs/2026-11-05-train-stages.md`](specs/2026-11-05-train-stages.md)。
+要用指令讀版本，可將 `version` 設為 `{"argv":["scripts/deploy-info","test-env","--json"],"env":{"OUTPUT_FORMAT":"json"},"path":"meta.version","timeoutSec":30}`。整合員依專案的 `apps.json` 設定，在該工作目錄的根目錄以整合員的權限執行指令，不經 shell。`env` 可覆寫繼承的環境變數。`argv` 與 `url` 必須擇一；兩者都可設定 `timeoutSec`（1 至 60 秒的整數，預設 10 秒）。每次檢查只讀取同一來源一次，不重試；讀不到版本時，車廂留下等候。
+
+app 的 `integration.stages` 列出整合員帶每列火車走過的階段：`merge`（預設，永遠在最前面），然後可選的 `deploy`。自 0.65.0 起沒有 `uat` 階段：驗收移到協調者那裡（[交接前的驗收](#火車作為它們自己的工作者)）。`strict` 目標（沒列出的預設）只接收每個車廂的 `auth` 都指名它的火車；`auto` 目標接收每一列火車。Straw Boss 不指名任何環境：有哪些目標、一個運作中的目標在車廂單的 `auth` 之外還需要什麼，是專案 skill 的事（`## Deploy`、`## Deploy verify`、`## Acceptance`）。目標也可以寫成物件 `{"mode": "auto", "version": {"url": "https://…/meta", "path": "meta.version"}}`：`mode` 就是那個字，`version` 說目標在哪裡回報它正在跑的版本（一個 JSON 回應，以及其中那個值的點號路徑），車廂的 `needs:` 就拿它來比（[交接前的驗收](#火車作為它們自己的工作者)）。設計紀錄：[`docs/specs/2026-11-05-train-stages.md`](specs/2026-11-05-train-stages.md)。
 
 #### 開關
 
@@ -3775,7 +3777,7 @@ Herdr（0.9.5）會在一秒內，丟掉它不認得標籤的已回報智慧體�
 <details>
 <summary>細節</summary>
 
-這道閘（`src/server/towergate.ts`）和保留一樣，只讀寄件者的程式碼寫在文字最開頭的標頭：舊版 Straw Boss 的主智慧體（box 上的 0.99.0）送出同樣的標頭，走過同一道閘，所以協定沒有任何改變。一筆條目記著它的種類、工作區、時間、寄件者、標頭底下的訊息（摺疊空白，最多 300 字元：寄件者自己的話；一列先截斷它和寄件者的名稱，再各自以 `«»` 圍起來，所以任何截斷都不會切掉圍欄的結尾）、它的訊息基底 id（`msg`，去掉重送的 `~r<n>`）與整段文字的 SHA-256（`hash`）、是否期望回覆，報備還有它給出的名稱（`resources`）與結束時間（`until`），`route` 則有它送去的主智慧體（`to`）與路徑（`route`）；`woke` 與 `clash` 說明它的呼叫何時喚醒了 run。一個名稱算數的條件是：同時有字母與數字（`ws01`、`v3`、`MP-5827`）、是三位數以上的數字（連接埠、migration），或中間有分隔符號（`moldplan-center`、`atlas.moldplan.app`、`feat/x`）；端點也指名它的主機（`ws01:5432` 與 `postgres://app@ws01:5432/mp` 指名 `ws01`），這台電腦的端點（`localhost:3000`）則指名它的連接埠；時刻、時長、兩位數的數字、指令的旗標（`--include-all`），以及單獨的 `main` 或 `staging`（每個 repository 都有：在 2026-11-26 與 27 日的報備裡，它把推到不同 repository 的動作配在一起）都不算。報備在它的文字指名的時間結束（`until 14:30`、`for 2h`、`~10 min`），最晚不超過它送達後 24 小時；文字沒指名結束時間的報備保持有效整整 24 小時，寄件者之後的 `milestone` 也不會結束它（sb 不從自由文字猜結束時間）；條目保留 24 小時。只因共用一個名稱而相符也會喚醒塔台，由塔台判斷：這是比較安全的錯法。
+這道閘（`src/server/towergate.ts`）和保留一樣，只讀寄件者的程式碼寫在文字最開頭的標頭：舊版 Straw Boss 的主智慧體（box 上的 0.99.0）送出同樣的標頭，走過同一道閘，所以協定沒有任何改變。一筆條目記著它的種類、工作區、時間、寄件者、標頭底下的訊息（摺疊空白，最多 300 字元：寄件者自己的話；一列先截斷它和寄件者的名稱，再各自以 `«»` 圍起來，所以任何截斷都不會切掉圍欄的結尾）、它的訊息基底 id（`msg`，去掉重送的 `~r<n>`）與整段文字的 SHA-256（`hash`）、是否期望回覆，報備還有它給出的名稱（`resources`）與結束時間（`until`），`route` 則有它送去的主智慧體（`to`）與路徑（`route`）；`woke` 與 `clash` 說明它的呼叫何時喚醒了 run。一個名稱算數的條件是：同時有字母與數字（`sandbox`、`v3`、`MP-5827`）、是三位數以上的數字（連接埠、migration），或中間有分隔符號（`moldplan-center`、`atlas.moldplan.app`、`feat/x`）；端點也指名它的主機（`sandbox:5432` 與 `postgres://app@sandbox:5432/mp` 指名 `sandbox`），這台電腦的端點（`localhost:3000`）則指名它的連接埠；時刻、時長、兩位數的數字、指令的旗標（`--include-all`），以及單獨的 `main` 或 `staging`（每個 repository 都有：在 2026-11-26 與 27 日的報備裡，它把推到不同 repository 的動作配在一起）都不算。報備在它的文字指名的時間結束（`until 14:30`、`for 2h`、`~10 min`），最晚不超過它送達後 24 小時；文字沒指名結束時間的報備保持有效整整 24 小時，寄件者之後的 `milestone` 也不會結束它（sb 不從自由文字猜結束時間）；條目保留 24 小時。只因共用一個名稱而相符也會喚醒塔台，由塔台判斷：這是比較安全的錯法。
 
 每個 sb server 只寫自己 slot 的檔案，所以同一台電腦上的兩個 Herdr server 絕不會覆寫彼此的條目，也會把它們的工作區（兩個 `w1`）分開；報備會和每個 slot 檔案裡仍有效的報備比對，`/boss board log` 也讀全部。閘先判定一則呼叫，再做別的事：和看板比對，以及檢查里程碑的 `sb_opened_by`，這兩者會讀網路（讀取失敗就喚醒 run，並在 server 記錄裡寫明原因，`tower-gate-wake`）。接著在一個不等待任何事的步驟裡，持著帳本鎖（狀態資料夾裡的 `logbook-lock/logbook.lock`，與火車的 `locks/` 分開，所有 slot 共用一把，因為每個 slot 的 server 都是自己的行程），它把報備和每個 slot 仍有效的報備比對，再寫入條目並寫到磁碟，所以讀取時間重疊的兩則報備仍會看見彼此；鎖持續忙碌 3 秒，就記下報備並喚醒 run。之後它把事件排入或把訊息記為已見，訊息的 `queued` 回條才送出：在那之前停下的 server 不會送出回條，寄件者會重送（以 `~r<n>`），閘依 `msg`（這座塔台、它的寄件者、基底 id）找到它的條目，不會再加一筆。第一次嘗試還在判定時就到的重送，共用那次嘗試的結果與回條；同一個基底 id 但字句不同的訊息，不論 `why` 為何，都會被丟棄，不送回條，就像收件端的去重丟棄它一樣。程式碼的回答最後才以塔台身分的標頭（`kind=tower_reply`）送出，除非寄件者期望回覆，否則帶 pi-intercom 的 `noWake`；被拒絕的清單的回答一定會喚醒寄件者。簡報裡的帳本列（最多 14 列）搭在摘要的鍵上：以 `tower_done` 結束的 run，或關閉的老闆對話，會把工作區的已讀標記移到它的第一份簡報完整帶到的最後一列，絕不越過簡報略去的列，或只有刷新後的簡報才顯示的列，而當掉的 run 把它們留給下一個。
 

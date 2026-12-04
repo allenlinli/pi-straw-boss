@@ -9,7 +9,7 @@ import { cleanup, forwardEntry, rig, type Rig, slipBlock } from "./train-guard-r
 
 afterEach(() => cleanup());
 
-const SLIP_A = slipBlock(), SLIP_B = slipBlock({ tickets: "T-16", branch: "fix/t-16", head: SHA_B, accept: "none" });
+const SLIP_A = `${slipBlock()}\nchangelog: entry-1\nchangelog: linked entry-2`, SLIP_B = slipBlock({ tickets: "T-16", branch: "fix/t-16", head: SHA_B, accept: "none" });
 const car = (tickets: string[], head: string, branch: string): Json => ({ tickets, branch, head, coordinator: COORD, departs: "next", accept: "none" });
 const trainTodo = (cars: Json[], code = CODE): Json => ({ v: 1, project: "acme", app: "web", train: code, kind: "train", spec: { cars } });
 /** What the incident's integrator sent: a manifest that names its slips by path only. */
@@ -40,7 +40,7 @@ test("the integrator's call_tower with a path-only manifest gets every car's for
 	assert.ok(out.message.startsWith(pathOnly()), "the integrator's words stay first, as written");
 	assert.ok(out.message.includes(`\n\n${SLIP_A}\n`) && out.message.endsWith(`\n\n${SLIP_B}\n`), out.message);
 	const train = rig({ manifest: out.message });
-	assert.deepEqual(train.guard.manifestOf(train.ctx as never)!.cars.map((c) => [c.ticket, c.head]), [["T-15", SHA_A], ["T-16", SHA_B]]);
+	assert.deepEqual(train.guard.manifestOf(train.ctx as never)!.cars.map((c) => [c.ticket, c.head, c.slip]), [["T-15", SHA_A, SLIP_A], ["T-16", SHA_B, SLIP_B]]);
 });
 
 test("a slip the manifest already holds verbatim is not appended again; one that differs from the forward, or names a head the train todo lacks, is refused and nothing is sent", async () => {

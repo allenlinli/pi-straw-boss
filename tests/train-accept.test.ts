@@ -25,14 +25,23 @@ test("train check refuses each missing slip field and accepts both field layouts
 	mkdirSync(join(cwd, ".straw-boss"));
 	writeFileSync(join(cwd, ".straw-boss/apps.json"), JSON.stringify({ apps: [{ name: "api", dir: ".", integration: { base: "main" } }] }));
 	const fields = { car: "api", tickets: "T-1", branch: "fix/api", head: SHA_A, "tested-on": SHA_B, review: "passed", risk: `light @ ${SHA_A} | scope: API | signals: unit tests`, migrations: "none", lane: "normal", deploy: "sandbox", accept: "none", auth: '"ship it"', coordinator: "sender" };
-	async function check(skip: string[], sep: string) {
+	async function check(skip: string[], sep: string, extra: string[] = []) {
 		const group = (keys: (keyof typeof fields)[]) => keys.filter(key => !skip.includes(key)).map(key => `${key}: ${fields[key]}`).join(sep);
-		writeFileSync(file, [group(["car", "tickets", "branch", "head", "tested-on", "review"]), group(["risk"]), group(["migrations", "lane", "deploy", "accept", "auth", "coordinator"])].filter(Boolean).join("\n"));
+		writeFileSync(file, [group(["car", "tickets", "branch", "head", "tested-on", "review"]), group(["risk"]), group(["migrations", "lane", "deploy", "accept", "auth", "coordinator"]), extra.join(sep)].filter(Boolean).join("\n"));
 		let output = "";
 		const code = await runTrain({ sub: "check", accept: "none", "app-accept": "", slip: file }, { cwd, stateDir: cwd, env: {}, out: t => output += t, err: () => {}, hasCommit: () => true, remoteTip: () => ({ sha: SHA_A }) });
 		return { code, ...(JSON.parse(output) as { ok: boolean; refusals: string[] }) };
 	}
-	for (const sep of ["\n", " | "]) assert.deepEqual(await check([], sep), { code: 0, ok: true, refusals: [] });
+	for (const sep of ["\n", " | "]) {
+		for (const extra of [[], ["changelog: linked entry-1", "changelog: none: UAT only"]]) {
+			assert.deepEqual(await check([], sep, extra), { code: 0, ok: true, refusals: [] });
+		}
+	}
+	for (const value of ["x".repeat(1001), "entry\u0007id"]) {
+		const got = await check([], "\n", [`changelog: ${value}`, "changelog: entry-2"]);
+		assert.equal(got.code, 2);
+		assert.match(got.refusals.join("\n"), /changelog must be at most 1000 characters without control characters/);
+	}
 	for (const skip of [["coordinator", "migrations", "deploy", "lane"], ...Object.keys(fields).map(key => [key])]) {
 		const got = await check(skip, "\n");
 		assert.equal(got.code, 2, skip.join(", "));

@@ -10,6 +10,7 @@ import { type CoordinatorDuty, isCoordinatorDuty, type MainKind } from "./duty.t
 import { assertSettingsSafe, SettingsRefused } from "./trust/settings.ts";
 import { inside } from "./link/routing.ts";
 import { checkoutProject, noTrainRefusal, openRefusal, repoRoot } from "./train/appsconfig.ts";
+import { missingReceiptFields } from "./train/accept.ts";
 import { slipsInText } from "./train/cars.ts";
 import { openingFacts } from "./train/opening.ts";
 import { takeBack, type TrainOpening } from "./train/takeback.ts";
@@ -230,6 +231,8 @@ export function opener(env: OpenerEnv) {
 		let integ: string | undefined, found: { from: string; file: string; apps: string[] } | undefined;
 		if (role === INTEGRATOR) {
 			// The slip's apps are this checkout's, and so is the project: apps.json says both, and the caller's word only has to agree (R151-F002). A made-up name opens nothing, and one checkout has one integrator's name.
+			const missing = missingReceiptFields(request);
+			if (missing.length) throw new OpenLimitError(missing.join("; "));
 			const slips = slipsInText(request);
 			if (!slips.length) throw new OpenLimitError("An integrator is opened on a car slip: the request carries none (car: <app> | tickets: … | branch: … | head: <40 hex>)");
 			// A field the parse could not take (a key that is no slip field, `app:` and `car:` naming two apps) is refused here with the parse's words, not dropped: the slip goes back to its sender as written (0.77.3).

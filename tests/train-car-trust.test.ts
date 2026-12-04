@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { CarBook } from "../src/server/carbook.ts";
 import { noticeSatisfied } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
-import { cleanup, forwardEntry } from "./train-guard-rig.ts";
+import { cleanup, forwardEntry, slipBlock } from "./train-guard-rig.ts";
 import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
 import { carWorld, type CarWorld, COORD, git, INTEG, repo, startOf, TRAIN } from "./train-car-rig.ts";
 
@@ -56,6 +56,15 @@ test("CR-F001: a registration is refused without a start time that matches the p
 	const next = await register(w, INTEG, 333, "wA:p1", startOf(333));
 	assert.equal(next?.ok, true);
 	assert.notEqual(next?.secret, first?.secret);
+});
+
+test("a forwarded slip missing required fields cannot start a received life", async () => {
+	const w = world(), secret = (await register(w, INTEG, 111, "wA:p1", startOf(111)))?.secret;
+	w.book.noteForward({ fwd: "e".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ deploy: undefined, migrations: undefined }) });
+	const result = await rawSet(w, secret, "received", { project: "acme", head: SHA_A }, { train: CODE, departs: "now" });
+	assert.equal(result?.ok, false);
+	assert.match(String(result?.error), /no migrations: field; sb: the slip has no deploy: field/);
+	assert.deepEqual(states(w), []);
 });
 
 test("CR-F001: the car's identity is the forwarded slip's, not the caller's: tickets, branch and app claimed by a raw client change nothing, a mismatch is refused", async () => {
@@ -257,7 +266,7 @@ test("CR-F002: a remote that changes between two opens of one server refuses the
 	w.looks.set("sess-train-2", { id: "sess-train-2", name: "train n", role: "train", train: { project: "acme", code: "2026-11-06-n" }, pane: "wA:p3", workspace: "wA", cwd: w.work, foreground: [333] });
 	const second = (await register(w, "sess-train-2", 333, "wA:p3", startOf(333)))?.secret;
 	const integ = (await register(w, INTEG, 111, "wA:p1", startOf(111)))?.secret;
-	const slip = `car: web | tickets: T-16 | branch: fix/t-16 | head: ${SHA_B} | coordinator: ${COORD}`;
+	const slip = slipBlock({ tickets: "T-16", branch: "fix/t-16", head: SHA_B, coordinator: COORD });
 	w.book.noteForward({ fwd: "c".repeat(16), from: COORD, to: [INTEG], text: slip });
 	assert.equal((await rawSet(w, integ, "received", { project: "acme", head: SHA_B }, { train: "2026-11-06-n", departs: "next" }))?.ok, true);
 	const reply = await rawSet(w, second, "landed", { app: "web", head: SHA_B }, { version: "1", commit: pushed });

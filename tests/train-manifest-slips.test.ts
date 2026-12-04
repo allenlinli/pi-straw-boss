@@ -80,7 +80,7 @@ test("a car the integrator ended before its train opens is refused at the manife
 	assert.match(String((await callTower(unlinked, pathOnly())).blocked), /^sb: this guard has no link to the sb server/);
 });
 
-const declaredSlip = SLIP_A.replace('\nmigrations:', `\nrisk: heavy @ ${SHA_A} | scope: storage | signals: migration\nmigrations:`);
+const declaredSlip = slipBlock({ risk: `heavy @ ${SHA_A} | scope: storage | signals: migration` });
 const deliveredCar = (): CarView => ({ ...life('T-15', SHA_A), notice: {v:1,states:{received:{attempts:[],deliveredAt:'2026-11-07T08:02:00Z'}}} });
 
 test('manifest rechecks the worker declaration after an in-progress todo is edited', async () => {

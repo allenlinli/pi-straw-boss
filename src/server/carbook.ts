@@ -215,7 +215,7 @@ export class CarBook {
 
 	/** A forward the tower's code stamped. Called by the tower tools of the server, never by a session. Only a text that carries slips is kept. */
 	noteForward(f: { fwd: string; from: string; to: string[]; text: string }): void {
-		const slips = slipsInText(f.text), blocks = Object.fromEntries(slipBlocks(slipLines(f.text)).blocks.flatMap((b) => ((head) => (head && b.length <= MAX_SLIP_CHARS ? [[head, b]] : []))(slipFacts(b)?.head)));
+		const slips = slipsInText(f.text, "receipt"), blocks = Object.fromEntries(slipBlocks(slipLines(f.text)).blocks.flatMap((b) => ((head) => (head && b.length <= MAX_SLIP_CHARS ? [[head, b]] : []))(slipFacts(b)?.head)));
 		if (!slips.length) return;
 		this.forwards = [...this.forwards.filter((x) => this.d.now() - x.at < KEEP_MS), { fwd: f.fwd, from: f.from, to: f.to.slice(0, 20), slips, at: this.d.now(), blocks }].slice(-MAX_FORWARDS);
 		this.dirty();
@@ -368,6 +368,7 @@ export class CarBook {
 			if (!sent) throw refusal(`sb: no forward by a tower carries head ${head.slice(0, 12)} to this session: a car slip reaches the integrator only as a forward from sb or the tower (the code stamps fwd-from).${restartWord(this.kept, this.since, this.d.now())}`);
 			const slip = sent.slip;
 			if (slip.over) throw refusal(slip.over);
+			if (state === "received" && slip.problems?.length) throw refusal(slip.problems.join("; "));
 			name = carFileName(slip.app, head);
 			held = this.cars.get(project)?.get(name);
 			file = held?.file;

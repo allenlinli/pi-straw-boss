@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "
 import { availableParallelism, devNull, loadavg, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
-import { checkAcceptRef, checkCar, checkEvidence, parseAppAccept, parseSlip } from "../train/accept.ts";
+import { checkAcceptRef, checkCar, checkEvidence, missingSlipFields, parseAppAccept, parseSlip } from "../train/accept.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "../train/needscheck.ts";
 import { appsFile, carRepos, enclosingAppsDir, projectAppsDir, readAppIntegration, repoRoot } from "../train/appsconfig.ts";
 import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readTrainboards, type Writer, writeBoard } from "../train/board.ts";
@@ -104,13 +104,15 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 		if (accept.refusal) refusals.push(accept.refusal);
 		if (slip?.refusal) refusals.push(slip.refusal);
 		if (!setting.ok) refusals.push(setting.refusal);
+		const fields = slip?.text !== undefined ? parseSlip(slip.text).fields : undefined;
+		if (fields) refusals.push(...missingSlipFields(fields));
 		// What the app requires is the file's (TB-F001): the project's apps.json, for the app `--app` names, else the slip's `car:` (or `app:`), else the evidence's `car.app`. `--app-accept` can only add to it. The file is this folder's, else
 		// that of the repository's main checkout (a coordinator's linked worktree may have none, and the tower reads the project's). When neither has one, a named app could not be checked, and the check says so instead of ok (0.77.3);
 		// with no app named, the flag alone is checked.
 		// Where git answers about the car's commits: `cwd`, or the app's own repository when the app is one (a submodule of the project, `carRepos`; 0.80.1).
 		let required: string[] = setting.ok ? setting.accept : [], repos = [cwd];
 		if (!accept.refusal && !slip?.refusal && setting.ok) {
-			const app = typeof flags.app === "string" ? flags.app : slip ? parseSlip(slip.text!).fields.car : evidenceApp(accept.text);
+			const app = typeof flags.app === "string" ? flags.app : fields ? fields.car : evidenceApp(accept.text);
 			// From an app's folder that is a repository of its own, the project's apps.json is in a folder above it (A6).
 			const dir = projectAppsDir(cwd) ?? enclosingAppsDir(cwd);
 			if (dir === undefined) {
@@ -119,9 +121,8 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 				const found = app ? readAppIntegration(dir, app) : { ok: false as const, refusal: "sb: the project has an apps.json, so name the app to check against: --app <name>" };
 				if (found.ok) {
 					required = [...new Set([...required, ...found.accept])]; repos = carRepos(dir, app, cwd);
-					const fields = slip ? parseSlip(slip.text!).fields : undefined;
 					if (fields?.car && fields.car !== app) refusals.push(`sb: --app ${app} differs from slip car: ${fields.car}`);
-					if (found.sizing?.budget !== undefined && !fields?.risk) refusals.push('sb: this app has a budget; supply a slip with a risk: declaration at its head');
+					if (found.sizing?.budget !== undefined && !fields) refusals.push('sb: this app has a budget; supply a slip with a risk: declaration at its head');
 				}
 				else refusals.push(found.refusal);
 			}
@@ -139,8 +140,8 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 			}));
 			const options = { appAccept: required, exists, isAncestor };
 			refusals.push(...(slip ? checkCar(slip.text!, accept.text, options) : none ? checkAcceptRef("none", required) : checkEvidence(accept.text!, options)));
-			if (slip) {
-				const heads = headRefusals(parseSlip(slip.text!).fields, repos, io);
+			if (fields) {
+				const heads = headRefusals(fields, repos, io);
 				refusals.push(...heads.refusals);
 				for (const warning of heads.warnings) io.err(`${warning}\n`);
 			}

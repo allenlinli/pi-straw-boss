@@ -24,6 +24,9 @@ const text = (value: unknown, max = 1000): value is string => typeof value === "
  * `car` names. `app:` is the same field under its plain name (0.77.3); a slip may give either, or both when they agree.
  */
 export const SLIP_KEYS = ["car", "app", "tickets", "branch", "head", "tested-on", "review", "risk", "light", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator", "needs"];
+const REQUIRED_FIELDS = ["car", "tickets", "branch", "head", "tested-on", "review", "risk", "migrations", "lane", "deploy", "accept", "auth", "coordinator"];
+/** Only for a new slip. Manifest reads and server restarts still accept older receipts. */
+export const missingSlipFields = (fields: ParsedSlip["fields"]) => REQUIRED_FIELDS.filter(key => !fields[key]).map(key => `sb: the slip has no ${key}: field`);
 /** The keys a slip may repeat: one `needs:` per needed app (needs.ts). */
 const REPEATED = new Set(["needs"]);
 /** One `key: value` of a slip, in the order written; a segment with no key has `key` empty. Every entry is read for a request, including a repeated key and a keyless line. */
@@ -111,6 +114,9 @@ export function slipBlocks(text: string): { header: string; blocks: string[] } {
 	}
 	return { header: header.join("\n"), blocks: blocks.map((b) => b.join("\n")) };
 }
+
+/** Check every block before forwarding, even one whose missing head means it has no car identity yet. */
+export const missingReceiptFields = (body: string) => slipBlocks(slipLines(body)).blocks.flatMap(block => missingSlipFields(parseSlip(block).fields));
 
 /**
  * The car slips of a train manifest, as the train (trainguard.ts `parseManifest`), the integrator's manifest call (manifestslips.ts) and the sb server's open (server/carbook.ts `openingFacts`) all read them: blocks that start at the

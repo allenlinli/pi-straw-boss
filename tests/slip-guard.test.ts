@@ -92,6 +92,15 @@ async function tookSlip(texts: string[] = [slipA]) {
 }
 const HELD = (event: string) => new RegExp(`^Car slip T-15 \\(web, head a{12}\\) from docs-main came in event ${event}, and no integrator took it from this run: forward it with boss_open_main \\{role: "integrator", request: the slip as it came, sender: "${COORD.id}"\\}`);
 
+test("a new slip without a lane cannot go through the integrator's door", async () => {
+	const text = slip({ coordinator: COORD.id, accept: "none", lane: undefined });
+	const { run } = await tookSlip([text]);
+	const refused = await run.tool("boss_open_main", { ...DOOR, request: text, sender: COORD.id });
+	assert.equal(refused.ok, false);
+	assert.match(String(refused.error), /sb: the slip has no lane: field/);
+	assert.equal(sentTo("opened-1").length, 0);
+});
+
 test("a slip whose forward failed holds tower_done, naming the slip and the door, until the door forwards it; the hold is in the server log", async () => {
 	const { s, run } = await tookSlip();
 	// 2026-11-29 06:10Z: a tower_reply forward to an integrator the door did not name is refused, and the run went on to tower_done.

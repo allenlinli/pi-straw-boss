@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { CarBook } from "../src/server/carbook.ts";
+import type { SavedBook } from "../src/server/carstore.ts";
 import { AWAY_MS, rehydrator } from "../src/server/carrehydrate.ts";
 import { writeBoard } from "../src/train/board.ts";
 import type { CarView } from "../src/train/cars.ts";
@@ -37,6 +38,10 @@ async function restarted() {
 	const told = w.book.pending().find((p) => p.file.car.head === SHA_A)!;
 	w.book.updateNotice("acme", told.name, told.entry, (r) => { r.deliveredAt = new Date(w.now()).toISOString(); });
 	w.book.flush();
+	// Use the format saved before risk, lane and deploy were required at intake.
+	const store = w.deps.store!, saved = store.load().book as SavedBook;
+	for (const car of saved.cars) car.slip = car.slip!.replace(/^risk:.*\n/m, "").replace(" | lane: normal", "").replace("deploy: none | ", "");
+	store.save(saved);
 	const book = new CarBook({ ...w.deps, secret: () => `secret-restart-${Math.random()}` } as never);
 	await book.restored;
 	w.cars.book = book;

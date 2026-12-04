@@ -4,6 +4,7 @@ import type { Pane, Session } from "../herdr.ts";
 import { ForwardAsBefore, INTEGRATOR } from "../integrator.ts";
 import type { Opened, OpenRequest } from "../opener.ts";
 import type { Reach } from "../reach.ts";
+import { missingReceiptFields } from "../train/accept.ts";
 import { slipsInText } from "../train/cars.ts";
 import { slipRefusals } from "../train/slipcheck.ts";
 import { clean } from "../board.ts";
@@ -123,7 +124,7 @@ export async function directSlip(d: SlipDeps, c: DirectCall): Promise<boolean> {
 	if (d.integrationOff()) return refuse("integration off", "sb: your car slip was not forwarded: integration is off on this computer.");
 	const dir = await d.checkout().catch(() => undefined);
 	if (!dir) return fallback("checkout", "the workspace's checkout could not be read. Handle it as before: boss_open_main with role \"integrator\", the slip, and its sender.");
-	const refusals = slipRefusals(body, c.from.id, dir);
+	const missing = missingReceiptFields(body), refusals = missing.length ? missing : slipRefusals(body, c.from.id, dir);
 	if (!Array.isArray(refusals)) return fallback("apps", `${refusals.unread} Handle it as before.`);
 	if (refusals.length) return refuse(refusals[0]!, `sb: your car slip was refused and went nowhere; fix it and send it again with call_tower (why shared):\n- ${refusals.join("\n- ")}`);
 	const event: SlipEvent = { fwd: derivedId(c.message.id), from: c.from, text: c.message.text };

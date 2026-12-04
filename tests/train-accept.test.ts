@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runTrain } from "../src/server/traincmds.ts";
 import { checkAcceptRef, checkCar, checkEvidence, checkSlip, checkStages, MAX_EVIDENCE_BYTES, parseAppAccept, parseDeparts, parseSlip, slipBlocks } from "../src/train/accept.ts";
 import { slipsInText } from "../src/train/cars.ts";
 import { appFromRequest } from "../src/trainrole.ts";
@@ -14,6 +18,27 @@ const ancestors = new Set([`${SHA_B}>${SHA_A}`]);
 const isAncestor = (older: string, newer: string) => ancestors.has(`${older}>${newer}`);
 const run = (value: unknown, appAccept: string[] = ["e2e"], head: string | null = SHA_A) => checkEvidence(typeof value === "string" ? value : JSON.stringify(value), { appAccept, head: head ?? undefined, exists, isAncestor });
 const uat = (entry: Json = {}) => ({ kind: "uat", what: "order form checkpoints", on: { head: SHA_A }, result: "accepted", evidence: "/r/uat-captures", at: "2026-11-07T07:20:00Z", nod: "accepted, thanks", ...entry });
+
+test("train check refuses each missing slip field and accepts both field layouts without needs or departs", async t => {
+	const cwd = mkdtempSync(join(tmpdir(), "slip-fields-")), file = join(cwd, "slip.txt");
+	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	mkdirSync(join(cwd, ".straw-boss"));
+	writeFileSync(join(cwd, ".straw-boss/apps.json"), JSON.stringify({ apps: [{ name: "api", dir: ".", integration: { base: "main" } }] }));
+	const fields = { car: "api", tickets: "T-1", branch: "fix/api", head: SHA_A, "tested-on": SHA_B, review: "passed", risk: `light @ ${SHA_A} | scope: API | signals: unit tests`, migrations: "none", lane: "normal", deploy: "sandbox", accept: "none", auth: '"ship it"', coordinator: "sender" };
+	async function check(skip: string[], sep: string) {
+		const group = (keys: (keyof typeof fields)[]) => keys.filter(key => !skip.includes(key)).map(key => `${key}: ${fields[key]}`).join(sep);
+		writeFileSync(file, [group(["car", "tickets", "branch", "head", "tested-on", "review"]), group(["risk"]), group(["migrations", "lane", "deploy", "accept", "auth", "coordinator"])].filter(Boolean).join("\n"));
+		let output = "";
+		const code = await runTrain({ sub: "check", accept: "none", "app-accept": "", slip: file }, { cwd, stateDir: cwd, env: {}, out: t => output += t, err: () => {}, hasCommit: () => true, remoteTip: () => ({ sha: SHA_A }) });
+		return { code, ...(JSON.parse(output) as { ok: boolean; refusals: string[] }) };
+	}
+	for (const sep of ["\n", " | "]) assert.deepEqual(await check([], sep), { code: 0, ok: true, refusals: [] });
+	for (const skip of [["coordinator", "migrations", "deploy", "lane"], ...Object.keys(fields).map(key => [key])]) {
+		const got = await check(skip, "\n");
+		assert.equal(got.code, 2, skip.join(", "));
+		for (const key of skip) assert.ok(got.refusals.includes(`sb: the slip has no ${key}: field`), JSON.stringify(got));
+	}
+});
 
 test("a complete evidence file passes: every required kind, passed, a path that exists, a nod, a time, the car's head", () => {
 	assert.deepEqual(run(evidence()), []);

@@ -1,4 +1,4 @@
-import { parseSlip, slipBlocks, slipLines, ticketBound } from "./accept.ts";
+import { missingSlipFields, parseSlip, slipBlocks, slipLines, ticketBound } from "./accept.ts";
 import { isCode, isObject, isName, isoTime, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE, shortCode } from "./spec.ts";
 
 // A car's states and notices (docs/specs/2026-11-07-train-workers.md §5.5, D14), as data: which states a car has, the fields each carries, the car file they are appended to, the text of each notice, and when a notice counts as told.
@@ -301,13 +301,14 @@ export const headsIn = (text: string): string[] => [...new Set([...text.matchAll
 export interface SlipFacts { risk?: string; app: string; tickets: string[]; branch: string; head: string; coordinator?: string; /** The refusal when the slip is over the bound of a car; its tickets are then kept only up to the bound, for the word, and the slip is never received. */ over?: string; /** What the parse refused in the slip (a key that is no slip field, a repeated key, `app:` and `car:` that differ): the door refuses such a slip with these words, so nothing in it is dropped unsaid (0.77.3). */ problems?: string[] }
 
 /** The slips a forwarded text carries: a `car: <app> | tickets: …` that follows the tower's own words starts a block of its own line (`slipLines`). Only a slip that names app, tickets, branch and a 40-hex head is returned, with what its parse refused. */
-export function slipsInText(body: string): SlipFacts[] {
-	return slipBlocks(slipLines(body)).blocks.flatMap((block) => slipFacts(block) ?? []);
+export function slipsInText(body: string, use?: "receipt"): SlipFacts[] {
+	return slipBlocks(slipLines(body)).blocks.flatMap((block) => slipFacts(block, use) ?? []);
 }
 
 /** One slip block as the server reads it: undefined unless it names app, tickets, branch and a 40-hex head; what its parse refused, and its bound, are on it. */
-export function slipFacts(block: string): SlipFacts | undefined {
+export function slipFacts(block: string, use?: "receipt"): SlipFacts | undefined {
 	const parsed = parseSlip(block), f = parsed.fields;
+	if (use === "receipt") parsed.problems.push(...missingSlipFields(f));
 	if (!f.car || !isName(f.car) || !parsed.tickets.length || !f.branch || !SHA_RE.test(f.head ?? "")) return undefined;
 	const over = ticketBound(parsed.tickets).join("; "), tickets = over ? parsed.tickets.slice(0, MAX_CAR_TICKETS).map((t) => t.slice(0, MAX_TICKET_CHARS)) : parsed.tickets;
 	return { app: f.car, tickets, ...(f.risk && !parsed.problems.length ? {risk:f.risk} : {}), ...(over ? { over } : {}), branch: f.branch, head: f.head!, ...(f.coordinator ? { coordinator: f.coordinator } : {}), ...(parsed.problems.length ? { problems: parsed.problems } : {}) };

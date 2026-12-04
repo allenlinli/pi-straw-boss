@@ -26,14 +26,14 @@ export function slip(over: Record<string, string | undefined> = {}): string {
 	const f: Record<string, string | undefined> = {
 		car: "web", tickets: "T-15", branch: "fix/t-15", head: SHA_A, "tested-on": SHA_B,
 		review: `P0=0 P1=0 (/r/review.md)`, light: "pass (npm run check)",
-		migrations: "none", lane: "normal",
+		risk: `light @ ${over.head ?? SHA_A} | scope: API | signals: unit tests`, migrations: "none", lane: "normal",
 		deploy: "none", departs: "next", accept: "/r/accept.json",
 		auth: `"ship it"`, coordinator: "sess-coord-1",
 		...over,
 	};
 	const line = (...keys: string[]) => keys.filter((k) => f[k] !== undefined).map((k) => `${k}: ${f[k]}`).join(" | ");
-	const known = ["car", "tickets", "branch", "head", "tested-on", "review", "light", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator"];
-	return [line("car", "tickets", "branch", "head", "tested-on"), line("review", "light"), line("migrations", "lane"), line("deploy", "departs", "accept", "uat"), line("auth", "coordinator"), line(...Object.keys(f).filter((k) => !known.includes(k)))].filter(Boolean).join("\n");
+	const known = ["car", "tickets", "branch", "head", "tested-on", "review", "light", "risk", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator"];
+	return [line("car", "tickets", "branch", "head", "tested-on"), line("review", "light"), line("risk"), line("migrations", "lane"), line("deploy", "departs", "accept", "uat"), line("auth", "coordinator"), line(...Object.keys(f).filter((k) => !known.includes(k)))].filter(Boolean).join("\n");
 }
 
 /** An acceptance evidence file (§5.2); `entry` replaces keys of the first entry. */

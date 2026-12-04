@@ -174,6 +174,45 @@ test("landed, for a submodule app whose checkout named no remote the server fetc
 	assert.deepEqual([x.asked("ls-remote"), x.asked("fetch")], [[], []]);
 });
 
+test("landed uses the matching .gitmodules URL recorded at open when the app has no checkout", async () => {
+	const x = world(), { w } = x, file = join(w.checkout, ".gitmodules");
+	git(w.checkout, "submodule", "deinit", "-q", "-f", "apps/web");
+	rmSync(join(w.checkout, ".git", "modules"), { recursive: true });
+	writeFileSync(file, `[submodule "web"]\n path = apps/other\n url = ${PUBLIC_URL}\n[submodule "sandbox.api"]\n path = "apps/web"\n url = ${WEB_URL}\n`);
+	const { landed } = await ridden(x);
+	writeFileSync(file, ""); // Landing uses the snapshot, not this file or the project's remote.
+	const reply = await landed(x.onBase);
+	assert.equal(reply?.ok, true, String(reply?.error));
+	assert.deepEqual(x.asked("fetch"), [WEB_URL]);
+});
+
+test("an app origin wins over .gitmodules; an unsafe origin falls back only to a safe URL for that path", async () => {
+	const x = world(), { w } = x, file = join(w.checkout, ".gitmodules"), key = "submodule.apps/web.url";
+	const put = (url: string) => git(w.checkout, "config", "--file", file, key, url);
+	const read = async () => (await w.book.appRemotesOf(w.checkout)).web;
+	put(PUBLIC_URL);
+	assert.equal(await read(), WEB_URL);
+	git(x.web, "remote", "set-url", "origin", x.webRemote);
+	for (const base of ["https://git.example.test:8443/group/", "ssh://git@git.example.test/group/", "git@git.example.test:group/"]) {
+		git(w.checkout, "remote", "set-url", "origin", `${base}sandbox.git`);
+		put("../api.git");
+		assert.equal(await read(), `${base}api.git`);
+	}
+	put("../../../api.git");
+	assert.equal(await read(), null, "do not walk above the remote path");
+	put("../api.git");
+	git(w.checkout, "remote", "set-url", "origin", x.webRemote);
+	assert.equal(await read(), null, "no safe base for a relative URL");
+	put("ssh://localhost/api.git");
+	assert.equal(await read(), null);
+	const extra = join(w.root, "extra.config");
+	git(w.checkout, "config", "--file", extra, key, WEB_URL);
+	writeFileSync(file, `[submodule "apps/web"]\n path = apps/web\n[include]\n path = "${extra}"\n`);
+	assert.equal(await read(), null, "an included file cannot supply the URL");
+	writeFileSync(file, `[submodule "a"]\n path = apps/web\n url = ${WEB_URL}\n[submodule "b"]\n path = apps/web\n url = ${PUBLIC_URL}\n`);
+	assert.equal(await read(), null, "two sections claim the same directory");
+});
+
 test("R0802-F005: a repeated open carries no remote of the app either: landed of a submodule app's car is refused with the open's word", async () => {
 	const x = world(), { w } = x, { landed } = await ridden(x, { repeated: true });
 	assert.deepEqual([w.book.trainOf("acme", CODE)?.url, w.book.trainOf("acme", CODE)?.appUrls], [undefined, undefined]);

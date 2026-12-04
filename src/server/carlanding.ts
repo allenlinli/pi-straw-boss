@@ -8,6 +8,7 @@ import { TRAIN_KEEP_MS } from "./carkeep.ts";
 import { type BookDeps, type Look, type PaneFacts, type TrainRecord, refusal } from "./carcontext.ts";
 import { blankUser, firstLine, withBase } from "./carmirror.ts";
 import { iso } from "./phrase.ts";
+import { relativeSubmoduleUrl, submoduleUrls } from "./submoduleurls.ts";
 
 const BASE_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 /**
@@ -79,7 +80,7 @@ export class CarLanding {
 	}
 	/**
 	 * Whether the project's own git says `app` is a submodule though no checkout of it is found (R0802-F002: `git submodule deinit`, a clone without `--recurse-submodules`): the app's `dir`, or a folder above it below the root, is a gitlink in the index of `checkout` (mode 160000) or a
-	 * `path` of its `.gitmodules`. Such an app's commits are not the project's, and no remote of its own can be read: it is its own repository with no remote, and the project's remote does not stand in.
+	 * `path` of its `.gitmodules`. Such an app's commits are not the project's, even without a checkout, and the project's remote does not stand in.
 	 */
 	private async gitlink(checkout: string, app: string): Promise<boolean> {
 		const { root, paths } = appLinkPaths(checkout, app);
@@ -97,16 +98,27 @@ export class CarLanding {
 	}
 	/**
 	 * The remote of each app of the checkout's apps.json that is a repository of its own (`appRepos`: a git submodule of the project, whose commits are not on the project's remote; R0801-F004): `remote.origin.url` of the app's checkout inside the project's, read the way
-	 * `remoteOf` reads the project's, and null when that names none that is safe to fetch from, or when the app is a submodule with no checkout (`gitlink`). An app that is not listed has the project's commits and the project's remote. Read at the open with `remoteOf`, before the train exists.
+	 * `remoteOf` reads the project's, else the safe URL of the matching submodule path in the project's `.gitmodules`, else null. An app that is not listed has the project's commits and the project's remote. Read at the open with `remoteOf`, before the train exists.
 	 */
 	async appRemotesOf(checkout: string | undefined): Promise<Record<string, string | null>> {
 		if (!checkout || !isAbsolute(checkout)) return {};
 		const apps = readApps(checkout), out: [string, string | null][] = [];
+		let modules: Awaited<ReturnType<typeof submoduleUrls>> | undefined, project: Promise<string | undefined> | undefined;
 		// One git at a time: a project of many submodule apps starts no burst of processes at an open.
 		for (const name of new Set(apps.ok ? apps.apps.flatMap((a) => (typeof a.name === "string" ? [a.name] : [])) : [])) {
 			const repos = appRepos(checkout, name);
-			if (repos.length) out.push([name, (await this.ownRemote(repos)) ?? null]);
-			else if (await this.gitlink(checkout, name)) out.push([name, null]);
+			if (!repos.length && !(await this.gitlink(checkout, name))) continue;
+			let url = await this.ownRemote(repos);
+			if (!url) {
+				const { root, paths: [path] } = appLinkPaths(checkout, name);
+				modules ??= await submoduleUrls(root, this.d.git);
+				const named = path && modules.get(path);
+				if (named?.startsWith("./") || named?.startsWith("../")) {
+					project ??= this.remoteOf(root);
+					url = safeUrl(relativeSubmoduleUrl(await project, named) ?? "");
+				} else if (named) url = safeUrl(named);
+			}
+			out.push([name, url ?? null]);
 		}
 		return Object.fromEntries(out);
 	}
@@ -197,7 +209,7 @@ export class CarLanding {
 
 	/**
 	 * A commit is landed when git, run here, finds it on the real remote's branch of the base. The remote is the one the server read from the tower's checkout at the open, and for a car of an app that is a repository of its own (a submodule of the project) the one it read
-	 * from that app's checkout there (`appRemotesOf`, 0.80.2): the app's commits are on no branch of the project's remote. The base is the one the manifest named. The tip of that branch is read by `git ls-remote` run
+	 * for that app there (`appRemotesOf`): the app's commits are on no branch of the project's remote. The base is the one the manifest named. The tip of that branch is read by `git ls-remote` run
 	 * with no repository (cwd the file system's root, no GIT_DIR, a ceiling there), so no repository configuration is read. The fetch goes into a bare repository the server makes for this check alone under its folder (mode 700), with an empty template, and the folder is
 	 * removed after it, so nothing a train wrote there earlier decides the answer (RR-F001, RR-F004). The fetch must bring exactly that tip, every object is checked as it comes in, and the mirror must hold nothing but what init and fetch wrote: the same config, no alternates,
 	 * no loose object, packs git wrote (RR2-F001). Not proof against a train that wins a race inside the few seconds of a check, and a refusal does not say it did not: it is the bar, and the refusals are logged. A push the train makes itself to the base counts: the train runs
@@ -243,8 +255,7 @@ export class CarLanding {
 	 * A car lands once (#15): `received` is refused for a head that git, run here, finds on the base's branch of the project's remote already. Nothing the book remembers is asked, so it holds after a restart, when the book no longer knows that the car landed, and
 	 * for a head somebody pushed to the base by hand. The remote and the base are read now: the remote of the checkout of the integrator's workspace (where an open reads it), or of the app's own checkout inside it when the app is a repository of its own (a submodule of the
 	 * project: its commits are on its own remote, and on the project's remote this check found none of them, so it let a landed car in; R0801-F004, 0.80.2), and the app's `integration.base` in that checkout's apps.json. The fetch is the one of
-	 * `landed`, into a mirror of its own. When the checkout's remote cannot be read nothing is checked (`cars-received-unchecked` is logged, and the integrator's tool says so): an open reads the remote from the same checkout, so a train of such a project has no remote and
-	 * cannot set `landed` either. When the remote is read but the app names no usable `integration.base`, `received` is refused (car-forward-F003; the boss's rule that a car is never landed twice wins), and so it is when git fails for any reason but reaching the remote. When
+	 * `landed`, into a mirror of its own. When the checkout's remote cannot be read nothing is checked (`cars-received-unchecked` is logged, and the integrator's tool says so): an open can still read a submodule's URL from `.gitmodules` for `landed`. When the remote is read but the app names no usable `integration.base`, `received` is refused (car-forward-F003; the boss's rule that a car is never landed twice wins), and so it is when git fails for any reason but reaching the remote. When
 	 * `ls-remote` or the fetch fails because the remote cannot be reached or authenticated (the server's git has no credential helper, RR3-F002; repository not found counts), the car is received unchecked with that class as the reason (0.77.2). A head that is not in the base's history is the usual car. A car merged by squash or rebase has no head on the base and is not found here.
 	 */
 	async unlanded(project: string, app: string, head: string, label: string, look: Look): Promise<{ unchecked?: string }> {

@@ -199,6 +199,18 @@ test("a restart after the throttle and a late ally board do not repeat a quota n
 	assert.deepEqual(w.told.map(e => e.kind), ["quota", "quota"]);
 });
 
+test("a dated quota mark survives restart for no more than seven days", async () => {
+	const { w, make } = world(), day = 24 * 3600_000;
+	w.allies = [{ key: "team:d2", label: "box 2", short: "d2", online: true, timed: true, open: true, boardAgeMs: 0, paused: [{ id: "e1", until: w.clock.now() + 30 * day }] }];
+	await make().tick();
+	w.clock.advance(7 * day - 1);
+	await make().tick();
+	assert.equal(w.told.length, 1);
+	w.clock.advance(1);
+	await make().tick();
+	assert.equal(w.told.length, 2);
+});
+
 test("the throttle outlives a restart of the server, and an event nobody took is tried again at the next look", async () => {
 	const { w, make } = world();
 	w.cap("s-a", { open: 1, pause: { reason: "quota", at: w.clock.now() } });

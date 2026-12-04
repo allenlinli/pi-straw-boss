@@ -116,7 +116,7 @@ export function createCapWatch(d: CapDeps) {
 	const quotaSession = (mark: string) => mark.slice("quota:".length, mark.lastIndexOf("@"));
 	const markOf = (e: CapEvent) => `${e.kind}:${e.key}${e.tag !== undefined ? `@${e.tag}` : ""}`;
 	// A quota with a known resume time is the same notice until that time, even if an ally's board arrives late after restart.
-	const heldUntil = (mark: string, at: number, every: number) => Math.max(at + every, mark.startsWith("quota:") ? Number(mark.slice(mark.lastIndexOf("@") + 1)) || 0 : 0);
+	const heldUntil = (mark: string, at: number, every: number) => Math.max(at + every, mark.startsWith("quota:") ? Math.min(Number(mark.slice(mark.lastIndexOf("@") + 1)) || 0, at + 7 * 24 * 3600_000) : 0);
 	const send = async (e: CapEvent, now: number): Promise<boolean> => {
 		const mark = markOf(e);
 		if (sent[mark] !== undefined && now < heldUntil(mark, sent[mark], e.every ?? THROTTLE_MS)) return d.log("capacity-held", { kind: e.kind, key: e.key }), true;

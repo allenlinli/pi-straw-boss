@@ -235,12 +235,45 @@ test("a tower may record a first list without explicitly removing a cwd that was
 	assert.deepEqual(readTopic(topicsDir(world.stateDir), "main-1")?.repos, ["notes"]);
 });
 
-test("tower_topic refuses ambiguous relative paths and suggests the last segment as a repo name", async () => {
+test("tower_topic keeps or removes a stored app by the displayed name, without widening the app to its repo", async () => {
+	const r = repos(), folder = join(r.ttt, "apps", "web"), dir = topicsDir(world.stateDir);
+	mkdirSync(folder, { recursive: true });
+	await mainIn(r.wt);
+	const before = writeTopic(dir, { v: 1, session: "main-1", name: "docs", scope: "app docs", repos: [folder], by: "tower", at: 1 });
+	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+	await tower.start();
+	const change = (args: Record<string, unknown>) => tower.tool("tower_topic", { main: before.session, why: "assign notes", ...args });
+	const display = entryName(folder);
+	assert.equal(display, "ttt/apps/web");
+	await change({ repos: [display, "notes"] });
+	const kept = readTopic(dir, before.session)!;
+	assert.deepEqual(kept.repos, [folder, "notes"]);
+	for (const path of [folder, join(folder, "src"), r.ttt, join(r.ttt, "apps", "fe2")]) assert.equal(topicCovers(kept, path), topicCovers(before, path));
+	await change({ repos: ["notes"], removeRepos: [display] });
+	assert.deepEqual(readTopic(dir, before.session)?.repos, ["notes"]);
+});
+
+test("a shared display label never picks a checkout; a literal legacy entry still round-trips", async () => {
+	const r = repos(), twin = join(r.root, "second", "ttt"), dir = topicsDir(world.stateDir);
+	mkdirSync(join(twin, ".git"), { recursive: true });
+	await mainIn(r.wt);
+	const legacy = "core/apps/reader", initial = writeTopic(dir, { v: 1, session: "main-1", name: "docs", scope: "app docs", repos: [r.ttt, twin, legacy], by: "tower", at: 1 });
+	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+	await tower.start();
+	const change = (args: Record<string, unknown>) => tower.tool("tower_topic", { main: initial.session, why: "assign notes", ...args });
+	await assert.rejects(change({ repos: ["ttt", legacy] }), /several.*stored.*verbatim/i);
+	await assert.rejects(change({ repos: [legacy], removeRepos: ["ttt"] }), /several.*stored.*verbatim/i);
+	assert.deepEqual(readTopic(dir, initial.session), initial);
+	await change({ repos: [legacy], removeRepos: [r.ttt, twin] });
+	assert.deepEqual(readTopic(dir, initial.session)?.repos, [legacy]);
+});
+
+test("tower_topic refuses ambiguous new relative paths and explains both repository and subfolder readings", async () => {
 	const r = repos(), a = await mainIn(r.wt);
 	await a.run();
 	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
 	await tower.start();
-	await assert.rejects(tower.tool("tower_topic", { main: "main-1", repos: [r.sb, "apps/editor"], why: "edit the guide" }), /write the repo name, e.g. editor.*absolute path/i);
+	await assert.rejects(tower.tool("tower_topic", { main: "main-1", repos: [r.sb, "apps/editor"], why: "edit the guide" }), /write the repo name, e.g. editor.*subfolder of apps.*absolute path.*verbatim/i);
 	// A legacy entry means the app inside its repository, never a grant on a different repository named for its last segment.
 	assert.equal(entryName("ttt/apps/fe2"), "ttt/apps/fe2");
 	assert.ok(covers("ttt/apps/fe2", join(r.ttt, "apps/fe2")) && !covers("apps/ttt", r.ttt));

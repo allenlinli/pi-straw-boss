@@ -353,7 +353,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					return device === undefined ? towerSend(message, workspace, reply ?? false) : link.send({ device, text: message, reply: reply ?? false, ...(workspace !== undefined ? { workspace } : {}) });
 				});
 			tool("tower_topic", TOWER_TOPIC_DESCRIPTION,
-				Type.Object({ main: Type.String({ description: "A main of your workspace: name or session id." }), ...topicParameter().properties, repos: Type.Optional(Type.Array(Type.String(), { description: "Full list of repository names or absolute paths; use an absolute path for an app folder." })), removeRepos: Type.Optional(Type.Array(Type.String(), { description: "Exact old entries intentionally omitted from repos." })), why: Type.String({ description: "One line: why, e.g. the route it came with." }) }),
+				Type.Object({ main: Type.String({ description: "A main of your workspace: name or session id." }), ...topicParameter().properties, repos: Type.Optional(Type.Array(Type.String(), { description: "Full list of repository names or absolute paths; use an absolute path for an app folder." })), removeRepos: Type.Optional(Type.Array(Type.String(), { description: "Old entries intentionally omitted from repos, verbatim or as displayed when unambiguous." })), why: Type.String({ description: "One line: why, e.g. the route it came with." }) }),
 				async (args) => towerTopic({ dir: topicsDir(guiDir), net: await read(), workspace: s.at.workspaceId, tower: me(), now: cfg.now() }, args));
 			tool("boss_close_main", CLOSE_DESCRIPTION, closeParameters(),
 				async ({ main, pane }) => {

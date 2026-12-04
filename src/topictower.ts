@@ -8,7 +8,7 @@ import { replacement } from "./topicreplacement.ts";
 
 export const TOWER_TOPIC_DESCRIPTION =
 	"Record a main's topic (its name, one-line scope, and the repos or app folders it owns), which sb holds it to: confirm a provisional one, reword it, or widen it when you route it new work or it asks. " +
-	"repos replaces the full list; name omitted entries in removeRepos. Put annotations in scope. Tell the main with your reply.";
+	"repos replaces the full list; name omitted entries in removeRepos. Give old entries verbatim or by their unique displayed name. Put annotations in scope. Tell the main with your reply.";
 
 export interface TowerTopicArgs { main: string; name?: string; scope?: string; repos?: string[]; removeRepos?: string[]; why: string }
 export interface TowerTopicEnv { dir: string; net: { sessions: Session[]; ps: Pane[] }; workspace: string; tower: string; now: number; event?: { id: string; from?: string }; cwdOf?(session: Session): string | undefined }

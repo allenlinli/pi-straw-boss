@@ -51,12 +51,23 @@ test("restart never notifies for a receipt on a landed train, even without a sav
 	assert.equal(await w.integ.restart(), undefined);
 });
 
-test("a departed manifest excludes only its own heads", async () => {
+test("a departed car with a missing coordinator stays in history without a notice", async () => {
 	const { w, book } = await restarted();
 	w.opens.set(`acme/${CODE}`, { main: "train", sender: INTEG, kept: { heads: [SHA_B] } });
-	assert.equal(await back(w, book, [COORD, INTEG]).tick(), true);
-	assert.deepEqual(states(book.read("acme")), ["T-15:received"]);
+	const look = back(w, book, [COORD, INTEG]);
+	await look.tick();
+	w.tick(AWAY_MS);
+	assert.equal(await look.tick(), true);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received (restart)"]);
 	assert.deepEqual(book.pending(), []);
+});
+
+test("a departed train can land its car after take-back", async () => {
+	const { w, book } = await restarted();
+	await w.opened("develop", [SHA_B]);
+	assert.equal(await back(w, book, [COORD, COORD2, INTEG]).tick(), true);
+	await w.train.set({ state: "landed", car: { head: SHA_B }, fields: { version: "1", commit: repo(w).pushed } });
+	assert.ok(book.pending().some(p => p.file.car.head === SHA_B && p.entry.state === "landed"));
 });
 
 test("a day-old receipt expires without checking its coordinator", async () => {

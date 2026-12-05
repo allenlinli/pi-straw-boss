@@ -48,6 +48,8 @@ export class CarRegistration {
 	}
 	/** Whether the server holds this secret (a pi asks, to register again after a restart). */
 	check(secret: unknown): boolean { return typeof secret === "string" && this.regs.has(secret); }
+	/** Whether a session has registered in this server's life: a train that has, runs (carjoin.ts `forming`). */
+	registered(session: string): boolean { return this.bySession.has(session); }
 
 	/**
 	 * The session a secret is, when it is the registration of a live process of a main or a train (`who`), else why not: a ward's add, list and stop ask it (watchesops.ts, docs/how-it-works.md#ward-a-plain-pane). Defense in depth, not proof,

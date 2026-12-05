@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import type { TrainRecord } from "../src/server/carbook.ts";
+import { CarBook, type TrainRecord } from "../src/server/carbook.ts";
 import { type BoardStep, writeBoard, writeEnd } from "../src/train/board.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
-import { carWorld, type CarWorld, COORD, INTEG, repo, startOf, TRAIN } from "./train-car-rig.ts";
+import { join } from "node:path";
+import { carWorld, type CarWorld, COORD, INTEG, PUBLIC_URL, repo, startOf, TRAIN } from "./train-car-rig.ts";
 import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
 import { cleanup, forwardEntry, slipBlock } from "./train-guard-rig.ts";
 
@@ -27,22 +28,30 @@ const receive = (w: CarWorld, train = CODE, head = SHA_B) => trainCar(integrator
 async function world(over: Partial<TrainRecord> = {}, head = SHA_B) {
 	const w = carWorld();
 	worlds.push(w);
+	// What the server tells the train when a car joins it (RV-F002): the session and the text, and whether it was delivered.
+	const told: [string, string][] = [];
+	Object.assign(w.deps, { tellTrain: async (to: string, text: string) => (told.push([to, text]), deliver.ok ? "delivered" : false) });
 	const { pushed } = repo(w);
 	const url = await w.book.remoteOf(w.checkout);
 	w.book.noteTrain({ project: "acme", code: CODE, session: TRAIN, pane: "wA:p2", integrator: INTEG, app: "web", base: "develop", heads: [SHA_A], ...(url ? { url } : {}), ...over });
 	w.book.noteForward({ fwd: "f".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ ...JOINED, head }) });
-	return { w, pushed };
+	return { w, pushed, told };
 }
+const deliver = { ok: true };
 const board = (w: CarWorld, steps: BoardStep[], over: { round?: number } = {}) => writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: TRAIN, pid: 4242, started: "2026-11-07T06:00:00.000Z" }, updated: "2026-11-07T07:00:00.000Z", round: over.round ?? 1, cars: [], steps });
 const trainSecret = async (w: CarWorld) => String((await w.call({ cmd: "cars-register", session: TRAIN, pid: 222, pane: "wA:p2", started: startOf(222) }))?.secret);
 const step = (id: number, kind: BoardStep["kind"], status: BoardStep["status"]): BoardStep => ({ id, kind, name: kind, status, round: 1 });
 
 test("a car received for an open train that has not assembled joins it: the train reads it, sets it, and lands it", async () => {
-	const { w, pushed } = await world();
+	const { w, pushed, told } = await world();
 	// The train holds before its first assemble (a release cut, say): it is open and held, and takes the car.
 	board(w, [step(1, "hold", "in_progress"), step(2, "assemble", "pending")]);
 	const out = await receive(w);
 	assert.match(out.text, /^Car T-16 is received\./);
+	// RV-F002: the train is told once, and the integrator's answer says the car joined and the train was told.
+	assert.match(out.text, new RegExp(`It joined train ${CODE}, which had not run its round-1 assemble; the train \\(session ${TRAIN}\\) was told to assemble it in round 1\\.`));
+	assert.deepEqual(told.map(([to]) => to), [TRAIN]);
+	assert.match(told[0]![1], new RegExp(`car T-16 \\(app web, head ${SHA_B}\\) joined train ${CODE}[^]*Assemble it in round 1`));
 	assert.deepEqual(w.book.trainOf("acme", CODE)?.heads, [SHA_A, SHA_B]);
 	assert.ok(w.logs.some((l) => l.startsWith("train-car-joined ") && l.includes(CODE) && l.includes(SHA_B)), w.logs.join("\n"));
 	// cars-read of the train lists it, and the train's own train_car finds it there although its manifest names it nowhere.
@@ -77,8 +86,9 @@ test("a receipt for a train that ran its round-1 assemble, ended or set a car is
 	const { w } = await world();
 	w.book.noteForward({ fwd: "a".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ head: SHA_A }) });
 	await trainCar(integratorDeps(w), { car: "T-15", state: "received", train: CODE, departs: "next", project: "acme" }, ctx(forwardEntry(COORD, slipBlock({ head: SHA_A }))));
-	const secret = await trainSecret(w);
-	assert.equal((await w.call({ cmd: "cars-set", secret, state: "returned", car: { project: "acme", app: "web", head: SHA_A }, fields: { reason: "left out at assemble" } }))?.ok, true);
+	const secret = await trainSecret(w), evidence = join(w.root, "unit.log");
+	w.freeze(evidence);
+	assert.equal((await w.call({ cmd: "cars-set", secret, state: "dropped", car: { project: "acme", app: "web", head: SHA_A }, fields: { round: 1, reason: "unit red", evidence } }))?.ok, true);
 	await refused(receive(w), word);
 	assert.deepEqual(w.book.trainOf("acme", CODE)?.heads, [SHA_A]);
 });
@@ -106,4 +116,68 @@ test("a train never adds a car to itself, and a receipt that names no train the 
 	// No train of that code: the car is received for it as before, and no train changes.
 	await receive(w, "2026-11-06-z");
 	assert.deepEqual([w.book.trainOf("acme", CODE)?.heads, w.book.read("acme")[0]?.file.states[0]?.train], [[SHA_A], "2026-11-06-z"]);
+});
+
+test("RV-F002: a train that does not take the notice leaves the integrator to tell it, and the answer says so", async () => {
+	const { w } = await world();
+	deliver.ok = false;
+	try {
+		const out = await receive(w);
+		assert.match(out.text, new RegExp(`It joined train ${CODE}[^]*the train \\(session ${TRAIN}\\) could not be told: tell it yourself to assemble car T-16 in round 1\\.`));
+	} finally { deliver.ok = true; }
+	assert.deepEqual(w.book.trainOf("acme", CODE)?.heads, [SHA_A, SHA_B]);
+});
+
+test("RV-F001: after an sb server restart and before the reopen, a receipt of a car outside the manifest is refused with the way back; a car of the manifest is taken", async () => {
+	const { w } = await world();
+	w.opens.set(`acme/${CODE}`, { main: TRAIN, sender: INTEG, pane: "wA:p2", train: { project: "acme", code: CODE }, kept: { base: "develop", heads: [SHA_A], url: PUBLIC_URL } });
+	const book = new CarBook(w.deps as never);
+	w.cars.book = book;
+	(w as { book: CarBook }).book = book;
+	await book.restored;
+	assert.equal(book.trainOf("acme", CODE), undefined);
+	book.noteForward({ fwd: "f".repeat(16), from: COORD, to: [INTEG], text: slipBlock(JOINED) });
+	await refused(receive(w), `sb: sb server restarted; reopen train ${CODE} first, then receive this car`);
+	assert.equal(book.read("acme").length, 0, "nothing received");
+	// A car of the manifest the open's row keeps rides the train once it is reopened: taken.
+	book.noteForward({ fwd: "a".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ head: SHA_A }) });
+	assert.match((await trainCar(integratorDeps(w), { car: "T-15", state: "received", train: CODE, departs: "next", project: "acme" }, ctx(forwardEntry(COORD, slipBlock({ head: SHA_A }))))).text, /^Car T-15 is received\./);
+	// A train that ended is past forming, restart or not.
+	board(w, [step(1, "assemble", "completed")]);
+	await refused(receive(w), `sb: train ${CODE} already assembled; receive this car for the next train`);
+	// Another integrator's open is that integrator's: received as before.
+	w.opens.set(`acme/${CODE}`, { main: TRAIN, sender: "sess-integ-9", pane: "wA:p2", train: { project: "acme", code: CODE }, kept: { base: "develop", heads: [SHA_A], url: PUBLIC_URL } });
+	assert.match((await receive(w)).text, /^Car T-16 is received\./);
+});
+
+test("RV-F003: a train that registered and has written no board yet refuses the join: whether it assembled cannot be told", async () => {
+	const { w } = await world();
+	await trainSecret(w);
+	await refused(receive(w), `sb: train ${CODE} runs and has written no board yet, so whether it ran its round-1 assemble cannot be told: try again once its board shows its steps, or receive this car for the next train`);
+	assert.deepEqual(w.book.trainOf("acme", CODE)?.heads, [SHA_A]);
+	board(w, [step(1, "hold", "in_progress")]);
+	assert.match((await receive(w)).text, /^Car T-16 is received\./);
+});
+
+test("RV-F004: a car of the manifest returned at round 1, its assemble still pending, leaves the train forming: a car still joins", async () => {
+	const { w } = await world();
+	w.book.noteForward({ fwd: "a".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ head: SHA_A }) });
+	await trainCar(integratorDeps(w), { car: "T-15", state: "received", train: CODE, departs: "next", project: "acme" }, ctx(forwardEntry(COORD, slipBlock({ head: SHA_A }))));
+	writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: TRAIN, pid: 4242, started: "2026-11-07T06:00:00.000Z" }, updated: "2026-11-07T07:00:00.000Z", round: 1, cars: [], steps: [step(1, "assemble", "pending")], removed: [{ ticket: "T-15", why: "accept owed", head: SHA_A }] });
+	const secret = await trainSecret(w);
+	assert.equal((await w.call({ cmd: "cars-set", secret, state: "returned", car: { project: "acme", app: "web", head: SHA_A }, fields: { reason: "accept owed" } }))?.ok, true);
+	assert.match((await receive(w)).text, /^Car T-16 is received\./);
+	assert.deepEqual(w.book.trainOf("acme", CODE)?.heads, [SHA_A, SHA_B]);
+});
+
+test("RV-F005: another integrator's receipt for the train is taken as before and joins nothing", async () => {
+	const { w, told } = await world();
+	const other = "sess-integ-2";
+	w.looks.set(other, { id: other, name: "integ two", role: "main", pane: "wA:p5", workspace: "wA", cwd: w.work, foreground: [555] });
+	w.panes.set("wA:p5", { role: "main" });
+	w.book.noteForward({ fwd: "c".repeat(16), from: COORD, to: [other], text: slipBlock(JOINED) });
+	const deps: CarToolDeps = { ...integratorDeps(w), client: w.client(other, 555, "wA:p5") };
+	const out = await trainCar(deps, { car: "T-16", state: "received", train: CODE, departs: "next", project: "acme" }, joinedCtx());
+	assert.match(out.text, /^Car T-16 is received\.(?!.*joined)/);
+	assert.deepEqual([w.book.trainOf("acme", CODE)?.heads, told], [[SHA_A], []]);
 });

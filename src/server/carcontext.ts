@@ -39,6 +39,8 @@ export interface BookDeps {
 	trainPanes?(project: string, code: string): Promise<string[]>;
 	/** Adds a car that joined the train after its open (carjoin.ts) to that open's row in the towers' opener ledgers, which a take-back after a restart notes the train from; a row that keeps no manifest is left alone. */
 	joinOpen?(project: string, code: string, head: string): void;
+	/** One message from the server to a train's session (boardpanel.ts `tellVia`): how it was taken, false when it was not. A car that joined the train is told this way (carjoin.ts). */
+	tellTrain?(session: string, text: string): Promise<string | false>;
 	/** Called when a state was added: the sender looks at once. */
 	onChange?(): void;
 	/** The saved copy of the book (carstore.ts): read when the book is made, written after each change. Left out, the book keeps everything in memory only. */

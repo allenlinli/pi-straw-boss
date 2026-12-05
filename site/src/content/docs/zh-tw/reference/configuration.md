@@ -47,7 +47,8 @@ pi-straw-boss 不需要任何設定就能運作。
 | `capacity.staleMinutes` | 120 | 在有人值守的裝置上，手上有未完成 todo 的主智慧體什麼都沒動多久，sb server 就送它[停滯提醒](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)；一直沒動，每過這麼久就再提醒一次，主智慧體可以把提醒延後。整數分鐘，1 到 1440，其他值一律用預設。每分鐘讀一次。 |
 | `capacity.staleUnattendedMinutes` | 30 | 無人值守裝置上的同一段時間。 |
 | `capacity.jobThreads` | 自動 | 每項子代理工作可用的執行緒數：核心數除以重型工作名額，無條件捨去，最少 1 條。填正整數可指定條數，填 0 則不匯出執行緒變數。工具已有的設定優先。 |
-| `capacity.heavySlots` | 自動 | 計算執行緒數時採用的重型工作名額。預設每 4 核心且有 12 GiB 記憶體算一個名額，最少 1 個、最多 8 個。填正整數可指定名額；填 0 時，執行緒數仍按預設名額計算。 |
+| `capacity.heavySlots` | 自動 | 這台機器的[重型工作名額](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)：測試、建置、型別檢查與瀏覽器執行在執行期間各佔一個，其餘的等候。預設每 4 核心且有 12 GiB 記憶體算一個名額，最少 1 個、最多 8 個；amber 時少一個生效，red 時只剩一個。填正整數可指定名額；填 0 關閉名額，執行緒數這時按預設名額計算。每次查看時讀取。 |
+| `capacity.heavy` | 無 | `{ "add": ["<regex>"], "skip": ["<regex>"] }`：在內建表格之外也算重型工作（當作建置）的指令片段，例如專案自己的測試腳本；或表格雖列出、卻不該算的片段。每個片段（指令在 `&&`、`\|\|`、`;`、`\|` 與換行處切開）把字詞以一個空格接起來比對。編譯不過的正規表示式會被略過。 |
 | `capacity.workerNice` | 10 | `worker` 子代理在 macOS 與 Linux 上啟動時的 CPU nice 值，讓它的建置和測試在負載高時讓給 sb server、塔台和你自己的 session（[子代理宿主](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/)）。整數，0 到 19；0 表示關閉；其他值都當作 10。每次啟動時讀取。Windows 和其他代理不會被調降。 |
 | `link.relay` | 無 | 新的 [Straw Link](/pi-straw-boss/docs/zh-tw/guide/straw-link/) 團隊預設使用的 relay。 |
 | `link.trust` | 每個裝置都是 `reply` | 這台電腦對每位隊友裝置的信任程度：`reply`、`forward` 或 `dispatch`。 |

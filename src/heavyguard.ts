@@ -1,0 +1,106 @@
+import { basename } from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { type Heavy, heavyOf } from "./heavy.ts";
+import { type Held, heavyDirOf, heavyLog, type HeavyConfig, type HeavyRequest, openTable, ordinal, readHeavyConfig, slotCountOf, type Table, type Waiting } from "./heavyslots.ts";
+import { isTier } from "./priority.ts";
+import { lockDirOf } from "./server/trainlock.ts";
+import { serverCli } from "./server/version.ts";
+import type { Kit } from "./state.ts";
+import type { TurnProof } from "./todoledger.ts";
+
+// The heavy-slot guard (docs/specs/2026-12-05-load-gate.md §4.1, §4.4), in every session sb loads in: at pi's `tool_call`, a heavy `bash` call waits for a slot inside the handler, which pi awaits before
+// the tool runs (no process is added, Escape ends the wait), and holds it in this process until that call's `tool_result`, or its `tool_execution_end` when it never ran; a heavy `MonitorCreate`, which
+// outlives its call, is rewritten to `cli.mjs heavy run`, which waits and holds the slot for the command's life. A train gate's command is the train guard's (registered before this one) and takes its
+// own slot. The command sb lets run carries `SB_HEAVY_HELD`, so a heavy command inside it (a test that starts pi) takes no second slot. The boss's own turns and towers pass the line and still count.
+
+const STATUS = "sb-heavy", GATE = / train gate --spec /, WRAPPED = / heavy run --class /;
+const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+/** The wrapper a heavy `MonitorCreate` runs instead of its command (server/heavycli.ts). */
+export const heavyRunCommand = (node: string, cli: string, r: HeavyRequest, command: string) =>
+	[quote(node), quote(cli), "heavy", "run", "--class", r.class, "--tier", r.tier, "--session", quote(r.session), "--name", quote(r.name), "--label", quote(r.label), ...(r.bypass ? ["--bypass", r.bypass] : []), "--", "sh", "-c", quote(command)].join(" ");
+
+/** `45 s`, `3 min 12 s`, `1 h 4 min`. */
+export const span = (ms: number) => { const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${m} min` : m ? `${m} min ${s % 60} s` : `${s} s`; };
+const names = (list: readonly string[]) => (!list.length ? "none" : list.length > 3 ? `${list.slice(0, 3).join(", ")} and ${list.length - 3} more` : list.join(", "));
+/** The first line of a result that waited: `sb: waited 3 min 12 s for a heavy slot (red: 1 of 3 slots; ahead: train web #4).` */
+export const waitedLine = (ms: number, a: Waiting) => `sb: waited ${span(ms)} for a heavy slot (${a.count.level}: ${a.count.inForce} of ${a.count.total} slots; ahead: ${names(a.ahead)}).`;
+
+interface GuardPi { on: ExtensionAPI["on"]; getSessionName?(): string | undefined }
+interface Ctx { cwd?: string; signal?: AbortSignal | undefined; ui?: { setStatus?(key: string, text: string | undefined): void }; sessionManager?: { getSessionId(): string } }
+export interface HeavyGuardDeps {
+	env: NodeJS.ProcessEnv; stateDir: string; bossTurn(): boolean; tower(): boolean;
+	/** For tests: the table, the config, the clock, the poll's sleep, and the wrapper's node and cli paths. */
+	table?: Table; config?(): HeavyConfig; now?(): number; sleep?(ms: number): Promise<void>; node?: string; cli?: string;
+}
+
+export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
+	const now = d.now ?? Date.now, sleep = d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))), config = d.config ?? (() => readHeavyConfig(d.stateDir));
+	let table = d.table;
+	const tableOf = () => (table ??= openTable({ dir: heavyDirOf(lockDirOf(d.stateDir)), slots: () => slotCountOf(d.stateDir, now()), now, log: heavyLog(d.stateDir, d.env) }));
+	// A slot and how many open calls hold it: the calls of one batch share one (pi runs each call's preflight before any of them, so a second call could never wait for the first one's run).
+	const refs = new Map<Held, number>(), calls = new Map<string, { held: Held; line?: string; parent?: string }>();
+	const status = (ctx: Ctx, text: string | undefined) => { try { ctx.ui?.setStatus?.(STATUS, text); } catch { /* no UI */ } };
+	const drop = (held: Held) => { const n = (refs.get(held) ?? 1) - 1; if (n > 0) refs.set(held, n); else (refs.delete(held), held.release()); };
+	const end = (id: string) => {
+		const call = calls.get(id);
+		if (call) (calls.delete(id), drop(call.held));
+		for (const [other, c] of calls) if (c.parent === id) (calls.delete(other), drop(c.held)); // the calls a tool made end with it, whether or not they ran
+		return call;
+	};
+	const endAll = () => { for (const id of [...calls.keys()]) end(id); }; // never held across a turn
+
+	const requestOf = (ctx: Ctx, found: Heavy, command: string): HeavyRequest => {
+		let session = d.env.PI_SUBAGENT_ID || "session";
+		try { session = ctx.sessionManager?.getSessionId() || session; } catch { /* a replaced session */ }
+		const bypass = d.tower() ? "tower" : d.bossTurn() ? "boss" : undefined, name = d.env.PI_SUBAGENT_NAME || pi.getSessionName?.() || session.slice(0, 8);
+		return { session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), ...(bypass ? { bypass } : {}) };
+	};
+
+	pi.on("tool_call", async (event, ctx: Ctx) => {
+		if (event.toolName !== "bash" && event.toolName !== "MonitorCreate") return undefined;
+		const input = event.input as Record<string, unknown>;
+		if (typeof input?.command !== "string" || d.env.SB_HEAVY_HELD) return undefined;
+		let found: Heavy | undefined;
+		try { const cfg = config(); found = cfg.slots > 0 ? heavyOf(input.command, cfg.rules) : undefined; } catch { return undefined; }
+		if (!found) return undefined;
+		const req = requestOf(ctx, found, input.command);
+		if (event.toolName === "MonitorCreate") {
+			if (input.herdrPaneId === undefined && !GATE.test(input.command) && !WRAPPED.test(input.command)) input.command = heavyRunCommand(d.node ?? process.execPath, d.cli ?? serverCli(), req, input.command);
+			return undefined;
+		}
+		let held: Held | undefined = [...refs.keys()][0], line: string | undefined;
+		if (held) refs.set(held, refs.get(held)! + 1);
+		else {
+			const seen: { first?: Waiting } = {};
+			try {
+				held = await tableOf().take(req, { sleep, signal: ctx.signal, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting}`); } });
+			} catch {
+				held = undefined; // a table that cannot be read or written gates nothing
+			} finally {
+				if (seen.first) status(ctx, undefined);
+			}
+			if (!held) return undefined; // Escape: pi reports the abort
+			refs.set(held, 1);
+			if (seen.first) line = waitedLine(held.waitedMs, seen.first);
+		}
+		calls.set(event.toolCallId, { held, ...(line ? { line } : {}), ...(event.parentToolCallId ? { parent: event.parentToolCallId } : {}) });
+		input.command = `export SB_HEAVY_HELD=${held.k}\n${input.command}`;
+		return undefined;
+	});
+	pi.on("tool_result", (event) => {
+		const call = end(event.toolCallId);
+		if (!call?.line) return undefined;
+		const content = [...event.content], i = content.findIndex((c) => c.type === "text"), first = content[i];
+		if (first?.type === "text") content[i] = { ...first, text: `${call.line}\n${first.text}` };
+		else content.unshift({ type: "text", text: call.line });
+		return { content };
+	});
+	pi.on("tool_execution_end", (event) => void end(event.toolCallId));
+	pi.on("agent_end", endAll);
+	pi.on("session_shutdown", endAll);
+}
+
+/** The guard of a session: the boss's turn is L2's (`registerPriority`; in a child only a witnessed terminal submit), a tower is a tower session or `tower()` (a tower run). */
+export function registerHeavy(kit: Kit, proof?: TurnProof, tower?: () => boolean): void {
+	heavyGuard(kit.pi, { env: kit.cfg.env, stateDir: kit.guiDir, bossTurn: () => proof?.(undefined) === "boss-turn", tower: () => Boolean(kit.s.isTower || tower?.()) });
+}

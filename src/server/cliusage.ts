@@ -20,4 +20,6 @@ export const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout S
        cli.mjs train end --project P --train CODE --outcome landed|none --reason TEXT --evidence TEXT [--commit SHA]   (a stale train; --commit with landed, then lists the cars its integrator sets landed)
        cli.mjs prompt --workspace ID [--state-dir DIR]   (the tower prompt of a standing pane: the server types it)
        cli.mjs pool post | run | claim | done | return | renew | list …   (the work pool: cli.mjs pool for its usage)
-       cli.mjs capacity load | waits [--since 24h] [--json]   (the load monitor's samples: hourly load and memory, hours per level, admission waits)`;
+       cli.mjs capacity load | waits [--since 24h] [--json]   (the load monitor's samples: hourly load and memory, hours per level, admission waits)
+       cli.mjs heavy run --class C --tier T --session ID [--name N] [--label L] [--bypass boss|tower] -- PROGRAM [ARG...]   (a heavy MonitorCreate's wrapper: waits for a heavy slot and holds it)
+       cli.mjs heavy list [--json]   (the heavy slots' holders and waiters)`;

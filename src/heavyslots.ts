@@ -1,0 +1,254 @@
+import { randomBytes } from "node:crypto";
+import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { availableParallelism, totalmem } from "node:os";
+import { join } from "node:path";
+import { capDir, type Pressure, readDevice } from "./capacity.ts";
+import type { HeavyClass, HeavyRules } from "./heavy.ts";
+import { compareRank, isTier, orderKey, type Tier } from "./priority.ts";
+import { createLog, type Fact } from "./server/log.ts";
+import { fileOf, slotOf } from "./server/record.ts";
+import { lockDirOf } from "./server/trainlock.ts";
+
+// Heavy-job slots (docs/specs/2026-12-05-load-gate.md §4.2 to §4.4): one table for the machine, `<state dir>/locks/heavy/`, beside the train gate's named locks. A held slot is `<k>.lock`, made by the hard
+// link of a finished file (so it is never seen half written, and one process wins a number), whose body names its holder. Waiters write `wait/<id>.json` and take a free slot only when they are among
+// the first `free` in `orderKey` order (a 10-minute aging step; urgent first, no bypass). A boss-turn or tower request takes a slot at once, past the line, and counts as a holder. Liveness spawns
+// nothing: a holder refreshes its file's mtime every 30 s, and it is dead once `process.kill(pid, 0)` fails or its file is over 3 minutes old; a waiter refreshes its own file at each 2 s look.
+// The slots in force shrink with the device's pressure level (green all, amber one fewer, red one) and take nothing back. Everything here is synchronous file work but `take`'s sleep.
+
+export const HEARTBEAT_MS = 30_000, STALE_MS = 3 * 60_000, POLL_MS = 2_000, JITTER_MS = 500, SLOT_STEP_MIN = 10;
+const LOCK = /^([1-9]\d{0,3})\.lock$/, WAIT = /^[0-9a-f]{16}\.json$/, CLASSES: readonly string[] = ["test", "build", "browser"];
+
+/** The table's folder in the folder of the named locks (`lockDirOf` in server/trainlock.ts). */
+export const heavyDirOf = (lockDir: string) => join(lockDir, "heavy");
+
+/** `capacity.heavySlots` when it is a whole number (0 turns the slots off), else one slot per 4 cores and per 12 GiB of memory, 1 to 8. */
+export function heavySlots(cap: { heavySlots?: unknown }, cores: number, memGiB: number): number {
+	const set = cap.heavySlots;
+	if (typeof set === "number" && Number.isSafeInteger(set) && set >= 0 && set <= 64) return set;
+	return Math.max(1, Math.min(8, Math.floor(cores / 4), Math.floor(memGiB / 12)));
+}
+/** The slots in force at a level: all at green (or no reading), one fewer at amber, one at red; none when the slots are off. */
+export const slotsInForce = (total: number, level: Pressure | undefined) => (total <= 0 ? 0 : level === "red" ? 1 : level === "amber" ? Math.max(1, total - 1) : total);
+
+export interface HeavyConfig { slots: number; rules: HeavyRules }
+export const hardware = () => ({ cores: availableParallelism(), memGiB: totalmem() / 2 ** 30 });
+/** `capacity.heavySlots` and `capacity.heavy` of `<state dir>/config.json`, read at each call; a config that does not read is the hardware's figure and no rules. */
+export function readHeavyConfig(stateDir: string, hw = hardware()): HeavyConfig {
+	let cap: Record<string, unknown> = {};
+	try {
+		const read: unknown = JSON.parse(readFileSync(join(stateDir, "config.json"), "utf8").replace(/^\uFEFF/, ""))?.capacity;
+		if (read && typeof read === "object") cap = read as Record<string, unknown>;
+	} catch { /* the hardware's figure */ }
+	const heavy = (cap.heavy ?? {}) as Record<string, unknown>, strings = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : undefined);
+	const add = strings(heavy.add), skip = strings(heavy.skip);
+	return { slots: heavySlots(cap, hw.cores, hw.memGiB), rules: { ...(add ? { add } : {}), ...(skip ? { skip } : {}) } };
+}
+
+export interface SlotCount { total: number; inForce: number; level: Pressure }
+/** The slots now: the config's (or the hardware's) total and the level of the device row the sb server writes each minute; a row that is missing or over 5 minutes old is green. */
+export function slotCountOf(stateDir: string, now: number, hw = hardware()): SlotCount {
+	const total = readHeavyConfig(stateDir, hw).slots, level = readDevice(capDir(join(stateDir, "board")), now)?.pressure ?? "green";
+	return { total, inForce: slotsInForce(total, level), level };
+}
+
+export type HeavyLog = (event: string, facts: Record<string, Fact>) => void;
+/** Lines in the slot's server.log, made on the first event; a log that cannot be written loses the line. */
+export function heavyLog(stateDir: string, env: NodeJS.ProcessEnv): HeavyLog {
+	let log: ReturnType<typeof createLog> | undefined;
+	return (event, facts) => { try { (log ??= createLog(fileOf(slotOf(stateDir, env), "log"))).line(event, facts); } catch { /* no log */ } };
+}
+
+export interface HeavyRequest { session: string; name: string; /** The project and program, for the board: `web vitest`, `train web #4`. */ label: string; class: HeavyClass; tier: Tier; /** The command's first 80 characters. */ head: string; pid?: number; bypass?: "boss" | "tower" }
+interface Body { v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; since: string; bypass?: "boss" | "tower" }
+export interface Holder extends Body { k: number }
+export interface Waiter { v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; queuedAt: number }
+export interface Held { id: string; k: number; waitedMs: number; /** Refreshes the file's mtime, or finds it taken over (`heavy-lost`). The holder's timer runs it every 30 s. */ beat(): void; release(): void }
+export interface Waiting { held?: undefined; place: number; waiting: number; free: number; count: SlotCount; holders: Holder[]; /** The holders and the waiters ahead, by name. */ ahead: string[] }
+export type Attempt = { held: Held } | Waiting;
+export interface Ticket { id: string; queuedAt: number; /** One look: the waiter's file written or refreshed, the dead freed, a free slot taken when this request's turn has come. */ try(): Attempt; leave(): void }
+export interface Look { holders: Holder[]; waiters: Waiter[]; count: SlotCount }
+export interface TableDeps { dir: string; slots(): SlotCount; now?(): number; alive?(pid: number): boolean; log?: HeavyLog; heartbeatMs?: number }
+export type Table = ReturnType<typeof openTable>;
+
+const text = (v: unknown, max = 200) => typeof v === "string" && v.length <= max;
+const common = (b: Record<string, unknown>) => b.v === 1 && text(b.id, 64) && Number.isSafeInteger(b.pid) && (b.pid as number) > 0 && text(b.session) && text(b.name) && text(b.label) && CLASSES.includes(b.class as string) && isTier(b.tier) && text(b.head);
+const isBody = (b: unknown): b is Body => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && text((b as Body).since, 40) && [undefined, "boss", "tower"].includes((b as Body).bypass);
+const isWaiter = (b: unknown): b is Waiter => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && Number.isFinite((b as Waiter).queuedAt);
+const pidAlive = (pid: number) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+};
+const nameOf = (h: { name: string; label: string }) => h.name || h.label;
+/** `1st`, `2nd`, `11th`: a waiter's place. */
+export const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
+const hex = (bytes: number) => randomBytes(bytes).toString("hex");
+
+export function openTable(d: TableDeps) {
+	const now = d.now ?? Date.now, alive = d.alive ?? pidAlive, log = d.log ?? (() => {}), dir = d.dir, waitDir = join(dir, "wait");
+	const read = (file: string) => { try { return readFileSync(file, "utf8"); } catch { return undefined; } };
+	const parse = (raw: string | undefined): unknown => { try { return raw === undefined ? undefined : JSON.parse(raw); } catch { return undefined; } };
+	const mtimeOf = (file: string) => { try { return statSync(file).mtimeMs; } catch { return undefined; } };
+	const list = (folder: string) => { try { return readdirSync(folder); } catch { return []; } };
+	const touch = (file: string) => { const t = now() / 1000; utimesSync(file, t, t); };
+	const live = (pid: number, file: string) => { const at = mtimeOf(file); return at !== undefined && now() - at <= STALE_MS && alive(pid); };
+
+	/** The live holders by slot; with `evict`, a dead one's file is moved aside, checked to be the body judged dead, and removed (a live one moved by a race is linked back). */
+	function holders(evict: boolean): Holder[] {
+		const out: Holder[] = [];
+		for (const name of list(dir)) {
+			const m = LOCK.exec(name);
+			if (!m) {
+				if (evict && /\.(?:tmp|gone)$/.test(name) && now() - (mtimeOf(join(dir, name)) ?? now()) > STALE_MS) try { unlinkSync(join(dir, name)); } catch { /* gone */ } // a crashed writer's leftover
+				continue;
+			}
+			const file = join(dir, name), raw = read(file), body = parse(raw);
+			if (raw === undefined) continue;
+			if (isBody(body) && live(body.pid, file)) out.push({ ...body, k: Number(m[1]) });
+			else if (evict) free(file, raw, isBody(body) ? body : undefined, Number(m[1]));
+		}
+		return out.sort((a, b) => a.k - b.k);
+	}
+	function free(file: string, raw: string, body: Body | undefined, k: number) {
+		const aside = `${file}.${hex(6)}.gone`;
+		try { renameSync(file, aside); } catch { return; }
+		try { touch(aside); } catch { /* a leftover's age then is the old file's */ } // fresh, so another look does not sweep it as a crashed writer's
+		const moved = read(aside);
+		if (moved !== raw) try { linkSync(aside, file); } catch { /* taken meanwhile: that holder finds itself lost at its next beat */ }
+		try { unlinkSync(aside); } catch { /* gone */ }
+		if (moved === raw) log("heavy-lost", { id: body?.id, slot: k, pid: body?.pid, why: !body ? "unreadable" : alive(body.pid) ? "stale" : "gone" });
+	}
+	/** The live waiters in their order; with `evict`, a dead one's file is removed. */
+	function waiters(evict: boolean): Waiter[] {
+		const out: Waiter[] = [];
+		for (const name of list(waitDir)) {
+			const file = join(waitDir, name);
+			if (!WAIT.test(name)) {
+				if (evict && name.endsWith(".tmp") && now() - (mtimeOf(file) ?? now()) > STALE_MS) try { unlinkSync(file); } catch { /* gone */ }
+				continue;
+			}
+			const body = parse(read(file));
+			if (isWaiter(body) && `${body.id}.json` === name && live(body.pid, file)) out.push(body);
+			else if (evict) try { unlinkSync(file); } catch { /* gone */ }
+		}
+		const ranks = orderKey(out.map((w) => ({ id: w.id, queuedAt: w.queuedAt, tier: w.tier })), [], SLOT_STEP_MIN).ranks, byId = new Map(out.map((w) => [w.id, w]));
+		return [...ranks.values()].sort(compareRank).map((r) => byId.get(r.id)!);
+	}
+	/** Takes the lowest free slot number for `body`; the link fails for all but one process per number. */
+	function claim(body: Body, queuedAt: number, count: SlotCount | undefined): Held | undefined {
+		const raw = JSON.stringify(body), temp = join(dir, `.${body.id}.${hex(4)}.tmp`);
+		writeFileSync(temp, raw, { mode: 0o600 });
+		touch(temp);
+		try {
+			const taken = new Set(list(dir).flatMap((n) => { const m = LOCK.exec(n); return m ? [Number(m[1])] : []; }));
+			for (let k = 1; k <= 9999; k++) {
+				if (taken.has(k)) continue;
+				try {
+					linkSync(temp, join(dir, `${k}.lock`));
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+					throw error;
+				}
+				return hold(k, raw, body, queuedAt, count);
+			}
+			return undefined;
+		} finally {
+			try { unlinkSync(temp); } catch { /* linked into place, or never made */ }
+		}
+	}
+	function hold(k: number, raw: string, body: Body, queuedAt: number, count: SlotCount | undefined): Held {
+		const file = join(dir, `${k}.lock`), took = now();
+		let released = false, lost = false;
+		const beat = () => {
+			if (released || lost) return;
+			if (read(file) !== raw) return void ((lost = true), clearInterval(timer), log("heavy-lost", { id: body.id, slot: k, why: "taken" }));
+			try { touch(file); } catch { /* the next beat tries again */ }
+		};
+		const timer = setInterval(beat, d.heartbeatMs ?? HEARTBEAT_MS);
+		timer.unref?.();
+		log(body.bypass ? "heavy-bypass" : "heavy-taken", body.bypass ? { id: body.id, slot: k, class: body.class, why: body.bypass } : { id: body.id, slot: k, class: body.class, tier: body.tier, waitedMs: took - queuedAt, level: count?.level });
+		return {
+			id: body.id, k, waitedMs: took - queuedAt, beat,
+			release() {
+				if (released) return;
+				released = true;
+				clearInterval(timer);
+				if (!lost && read(file) === raw) try { unlinkSync(file); } catch { /* gone */ }
+				log("heavy-released", { id: body.id, slot: k, heldMs: now() - took });
+			},
+		};
+	}
+
+	function ticket(req: HeavyRequest): Ticket {
+		const id = hex(8), queuedAt = now(), pid = req.pid ?? process.pid, waitFile = join(waitDir, `${id}.json`);
+		const who = { v: 1 as const, id, pid, session: req.session, name: req.name, label: req.label, class: req.class, tier: req.tier, head: req.head };
+		const leave = () => { try { unlinkSync(waitFile); } catch { /* not waiting */ } };
+		/** The waiter's file, written whole under another name and renamed into place, or refreshed. */
+		const enter = () => {
+			try { return touch(waitFile); } catch { /* not there yet, or removed as dead: written again */ }
+			const temp = join(waitDir, `.${id}.${hex(4)}.tmp`);
+			writeFileSync(temp, JSON.stringify({ ...who, queuedAt } satisfies Waiter), { mode: 0o600 });
+			touch(temp);
+			renameSync(temp, waitFile);
+		};
+		return {
+			id, queuedAt, leave,
+			try(): Attempt {
+				mkdirSync(waitDir, { recursive: true, mode: 0o700 });
+				const body: Body = { ...who, since: new Date(now()).toISOString(), ...(req.bypass ? { bypass: req.bypass } : {}) };
+				if (req.bypass) {
+					const held = claim(body, queuedAt, undefined);
+					if (held) return { held };
+				}
+				enter();
+				// The waiters before the holders: a waiter that took a slot made its file before it removed its waiter's, so no look counts it in neither.
+				const ws = waiters(true), hs = holders(true), count = d.slots();
+				const place = ws.findIndex((w) => w.id === id) + 1 || ws.length + 1, free = Math.max(0, count.inForce - hs.length);
+				if (place <= free) {
+					const held = claim(body, queuedAt, count);
+					if (held) return (leave(), { held });
+				}
+				return { place, waiting: Math.max(ws.length, place), free, count, holders: hs, ahead: [...hs.map(nameOf), ...ws.slice(0, place - 1).map(nameOf)] };
+			},
+		};
+	}
+
+	return {
+		count: () => d.slots(),
+		ticket,
+		/** What the table holds now, read only: the live holders by slot and the live waiters in their order. */
+		look: (): Look => ({ holders: holders(false), waiters: waiters(false), count: d.slots() }),
+		/** Waits for a slot: a look every 2 s and up to 0.5 s more, `onWait` after each that did not take one; nothing when `signal` ends the wait, whose waiter is then gone. */
+		async take(req: HeavyRequest, o: { sleep(ms: number): Promise<void>; signal?: AbortSignal | undefined; onWait?(a: Waiting): void; random?(): number }): Promise<Held | undefined> {
+			const t = ticket(req), signal = o.signal;
+			let wake = () => {};
+			const stopped = new Promise<void>((done) => (wake = done));
+			signal?.addEventListener("abort", wake, { once: true });
+			try {
+				while (!signal?.aborted) {
+					const a = t.try();
+					if (a.held) return a.held;
+					o.onWait?.(a);
+					await Promise.race([o.sleep(POLL_MS + Math.floor((o.random ?? Math.random)() * JITTER_MS)), stopped]);
+				}
+				return undefined;
+			} finally {
+				signal?.removeEventListener("abort", wake);
+				t.leave();
+			}
+		},
+	};
+}
+
+/** The board's line: `heavy 3/3: web vitest (web-test, 4 min) · train web #4 (2 min) · 2 waiting`; nothing while nothing is held or waits. */
+export function heavyLines(l: Look, now: number): string[] {
+	if (!l.holders.length && !l.waiters.length) return [];
+	const min = (since: string) => Math.max(0, Math.floor((now - Date.parse(since)) / 60_000));
+	const parts = l.holders.map((h) => `${h.label} (${h.name ? `${h.name}, ` : ""}${min(h.since)} min)`);
+	return [`heavy ${l.holders.length}/${l.count.inForce}: ${[...parts, ...(l.waiters.length ? [`${l.waiters.length} waiting`] : [])].join(" · ")}`];
+}
+/** The heavy line of a state folder's table, read only (`/boss board`). */
+export const boardHeavy = (stateDir: string, now: number) => heavyLines(openTable({ dir: heavyDirOf(lockDirOf(stateDir)), now: () => now, slots: () => slotCountOf(stateDir, now) }).look(), now);

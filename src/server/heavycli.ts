@@ -1,0 +1,124 @@
+import { spawn } from "node:child_process";
+import { constants } from "node:os";
+import { basename } from "node:path";
+import { resolveExe } from "../exe.mjs";
+import type { HeavyClass } from "../heavy.ts";
+import { type Held, heavyDirOf, heavyLines, heavyLog, JITTER_MS, type Look, openTable, ordinal, POLL_MS, slotCountOf, type Table } from "../heavyslots.ts";
+import { isTier } from "../priority.ts";
+import { sendSignal } from "../procs/kill.ts";
+import { forgetOwned, noteOwned } from "../procs/killguard.ts";
+import { lockDirOf } from "./trainlock.ts";
+
+// `cli.mjs heavy run` and `heavy list` (docs/specs/2026-12-05-load-gate.md §4.4, §4.5). `run` is what a heavy `MonitorCreate` runs (heavyguard.ts rewrites it): it waits for a heavy slot, printing a
+// JSON progress line at once and then one a minute so the monitor counts it as progress, runs the program in a process group of its own (as the train gate does) with `SB_HEAVY_HELD` set, holds the
+// slot for the group's life, releases it, and exits with the program's code (143 when it was stopped). One small Node process for a command that runs minutes to hours. A table that cannot be read
+// runs the program without a slot. `list` prints the holders and the waiters, read only. Exit codes: as the program's, 2 usage, 127 a program not found.
+
+const USAGE = `usage: cli.mjs heavy run --class test|build|browser --tier low|normal|high|urgent --session ID [--name NAME] [--label LABEL] [--bypass boss|tower] -- PROGRAM [ARG...]   (waits for a heavy slot and runs the program holding it)
+       cli.mjs heavy list [--json]   (the heavy slots' holders and waiters)`;
+const CLASSES: readonly string[] = ["test", "build", "browser"], FLAGS = /^--(class|tier|session|name|label|bypass)$/, BEAT_MS = 60_000, GRACE_MS = 4000;
+
+export interface HeavyIo {
+	stateDir: string; env: NodeJS.ProcessEnv; out(text: string): void; err(text: string): void;
+	/** For tests: the table, the clock, the poll's sleep, the program's folder, and where the process hears it is asked to end. */
+	table?: Table; now?(): number; sleep?(ms: number): Promise<void>; cwd?: string; signals?(leave: (signal: string) => void): void; platform?: NodeJS.Platform;
+}
+const realSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+const usage = (io: HeavyIo, why?: string) => (io.err(`${why ? `${why}\n` : ""}${USAGE}\n`), 2);
+
+function listText(l: Look, now: number): string {
+	const min = (at: number) => Math.max(0, Math.floor((now - at) / 60_000));
+	return [
+		...(heavyLines(l, now)[0] ? heavyLines(l, now) : [`heavy 0/${l.count.inForce}: nothing held or waiting`]), `slots ${l.count.inForce} of ${l.count.total} in force (${l.count.level})`,
+		...l.holders.map((h) => `held ${h.k}: ${h.label} (${[h.name, h.tier, h.class, ...(h.bypass ? [`bypass ${h.bypass}`] : []), `pid ${h.pid}`, `${min(Date.parse(h.since))} min`].filter(Boolean).join(", ")}): ${h.head}`),
+		...l.waiters.map((w, i) => `waiting ${i + 1}: ${w.name || w.label} (${w.tier}, ${w.class}) ${w.label} · ${min(w.queuedAt)} min: ${w.head}`),
+	].join("\n") + "\n";
+}
+
+export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
+	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep, [sub, ...rest] = argv;
+	const table = () => io.table ?? openTable({ dir: heavyDirOf(lockDirOf(io.stateDir)), slots: () => slotCountOf(io.stateDir, now()), now, log: heavyLog(io.stateDir, io.env) });
+	if (sub === "list") {
+		if (rest.some((r) => r !== "--json")) return usage(io, `unknown option ${rest.find((r) => r !== "--json")}`);
+		const l = table().look();
+		io.out(rest.length ? `${JSON.stringify(l)}\n` : listText(l, now()));
+		return 0;
+	}
+	if (sub !== "run") return usage(io, sub ? `unknown heavy command ${sub}` : undefined);
+	const flags: Record<string, string> = {};
+	let i = 0;
+	for (; i < rest.length && rest[i] !== "--"; i += 2) {
+		if (!FLAGS.test(rest[i]!) || rest[i + 1] === undefined) return usage(io, `unknown or incomplete option ${rest[i]}`);
+		flags[rest[i]!.slice(2)] = rest[i + 1]!;
+	}
+	const program = rest.slice(i + 1), { class: cls, tier, session, bypass } = flags;
+	if (!CLASSES.includes(cls ?? "") || !isTier(tier) || !session?.trim() || session.length > 200 || (bypass !== undefined && bypass !== "boss" && bypass !== "tower") || !program.length) return usage(io, "heavy run needs --class, --tier, --session and a program after --");
+
+	let signalled: string | undefined, wake = () => {};
+	const stopped = new Promise<void>((done) => (wake = done));
+	(io.signals ?? ((leave) => (["SIGTERM", "SIGINT", "SIGHUP"] as const).forEach((signal) => process.on(signal, () => leave(signal)))))((signal) => ((signalled ??= signal), wake()));
+
+	let held: Held | undefined;
+	try {
+		const t = table();
+		if (!io.env.SB_HEAVY_HELD && t.count().total > 0) {
+			const head = (program[1] === "-c" ? program[2] ?? "" : program.join(" ")).replace(/\s+/g, " ").trim().slice(0, 80), cwd = io.cwd ?? process.cwd();
+			const ticket = t.ticket({ session, name: (flags.name ?? "").slice(0, 80), label: (flags.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: cls as HeavyClass, tier, head, ...(bypass ? { bypass } : {}) });
+			try {
+				for (let told = -Infinity; ;) {
+					const a = ticket.try();
+					if (a.held) { held = a.held; break; }
+					if (now() - told >= BEAT_MS) (told = now(), io.out(`${JSON.stringify({ progress: { message: `waiting for a heavy slot: ${ordinal(a.place)} of ${a.waiting}` } })}\n`));
+					await Promise.race([sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stopped]);
+					if (signalled) return 128 + constants.signals.SIGTERM;
+				}
+			} finally {
+				ticket.leave();
+			}
+		}
+	} catch (error) {
+		io.err(`sb: the heavy slots cannot be read (${(error as Error).message}); the command runs without one\n`);
+	}
+	try {
+		return await runProgram(program, held, io, stopped);
+	} finally {
+		held?.release(); // before the process's last line
+	}
+}
+
+/** Runs the program in a group of its own (where there are groups); a signal to this process ends the group: SIGTERM, then SIGKILL after 4 s. */
+async function runProgram(program: string[], held: Held | undefined, io: HeavyIo, stopped: Promise<void>): Promise<number> {
+	let file: string;
+	try {
+		file = resolveExe(program[0]!, { env: io.env });
+	} catch (error) {
+		io.err(`${(error as Error).message}\n`);
+		return 127;
+	}
+	const group = (io.platform ?? process.platform) !== "win32";
+	const child = spawn(file, program.slice(1), { cwd: io.cwd ?? process.cwd(), stdio: "inherit", detached: group, env: held ? { ...io.env, SB_HEAVY_HELD: String(held.k) } : io.env });
+	const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null; error?: Error }>((done) => {
+		child.once("exit", (code, signal) => done({ code, signal }));
+		child.once("error", (error) => done({ code: null, signal: null, error }));
+	});
+	const pid = child.pid;
+	if (pid === undefined) {
+		const ended = await exited;
+		io.err(`could not start ${program[0]}: ${ended.error?.message ?? "no process"}\n`);
+		return 1;
+	}
+	noteOwned(pid);
+	const groupAlive = () => { try { process.kill(group ? -pid : pid, 0); return true; } catch { return false; } };
+	const signal = (name: "SIGTERM" | "SIGKILL") => { try { if (group) sendSignal(-pid, name); else child.kill(name); } catch { /* gone */ } };
+	try {
+		const first = await Promise.race([exited, stopped.then(() => "stop" as const)]);
+		if (first !== "stop") return first.error ? (io.err(`could not start ${program[0]}: ${first.error.message}\n`), 1) : first.code ?? 128 + (first.signal ? constants.signals[first.signal] : 0);
+		signal("SIGTERM");
+		for (const end = Date.now() + GRACE_MS; groupAlive() && Date.now() < end;) await realSleep(50);
+		if (groupAlive()) signal("SIGKILL");
+		await Promise.race([exited, realSleep(500)]);
+		return 128 + constants.signals.SIGTERM;
+	} finally {
+		forgetOwned(pid);
+	}
+}

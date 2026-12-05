@@ -10,6 +10,8 @@ import { factsOf, readJsonFile, type ReadBudget, readTrainboards, type Writer } 
 import { type Json, isObject, validateStep } from "../train/spec.ts";
 import { loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait, waitMessage } from "../train/waits.ts";
 import { holderAlive, holderOf, lockDirOf, takeLock, type Taken } from "./trainlock.ts";
+import { heavyOf } from "../heavy.ts";
+import { type Attempt, type Held, heavyDirOf, heavyLog, JITTER_MS, openTable, ordinal, POLL_MS, readHeavyConfig, slotCountOf, type Table } from "../heavyslots.ts";
 
 // The train gate wrapper (docs/specs/2026-11-07-train-workers.md §8): `cli.mjs train gate --spec <file>` is the process a train's `MonitorCreate` runs for a `run` step. It reads the step's frozen spec, waits while a load, lock, lane or target
 // wait is unresolved, runs the command in a process group of its own with the lock held in this process, verifies it, and ends with one outcome line and an exit code (0 passed, 1 failed, 3 refused, 143 stopped). Every line is one JSON object of at
@@ -47,6 +49,8 @@ export interface GateDeps {
 	maxBoards?: number;
 	/** How a signal (or, with 0, a probe) reaches a process group; a negative pid is a group. The default is the guarded `process.kill`. */
 	kill?: (pid: number, signal: "SIGTERM" | "SIGKILL" | 0) => void;
+	/** The machine's heavy-slot table for a state folder and its lock folder (docs/specs/2026-12-05-load-gate.md §4.5); none takes no slot. `gateDeps` gives the real one. */
+	heavy?: (stateDir: string, lockDir: string) => Table | undefined;
 }
 
 /** A start time as an instant: the text `ps` prints is read in UTC and carries no zone (Date.parse would take it as local time), and the ISO text Windows gives carries its own. */
@@ -74,6 +78,7 @@ export const gateDeps = (env: NodeJS.ProcessEnv = process.env, over: Partial<Gat
 	home: env.HOME || homedir(),
 	pid: process.pid,
 	lockDir: (stateDir) => lockDirOf(stateDir),
+	heavy: (stateDir, lockDir) => openTable({ dir: heavyDirOf(lockDir), slots: () => slotCountOf(stateDir, Date.now()), log: heavyLog(stateDir, env) }),
 	...over,
 });
 
@@ -305,12 +310,14 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 		return !signalled;
 	}
 
-	let ended = false, lock: Extract<Taken, { ok: true }> | undefined, current: { pid: number; exited: Promise<Ended> } | undefined;
-	/** The lock goes before the outcome line, so whoever reads the line finds it free. */
+	let ended = false, lock: Extract<Taken, { ok: true }> | undefined, slot: Held | undefined, current: { pid: number; exited: Promise<Ended> } | undefined;
+	/** The lock and the heavy slot go before the outcome line, so whoever reads the line finds them free. */
 	const finish = (status: "passed" | "failed" | "stopped", message: string, exit?: number) => {
 		ended = true;
 		lock?.release();
 		lock = undefined;
+		slot?.release();
+		slot = undefined;
 		line(status, message, { exit });
 		return EXIT[status];
 	};
@@ -412,6 +419,24 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 			if (!(await pause(d.beatMs, () => {}))) return finish("stopped", `stopped by ${signalled} while waiting`);
 		}
 		waits = [];
+		// ---- a heavy slot, after the named lock (load-gate §4.5): a `high` request, held with the lock until the outcome line; workers take no named lock, so no cycle forms. A table that cannot be read takes none.
+		const table = (() => { try { const t = d.heavy?.(stateDir, dir); return t && t.count().total > 0 ? t : undefined; } catch { return undefined; } })();
+		if (table) {
+			const name = `train ${String(sb.app)} #${id}`, run = String(check.run);
+			const ticket = table.ticket({ session: code, name, label: name, class: heavyOf(run, readHeavyConfig(stateDir).rules)?.class ?? "build", tier: "high", head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid });
+			try {
+				for (let told = -Infinity; ;) {
+					let a: Attempt;
+					try { a = ticket.try(); } catch { break; } // the table failed: the step runs without a slot
+					if (a.held) { slot = a.held; break; }
+					if (clock.now() - told >= d.beatMs) (told = clock.now(), line("waiting", `waiting: heavy slot (${ordinal(a.place)} of ${a.waiting}; ${a.count.level}: ${a.holders.length} of ${a.count.inForce} slots in use by ${a.holders.map((h) => h.name || h.label).join(", ") || "nobody"})`));
+					await Promise.race([clock.sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stopped]);
+					if (signalled) return finish("stopped", `stopped by ${signalled} while waiting`);
+				}
+			} finally {
+				ticket.leave();
+			}
+		}
 
 		// ---- run
 		mkdirSync(dirname(logFile), { recursive: true });
@@ -469,5 +494,6 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 		return finish("failed", `the wrapper failed: ${cut((error as Error).message, 300)}`);
 	} finally {
 		lock?.release();
+		slot?.release();
 	}
 }

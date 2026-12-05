@@ -124,13 +124,13 @@ async function run(watch: ReturnType<typeof createCapWatch>, clk: ReturnType<typ
 }
 const kinds = (told: CapEvent[]) => told.map((e) => [e.kind, e.mainOnly ? "main only" : "all"]);
 
-test("the notice names the unanswered todos and how long nothing moved; it comes back to the main alone each interval while nothing moves, across a restart", async () => {
+test("the notice names the unanswered todos and how long the board line stayed unchanged; it comes back to the main alone each interval while nothing moves, across a restart", async () => {
 	const { w, make } = world(false, { attendedMs: 30 * MIN, unattendedMs: 30 * MIN });
 	w.cap();
 	const watch = make();
 	await run(watch, w.clock, 32);
 	assert.deepEqual(kinds(w.told), [["stale", "all"]]);
-	assert.match(w.told[0]!.text, /^capacity stale · main "api" · 2 open todos unanswered: #3 "deploy the api", #5 "review the docs" · no move for 3\d min · state of the device: capacity 0 pts · load 0\.2 \/ 8 cores · ready 0$/);
+	assert.match(w.told[0]!.text, /^capacity stale · main "api" · 2 open todos unanswered: #3 "deploy the api", #5 "review the docs" · work board line unchanged for 3\d min · state of the device: capacity 0 pts · load 0\.2 \/ 8 cores · ready 0$/);
 	assert.equal(w.told[0]!.main, "s-a");
 	await run(watch, w.clock, 29);
 	assert.equal(w.told.length, 1, "inside the interval: once");

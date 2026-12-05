@@ -5,6 +5,7 @@ import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf,
 import type { EndedHold, Hold } from "../link/holds.ts";
 import type { Item } from "../pool/rule.ts";
 import type { LoadSample } from "./loadsampler.ts";
+import { recovered, recoveryEvents, recoveryMark, RED_SEEN } from "./caprecovery.ts";
 import { heldRoomText, heldText, holdEndedText, holdEndedThereText, HOLDER_CAP_HINT } from "../moments.ts";
 
 // The capacity watch (docs/specs/2026-11-24-capacity.md): once a minute the sb server, with no model, joins the mains' capacity files with what runs, writes the device row, and raises the flags. A flag
@@ -24,7 +25,7 @@ export interface AllySeen {
 	team?: string; device?: string; claim?: HoldClaim; echo?: { by: string; since: number }; cap?: { points: number; budget?: number; load1: number; cores: number };
 }
 export interface HoldClaim { by: string; since: number; until?: number; ts: number; attended: boolean; level: string }
-export type CapKind = "under" | "under-30m" | "stale" | "quota" | "resumed" | "silent" | "silent-2h" | "held" | "hold-ended" | "held-room";
+export type CapKind = "recovered" | "under" | "under-30m" | "stale" | "quota" | "resumed" | "silent" | "silent-2h" | "held" | "hold-ended" | "held-room";
 /** A device still silent this long after its first notice is escalated once, for the boss (`silent-2h`): the 2 hours are sb's, not a tower's or a standing main's own timer. */
 export const SILENT_ESCALATE_MS = 2 * 3600_000;
 /** The marks of a silence in `_sent.json`, kept while it lasts (not by the 30-minute throttle): when its first notice was told, and when its escalation was. */
@@ -56,8 +57,8 @@ export interface CapDeps {
 	/** The live mains and trains; undefined when the net cannot be read (nothing is written then). */
 	mains(): Promise<MainFacts[] | undefined>;
 	allies(): AllySeen[];
-	/** Delivers an event; true when someone took it. */
-	tell(e: CapEvent): Promise<boolean>;
+	/** True when anyone took it; `onMain` only if the subject main took its own copy. */
+	tell(e: CapEvent, onMain?: () => void): Promise<boolean>;
 	/** This device's own holds of teammates' boxes and the ones that ended within the hour (link/holds.json); none without Straw Link. */
 	holds?(): { holds: Hold[]; ended: EndedHold[] };
 	/** The work pool's look (poolwatch.ts, docs/specs/2026-12-02-todo-pool.md §4) over the same facts, after the device row is written. */
@@ -78,12 +79,12 @@ const q = (name: string) => JSON.stringify(name);
 /** A teammate device's main is named with its device. */
 const on = (ally?: AllySeen) => (ally ? ` · device ${q(ally.label)} (${ally.short})` : "");
 /** The event texts: terse, the main or device named, the flag, the numbers. */
-/** `working`: the main's Herdr pane is working, so the escalation says to ask it nothing (boss 2026-11-26 「herdr state 還在 working 的 agent 不必被詢問」). */
-export function capText(kind: CapKind, d: DeviceCap, now: number, row?: MainRow, ally?: AllySeen, since?: number, working?: boolean): string {
+/** The subject main supplies its pane state (do not question a working pane) and the clock the attended stale verdict used. */
+export function capText(kind: CapKind, d: DeviceCap, now: number, row?: MainRow, ally?: AllySeen, since?: number, main?: MainFacts): string {
 	switch (kind) {
 		case "under": return `capacity under · main ${q(row!.name)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · held ${Math.floor((underFor(d, now) ?? 0) / MIN)} min`;
-		case "under-30m": return `capacity under-30m · main ${q(row!.name)} · still under 30 min after its notice at ${clock(since ?? now, now)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · ${working ? "its pane is working now: ask it nothing" : "ask it to dispatch or say why"}`;
-		case "stale": return `capacity stale · main ${q(row!.name)} · ${row!.woke ? `its snooze ended at ${clock(row!.woke.at, now)} (${q(row!.woke.why)}) · ` : ""}${todosText(row!)} · no move for ${row!.moved !== undefined ? Math.floor((now - row!.moved) / MIN) : d.unattended ? "30+" : "120+"} min · state of the device: ${capLine(d, now)}`;
+		case "under-30m": return `capacity under-30m · main ${q(row!.name)} · still under 30 min after its notice at ${clock(since ?? now, now)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · ${main?.paneStatus === "working" ? "its pane is working now: ask it nothing" : "ask it to dispatch or say why"}`;
+		case "stale": return `capacity stale · main ${q(row!.name)} · ${row!.woke ? `its snooze ended at ${clock(row!.woke.at, now)} (${q(row!.woke.why)}) · ` : ""}${todosText(row!)} · ${!d.unattended && main?.entryUpdated !== undefined ? "work board line unchanged for" : "no recorded session or board activity for"} ${row!.moved !== undefined ? Math.floor((now - row!.moved) / MIN) : d.unattended ? "30+" : "120+"} min · state of the device: ${capLine(d, now)}`;
 		case "quota": return `capacity quota · main ${q(row!.name)}${on(ally)} · ${pauseText(row!.paused ?? {}, now)}${row!.paused?.detail ? ` · ${row!.paused.detail}` : ""}`;
 		case "resumed": return `capacity quota resumed · main ${q(row!.name)}${on(ally)}`;
 		case "silent": return `capacity device-silent · device ${q(ally!.label)} (${ally!.short}) · last board ${Math.floor(ally!.boardAgeMs / MIN)} min ago · ${ally!.online ? "online" : "offline"} · its last board had open work`;
@@ -115,6 +116,8 @@ export function createCapWatch(d: CapDeps) {
 	// `untold`: the flags whose last try nobody took, logged once per entry while they are tried again each minute.
 	// The hold is read back from a fresh device row, so a restart neither restarts the 10 minutes nor ends an `under-30m` episode.
 	let prior = readDevice(d.dir, d.now()), underSince: number | undefined = prior?.under, active = new Set<string>(), untold = new Set<string>(), last: Map<string, MainRow> = new Map(), sent = readSent(d.dir);
+	if (prior?.pressure === "red") sent[RED_SEEN] ??= prior.at; // a fresh row from a server that predates the mark
+	const woken = new Set<string>(); // this look's successful main dispatch hints and grants: neither needs a second wake on a red drop
 	const queue = createQueueWatch(queueDir(d.dir)); // the red gate's launch queue (capqueue.ts): its grants and drops each look
 	/** Since when each box this device holds has had room (`held-room`), by `<team>:<device>`; when each teammate device was last among the allies, and when this watch started (R-F001). */
 	const roomSince = new Map<string, number>(), seenAt = new Map<string, number>(), started = d.now();
@@ -126,7 +129,7 @@ export function createCapWatch(d: CapDeps) {
 	const send = async (e: CapEvent, now: number): Promise<boolean> => {
 		const mark = markOf(e);
 		if (sent[mark] !== undefined && now < heldUntil(mark, sent[mark], e.every ?? THROTTLE_MS)) return d.log("capacity-held", { kind: e.kind, key: e.key }), true;
-		const told = await d.tell(e).catch(() => false);
+		const told = await d.tell(e, () => { if (e.main && (e.kind === "stale" || e.kind === "under")) woken.add(e.main); }).catch(() => false);
 		if (told || !untold.has(mark)) d.log(told ? "capacity-told" : "capacity-untold", { kind: e.kind, key: e.key });
 		if (told) {
 			sent[mark] = now;
@@ -141,6 +144,7 @@ export function createCapWatch(d: CapDeps) {
 		async tick(): Promise<DeviceCap | undefined> {
 			const now = d.now(), facts = ((f) => f && knownMoves(f, sent))(await d.mains().catch(() => undefined));
 			if (!facts) return undefined;
+			woken.clear();
 			purgeCaps(d.dir, new Set(facts.map((m) => m.session)), now);
 			// The first end seen of each snooze, by its identity (review F001; docs/specs/2026-11-28-stale-snooze.md).
 			const caps = readCaps(d.dir), ends: SnoozeEnds = Object.fromEntries(Object.entries(sent).flatMap(([k, at]) => (k.startsWith(SNOOZE_END) ? [[k.slice(SNOOZE_END.length), at]] : [])));
@@ -155,10 +159,10 @@ export function createCapWatch(d: CapDeps) {
 			Object.assign(dev, { ...(levelSince !== undefined ? { levelSince } : {}), ...(memPct !== undefined ? { memPct } : {}), ...(swapGrowPct !== undefined ? { swapGrowPct } : {}), ...(q.tickets.length ? { queued: sum.tiers } : {}) });
 			for (const r of dev.mains) if (sum.names.has(r.session)) r.queued = sum.names.get(r.session)!;
 			writeDevice(d.dir, (prior = dev));
-			for (const n of q.notices) { const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
+			for (const n of q.notices) { const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (ok && n.kind === "grant") woken.add(n.session); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
 			await d.pool?.(facts, caps, dev).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			// A main whose Herdr pane is working is not asked (boss 2026-11-26): its own copy of `under` is not sent, and `under-30m` tells its tower and the standing main to ask it nothing.
-			const working = new Set(facts.filter((m) => m.paneStatus === "working").map((m) => m.session));
+			const bySession = new Map(facts.map(m => [m.session, m]));
 			const standing = (subject?: string) => dev.mains.find((r) => r.standing && r.session !== subject)?.session;
 			const allies = d.allies(), silent = allies.filter((a) => a.open && (!a.online || (a.timed && a.boardAgeMs > SILENT_MS))), silentKeys = new Set(silent.map((a) => a.key));
 			// Device hold (docs/specs/2026-11-26-device-hold.md): this box's judge and its file first, so a session's next look reads it; the holds this device has, for the ally notices' holding main.
@@ -173,8 +177,8 @@ export function createCapWatch(d: CapDeps) {
 			const holderOf = (a: AllySeen) => mine.holds.find((h) => h.device === a.device && h.team === a.team)?.session;
 			const ally = (kind: CapKind, a: AllySeen, since?: number): CapEvent => ((text, main) => ({ kind, key: a.key, text, ...(standing() ? { standing: standing()! } : {}), ...(main && kind === "silent" ? { main, mainText: `${text}${HOLDER_CAP_HINT}` } : {}) }))(capText(kind, dev, now, undefined, a, since), holderOf(a));
 			const of = (kind: CapKind, row: MainRow, since?: number): CapEvent => ({
-				kind, key: row.session, text: capText(kind, dev, now, row, undefined, since, working.has(row.session)), subject: row.session, workspace: row.workspace, ...(standing(row.session) ? { standing: standing(row.session)! } : {}),
-				...((kind === "under" || kind === "stale") && !working.has(row.session) ? { main: row.session } : {}),
+				kind, key: row.session, text: capText(kind, dev, now, row, undefined, since, bySession.get(row.session)), subject: row.session, workspace: row.workspace, ...(standing(row.session) ? { standing: standing(row.session)! } : {}),
+				...((kind === "under" || kind === "stale") && bySession.get(row.session)?.paneStatus !== "working" ? { main: row.session } : {}),
 			});
 			// A teammate device's paused main (its board's capacity row) is told to this device's standing main and its holding main, and to the head tower only when neither took it (capops.ts `tellCap`), as a local one is, its key the device's and the entry id: not the team's, so a box in two
 			// teams is told of once (T4 review F003; `key` is `<team>:<device>`, and an entry id is the device's own).
@@ -255,13 +259,15 @@ export function createCapWatch(d: CapDeps) {
 				const id = k.slice("quota-open:".length);
 				if (!next.has(`quota:${id}@`) && (rows.has(id) || allyMains.has(id) || now - seen >= 24 * 3600_000)) delete sent[k];
 			}
+			const recoveries = recoveryEvents(dev, bySession, Boolean(held), sent, woken);
+			for (const e of recoveries) if (await send(e, now)) recovered(sent, e.key);
 			active = next;
-			untold = new Set(flagged.map(markOf).filter((m) => untold.has(m)));
+			untold = new Set([...flagged, ...recoveries].map(markOf).filter((m) => untold.has(m)));
 			last = rows;
 			const spell = (k: string) => [FIRST, ESCALATED].find((p) => k.startsWith(p)), episode = (k: string) => [UFIRST, UESCALATED].find((p) => k.startsWith(p));
 			// A snooze's marks last while a main's file still holds it; a main's notice while the main is live, or a day.
 			const live = new Set(facts.map((m) => m.session)), snoozed = new Set(caps.flatMap((c) => (c.snoozes ?? []).map((s) => snoozeId(c.session, s)))), ofSnooze = (k: string) => [SNOOZE_END, WAKE].find((p) => k.startsWith(p)), notice = (k: string) => [NOTICE_MOVED, NOTICE_TODOS, NOTICE].find((p) => k.startsWith(p));
-			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? silentKeys.has(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
+			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (recoveryMark(k) || k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? silentKeys.has(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
 			try { writeSent(d.dir, sent); } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 			return dev;
 		},

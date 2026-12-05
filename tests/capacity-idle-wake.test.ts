@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { capOfTodos, capTasksOf, openOf, writeCap, type MainCap, type MainFacts, type Pressure } from "../src/capacity.ts";
+import { tellCap } from "../src/server/capops.ts";
+import { createCapWatch, type CapEvent } from "../src/server/capwatch.ts";
+import { fakeClock } from "./fake-clock.ts";
+
+const MIN = 60_000;
+const tasks = [{ id: 1, status: "in_progress", subject: "wait for CI", metadata: { waitsOn: "CI" } }, { id: 2, status: "pending", subject: "review" }];
+function world(t: TestContext) {
+	const dir = mkdtempSync(join(tmpdir(), "sb-level-drop-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const clock = fakeClock(Date.parse("2026-12-05T08:54:00Z")), mains: MainFacts[] = [], messages: [string, string][] = [], offline = new Set<string>();
+	let pressure: Pressure | undefined, routes = 0;
+	function cap(session: string, list: unknown[], snoozes: MainCap["snoozes"] = []) {
+		const snapshot = { tasks: list }, parsed = capTasksOf(snapshot);
+		writeCap(dir, { v: 1, session, updated: clock.now(), ...capOfTodos(parsed, snapshot, snoozes.some(s => s.todo !== undefined)), ...openOf(parsed, snapshot), snoozes });
+	}
+	function main(session: string, over: Partial<MainFacts> = {}, list: unknown[] = tasks) {
+		mains.push({ session, name: session, workspace: "skald", role: "main", state: "idle", paneStatus: "idle", entryUpdated: clock.now(), workers: [], ...over });
+		cap(session, list);
+	}
+	const make = () => createCapWatch({
+		dir, now: clock.now, budget: () => undefined, load: () => ({ load1: 12, cores: 14, ...(pressure && { pressure }) }), unattended: () => false,
+		mains: async () => mains, allies: () => [], log: () => {},
+		tell: (e: CapEvent, onMain?: () => void) => tellCap(e, { run: async () => { routes++; return "{}"; }, towers: () => ({ status: () => [], head: { status: () => undefined }, runs: { notice: () => false } }) as never,
+			tellSession: async (s, text) => offline.has(s) ? "failed" : (messages.push([s, text]), "delivered") }, clock.now(), onMain),
+	});
+	let watch = make();
+	return { clock, main, mains, cap, messages, offline, routes: () => routes, restart: () => { watch = make(); }, tick: async (level?: Pressure) => { pressure = level; clock.advance(MIN); return watch.tick(); } };
+}
+
+test("a confirmed red drop wakes the idle owners of ready work, not their towers or the main's unrelated wait", async t => {
+	const w = world(t);
+	w.main("ML4", { background: true }); // its CI loop does not own the ready review
+	w.main("DG", { watches: [{ key: "db", added: 100, toldAt: 100 }] });
+	w.main("ToC"); w.main("running", { workers: ["build"] }); w.main("busy", { paneStatus: "working" }); w.main("starting", { state: "working" });
+	w.main("dialog", { paneStatus: "blocked", state: "waiting" }); w.main("train", { role: "train" });
+	w.main("blocked", {}, [tasks[0], { ...tasks[1], blockedBy: [1] }]); w.main("deferred", {}, [{ ...tasks[1], metadata: { until: "2027-01-01" } }]);
+	await w.tick("green"); await w.tick("amber"); await w.tick("red"); await w.tick();
+	assert.equal(w.messages.length, 0, "startup, steady load and a missing sample are not recoveries");
+	w.restart(); await w.tick("amber");
+	assert.deepEqual(w.messages.map(([s]) => s).sort(), ["DG", "ML4", "ToC"]);
+	assert.match(w.messages[0]![1], /red.*amber.*dispatch your ready work/i);
+	assert.equal(w.routes(), 0, "a main-only wake must not run Herdr to look for a tower");
+	w.cap("ToC", [tasks[1]]); // answered and changed its list
+	w.restart(); await w.tick("amber"); await w.tick("green");
+	assert.equal(w.messages.length, 3, "no repeat after an answer, a restart or amber -> green");
+	await w.tick("red"); await w.tick("green");
+	assert.equal(w.messages.length, 6, "a second real drop inside the normal notice throttle is a new wake");
+});
+
+test("a drop respects main and per-todo snoozes; a failed delivery retries only while still eligible", async t => {
+	const w = world(t), at = w.clock.now(), snooze = { at, until: at + 60 * MIN, why: "CI" };
+	for (const name of ["all", "ready", "wait", "retry", "cancel", "answered"]) w.main(name);
+	w.cap("all", tasks, [snooze]); w.cap("ready", tasks, [{ ...snooze, todo: 2 }]); w.cap("wait", tasks, [{ ...snooze, todo: 1 }]);
+	w.offline.add("retry"); w.offline.add("cancel"); w.offline.add("answered"); await w.tick("red"); await w.tick("green");
+	assert.deepEqual(w.messages.map(([s]) => s), ["wait"], "snoozing the wait leaves the unrelated review dispatchable");
+	w.cap("cancel", tasks, [snooze]); w.mains.find(m => m.session === "answered")!.worked = w.clock.now() + 1; w.offline.clear(); w.restart(); await w.tick("green");
+	w.cap("cancel", tasks); w.cap("all", tasks); await w.tick("green");
+	assert.deepEqual(w.messages.map(([s]) => s), ["wait", "retry"], "do not replay the drop after a snooze or a reply between looks");
+});
+
+test("a stale reminder delivered to the main on the drop already wakes it", async t => {
+	const w = world(t);
+	w.main("one", { entryUpdated: w.clock.now() - 119 * MIN });
+	await w.tick("red"); await w.tick("green"); await w.tick("green");
+	assert.equal(w.messages.length, 1);
+	assert.match(w.messages[0]![1], /^capacity stale .*dispatch your ready work/);
+});
+
+test("the attended stale notice names the board-line clock, not the time since the main last worked", async t => {
+	const w = world(t), at = w.clock.now();
+	w.main("active-until-recently", { entryUpdated: at - 3564 * MIN, worked: at - MIN });
+	await w.tick("amber");
+	assert.match(w.messages[0]![1], /work board line unchanged for 3565 min/);
+	assert.doesNotMatch(w.messages[0]![1], /no move for 3565 min/);
+});

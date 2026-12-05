@@ -26,7 +26,7 @@ const JOBS = 50, DETAIL = 120;
 /** A main stopped on its model quota: `until` (epoch ms) when it expects to resume, if known. */
 export interface Pause { reason: "quota"; at: number; until?: number; detail?: string }
 /** A todo as capacity counts it: its owner, when it names one, and its points. */
-export interface Job extends PriorityFacts { owner?: string; points: number; until?: number; /** The todo's uid (a pool claim's task is known by it, docs/specs/2026-12-02-todo-pool.md §7). */ uid?: string }
+export interface Job extends PriorityFacts { owner?: string; points: number; until?: number; /** Ready job's id while the file carries per-todo snoozes. */ todo?: number; /** The todo's uid (a pool claim's task is known by it, docs/specs/2026-12-02-todo-pool.md §7). */ uid?: string }
 /** An open todo as the stale reminder names it (docs/specs/2026-11-28-stale-snooze.md): `until`, when `metadata.until` or `metadata.waitsOn` defers it (8.64e15 for a wait on a person). */
 export interface CapTodo { id: number; subject: string; until?: number }
 /**
@@ -38,13 +38,12 @@ export interface Line { at: number; now: string; items: BoardItem[]; count?: Cou
 export interface MainCap { v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line }
 
 const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
-const pointsOf = (t: Pick<Todo, "points">) => t.points ?? DEFAULT_POINTS;
 interface PriorityFacts { tier?: Tier; ticket?: string; labels?: string[] }
 /** Absent tier means normal, including in older capacity files. These ticket details stay in the local main file. */
 function priorityFacts(tier: unknown, ticket: unknown, labels: unknown): PriorityFacts {
 	return { ...(isTier(tier) && { tier }), ...(typeof ticket === "string" && ticket.trim() && { ticket: ticket.trim() }), ...(Array.isArray(labels) && { labels: labels.filter((l): l is string => typeof l === "string") }) };
 }
-const job = (t: CapTask): Job => ({ ...priorityFacts(t.tier, t.ticket, t.labels), ...(t.owner ? { owner: t.owner } : {}), points: pointsOf(t), ...(t.uid ? { uid: t.uid } : {}) });
+const job = (t: CapTask): Job => ({ ...priorityFacts(t.tier, t.ticket, t.labels), ...(t.owner ? { owner: t.owner } : {}), points: t.points ?? DEFAULT_POINTS, ...(t.uid ? { uid: t.uid } : {}) });
 
 /** A ledger record as capacity counts it. */
 export type CapTask = PriorityFacts & Pick<Todo, "id" | "subject" | "status" | "owner" | "blockedBy" | "points" | "uid">;
@@ -60,13 +59,13 @@ export function capTasksOf(snapshot: unknown): CapTask[] {
 }
 
 /** A todo list's capacity facts. A blocker the list no longer holds (deleted) blocks nothing. */
-export function capOfTodos(list: readonly CapTask[], snapshot?: unknown): Pick<MainCap, "doing" | "ready" | "open" | "deadlines"> {
+export function capOfTodos(list: readonly CapTask[], snapshot?: unknown, identifyReady = false): Pick<MainCap, "doing" | "ready" | "open" | "deadlines"> {
 	const dates = todoDeadlines(snapshot), deadlines = list.flatMap((t) => t.status !== "completed" && dates.has(t.id) ? [dates.get(t.id)!] : []);
 	const done = new Set(list.filter((t) => t.status === "completed").map((t) => t.id)), known = new Set(list.map((t) => t.id));
 	const free = (t: CapTask) => (t.blockedBy ?? []).every((id) => done.has(id) || !known.has(id));
 	return {
 		doing: list.filter((t) => t.status === "in_progress" && t.owner).slice(0, JOBS).map(job),
-		ready: list.filter((t) => t.status === "pending" && free(t)).slice(0, deadlines.length ? 200 : JOBS).map(({ uid: _u, ...t }) => ({ ...job(t), ...(dates.has(t.id) ? { until: dates.get(t.id)! } : {}) })),
+		ready: list.filter((t) => t.status === "pending" && free(t)).slice(0, deadlines.length ? 200 : JOBS).map(({ uid: _u, ...t }) => ({ ...job(t), ...(identifyReady ? { todo: t.id } : {}), ...(dates.has(t.id) ? { until: dates.get(t.id)! } : {}) })),
 		...(deadlines.length ? { deadlines: deadlines.slice(0, 200) } : {}),
 		open: list.filter((t) => t.status !== "completed").length,
 	};
@@ -137,7 +136,7 @@ const readJson = (file: string): Record<string, unknown> | undefined => {
 };
 const jobsOf = (v: unknown, max = JOBS): Job[] => (Array.isArray(v) ? v.slice(0, max).flatMap((j: Record<string, unknown> | null) => {
 	const points = num(j?.points, 0, 10), owner = clean(j?.owner, 64);
-	return points === undefined ? [] : [{ ...priorityFacts(j?.tier, j?.ticket, j?.labels), ...(owner ? { owner } : {}), points, ...(num(j?.until, 0, 8.64e15) !== undefined ? { until: j!.until as number } : {}), ...(typeof j?.uid === "string" && /^t_[a-z2-7]{10}$/.test(j.uid) ? { uid: j.uid } : {}) }];
+	return points === undefined ? [] : [{ ...priorityFacts(j?.tier, j?.ticket, j?.labels), ...(owner ? { owner } : {}), points, ...(Number.isSafeInteger(j?.todo) && (j!.todo as number) > 0 ? { todo: j!.todo as number } : {}), ...(num(j?.until, 0, 8.64e15) !== undefined ? { until: j!.until as number } : {}), ...(typeof j?.uid === "string" && /^t_[a-z2-7]{10}$/.test(j.uid) ? { uid: j.uid } : {}) }];
 }) : []);
 
 export function writeCap(dir: string, cap: MainCap): void {
@@ -198,7 +197,7 @@ export function todosKey(c: Pick<MainCap, "open" | "todos" | "rest"> | undefined
 /** A live main as the server sees it: its workers are the names of the subagents of its pane that run now (and, for any main, the device's live trains). */
 export interface MainFacts { session: string; name: string; workspace: string; role: "main" | "train"; state: string; /** Its Herdr pane's `agent_status`. */ paneStatus?: string; commanding?: boolean; duty?: string; workers: string[]; fileMtime?: number; /** The newest entry of its session file that is not its taking of a stale notice (server/worked.ts, r2-F003); unread, `fileMtime` counts. */ worked?: number; /** Its last move lies before the readable tail, of unknown time (worked.ts): the watch takes the episode's (capwatch.ts `knownMoves`, r3-F002). */ movedUnknown?: true; entryUpdated?: number; background?: boolean; /** A main of kind worker opened for a teammate's device: its own points (its route). */ selfPoints?: number; /** Its `boss_watch` watches, which hold the stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */ watches?: WatchFact[] }
 /** One main's row of the device: points in use, its ready todos (the smallest's points), its open todos, its pause, and whether it is stale. */
-export interface MainRow { session: string; name: string; workspace: string; points: number; ready: number; minReady?: number; open: number; paused?: { until?: number; detail?: string }; stale?: true; standing?: true; /** The running workers sampled, folded (workercap.ts matches a launch to them); the local file only, never on the wire. */ workers?: string[]; /** The deployed units by name and points (the head page's supply tray); local only, like `workers`. */ units?: { name: string; points: number }[];
+export interface MainRow { session: string; name: string; workspace: string; points: number; ready: number; minReady?: number; /** Idle with unsnoozed ready work and no running child: a red drop can wake this main. */ idleReady?: true; open: number; paused?: { until?: number; detail?: string }; stale?: true; standing?: true; /** The running workers sampled, folded (workercap.ts matches a launch to them); the local file only, never on the wire. */ workers?: string[]; /** The deployed units by name and points (the head page's supply tray); local only, like `workers`. */ units?: { name: string; points: number }[];
 	/** The stale reminder (docs/specs/2026-11-28-stale-snooze.md), local only like `workers`: a stale main's unanswered todos (the first three, and their count), its last move, the snooze whose end woke the reminder (by its identity), and the snoozes that hold. */
 	todos?: { id: number; subject: string }[]; unanswered?: number; moved?: number; woke?: { at: number; why: string; id: string }; snoozes?: Snooze[];
 	/** The later of its own move in its session file and its entry's write, and its open todos as one number: a stale episode's identity, which a notice records (capwatch.ts, r2-F002). */
@@ -267,9 +266,11 @@ export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: numb
 		for (const j of doing) units.set(nameKey(j.owner!), { name: clean(j.owner, 40), points: round((units.get(nameKey(j.owner!))?.points ?? 0) + j.points) });
 		if (self !== undefined) units.set(nameKey(m.name), { name: clean(m.name, 40), points: self });
 		const sf = staleFacts({ ...m, points }, c, o.unattended, o.now, o.stale, o.ends);
+		const snoozed = new Set(sf.snoozes.map(s => s.todo)); // Older files lack job ids: only wake if at least one ready todo is provably not snoozed.
+		const idleReady = m.state === "idle" && !["working", "blocked"].includes(m.paneStatus ?? "") && !m.commanding && !own.size && !doing.length && !c?.pause && !snoozed.has(undefined) && (ready.length > snoozed.size || ready.some(j => j.todo !== undefined && !snoozed.has(j.todo)));
 		for (const w of m.workers) if (!units.has(nameKey(w))) units.set(nameKey(w), { name: clean(w, 40), points: DEFAULT_POINTS });
 		return {
-			session: m.session, name: clean(m.name, 40), workspace: m.workspace, points: round(points), ready: ready.length, ...(minReady !== undefined ? { minReady } : {}), open: c?.open ?? 0,
+			session: m.session, name: clean(m.name, 40), workspace: m.workspace, points: round(points), ready: ready.length, ...(idleReady ? { idleReady: true } : {}), ...(minReady !== undefined ? { minReady } : {}), open: c?.open ?? 0,
 			...(c?.pause ? { paused: { ...(c.pause.until !== undefined ? { until: c.pause.until } : {}), ...(c.pause.detail ? { detail: c.pause.detail } : {}) } } : {}),
 			...(sf.stale ? { stale: true as const } : {}), ...(m.duty === "standing" ? { standing: true as const } : {}), workers: [...own], units: [...units.values()],
 			...(sf.todos ? { todos: sf.todos.slice(0, SHOWN), unanswered: sf.unanswered ?? sf.todos.length } : {}), ...(sf.stale ? { basis: sf.basis ?? 0, todosKey: todosKey(c) } : {}), ...(sf.moved !== undefined ? { moved: sf.moved } : {}), ...(sf.woke ? { woke: sf.woke } : {}), ...(sf.snoozes.length ? { snoozes: sf.snoozes } : {}),
@@ -284,8 +285,7 @@ export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: numb
 	};
 }
 
-/** The device's pressure level (docs/specs/2026-12-03-priority-load.md §3), from the load monitor's sample (server/loadsampler.ts). Measured only: nothing waits on it yet. */
-export type Pressure = "green" | "amber" | "red";
+/** Device pressure from the load sampler (docs/specs/2026-12-03-priority-load.md §3). */ export type Pressure = "green" | "amber" | "red";
 type MemorySignal = "swapPct" | "swapGrowPct" | "psiSome60" | "psiFull60";
 export interface PressureReading extends Partial<Record<MemorySignal, number | undefined>> { load1?: number | undefined; cores?: number | undefined; busyPct?: number | undefined; memPct?: number | undefined }
 /** The level, since when, the samples in a row at amber or worse (`hot`), since when the red figures have held, and since when the current level's leave figures have. */

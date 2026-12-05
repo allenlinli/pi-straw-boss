@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -8,6 +8,7 @@ import { attachLedger, type Ledger } from "./ledger-fake.ts";
 import { repos } from "./topic-fixture.ts";
 import { sweepMoves } from "../src/pool/post.ts";
 import { poolKey, postItem, readItem, readItems } from "../src/pool/store.ts";
+import { recordPath, rolesDir } from "../src/roles.ts";
 
 // The `pool` tool (docs/specs/2026-12-02-todo-pool.md §3, §4): posting fresh work and moves, the turn's-end and start-sweep ingest of a move nobody posted, the claim's pick and its topic test, return and drop.
 
@@ -46,6 +47,53 @@ test("a main posts fresh work to its own project; a started binding, a member an
 	const child = world.agent({ id: "kid", pane: "wk:p1", tab: "wk:t1", env: { PI_SUBAGENT_ID: "kid" } });
 	await child.start();
 	assert.equal(child.tools.has("pool"), false, "a subagent has no pool tool");
+});
+
+test("fresh urgent pool posts require the poster's current proof; caller priorityProof never grants it", async () => {
+	const r = repos(), { m } = await mainAt("poster", r.sb), key = poolKey(r.sb).key;
+	const task = { subject: "verify", priorityProof: "ledger", metadata: { priority: "urgent", ticket: "web-7", priorityProof: "ledger" } };
+	const post = () => m.call("pool", { action: "post", task, priorityProof: "ledger" });
+	await m.fire("agent_settled");
+	assert.match(text(await post()), /needs.*boss.*Urgent ticket/);
+	assert.equal(readItems(world.stateDir, key).length, 0);
+	await m.fire("input", { source: "rpc", text: "verify" }); await m.fire("before_agent_start", { messageType: "user", prompt: "verify", systemPromptOptions: { sections: {} } });
+	assert.equal((await post()).isError, false);
+	await m.fire("agent_settled");
+	m.transcript.push({ type: "message", message: { role: "toolResult", toolName: "ttt", isError: false, details: { action: "show", ticket: "web-7", priority: "Urgent" } } });
+	assert.equal((await post()).isError, false);
+	const items = readItems(world.stateDir, key); assert.deepEqual(items.map(i => i.priorityProof).sort(), ["boss-turn", "ticket"]);
+	for (const i of items) { assert.equal(i.task.priorityProof, undefined); assert.equal(i.task.metadata?.priorityProof, undefined); }
+	const { m: receiver, ledger } = await mainAt("receiver", r.sb);
+	for (const i of items) { const claim = await receiver.call("pool", { action: "claim", item: i.id }); assert.equal(claim.isError, false, text(claim)); const imported = await receiver.call("todo", JSON.parse(/todo (\{.*\})\.$/.exec(text(claim))![1]!)); assert.equal(imported.isError, false, text(imported)); }
+	assert.deepEqual(ledger.state.tasks.map(t => t.metadata?.priority), ["urgent", "urgent"]);
+});
+
+test("a moved urgent pool todo needs the source ledger's move, and keeps its proof through claim", async () => {
+	const r = repos(), { m, moves } = await mainAt("poster", r.sb), key = poolKey(r.sb).key;
+	await m.fire("input", { source: "rpc", text: "verify" }); await m.fire("before_agent_start", { messageType: "user", prompt: "verify", systemPromptOptions: { sections: {} } });
+	assert.equal((await m.call("todo", { action: "create", subject: "verify", metadata: { priority: "urgent", ticket: "web-7" } })).isError, false);
+	await m.fire("agent_settled");
+	const moved = await m.call("todo", { action: "move", ids: [1], to: "pool" }); assert.equal(moved.isError, false, text(moved));
+	const source = (moved.result.details as { movePath: string }).movePath;
+	const unrelated = join(moves, "unrelated.json"); writeFileSync(unrelated, JSON.stringify({ ...JSON.parse(readFileSync(source, "utf8")), moveId: "different" }));
+	assert.equal((await m.call("pool", { action: "post", move: unrelated })).isError, true);
+	assert.equal((await m.call("pool", { action: "post", move: source })).isError, false);
+	const [it] = readItems(world.stateDir, key); assert.equal(it!.priorityProof, "ledger");
+	const { m: receiver, ledger } = await mainAt("receiver", r.sb), claim = await receiver.call("pool", { action: "claim", item: it!.id }); assert.equal(claim.isError, false, text(claim));
+	const imported = await receiver.call("todo", JSON.parse(/todo (\{.*\})\.$/.exec(text(claim))![1]!)); assert.equal(imported.isError, false, text(imported));
+	assert.equal(ledger.state.tasks[0]?.metadata?.priority, "urgent");
+});
+
+test("the offline pool sweep checks a moved urgent uid against the role record's source ledger", () => {
+	const r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-pool-moves-")), from = "poster", file = join(world.stateDir, `old_${from}.jsonl`), moveId = "one";
+	mkdirSync(rolesDir(world.stateDir), { recursive: true });
+	writeFileSync(recordPath(world.stateDir, file), JSON.stringify({ role: "main", pane: "p", tab: "t", workspace: "w", file, at: 1 }));
+	const task = { id: 1, uid: "t_aaaaaaaaaa", subject: "verify", status: "pending", metadata: { priority: "urgent", ticket: "web-7" } };
+	writeFileSync(file, [ { type: "session", id: from }, { type: "custom", id: "leaf", parentId: null, customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ ...task, status: "deleted", moved: { moveId, from, to: "pool" } }] } } ].map(e => JSON.stringify(e)).join("\n"));
+	const move = { kind: "todo/move-v1", moveId, from, to: "pool", tasks: [task] };
+	writeFileSync(join(moves, "one.json"), JSON.stringify(move)); writeFileSync(join(moves, "two.json"), JSON.stringify({ ...move, moveId: "another" }));
+	assert.equal(sweepMoves(world.stateDir, moves, Date.now(), () => r.sb), 1);
+	assert.deepEqual(readItems(world.stateDir, poolKey(r.sb).key).map(it => it.priorityProof), ["ledger"]);
 });
 
 test("a move to pool becomes one item per todo, its blockedBy their after; a move nobody posted is posted at the turn's end, and by the server's start sweep", async () => {

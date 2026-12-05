@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { forkPrioritySource, rememberForkPriority } from "./forktext.ts";
+import { claimSource } from "./pool/store.ts";
 import { writeJson } from "./server/record.ts";
 import type { Kit } from "./state.ts";
-import { GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
+import { GUARD_EVENT, isSnapshotV1, type LedgerChange, READY_EVENT, sessionTasks } from "./todoledger.ts";
 
 // The todo carry of a rotation or a handover (docs/specs/2026-12-02-todo-pool.md §5, G1 to G3, G5's race): the old main records for its successor what list it is owed (`<state dir>/carry/<successor>.json`), and the
 // successor's guard `sb-carry` refuses a new todo (a `create`, a flow's import) until the list came over by an import, by the handoff's file or by the predecessor's session file. Updates and deletes pass. The carry
@@ -10,7 +13,7 @@ import { GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 // is known until the role record says `handedOver`, so the successor counts as its predecessor's lineage head before that record is written.
 
 export const CARRY_MESSAGE = "straw-boss-carry", CARRY_MS = 30 * 60_000;
-export interface Carry { v: 1; from: string; fromFile?: string; todosPath?: string; at: number }
+export interface Carry { v: 1; from: string; fromFile?: string; todosPath?: string; todosHash?: string; at: number }
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const safe = (id: string) => typeof id === "string" && id.length > 0 && id.length <= 128 && !/^\.+$/.test(id);
@@ -21,11 +24,36 @@ export const carryDir = (guiDir: string) => join(guiDir, "carry");
 export const heirsDir = (guiDir: string) => join(guiDir, "pool", "heirs");
 export function writeCarry(guiDir: string, to: string, c: Omit<Carry, "v">): void {
 	mkdirSync(carryDir(guiDir), { recursive: true, mode: 0o700 });
-	writeJson(fileOf(carryDir(guiDir), to), { v: 1, ...c });
+	let todosHash: string | undefined;
+	if (c.todosPath) try { todosHash = createHash("sha256").update(readFileSync(c.todosPath)).digest("hex"); } catch { /* session fallback */ }
+	writeJson(fileOf(carryDir(guiDir), to), { v: 1, ...c, todosHash });
 }
 export function readCarry(guiDir: string, to: string): Carry | undefined {
 	const c = safe(to) ? read(fileOf(carryDir(guiDir), to)) : undefined;
 	return c && c.v === 1 && typeof c.from === "string" && typeof c.at === "number" ? (c as unknown as Carry) : undefined;
+}
+/** An import inherits priority only from the source sb handed this recipient. Check the ledger's chosen import form, never a flow or two competing source arguments. */
+export function handedTasks(state: string, c: LedgerChange, adopted: (file: string, recipient: string) => string | undefined): unknown[] {
+	const p = c.params, to = c.sessionId;
+	if (p.action !== "import" || p.flow !== undefined || (typeof p.path === "string") === (typeof p.session === "string")) return [];
+	const file = resolve(c.cwd, String(p.path ?? p.session));
+	if (p.append === true) {
+		if (typeof p.path !== "string") return [];
+		return forkPrioritySource(state, file, to) ?? claimSource(state, file, to);
+	}
+	const carry = readCarry(state, to);
+	if (typeof p.session === "string") {
+		const from = carry?.fromFile === file ? carry.from : adopted(file, to);
+		return from ? sessionTasks(file, from) : [];
+	}
+	if (!carry || carry.todosPath !== file) return [];
+	if (!carry.todosHash) return carry.fromFile ? sessionTasks(carry.fromFile, carry.from) : []; // older sb handoff
+	try {
+		const bytes = readFileSync(file);
+		if (createHash("sha256").update(bytes).digest("hex") !== carry.todosHash) return [];
+		const snapshot = JSON.parse(bytes.toString("utf8"));
+		return isSnapshotV1(snapshot) ? snapshot.tasks : [];
+	} catch { return []; }
 }
 export const endCarry = (guiDir: string, to: string) => void (safe(to) && rmSync(fileOf(carryDir(guiDir), to), { force: true }));
 /** The heir mark of a handover under way: `to` is the lineage head of `from` until `handedOver` is written or the open fails (§5 G5). */
@@ -71,8 +99,9 @@ export function registerCarry(kit: Kit): void {
 	register();
 	pi.events?.on(READY_EVENT, (data) => { if (isObject(data) && data.v === 1) register(); });
 	// The import that ends the carry: a list import, by the file or by the session, that the ledger took.
-	pi.on("tool_result", (event) => {
+	pi.on("tool_result", (event, ctx) => {
 		const input = event.input as Json | undefined;
+		if (event.toolName === "todo" && !event.isError && input?.action === "move" && typeof input.to === "string" && input.to !== "pool") rememberForkPriority(guiDir, ctx.sessionManager, input.to);
 		if (event.toolName !== "todo" || event.isError || !isObject(input) || input.action !== "import" || input.append === true || (typeof input.path !== "string" && typeof input.session !== "string")) return;
 		if (me() && readCarry(guiDir, me())) endCarry(guiDir, me());
 	});

@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { clean } from "./board.ts";
 import { checkoutOf, physical } from "./procs/worktree.ts";
-import { type Fork, forkTargets } from "./fork.ts";
+import { advanceFork, type Fork, forksDir, forkTargets, readFork } from "./fork.ts";
+import { sessionTasks, v1Of } from "./todoledger.ts";
+import { readRecords } from "./roles.ts";
+import { idOfFile } from "./stragglerscan.ts";
 import { entryName, topicLine, type Topic } from "./topic.ts";
 
 // The words of a fork (docs/specs/2026-11-30-boss-fork.md): the handoff file sb writes from the moved todos, the request to the tower, the new main's first message, its reminder to import, and the milestone of
@@ -14,6 +17,38 @@ const short = (id: string) => id.slice(0, 8);
 const who = (f: Fork) => `main «${clean(f.source.name, 40)}» (session ${f.source.id})`;
 /** The ledger's import of the fork's move file, as the new main calls it. */
 export const importCall = (f: Pick<Fork, "movePath">) => `todo {"action":"import","path":${JSON.stringify(f.movePath ?? "")},"append":true}`;
+
+/** Remember the source ledger's grant in the fork record. The recipient imports a move file, but a later edit of that file is not a grant. */
+export function rememberForkPriority(state: string, session: { getSessionId(): string; getBranch(): readonly unknown[] }, to: string): void {
+	const dir = forksDir(state), f = readFork(dir, to), from = session.getSessionId();
+	if (!f || (f.origin ?? f.source.id) !== from || f.step === "imported") return;
+	const branch = session.getBranch();
+	for (let i = branch.length - 1; i >= 0; i--) {
+		const snap = v1Of(branch[i]) as { tasks: Json[] } | undefined;
+		if (!snap) continue;
+		const moved = snap.tasks.filter(t => t.status === "deleted" && isObject(t.moved) && t.moved.from === from && t.moved.to === to && isObject(t.metadata) && t.metadata.priority === "urgent");
+		if (moved.length) advanceFork(dir, to, f.step, { tasks: f.tasks.map(s => {
+			const t = moved.find(t => t.id === s.id && s.uid && t.uid === s.uid);
+			return t ? { ...s, metadata: { priority: "urgent", ticket: (t.metadata as Json).ticket } } : s;
+		}) });
+		return;
+	}
+}
+/** The original uid and priority of this session's fork, only for its issued move file. A pool claim is checked separately. */
+export function forkPrioritySource(state: string, file: string, to: string): unknown[] | undefined {
+	const f = readFork(forksDir(state), to);
+	if (!f || f.movePath !== file) return;
+	if (!f.moveId || f.step === "imported") return [];
+	try {
+		const m = JSON.parse(readFileSync(file, "utf8"));
+		const from = f.origin ?? f.source.id;
+		if (m?.kind !== "todo/move-v1" || m.moveId !== f.moveId || m.from !== from || m.to !== to) return [];
+		if (f.tasks.some(t => "metadata" in t)) return f.tasks;
+		// A fork already in flight at upgrade has no recorded tiers: only the original move's ledger tombstones can vouch for it.
+		const source = readRecords(state).find(r => idOfFile(r.record.file) === from);
+		return source ? sessionTasks(source.record.file, from).filter(t => t.status === "deleted" && isObject(t.moved) && t.moved.to === to && t.moved.from === from && t.moved.moveId === f.moveId) : [];
+	} catch { return []; }
+}
 
 /** A folder as the handoff names it: its checkout, whether that is a linked worktree, and the branch its HEAD names (read from the files git keeps, never by running git); none outside every checkout. */
 export function folderFacts(path: string): { root: string; linked: boolean; branch?: string } | undefined {

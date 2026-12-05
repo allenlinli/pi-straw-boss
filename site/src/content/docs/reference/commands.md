@@ -64,7 +64,8 @@ Agents call the **tools**; you type the **`/boss` commands** in any pi session i
 The full table, with every argument, is in [Tools](/pi-straw-boss/docs/reference/how-it-works/tools/).
 
 With pi-todo-ledger, set `metadata.priority` on `todo` create or update, for example `{"action":"update","id":2,"metadata":{"priority":"high"}}`.
-To raise it to `urgent` outside a turn started by the boss, sb needs a successful `team_work` start or pickup, or a `ttt` tool result, on this session branch that identifies the same ticket and its Urgent priority. Shell output and labels are not proof.
+To set `urgent` or change an urgent todo's ticket, use a turn started by the boss. A child's launch brief does not count. Otherwise sb needs a successful `team_work` start or pickup, or `ttt` show, on this session branch that reports the same ticket's priority as Urgent. No tracker tool reports that priority today. Shell output and labels do not count.
+An urgent todo from an sb handoff keeps its tier. For a fresh urgent `pool` post, sb checks the poster's proof; for a move it checks the source ledger. A claim passes that proof to the recipient.
 
 ## Roles and status
 

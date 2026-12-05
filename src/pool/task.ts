@@ -5,6 +5,12 @@ import type { PoolTask } from "./rule.ts";
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 export const SUBJECT_MAX = 200;
+/** The pool writes proof on its item, never on the task or in caller-owned metadata. */
+export function withoutProof({ priorityProof: _proof, ...task }: PoolTask): PoolTask {
+	if (!task.metadata || !("priorityProof" in task.metadata)) return task;
+	const { priorityProof: _nested, ...metadata } = task.metadata;
+	return { ...task, metadata };
+}
 
 /** A fresh task checked: a subject, optional text fields, points 0 to 10, metadata an object without a started branch binding. Throws what to fix. */
 export function checkTask(raw: unknown): PoolTask {

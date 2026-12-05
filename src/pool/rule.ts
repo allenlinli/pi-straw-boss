@@ -36,6 +36,8 @@ export interface Away { team: string; device: string; label: string; pushId: str
 export interface From { team: string; device: string; label: string; pushId: string; at: number; confirmed?: number; reported?: number; worker?: PoolWorker; ask?: string }
 export interface Item {
 	v: 1; id: string; project: string; kind: "once" | "standing"; task: PoolTask;
+	/** Written by the pool at post, never taken from a task. No mark on an older item means its claimant needs independent proof. */
+	priorityProof?: "ledger" | "boss-turn" | "ticket";
 	posted: { by: string; name?: string; at: number };
 	for?: { session: string; until: number }; after?: string[];
 	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;

@@ -4,6 +4,7 @@ import { ledgerList } from "../forkimport.ts";
 import { panes } from "../herdr.ts";
 import { foldName } from "../namefold.ts";
 import type { Kit } from "../state.ts";
+import type { TurnProof } from "../todoledger.ts";
 import { type Topic, taskTargets, topicCovers } from "../topic.ts";
 import { claimReservation, deviceRoom } from "../workercap.ts";
 import { holdsFor, lineageHead } from "./lineage.ts";
@@ -31,6 +32,7 @@ export const POOL_UNPLACEABLE_DESCRIPTION = "A pool_waits item no main of your w
 export const poolUnplaceableParameters = () => Type.Object({ item: Type.String({ description: "The pool item id from the pool_waits notice." }), why: Type.String({ description: "One line: what you tried and why no main here can take it." }) });
 
 export interface PoolDeps {
+	priorityProof?: TurnProof;
 	/** This main's kind (mainduty.ts), none for a tower. */ duty(): string | undefined;
 	/** A teammate's turn runs here. */ remote(): boolean;
 	/** This main's topic, none for a session that holds none. */ topic(cwd: string): Topic | undefined;
@@ -40,7 +42,7 @@ export interface PoolDeps {
 
 export function createPool(kit: Kit, d: PoolDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit;
-	const pending = new Set<string>();
+	const pending = new Set<string>(), ledger = () => ledgerList(s.branch())?.tasks ?? [];
 	let registered = false;
 	const who = () => (s.isTower || role() === "tower" ? "tower" : role() === "main" && !s.isTrain ? "main" : undefined);
 	const mine = (holder: string) => holdsFor(guiDir, holder, me());
@@ -100,7 +102,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			const unknown = (o.after ?? []).filter((a) => !readItem(guiDir, at, a));
 			if (unknown.length) throw new Error(`after names no item of the pool of ${project}: ${unknown.join(", ")}`);
 			if ((p.task === undefined) === (p.move === undefined)) throw new Error("post takes task (fresh work) or move (a movePath from todo move to \"pool\"), one of them");
-			const items = p.task !== undefined ? [postTask(guiDir, p.task, o)] : postMove(guiDir, resolve(cwd, p.move as string), { ...o, from: me() });
+			const items = p.task !== undefined ? [postTask(guiDir, p.task, o, d.priorityProof)] : postMove(guiDir, resolve(cwd, p.move as string), { ...o, from: me(), ledger });
 			if (typeof p.move === "string") pending.delete(resolve(cwd, p.move));
 			const away: string[] = [];
 			// A push the server refuses: fresh work is taken back (nothing was posted); a move's items stay in this pool, since the move already tombstoned them in the list.
@@ -175,7 +177,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (!poolEnabled(guiDir)) return void pending.clear();
 		for (const file of [...pending]) {
 			pending.delete(file);
-			try { postMove(guiDir, file, { project: poolKey(cwd).project, by: `session:${me()}`, name: name(), now: cfg.now(), from: me() }); } catch { /* the server's sweep tries again */ }
+			try { postMove(guiDir, file, { project: poolKey(cwd).project, by: `session:${me()}`, name: name(), now: cfg.now(), from: me(), ledger }); } catch { /* the server's sweep tries again */ }
 		}
 	});
 	return {

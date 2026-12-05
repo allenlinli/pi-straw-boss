@@ -64,7 +64,8 @@ description: pi-straw-boss 給智慧體的每個工具，以及每個 /boss 指�
 完整的表格與每個參數，見[工具](/pi-straw-boss/docs/zh-tw/reference/how-it-works/tools/)。
 
 使用 pi-todo-ledger 時，可在 `todo` 建立或更新待辦時設定 `metadata.priority`，例如 `{"action":"update","id":2,"metadata":{"priority":"high"}}`。
-如果不是老闆發起的這一輪，要把待辦調成 `urgent`，目前的 session 分支上必須有成功的 `team_work` start、pickup 或 `ttt` 工具結果，指明同一張工單的優先級是 Urgent。Shell 輸出和標籤都不算證明。
+要把待辦升為 `urgent`，或替仍是急件的待辦更換工單，請在老闆發起的這一輪操作；子工作者啟動時的任務說明不算。否則，這個 session 分支上成功的 `team_work` start、pickup 或 `ttt` show 必須明列同一張工單的優先級為 Urgent。目前沒有工單工具會回傳優先級。Shell 輸出和標籤都不算。
+從 sb 指定的交接來源匯入急件，可保留優先級。用 `pool` 新發急件時，sb 查發件者的證明；移入既有待辦時，則核對原清單。領件者可沿用發件時核實的優先級。
 
 ## 角色與狀態
 

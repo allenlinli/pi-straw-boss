@@ -6,19 +6,19 @@ import { getKeybindings } from "@earendil-works/pi-tui";
 import { draftReader } from "./topicpending.ts";
 
 /** The transcript cannot tell who supplied a user message. Pi tags sendUserMessage inputs and fires input before template expansion, but a preceding input handler can already have rewritten event.text, and a CLI prompt defaults to interactive too. */
-export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string): () => string[] {
+export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string, mode: "quotes" | "turn-only" = "quotes") {
 	const dir = join(state, "typed"), words = new Set<string>();
 	// One candidate per submit, not per keystroke: compaction can defer pi's input events until several more prompts have been submitted. Each event consumes just its matching candidate.
 	const submitted: string[] = [];
-	let file: string | undefined, off: (() => void) | undefined, generation = 0;
-	const clear = () => { off?.(); off = undefined; generation++; submitted.length = 0; file = undefined; words.clear(); };
+	let file: string | undefined, off: (() => void) | undefined, generation = 0, witnessed: string | undefined;
+	const clear = () => { off?.(); off = undefined; generation++; submitted.length = 0; file = witnessed = undefined; words.clear(); };
 	pi.on("session_shutdown", clear);
 	pi.on("session_start", (_event, ctx) => {
 		clear();
 		const id = ctx.sessionManager.getSessionId();
 		if (!/^[\w-]{1,128}$/.test(id)) return;
 		file = join(dir, `${id}.jsonl`);
-		try {
+		if (mode === "quotes") try {
 			for (const line of readFileSync(file, "utf8").split("\n")) {
 				try { const text: unknown = JSON.parse(line); if (typeof text === "string") words.add(text); } catch { /* empty or incomplete row */ }
 			}
@@ -66,6 +66,7 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string)
 		});
 	});
 	pi.on("input", async (event, ctx) => {
+		witnessed = undefined;
 		if (event.source !== "interactive" || ctx.mode !== "tui") return;
 		const at = generation;
 		await Promise.resolve(); // the submitting key's synchronous editor handler has now returned
@@ -73,12 +74,13 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string)
 		const i = submitted.findIndex((s) => s.trim() === event.text);
 		if (i < 0) return;
 		const raw = submitted.splice(i, 1)[0]!;
-		if (words.has(raw)) return;
+		witnessed = event.text;
+		if (mode === "turn-only" || words.has(raw)) return;
 		try {
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 			appendFileSync(file, `${JSON.stringify(raw)}\n`, { mode: 0o600 });
 			words.add(raw);
 		} catch { /* do not attest a submission that could not be recorded */ }
 	});
-	return () => [...words];
+	return Object.assign(() => [...words], { takeSubmit: (text: string) => { const own = witnessed !== undefined && witnessed === text; witnessed = undefined; return own; } });
 }

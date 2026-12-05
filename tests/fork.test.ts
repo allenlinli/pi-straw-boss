@@ -60,6 +60,9 @@ const uids = (l: Ledger, ...ids: number[]) => ids.map((id) => l.state.tasks.find
 test("a fork moves todos, the tower opens their main under the reserved id with the topic it records, and the new main imports them with ids remapped and uids kept", async () => {
 	const { tower, m, ledger, ledgers } = await setup();
 	const kept = uids(ledger, 2, 3);
+	await m.fire("input", { source: "rpc", text: "verify" }); await m.fire("before_agent_start", { messageType: "user", prompt: "verify", systemPromptOptions: { sections: {} } });
+	assert.equal((await m.call("todo", { action: "update", id: 2, metadata: { priority: "urgent", ticket: "api-1" } })).isError, false);
+	await m.fire("agent_settled");
 	const forked = await m.tool("boss_fork", { ids: [2, 3], topic: TOPIC, why: "the fork work is its own package" });
 	const id = (forked.details as { id: string }).id;
 	assert.match(textOf(forked), /^Moved #2, #3 to fork [0-9a-f]{8}/);
@@ -93,6 +96,7 @@ test("a fork moves todos, the tower opens their main under the reserved id with 
 	assert.equal(imported.isError, false, textOf(imported.result));
 	await world.quiet();
 	const got = ledgers.get(id)!.state.tasks;
+	assert.equal(got[0]?.metadata?.priority, "urgent", "the fork carried the source ledger's grant outside a boss turn");
 	assert.deepEqual(got.map((t: Task) => [t.id, t.subject, t.uid, t.origin, t.blockedBy]), [[1, "fork code", kept[0], { session: "main-1", id: 2 }, undefined], [2, "fork tests", kept[1], { session: "main-1", id: 3 }, [1]]]);
 	assert.deepEqual([record(id).step, record(id).imported!.ids], ["imported", [{ from: 2, to: 1 }, { from: 3, to: 2 }]]);
 	assert.ok(!existsSync(path), "the move file is removed once imported");

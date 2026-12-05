@@ -20,7 +20,7 @@ import { createBossPair } from "./bosspair.ts";
 import { createCloseMain } from "./closemain.ts";
 import { createDigest } from "./digest.ts";
 import { afterExit, createClosing } from "./closing.ts";
-import { mainCloseout } from "./closeout.ts";
+import { adoptedSource, mainCloseout } from "./closeout.ts";
 import { createElection } from "./election.ts";
 import { createIntegrationWatch } from "./integration.ts";
 import { createGuard, GUARD_MS, RESTORE_WAIT_MS } from "./guard.ts";
@@ -63,7 +63,8 @@ import { registerTopicGate } from "./topicgate.ts";
 import { registerOwed } from "./owed.ts";
 import { createForks, registerForkGuard } from "./forkmain.ts";
 import { registerForkImport } from "./forkimport.ts";
-import { registerCarry } from "./carry.ts";
+import { handedTasks, registerCarry } from "./carry.ts";
+import { recordTopicInput } from "./topicinput.ts";
 import { registerPriority } from "./todoledger.ts";
 import { createPool } from "./pool/tool.ts";
 import { registerChildPoolGuard, registerPoolFence } from "./pool/fence.ts";
@@ -104,7 +105,8 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		registerTrust(pi, kit, undefined, auto.trust); // pi's startup trust question reaches the GUI too, before any session has joined the net (trust/ask.ts), subagents included
 		interceptUi(pi, auto); // any extension's select and confirm reach the same bridge, subagents included
 		// The doctor (doctorlive.ts): every session in a pane checks its own tools at each session start (a child never warns); /boss doctor goes to the ones that are no child, sb_doctor to the joined ones and the tower.
-		registerPriority(pi); // pi-todo-ledger validates each pane's own tier, children included
+		const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, env.HERDR_PANE_ID, "turn-only").takeSubmit : undefined;
+		const priorityProof = registerPriority(pi, { childSubmit, handed: c => handedTasks(guiDir, c, (file, to) => adoptedSource(guiDir, file, to)) });
 		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell };
 		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), registerChildPoolGuard(pi), auto.attach()); // a child records its role for the net (childkind.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
@@ -128,7 +130,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		registerPoolFence(kit, () => (poolEnabled(guiDir) ? pool.refusal() : "the work pool is off on this computer (config.json pool.enabled: false)")); // the guard sb-pool: a pool claim's copy counts only where its claim is held, and its end reaches the pool (pool/fence.ts)
 		registerCarry(kit); // the guard sb-carry: a rotation's or a handover's successor imports its predecessor's todos before it creates any (carry.ts)
 		const forks = createForks(kit, { holds: holdsTopic, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), callTower: (...a) => reach.callTower(...a), read: () => reach.read(), post: (...a) => reach.post(...a), refresh: () => capFill.refresh() });
-		const pool = createPool(kit, { duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), topic: (cwd) => topics.current(cwd), attended: () => link.attended(), push: async (item) => String((await link.waitOp({ op: "pool-push", item })).text) }); // the work pool (docs/specs/2026-12-02-todo-pool.md)
+		const pool = createPool(kit, { priorityProof, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), topic: (cwd) => topics.current(cwd), attended: () => link.attended(), push: async (item) => String((await link.waitOp({ op: "pool-push", item })).text) }); // the work pool (docs/specs/2026-12-02-todo-pool.md)
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;
 		mainDuty.promptsOff(() => briefing.off());

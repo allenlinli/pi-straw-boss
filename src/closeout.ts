@@ -179,6 +179,12 @@ export function reopenClosed(stateDir: string, session: string, workspace: strin
 	};
 }
 
+/** The main that actually handed this session its ledger through adoption, not a reopen or an untaken close-out. */
+export function adoptedSource(state: string, file: string, recipient: string): string | undefined {
+	const r = readCloseout(closeoutPath(state, file));
+	return r?.main.file === file && r.taken?.how === "adopt" && r.taken.by === recipient ? r.main.session : undefined;
+}
+
 /** The close-out records of a workspace a tower may still reopen or adopt: one line each, for boss_revive_main's list. */
 export const closedOutLines = (stateDir: string, workspace: string, now: number): string[] =>
 	listCloseouts(stateDir).filter(({ record: r }) => r.main.workspace === workspace && !r.taken && r.expired === undefined && now - r.at <= CLOSEOUT_MS).map(({ record: r }) => `- «${r.main.name}» (session ${r.main.session}): closed-out at ${new Date(r.at).toISOString()} with ${r.runs.length} unfinished subagent run${r.runs.length === 1 ? "" : "s"}; reopen it with action revive, or adopt its work with boss_open_main {adopt}.`);

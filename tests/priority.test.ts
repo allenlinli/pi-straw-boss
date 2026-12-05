@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { writeFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeCarry } from "../src/carry.ts";
+import { createFork, forksDir } from "../src/fork.ts";
+import { writeCloseout, closeoutPath } from "../src/closeout.ts";
+import { postItem, poolKey, claimItem } from "../src/pool/store.ts";
 import { test } from "node:test";
 import { compareRank, orderKey, type OrderItem, type Edge, type Tier } from "../src/priority.ts";
 import * as ledger from "../src/todoledger.ts";
@@ -122,4 +128,72 @@ test("priority validation: only a promotion needs a boss-started turn or a match
 	const start = { action: "start", ticket: "web-7", todoSeed: { metadata: { ticket: "web-7", priority: "urgent" } } };
 	branch.push(result("team_work", start)); assert.equal(check(change()), undefined);
 	branch.push(result("team_work", { ...start, todoSeed: { metadata: { ticket: "api-3", priority: "urgent" } } })); assert.ok(check(change()));
+});
+
+async function prioritySession(child = false) {
+	const w = new World(), a = w.agent({ id: "main", pane: "wA:p1", tab: "wA:t1", ...(child ? { env: { PI_SUBAGENT_ID: "child" } } : {}) });
+	const submit = a.terminalEditor();
+	await a.start();
+	const g = a.emitted.find(([kind, data]) => kind === "todo:guard" && (data as { id: string }).id === "sb-priority")![1] as { check(c: ledger.LedgerChange): string | undefined | Promise<string | undefined> };
+	const check = (params: Record<string, unknown>, after: unknown[], before: unknown[] = []) => g.check({ op: before.length ? "update" : "create", params, before, after, sessionId: a.id, cwd: w.stateDir });
+	return { w, a, submit, check };
+}
+
+for (const via of ["carry-path", "carry-session", "fork", "adopt", "pool", "legacy-pool", "unrelated-path"] as const) test(`urgent import via ${via}: only the handed source and its urgent uid and ticket count`, async t => {
+	const { w, check } = await prioritySession(); t.after(() => w.stopAll());
+	let task = { ...urgent, subject: "verify", status: "pending", uid: "t_aaaaaaaaaa" };
+	const src = "previous", to = "main", session = join(w.stateDir, `old_${src}.jsonl`), path = join(w.stateDir, "tasks.json"), at = Date.now();
+	const snapshot = { v: 1, tasks: [task], nextId: 2, sessionId: src };
+	writeFileSync(path, JSON.stringify(snapshot));
+	writeFileSync(session, [ { type: "session", id: src }, { type: "custom", id: "good", parentId: null, customType: "todo/v1", data: snapshot }, { type: "custom", id: "other", parentId: null, customType: "todo/v1", data: { ...snapshot, tasks: [] } }, { type: "message", id: "leaf", parentId: "good" } ].map(x => JSON.stringify(x)).join("\n"));
+	let params: Record<string, unknown> = { action: "import", path };
+	if (via === "carry-path" || via === "carry-session") {
+		writeCarry(w.stateDir, to, { from: src, fromFile: session, todosPath: path, at });
+		if (via === "carry-session") params = { action: "import", session };
+	} else if (via === "fork") {
+		const moveId = "move-1";
+		createFork(forksDir(w.stateDir), { id: to, v: 1, at, step: "opened", source: { id: src, name: "api", cwd: w.stateDir, workspace: "w" }, ids: [1], tasks: [task], why: "split", asks: 1, replies: [], topic: { name: "web", scope: "verify", repos: [] }, movePath: path, moveId });
+		writeFileSync(path, JSON.stringify({ kind: "todo/move-v1", from: src, to, moveId, tasks: [task] })); params.append = true;
+	} else if (via === "adopt") {
+		writeCloseout(closeoutPath(w.stateDir, session), { v: 1, at, step: "closed", main: { file: session, session: src, name: "api", workspace: "w" }, role: null, lineage: [session], runs: [], taken: { how: "adopt", by: to, at } });
+		params = { action: "import", session };
+	} else if (via === "pool" || via === "legacy-pool") {
+		const it = postItem(w.stateDir, { project: w.stateDir, task, by: `session:${src}`, now: at, ...(via === "pool" ? { priorityProof: "ledger" } : {}) });
+		const got = claimItem(w.stateDir, poolKey(w.stateDir).key, it.id, { by: to, now: at }); assert.ok("file" in got);
+		params = { action: "import", path: got.file, append: true }; task = JSON.parse(readFileSync(got.file, "utf8")).tasks[0];
+	} else writeCarry(w.stateDir, to, { from: src, todosPath: join(w.stateDir, "actual-handoff.json"), at });
+	if (via === "unrelated-path" || via === "legacy-pool") return assert.ok(await check(params, [task]));
+	assert.equal(await check(params, [task]), undefined);
+	assert.ok(await check(params, [{ ...task, uid: "t_bbbbbbbbbb" }]));
+	assert.ok(await check(params, [{ ...task, metadata: { ...task.metadata, ticket: "api-1" } }]));
+	assert.ok(await check({ ...params, flow: "plan" }, [task]));
+	if (via === "carry-path" || via === "fork") {
+		const changed = { ...task, metadata: { priority: "urgent", ticket: "api-1" } };
+		const file = JSON.parse(readFileSync(path, "utf8")); writeFileSync(path, JSON.stringify({ ...file, tasks: [changed] }));
+		assert.ok(await check(params, [changed]), "rewriting an issued file does not change the original grant");
+	}
+});
+
+test("child: the launch brief is not a boss turn; later only a fresh witnessed terminal submit counts", async t => {
+	const { w, a, submit, check } = await prioritySession(true); t.after(() => w.stopAll());
+	for (const [source, text, typed, allowed] of [["interactive", "brief", true, false], ["interactive", "retry", false, false], ["rpc", "rpc", false, false], ["interactive", "start", true, true], ["interactive", "start", false, false]] as const) {
+		if (typed) submit(text);
+		await a.fire("input", { source, text }); await a.fire("before_agent_start", { messageType: "user", prompt: text, systemPromptOptions: { sections: {} } });
+		assert.equal(!await check({}, [urgent]), allowed, text); await a.fire("agent_settled");
+	}
+});
+
+test("changing an urgent todo's ticket needs proof for the new ticket, not a prior grant", async t => {
+	const { w, a, check } = await prioritySession(); t.after(() => w.stopAll());
+	const changed = [{ ...urgent, metadata: { priority: "urgent", ticket: "api-1" } }];
+	a.transcript.push(result("ttt", { action: "show", ticket: "web-7", priority: "Urgent" }));
+	assert.ok(await check({}, changed, [urgent]));
+	a.transcript.push(result("ttt", { action: "show", ticket: "api-1", priority: "Urgent" }));
+	assert.equal(await check({}, changed, [urgent]), undefined);
+});
+
+test("ttt write receipts are not tracker reads", async t => {
+	const { w, a, check } = await prioritySession(); t.after(() => w.stopAll());
+	a.transcript.push(result("ttt", { action: "edit", ticket: "web-7", priority: "urgent" }));
+	assert.ok(await check({}, [urgent]));
 });

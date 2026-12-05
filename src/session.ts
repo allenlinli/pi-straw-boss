@@ -25,6 +25,7 @@ import { createRescue } from "./host/rescue.ts";
 import { adoption } from "./closeout.ts";
 import { hostOwnsRuns, hostState } from "./host/state.ts";
 import { hostChildren } from "./host/park.ts";
+import { steerKept } from "./host/result-delivery.ts";
 import { STRAGGLER, stragglers } from "./stragglers.ts";
 import { todosOfBranch } from "./todo.ts";
 import type { RunMode } from "./runmode.ts";
@@ -160,21 +161,21 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		stopWatching();
 		nudges = orphans({ run, file: () => log.getSessionFile(), entries: () => log.getEntries(), sessions: host.sessions, send: reach.send, type: ENTRY, remember: (key) => pi.appendEntry(ENTRY, { nudged: key }), me, tell });
 		// Subagents a Herdr restart brought back as plain pi sessions are closed, and this session is asked to resume them (restored.ts).
-		restores = restored({ run, sleep: cfg.sleep, file: () => log.getSessionFile(), entries: () => log.getEntries(), active: () => !s.isTower, launcher: () => (me() ? { id: me(), name: who() } : undefined), sessions: host.sessions, send: reach.send, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), resume: (text, details) => pi.sendMessage({ customType: RESUME, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell });
+		restores = restored({ run, sleep: cfg.sleep, file: () => log.getSessionFile(), entries: () => log.getEntries(), active: () => !s.isTower, launcher: () => (me() ? { id: me(), name: who() } : undefined), sessions: host.sessions, send: reach.send, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), resume: (text, details) => steerKept(pi, { customType: RESUME, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell });
 		// A subagent whose own pi died while this session lives is revived from its session file, and its result brought here (childrevive.ts).
-		revives = childRevive({ run, sleep: cfg.sleep, now: cfg.now, file: () => log.getSessionFile(), entries: () => log.getEntries(), pane: () => env.HERDR_PANE_ID, sessions: host.sessions, active: () => !s.isTower, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (customType, text, details, wake) => pi.sendMessage({ customType, content: text, display: true, details }, wake ? { triggerTurn: true, deliverAs: "steer" } : { triggerTurn: false }), tell, note: (text) => void (s.at && note(text)) }); // a session that never joined has no workspace to note in
+		revives = childRevive({ run, sleep: cfg.sleep, now: cfg.now, file: () => log.getSessionFile(), entries: () => log.getEntries(), pane: () => env.HERDR_PANE_ID, sessions: host.sessions, active: () => !s.isTower, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (customType, text, details, wake) => steerKept(pi, { customType, content: text, display: true, details }, wake ? { triggerTurn: true, deliverAs: "steer" } : { triggerTurn: false }), tell, note: (text) => void (s.at && note(text)) }); // a session that never joined has no workspace to note in
 		// A session a tower revived picks up the subagents it launched before it died (inherit.ts), at its claim and at every start after (a /reload), until none is left to watch.
 		startInherit = () => {
 			if (inherits || s.isTower || hostOwnsRuns()) return;
 			if (hostState()?.state === "pending") return void (inheritLater = true); // the host decides at its own session_start, after this one; the timer asks again
-			inherits = inherited({ run, file: () => log.getSessionFile(), entries: () => log.getEntries(), type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (text, details) => pi.sendMessage({ customType: RESULT, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell });
+			inherits = inherited({ run, file: () => log.getSessionFile(), entries: () => log.getEntries(), type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (text, details) => steerKept(pi, { customType: RESULT, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell });
 			void inherits.poll();
 		};
 		if (typeof s.saved.revived === "number") startInherit();
 		// Under sb's own host, the runs of this session's lineage that stopped unseen are offered back to its model, which decides (stragglers.ts); the look starts once Herdr placed the session.
 		const adopted = adoption(guiDir, () => log.getSessionFile(), () => log.getBranch(), cfg.now); // a main that adopted or reopened a closed main (closeout.ts)
 		// Created always: pi runs this session_start before the host's, which makes it active (`active` is asked at each look).
-		strays = stragglers({ ...adopted, run, now: cfg.now, stateDir: guiDir, file: () => log.getSessionFile(), entries: () => log.getEntries(), sessions: host.sessions, children: hostChildren, todos: () => todosOfBranch(log.getBranch()), deliver: (text, details) => pi.sendMessage({ customType: STRAGGLER, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell, note: (text) => void (s.at && note(`${who()}: ${text}`)), emit: (event, payload) => pi.events.emit(event, payload), active: () => hostOwnsRuns() && !s.isTower });
+		strays = stragglers({ ...adopted, run, now: cfg.now, stateDir: guiDir, file: () => log.getSessionFile(), entries: () => log.getEntries(), sessions: host.sessions, children: hostChildren, todos: () => todosOfBranch(log.getBranch()), deliver: (text, details) => steerKept(pi, { customType: STRAGGLER, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell, note: (text) => void (s.at && note(`${who()}: ${text}`)), emit: (event, payload) => pi.events.emit(event, payload), active: () => hostOwnsRuns() && !s.isTower });
 		nudgeTimer = setInterval(() => void (inheritLater && hostState()?.state !== "pending" && ((inheritLater = false), startInherit()), hostOwnsRuns() ? strays?.poll() : Promise.allSettled([nudges?.poll(), restores?.poll(), revives?.poll(), inherits?.poll()])), cfg.nudgeMs).unref(); // sb's own host's runs are not revived, inherited, nudged or restored (src/host/lost.ts)
 		// Starting runs in the background: pi awaits session_start handlers in turn, and pi-intercom connects in its own, after this one.
 		const asTower = () => {

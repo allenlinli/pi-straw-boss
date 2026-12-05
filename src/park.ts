@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFileExe } from "./exe.mjs";
 import { type CancelResult, type HostChild, hostCancel, hostChildren, markParked, onParkedEnd, unmarkParked } from "./host/park.ts";
+import { steerKept } from "./host/result-delivery.ts";
 import { artifacts } from "./netdata.ts";
 import { todosOfBranch } from "./todo.ts";
 
@@ -112,7 +113,7 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 			return (asked.push(next), report.count++, report.names.push(e.name), [next]);
 		});
 		write(kept, session);
-		if (asked.length) pi.sendMessage({ customType: UNPARK_TYPE, content: unparkPrompt(asked), display: true, details: { sessions: asked.map((e) => e.session) } }, { triggerTurn: true, deliverAs: "steer" });
+		if (asked.length) steerKept(pi, { customType: UNPARK_TYPE, content: unparkPrompt(asked), display: true, details: { sessions: asked.map((e) => e.session) } }, { triggerTurn: true, deliverAs: "steer" });
 		return report;
 	});
 

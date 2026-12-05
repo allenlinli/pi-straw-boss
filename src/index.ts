@@ -71,6 +71,7 @@ import { createPool } from "./pool/tool.ts";
 import { registerChildPoolGuard, registerPoolFence } from "./pool/fence.ts";
 import { poolEnabled } from "./pool/store.ts";
 import { createParking, type Parking } from "./park.ts";
+import { resultDelivery } from "./host/result-delivery.ts";
 import { registerHeavy } from "./heavyguard.ts";
 
 export type { Deps } from "./state.ts";
@@ -112,6 +113,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell };
 		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), registerChildPoolGuard(pi), registerDelegated(pi, guiDir, env.PI_SUBAGENT_ID, env.SB_TIER), auto.attach(), registerHeavy(kit, priorityProof)); // a child records its role for the net (childkind.ts); its worker launches pass the red gate (workercap.ts); its heavy commands take slots (heavyguard.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
+		resultDelivery(pi); // sb's own steers whose loss leaves the model without a result or a required action are kept until pi delivers them (host/result-delivery.ts)
 		parking = createParking(pi, { tell: kit.tell });
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it
 		const roles = createRoles(kit);

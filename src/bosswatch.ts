@@ -2,6 +2,7 @@ import { Type } from "typebox";
 import type { Control } from "./closemain.ts";
 import type { Ask } from "./host.ts";
 import { workspaces } from "./herdr.ts";
+import { steerKept } from "./host/result-delivery.ts";
 import type { Reach } from "./reach.ts";
 import { towerRunsEnabled } from "./server/towerruns.ts";
 import type { Kit } from "./state.ts";
@@ -36,7 +37,7 @@ export function createBossWatch({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?
 		if (typeof p.text !== "string") return false;
 		// A change the server sends again after a restart lost the answer carries the same id: taken, not shown twice.
 		if (typeof p.id === "string") { if (seen.has(p.id)) return true; seen.add(p.id); if (seen.size > 200) seen.delete(seen.values().next().value!); }
-		pi.sendMessage({ customType: WATCH_MESSAGE, content: p.text.slice(0, 1000), display: true, details: { key: p.key, state: p.state } }, { triggerTurn: true, deliverAs: "followUp" });
+		steerKept(pi, { customType: WATCH_MESSAGE, content: p.text.slice(0, 1000), display: true, details: { key: p.key, state: p.state } }, { triggerTurn: true, deliverAs: "followUp" });
 		return true;
 	});
 	const ask = async (request: Record<string, unknown>) => {

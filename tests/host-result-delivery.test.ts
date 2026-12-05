@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, type ExtensionAPI, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { keptEnds, resultDelivery } from "../src/host/result-delivery.ts";
+import { keptEnds, resultDelivery, steerKept } from "../src/host/result-delivery.ts";
 import { simpleApi } from "../src/host/surface.ts";
 
 // A run's end reaches its parent once, whatever pi does with its queue (12/05: loadgate-review finished at 08:39:22 while its main waited in robot_hand; Maestro
@@ -25,11 +25,12 @@ async function world({ tui }: { tui: boolean }) {
 	const faux = createFauxCore({ models: [{ id: "faux-1" }] });
 	const runtime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false });
 	runtime.registerProvider("faux", { api: faux.api as never, baseUrl: "http://faux.invalid", apiKey: "x", streamSimple: faux.streamSimple as never, models: [{ id: "faux-1", name: "faux", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100_000, maxTokens: 4000 }] });
-	let api!: ExtensionAPI, hold = false, gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
+	let api!: ExtensionAPI, raw!: ExtensionAPI, hold = false, gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
 	const loader = new DefaultResourceLoader({
 		cwd: project, agentDir, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
 		extensionFactories: [(pi) => {
 			// sb's host surface, as engine.ts builds it (a /reload builds it again).
+			raw = pi;
 			api = simpleApi(pi, { persistentRole: () => false, delivery: resultDelivery(pi) });
 			// robot_hand as pi-robot-hand 0.9.0 has it: the call waits for the user's pick; a pi command put in the prompt ends the batch (terminate) and holds
 			// the session for it, aborting at the turn's end so pi is idle when the user presses Enter.
@@ -52,7 +53,9 @@ async function world({ tui }: { tui: boolean }) {
 		{ id, name: "loadgate-review", agent: "reviewer", lifecycle: { delivery: "pending" } } as never,
 		{ run: {}, name: "loadgate-review", task: "review", summary: "Blocking: P0=0 P1=0", summarySource: "child", sessionFile: "/s/review.jsonl", exitCode: 0, elapsed: 114 } as never,
 		{ id: "t", name: "loadgate-review", prompt: "review two slices", role: "reviewer", cwd: "/" } as never, {} as never);
-	const results = (id: string) => session.messages.filter((m) => m.role === "custom" && m.customType === "subagent_result" && (m.details as { id?: string } | undefined)?.id === id).length;
+	/** One of sb's own steers (session.ts hands an inherited run's result over so), sent while the parent may run a turn. */
+	const steer = (id: string) => steerKept(raw, { customType: "straw-boss-orphan-result", content: `Straw Boss: ${id} finished`, display: true, details: { id, runs: [{ id }] } }, { triggerTurn: true, deliverAs: "steer" });
+	const results = (id: string, type = "subagent_result") => session.messages.filter((m) => m.role === "custom" && m.customType === type && (m.details as { id?: string } | undefined)?.id === id).length;
 	/** The assistant texts after the result of run `id`: what the parent said once it held it. */
 	const answers = (id: string) => {
 		const at = session.messages.findIndex((m) => m.role === "custom" && (m.details as { id?: string } | undefined)?.id === id);
@@ -60,7 +63,7 @@ async function world({ tui }: { tui: boolean }) {
 	};
 	const said = () => session.messages.flatMap((m) => (m.role === "assistant" ? m.content.flatMap((c) => (c.type === "text" && c.text ? [c.text] : [])) : []));
 	return {
-		session, faux, deliver, results, answers, said, escape,
+		session, faux, deliver, steer, results, answers, said, escape,
 		toolStarted: () => started.promise,
 		/** The user's pick ends the robot_hand call; `hold`: it was a pi command put in the prompt. */
 		pick: (held: boolean) => { hold = held; gate.resolve(); },
@@ -155,5 +158,44 @@ test("a /reload between the drop and the next run (robot_hand's hold is for such
 	await w.session.prompt("reloaded?");
 	assert.equal(w.results("run-5"), 1);
 	assert.deepEqual(w.answers("run-5"), ["acting on the review"]);
+	assert.ok(!w.said().includes("EXTRA"));
+});
+
+// (a) sb's own steers ride the same queue: an inherited run's result, a straggler's offer, a restored run's resume, a revived child's result, an unpark, a watch's wake.
+test("one of sb's own steers the dequeue key took back goes again after the run, once, and starts the turn that answers it", async (t) => {
+	const w = await world({ tui: true });
+	t.after(w.close);
+	const b = w.blocking();
+	w.faux.setResponses([b.step, fauxAssistantMessage("acting on the orphan"), fauxAssistantMessage("EXTRA")]);
+	const run = w.session.prompt("work");
+	await b.streaming;
+	w.steer("orphan-1");
+	w.session.clearQueue(); // pi's dequeue key: the queue goes back to the editor with no abort, and only typed text with it
+	b.release();
+	await run;
+	await w.session.waitForIdle();
+	assert.equal(w.results("orphan-1", "straw-boss-orphan-result"), 1, "sent again, once");
+	assert.deepEqual(w.answers("orphan-1"), ["acting on the orphan"]);
+	assert.ok(!w.said().includes("EXTRA"));
+	assert.equal(keptEnds().size, 0);
+});
+
+test("one of sb's own steers pi delivers from its queue is not kept, and a steer sent while pi is idle is never kept", async (t) => {
+	const w = await world({ tui: true });
+	t.after(w.close);
+	const b = w.blocking();
+	w.faux.setResponses([b.step, fauxAssistantMessage("acting on the orphan"), fauxAssistantMessage("idle one"), fauxAssistantMessage("EXTRA")]);
+	const run = w.session.prompt("work");
+	await b.streaming;
+	w.steer("orphan-2");
+	assert.equal(keptEnds().size, 1, "kept while it waits in pi's queue");
+	b.release();
+	await run;
+	assert.equal(w.results("orphan-2", "straw-boss-orphan-result"), 1);
+	assert.equal(keptEnds().size, 0, "pi delivered it: nothing kept");
+	w.steer("orphan-3");
+	await w.session.waitForIdle();
+	assert.equal(w.results("orphan-3", "straw-boss-orphan-result"), 1);
+	assert.equal(keptEnds().size, 0, "an idle pi starts the turn at once: nothing to keep");
 	assert.ok(!w.said().includes("EXTRA"));
 });

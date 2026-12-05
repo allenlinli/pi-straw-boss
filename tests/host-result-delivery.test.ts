@@ -319,3 +319,26 @@ test("a kept message older than 24 h is dropped rather than sent, and the 51st k
 	assert.match(String(warn.mock.calls[1]!.arguments[0]), /dropped 25 kept .*24 h/);
 	assert.equal(keptEnds().size, 0);
 });
+
+// RV-F001: the TUI empties the queue and then aborts; a message that arrives between the two, while the aborted run winds down, stays in the queue.
+test("a result queued after the TUI emptied pi's queue, while the aborted run winds down, stays in the queue: nothing goes into the transcript then, and the next run delivers it once", async (t) => {
+	const w = await world({ tui: true });
+	t.after(w.close);
+	const b = w.blocking();
+	w.faux.setResponses([b.step, fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
+	const run = w.session.prompt("work");
+	await b.streaming;
+	const stopped = w.escape(); // the queue is emptied, then the abort signalled; the run is still active
+	await w.deliver("run-8");
+	assert.equal(keptEnds().size, 1, "kept, with the run aborting");
+	b.release();
+	await stopped;
+	await run;
+	w.quiet();
+	assert.equal(w.results("run-8"), 0, "still in pi's queue: not stored as well");
+	await w.session.prompt("go on");
+	assert.equal(w.results("run-8"), 1, "once, from the queue");
+	assert.deepEqual(w.answers("run-8"), ["acting on the review"]);
+	assert.ok(!w.said().includes("EXTRA"));
+	assert.equal(keptEnds().size, 0);
+});

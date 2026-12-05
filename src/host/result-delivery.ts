@@ -14,9 +14,11 @@ import { runEndOf } from "./run-end.ts";
 // extension. In pi's TUI every abort it starts empties the queue (Escape, an extension's `ctx.abort()`, a tree move); the aborts that leave it are a compaction's
 // (`/compact`, `ctx.compact()`) and a session teardown's, which kills the queue with its session. So in the TUI, `QUIET_MS` after an aborted settle, a kept message
 // of this session goes into the transcript without a turn (pi stores it at once, idle), unless pi is busy then or a run, a compaction or a teardown began since:
-// those leave it kept, for the queue's own delivery or the next clean settle. Elsewhere (pi's RPC mode) an abort leaves the queue for the next run, and a
-// message dropped by an abort goes again when the next run settles without one. A compaction that starts later than `QUIET_MS` after the settle (only when an
-// extension's `agent_settled` handler holds pi that long) would see its message twice; nothing else sends one twice.
+// those leave it kept, for the queue's own delivery or the next clean settle. A message kept while the run was already aborting (the TUI empties the queue and
+// then aborts, and the run winds down after) came after the emptying and is still queued: it waits for the next run too (review RV-F001). Elsewhere (pi's RPC
+// mode) an abort leaves the queue for the next run, and a message dropped by an abort goes again when the next run settles without one. One case sends a
+// message twice: a compaction whose work starts later than `QUIET_MS` after the settle, which happens only when an extension's `agent_settled` handler, or a
+// send pi defers to the settle's end, holds pi that long.
 //
 // The store is bounded for a process whose every settle is aborted (review R-F003): a message older than `KEEP_MS` is stale and dropped rather than sent, and past
 // `MAX_KEPT` the oldest go; each pass that drops any logs one line.
@@ -28,7 +30,7 @@ import { runEndOf } from "./run-end.ts";
 type Send = ExtensionAPI["sendMessage"];
 type Message = Parameters<Send>[0];
 type Options = Parameters<Send>[1];
-interface Kept { message: Message; options: Options; /** The session id and file it was sent into: unknown for one an older load kept. */ session?: string; file?: string; /** When it was kept; an older load kept none, and its first sighting stands in. */ at?: number }
+interface Kept { message: Message; options: Options; /** The session id and file it was sent into: unknown for one an older load kept. */ session?: string; file?: string; /** When it was kept; an older load kept none, and its first sighting stands in. */ at?: number; /** Kept while the run was aborting, after the TUI emptied the queue: still queued, never stored by `quiet`; the next run clears it. */ aborting?: boolean }
 
 const SLOT = Symbol.for("pi-straw-boss/host-result-delivery/v1");
 /** The messages this process keeps, by `keyOf`. A `/reload` builds the host again and its new load takes them over, as Maestro's runtime outlives it. */
@@ -119,7 +121,10 @@ export function resultDelivery(pi: ExtensionAPI, deps: DeliveryDeps = {}): Resul
 		dropped(gone, `another session's (${event.reason})`);
 		prune();
 	});
-	pi.on("agent_start", (_event, c) => void (ctx = c));
+	pi.on("agent_start", (_event, c) => {
+		ctx = c;
+		for (const entry of keptEnds().values()) delete entry.aborting; // this run delivers the queue it was left, or a TUI abort empties it
+	});
 	pi.on("message_end", (event) => {
 		const m = event.message as { role?: string; customType?: string; content?: unknown; details?: unknown };
 		if (m.role === "custom" && keptEnds().size) keptEnds().delete(keyOf(m));
@@ -136,7 +141,7 @@ export function resultDelivery(pi: ExtensionAPI, deps: DeliveryDeps = {}): Resul
 		if (!id) return;
 		const kept = keptEnds();
 		for (const [key, entry] of [...kept]) {
-			if (!mine(entry, id)) continue;
+			if (!mine(entry, id) || entry.aborting) continue;
 			pi.sendMessage(entry.message, { triggerTurn: false }); // pi, idle, stores it at once and reports it to no extension
 			kept.delete(key);
 		}
@@ -157,10 +162,13 @@ export function resultDelivery(pi: ExtensionAPI, deps: DeliveryDeps = {}): Resul
 		}
 	});
 	const hold = (message: Message, options: Options) => {
-		const here = sessionOf(ctx);
-		const key = keyOf(message), kept = keptEnds();
+		const here = sessionOf(ctx), key = keyOf(message), kept = keptEnds();
+		let aborting = false;
+		try {
+			aborting = ctx?.signal?.aborted === true; // the run's own signal, live: aborted once the TUI emptied the queue and aborted
+		} catch { /* a context retired with its session */ }
 		kept.delete(key); // a message sent again is as new as its last send
-		kept.set(key, { message, options, at: now(), ...(here ? { session: here.id, ...(here.file ? { file: here.file } : {}) } : {}) });
+		kept.set(key, { message, options, at: now(), ...(aborting ? { aborting } : {}), ...(here ? { session: here.id, ...(here.file ? { file: here.file } : {}) } : {}) });
 		prune();
 	};
 	const delivery: ResultDelivery = {

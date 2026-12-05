@@ -26,7 +26,7 @@ const JOBS = 50, DETAIL = 120;
 /** A main stopped on its model quota: `until` (epoch ms) when it expects to resume, if known. */
 export interface Pause { reason: "quota"; at: number; until?: number; detail?: string }
 /** A todo as capacity counts it: its owner, when it names one, and its points. */
-export interface Job extends PriorityFacts { owner?: string; points: number; until?: number; /** Ready job's id while the file carries per-todo snoozes. */ todo?: number; /** The todo's uid (a pool claim's task is known by it, docs/specs/2026-12-02-todo-pool.md §7). */ uid?: string }
+export interface Job extends PriorityFacts { owner?: string; points: number; until?: number; /** Ready job's id; older files may lack it. */ todo?: number; /** The todo's uid (a pool claim's task is known by it, docs/specs/2026-12-02-todo-pool.md §7). */ uid?: string }
 /** An open todo as the stale reminder names it (docs/specs/2026-11-28-stale-snooze.md): `until`, when `metadata.until` or `metadata.waitsOn` defers it (8.64e15 for a wait on a person). */
 export interface CapTodo { id: number; subject: string; until?: number }
 /**
@@ -59,13 +59,13 @@ export function capTasksOf(snapshot: unknown): CapTask[] {
 }
 
 /** A todo list's capacity facts. A blocker the list no longer holds (deleted) blocks nothing. */
-export function capOfTodos(list: readonly CapTask[], snapshot?: unknown, identifyReady = false): Pick<MainCap, "doing" | "ready" | "open" | "deadlines"> {
+export function capOfTodos(list: readonly CapTask[], snapshot?: unknown): Pick<MainCap, "doing" | "ready" | "open" | "deadlines"> {
 	const dates = todoDeadlines(snapshot), deadlines = list.flatMap((t) => t.status !== "completed" && dates.has(t.id) ? [dates.get(t.id)!] : []);
 	const done = new Set(list.filter((t) => t.status === "completed").map((t) => t.id)), known = new Set(list.map((t) => t.id));
 	const free = (t: CapTask) => (t.blockedBy ?? []).every((id) => done.has(id) || !known.has(id));
 	return {
 		doing: list.filter((t) => t.status === "in_progress" && t.owner).slice(0, JOBS).map(job),
-		ready: list.filter((t) => t.status === "pending" && free(t)).slice(0, deadlines.length ? 200 : JOBS).map(({ uid: _u, ...t }) => ({ ...job(t), ...(identifyReady ? { todo: t.id } : {}), ...(dates.has(t.id) ? { until: dates.get(t.id)! } : {}) })),
+		ready: list.filter((t) => t.status === "pending" && free(t)).slice(0, deadlines.length ? 200 : JOBS).map(({ uid: _u, ...t }) => ({ ...job(t), todo: t.id, ...(dates.has(t.id) ? { until: dates.get(t.id)! } : {}) })),
 		...(deadlines.length ? { deadlines: deadlines.slice(0, 200) } : {}),
 		open: list.filter((t) => t.status !== "completed").length,
 	};
@@ -250,10 +250,8 @@ export function staleFacts(m: StaleMain, c: Pick<MainCap, "open" | "pause" | "de
 	return { stale, snoozes, basis: moved, ...(last !== undefined ? { moved: last } : {}), ...(stale && todos ? { todos, unanswered: todos.length + unseen } : {}), ...(stale && woke ? { woke: { at: woke.end!, why: woke.s.why, id: woke.id } } : {}) };
 }
 
-/**
- * The device row from the live mains and their files. A main's points: each in-progress todo whose owner is one of its running workers counts its points (1 when it names none), and each running
- * worker no such todo names counts 1; the main itself counts nothing. A live train no main's todo names counts 1. Ready: the pending todos whose blockers are done and whose owner does not run.
- */
+/** The device row: count running owners' todo points, 1 for each unmatched worker or train, nothing for the main itself. Ready: pending with blockers done and no running owner.
+ * Waking the main requires a ready job matched by id to a due open todo. Unknown or unlisted jobs are not evidence, whatever the aggregate ready count. */
 export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: number | undefined; load1: number; cores: number; pressure?: Pressure | undefined; unattended: boolean; now: number; stale?: StaleMs; ends?: SnoozeEnds; /** Every pool item of the device: claimable ones are ready work, claimed points in use until a worker runs them. */ pool?: Item[] }): DeviceCap {
 	const caps = new Map(o.caps.map((c) => [c.session, c])), trains = o.mains.filter((m) => m.role === "train").map((m) => nameKey(m.name)), named = new Set<string>();
 	const mains = o.mains.filter((m) => m.role === "main").map((m): MainRow => {
@@ -266,8 +264,10 @@ export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: numb
 		for (const j of doing) units.set(nameKey(j.owner!), { name: clean(j.owner, 40), points: round((units.get(nameKey(j.owner!))?.points ?? 0) + j.points) });
 		if (self !== undefined) units.set(nameKey(m.name), { name: clean(m.name, 40), points: self });
 		const sf = staleFacts({ ...m, points }, c, o.unattended, o.now, o.stale, o.ends);
-		const snoozed = new Set(sf.snoozes.map(s => s.todo)); // Older files lack job ids: only wake if at least one ready todo is provably not snoozed.
-		const idleReady = m.state === "idle" && !["working", "blocked"].includes(m.paneStatus ?? "") && !m.commanding && !own.size && !doing.length && !c?.pause && !snoozed.has(undefined) && (ready.length > snoozed.size || ready.some(j => j.todo !== undefined && !snoozed.has(j.todo)));
+		const readyIds = new Set(ready.flatMap(j => j.todo ?? []));
+		for (const s of sf.snoozes) { if (s.todo === undefined) readyIds.clear(); else readyIds.delete(s.todo); }
+		const idle = m.state === "idle" && !["working", "blocked"].includes(m.paneStatus ?? "") && !m.commanding && !own.size && !doing.length && !c?.pause;
+		const idleReady = idle && readyIds.size > 0 && c?.todos?.some(t => readyIds.has(t.id) && (t.until === undefined || t.until <= o.now));
 		for (const w of m.workers) if (!units.has(nameKey(w))) units.set(nameKey(w), { name: clean(w, 40), points: DEFAULT_POINTS });
 		return {
 			session: m.session, name: clean(m.name, 40), workspace: m.workspace, points: round(points), ready: ready.length, ...(idleReady ? { idleReady: true } : {}), ...(minReady !== undefined ? { minReady } : {}), open: c?.open ?? 0,

@@ -29,8 +29,8 @@ test("capOfTodos: in-progress todos with an owner are doing, pending todos whose
 		["empty", [], { doing: [], ready: [], open: 0 }],
 		["owned and unowned work", [t(1, "in_progress", { owner: "w1", points: 2 }), t(2, "in_progress")], { doing: [{ owner: "w1", points: 2 }], ready: [], open: 2 }],
 		["blocked by an open todo", [t(1, "in_progress"), t(2, "pending", { blockedBy: [1] })], { doing: [], ready: [], open: 2 }],
-		["blocker done", [t(1, "completed"), t(2, "pending", { blockedBy: [1], points: 0.5 })], { doing: [], ready: [{ points: 0.5 }], open: 1 }],
-		["blocker deleted", [t(2, "pending", { blockedBy: [9], owner: "w2" })], { doing: [], ready: [{ owner: "w2", points: 1 }], open: 1 }],
+		["blocker done", [t(1, "completed"), t(2, "pending", { blockedBy: [1], points: 0.5 })], { doing: [], ready: [{ todo: 2, points: 0.5 }], open: 1 }],
+		["blocker deleted", [t(2, "pending", { blockedBy: [9], owner: "w2" })], { doing: [], ready: [{ todo: 2, owner: "w2", points: 1 }], open: 1 }],
 	];
 	for (const [name, list, want] of cases) assert.deepEqual(capOfTodos(list), want, name);
 });

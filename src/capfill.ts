@@ -59,7 +59,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 			if (at.facts === undefined || at.keep !== keep) {
 				const open = new Set(list.filter((t) => t.status !== "completed").map((t) => t.id));
 				if (held.some((id) => !open.has(id))) snoozes = snoozes.filter((s) => s.todo === undefined || open.has(s.todo));
-				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...capOfTodos(list, snapshot, held.length > 0), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))) }];
+				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))) }];
 				at.key = JSON.stringify(at.facts);
 			}
 			line = lineFor(id, snapshot);

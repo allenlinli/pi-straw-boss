@@ -30,7 +30,7 @@ test("the todo list's points and the pause seam reach the capacity file; a new t
 		{ id: 3, subject: "docs", status: "pending", metadata: { points: 0.5 } },
 	]);
 	await a.fire("turn_end");
-	assert.deepEqual((({ doing, ready, open, pause }) => ({ doing, ready, open, pause }))(capOf("a1")!), { doing: [{ owner: "w-api", points: 2 }], ready: [{ points: 0.5 }], open: 3, pause: undefined });
+	assert.deepEqual((({ doing, ready, open, pause }) => ({ doing, ready, open, pause }))(capOf("a1")!), { doing: [{ owner: "w-api", points: 2 }], ready: [{ todo: 3, points: 0.5 }], open: 3, pause: undefined });
 	const until = Date.parse("2026-11-24T16:02:00Z");
 	a.emit(PAUSE_EVENT, { v: 1, state: "paused", reason: "quota", until, detail: "weekly limit · resets Nov 24, 4pm" });
 	assert.deepEqual((({ reason, until: u, detail }) => ({ reason, until: u, detail }))(capOf("a1")!.pause!), { reason: "quota", until, detail: "weekly limit · resets Nov 24, 4pm" });
@@ -122,7 +122,7 @@ test("capacity reads the whole ledger: 200 completed todos and then a pending on
 	setTodos(a, [...Array.from({ length: 200 }, (_, i) => ({ id: i + 1, subject: `done ${i + 1}`, status: "completed" })), { id: 201, subject: "the open one", status: "pending", metadata: { points: 2 } }]);
 	await a.fire("turn_end");
 	const cap = capOf("a1")!;
-	assert.deepEqual([cap.open, cap.todos, cap.ready], [1, [{ id: 201, subject: "the open one" }], [{ points: 2 }]]);
+	assert.deepEqual([cap.open, cap.todos, cap.ready], [1, [{ id: 201, subject: "the open one" }], [{ todo: 201, points: 2 }]]);
 	await a.tool("boss_snooze", { why: "after the release", for: "1h", todo: 201 });
 	assert.deepEqual(capOf("a1")!.snoozes!.map((s) => s.todo), [201]);
 });

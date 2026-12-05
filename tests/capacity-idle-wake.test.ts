@@ -17,7 +17,7 @@ function world(t: TestContext) {
 	let pressure: Pressure | undefined, routes = 0;
 	function cap(session: string, list: unknown[], snoozes: MainCap["snoozes"] = []) {
 		const snapshot = { tasks: list }, parsed = capTasksOf(snapshot);
-		writeCap(dir, { v: 1, session, updated: clock.now(), ...capOfTodos(parsed, snapshot, snoozes.some(s => s.todo !== undefined)), ...openOf(parsed, snapshot), snoozes });
+		writeCap(dir, { v: 1, session, updated: clock.now(), ...capOfTodos(parsed, snapshot), ...openOf(parsed, snapshot), snoozes });
 	}
 	function main(session: string, over: Partial<MainFacts> = {}, list: unknown[] = tasks) {
 		mains.push({ session, name: session, workspace: "skald", role: "main", state: "idle", paneStatus: "idle", entryUpdated: clock.now(), workers: [], ...over });
@@ -30,7 +30,7 @@ function world(t: TestContext) {
 			tellSession: async (s, text) => offline.has(s) ? "failed" : (messages.push([s, text]), "delivered") }, clock.now(), onMain),
 	});
 	let watch = make();
-	return { clock, main, mains, cap, messages, offline, routes: () => routes, restart: () => { watch = make(); }, tick: async (level?: Pressure) => { pressure = level; clock.advance(MIN); return watch.tick(); } };
+	return { dir, clock, main, mains, cap, messages, offline, routes: () => routes, restart: () => { watch = make(); }, tick: async (level?: Pressure) => { pressure = level; clock.advance(MIN); return watch.tick(); } };
 }
 
 test("a confirmed red drop wakes the idle owners of ready work, not their towers or the main's unrelated wait", async t => {
@@ -51,6 +51,30 @@ test("a confirmed red drop wakes the idle owners of ready work, not their towers
 	assert.equal(w.messages.length, 3, "no repeat after an answer, a restart or amber -> green");
 	await w.tick("red"); await w.tick("green");
 	assert.equal(w.messages.length, 6, "a second real drop inside the normal notice throttle is a new wake");
+});
+
+test("red to green: a pending wait is not dispatchable; one free todo beside the wait wakes its main once", async t => {
+	const w = world(t), wait = { id: 1, status: "pending", subject: "wait for approval", metadata: { waitsOn: "boss" } };
+	w.main("wait-only", {}, [wait]);
+	w.main("scheduled", {}, [{ ...wait, metadata: { until: "2027-01-01" } }]);
+	w.main("mixed", {}, [wait, tasks[1]]);
+	await w.tick("red"); await w.tick("green"); await w.tick("green");
+	assert.deepEqual(w.messages.map(([s]) => s), ["mixed"]);
+});
+
+test("a ready count, an unidentified job, or an unrelated free todo is not proof of dispatchable work", async t => {
+	const w = world(t), now = w.clock.now();
+	const saved = (session: string, ready: MainCap["ready"], todos?: MainCap["todos"]) => {
+		w.main(session);
+		writeCap(w.dir, { v: 1, session, updated: now, doing: [], ready, open: todos?.length ?? 1, todos });
+	};
+	saved("legacy", [{ points: 1 }]);
+	saved("no-open-facts", [{ points: 1, todo: 1 }]);
+	saved("unidentified-job", [{ points: 1 }], [{ id: 1, subject: "free" }]);
+	// Only #1 is ready; #2 being open and not deferred proves nothing about #1. The open row knows about the wait even if the job lacks its own `until`.
+	saved("different-todo", [{ points: 1, todo: 1 }], [{ id: 1, subject: "approval", until: 8.64e15 }, { id: 2, subject: "blocked on #1" }]);
+	await w.tick("red"); await w.tick("green");
+	assert.deepEqual(w.messages.map(([s]) => s), []);
 });
 
 test("a drop respects main and per-todo snoozes; a failed delivery retries only while still eligible", async t => {

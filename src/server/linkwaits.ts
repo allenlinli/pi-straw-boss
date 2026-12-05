@@ -226,6 +226,11 @@ export function createLinkWaits(d: WaitsDeps) {
 		return w;
 	});
 	const peer = (w: LinkWait) => ({ label: restrictLabel(w.label), short: w.short });
+	/**
+	 * Whether a wait's card may leave the boss's list for a main: it is open, with no press and not parked (review R-F002, R-F004). A folded wait whose shared card is closed (its own wait went to a main this sweep) moves too: a press
+	 * would have taken the card off it.
+	 */
+	const movable = (ws: string, w: LinkWait, now: number) => ((e) => (e && (e.state === "open" || e.state === "answered") ? e.state === "open" && !e.press && !e.parked : !!w.folded))(readMemory(d.slot, ws, now).memory.entries.find((x) => x.id === w.card));
 	/** A sweep's own marks (`gone`, `nudged`): no state change, so the wait's `at` stays when its state last changed. */
 	const mark = (ws: string, n: number, patch: Pick<LinkWait, "gone" | "nudged">) => change(ws, (l) => void Object.assign(l.entries.find((e) => e.n === n) ?? {}, patch));
 
@@ -573,8 +578,8 @@ export function createLinkWaits(d: WaitsDeps) {
 					if (w.state === "open" && w.card && d.unattended?.() === true) {
 						// A card nobody may see (an unattended box's list, field 2026-12-05): a main that can take the wait now gets it, and the card closes.
 						if (mains === null) mains = await mainsOf(ws).catch(() => undefined);
-						// A card the boss pressed already is his answer on its way: left to it.
-						if (mains && (ownerOf(w.owner, mains) || mains.some((m) => m.standing)) && !readMemory(d.slot, ws, now).memory.entries.find((e) => e.id === w.card)?.press) await route(ws, w.n, true, mains);
+						// Only a card still open, unpressed, and not parked moves: one the boss answered, pressed, or auto mode holds is his (review R-F002).
+						if (mains && (ownerOf(w.owner, mains) || mains.some((m) => m.standing)) && movable(ws, w, now)) await route(ws, w.n, true, mains);
 						if (readWaits(d.slot, ws).entries.find((e) => e.n === w.n)?.state !== "open") continue;
 					}
 					if (w.state === "open" && !w.card) await route(ws, w.n);

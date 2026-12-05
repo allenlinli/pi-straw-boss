@@ -267,3 +267,18 @@ test("re-route: only an unattended device moves a card to a main; on an attended
 	assert.deepEqual([mac.posts.length, ledger().map((e) => [e.state, e.card])], [0, [["open", "W1"]]]);
 	assert.deepEqual(cards().map((c) => c.state), ["open"]);
 });
+
+test("re-route: an answered or parked card is the boss's: only an open card with no press moves to a main", async () => {
+	const box = world({ self: BOX, caps: ["tower.wait", "tower.carded"], unattended: true });
+	await box.router.take(item({ owner: "" }), "w15X");
+	box.mains = [{ id: "s-watch", name: "watch", standing: true }];
+	const card = (patch: (e: ReturnType<typeof cards>[number]) => void) => updateMemory(slot, "w15X", box.t, (m) => void patch(m.entries.find((e) => e.id === "W1")!));
+	card((e) => void (e.state = "answered"));
+	await box.router.tick();
+	card((e) => void ((e.state = "open"), (e.parked = true)));
+	await box.router.tick();
+	assert.deepEqual([box.posts.length, ledger().map((e) => [e.state, e.card])], [0, [["open", "W1"]]], "left to the boss");
+	card((e) => void delete e.parked);
+	await box.router.tick();
+	assert.deepEqual([box.posts.map((p) => p.to), ledger().map((e) => [e.state, e.card])], [[["s-watch"]], [["told", undefined]]]);
+});

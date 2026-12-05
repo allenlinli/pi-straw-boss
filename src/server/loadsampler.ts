@@ -2,12 +2,13 @@ import { execFileExe } from "../exe.mjs";
 import { appendFile, mkdir, readdir, readFile, unlink } from "node:fs/promises";
 import { availableParallelism, cpus, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
-import { type Pressure, type PressureState, pressureOf } from "../capacity.ts";
+import { type Pressure, pressureOf } from "../capacity.ts";
+import { restorePressure, savePressure } from "./loadstate.ts";
 import { loopLag } from "./costmeter.ts";
 import { allocatedSwap, psi60, busyShare, cpuTimes, meminfo, swapUsedMb } from "./load.ts";
 
 // The local load monitor (docs/specs/2026-12-03-priority-load.md §8): once a minute, inside the sb server, on an unref'd timer, it reads the machine's CPU and memory and the server's own cost with Node
-// built-ins only, gives the pressure level (capacity.ts `pressureOf`), and appends one JSON line to `<state dir>/capacity/load/<YYYY-MM-DD>.jsonl` (local date, kept 14 days). Nothing waits on it yet.
+// built-ins only, gives the pressure level (capacity.ts `pressureOf`), and appends one JSON line to `<state dir>/capacity/load/<YYYY-MM-DD>.jsonl` (local date, kept 14 days). Its hysteresis checkpoint protects the launch gate and idle wakes across a restart.
 // What it reads, per platform: the load per core on macOS and Linux, the busy share of `os.cpus()` deltas on Windows (whose load is [0,0,0]); the memory available from `process.availableMemory()`,
 // or `/proc/meminfo` on Linux, which gives the swap too; macOS swap through one `sysctl` every 10 minutes, the only spawn. Every reading is fail-soft: one that throws, is not a number, or does not exist
 // on the platform is unknown, which counts as green, and is logged once per server run. A sample still running when the next is due is skipped, and nothing is thrown out of the sampler.
@@ -34,11 +35,12 @@ export interface SamplerDeps {
 	self?: Partial<SamplerSelf>;
 	keepDays?: number;
 }
+interface Latest { at: number; sample: LoadSample; /** Only the pressure level and original sample time were restored. */ restored?: true }
 export interface LoadSampler {
 	/** One sample: read, levelled, logged and written; undefined when the last is still running. Never rejects. */
 	sample(): Promise<LoadSample | undefined>;
-	/** The last sample and when it was taken. */
-	latest(): { at: number; sample: LoadSample } | undefined;
+	/** The last sample and when it was taken; before a first new sample, only the level of a recent checkpoint. */
+	latest(): Latest | undefined;
 	stop(): void;
 }
 type Metric = "swapfiles" | "psi" | "cpu" | "mem" | "meminfo" | "swap" | "serverCpu" | "serverRss" | "lag";
@@ -54,8 +56,9 @@ const sysctlSwap = () => new Promise<string>((resolve, reject) => void execFileE
 export function createLoadSampler(d: SamplerDeps): LoadSampler {
 	const platform = d.platform ?? process.platform, os = { ...realOs, ...d.os }, keep = d.keepDays ?? KEEP_DAYS, delay = d.self?.lag ? undefined : loopLag(); // its window of the server's one histogram (costmeter.ts, review F002): no timer of its own
 	const self: SamplerSelf = { cpu: () => process.cpuUsage(), rss: () => process.memoryUsage.rss(), lag: delay ? () => delay.window() : () => undefined, ...d.self };
-	const told = new Set<Metric | "file">();
-	let busy = false, state: PressureState | undefined, last: { at: number; sample: LoadSample } | undefined, lastCpu: { idle: number; total: number } | undefined, lastSelf: { at: number; used: number } | undefined;
+	const told = new Set<Metric | "file" | "checkpoint">(), saved = restorePressure(d.dir, d.now(), d.log);
+	let state = saved?.state, last: Latest | undefined = saved && { at: saved.at, sample: { t: new Date(saved.at).toISOString(), level: saved.state.level }, restored: true };
+	let busy = false, lastCpu: { idle: number; total: number } | undefined, lastSelf: { at: number; used: number } | undefined;
 	let swapAt: number | undefined, swapMb: number | undefined, day: string | undefined, logged: { level: Pressure; at: number } | undefined;
 	const unknown = (metric: Metric, why: unknown): undefined => {
 		if (!told.has(metric)) (told.add(metric), d.log("load-metric-unknown", { metric, platform, why: String(why instanceof Error ? why.message : why).replace(/\s+/g, " ").slice(0, 200) }));
@@ -111,8 +114,9 @@ export function createLoadSampler(d: SamplerDeps): LoadSampler {
 		};
 		if (!logged || logged.level !== state.level || now - logged.at >= PRESSURE_LOG_MS) (d.log("capacity-pressure", { level: state.level, ...facts }), (logged = { level: state.level, at: now }));
 		if ((sample.lagMaxMs ?? 0) > HEALTH_LAG_MS) d.log("server-health", { lagMaxMs: sample.lagMaxMs!, ...(serverCpuPct !== undefined ? { cpuPct: serverCpuPct } : {}), ...(sample.serverRssMb !== undefined ? { rssMb: sample.serverRssMb } : {}) });
-		last = { at: now, sample };
 		await write(now, sample);
+		try { savePressure(d.dir, now, state); } catch (e) { if (!told.has("checkpoint")) { told.add("checkpoint"); d.log("load-state-write-failed", { reason: (e as NodeJS.ErrnoException).code ?? "write failed" }); } }
+		last = { at: now, sample };
 		return sample;
 	}
 

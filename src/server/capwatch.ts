@@ -4,6 +4,7 @@ import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, joinCap
 import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf, writeHold } from "../hold.ts";
 import type { EndedHold, Hold } from "../link/holds.ts";
 import type { Item } from "../pool/rule.ts";
+import { freshPressure } from "./loadstate.ts";
 import type { LoadSample } from "./loadsampler.ts";
 import { recovered, recoveryEvents, recoveryMark, RED_SEEN } from "./caprecovery.ts";
 import { heldRoomText, heldText, holdEndedText, holdEndedThereText, HOLDER_CAP_HINT } from "../moments.ts";
@@ -105,18 +106,20 @@ export function knownMoves<F extends Pick<MainFacts, "session" | "worked" | "mov
 	return facts.map((m) => (m.movedUnknown && m.worked === undefined && (sent[NOTICE_MOVED + m.session] ?? 0) > 0 ? { ...m, worked: sent[NOTICE_MOVED + m.session]! } : m));
 }
 
-/** The watch's load from the load monitor's latest sample (server/loadsampler.ts) while it is under 5 minutes old, with its level; else `fallback` (the server's own loadavg), with no level. Windows' sample has no load1: 0, as its loadavg says; elsewhere an unknown load1 is the live loadavg, never 0 (review F001). */
-export function loadOf(latest: { at: number; sample: Pick<LoadSample, "load1" | "cores" | "level" | "memPct" | "swapGrowPct"> } | undefined, now: number, fallback: () => { load1: number; cores: number }, platform: NodeJS.Platform = process.platform): ReturnType<CapDeps["load"]> {
-	if (!latest || now - latest.at > DEVICE_FRESH_MS) return fallback();
+/** The watch's load from the load monitor's latest sample (server/loadsampler.ts) while it is under 5 minutes old (a restored level alone: the sampler's 10-minute restart window); else `fallback` (the server's own loadavg), with no level. Windows' sample has no load1: 0, as its loadavg says; elsewhere an unknown load1 is the live loadavg, never 0 (review F001). */
+export function loadOf(latest: { at: number; restored?: true; sample: Pick<LoadSample, "load1" | "cores" | "level" | "memPct" | "swapGrowPct"> } | undefined, now: number, fallback: () => { load1: number; cores: number }, platform: NodeJS.Platform = process.platform): ReturnType<CapDeps["load"]> {
+	if (!latest || (latest.restored ? !freshPressure(latest.at, now) : now - latest.at > DEVICE_FRESH_MS)) return fallback();
 	const s = latest.sample;
 	return { ...(s.cores !== undefined ? { load1: s.load1 ?? (platform === "win32" ? 0 : fallback().load1), cores: s.cores } : fallback()), pressure: s.level, ...(s.memPct !== undefined ? { memPct: s.memPct } : {}), ...(s.swapGrowPct !== undefined ? { swapGrowPct: s.swapGrowPct } : {}) };
 }
 
-export function createCapWatch(d: CapDeps) {
+export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 	// `untold`: the flags whose last try nobody took, logged once per entry while they are tried again each minute.
 	// The hold is read back from a fresh device row, so a restart neither restarts the 10 minutes nor ends an `under-30m` episode.
 	let prior = readDevice(d.dir, d.now()), underSince: number | undefined = prior?.under, active = new Set<string>(), untold = new Set<string>(), last: Map<string, MainRow> = new Map(), sent = readSent(d.dir);
-	if (prior?.pressure === "red") sent[RED_SEEN] ??= prior.at; // a fresh row from a server that predates the mark
+	// A cold sampler starts a new pressure history: its first green is not a drop from an old red mark.
+	if (initialPressure === null) delete sent[RED_SEEN];
+	else if (initialPressure === "red" || prior?.pressure === "red") sent[RED_SEEN] ??= prior?.at ?? d.now();
 	const woken = new Set<string>(); // this look's successful main dispatch hints and grants: neither needs a second wake on a red drop
 	const queue = createQueueWatch(queueDir(d.dir)); // the red gate's launch queue (capqueue.ts): its grants and drops each look
 	/** Since when each box this device holds has had room (`held-room`), by `<team>:<device>`; when each teammate device was last among the allies, and when this watch started (R-F001). */

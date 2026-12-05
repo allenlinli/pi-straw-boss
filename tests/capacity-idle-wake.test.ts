@@ -1,20 +1,26 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { capOfTodos, capTasksOf, openOf, writeCap, type MainCap, type MainFacts, type Pressure } from "../src/capacity.ts";
 import { tellCap } from "../src/server/capops.ts";
-import { createCapWatch, type CapEvent } from "../src/server/capwatch.ts";
+import { createCapWatch, loadOf, type CapEvent } from "../src/server/capwatch.ts";
+import { createLoadSampler } from "../src/server/loadsampler.ts";
+import { createQueue, queueDir } from "../src/capqueue.ts";
 import { fakeClock } from "./fake-clock.ts";
 
 const MIN = 60_000;
 const tasks = [{ id: 1, status: "in_progress", subject: "wait for CI", metadata: { waitsOn: "CI" } }, { id: 2, status: "pending", subject: "review" }];
-function world(t: TestContext) {
+function world(t: TestContext, measured = false) {
 	const dir = mkdtempSync(join(tmpdir(), "sb-level-drop-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const clock = fakeClock(Date.parse("2026-12-05T08:54:00Z")), mains: MainFacts[] = [], messages: [string, string][] = [], offline = new Set<string>();
-	let pressure: Pressure | undefined, routes = 0;
+	let pressure: Pressure | undefined, routes = 0, load1 = 12;
+	const logs: string[] = [], newSampler = () => measured ? createLoadSampler({ dir: join(dir, "load"), now: clock.now, log: e => { logs.push(e); }, platform: "linux",
+		os: { loadavg: () => [load1], cores: () => 14 }, readText: async f => f.endsWith("meminfo") ? "MemTotal: 1000 kB\nMemAvailable: 500 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB" : "", self: { lag: () => undefined } }) : undefined;
+	let sampler = newSampler();
+	t.after(() => sampler?.stop());
 	function cap(session: string, list: unknown[], snoozes: MainCap["snoozes"] = []) {
 		const snapshot = { tasks: list }, parsed = capTasksOf(snapshot);
 		writeCap(dir, { v: 1, session, updated: clock.now(), ...capOfTodos(parsed, snapshot), ...openOf(parsed, snapshot), snoozes });
@@ -24,13 +30,14 @@ function world(t: TestContext) {
 		cap(session, list);
 	}
 	const make = () => createCapWatch({
-		dir, now: clock.now, budget: () => undefined, load: () => ({ load1: 12, cores: 14, ...(pressure && { pressure }) }), unattended: () => false,
+		dir, now: clock.now, budget: () => undefined, load: () => sampler ? loadOf(sampler.latest(), clock.now(), () => ({ load1, cores: 14 })) : ({ load1, cores: 14, ...(pressure && { pressure }) }), unattended: () => false,
 		mains: async () => mains, allies: () => [], log: () => {},
 		tell: (e: CapEvent, onMain?: () => void) => tellCap(e, { run: async () => { routes++; return "{}"; }, towers: () => ({ status: () => [], head: { status: () => undefined }, runs: { notice: () => false } }) as never,
 			tellSession: async (s, text) => offline.has(s) ? "failed" : (messages.push([s, text]), "delivered") }, clock.now(), onMain),
-	});
+	}, sampler ? sampler.latest()?.sample.level ?? null : undefined);
 	let watch = make();
-	return { dir, clock, main, mains, cap, messages, offline, routes: () => routes, restart: () => { watch = make(); }, tick: async (level?: Pressure) => { pressure = level; clock.advance(MIN); return watch.tick(); } };
+	return { dir, clock, main, mains, cap, messages, offline, logs, routes: () => routes, restart: () => { pressure = undefined; sampler?.stop(); sampler = newSampler(); watch = make(); },
+		look: () => watch.tick(), sample: async (cpu: number) => { load1 = cpu; clock.advance(MIN); await sampler!.sample(); return watch.tick(); }, tick: async (level?: Pressure) => { pressure = level; clock.advance(MIN); return watch.tick(); } };
 }
 
 test("a confirmed red drop wakes the idle owners of ready work, not their towers or the main's unrelated wait", async t => {
@@ -42,7 +49,7 @@ test("a confirmed red drop wakes the idle owners of ready work, not their towers
 	w.main("blocked", {}, [tasks[0], { ...tasks[1], blockedBy: [1] }]); w.main("deferred", {}, [{ ...tasks[1], metadata: { until: "2027-01-01" } }]);
 	await w.tick("green"); await w.tick("amber"); await w.tick("red"); await w.tick();
 	assert.equal(w.messages.length, 0, "startup, steady load and a missing sample are not recoveries");
-	w.restart(); await w.tick("amber");
+	await w.tick("amber");
 	assert.deepEqual(w.messages.map(([s]) => s).sort(), ["DG", "ML4", "ToC"]);
 	assert.match(w.messages[0]![1], /red.*amber.*dispatch your ready work/i);
 	assert.equal(w.routes(), 0, "a main-only wake must not run Herdr to look for a tower");
@@ -51,6 +58,46 @@ test("a confirmed red drop wakes the idle owners of ready work, not their towers
 	assert.equal(w.messages.length, 3, "no repeat after an answer, a restart or amber -> green");
 	await w.tick("red"); await w.tick("green");
 	assert.equal(w.messages.length, 6, "a second real drop inside the normal notice throttle is a new wake");
+});
+
+test("restarting while red keeps the gate closed before and after sampling; a real drop wakes once", async t => {
+	const w = world(t, true);
+	w.main("one");
+	for (const level of ["green", "amber", "amber", "red"]) assert.equal((await w.sample(40))?.pressure, level);
+	const q = createQueue(queueDir(w.dir), w.clock.now), { ticket } = q.add({ session: "one", name: "build", tier: "normal", points: 1 });
+	w.clock.advance(6 * MIN); w.restart();
+	assert.equal((await w.look())?.pressure, "red", "the restored level covers the look before the first new sample");
+	assert.equal((await w.sample(40))?.pressure, "red", "the first new sample continues the red spell");
+	assert.equal(q.find("one", "build")?.granted, undefined, "not even a transient green grant");
+	assert.equal(w.messages.length, 0);
+	q.remove(ticket.id);
+	for (let i = 0; i < 5; i++) assert.equal((await w.sample(1))?.pressure, "red");
+	w.restart(); // five cool samples already: keep clearFrom, not just the level
+	for (let i = 0; i < 5; i++) assert.equal((await w.sample(1))?.pressure, "red");
+	assert.equal((await w.sample(1))?.pressure, "amber");
+	await w.sample(1);
+	assert.deepEqual(w.messages.map(([s]) => s), ["one"]);
+});
+
+test("a restart during rising load retains the hot sample count and when the red readings began", async t => {
+	const w = world(t, true);
+	assert.equal((await w.sample(40))?.pressure, "green");
+	w.restart(); assert.equal((await w.sample(40))?.pressure, "amber");
+	w.restart(); assert.equal((await w.sample(40))?.pressure, "amber");
+	assert.equal((await w.sample(40))?.pressure, "red");
+});
+
+for (const reset of ["expired", "corrupt", "missing"] as const) test(`sampler checkpoint ${reset}: start fresh without a red recovery`, async t => {
+	const w = world(t, true); w.main("one");
+	for (let i = 0; i < 4; i++) await w.sample(40);
+	if (reset === "expired") w.clock.advance(10 * MIN); // only strictly younger checkpoints count
+	else if (reset === "missing") rmSync(join(w.dir, "load", "pressure.json"));
+	else writeFileSync(join(w.dir, "load", "pressure.json"), JSON.stringify({ v: 1, at: w.clock.now(), state: { level: "red", hot: 2, since: "wrong" } }));
+	w.logs.length = 0; w.restart();
+	assert.equal((await w.sample(40))?.pressure, "green");
+	assert.equal((await w.sample(40))?.pressure, "amber");
+	assert.deepEqual(w.messages, []);
+	assert.equal(w.logs.filter(e => e === "load-state-reset").length, 1);
 });
 
 test("red to green: a pending wait is not dispatchable; one free todo beside the wait wakes its main once", async t => {

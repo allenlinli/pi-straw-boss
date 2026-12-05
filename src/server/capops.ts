@@ -124,7 +124,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 		grant: (session, text, kind) => o.tellSession(session, text, kind === "grant" ? "capacity_grant" : undefined).then((r) => r === "delivered" || r === "queued", () => false), // the launch queue's notices (capqueue.ts)
 		alive: () => (cwds.size ? new Set(cwds.keys()) : undefined), // every session of the reading, a main of another Herdr slot's too
 		...o.over,
-	});
+	}, sampler ? sampler.latest()?.sample.level ?? null : undefined);
 	let busy = false;
 	const tick = () => {
 		if (busy) return;

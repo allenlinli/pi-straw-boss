@@ -164,7 +164,7 @@ test("the samples go to one JSON line a minute in a day file that rolls at local
 	assert.equal(lines(at).length, 1);
 	assert.equal(lines(w.at).length, 2);
 	const kept = readdirSync(dir).sort();
-	assert.deepEqual(kept, [`${back(1)}.jsonl`, "2026-12-03.jsonl", "2026-12-04.jsonl", "notes.txt"].sort(), "at the roll to 12-04, 11-19 goes too");
+	assert.deepEqual(kept, [`${back(1)}.jsonl`, "2026-12-03.jsonl", "2026-12-04.jsonl", "notes.txt", "pressure.json"].sort(), "at the roll to 12-04, 11-19 goes too");
 	const s = lines(w.at)[1]!;
 	assert.deepEqual(Object.keys(s).sort(), ["cores", "lagMaxMs", "lagP99Ms", "level", "load1", "memPct", "serverCpuPct", "serverRssMb", "swapGrowPct", "swapMb", "swapPct", "t"]);
 	assert.equal(s.t, new Date(w.at).toISOString());

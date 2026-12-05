@@ -360,8 +360,10 @@ export function createLinkWaits(d: WaitsDeps) {
 		if (!to.length) return again ? undefined : w.kind === "notice" ? (w.re !== undefined || w.noteOn ? toTower(ws, w, out) : undefined) : w.kind === "approval" ? bounce(ws, n) : toList(ws, n);
 		const told = await d.post(ws, to.map((m) => m.id), wake(w, !!one, out && { out, raiser: !!raiser }), "link_wait", { wait: `L${w.n}`, peer: peer(w) }).catch(() => false);
 		if (!told) return again ? undefined : w.kind === "notice" ? undefined : w.kind === "approval" ? bounce(ws, n) : toList(ws, n);
-		if (w.card) closeCard(ws, w, `told ${to.map((m) => m.name).join(", ")}`);
-		set(ws, n, { state: "told", toldTo: to.map((m) => ({ id: m.id, name: m.name })), toldAt: d.now(), gone: 0, ...(w.card ? { card: undefined, folded: undefined } : {}) });
+		// A press that landed on the card while the wake was on its way keeps the card on the wait, so `pressed` settles it (review R-F004).
+		const move = !!w.card && (!again || movable(ws, w, d.now()));
+		if (move) closeCard(ws, w, `told ${to.map((m) => m.name).join(", ")}`);
+		set(ws, n, { state: "told", toldTo: to.map((m) => ({ id: m.id, name: m.name })), toldAt: d.now(), gone: 0, ...(move ? { card: undefined, folded: undefined } : {}) });
 		d.log("link-wait-told", { ws, n, to: to.length, standing: !one });
 		await ack(ws, w, "told", `told ${to.map((m) => restrictOwner(m.name)).join(", ")} (${one ? "the main it named" : `standing main${to.length > 1 ? "s" : ""}`} on ${d.selfLabel()})`, to.length === 1 ? to[0]!.name : "");
 	};

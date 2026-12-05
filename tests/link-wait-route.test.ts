@@ -79,7 +79,7 @@ function world(o: { mains?: World["mains"]; self?: string; caps?: string[]; seen
 	w.router = createLinkWaits({
 		slot, now: () => w.t, log: (event, facts) => void w.logs.push({ event, facts }), locale: () => "en",
 		net: async () => ({ sessions: w.mains.map((m, i) => ({ id: m.id, name: m.name, herdrLocation: { paneId: `p${i}` } })) as never, ps: w.mains.map((m, i) => ({ pane_id: `p${i}`, workspace_id: "w15X", tokens: { sb_role: "main", ...(m.standing ? { sb_duty: "standing" } : {}) } })) as never }),
-		post: async (_ws, to, text, kind) => (w.fail ? false : (w.posts.push({ to, text, kind }), true)),
+		post: async (_ws, to, text, kind) => (w.fail ? false : (w.posts.push({ to, text, kind }), w.during?.(), true)),
 		send: async (_ws, req) => (w.sends.push(req), { ok: true }),
 		caps: () => w.caps, deviceId: () => o.self ?? MAC, selfLabel: () => "mac", workspaces: () => ["w15X"],
 		unitMains: () => w.seen, unattended: () => w.unattended,
@@ -281,4 +281,18 @@ test("re-route: an answered or parked card is the boss's: only an open card with
 	card((e) => void delete e.parked);
 	await box.router.tick();
 	assert.deepEqual([box.posts.map((p) => p.to), ledger().map((e) => [e.state, e.card])], [[["s-watch"]], [["told", undefined]]]);
+});
+
+test("re-route: a press that lands while the wake is on its way keeps the card on the wait, so the boss's press settles it", async () => {
+	const box = world({ self: BOX, caps: ["tower.wait", "tower.carded"], unattended: true });
+	await box.router.take(item({ owner: "" }), "w15X");
+	box.mains = [{ id: "s-watch", name: "watch", standing: true }];
+	box.during = () => updateMemory(slot, "w15X", box.t, (m) => void (m.entries.find((e) => e.id === "W1")!.press = { act: "done", at: new Date(box.t).toISOString() }));
+	await box.router.tick();
+	box.during = undefined;
+	assert.deepEqual(box.posts.map((p) => p.to), [["s-watch"]]);
+	assert.deepEqual(ledger().map((e) => [e.state, e.card]), [["told", "W1"]], "told, and still on its card");
+	assert.equal(cards()[0]!.state, "open", "the card is left to the press");
+	assert.equal(await box.router.pressed("w15X", "W1", "done"), "delivered");
+	assert.deepEqual(ledger().map((e) => e.state), ["done"]);
 });

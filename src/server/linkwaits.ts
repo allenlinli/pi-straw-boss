@@ -338,21 +338,23 @@ export function createLinkWaits(d: WaitsDeps) {
 	};
 	/**
 	 * Who a wait is told to (§2.2, D9): the one live main its owner names, else the workspace's live standing mains, else the boss's list (a notice: nobody, D12). Never every main and never the tower. A reading of the net that fails
-	 * leaves it open for the next sweep.
+	 * leaves it open for the next sweep. `again`: a wait on its card already (field 2026-12-05), told only when a main can take it, else left on its card; told, its card closes so it is not held twice. `given`: the sweep's
+	 * reading of the workspace's mains.
 	 */
-	const route = async (ws: string, n: number): Promise<void> => {
+	const route = async (ws: string, n: number, again = false, given?: Awaited<ReturnType<typeof mainsOf>>): Promise<void> => {
 		const w = readWaits(d.slot, ws).entries.find((e) => e.n === n);
 		if (!w || w.state !== "open") return;
-		const mains = await mainsOf(ws).catch(() => undefined);
+		const mains = given ?? (await mainsOf(ws).catch(() => undefined));
 		if (!mains) return;
 		// A note (0.93.0) goes to the raiser of the wait it is about while it is a live main here, whatever owner that wait named.
 		const out = w.re !== undefined ? readWaits(d.slot, ws).entries.find((e) => e.n === w.re && e.dir === "out") : undefined, raiser = out?.raiser && mains.find((m) => m.id === out.raiser!.id);
 		const one = raiser ?? ownerOf(w.owner, mains), to = one ? [one] : mains.filter((m) => m.standing);
 		// An approval no main here can decide goes back to its device's boss (D14): it never becomes a card on this computer's list.
-		if (!to.length) return w.kind === "notice" ? (w.re !== undefined || w.noteOn ? toTower(ws, w, out) : undefined) : w.kind === "approval" ? bounce(ws, n) : toList(ws, n);
+		if (!to.length) return again ? undefined : w.kind === "notice" ? (w.re !== undefined || w.noteOn ? toTower(ws, w, out) : undefined) : w.kind === "approval" ? bounce(ws, n) : toList(ws, n);
 		const told = await d.post(ws, to.map((m) => m.id), wake(w, !!one, out && { out, raiser: !!raiser }), "link_wait", { wait: `L${w.n}`, peer: peer(w) }).catch(() => false);
-		if (!told) return w.kind === "notice" ? undefined : w.kind === "approval" ? bounce(ws, n) : toList(ws, n);
-		set(ws, n, { state: "told", toldTo: to.map((m) => ({ id: m.id, name: m.name })), toldAt: d.now(), gone: 0 });
+		if (!told) return again ? undefined : w.kind === "notice" ? undefined : w.kind === "approval" ? bounce(ws, n) : toList(ws, n);
+		if (w.card) closeCard(ws, w, `told ${to.map((m) => m.name).join(", ")}`);
+		set(ws, n, { state: "told", toldTo: to.map((m) => ({ id: m.id, name: m.name })), toldAt: d.now(), gone: 0, ...(w.card ? { card: undefined, folded: undefined } : {}) });
 		d.log("link-wait-told", { ws, n, to: to.length, standing: !one });
 		await ack(ws, w, "told", `told ${to.map((m) => restrictOwner(m.name)).join(", ")} (${one ? "the main it named" : `standing main${to.length > 1 ? "s" : ""}`} on ${d.selfLabel()})`, to.length === 1 ? to[0]!.name : "");
 	};
@@ -519,6 +521,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		const now = d.now();
 		let live: Set<string> | undefined;
 		for (const ws of d.workspaces()) {
+			let mains: Awaited<ReturnType<typeof mainsOf>> | undefined | null = null; // this sweep's reading of the workspace's mains, for its carded waits
 			try {
 				const ledger = readWaits(d.slot, ws);
 				if (ledger.entries.some((w) => !isOpen(w) && now - w.at > CLOSED_KEEP_MS)) change(ws, (l) => void (l.entries = l.entries.filter((w) => isOpen(w) || now - w.at <= CLOSED_KEEP_MS)));
@@ -564,6 +567,12 @@ export function createLinkWaits(d: WaitsDeps) {
 					if (w.kind === "notice" && now - w.since >= CLOSED_KEEP_MS) {
 						close(ws, w, "expired", "a notice lapses after a day"); // information only: nothing goes back
 						continue;
+					}
+					if (w.state === "open" && w.card) {
+						// A card nobody may see (an unattended box's list, field 2026-12-05): a main that can take the wait now gets it, and the card closes.
+						if (mains === null) mains = await mainsOf(ws).catch(() => undefined);
+						if (mains && (ownerOf(w.owner, mains) || mains.some((m) => m.standing))) await route(ws, w.n, true, mains);
+						if (readWaits(d.slot, ws).entries.find((e) => e.n === w.n)?.state !== "open") continue;
 					}
 					if (w.state === "open" && !w.card) await route(ws, w.n);
 					else if ((w.state === "told" || w.state === "taken") && !w.card) {

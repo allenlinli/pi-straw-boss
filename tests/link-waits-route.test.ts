@@ -278,7 +278,7 @@ test("BMWR-F001: a main takes a wait while the sweep is under way: the sweep act
 	const w = world();
 	await w.router.take(item({ owner: "work-on", what: "one" }), "w15X");
 	await w.router.take(item({ owner: "work-on", what: "two" }), "w15X");
-	w.mains = [{ id: "s-work", name: "work-on" }]; // no main when they came, so each has a card (D10); a main of the workspace may answer them
+	w.mains = [{ id: "s-work", name: "docs" }]; // no main when they came, so each has a card (D10); a main of the workspace may answer them, and one they do not name leaves them on their cards
 	const [c1, c2] = cards();
 	assert.deepEqual(ledger().map((e) => e.card), [c1!.id, c2!.id]);
 	// L1's card is closed by hand, so the sweep raises it again and its ack to the device is held.

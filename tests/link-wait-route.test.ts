@@ -71,13 +71,13 @@ test("raise: call_tower waitsOn sends owner \"\" when it names none, and the ser
 // --- the router ----------------------------------------------------------------------------------------------------------------------------------------------------
 
 const MAC = "ibzkd5ijmtravej475kmrykvye", ASK = "c".repeat(32);
-interface World { t: number; logs: { event: string; facts: Record<string, unknown> }[]; posts: { to: string[]; text: string; kind: string }[]; sends: Parameters<WaitsDeps["send"]>[1][]; mains: { id: string; name: string; standing?: boolean }[]; caps: string[]; seen?: MainStatus[]; router: ReturnType<typeof createLinkWaits> }
+interface World { t: number; logs: { event: string; facts: Record<string, unknown> }[]; posts: { to: string[]; text: string; kind: string }[]; sends: Parameters<WaitsDeps["send"]>[1][]; mains: { id: string; name: string; standing?: boolean }[]; caps: string[]; seen?: MainStatus[]; fail?: boolean; router: ReturnType<typeof createLinkWaits> }
 function world(o: { mains?: World["mains"]; self?: string; caps?: string[]; seen?: MainStatus[] } = {}): World {
 	const w = { t: Date.parse("2026-12-05T14:12:00Z"), logs: [], posts: [], sends: [], mains: o.mains ?? [], caps: o.caps ?? ["tower.wait", "tower-reply", "tower.awaitsReply"], ...(o.seen ? { seen: o.seen } : {}) } as unknown as World;
 	w.router = createLinkWaits({
 		slot, now: () => w.t, log: (event, facts) => void w.logs.push({ event, facts }), locale: () => "en",
 		net: async () => ({ sessions: w.mains.map((m, i) => ({ id: m.id, name: m.name, herdrLocation: { paneId: `p${i}` } })) as never, ps: w.mains.map((m, i) => ({ pane_id: `p${i}`, workspace_id: "w15X", tokens: { sb_role: "main", ...(m.standing ? { sb_duty: "standing" } : {}) } })) as never }),
-		post: async (_ws, to, text, kind) => (w.posts.push({ to, text, kind }), true),
+		post: async (_ws, to, text, kind) => (w.fail ? false : (w.posts.push({ to, text, kind }), true)),
 		send: async (_ws, req) => (w.sends.push(req), { ok: true }),
 		caps: () => w.caps, deviceId: () => o.self ?? MAC, selfLabel: () => "mac", workspaces: () => ["w15X"],
 		unitMains: () => w.seen,
@@ -185,4 +185,43 @@ test("escalation: a told wait names the told main's state and kind when its stat
 	mac.t += 15 * 60_000;
 	await mac.router.tick();
 	assert.match(mac.posts.at(-1)!.text, /your wait L3 \(merge !13\) is still open, with no state back from box 1, 15 min after its last change, and no main there took it\. Its mains' state is not known here \(no fresh unit status\)\./);
+});
+
+// --- the box re-routes a card --------------------------------------------------------------------------------------------------------------------------------------
+
+test("re-route: an open carded wait goes to a standing main that comes live, or to the main its owner names, and its card closes, so it is not held twice; a coordinator that is neither changes nothing", async () => {
+	const box = world({ self: BOX, caps: ["tower.wait", "tower.carded"] });
+	await box.router.take(item({ owner: "" }), "w15X");
+	await box.router.take(item({ owner: "work-on" }), "w15X");
+	assert.deepEqual(ledger().map((e) => [e.state, e.card]), [["open", "W1"], ["open", "W2"]]);
+	box.mains = [{ id: "s-c", name: "ticket coordinator" }];
+	await box.router.tick();
+	assert.deepEqual([box.posts.length, ledger().map((e) => e.state)], [0, ["open", "open"]], "a coordinator nobody named is not told");
+	box.mains.push({ id: "s-work", name: "work-on" });
+	await box.router.tick();
+	assert.deepEqual(box.posts.map((p) => [p.to, p.kind]), [[["s-work"], "link_wait"]], "the owner it named");
+	assert.deepEqual(ledger().map((e) => [e.state, e.card]), [["open", "W1"], ["told", undefined]]);
+	box.mains.push({ id: "s-watch", name: "watch", standing: true });
+	await box.router.tick();
+	assert.deepEqual(box.posts.at(-1)!.to, ["s-watch"]);
+	assert.deepEqual(ledger().map((e) => [e.state, e.card, e.toldTo?.map((m) => m.name)]), [["told", undefined, ["watch"]], ["told", undefined, ["work-on"]]]);
+	assert.deepEqual(cards().map((c) => [c.id, c.state]), [["W1", "resolved"], ["W2", "resolved"]], "both cards closed");
+	assert.match(box.sends.at(-1)!.text, /^told watch \(standing main on mac\)$/);
+	assert.equal(box.sends.at(-1)!.wait?.state, "told");
+	await box.router.tick();
+	assert.equal(cards().filter((c) => c.state === "open").length, 0, "no card comes back");
+});
+
+test("re-route: a wake that fails keeps the wait on its card, with no second card; folded waits go too, and their shared card closes", async () => {
+	const box = world({ self: BOX, caps: ["tower.wait", "tower.carded"] });
+	for (let i = 0; i < 4; i++) await box.router.take(item({ owner: "" }), "w15X");
+	assert.deepEqual(ledger().map((e) => [e.card, e.folded]), [["W1", undefined], ["W2", undefined], ["W3", undefined], ["W3", true]]);
+	box.mains = [{ id: "s-watch", name: "watch", standing: true }];
+	box.fail = true;
+	await box.router.tick();
+	assert.deepEqual([ledger().map((e) => e.state), cards().length], [["open", "open", "open", "open"], 3], "still on their cards, no new one");
+	box.fail = false;
+	await box.router.tick();
+	assert.deepEqual(ledger().map((e) => [e.state, e.card, e.folded]), [["told", undefined, undefined], ["told", undefined, undefined], ["told", undefined, undefined], ["told", undefined, undefined]]);
+	assert.deepEqual(cards().map((c) => c.state), ["resolved", "resolved", "resolved"]);
 });

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { allyLabel } from "../boardauto.ts";
 import { cutBytes } from "./canon.ts";
 import type { RunSignal } from "../server/runtypes.ts";
-import { LIMITS, type MainStatus, type Notice, type UnitStatus } from "./kinds.ts";
+import { LIMITS, mainsForCaps, type MainStatus, type Notice, type UnitStatus } from "./kinds.ts";
 import { reaches, type Scope } from "./scope.ts";
 
 // What an unattended device tells its dispatch controllers beside the dialogs (docs/specs/2026-10-25-straw-link.md, Unattended devices): a `unit-status` (ephemeral) with each unit's
@@ -23,6 +23,8 @@ export interface UnitReporterDeps {
 	status(team: string, device: string, units: UnitStatus[], mains?: MainStatus[]): Promise<void>;
 	/** The mains this controller may stop: its own, or every main of the team for an admin. Absent: none are told (an old box, a test). */
 	mains?(team: string, device: string): Promise<MainStatus[]>;
+	/** The controller's fresh capabilities; without them none of the mains go on the wire. */
+	caps?(team: string, device: string): readonly string[];
 	notice(team: string, device: string, notice: Notice): Promise<void>;
 	/** Whether `device` is an admin of `team`'s roster now: an admin is told every notice. Absent: nobody is. */
 	admin?(team: string, device: string): boolean;
@@ -56,7 +58,8 @@ export class UnitReporter {
 			if (!mine) facts.set(c.team, (mine = await this.d.units(c.team)));
 			const k = `${c.team}\n${c.device}`, units = mine.map((u) => ({ ...u, report: cutBytes(this.d.report(u.unit, c.device, c.team), LIMITS.report) }));
 			// A controller's mains depend on who it is; a failed look at them leaves the status without (and a changed list is a changed status).
-			const mains = this.d.mains ? await this.d.mains(c.team, c.device).catch((error: Error) => (this.d.log({ event: "unit-mains-failed", error: String(error.message).slice(0, 200) }), undefined)) : undefined;
+			const scoped = this.d.mains ? await this.d.mains(c.team, c.device).catch((error: Error) => (this.d.log({ event: "unit-mains-failed", error: String(error.message).slice(0, 200) }), undefined)) : undefined;
+			const mains = mainsForCaps(scoped, this.d.caps?.(c.team, c.device) ?? []);
 			const sig = JSON.stringify(mains ? { units, mains } : units), before = this.sent.get(k);
 			if (before && before.sig === sig && now - before.at < STATUS_EVERY_MS) continue;
 			try {

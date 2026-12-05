@@ -5,6 +5,7 @@ import { dec, enc, int, list, readList } from "../src/link/canon.ts";
 import { DEVICE_FRESH_MS } from "../src/capacity.ts";
 import { createMainActivity } from "../src/server/mainactivity.ts";
 import { mainsOf, type MainFact } from "../src/server/unitstop.ts";
+import { UnitReporter } from "../src/link/unitstatus.ts";
 import { readLinkKey } from "../src/server/linkwatch.ts";
 
 const MIN = 60_000, active = 28_000_000 * MIN, now = active + 7 * MIN + 19_000;
@@ -32,6 +33,24 @@ test("activity comes from the capacity sample, and the status keeps its controll
 	assert.ok(!("active" in (await read("myself"))[0]!));
 	activity.sample([]);
 	assert.equal(activity.get("mine"), undefined);
+});
+
+test("a changed activity minute resends only to the controller that can see it, until the ordinary heartbeat", async () => {
+	let stamp = active, clock = active + MIN - 1;
+	const sent: string[] = [], caps = (team: string, device: string) => device === "new" && team === "t" ? ["unit-status.mains", "unit-status.active"] : ["unit-status.mains"];
+	const reporter = new UnitReporter({
+		controllers: () => ["old", "new"].map((device) => ({ team: "t", device })), caps,
+		units: async () => units, mains: async () => [{ ...main, active: stamp }], report: () => "",
+		status: async (_team, device) => void sent.push(device), notice: async () => {}, now: () => clock, log: () => {},
+	});
+	await reporter.tick();
+	assert.deepEqual(sent.splice(0), ["old", "new"]);
+	clock += 1; stamp += MIN;
+	await reporter.tick();
+	assert.deepEqual(sent.splice(0), ["new"], "no byte-identical resend to the older controller");
+	clock += MIN - 1;
+	await reporter.tick();
+	assert.deepEqual(sent, ["old"], "its one-minute heartbeat is still due");
 });
 
 test("the wire never carries sub-minute precision and rejects a malformed activity field", () => {

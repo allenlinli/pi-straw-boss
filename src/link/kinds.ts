@@ -136,6 +136,12 @@ export interface MainStatus {
 	/** Optional eighth field (unit-status.active): epoch ms, rounded down to the minute. An empty seventh field here means no kind. */
 	active?: number;
 }
+/** The same controller-specific projection is compared by the reporter and enforced when encoding the envelope. */
+export function mainsForCaps(mains: MainStatus[] | undefined, caps: readonly string[]): MainStatus[] | undefined {
+	if (!caps.includes("unit-status.mains")) return undefined;
+	const showKind = caps.includes("unit-status.kind"), showActive = caps.includes("unit-status.active");
+	return mains?.map(({ kind, active, ...base }) => ({ ...base, ...(kind !== undefined && showKind ? { kind } : {}), ...(active !== undefined && showActive ? { active } : {}) }));
+}
 /** `mode` is read as sent: a value the box does not take is refused there, not at decoding. */
 export interface UnitStop { stopId: string; handle: string; mode: string; reason: string }
 /** A main's handle as it travels. */

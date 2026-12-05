@@ -95,7 +95,7 @@ test("the reporter gives each controller its own mains and sends a status again 
 	const sent: [string, MainStatus[] | undefined][] = [];
 	let facts = [fact({ main: "s-1" })];
 	const units = async (): Promise<Omit<UnitStatus, "report">[]> => [];
-	const reporter = new UnitReporter({ controllers: () => controllers.slice(0, 3), units, report: () => "", status: async (_t, device, _u, mains) => void sent.push([device, mains]), mains: async (team, device) => view(facts, device, team), notice: async () => {}, admin, now: () => 1, log: () => {} });
+	const reporter = new UnitReporter({ controllers: () => controllers.slice(0, 3), caps: () => ["unit-status.mains"], units, report: () => "", status: async (_t, device, _u, mains) => void sent.push([device, mains]), mains: async (team, device) => view(facts, device, team), notice: async () => {}, admin, now: () => 1, log: () => {} });
 	const seen = () => sent.map(([d, m]) => [d, m?.length, m?.[0]?.stopping] as const).sort();
 	await reporter.tick();
 	assert.deepEqual(seen(), [[ADMIN, 1, false], [DISP, 1, false], [THIRD, 0, undefined]].sort());

@@ -8,7 +8,7 @@ import type { Share } from "./config.ts";
 import { shortId } from "./device.ts";
 import { buildEnvelope, type Header } from "./envelope.ts";
 import { ProtocolError, RelayError } from "./errors.ts";
-import { type ConfirmAnswer, type ConfirmRequest, type DialogAnswer, type DialogClose, type DialogOpen, encodePlaintext, handleOk, LIMITS, type MainStatus, type Notice, type OperateMessage, operateDirectionOk, type UnitStatus, type UnitStop } from "./kinds.ts";
+import { type ConfirmAnswer, type ConfirmRequest, type DialogAnswer, type DialogClose, type DialogOpen, encodePlaintext, handleOk, LIMITS, mainsForCaps, type MainStatus, type Notice, type OperateMessage, operateDirectionOk, type UnitStatus, type UnitStop } from "./kinds.ts";
 import type { Role, RosterState } from "./roster.ts";
 import { inside, towerAt } from "./routing.ts";
 import { DialogViews, newAnswerId } from "./dialogs-out.ts";
@@ -213,8 +213,7 @@ export class HolderDialogs {
 		if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
 		// `ts` rises by at least 1 per status, so a receiver's per-sender guard never drops one for an equal clock reading.
 		const ts = (run.unitTs = Math.max(this.c.now(), run.unitTs + 1));
-		const caps = this.sender.capsOf(run, device);
-		const visible = caps.includes("unit-status.mains") ? mains?.map(({ kind, active, ...base }) => ({ ...base, ...(kind !== undefined && caps.includes("unit-status.kind") ? { kind } : {}), ...(active !== undefined && caps.includes("unit-status.active") ? { active } : {}) })) : undefined;
+		const visible = mainsForCaps(mains, this.sender.capsOf(run, device));
 		await run.client.postEnvelope(run.teamId, buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device.keys, seq: 0, ts, kind: "unit-status", to: [device], plaintext: encodePlaintext("unit-status", { units, ...(visible ? { mains: visible } : {}) }) }));
 	}
 	/**

@@ -20,6 +20,7 @@ import { inTestRun } from "./testguard.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { createWorked } from "./worked.ts";
 import type { Towers } from "./towertypes.ts";
+export { createMainActivity } from "./mainactivity.ts";
 export { workerPointsOf } from "./workerwire.ts";
 
 // The server's side of the capacity watch (capwatch.ts): what it reads of this machine (pi-intercom's list, Herdr's panes, the board and capacity files, the load, `capacity.budget`), and whom it tells:
@@ -62,6 +63,8 @@ export interface StartCap {
 	allies(): AllySeen[];
 	/** The points of the workers opened for teammates' devices, by session (their routes). */
 	workerPoints?(): Map<string, number>;
+	/** Latest capacity reading for the Link reporter; no second scan. */
+	activity?(facts: MainFacts[]): void;
 	/** One intercom message from the server to a live session (boardpanel.ts `tellVia`), under its own kind or `kind`. */
 	tellSession(session: string, text: string, kind?: "capacity_grant"): Promise<unknown>;
 	/** The work pool's placement across devices (poolwire.ts `placeOf`), while a link holder runs: the minute's `auto` look pushes with it. */
@@ -117,8 +120,10 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			const sessions = await o.sessions(), panes = await herdrPanes(o.run), monitors = o.monitorPanes(), now = o.now();
 			cwds.clear();
 			for (const x of sessions) cwds.set(x.id, panes.find((p) => p.pane_id === x.herdrLocation?.paneId)?.cwd ?? "");
-			return mainFacts(sessions, panes, boardDir, now, (file) => { try { return statSync(file).mtimeMs; } catch { return undefined; } },
+			const facts = mainFacts(sessions, panes, boardDir, now, (file) => { try { return statSync(file).mtimeMs; } catch { return undefined; } },
 				(id, pane) => (pane !== undefined && monitors.has(pane)) || armedLoop(join(homedir(), ".pi", "loops"), id, now), o.workerPoints?.(), o.watches, worked);
+			o.activity?.(facts);
+			return facts;
 		},
 		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: (facts, caps, dev) => pool.tick(facts, caps, dev), poolItems: () => devicePool(o.stateDir),
 		grant: (session, text, kind) => o.tellSession(session, text, kind === "grant" ? "capacity_grant" : undefined).then((r) => r === "delivered" || r === "queued", () => false), // the launch queue's notices (capqueue.ts)

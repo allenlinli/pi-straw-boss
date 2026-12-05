@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DeviceUnits } from "../link/holdertypes.ts";
+import { activityAge } from "../link/activity.ts";
 import { restrictLabel } from "../link/text.ts";
 import { allyLabel } from "../boardauto.ts";
 import { isOpen, type LinkWait } from "./linkwaits.ts";
@@ -48,13 +49,13 @@ export function readLinkKey(k: LinkKey, d: LinkWatchDeps, now: number): LinkRead
 	const seen = d.units().filter((u) => u.device.startsWith(k.short));
 	if (!seen.length || new Set(seen.map((x) => x.device)).size !== 1) return undefined;
 	const u = seen.length === 1 ? seen[0]! : { ...seen[0]!, units: seen.flatMap((x) => x.units), mains: [...new Map(seen.flatMap((x) => x.mains ?? []).map((m) => [m.handle, m])).values()], at: Math.max(...seen.map((x) => x.at)) }, waits = d.waits().filter((w) => w.device === u.device && isOpen(w));
-	const mains = (u.mains ?? []).map((m) => ({ handle: m.handle, unit: m.unit, name: restrictLabel(m.name), state: m.state, ...(m.kind ? { kind: m.kind } : {}) }));
+	const mains = (u.mains ?? []).map((m) => ({ handle: m.handle, unit: m.unit, active: m.active, name: restrictLabel(m.name), state: m.state, ...(m.kind ? { kind: m.kind } : {}) }));
 	const offlineAt = now - u.at > OFFLINE_MS ? u.at : undefined, base = { device: restrictLabel(u.label), short: u.device.slice(0, 6), ageMs: Math.max(0, now - u.at) };
 	if (k.handle) {
 		const main = mains.find((m) => m.handle === k.handle);
 		if (!main) return undefined;
 		const mine = waits.filter((w) => w.handle === k.handle);
-		return { facts: hash([main.state, main.kind ?? null]), waits: waitFacts(mine), idle: IDLE.has(main.state), ...(offlineAt !== undefined ? { offlineAt } : {}), view: { ...base, state: main.state, name: main.name, ...(main.kind ? { kind: main.kind } : {}), unit: line(main.unit, 80), waits: mine.map(waitView) } };
+		return { facts: hash([main.state, main.kind ?? null]), waits: waitFacts(mine), idle: IDLE.has(main.state), ...(offlineAt !== undefined ? { offlineAt } : {}), view: { ...base, ...activityAge(main.active, now), state: main.state, name: main.name, ...(main.kind ? { kind: main.kind } : {}), unit: line(main.unit, 80), waits: mine.map(waitView) } };
 	}
 	const rows = k.unit === undefined ? u.units : u.units.filter((x) => x.unit === k.unit);
 	if (!rows.length && k.unit !== undefined) return undefined;
@@ -64,7 +65,7 @@ export function readLinkKey(k: LinkKey, d: LinkWatchDeps, now: number): LinkRead
 	const idle = rows.every((r) => IDLE.has(r.state)) && ours.every((m) => IDLE.has(m.state));
 	const boards = k.unit === undefined ? d.boards?.(u.device) ?? [] : [], cap = boards.find((b) => b.capacity)?.capacity, entries = boards.flatMap((b) => b.entries);
 	const board = boards.length ? { board: { online: boards.some((b) => b.online), entries: entries.length, ...(cap ? { capacity: { points: cap.points, ...(cap.budget !== undefined ? { budget: cap.budget } : {}), paused: cap.paused.length } } : {}) } } : {};
-	const view = { ...base, ...(k.unit !== undefined ? unitRows[0]! : { units: unitRows }), mains: ours.map((m) => ({ name: m.name, state: m.state, ...(m.kind ? { kind: m.kind } : {}), handle: m.handle })), ...board, waits: mine.map(waitView) };
+	const view = { ...base, ...(k.unit !== undefined ? unitRows[0]! : { units: unitRows }), mains: ours.map((m) => ({ name: m.name, state: m.state, ...activityAge(m.active, now), ...(m.kind ? { kind: m.kind } : {}), handle: m.handle })), ...board, waits: mine.map(waitView) };
 	const content = boards.map((b) => [b.online, b.entries.map((e) => [e.id, e.now, e.items.map((i) => [i.t, i.done])]), b.capacity ? [b.capacity.points, b.capacity.budget ?? null, b.capacity.paused.map((p) => [p.id, p.until ?? null])] : null]);
 	const facts = k.unit === undefined ? hash([ours.map((m) => [m.handle, m.state, m.kind ?? null]), content]) : hash([rows.map((r) => [r.unit, r.state, r.monitors, line(r.report)]), ours.map((m) => [m.handle, m.state, m.kind ?? null])]);
 	return { facts, waits: waitFacts(mine), idle, ...(offlineAt !== undefined ? { offlineAt } : {}), view };

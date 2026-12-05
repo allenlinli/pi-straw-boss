@@ -213,7 +213,9 @@ export class HolderDialogs {
 		if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
 		// `ts` rises by at least 1 per status, so a receiver's per-sender guard never drops one for an equal clock reading.
 		const ts = (run.unitTs = Math.max(this.c.now(), run.unitTs + 1));
-		await run.client.postEnvelope(run.teamId, buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device.keys, seq: 0, ts, kind: "unit-status", to: [device], plaintext: encodePlaintext("unit-status", { units, ...(mains !== undefined && this.sender.capsOf(run, device).includes("unit-status.mains") ? { mains: this.sender.capsOf(run, device).includes("unit-status.kind") ? mains : mains.map(({ kind: _kind, ...rest }) => rest) } : {}) }) }));
+		const caps = this.sender.capsOf(run, device);
+		const visible = caps.includes("unit-status.mains") ? mains?.map(({ kind, active, ...base }) => ({ ...base, ...(kind !== undefined && caps.includes("unit-status.kind") ? { kind } : {}), ...(active !== undefined && caps.includes("unit-status.active") ? { active } : {}) })) : undefined;
+		await run.client.postEnvelope(run.teamId, buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device.keys, seq: 0, ts, kind: "unit-status", to: [device], plaintext: encodePlaintext("unit-status", { units, ...(visible ? { mains: visible } : {}) }) }));
 	}
 	/**
 	 * An `operate` message to one device of a team, as a live envelope (spec §5.1): not queued, not stored, answered with how many streams took it. Sends are serial per team and `ts` rises by

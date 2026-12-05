@@ -2,7 +2,7 @@ import type { HolderCore } from "./holdertypes.ts";
 import { restrictLabel } from "./text.ts";
 import { shortId } from "./device.ts";
 
-import { type Waiting, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, UNITS_FRESH_MS, UNITS_GONE_MS, type LinkView, HEAD_DIFF_MS, DOWN_MS, HELD_MS, PRESENCE_ONLINE_MS, INBOX_MAX_AGE_MS } from "./holdertypes.ts";
+import { type Waiting, type LinkAlert, type AllyBase, type DeviceUnits, type LinkSummary, UNITS_FRESH_MS, listedStatus, type LinkView, HEAD_DIFF_MS, DOWN_MS, HELD_MS, PRESENCE_ONLINE_MS, INBOX_MAX_AGE_MS } from "./holdertypes.ts";
 import type { HolderSend } from "./holdsend.ts";
 import type { HolderDialogs } from "./holddialogs.ts";
 import type { TowerInbox } from "./holdinbox.ts";
@@ -73,7 +73,7 @@ export class HolderView {
 		for (const run of this.c.runs().values()) {
 			if (run.dead) continue;
 			for (const [device, seen] of run.units) {
-				if (now - seen.at > UNITS_GONE_MS || !seen.units.length) continue;
+				if (!listedStatus(seen, now)) continue;
 				const mine = this.device?.keys.id, dispatchers: NonNullable<DeviceUnits["dispatchers"]> = {};
 				for (const by of new Set(seen.mains?.map((x) => x.by))) dispatchers[by] = { label: this.dialogs.memberLabel(run.team, by), ...(by === mine ? { self: true as const } : {}) };
 				const waiting = seen.mains ? this.c.o.waits?.openOn?.(device) : undefined;

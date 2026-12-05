@@ -100,6 +100,7 @@ No count caps the workers: on your own computer you watch them. Only an unattend
 ### Watching with boss_watch
 
 A main or a train asks the sb server to watch one unit of the net with `boss_watch`: a main with its monitors and todos, a train, another subagent, or a teammate device's `link:` key.
+On a box's `link:<short>` watch, `activeMinutesAgo` tells you how many minutes ago a main last acted. An unchanged board line can be hours old while that main is working. Boxes that don't report activity omit the field.
 The server wakes the main with one line when the unit changes state, stalls, idles, or ends; no subagent watches, and the main checks nothing in its own turns.
 
 - `key`: the unit's session id or its key in the net;

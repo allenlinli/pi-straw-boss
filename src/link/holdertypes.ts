@@ -196,6 +196,7 @@ export interface DeviceUnits {
 export interface LinkSummary { allies: AllyBase[]; alerts: LinkAlert[]; confirms: ConfirmView[]; units: DeviceUnits[] }
 /** Units a peer's `unit-status` may carry that are kept; how long one counts as current; how many notices are kept, and for how long. */
 export const UNITS_MAX = 32, UNITS_FRESH_MS = 3 * 60_000, UNITS_GONE_MS = 30 * 60_000, NOTICES_KEPT = 20, NOTICE_KEEP_MS = 24 * 3600_000;
+export const listedStatus = (status: Pick<DeviceUnits, "at" | "units">, now: number) => now - status.at <= UNITS_GONE_MS && status.units.length > 0;
 /** The whole state the team settings page draws. */
 export interface LinkView extends LinkSummary {
 	deviceId: string;
@@ -221,7 +222,7 @@ export const STUCK_MS = 10 * 60_000;
 export interface AllyDevice { id: string; short: string; label: string; online: boolean; unattended?: true; ageMs: number | null; roster: number | null; workspaces: WorkspaceState[] }
 export interface AllyTeam { team: string; name: string; devices: AllyDevice[] }
 /** An ally's board as a tower reads it: text from the sender, cut and cleaned again; the device's label is the roster's. */
-export interface AllyBoardEntry { id: string; workspace: string; tab: string; main: string; now: string; items: BoardWireEntry["items"]; updatedSecondsAgo?: number }
+export interface AllyBoardEntry { id: string; workspace: string; tab: string; main: string; now: string; items: BoardWireEntry["items"]; lineChangedSecondsAgo?: number; activeMinutesAgo?: number }
 /** An ally's capacity row as a tower reads it (docs/specs/2026-11-24-capacity.md): points and load in plain numbers, the paused mains by their entry ids with when they resume. */
 export interface AllyCapacity { points: number; budget?: number; load1: number; cores: number; ready: number; minReady?: number; open: number; paused: { id: string; until?: string }[] }
 /** `holds` and `heldBy` (docs/specs/2026-11-26-device-hold.md): the boxes its board says it holds, and the teammate whose hold its board says it honours. */
@@ -235,7 +236,7 @@ export const CAP_REFRESH_MS = 10 * 60_000;
 /** A hold whose main is missing from pi-intercom's list this long is gone (a /reload or a reconnect is shorter). */
 export const HOLD_GONE_MS = 2 * 60_000, HOLD_CAPS_WAIT_MS = 90_000;
 /** What this build takes (docs/specs/2026-10-26-sb-backend.md, Replies for a main). A `caps` older than 2 hours counts as none. */
-export const CAPS_FEATURES = ["tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded"] as const;
+export const CAPS_FEATURES = ["tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded", "unit-status.active"] as const;
 export const CAPS_STALE_MS = 2 * 3600_000;
 /** A live frame is worth nothing late: its post gives up after this, so a stalled relay does not hold the serial chain of sends (spec §11.1, task 5). */
 export const LIVE_POST_MS = 5000;

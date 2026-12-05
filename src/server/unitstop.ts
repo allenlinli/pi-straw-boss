@@ -51,24 +51,28 @@ export function kindOfPane(tokens: Record<string, unknown> | undefined): string 
 	if (tokens?.sb_role === "train") return "train";
 	return tokens?.sb_role === "main" && isCoordinatorDuty(tokens.sb_duty) ? tokens.sb_duty : undefined;
 }
+interface MainReader { admin(team: string, device: string): boolean; active?(session: string): number | undefined }
 const MAINS_MAX = 20;
 /**
  * The mains `controller` may stop, for the `mains` field of its `unit-status` (docs/specs/2026-11-07-link-remote-stop.md, 3.2): its own, or every main of the team when it is an admin of that team. Mains with a pending stop come first, so the cut
  * to 20 never hides one. The name is the main's own, scrubbed and cut to 40; the state is the pane's `agent_status`, or `unknown`.
  */
-export function mainsFor(facts: MainFact[], controller: { team: string; device: string }, d: { box: string; admin(team: string, device: string): boolean }): MainStatus[] {
+export function mainsFor(facts: MainFact[], controller: { team: string; device: string }, d: MainReader & { box: string }): MainStatus[] {
 	const all = d.admin(controller.team, controller.device);
 	return facts
 		.filter((f) => f.row.team === controller.team && (all || f.row.device === controller.device))
 		.sort((a, b) => Number(b.row.stop !== undefined) - Number(a.row.stop !== undefined))
 		.slice(0, MAINS_MAX)
-		.map((f): MainStatus => ({ handle: handleOf(d.box, f.row.main), unit: allyLabel(f.row.label), name: allyLabel(f.name, 40), state: f.state || "unknown", by: f.row.device, stopping: f.row.stop !== undefined, ...(f.kind !== undefined ? { kind: f.kind } : {}) }));
+		.map((f): MainStatus => {
+			const active = d.active?.(f.row.main);
+			return { handle: handleOf(d.box, f.row.main), unit: allyLabel(f.row.label), name: allyLabel(f.name, 40), state: f.state || "unknown", by: f.row.device, stopping: f.row.stop !== undefined, ...(f.kind !== undefined ? { kind: f.kind } : {}), ...(active !== undefined ? { active } : {}) };
+		});
 }
 
 /** What `controller` is told in `mains`: nothing until the holder runs and the tower service stands, and nothing where the team's units are not shared as `status`. */
-export async function mainsOf(controller: { team: string; device: string }, d: { box: string | undefined; share: string | undefined; admin(team: string, device: string): boolean; facts?: () => Promise<MainFact[]> }): Promise<MainStatus[]> {
+export async function mainsOf(controller: { team: string; device: string }, d: MainReader & { box: string | undefined; share: string | undefined; facts?: () => Promise<MainFact[]> }): Promise<MainStatus[]> {
 	if (!d.box || !d.facts || d.share !== "status") return [];
-	return mainsFor(await d.facts(), controller, { box: d.box, admin: d.admin });
+	return mainsFor(await d.facts(), controller, { ...d, box: d.box });
 }
 
 export function createUnitStop(d: UnitStopDeps) {

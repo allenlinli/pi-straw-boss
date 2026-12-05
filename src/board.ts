@@ -84,7 +84,7 @@ export interface LocalRow {
 	state: string;
 	now?: string;
 	items: BoardItem[];
-	updatedSecondsAgo?: number;
+	lineChangedSecondsAgo?: number;
 	/** A live main idle now whose entry is over 2 hours old: the text may no longer be true. */
 	stale?: true;
 	cwd?: string;
@@ -105,11 +105,11 @@ export function joinLocal(entries: Entry[], mains: LiveMain[], now: number, o: {
 		const found = byId.get(m.session), e = found && finished(found) && now - found.updated > ENDED_MS ? undefined : found;
 		return {
 			session: m.session, ...(m.role ? { role: m.role } : {}), workspaceId: m.workspaceId, workspace: m.workspace, tab: m.tab, main: m.name, state: m.state, items: e?.items ?? [],
-			...(e ? { now: e.now, src: e.src, ...(e.count ? { count: e.count } : {}), ...(e.who ? { who: e.who } : {}), updatedSecondsAgo: Math.max(0, Math.round((now - e.updated) / 1000)), ...(m.state === "idle" && !m.paneWorking && !m.commanding && m.duty !== "standing" && now - e.updated > STALE_MS ? { stale: true as const } : {}) } : {}), ...(m.cwd ? { cwd: m.cwd } : {}),
+			...(e ? { now: e.now, src: e.src, ...(e.count ? { count: e.count } : {}), ...(e.who ? { who: e.who } : {}), lineChangedSecondsAgo: Math.max(0, Math.round((now - e.updated) / 1000)), ...(m.state === "idle" && !m.paneWorking && !m.commanding && m.duty !== "standing" && now - e.updated > STALE_MS ? { stale: true as const } : {}) } : {}), ...(m.cwd ? { cwd: m.cwd } : {}),
 		};
 	});
 	const gone = entries.filter((e) => !mains.some((m) => m.session === e.session) && (o.keepEnded || now - e.updated <= ENDED_MS)).map((e): LocalRow => ({
-		session: e.session, workspace: "", tab: "", main: "", state: "ended", now: e.now, items: e.items, src: e.src, ...(e.count ? { count: e.count } : {}), ...(e.who ? { who: e.who } : {}), updatedSecondsAgo: Math.max(0, Math.round((now - e.updated) / 1000)),
+		session: e.session, workspace: "", tab: "", main: "", state: "ended", now: e.now, items: e.items, src: e.src, ...(e.count ? { count: e.count } : {}), ...(e.who ? { who: e.who } : {}), lineChangedSecondsAgo: Math.max(0, Math.round((now - e.updated) / 1000)),
 	}));
 	return [...live, ...gone];
 }

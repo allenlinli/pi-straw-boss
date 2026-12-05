@@ -1,6 +1,7 @@
 import type { BoardItem } from "../board.ts";
 import { ticketField } from "../boardticket.ts";
 import { CanonError, bool, cutBytes, cutChars, dec, enc, int, list, readBool, readInt, readList, readStr, str } from "./canon.ts";
+import { activityMinute } from "./activity.ts";
 import { idOk } from "./device.ts";
 import { decodePool, encodePool, type PoolWire, WIRE_POOL_STATES, type WirePoolItem } from "./pool.ts";
 
@@ -132,6 +133,8 @@ export interface MainStatus {
 	handle: string; unit: string; name: string; state: string; by: string; stopping: boolean;
 	/** The optional seventh field of the entry: the main's kind word (`coordinator`, `integrator`, `standing`, or `train`), written only to a controller whose `caps` list `unit-status.kind`; the reader draws only the words it knows. Absent when the box knows none. */
 	kind?: string;
+	/** Optional eighth field (unit-status.active): epoch ms, rounded down to the minute. An empty seventh field here means no kind. */
+	active?: number;
 }
 /** `mode` is read as sent: a value the box does not take is refused there, not at decoding. */
 export interface UnitStop { stopId: string; handle: string; mode: string; reason: string }
@@ -189,7 +192,7 @@ export interface Plaintexts {
 	"dialog-open": DialogOpen;
 	"dialog-answer": DialogAnswer;
 	"dialog-close": DialogClose;
-	/** `mains` is the optional second field, written only to a controller whose `caps` list `unit-status.mains`; each entry's `kind` only to one whose `caps` list `unit-status.kind` too. */
+	/** `mains` is the optional second field, written only to a controller whose `caps` list `unit-status.mains`; its optional `kind` and `active` fields each need their own cap. */
 	"unit-status": { units: UnitStatus[]; mains?: MainStatus[] };
 	notice: Notice;
 	caps: Caps;
@@ -273,7 +276,7 @@ const encoders: { [K in Kind]: (p: Plaintexts[K]) => Buffer } = {
 	"unit-status": (p) => {
 		const units = list(p.units.map((u) => enc(str(short(u.unit)), str(short(u.state)), list(u.monitors.map((m) => str(short(m)))), str(cutBytes(u.report, LIMITS.report)))));
 		if (p.mains === undefined) return enc(units);
-		return enc(units, list(p.mains.slice(0, LIMITS.mains).map((m) => enc(str(short(m.handle)), str(short(m.unit)), str(cutChars(m.name, LIMITS.boardLabel)), str(short(m.state)), str(short(m.by)), bool(m.stopping), ...(m.kind !== undefined ? [str(cutBytes(m.kind, LIMITS.mainKind))] : [])))));
+		return enc(units, list(p.mains.slice(0, LIMITS.mains).map((m) => enc(str(short(m.handle)), str(short(m.unit)), str(cutChars(m.name, LIMITS.boardLabel)), str(short(m.state)), str(short(m.by)), bool(m.stopping), ...(m.kind !== undefined || m.active !== undefined ? [str(cutBytes(m.kind ?? "", LIMITS.mainKind))] : []), ...(m.active !== undefined ? [int(activityMinute(m.active))] : [])))));
 	},
 	notice: (p) => {
 		if (p.ref !== undefined && !askIdOk(p.ref)) throw new RangeError("a notice's ref is an ask id, 32 lowercase hex digits");
@@ -377,9 +380,11 @@ const decoders: { [K in Kind]: (b: Buffer) => Plaintexts[K] } = {
 		if (mains) {
 			out.mains = readList(mains).slice(0, LIMITS.mains).map((m) => {
 				const fields = dec(m);
-				if (fields.length !== 6 && fields.length !== 7) throw new CanonError(`a main has 6 or 7 fields, got ${fields.length}`);
-				const [handle, unit, name, state, by, stopping, kind] = fields as [Buffer, Buffer, Buffer, Buffer, Buffer, Buffer, Buffer | undefined];
-				return { handle: s(handle), unit: s(unit), name: cutChars(readStr(name), LIMITS.boardLabel), state: s(state), by: s(by), stopping: readBool(stopping), ...(kind ? { kind: s(kind, LIMITS.mainKind) } : {}) };
+				if (fields.length < 6 || fields.length > 8) throw new CanonError(`a main has 6 to 8 fields, got ${fields.length}`);
+				const [handle, unit, name, state, by, stopping, kind, stamp] = fields as [Buffer, Buffer, Buffer, Buffer, Buffer, Buffer, Buffer?, Buffer?];
+				const active = stamp && readInt(stamp);
+				if (active !== undefined && (activityMinute(active) !== active || active > 8.64e15)) throw new CanonError("a main's activity is an epoch minute in milliseconds");
+				return { handle: s(handle), unit: s(unit), name: cutChars(readStr(name), LIMITS.boardLabel), state: s(state), by: s(by), stopping: readBool(stopping), ...(kind && (!stamp || kind.length) ? { kind: s(kind, LIMITS.mainKind) } : {}), ...(active !== undefined ? { active } : {}) };
 			});
 		}
 		return out;

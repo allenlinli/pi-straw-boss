@@ -47,7 +47,7 @@ test("expiry: a live main shows with or without an entry; an entry whose session
 	const entries = (updated: number) => [{ v: 1 as const, session: "live", now: "x", items: [], updated: T0, src: "set" as const }, { v: 1 as const, session: "gone", now: "left half done", items: [{ t: "a", done: true }], updated, src: "set" as const }];
 	const fresh = joinLocal(entries(T0 - 5 * MIN), mains, T0);
 	assert.deepEqual(fresh.map((r) => [r.session, r.state, r.now ?? null]), [["live", "working", "x"], ["bare", "idle", null], ["gone", "ended", "left half done"]]);
-	assert.equal(fresh[2]!.updatedSecondsAgo, 300);
+	assert.equal(fresh[2]!.lineChangedSecondsAgo, 300);
 	assert.equal(joinLocal(entries(T0 - ENDED_MS), mains, T0).length, 3, "exactly 30 minutes is still shown");
 	assert.equal(joinLocal(entries(T0 - ENDED_MS - 1), mains, T0).length, 2, "past 30 minutes it is gone from the board");
 });
@@ -112,8 +112,8 @@ test("board_read (towers only): the output shape, a live main with no entry besi
 	assert.equal(typeof api[1], "string");
 	assert.ok(rows.some((r) => r[0] === "ops-main" && r[4] === null), "a live main with no entry shows with its name and tab and no now");
 	assert.ok(!rows.some((r) => r[0] === "helper"), "a member is no main");
-	assert.deepEqual(result.local.find((r) => r.state === "ended"), { workspace: "", tab: "", main: "", kind: null, state: "ended", now: "left half done", items: [{ t: "x", done: true }], updatedSecondsAgo: 300 });
+	assert.deepEqual(result.local.find((r) => r.state === "ended"), { workspace: "", tab: "", main: "", kind: null, state: "ended", now: "left half done", items: [{ t: "x", done: true }], lineChangedSecondsAgo: 300 });
 	assert.equal(result.local.filter((r) => r.state === "ended").length, 1, "an entry 60 minutes old is gone");
-	assert.equal(result.local.find((r) => r.main === "api-main")!.updatedSecondsAgo !== undefined, true);
+	assert.equal(result.local.find((r) => r.main === "api-main")!.lineChangedSecondsAgo !== undefined, true);
 	assert.ok(member && main);
 });

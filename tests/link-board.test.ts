@@ -64,7 +64,7 @@ interface Rig {
 	notices: string[];
 	offers: string[];
 }
-function rig(name: "a" | "b", o: { entries?: RosterEntry[]; teams?: (r: Rig) => Teams; now?: () => number } = {}): Rig {
+function rig(name: "a" | "b", o: { entries?: RosterEntry[]; teams?: (r: Rig) => Teams; now?: () => number; unattended?: boolean } = {}): Rig {
 	const keys = name === "a" ? alice : bob, entries = o.entries ?? rosterOf();
 	const dir = join(root, name, "link"), project = join(root, `${name}-project`), other = join(root, `${name}-elsewhere`);
 	mkdirSync(project, { recursive: true });
@@ -76,7 +76,7 @@ function rig(name: "a" | "b", o: { entries?: RosterEntry[]; teams?: (r: Rig) => 
 	const r = { name, dir, boardDir: join(root, name, "board"), project, other, store, netDelayMs: 0, skew: 0, share: "status", notices: [], offers: [], net: netWith(project, []) } as unknown as Rig;
 	const config = (): LinkConfig => ({ teams: o.teams?.(r) ?? new Map([[TEAM_HEX, { project, share: r.share, name: "moldplan" }]]), trust: new Map(), problems: [] });
 	r.holder = new LinkHolder({ runsOn: () => true,
-		store, isHolder: () => true, config, net: async () => (r.netDelayMs ? await new Promise((done) => setTimeout(done, r.netDelayMs)) : undefined, r.net), relay: clientFor(relay), offer: (tower) => void r.offers.push(tower.id), notify: (t) => void r.notices.push(t),
+		store, isHolder: () => true, attended: () => !o.unattended, config, net: async () => (r.netDelayMs ? await new Promise((done) => setTimeout(done, r.netDelayMs)) : undefined, r.net), relay: clientFor(relay), offer: (tower) => void r.offers.push(tower.id), notify: (t) => void r.notices.push(t),
 		boardDir: r.boardDir, now: () => (o.now?.() ?? Date.now()) + r.skew, backoff: () => 5, drainMs: 20, presenceMs: 40, offerAgainMs: 60_000,
 	});
 	stops.push(() => r.holder.stop());
@@ -114,12 +114,34 @@ test("the entries a team gets: live mains whose pane cwd is inside the team's pr
 		[idOf("main-in"), "label-a", "api", "api main", "MP-1 export: CSV writer"],
 	].sort());
 	assert.deepEqual(board.entries.find((e) => e.main === "api main")!.items, [], "a main's line leaves as its name (and count) only: no item, no ticket (todo pool B1)");
-	assert.ok(board.entries.find((e) => e.main === "api main")!.updatedSecondsAgo! >= 40);
+	assert.ok(board.entries.find((e) => e.main === "api main")!.lineChangedSecondsAgo! >= 40);
 	assert.ok(board.entries.every((e) => !e.id.includes("main-")), "the entry id is a hash of the device and session, never the session id");
 	assert.equal(board.origin, "remote");
 	assert.deepEqual([board.device.label, board.device.id, board.device.short], ["alice-mac", alice.id, alice.shortId], "the label is the roster's");
 	assert.equal(board.team, "moldplan");
 	assert.equal(mine().length, 1, "one board went out");
+});
+
+test("a board joins only its controller's mains by handle, without re-sending the board or disclosing private status in a remote turn", async () => {
+	const entries = rosterOf(["bob"], ["bob"]), now = Math.floor(Date.now() / MIN) * MIN;
+	const a = rig("a", { entries, now: () => now }), b = rig("b", { entries, now: () => now, unattended: true });
+	b.net = netWith(b.project, ["mine", "other"].map((id) => ({ id, name: "same", cwd: b.project })));
+	writeLine(b.boardDir, "mine", { now: "ship", items: [{ t: "secret", done: false }] }, now - 180 * MIN);
+	await Promise.all([a.holder.start(), b.holder.start()]);
+	await until(() => held(a, bob.id)?.entries.length === 2 && b.holder.capsFor(TEAM_HEX, alice.id).includes("unit-status.active"), 3000, "the board and caps");
+	const boards = boardsFrom(bob.id).length, mine = wireId(bob.id, "mine"), status = { handle: mine, unit: "build", name: "same", state: "working", by: alice.id, stopping: false, active: now - 2 * MIN };
+	await b.holder.sendUnitStatus(TEAM_HEX, alice.id, [{ unit: "build", state: "running", report: "", monitors: [] }], [status]);
+	await until(() => a.holder.unitsSeen()[0]?.mains?.[0]?.active === status.active, 3000, "the controller's private status");
+	a.skew += MIN;
+	const rows = held(a, bob.id)!.entries, row = rows.find((e) => e.id === mine)!;
+	assert.equal(row.activeMinutesAgo, 3);
+	assert.equal(row.lineChangedSecondsAgo, 181 * 60);
+	assert.deepEqual(row.items, []);
+	assert.ok(!("activeMinutesAgo" in rows.find((e) => e.id !== mine)!));
+	assert.ok(held(a, bob.id, [TEAM_HEX])!.entries.every((e) => !("activeMinutesAgo" in e)));
+	assert.equal(boardsFrom(bob.id).length, boards);
+	a.skew += 30 * MIN;
+	assert.ok(held(a, bob.id)!.entries.every((e) => !("activeMinutesAgo" in e)), "status aged out");
 });
 
 test("share presence sends no board; a team set to presence after a board went out gets one empty board so its allies' copy clears", async () => {
@@ -333,7 +355,7 @@ test("a main without a name goes to allies with an empty name, a main with no en
 	const board = held(b)!, [e] = board.entries;
 	assert.equal(e!.main, "");
 	assert.ok(!JSON.stringify(board).includes("main-unnamed"), "no field holds the session id");
-	assert.ok(!("updatedSecondsAgo" in e!) && e!.now === "", JSON.stringify(e));
+	assert.ok(!("lineChangedSecondsAgo" in e!) && e!.now === "", JSON.stringify(e));
 });
 
 test("a team that was set to presence while pi was closed gets one empty board at the first start, so the allies' copy clears", async () => {

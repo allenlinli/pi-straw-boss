@@ -84,7 +84,7 @@ test("a main's kind is an optional seventh field of its entry: the word of a coo
 	const long = enc(str(HANDLE), str("build"), str("docs"), str("idle"), str(alice.id), bool(false), str("k".repeat(40)));
 	assert.equal(decodePlaintext("unit-status", enc(dec(six)[0]!, list([long])))!.mains![0]!.kind, "k".repeat(LIMITS.mainKind), "the decoder cuts a peer's oversize kind to 16 bytes itself, whatever its encoder wrote");
 	const eight = enc(str(HANDLE), str("build"), str("docs"), str("idle"), str(alice.id), bool(false), str("train"), str("x"));
-	assert.equal(decodePlaintext("unit-status", enc(dec(six)[0]!, list([eight]))), null, "eight fields");
+	assert.equal(decodePlaintext("unit-status", enc(dec(six)[0]!, list([eight]))), null, "eighth field is not an integer");
 });
 
 // ---- the holder: caps gate both ways ------------------------------------------------------------------------------------------------------------------------
@@ -214,5 +214,14 @@ test("a box writes a main's kind only to a controller whose caps list unit-statu
 	await d.holder.sendUnitStatus(TEAM_HEX, alice.id, UNITS, [main({ kind: "standing" })]);
 	await until(() => a.holder.summary().units[0]!.mains?.length === 1, 3000, "the six-field entry on alice");
 	assert.equal(a.holder.summary().units[0]!.mains![0]!.kind, undefined);
+	const active = 1_680_000_000_000;
+	for (const [name, features, extra] of [
+		["six", [], {}], ["seven", ["unit-status.kind"], { kind: "standing" }], ["active alone", ["unit-status.active"], { active }], ["both", ["unit-status.kind", "unit-status.active"], { kind: "standing", active }],
+	] as const) {
+		old.set(alice.id, { at: Date.now() + skew, features: ["unit-status.mains", ...features] });
+		await d.holder.sendUnitStatus(TEAM_HEX, alice.id, UNITS, [main({ name, kind: "standing", active })]);
+		await until(() => a.holder.summary().units[0]?.mains?.[0]?.name === name, 3000, name);
+		assert.deepEqual(a.holder.summary().units[0]!.mains, [main({ name, ...extra })], name);
+	}
 	assert.ok(!log(a).some((x) => x.reason === "bad-plaintext"));
 });

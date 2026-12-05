@@ -1,6 +1,7 @@
 import type { HolderCore } from "./holdertypes.ts";
 import { Buffer } from "node:buffer";
 import { allyLabel } from "../boardauto.ts";
+import { activityAge } from "./activity.ts";
 import { cleanText, clean, BOARD, forAllies, wireId, type Entry } from "../board.ts";
 import { lineEntries } from "../boardline.ts";
 import { capDir, readDevice } from "../capacity.ts";
@@ -17,7 +18,7 @@ import type { RosterState } from "./roster.ts";
 import { POOL_CAP, type PoolTarget } from "./pool.ts";
 import { inside, oneTeamEach, resolveDevice, type MemberRef, type NetView } from "./routing.ts";
 
-import { type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyBoard, BOARD_OFFLINE_MS, BOARD_MAX_AGE_MS, BOARD_MIN_MS, BOARD_REFRESH_MS, BOARD_OFF_MS, CAP_REFRESH_MS, HOLD_GONE_MS, HOLD_CAPS_WAIT_MS, PRESENCE_ONLINE_MS, MAX_LISTED_DEVICES, type TeamRun } from "./holdertypes.ts";
+import { type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyBoard, listedStatus, BOARD_OFFLINE_MS, BOARD_MAX_AGE_MS, BOARD_MIN_MS, BOARD_REFRESH_MS, BOARD_OFF_MS, CAP_REFRESH_MS, HOLD_GONE_MS, HOLD_CAPS_WAIT_MS, PRESENCE_ONLINE_MS, MAX_LISTED_DEVICES, type TeamRun } from "./holdertypes.ts";
 import type { HolderSend } from "./holdsend.ts";
 
 export class HolderBoard {
@@ -259,12 +260,16 @@ export class HolderBoard {
 				const presence = run.presences.get(id), lastSeen = presence?.at ?? seen.at;
 				if (now - lastSeen > BOARD_OFFLINE_MS || now - seen.ts > BOARD_MAX_AGE_MS) continue;
 				const label = roster.members.get(id)?.label ?? shortId(id);
+				// A remote turn (only its senders' teams) must not relay private controller status to another peer.
+				const status = o.only === undefined ? run.units.get(id) : undefined;
+				const mains = status && listedStatus(status, now) ? status.mains : undefined;
 				rows.push({
 					origin: "remote", team: policies.get(run.team)?.name ?? run.team.slice(0, 6), teamId: run.team, device: { id, short: shortId(id), label },
 					online: presence !== undefined && now - presence.at <= PRESENCE_ONLINE_MS, boardSecondsAgo: Math.max(0, Math.round((now - seen.at) / 1000)),
 					entries: seen.board.entries.slice(0, LIMITS.boardEntries).map((e): AllyBoardEntry => ({
 						id: clean(e.id, 16), workspace: clean(e.workspace, BOARD.label), tab: clean(e.tab, BOARD.label), main: clean(e.name, BOARD.label), ...cleanText(e),
-						...(e.updated > 0 ? { updatedSecondsAgo: Math.max(0, Math.round((now - e.updated) / 1000)) } : {}),
+						...activityAge(mains?.find((m) => m.handle === e.id)?.active, now),
+						...(e.updated > 0 ? { lineChangedSecondsAgo: Math.max(0, Math.round((now - e.updated) / 1000)) } : {}),
 					})),
 					...((hs) => {
 						const who = (d: string, since: number) => ({ device: d, short: shortId(d), label: restrictLabel(roster.members.get(d)?.label ?? shortId(d)), sinceSecondsAgo: Math.max(0, Math.round((now - since) / 1000)) }), echo = hs.find((x) => x.role === "held");

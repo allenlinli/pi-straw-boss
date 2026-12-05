@@ -280,18 +280,18 @@ export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: numb
 
 /** The device's pressure level (docs/specs/2026-12-03-priority-load.md §3), from the load monitor's sample (server/loadsampler.ts). Measured only: nothing waits on it yet. */
 export type Pressure = "green" | "amber" | "red";
-/** A sample as the level reads it; a signal left out or not a number is unknown, and counts as green. `busyPct` (Windows) stands for the load per core when given; `memPct` is the memory available. */
-export interface PressureReading { load1?: number | undefined; cores?: number | undefined; busyPct?: number | undefined; memPct?: number | undefined }
+type MemorySignal = "swapPct" | "swapGrowPct" | "psiSome60" | "psiFull60";
+export interface PressureReading extends Partial<Record<MemorySignal, number | undefined>> { load1?: number | undefined; cores?: number | undefined; busyPct?: number | undefined; memPct?: number | undefined }
 /** The level, since when, the samples in a row at amber or worse (`hot`), since when the red figures have held, and since when the current level's leave figures have. */
 export interface PressureState { level: Pressure; since: number; hot: number; redFrom?: number; clearFrom?: number }
 /** Enter and leave figures (load per core, busy %, memory % available) and the times: amber on 2 samples, red held 3 min; amber leaves to green after 5 min clear, red to amber after 10; each holds its dwell. */
-export const PRESSURE = { amber: { perCore: 1, busy: 85, mem: 25 }, amberOut: { perCore: 0.85, busy: 75, mem: 30 }, red: { perCore: 2, busy: 97, mem: 10 }, redOut: { perCore: 1.75, busy: 90, mem: 13 }, amberSamples: 2, redHoldMs: 3 * MIN, amberMs: 5 * MIN, redMs: 10 * MIN } as const;
+export const PRESSURE = { amber: { perCore: 1, busy: 85, mem: 25, signals: { swapGrowPct: 2, swapPct: 50, psiSome60: 10 } }, amberOut: { perCore: 0.85, busy: 75, mem: 30, signals: { swapGrowPct: 1, swapPct: 40, psiSome60: 5 } }, red: { perCore: 2, busy: 97, mem: 10, signals: { swapGrowPct: 5, psiFull60: 5 } }, redOut: { perCore: 1.75, busy: 90, mem: 13, signals: { swapGrowPct: 2.5, psiFull60: 2 } }, amberSamples: 2, redHoldMs: 3 * MIN, amberMs: 5 * MIN, redMs: 10 * MIN } as const;
 const finite = (v: number | undefined): v is number => typeof v === "number" && Number.isFinite(v);
 /** The CPU at or over a figure: the busy share when read, else the load per core; unknown is never over. */
 const cpuAt = (r: PressureReading, f: { perCore: number; busy: number }) => (finite(r.busyPct) ? r.busyPct >= f.busy : finite(r.load1) && finite(r.cores) && r.cores > 0 ? r.load1 / r.cores >= f.perCore : false);
 const memUnder = (r: PressureReading, mem: number) => finite(r.memPct) && r.memPct < mem;
-/** Over an enter figure: the CPU at it or the memory under it. Under a leave figure: both clear of it (an unknown signal is clear). */
-const over = (r: PressureReading, f: { perCore: number; busy: number; mem: number }) => cpuAt(r, f) || memUnder(r, f.mem);
+/** Any known signal can enter; every known signal must clear its leave figure. */
+const over = (r: PressureReading, f: { perCore: number; busy: number; mem: number; signals: Partial<Record<MemorySignal, number>> }) => cpuAt(r, f) || memUnder(r, f.mem) || (Object.keys(f.signals) as MemorySignal[]).some(key => finite(r[key]) && r[key] >= f.signals[key]!);
 const clearOf = (level: Pressure, r: PressureReading) => level === "red" ? !over(r, PRESSURE.redOut) : level === "amber" ? !over(r, PRESSURE.amberOut) : true;
 /**
  * The next level from the last state and one sample at `now`. Amber is entered on 2 samples in a row over its figures, red when its figures have held 3 minutes (from green or amber). Red leaves to amber, never

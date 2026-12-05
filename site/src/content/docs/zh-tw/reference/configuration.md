@@ -43,7 +43,7 @@ pi-straw-boss 不需要任何設定就能運作。
 | `stallWatch.silentMinutes` | 30 | pane 顯示工作中，但 session 檔沒有寫入、也沒有進行中的工具呼叫，最多容許連續幾分鐘。session 有了回應並開始工具呼叫，就算恢復。`0` 關閉這個訊號。 |
 | `stallWatch.missingMinutes` | 3 | 還活著的 pi 最多可以連續幾分鐘不在 pi-intercom 的清單裡；server 重啟後的寬限也是這個數字。`0` 關閉這個訊號。 |
 | `stallWatch.remindMinutes` | 60 | 事件通報後多久發第一次提醒；之後每次等待加倍，最長 8 小時。訊號消失期間不發提醒。`0` 不提醒。 |
-| `capacity.budget` | 無 | 這台裝置的產能點數（大於 0，至多 1000），供工作看板上的[裝置產能](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)使用：sb server 拿主智慧體執行中工作所用的點數（todo 的 `metadata.points`）和最小的可接 todo 跟它比，空位持續 10 分鐘就通知塔台。沒設時照樣顯示數字，只是不標產能閒置。每分鐘讀一次。在無人值守的裝置上，它也依點數放行 `worker` 子智慧體，每次派出時重讀，所以改了立即生效；沒設就不擋。有人值守的裝置從不擋工作者。 |
+| `capacity.budget` | 無 | 這項預算不影響 swap 或記憶體 PSI 門檻。這台裝置的產能點數（大於 0，至多 1000），供工作看板上的[裝置產能](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)使用：sb server 拿主智慧體執行中工作所用的點數（todo 的 `metadata.points`）和最小的可接 todo 跟它比，空位持續 10 分鐘就通知塔台。沒設時照樣顯示數字，只是不標產能閒置。每分鐘讀一次。在無人值守的裝置上，它也依點數放行 `worker` 子智慧體，每次派出時重讀，所以改了立即生效；沒設就不擋。有人值守的裝置從不擋工作者。 |
 | `capacity.staleMinutes` | 120 | 在有人值守的裝置上，手上有未完成 todo 的主智慧體什麼都沒動多久，sb server 就送它[停滯提醒](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)；一直沒動，每過這麼久就再提醒一次，主智慧體可以把提醒延後。整數分鐘，1 到 1440，其他值一律用預設。每分鐘讀一次。 |
 | `capacity.staleUnattendedMinutes` | 30 | 無人值守裝置上的同一段時間。 |
 | `capacity.workerNice` | 10 | `worker` 子代理在 macOS 與 Linux 上啟動時的 CPU nice 值，讓它的建置和測試在負載高時讓給 sb server、塔台和你自己的 session（[子代理宿主](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/)）。整數，0 到 19；0 表示關閉；其他值都當作 10。每次啟動時讀取。Windows 和其他代理不會被調降。 |

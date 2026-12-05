@@ -1,3 +1,5 @@
+import { readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { availableParallelism, loadavg } from "node:os";
 
 // The machine's load, and the waits on the sb server that stretch with it (docs/how-it-works.md, A slow sb server). On 2026-11-29 and 11-30 the load was 4 to 5.5 per core: the server answered its hello in
@@ -25,14 +27,28 @@ export function busyShare(a: { idle: number; total: number }, b: { idle: number;
 	return total > 0 && idle >= 0 && idle <= total ? Math.round((1 - idle / total) * 1000) / 10 : undefined;
 }
 /** `/proc/meminfo` (Linux): the memory available in percent of the total, and the swap in use in MB; each left out when its lines are missing. */
-export function meminfo(text: string): { memPct?: number; swapMb?: number } {
+export function meminfo(text: string): { memPct?: number; swapMb?: number; swapPct?: number } {
 	const kb = (key: string) => ((m) => (m ? Number(m[1]) : undefined))(new RegExp(`^${key}:\\s+(\\d+)`, "m").exec(text));
 	const total = kb("MemTotal"), avail = kb("MemAvailable"), swapTotal = kb("SwapTotal"), swapFree = kb("SwapFree");
 	return {
-		...(total && avail !== undefined && avail <= total ? { memPct: Math.round((avail / total) * 1000) / 10 } : {}),
-		...(swapTotal !== undefined && swapFree !== undefined && swapFree <= swapTotal ? { swapMb: Math.round((swapTotal - swapFree) / 1024) } : {}),
+		...(total && Number.isFinite(total) && swapTotal !== undefined && Number.isFinite(swapTotal) && swapFree !== undefined && swapFree <= swapTotal ? { swapPct: (swapTotal - swapFree) / total * 100 } : {}),
+		...(total && Number.isFinite(total) && avail !== undefined && avail <= total ? { memPct: Math.round((avail / total) * 1000) / 10 } : {}),
+		...(swapTotal !== undefined && swapFree !== undefined && swapFree <= swapTotal && Number.isFinite(swapTotal) ? { swapMb: Math.round((swapTotal - swapFree) / 1024) } : {}),
 	};
 }
+export async function allocatedSwap(list: (dir: string) => Promise<string[]> = readdir, bytes: (file: string) => Promise<number> = async file => (await stat(file)).size) {
+	const dir = "/System/Volumes/VM", names = await list(dir);
+	let sum = 0;
+	for (const name of names) if (name.startsWith("swapfile")) sum += await bytes(join(dir, name));
+	return sum;
+}
+
+export function psi60(text: string, kind: "some" | "full") {
+	const field = text.split("\n").find(line => line.startsWith(`${kind} `))?.split(/\s+/).find(token => token.startsWith("avg60="));
+	const value = field?.slice(6);
+	return value && /^\d+(\.\d+)?$/.test(value) ? Number(value) : undefined;
+}
+
 /** `sysctl -n vm.swapusage` (macOS): `total = 14336.00M  used = 12902.50M  free = 1433.50M  (encrypted)`, the used part in MB. */
 export function swapUsedMb(text: string): number | undefined {
 	const m = /used = ([\d.]+)([KMG])/.exec(text), n = m ? Number(m[1]) * { K: 1 / 1024, M: 1, G: 1024 }[m[2] as "K" | "M" | "G"] : undefined;

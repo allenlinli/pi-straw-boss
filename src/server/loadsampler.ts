@@ -4,7 +4,7 @@ import { availableParallelism, cpus, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
 import { type Pressure, type PressureState, pressureOf } from "../capacity.ts";
 import { loopLag } from "./costmeter.ts";
-import { busyShare, cpuTimes, meminfo, swapUsedMb } from "./load.ts";
+import { allocatedSwap, psi60, busyShare, cpuTimes, meminfo, swapUsedMb } from "./load.ts";
 
 // The local load monitor (docs/specs/2026-12-03-priority-load.md §8): once a minute, inside the sb server, on an unref'd timer, it reads the machine's CPU and memory and the server's own cost with Node
 // built-ins only, gives the pressure level (capacity.ts `pressureOf`), and appends one JSON line to `<state dir>/capacity/load/<YYYY-MM-DD>.jsonl` (local date, kept 14 days). Nothing waits on it yet.
@@ -14,7 +14,7 @@ import { busyShare, cpuTimes, meminfo, swapUsedMb } from "./load.ts";
 
 export const SAMPLE_MS = 60_000, SWAP_EVERY_MS = 10 * 60_000, PRESSURE_LOG_MS = 10 * 60_000, KEEP_DAYS = 14, HEALTH_LAG_MS = 1000;
 /** One line of a day file. Every reading but the time and the level may be missing: it was unknown. */
-export interface LoadSample { t: string; load1?: number; cores?: number; busyPct?: number; memPct?: number; swapMb?: number; level: Pressure; serverCpuPct?: number; serverRssMb?: number; lagP99Ms?: number; lagMaxMs?: number }
+export interface LoadSample { t: string; load1?: number; cores?: number; busyPct?: number; memPct?: number; swapMb?: number; swapPct?: number; swapGrowPct?: number; psiSome60?: number; psiFull60?: number; level: Pressure; serverCpuPct?: number; serverRssMb?: number; lagP99Ms?: number; lagMaxMs?: number }
 type CpuInfo = { times: { user: number; nice: number; sys: number; idle: number; irq: number } };
 export interface SamplerOs { loadavg(): number[]; cores(): number; cpus(): CpuInfo[]; totalmem(): number; availableMemory(): number }
 export interface SamplerSelf { cpu(): { user: number; system: number }; rss(): number; /** The event loop's delay since the last call, in ms, and a reset; undefined when it cannot be read. */ lag(): { p99?: number; max?: number } | undefined }
@@ -29,6 +29,8 @@ export interface SamplerDeps {
 	readText?(file: string): Promise<string>;
 	/** macOS: `sysctl -n vm.swapusage`'s output. */
 	swap?(): Promise<string>;
+	listSwap?(dir: string): Promise<string[]>;
+	swapBytes?(file: string): Promise<number>;
 	self?: Partial<SamplerSelf>;
 	keepDays?: number;
 }
@@ -39,7 +41,7 @@ export interface LoadSampler {
 	latest(): { at: number; sample: LoadSample } | undefined;
 	stop(): void;
 }
-type Metric = "cpu" | "mem" | "meminfo" | "swap" | "serverCpu" | "serverRss" | "lag";
+type Metric = "swapfiles" | "psi" | "cpu" | "mem" | "meminfo" | "swap" | "serverCpu" | "serverRss" | "lag";
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const round = (n: number, places = 1) => Math.round(n * 10 ** places) / 10 ** places;
@@ -68,16 +70,21 @@ export function createLoadSampler(d: SamplerDeps): LoadSampler {
 	};
 	const memOf = () => read("mem", () => round((os.availableMemory() / os.totalmem()) * 100), (v) => isNum(v) && v >= 0 && v <= 100);
 
-	async function memory(now: number): Promise<{ memPct?: number | undefined; swapMb?: number | undefined }> {
+	const textOf = d.readText ?? ((file: string) => readFile(file, "utf8"));
+	const window: { at: number; pct: number | undefined }[] = [];
+	async function memory(now: number) {
 		if (platform === "linux") {
-			const text = await readAsync("meminfo", () => (d.readText ?? ((f) => readFile(f, "utf8")))("/proc/meminfo"), (v) => typeof v === "string"), m = text !== undefined ? meminfo(text) : undefined;
+			const text = await readAsync("meminfo", () => textOf("/proc/meminfo"), (v) => typeof v === "string"), m = text !== undefined ? meminfo(text) : undefined;
 			if (m && m.memPct === undefined) unknown("meminfo", "no MemTotal or MemAvailable"); // the memory falls back to availableMemory
 			if (m && m.swapMb === undefined) unknown("swap", "no SwapTotal or SwapFree");
-			return { memPct: m?.memPct ?? memOf(), swapMb: m?.swapMb };
+			const textPsi = await readAsync("psi", () => textOf("/proc/pressure/memory"), v => typeof v === "string");
+			const psi = (kind: "some" | "full") => textPsi === undefined ? undefined : read("psi", () => psi60(textPsi, kind));
+			return { memPct: m?.memPct ?? memOf(), swapMb: m?.swapMb, swapPct: m?.swapPct, psiSome60: psi("some"), psiFull60: psi("full") };
 		}
 		if (platform !== "darwin") return (unknown("swap", `not read on ${platform}`), { memPct: memOf() });
 		if (swapAt === undefined || now - swapAt >= SWAP_EVERY_MS) (swapAt = now, swapMb = await readAsync("swap", async () => swapUsedMb(await (d.swap ?? sysctlSwap)())));
-		return { memPct: memOf(), swapMb };
+		const swapPct = await readAsync("swapfiles", async () => (await allocatedSwap(d.listSwap, d.swapBytes)) / os.totalmem() * 100);
+		return { memPct: memOf(), swapMb, swapPct };
 	}
 
 	async function take(): Promise<LoadSample> {
@@ -88,12 +95,16 @@ export function createLoadSampler(d: SamplerDeps): LoadSampler {
 			busyPct = t && lastCpu ? busyShare(lastCpu, t) : undefined;
 			lastCpu = t;
 		} else load1 = read("cpu", () => os.loadavg()[0]);
-		const { memPct, swapMb: swap } = await memory(now);
+		const { memPct, swapMb: swap, swapPct, psiSome60, psiFull60 } = await memory(now);
+		window.push({ at: now, pct: swapPct });
+		while (window.length > 11 || window[0]!.at < now - SWAP_EVERY_MS) window.shift();
+		const swapGrowPct = isNum(swapPct) ? swapPct - Math.min(...window.flatMap(s => isNum(s.pct) ? [s.pct] : [])) : undefined;
+		const signals = { ...(isNum(swapPct) && { swapPct }), ...(isNum(swapGrowPct) && { swapGrowPct }), ...(isNum(psiSome60) && { psiSome60 }), ...(isNum(psiFull60) && { psiFull60 }) };
 		const used = read("serverCpu", () => ((u) => u.user + u.system)(self.cpu())), rss = read("serverRss", () => self.rss()), lag = read("lag", () => self.lag(), () => true);
 		const serverCpuPct = used !== undefined && lastSelf && now > lastSelf.at ? round(((used - lastSelf.used) / 1000 / (now - lastSelf.at)) * 100) : undefined;
 		lastSelf = used !== undefined ? { at: now, used } : undefined;
-		state = pressureOf(state, { load1, cores, busyPct, memPct }, now);
-		const facts = { ...(load1 !== undefined ? { load1: round(load1, 2) } : {}), ...(cores !== undefined ? { cores } : {}), ...(busyPct !== undefined ? { busyPct } : {}), ...(memPct !== undefined ? { memPct } : {}), ...(swap !== undefined ? { swapMb: swap } : {}) };
+		state = pressureOf(state, { load1, cores, busyPct, memPct, ...signals }, now);
+		const facts = { ...signals, ...(load1 !== undefined ? { load1: round(load1, 2) } : {}), ...(cores !== undefined ? { cores } : {}), ...(busyPct !== undefined ? { busyPct } : {}), ...(memPct !== undefined ? { memPct } : {}), ...(swap !== undefined ? { swapMb: swap } : {}) };
 		const sample: LoadSample = {
 			t: new Date(now).toISOString(), ...facts, level: state.level, ...(serverCpuPct !== undefined ? { serverCpuPct } : {}), ...(rss !== undefined ? { serverRssMb: Math.round(rss / 1048576) } : {}),
 			...(isNum(lag?.p99) ? { lagP99Ms: lag.p99 } : {}), ...(isNum(lag?.max) ? { lagMaxMs: lag.max } : {}),

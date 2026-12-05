@@ -24,12 +24,31 @@ function world(o: Partial<SamplerDeps> & { at?: number } = {}) {
 	const sampler = createLoadSampler({
 		dir: w.dir, now: () => w.at, log: (event, facts) => void w.logs.push({ event, facts }), platform: "darwin",
 		os: { loadavg: () => [7, 6, 5], cores: () => 14, cpus: () => [cpu(100, 100)], totalmem: () => 48 * GB, availableMemory: () => 12 * GB },
+		listSwap: async () => [],
 		swap: async () => "total = 14336.00M  used = 12902.50M  free = 1433.50M  (encrypted)",
 		self: { cpu: () => ({ user: 0, system: 0 }), rss: () => 300 * 1024 * 1024, lag: () => ({ p99: 12, max: 40 }) },
 		...o,
 	});
 	return { w, sampler, lines: (at = w.at) => { const f = join(w.dir, `${day(at)}.jsonl`); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l) as LoadSample) : []; } };
 }
+
+test("allocated swap sums only swapfiles and growth drops an old minimum after eleven samples", async () => {
+	let size = 0, calls = 0;
+	const { w, sampler } = world({ listSwap: async () => ["swapfile0", "swapfile1", "unrelated"], swapBytes: async p => { assert.match(p, /swapfile[01]$/); return size; }, swap: async () => (calls++, "used = 1M") });
+	for (let i = 0; i <= 11; i++, w.at += MIN) {
+		size = (i ? 6 : 0) * GB;
+		const s = (await sampler.sample())!;
+		assert.equal(s.swapPct, i ? 25 : 0);
+		assert.equal(s.swapGrowPct, i && i <= 10 ? 25 : 0);
+	}
+	assert.equal(calls, 2);
+});
+
+test("missing swap directory is unknown once", async () => {
+	const { w, sampler } = world({listSwap: async () => { throw Error("ENOENT"); }});
+	for (let i = 0; i < 2; i++) assert.equal((await sampler.sample())!.swapPct, undefined);
+	assert.equal(w.logs.filter(l => l.facts.metric === "swapfiles").length, 1);
+});
 
 test("the readings' parsers: CPU busy from two cpus() snapshots, /proc/meminfo, macOS vm.swapusage", () => {
 	const a = cpuTimes([cpu(100, 50), cpu(100, 50)])!, b = cpuTimes([cpu(130, 120), cpu(110, 140)])!;
@@ -38,7 +57,7 @@ test("the readings' parsers: CPU busy from two cpus() snapshots, /proc/meminfo, 
 	assert.equal(busyShare(b, b), undefined, "no time passed: unknown");
 	assert.equal(cpuTimes([]), undefined);
 	const text = "MemTotal:       16384000 kB\nMemFree:         1000000 kB\nMemAvailable:    4096000 kB\nSwapTotal:       2097152 kB\nSwapFree:        1048576 kB\n";
-	assert.deepEqual(meminfo(text), { memPct: 25, swapMb: 1024 });
+	assert.deepEqual(meminfo(text), { memPct: 25, swapMb: 1024, swapPct: 6.4 });
 	assert.deepEqual(meminfo("MemTotal: 0 kB\n"), {}, "nothing usable: both unknown");
 	assert.equal(swapUsedMb("total = 2048.00M  used = 1234.50M  free = 813.50M  (encrypted)"), 1234.5);
 	assert.equal(swapUsedMb("total = 2.00G  used = 1.50G  free = 0.50G"), 1536);
@@ -68,12 +87,13 @@ test("on Linux the memory and swap come from one /proc/meminfo read, not from av
 	let avail = 0, read: string[] = [];
 	const { sampler } = world({
 		platform: "linux", os: { loadavg: () => [3.5, 1, 1], cores: () => 7, cpus: () => [cpu(1, 1)], totalmem: () => 8 * GB, availableMemory: () => (avail++, 8 * GB) },
-		readText: async (file) => (read.push(file), "MemTotal: 1000 kB\nMemAvailable: 87 kB\nSwapTotal: 4096 kB\nSwapFree: 1024 kB\n"),
+		readText: async (file) => (read.push(file), file === "/proc/pressure/memory" ? "some avg10=9 avg60=10.25 avg300=3\nfull avg10=0 avg60=6 avg300=2" : "MemTotal: 1000 kB\nMemAvailable: 87 kB\nSwapTotal: 4096 kB\nSwapFree: 1024 kB\n"),
 		swap: async () => assert.fail("no spawn on Linux"),
 	});
 	const s = (await sampler.sample())!;
 	assert.deepEqual([s.load1, s.cores, s.memPct, s.swapMb, s.busyPct], [3.5, 7, 8.7, 3, undefined]);
-	assert.deepEqual(read, ["/proc/meminfo"]);
+	assert.deepEqual(read, ["/proc/meminfo", "/proc/pressure/memory"]);
+	assert.deepEqual([s.psiSome60, s.psiFull60], [10.25, 6]);
 	assert.equal(avail, 0);
 });
 
@@ -98,7 +118,8 @@ test("a reading that throws or is not a number is unknown, counts as green, is l
 	const linux = world({ platform: "linux", readText: async () => { throw new Error("ENOENT"); } });
 	const s = (await linux.sampler.sample())!;
 	assert.equal(s.memPct, 25);
-	assert.deepEqual(linux.w.logs.filter((l) => l.event === "load-metric-unknown").map((l) => l.facts.metric), ["meminfo"]);
+	assert.equal((await linux.sampler.sample())!.psiFull60, undefined);
+	assert.deepEqual(linux.w.logs.filter((l) => l.event === "load-metric-unknown").map((l) => l.facts.metric), ["meminfo", "psi"]);
 });
 
 test("a sample still running when the next is due is skipped, not stacked", async () => {
@@ -110,7 +131,7 @@ test("a sample still running when the next is due is skipped, not stacked", asyn
 	assert.equal(await sampler.sample(), undefined, "skipped while the first runs");
 	release();
 	assert.equal((await first)!.memPct, 50);
-	assert.equal(reads, 1);
+	assert.equal(reads, 2);
 	assert.equal(lines().length, 1);
 	w.at += MIN;
 	assert.ok(await sampler.sample(), "the next one runs");
@@ -134,7 +155,7 @@ test("the samples go to one JSON line a minute in a day file that rolls at local
 	const kept = readdirSync(dir).sort();
 	assert.deepEqual(kept, [`${back(1)}.jsonl`, "2026-12-03.jsonl", "2026-12-04.jsonl", "notes.txt"].sort(), "at the roll to 12-04, 11-19 goes too");
 	const s = lines(w.at)[1]!;
-	assert.deepEqual(Object.keys(s).sort(), ["cores", "lagMaxMs", "lagP99Ms", "level", "load1", "memPct", "serverCpuPct", "serverRssMb", "swapMb", "t"]);
+	assert.deepEqual(Object.keys(s).sort(), ["cores", "lagMaxMs", "lagP99Ms", "level", "load1", "memPct", "serverCpuPct", "serverRssMb", "swapGrowPct", "swapMb", "swapPct", "t"]);
 	assert.equal(s.t, new Date(w.at).toISOString());
 	assert.ok(JSON.stringify(s).length < 400, "about 300 bytes a line");
 });

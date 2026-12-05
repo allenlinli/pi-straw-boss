@@ -18,6 +18,13 @@ const times = <T>(n: number, x: T): T[] => Array.from({ length: n }, () => x);
 /** A state that has been at `level` since long ago, with readings that kept it there. */
 const held = (level: "amber" | "red"): PressureState => walk(times(level === "red" ? 20 : 3, at(level === "red" ? 2.5 : 1.2))).state;
 
+test("swap growth and PSI can enter red without CPU pressure; swap size alone cannot", () => {
+	for (const r of [{ swapGrowPct: 5 }, { psiFull60: 6 }]) assert.equal(walk(times(4, r)).levels[3], "red");
+	assert.deepEqual(walk(times(20, { swapPct: 60 })).levels, ["green", ...times(19, "amber")]);
+	assert.deepEqual(walk([ ...times(4, { swapGrowPct: 5 }), ...times(2, { swapGrowPct: 2.5 }), ...times(11, { swapGrowPct: 2.49 }) ]).levels.slice(4), [...times(12, "red"), "amber"]);
+	assert.deepEqual(walk(times(10, { swapPct: NaN, swapGrowPct: Infinity, psiSome60: NaN, psiFull60: Infinity })).levels, times(10, "green"));
+});
+
 test("green stays green below the amber figures, and with every signal unknown", () => {
 	assert.deepEqual(walk(times(30, at(0.9, 30))).levels, times(30, "green"));
 	assert.deepEqual(walk(times(10, {})).levels, times(10, "green"), "nothing read: green");

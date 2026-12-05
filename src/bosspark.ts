@@ -12,7 +12,7 @@ export const PARK_ARGUMENTS: Record<string, string> = {
 	unpark: "Resume the subagents this main parked; each is told its monitors and loops are gone",
 	"unpark all": "Resume the parked subagents of every main on this computer",
 };
-const ALL_MS = 120_000;
+export const PARK_ALL_MS = 120_000;
 
 /** One line per main of `/boss park all`'s answer. */
 export function allText(op: "park" | "unpark", mains: MainPark[]): string {
@@ -36,7 +36,7 @@ export async function runPark(line: string, d: { parking?: Parking; server?: Ser
 	const op = m[1] as "park" | "unpark";
 	if (m[2]) {
 		if (!d.server) return (d.tell("The sb server is not available in this session.", "warning"), true);
-		const r = await d.server.ask({ cmd: "park-all", op }, { start: "never", timeoutMs: ALL_MS });
+		const r = await d.server.ask({ cmd: "park-all", op }, { start: "never", timeoutMs: PARK_ALL_MS });
 		if (!r.ok) return (d.tell(String(r.error ?? "no answer").startsWith("unknown command") ? "The sb server runs a pi-straw-boss older than the park: restart it (/boss server restart), then try again." : `The sb server did not ${op} the mains: ${String(r.error ?? "no answer")}`, "error"), true);
 		return (d.tell(allText(op, (r.mains ?? []) as MainPark[])), true);
 	}

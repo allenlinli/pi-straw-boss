@@ -30,6 +30,8 @@ import { runPrompt } from "../towerprompt/prompt.ts";
 import { serverSource } from "../towerprompt/serversource.ts";
 import { runPool } from "../pool/cli.ts";
 import { runCapacity } from "./capcli.ts";
+import { USAGE } from "./cliusage.ts";
+import { runParkAll } from "./clipark.ts";
 
 // `up --dir <folder> --label <name>` adds the desk steps (docs/specs/2026-10-26-desk-mode.md S5, S6; desk.ts): Herdr's pi integration, the home base, and its tower, which the server makes.
 // `cli.mjs` is what shells, supervisors, and the server's own start run (docs/specs/2026-10-26-sb-backend.md, Process model and lifecycle): `up`, `serve`, `stop`, `status`,
@@ -37,30 +39,11 @@ import { runCapacity } from "./capcli.ts";
 // cannot run (`start-error.json` says `loader`, `intercom`, or `acl`); 4 `serve` found a live `serve` server; 5 `stop` found a `serve` server (stop its supervisor).
 // `prompt` is the one command nobody types: the server types it into a tower's standing pane (towerprompt/), and once it runs it ends with 0 however it ends (a usage error is 2).
 
-const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout SECONDS] [--exact] [--force --reason TEXT]   (--dir and --label are the desk steps and need STRAW_BOSS_DESK=1; --force restarts while a train runs)
-       cli.mjs serve
-       cli.mjs stop | status
-       cli.mjs restart [--reason TEXT] [--by TEXT] [--downgrade] [--force]   (refused while a train runs; --force, with --reason, restarts anyway)
-       cli.mjs logs [--lines N] [--follow]
-       cli.mjs prune --dry-run   (count stale server state without changing it)
-       cli.mjs procs [list]
-       cli.mjs doctor --session ID|PREFIX|PANE [--json]   (another session's tools and loads: a fresh load, its session file, its pane; exit 1 on a fault)
-       cli.mjs procs reap (--owner ID | --checkout PATH)   (kill what an ended worker left; refused while a live worker works in the checkout)
-       cli.mjs pane close PANE [--checkout ROOT] [--force]   (close a dead agent pane of this workspace, check it is gone (3 closes at most), stop what it left; exit 1 with what is left; --force is the boss's)
-       cli.mjs ward PANE   (retired: a main wards a worker with the sb_ward tool)
-       cli.mjs train gate --spec FILE   (the wrapper of a train's run step; its monitor runs it)
-       cli.mjs train check (--step FILE | --accept FILE|none [--app NAME] [--app-accept K,K] [--slip FILE])   (from the project or any folder in it; the app's integration.accept in apps.json is required, --app-accept only adds)
-       cli.mjs train status [--project P] [--state live,stale,ended,unreadable] [--json] [--watch [--every SECONDS]]   (--watch: one JSONL progress line per look, changed or not)
-       cli.mjs train notices [--project P] [--pending] [--json]   (the journal on disk, which a train could also have written; not the server's own record)
-       cli.mjs train clear --project P --train CODE (--lane APP | --target NAME) --reason TEXT
-       cli.mjs train end --project P --train CODE --outcome landed|none --reason TEXT --evidence TEXT [--commit SHA]   (a stale train; --commit with landed, then lists the cars its integrator sets landed)
-       cli.mjs prompt --workspace ID [--state-dir DIR]   (the tower prompt of a standing pane: the server types it)
-       cli.mjs pool post | run | claim | done | return | renew | list …   (the work pool: cli.mjs pool for its usage)
-       cli.mjs capacity load | waits [--since 24h] [--json]   (the load monitor's samples: hourly load and memory, hours per level, admission waits)`;
 export class UsageError extends Error {}
 /** `watch` is retired in 0.83.0 (docs/specs/2026-11-23-lite-b2-d-e-f.md §3, e_cli=retire): a monitor that still starts it fails at once and says where to go. */
 export const WATCH_RETIRED = "`watch` is retired in 0.83.0: a main or a train watches with the boss_watch tool (key, quiet, idle, until), and the sb server wakes it with one message per change. Stop this monitor.";
 const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
+	park: { value: [], switch: ["all", "json"] }, unpark: { value: [], switch: ["all", "json"] },
 	up: { value: ["timeout", "dir", "label", "reason"], switch: ["exact", "force"] }, serve: { value: [], switch: [] }, stop: { value: [], switch: [] }, status: { value: [], switch: [] },
 	restart: { value: ["reason", "by"], switch: ["downgrade", "force"] }, logs: { value: ["lines"], switch: ["follow"] }, prompt: { value: ["workspace", "state-dir"], switch: [] }, procs: { value: ["owner", "checkout"], switch: [] }, pane: { value: ["checkout"], switch: ["force"] }, ward: { value: ["item", "until"], switch: ["stop"] }, doctor: { value: ["session"], switch: ["json"] }, train: { value: [], switch: [] }, run: { value: ["by", "detach", "detach-reason", "acl-token"], switch: ["detached"] }, prune: { value: [], switch: ["dry-run"] },
 };
@@ -105,6 +88,7 @@ export function parseArgs(argv: string[]): Args {
 	if ((flags.dir === undefined) !== (flags.label === undefined)) throw new UsageError(`--dir and --label go together: the desk steps need both\n${USAGE}`);
 	if (flags.dir !== undefined && (!String(flags.dir).trim() || !String(flags.label).trim())) throw new UsageError("--dir and --label are not empty");
 	if (command === "procs" && (flags.sub === "reap" ? (flags.owner === undefined) === (flags.checkout === undefined) : flags.owner !== undefined || flags.checkout !== undefined)) throw new UsageError(`procs reap needs --owner or --checkout, one of them; list takes neither\n${USAGE}`);
+	if ((command === "park" || command === "unpark") && !flags.all) throw new UsageError(`usage: cli.mjs ${command} --all [--json]; for one main, use /boss ${command} in its pane`);
 	if (command === "doctor" && typeof flags.session !== "string") throw new UsageError(`doctor needs --session: a session id, its prefix, or a pane\n${USAGE}`);
 	if (flags.timeout !== undefined && !(Number(flags.timeout) > 0)) throw new UsageError("--timeout is a number of seconds");
 	if (flags.force === true && command !== "pane" && (typeof flags.reason !== "string" || !flags.reason.trim())) throw new UsageError("--force needs --reason: why the restart cannot wait for the train");
@@ -212,6 +196,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			case "prompt": return await promptCommand();
 			case "procs": return await runProcs(ctx, flags, { out: json, err });
 			case "pane": return await runPane(ctx, flags, { out, err, env, run: deps.herdrCli ?? herdrRun, ...(deps.pane ? { over: deps.pane } : {}) });
+			case "park": case "unpark": return await runParkAll(ctx, command, flags.json === true, { out, err });
 			case "ward": return runWard({ err });
 			case "doctor": return await runDoctor(flags, { env, run: deps.herdrCli ?? herdrRun }, { out, err });
 			case "train": return await runTrain(flags, { out, err, env, stateDir: slot.stateDir, ...(deps.out ? {} : { stream: process.stdout }), ...deps.train });

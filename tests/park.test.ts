@@ -13,7 +13,11 @@ import { REGISTER } from "../src/bridgewire.ts";
 import type { Dialogs } from "../src/bridge.ts";
 import { canonical } from "../src/history.ts";
 import type { Net, Ref } from "../src/net.ts";
-import { parkAll } from "../src/server/parkall.ts";
+import { parkAll, type MainPark } from "../src/server/parkall.ts";
+import { run } from "../src/server/cli.ts";
+import { writeRecord } from "../src/server/record.ts";
+import { endpointFor, listenControl, newSecret, type Request } from "../src/server/socket.ts";
+import { ServerWorld } from "./server-world.ts";
 
 // `/boss park` and `/boss unpark` (docs/how-it-works.md#park-and-unpark): a park writes its record before it cancels, through the host's cancel; the cancelled result says parked and
 // wakes nobody; an unpark asks the main's model to resume each child with its session file and its name and the fixed message, and an entry leaves the record once its resume starts.
@@ -209,6 +213,44 @@ test("/boss park all lists each main: what it did, an older one skipped, one tha
 		{ name: "main · slow", base: "Beta", key: "D", error: "no answer in time" },
 	]);
 	assert.equal(text, ["Park on every main:", "  main · api (in Alpha): parked 2 (w1, w2).", "  main · web (in Beta): parked 0; failed r (no owner).", "  main · old (in Beta): skipped, its pi-straw-boss is older than the park.", "  main · slow (in Beta): failed, no answer in time."].join("\n"));
+});
+
+test("the CLI asks the running server once, reports each main, and never starts a missing server", async (t) => {
+	const world = new ServerWorld();
+	t.after(() => world.close());
+	const cli = async (...args: string[]) => {
+		let stdout = "", stderr = "";
+		const code = await run(args, { env: world.env, ctx: world.ctx(), out: (s) => { stdout += s; }, err: (s) => { stderr += s; } });
+		return { code, stdout, stderr };
+	};
+	for (const op of ["park", "unpark"]) {
+		const usage = await cli(op);
+		assert.equal(usage.code, 2);
+		assert.match(usage.stderr, new RegExp(`cli.mjs ${op} --all`));
+	}
+	const down = await cli("park", "--all");
+	assert.equal(down.code, 1);
+	assert.match(down.stderr, /sb server.*not running/i);
+	assert.deepEqual(world.spawned, []);
+	const mains: MainPark[] = [{ name: "api", base: "Desk", key: "A", result: { count: 1, names: ["builder"], skipped: ["done"], failed: ["missing file"] } }, { name: "old", base: "Desk", key: "B", skipped: "older" }];
+	const seen: Request[] = [], secret = newSecret();
+	mkdirSync(world.slot.dir, { recursive: true });
+	const socket = endpointFor(world.slot), pid = 7;
+	let refused = false;
+	const control = await listenControl({ endpoint: socket, secret, hello: () => ({ pid, ready: true }), handle: (r) => (seen.push(r), refused ? { ok: false, error: "unknown command park-all" } : { ok: true, mains }) });
+	t.after(() => control.close());
+	world.live.add(pid);
+	writeRecord(world.slot, { pid, socket, secret, version: "0.139.3", herdr: world.slot.herdr, mode: "detached", desk: false, intercom: { transport: "default" }, log: "/l", intercomId: "sb-server-test" });
+	assert.deepEqual(await cli("park", "--all"), { code: 0, stdout: `${allText("park", mains)}\n`, stderr: "" });
+	mains.push({ name: "slow", base: "Desk", key: "C", error: "no answer in time" });
+	const partial = await cli("unpark", "--json", "--all");
+	assert.equal(partial.code, 1);
+	assert.deepEqual(JSON.parse(partial.stdout).mains, mains);
+	refused = true;
+	const rejection = await cli("park", "--all", "--json");
+	assert.equal(rejection.code, 1);
+	assert.match(JSON.parse(rejection.stderr).error, /unknown command park-all/);
+	assert.deepEqual(seen, [{ cmd: "park-all", op: "park" }, { cmd: "park-all", op: "unpark" }, { cmd: "park-all", op: "park" }]);
 });
 
 test("park all goes through the server's hub to every main's bridge: two mains park, an older main is skipped, a member is not asked", async () => {

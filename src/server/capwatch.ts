@@ -121,6 +121,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 	if (initialPressure === null) delete sent[RED_SEEN];
 	else if (initialPressure === "red" || prior?.pressure === "red") sent[RED_SEEN] ??= prior?.at ?? d.now();
 	const woken = new Set<string>(); // this look's successful main dispatch hints and grants: neither needs a second wake on a red drop
+	const holds = new Map<string, string>(); // why each main with open todos is not stale, last logged (field 2026-12-05: a silent box main had to be explained from its log)
 	const queue = createQueueWatch(queueDir(d.dir)); // the red gate's launch queue (capqueue.ts): its grants and drops each look
 	/** Since when each box this device holds has had room (`held-room`), by `<team>:<device>`; when each teammate device was last among the allies, and when this watch started (R-F001). */
 	const roomSince = new Map<string, number>(), seenAt = new Map<string, number>(), started = d.now();
@@ -162,6 +163,9 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			Object.assign(dev, { ...(levelSince !== undefined ? { levelSince } : {}), ...(memPct !== undefined ? { memPct } : {}), ...(swapGrowPct !== undefined ? { swapGrowPct } : {}), ...(q.tickets.length ? { queued: sum.tiers } : {}) });
 			for (const r of dev.mains) if (sum.names.has(r.session)) r.queued = sum.names.get(r.session)!;
 			writeDevice(d.dir, (prior = dev));
+			// Observability only: on an unattended device, each main with open todos that is not stale has its reason logged once, and again only when it changes; the rule itself is staleFacts'.
+			if (dev.unattended) for (const r of dev.mains) ((why) => why !== holds.get(r.session) && (why ? (holds.set(r.session, why), d.log("capacity-not-stale", { main: r.name, session: r.session, why, open: r.open })) : holds.delete(r.session)))(r.open > 0 && !r.stale ? r.hold : undefined);
+			for (const k of holds.keys()) if (!dev.mains.some((r) => r.session === k)) holds.delete(k);
 			for (const n of q.notices) { const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (ok && n.kind === "grant") woken.add(n.session); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
 			await d.pool?.(facts, caps, dev).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			// A main whose Herdr pane is working is not asked (boss 2026-11-26): its own copy of `under` is not sent, and `under-30m` tells its tower and the standing main to ask it nothing.

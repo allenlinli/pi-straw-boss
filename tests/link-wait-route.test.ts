@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { capDir, type MainFacts, writeCap } from "../src/capacity.ts";
 import { decodePlaintext, encodePlaintext, type MainStatus, type WaitWire } from "../src/link/kinds.ts";
 import type { InboxItem } from "../src/link/store.ts";
 import { callTowerTool } from "../src/link/waitcall.ts";
+import { createCapWatch } from "../src/server/capwatch.ts";
 import { createLinkWaits, readWaits, type WaitsDeps } from "../src/server/linkwaits.ts";
 import { startLinkWaits } from "../src/server/linkwaitsops.ts";
 import { loadMemory } from "../src/server/towermemory.ts";
@@ -224,4 +226,31 @@ test("re-route: a wake that fails keeps the wait on its card, with no second car
 	await box.router.tick();
 	assert.deepEqual(ledger().map((e) => [e.state, e.card, e.folded]), [["told", undefined, undefined], ["told", undefined, undefined], ["told", undefined, undefined], ["told", undefined, undefined]]);
 	assert.deepEqual(cards().map((c) => c.state), ["resolved", "resolved", "resolved"]);
+});
+
+// --- the box's capacity watch --------------------------------------------------------------------------------------------------------------------------------------
+
+test("not stale: the capacity watch of an unattended device logs why a main with open todos is not stale, once per main per change of reason; the rules stay as they were", async () => {
+	const dir = capDir(join(root, "board")), logs: { event: string; facts: Record<string, unknown> }[] = [];
+	let now = Date.parse("2026-12-05T14:00:00Z");
+	const box: MainFacts = { session: "s-box", name: "ticket coordinator", workspace: "w1", role: "main", state: "idle", workers: [], fileMtime: now - 3 * 3600_000, entryUpdated: now - 3 * 3600_000, background: true };
+	writeCap(dir, { v: 1, session: "s-box", updated: now, doing: [], ready: [], open: 2 });
+	const told: string[] = [];
+	const watch = createCapWatch({ dir, now: () => now, log: (event, facts) => void logs.push({ event, facts }), budget: () => undefined, load: () => ({ load1: 0.2, cores: 8 }), unattended: () => true, mains: async () => [box], allies: () => [], tell: async (e) => (told.push(e.kind), true) });
+	const why = () => logs.filter((l) => l.event === "capacity-not-stale").map((l) => [l.facts.main, l.facts.why, l.facts.open]);
+	await watch.tick();
+	now += 60_000;
+	await watch.tick();
+	assert.deepEqual(why(), [["ticket coordinator", "background", 2]], "once while the reason holds");
+	box.background = false;
+	box.paneStatus = "working";
+	now += 60_000;
+	await watch.tick();
+	assert.deepEqual(why().at(-1), ["ticket coordinator", "working", 2]);
+	assert.deepEqual(told, [], "still not stale");
+	delete box.paneStatus;
+	now += 60_000;
+	await watch.tick();
+	assert.ok(told.includes("stale"), "no suppressor: stale as before");
+	assert.equal(why().length, 2, "stale is no reason to log");
 });

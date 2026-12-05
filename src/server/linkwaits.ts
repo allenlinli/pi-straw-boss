@@ -571,7 +571,8 @@ export function createLinkWaits(d: WaitsDeps) {
 					if (w.state === "open" && w.card) {
 						// A card nobody may see (an unattended box's list, field 2026-12-05): a main that can take the wait now gets it, and the card closes.
 						if (mains === null) mains = await mainsOf(ws).catch(() => undefined);
-						if (mains && (ownerOf(w.owner, mains) || mains.some((m) => m.standing))) await route(ws, w.n, true, mains);
+						// A card the boss pressed already is his answer on its way: left to it.
+						if (mains && (ownerOf(w.owner, mains) || mains.some((m) => m.standing)) && !readMemory(d.slot, ws, now).memory.entries.find((e) => e.id === w.card)?.press) await route(ws, w.n, true, mains);
 						if (readWaits(d.slot, ws).entries.find((e) => e.n === w.n)?.state !== "open") continue;
 					}
 					if (w.state === "open" && !w.card) await route(ws, w.n);

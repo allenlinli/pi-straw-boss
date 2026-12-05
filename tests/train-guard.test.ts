@@ -1103,6 +1103,8 @@ test("at the integrator, a car whose evidence asks for acceptance, names another
 	const put = (value: unknown) => writeFileSync(file, JSON.stringify(value));
 	put(evidence({}, { evidence: log }));
 	assert.equal((await r.create(trainTodo({}, { accept: file }))).ok, true);
+	put(evidence({}, { evidence: log, what: "x".repeat(355) }));
+	await refused(r.create(trainTodo({}, { accept: file })), "sb: evidence entry 1: what is over 300 characters (355)");
 	put(evidence({}, { evidence: log, result: "pending" }));
 	assert.ok(asRefusal(await r.create(trainTodo({}, { accept: file }))).startsWith(word("T-15", "e2e", "evidence entry 1: result pending")));
 	put(evidence({ car: { app: "web", tickets: ["T-15"], branch: "fix/t-15", head: SHA_B } }, { evidence: log, on: { head: SHA_B } }));

@@ -241,8 +241,12 @@ function entryRefusals(entry: unknown, n: number, car: string, ref: string | und
 		else out.push(`${at} ${key} is not a field`);
 	}
 	if (!KINDS.includes(entry.kind as string)) out.push(`${at} kind must be e2e, uat or other`);
-	else if (entry.kind === "other" && !text(entry.label, 64)) out.push(`${at} kind other needs a label`);
-	if (!text(entry.what, 300)) out.push(`${at} what is empty`);
+	for (const [field, max] of [["label", 64], ["what", 300]] as const) {
+		if (field === "label" && entry.kind !== "other") continue;
+		const value = entry[field];
+		if (typeof value !== "string" || !value.trim()) out.push(`${at} ${field} is empty`);
+		else if (value.length > max) out.push(`${at} ${field} is over ${max} characters (${value.length})`);
+	}
 	const result = entry.result;
 	if (!present(result) || (typeof result === "string" && PENDING.test(result.trim()))) out.push(acceptanceWord({ car, what: kind, where: `evidence entry ${n}: result ${present(result) ? String(result) : "missing"}` }));
 	else if (result !== "passed" && result !== "accepted") out.push(`${at} result must be passed or accepted (got ${JSON.stringify(result)})`);

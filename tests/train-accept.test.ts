@@ -56,6 +56,15 @@ test("a complete evidence file passes: every required kind, passed, a path that 
 	assert.deepEqual(run(evidence({}, { kind: "other", label: "load" }), ["load"]), [], "`other` with a label satisfies a required kind of that name");
 });
 
+test("evidence distinguishes empty text from an exceeded length and accepts each exact limit", () => {
+	for (const [field, max] of [["what", 300], ["label", 64]] as const) {
+		const check = (value: unknown) => run(evidence({}, { kind: "other", label: "load", [field]: value }), []);
+		assert.deepEqual(check("x".repeat(max)), []);
+		for (const value of [" ", undefined, 7]) assert.deepEqual(check(value), [`sb: evidence entry 1: ${field} is empty`]);
+		assert.deepEqual(check("x".repeat(max + 1)), [`sb: evidence entry 1: ${field} is over ${max} characters (${max + 1})`]);
+	}
+});
+
 test("a commit id in the review or evidence does not ask the train for e2e", () => {
 	const review = "RESEND after train 1202y drop (89e5e2e22a)";
 	assert.deepEqual(checkSlip(slip({ review }), { appAccept: [] }), []);
@@ -79,7 +88,7 @@ test("a required kind with no entry is refused, and every missing kind is named"
 
 test("an entry's kind is e2e, uat or other with a label; its nod, evidence, time and result are checked one by one", () => {
 	assert.match(run(evidence({}, { kind: "smoke" })).join("\n"), /entry 1: kind must be e2e, uat or other/);
-	assert.match(run(evidence({}, { kind: "other" }), []).join("\n"), /entry 1: kind other needs a label/);
+	assert.match(run(evidence({}, { kind: "other" }), []).join("\n"), /entry 1: label is empty/);
 	assert.match(run(evidence({}, { nod: "" })).join("\n"), /entry 1: nod is empty/);
 	assert.match(run(evidence({}, { nod: "   " })).join("\n"), /entry 1: nod is empty/);
 	assert.match(run(evidence({}, { nod: undefined })).join("\n"), /entry 1: nod is empty/);

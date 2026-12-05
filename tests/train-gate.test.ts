@@ -909,6 +909,23 @@ test("train check --accept validates acceptance evidence, with --app-accept and 
 	assert.match(out.join(""), /does not exist/);
 });
 
+test("the receipt check cannot substitute a good file for the slip's overlong evidence", async () => {
+	const w = world(), go = checkIo(w), named = join(w.base, "accept.json"), good = join(w.base, "good.json"), s = join(w.base, "slip.txt");
+	writeFileSync(s, slip({ accept: "accept.json" }));
+	writeFileSync(named, JSON.stringify(evidence({}, { what: "x".repeat(355) })));
+	writeFileSync(good, JSON.stringify(evidence()));
+	const wrong = await go("--accept", good, "--slip", s);
+	assert.equal(wrong.code, 2);
+	assert.match(wrong.result!.refusals.join(" "), /--accept .* differs from slip accept: accept\.json/);
+	const actual = await go("--accept", named, "--slip", s);
+	assert.equal(actual.code, 2);
+	assert.deepEqual(actual.result!.refusals, ["sb: evidence entry 1: what is over 300 characters (355)"]);
+	writeFileSync(named, JSON.stringify(evidence()));
+	assert.equal((await go("--accept", named, "--slip", s)).code, 0);
+	writeFileSync(s, slip({ accept: "none" }));
+	assert.equal((await go("--accept", good, "--slip", s)).code, 2, "a file cannot stand for none");
+});
+
 test("TP-F003: train check --accept none means no evidence: the slip is checked against the app's integration.accept, with or without --slip", async () => {
 	const w = world();
 	const go = checkIo(w);

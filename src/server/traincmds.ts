@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { availableParallelism, devNull, loadavg, userInfo } from "node:os";
+import { availableParallelism, devNull, homedir, loadavg, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
 import { checkAcceptRef, checkCar, checkEvidence, missingSlipFields, parseAppAccept, parseSlip } from "../train/accept.ts";
+import { evidencePath } from "../train/evidencepath.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "../train/needscheck.ts";
 import { appsFile, carRepos, enclosingAppsDir, projectAppsDir, readAppIntegration, repoRoot } from "../train/appsconfig.ts";
 import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readTrainboards, type Writer, writeBoard } from "../train/board.ts";
@@ -73,9 +74,10 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 	if ((flags.step === undefined) === (flags.accept === undefined)) return usage(io, "train check needs --step <spec.json> or --accept <file> (with --app, --slip, and --app-accept, which only adds to the app's integration.accept in apps.json), one of them");
 	if (flags.step !== undefined && (flags["app-accept"] !== undefined || flags.slip !== undefined || flags.app !== undefined)) return usage(io, "--app, --app-accept and --slip go with --accept");
 	if (flags.accept === undefined && flags.slip !== undefined) return usage(io, "--slip goes with --accept");
+	const evidenceFile = (path: string) => evidencePath(path, cwd, homedir());
 	const read = (flag: string) => {
 		try {
-			return { text: readInput(resolve(cwd, String(flags[flag]))) };
+			return { text: readInput(flag === "accept" ? evidenceFile(String(flags[flag])) : resolve(cwd, String(flags[flag]))) };
 		} catch (error) {
 			return { refusal: `sb: cannot read --${flag} ${String(flags[flag])}: ${(error as Error).message}` };
 		}
@@ -106,6 +108,7 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 		if (!setting.ok) refusals.push(setting.refusal);
 		const fields = slip?.text !== undefined ? parseSlip(slip.text).fields : undefined;
 		if (fields) refusals.push(...missingSlipFields(fields));
+		if (!none && fields?.accept && (fields.accept.toLowerCase() === "none" || evidenceFile(String(flags.accept)) !== evidenceFile(fields.accept))) refusals.push(`sb: --accept ${flags.accept} differs from slip accept: ${fields.accept}`);
 		// What the app requires is the file's (TB-F001): the project's apps.json, for the app `--app` names, else the slip's `car:` (or `app:`), else the evidence's `car.app`. `--app-accept` can only add to it. The file is this folder's, else
 		// that of the repository's main checkout (a coordinator's linked worktree may have none, and the tower reads the project's). When neither has one, a named app could not be checked, and the check says so instead of ok (0.77.3);
 		// with no app named, the flag alone is checked.
@@ -128,7 +131,7 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 			}
 		}
 		if (!accept.refusal && !slip?.refusal && setting.ok && !refusals.length) {
-			const exists = io.exists ?? ((path: string) => existsSync(resolve(cwd, path)));
+			const exists = io.exists ?? ((path: string) => existsSync(evidenceFile(path)));
 			const isAncestor = io.isAncestor ?? ((older: string, newer: string) => repos.some((at) => {
 				try {
 					// Replace refs off and no graft file, as the guard asks (RD0801-F002, R0802-F003).

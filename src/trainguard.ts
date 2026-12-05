@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { availableParallelism, devNull, homedir, loadavg } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { evidencePath } from "./train/evidencepath.ts";
 import { execFileSyncExe } from "./exe.mjs";
 import { startMs, writerAlive } from "./server/traingate.ts";
 import { serverCli } from "./server/version.ts";
@@ -257,7 +257,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	const toldBoard = new Set<string>();
 	const created = new Date(env.now()).toISOString();
 
-	const expand = (path: string, ctx: Ctx) => (path === "~" ? env.home : path.startsWith("~/") ? join(env.home, path.slice(2)) : isAbsolute(path) ? path : resolve(ctx.cwd ?? process.cwd(), path));
+	const expand = (path: string, ctx: Ctx) => evidencePath(path, ctx.cwd ?? process.cwd(), env.home);
 	const readText = (ctx: Ctx) => (path: string): string | undefined => {
 		try {
 			const file = expand(path, ctx), stat = lstatSync(file);

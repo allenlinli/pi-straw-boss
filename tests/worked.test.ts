@@ -25,6 +25,13 @@ test("workedOf: the notice and a text-only answer are no move; a tool call in it
 	assert.equal(workedOf(["{ broken", ...lines(said(0))], SERVER), T);
 });
 
+test("workedOf: a recovery wake and text-only reply do not reset the stale clock; work it starts still counts", () => {
+	const recovered = notice(60, SERVER, "capacity recovered · device pressure is no longer red (now amber)"), prompt = user(61, "New intercom message above.");
+	assert.equal(workedOf(lines(said(0), recovered, prompt, said(70)), SERVER), T);
+	assert.equal(workedOf(lines(said(0), recovered, prompt, tool(80)), SERVER), T + 80_000);
+	assert.equal(workedOf(lines(said(0), notice(60, "teammate", "capacity recovered · dispatch"), said(70)), SERVER), T + 70_000);
+});
+
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 

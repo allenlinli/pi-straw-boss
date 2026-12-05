@@ -66,7 +66,7 @@ test("the clock: auto mode stops it and it starts again when the boss is back; t
 });
 
 /** A session whose clock and look the test drives. */
-function rig(options: { id: string; pane: string; tab: string; env?: Record<string, string>; watches?: () => string[] }) {
+function rig(options: { id: string; pane: string; tab: string; env?: Record<string, string>; entries?: { customType: string; data: unknown }[]; watches?: () => string[] }) {
 	let off = 0;
 	const looks: (() => Promise<void>)[] = [];
 	const { watches, ...agent } = options;
@@ -84,7 +84,8 @@ function rig(options: { id: string; pane: string; tab: string; env?: Record<stri
 async function mainRig() {
 	const r = rig({ id: "main-1", pane: "wA:p1", tab: "wA:t1" });
 	await r.a.start();
-	await r.a.promote();
+	await r.a.call("boss_promote"); // pi's run of the call: its tool_result marks the session engaged (src/engaged.ts)
+	await settle();
 	return r;
 }
 const turn = async (a: Agent) => (await a.fire("agent_start"), await a.fire("agent_settled"));
@@ -108,6 +109,48 @@ test("a coordinator main idle 30 minutes gets one nudge; its own turn does not c
 	r.advance(IDLE_MS);
 	await r.look();
 	assert.equal(r.nudges().length, 2);
+});
+
+// The sb-engaged gate (src/engaged.ts; boss 2026-12-05): a plain chat session the guard crowned its tab's main gets no nudge until it enters sb's workflow, and the mark outlives a reload.
+async function crownedRig(entries?: { customType: string; data: unknown }[]) {
+	const r = rig({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ...(entries ? { entries } : {}) });
+	await r.a.start();
+	await r.a.promote(); // the tool alone, with no tool_result: the role the guard gives a tab's first pi when a tower is live (guard.ts), and no sb call
+	return r;
+}
+const result = (a: Agent, toolName: string, input: Record<string, unknown>, isError = false) => a.fire("tool_result", { toolName, toolCallId: "c1", input, content: [], isError });
+
+test("a guard-crowned main that did no sb work gets no nudge; an engaging call marks it, and a reload keeps the mark", async () => {
+	const r = await crownedRig();
+	r.advance(2 * IDLE_MS);
+	await r.look();
+	assert.equal(r.nudges().length, 0, "plain chat");
+	await result(r.a, "pool", { action: "list" });
+	await result(r.a, "todo", { action: "list" });
+	await result(r.a, "call_tower", { why: "milestone" }, true);
+	await r.look();
+	assert.equal(r.nudges().length, 0, "a pool list, a todo list, and a call that failed are no sb work");
+	await result(r.a, "pool", { action: "claim" });
+	const marks = r.a.entries.filter((e) => (e.data as { engaged?: number }).engaged);
+	assert.equal(marks.length, 1, "the mark is written once");
+	await result(r.a, "subagent", { name: "x", task: "y" });
+	assert.equal(r.a.entries.filter((e) => (e.data as { engaged?: number }).engaged).length, 1);
+	await r.look();
+	assert.equal(r.nudges().length, 1, "engaged now");
+	await world.stopAll();
+	world = new World();
+	const again = await crownedRig(marks);
+	again.advance(2 * IDLE_MS);
+	await again.look();
+	assert.equal(again.nudges().length, 1, "the entry keeps it");
+});
+
+test("a todo create engages it", async () => {
+	const r = await crownedRig();
+	await result(r.a, "todo", { action: "create", subject: "x" });
+	r.advance(2 * IDLE_MS);
+	await r.look();
+	assert.equal(r.nudges().length, 1);
 });
 
 test("the idle nudge fires once under auto mode", async () => {

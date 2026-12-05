@@ -296,3 +296,26 @@ test("after an aborted settle in the TUI, a session teardown or a new run keeps 
 		assert.equal(keptEnds().size, 1, `${move ?? mode}: still kept`);
 	}
 });
+
+// (d) R-F003: the store is bounded when every settle is aborted: 24 h and 50 messages, the oldest going first, with one log line each time.
+test("a kept message older than 24 h is dropped rather than sent, and the 51st kept message drops the oldest, each logged once", async (t) => {
+	t.after(() => keptEnds().clear());
+	const warn = t.mock.method(console, "warn", () => {});
+	keptEnds().clear();
+	let now = 1_000_000;
+	const f = fakePi(), d = resultDelivery(f.pi, { later: () => {}, now: () => now }), a = f.ctxOf("a");
+	await f.emit("session_start", { type: "session_start", reason: "startup" }, a);
+	for (let i = 1; i <= 51; i++) (now++, d.send(orphan(`o${i}`), { triggerTurn: true, deliverAs: "steer" }));
+	assert.equal(keptEnds().size, 50);
+	assert.ok(![...keptEnds().keys()].some((k) => k.includes('"o1"')), "the oldest went");
+	assert.equal(warn.mock.callCount(), 1);
+	assert.match(String(warn.mock.calls[0]!.arguments[0]), /dropped 1 kept .*50/);
+	f.sent.length = 0;
+	now += 24 * 3_600_000 - 24; // o27..o51 are under a day old, o2..o26 over it
+	f.setIdle(true);
+	await f.emit("agent_settled", { type: "agent_settled", aborted: false }, a);
+	assert.deepEqual(f.sent.map((s) => (s.message.details as { id: string }).id), Array.from({ length: 25 }, (_, i) => `o${i + 27}`), "only the ones under a day old go");
+	assert.equal(warn.mock.callCount(), 2, "one more line for the 25 too old");
+	assert.match(String(warn.mock.calls[1]!.arguments[0]), /dropped 25 kept .*24 h/);
+	assert.equal(keptEnds().size, 0);
+});

@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import type { TrainRecord } from "../src/server/carbook.ts";
+import { type BoardStep, writeBoard, writeEnd } from "../src/train/board.ts";
+import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
+import { carWorld, type CarWorld, COORD, INTEG, repo, startOf, TRAIN } from "./train-car-rig.ts";
+import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
+import { cleanup, forwardEntry, slipBlock } from "./train-guard-rig.ts";
+
+// A car that joins a train already open (boss 2026-12-05, 「允許在合併前加入」). On 2026-12-05 an integrator received a car for train 2026-12-04-zj after that train had opened: the receipt was taken silently, the server's record of the
+// train kept only the heads of its manifest, and the train's train_car, its set and the integrator's land with carrier all refused the car, which really merged. Now the integrator's own receipt that names a train it opened, of the
+// car's app, which has not run its round-1 assemble, adds the car's head to that train; a train past that point refuses the receipt, and a train never adds a car itself.
+
+const worlds: CarWorld[] = [];
+afterEach(() => (worlds.splice(0).forEach((w) => w.done()), cleanup()));
+
+const JOINED = { tickets: "T-16", branch: "fix/t-16", head: SHA_B };
+const refused = (promise: Promise<unknown>, pattern: RegExp | string) => assert.rejects(promise, typeof pattern === "string" ? (e: Error) => (assert.ok(e.message.includes(pattern), `${e.message}\n(wanted ${pattern})`), true) : pattern);
+const integratorDeps = (w: CarWorld): CarToolDeps => ({ role: () => "main", train: () => undefined, manifest: () => undefined, client: w.integ, home: w.root });
+/** The train's tool on a manifest whose text names none of the joined car: it finds that car among the cars the server holds for it. */
+const trainDeps = (w: CarWorld): CarToolDeps => ({ role: () => "train", train: () => ({ project: "acme", code: CODE }), manifest: () => ({ app: "web", cars: [], leftOut: [] }), client: w.train, home: w.root });
+const ctx = (...entries: unknown[]): CarCtx => ({ cwd: "/", sessionManager: { getBranch: () => entries } });
+const joinedCtx = (head = SHA_B) => ctx(forwardEntry(COORD, slipBlock({ ...JOINED, head })));
+const receive = (w: CarWorld, train = CODE, head = SHA_B) => trainCar(integratorDeps(w), { car: "T-16", state: "received", train, departs: "next train", project: "acme" } satisfies CarParams, joinedCtx(head));
+
+/** Train CODE opened on a manifest of car T-15 (SHA_A) for app web, as trainnote.ts notes it; then T-16 forwarded to the integrator after the open. */
+async function world(over: Partial<TrainRecord> = {}, head = SHA_B) {
+	const w = carWorld();
+	worlds.push(w);
+	const { pushed } = repo(w);
+	const url = await w.book.remoteOf(w.checkout);
+	w.book.noteTrain({ project: "acme", code: CODE, session: TRAIN, pane: "wA:p2", integrator: INTEG, app: "web", base: "develop", heads: [SHA_A], ...(url ? { url } : {}), ...over });
+	w.book.noteForward({ fwd: "f".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ ...JOINED, head }) });
+	return { w, pushed };
+}
+const board = (w: CarWorld, steps: BoardStep[], over: { round?: number } = {}) => writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: TRAIN, pid: 4242, started: "2026-11-07T06:00:00.000Z" }, updated: "2026-11-07T07:00:00.000Z", round: over.round ?? 1, cars: [], steps });
+const trainSecret = async (w: CarWorld) => String((await w.call({ cmd: "cars-register", session: TRAIN, pid: 222, pane: "wA:p2", started: startOf(222) }))?.secret);
+const step = (id: number, kind: BoardStep["kind"], status: BoardStep["status"]): BoardStep => ({ id, kind, name: kind, status, round: 1 });
+
+test("a car received for an open train that has not assembled joins it: the train reads it, sets it, and lands it", async () => {
+	const { w, pushed } = await world();
+	// The train holds before its first assemble (a release cut, say): it is open and held, and takes the car.
+	board(w, [step(1, "hold", "in_progress"), step(2, "assemble", "pending")]);
+	const out = await receive(w);
+	assert.match(out.text, /^Car T-16 is received\./);
+	assert.deepEqual(w.book.trainOf("acme", CODE)?.heads, [SHA_A, SHA_B]);
+	assert.ok(w.logs.some((l) => l.startsWith("train-car-joined ") && l.includes(CODE) && l.includes(SHA_B)), w.logs.join("\n"));
+	// cars-read of the train lists it, and the train's own train_car finds it there although its manifest names it nowhere.
+	assert.ok((await w.train.read("acme")).some((v) => v.file.car.head === SHA_B));
+	const landed = await trainCar(trainDeps(w), { car: "T-16", state: "landed", version: "4.2.0", commit: pushed }, ctx());
+	assert.match(landed.text, /^Car T-16 is landed\./);
+	assert.deepEqual(w.book.read("acme").find((v) => v.file.car.head === SHA_B)?.file.states.map((s) => s.state), ["received", "landed"]);
+});
+
+test("once the train is gone, the integrator lands a joined car with carrier naming that train", async () => {
+	const { w, pushed } = await world();
+	await receive(w);
+	w.gone(TRAIN);
+	const out = await trainCar(integratorDeps(w), { car: "T-16", state: "landed", carrier: CODE, version: "4.2.0", commit: pushed, project: "acme" }, joinedCtx());
+	assert.match(out.text, /^Car T-16 is landed\./);
+});
+
+test("a receipt for a train that ran its round-1 assemble, ended or set a car is refused, and nothing joins", async () => {
+	const word = `sb: train ${CODE} already assembled; receive this car for the next train`;
+	for (const [what, setup] of [
+		["an assemble in progress", (w: CarWorld) => void board(w, [step(1, "assemble", "in_progress")])],
+		["a completed assemble and a review", (w: CarWorld) => void board(w, [step(1, "assemble", "completed"), step(2, "review", "pending")])],
+		["round 2", (w: CarWorld) => void board(w, [step(1, "assemble", "pending")], { round: 2 })],
+		["an end", (w: CarWorld) => void (board(w, []), writeEnd(w.stateDir, "acme", CODE, { v: 1, outcome: "none", reason: "stopped", evidence: "/r/end.log", by: TRAIN, at: "2026-11-07T07:30:00.000Z" }))],
+	] as const) {
+		const { w } = await world();
+		setup(w);
+		await refused(receive(w), word);
+		assert.deepEqual([w.book.trainOf("acme", CODE)?.heads, w.book.read("acme").length], [[SHA_A], 0], what);
+	}
+	// A car of the manifest the train already set says the train is past its first assemble, whatever its board says (or that it wrote none).
+	const { w } = await world();
+	w.book.noteForward({ fwd: "a".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ head: SHA_A }) });
+	await trainCar(integratorDeps(w), { car: "T-15", state: "received", train: CODE, departs: "next", project: "acme" }, ctx(forwardEntry(COORD, slipBlock({ head: SHA_A }))));
+	const secret = await trainSecret(w);
+	assert.equal((await w.call({ cmd: "cars-set", secret, state: "returned", car: { project: "acme", app: "web", head: SHA_A }, fields: { reason: "left out at assemble" } }))?.ok, true);
+	await refused(receive(w), word);
+	assert.deepEqual(w.book.trainOf("acme", CODE)?.heads, [SHA_A]);
+});
+
+test("a car that fails the checks of the open is refused and joins nothing: no remote read at the open, a head on the base already, another app", async () => {
+	const none = await world({ url: undefined });
+	await refused(receive(none.w), `sb: car T-16 cannot join train ${CODE}: its open read no remote of the project, so the car's landing could not be checked; receive it for the next train`);
+	assert.deepEqual(none.w.book.trainOf("acme", CODE)?.heads, [SHA_A]);
+	const on = await world({}, undefined);
+	on.w.book.noteForward({ fwd: "b".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ ...JOINED, head: on.pushed }) });
+	await refused(receive(on.w, CODE, on.pushed), /is on develop of the project's remote already/);
+	assert.deepEqual(on.w.book.trainOf("acme", CODE)?.heads, [SHA_A]);
+	const api = await world({ app: "api" });
+	await refused(receive(api.w), `sb: train ${CODE} carries app api, not web: receive car T-16 for a train of app web`);
+	assert.deepEqual(api.w.book.trainOf("acme", CODE)?.heads, [SHA_A]);
+});
+
+test("a train never adds a car to itself, and a receipt that names no train the server holds joins nothing, as before", async () => {
+	const { w } = await world();
+	const secret = await trainSecret(w);
+	const set = (state: string, fields: Record<string, unknown>) => w.call({ cmd: "cars-set", secret, state, car: { project: "acme", app: "web", head: SHA_B }, fields });
+	assert.equal((await set("received", { train: CODE, departs: "next" }))?.error, "sb: only the integrator sets received");
+	assert.match(String((await set("returned", { reason: "x" }))?.error), new RegExp(`sb: car with head ${SHA_B.slice(0, 12)} is not in the manifest of train ${CODE}`));
+	assert.deepEqual(w.book.trainOf("acme", CODE)?.heads, [SHA_A]);
+	// No train of that code: the car is received for it as before, and no train changes.
+	await receive(w, "2026-11-06-z");
+	assert.deepEqual([w.book.trainOf("acme", CODE)?.heads, w.book.read("acme")[0]?.file.states[0]?.train], [[SHA_A], "2026-11-06-z"]);
+});

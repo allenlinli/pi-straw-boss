@@ -86,8 +86,9 @@ test("CR-F001: the car's identity is the forwarded slip's, not the caller's: tic
 test("CR-F001: a shell that registers as the train before its pi does sets nothing the guard relies on: a car outside the manifest, a commit off the base, a drop or a return of another train's car", async () => {
 	const w = world();
 	const { local } = repo(w);
-	await w.opened("develop", [SHA_B]); // the manifest the server read at the open lists another car, not SHA_A
+	// Received before the open (a receipt after it would join the car to the train, carbook.test.ts), and the manifest the server read at the open lists another car, not SHA_A.
 	await receive(w);
+	await w.opened("develop", [SHA_B]);
 	assert.deepEqual(states(w), ["T-15:received"]);
 	const shell = (await register(w, TRAIN, 222, "wA:p2", startOf(222)))?.secret;
 	assert.ok(shell, "the window exists: nothing but the checks below stands between the shell and the book");

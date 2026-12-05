@@ -175,11 +175,12 @@ test("a car not in the train's manifest, one the integrator never received, and 
 	const w2 = world();
 	await w2.opened();
 	await refused(trainCar(trainDeps(w2, r), { car: "T-15", state: "landed", version: "1", commit: pushed }, ctx), "is not in the book of project acme: only a car the integrator received can be set");
-	// The integrator received it, but the manifest the server read at the open does not list its head: the received entry's `train` is a claim and gives no right.
+	// The integrator received it before the open, and the manifest the server read at the open does not list its head: the received entry's `train` is a claim and gives no right. (A receipt after the open joins the car to the
+	// train while it has not assembled, carbook.test.ts: then the integrator's receipt, not the claim, is what the server read.)
 	const w3 = world();
-	await w3.opened("develop", [SHA_B]);
 	w3.forwarded();
 	await trainCar(integratorDeps(w3), received, integratorCtx(forwardEntry(COORD)));
+	await w3.opened("develop", [SHA_B]);
 	await refused(trainCar(trainDeps(w3, r), { car: "T-15", state: "landed", version: "1", commit: pushed }, ctx), `is not in the manifest of train ${CODE}`);
 	// And the other way: the manifest alone is not enough either (RR-F003): the receipt names the train that was to carry the car.
 	const w4 = world();

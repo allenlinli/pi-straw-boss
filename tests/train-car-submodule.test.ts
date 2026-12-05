@@ -52,7 +52,7 @@ function world() {
 		w.book.noteForward({ fwd: "e".repeat(16), from: COORD, to: [INTEG], text });
 		return integratorCtx(forwardEntry(COORD, text));
 	};
-	const receive = (ticket: string, sha: string, car = "web") => trainCar(integratorDeps(w), { ...received, car: ticket }, forward(ticket, sha, car));
+	const receive = (ticket: string, sha: string, car = "web", train = CODE) => trainCar(integratorDeps(w), { ...received, car: ticket, train }, forward(ticket, sha, car));
 	return { w, project, web, webRemote, webWork, onBase, head, stray, calls, asked, receive, real };
 }
 type World = ReturnType<typeof world>;
@@ -312,7 +312,8 @@ for (const [by, strip] of [["the index (mode 160000)", (x: World) => rmSync(join
 		const reply = await landed(x.project.pushed);
 		assert.equal(reply?.ok, false);
 		assert.match(String(reply?.error), /^sb: the remote of app web of project acme was not read when train \S+ opened \(.*\), so T-15's commit cannot be checked$/);
-		assert.match((await x.receive("T-50", x.stray, "pkg")).text, /Received unchecked: the remote of app pkg's own repository/);
+		// Received for a train of its own app: train CODE carries app web, so a receipt for it refuses another app's car (carjoin.ts).
+		assert.match((await x.receive("T-50", x.stray, "pkg", "2026-11-06-p")).text, /Received unchecked: the remote of app pkg's own repository/);
 		assert.deepEqual([x.asked("ls-remote"), x.asked("fetch")], [[], []]);
 		// Apps of the project's own repository beside it are checked against the project's remote, as before.
 		await assert.rejects(x.receive("T-51", x.project.pushed, "api"), (e: Error) => e.message === landedWord("T-51", x.project.pushed, "is on develop of the project's remote already"));

@@ -331,12 +331,30 @@ export function readLedger(slot: Slot, workspace: string, now: number, file: str
 	const found = readJson<{ entries?: LedgerRow[] }>(join(towerDir(slot, workspace), file));
 	return (Array.isArray(found?.entries) ? found.entries : []).filter((e) => typeof e?.key === "string" && typeof e.at === "number" && live(slot, e, now));
 }
-/** The newest open of a train in any tower's opener ledger, as `readLedger` keeps rows, with what it went on (`kept`, opener.ts): a `landed` of a train `train end` ended is checked against it (carlanding.ts `landedNow`, trainrestart-F002). */
-export function trainOpenOf(slot: Slot, project: string, code: string, now: number): LedgerRow["opened"] {
+/** The opens of a train in every tower's opener ledger, as `readLedger` keeps rows, each with its ledger file and what that file holds. */
+function trainOpens(slot: Slot, project: string, code: string, now: number): { file: string; found: { entries: LedgerRow[] }; e: LedgerRow }[] {
 	let names: string[] = [];
 	try { names = readdirSync(towersDir(slot)); } catch { /* none */ }
-	const rows = names.flatMap((name) => ((found) => (Array.isArray(found?.entries) ? found.entries : []))(readJson<{ entries?: LedgerRow[] }>(join(towersDir(slot), name, OPENED))));
-	return rows.filter((e) => typeof e?.at === "number" && live(slot, e, now) && e.outcome === "opened" && e.opened?.train?.project === project && e.opened.train.code === code).sort((a, b) => a.at - b.at).at(-1)?.opened;
+	const rows = names.flatMap((name) => {
+		const file = join(towersDir(slot), name, OPENED), found = readJson<{ entries?: LedgerRow[] }>(file);
+		return found && Array.isArray(found.entries) ? found.entries.map((e) => ({ file, found: found as { entries: LedgerRow[] }, e })) : [];
+	});
+	return rows.filter(({ e }) => typeof e?.at === "number" && live(slot, e, now) && e.outcome === "opened" && e.opened?.train?.project === project && e.opened.train.code === code).sort((a, b) => a.e.at - b.e.at);
+}
+/** The newest open of a train in any tower's opener ledger, with what it went on (`kept`, opener.ts): a `landed` of a train `train end` ended is checked against it (carlanding.ts `landedNow`, trainrestart-F002). */
+export function trainOpenOf(slot: Slot, project: string, code: string, now: number): LedgerRow["opened"] {
+	return trainOpens(slot, project, code, now).at(-1)?.e.opened;
+}
+/** A car that joined a train after its open (carjoin.ts): its head goes into `kept.joined` of every row of that open that keeps its manifest, so a take-back after a restart notes the train with it. */
+export function joinTrainOpen(slot: Slot, project: string, code: string, head: string, now: number): void {
+	const files = new Map<string, { entries: LedgerRow[] }>();
+	for (const { file, found, e } of trainOpens(slot, project, code, now)) {
+		const kept = e.opened?.kept;
+		if (!kept || !Array.isArray(kept.heads) || kept.heads.includes(head) || kept.joined?.includes(head)) continue;
+		kept.joined = [...(Array.isArray(kept.joined) ? kept.joined : []), head].slice(0, 64);
+		files.set(file, found);
+	}
+	for (const [file, found] of files) writeDurable(file, found);
 }
 export function putLedger(slot: Slot, workspace: string, entry: LedgerRow, now: number, file: string = OPENED): void {
 	const entries = [...readLedger(slot, workspace, now, file).filter((e) => e.key !== entry.key), entry];

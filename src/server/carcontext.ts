@@ -37,6 +37,8 @@ export interface BookDeps {
 	openOf?(project: string, code: string): KeptOpen["opened"];
 	/** The panes Herdr lists now that carry a train's `sb_train` token; a rejection when the list cannot be read. */
 	trainPanes?(project: string, code: string): Promise<string[]>;
+	/** Adds a car that joined the train after its open (carjoin.ts) to that open's row in the towers' opener ledgers, which a take-back after a restart notes the train from; a row that keeps no manifest is left alone. */
+	joinOpen?(project: string, code: string, head: string): void;
 	/** Called when a state was added: the sender looks at once. */
 	onChange?(): void;
 	/** The saved copy of the book (carstore.ts): read when the book is made, written after each change. Left out, the book keeps everything in memory only. */
@@ -47,4 +49,4 @@ export interface BookDeps {
  * A train the tower opened: what the server read from the manifest it was handed (the base and the heads of the cars) and from the tower's checkout (the remote), both before the train's process existed, and the open's own result.
  * `url` is absent for a train the server only learns of from a repeated open after a restart: the checkout may have been changed by the train since.
  */
-export interface TrainRecord { project: string; code: string; session: string; pane: string; integrator: string; base?: string; heads: string[]; url?: string; /** The remote of each app that is a repository of its own (`appRemotesOf`), read with `url`; absent when `url` would be. */ appUrls?: Record<string, string | null>; /** The names the checkout's apps.json listed at that open (R0802D-F001). */ apps?: string[]; at: string }
+export interface TrainRecord { project: string; code: string; session: string; pane: string; integrator: string; /** The app the manifest's header named (`app:`), when it named one. */ app?: string; base?: string; /** The cars of the manifest, then any that joined before the first assemble (carjoin.ts). */ heads: string[]; url?: string; /** The remote of each app that is a repository of its own (`appRemotesOf`), read with `url`; absent when `url` would be. */ appUrls?: Record<string, string | null>; /** The names the checkout's apps.json listed at that open (R0802D-F001). */ apps?: string[]; at: string }

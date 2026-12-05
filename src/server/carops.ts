@@ -16,7 +16,7 @@ import type { CarFact } from "../train/carfacts.ts";
 import type { Reply, Request } from "./socket.ts";
 import { handovers, successorOf } from "../peertargets.ts";
 import { readTowerRuns } from "./towerruns.ts";
-import { trainOpenOf } from "./towerstore.ts";
+import { joinTrainOpen, trainOpenOf } from "./towerstore.ts";
 
 // The server's side of the car book (carbook.ts) and the notice sender (carnotices.ts): the control-socket commands `cars-register`, `cars-check`, `cars-set`, `cars-read`, and the wiring of both to the broker, Herdr and a timer.
 // Kept out of main.ts, which carries a line budget.
@@ -125,7 +125,7 @@ export function startCars(o: StartCars): Cars {
 	// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base, and a restart reads the apps.json a held car is checked against.
 	const checkoutOf = async (seen: Look) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd;
 	const book = new CarBook({
-		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), openOf: (project, code) => trainOpenOf(o.slot, project, code, o.now()), trainPanes: async (project, code) => (await panes(o.run)).filter((p) => ((t) => t?.project === project && t.code === code)(trainFromToken(p.tokens?.sb_train))).map((p) => p.pane_id), git: runGit, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
+		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), openOf: (project, code) => trainOpenOf(o.slot, project, code, o.now()), joinOpen: (project, code, head) => joinTrainOpen(o.slot, project, code, head, o.now()), trainPanes: async (project, code) => (await panes(o.run)).filter((p) => ((t) => t?.project === project && t.code === code)(trainFromToken(p.tokens?.sb_train))).map((p) => p.pane_id), git: runGit, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
 		checkoutOf,
 		startOf: o.startOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
 		// The book's saved copy in the server's own folder (todo #189): a restart keeps only a private resend list of it, which the sessions it names read (`cars-read` with no project); nothing is sent.

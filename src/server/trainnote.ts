@@ -1,5 +1,7 @@
 import type { Opened, OpenRequest } from "../opener.ts";
 import { type CarBook, openingFacts } from "./carbook.ts";
+import { openHeads } from "../train/takeback.ts";
+import { appFromRequest } from "../trainrole.ts";
 
 // What the server reads when the tower opens a train (docs/specs/2026-11-07-train-workers.md §24): the base and the heads of the cars from the manifest the integrator sent, and the project's remote from the tower workspace's checkout, with the remote of each app there that is a repository of its own (a submodule; 0.80.2). All are read BEFORE
 // the opener creates the train's tab, so no process of the train can have changed the checkout's configuration yet; they are the only source the `landed` check and a train's right to a car rest on. Nothing is read again later. They also go into the open's row of the tower's opener ledger
@@ -27,8 +29,10 @@ export function noteTrains(open: Open, d: TrainNoteDeps): Open {
 		const { kept, ...opened } = await open(before ? { ...input, remote: { ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps } } : input);
 		if (opened.train && before) {
 			const fresh = { ...before.facts, ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps };
-			const { base, heads, url, appUrls, apps } = !opened.repeated ? fresh : kept && Array.isArray(kept.heads) ? kept : before.facts as typeof fresh;
-			try { d.cars?.noteTrain({ project: opened.train.project, code: opened.train.code, session: opened.main, pane: opened.pane, integrator: opened.sender, ...(base ? { base } : {}), heads, ...(url ? { url } : {}), ...(appUrls ? { appUrls } : {}), ...(apps ? { apps } : {}) }); } catch (cause) { d.error("cars", (cause as Error).message); }
+			const went = !opened.repeated ? fresh : kept && Array.isArray(kept.heads) ? kept : before.facts as typeof fresh, { base, url, appUrls, apps } = went, app = appFromRequest(input.request);
+			// A repeated open is noted with the cars that joined the train after its first open (carjoin.ts), which its ledger row keeps beside the manifest's.
+			const heads = openHeads(went);
+			try { d.cars?.noteTrain({ project: opened.train.project, code: opened.train.code, session: opened.main, pane: opened.pane, integrator: opened.sender, ...(app ? { app } : {}), ...(base ? { base } : {}), heads, ...(url ? { url } : {}), ...(appUrls ? { appUrls } : {}), ...(apps ? { apps } : {}) }); } catch (cause) { d.error("cars", (cause as Error).message); }
 		}
 		return opened;
 	};

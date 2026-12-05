@@ -160,7 +160,7 @@ export class CarLanding {
 		const open = this.d.openOf?.(project, code), kept = open?.kept, none = (why: string) => refusal(`sb: the open of train ${code} ${why}, so ${label}'s commit cannot be checked against the base and remote read before the train existed`);
 		if (!open || !kept) throw none("is not in any tower's opener ledger with what it went on (it was opened before sb 0.136.0 kept that, or its row is gone)");
 		if (open.sender !== integrator) throw none(`was for integrator ${open.sender}, not ${integrator}`);
-		if (!kept.heads.includes(head)) throw none(`names no car with head ${head.slice(0, 12)}`);
+		if (![...kept.heads, ...(kept.joined ?? [])].includes(head)) throw none(`names no car with head ${head.slice(0, 12)}`);
 		if (!kept.url && !(kept.appUrls && Object.hasOwn(kept.appUrls, app) && kept.appUrls[app])) throw none("keeps no remote it was read from");
 		await this.landed(project, { project, code, session: open.main, pane: open.pane ?? "", integrator: open.sender, ...(kept.base ? { base: kept.base } : {}), heads: kept.heads, ...(kept.url ? { url: kept.url } : {}), ...(kept.appUrls ? { appUrls: kept.appUrls } : {}), ...(kept.apps ? { apps: kept.apps } : {}), at: iso(this.d.now()) }, head, commit, label, app);
 	}

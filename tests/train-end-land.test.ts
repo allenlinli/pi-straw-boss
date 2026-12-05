@@ -68,6 +68,13 @@ test("trainrestart-F002: an ended train's landed is checked only on the base and
 	assert.match((await trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD)))).text, /^Car T-15 is landed/);
 });
 
+test("a car that joined the ended train before its first assemble lands from the open's ledger row as a car of its manifest does (boss 2026-12-05)", async () => {
+	const { w, pushed } = await lost();
+	w.opens.set(`acme/${CODE}`, { main: TRAIN, sender: INTEG, pane: "wA:p2", train: { project: "acme", code: CODE }, kept: { base: "develop", heads: [SHA_B], url: PUBLIC_URL, joined: [SHA_A] } });
+	writeEnd(w.stateDir, "acme", CODE, ending(pushed));
+	assert.match((await trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD)))).text, /^Car T-15 is landed/);
+});
+
 for (const [what, row] of [["no open on record", undefined], ["an open whose row keeps no remote (written before 0.136.0)", { main: TRAIN, sender: INTEG, train: { project: "acme", code: CODE }, kept: { base: "develop", heads: [SHA_A] } }], ["an open of another integrator", { main: TRAIN, sender: "sess-integ-9", train: { project: "acme", code: CODE }, kept: { base: "develop", heads: [SHA_A], url: PUBLIC_URL } }]] as const) test(`trainrestart-F002: an ended train with ${what} lands nothing`, async () => {
 	const { w, pushed } = await lost();
 	if (row) w.opens.set(`acme/${CODE}`, row as never);

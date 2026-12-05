@@ -59,7 +59,7 @@ stateDiagram-v2
   dropped --> received: the same head is sent again
 ```
 
-A returned or dropped car that its coordinator sends again with the same head, its slip put right, is received or returned as a new car would be. A landed car is not received again: a car lands once, and the coordinator of one that is sent again is told it is on the base already.
+A returned or dropped car that its coordinator sends again with the same head, its slip put right, is received or returned as a new car would be. A landed car is not received again: a car lands once, and the coordinator of one that is sent again is told it is on the base already. A car the integrator receives for a train that is already open joins that train while it has not run its first assemble; after that the receipt is refused, and the car goes with the next train.
 
 Integrators:
 

@@ -1,6 +1,7 @@
 import { iso } from "./phrase.ts";
 import { CarRegistration } from "./carregistration.ts";
 import { CarLanding } from "./carlanding.ts";
+import { join as joinTrain, joining } from "./carjoin.ts";
 import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontext.ts";
 import { isAbsolute, join } from "node:path";
 import { boardPath, boardState, carsDir, readBoard, readEnd, readYard, trainboardDir, yardPath } from "../train/board.ts";
@@ -10,12 +11,13 @@ import { slipBlocks, slipLines } from "../train/accept.ts";
 import { writePrivate } from "../trainboard.ts";
 import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, MAX_SLIP_CHARS, RESTART_KEEP_MS, restartEntries, restartWord, restoredOf, savedOf, type Kept, type Unconfirmed } from "./carkeep.ts";
 import type { Loaded, SavedForward } from "./carstore.ts";
+import { openHeads } from "../train/takeback.ts";
 
 // The server's book of cars (docs/specs/2026-11-07-train-workers.md §5.5, §24; todo #125 task 5a). Every car state is set here, and every check that rests on a state or a notice asks here. The train's shell runs as the same user as pi and this server: it can
 // open the control socket, name any session, pid and pane, and write any file under the state folder. Node gives the server no peer credentials of a socket. So no secret and no file proves who a caller is, and nothing the guard or the integrator relies on
 // rests on a caller's word. The book holds three kinds of thing:
 //   - Facts the server establishes itself. A car's identity (app, tickets, branch, head, coordinator) is read from the slip the tower forwarded, which the tower's code stamped (the forward record, in memory). `landed` is a commit that git finds on the real
-//     remote branch of the base: its tip read by `ls-remote` with no repository, then fetched into a repository this server makes for that check alone (inspected, then removed) from a URL the server read at the open. The cars a train may touch are the heads of the manifest the server was handed at the open. A notice is told when the broker answered.
+//     remote branch of the base: its tip read by `ls-remote` with no repository, then fetched into a repository this server makes for that check alone (inspected, then removed) from a URL the server read at the open. The cars a train may touch are the heads of the manifest the server was handed at the open, and those its integrator's receipt joined to it before its first assemble (carjoin.ts). A notice is told when the broker answered.
 //     A car lands once (#15): `received` is refused for a head the same git check finds on the base's remote branch already, which holds after a restart because it rests on nothing the book remembers.
 //   - A car's lives (#14). A car ends `returned`, `dropped` or `landed`. A forward of the same head that the tower made after that end is its coordinator sending the slip again, so the integrator's next state starts a new life of the car: a new car file under
 //     the same name, with notices of its own. The life before stays in the book under `<name>#<n>` (its notice is still sent, and the train that dropped it still reads it); the journal shows the current life.
@@ -360,7 +362,7 @@ export class CarBook {
 		if (setter.role === "train" && car.project !== undefined && car.project !== project) throw refusal(`sb: this train works for project ${project}, not ${String(car.project)}`);
 		if (setter.role === "train" && state === "received") throw refusal("sb: only the integrator sets received");
 
-		let file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined;
+		let file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined, joins: TrainRecord | undefined;
 		if (setter.role === "main") {
 			// The integrator's: the slip arrived as a tower's forward to this session; the car is what that slip says, and the session that sent it to the tower is the coordinator. Nothing of the car comes from the caller.
 			const sent = this.forwardOf(head, setter.session);
@@ -398,13 +400,15 @@ export class CarBook {
 				// A returned car goes to the session that really sent it, with the word.
 				fields.reason = word;
 			}
+			// The integrator's receipt for a train it opened that has not assembled yet joins the car to it (carjoin.ts); one past that refuses.
+			if (state === "received") joins = joining(this.d.stateDir, this.trainOf(project, String(fields.train)), { app: slip.app, head, session: setter.session, label }, [...(this.cars.get(project)?.values() ?? [])].map((h) => h.file).filter((f) => f.states.some((s) => s.state === "received" && s.train === fields.train)));
 			if (state === "received" && !file) unchecked = checked && checked.head === head && checked.app === slip.app ? checked.unchecked : (await this.landing.unlanded(project, slip.app, head, label, look)).unchecked;
 			if (!file) (file = emptyCar({ project, app: slip.app, tickets: slip.tickets, branch: slip.branch, head, coordinator: sent.from })), (slipText = sent.blocks?.[head]);
 		} else {
 			// A train's claim, limited to its own train: the car is one of the manifest the server was handed at the open, and the integrator received it.
 			const record = this.trainOf(project, train!.code)!;
 			if (fields.carrier !== undefined && fields.carrier !== record.code) throw refusal(`sb: this train sets only its own cars: carrier must be ${record.code}`);
-			if (!record.heads.includes(head)) throw refusal(`sb: car with head ${head.slice(0, 12)} is not in the manifest of train ${train!.code}: the server read the cars of the manifest at the open, and a train sets only those`);
+			if (!record.heads.includes(head)) throw refusal(`sb: car with head ${head.slice(0, 12)} is not in the manifest of train ${train!.code}: the server read the cars of the manifest at the open, and a train sets only those and the cars its integrator's receipt joined to it before its first assemble`);
 			const life = this.lifeFor(project, head, train!.code);
 			held = life?.[1];
 			file = held?.file;
@@ -425,6 +429,7 @@ export class CarBook {
 		}
 		let next: CarFile;
 		try { next = addState(file, { state, fields, by: setter, at: iso(this.d.now()) }); } catch (error) { throw refusal((error as Error).message); }
+		if (joins) joinTrain(this.d, joins, head);
 		// A new life starts with a notice record of its own, written at once so the journal never shows the new file beside the old life's record.
 		const entry = next.states.at(-1)!, kept = held?.slip ?? slipText, stored: Held = { file: next, ...(held?.notice ? { notice: held.notice } : before ? { notice: { v: 1, states: {} } } : {}), ...(kept ? { slip: kept } : {}) };
 		this.keep(project, name, stored, before, label);
@@ -445,7 +450,7 @@ export class CarBook {
 		const path = boardPath(this.d.stateDir, project, code), b = readBoard(path), now = this.d.now();
 		const board = b.ok && b.board.code === code && b.board.project === project ? b.board : undefined;
 		const yard = readYard(yardPath(this.d.stateDir, project));
-		const departed = this.trainOf(project, code)?.heads.includes(head) || this.d.openOf?.(project, code)?.kept?.heads.includes(head) || board?.cars.some(c => c.head === head) || (yard.ok && yard.yard.project === project && yard.yard.trains.some(t => t.code === code && t.status === "opened" && t.cars.some(c => c.head === head)));
+		const kept = this.d.openOf?.(project, code)?.kept, departed = this.trainOf(project, code)?.heads.includes(head) || (kept && openHeads(kept).includes(head)) || board?.cars.some(c => c.head === head) || (yard.ok && yard.yard.project === project && yard.yard.trains.some(t => t.code === code && t.status === "opened" && t.cars.some(c => c.head === head)));
 		const why = board && boardState(board, { now, alive: false, end: readEnd(path).end }) === "ended" ? "train ended" : board?.removed?.some(c => c.head === head) ? "car dropped from train" : !liveForward({ at: Date.parse(receipt.at) }, now) ? "receipt expired" : undefined;
 		if (why) {
 			this.unconfirmed.delete(`${project}\0${u.key}`);

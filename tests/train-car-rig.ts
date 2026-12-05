@@ -28,7 +28,7 @@ export function carWorld(o: { store?: boolean } = {}) {
 	const panes = new Map<string, PaneFacts>();
 	const herdr = { down: false };
 	const logs: string[] = [];
-	const opens = new Map<string, { main: string; sender: string; pane?: string; train?: { project: string; code: string }; kept?: { base?: string; heads: string[]; url?: string; appUrls?: Record<string, string | null>; apps?: string[] } }>();
+	const opens = new Map<string, { main: string; sender: string; pane?: string; train?: { project: string; code: string }; kept?: { base?: string; heads: string[]; url?: string; appUrls?: Record<string, string | null>; apps?: string[]; joined?: string[] } }>();
 	const existing = new Set<string>();
 	let counter = 0;
 	// The server fetches only from an https, ssh or scp-like remote (never a path on this computer), so the world's remote is `PUBLIC_URL` and git, in this world only, reads it from the bare repository `repo()` made (and is let to use the file transport, which the server's

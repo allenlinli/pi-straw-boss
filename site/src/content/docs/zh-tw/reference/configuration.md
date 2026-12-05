@@ -53,6 +53,7 @@ pi-straw-boss 不需要任何設定就能運作。
 | `link.trust` | 每個裝置都是 `reply` | 這台電腦對每位隊友裝置的信任程度：`reply`、`forward` 或 `dispatch`。 |
 | `subagentNudge.idleMinutes` | 10 | [sb 子代理宿主](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/)的子智慧體回合結束、還沒交回結果，閒置多久後 sb 會請它收尾；提醒經由子智慧體自己的 pi 送出，絕不打進輸入框裡未送出的文字。互動式子智慧體與常駐專家一律不提醒；自動結束的子智慧體也不提醒，因為新的一回合會讓它當成完成關閉，改為告訴父 session。可用小數；`0` 關掉提醒。最多每 15 秒讀一次。 |
 | `subagentNudge.max` | 2 | 同一個 run 最多提醒幾次，1 到 10，每段閒置一次。最後一次之後又閒置那麼久，就告訴父 session 一次，不再提醒。 |
+| `worktrees.prune` | `report` | 主伺服器每天約在本機時間 06:30 把閒置 Git 工作樹清單寫入 `<state>/worktrees/YYYY-MM-DD.json`，保留 14 天。設為 `apply` 才會一併嘗試刪除，`off` 則關閉排程。 |
 | `ledger.janitor` | 無 | 主塔台每日清掃時要執行的 ledger janitor，填執行檔的絕對路徑。未設定就不執行外部 janitor。 |
 | `link.delegate` | 無 | `{ device, owner? }`：在有人值守的裝置上，符合條件的核准卡片會先交給這位隊友的裝置，也可指定該裝置上的主智慧體。無人值守時改讀政策檔的 `delegate`。 |
 

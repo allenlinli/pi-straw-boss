@@ -187,6 +187,7 @@ See [The role pack](/pi-straw-boss/docs/reference/how-it-works/the-role-pack/).
 | Command | What it does |
 | --- | --- |
 | `cli.mjs status`, `cli.mjs logs` | The server's state, and its log. |
+| `cli.mjs worktrees prune [--json] [--apply]` | List idle linked Git worktrees and the reason each other checkout stays. `--apply` rechecks candidates before removal and reports Git refusals without forcing either the worktree or the branch deletion. |
 | `cli.mjs prune --dry-run` | Count which stale records, ended train files, and missing tower folders the server would prune. Writes nothing to the state directory. |
 | `cli.mjs up`, `cli.mjs stop`, `cli.mjs restart` | Start the server and the GUI when they are down; stop or restart the server. `restart`, and the upgrade or desk-switch restart of `up`, are refused while a train runs; `--force` with `--reason` restarts anyway. |
 | `cli.mjs serve` | Run the server in the foreground, as the link holder of an [unattended device](/pi-straw-boss/docs/guide/unattended-device/). |

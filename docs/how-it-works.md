@@ -1378,6 +1378,15 @@ The head forwards a leftover item only if its path matches the repository checko
 
 </details>
 
+##### Idle Git worktrees
+
+`cli.mjs worktrees prune` lists linked checkouts under `~/.herdr/worktrees/<repo>/<name>` with no staged, unstaged or untracked files (ignored files are allowed).
+The branch must be merged into `origin/HEAD` (or the local `main` or `master` if absent), or its configured upstream must be gone from local refs; the check never fetches.
+The HEAD commit and the worktree’s index and HEAD files must all be at least 48 hours old, and neither a Herdr pane nor a live sb session may have a working directory inside the checkout.
+The report gives a reason for each skip, including initialized submodules; add `--json` for machine-readable output.
+Only `--apply` attempts `git worktree remove` followed by `git branch -d`; if Git refuses either step, sb reports the failure without forcing it.
+The primary server writes `<state>/worktrees/YYYY-MM-DD.json` around 06:30 local time and keeps 14 days of reports; `worktrees.prune` in `config.json` defaults to `report`, with `apply` or `off` available explicitly.
+
 ##### Where it shows
 
 A train's pane carries `sb_role=train` and `sb_train=<project>/<code>`, so the net, the sidebar and the work board show a train, not a member; the Herdr sidebar orders the tower's subagents, the integrator, then trains by code ([Sidebar net view](#sidebar-net-view)). The page (spec §11.2): one yard per project, opened from a chip on the base header, with the forming trains and their cars, each car's acceptance chip and departure condition, one row per train (code, cars, round, steps as pills by kind, the wait in words, the load it needs, each car's notice, from the server's own record, or from the journal on disk marked as such for a car the server has not seen since it started), and a locomotive card for a train; Zen's strip adds only the train count and the waiting count.

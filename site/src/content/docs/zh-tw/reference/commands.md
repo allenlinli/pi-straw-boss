@@ -187,6 +187,7 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 | 指令 | 做什麼 |
 | --- | --- |
 | `cli.mjs status`、`cli.mjs logs` | server 的狀態與它的 log。 |
+| `cli.mjs worktrees prune [--json] [--apply]` | 列出可清理的閒置 Git 工作樹及其他工作樹保留的原因。加上 `--apply` 才會重新檢查並刪除；Git 拒絕時回報原因，不強制移除工作樹或分支。 |
 | `cli.mjs prune --dry-run` | 預先計算會清除多少過期角色紀錄、已結束火車檔和消失工作區的塔台資料夾。不寫入資料目錄。 |
 | `cli.mjs up`、`cli.mjs stop`、`cli.mjs restart` | 在 server 與 GUI 沒在跑時啟動它們；停止或重新啟動 server。有火車在跑時，`restart` 以及 `up` 的升級或桌面開關重啟都會被拒絕；帶 `--reason` 的 `--force` 照樣重啟。 |
 | `cli.mjs serve` | 在前景執行 server，作為[無人值守裝置](/pi-straw-boss/docs/zh-tw/guide/unattended-device/)的連線持有者。 |

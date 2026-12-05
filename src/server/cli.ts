@@ -5,6 +5,8 @@ import { stateDirOf } from "./paths.ts";
 import { herdrCall, herdrRun, type HerdrRun, panes, type Session, socketRun, workspaces } from "../herdr.ts";
 import { loadIntercom } from "./intercom.ts";
 import { pruneState } from "./stateprune.ts";
+import { formatWorktrees, scanWorktrees, worktreeRoot } from "./worktreeprune.ts";
+import { worktreeScope } from "./worktreeprunedaily.ts";
 import { answers as pageAnswers } from "../handover.ts";
 import { newer } from "../semver.ts";
 import {
@@ -43,6 +45,7 @@ export class UsageError extends Error {}
 /** `watch` is retired in 0.83.0 (docs/specs/2026-11-23-lite-b2-d-e-f.md §3, e_cli=retire): a monitor that still starts it fails at once and says where to go. */
 export const WATCH_RETIRED = "`watch` is retired in 0.83.0: a main or a train watches with the boss_watch tool (key, quiet, idle, until), and the sb server wakes it with one message per change. Stop this monitor.";
 const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
+	worktrees: { value: [], switch: ["json", "apply"] },
 	park: { value: [], switch: ["all", "json"] }, unpark: { value: [], switch: ["all", "json"] },
 	up: { value: ["timeout", "dir", "label", "reason"], switch: ["exact", "force"] }, serve: { value: [], switch: [] }, stop: { value: [], switch: [] }, status: { value: [], switch: [] },
 	restart: { value: ["reason", "by"], switch: ["downgrade", "force"] }, logs: { value: ["lines"], switch: ["follow"] }, prompt: { value: ["workspace", "state-dir"], switch: [] }, procs: { value: ["owner", "checkout"], switch: [] }, pane: { value: ["checkout"], switch: ["force"] }, ward: { value: ["item", "until"], switch: ["stop"] }, doctor: { value: ["session"], switch: ["json"] }, train: { value: [], switch: [] }, run: { value: ["by", "detach", "detach-reason", "acl-token"], switch: ["detached"] }, prune: { value: [], switch: ["dry-run"] },
@@ -59,6 +62,7 @@ export function parseArgs(argv: string[]): Args {
 	let allowed = Object.hasOwn(FLAGS, command) ? FLAGS[command] : undefined;
 	if (!allowed) throw new UsageError(`unknown command ${command}\n${USAGE}`);
 	const flags: Record<string, string | true> = {};
+	if (command === "worktrees" && rest.shift() !== "prune") throw new UsageError(`worktrees needs prune\n${USAGE}`);
 	if (command === "train") {
 		const sub = rest.shift() ?? "";
 		if (!Object.hasOwn(TRAIN, sub)) throw new UsageError(`train needs gate, check, status, clear, end or notices\n${USAGE}`);
@@ -185,7 +189,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 
 	try {
 		switch (command) {
-			case "prune": return await prune();
+			case "worktrees": case "prune": return await prune();
 			case "status": return await status();
 			case "logs": return await logs();
 			case "stop": return await stopCommand();
@@ -229,10 +233,15 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			client.on("error", () => {});
 			try {
 				const now = Date.now();
-				await client.connect({ name: "sb prune (dry run)", cwd: process.cwd(), model: "straw-boss-cli", pid: process.pid, startedAt: now, lastActivity: now });
+				await client.connect({ name: "sb prune", cwd: process.cwd(), model: "straw-boss-cli", pid: process.pid, startedAt: now, lastActivity: now });
 				return await client.listSessions();
 			} finally { await client.disconnect(); }
 		});
+		if (command === "worktrees") {
+			const report = await scanWorktrees({ root: worktreeRoot(env), now: ctx.now, sessions, panes: async () => { worktreeScope(slot); return panes(run); } }, flags.apply === true);
+			if (flags.json) json(report); else out(`${formatWorktrees(report)}\n`);
+			return report.failures.length || report.problems.length ? 1 : 0;
+		}
 		json(await pruneState({ slot, env, now: ctx.now, panes: () => panes(run), workspaces: () => workspaces(run), sessions }, true));
 		return 0;
 	}

@@ -26,7 +26,8 @@ import { dropReason, type IntercomModule, loadIntercom, LoaderError } from "./in
 import { DialogForwarder } from "../link/dialogs-out.ts";
 import { dispatcherLookup, unitLabel } from "./dispatcher.ts";
 import { towerOpener } from "./opentower.ts";
-import { type PruneStart, startPrune } from "./stateprune.ts";
+import type { PruneStart } from "./stateprune.ts";
+import { startPrunes } from "./worktreeprunedaily.ts";
 import { createLedgerSweep, type LedgerSweepOptions } from "./ledgersweep.ts";
 import { createLinkService, type LinkService, operateGranted, type ServiceDeps } from "../link/service.ts";
 import { boxesOf, createOperateHost, type OperateHost } from "./operatehost.ts";
@@ -661,7 +662,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	});
 	// The tower service (behind `towerRuns.enabled`): it stands in for each workspace's tower, and finds the tabs again when a new Herdr server takes over.
 	// What `boss_server` does for a run (runtools.ts): the server answers it itself, so it can refuse an ally run's token and keep the restart limit.
-	let prune: ReturnType<typeof startPrune> | undefined;
+	let prune: ReturnType<typeof startPrunes> | undefined;
 	const maintenanceLeaving = () => Boolean(leaving) || phase === "stopping" || phase === "restarting";
 	const ledgerSweep = slot.primary ? createLedgerSweep({ slot, env, now, skip: maintenanceLeaving,
 		log: (event, facts) => log.line(event, facts), prune: () => prune!.run(),
@@ -858,13 +859,12 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		}
 	} else log.line("dialog-forwarder", { state: "skipped", primary: slot.primary, leaving: Boolean(leaving), phase });
 	if (!leaving && phase === "starting") {
-		prune = startPrune({ slot, env, now, log: (event, facts) => log.line(event, facts), skip: maintenanceLeaving, recovering: () => towers?.recovering() ?? false,
+		prune = startPrunes({ slot, env, now, log: (event, facts) => log.line(event, facts), skip: maintenanceLeaving, recovering: () => towers?.recovering() ?? false,
 			panes: () => panes(cfg.run), workspaces: () => workspaces(cfg.run), sessions: () => client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected")), ...o.prune });
 		stops.push(prune.stop);
 		void prune.first.catch((error: Error) => recordError("state-prune", error.message));
 		if (ledgerSweep) stops.push(ledgerSweep.start());
 	}
-
 	// Ready: `restarting` goes, and the start-error of this attempt (and any before it) with it.
 	if (phase === "starting") {
 		phase = "ready";

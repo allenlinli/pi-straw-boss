@@ -121,9 +121,10 @@ async function waitsOnMode({ callTower, link }: Modes, { message, why, workspace
 	if (why !== "blocked") throw new Error("waitsOn goes with why blocked: you wait on a step only that device can take (a milestone report carries no waitsOn)");
 	const what = waitWhat(waitsOn.what ?? "");
 	if (!what) throw new Error("waitsOn.what is required: one line saying the step you wait on");
-	const target = await link.waitOp({ op: "device-resolve", device: waitsOn.device, raise: true });
-	const sent = await callTower(message, workspace, reply ?? true, why, { waitsOn: { short: String(target.short), what, ...(waitsOn.owner ? { owner: waitOwner(waitsOn.owner) } : {}) } });
-	return { text: `${sent.text} It waits on ${String(target.label)} (${String(target.short)}): sb forwards it as a wait that device has to route, and you hear each step.`, details: { ...sent.details, waitsOn: target.short } };
+	// `owner` lets the server refuse a wait that names no main on a device with no standing main to take it (waitreach.ts); its warning, when it cannot tell, stays in the result.
+	const owner = waitOwner(waitsOn.owner ?? ""), target = await link.waitOp({ op: "device-resolve", device: waitsOn.device, raise: true, owner });
+	const sent = await callTower(message, workspace, reply ?? true, why, { waitsOn: { short: String(target.short), what, ...(owner ? { owner } : {}) } });
+	return { text: `${sent.text} It waits on ${String(target.label)} (${String(target.short)}): sb forwards it as a wait that device has to route, and you hear each step.${typeof target.warning === "string" ? ` ${target.warning}` : ""}`, details: { ...sent.details, waitsOn: target.short } };
 }
 
 /** `ally_escalate` (§3) as an ally run registers it (runmode.ts): a client of the server's `run-tool`, which runs it free at every level. */

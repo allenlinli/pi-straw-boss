@@ -642,6 +642,14 @@ export class LinkHolder {
 		if (!target.ok) return { ok: false, error: target.error };
 		return { ok: true, id: target.id, short: shortId(target.id), label: members.find((m) => m.id === target.id)?.label ?? shortId(target.id), team: target.team };
 	}
+	/** Whether a teammate is attended, as its team's roster says; undefined when the roster cannot be read or names no such device. */
+	attendedOf(team: string, device: string): boolean | undefined {
+		try {
+			return this.loadTeam(team).state.members.get(device)?.attended;
+		} catch {
+			return undefined;
+		}
+	}
 	/** The label, short id, and team name a header names the sender of an inbox item by. */
 	senderOf(item: InboxItem): { label: string; short: string; team: string } {
 		return { label: item.fromLabel, short: item.fromShort, team: this.o.config().teams.get(item.team)?.name ?? item.team.slice(0, 6) };

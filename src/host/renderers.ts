@@ -96,6 +96,7 @@ export function registerMessageRenderers(pi: ExtensionAPI): void {
 		// link between the customType string and a details shape.
 		const details = message.details as any;
 		if (!details) return undefined;
+		if (details.freshLaunch && isString(details.resultContent)) return new Text(displayValue(details.resultContent), 0, 0);
 
 		return {
 			invalidate() {},

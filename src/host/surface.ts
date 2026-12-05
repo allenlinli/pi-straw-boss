@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { type ExtensionAPI, getAgentDir, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { SubagentParams } from "@nubl/maestro/pi/subagents/catalog";
 import { createBriefChecks } from "./brief-checks.ts";
+import { resumeFallback } from "./resume-fallback.ts";
 import { RUN_END_EVENT, runEndOf } from "./run-end.ts";
 import { parkedEnded, parkedResult, setHostCancel, unmarkParked } from "./park.ts";
 import type { ResultDelivery } from "./result-delivery.ts";
@@ -137,19 +138,24 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 				if (q.refusal) throw new Error(q.refusal);
 			}
 			const block = typeof input.item === "string" && (launch || resume) ? checkBlock(input.item, ctx.sessionManager) : undefined;
-			const result = await tool.execute(id, block ? { ...input, [key]: input[key] ? `${input[key]}\n\n${block}` : block } : input, signal, onUpdate, ctx);
-			if (!list || !modelCatalog || result.isError) return result;
-			return { ...result, content: [...result.content, { type: "text", text: modelCatalog }] };
+			const finish = (launch || resume) ? fallback.watch(resume, id, params as Record<string, unknown>, ctx) : undefined;
+			let ack: unknown;
+			try {
+				const result = await tool.execute(id, block ? { ...input, [key]: input[key] ? `${input[key]}\n\n${block}` : block } : input, signal, onUpdate, ctx);
+				if (!result.isError) ack = result.details;
+				if (!list || !modelCatalog || result.isError) return result;
+				return { ...result, content: [...result.content, { type: "text", text: modelCatalog }] };
+			} finally { finish?.(ack); }
 		};
 		// `/boss park` cancels through this very tool (park.ts), with no tool call of the model: Maestro's cancel reads only the run's id.
 		if (tool.name === "subagent_cancel") setHostCancel((id) => tool.execute(`sb-park-${id}`, { id } as never, undefined, undefined, undefined as never) as never);
-		pi.registerTool({ ...tool, description, promptGuidelines, parameters, execute } as ToolDefinition);
+		pi.registerTool({ ...tool, description, promptGuidelines, parameters, execute, ...(resume && { reachesTools: () => ["subagent"] }) } as ToolDefinition);
 	};
 	const registerCommand: ExtensionAPI["registerCommand"] = (name, options) => {
 		if (DROPPED_COMMANDS.includes(name)) return;
 		pi.registerCommand(name, options);
 	};
-	const sendMessage: ExtensionAPI["sendMessage"] = (message, options) => {
+	const deliver: ExtensionAPI["sendMessage"] = (message, options) => {
 		// A run `/boss park` cancelled says so, and wakes nobody: it is no failure for the coordinator to act on (park.ts).
 		const parked = parkedResult(message), queued = !parked && deps.delivery?.busy() === true;
 		pi.sendMessage(parked ?? message, parked ? { triggerTurn: false } : options);
@@ -161,5 +167,6 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 		// After the send: Maestro retries a send that throws, so a listener's throw must not reach it (it would deliver the end twice); the ledger counts a run id once.
 		if (end) try { pi.events.emit(RUN_END_EVENT, end); } catch (error) { console.warn(`[pi-straw-boss] ${RUN_END_EVENT} listener failed: ${error instanceof Error ? error.message : String(error)}`); }
 	};
-	return Object.assign(Object.create(pi) as ExtensionAPI, { registerTool, registerCommand, sendMessage });
+	const fallback = resumeFallback(pi, deliver);
+	return Object.assign(Object.create(pi) as ExtensionAPI, { registerTool, registerCommand, sendMessage: fallback.send });
 }

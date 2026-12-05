@@ -11,10 +11,10 @@ interface Launch { id: string; name: string; file: string; scripts: string }
 function launches(ctx: ExtensionContext): Launch[] {
 	const sm = ctx.sessionManager, scripts = join(sm.getSessionDir(), "artifacts", sm.getSessionId(), "subagent-scripts"), owned = new Map<string, Launch>();
 	for (const e of sm.getEntries()) {
-		if (e.type !== "message" || e.message.role !== "toolResult" || e.message.isError) continue;
-		const m = e.message;
-		if (m.toolName !== "subagent" && m.toolName !== "subagent_resume") continue;
-		const d = m.details as { id?: string; name?: string; sessionFile?: string; sessionPath?: string; launchScriptFile?: string } | undefined;
+		// Pi doesn't append nested tool results. The replacement's real launch acknowledgement is carried by the failed resume's notice instead.
+		const ack = e.type === "custom_message" && e.customType === "subagent_result" ? (e.details as { freshLaunch?: unknown } | undefined)?.freshLaunch
+			: e.type === "message" && e.message.role === "toolResult" && !e.message.isError && (e.message.toolName === "subagent" || e.message.toolName === "subagent_resume") ? e.message.details : undefined;
+		const d = ack as { id?: string; name?: string; sessionFile?: string; sessionPath?: string; launchScriptFile?: string } | undefined;
 		const file = d?.sessionFile ?? d?.sessionPath;
 		if (d && typeof d.id === "string" && typeof d.name === "string" && typeof file === "string" && typeof d.launchScriptFile === "string" && dirname(d.launchScriptFile) === scripts) owned.set(d.id, { id: d.id, name: d.name, file, scripts });
 	}

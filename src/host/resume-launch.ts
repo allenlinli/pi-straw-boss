@@ -1,0 +1,52 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { readSubagentSessionPolicy, readSubagentSystemPrompt } from "@nubl/maestro/adapters/pi/session";
+import { loadAgentDefaults, resolveDenyTools } from "@nubl/maestro/pi/subagents/catalog";
+import { snapshotOfBranch } from "../todo.ts";
+import { encoded } from "../straggler.ts";
+import type { ResumeMark, resumeTranscript } from "./resume-transcript.ts";
+
+type Json = Record<string, unknown>;
+export const record = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const string = (v: unknown) => typeof v === "string" && v ? v : undefined;
+
+/** pi-todo-ledger binds a resume by its session file (including earlier attempts), not by name or the `item` which only supplies the resume brief's checks. */
+function boundItem(branch: ReturnType<ExtensionContext['sessionManager']['getBranch']>, file: string, session: string, launchItem?: string): string | undefined {
+	const list = snapshotOfBranch(branch);
+	if (!record(list) || !Array.isArray(list.tasks)) return launchItem;
+	const found = list.tasks.filter(t => {
+		const h = t?.metadata?.herdr;
+		return t?.status !== "deleted" && record(h) && (Array.isArray(h.runs) ? h.runs : [h]).some((r: unknown) => record(r) && typeof r.id === "string" && typeof r.name === "string" && (r.session === file || (Array.isArray(r.also) && r.also.includes(file))));
+	});
+	if (found.length > 1) throw new Error("more than one todo names the resumed session");
+	const todo = found[0];
+	return todo && (string(todo.uid) ?? `${session.slice(0, 8)}#${todo.id}`);
+}
+
+export function freshLaunchPlan(pi: ExtensionAPI, ctx: ExtensionContext, mark: ResumeMark, input: Json, name: string, old: NonNullable<Awaited<ReturnType<typeof resumeTranscript>>>) {
+	const sm = ctx.sessionManager, branch = sm.getBranch();
+	const launch = branch.flatMap(e => {
+		if (e.type !== "message" || e.message.role !== "toolResult" || e.message.toolName !== "subagent" || e.message.isError) return [];
+		const d = e.message.details;
+		return record(d) && d.status === "started" && d.sessionFile === mark.file ? [d] : [];
+	}).at(-1);
+	const policy = readSubagentSessionPolicy(mark.file);
+	if (policy.owner !== "public" || policy.persistent) throw new Error("the saved launch is not an ordinary child");
+	if (policy.version === 1 && !launch) throw new Error("the saved policy does not identify the role");
+	const agent = policy.version === 2 ? policy.agent : string(launch?.agent);
+	const checkRole = () => {
+		const defs = agent ? loadAgentDefaults(agent, pi) : null;
+		if (agent && !defs) throw new Error("the saved role is no longer installed");
+		const denied = resolveDenyTools(defs), selfSpawn = defs?.selfSpawn === true && defs.spawning !== false;
+		if (denied.size !== policy.deniedTools.length || !policy.deniedTools.every(t => denied.has(t)) || (policy.version === 2 && !!policy.selfSpawn) !== selfSpawn) throw new Error("the role's tool policy has changed");
+		// Maestro derives a named launch's auto-exit from its role, even with interactive set. Do not silently add/remove subagent_done or leave an unattended pane behind.
+		if (defs && (defs.autoExit ?? false) !== (input.autoExit !== false)) throw new Error("the role's auto-exit setting cannot reproduce the resumed child's tools");
+	};
+	checkRole();
+	const model = old.model ?? string(launch?.model), thinking = old.thinking ?? string(launch?.thinking);
+	if (!model || !/^[^/\s,]+\/[^\s,]+$/.test(model) || !thinking) throw new Error("the saved model or thinking level could not be recovered");
+	const item = boundItem(branch, mark.file, sm.getSessionId(), string(launch?.item));
+	const original = string(launch?.task) ?? old.task, follow = string(input.message);
+	const task = ["Your previous session could not be resumed. Continue in this fresh session.", original && `Original task:\n${original}`, old.report && `Previous assistant report:\n${encoded(name, old.report, Infinity)}`, follow && `Resume message:\n${follow}`].filter(Boolean).join("\n\n");
+	const systemPrompt = !agent && readSubagentSystemPrompt(mark.file)?.prompt;
+	return { checkRole, args: { name, task, model, thinking, tools: policy.tools?.join(",") ?? "", cwd: old.cwd, fork: false, ...(agent && { agent }), ...(item && { item }), ...(input.autoExit === false && { interactive: true }), ...(systemPrompt && { systemPrompt }), ...(typeof input.topicOverride === "string" && { topicOverride: input.topicOverride }) } };
+}

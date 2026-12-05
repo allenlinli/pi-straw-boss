@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { test } from "node:test";
+import { topicsDir, writeTopic, type Topic } from "../src/topic.ts";
+import { TOPIC_GATE_EVENT, type TopicGateQuery } from "../src/topicgate.ts";
+import { World } from "./fakes.ts";
+import { repos } from "./topic-fixture.ts";
+
+test("a refused resume distinguishes the legacy repo/folder entry from the submodule checkout the tower may have meant", async (t) => {
+	const world = new World();
+	t.after(() => world.stopAll());
+	const r = repos(), legacy = "apps/editor", checkout = join(r.sb, legacy), common = join(r.sb, ".git/modules", legacy);
+	t.after(() => rmSync(r.root, { recursive: true, force: true }));
+	const dir = join(r.root, "worktrees/editor/feature"), admin = join(common, "worktrees/feature");
+	for (const d of [checkout, dir, admin]) mkdirSync(d, { recursive: true });
+	writeFileSync(join(checkout, ".git"), `gitdir: ${relative(checkout, common)}\n`);
+	writeFileSync(join(dir, ".git"), `gitdir: ${admin}\n`);
+	writeFileSync(join(admin, "gitdir"), `${join(dir, ".git")}\n`);
+	const a = world.agent({ id: "main-1", name: "editor", pane: "wA:p1", tab: "wA:t1" });
+	a.cwd = r.sb;
+	await a.start();
+	await a.promote();
+	const topic: Topic = { v: 1, session: a.id, name: "editor", scope: "edit", repos: [r.sb, legacy], by: "tower", at: 1 };
+	writeTopic(topicsDir(world.stateDir), topic);
+	const resume = (cwd: string) => {
+		const q: TopicGateQuery = { v: 1, resumed: true, home: r.sb, cwd };
+		a.emit(TOPIC_GATE_EVENT, q);
+		return q.refusal;
+	};
+	const cwd = join(dir, "src"), refusal = resume(cwd) ?? "passed";
+	assert.match(refusal, /^sb: outside this main's topic\..*resumed subagent/);
+	assert.equal(resume(cwd), refusal, "an identical retry is not an override");
+	const calls = refusal.split("\n").filter(line => line.startsWith("call_tower ")).map(line => JSON.parse(line.slice("call_tower ".length)) as { why: string; route?: string; message: string });
+	assert.equal(calls.find(call => call.why === "route")?.route, cwd, "the handoff keeps the requested folder");
+	const correction = calls.find(call => call.why === "blocked")?.message ?? "";
+	assert.match(correction, /replace/i);
+	assert.ok(correction.includes(JSON.stringify(legacy)) && correction.includes(JSON.stringify(checkout)) && !correction.includes(JSON.stringify(dir)), correction);
+	const unrelated = resume(r.ttt) ?? "passed";
+	assert.match(unrelated, /outside this main's topic/);
+	assert.doesNotMatch(unrelated, /legacy|replace/i, "an unrelated repository gets no correction hint");
+	writeTopic(topicsDir(world.stateDir), { ...topic, repos: ["libraries/ttt"] });
+	assert.match(resume(r.ttt) ?? "passed", /replace/i, "a standalone checkout with the matching basename is also only a suggestion");
+	writeTopic(topicsDir(world.stateDir), { ...topic, repos: [r.sb, checkout] });
+	assert.equal(resume(cwd), undefined, "only the explicitly corrected topic covers this worktree");
+});

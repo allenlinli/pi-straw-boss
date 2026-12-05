@@ -1,5 +1,5 @@
 import { appendFileSync, mkdirSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { lex } from "./procs/guard.ts";
 import { topicRequest, handOffWork } from "./topiccalls.ts";
@@ -139,18 +139,19 @@ export type GateTool = keyof typeof FIELD;
 export function refusalText(topic: Topic, what: string, target: string, tool: GateTool): string {
 	// The place keeps its folder inside the repository (an app's), so the tower matches the main whose topic covers that folder, not the whole repository.
 	const repo = targetName(target), view = topicView(topic);
+	const relative = topic.repos.filter(e => !isAbsolute(e) && e.includes("/"));
+	const checkout = relative.length ? repoAt(target)?.repo : undefined;
+	const legacy = checkout ? relative.filter(e => basename(e).toLowerCase() === basename(checkout).toLowerCase()) : [];
+	const request = legacy.length ? `If ${legacy.map(e => JSON.stringify(e)).join(" or ")} was meant to cover this whole repository, replace the intended legacy entry with the absolute checkout path ${JSON.stringify(checkout)}: <why>` : `widen my topic to take ${repo}: <why>`;
 	return [
 		`sb: outside this main's topic. Topic «${topic.name}» covers ${view.repos.join(", ")}; this ${what} works in ${repo} (${target}), so sb refused it.`,
 		"Hand it to the tower, which routes it to the main of that topic or opens one:",
 		handOffWork(placeOf(target)),
-		`To take this work yourself instead, ask the tower to widen your topic:\n${topicRequest(`widen my topic to take ${repo}: <why>`)}\nIf the boss said to do it here, repeat the call with ${tool === "bash" ? FIELD.bash : `${FIELD[tool]} holding his words verbatim`}.`,
+		`To take this work yourself instead, ask the tower to ${legacy.length ? "check the legacy entry (repo/folder means a folder inside that repo)" : "widen your topic"}:\n${topicRequest(request)}\nIf the boss said to do it here, repeat the call with ${tool === "bash" ? FIELD.bash : `${FIELD[tool]} holding his words verbatim`}.`,
 	].join("\n");
 }
 
-/**
- * What a provisional topic says of work outside it (F001, the parent's decision of 2026-11-30: stop guessing): the call passes, and sb tells the main once per repository that the tower has not recorded its topic,
- * with the call_tower args that ask it to confirm the topic or route the work.
- */
+/** Outside a provisional topic (F001), the call passes. Once per repository the main is told how to ask for confirmation or hand off the work. */
 export function provisionalText(topic: Topic, what: string, target: string): string {
 	const repo = targetName(target), view = topicView(topic);
 	return [

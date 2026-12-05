@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { createAgentSession, DefaultResourceLoader, type ExtensionAPI, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { keptEnds, resultDelivery } from "../src/host/result-delivery.ts";
+import { simpleApi } from "../src/host/surface.ts";
+
+// A run's end reaches its parent once, whatever pi does with its queue (12/05: loadgate-review finished at 08:39:22 while its main waited in robot_hand; Maestro
+// steered the result into pi's queue; robot_hand's turn_end abort made pi's TUI empty that queue; the main never got it). A real pi session with a faux model, sb's
+// host surface built as engine.ts builds it, and Maestro's own delivery sending through it. Stand-in: `abortHandler` does what pi's interactive mode binds
+// (restoreQueuedMessagesToEditor with abort: clear both queues, then abort); a session bound without it aborts as pi's RPC mode, a compaction or a teardown does.
+
+type Step = Parameters<ReturnType<typeof createFauxCore>["setResponses"]>[0][number];
+const call = (name: string) => fauxAssistantMessage([fauxToolCall(name, {})]);
+
+async function world({ tui }: { tui: boolean }) {
+	keptEnds().clear();
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "psb-result-"))), agentDir = join(root, "agent"), project = join(root, "project");
+	mkdirSync(agentDir, { recursive: true });
+	mkdirSync(project, { recursive: true });
+	const faux = createFauxCore({ models: [{ id: "faux-1" }] });
+	const runtime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false });
+	runtime.registerProvider("faux", { api: faux.api as never, baseUrl: "http://faux.invalid", apiKey: "x", streamSimple: faux.streamSimple as never, models: [{ id: "faux-1", name: "faux", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100_000, maxTokens: 4000 }] });
+	let api!: ExtensionAPI, hold = false, gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
+	const loader = new DefaultResourceLoader({
+		cwd: project, agentDir, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+		extensionFactories: [(pi) => {
+			// sb's host surface, as engine.ts builds it (a /reload builds it again).
+			api = simpleApi(pi, { persistentRole: () => false, delivery: resultDelivery(pi) });
+			// robot_hand as pi-robot-hand 0.9.0 has it: the call waits for the user's pick; a pi command put in the prompt ends the batch (terminate) and holds
+			// the session for it, aborting at the turn's end so pi is idle when the user presses Enter.
+			pi.registerTool({ name: "robot_hand", label: "robot_hand", description: "hand the user a command", parameters: Type.Object({}), execute: async () => {
+				started.resolve();
+				await gate.promise;
+				return { content: [{ type: "text", text: "The user put `/boss unpark all` in their prompt." }], details: undefined, ...(hold ? { terminate: true } : {}) };
+			} });
+			pi.on("turn_end", (_event, ctx) => void (hold && ctx.abort()));
+			pi.on("agent_end", () => void (hold = false));
+		}],
+	});
+	await loader.reload();
+	const { session } = await createAgentSession({ cwd: project, agentDir, modelRuntime: runtime, model: runtime.getModel("faux", "faux-1")!, resourceLoader: loader, sessionManager: SessionManager.inMemory(), settingsManager: SettingsManager.inMemory({}) } as never);
+	const escape = () => { session.clearQueue(); return session.abort(); };
+	await session.bindExtensions((tui ? { abortHandler: () => void escape() } : {}) as never);
+	const { createDelivery } = await import("@nubl/maestro/pi/subagents/delivery");
+	/** The child's end as Maestro delivers it to the parent: through the API it holds (sb's surface), with a turn, as a steer while the parent runs. */
+	const deliver = (id: string) => createDelivery({ runtime: { runningSubagents: new Map(), liveApi: api } as never, updateWidget() {}, startPersistentStopTimeout() {} }).deliverPiCompletion(
+		{ id, name: "loadgate-review", agent: "reviewer", lifecycle: { delivery: "pending" } } as never,
+		{ run: {}, name: "loadgate-review", task: "review", summary: "Blocking: P0=0 P1=0", summarySource: "child", sessionFile: "/s/review.jsonl", exitCode: 0, elapsed: 114 } as never,
+		{ id: "t", name: "loadgate-review", prompt: "review two slices", role: "reviewer", cwd: "/" } as never, {} as never);
+	const results = (id: string) => session.messages.filter((m) => m.role === "custom" && m.customType === "subagent_result" && (m.details as { id?: string } | undefined)?.id === id).length;
+	/** The assistant texts after the result of run `id`: what the parent said once it held it. */
+	const answers = (id: string) => {
+		const at = session.messages.findIndex((m) => m.role === "custom" && (m.details as { id?: string } | undefined)?.id === id);
+		return at < 0 ? [] : session.messages.slice(at + 1).flatMap((m) => (m.role === "assistant" ? m.content.flatMap((c) => (c.type === "text" && c.text ? [c.text] : [])) : []));
+	};
+	const said = () => session.messages.flatMap((m) => (m.role === "assistant" ? m.content.flatMap((c) => (c.type === "text" && c.text ? [c.text] : [])) : []));
+	return {
+		session, faux, deliver, results, answers, said, escape,
+		toolStarted: () => started.promise,
+		/** The user's pick ends the robot_hand call; `hold`: it was a pi command put in the prompt. */
+		pick: (held: boolean) => { hold = held; gate.resolve(); },
+		/** A model response that waits until `release()`, so a result can arrive while the parent streams. */
+		blocking: (): { step: Step; streaming: Promise<void>; release: () => void } => {
+			const streaming = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+			return { step: async () => { streaming.resolve(); await release.promise; return fauxAssistantMessage("half a reply"); }, streaming: streaming.promise, release: release.resolve };
+		},
+		close: () => { session.dispose(); keptEnds().clear(); rmSync(root, { recursive: true, force: true }); gate = Promise.withResolvers(); started = Promise.withResolvers(); },
+	};
+}
+
+test("a result that arrives while robot_hand waits survives its abort: the next run that settles hands it over once, and the parent answers it (12/05 loadgate-review)", async (t) => {
+	const w = await world({ tui: true });
+	t.after(w.close);
+	w.faux.setResponses([call("robot_hand"), fauxAssistantMessage("noted ML4"), fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
+	const run = w.session.prompt("load is down: offer /boss unpark all");
+	await w.toolStarted();
+	await w.deliver("run-1");
+	w.pick(true);
+	await run;
+	assert.equal(w.results("run-1"), 0, "pi's TUI emptied its queue with robot_hand's abort, as on 12/05; an aborted run does not wake the parent");
+	await w.session.prompt("ML4: load is 26, browser stage resumed");
+	assert.equal(w.results("run-1"), 1, "the result reaches the parent, once");
+	assert.deepEqual(w.answers("run-1"), ["acting on the review"], "and starts the turn that answers it");
+	assert.ok(!w.said().includes("EXTRA"), "no second wake");
+});
+
+test("Escape while the parent streams empties pi's queue too: the result comes once after the next run", async (t) => {
+	const w = await world({ tui: true });
+	t.after(w.close);
+	const b = w.blocking();
+	w.faux.setResponses([b.step, fauxAssistantMessage("ok"), fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
+	const run = w.session.prompt("work");
+	await b.streaming;
+	await w.deliver("run-2");
+	const stopped = w.escape();
+	b.release();
+	await stopped;
+	await run;
+	assert.equal(w.results("run-2"), 0);
+	await w.session.prompt("go on");
+	assert.equal(w.results("run-2"), 1);
+	assert.deepEqual(w.answers("run-2"), ["acting on the review"]);
+	assert.ok(!w.said().includes("EXTRA"));
+});
+
+test("an abort that leaves pi's queue alone (RPC, a compaction): the next run takes the result from the queue, and the host sends nothing more", async (t) => {
+	const w = await world({ tui: false });
+	t.after(w.close);
+	const b = w.blocking();
+	w.faux.setResponses([b.step, fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
+	const run = w.session.prompt("work");
+	await b.streaming;
+	await w.deliver("run-3");
+	const stopped = w.session.abort();
+	b.release();
+	await stopped;
+	await run;
+	assert.equal(w.results("run-3"), 0, "still in pi's queue");
+	await w.session.prompt("go on");
+	assert.equal(w.results("run-3"), 1, "delivered once, from pi's queue");
+	assert.deepEqual(w.answers("run-3"), ["acting on the review"]);
+	assert.ok(!w.said().includes("EXTRA"), "the host did not send it again");
+});
+
+test("a result pi takes from its queue at the next step goes once, with no second turn", async (t) => {
+	const w = await world({ tui: true });
+	t.after(w.close);
+	w.faux.setResponses([call("robot_hand"), fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
+	const run = w.session.prompt("offer a shell command");
+	await w.toolStarted();
+	await w.deliver("run-4");
+	w.pick(false);
+	await run;
+	assert.equal(w.results("run-4"), 1);
+	assert.deepEqual(w.answers("run-4"), ["acting on the review"]);
+	assert.ok(!w.said().includes("EXTRA"));
+	assert.equal(keptEnds().size, 0, "nothing kept once pi delivered it");
+});
+
+test("a /reload between the drop and the next run (robot_hand's hold is for such a command) keeps the result owed", async (t) => {
+	const w = await world({ tui: true });
+	t.after(w.close);
+	w.faux.setResponses([call("robot_hand"), fauxAssistantMessage("reloaded"), fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
+	const run = w.session.prompt("offer /reload");
+	await w.toolStarted();
+	await w.deliver("run-5");
+	w.pick(true);
+	await run;
+	await w.session.reload();
+	await w.session.prompt("reloaded?");
+	assert.equal(w.results("run-5"), 1);
+	assert.deepEqual(w.answers("run-5"), ["acting on the review"]);
+	assert.ok(!w.said().includes("EXTRA"));
+});

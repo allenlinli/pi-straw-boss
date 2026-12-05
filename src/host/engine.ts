@@ -14,6 +14,7 @@ import { registerMessageRenderers } from "./renderers.ts";
 import { toolRenderers } from "./tool-renderers.ts";
 import { stampedLoad, stampedOnFailure, type StampSources } from "./load-stamp.ts";
 import { simpleApi } from "./surface.ts";
+import { resultDelivery } from "./result-delivery.ts";
 import { registerSteer } from "./steer.ts";
 import { createNudger, readNudgeSettings, sharedNudgeStore } from "./nudge.ts";
 import { localeOf } from "../locale.ts";
@@ -73,6 +74,7 @@ export default function sbHost(pi: ExtensionAPI): void {
 			const defs = loadAgentDefaults(agent, pi);
 			return Boolean(defs && resolveEffectivePersistent(params as never, defs));
 		},
+		delivery: resultDelivery(pi),
 	});
 	stampedLoad(() => {
 		extension(api);

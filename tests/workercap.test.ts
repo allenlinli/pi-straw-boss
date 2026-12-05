@@ -276,6 +276,21 @@ test("a grant lets the next call with that name pass: a launch that fails keeps 
 	cap.settle();
 });
 
+test("a grant is checked again at each call: a todo that gained an open prerequisite, and a second call while the first launch of that name is starting, do not pass on it", () => {
+	const { d, main } = attended("red"), cap = main("s-a"), watch = createQueueWatch(queueDir(d.dir));
+	const free = ledger([{ id: 1, owner: "web-schema" }, { id: 2, owner: "web-test" }]), blocked = ledger([{ id: 1, owner: "web-schema" }, { id: 2, owner: "web-test", blockedBy: [1] }]);
+	assert.ok(cap.admit("c1", worker("web-test"), free));
+	d.clock.advance(5 * MIN);
+	watch.tick({ now: d.clock.now(), level: "amber", live: new Set(["s-a"]), caps: [], log: () => {} });
+	assert.ok(d.queue.all()[0]!.granted, "granted while its todo was free");
+	assert.match(cap.admit("c2", worker("web-test"), blocked)?.reason ?? "", /starts only after todo #1 is done/, "a prerequisite added after the grant holds the launch");
+	assert.equal(cap.admit("c3", worker("web-test"), free), undefined, "with the prerequisite gone the live grant passes");
+	assert.match(cap.admit("c4", worker("web-test"), free)?.reason ?? "", /«web-test» is already starting/, "a second call of the same name before the first launch ends does not pass on the same grant");
+	cap.ran("c3", false);
+	assert.deepEqual(d.queue.all(), [], "the first launch started: the ticket goes");
+	cap.settle();
+});
+
 test("a launch in a turn the boss started queues as high, and a second call keeps the ticket, its queue time and the todo's facts", () => {
 	const { d, main } = attended("red"), cap = main("s-a", { bossTurn: () => true });
 	const branch = ledger([{ id: 1, owner: "web-schema" }, { id: 4, owner: "web-fixture" }, { id: 2, owner: "web-test", blockedBy: [1], points: 2 }, { id: 3, owner: "web-page", blockedBy: [2], priority: "high" }]);

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { safeSession } from "./board.ts";
 import { capDir, capTasksOf, DEFAULT_POINTS, nameKey, type Pressure, readBudget, readDevice } from "./capacity.ts";
-import { createQueue, liveGrant, placeOf, type Queue, queueDir, type Ticket } from "./capqueue.ts";
+import { createQueue, isStarting, liveGrant, placeOf, type Queue, queueDir, type Ticket } from "./capqueue.ts";
 import { createReservations, type Holder, type Reservations } from "./capres.ts";
 import { dutyOfAgent } from "./duty.ts";
 import { todosOf } from "./items.ts";
@@ -138,7 +138,10 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 		// The ticket of this name is marked starting, which the server leaves alone, and goes once the launch starts (review RV-F004).
 		const pass = () => void (had && (starting.set(toolCallId, had.id), mark(had.id, now)));
 		if (!red) return pass();
-		if (f.tier === "urgent" || side.train?.() || !q || (had && liveGrant(had, now))) return pass();
+		if (f.tier === "urgent" || side.train?.() || !q) return pass();
+		// A grant is checked again at each call: a launch of that name already starting does not pass on it twice, and a todo that gained an open prerequisite since queues (#292).
+		if (had && liveGrant(had, now) && (isStarting(had, now) || [...starting.values()].includes(had.id))) return { block: true, reason: `sb: «${had.name}» is already starting on its grant; wait for that launch's result before calling subagent with this name again.` };
+		if (had && liveGrant(had, now) && !f.needs.length) return pass();
 		let got: ReturnType<Queue["add"]>;
 		try { got = q.add({ session: me, name, tier, points: f.points, ...(f.todo !== undefined ? { todo: f.todo } : {}), needs: f.needs }); } catch (error) { return void device!.log?.("admit-error", { text: (error as Error).message.slice(0, 200) }); }
 		if (got.created) device!.log?.("admit-queued", { id: got.ticket.id, tier: got.ticket.tier, points: got.ticket.points, session: me });

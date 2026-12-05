@@ -67,7 +67,7 @@ export function createQueue(dir: string, now: () => number = Date.now) {
 }
 export type Queue = ReturnType<typeof createQueue>;
 export const liveGrant = (t: Pick<Ticket, "granted">, now: number) => t.granted !== undefined && now - t.granted.at < QUEUE.grantMs;
-const isStarting = (t: Pick<Ticket, "starting">, now: number) => t.starting !== undefined && now - t.starting < QUEUE.startMs;
+export const isStarting = (t: Pick<Ticket, "starting">, now: number) => t.starting !== undefined && now - t.starting < QUEUE.startMs;
 
 /**
  * The tickets in grant order: `orderKey` over all of them, with an edge from a ticket to each prerequisite still open. A prerequisite another ticket of the same main launches gives that ticket its

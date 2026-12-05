@@ -7,6 +7,7 @@ import { capDir, type Pressure, writeDevice } from "../src/capacity.ts";
 import { createQueue, createQueueWatch, QUEUE, queueDir } from "../src/capqueue.ts";
 import { createReservations, RES_EXPIRE_MS, type Reservations } from "../src/capres.ts";
 import { type Admission, admitPoints, createWorkerCap, deviceRoom, type Room } from "../src/workercap.ts";
+import { admittedExports } from "../src/host/jobenv.ts";
 import { fakeClock } from "./fake-clock.ts";
 
 // docs/specs/2026-11-24-capacity.md, The cap: sb holds back no worker by count. On an attended device (the boss's own) nothing gates a worker; on an unattended one the device's points gate it,
@@ -212,7 +213,7 @@ function attended(pressure: Pressure | "none" = "red") {
 	return { d, main };
 }
 /** A pi-todo-ledger branch: one `todo/v1` snapshot of these todos. */
-const ledger = (tasks: { id: number; owner?: string; status?: string; priority?: string; blockedBy?: number[]; points?: number }[]) => () => [{ type: "custom", customType: "todo/v1", data: { v: 1, nextId: 99, tasks: tasks.map((t) => ({ id: t.id, subject: `t${t.id}`, status: t.status ?? "pending", ...(t.owner ? { owner: t.owner } : {}), ...(t.blockedBy ? { blockedBy: t.blockedBy } : {}), ...(t.points !== undefined ? { points: t.points } : {}), metadata: t.priority ? { priority: t.priority } : {} })) } }];
+const ledger = (tasks: { id: number; owner?: string; status?: string; priority?: string; blockedBy?: number[]; points?: number; uid?: string }[]) => () => [{ type: "custom", customType: "todo/v1", data: { v: 1, nextId: 99, tasks: tasks.map((t) => ({ id: t.id, subject: `t${t.id}`, status: t.status ?? "pending", ...(t.uid ? { uid: t.uid } : {}), ...(t.owner ? { owner: t.owner } : {}), ...(t.blockedBy ? { blockedBy: t.blockedBy } : {}), ...(t.points !== undefined ? { points: t.points } : {}), metadata: t.priority ? { priority: t.priority } : {} })) } }];
 
 test("on an attended device at red a normal worker gets a ticket whose block reason names its place, while an urgent one, a scout, a reviewer, a resume, and a launch from a subagent session pass", () => {
 	const { d, main } = attended("red"), a = main("s-a"), b = main("s-b");
@@ -288,11 +289,35 @@ test("a launch in a turn the boss started queues as high, and a second call keep
 	assert.deepEqual(d.queue.all().map((x) => [x.name, x.queuedAt]).sort((a, b) => Number(a[1]) - Number(b[1])), [["web-test", t.queuedAt], ["web-fixture", t.queuedAt + MIN]], "one ticket per name; the queue time stays");
 });
 
+// load-gate §4.3, §5: a worker's launch script exports the admission's effective tier and its todo (SB_TIER, SB_TODO), so its heavy commands wait in the slot line by the tier of the work.
+test("each admitted worker launch notes its effective tier and todo for its launch script, attended or not, at any level", () => {
+	const { main } = attended("green"), cap = main("s-a");
+	const branch = ledger([{ id: 1, owner: "env-schema", uid: "t_aaaaaaaaaa" }, { id: 2, owner: "env-page", blockedBy: [1], priority: "high", uid: "t_bbbbbbbbbb" }, { id: 3, owner: "env-plain" }]);
+	assert.equal(cap.admit("c1", worker("env-schema"), branch), undefined);
+	assert.equal(admittedExports("cd '/w' && PI_SUBAGENT_NAME='env-schema' PI_SUBAGENT_AGENT='worker' pi"), "export SB_TIER=high\nexport SB_TODO='t_aaaaaaaaaa'", "a prerequisite of high work carries high");
+	assert.equal(cap.admit("c2", worker("env-plain"), branch), undefined);
+	assert.equal(admittedExports("PI_SUBAGENT_NAME='env-plain' pi"), "export SB_TIER=normal", "a todo with no uid: no SB_TODO");
+	assert.equal(main("s-a", { bossTurn: () => true }).admit("c3", worker("env-boss")), undefined);
+	assert.equal(admittedExports("PI_SUBAGENT_NAME='env-boss' pi"), "export SB_TIER=high", "a launch in a boss turn is high");
+	assert.equal(main("s-child", { delegated: true, tier: "high" }).admit("c4", worker("env-child")), undefined);
+	assert.equal(admittedExports("PI_SUBAGENT_NAME='env-child' pi"), "export SB_TIER=high", "a subagent's own launch inherits at least its own tier");
+	assert.equal(cap.admit("c5", { agent: "scout", name: "env-scout" }), undefined);
+	assert.equal(admittedExports("PI_SUBAGENT_NAME='env-scout' pi"), undefined, "a scout is no admitted worker");
+	const red = attended("red").main("s-a");
+	assert.equal(red.admit("c6", worker("env-urgent"), ledger([{ id: 5, owner: "env-urgent", priority: "urgent", uid: "t_cccccccccc" }])), undefined);
+	assert.equal(admittedExports("PI_SUBAGENT_NAME='env-urgent' pi"), "export SB_TIER=urgent\nexport SB_TODO='t_cccccccccc'");
+	const box = device({ points: 0 }, 4).main();
+	assert.equal(box.admit("c7", worker("env-box"), ledger([{ id: 6, owner: "env-box", priority: "low", uid: "t_dddddddddd" }])), undefined);
+	assert.equal(admittedExports("PI_SUBAGENT_NAME='env-box' pi"), "export SB_TIER=low\nexport SB_TODO='t_dddddddddd'", "an unattended device's launch too");
+	box.settle();
+});
+
 // Review of 69399faf, RV-F001: a ticket whose todo waits on an open prerequisite is never granted, so its refusal says what it waits on.
 test("a launch whose todo waits on an open prerequisite says so in its refusal", () => {
-	const { main } = attended("red"), cap = main("s-a");
+	const { d, main } = attended("red"), cap = main("s-a");
 	const branch = ledger([{ id: 1, owner: "web-schema", status: "in_progress" }, { id: 3, owner: "web-api" }, { id: 5, status: "completed" }, { id: 2, owner: "web-test", blockedBy: [1, 3, 5] }, { id: 4, owner: "web-page", blockedBy: [3] }, { id: 6, owner: "web-free", blockedBy: [5] }]);
 	assert.match(cap.admit("c1", worker("web-test"), branch)?.reason ?? "", /waits as 1st of 1\. It starts only after todos #1 and #3 are done; finish them or removeBlockedBy, then call subagent again\. Do other work; /);
+	d.clock.advance(MIN); // a later ticket: two at one instant would be ordered by their random ids
 	assert.match(cap.admit("c2", worker("web-page"), branch)?.reason ?? "", /waits as 2nd of 2\. It starts only after todo #3 is done; finish it or removeBlockedBy, then call subagent again\. Do other work; /);
 	assert.doesNotMatch(cap.admit("c3", worker("web-free"), branch)?.reason ?? "", /starts only after/, "a done prerequisite holds nothing");
 });

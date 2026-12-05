@@ -67,7 +67,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 			try {
 				for (let told = -Infinity; ;) {
 					const a = ticket.try();
-					if (a.held) { held = a.held; break; }
+					if (a.held || a.off) { held = a.held; break; } // turned off meanwhile: it runs with no slot (review F003)
 					if (now() - told >= BEAT_MS) (told = now(), io.out(`${JSON.stringify({ progress: { message: `waiting for a heavy slot: ${ordinal(a.place)} of ${a.waiting}` } })}\n`));
 					await Promise.race([sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stopped]);
 					if (signalled) return 128 + constants.signals.SIGTERM;

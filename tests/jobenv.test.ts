@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { jobThreads } from '../src/host/jobenv.ts';
+import { jobThreads, noteAdmitted } from '../src/host/jobenv.ts';
 import { HerdrSurfaceProvider } from '../src/host/herdr/herdr-surface-provider.ts';
 import { scriptText } from '../src/host/herdr/terminal.ts';
 
@@ -24,4 +24,15 @@ test('bash scripts default each variable; only workers renice, never on Windows'
 	}
 	const off = new HerdrSurfaceProvider({ paneConfig: {} as never, jobThreads: () => 0 });
 	assert.equal(off.launchLines("PI_SUBAGENT_AGENT='scout' pi"), undefined);
+});
+
+test('a worker launch the admission noted exports SB_TIER and SB_TODO, with the thread exports off too', () => {
+	noteAdmitted('env-w', 'high', 't_eeeeeeeeee');
+	const host = new HerdrSurfaceProvider({ paneConfig: {} as never, platform: 'darwin', workerNice: () => 0, jobThreads: () => 0 });
+	assert.equal(host.launchLines("cd '/w' && PI_SUBAGENT_NAME='env-w' PI_SUBAGENT_AGENT='worker' pi"), "export SB_TIER=high\nexport SB_TODO='t_eeeeeeeeee'");
+	assert.equal(host.launchLines("PI_SUBAGENT_NAME='env-other' PI_SUBAGENT_AGENT='worker' pi"), undefined, 'no note: nothing');
+	noteAdmitted("env-it's", 'low', 'not a uid');
+	assert.equal(host.launchLines("PI_SUBAGENT_NAME='env-it'\\''s' PI_SUBAGENT_AGENT='worker' pi"), 'export SB_TIER=low', 'a quoted name; a todo that is no uid is left out');
+	const withThreads = new HerdrSurfaceProvider({ paneConfig: {} as never, platform: 'darwin', workerNice: () => 0, jobThreads: () => 4 });
+	assert.match(withThreads.launchLines("PI_SUBAGENT_NAME='env-w' PI_SUBAGENT_AGENT='worker' pi") ?? '', /: "\$\{SB_JOB_THREADS:=4\}"; export SB_JOB_THREADS\n[\s\S]*\nexport SB_TIER=high\nexport SB_TODO='t_eeeeeeeeee'$/);
 });

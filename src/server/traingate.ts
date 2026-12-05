@@ -311,7 +311,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 	}
 
 	let ended = false, lock: Extract<Taken, { ok: true }> | undefined, slot: Held | undefined, current: { pid: number; exited: Promise<Ended> } | undefined;
-	/** The lock and the heavy slot go before the outcome line, so whoever reads the line finds them free. */
+	/** The lock (and a heavy slot still held, when the run ended the gate) go before the outcome line, so whoever reads the line finds them free. */
 	const finish = (status: "passed" | "failed" | "stopped", message: string, exit?: number) => {
 		ended = true;
 		lock?.release();
@@ -350,7 +350,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 	/** Runs a command through the shell in a group of its own; ends when it exits, when a signal came, when `deadline` (a time of the clock) passed, or when a beat could not be written (the group is then killed first). */
 	async function runChild(command: string, stdout: number, stderr: number, beat: () => void, deadline?: number): Promise<Ended> {
 		const file = "/bin/sh"; // a literal absolute path: the gate runs where there are process groups, which is where this is
-		const child = spawn(file, ["-c", command], { cwd, detached: true, stdio: ["ignore", stdout, stderr], env: d.env });
+		const child = spawn(file, ["-c", command], { cwd, detached: true, stdio: ["ignore", stdout, stderr], env: slot ? { ...d.env, SB_HEAVY_HELD: String(slot.k) } : d.env }); // a heavy command inside takes no second slot (review F007)
 		const exited = new Promise<Ended>((done) => {
 			child.once("exit", (code, signal) => done({ code, signal }));
 			child.once("error", (error) => done({ code: null, signal: null, error }));
@@ -419,16 +419,18 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 			if (!(await pause(d.beatMs, () => {}))) return finish("stopped", `stopped by ${signalled} while waiting`);
 		}
 		waits = [];
-		// ---- a heavy slot, after the named lock (load-gate §4.5): a `high` request, held with the lock until the outcome line; workers take no named lock, so no cycle forms. A table that cannot be read takes none.
-		const table = (() => { try { const t = d.heavy?.(stateDir, dir); return t && t.count().total > 0 ? t : undefined; } catch { return undefined; } })();
-		if (table) {
-			const name = `train ${String(sb.app)} #${id}`, run = String(check.run);
-			const ticket = table.ticket({ session: code, name, label: name, class: heavyOf(run, readHeavyConfig(stateDir).rules)?.class ?? "build", tier: "high", head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid });
+		// ---- a heavy slot, after the named lock (load-gate §4.5), for a heavy run only (review F001): a `high` request, held while the command runs; workers take no named lock, so no cycle forms. A table that
+		// cannot be read takes none, and slots turned off meanwhile let the step run with none.
+		const run = String(check.run), heavy = (() => { try { return heavyOf(run, readHeavyConfig(stateDir).rules); } catch { return undefined; } })();
+		const table = heavy && (() => { try { const t = d.heavy?.(stateDir, dir); return t && t.count().total > 0 ? t : undefined; } catch { return undefined; } })();
+		if (heavy && table) {
+			const name = `train ${String(sb.app)} #${id}`;
+			const ticket = table.ticket({ session: code, name, label: name, class: heavy.class, tier: "high", head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid });
 			try {
 				for (let told = -Infinity; ;) {
 					let a: Attempt;
 					try { a = ticket.try(); } catch { break; } // the table failed: the step runs without a slot
-					if (a.held) { slot = a.held; break; }
+					if (a.held || a.off) { slot = a.held; break; }
 					if (clock.now() - told >= d.beatMs) (told = clock.now(), line("waiting", `waiting: heavy slot (${ordinal(a.place)} of ${a.waiting}; ${a.count.level}: ${a.holders.length} of ${a.count.inForce} slots in use by ${a.holders.map((h) => h.name || h.label).join(", ") || "nobody"})`));
 					await Promise.race([clock.sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stopped]);
 					if (signalled) return finish("stopped", `stopped by ${signalled} while waiting`);
@@ -449,9 +451,11 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 		let result: Ended;
 		try {
 			running();
-			result = await runChild(String(check.run), log, log, running);
+			result = await runChild(run, log, log, running);
 		} finally {
 			closeSync(log);
+			slot?.release(); // the command has ended: verify and its poll hold no slot (review F001)
+			slot = undefined;
 		}
 		const took = long(clock.now() - ranFrom);
 		if (result.stopped) return finish("stopped", `stopped by ${signalled}; the command's process group was ended`);

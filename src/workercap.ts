@@ -8,7 +8,8 @@ import { createReservations, type Holder, type Reservations } from "./capres.ts"
 import { dutyOfAgent } from "./duty.ts";
 import { todosOf } from "./items.ts";
 import { lineageHead } from "./pool/lineage.ts";
-import { orderKey, type Tier } from "./priority.ts";
+import { noteAdmitted } from "./host/jobenv.ts";
+import { isTier, orderKey, type Tier } from "./priority.ts";
 import { createLog, type Log } from "./server/log.ts";
 import { FILES } from "./server/record.ts";
 import { snapshotScan } from "./todo.ts";
@@ -32,7 +33,7 @@ export interface Room { points: number; at?: number; mains?: readonly { session:
 /** What the cap reads of the device: its fresh row, the reservations every main of it shares (capres.ts), this main's session id, the budget now, and whether a person is at it; the launch queue, the server log, and the clock. */
 export interface DeviceSide { room(): Room | undefined; store: Reservations; session(): string | undefined; budget(): number | undefined; attended(): boolean; /** The lineage head of a claim's holder (pool/lineage.ts): a successor's launch takes over its predecessor's claim (review R2-F002). */ head?(by: string): string; queue?: Queue; log?(event: string, facts: Record<string, string | number>): void; now?(): number }
 /** What the red gate knows of the launching session (§2.2): it is itself a subagent, its turn was started by the boss's input (its launches queue as `high` at least), it is a train. */
-export interface Admission { delegated?: boolean; bossTurn?(): boolean; train?(): boolean }
+export interface Admission { delegated?: boolean; bossTurn?(): boolean; train?(): boolean; /** A subagent's own tier (its SB_TIER): its own launches carry at least it, since its parent waits on them. */ tier?: Tier }
 
 // A worker starts while the points in use, the points the device's reservations hold (launches of any main that no row shows yet), and its own fit the budget. Its reservation is written
 // before the row and the sum are read, so two mains that launch at once see each other. The server samples only the mains of its own Herdr slot: a main the row does not list (another slot,
@@ -44,11 +45,12 @@ export const deviceRoom = (stateDir: string, me: () => string | undefined, atten
 	return { room: () => readDevice(dir, Date.now()), store: createReservations(dir, Date.now), session: me, budget: () => readBudget(stateDir), attended, head: (by) => lineageHead(stateDir, by), queue: createQueue(queueDir(dir)), log: (event, facts) => (log ??= createLog(join(stateDir, FILES.log))).line(event, facts) };
 };
 /** A subagent's own `worker` launches (§2.2, delegation headroom): never held, since its own launch was admitted and its parent waits on it; each at an attended device's red is logged `admit-delegated`. */
-export function registerDelegated(pi: Pick<ExtensionAPI, "on">, stateDir: string, child: string | undefined): void {
-	const cap = createWorkerCap(deviceRoom(stateDir, () => child, () => true), { delegated: true }); // the row says whether the device is attended
+export function registerDelegated(pi: Pick<ExtensionAPI, "on">, stateDir: string, child: string | undefined, tier?: string): void {
+	const cap = createWorkerCap(deviceRoom(stateDir, () => child, () => true), { delegated: true, ...(isTier(tier) ? { tier } : {}) }); // the row says whether the device is attended
 	pi.on("tool_call", (event) => void cap.admit(event.toolCallId, event.input, undefined, event.toolName));
 }
 const MIN = 60_000, tierRank = { low: 1, normal: 2, high: 3, urgent: 4 } as const;
+const raise = (tier: Tier, to: Tier | undefined): Tier => (to && tierRank[to] > tierRank[tier] ? to : tier);
 const ordinal = (n: number) => `${n}${["th", "st", "nd", "rd"][n % 100 >= 11 && n % 100 <= 13 ? 0 : n % 10] ?? "th"}`;
 const todos = (ids: readonly number[]) => (ids.length === 1 ? `todo #${ids[0]} is` : `todos ${ids.slice(0, -1).map((n) => `#${n}`).join(", ")} and #${ids.at(-1)} are`);
 /** The refusal at red: the level with since when and the readings that made it, the ticket's place and the queue's size, and the open prerequisites (`blockers`) it waits on, which no grant passes (review RV-F001). */
@@ -113,8 +115,9 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 		try { list = branch?.() ?? []; } catch { /* no list */ }
 		return (todosOf(snapshotOf(list)) ?? []).find((t) => t.id === Number(ref[1]))?.uid;
 	};
-	/** The launch's todo in the main's whole ledger (by `item`, else the open todo its `name` owns): its effective tier (its own, or the highest of the todos that wait on it, priority.ts), its points, its open prerequisites transitively, and the direct ones (`blockers`). */
-	const launchOf = (name: unknown, item: unknown, branch?: () => readonly unknown[]): { tier: Tier; points: number; todo?: number; needs: number[]; blockers: number[] } => {
+	/** The launch's todo in the main's whole ledger (by `item`, else the open todo its `name` owns): its effective tier (its own, or the highest of the todos that wait on it, priority.ts), its points, its uid, its open prerequisites transitively, and the direct ones (`blockers`). */
+	type Launch = { tier: Tier; points: number; todo?: number; uid?: string; needs: number[]; blockers: number[] };
+	const launchOf = (name: unknown, item: unknown, branch?: () => readonly unknown[]): Launch => {
 		let list: readonly unknown[] = [];
 		try { list = branch?.() ?? []; } catch { /* no list */ }
 		const open = capTasksOf(snapshotOf(list)).filter((t) => t.status !== "completed"), byId = new Map(open.map((t) => [t.id, t])), uid = uidOf(item, branch);
@@ -123,10 +126,10 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 		const needsOf = (id: number) => (byId.get(id)?.blockedBy ?? []).filter((p) => byId.has(p)), needs = new Set<number>(), stack = needsOf(todo.id);
 		while (stack.length && needs.size < 50) { const n = stack.pop()!; if (n !== todo.id && !needs.has(n)) (needs.add(n), stack.push(...needsOf(n))); }
 		const { ranks } = orderKey(open.map((t) => ({ id: String(t.id), queuedAt: 0, ...(t.tier ? { tier: t.tier } : {}) })), open.flatMap((t) => needsOf(t.id).map((p) => [String(t.id), String(p)] as const)));
-		return { tier: ranks.get(String(todo.id))?.tier ?? "normal", points: todo.points ?? DEFAULT_POINTS, todo: todo.id, needs: [...needs], blockers: needsOf(todo.id).filter((n) => n !== todo.id).sort((a, b) => a - b) };
+		return { tier: ranks.get(String(todo.id))?.tier ?? "normal", points: todo.points ?? DEFAULT_POINTS, todo: todo.id, ...(todo.uid ? { uid: todo.uid } : {}), needs: [...needs], blockers: needsOf(todo.id).filter((n) => n !== todo.id).sort((a, b) => a - b) };
 	};
 	/** The attended device's red gate (docs/specs/2026-12-05-load-gate.md §2): green, amber, or no fresh row passes; so do the exempt; a grant passes once; the rest queues. A ticket that cannot be written fails open. */
-	const atRed = (toolCallId: string, input: { name?: unknown; item?: unknown }, branch?: () => readonly unknown[]): { block: true; reason: string } | undefined => {
+	const atRed = (toolCallId: string, input: { name?: unknown }, f: Launch, tier: Tier): { block: true; reason: string } | undefined => {
 		const r = device!.room(), q = device!.queue, now = device!.now?.() ?? Date.now(), me = device!.session() ?? "", name = typeof input.name === "string" ? input.name : "", red = r?.pressure === "red" && !r.unattended;
 		if (side.delegated) return void (red && device!.log?.("admit-delegated", { session: me, name: name.slice(0, 120) }));
 		if (!safeSession(me)) return undefined; // no ticket can carry this session's id: fail open (review RV-F005)
@@ -135,9 +138,7 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 		// The ticket of this name is marked starting, which the server leaves alone, and goes once the launch starts (review RV-F004).
 		const pass = () => void (had && (starting.set(toolCallId, had.id), mark(had.id, now)));
 		if (!red) return pass();
-		const f = launchOf(input.name, input.item, branch);
 		if (f.tier === "urgent" || side.train?.() || !q || (had && liveGrant(had, now))) return pass();
-		const tier: Tier = side.bossTurn?.() && tierRank[f.tier] < tierRank.high ? "high" : f.tier;
 		let got: ReturnType<Queue["add"]>;
 		try { got = q.add({ session: me, name, tier, points: f.points, ...(f.todo !== undefined ? { todo: f.todo } : {}), needs: f.needs }); } catch (error) { return void device!.log?.("admit-error", { text: (error as Error).message.slice(0, 200) }); }
 		if (got.created) device!.log?.("admit-queued", { id: got.ticket.id, tier: got.ticket.tier, points: got.ticket.points, session: me });
@@ -150,9 +151,13 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 		 * when `input.agent` is a worker the device's points leave no room for. `branch`: the main's session entries, for the todo's weight and tier.
 		 */
 		admit(toolCallId: string, input: unknown, branch?: () => readonly unknown[], tool = "subagent"): { block: true; reason: string } | undefined {
-			const { agent, name } = (input ?? {}) as { agent?: unknown; name?: unknown };
-			if (tool !== "subagent" || typeof agent !== "string" || dutyOfAgent(agent) !== "worker" || !device) return undefined;
-			if (side.delegated || device.attended()) return atRed(toolCallId, input as { name?: unknown; item?: unknown }, branch);
+			const { agent, name, item: given } = (input ?? {}) as { agent?: unknown; name?: unknown; item?: unknown };
+			if (tool !== "subagent" || typeof agent !== "string" || dutyOfAgent(agent) !== "worker") return undefined;
+			// The launch's effective tier, high at least in a turn the boss started (D5 A), and in a subagent at least its own: its ticket's at red, and its launch script's SB_TIER and SB_TODO (load-gate §5).
+			const f = launchOf(name, given, branch), tier = raise(raise(f.tier, side.bossTurn?.() ? "high" : undefined), side.tier);
+			if (typeof name === "string") noteAdmitted(name, tier, f.uid);
+			if (!device) return undefined;
+			if (side.delegated || device.attended()) return atRed(toolCallId, input as { name?: unknown }, f, tier);
 			const budget = device.budget();
 			if (budget === undefined) return undefined;
 			const me = device.session() ?? "", need = weight(name, branch), item = uidOf((input as { item?: unknown }).item, branch);

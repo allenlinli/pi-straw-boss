@@ -3,7 +3,7 @@ import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, u
 import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { capDir, type Pressure, readDevice } from "./capacity.ts";
-import type { HeavyClass, HeavyRules } from "./heavy.ts";
+import { type HeavyClass, type HeavyRules, heavySlots } from "./heavy.ts";
 import { compareRank, isTier, orderKey, type Tier } from "./priority.ts";
 import { createLog, type Fact } from "./server/log.ts";
 import { fileOf, slotOf } from "./server/record.ts";
@@ -21,12 +21,6 @@ const LOCK = /^([1-9]\d{0,3})\.lock$/, WAIT = /^[0-9a-f]{16}\.json$/, CLASSES: r
 /** The table's folder in the folder of the named locks (`lockDirOf` in server/trainlock.ts). */
 export const heavyDirOf = (lockDir: string) => join(lockDir, "heavy");
 
-/** `capacity.heavySlots` when it is a whole number (0 turns the slots off), else one slot per 4 cores and per 12 GiB of memory, 1 to 8. */
-export function heavySlots(cap: { heavySlots?: unknown }, cores: number, memGiB: number): number {
-	const set = cap.heavySlots;
-	if (typeof set === "number" && Number.isSafeInteger(set) && set >= 0 && set <= 64) return set;
-	return Math.max(1, Math.min(8, Math.floor(cores / 4), Math.floor(memGiB / 12)));
-}
 /** The slots in force at a level: all at green (or no reading), one fewer at amber, one at red; none when the slots are off. */
 export const slotsInForce = (total: number, level: Pressure | undefined) => (total <= 0 ? 0 : level === "red" ? 1 : level === "amber" ? Math.max(1, total - 1) : total);
 
@@ -63,9 +57,11 @@ interface Body { v: 1; id: string; pid: number; session: string; name: string; l
 export interface Holder extends Body { k: number }
 export interface Waiter { v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; queuedAt: number }
 export interface Held { id: string; k: number; waitedMs: number; /** Refreshes the file's mtime, or finds it taken over (`heavy-lost`). The holder's timer runs it every 30 s. */ beat(): void; release(): void }
-export interface Waiting { held?: undefined; place: number; waiting: number; free: number; count: SlotCount; holders: Holder[]; /** The holders and the waiters ahead, by name. */ ahead: string[] }
-export type Attempt = { held: Held } | Waiting;
-export interface Ticket { id: string; queuedAt: number; /** One look: the waiter's file written or refreshed, the dead freed, a free slot taken when this request's turn has come. */ try(): Attempt; leave(): void }
+export interface Waiting { held?: undefined; off?: undefined; place: number; waiting: number; free: number; count: SlotCount; holders: Holder[]; /** The holders and the waiters ahead, by name. */ ahead: string[] }
+/** The slots were turned off (`capacity.heavySlots: 0`) while the request waited: it runs with no slot (review F003). */
+export interface Off { held?: undefined; off: true }
+export type Attempt = { held: Held; off?: undefined } | Off | Waiting;
+export interface Ticket { id: string; queuedAt: number; /** One look: the waiter's file written or refreshed, the dead freed, a free slot taken when this request's turn has come; with the slots off, none and no waiter. */ try(): Attempt; leave(): void }
 export interface Look { holders: Holder[]; waiters: Waiter[]; count: SlotCount }
 export interface TableDeps { dir: string; slots(): SlotCount; now?(): number; alive?(pid: number): boolean; log?: HeavyLog; heartbeatMs?: number }
 export type Table = ReturnType<typeof openTable>;
@@ -144,17 +140,31 @@ export function openTable(d: TableDeps) {
 		touch(temp);
 		try {
 			const taken = new Set(list(dir).flatMap((n) => { const m = LOCK.exec(n); return m ? [Number(m[1])] : []; }));
-			for (let k = 1; k <= 9999; k++) {
-				if (taken.has(k)) continue;
-				try {
-					linkSync(temp, join(dir, `${k}.lock`));
-				} catch (error) {
-					if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
-					throw error;
-				}
-				return hold(k, raw, body, queuedAt, count);
-			}
+			for (let k = 1; k <= 9999; k++) if (!taken.has(k) && link(temp, k)) return hold(k, raw, body, queuedAt, count);
 			return undefined;
+		} finally {
+			try { unlinkSync(temp); } catch { /* linked into place, or never made */ }
+		}
+	}
+	/** `<k>.lock` made from the finished file `temp`; false when another process holds that number. */
+	function link(temp: string, k: number): boolean {
+		try {
+			linkSync(temp, join(dir, `${k}.lock`));
+			return true;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+			throw error;
+		}
+	}
+	/** Writes `raw` whole under another name and links it into `<k>.lock`: a lost holder taking its slot back. */
+	function relink(k: number, raw: string, id: string): boolean {
+		const temp = join(dir, `.${id}.${hex(4)}.tmp`);
+		try {
+			writeFileSync(temp, raw, { mode: 0o600 });
+			touch(temp);
+			return link(temp, k);
+		} catch {
+			return false; // the next beat tries again
 		} finally {
 			try { unlinkSync(temp); } catch { /* linked into place, or never made */ }
 		}
@@ -162,9 +172,11 @@ export function openTable(d: TableDeps) {
 	function hold(k: number, raw: string, body: Body, queuedAt: number, count: SlotCount | undefined): Held {
 		const file = join(dir, `${k}.lock`), took = now();
 		let released = false, lost = false;
+		// A holder whose file was taken over or swept while it stalled keeps running, and takes its slot back at a beat that finds the slot free, so it counts again (review F009).
 		const beat = () => {
-			if (released || lost) return;
-			if (read(file) !== raw) return void ((lost = true), clearInterval(timer), log("heavy-lost", { id: body.id, slot: k, why: "taken" }));
+			if (released) return;
+			if (!lost && read(file) !== raw) (lost = true), log("heavy-lost", { id: body.id, slot: k, why: "taken" });
+			if (lost) return void (relink(k, raw, body.id) && ((lost = false), log("heavy-retaken", { id: body.id, slot: k })));
 			try { touch(file); } catch { /* the next beat tries again */ }
 		};
 		const timer = setInterval(beat, d.heartbeatMs ?? HEARTBEAT_MS);
@@ -197,6 +209,8 @@ export function openTable(d: TableDeps) {
 		return {
 			id, queuedAt, leave,
 			try(): Attempt {
+				const count = d.slots();
+				if (count.total <= 0) return (leave(), { off: true });
 				mkdirSync(waitDir, { recursive: true, mode: 0o700 });
 				const body: Body = { ...who, since: new Date(now()).toISOString(), ...(req.bypass ? { bypass: req.bypass } : {}) };
 				if (req.bypass) {
@@ -205,7 +219,7 @@ export function openTable(d: TableDeps) {
 				}
 				enter();
 				// The waiters before the holders: a waiter that took a slot made its file before it removed its waiter's, so no look counts it in neither.
-				const ws = waiters(true), hs = holders(true), count = d.slots();
+				const ws = waiters(true), hs = holders(true);
 				const place = ws.findIndex((w) => w.id === id) + 1 || ws.length + 1, free = Math.max(0, count.inForce - hs.length);
 				if (place <= free) {
 					const held = claim(body, queuedAt, count);
@@ -221,7 +235,7 @@ export function openTable(d: TableDeps) {
 		ticket,
 		/** What the table holds now, read only: the live holders by slot and the live waiters in their order. */
 		look: (): Look => ({ holders: holders(false), waiters: waiters(false), count: d.slots() }),
-		/** Waits for a slot: a look every 2 s and up to 0.5 s more, `onWait` after each that did not take one; nothing when `signal` ends the wait, whose waiter is then gone. */
+		/** Waits for a slot: a look every 2 s and up to 0.5 s more, `onWait` after each that did not take one; nothing when `signal` ends the wait or the slots are turned off, its waiter then gone. */
 		async take(req: HeavyRequest, o: { sleep(ms: number): Promise<void>; signal?: AbortSignal | undefined; onWait?(a: Waiting): void; random?(): number }): Promise<Held | undefined> {
 			const t = ticket(req), signal = o.signal;
 			let wake = () => {};
@@ -230,7 +244,7 @@ export function openTable(d: TableDeps) {
 			try {
 				while (!signal?.aborted) {
 					const a = t.try();
-					if (a.held) return a.held;
+					if (a.held || a.off) return a.held;
 					o.onWait?.(a);
 					await Promise.race([o.sleep(POLL_MS + Math.floor((o.random ?? Math.random)() * JITTER_MS)), stopped]);
 				}

@@ -1,15 +1,15 @@
 import { readFileSync } from "node:fs";
 import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
+import { autoSlots, heavySlots } from "../heavy.ts";
 
 interface Capacity { heavySlots?: unknown; jobThreads?: unknown }
 const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 
 export function jobThreads(cap: Capacity, cores: number, memoryGiB: number): number {
 	if (whole(cap.jobThreads)) return cap.jobThreads;
-	const automatic = Math.max(1, Math.min(8, Math.floor(cores / 4), Math.floor(memoryGiB / 12)));
-	// Disabling slot admission does not disable the per-job cap.
-	const slots = whole(cap.heavySlots) && cap.heavySlots > 0 ? cap.heavySlots : automatic;
+	// The slot table's own count (heavy.ts, review F005); disabling slot admission does not disable the per-job cap.
+	const slots = heavySlots(cap, cores, memoryGiB) || autoSlots(cores, memoryGiB);
 	return Math.max(1, Math.floor(cores / slots));
 }
 
@@ -17,6 +17,23 @@ export function readJobThreads(stateDir: string): number {
 	let cap: Capacity = {};
 	try { cap = JSON.parse(readFileSync(join(stateDir, "config.json"), "utf8").replace(/^\uFEFF/, ""))?.capacity ?? {}; } catch { /* use hardware defaults */ }
 	return jobThreads(cap, availableParallelism(), totalmem() / 2 ** 30);
+}
+
+/** What the admission gave each worker launch, by its name (workercap.ts): its effective tier and its todo's uid. A global slot, so a host kept across a /reload reads what the reloaded admission wrote. */
+const ADMITTED = Symbol.for("pi-straw-boss/admitted-launches"), KEEP_MS = 10 * 60_000, TIER = /^(?:low|normal|high|urgent)$/, UID = /^t_[a-z2-7]{10}$/;
+interface Admitted { tier: string; todo?: string; at: number }
+const admitted = () => ((globalThis as Record<symbol, Map<string, Admitted> | undefined>)[ADMITTED] ??= new Map<string, Admitted>());
+/** Notes the tier and todo the admission gave the worker launch `name`; its launch script exports them (`admittedExports`). Notes older than 10 minutes go. */
+export function noteAdmitted(name: string, tier: string, todo: string | undefined, now = Date.now()): void {
+	const map = admitted();
+	for (const [key, a] of map) if (now - a.at > KEEP_MS) map.delete(key);
+	map.set(name, { tier, ...(todo ? { todo } : {}), at: now });
+}
+/** `SB_TIER` and `SB_TODO` for the launch `command` names (its `PI_SUBAGENT_NAME`), from the admission's note (docs/specs/2026-12-05-load-gate.md §5): the heavy slots rank its commands by the tier. */
+export function admittedExports(command: string, now = Date.now()): string | undefined {
+	const name = /(?:^|\s)PI_SUBAGENT_NAME='((?:[^']|'\\'')*)'/.exec(command)?.[1]?.replaceAll("'\\''", "'"), a = name === undefined ? undefined : admitted().get(name);
+	if (!a || now - a.at > KEEP_MS || !TIER.test(a.tier)) return undefined;
+	return [`export SB_TIER=${a.tier}`, ...(a.todo && UID.test(a.todo) ? [`export SB_TODO='${a.todo}'`] : [])].join("\n");
 }
 
 export function jobExports(threads: number): string | undefined {

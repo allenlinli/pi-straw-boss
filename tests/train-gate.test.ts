@@ -520,15 +520,23 @@ test("a step waits on load and on a lock together, in that order", async () => {
 	assert.equal(await second.done, 143);
 });
 
-test("heavy slots (load-gate §4.5): the gate takes its named lock before a slot, as a high request, and holds both until its outcome line", async () => {
-	const w = world(), heavyDir = join(w.lockDir, "heavy"), clock = { t: Date.parse("2026-12-05T08:00:00Z") };
-	const table = () => openTable({ dir: heavyDir, now: () => clock.t, slots: () => ({ total: 1, inForce: slotsInForce(1, "green"), level: "green" }) });
-	const other = table().ticket({ session: "s-web", name: "web-test", label: "web vitest", class: "test", tier: "normal", head: "vitest run" }).try().held!;
+/** A heavy-slot table of one slot for the gate, on the test's clock; `capacity.heavy` makes a run that starts with `: heavy` heavy (`heavyOf` reads the state folder's config.json). */
+function heavyWorld(w: World, total = () => 1) {
+	const heavyDir = join(w.lockDir, "heavy"), clock = { t: Date.parse("2026-12-05T08:00:00Z") };
+	mkdirSync(w.stateDir, { recursive: true });
+	writeFileSync(join(w.stateDir, "config.json"), JSON.stringify({ capacity: { heavy: { add: ["^: heavy$"] } } }));
+	const table = () => openTable({ dir: heavyDir, now: () => clock.t, slots: () => ({ total: total(), inForce: slotsInForce(total(), "green"), level: "green" }) });
 	const slotFiles = () => (existsSync(heavyDir) ? readdirSync(heavyDir).filter((n) => n.endsWith(".lock")) : []);
+	return { heavyDir, table, slotFiles, other: () => table().ticket({ session: "s-web", name: "web-test", label: "web vitest", class: "test", tier: "normal", head: "vitest run" }).try().held! };
+}
+
+test("heavy slots (load-gate §4.5): the gate takes its named lock before a slot, as a high request, holds both while its command runs, and frees both by its outcome line", async () => {
+	const w = world(), h = heavyWorld(w);
+	const other = h.other();
 	const atEnd: { lock: unknown; slots: string[] }[] = [], lines: Record<string, any>[] = [];
-	const out = (line: string) => { lines.push(JSON.parse(line)); if (lines.at(-1)!.monitorOutcome) atEnd.push({ lock: holderOf(w.lockDir, "gate"), slots: slotFiles() }); };
+	const out = (line: string) => { lines.push(JSON.parse(line)); if (lines.at(-1)!.monitorOutcome) atEnd.push({ lock: holderOf(w.lockDir, "gate"), slots: h.slotFiles() }); };
 	const ran = join(w.work, "ran");
-	const g = start(w, step(w, 4, { run: `touch '${ran}'; ${waitFor(w.flag)}` }, { lock: "gate" }), { heavy: () => table(), out });
+	const g = start(w, step(w, 4, { run: `: heavy; echo "$SB_HEAVY_HELD" > '${ran}'; ${waitFor(w.flag)}` }, { lock: "gate" }), { heavy: () => h.table(), out });
 	await until(() => lines.some((l) => /heavy slot/.test(l.progress.message)), "the slot wait");
 	assert.equal(lines.at(-1)!.progress.message, "waiting: heavy slot (1st of 1; green: 1 of 1 slots in use by web-test)");
 	assert.equal(lines.at(-1)!.sb.state, "waiting");
@@ -536,16 +544,58 @@ test("heavy slots (load-gate §4.5): the gate takes its named lock before a slot
 	assert.equal(existsSync(ran), false);
 	other.release();
 	await w.clock.advance(2_500); // a poll is 2 s and up to 0.5 s of jitter
-	await until(() => existsSync(ran), "the command, once the slot is free");
-	const body = JSON.parse(readFileSync(join(heavyDir, "1.lock"), "utf8"));
-	assert.deepEqual([body.name, body.tier, body.pid], [`train web #4`, "high", process.pid]);
+	await until(() => existsSync(ran) && readFileSync(ran, "utf8") !== "", "the command, once the slot is free");
+	assert.equal(readFileSync(ran, "utf8"), "1\n", "the command runs with SB_HEAVY_HELD: a heavy command inside it takes no second slot (review F007)");
+	const body = JSON.parse(readFileSync(join(h.heavyDir, "1.lock"), "utf8"));
+	assert.deepEqual([body.name, body.tier, body.class, body.pid], [`train web #4`, "high", "build", process.pid]);
 	assert.equal(holderOf(w.lockDir, "gate")?.step, 4, "both are held while the command runs");
 	touch(w.flag);
 	assert.equal(await g.done, 0);
 	assert.deepEqual(atEnd, [{ lock: undefined, slots: [] }], "both are free when the outcome line is out");
-	const next = start(w, step(w, 5, { run: "true" }, { lock: "gate" }), { heavy: () => table() });
+	const next = start(w, step(w, 5, { run: ": heavy" }, { lock: "gate" }), { heavy: () => h.table() });
 	assert.equal(await next.done, 0, "a free slot is taken at once");
 	assert.equal(next.lines.some((l) => /heavy slot/.test(l.progress.message)), false);
+});
+
+test("heavy slots: a run that is not heavy takes no slot, and runs while every slot is held (review F001)", async () => {
+	const w = world(), h = heavyWorld(w);
+	const other = h.other(), ran = join(w.work, "ran");
+	const g = start(w, step(w, 1, { run: `echo "[$SB_HEAVY_HELD]" > '${ran}'` }), { heavy: () => h.table() });
+	assert.equal(await g.done, 0);
+	assert.equal(g.lines.some((l) => /heavy slot/.test(l.progress.message)), false, "no wait");
+	assert.equal(readFileSync(ran, "utf8"), "[]\n", "no slot, no SB_HEAVY_HELD");
+	assert.deepEqual(h.slotFiles(), ["1.lock"]);
+	other.release();
+});
+
+test("heavy slots: the slot goes when the run exits, before verify and its poll, which hold none (review F001)", async () => {
+	const w = world(), h = heavyWorld(w);
+	const g = start(w, step(w, 1, { run: ": heavy", verify: counting(w, "1|2) echo running;; *) echo success"), expect: "success", poll: { everySec: 60, forMin: 10 } }, { lock: "gate" }), { heavy: () => h.table() });
+	await until(() => tried(w, 1), "the first verify try");
+	assert.equal(last(g).sb.state, "verifying");
+	assert.deepEqual(h.slotFiles(), [], "no slot while it verifies");
+	assert.equal(holderOf(w.lockDir, "gate")?.step, 1, "the named lock stays to the outcome line");
+	const worker = h.other();
+	assert.ok(worker, "a worker's suite takes the slot meanwhile");
+	await w.clock.advance(60_000);
+	await until(() => tried(w, 2), "the second try");
+	await w.clock.advance(60_000);
+	assert.equal(await g.done, 0);
+	worker.release();
+});
+
+test("heavy slots: a gate waiting for a slot when the slots are turned off runs at once with none (review F003)", async () => {
+	const w = world();
+	let total = 1;
+	const h = heavyWorld(w, () => total), other = h.other(), ran = join(w.work, "ran");
+	const g = start(w, step(w, 1, { run: `: heavy; echo "[$SB_HEAVY_HELD]" > '${ran}'` }), { heavy: () => h.table() });
+	await until(() => g.lines.some((l) => /heavy slot/.test(l.progress.message)), "the slot wait");
+	total = 0;
+	await w.clock.advance(2_500);
+	assert.equal(await g.done, 0);
+	assert.equal(readFileSync(ran, "utf8"), "[]\n");
+	assert.deepEqual(h.slotFiles(), ["1.lock"]);
+	other.release();
 });
 
 test("a dead holder's lock does not stop a gate", async () => {

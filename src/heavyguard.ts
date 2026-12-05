@@ -79,7 +79,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			} finally {
 				if (seen.first) status(ctx, undefined);
 			}
-			if (!held) return undefined; // Escape: pi reports the abort
+			if (!held) return undefined; // Escape: pi reports the abort; or the slots were turned off meanwhile: it runs with none (review F003)
 			refs.set(held, 1);
 			if (seen.first) line = waitedLine(held.waitedMs, seen.first);
 		}
@@ -93,14 +93,19 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		const content = [...event.content], i = content.findIndex((c) => c.type === "text"), first = content[i];
 		if (first?.type === "text") content[i] = { ...first, text: `${call.line}\n${first.text}` };
 		else content.unshift({ type: "text", text: call.line });
-		return { content };
+		return { content, ...(event.structuredContent !== undefined ? { structuredContent: event.structuredContent } : {}) }; // pi drops it when the content alone is replaced (review F004)
 	});
 	pi.on("tool_execution_end", (event) => void end(event.toolCallId));
 	pi.on("agent_end", endAll);
 	pi.on("session_shutdown", endAll);
 }
 
-/** The guard of a session: the boss's turn is L2's (`registerPriority`; in a child only a witnessed terminal submit), a tower is a tower session or `tower()` (a tower run). */
-export function registerHeavy(kit: Kit, proof?: TurnProof, tower?: () => boolean): void {
-	heavyGuard(kit.pi, { env: kit.cfg.env, stateDir: kit.guiDir, bossTurn: () => proof?.(undefined) === "boss-turn", tower: () => Boolean(kit.s.isTower || tower?.()) });
+/** A session's run mode (runmode.ts), as the guard reads it. */
+export interface RunLike { active(): boolean; readonly kind?: string | undefined }
+/** A tower run of this device's own (`local`, or the head's): it passes the line. An ally run, which another device's main asked for, waits in it like any session (review F008). */
+export const towerRun = (run: RunLike | undefined) => Boolean(run?.active() && run.kind !== "ally");
+/** The guard of a session: the boss's turn is L2's (`registerPriority`; in a child only a witnessed terminal submit), a tower is a tower session or a tower run (`towerRun`). `run` is created before this is
+ * registered, so its `tool_call` refusals come first and a call it refuses never waits for a slot. */
+export function registerHeavy(kit: Kit, proof?: TurnProof, run?: RunLike): void {
+	heavyGuard(kit.pi, { env: kit.cfg.env, stateDir: kit.guiDir, bossTurn: () => proof?.(undefined) === "boss-turn", tower: () => Boolean(kit.s.isTower || towerRun(run)) });
 }

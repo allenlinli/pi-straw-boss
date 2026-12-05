@@ -1,7 +1,7 @@
 // What a heavy command is (docs/specs/2026-12-05-load-gate.md §4.1): a test runner, a build, a type-check, or a browser automation run. Pure: `heavyOf` splits a shell command into its segments
 // (`&&`, `||`, `;`, `|`, `&`, newlines and parentheses outside quotes), drops what only wraps a program (`VAR=value`, `env`, `time`, `nice`, `npx`, `pnpm exec`/`dlx`, `yarn dlx`, `bunx`, `uv run`), and
-// matches each segment's program and subcommand against the table below. Watchers and dev servers are never heavy: a slot held for hours stops the rest. `capacity.heavy` in config.json adds or skips
-// segments by regex, per machine. A runner behind a project script is a miss and runs ungated, as before.
+// matches each segment's program and subcommand against the table below. A command with a watcher, a dev server or an interactive UI in any segment is never heavy: a slot held for hours stops the rest. `capacity.heavy` in config.json adds or skips
+// segments by regex, per machine. A runner behind a project script is a miss and runs ungated, as before. `heavySlots` is how many may run at once, for the slot table and the job threads alike.
 
 export type HeavyClass = "test" | "build" | "browser";
 export interface Heavy { class: HeavyClass; /** The program and its subcommand, for the board: `vitest`, `dotnet build`, `npm run test:one`. */ program: string }
@@ -63,42 +63,76 @@ function core(segment: readonly string[]): string[] {
 	}
 }
 
-const found = (cls: HeavyClass, program: string): Heavy => ({ class: cls, program });
-/** A package script's class: `test*`, then `build*`, `check*`, `typecheck*`, `lint*`; a watcher script (`test:watch`) is none, and a dev server's (`dev`, `start`) matches nothing. */
-const scriptOf = (tool: string, script: string | undefined, via: string): Heavy | undefined =>
-	!script || /watch/.test(script) ? undefined : SCRIPT_TEST.test(script) ? found("test", `${tool} ${via}${script}`) : SCRIPT_BUILD.test(script) ? found("build", `${tool} ${via}${script}`) : undefined;
+/** One slot per 4 cores and per 12 GiB of memory, 1 to 8. */
+export const autoSlots = (cores: number, memGiB: number) => Math.max(1, Math.min(8, Math.floor(cores / 4), Math.floor(memGiB / 12)));
+/** `capacity.heavySlots` when it is a whole number 0 to 64 (0 turns the slots off), else `autoSlots`: heavyslots.ts sizes the table with it, host/jobenv.ts the threads of each job (review F005). */
+export function heavySlots(cap: { heavySlots?: unknown }, cores: number, memGiB: number): number {
+	const set = cap.heavySlots;
+	return typeof set === "number" && Number.isSafeInteger(set) && set >= 0 && set <= 64 ? set : autoSlots(cores, memGiB);
+}
 
-/** One segment's program against the table. */
+const found = (cls: HeavyClass, program: string): Heavy => ({ class: cls, program });
+/** A package script's class: `test*`, then `build*`, `check*`, `typecheck*`, `lint*`; a dev server's (`dev`, `start`) matches nothing. */
+const scriptOf = (tool: string, script: string, via: string): Heavy | undefined =>
+	SCRIPT_TEST.test(script) ? found("test", `${tool} ${via}${script}`) : SCRIPT_BUILD.test(script) ? found("build", `${tool} ${via}${script}`) : undefined;
+/** The package script a package manager's words run (`npm run build`, `npm start`, `pnpm dev`, `yarn test:unit`) and how they name it; none for a command of the manager's own (`npm install`). */
+function scriptCall(prog: string, rest: readonly string[]): { script: string; via: string } | undefined {
+	if (prog === "npm") {
+		const w = dropFlags([...rest], ["--prefix", "-C", "-w", "--workspace"]);
+		if (w[0] === "run" || w[0] === "run-script") return w[1] ? { script: w[1], via: "run " } : undefined;
+		return w[0] === "test" || w[0] === "t" || w[0] === "tst" ? { script: "test", via: "" } : w[0] === "start" ? { script: "start", via: "" } : undefined;
+	}
+	const w = dropFlags([...rest], ["--filter", "-F", "--dir", "-C", "--cwd", "-w", "--workspace"]);
+	return w[0] === "run" ? (w[1] ? { script: w[1], via: "run " } : undefined) : w[0] ? { script: w[0], via: "" } : undefined;
+}
+
+/** `--watch`, `--watchAll`, `--watch-all`, or any of them `=` something other than `false` or `0`. */
+const WATCH = /^--watch(?:All|-all)?(?:=(?!(?:false|0)$).*)?$/, SERVE_SCRIPT = /^(?:dev|start|serve|preview)(?:$|[:._-])|watch/;
+const composeUp = (w: readonly string[]) => (w.includes("up") || w.includes("watch")) && !w.some((r) => r === "-d" || r === "--detach");
+/** Whether a segment's program serves, watches, or waits on a person (review F002): a dev or preview server, a watcher, an interactive UI. It runs until someone stops it, so no command that holds one is heavy. */
+function serves(words: readonly string[]): boolean {
+	const [first, ...rest] = words;
+	if (!first) return false;
+	const prog = nameOf(first), has = (...flags: string[]) => rest.some((r) => flags.includes(r)), sub = rest.find((r) => !r.startsWith("-"));
+	if (has("--version", "--help")) return false;
+	if (rest.some((r) => WATCH.test(r) || /^--ui(?:=|$)/.test(r))) return true;
+	switch (prog) {
+		case "vitest": return rest[0] === "watch" || rest[0] === "dev" || has("-w");
+		case "mocha": case "tsc": case "vue-tsc": return has("-w");
+		case "next": return sub === undefined || sub === "dev" || sub === "start"; // a bare `next` is `next dev`
+		case "vite": return sub !== "build" && sub !== "optimize"; // a bare `vite` (or `vite <root>`), `dev`, `serve`, `preview`
+		case "storybook": return sub === "dev";
+		case "dotnet": case "cargo": return rest[0] === "run" || rest[0] === "watch";
+		case "go": return rest[0] === "run";
+		case "playwright": return ["show-report", "show-trace", "codegen", "open"].includes(rest[0] ?? "");
+		case "docker": return rest[0] === "compose" && composeUp(rest.slice(1));
+		case "docker-compose": return composeUp(rest);
+		case "npm": case "pnpm": case "yarn": case "bun": return SERVE_SCRIPT.test(scriptCall(prog, rest)?.script ?? "");
+		default: return false;
+	}
+}
+
+/** One segment's program against the table (a segment that serves never comes here). */
 function match(words: readonly string[]): Heavy | undefined {
 	const [first, ...rest] = words;
 	if (!first) return undefined;
 	const prog = nameOf(first), has = (...flags: string[]) => rest.some((r) => flags.includes(r));
-	if (has("--version", "--help") || rest.some((r) => /^--watch(?:All|-all)?(?:=|$)/.test(r))) return undefined;
+	if (has("--version", "--help")) return undefined;
 	const goals = rest.filter((r) => !r.startsWith("-")), goal = (...names: string[]) => goals.some((g) => names.some((n) => g === n || g.endsWith(`:${n}`)));
 	switch (prog) {
-		case "vitest": return rest[0] === "watch" || rest[0] === "dev" || has("-w") ? undefined : found("test", "vitest");
-		case "mocha": return has("-w") ? undefined : found("test", "mocha");
-		case "jest": case "pytest": return found("test", prog);
+		case "vitest": case "mocha": case "jest": case "pytest": return found("test", prog);
 		case "playwright": return rest[0] === "test" ? found("test", "playwright test") : rest[0] && !rest[0].startsWith("-") ? found("browser", `playwright ${rest[0]}`) : undefined;
 		case "go": case "cargo": return rest[0] === "test" ? found("test", `${prog} test`) : rest[0] === "build" ? found("build", `${prog} build`) : undefined;
 		case "dotnet": return rest[0] === "test" ? found("test", "dotnet test") : rest[0] === "build" || rest[0] === "publish" ? found("build", `dotnet ${rest[0]}`) : undefined;
 		case "mvn": case "mvnw": return goal("test", "verify") ? found("test", `mvn ${goals.find((g) => /test|verify/.test(g))}`) : goal("package", "install") ? found("build", "mvn package") : undefined;
 		case "gradle": case "gradlew": return goal("test", "check") ? found("test", `gradle ${goals[0]}`) : goal("build", "assemble") ? found("build", "gradle build") : undefined;
 		case "node": return has("--test") ? found("test", "node --test") : undefined;
-		case "tsc": case "vue-tsc": return has("-v", "-h", "-w") ? undefined : found("build", prog);
+		case "tsc": case "vue-tsc": return has("-v", "-h") ? undefined : found("build", prog);
 		case "make": case "gmake": return found("build", "make");
 		case "docker": return rest[0] === "build" || (rest[0] === "buildx" && rest[1] === "build") ? found("build", "docker build") : rest[0] === "compose" && goals.includes("build") ? found("build", "docker compose build") : undefined;
 		case "docker-compose": return goals.includes("build") ? found("build", "docker compose build") : undefined;
 		case "next": case "vite": return rest[0] === "build" ? found("build", `${prog} build`) : undefined;
-		case "npm": {
-			const w = dropFlags([...rest], ["--prefix", "-C", "-w", "--workspace"]);
-			return w[0] === "run" || w[0] === "run-script" ? scriptOf("npm", w[1], "run ") : w[0] === "test" || w[0] === "t" || w[0] === "tst" ? found("test", "npm test") : undefined;
-		}
-		case "pnpm": case "yarn": case "bun": {
-			const w = dropFlags([...rest], ["--filter", "-F", "--dir", "-C", "--cwd", "-w", "--workspace"]);
-			if (prog === "bun" && w[0] === "test") return found("test", "bun test");
-			return w[0] === "run" ? scriptOf(prog, w[1], "run ") : scriptOf(prog, w[0], "");
-		}
+		case "npm": case "pnpm": case "yarn": case "bun": { const s = scriptCall(prog, rest); return s && scriptOf(prog, s.script, s.via); }
 		default: return CHROME.has(prog) && rest.some((r) => r.startsWith("--headless")) ? found("browser", prog) : undefined;
 	}
 }
@@ -107,10 +141,12 @@ const compile = (list: readonly string[] | undefined) => (list ?? []).slice(0, 5
 	try { return typeof source === "string" && source.length <= 500 ? [new RegExp(source)] : []; } catch { return []; } // a regex that does not compile is left out
 });
 
-/** Whether `command` runs something heavy, and what: its first heavy segment. A segment `rules.skip` matches is not heavy; one `rules.add` matches is a build unless the table says more. */
+/** Whether `command` runs something heavy, and what: its first heavy segment; nothing when any segment serves or watches (`npm run build && npm run start`). A segment `rules.skip` matches is not heavy;
+ * one `rules.add` matches is a build unless the table says more. */
 export function heavyOf(command: string, rules: HeavyRules = {}): Heavy | undefined {
-	const add = compile(rules.add), skip = compile(rules.skip);
-	for (const words of segments(command)) {
+	const add = compile(rules.add), skip = compile(rules.skip), all = segments(command);
+	if (all.some((words) => serves(core(words)))) return undefined;
+	for (const words of all) {
 		const text = words.join(" ");
 		if (skip.some((r) => r.test(text))) continue;
 		const hit = match(core(words)) ?? (add.some((r) => r.test(text)) ? found("build", words.slice(0, 2).join(" ").slice(0, 40)) : undefined);

@@ -110,7 +110,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, env.HERDR_PANE_ID, "turn-only").takeSubmit : undefined;
 		const priorityProof = registerPriority(pi, { childSubmit, handed: c => handedTasks(guiDir, c, (file, to) => adoptedSource(guiDir, file, to)) });
 		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell };
-		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), registerChildPoolGuard(pi), registerDelegated(pi, guiDir, env.PI_SUBAGENT_ID), auto.attach(), registerHeavy(kit, priorityProof)); // a child records its role for the net (childkind.ts); its worker launches pass the red gate (workercap.ts); its heavy commands take slots (heavyguard.ts)
+		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), registerChildPoolGuard(pi), registerDelegated(pi, guiDir, env.PI_SUBAGENT_ID, env.SB_TIER), auto.attach(), registerHeavy(kit, priorityProof)); // a child records its role for the net (childkind.ts); its worker launches pass the red gate (workercap.ts); its heavy commands take slots (heavyguard.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
 		parking = createParking(pi, { tell: kit.tell });
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it
@@ -162,7 +162,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const ward = createWard(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()) }); // sb_ward (wardtool.ts)
 		registerSession(kit, { mainDuty, attended: () => link.attended(), bossTurn: () => priorityProof(undefined) === "boss-turn" /* with no ticket only the boss's own turn proves */, integration: createIntegrationWatch(kit), runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, startTower: createTower(kit, { membership, presence, tools: { ...tools, addNetTools: netTools }, control, digest, roles, reach }) });
 		trainGuard = registerTrainGuard(kit, cars.client, mainDuty);
-		registerHeavy(kit, priorityProof, () => runMode.active()); // heavy-job slots, after the train guard: a train's MonitorCreate is a train gate before this sees it
+		registerHeavy(kit, priorityProof, runMode); // heavy-job slots, after the train guard: a train's MonitorCreate is a train gate before this sees it; a tower run of its own passes the line, an ally run waits
 		mainDuty.trainOn(() => Boolean(trainGuard)); // a train's todo and MonitorCreate calls, and the integrator's train todos (nothing loads with the merge train off)
 		registerBoss(kit, { runMode, host, membership, reach, closeSelf, server: look, paths: createBossPaths(kit, { host, server: look, closeSelf, here: host.here }), doctor, cars: carRows, asks: askRowsOf(kit), parking }); // asks: the open questions to the boss, their probe and /boss asks (askrows.ts)
 	};
@@ -174,8 +174,7 @@ function headlessRun(pi: ExtensionAPI, cfg: Config): void {
 	// The trust question waits for the boss up to the dialog's minute on the server (runkids.ts DIALOG_MS), so its request may take that long.
 	registerRunTrust(pi, (request) => (look ? look.ask(request, { start: "never", timeoutMs: 75_000 }) : Promise.resolve({ ok: false, error: "no server" })), cfg.env);
 	look?.holdWhile(() => true);
-	registerHeavy(kit, undefined, () => true); // a tower run's heavy commands pass the line and count
-	createRunMode(kit, look, cfg.runSide, link);
+	registerHeavy(kit, undefined, createRunMode(kit, look, cfg.runSide, link)); // after the run mode, whose refusals come first: a tower run's heavy commands pass the line and count, an ally run's wait (heavyguard.ts)
 }
 
 export default createStrawBoss();

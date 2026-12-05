@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { boardCommand } from "../src/boardcmd.ts";
 import type { Pressure } from "../src/capacity.ts";
-import { heavyGuard } from "../src/heavyguard.ts";
-import { heavyLines, heavySlots, type HeavyRequest, openTable, readHeavyConfig, slotsInForce } from "../src/heavyslots.ts";
+import { heavyGuard, registerHeavy, towerRun } from "../src/heavyguard.ts";
+import { heavySlots } from "../src/heavy.ts";
+import { heavyLines, type HeavyRequest, openTable, readHeavyConfig, slotsInForce } from "../src/heavyslots.ts";
 import type { Tier } from "../src/priority.ts";
 import { runHeavy } from "../src/server/heavycli.ts";
 import { until } from "./tick-clock.ts";
@@ -81,7 +82,7 @@ test("with 3 slots held a fourth request waits, in a file of its own, and takes 
 	const d = t.ticket(req("d"));
 	const first = d.try();
 	assert.equal(first.held, undefined);
-	assert.deepEqual(first.held === undefined && [first.place, first.waiting, first.free, first.ahead], [1, 1, 0, ["a", "b", "c"]]);
+	assert.deepEqual(first.held === undefined && !first.off && [first.place, first.waiting, first.free, first.ahead], [1, 1, 0, ["a", "b", "c"]]);
 	assert.deepEqual(waits(w), [`${d.id}.json`]);
 	held[1]!.release();
 	const got = d.try().held;
@@ -102,7 +103,7 @@ test("order: a high waiter goes before an older normal one, and a normal waiter 
 	normal.try(); // a live waiter refreshes its file at each look
 	const high = t.ticket(req("h", "high"));
 	const h = high.try();
-	assert.deepEqual(h.held === undefined && [h.place, h.waiting], [1, 2], "the high one is first in line");
+	assert.deepEqual(h.held === undefined && !h.off && [h.place, h.waiting], [1, 2], "the high one is first in line");
 	x.release();
 	assert.equal(normal.try().held, undefined, "the older normal waits behind it");
 	high.try().held!.release();
@@ -115,7 +116,7 @@ test("order: a high waiter goes before an older normal one, and a normal waiter 
 	for (let m = 0; m < 25; m += 1) (w2.t += MIN, y.beat(), old.try()); // both stay alive: their files are refreshed as their processes would
 	const fresh = t2.ticket(req("fresh", "high"));
 	const f = fresh.try();
-	assert.deepEqual(f.held === undefined && f.place, 2, "25 minutes of aging put the normal one first");
+	assert.deepEqual(f.held === undefined && !f.off && f.place, 2, "25 minutes of aging put the normal one first");
 	y.release();
 	assert.equal(fresh.try().held, undefined);
 	assert.ok(old.try().held);
@@ -128,7 +129,7 @@ test("an urgent request goes first in line but waits for the next free slot", ()
 	high.try();
 	const urgent = t.ticket(req("u", "urgent"));
 	const u = urgent.try();
-	assert.deepEqual(u.held === undefined && u.place, 1, "first in line");
+	assert.deepEqual(u.held === undefined && !u.off && u.place, 1, "first in line");
 	assert.equal(locks(w).length, 1, "no bypass");
 	x.release();
 	assert.equal(high.try().held, undefined);
@@ -199,6 +200,44 @@ test("a holder whose file was taken over while it stalled logs heavy-lost and ke
 	b.release();
 });
 
+test("a holder that lost its slot takes it back at a later beat once that slot is free, and counts again (review F009)", () => {
+	const w = world(1), t = w.table();
+	const a = t.ticket(req("a")).try().held!;
+	w.t += 4 * MIN;
+	const b = t.ticket(req("b")).try().held!;
+	a.beat();
+	assert.ok(w.logs.some((l) => l.startsWith("heavy-lost ") && l.includes('"why":"taken"')));
+	a.beat();
+	assert.equal(JSON.parse(readFileSync(join(w.dir, "1.lock"), "utf8")).name, "b", "held by another: still lost");
+	b.release();
+	a.beat();
+	assert.equal(JSON.parse(readFileSync(join(w.dir, "1.lock"), "utf8")).name, "a", "free: taken back");
+	assert.ok(w.logs.some((l) => l.startsWith("heavy-retaken ") && l.includes('"slot":1')));
+	assert.equal(t.ticket(req("c")).try().held, undefined, "it counts again");
+	a.release();
+	assert.deepEqual(locks(w), [], "its release removes the file it took back");
+});
+
+test("slots turned off while requests wait let them through with no slot, their waiter files gone (review F003)", async () => {
+	const w = world(1), t = w.table();
+	t.ticket(req("x")).try().held!;
+	const n = t.ticket(req("n"));
+	assert.equal(n.try().held, undefined);
+	w.total = 0;
+	const a = n.try();
+	assert.deepEqual([a.held, a.off], [undefined, true]);
+	assert.deepEqual(waits(w), [], "the waiter left");
+	assert.deepEqual(locks(w), ["1.lock"], "it took nothing");
+	assert.equal(t.ticket(req("boss", "normal", { bypass: "boss" })).try().off, true, "a bypass takes none either");
+	w.total = 1;
+	let looks = 0;
+	const taking = t.take(req("m"), { sleep: fast, onWait: () => looks++ });
+	await until(() => looks > 0, "the wait");
+	w.total = 0;
+	assert.equal(await taking, undefined, "take ends");
+	assert.deepEqual(waits(w), []);
+});
+
 test("Escape during a wait removes the waiter", async () => {
 	const w = world(1), t = w.table();
 	t.ticket(req("x")).try().held!;
@@ -240,7 +279,7 @@ test("/boss board prints the heavy line of the state folder's table, sized from 
 
 // ---- the guard in a session
 
-interface Fired { block?: boolean; content?: { type: string; text?: string }[] }
+interface Fired { block?: boolean; content?: { type: string; text?: string }[]; structuredContent?: unknown }
 function fakePi() {
 	const handlers = new Map<string, ((event: unknown, ctx: unknown) => unknown)[]>();
 	return {
@@ -293,6 +332,55 @@ test("a heavy bash call waits inside tool_call, shows its place, holds its slot 
 	assert.deepEqual(locks(w), [], "a call that never ran frees its slot at its end");
 	assert.equal(await pi.fire("tool_call", { toolName: "bash", toolCallId: "b4", input: { command: "git status" } }, ctxOf()), undefined);
 	assert.deepEqual(locks(w), [], "a light command takes nothing");
+});
+
+test("the waited line keeps the result's structuredContent, which pi drops when a handler replaces the content alone (review F004)", async () => {
+	const w = world(1), other = w.table();
+	const x = other.ticket(req("x")).try().held!;
+	const pi = guard(w), input = { command: "npm test" };
+	const call = pi.fire("tool_call", { toolName: "bash", toolCallId: "s1", input }, ctxOf());
+	await until(() => waits(w).length === 1, "the wait");
+	x.release();
+	await call;
+	const structured = { output: "ok", truncated: false, exit_code: 0, wall_time_seconds: 1.2 };
+	const end = await pi.fire("tool_result", { toolName: "bash", toolCallId: "s1", input, content: [{ type: "text", text: "ok" }], structuredContent: structured, isError: false }, ctxOf());
+	assert.match(end?.content?.[0]?.text ?? "", /^sb: waited .* for a heavy slot/);
+	assert.deepEqual(end?.structuredContent, structured);
+});
+
+test("a bash call waiting when the slots are turned off runs at once with no slot and no SB_HEAVY_HELD (review F003)", async () => {
+	const w = world(1), other = w.table();
+	other.ticket(req("x")).try().held!;
+	const pi = guard(w), statuses: (string | undefined)[] = [], input = { command: "npm test" };
+	const call = pi.fire("tool_call", { toolName: "bash", toolCallId: "o1", input }, ctxOf(statuses));
+	await until(() => waits(w).length === 1, "the wait");
+	w.total = 0;
+	assert.equal(await call, undefined);
+	assert.equal(input.command, "npm test");
+	assert.deepEqual([waits(w), locks(w)], [[], ["1.lock"]]);
+	assert.equal(statuses.at(-1), undefined);
+	assert.equal(await result(pi, "o1", input), undefined, "no waited line");
+});
+
+test("registerHeavy: a tower run of its own passes the line, an ally run waits in it like any session (review F008)", async () => {
+	const w = world(1);
+	writeFileSync(join(w.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 1 } }));
+	const x = w.table({ now: Date.now }).ticket(req("x")).try().held!;
+	assert.deepEqual([towerRun({ active: () => true, kind: "local" }), towerRun({ active: () => true, kind: "head" }), towerRun({ active: () => true, kind: "ally" }), towerRun({ active: () => false }), towerRun(undefined)], [true, true, false, false, false]);
+	const kitOf = () => { const pi = fakePi(); return { pi, kit: { pi, cfg: { env: {} }, guiDir: w.base, s: {} } as never }; };
+	const tower = kitOf();
+	registerHeavy(tower.kit, undefined, { active: () => true, kind: "local" });
+	await tower.pi.fire("tool_call", { toolName: "bash", toolCallId: "r1", input: { command: "npm test" } }, ctxOf());
+	assert.deepEqual(locks(w), ["1.lock", "2.lock"], "a tower run passes and counts");
+	await tower.pi.fire("agent_end", { messages: [] }, ctxOf());
+	const ally = kitOf(), stop = new AbortController();
+	registerHeavy(ally.kit, undefined, { active: () => true, kind: "ally" });
+	const call = ally.pi.fire("tool_call", { toolName: "bash", toolCallId: "r2", input: { command: "npm test" } }, ctxOf([], stop.signal));
+	await until(() => waits(w).length === 1, "the ally run's place in line");
+	assert.deepEqual(locks(w), ["1.lock"]);
+	stop.abort();
+	await call;
+	x.release();
 });
 
 test("two heavy bash calls of one batch share one slot (the second's preflight cannot wait for the first's run), and it goes when both end", async () => {
@@ -371,6 +459,19 @@ test("a heavy MonitorCreate is rewritten to heavy run; a train gate command, a l
 });
 
 // ---- cli.mjs heavy run and heavy list
+
+test("heavy run waiting when the slots are turned off runs its program with no slot (review F003)", async () => {
+	const w = world(1), other = w.table();
+	other.ticket(req("x")).try().held!;
+	const out: string[] = [], file = join(w.base, "held");
+	const io = { stateDir: w.base, env: { ...process.env, SB_HEAVY_HELD: undefined }, out: (t: string) => out.push(t), err: (t: string) => out.push(t), table: w.table(), now: () => w.t, sleep: fast, cwd: w.base, signals: () => {} };
+	const running = runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--", "sh", "-c", `echo "[$SB_HEAVY_HELD]" > '${file}'`], io);
+	await until(() => out.some((l) => l.includes("waiting for a heavy slot")), "the wait");
+	w.total = 0;
+	assert.equal(await running, 0);
+	assert.equal(readFileSync(file, "utf8"), "[]\n");
+	assert.deepEqual([waits(w), locks(w)], [[], ["1.lock"]]);
+});
 
 test("heavy run waits for a slot with a progress line, runs the command with SB_HEAVY_HELD, releases it, and exits with the command's code; heavy list shows the table", async () => {
 	const w = world(1), other = w.table();

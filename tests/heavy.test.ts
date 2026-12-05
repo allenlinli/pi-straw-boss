@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { heavyOf } from "../src/heavy.ts";
+import { heavyOf, heavySlots } from "../src/heavy.ts";
+import { jobThreads } from "../src/host/jobenv.ts";
 
 // Heavy commands (docs/specs/2026-12-05-load-gate.md §4.1): `heavyOf` reads a shell command, segment by segment, with the usual prefixes unwrapped, and says whether it runs a test runner, a build, or a
 // browser automation run. The table is generic: the apps here are `api` and `web`.
@@ -50,6 +51,36 @@ test("not heavy: version and help reads, watchers and dev servers, plain browser
 		"vitest --watch", "vitest watch", "vitest dev", "jest --watch", "jest --watchAll", "tsc -w", "tsc --watch -p web", "npm test -- --watch", "npm run test:watch", "next dev", "vite", "vite --port 5173", "storybook dev", "npm run dev",
 		"google-chrome https://example.test", "agent-browser open https://example.test", "agent-browser snapshot", "playwright --version", "npm install", "pnpm install", "docker ps", "go vet ./...",
 	]) assert.equal(classOf(command), undefined, command);
+});
+
+test("a server, a watcher or an interactive mode anywhere in a command makes the whole command not heavy: its slot would be held for as long as it runs (review F002)", () => {
+	for (const command of [
+		"next", "next dev", "next start -p 3000", "vite", "vite web", "vite dev", "vite serve", "vite preview", "storybook dev -p 6006",
+		"npm start", "npm run start", "npm run dev", "npm run dev:web", "npm run-script serve", "npm run preview", "pnpm dev", "pnpm run start", "yarn serve", "yarn preview", "bun dev", "bun run dev",
+		"docker compose up", "docker compose -f compose.yml up web", "docker-compose up --build", "dotnet run", "dotnet run --project api", "dotnet watch test", "cargo run", "go run ./cmd/api",
+		"playwright show-report", "playwright show-trace trace.zip", "playwright codegen https://example.test", "playwright open https://example.test", "vitest --ui", "npx playwright test --ui", "vitest --ui=true",
+		"npm run build && npm run start", "npm test && npm run dev", "vite build && vite preview", "dotnet build && dotnet run", "docker compose build && docker compose up", "cargo build && cargo run", "tsc -p web && vitest --watch", "npm run dev & npm test",
+	]) assert.equal(classOf(command), undefined, command);
+	assert.equal(classOf("docker compose up -d && npm test"), "test", "a detached compose returns at once: no server holds the slot");
+	assert.equal(classOf("echo 'npm run dev' && npm test"), "test", "a server named in quotes runs nothing");
+	assert.equal(classOf("vite --version && vite build"), "build", "a version read serves nothing");
+	assert.ok(classOf("playwright install && playwright test"), "an install is no server");
+});
+
+test("--watch=false, --watchAll=false and --watch=0 are not watching: the command is heavy (review F006)", () => {
+	for (const command of ["vitest --watch=false", "vitest run --watch=0", "jest --watchAll=false", "jest --watch-all=false", "npm test -- --watch=false", "tsc --watch=false -p web", "vitest --no-watch"]) assert.ok(classOf(command), command);
+	for (const command of ["vitest --watch=true", "jest --watchAll=1", "vitest --watch"]) assert.equal(classOf(command), undefined, command);
+});
+
+test("slots come from cores and memory, one function for the slot table and the job threads (review F005)", () => {
+	assert.equal(heavySlots({}, 14, 48), 3);
+	assert.equal(heavySlots({ heavySlots: 64 }, 14, 48), 64);
+	assert.equal(heavySlots({ heavySlots: 65 }, 14, 48), 3, "over 64: automatic");
+	assert.equal(heavySlots({ heavySlots: 2.5 }, 14, 48), 3);
+	for (const cap of [{}, { heavySlots: 2 }, { heavySlots: 65 }, { heavySlots: -1 }, { heavySlots: 7 }]) {
+		assert.equal(jobThreads(cap, 14, 48), Math.max(1, Math.floor(14 / heavySlots(cap, 14, 48))), JSON.stringify(cap));
+	}
+	assert.equal(jobThreads({ heavySlots: 0 }, 14, 48), 4, "slots off keep the per-job cap at the automatic slots");
 });
 
 test("capacity.heavy add and skip extend or trim the table per machine; a regex that does not compile is left out", () => {

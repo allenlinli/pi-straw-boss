@@ -46,7 +46,7 @@ import { isHerdrAvailable } from "./herdr-cli.ts";
 import { runScriptInPane, terminalSetupHint } from "./terminal.ts";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { jobExports, readJobThreads } from "../jobenv.ts";
+import { admittedExports, jobExports, readJobThreads } from "../jobenv.ts";
 import { agentOf, niceLine, readWorkerNice } from "../workernice.ts";
 
 export class HerdrSurfaceProvider implements SurfaceProvider {
@@ -121,7 +121,7 @@ export class HerdrSurfaceProvider implements SurfaceProvider {
 
 	launchLines(command: string): string | undefined {
 		if (!agentOf(command) && !/(?:^|\s)PI_SUBAGENT_NAME='/.test(command)) return undefined;
-		return [this.workerLine(command), jobExports(this.#jobThreads())].filter(Boolean).join("\n") || undefined;
+		return [this.workerLine(command), jobExports(this.#jobThreads()), admittedExports(command)].filter(Boolean).join("\n") || undefined; // SB_TIER and SB_TODO: a worker the admission noted
 	}
 
 	/** sb: a worker's launch runs below normal priority (workernice.ts); none for other agents, at 0, on Windows, or when the setting cannot be read. */

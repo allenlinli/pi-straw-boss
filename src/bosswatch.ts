@@ -37,7 +37,7 @@ export function createBossWatch({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?
 		if (typeof p.text !== "string") return false;
 		// A change the server sends again after a restart lost the answer carries the same id: taken, not shown twice.
 		if (typeof p.id === "string") { if (seen.has(p.id)) return true; seen.add(p.id); if (seen.size > 200) seen.delete(seen.values().next().value!); }
-		steerKept(pi, { customType: WATCH_MESSAGE, content: p.text.slice(0, 1000), display: true, details: { key: p.key, state: p.state } }, { triggerTurn: true, deliverAs: "followUp" });
+		steerKept(pi, { customType: WATCH_MESSAGE, content: p.text.slice(0, 1000), display: true, details: { key: p.key, state: p.state, ...(typeof p.id === "string" ? { id: p.id } : {}) } }, { triggerTurn: true, deliverAs: "followUp" });
 		return true;
 	});
 	const ask = async (request: Record<string, unknown>) => {

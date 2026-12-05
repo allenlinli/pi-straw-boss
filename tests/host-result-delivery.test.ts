@@ -342,3 +342,20 @@ test("a result queued after the TUI emptied pi's queue, while the aborted run wi
 	assert.ok(!w.said().includes("EXTRA"));
 	assert.equal(keptEnds().size, 0);
 });
+
+// RV-F002: a kept message is keyed by what it carries; a watch that flips back (red, green, red) sends two equal lines, which its change id tells apart.
+test("a watch that flips back in one busy turn: an abort drops green and the second red, and both go into the transcript, in order", async (t) => {
+	t.after(() => keptEnds().clear());
+	keptEnds().clear();
+	const later: (() => void)[] = [];
+	const f = fakePi(), d = resultDelivery(f.pi, { later: (fn) => void later.push(fn) }), a = f.ctxOf("a");
+	await f.emit("session_start", { type: "session_start", reason: "startup" }, a);
+	const line = (id: string, text: string) => ({ customType: "straw-boss-watch", content: text, display: true, details: { key: "u1", state: "changed", id } });
+	for (const [id, text] of [["c1", "CI red"], ["c2", "CI green"], ["c3", "CI red"]]) d.send(line(id, text), { triggerTurn: true, deliverAs: "followUp" });
+	await f.emit("message_end", { type: "message_end", message: { role: "custom", ...line("c1", "CI red") } }, a);
+	f.sent.length = 0;
+	f.setIdle(true);
+	await f.emit("agent_settled", { type: "agent_settled", aborted: true }, a);
+	for (const fn of later.splice(0)) fn();
+	assert.deepEqual(f.sent.map((s) => (s.message as { content?: string }).content), ["CI green", "CI red"]);
+});

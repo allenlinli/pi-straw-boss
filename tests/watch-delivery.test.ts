@@ -56,6 +56,15 @@ test("a main the server holds a watch for listens at its start; the tower's line
 	assert.ok(!m.sent.some((x) => x.deliverAs === "steer" && x.customType === WATCH_MESSAGE), "never a steer");
 });
 
+test("each watch line carries its change id, so a flap's two equal lines (red, green, red) stay two messages", async () => {
+	const { m } = await town();
+	for (const [reqId, id] of [["f1", "c1"], ["f2", "c2"]]) {
+		m.regs.get(CONTROL)!.onEvent({ type: "message", fromSessionId: "tower-wA", payload: { version: 1, type: "watch", to: m.id, reqId, id, key: "u1", state: "changed", text: "watch u1: CI red" } });
+		await until(() => result(reqId) !== undefined, `answer ${reqId}`);
+	}
+	assert.deepEqual(m.sent.filter((x) => x.customType === WATCH_MESSAGE).map((x) => (x.details as { id?: string }).id), ["c1", "c2"]);
+});
+
 test("a watch line from anyone but this workspace's tower is dropped", async () => {
 	const { m } = await town();
 	watchEvent(m, "tower-wB", "r3");

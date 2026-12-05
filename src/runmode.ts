@@ -29,6 +29,7 @@ import { promptSet } from "./trainswitch.ts";
 import { ALLY_ENTRY, ENTRY, type Kit } from "./state.ts";
 import { MEMORY_DESCRIPTION, memoryParameters } from "./memorytool.ts";
 import { createTools, FORWARD_DESCRIPTION, LINK_REQUEST_DESCRIPTION, linkRequestParameters } from "./tools.ts";
+import { steerKept } from "./host/result-delivery.ts";
 
 // A pi the sb server started for a tower run (docs/specs/2026-10-26-sb-backend.md, Local runs): it is a short life of its own and no part of a tab's net. At its start it claims its run over the
 // control socket (`--sb-run <run id>`; a pi without the flag in a standing pane asks `pane-role`), gets the brief and a run token, registers the tower tools as clients of the server, and lives off
@@ -407,7 +408,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	const currentBrief = () => mode === "run" && claim && section ? (claim.brief === section.fixed ? claim.live : [claim.brief, claim.live].filter(Boolean).join("\n\n")) : undefined;
 	const send = (message: string, details: unknown) => {
 		triggered = cfg.now();
-		pi.sendMessage({ customType: MESSAGE, content: message, display: true, details }, { triggerTurn: true, deliverAs: "steer" });
+		steerKept(pi, { customType: MESSAGE, content: message, display: true, details }, { triggerTurn: true, deliverAs: "steer" }); // the server's `steer` (a cap's wrap-up) comes busy or not
 	};
 	const apply = async (answer: Answer) => {
 		const command = answer.command as Command | undefined, event = answer.event as Event | undefined;

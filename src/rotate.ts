@@ -19,6 +19,7 @@ import { ENTRY, type Kit, type Rotation } from "./state.ts";
 import { boundTickets, ticketsLine } from "./teamwork.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { type Topic, topicsDir, writeTopic } from "./topic.ts";
+import { steerKept } from "./host/result-delivery.ts";
 
 // boss_rotate (docs/specs/2026-11-30-boss-rotate.md): a main rotates its session in its own pane. The tool checks and schedules; it hands pi the line `/sb-rotate <token>`, which pi runs as an extension command
 // (never a prompt, never the editor), and the command waits for the turn's end, checks again, and calls pi's own `ctx.newSession`. Its `setup` writes the new session's state; rotatestart.ts is the new session's side.
@@ -101,7 +102,7 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 	/** The old session stays: its model hears why at once, in a message that starts a turn. `back`: its claim of the tab again, when it had stepped down; a session that took the tab meanwhile keeps it. */
 	const stay = (why: string, back?: { promoted: boolean; text: string }) => {
 		const role = !back || back.promoted ? "This session stays the tab's main and" : `This session stepped down for the rotation and could not take the tab back (${clean(back.text, 200)}); it`;
-		try { pi.sendMessage({ customType: ROTATE_MESSAGE, content: `sb: the rotation did not happen: ${why}. ${role} still owns everything it had (its topic, forks, owed replies, held devices and wait cards). Call boss_rotate again once that is settled.`, display: true }, { triggerTurn: true }); } catch { /* the session is gone already */ }
+		try { steerKept(pi, { customType: ROTATE_MESSAGE, content: `sb: the rotation did not happen: ${why}. ${role} still owns everything it had (its topic, forks, owed replies, held devices and wait cards). Call boss_rotate again once that is settled.`, display: true }, { triggerTurn: true }); } catch { /* the session is gone already */ }
 	};
 	/** A rotation that stopped after the main stepped down (or tried to) and before pi's teardown: the main claims its tab again, after the owner acked the step-down, and is told what the claim got. */
 	const back = async (why: string) => {

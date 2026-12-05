@@ -5,7 +5,7 @@ import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
-import { claimable, droppedText, heldText, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
+import { claimable, droppedText, urgentProven, heldText, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
 import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
 import { readRecords } from "../roles.ts";
@@ -122,7 +122,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			}
 			purgeItems(d.stateDir, now);
 			// A held box offers only its holder's items (§4, Phase C); the others wait for the hold to end.
-			const capsBy = new Map(caps.map((c) => [c.session, c])), hold = heldHere(d.stateDir, now), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, false));
+			const capsBy = new Map(caps.map((c) => [c.session, c])), hold = heldHere(d.stateDir, now), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, false)), red = dev?.unattended === false && dev.pressure === "red"; // an attended device at full load (docs/specs/2026-12-05-load-gate.md §2.1)
 			const offered = new Set<string>(), rounds = new Set<string>();
 			for (const { key } of readPools(d.stateDir)) {
 				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
@@ -143,9 +143,10 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				const items = readItems(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts)
 				for (const it of items) if (it.state === "open") rounds.add(`${it.id}#${offerRound(it)}:`);
 				const offeredNow = new Set<string>();
-				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items, dev?.unattended === false && dev.pressure === "red")) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item, main.session)] = now, offered.add(main.session), offeredNow.add(item.id)); // one offer per main per look, over every pool; at an attended device's red only urgent items (docs/specs/2026-12-05-load-gate.md §2.1)
-				// No target, or no covering main took it: one notice to the project's tower, once per 2 hours.
+				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items, red)) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item, main.session)] = now, offered.add(main.session), offeredNow.add(item.id)); // one offer per main per look, over every pool; at an attended device's red only urgent items (docs/specs/2026-12-05-load-gate.md §2.1)
+				// No target, or no covering main took it: one notice to the project's tower, once per 2 hours. An item held back for an attended device's red is neither (review RV-F002).
 				for (const it of open) {
+					if (red && !urgentProven(it)) continue;
 					const why = waitsWhy(it, now, sent, { offered: offeredNow.has(it.id), targeted: ownTargets(it).length > 0 }), mark = `waits:${it.id}`;
 					if (!why || now - (sent[mark] ?? -Infinity) < WAITS_EVERY_MS) continue;
 					const near = facts.find((f) => f.role === "main" && covers(f.session, it));

@@ -8,17 +8,20 @@ import { compareRank, type Edge, isTier, orderKey, type Rank, type Tier } from "
 // The launch queue of the attended device's red gate (docs/specs/2026-12-05-load-gate.md §2.3, §2.4): a `worker` launch refused at red becomes a ticket, `<state dir>/capacity/_queue/<id>.json`,
 // which its main writes (workercap.ts) and the sb server grants at each capacity look (server/capwatch.ts), in `orderKey` order (priority.ts, the 60-minute step): none at red, one a minute at amber, up to three a
 // look at green, never a ticket whose todo waits on an open prerequisite. A grant holds 10 minutes; one left unused goes back with its queue time, and the second drops the ticket. At a red that does not clear,
-// one ticket that waited 60 minutes is granted every 15 minutes for the whole device (the boss's Q1, 2026-12-05). Nothing running is stopped and no grant is taken back.
+// one ticket that waited 60 minutes is granted every 15 minutes for the whole device (the boss's Q1, 2026-12-05). Nothing running is stopped and no grant is taken back. A launch that passes marks its ticket
+// `starting` until it ends (5 minutes at most), and the server leaves such a ticket alone; a grant nobody was told of is sent again while it lives and never counts as unused.
 
 const MIN = 60_000;
-/** A grant's life, the maximum wait and its pace, the unused grants that drop a ticket, the grants a green look makes, amber's pace, and how long a main is missing before its tickets go. */
-export const QUEUE = { grantMs: 10 * MIN, maxWaitMs: 60 * MIN, maxWaitEveryMs: 15 * MIN, unusedDrop: 2, green: 3, amberEveryMs: MIN, goneMs: 5 * MIN } as const;
+/** A grant's life, the maximum wait and its pace, the unused grants that drop a ticket, the grants a green look makes, amber's pace, how long a main is missing before its tickets go, and how long a `starting` mark holds. */
+export const QUEUE = { grantMs: 10 * MIN, maxWaitMs: 60 * MIN, maxWaitEveryMs: 15 * MIN, unusedDrop: 2, green: 3, amberEveryMs: MIN, goneMs: 5 * MIN, startMs: 5 * MIN } as const;
 /** A timer may fire a little before the minute: a pace is met this much early. */
 const EARLY_MS = 1_000;
 /** A queued launch: its main and worker name (`key` folded), the tier it queued at (its todo's effective tier, `high` at least in a boss turn), its points, and the todo with its open prerequisites by id. */
-export interface Ticket { v: 1; id: string; session: string; name: string; key: string; tier: Tier; points: number; queuedAt: number; todo?: number; needs?: number[]; unused?: number; granted?: { at: number; level: Pressure; why?: "maxwait" } }
+export interface Ticket { v: 1; id: string; session: string; name: string; key: string; tier: Tier; points: number; queuedAt: number; todo?: number; needs?: number[]; unused?: number; granted?: { at: number; level: Pressure; why?: "maxwait"; /** Its notice reached nobody yet. */ untold?: true }; /** Its launch passed and has not ended. */ starting?: number }
 export const queueDir = (capacityDir: string) => join(capacityDir, "_queue");
-const ID = /^q_[0-9a-f]{10}$/, STATE = "_grants.json", NEEDS = 50;
+const ID = /^q_[0-9a-f]{10}$/, STATE = "_grants.json", NEEDS = 50, NAME = 120;
+/** A worker name as a ticket keeps it (at most 120 characters) and matches it, folded. */
+const keep = (name: string) => name.trim().slice(0, NAME), keyOf = (name: string) => nameKey(keep(name));
 const fin = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const ids = (v: unknown) => (Array.isArray(v) ? v.filter((n): n is number => Number.isSafeInteger(n) && n >= 1).slice(0, NEEDS) : []);
 const read = (file: string): Record<string, unknown> | undefined => { try { const v = JSON.parse(readFileSync(file, "utf8")) as unknown; return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : undefined; } catch { return undefined; } };
@@ -30,14 +33,16 @@ export function readTickets(dir: string): Ticket[] {
 	return names.flatMap((n): Ticket[] => {
 		const t = read(join(dir, n)), g = t?.granted as Record<string, unknown> | undefined, needs = ids(t?.needs);
 		if (t?.v !== 1 || t.id !== n.slice(0, -5) || typeof t.session !== "string" || !safeSession(t.session) || typeof t.name !== "string" || !isTier(t.tier) || !fin(t.queuedAt) || !fin(t.points)) return [];
-		const granted = g && fin(g.at) && (g.level === "green" || g.level === "amber" || g.level === "red") ? { at: g.at, level: g.level as Pressure, ...(g.why === "maxwait" ? { why: "maxwait" as const } : {}) } : undefined;
-		return [{ v: 1, id: t.id as string, session: t.session, name: t.name.slice(0, 120), key: nameKey(t.name), tier: t.tier, points: t.points, queuedAt: t.queuedAt, ...(Number.isSafeInteger(t.todo) ? { todo: t.todo as number } : {}), ...(needs.length ? { needs } : {}), ...(fin(t.unused) && t.unused > 0 ? { unused: t.unused } : {}), ...(granted ? { granted } : {}) }];
+		const granted = g && fin(g.at) && (g.level === "green" || g.level === "amber" || g.level === "red") ? { at: g.at, level: g.level as Pressure, ...(g.why === "maxwait" ? { why: "maxwait" as const } : {}), ...(g.untold === true ? { untold: true as const } : {}) } : undefined;
+		return [{ v: 1, id: t.id as string, session: t.session, name: keep(t.name), key: keyOf(t.name), tier: t.tier, points: t.points, queuedAt: t.queuedAt, ...(Number.isSafeInteger(t.todo) ? { todo: t.todo as number } : {}), ...(needs.length ? { needs } : {}), ...(fin(t.unused) && t.unused > 0 ? { unused: t.unused } : {}), ...(granted ? { granted } : {}), ...(fin(t.starting) ? { starting: t.starting } : {}) }];
 	}).sort((a, b) => a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : 1));
 }
 const tierRank = { low: 1, normal: 2, high: 3, urgent: 4 } as const;
 /** A main's side of the queue in one folder: its tickets, one per main and folded name. */
 export function createQueue(dir: string, now: () => number = Date.now) {
-	const find = (session: string, name: string) => readTickets(dir).find((t) => t.session === session && t.key === nameKey(name));
+	const find = (session: string, name: string) => readTickets(dir).find((t) => t.session === session && t.key === keyOf(name));
+	/** Rewrites a ticket read afresh, if it is still there and the change changes it. */
+	const update = (id: string, change: (t: Ticket) => Ticket) => { const t = readTickets(dir).find((x) => x.id === id), next = t && change(t); if (t && next !== t) writeJson(dir, `${id}.json`, next); };
 	return {
 		all: () => readTickets(dir),
 		find,
@@ -49,15 +54,20 @@ export function createQueue(dir: string, now: () => number = Date.now) {
 				if (next.tier !== had.tier || next.points !== had.points || next.todo !== had.todo || String(next.needs) !== String(had.needs)) writeJson(dir, `${had.id}.json`, next);
 				return { ticket: next, created: false };
 			}
-			const ticket: Ticket = { v: 1, id: `q_${randomBytes(5).toString("hex")}`, session: o.session, name: o.name.trim().slice(0, 120), key: nameKey(o.name), tier: o.tier, queuedAt: now(), ...facts };
+			const ticket: Ticket = { v: 1, id: `q_${randomBytes(5).toString("hex")}`, session: o.session, name: keep(o.name), key: keyOf(o.name), tier: o.tier, queuedAt: now(), ...facts };
 			writeJson(dir, `${ticket.id}.json`, ticket);
 			return { ticket, created: true };
 		},
 		remove: (id: string) => void (ID.test(id) && rmSync(join(dir, `${id}.json`), { force: true })),
+		/** Marks a ticket's launch as starting now, or with no time clears the mark (the launch failed, or its turn ended without a result). */
+		mark: (id: string, at?: number) => update(id, (t) => (at !== undefined ? { ...t, starting: at } : t.starting !== undefined ? (({ starting: _s, ...rest }) => rest)(t) : t)),
+		/** Whether a grant's notice reached its main: an untold grant is sent again while it lives, and lapses without counting as unused. */
+		told: (id: string, ok: boolean) => update(id, (t) => (t.granted && ok === Boolean(t.granted.untold) ? { ...t, granted: (({ untold: _u, ...g }) => (ok ? g : { ...g, untold: true as const }))(t.granted) } : t)),
 	};
 }
 export type Queue = ReturnType<typeof createQueue>;
 export const liveGrant = (t: Pick<Ticket, "granted">, now: number) => t.granted !== undefined && now - t.granted.at < QUEUE.grantMs;
+const isStarting = (t: Pick<Ticket, "starting">, now: number) => t.starting !== undefined && now - t.starting < QUEUE.startMs;
 
 /**
  * The tickets in grant order: `orderKey` over all of them, with an edge from a ticket to each prerequisite still open. A prerequisite another ticket of the same main launches gives that ticket its
@@ -82,7 +92,7 @@ export function queueSummary(tickets: readonly Ticket[]): { tiers: Partial<Recor
 }
 
 /** What the server tells a main: its grant, or why its ticket went (a start is no drop). */
-export interface QueueNotice { session: string; kind: "grant" | "drop"; text: string }
+export interface QueueNotice { id: string; session: string; kind: "grant" | "drop"; text: string }
 /** One look's facts: the level (undefined when no fresh sample: green), the live sessions, and the mains' capacity files, whose open todos say which todos are done. */
 export interface QueueLook { now: number; level: Pressure | undefined; live: ReadonlySet<string>; caps: readonly Pick<MainCap, "session" | "open" | "todos">[]; log(event: string, facts: Record<string, string | number | boolean>): void }
 const grantText = (t: Ticket, why?: "maxwait") => `sb: «${t.name || "unnamed"}» may start now${why ? " (it waited over 60 min at full load)" : ""}; call subagent with that name within 10 min.`;
@@ -91,6 +101,8 @@ const grantText = (t: Ticket, why?: "maxwait") => `sb: «${t.name || "unnamed"}�
 export function createQueueWatch(dir: string) {
 	const missing = new Map<string, number>(), file = (id: string) => join(dir, `${id}.json`);
 	return {
+		/** The grant `id`'s notice reached its main, or reached nobody (`Queue.told`). */
+		told: createQueue(dir).told,
 		tick(o: QueueLook): { notices: QueueNotice[]; tickets: Ticket[] } {
 			const notices: QueueNotice[] = [], kept: Ticket[] = [], level = o.level ?? "green";
 			// A capacity file that lists every open todo says which are done; one that lists none, or only some, says nothing.
@@ -98,7 +110,7 @@ export function createQueueWatch(dir: string) {
 			const drop = (t: Ticket, why: string, told?: string) => {
 				rmSync(file(t.id), { force: true });
 				o.log("admit-dropped", { id: t.id, why, session: t.session });
-				if (told) notices.push({ session: t.session, kind: "drop", text: `sb: the queued launch of «${t.name || "unnamed"}» was dropped: ${told}` });
+				if (told) notices.push({ id: t.id, session: t.session, kind: "drop", text: `sb: the queued launch of «${t.name || "unnamed"}» was dropped: ${told}` });
 			};
 			const tickets = readTickets(dir);
 			for (const s of [...missing.keys()]) if (o.live.has(s) || !tickets.some((t) => t.session === s)) missing.delete(s);
@@ -106,30 +118,31 @@ export function createQueueWatch(dir: string) {
 				// A main missing from one reading (a /reload, a slow broker) keeps its tickets 5 minutes.
 				if (!o.live.has(t.session) && o.now - (missing.get(t.session) ?? (missing.set(t.session, o.now), o.now)) >= QUEUE.goneMs) { drop(t, "main"); continue; }
 				if (t.todo !== undefined && open(t.session)?.has(t.todo) === false) { drop(t, "todo", "its todo is done or was deleted."); continue; }
-				if (t.granted && o.now - t.granted.at >= QUEUE.grantMs) {
-					const unused = (t.unused ?? 0) + 1, { granted: _g, ...back } = t;
+				if (t.granted && o.now - t.granted.at >= QUEUE.grantMs && !isStarting(t, o.now)) {
+					const unused = (t.unused ?? 0) + (t.granted.untold ? 0 : 1), { granted: _g, unused: _u, ...back } = t, next: Ticket = { ...back, ...(unused ? { unused } : {}) };
 					if (unused >= QUEUE.unusedDrop) { drop(t, "unused", `its grant went unused ${unused} times; call subagent again with that name to queue it anew.`); continue; }
-					if (existsSync(file(t.id))) (writeJson(dir, `${t.id}.json`, { ...back, unused }), kept.push({ ...back, unused }));
+					if (existsSync(file(t.id))) (writeJson(dir, `${t.id}.json`, next), kept.push(next));
 					continue;
 				}
+				// A live grant nobody was told of yet is sent again.
+				if (t.granted?.untold && !isStarting(t, o.now)) notices.push({ id: t.id, session: t.session, kind: "grant", text: grantText(t, t.granted.why) });
 				kept.push(t);
 			}
 			const state = read(join(dir, STATE)) ?? {}, last = fin(state.last) ? state.last : -Infinity, maxwait = fin(state.maxwait) ? state.maxwait : -Infinity;
-			const waiting = ordered(kept, open).filter((x) => !x.ticket.granted && !x.rank.blocked).map((x) => x.ticket), picks: { t: Ticket; why?: "maxwait" }[] = [];
+			const waiting = ordered(kept, open).filter((x) => !x.ticket.granted && !x.rank.blocked && !isStarting(x.ticket, o.now)).map((x) => x.ticket), picks: { t: Ticket; why?: "maxwait" }[] = [];
 			if (level === "green") picks.push(...waiting.slice(0, QUEUE.green).map((t) => ({ t })));
 			else if (level === "amber") { if (waiting[0] && o.now - last >= QUEUE.amberEveryMs - EARLY_MS) picks.push({ t: waiting[0] }); }
 			else if (o.now - maxwait >= QUEUE.maxWaitEveryMs - EARLY_MS) ((t) => t && picks.push({ t, why: "maxwait" }))(waiting.find((t) => o.now - t.queuedAt >= QUEUE.maxWaitMs));
-			let granted = false;
-			for (const { t, why } of picks) {
-				if (!existsSync(file(t.id))) continue; // its launch started in the meantime
+			const grants = picks.filter(({ t }) => existsSync(file(t.id))); // a launch that started in the meantime took its ticket
+			// The pace first: a server that dies between the two never grants again before its time.
+			if (grants.length) writeJson(dir, STATE, { last: o.now, ...(grants.some((p) => p.why) ? { maxwait: o.now } : fin(state.maxwait) ? { maxwait: state.maxwait } : {}) });
+			for (const { t, why } of grants) {
 				const next: Ticket = { ...t, granted: { at: o.now, level, ...(why ? { why } : {}) } };
 				writeJson(dir, `${t.id}.json`, next);
 				kept.splice(kept.indexOf(t), 1, next);
 				o.log("admit-granted", { id: t.id, tier: t.tier, waitedMs: o.now - t.queuedAt, level, ...(why ? { why } : {}), session: t.session });
-				notices.push({ session: t.session, kind: "grant", text: grantText(t, why) });
-				granted = true;
+				notices.push({ id: t.id, session: t.session, kind: "grant", text: grantText(t, why) });
 			}
-			if (granted) writeJson(dir, STATE, { last: o.now, ...(picks.some((p) => p.why) ? { maxwait: o.now } : fin(state.maxwait) ? { maxwait: state.maxwait } : {}) });
 			return { notices, tickets: kept };
 		},
 	};

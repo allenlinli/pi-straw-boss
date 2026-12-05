@@ -118,15 +118,16 @@ export const declinedBy = (it: Pick<Item, "claims" | "declines">) => new Set((it
 /** An offer of `it` still waits for its main: sent under 30 minutes ago and not declined. */
 const pending = (it: Item, sent: Readonly<Record<string, number>>, now: number) => ((no) => offeredTo(it, sent).some((o) => !no.has(o.session) && now - o.at < OFFER_WAIT_MS))(declinedBy(it));
 const directed = (it: Item, now: number) => Boolean(it.for && now < it.for.until);
+/** An item whose urgent tier the pool verified at post: the only kind an attended device at full load is offered (docs/specs/2026-12-05-load-gate.md §2.1). */ export const urgentProven = (it: Item) => it.priorityProof !== undefined && it.task.metadata?.priority === "urgent";
 /**
  * The offers of one look (§4, "The offer"): for each claimable item, oldest first (a directed item first), one idle main that may claim it, longest idle first: a directed item's own main, any other item a main whose
  * topic covers the item's own targets (`offers`), so an item with no target is offered to nobody. Each main is offered an item once per round: an item waits 30 minutes for the main offered it, then goes to the next,
- * and a decline moves it on at once. One offer per main per look. `red`: an attended device at full load is offered only an item whose urgent tier the pool verified at post (docs/specs/2026-12-05-load-gate.md §2.1).
+ * and a decline moves it on at once. One offer per main per look. `red`: an attended device at full load is offered only an `urgentProven` item.
  */
 export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>, pool: readonly Item[] = items, red = false): { item: Item; main: PoolMain }[] {
 	const out: { item: Item; main: PoolMain }[] = [], taken = new Set<string>();
 	const idle = mains.filter(idleFor).sort((a, b) => (a.idleSince ?? now) - (b.idleSince ?? now));
-	const order = items.filter((it) => !red || (it.priorityProof !== undefined && it.task.metadata?.priority === "urgent")).sort((a, b) => Number(directed(b, now)) - Number(directed(a, now)) || a.posted.at - b.posted.at);
+	const order = items.filter((it) => !red || urgentProven(it)).sort((a, b) => Number(directed(b, now)) - Number(directed(a, now)) || a.posted.at - b.posted.at);
 	for (const it of order) {
 		if (pending(it, sent, now)) continue;
 		const asked = new Set(offeredTo(it, sent).map((o) => o.session)), no = declinedBy(it);

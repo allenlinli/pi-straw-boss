@@ -155,7 +155,7 @@ export function createCapWatch(d: CapDeps) {
 			Object.assign(dev, { ...(levelSince !== undefined ? { levelSince } : {}), ...(memPct !== undefined ? { memPct } : {}), ...(swapGrowPct !== undefined ? { swapGrowPct } : {}), ...(q.tickets.length ? { queued: sum.tiers } : {}) });
 			for (const r of dev.mains) if (sum.names.has(r.session)) r.queued = sum.names.get(r.session)!;
 			writeDevice(d.dir, (prior = dev));
-			for (const n of q.notices) if (!(await d.grant?.(n.session, n.text, n.kind).catch(() => false))) d.log("admit-untold", { kind: n.kind, session: n.session });
+			for (const n of q.notices) { const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
 			await d.pool?.(facts, caps, dev).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			// A main whose Herdr pane is working is not asked (boss 2026-11-26): its own copy of `under` is not sent, and `under-30m` tells its tower and the standing main to ask it nothing.
 			const working = new Set(facts.filter((m) => m.paneStatus === "working").map((m) => m.session));

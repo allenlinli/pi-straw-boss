@@ -287,3 +287,52 @@ test("a launch in a turn the boss started queues as high, and a second call keep
 	assert.ok(main("s-a").admit("c3", worker("web-test"), branch));
 	assert.deepEqual(d.queue.all().map((x) => [x.name, x.queuedAt]).sort((a, b) => Number(a[1]) - Number(b[1])), [["web-test", t.queuedAt], ["web-fixture", t.queuedAt + MIN]], "one ticket per name; the queue time stays");
 });
+
+// Review of 69399faf, RV-F001: a ticket whose todo waits on an open prerequisite is never granted, so its refusal says what it waits on.
+test("a launch whose todo waits on an open prerequisite says so in its refusal", () => {
+	const { main } = attended("red"), cap = main("s-a");
+	const branch = ledger([{ id: 1, owner: "web-schema", status: "in_progress" }, { id: 3, owner: "web-api" }, { id: 5, status: "completed" }, { id: 2, owner: "web-test", blockedBy: [1, 3, 5] }, { id: 4, owner: "web-page", blockedBy: [3] }, { id: 6, owner: "web-free", blockedBy: [5] }]);
+	assert.match(cap.admit("c1", worker("web-test"), branch)?.reason ?? "", /waits as 1st of 1\. It starts only after todos #1 and #3 are done; finish them or removeBlockedBy, then call subagent again\. Do other work; /);
+	assert.match(cap.admit("c2", worker("web-page"), branch)?.reason ?? "", /waits as 2nd of 2\. It starts only after todo #3 is done; finish it or removeBlockedBy, then call subagent again\. Do other work; /);
+	assert.doesNotMatch(cap.admit("c3", worker("web-free"), branch)?.reason ?? "", /starts only after/, "a done prerequisite holds nothing");
+});
+
+// RV-F004: a launch that passes on its ticket marks it starting, so the server neither grants it again nor counts its grant unused while the launch runs.
+test("a launch that passes marks its ticket starting until it ends: the server sends it no grant and counts none unused; a mark its session left behind lapses", () => {
+	const { d, main } = attended("red"), cap = main("s-a"), watch = createQueueWatch(queueDir(d.dir));
+	const look = (level: Pressure) => watch.tick({ now: d.clock.now(), level, live: new Set(["s-a"]), caps: [], log: () => {} }).notices.map((n) => n.text.match(/«(.+)»/)![1]);
+	assert.ok(cap.admit("c1", worker("web-test")));
+	assert.deepEqual(look("green"), ["web-test"]);
+	d.clock.advance(QUEUE.grantMs - MIN);
+	assert.equal(cap.admit("c2", worker("web-test")), undefined, "granted: it passes");
+	assert.ok(d.queue.all()[0]!.starting, "marked starting");
+	d.clock.advance(2 * MIN); // its grant's 10 minutes end while the launch runs
+	assert.deepEqual(look("green"), [], "no second grant to a launch that is starting");
+	assert.equal(d.queue.all()[0]!.unused, undefined, "and its grant is not counted unused");
+	cap.ran("c2", true);
+	assert.equal(d.queue.all()[0]!.starting, undefined, "the launch failed: the mark goes and the ticket waits on");
+
+	assert.ok(cap.admit("c3", worker("web-lint")));
+	d.row = { ...d.row!, pressure: "green" };
+	assert.equal(cap.admit("c4", worker("web-lint")), undefined, "green: it passes on no grant");
+	assert.ok(!look("green").includes("web-lint"), "and the server sends no grant for the ticket it takes");
+	cap.settle(); // its turn ended without its result
+	assert.equal(d.queue.find("s-a", "web-lint")!.starting, undefined);
+
+	assert.equal(cap.admit("c5", worker("web-lint")), undefined);
+	d.clock.advance(QUEUE.startMs); // its session died with the mark
+	assert.ok(look("green").includes("web-lint"), "a mark older than a launch takes lapses");
+});
+
+// RV-F005: a session id no ticket file can carry, and a name longer than a ticket keeps, must not hold a launch for good.
+test("a session id a ticket cannot carry fails open, and a long name finds its own ticket and grant", () => {
+	const { d, main } = attended("red");
+	assert.equal(main("not a safe id").admit("c1", worker("web-test")), undefined);
+	assert.deepEqual(d.queue.all(), []);
+	const long = `web-${"x".repeat(130)}`, cap = main("s-a");
+	assert.ok(cap.admit("c2", worker(long)));
+	assert.ok(cap.admit("c3", worker(long)));
+	assert.equal(d.queue.all().length, 1, "one ticket for the name");
+	createQueueWatch(queueDir(d.dir)).tick({ now: d.clock.now(), level: "green", live: new Set(["s-a"]), caps: [], log: () => {} });
+	assert.equal(cap.admit("c4", worker(long)), undefined, "its grant passes it");
+});

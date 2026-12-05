@@ -233,3 +233,42 @@ test("a queued launch of a main the broker lists but this Herdr slot does not sa
 	for (let i = 0; i < 6; i++) (await watch.tick(), clock.advance(MIN));
 	assert.deepEqual(queue.all(), []);
 });
+
+// Review of 69399faf, RV-F003: a grant nobody was told of is no unused grant; it is sent again while it lives.
+test("a grant whose notice nobody took is sent again while it lives, and is not counted unused", async () => {
+	const root = mkdtempSync(join(tmpdir(), "psb-capq-u-")), dir = capDir(join(root, "board"));
+	dirs.push(root);
+	const clock = fakeClock(Date.parse("2026-12-05T08:00:00Z")), sends: boolean[] = [];
+	let reach = false;
+	const watch = createCapWatch({ dir, now: clock.now, log: () => {}, budget: () => undefined, load: () => ({ load1: 1, cores: 14, pressure: "green" }), unattended: () => false, mains: async () => [{ session: "s-web", name: "web", workspace: "w1", role: "main", state: "idle", workers: [] }], allies: () => [], tell: async () => true, grant: async (_s, _t, kind) => (kind === "grant" && sends.push(reach), reach) });
+	const queue = createQueue(queueDir(dir), clock.now);
+	queue.add({ session: "s-web", name: "web-test", tier: "normal", points: 1 });
+	await watch.tick();
+	clock.advance(MIN);
+	await watch.tick();
+	assert.deepEqual(sends, [false, false], "sent again the next look");
+	clock.advance(QUEUE.grantMs - MIN);
+	await watch.tick();
+	assert.equal(queue.all()[0]!.unused, undefined, "an untold grant that lapses counts no unused");
+	reach = true;
+	clock.advance(MIN);
+	await watch.tick();
+	clock.advance(MIN);
+	await watch.tick();
+	assert.deepEqual(sends, [false, false, false, true], "granted again at green, told once it reached the main, then not again");
+	clock.advance(QUEUE.grantMs);
+	await watch.tick();
+	assert.equal(queue.all()[0]!.unused, 1, "a told grant left unused counts");
+});
+
+test("the pace is written before the grant: a server that dies right after a maximum-wait grant does not grant again early", () => {
+	const { w, add } = world();
+	add("s-web", "web-a", "normal");
+	add("s-api", "api-b", "normal");
+	w.clock.advance(70 * MIN);
+	const dying = createQueueWatch(w.dir);
+	assert.throws(() => dying.tick({ now: w.clock.now(), level: "red", live: w.live, caps: [], log: (event) => { if (event === "admit-granted") throw new Error("killed"); } }));
+	assert.equal(w.queue.all().filter((t) => t.granted).length, 1);
+	w.clock.advance(MIN);
+	assert.deepEqual(createQueueWatch(w.dir).tick({ now: w.clock.now(), level: "red", live: w.live, caps: [], log: () => {} }).notices, [], "the next server keeps the 15 minutes");
+});

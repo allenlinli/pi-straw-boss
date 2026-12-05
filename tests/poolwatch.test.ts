@@ -339,3 +339,17 @@ test("at an attended device's red only an item whose urgent tier the pool verifi
 	await watch.tick(w.facts, w.caps, red(true));
 	assert.ok(w.told.at(-1)!.text.includes(plain.id), "an unattended device's red offers it");
 });
+
+// Review of 69399faf, RV-F002: an item held back for an attended device's red is no item nobody takes, so no tower is asked to place it (or open a main for it).
+test("at an attended device's red an item held back raises no pool_waits; an unattended device's red still does", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	const red = (unattended: boolean) => ({ v: 1 as const, at: w.now(), points: 0, load1: 30, cores: 8, pressure: "red" as const, ready: 0, open: 0, unattended, mains: [] });
+	postItem(w.dir, { project: w.r.sb, task: w.at("Port the parser"), by: "boss", now: w.now() });
+	postItem(w.dir, { project: w.r.sb, task: { subject: "No target" }, by: "boss", now: w.now() });
+	await watch.tick(w.facts, w.caps, red(false));
+	w.step(20 * MIN);
+	await watch.tick(w.facts, w.caps, red(false));
+	assert.equal(w.towers.length, 0, "held back for red: nothing for a tower to place");
+	await watch.tick(w.facts, w.caps, red(true));
+	assert.equal(w.towers.filter((t) => t.text.startsWith("pool_waits:")).length, 2);
+});

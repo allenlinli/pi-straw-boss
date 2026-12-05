@@ -1,6 +1,7 @@
 import { totalmem } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { safeSession } from "./board.ts";
 import { capDir, capTasksOf, DEFAULT_POINTS, nameKey, type Pressure, readBudget, readDevice } from "./capacity.ts";
 import { createQueue, liveGrant, placeOf, type Queue, queueDir, type Ticket } from "./capqueue.ts";
 import { createReservations, type Holder, type Reservations } from "./capres.ts";
@@ -49,10 +50,11 @@ export function registerDelegated(pi: Pick<ExtensionAPI, "on">, stateDir: string
 }
 const MIN = 60_000, tierRank = { low: 1, normal: 2, high: 3, urgent: 4 } as const;
 const ordinal = (n: number) => `${n}${["th", "st", "nd", "rd"][n % 100 >= 11 && n % 100 <= 13 ? 0 : n % 10] ?? "th"}`;
-/** The refusal at red: the level with since when and the readings that made it, the ticket's place and the queue's size. */
-function fullLoad(r: Room, t: Ticket, place: number, size: number, now: number): string {
+const todos = (ids: readonly number[]) => (ids.length === 1 ? `todo #${ids[0]} is` : `todos ${ids.slice(0, -1).map((n) => `#${n}`).join(", ")} and #${ids.at(-1)} are`);
+/** The refusal at red: the level with since when and the readings that made it, the ticket's place and the queue's size, and the open prerequisites (`blockers`) it waits on, which no grant passes (review RV-F001). */
+function fullLoad(r: Room, t: Ticket, place: number, size: number, now: number, blockers: readonly number[]): string {
 	const facts = [...(r.load1 && r.cores ? [`load ${pts(r.load1)} on ${r.cores} cores`] : []), ...(r.memPct !== undefined ? [`memory ${Math.round(r.memPct)} % free`] : []), ...(r.swapGrowPct ? [`swap +${Math.round((r.swapGrowPct / 100) * (totalmem() / 2 ** 30) * 10) / 10} GB in 10 min`] : [])];
-	return `sb: this computer is under full load (red${r.levelSince !== undefined ? ` for ${Math.max(0, Math.floor((now - r.levelSince) / MIN))} min` : ""}${facts.length ? `: ${facts.join(", ")}` : ""}); the launch of «${t.name || "unnamed"}» (${t.tier}) waits as ${ordinal(place)} of ${size}. Do other work; sb sends a grant when it may start, then call subagent again with the same name.`;
+	return `sb: this computer is under full load (red${r.levelSince !== undefined ? ` for ${Math.max(0, Math.floor((now - r.levelSince) / MIN))} min` : ""}${facts.length ? `: ${facts.join(", ")}` : ""}); the launch of «${t.name || "unnamed"}» (${t.tier}) waits as ${ordinal(place)} of ${size}.${blockers.length ? ` It starts only after ${todos(blockers)} done; finish ${blockers.length === 1 ? "it" : "them"} or removeBlockedBy, then call subagent again.` : ""} Do other work; sb sends a grant when it may start, then call subagent again with the same name.`;
 }
 /** The row shows a launch: it lists the main's session with a running worker of the launch's (folded) name. */
 const shows = (r: Room, h: Holder) => (h.worker.startsWith("pool:") ? (r.pool?.claims ?? []).some((c) => `pool:${c.uid}` === h.worker) : h.self ? h.session !== "" && (r.mains ?? []).some((m) => m.session === h.session) : h.worker !== "" && (r.mains?.find((m) => m.session === h.session)?.workers ?? []).some((w) => nameKey(w) === h.worker));
@@ -92,6 +94,7 @@ export function claimReservation(device: DeviceSide, points: number, uid: string
 export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 	/** Worker calls admitted whose tool has not returned yet, each with its reservation's id; and those that take a queued ticket once they start. */
 	const admitted = new Map<string, string>(), starting = new Map<string, string>();
+	const mark = (id: string, at?: number) => { try { device?.queue?.mark(id, at); } catch { /* the mark lapses */ } };
 	const snapshotOf = snapshotScan();
 	/** The `metadata.points` of the main's own open todo whose `owner` is the subagent's `name` (read as capfill.ts reads the list), as the board's headroom weighs a ready todo; 1 without one. */
 	const weight = (name: unknown, branch?: () => readonly unknown[]): number => {
@@ -110,25 +113,27 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 		try { list = branch?.() ?? []; } catch { /* no list */ }
 		return (todosOf(snapshotOf(list)) ?? []).find((t) => t.id === Number(ref[1]))?.uid;
 	};
-	/** The launch's todo in the main's whole ledger (by `item`, else the open todo its `name` owns): its effective tier (its own, or the highest of the todos that wait on it, priority.ts), its points, and its open prerequisites, transitively. */
-	const launchOf = (name: unknown, item: unknown, branch?: () => readonly unknown[]): { tier: Tier; points: number; todo?: number; needs: number[] } => {
+	/** The launch's todo in the main's whole ledger (by `item`, else the open todo its `name` owns): its effective tier (its own, or the highest of the todos that wait on it, priority.ts), its points, its open prerequisites transitively, and the direct ones (`blockers`). */
+	const launchOf = (name: unknown, item: unknown, branch?: () => readonly unknown[]): { tier: Tier; points: number; todo?: number; needs: number[]; blockers: number[] } => {
 		let list: readonly unknown[] = [];
 		try { list = branch?.() ?? []; } catch { /* no list */ }
 		const open = capTasksOf(snapshotOf(list)).filter((t) => t.status !== "completed"), byId = new Map(open.map((t) => [t.id, t])), uid = uidOf(item, branch);
 		const mine = open.filter((t) => typeof name === "string" && t.owner !== undefined && nameKey(t.owner) === nameKey(name)), todo = (uid ? open.find((t) => t.uid === uid) : undefined) ?? mine.find((t) => t.status === "in_progress") ?? mine[0];
-		if (!todo) return { tier: "normal", points: DEFAULT_POINTS, needs: [] };
+		if (!todo) return { tier: "normal", points: DEFAULT_POINTS, needs: [], blockers: [] };
 		const needsOf = (id: number) => (byId.get(id)?.blockedBy ?? []).filter((p) => byId.has(p)), needs = new Set<number>(), stack = needsOf(todo.id);
 		while (stack.length && needs.size < 50) { const n = stack.pop()!; if (n !== todo.id && !needs.has(n)) (needs.add(n), stack.push(...needsOf(n))); }
 		const { ranks } = orderKey(open.map((t) => ({ id: String(t.id), queuedAt: 0, ...(t.tier ? { tier: t.tier } : {}) })), open.flatMap((t) => needsOf(t.id).map((p) => [String(t.id), String(p)] as const)));
-		return { tier: ranks.get(String(todo.id))?.tier ?? "normal", points: todo.points ?? DEFAULT_POINTS, todo: todo.id, needs: [...needs] };
+		return { tier: ranks.get(String(todo.id))?.tier ?? "normal", points: todo.points ?? DEFAULT_POINTS, todo: todo.id, needs: [...needs], blockers: needsOf(todo.id).filter((n) => n !== todo.id).sort((a, b) => a - b) };
 	};
 	/** The attended device's red gate (docs/specs/2026-12-05-load-gate.md §2): green, amber, or no fresh row passes; so do the exempt; a grant passes once; the rest queues. A ticket that cannot be written fails open. */
 	const atRed = (toolCallId: string, input: { name?: unknown; item?: unknown }, branch?: () => readonly unknown[]): { block: true; reason: string } | undefined => {
 		const r = device!.room(), q = device!.queue, now = device!.now?.() ?? Date.now(), me = device!.session() ?? "", name = typeof input.name === "string" ? input.name : "", red = r?.pressure === "red" && !r.unattended;
 		if (side.delegated) return void (red && device!.log?.("admit-delegated", { session: me, name: name.slice(0, 120) }));
+		if (!safeSession(me)) return undefined; // no ticket can carry this session's id: fail open (review RV-F005)
 		let had: Ticket | undefined;
 		try { had = q?.find(me, name); } catch { /* unreadable: none */ }
-		const pass = () => void (had && starting.set(toolCallId, had.id)); // the ticket of this name goes once the launch starts
+		// The ticket of this name is marked starting, which the server leaves alone, and goes once the launch starts (review RV-F004).
+		const pass = () => void (had && (starting.set(toolCallId, had.id), mark(had.id, now)));
 		if (!red) return pass();
 		const f = launchOf(input.name, input.item, branch);
 		if (f.tier === "urgent" || side.train?.() || !q || (had && liveGrant(had, now))) return pass();
@@ -137,7 +142,7 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 		try { got = q.add({ session: me, name, tier, points: f.points, ...(f.todo !== undefined ? { todo: f.todo } : {}), needs: f.needs }); } catch (error) { return void device!.log?.("admit-error", { text: (error as Error).message.slice(0, 200) }); }
 		if (got.created) device!.log?.("admit-queued", { id: got.ticket.id, tier: got.ticket.tier, points: got.ticket.points, session: me });
 		const { place, size } = placeOf(q.all(), got.ticket.id, now);
-		return { block: true, reason: fullLoad(r, got.ticket, place, size, now) };
+		return { block: true, reason: fullLoad(r, got.ticket, place, size, now, f.blockers) };
 	};
 	return {
 		/**
@@ -169,14 +174,16 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 			const id = admitted.get(toolCallId), ticket = starting.get(toolCallId);
 			admitted.delete(toolCallId);
 			starting.delete(toolCallId);
-			if (ticket !== undefined && !failed) try { device?.queue?.remove(ticket); device?.log?.("admit-started", { id: ticket }); } catch { /* a grant left unused returns to the queue */ }
+			if (ticket !== undefined && failed) mark(ticket); // the ticket waits on, its grant with it
+			else if (ticket !== undefined) try { device?.queue?.remove(ticket); device?.log?.("admit-started", { id: ticket }); } catch { /* a grant left unused returns to the queue */ }
 			if (id !== undefined && device) try { if (failed) device.store.drop(id); else device.store.launched(id); } catch { /* it expires */ }
 		},
 		/** The turn ended: every call of it has run, or was blocked by another extension, which leaves no result: its reservation goes. */
 		settle(): void {
 			for (const id of admitted.values()) if (device) try { device.store.drop(id); } catch { /* it expires */ }
 			admitted.clear();
-			starting.clear(); // a grant whose launch never ran stays until it expires
+			for (const id of starting.values()) mark(id); // a launch that never ran: its ticket and grant wait on
+			starting.clear();
 		},
 	};
 }

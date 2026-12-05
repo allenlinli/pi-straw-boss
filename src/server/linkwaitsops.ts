@@ -67,6 +67,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		delegate: () => o.link()?.config().delegate, level: (device) => o.link()?.levelOf(device) ?? "reply",
 		member: (device) => ((r) => (r?.ok ? { team: r.team, label: r.label, short: r.short } : undefined))(o.link()?.holder?.resolveTeammate(device)),
 		notify: (ws, text, key) => o.towers()?.runs.notice(ws, text, key) ?? false,
+		unattended: () => o.link()?.policyMode() === "unattended",
 		unitMains: (team, device) => ((u) => (u && !u.stale ? u.mains : undefined))(o.link()?.holder?.unitsSeen().find((x) => x.team === team && x.device === device)),
 	});
 	if (o.tickMs !== false) {

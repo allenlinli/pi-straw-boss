@@ -73,16 +73,16 @@ test("raise: call_tower waitsOn sends owner \"\" when it names none, and the ser
 // --- the router ----------------------------------------------------------------------------------------------------------------------------------------------------
 
 const MAC = "ibzkd5ijmtravej475kmrykvye", ASK = "c".repeat(32);
-interface World { t: number; logs: { event: string; facts: Record<string, unknown> }[]; posts: { to: string[]; text: string; kind: string }[]; sends: Parameters<WaitsDeps["send"]>[1][]; mains: { id: string; name: string; standing?: boolean }[]; caps: string[]; seen?: MainStatus[]; fail?: boolean; router: ReturnType<typeof createLinkWaits> }
-function world(o: { mains?: World["mains"]; self?: string; caps?: string[]; seen?: MainStatus[] } = {}): World {
-	const w = { t: Date.parse("2026-12-05T14:12:00Z"), logs: [], posts: [], sends: [], mains: o.mains ?? [], caps: o.caps ?? ["tower.wait", "tower-reply", "tower.awaitsReply"], ...(o.seen ? { seen: o.seen } : {}) } as unknown as World;
+interface World { t: number; logs: { event: string; facts: Record<string, unknown> }[]; posts: { to: string[]; text: string; kind: string }[]; sends: Parameters<WaitsDeps["send"]>[1][]; mains: { id: string; name: string; standing?: boolean }[]; caps: string[]; seen?: MainStatus[]; fail?: boolean; unattended: boolean; during?: () => void; router: ReturnType<typeof createLinkWaits> }
+function world(o: { mains?: World["mains"]; self?: string; caps?: string[]; seen?: MainStatus[]; unattended?: boolean } = {}): World {
+	const w = { t: Date.parse("2026-12-05T14:12:00Z"), logs: [], posts: [], sends: [], mains: o.mains ?? [], caps: o.caps ?? ["tower.wait", "tower-reply", "tower.awaitsReply"], unattended: o.unattended ?? false, ...(o.seen ? { seen: o.seen } : {}) } as unknown as World;
 	w.router = createLinkWaits({
 		slot, now: () => w.t, log: (event, facts) => void w.logs.push({ event, facts }), locale: () => "en",
 		net: async () => ({ sessions: w.mains.map((m, i) => ({ id: m.id, name: m.name, herdrLocation: { paneId: `p${i}` } })) as never, ps: w.mains.map((m, i) => ({ pane_id: `p${i}`, workspace_id: "w15X", tokens: { sb_role: "main", ...(m.standing ? { sb_duty: "standing" } : {}) } })) as never }),
 		post: async (_ws, to, text, kind) => (w.fail ? false : (w.posts.push({ to, text, kind }), true)),
 		send: async (_ws, req) => (w.sends.push(req), { ok: true }),
 		caps: () => w.caps, deviceId: () => o.self ?? MAC, selfLabel: () => "mac", workspaces: () => ["w15X"],
-		unitMains: () => w.seen,
+		unitMains: () => w.seen, unattended: () => w.unattended,
 	});
 	return w;
 }
@@ -192,7 +192,7 @@ test("escalation: a told wait names the told main's state and kind when its stat
 // --- the box re-routes a card --------------------------------------------------------------------------------------------------------------------------------------
 
 test("re-route: an open carded wait goes to a standing main that comes live, or to the main its owner names, and its card closes, so it is not held twice; a coordinator that is neither changes nothing", async () => {
-	const box = world({ self: BOX, caps: ["tower.wait", "tower.carded"] });
+	const box = world({ self: BOX, caps: ["tower.wait", "tower.carded"], unattended: true });
 	await box.router.take(item({ owner: "" }), "w15X");
 	await box.router.take(item({ owner: "work-on" }), "w15X");
 	assert.deepEqual(ledger().map((e) => [e.state, e.card]), [["open", "W1"], ["open", "W2"]]);
@@ -219,7 +219,7 @@ test("re-route: an open carded wait goes to a standing main that comes live, or 
 });
 
 test("re-route: a wake that fails keeps the wait on its card, with no second card; folded waits go too, and their shared card closes", async () => {
-	const box = world({ self: BOX, caps: ["tower.wait", "tower.carded"] });
+	const box = world({ self: BOX, caps: ["tower.wait", "tower.carded"], unattended: true });
 	for (let i = 0; i < 4; i++) await box.router.take(item({ owner: "" }), "w15X");
 	assert.deepEqual(ledger().map((e) => [e.card, e.folded]), [["W1", undefined], ["W2", undefined], ["W3", undefined], ["W3", true]]);
 	box.mains = [{ id: "s-watch", name: "watch", standing: true }];
@@ -257,4 +257,13 @@ test("not stale: the capacity watch of an unattended device logs why a main with
 	await watch.tick();
 	assert.ok(told.includes("stale"), "no suppressor: stale as before");
 	assert.equal(why().length, 2, "stale is no reason to log");
+});
+
+test("re-route: only an unattended device moves a card to a main; on an attended computer the boss reads his list, so the card stays as before", async () => {
+	const mac = world({ caps: ["tower.wait", "tower.carded"] });
+	await mac.router.take(item({ owner: "" }), "w15X");
+	mac.mains = [{ id: "s-watch", name: "watch", standing: true }];
+	await mac.router.tick();
+	assert.deepEqual([mac.posts.length, ledger().map((e) => [e.state, e.card])], [0, [["open", "W1"]]]);
+	assert.deepEqual(cards().map((c) => c.state), ["open"]);
 });

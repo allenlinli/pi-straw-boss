@@ -128,6 +128,8 @@ export interface WaitsDeps {
 	notify?(ws: string, text: string, key: string): boolean | void;
 	/** The mains a device's fresh `unit-status` lists (none when it sent none lately, or it is stale): what a stuck out wait's raiser is told of them. */
 	unitMains?(team: string, device: string): MainStatus[] | undefined;
+	/** Whether this device is unattended (its link policy): only there does nobody read the boss's list, so only there a card moves to a main that comes live (review R-F003). */
+	unattended?(): boolean;
 }
 
 const file = (slot: Slot, ws: string) => join(towerDir(slot, ws), "linkwaits.json");
@@ -568,7 +570,7 @@ export function createLinkWaits(d: WaitsDeps) {
 						close(ws, w, "expired", "a notice lapses after a day"); // information only: nothing goes back
 						continue;
 					}
-					if (w.state === "open" && w.card) {
+					if (w.state === "open" && w.card && d.unattended?.() === true) {
 						// A card nobody may see (an unattended box's list, field 2026-12-05): a main that can take the wait now gets it, and the card closes.
 						if (mains === null) mains = await mainsOf(ws).catch(() => undefined);
 						// A card the boss pressed already is his answer on its way: left to it.

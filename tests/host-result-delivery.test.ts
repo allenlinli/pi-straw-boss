@@ -244,17 +244,33 @@ async function keptThen(reason: string, b: string, parent?: string) {
 }
 
 // (b) R-F002: a kept message belongs to the session it was sent into, or to that session's rotation successor (boss_rotate: pi's newSession with the old file as parent).
-test("a kept steer goes to its own session after a /reload and to a boss_rotate successor, and is dropped, logged once, for a /resume, a fork or a plain /new", async (t) => {
+test("a kept steer goes to its own session after a /reload and to a boss_rotate successor; a /resume, a fork or a plain /new does not get it, and it waits for its own session (RV-F004)", async (t) => {
 	t.after(() => keptEnds().clear());
 	const warn = t.mock.method(console, "warn", () => {});
 	assert.deepEqual(await keptThen("reload", "a"), ["o1"], "a /reload is the same session");
 	assert.deepEqual(await keptThen("new", "b", "/s/a.jsonl"), ["o1"], "boss_rotate's successor owns its work");
-	assert.equal(warn.mock.callCount(), 0);
 	assert.deepEqual(await keptThen("resume", "c"), [], "an unrelated /resume gets nothing");
-	assert.equal(warn.mock.callCount(), 1, "logged once");
-	assert.match(String(warn.mock.calls[0]!.arguments[0]), /dropped 1 kept/);
+	assert.equal(keptEnds().size, 1, "it stays kept for its own session");
 	assert.deepEqual(await keptThen("fork", "d", "/s/a.jsonl"), [], "a fork is not the session's successor");
 	assert.deepEqual(await keptThen("new", "e"), [], "a plain /new names no parent");
+	assert.equal(keptEnds().size, 1);
+	assert.equal(warn.mock.callCount(), 0, "nothing dropped, nothing logged");
+});
+
+test("a kept steer of a session left for another one in the same process goes when that session comes back (RV-F004)", async (t) => {
+	t.after(() => keptEnds().clear());
+	keptEnds().clear();
+	const f = fakePi(), d = resultDelivery(f.pi, { later: () => {} }), a = f.ctxOf("a"), b = f.ctxOf("b");
+	await f.emit("session_start", { type: "session_start", reason: "startup" }, a);
+	d.send(orphan("o1"), { triggerTurn: true, deliverAs: "steer" });
+	f.sent.length = 0;
+	f.setIdle(true);
+	await f.emit("session_start", { type: "session_start", reason: "new", previousSessionFile: "/s/a.jsonl" }, b);
+	await f.emit("agent_settled", { type: "agent_settled", aborted: false }, b);
+	assert.equal(f.sent.length, 0, "not into the plain /new");
+	await f.emit("session_start", { type: "session_start", reason: "resume", previousSessionFile: "/s/b.jsonl" }, a);
+	await f.emit("agent_settled", { type: "agent_settled", aborted: false }, a);
+	assert.deepEqual(f.sent.map((s) => (s.message.details as { id: string }).id), ["o1"], "back in its own session it goes");
 	assert.equal(keptEnds().size, 0);
 });
 

@@ -25,7 +25,7 @@ import { runEndOf } from "./run-end.ts";
 //
 // A kept message belongs to the session pi had when it was sent (review R-F002). The store outlives a session switch in the same process, so at each session start
 // it goes on only into that session (a `/reload`) or its rotation successor, the session boss_rotate starts with pi's `newSession` naming the old file as its parent;
-// a `/resume`, a fork or a plain `/new` drops it, with one log line.
+// a `/resume`, a fork or a plain `/new` does not get it, and it waits for its own session to come back, or for the caps above (review RV-F004).
 
 type Send = ExtensionAPI["sendMessage"];
 type Message = Parameters<Send>[0];
@@ -112,13 +112,9 @@ export function resultDelivery(pi: ExtensionAPI, deps: DeliveryDeps = {}): Resul
 		ctx = c;
 		const here = sessionOf(c);
 		if (!here) return;
-		let gone = 0;
-		for (const [key, kept] of keptEnds()) {
-			if (mine(kept, here.id)) continue;
-			if (event.reason === "new" && here.parent && kept.file === here.parent) Object.assign(kept, { session: here.id, file: here.file });
-			else (keptEnds().delete(key), gone++);
-		}
-		dropped(gone, `another session's (${event.reason})`);
+		// Another session's message follows only into its rotation successor; the rest wait for their own session's return, or for the caps (review RV-F004).
+		for (const kept of keptEnds().values())
+			if (!mine(kept, here.id) && event.reason === "new" && here.parent && kept.file === here.parent) Object.assign(kept, { session: here.id, file: here.file });
 		prune();
 	});
 	pi.on("agent_start", (_event, c) => {

@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { execFileExe } from "../exe.mjs";
 import type { Pane, Session } from "../herdr.ts";
 import { checkoutOf, physical } from "../procs/worktree.ts";
+import { inspectIgnored } from "./worktreepruneignored.ts";
 
 // Same two levels as workeropen.ts's worktreeOf. Never follow a directory link or walk into a checkout to find other repos.
 export const worktreeRoot = (env: NodeJS.ProcessEnv) => join(env.HOME || homedir(), ".herdr", "worktrees");
@@ -14,7 +15,8 @@ export interface ScanDeps {
 }
 interface Entry { repo: string; path: string }
 interface Candidate extends Entry { branch: string; head: string; lastActivity: string }
-interface Skipped extends Entry { reason: string; branch?: string }
+interface SkipReason { reason: string; branch?: string; ignoredPaths?: string[]; lastActivity?: string }
+interface Skipped extends Entry, SkipReason {}
 export interface WorktreeReport {
 	apply: boolean; candidates: Candidate[]; skipped: Skipped[]; removed: string[]; failures: Skipped[]; problems: string[];
 }
@@ -43,7 +45,7 @@ async function livePaths(d: ScanDeps) {
 	return [...paths];
 }
 
-type Inspection = { reason: string; branch?: string } | { candidate: Candidate; common: string };
+type Inspection = SkipReason | { candidate: Candidate; common: string };
 async function inspect(e: Entry, d: ScanDeps, live: string[]): Promise<Inspection> {
 	if (physical(e.path) !== e.path) return { reason: "path changed" };
 	const tree = checkoutOf(e.path);
@@ -64,9 +66,12 @@ async function inspect(e: Entry, d: ScanDeps, live: string[]): Promise<Inspectio
 	if (files.some(row => /^[a-zS] /.test(row))) return skip("index hides changes"); // assume-unchanged or skip-worktree
 	const [head, timestamp] = (await git(["log", "-1", "--format=%H %ct", "HEAD", "--"])).trim().split(" ");
 	if (!head || !record.includes(`HEAD ${head}`) || !timestamp || !/^\d+$/.test(timestamp)) return skip("HEAD changed or unreadable");
-	const latest = Math.max(Number(timestamp) * 1000, ...["index", "HEAD"].map(f => statSync(join(admin, f)).mtimeMs));
+	const status = await git(["status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all", "--ignore-submodules=none", "--no-renames"]);
+	const { dirty, newest, ignored, nested } = await inspectIgnored(e.path, status);
+	const latest = Math.max(newest, Number(timestamp) * 1000, ...["index", "HEAD"].map(f => statSync(join(admin, f)).mtimeMs));
+	if (nested.length || ignored.length) return { ...skip(nested.length ? "ignored nested repo" : "ignored files"), ignoredPaths: nested.length ? nested : ignored, lastActivity: new Date(latest).toISOString() };
 	if (d.now() - latest < 48 * 3_600_000) return skip("recent");
-	if (await git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"])) return skip("dirty");
+	if (dirty) return skip("dirty");
 	const bases = ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master"];
 	const refs = (await git(["for-each-ref", "--format=%(refname)\t%(symref)\t%(upstream:track)", ...bases, ref])).trimEnd().split("\n").map(row => row.split("\t"));
 	const base = bases.find(b => refs.some(([name]) => name === b));
@@ -112,5 +117,5 @@ export async function scanWorktrees(d: ScanDeps, apply = false): Promise<Worktre
 
 export function formatWorktrees(r: WorktreeReport): string {
 	const line = (s: string) => s.replace(/[\u0000-\u001f\u007f]/g, c => JSON.stringify(c).slice(1, -1));
-	return [`${r.candidates.length} candidates, ${r.skipped.length} skipped, ${r.removed.length} worktrees removed, ${r.failures.length} failures`, ...r.candidates.map(c => `candidate: ${c.repo}  ${c.path}  ${c.branch}  ${c.lastActivity}`), ...r.skipped.map(s => `skipped: ${s.reason}  ${s.path}`), ...r.failures.map(s => `failed: ${s.reason}  ${s.path}`), ...r.problems.map(s => `error: ${s}`)].map(line).join("\n");
+	return [`${r.candidates.length} candidates, ${r.skipped.length} skipped, ${r.removed.length} worktrees removed, ${r.failures.length} failures`, ...r.candidates.map(c => `candidate: ${c.repo}  ${c.path}  ${c.branch}  ${c.lastActivity}`), ...r.skipped.map(s => `skipped: ${s.reason}  ${s.path}${s.ignoredPaths ? `  ${JSON.stringify(s.ignoredPaths)}` : ""}`), ...r.failures.map(s => `failed: ${s.reason}  ${s.path}`), ...r.problems.map(s => `error: ${s}`)].map(line).join("\n");
 }

@@ -1380,12 +1380,14 @@ sb server 在啟動時及之後每 24 小時檢查自己的資料目錄。
 
 ##### 閒置的 Git 工作樹
 
-`cli.mjs worktrees prune` 列出 `~/.herdr/worktrees/<repo>/<name>` 下可清理的連結工作樹：不能有已暫存或未暫存的修改，也不能有未追蹤的檔案；Git 忽略的檔案不在此限。
+`cli.mjs worktrees prune` 列出 `~/.herdr/worktrees/<repo>/<name>` 下可清理的連結工作樹：不能有已暫存或未暫存的修改，也不能有未追蹤的檔案，但 Git 忽略且可重新產生的建置檔案除外。
+忽略的路徑必須位於名稱為 `node_modules`、`dist`、`build`、`out`、`.next`、`.nuxt`、`.svelte-kit`、`.turbo`、`.cache`、`coverage`、`target`、`__pycache__`、`.pytest_cache`、`.mypy_cache`、`.ruff_cache`、`.venv`、`venv`、`bin`、`obj`、`.gradle`、`.parcel-cache`、`playwright-report` 或 `test-results` 的目錄內；目錄深度不限。
+忽略的路徑中若藏有另一個 Git 儲存庫，即使位於建置目錄內也會保留整棵工作樹；報告最多列出五條阻止清理的忽略路徑。
 分支必須已合併到 `origin/HEAD`（沒有時依序查看本機的 `main`、`master`），或是分支設定的上游在本機已沒有對應的 ref；檢查不會從遠端抓取資料。
-HEAD 指向的提交、工作樹的索引和 HEAD 檔案都必須至少 48 小時沒變動，且不能有 Herdr pane 或在線的 sb session 以這棵工作樹或其子目錄為工作目錄。
+HEAD 指向的提交、工作樹的索引與 HEAD 檔案，以及上述目錄以外被 Git 忽略的項目，都必須至少 48 小時沒變動，且不能有 Herdr pane 或在線的 sb session 以這棵工作樹或其子目錄為工作目錄。
 報告會說明略過的原因，包括工作樹內有已初始化的子模組；加上 `--json` 可取得方便程式讀取的格式。
 只有加上 `--apply` 才會先執行 `git worktree remove`，成功後再用 `git branch -d` 刪除分支；任一步遭 Git 拒絕，sb 都只回報失敗，不強制刪除。
-主伺服器每天約在本機時間 06:30 寫入 `<state>/worktrees/YYYY-MM-DD.json`，保留 14 天；`config.json` 裡的 `worktrees.prune` 預設為 `report`，也可明確設為 `apply` 或 `off`。
+主伺服器每 15 分鐘檢查一次本機時間；自 06:30 起，若當天還沒有報告，就寫入 `<state>/worktrees/YYYY-MM-DD.json`。電腦喚醒後同樣會補寫，報告保留 14 天；`config.json` 裡的 `worktrees.prune` 預設為 `report`，也可明確設為 `apply` 或 `off`。
 
 ##### 它顯示在哪裡
 

@@ -1380,12 +1380,14 @@ The head forwards a leftover item only if its path matches the repository checko
 
 ##### Idle Git worktrees
 
-`cli.mjs worktrees prune` lists linked checkouts under `~/.herdr/worktrees/<repo>/<name>` with no staged, unstaged or untracked files (ignored files are allowed).
+`cli.mjs worktrees prune` lists linked checkouts under `~/.herdr/worktrees/<repo>/<name>` with no staged, unstaged or untracked files except ignored build output.
+Ignored paths must be in a directory named `node_modules`, `dist`, `build`, `out`, `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.cache`, `coverage`, `target`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.venv`, `venv`, `bin`, `obj`, `.gradle`, `.parcel-cache`, `playwright-report` or `test-results`, at any depth.
+An ignored nested Git repository keeps the entire checkout, even inside a build directory; for ignored content that prevents removal, the report lists up to five paths.
 The branch must be merged into `origin/HEAD` (or the local `main` or `master` if absent), or its configured upstream must be gone from local refs; the check never fetches.
-The HEAD commit and the worktree’s index and HEAD files must all be at least 48 hours old, and neither a Herdr pane nor a live sb session may have a working directory inside the checkout.
+The HEAD commit, the worktree’s index and HEAD files, and any ignored entries outside the listed directories must all be at least 48 hours old, and neither a Herdr pane nor a live sb session may have a working directory inside the checkout.
 The report gives a reason for each skip, including initialized submodules; add `--json` for machine-readable output.
 Only `--apply` attempts `git worktree remove` followed by `git branch -d`; if Git refuses either step, sb reports the failure without forcing it.
-The primary server writes `<state>/worktrees/YYYY-MM-DD.json` around 06:30 local time and keeps 14 days of reports; `worktrees.prune` in `config.json` defaults to `report`, with `apply` or `off` available explicitly.
+Every 15 minutes the primary server checks local time; from 06:30 onward it writes `<state>/worktrees/YYYY-MM-DD.json` if that day’s report is missing, including after the computer wakes. It keeps 14 days of reports; `worktrees.prune` in `config.json` defaults to `report`, with `apply` or `off` available explicitly.
 
 ##### Where it shows
 

@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { run } from "../src/server/cli.ts";
+import { formatWorktrees, scanWorktrees } from "../src/server/worktreeprune.ts";
+import { startPrunes, worktreeScope } from "../src/server/worktreeprunedaily.ts";
+import { slotOf } from "../src/server/record.ts";
 
 const old = new Date(2020, 0, 1), now = new Date(2025, 0, 20, 6, 30).getTime();
 function git(cwd: string, ...args: string[]) {
@@ -13,14 +16,14 @@ function git(cwd: string, ...args: string[]) {
 function world(t: TestContext) {
 	const home = realpathSync(mkdtempSync(join(tmpdir(), "prune-"))), root = join(home, ".herdr/worktrees"), repo = join(root, "example", "primary"), stateDir = join(home, "state");
 	t.after(() => rmSync(home, { recursive: true, force: true })); mkdirSync(repo, { recursive: true }); mkdirSync(stateDir);
-	git(repo, "init", "-q", "-b", "main"); writeFileSync(join(repo, "file"), "base"); writeFileSync(join(repo, ".gitignore"), "ignored\n"); git(repo, "add", "."); git(repo, "commit", "-qm", "base");
+	git(repo, "init", "-q", "-b", "main"); writeFileSync(join(repo, "file"), "base"); writeFileSync(join(repo, ".gitignore"), "dist/\nnode_modules/\n*.private\nbin\n"); git(repo, "add", "."); git(repo, "commit", "-qm", "base");
 	const add = (name: string) => { const p = join(root, "example", name); git(repo, "worktree", "add", "-q", "-b", name, p); return p; };
 	const age = (p: string, recent = "") => { for (const file of ["index", "HEAD"]) { const time = file === recent ? new Date(now - 1000) : old; utimesSync(join(git(p, "rev-parse", "--absolute-git-dir"), file), time, time); } };
 	return { home, repo, add, age, stateDir, root, now: () => now, panes: async () => [], sessions: async () => [] };
 }
 
 test("CLI reports one clean idle merged worktree; each independent veto keeps a checkout", async (t) => {
-	const w = world(t), ready = w.add("ready"); writeFileSync(join(ready, "ignored"), "build"); w.age(ready);
+	const w = world(t), ready = w.add("ready"); mkdirSync(join(ready, "dist")); writeFileSync(join(ready, "dist", "compiled"), "build"); w.age(ready);
 	for (const name of ["staged", "unstaged", "untracked", "index", "HEAD-time", "pane", "foreground", "session", "diverged", "locked"]) {
 		const p = w.add(name);
 		if (name === "staged" || name === "unstaged") writeFileSync(join(p, "file"), "changed");
@@ -43,6 +46,42 @@ test("CLI reports one clean idle merged worktree; each independent veto keeps a 
 	const reasons = Object.fromEntries(report.skipped.map(row => [basename(row.path), row.reason]));
 	assert.deepEqual(reasons, { primary: "main checkout", "commit-time": "recent", staged: "dirty", unstaged: "dirty", untracked: "dirty", index: "recent", "HEAD-time": "recent", pane: "live", foreground: "live", session: "live", diverged: "unmerged", locked: "locked" });
 	assert.ok(existsSync(ready));
+});
+
+test("ignored files outside rebuildable directories veto apply, report five examples and count their latest mtime", async t => {
+	const w = world(t), p = w.add("private");
+	for (const name of ["a.private", "b.private", "c.private", "d.private", "e.private", "f.private"]) { const file = join(p, name); writeFileSync(file, "local only"); const stamp = name === "f.private" ? new Date(now - 1000) : old; utimesSync(file, stamp, stamp); }
+	const named = w.add("file-not-directory"); writeFileSync(join(named, "bin"), "local only"); w.age(named); w.age(p);
+	const report = await scanWorktrees(w, true), row = report.skipped.find(r => r.path === p);
+	assert.equal(row?.reason, "ignored files"); assert.equal(row?.ignoredPaths?.length, 5); assert.equal(row?.lastActivity, new Date(now - 1000).toISOString());
+	for (const name of row.ignoredPaths!) assert.ok(formatWorktrees(report).includes(name));
+	assert.equal(report.skipped.find(r => r.path === named)?.reason, "ignored files"); assert.deepEqual(report.removed, []);
+});
+
+test("ignored nested repos survive even below allowlisted directories, for both .git files and directories", async t => {
+	const w = world(t), allowed = w.add("ok"); mkdirSync(join(allowed, "app/node_modules/pkg"), { recursive: true }); writeFileSync(join(allowed, "app/node_modules/pkg/file"), "compiled"); w.age(allowed);
+	for (const kind of ["file", "directory"]) { const p = w.add(kind), nested = join(p, "app/node_modules/pkg/repo"); mkdirSync(nested, { recursive: true }); if (kind === "file") writeFileSync(join(nested, ".git"), "gitdir: elsewhere"); else git(nested, "init", "-q"); w.age(p); }
+	const report = await scanWorktrees(w); assert.deepEqual(report.candidates.map(c => c.branch), ["ok"]);
+	for (const branch of ["file", "directory"]) { const row = report.skipped.find(r => r.branch === branch); assert.equal(row?.reason, "ignored nested repo"); assert.ok(row?.ignoredPaths?.some(p => p.includes("node_modules"))); }
+});
+
+function scheduled(t: TestContext, w: ReturnType<typeof world>, time: () => number) {
+	const log: string[] = [], env = { HOME: w.home }, slot = slotOf(w.stateDir, env);
+	let tick: (() => Promise<void>) | undefined, interval: number | undefined;
+	const handle = startPrunes({ ...w, slot, env, now: time, workspaces: async () => [], log: (event, facts) => { if (event === "worktree-prune") log.push(JSON.stringify(facts)); } }, (fn: () => Promise<void>, ms: number) => { tick = fn; interval = ms; return () => {}; });
+	t.after(handle.stop); return { log, slot, interval, tick: async () => { assert.ok(tick, "a periodic worktree check was armed"); await tick(); }, first: handle.first };
+}
+test("15-minute checks catch a wake after 06:30, once per date and never before 06:30", async t => {
+	const w = world(t); let time = now - 60_000; const s = scheduled(t, w, () => time); await s.first;
+	assert.equal(s.interval, 15 * 60_000); await s.tick(); assert.deepEqual(s.log, []);
+	time = now + 6 * 3_600_000; await s.tick(); await s.tick(); assert.equal(s.log.length, 1); assert.ok(existsSync(join(w.stateDir, "worktrees/2025-01-20.json")));
+	time = now + 86_400_000; await s.tick(); assert.equal(s.log.length, 2);
+});
+test("secondary Herdr skip names the state path in the daily file and its single log line", async t => {
+	const w = world(t), secondary = join(w.stateDir, "servers/0123456789abcdef"); mkdirSync(secondary, { recursive: true });
+	const s = scheduled(t, w, w.now); await s.first; const reason = `skipped: secondary Herdr server state found at ${secondary}`;
+	assert.throws(() => worktreeScope(s.slot), e => e instanceof Error && e.message === reason);
+	await s.tick(); const file = JSON.parse(readFileSync(join(w.stateDir, "worktrees/2025-01-20.json"), "utf8")); assert.deepEqual(file.problems, [reason]); assert.ok(s.log.length === 1 && s.log[0]!.includes(reason));
 });
 
 test("initialized submodules are listed separately; a tracked upstream is gone only when its local ref goes", async (t) => {

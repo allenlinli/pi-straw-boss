@@ -140,3 +140,49 @@ test("carded: an approval this computer sent ignores a carded state; it neither 
 	await mac.router.take({ ...fromBox("d".repeat(32), "carded", "W1", "x"), team: "t1" }, "w15X");
 	assert.deepEqual(ledger().map((e) => [e.n, e.state]), [[entry!.n, "open"]]);
 });
+
+// --- the raiser's escalation ---------------------------------------------------------------------------------------------------------------------------------------
+
+test("escalation: an out wait open, told, or carded and not taken 15 minutes after its last state change gets one code-written line to its raiser, with the device's mains from its status; once, across a restart", async () => {
+	const seen = [main("ticket coordinator", "coordinator"), main("docs", undefined, "working")];
+	const mac = world({ mains: [{ id: "raiser-1", name: "mac main" }], seen });
+	raised(mac);
+	await mac.router.take(fromBox("d".repeat(32), "carded", "W53", "x"), "w15X");
+	const before = mac.posts.length;
+	mac.t += 14 * 60_000;
+	await mac.router.tick();
+	assert.equal(mac.posts.length, before, "not yet");
+	mac.t += 60_000;
+	await mac.router.tick();
+	assert.equal(mac.posts.length, before + 1);
+	const line = mac.posts.at(-1)!;
+	assert.deepEqual([line.to, line.kind], [["raiser-1"], "link_wait_state"]);
+	assert.equal(line.text, "box 1 (n2knna): your wait L1 (merge !13) is still on box 1's boss list (card W53), no main told, 15 min after its last change, and no main there took it. Its mains there: coordinator idle, main working. Reach box 1's people another way, raise it again with an owner, or withdraw it (call_tower waitsOn {device: \"n2knna\", cancel: true}).");
+	assert.doesNotMatch(line.text, /ticket coordinator|docs/, "no name a peer wrote");
+	mac.t += 60 * 60_000;
+	await mac.router.tick();
+	assert.equal(mac.posts.length, before + 1, "once per wait");
+	const again = world({ mains: [{ id: "raiser-1", name: "mac main" }], seen });
+	again.t = mac.t + 60_000;
+	await again.router.tick();
+	assert.equal(again.posts.length, 0, "a restarted server does not say it again");
+	assert.ok(ledger()[0]!.nudged);
+});
+
+test("escalation: a told wait names the told main's state and kind when its status lists it; with no fresh status it says so; a taken wait, or one gone back to taken, gets none", async () => {
+	const mac = world({ mains: [{ id: "raiser-1", name: "mac main" }], seen: [main("Ticket Coordinator", "coordinator", "blocked")] });
+	raised(mac);
+	await mac.router.take(fromBox("d".repeat(32), "told", "ticket coordinator", "told ticket coordinator (the main it named on waydosoft)"), "w15X");
+	raised(mac, "e".repeat(32));
+	await mac.router.take(fromBox("e".repeat(32), "taken", "watch", "taken by watch"), "w15X");
+	mac.t += 15 * 60_000;
+	await mac.router.tick();
+	const lines = mac.posts.filter((p) => /is still/.test(p.text));
+	assert.equal(lines.length, 1, "the taken wait gets none");
+	assert.match(lines[0]!.text, /your wait L1 \(merge !13\) is still told to a main there, 15 min after its last change, and no main there took it\. The main told there is blocked, a coordinator main\./);
+	raised(mac, "f".repeat(32));
+	mac.seen = undefined;
+	mac.t += 15 * 60_000;
+	await mac.router.tick();
+	assert.match(mac.posts.at(-1)!.text, /your wait L3 \(merge !13\) is still open, with no state back from box 1, 15 min after its last change, and no main there took it\. Its mains' state is not known here \(no fresh unit status\)\./);
+});

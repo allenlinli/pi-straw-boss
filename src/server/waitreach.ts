@@ -34,3 +34,20 @@ export function cardedOf(wire: { state: string; owner: string }, text: string): 
 	if (wire.state === "carded") return CARD_ID.test(wire.owner) ? wire.owner : "";
 	return wire.state === "told" && !wire.owner ? OLD_CARD_ACK.exec(text)?.[1] : undefined;
 }
+
+/** How long an out wait may stay open, told, or carded since its last state change before its raiser hears it once (field 2026-12-05: two hours of silence). */
+export const NUDGE_MS = 15 * 60_000;
+const KINDS = new Set(["coordinator", "integrator", "standing", "train"]), STATES = new Set(["idle", "working", "blocked", "done", "unknown"]);
+/** A main as the raiser's line says it: its kind and state in the words this build knows, never a name a peer wrote. */
+const asSaid = (m: MainStatus) => `${KINDS.has(m.kind ?? "") ? m.kind : "main"} ${STATES.has(m.state) ? m.state : "unknown"}`;
+/**
+ * The one line an out wait's raiser gets when it is stuck (`NUDGE_MS`): its state, how long, the device, and from the device's fresh status the told main's state and kind (matched by the name the other end gave, which the line
+ * never shows), else its mains' states. `w`: the out wait as the ledger holds it; `heldBy` is peer text, used here only to find the main and the card's id.
+ */
+export function nudgeText(w: { n: number; kind: string; what: string; label: string; short: string; state: string; heldBy?: string }, minutes: number, mains: MainStatus[] | undefined): string {
+	const label = restrictLabel(w.label), card = /\((W\d{1,6})\)$/.exec(w.heldBy ?? "")?.[1];
+	const said = w.state === "carded" ? `on ${label}'s boss list${card ? ` (card ${card})` : ""}, no main told` : w.state === "told" ? "told to a main there" : `open, with no state back from ${label}`;
+	const fold = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " "), told = w.state === "told" && w.heldBy ? mains?.filter((m) => fold(m.name) === fold(w.heldBy!)) : undefined;
+	const there = !mains ? "Its mains' state is not known here (no fresh unit status)." : told?.length === 1 ? `The main told there is ${STATES.has(told[0]!.state) ? told[0]!.state : "unknown"}${KINDS.has(told[0]!.kind ?? "") ? `, a ${told[0]!.kind} main` : ""}.` : mains.length ? `Its mains there: ${mains.slice(0, 4).map(asSaid).join(", ")}${mains.length > 4 ? ` and ${mains.length - 4} more` : ""}.` : "Its status lists no main this computer may see.";
+	return `${label} (${w.short}): your ${w.kind === "question" ? "question" : "wait"} L${w.n} (${w.what}) is still ${said}, ${minutes} min after its last change, and no main there took it. ${there} Reach ${label}'s people another way, raise it again with an owner, or withdraw it (call_tower waitsOn {device: "${w.short}", cancel: true}).`;
+}

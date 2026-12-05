@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Pane, Session } from "../herdr.ts";
-import { type WaitWire, type WaitWireState, waitOwner, waitWhat } from "../link/kinds.ts";
+import { type MainStatus, type WaitWire, type WaitWireState, waitOwner, waitWhat } from "../link/kinds.ts";
 import type { InboxItem } from "../link/store.ts";
 import { restrictLabel, restrictOwner } from "../link/text.ts";
 import type { Locale } from "../locale.ts";
@@ -16,7 +16,7 @@ import { ensureDir, towerDir, writeDurable } from "./towerstore.ts";
 import { handleOf } from "./unitstop.ts";
 import { noteLedger } from "./ledger.ts";
 import { type Card, CARD, type Delivery, type Raiser } from "./waitcard.ts";
-import { cardedOf } from "./waitreach.ts";
+import { cardedOf, NUDGE_MS, nudgeText } from "./waitreach.ts";
 
 // The wait router (docs/specs/2026-11-21-box-mac-waits.md §2): one ledger per workspace (`tower/<ws>/linkwaits.json`) of the link waits between this computer and its teammates' devices, both ways. A wait is the record; a
 // wake to a main, a card on the boss's list, and an acknowledgement to the sender are views of it. The code routes and no model closes a wait.
@@ -82,6 +82,8 @@ export interface LinkWait {
 	missed?: string[];
 	/** Out: who the other end says holds it (peer text cut to label characters; `board_read` only, never a wake). */
 	heldBy?: string;
+	/** Out: its raiser heard once that it is stuck (`NUDGE_MS` after its last state change, waitreach.ts); kept so a restart does not say it again. */
+	nudged?: true;
 	/** Out, kind approval (D14): the card this computer sent its boss's delegate, kept to raise it as it was when the delegate does not approve it. */
 	approval?: Approval;
 	/** In: the `L<n>` (its number) of the approval that took this wait's card to the boss's delegate; the sweep leaves the wait alone while that is open. */
@@ -124,6 +126,8 @@ export interface WaitsDeps {
 	member?(device: string): { team: string; label: string; short: string } | undefined;
 	/** A code-written notice for the workspace's tower, which its next run takes (runs.ts `notice`). */
 	notify?(ws: string, text: string, key: string): boolean | void;
+	/** The mains a device's fresh `unit-status` lists (none when it sent none lately, or it is stale): what a stuck out wait's raiser is told of them. */
+	unitMains?(team: string, device: string): MainStatus[] | undefined;
 }
 
 const file = (slot: Slot, ws: string) => join(towerDir(slot, ws), "linkwaits.json");
@@ -220,6 +224,8 @@ export function createLinkWaits(d: WaitsDeps) {
 		return w;
 	});
 	const peer = (w: LinkWait) => ({ label: restrictLabel(w.label), short: w.short });
+	/** A sweep's own marks (`gone`, `nudged`): no state change, so the wait's `at` stays when its state last changed. */
+	const mark = (ws: string, n: number, patch: Pick<LinkWait, "gone" | "nudged">) => change(ws, (l) => void Object.assign(l.entries.find((e) => e.n === n) ?? {}, patch));
 
 	/** The live mains of a workspace: each with the board id a teammate sees it under, and whether it is of kind standing (`sb_duty`, as `tower_list` and `board_read` read it). */
 	const mainsOf = async (ws: string): Promise<(Who & { board?: string; standing: boolean })[]> => {
@@ -546,8 +552,13 @@ export function createLinkWaits(d: WaitsDeps) {
 						live ??= new Set((await d.net().catch(() => ({ sessions: [] as Session[] }))).sessions.map((s) => s.id));
 						if (live.size === 0) continue; // a reading that failed says nothing of who is gone
 						const gone = live.has(w.raiser.id) ? 0 : (w.gone ?? 0) + 1;
-						if (gone !== (w.gone ?? 0)) set(ws, w.n, { gone });
+						if (gone !== (w.gone ?? 0)) mark(ws, w.n, { gone });
 						if (gone >= GONE_SWEEPS) await cancelNow(w.raiser.id, w.device, "raiser gone");
+						else if (!gone && !w.nudged && (w.state === "open" || w.state === "told" || w.state === "carded") && now - w.at >= NUDGE_MS) {
+							// Stuck with nobody there on it (field 2026-12-05): the raiser hears it once, in a line the code writes; a post that fails is tried at the next sweep.
+							const told = await d.post(ws, [w.raiser.id], nudgeText(w, Math.floor((now - w.at) / 60_000), d.unitMains?.(w.team, w.device)), "link_wait_state", { wait: `L${w.n}`, peer: peer(w) }).catch(() => false);
+							if (told) (mark(ws, w.n, { nudged: true }), d.log("link-wait-nudged", { ws, n: w.n, state: w.state }));
+						}
 						continue;
 					}
 					if (w.kind === "notice" && now - w.since >= CLOSED_KEEP_MS) {

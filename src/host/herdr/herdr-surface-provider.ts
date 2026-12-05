@@ -46,7 +46,8 @@ import { isHerdrAvailable } from "./herdr-cli.ts";
 import { runScriptInPane, terminalSetupHint } from "./terminal.ts";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { niceLine, readWorkerNice } from "../workernice.ts";
+import { jobExports, readJobThreads } from "../jobenv.ts";
+import { agentOf, niceLine, readWorkerNice } from "../workernice.ts";
 
 export class HerdrSurfaceProvider implements SurfaceProvider {
 	readonly name = "herdr";
@@ -55,6 +56,7 @@ export class HerdrSurfaceProvider implements SurfaceProvider {
 	readonly #resolveScriptShell: ScriptShellResolver | undefined;
 	readonly #platform: NodeJS.Platform | undefined;
 	readonly #workerNice: () => number;
+	readonly #jobThreads: () => number;
 
 	constructor(options: {
 		paneConfig: PaneConfig;
@@ -64,10 +66,12 @@ export class HerdrSurfaceProvider implements SurfaceProvider {
 		platform?: NodeJS.Platform;
 		/** sb: the niceness of a worker's launch (`capacity.workerNice` of sb's config.json, read at each launch); injected by tests. */
 		workerNice?: () => number;
+		jobThreads?: () => number;
 	}) {
 		this.#paneConfig = options.paneConfig;
 		this.#resolveScriptShell = options.resolveScriptShell;
 		this.#platform = options.platform;
+		this.#jobThreads = options.jobThreads ?? (() => readJobThreads(join(getAgentDir(), "straw-boss")));
 		this.#workerNice = options.workerNice ?? (() => readWorkerNice(join(getAgentDir(), "straw-boss")));
 	}
 
@@ -111,8 +115,13 @@ export class HerdrSurfaceProvider implements SurfaceProvider {
 			...options,
 			resolveShell: this.#resolveScriptShell,
 			platform: this.#platform,
-			before: this.workerLine(command),
+			before: this.launchLines(command),
 		});
+	}
+
+	launchLines(command: string): string | undefined {
+		if (!agentOf(command) && !/(?:^|\s)PI_SUBAGENT_NAME='/.test(command)) return undefined;
+		return [this.workerLine(command), jobExports(this.#jobThreads())].filter(Boolean).join("\n") || undefined;
 	}
 
 	/** sb: a worker's launch runs below normal priority (workernice.ts); none for other agents, at 0, on Windows, or when the setting cannot be read. */

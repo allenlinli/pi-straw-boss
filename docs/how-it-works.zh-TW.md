@@ -1434,6 +1434,8 @@ sb server 在啟動時及之後每 24 小時檢查自己的資料目錄。
 
 ## 子代理宿主
 
+每個子代理啟動時都會設定建置和測試的執行緒上限，Windows 也一樣；主代理與塔台不設定。在 14 核心、48 GiB 記憶體的電腦上，每項工作預設用 4 條執行緒。專案可以讀取 `SB_JOB_THREADS`，也可以自行設定工具的環境變數；啟動腳本會保留既有值。將 `capacity.jobThreads` 設為 0，就不會匯出這些變數。
+
 pi-straw-boss 自己當子代理的宿主，跑在 Maestro 引擎上（`@nubl/maestro`，釘在 weihung fork 的一個 commit），用簡單模式：每個子代理一件任務，開在 Herdr 的分割窗格，結果以一則訊息送回來。一般的 `pi install npm:pi-straw-boss` 就會裝好它；派工只需要 Herdr。`worker` 在 macOS 與 Linux 上以 nice 10 啟動（啟動腳本在 pi 開始前先 renice 自己，所以工作者跑的東西都繼承它）：資源吃緊時，sb server、broker、塔台和你正在打字的 session 會先被服務。`config.json` 的 `capacity.workerNice` 設定它（0 到 19；0 表示關閉）；Windows、其他代理，以及 renice 失敗時，維持一般優先權。
 
 - **工具。** `subagent`（`name`、`task`、`agent`、`model`：精確 id、備援清單或 `task:<category>`、`thinking`、`cwd`、`item`、`solutionSpace`、`systemPrompt`、`skills`、`tools`、`fork`、`interactive`）、`subagent_cancel`、`subagent_resume`、`subagents_list` 與 `/subagent`；子代理有 `caller_ping`，不會自己結束的子代理還有 `subagent_done`。名稱和參數都沿用 pi-herdr-agents，所以 prompt 和 skill 不必改。不註冊的有：常駐專員（`subagent_send`、`subagent_stop`）、`subagent_interrupt`、受管 worktree（`worktree_list`、`worktree_remove`、`/worktree`）、任務模型寫入器（`subagents_write_task_models`、`/subagents-init`）、Herdr Core 與 Herdr 側欄外掛。帶了 `persistent`、`notify`、`worktree` 或 `accept` 的呼叫，或指名一個定義成常駐的角色，會被拒絕，並說明改用什麼做法。

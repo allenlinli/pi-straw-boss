@@ -1,6 +1,6 @@
 # Work priority and full load (2026-12-03)
 
-Status: designed on `docs/priority-load` from `origin/main` 7dc48898 (0.135.0). P0 is built (branch `perf/server-p0`, for 0.136.0; [what was built](#p0-the-sb-servers-performance-no-scheduling-change) notes where it differs from §9); P1 to P5 are not implemented. The boss chose A for every row of [Decisions](#decisions) on 2026-12-03, and added notes on flow resilience, principled urgent marks, a local load monitor and the sb server's own performance; this revision folds them in. No decision is open.
+Status: designed on `docs/priority-load` from `origin/main` 7dc48898 (0.135.0). P0 is built (branch `perf/server-p0`, for 0.136.0; [what was built](#p0-the-sb-servers-performance-no-scheduling-change) notes where it differs from §9); P1 to P5 are not implemented. The boss chose A for every row of [Decisions](#decisions) on 2026-12-03, and added notes on flow resilience, principled urgent marks, a local load monitor and the sb server's own performance; this revision folds them in. No decision is open. Amended on 2026-12-05 by [2026-12-05-load-gate.md](2026-12-05-load-gate.md): P4 comes before the P1 week, memory pressure joins the red signal, and heavy commands get machine-wide slots.
 
 ## Boss words (binding)
 

@@ -247,7 +247,7 @@ test("not stale: the capacity watch of an unattended device logs why a main with
 	now += 60_000;
 	await watch.tick();
 	assert.deepEqual(why().at(-1), ["ticket coordinator", "working", 2]);
-	assert.deepEqual(told, [], "still not stale");
+	assert.equal(told.length, 0, "still not stale");
 	delete box.paneStatus;
 	now += 60_000;
 	await watch.tick();

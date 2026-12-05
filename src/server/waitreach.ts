@@ -5,10 +5,10 @@ import { restrictLabel, restrictOwner } from "../link/text.ts";
 // unattended box looks, and the Mac read the ack as "told to a main there" for two hours). Read from what the device last said in its `unit-status` (`mains`, with each main's kind), never from a peer's text.
 
 /** What the raiser's side knows of a device's mains: its last `unit-status` as the holder keeps it (holdview.ts `unitsSeen`), and whether its build sends each main's kind (`unit-status.kind` in its caps). */
-export interface UnitsSeen { mains?: MainStatus[]; stale?: true }
+export interface UnitsSeen { mains?: readonly MainStatus[]; stale?: true }
 const named = (m: MainStatus) => `${restrictOwner(m.name)} (${m.kind ? `${m.kind}, ` : ""}${restrictOwner(m.state) || "unknown"})`;
 /** The mains a line names: four by name, kind and state, then how many more. */
-export const mainsLine = (mains: MainStatus[]) => mains.slice(0, 4).map(named).join(", ") + (mains.length > 4 ? ` and ${mains.length - 4} more` : "");
+export const mainsLine = (mains: readonly MainStatus[]) => mains.slice(0, 4).map(named).join(", ") + (mains.length > 4 ? ` and ${mains.length - 4} more` : "");
 
 /**
  * A wait that names no owner reaches the device's standing main, else its boss list. Refused when the device's fresh status lists its mains with their kinds and none is `standing`: the refusal names those mains and says to set

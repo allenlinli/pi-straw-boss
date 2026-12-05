@@ -25,13 +25,14 @@ async function world({ tui }: { tui: boolean }) {
 	const faux = createFauxCore({ models: [{ id: "faux-1" }] });
 	const runtime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false });
 	runtime.registerProvider("faux", { api: faux.api as never, baseUrl: "http://faux.invalid", apiKey: "x", streamSimple: faux.streamSimple as never, models: [{ id: "faux-1", name: "faux", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100_000, maxTokens: 4000 }] });
+	const quiets: (() => void)[] = [];
 	let api!: ExtensionAPI, raw!: ExtensionAPI, hold = false, gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
 	const loader = new DefaultResourceLoader({
 		cwd: project, agentDir, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
 		extensionFactories: [(pi) => {
 			// sb's host surface, as engine.ts builds it (a /reload builds it again).
 			raw = pi;
-			api = simpleApi(pi, { persistentRole: () => false, delivery: resultDelivery(pi) });
+			api = simpleApi(pi, { persistentRole: () => false, delivery: resultDelivery(pi, { later: (fn) => void quiets.push(fn) }) });
 			// robot_hand as pi-robot-hand 0.9.0 has it: the call waits for the user's pick; a pi command put in the prompt ends the batch (terminate) and holds
 			// the session for it, aborting at the turn's end so pi is idle when the user presses Enter.
 			pi.registerTool({ name: "robot_hand", label: "robot_hand", description: "hand the user a command", parameters: Type.Object({}), execute: async () => {
@@ -46,7 +47,7 @@ async function world({ tui }: { tui: boolean }) {
 	await loader.reload();
 	const { session } = await createAgentSession({ cwd: project, agentDir, modelRuntime: runtime, model: runtime.getModel("faux", "faux-1")!, resourceLoader: loader, sessionManager: SessionManager.inMemory(), settingsManager: SettingsManager.inMemory({}) } as never);
 	const escape = () => { session.clearQueue(); return session.abort(); };
-	await session.bindExtensions((tui ? { abortHandler: () => void escape() } : {}) as never);
+	await session.bindExtensions((tui ? { abortHandler: () => void escape(), mode: "tui" } : {}) as never);
 	const { createDelivery } = await import("@nubl/maestro/pi/subagents/delivery");
 	/** The child's end as Maestro delivers it to the parent: through the API it holds (sb's surface), with a turn, as a steer while the parent runs. */
 	const deliver = (id: string) => createDelivery({ runtime: { runningSubagents: new Map(), liveApi: api } as never, updateWidget() {}, startPersistentStopTimeout() {} }).deliverPiCompletion(
@@ -64,6 +65,8 @@ async function world({ tui }: { tui: boolean }) {
 	const said = () => session.messages.flatMap((m) => (m.role === "assistant" ? m.content.flatMap((c) => (c.type === "text" && c.text ? [c.text] : [])) : []));
 	return {
 		session, faux, deliver, steer, results, answers, said, escape,
+		/** `QUIET_MS` passes: what the host put off after an aborted settle runs. */
+		quiet: () => { for (const fn of quiets.splice(0)) fn(); },
 		toolStarted: () => started.promise,
 		/** The user's pick ends the robot_hand call; `hold`: it was a pi command put in the prompt. */
 		pick: (held: boolean) => { hold = held; gate.resolve(); },
@@ -76,27 +79,31 @@ async function world({ tui }: { tui: boolean }) {
 	};
 }
 
-test("a result that arrives while robot_hand waits survives its abort: the next run that settles hands it over once, and the parent answers it (12/05 loadgate-review)", async (t) => {
+test("a result that arrives while robot_hand waits survives its abort: it goes into the transcript with no turn, and the parent reads it at its next turn, once (12/05 loadgate-review)", async (t) => {
 	const w = await world({ tui: true });
 	t.after(w.close);
-	w.faux.setResponses([call("robot_hand"), fauxAssistantMessage("noted ML4"), fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
+	w.faux.setResponses([call("robot_hand"), fauxAssistantMessage("noted ML4 and the review"), fauxAssistantMessage("EXTRA")]);
 	const run = w.session.prompt("load is down: offer /boss unpark all");
 	await w.toolStarted();
 	await w.deliver("run-1");
 	w.pick(true);
 	await run;
-	assert.equal(w.results("run-1"), 0, "pi's TUI emptied its queue with robot_hand's abort, as on 12/05; an aborted run does not wake the parent");
+	assert.equal(w.results("run-1"), 0, "pi's TUI emptied its queue with robot_hand's abort, as on 12/05");
+	w.quiet();
+	assert.equal(w.results("run-1"), 1, "the result is in the transcript");
+	assert.ok(w.session.isIdle, "and started no turn: robot_hand's hold stands");
+	assert.equal(keptEnds().size, 0);
 	await w.session.prompt("ML4: load is 26, browser stage resumed");
-	assert.equal(w.results("run-1"), 1, "the result reaches the parent, once");
-	assert.deepEqual(w.answers("run-1"), ["acting on the review"], "and starts the turn that answers it");
+	assert.equal(w.results("run-1"), 1, "once");
+	assert.deepEqual(w.answers("run-1"), ["noted ML4 and the review"], "the next turn has it");
 	assert.ok(!w.said().includes("EXTRA"), "no second wake");
 });
 
-test("Escape while the parent streams empties pi's queue too: the result comes once after the next run", async (t) => {
+test("Escape while the parent streams empties pi's queue too: the result goes into the transcript with no turn, once", async (t) => {
 	const w = await world({ tui: true });
 	t.after(w.close);
 	const b = w.blocking();
-	w.faux.setResponses([b.step, fauxAssistantMessage("ok"), fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
+	w.faux.setResponses([b.step, fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
 	const run = w.session.prompt("work");
 	await b.streaming;
 	await w.deliver("run-2");
@@ -105,6 +112,9 @@ test("Escape while the parent streams empties pi's queue too: the result comes o
 	await stopped;
 	await run;
 	assert.equal(w.results("run-2"), 0);
+	w.quiet();
+	assert.equal(w.results("run-2"), 1);
+	assert.ok(w.session.isIdle, "the boss's Escape stands");
 	await w.session.prompt("go on");
 	assert.equal(w.results("run-2"), 1);
 	assert.deepEqual(w.answers("run-2"), ["acting on the review"]);
@@ -124,6 +134,8 @@ test("an abort that leaves pi's queue alone (RPC, a compaction): the next run ta
 	await stopped;
 	await run;
 	assert.equal(w.results("run-3"), 0, "still in pi's queue");
+	w.quiet();
+	assert.equal(w.results("run-3"), 0, "outside the TUI an abort puts nothing into the transcript");
 	await w.session.prompt("go on");
 	assert.equal(w.results("run-3"), 1, "delivered once, from pi's queue");
 	assert.deepEqual(w.answers("run-3"), ["acting on the review"]);
@@ -145,15 +157,20 @@ test("a result pi takes from its queue at the next step goes once, with no secon
 	assert.equal(keptEnds().size, 0, "nothing kept once pi delivered it");
 });
 
-test("a /reload between the drop and the next run (robot_hand's hold is for such a command) keeps the result owed", async (t) => {
-	const w = await world({ tui: true });
+test("an RPC client's clear_queue and abort, then a /reload: the result stays owed and goes when the next run settles without an abort", async (t) => {
+	const w = await world({ tui: false });
 	t.after(w.close);
-	w.faux.setResponses([call("robot_hand"), fauxAssistantMessage("reloaded"), fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
-	const run = w.session.prompt("offer /reload");
-	await w.toolStarted();
+	const b = w.blocking();
+	w.faux.setResponses([b.step, fauxAssistantMessage("reloaded"), fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
+	const run = w.session.prompt("work");
+	await b.streaming;
 	await w.deliver("run-5");
-	w.pick(true);
+	const stopped = w.escape();
+	b.release();
+	await stopped;
 	await run;
+	w.quiet();
+	assert.equal(w.results("run-5"), 0);
 	await w.session.reload();
 	await w.session.prompt("reloaded?");
 	assert.equal(w.results("run-5"), 1);
@@ -213,7 +230,7 @@ const orphan = (id: string) => ({ customType: "straw-boss-orphan-result", conten
 /** A steer kept in session `a` (sent while it ran a turn), then the start of session `b` for `reason`. */
 async function keptThen(reason: string, b: string, parent?: string) {
 	keptEnds().clear();
-	const f = fakePi(), d = resultDelivery(f.pi), a = f.ctxOf("a");
+	const f = fakePi(), d = resultDelivery(f.pi, { later: () => {} }), a = f.ctxOf("a");
 	await f.emit("session_start", { type: "session_start", reason: "startup" }, a);
 	await f.emit("agent_start", { type: "agent_start" }, a);
 	d.send(orphan("o1"), { triggerTurn: true, deliverAs: "steer" });
@@ -239,4 +256,43 @@ test("a kept steer goes to its own session after a /reload and to a boss_rotate 
 	assert.deepEqual(await keptThen("fork", "d", "/s/a.jsonl"), [], "a fork is not the session's successor");
 	assert.deepEqual(await keptThen("new", "e"), [], "a plain /new names no parent");
 	assert.equal(keptEnds().size, 0);
+});
+
+// (c) R-F001: in pi's TUI, the one abort that leaves the queue is a compaction's: its kept message stays for the queue's own delivery.
+test("a compaction's abort in the TUI leaves pi's queue: nothing goes into the transcript then, and the next run delivers the result once", async (t) => {
+	const w = await world({ tui: true });
+	t.after(w.close);
+	const b = w.blocking();
+	w.faux.setResponses([b.step, fauxAssistantMessage("acting on the review"), fauxAssistantMessage("EXTRA")]);
+	const run = w.session.prompt("work");
+	await b.streaming;
+	await w.deliver("run-6");
+	const compacted = w.session.compact().catch(() => undefined); // /compact while the turn streams: pi aborts it without emptying the queue
+	b.release();
+	await compacted;
+	await run;
+	w.quiet();
+	assert.equal(w.results("run-6"), 0, "still in pi's queue");
+	await w.session.prompt("go on");
+	assert.equal(w.results("run-6"), 1, "once, from the queue");
+	assert.deepEqual(w.answers("run-6"), ["acting on the review"]);
+	assert.ok(!w.said().includes("EXTRA"));
+});
+
+test("after an aborted settle in the TUI, a session teardown or a new run keeps the message for later, and a settle outside the TUI puts nothing off", async (t) => {
+	t.after(() => keptEnds().clear());
+	for (const [move, mode] of [["session_shutdown", "tui"], ["agent_start", "tui"], ["session_before_compact", "tui"], [undefined, "rpc"]] as const) {
+		keptEnds().clear();
+		const later: (() => void)[] = [];
+		const f = fakePi(), d = resultDelivery(f.pi, { later: (fn) => void later.push(fn) }), a = { ...f.ctxOf("a"), mode };
+		await f.emit("session_start", { type: "session_start", reason: "startup" }, a);
+		d.send(orphan("o1"), { triggerTurn: true, deliverAs: "steer" });
+		f.sent.length = 0;
+		f.setIdle(true);
+		await f.emit("agent_settled", { type: "agent_settled", aborted: true }, a);
+		if (move) await f.emit(move, { type: move }, a);
+		for (const fn of later.splice(0)) fn();
+		assert.equal(f.sent.length, 0, `${move ?? mode}: nothing sent`);
+		assert.equal(keptEnds().size, 1, `${move ?? mode}: still kept`);
+	}
 });

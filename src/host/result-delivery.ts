@@ -8,9 +8,15 @@ import { runEndOf } from "./run-end.ts";
 // sb's own steers ride the same queue and are marked sent as they go (`steerKept`): those whose loss leaves a coordinator without a result or a required action.
 //
 // The host keeps each end it handed to a busy pi until pi delivers it (its `message_end`). pi settles a run it was not asked to abort only once both queues are
-// drained, so an end still kept then was dropped: it goes again as Maestro sent it, and pi, idle, starts the turn that answers it. An aborted run proves
-// nothing: an abort outside the TUI's handler (pi's RPC mode, a compaction, a session teardown) leaves the queue for the next run, so its ends wait for the
-// next run that settles. Nothing is sent twice, and an abort is not undone by a wake.
+// drained, so an end still kept then was dropped: it goes again as Maestro sent it, and pi, idle, starts the turn that answers it.
+//
+// An aborted run starts no turn: the boss's Escape and robot_hand's hold stand (review R-F001). Whether the queue went with the abort, pi does not tell an
+// extension. In pi's TUI every abort it starts empties the queue (Escape, an extension's `ctx.abort()`, a tree move); the aborts that leave it are a compaction's
+// (`/compact`, `ctx.compact()`) and a session teardown's, which kills the queue with its session. So in the TUI, `QUIET_MS` after an aborted settle, a kept message
+// of this session goes into the transcript without a turn (pi stores it at once, idle), unless pi is busy then or a run, a compaction or a teardown began since:
+// those leave it kept, for the queue's own delivery or the next clean settle. Elsewhere (pi's RPC mode) an abort leaves the queue for the next run, and a
+// message dropped by an abort goes again when the next run settles without one. A compaction that starts later than `QUIET_MS` after the settle (only when an
+// extension's `agent_settled` handler holds pi that long) would see its message twice; nothing else sends one twice.
 //
 // A kept message belongs to the session pi had when it was sent (review R-F002). The store outlives a session switch in the same process, so at each session start
 // it goes on only into that session (a `/reload`) or its rotation successor, the session boss_rotate starts with pi's `newSession` naming the old file as its parent;
@@ -57,6 +63,11 @@ export interface ResultDelivery {
 	send(message: Message, options?: Options): void;
 }
 
+/** How long after an aborted settle the TUI's kept messages go into the transcript: pi starts a compaction's work only once every settle handler has run. */
+export const QUIET_MS = 3000;
+/** The events after which an aborted settle's kept messages stay kept: a run, a compaction (its queue intact), a session start or teardown. */
+const MOVES = ["agent_start", "session_start", "session_shutdown", "session_before_compact", "session_compact", "session_compact_failed"] as const;
+
 /** The delivery each API registered with, for `steerKept`. */
 const installed = new WeakMap<object, ResultDelivery>();
 /** Sends one of sb's own steers through the delivery of its API, which keeps it until pi delivers it; an API with none (a test of one module) sends it plainly. */
@@ -66,8 +77,15 @@ export function steerKept(pi: Pick<ExtensionAPI, "sendMessage">, message: Messag
 	else pi.sendMessage(message, options);
 }
 
-export function resultDelivery(pi: ExtensionAPI): ResultDelivery {
-	let ctx: ExtensionContext | undefined;
+export interface DeliveryDeps {
+	/** Runs `fn` once `QUIET_MS` passed; a test runs it itself. */
+	later?(fn: () => void): void;
+}
+
+export function resultDelivery(pi: ExtensionAPI, deps: DeliveryDeps = {}): ResultDelivery {
+	const later = deps.later ?? ((fn: () => void) => void setTimeout(fn, QUIET_MS).unref());
+	let ctx: ExtensionContext | undefined, moves = 0;
+	for (const name of MOVES) pi.on(name as "agent_start", () => void moves++);
 	pi.on("session_start", (event, c) => {
 		ctx = c;
 		const here = sessionOf(c);
@@ -85,8 +103,29 @@ export function resultDelivery(pi: ExtensionAPI): ResultDelivery {
 		const m = event.message as { role?: string; customType?: string; content?: unknown; details?: unknown };
 		if (m.role === "custom" && keptEnds().size) keptEnds().delete(keyOf(m));
 	});
+	/** The TUI's aborted settle, `QUIET_MS` on: this session's kept messages go into the transcript, with no turn, if nothing moved and pi is idle. */
+	const quiet = (at: number, c: ExtensionContext) => {
+		let id: string | undefined;
+		try {
+			if (at !== moves || !c.isIdle()) return;
+			id = sessionOf(c)?.id;
+		} catch {
+			return; // a context retired with its session: the next session start decides
+		}
+		if (!id) return;
+		const kept = keptEnds();
+		for (const [key, entry] of [...kept]) {
+			if (!mine(entry, id)) continue;
+			pi.sendMessage(entry.message, { triggerTurn: false }); // pi, idle, stores it at once and reports it to no extension
+			kept.delete(key);
+		}
+	};
 	pi.on("agent_settled", (event, c) => {
-		if (event.aborted) return;
+		if (event.aborted) {
+			const at = ++moves;
+			if (c.mode === "tui" && keptEnds().size) later(() => quiet(at, c));
+			return;
+		}
 		const kept = keptEnds(), id = sessionOf(c)?.id;
 		// pi defers a send with a turn made while it settles, and starts that turn once every handler has run. One that throws stays kept for the next settle.
 		for (const [key, entry] of [...kept]) {

@@ -16,6 +16,7 @@ import { ensureDir, towerDir, writeDurable } from "./towerstore.ts";
 import { handleOf } from "./unitstop.ts";
 import { noteLedger } from "./ledger.ts";
 import { type Card, CARD, type Delivery, type Raiser } from "./waitcard.ts";
+import { cardedOf } from "./waitreach.ts";
 
 // The wait router (docs/specs/2026-11-21-box-mac-waits.md §2): one ledger per workspace (`tower/<ws>/linkwaits.json`) of the link waits between this computer and its teammates' devices, both ways. A wait is the record; a
 // wake to a main, a card on the boss's list, and an acknowledgement to the sender are views of it. The code routes and no model closes a wait.
@@ -32,14 +33,15 @@ import { type Card, CARD, type Delivery, type Raiser } from "./waitcard.ts";
 export const WAIT_KEEP_MS = 7 * 86_400_000, CLOSED_KEEP_MS = 24 * 3600_000, CARDS_PER_DEVICE = 3, TEXT_SHOWN = 2048, GONE_SWEEPS = 2;
 /** The bounds a device holds in a workspace's ledger: open waits on this computer (one more stays in the inbox until one closes) and closed entries kept (the oldest go first). The text is kept as `board_read` shows it. */
 export const OPEN_PER_DEVICE = 25, CLOSED_PER_DEVICE = 25;
-export type WaitState = "open" | "sent-plain" | "told" | "taken" | "done" | "declined" | "cancelled" | "expired" | "escalated";
+/** `carded`, out only: the other end put it on its boss's list and told no main (waitreach.ts `cardedOf`). */
+export type WaitState = "open" | "sent-plain" | "told" | "carded" | "taken" | "done" | "declined" | "cancelled" | "expired" | "escalated";
 /** `notice` (D12): information for the standing mains, with nothing to answer; it never becomes a card and lapses after a day. `question` (D13): a teammate's question for the standing mains, answered as a wait is. */
 export type WaitKind = "wait" | "incident" | "reply" | "notice" | "question" | "approval";
 const CLOSED = new Set<WaitState>(["done", "declined", "cancelled", "expired", "escalated"]);
 /** The in waits whose card the boss's delegate may decide instead (D14): not a reply or a notice, which ask the boss nothing, and not an approval, which is another device's card already. */
 const DELEGABLE = new Set<WaitKind>(["wait", "incident", "question"]);
-/** How far an open out wait is: a state the other end sends again, or one behind, changes nothing. */
-const RANK: Partial<Record<WaitState, number>> = { open: 0, "sent-plain": 0, told: 1, taken: 2 };
+/** How far an open out wait is: a state the other end sends again, or one behind, changes nothing; told and carded are one step, so a card told to a main later (or a told main gone to a card) is heard. */
+const RANK: Partial<Record<WaitState, number>> = { open: 0, "sent-plain": 0, told: 1, carded: 1, taken: 2 };
 export const isOpen = (w: LinkWait) => !CLOSED.has(w.state);
 export interface Who { id: string; name: string }
 export interface LinkWait {
@@ -314,7 +316,9 @@ export function createLinkWaits(d: WaitsDeps) {
 		if (!card) return;
 		const folded = readWaits(d.slot, ws).entries.some((e) => e.card === card && e.n !== w.n);
 		set(ws, w.n, { card, ...(folded ? { folded: true as const } : {}) });
-		await ack(ws, w, "told", `on the boss's list of ${d.selfLabel()} (${card})`);
+		// No main is told (field 2026-12-05): `carded` with the card's id to a build that takes it; to an older one `told`, in the same words.
+		const carded = d.caps(w.team, w.device).includes("tower.carded");
+		await ack(ws, w, carded ? "carded" : "told", `on the boss's list of ${d.selfLabel()} (${card})`, carded ? card : "");
 	};
 	/** The wake to a told main: code-written, with no word of the teammate's (D1). `on`: the out wait a note is about, and whether its raiser is the one told. */
 	const wake = (w: LinkWait, one: boolean, on?: { out: LinkWait; raiser: boolean }) => {
@@ -627,14 +631,17 @@ export function createLinkWaits(d: WaitsDeps) {
 			if (w.kind === "approval") {
 				// D14: the delegate device's main has it, or answered; the words of an answer are the message's text.
 				if (wire.state === "told" || wire.state === "taken") return void ((RANK[wire.state] ?? 0) > (RANK[w.state] ?? 0) && set(at, w.n, { state: wire.state, ...(wire.owner ? { heldBy: restrictOwner(wire.owner) } : {}) })), true;
+				if (wire.state === "carded") return true; // a delegate's router never cards an approval: nothing to settle
 				if (wire.state !== "open") await settle(at, w, wire.state as WaitWireState, item.text, wire.owner);
 				return true;
 			}
 			// Out: the other end's state, told to the raiser in a line the code writes, with no word of the peer's (D1, BMWR-F005): who holds it there is kept for board_read. A state that repeats or goes back is dropped.
-			const state = wire.state as WaitState;
-			if (!CLOSED.has(state) && (RANK[state] ?? 0) <= (RANK[w.state] ?? 0)) return true;
-			set(at, w.n, { state, ...(wire.owner ? { heldBy: restrictOwner(wire.owner) } : {}) });
-			if (w.raiser) await d.post(at, [w.raiser.id], `${restrictLabel(w.label)} (${w.short}): your ${w.kind === "question" ? "question" : "wait"} L${w.n} (${w.what}) is ${state === "told" ? "told to a main there" : state === "expired" ? "expired there" : state}.${CLOSED.has(state) ? " It is closed." : ""}`, "link_wait_state", { wait: `L${w.n}`, peer: peer(w) }).catch(() => false);
+			// A card with no main told (`carded`, or an older box's `told` in its card words) is said as such, never "told to a main" (field 2026-12-05); its id is display only.
+			const card = cardedOf(wire, item.text), state: WaitState = card !== undefined ? "carded" : (wire.state as WaitState), label = restrictLabel(w.label);
+			if (!CLOSED.has(state) && ((RANK[state] ?? 0) < (RANK[w.state] ?? 0) || state === w.state)) return true;
+			set(at, w.n, { state, heldBy: card !== undefined ? `boss list${card ? ` (${card})` : ""}` : wire.owner ? restrictOwner(wire.owner) : w.state === "carded" ? undefined : w.heldBy });
+			const said = state === "told" ? "told to a main there" : state === "carded" ? `on ${label}'s boss list${card ? ` (card ${card})` : ""}, no main told` : state === "expired" ? "expired there" : state;
+			if (w.raiser) await d.post(at, [w.raiser.id], `${label} (${w.short}): your ${w.kind === "question" ? "question" : "wait"} L${w.n} (${w.what}) is ${said}.${CLOSED.has(state) ? " It is closed." : ""}`, "link_wait_state", { wait: `L${w.n}`, peer: peer(w) }).catch(() => false);
 			return true;
 		}),
 		/** C2: the reply to an ask whose main is gone or no longer a main goes to another main of the workspace or the boss's list, never to an ally run. `held` as for `take`. */

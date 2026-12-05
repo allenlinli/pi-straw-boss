@@ -21,3 +21,16 @@ export function standingReach(label: string, seen: UnitsSeen | undefined, caps: 
 	if (mains.some((m) => m.kind === "standing")) return undefined;
 	return { refuse: `${at} lists no live standing main, so a wait that names no owner would go onto its boss list, where no main is told. Set waitsOn.owner to the main there that should take it: ${mainsLine(mains)}.` };
 }
+
+/** A card's id as a peer names it (`W<n>`): anything else is no card id and is dropped. */
+const CARD_ID = /^W\d{1,6}$/;
+/** An older box's ack of a card (linkwaits.ts `toList` before `carded`): `told` with no owner, in exactly these words. Read for the raiser's line only; it decides nobody's right to act on the wait. */
+const OLD_CARD_ACK = /^on the boss's list of .{1,120} \((W\d{1,6})\)$/u;
+/**
+ * Whether the other end's state says the wait is on its boss's list with no main told, and the card's id when it gave a well-formed one (`""` otherwise): the `carded` state of a build that lists `tower.carded`, or the `told`
+ * an older build sent for a card. Undefined for any other state.
+ */
+export function cardedOf(wire: { state: string; owner: string }, text: string): string | undefined {
+	if (wire.state === "carded") return CARD_ID.test(wire.owner) ? wire.owner : "";
+	return wire.state === "told" && !wire.owner ? OLD_CARD_ACK.exec(text)?.[1] : undefined;
+}

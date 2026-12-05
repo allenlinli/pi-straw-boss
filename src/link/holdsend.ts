@@ -59,7 +59,8 @@ export class HolderSend {
 		const withAsk = req.awaitsReply !== undefined && peer.includes("tower.awaitsReply"), withWait = req.wait !== undefined && peer.includes("tower.wait") && (req.wait.kind === undefined || peer.includes(approval ? "tower.approval" : "tower.standing")) && (!approval || peer.includes("tower.approval"));
 		if (approval && !withWait) return { ok: false, error: "That device's build takes no approvals (tower.approval), so nothing was sent" };
 		// A note's wait (`re`, 0.93.0) goes only to a build that lists tower.note; to any other the notice goes without it, to its standing main.
-		const wire = req.wait?.re !== undefined && !peer.includes("tower.note") ? (({ re: _re, ...rest }) => rest)(req.wait) : req.wait;
+		// `carded` goes only to a build that lists tower.carded; any other reads it as `told`, as before (an older decoder refuses a state it does not know).
+		const noted = req.wait?.re !== undefined && !peer.includes("tower.note") ? (({ re: _re, ...rest }) => rest)(req.wait) : req.wait, wire = noted?.state === "carded" && !peer.includes("tower.carded") ? { ...noted, state: "told" as const, owner: "" } : noted;
 		if (req.wait !== undefined && !withWait && req.wait.state !== "open") return { ok: false, error: "That device's build takes no link waits, so the state of one is not sent" };
 		// An open wait to a build that takes none goes as text whose first line says so: its ally run is told to escalate such a message (docs/specs/2026-11-21-box-mac-waits.md §3).
 		const text = req.wait !== undefined && !withWait && req.wait.kind === undefined ? `[waits on you: ${req.wait.what}]\n${req.text}` : req.text;

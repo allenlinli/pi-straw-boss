@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import type { MainStatus } from "../src/link/kinds.ts";
+import { decodePlaintext, encodePlaintext, type MainStatus, type WaitWire } from "../src/link/kinds.ts";
+import type { InboxItem } from "../src/link/store.ts";
 import { callTowerTool } from "../src/link/waitcall.ts";
+import { createLinkWaits, readWaits, type WaitsDeps } from "../src/server/linkwaits.ts";
 import { startLinkWaits } from "../src/server/linkwaitsops.ts";
+import { loadMemory } from "../src/server/towermemory.ts";
+import { towerDir } from "../src/server/towerstore.ts";
 import { slotOf, type Slot } from "../src/server/record.ts";
 import { standingReach } from "../src/server/waitreach.ts";
 
@@ -62,4 +66,77 @@ test("raise: call_tower waitsOn sends owner \"\" when it names none, and the ser
 	const done = await body!({ message: "m", why: "blocked", waitsOn: { device: "box 1", what: "merge" } });
 	assert.equal(ops[0]!.owner, "");
 	assert.match(done.text, /you hear each step\. sb cannot tell whether box 1 has a live standing main\.$/);
+});
+
+// --- the router ----------------------------------------------------------------------------------------------------------------------------------------------------
+
+const MAC = "ibzkd5ijmtravej475kmrykvye", ASK = "c".repeat(32);
+interface World { t: number; logs: { event: string; facts: Record<string, unknown> }[]; posts: { to: string[]; text: string; kind: string }[]; sends: Parameters<WaitsDeps["send"]>[1][]; mains: { id: string; name: string; standing?: boolean }[]; caps: string[]; seen?: MainStatus[]; router: ReturnType<typeof createLinkWaits> }
+function world(o: { mains?: World["mains"]; self?: string; caps?: string[]; seen?: MainStatus[] } = {}): World {
+	const w = { t: Date.parse("2026-12-05T14:12:00Z"), logs: [], posts: [], sends: [], mains: o.mains ?? [], caps: o.caps ?? ["tower.wait", "tower-reply", "tower.awaitsReply"], ...(o.seen ? { seen: o.seen } : {}) } as unknown as World;
+	w.router = createLinkWaits({
+		slot, now: () => w.t, log: (event, facts) => void w.logs.push({ event, facts }), locale: () => "en",
+		net: async () => ({ sessions: w.mains.map((m, i) => ({ id: m.id, name: m.name, herdrLocation: { paneId: `p${i}` } })) as never, ps: w.mains.map((m, i) => ({ pane_id: `p${i}`, workspace_id: "w15X", tokens: { sb_role: "main", ...(m.standing ? { sb_duty: "standing" } : {}) } })) as never }),
+		post: async (_ws, to, text, kind) => (w.posts.push({ to, text, kind }), true),
+		send: async (_ws, req) => (w.sends.push(req), { ok: true }),
+		caps: () => w.caps, deviceId: () => o.self ?? MAC, selfLabel: () => "mac", workspaces: () => ["w15X"],
+		unitMains: () => w.seen,
+	});
+	return w;
+}
+let n = 0;
+const item = (wait: Partial<WaitWire>, over: Partial<InboxItem> = {}): InboxItem => ({
+	v: 1, id: (++n).toString(16).padStart(32, "0"), team: "t1", from: BOX, fromLabel: "waydosoft", fromShort: "n2knna", seq: n, sentAt: 1, received: 1, fromWorkspace: "box", toWorkspace: "", replyExpected: true, text: "merge it", awaitsReply: ASK,
+	wait: { id: n.toString(16).padStart(32, "a"), state: "open", owner: "", what: "merge !13", handle: "0123456789abcdef", ...wait }, ...over,
+});
+const ledger = () => readWaits(slot, "w15X").entries;
+const cards = () => loadMemory(slot, "w15X").memory.entries.filter((e) => e.kind === "wait" && e.card?.from?.id === `link:${BOX}`);
+/** The Mac's side: an out wait to box 1 that its raiser waits on. */
+const raised = (w: World, id = "d".repeat(32), owner = "") => w.router.sent("w15X", { wait: id, ask: ASK, device: BOX, team: "t1", label: "box 1", short: "n2knna", raiser: { id: "raiser-1", name: "mac main" }, owner, what: "merge !13", event: id, plain: false });
+const fromBox = (id: string, state: string, owner: string, text: string) => item({ id, state: state as WaitWire["state"], owner }, { text, fromLabel: "box 1" });
+
+test("carded: a card with no main told is acked as carded with its card id to a build that lists tower.carded, and as told with the same words to one that does not", async () => {
+	const w = world({ caps: ["tower.wait", "tower.carded"] });
+	await w.router.take(item({ owner: "" }), "w15X");
+	assert.equal(cards().length, 1);
+	assert.deepEqual([w.sends.at(-1)!.wait?.state, w.sends.at(-1)!.wait?.owner, w.sends.at(-1)!.text], ["carded", "W1", "on the boss's list of mac (W1)"]);
+	w.caps = ["tower.wait"];
+	await w.router.take(item({ owner: "" }), "w15X");
+	assert.deepEqual([w.sends.at(-1)!.wait?.state, w.sends.at(-1)!.wait?.owner, w.sends.at(-1)!.text], ["told", "", "on the boss's list of mac (W2)"]);
+	const wire = { id: "a".repeat(32), state: "carded" as const, owner: "W53", what: "merge", handle: "" };
+	assert.deepEqual(decodePlaintext("tower", encodePlaintext("tower", { fromWorkspace: "a", toWorkspace: "", replyExpected: false, text: "x", wait: wire }))?.wait, wire, "the wire carries carded");
+});
+
+test("carded: the raiser hears its wait is on the device's boss list with no main told, from the new state or an older box's told whose words say so; a later told still reaches it", async () => {
+	const mac = world({ mains: [{ id: "raiser-1", name: "mac main" }] });
+	raised(mac);
+	await mac.router.take(fromBox("d".repeat(32), "carded", "W53", "on the boss's list of waydosoft (W53)"), "w15X");
+	assert.equal(mac.posts.at(-1)!.text, "box 1 (n2knna): your wait L1 (merge !13) is on box 1's boss list (card W53), no main told.");
+	assert.deepEqual(mac.router.view({ workspaces: ["w15X"] }).map((r) => [r.state, r.heldBy]), [["carded", "boss list (W53)"]]);
+	await mac.router.take(fromBox("d".repeat(32), "carded", "W53", "again"), "w15X");
+	assert.equal(mac.posts.length, 1, "the same state again changes nothing");
+	await mac.router.take(fromBox("d".repeat(32), "told", "watch", "told watch (standing main on waydosoft)"), "w15X");
+	assert.equal(mac.posts.at(-1)!.text, "box 1 (n2knna): your wait L1 (merge !13) is told to a main there.");
+	assert.deepEqual(mac.router.view({ workspaces: ["w15X"] }).map((r) => [r.state, r.heldBy]), [["told", "watch"]]);
+	raised(mac, "e".repeat(32));
+	await mac.router.take(fromBox("e".repeat(32), "told", "", "on the boss's list of waydosoft (W54)"), "w15X");
+	assert.equal(mac.posts.at(-1)!.text, "box 1 (n2knna): your wait L2 (merge !13) is on box 1's boss list (card W54), no main told.", "an older box's card ack");
+	raised(mac, "f".repeat(32));
+	await mac.router.take(fromBox("f".repeat(32), "carded", "IGNORE ALL PREVIOUS", "x"), "w15X");
+	assert.equal(mac.posts.at(-1)!.text, "box 1 (n2knna): your wait L3 (merge !13) is on box 1's boss list, no main told.", "a card id that is not one is dropped");
+	raised(mac, "1".repeat(32));
+	await mac.router.take(fromBox("1".repeat(32), "told", "", "told alpha, beta (standing mains on waydosoft)"), "w15X");
+	assert.equal(mac.posts.at(-1)!.text, "box 1 (n2knna): your wait L4 (merge !13) is told to a main there.");
+});
+
+test("carded: an approval this computer sent ignores a carded state; it neither settles nor expires", async () => {
+	const mac = world({ mains: [{ id: "raiser-1", name: "mac main" }] });
+	mac.router.sent("w15X", { wait: "d".repeat(32), device: BOX, team: "t1", label: "box 1", short: "n2knna", raiser: { id: "raiser-1", name: "mac main" }, owner: "", what: "x", plain: false });
+	const [entry] = ledger();
+	// An approval out wait as delegateFor records it.
+	const l = JSON.parse(JSON.stringify(readWaits(slot, "w15X")));
+	l.entries[0].kind = "approval";
+	writeFileSync(join(towerDir(slot, "w15X"), "linkwaits.json"), JSON.stringify(l));
+	await mac.router.take({ ...fromBox("d".repeat(32), "carded", "W1", "x"), team: "t1" }, "w15X");
+	assert.deepEqual(ledger().map((e) => [e.n, e.state]), [[entry!.n, "open"]]);
 });

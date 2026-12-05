@@ -97,7 +97,7 @@ export function createLoadSampler(d: SamplerDeps): LoadSampler {
 		} else load1 = read("cpu", () => os.loadavg()[0]);
 		const { memPct, swapMb: swap, swapPct, psiSome60, psiFull60 } = await memory(now);
 		window.push({ at: now, pct: swapPct });
-		while (window.length > 11 || window[0]!.at < now - SWAP_EVERY_MS) window.shift();
+		while (window.length > 11 || window[0]!.at < now - SWAP_EVERY_MS - SAMPLE_MS / 2) window.shift();
 		const swapGrowPct = isNum(swapPct) ? swapPct - Math.min(...window.flatMap(s => isNum(s.pct) ? [s.pct] : [])) : undefined;
 		const signals = { ...(isNum(swapPct) && { swapPct }), ...(isNum(swapGrowPct) && { swapGrowPct }), ...(isNum(psiSome60) && { psiSome60 }), ...(isNum(psiFull60) && { psiFull60 }) };
 		const used = read("serverCpu", () => ((u) => u.user + u.system)(self.cpu())), rss = read("serverRss", () => self.rss()), lag = read("lag", () => self.lag(), () => true);

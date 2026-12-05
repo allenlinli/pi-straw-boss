@@ -44,6 +44,17 @@ test("allocated swap sums only swapfiles and growth drops an old minimum after e
 	assert.equal(calls, 2);
 });
 
+test("late ticks keep the eleventh sample as the growth baseline", async () => {
+	let size = 0;
+	const { w, sampler } = world({ listSwap: async () => ["swapfile0"], swapBytes: async () => size });
+	let s: LoadSample | undefined;
+	for (let i = 0; i <= 10; i++, w.at += MIN + 1000) {
+		size = (i ? 6 : 0) * GB;
+		s = (await sampler.sample())!;
+	}
+	assert.equal(s!.swapGrowPct, 12.5, "ten ticks 61 s apart still measure against the first");
+});
+
 test("missing swap directory is unknown once", async () => {
 	const { w, sampler } = world({listSwap: async () => { throw Error("ENOENT"); }});
 	for (let i = 0; i < 2; i++) assert.equal((await sampler.sample())!.swapPct, undefined);

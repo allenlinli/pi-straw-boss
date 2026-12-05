@@ -11,15 +11,16 @@ const named = (m: MainStatus) => `${restrictOwner(m.name)} (${m.kind ? `${m.kind
 export const mainsLine = (mains: readonly MainStatus[]) => mains.slice(0, 4).map(named).join(", ") + (mains.length > 4 ? ` and ${mains.length - 4} more` : "");
 
 /**
- * A wait that names no owner reaches the device's standing main, else its boss list. Refused when the device's fresh status lists its mains with their kinds and none is `standing`: the refusal names those mains and says to set
- * `owner`. A status that is missing, stale, empty, or from a build that sends no kinds says nothing, so the wait goes as before with a warning. Undefined: a standing main is there.
+ * A wait that names no owner reaches the device's standing main, else its boss list. Never refused: a box's `mains` lists only the mains its ally runs opened for this computer (unitstop.ts `mainsFor`), and only a controller's own
+ * unless it is an admin, so a live standing main may be missing from it (review R-F001). A fresh status with kinds and no standing main warns with the mains it shows; a status that is missing, stale, empty, or from a build that
+ * sends no kinds warns that sb cannot tell. Undefined: a standing main is there.
  */
-export function standingReach(label: string, seen: UnitsSeen | undefined, caps: readonly string[]): { refuse: string } | { warn: string } | undefined {
+export function standingReach(label: string, seen: UnitsSeen | undefined, caps: readonly string[]): { warn: string } | undefined {
 	const at = restrictLabel(label), mains = seen?.mains ?? [];
 	const unknown = !seen ? "it sent no unit status lately" : seen.stale ? "its last unit status is stale" : !mains.length ? "its unit status lists no mains this computer may see" : !caps.includes("unit-status.kind") ? "its build does not say each main's kind" : undefined;
 	if (unknown) return { warn: `sb cannot tell whether ${at} has a live standing main (${unknown}): a wait with no owner goes to its standing main if one is live, else onto its boss list, where no main is told. Name an owner (waitsOn.owner) to reach a main for sure.` };
 	if (mains.some((m) => m.kind === "standing")) return undefined;
-	return { refuse: `${at} lists no live standing main, so a wait that names no owner would go onto its boss list, where no main is told. Set waitsOn.owner to the main there that should take it: ${mainsLine(mains)}.` };
+	return { warn: `${at} shows no standing main among the mains it lists for this computer (only those its ally runs opened for this computer): ${mainsLine(mains)}. A wait with no owner goes to its standing main if one is live, else onto its boss list, where no main is told. Set waitsOn.owner to the main there that should take it.` };
 }
 
 /** A card's id as a peer names it (`W<n>`): anything else is no card id and is dropped. */

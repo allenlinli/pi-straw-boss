@@ -28,10 +28,10 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 const BOX = "n2knna6dkfud5sura2vst4gsee", KINDS = ["tower.wait", "unit-status.kind"];
 const main = (name: string, kind?: string, state = "idle"): MainStatus => ({ handle: "0123456789abcdef", unit: "u", name, state, by: "x", stopping: false, ...(kind ? { kind } : {}) });
 
-test("raise: a wait with no owner is refused when the device's fresh status lists its mains with kinds and none is standing; the refusal names them and says to set owner", () => {
+test("raise: a wait with no owner is never refused (the box lists only the mains ally runs opened for this computer); a fresh status with no standing main gives a warning that names the visible mains and says to set owner", () => {
 	const r = standingReach("box 1", { mains: [main("ticket coordinator", "coordinator"), main("docs", undefined, "working")] }, KINDS);
-	assert.ok(r && "refuse" in r);
-	assert.match(r.refuse, /^box 1 lists no live standing main, so a wait that names no owner would go onto its boss list, where no main is told\. Set waitsOn\.owner to the main there that should take it: ticket coordinator \(coordinator, idle\), docs \(working\)\.$/);
+	assert.ok(r && "warn" in r && !("refuse" in r));
+	assert.match(r.warn, /^box 1 shows no standing main among the mains it lists for this computer \(only those its ally runs opened for this computer\): ticket coordinator \(coordinator, idle\), docs \(working\)\. A wait with no owner goes to its standing main if one is live, else onto its boss list, where no main is told\. Set waitsOn\.owner to the main there that should take it\.$/);
 	assert.equal(standingReach("box 1", { mains: [main("watch", "standing"), main("c", "coordinator")] }, KINDS), undefined, "a standing main is there");
 	for (const [seen, caps, why] of [[undefined, KINDS, "it sent no unit status lately"], [{ mains: [main("c", "coordinator")], stale: true as const }, KINDS, "its last unit status is stale"], [{ mains: [] }, KINDS, "its unit status lists no mains this computer may see"], [{ mains: [main("c")] }, ["tower.wait"], "its build does not say each main's kind"]] as const) {
 		const w = standingReach("box 1", seen, caps);
@@ -40,15 +40,15 @@ test("raise: a wait with no owner is refused when the device's fresh status list
 	}
 });
 
-test("raise: device-resolve with owner \"\" checks an unattended device's status; an owner, an older session (no owner field), or an attended device passes as before", async () => {
+test("raise: device-resolve with owner \"\" warns from an unattended device's status; an owner, an older session (no owner field), or an attended device passes as before", async () => {
 	const units: { team: string; device: string; mains?: MainStatus[]; stale?: true }[] = [{ team: "t1", device: BOX, mains: [main("ticket coordinator", "coordinator")] }];
 	let attended: boolean | undefined = false;
 	const holder = { resolveTeammate: () => ({ ok: true, id: BOX, short: "n2knna", label: "box 1", team: "t1" }), unitsSeen: () => units, capsFor: () => KINDS, attendedOf: () => attended };
 	const hub = startLinkWaits({ slot, env: {}, now: Date.now, log: () => {}, run: (async () => JSON.stringify({ result: { panes: [] } })) as never, sessions: async () => [], towers: () => undefined, link: () => ({ holder }) as never, stops: [], tickMs: false });
 	const resolve = (extra: Record<string, unknown>) => hub.op({ op: "device-resolve", device: "box 1", raise: true, ...extra }, "main-1");
-	const refused = await resolve({ owner: "" });
-	assert.equal(refused.ok, false);
-	assert.match(String(refused.error), /lists no live standing main.*Set waitsOn\.owner.*ticket coordinator \(coordinator, idle\)/);
+	const shown = await resolve({ owner: "" });
+	assert.equal(shown.ok, true, "never refused: the wait goes out");
+	assert.match(String(shown.warning), /shows no standing main.*ticket coordinator \(coordinator, idle\).*Set waitsOn\.owner/);
 	assert.deepEqual([(await resolve({ owner: "ticket coordinator" })).ok, (await resolve({})).ok], [true, true], "an owner, or a session that sends none");
 	units[0]!.mains!.push(main("watch", "standing"));
 	assert.deepEqual(await resolve({ owner: "" }), { ok: true, id: BOX, short: "n2knna", label: "box 1", team: "t1" }, "a standing main: no warning");

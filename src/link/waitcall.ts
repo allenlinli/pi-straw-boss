@@ -121,7 +121,7 @@ async function waitsOnMode({ callTower, link }: Modes, { message, why, workspace
 	if (why !== "blocked") throw new Error("waitsOn goes with why blocked: you wait on a step only that device can take (a milestone report carries no waitsOn)");
 	const what = waitWhat(waitsOn.what ?? "");
 	if (!what) throw new Error("waitsOn.what is required: one line saying the step you wait on");
-	// `owner` lets the server refuse a wait that names no main on a device with no standing main to take it (waitreach.ts); its warning, when it cannot tell, stays in the result.
+	// `owner` lets the server warn of a wait that names no main on a device that shows no standing main to take it (waitreach.ts); the warning stays in the result.
 	const owner = waitOwner(waitsOn.owner ?? ""), target = await link.waitOp({ op: "device-resolve", device: waitsOn.device, raise: true, owner });
 	const sent = await callTower(message, workspace, reply ?? true, why, { waitsOn: { short: String(target.short), what, ...(owner ? { owner } : {}) } });
 	return { text: `${sent.text} It waits on ${String(target.label)} (${String(target.short)}): sb forwards it as a wait that device has to route, and you hear each step.${typeof target.warning === "string" ? ` ${target.warning}` : ""}`, details: { ...sent.details, waitsOn: target.short } };

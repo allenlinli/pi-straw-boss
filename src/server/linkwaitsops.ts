@@ -110,10 +110,10 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						// `raise` (a main's `waitsOn`): a main an ally run opened raises a wait on its opener only (allywait.ts).
 						const target = resolve(body.device), no = body.raise === true && target.ok ? raiserRefusal(o.slot, from, target, o.now()) : undefined;
 						if (no) return { ok: false, error: no };
-						// A wait that names no owner (`owner: ""`; an older session sends none and is not checked) on a device whose boss does not watch its list (field 2026-12-05): refused when its status shows no standing main.
+						// A wait that names no owner (`owner: ""`; an older session sends none and is not checked) on a device whose boss does not watch its list (field 2026-12-05): warned when its status shows no standing main, never refused.
 						const holder = o.link()?.holder, reach = body.raise === true && target.ok && typeof body.owner === "string" && !body.owner.trim() && holder && holder.attendedOf(target.team, target.id) !== true
 							? standingReach(target.label, holder.unitsSeen().find((u) => u.team === target.team && u.device === target.id), holder.capsFor(target.team, target.id)) : undefined;
-						return reach && "refuse" in reach ? { ok: false, error: reach.refuse } : reach ? { ...target, warning: reach.warn } : target;
+						return reach ? { ...target, warning: reach.warn } : target;
 					}
 					case "wait-act": return { ok: true, text: await router.act(from, String(body.id ?? ""), body.state, typeof body.message === "string" ? body.message : undefined) };
 					case "wait-cancel": {

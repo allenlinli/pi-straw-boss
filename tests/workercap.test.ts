@@ -3,9 +3,10 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { capDir, writeDevice } from "../src/capacity.ts";
+import { capDir, type Pressure, writeDevice } from "../src/capacity.ts";
+import { createQueue, createQueueWatch, QUEUE, queueDir } from "../src/capqueue.ts";
 import { createReservations, RES_EXPIRE_MS, type Reservations } from "../src/capres.ts";
-import { admitPoints, createWorkerCap, deviceRoom, type Room } from "../src/workercap.ts";
+import { type Admission, admitPoints, createWorkerCap, deviceRoom, type Room } from "../src/workercap.ts";
 import { fakeClock } from "./fake-clock.ts";
 
 // docs/specs/2026-11-24-capacity.md, The cap: sb holds back no worker by count. On an attended device (the boss's own) nothing gates a worker; on an unattended one the device's points gate it,
@@ -197,4 +198,92 @@ test("a worker main's self reservation counts until a row lists its session, wha
 	d.row = { points: 2, at: d.clock.now(), mains: [{ session: "w-1", workers: [] }] };
 	assert.deepEqual(store.live(d.row.at!, (h) => h.self === true && d.row!.mains!.some((m) => m.session === h.session)).map((r) => r.session), ["s-a"], "the worker's row shows it: only s-a's launch still counts");
 	assert.ok("refusal" in admitPoints({ room: () => d.row, store }, 3, 1, { session: "", worker: "", self: true }), "the row's 2 and s-a's 1 fill the budget");
+});
+
+// docs/specs/2026-12-05-load-gate.md §2: on an attended device a `worker` launch waits in the launch queue while the device row reads red, unless it is exempt (§2.2); at green and amber, and
+// with no fresh row, everything passes. Running work never stops; only a new start waits.
+/** An attended device at `pressure` (`none`: no fresh device row), the launch queue every main of it shares, and the lines its mains log. */
+function attended(pressure: Pressure | "none" = "red") {
+	const dir = mkdtempSync(join(tmpdir(), "psb-wcap-red-")), clock = fakeClock(Date.parse("2026-12-05T08:00:00Z")), logs: string[] = [];
+	dirs.push(dir);
+	const queue = createQueue(queueDir(dir), clock.now);
+	const d = { dir, clock, logs, queue, row: (pressure === "none" ? undefined : { points: 3, at: clock.now(), unattended: false, load1: 31, cores: 14, pressure, levelSince: clock.now() - 12 * MIN, memPct: 9, swapGrowPct: 6.5, mains: sampled() }) as Room | undefined };
+	const main = (session = "s-a", side: Admission = {}) => createWorkerCap({ room: () => d.row, store: createReservations(dir, clock.now), session: () => session, budget: () => undefined, attended: () => true, queue: d.queue, now: clock.now, log: (event, facts) => void logs.push(`${event} ${Object.entries(facts).map(([k, v]) => `${k}=${v}`).join(" ")}`) }, side);
+	return { d, main };
+}
+/** A pi-todo-ledger branch: one `todo/v1` snapshot of these todos. */
+const ledger = (tasks: { id: number; owner?: string; status?: string; priority?: string; blockedBy?: number[]; points?: number }[]) => () => [{ type: "custom", customType: "todo/v1", data: { v: 1, nextId: 99, tasks: tasks.map((t) => ({ id: t.id, subject: `t${t.id}`, status: t.status ?? "pending", ...(t.owner ? { owner: t.owner } : {}), ...(t.blockedBy ? { blockedBy: t.blockedBy } : {}), ...(t.points !== undefined ? { points: t.points } : {}), metadata: t.priority ? { priority: t.priority } : {} })) } }];
+
+test("on an attended device at red a normal worker gets a ticket whose block reason names its place, while an urgent one, a scout, a reviewer, a resume, and a launch from a subagent session pass", () => {
+	const { d, main } = attended("red"), a = main("s-a"), b = main("s-b");
+	const branch = ledger([{ id: 1, owner: "web-schema" }, { id: 2, owner: "web-hotfix", priority: "urgent", blockedBy: [1] }, { id: 3, owner: "web-test" }]);
+	const refused = a.admit("c1", worker("web-test"), branch);
+	assert.equal(refused?.block, true);
+	assert.match(refused!.reason, /^sb: this computer is under full load \(red for 12 min: load 31 on 14 cores, memory 9 % free, swap \+\d+(\.\d)? GB in 10 min\); the launch of «web-test» \(normal\) waits as 1st of 1\. Do other work; sb sends a grant when it may start, then call subagent again with the same name\.$/);
+	assert.match(d.logs.at(-1)!, /^admit-queued id=q_[0-9a-f]{10} tier=normal points=1 session=s-a$/);
+	d.clock.advance(MIN);
+	assert.match(b.admit("c2", worker("api-fix"))?.reason ?? "", /the launch of «api-fix» \(normal\) waits as 2nd of 2\./, "another main's launch queues behind it");
+
+	assert.equal(a.admit("c3", worker("web-hotfix"), branch), undefined, "an urgent todo's launch passes (its tier was checked when the todo was written)");
+	assert.equal(a.admit("c4", worker("web-schema"), branch), undefined, "so does the launch of its prerequisite, which counts as urgent");
+	for (const agent of ["scout", "planner", "reviewer", "visual-tester"]) assert.equal(a.admit(`c-${agent}`, { agent, name: agent }), undefined, `${agent} is no worker`);
+	assert.equal(a.admit("c5", worker("web-test"), branch, "subagent_resume"), undefined, "a resume passes");
+	assert.equal(main("s-child", { delegated: true }).admit("c6", worker("child-step")), undefined, "a subagent's own launch passes: its parent waits on it");
+	assert.match(d.logs.at(-1)!, /^admit-delegated session=s-child name=child-step$/);
+	assert.equal(main("s-t", { train: () => true }).admit("c7", worker("train-step")), undefined, "a train's own step passes");
+	assert.deepEqual(d.queue.all().map((t) => [t.session, t.name, t.tier]).sort(), [["s-a", "web-test", "normal"], ["s-b", "api-fix", "normal"]], "only the two queued");
+});
+
+test("at green and amber every launch passes with no ticket; a stale or missing device row, an unattended one, and a queue that cannot be written pass", () => {
+	for (const level of ["green", "amber", "none"] as const) {
+		const { d, main } = attended(level), cap = main();
+		for (let i = 0; i < 5; i++) assert.equal(cap.admit(`c${i}`, worker(`web-${i}`)), undefined, `${level}: launch ${i}`);
+		assert.deepEqual(d.queue.all(), [], `${level}: no ticket`);
+	}
+	const { d, main } = attended("red");
+	d.row = { ...d.row!, pressure: undefined }; // the row's sample was stale: no level
+	assert.equal(main().admit("c1", worker("web-a")), undefined);
+	d.row = { ...d.row!, pressure: "red", unattended: true };
+	assert.equal(main().admit("c2", worker("web-b")), undefined, "the row says unattended: not this gate");
+	d.row = { ...d.row!, unattended: false };
+	writeFileSync(join(d.dir, "blocker"), "");
+	const broken = createWorkerCap({ room: () => d.row, store: createReservations(d.dir, d.clock.now), session: () => "s-a", budget: () => undefined, attended: () => true, queue: createQueue(join(d.dir, "blocker", "_queue"), d.clock.now), now: d.clock.now, log: (event) => void d.logs.push(event) });
+	assert.equal(broken.admit("c3", worker("web-c")), undefined, "a ticket that cannot be written fails open");
+	assert.equal(d.logs.at(-1), "admit-error");
+	assert.deepEqual(d.queue.all(), []);
+});
+
+test("a grant lets the next call with that name pass: a launch that fails keeps it, one that starts takes the ticket, and an expired grant queues again", () => {
+	const { d, main } = attended("red"), cap = main("s-a");
+	assert.ok(cap.admit("c1", worker("web-test")));
+	const queuedAt = d.queue.all()[0]!.queuedAt, watch = createQueueWatch(queueDir(d.dir));
+	d.clock.advance(5 * MIN);
+	watch.tick({ now: d.clock.now(), level: "amber", live: new Set(["s-a"]), caps: [], log: () => {} });
+	assert.equal(cap.admit("c2", worker(" Web-Test")), undefined, "granted: it passes, though the device reads red again");
+	cap.ran("c2", true);
+	assert.equal(d.queue.all().length, 1, "the launch failed: its ticket and grant stay");
+	assert.equal(cap.admit("c3", worker("web-test")), undefined);
+	cap.ran("c3", false);
+	assert.deepEqual(d.queue.all(), [], "it started: the ticket goes");
+	assert.match(d.logs.at(-1)!, /^admit-started id=q_[0-9a-f]{10}$/);
+
+	assert.ok(cap.admit("c4", worker("web-test")), "queued anew");
+	watch.tick({ now: d.clock.now(), level: "green", live: new Set(["s-a"]), caps: [], log: () => {} });
+	d.clock.advance(QUEUE.grantMs);
+	assert.match(cap.admit("c5", worker("web-test"))?.reason ?? "", /waits as 1st of 1/, "a grant older than 10 minutes lets nothing pass");
+	assert.notEqual(d.queue.all()[0]!.queuedAt, queuedAt);
+	cap.settle();
+});
+
+test("a launch in a turn the boss started queues as high, and a second call keeps the ticket, its queue time and the todo's facts", () => {
+	const { d, main } = attended("red"), cap = main("s-a", { bossTurn: () => true });
+	const branch = ledger([{ id: 1, owner: "web-schema" }, { id: 4, owner: "web-fixture" }, { id: 2, owner: "web-test", blockedBy: [1], points: 2 }, { id: 3, owner: "web-page", blockedBy: [2], priority: "high" }]);
+	assert.match(cap.admit("c1", worker("web-test"), branch)?.reason ?? "", /«web-test» \(high\) waits as 1st of 1/, "its own tier is normal; its dependent's high, and the boss's turn, would raise it anyway");
+	const t = d.queue.all()[0]!;
+	assert.deepEqual([t.todo, t.needs, t.points], [2, [1], 2], "the todo, its open prerequisites, and its points");
+	d.clock.advance(MIN);
+	const plain = main("s-a").admit("c2", worker("web-fixture"), branch);
+	assert.match(plain?.reason ?? "", /«web-fixture» \(normal\) waits as 2nd of 2/, "outside a boss turn its own tier");
+	assert.ok(main("s-a").admit("c3", worker("web-test"), branch));
+	assert.deepEqual(d.queue.all().map((x) => [x.name, x.queuedAt]).sort((a, b) => Number(a[1]) - Number(b[1])), [["web-test", t.queuedAt], ["web-fixture", t.queuedAt + MIN]], "one ticket per name; the queue time stays");
 });

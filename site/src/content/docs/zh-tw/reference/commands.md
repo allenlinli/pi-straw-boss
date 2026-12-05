@@ -66,6 +66,7 @@ description: pi-straw-boss 給智慧體的每個工具，以及每個 /boss 指�
 使用 pi-todo-ledger 時，可在 `todo` 建立或更新待辦時設定 `metadata.priority`，例如 `{"action":"update","id":2,"metadata":{"priority":"high"}}`。
 要把待辦升為 `urgent`，或替仍是急件的待辦更換工單，請在老闆發起的這一輪操作；子工作者啟動時的任務說明不算。否則，這個 session 分支上成功的 `team_work` start、pickup 或 `ttt` show 必須明列同一張工單的優先級為 Urgent。目前沒有工單工具會回傳優先級。Shell 輸出和標籤都不算。
 從 sb 指定的交接來源匯入急件，可保留優先級。用 `pool` 新發急件時，sb 查發件者的證明；移入既有待辦時，則核對原清單。領件者可沿用發件時核實的優先級。
+有人值守的電腦滿載（`red`）時，不是急件的 `worker` 啟動不會出發，而是在[啟動佇列](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)拿一張號碼牌，拒絕訊息會寫出它排第幾。先做別的事：可以出發時 sb 會送來 `kind=capacity_grant` 訊息，再在 10 分鐘內用同一個名稱呼叫 `subagent`。佇列依優先級排序；scout、planner、reviewer、續跑、列車自己的步驟和子智慧體自己的啟動都不必等；紅燈遲遲不退時，等滿 60 分鐘的啟動照樣出發，每 15 分鐘一個。
 
 ## 角色與狀態
 
@@ -203,7 +204,7 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 | `cli.mjs doctor --session <id\|prefix\|pane> [--json]` | 從外部替另一個 session 診斷：用 pi 的 loader 重新載入一次、它的 session 檔被拒絕的工具、它的 pi 啟動時間對照安裝時間。有故障時結束碼為 1。 |
 | `cli.mjs train status\|check\|gate\|clear\|end\|notices` | [合併火車](/pi-straw-boss/docs/zh-tw/guide/merge-train/)的火車、車廂單、關卡與車廂通知。`status --state live,stale,ended,unreadable` 只留下這些狀態的列。`status --watch [--every <seconds>]` 每 60 秒（或指定的秒數，10 到 2147483）再看一次，每看一次印一行 JSONL 的 `progress`，不論有沒有變化，所以開在它上面的 `MonitorCreate` 不會在沒有變化時逾時；stdout 關閉時以結束碼 1 結束。`check` 可以在專案或其中任何資料夾執行，沒有 `--app-accept` 時要求 app 的 `integration.accept`，並檢查車廂單的 `head:` 是認得的 commit、且是它的分支在 origin 上的頂端。`end --project P --train CODE --outcome landed --commit SHA`（或 `--outcome none`）`--reason TEXT --evidence TEXT` 結束一列過時的火車（仍持有部署目標的，先清掉那個目標）。`landed` 的結束不會讓任何車廂落地：它列出整合員為這列火車收下的車廂（`cars`，附各自的協調者），由整合員逐一用 `train_car landed` 設定；sb 依火車開啟時讀到的 base 與 remote 檢查，並且要等到沒有窗格帶著這列火車的代號才允許。 |
 | `cli.mjs pool post\|run\|claim\|done\|return\|renew\|list` | 從腳本使用[工作池](/pi-straw-boss/docs/zh-tw/guide/work-pool/)。`post --project DIR --subject TEXT [--points N] [--every 1d]`（或 `--json FILE`）放進一個項目；`run --project DIR --subject TEXT --points N --pid PID [--label L] [--lease 2h]` 替 `script:<label>` 放進並認領一個項目，裝置會一直把這份工作算進去，直到 `done --item ID --claim N`、`return`、pid 結束或租約到期（`renew` 續約）；`done`、`return` 和 `renew` 要指名 `run` 或 `claim` 印出的認領編號，期間已退回的認領會被拒絕；在沒有空位的無人值守裝置上，它以准入的理由結束，代碼 1。 |
-| `cli.mjs capacity load\|waits [--since 24h] [--json]` | [負載監測](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)取樣的報表，直接讀檔，不必問 server。`load` 印出每小時的負載（Windows 為忙碌比例）、可用記憶體、swap、green／amber／red 各幾分鐘，以及 sb server 自己的 CPU、記憶體與最長停頓；`waits` 印出各等級的時數與各優先層級的准入等待（p50、p95、最大值）。等級也計入 swap 增量、大小，以及 Linux 的記憶體 PSI。`--since` 接受 `30m`、`24h` 或 `7d`。 |
+| `cli.mjs capacity load\|waits [--since 24h] [--json]` | [負載監測](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)取樣的報表，直接讀檔，不必問 server。`load` 印出每小時的負載（Windows 為忙碌比例）、可用記憶體、swap、green／amber／red 各幾分鐘，以及 sb server 自己的 CPU、記憶體與最長停頓；`waits` 印出各等級的時數與各優先層級的准入等待（p50、p95、最大值），取自啟動佇列的 `admit-granted` 紀錄。等級也計入 swap 增量、大小，以及 Linux 的記憶體 PSI。`--since` 接受 `30m`、`24h` 或 `7d`。 |
 
 見 [sb server](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/)，以及從一般 shell 讀網的 [從 shell](/pi-straw-boss/docs/zh-tw/reference/how-it-works/from-a-shell/)。
 

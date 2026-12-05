@@ -1,4 +1,5 @@
 import { snoozeId } from "../snooze.ts";
+import { createQueueWatch, queueDir, queueSummary } from "../capqueue.ts";
 import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, joinCaps, LOAD_SHARE, type MainCap, type MainFacts, type MainRow, pauseText, purgeCaps, readCaps, type SnoozeEnds, readDevice, readSent, roomFor, SILENT_MS, STALE_DEFAULTS, type StaleMs, THROTTLE_MS, UNDER_HOLD_MS, underFor, writeDevice, writeSent } from "../capacity.ts";
 import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf, writeHold } from "../hold.ts";
 import type { EndedHold, Hold } from "../link/holds.ts";
@@ -49,8 +50,8 @@ export interface CapDeps {
 	budget(): number | undefined;
 	/** `capacity.staleMinutes` and `capacity.staleUnattendedMinutes` of config.json; today's 120 and 30 without it. */
 	stale?(): StaleMs;
-	/** The machine's load, and its pressure level when the load monitor has a fresh sample (`loadOf`). */
-	load(): { load1: number; cores: number; pressure?: Pressure };
+	/** The machine's load, and its pressure level and memory readings when the load monitor has a fresh sample (`loadOf`). */
+	load(): { load1: number; cores: number; pressure?: Pressure; memPct?: number; swapGrowPct?: number };
 	unattended(): boolean;
 	/** The live mains and trains; undefined when the net cannot be read (nothing is written then). */
 	mains(): Promise<MainFacts[] | undefined>;
@@ -63,6 +64,10 @@ export interface CapDeps {
 	pool?(facts: MainFacts[], caps: MainCap[], dev: DeviceCap): Promise<void>;
 	/** Every pool item of the device, ready work and claimed points of the row (§7). */
 	poolItems?(): Item[] | undefined;
+	/** Tells a main of the launch queue (capqueue.ts, docs/specs/2026-12-05-load-gate.md §2.3): its grant (`kind=capacity_grant`), or why its ticket went; true when it took it. */
+	grant?(session: string, text: string, kind: "grant" | "drop"): Promise<boolean>;
+	/** Every session the broker listed at this look's reading, of any Herdr slot: a queued launch's main is gone only when it is not among them; none: the live mains and trains. */
+	alive?(): ReadonlySet<string> | undefined;
 }
 /** The mark in `_sent.json` of a box's hold its mains were told of, kept until they are told it ended (so a restart repeats neither). */
 const HOLD_MARK = "hold:", HOLD_MAIN = "holdmain:";
@@ -100,16 +105,17 @@ export function knownMoves<F extends Pick<MainFacts, "session" | "worked" | "mov
 }
 
 /** The watch's load from the load monitor's latest sample (server/loadsampler.ts) while it is under 5 minutes old, with its level; else `fallback` (the server's own loadavg), with no level. Windows' sample has no load1: 0, as its loadavg says; elsewhere an unknown load1 is the live loadavg, never 0 (review F001). */
-export function loadOf(latest: { at: number; sample: Pick<LoadSample, "load1" | "cores" | "level"> } | undefined, now: number, fallback: () => { load1: number; cores: number }, platform: NodeJS.Platform = process.platform): { load1: number; cores: number; pressure?: Pressure } {
+export function loadOf(latest: { at: number; sample: Pick<LoadSample, "load1" | "cores" | "level" | "memPct" | "swapGrowPct"> } | undefined, now: number, fallback: () => { load1: number; cores: number }, platform: NodeJS.Platform = process.platform): ReturnType<CapDeps["load"]> {
 	if (!latest || now - latest.at > DEVICE_FRESH_MS) return fallback();
 	const s = latest.sample;
-	return { ...(s.cores !== undefined ? { load1: s.load1 ?? (platform === "win32" ? 0 : fallback().load1), cores: s.cores } : fallback()), pressure: s.level };
+	return { ...(s.cores !== undefined ? { load1: s.load1 ?? (platform === "win32" ? 0 : fallback().load1), cores: s.cores } : fallback()), pressure: s.level, ...(s.memPct !== undefined ? { memPct: s.memPct } : {}), ...(s.swapGrowPct !== undefined ? { swapGrowPct: s.swapGrowPct } : {}) };
 }
 
 export function createCapWatch(d: CapDeps) {
 	// `untold`: the flags whose last try nobody took, logged once per entry while they are tried again each minute.
 	// The hold is read back from a fresh device row, so a restart neither restarts the 10 minutes nor ends an `under-30m` episode.
-	let underSince: number | undefined = readDevice(d.dir, d.now())?.under, active = new Set<string>(), untold = new Set<string>(), last: Map<string, MainRow> = new Map(), sent = readSent(d.dir);
+	let prior = readDevice(d.dir, d.now()), underSince: number | undefined = prior?.under, active = new Set<string>(), untold = new Set<string>(), last: Map<string, MainRow> = new Map(), sent = readSent(d.dir);
+	const queue = createQueueWatch(queueDir(d.dir)); // the red gate's launch queue (capqueue.ts): its grants and drops each look
 	/** Since when each box this device holds has had room (`held-room`), by `<team>:<device>`; when each teammate device was last among the allies, and when this watch started (R-F001). */
 	const roomSince = new Map<string, number>(), seenAt = new Map<string, number>(), started = d.now();
 	/** Told, or held by the throttle: true. False when nobody took it, so the next look tries again. */
@@ -138,12 +144,18 @@ export function createCapWatch(d: CapDeps) {
 			purgeCaps(d.dir, new Set(facts.map((m) => m.session)), now);
 			// The first end seen of each snooze, by its identity (review F001; docs/specs/2026-11-28-stale-snooze.md).
 			const caps = readCaps(d.dir), ends: SnoozeEnds = Object.fromEntries(Object.entries(sent).flatMap(([k, at]) => (k.startsWith(SNOOZE_END) ? [[k.slice(SNOOZE_END.length), at]] : [])));
-			const { load1, cores, pressure } = d.load(), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
+			const { load1, cores, pressure, memPct, swapGrowPct } = d.load(), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
 			for (const [id, at] of Object.entries(ends)) sent[SNOOZE_END + id] = at;
 			const every = dev.unattended ? spans.unattendedMs : spans.attendedMs; // the stale reminder's interval, its repeat, and its throttle
 			underSince = roomFor(dev) ? (underSince ?? now) : undefined;
 			if (underSince !== undefined) dev.under = underSince;
-			writeDevice(d.dir, dev);
+			// The launch queue (docs/specs/2026-12-05-load-gate.md §2.3, §2.5): drops and grants at this look's level, then the queue and the readings a refusal names on the row; amber or red holds since the look that first read it.
+			const q = ((): ReturnType<typeof queue.tick> => { try { return queue.tick({ now, level: pressure, live: d.alive?.() ?? new Set(facts.map((m) => m.session)), caps, log: d.log }); } catch (error) { return (d.log("admit-error", { text: (error as Error).message.slice(0, 200) }), { notices: [], tickets: [] }); } })(), sum = queueSummary(q.tickets); // a queue that fails leaves the row and the flags alone
+			const levelSince = pressure && pressure !== "green" ? (prior?.pressure === pressure ? (prior.levelSince ?? now) : now) : undefined;
+			Object.assign(dev, { ...(levelSince !== undefined ? { levelSince } : {}), ...(memPct !== undefined ? { memPct } : {}), ...(swapGrowPct !== undefined ? { swapGrowPct } : {}), ...(q.tickets.length ? { queued: sum.tiers } : {}) });
+			for (const r of dev.mains) if (sum.names.has(r.session)) r.queued = sum.names.get(r.session)!;
+			writeDevice(d.dir, (prior = dev));
+			for (const n of q.notices) if (!(await d.grant?.(n.session, n.text, n.kind).catch(() => false))) d.log("admit-untold", { kind: n.kind, session: n.session });
 			await d.pool?.(facts, caps, dev).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			// A main whose Herdr pane is working is not asked (boss 2026-11-26): its own copy of `under` is not sent, and `under-30m` tells its tower and the standing main to ask it nothing.
 			const working = new Set(facts.filter((m) => m.paneStatus === "working").map((m) => m.session));

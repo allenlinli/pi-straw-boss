@@ -1,14 +1,21 @@
+import { totalmem } from "node:os";
 import { join } from "node:path";
-import { capDir, DEFAULT_POINTS, nameKey, readBudget, readDevice } from "./capacity.ts";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { capDir, capTasksOf, DEFAULT_POINTS, nameKey, type Pressure, readBudget, readDevice } from "./capacity.ts";
+import { createQueue, liveGrant, placeOf, type Queue, queueDir, type Ticket } from "./capqueue.ts";
 import { createReservations, type Holder, type Reservations } from "./capres.ts";
 import { dutyOfAgent } from "./duty.ts";
 import { todosOf } from "./items.ts";
 import { lineageHead } from "./pool/lineage.ts";
+import { orderKey, type Tier } from "./priority.ts";
+import { createLog, type Log } from "./server/log.ts";
+import { FILES } from "./server/record.ts";
 import { snapshotScan } from "./todo.ts";
 
-// Worker admission (docs/specs/2026-11-24-capacity.md, The cap). sb holds back no worker by count: on an attended device (the boss's own, who watches it) nothing gates a worker, and its
-// `capacity.budget` only feeds the board and the capacity notices. On an unattended device the device's points gate `worker` subagents against `capacity.budget`, read from config.json at
-// each admission (a change applies at once; none set: no cap, and no built-in figure). Scouts, planners, reviewers, and resumes are not workers and are never held.
+// Worker admission (docs/specs/2026-11-24-capacity.md, The cap). sb holds back no worker by count: on an attended device (the boss's own, who watches it) no budget gates a worker, and its
+// `capacity.budget` only feeds the board and the capacity notices; there only full load does (docs/specs/2026-12-05-load-gate.md §2): while the device row reads red, a `worker` launch waits in the
+// launch queue (capqueue.ts) for a grant, unless its todo is urgent, it is a train's own step, or the launching process is itself a subagent (delegation headroom). On an unattended device the device's points gate
+// `worker` subagents against `capacity.budget`, read from config.json at each admission (a change applies at once; none set: no cap, and no built-in figure). Scouts, planners, reviewers, and resumes are not workers and are never held.
 
 const REGISTRY = Symbol.for("pi-subagents/runtime");
 
@@ -19,10 +26,12 @@ function runningWorkers(): string[] | undefined {
 	return [...map.values()].flatMap((run) => (dutyOfAgent((run as { agent?: string } | null)?.agent) === "worker" ? [String((run as { name?: unknown }).name ?? "")] : []));
 }
 
-/** The device's capacity as the sb server last wrote it (capacity.ts `readDevice`): points in use, when the row was sampled, and the mains it sampled with their running workers. */
-export interface Room { points: number; at?: number; mains?: readonly { session: string; workers?: readonly string[] }[]; /** The pool claims the row counts in use (review F002). */ pool?: { claims?: readonly { uid: string; by: string; points: number }[] } }
-/** What the cap reads of the device: its fresh row, the reservations every main of it shares (capres.ts), this main's session id, the budget now, and whether a person is at it. */
-export interface DeviceSide { room(): Room | undefined; store: Reservations; session(): string | undefined; budget(): number | undefined; attended(): boolean; /** The lineage head of a claim's holder (pool/lineage.ts): a successor's launch takes over its predecessor's claim (review R2-F002). */ head?(by: string): string }
+/** The device's capacity as the sb server last wrote it (capacity.ts `readDevice`): points in use, when the row was sampled, and the mains it sampled with their running workers; its level, since when, and the readings behind it. */
+export interface Room { points: number; at?: number; mains?: readonly { session: string; workers?: readonly string[] }[]; /** The pool claims the row counts in use (review F002). */ pool?: { claims?: readonly { uid: string; by: string; points: number }[] }; unattended?: boolean; pressure?: Pressure | undefined; levelSince?: number; load1?: number; cores?: number; memPct?: number; swapGrowPct?: number }
+/** What the cap reads of the device: its fresh row, the reservations every main of it shares (capres.ts), this main's session id, the budget now, and whether a person is at it; the launch queue, the server log, and the clock. */
+export interface DeviceSide { room(): Room | undefined; store: Reservations; session(): string | undefined; budget(): number | undefined; attended(): boolean; /** The lineage head of a claim's holder (pool/lineage.ts): a successor's launch takes over its predecessor's claim (review R2-F002). */ head?(by: string): string; queue?: Queue; log?(event: string, facts: Record<string, string | number>): void; now?(): number }
+/** What the red gate knows of the launching session (§2.2): it is itself a subagent, its turn was started by the boss's input (its launches queue as `high` at least), it is a train. */
+export interface Admission { delegated?: boolean; bossTurn?(): boolean; train?(): boolean }
 
 // A worker starts while the points in use, the points the device's reservations hold (launches of any main that no row shows yet), and its own fit the budget. Its reservation is written
 // before the row and the sum are read, so two mains that launch at once see each other. The server samples only the mains of its own Herdr slot: a main the row does not list (another slot,
@@ -30,8 +39,21 @@ export interface DeviceSide { room(): Room | undefined; store: Reservations; ses
 /** The device row, reservations, and budget of the state folder `stateDir`, for the main whose session id `me` gives; `attended` says whether a person is at the device (the link's policy). */
 export const deviceRoom = (stateDir: string, me: () => string | undefined, attended: () => boolean): DeviceSide => {
 	const dir = capDir(join(stateDir, "board"));
-	return { room: () => readDevice(dir, Date.now()), store: createReservations(dir, Date.now), session: me, budget: () => readBudget(stateDir), attended, head: (by) => lineageHead(stateDir, by) };
+	let log: Log | undefined; // the primary sb server's log, which the capacity watch writes too
+	return { room: () => readDevice(dir, Date.now()), store: createReservations(dir, Date.now), session: me, budget: () => readBudget(stateDir), attended, head: (by) => lineageHead(stateDir, by), queue: createQueue(queueDir(dir)), log: (event, facts) => (log ??= createLog(join(stateDir, FILES.log))).line(event, facts) };
 };
+/** A subagent's own `worker` launches (§2.2, delegation headroom): never held, since its own launch was admitted and its parent waits on it; each at an attended device's red is logged `admit-delegated`. */
+export function registerDelegated(pi: Pick<ExtensionAPI, "on">, stateDir: string, child: string | undefined): void {
+	const cap = createWorkerCap(deviceRoom(stateDir, () => child, () => true), { delegated: true }); // the row says whether the device is attended
+	pi.on("tool_call", (event) => void cap.admit(event.toolCallId, event.input, undefined, event.toolName));
+}
+const MIN = 60_000, tierRank = { low: 1, normal: 2, high: 3, urgent: 4 } as const;
+const ordinal = (n: number) => `${n}${["th", "st", "nd", "rd"][n % 100 >= 11 && n % 100 <= 13 ? 0 : n % 10] ?? "th"}`;
+/** The refusal at red: the level with since when and the readings that made it, the ticket's place and the queue's size. */
+function fullLoad(r: Room, t: Ticket, place: number, size: number, now: number): string {
+	const facts = [...(r.load1 && r.cores ? [`load ${pts(r.load1)} on ${r.cores} cores`] : []), ...(r.memPct !== undefined ? [`memory ${Math.round(r.memPct)} % free`] : []), ...(r.swapGrowPct ? [`swap +${Math.round((r.swapGrowPct / 100) * (totalmem() / 2 ** 30) * 10) / 10} GB in 10 min`] : [])];
+	return `sb: this computer is under full load (red${r.levelSince !== undefined ? ` for ${Math.max(0, Math.floor((now - r.levelSince) / MIN))} min` : ""}${facts.length ? `: ${facts.join(", ")}` : ""}); the launch of «${t.name || "unnamed"}» (${t.tier}) waits as ${ordinal(place)} of ${size}. Do other work; sb sends a grant when it may start, then call subagent again with the same name.`;
+}
 /** The row shows a launch: it lists the main's session with a running worker of the launch's (folded) name. */
 const shows = (r: Room, h: Holder) => (h.worker.startsWith("pool:") ? (r.pool?.claims ?? []).some((c) => `pool:${c.uid}` === h.worker) : h.self ? h.session !== "" && (r.mains ?? []).some((m) => m.session === h.session) : h.worker !== "" && (r.mains?.find((m) => m.session === h.session)?.workers ?? []).some((w) => nameKey(w) === h.worker));
 const sum = (xs: readonly number[]) => xs.reduce((n, x) => n + x, 0);
@@ -67,9 +89,9 @@ export function claimReservation(device: DeviceSide, points: number, uid: string
 	try { device.store.launched(got.id); } catch { /* it expires */ } // a row that lists the claim counts its points: the reservation retires then (review R2-F003)
 	return undefined;
 }
-export function createWorkerCap(device?: DeviceSide) {
-	/** Worker calls admitted whose tool has not returned yet, each with its reservation's id. */
-	const admitted = new Map<string, string>();
+export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
+	/** Worker calls admitted whose tool has not returned yet, each with its reservation's id; and those that take a queued ticket once they start. */
+	const admitted = new Map<string, string>(), starting = new Map<string, string>();
 	const snapshotOf = snapshotScan();
 	/** The `metadata.points` of the main's own open todo whose `owner` is the subagent's `name` (read as capfill.ts reads the list), as the board's headroom weighs a ready todo; 1 without one. */
 	const weight = (name: unknown, branch?: () => readonly unknown[]): number => {
@@ -88,11 +110,44 @@ export function createWorkerCap(device?: DeviceSide) {
 		try { list = branch?.() ?? []; } catch { /* no list */ }
 		return (todosOf(snapshotOf(list)) ?? []).find((t) => t.id === Number(ref[1]))?.uid;
 	};
+	/** The launch's todo in the main's whole ledger (by `item`, else the open todo its `name` owns): its effective tier (its own, or the highest of the todos that wait on it, priority.ts), its points, and its open prerequisites, transitively. */
+	const launchOf = (name: unknown, item: unknown, branch?: () => readonly unknown[]): { tier: Tier; points: number; todo?: number; needs: number[] } => {
+		let list: readonly unknown[] = [];
+		try { list = branch?.() ?? []; } catch { /* no list */ }
+		const open = capTasksOf(snapshotOf(list)).filter((t) => t.status !== "completed"), byId = new Map(open.map((t) => [t.id, t])), uid = uidOf(item, branch);
+		const mine = open.filter((t) => typeof name === "string" && t.owner !== undefined && nameKey(t.owner) === nameKey(name)), todo = (uid ? open.find((t) => t.uid === uid) : undefined) ?? mine.find((t) => t.status === "in_progress") ?? mine[0];
+		if (!todo) return { tier: "normal", points: DEFAULT_POINTS, needs: [] };
+		const needsOf = (id: number) => (byId.get(id)?.blockedBy ?? []).filter((p) => byId.has(p)), needs = new Set<number>(), stack = needsOf(todo.id);
+		while (stack.length && needs.size < 50) { const n = stack.pop()!; if (n !== todo.id && !needs.has(n)) (needs.add(n), stack.push(...needsOf(n))); }
+		const { ranks } = orderKey(open.map((t) => ({ id: String(t.id), queuedAt: 0, ...(t.tier ? { tier: t.tier } : {}) })), open.flatMap((t) => needsOf(t.id).map((p) => [String(t.id), String(p)] as const)));
+		return { tier: ranks.get(String(todo.id))?.tier ?? "normal", points: todo.points ?? DEFAULT_POINTS, todo: todo.id, needs: [...needs] };
+	};
+	/** The attended device's red gate (docs/specs/2026-12-05-load-gate.md §2): green, amber, or no fresh row passes; so do the exempt; a grant passes once; the rest queues. A ticket that cannot be written fails open. */
+	const atRed = (toolCallId: string, input: { name?: unknown; item?: unknown }, branch?: () => readonly unknown[]): { block: true; reason: string } | undefined => {
+		const r = device!.room(), q = device!.queue, now = device!.now?.() ?? Date.now(), me = device!.session() ?? "", name = typeof input.name === "string" ? input.name : "", red = r?.pressure === "red" && !r.unattended;
+		if (side.delegated) return void (red && device!.log?.("admit-delegated", { session: me, name: name.slice(0, 120) }));
+		let had: Ticket | undefined;
+		try { had = q?.find(me, name); } catch { /* unreadable: none */ }
+		const pass = () => void (had && starting.set(toolCallId, had.id)); // the ticket of this name goes once the launch starts
+		if (!red) return pass();
+		const f = launchOf(input.name, input.item, branch);
+		if (f.tier === "urgent" || side.train?.() || !q || (had && liveGrant(had, now))) return pass();
+		const tier: Tier = side.bossTurn?.() && tierRank[f.tier] < tierRank.high ? "high" : f.tier;
+		let got: ReturnType<Queue["add"]>;
+		try { got = q.add({ session: me, name, tier, points: f.points, ...(f.todo !== undefined ? { todo: f.todo } : {}), needs: f.needs }); } catch (error) { return void device!.log?.("admit-error", { text: (error as Error).message.slice(0, 200) }); }
+		if (got.created) device!.log?.("admit-queued", { id: got.ticket.id, tier: got.ticket.tier, points: got.ticket.points, session: me });
+		const { place, size } = placeOf(q.all(), got.ticket.id, now);
+		return { block: true, reason: fullLoad(r, got.ticket, place, size, now) };
+	};
 	return {
-		/** pi's `tool_call` for `subagent`: on an unattended device with a budget, a refusal when `input.agent` is a worker the device's points leave no room for. `branch`: the main's session entries, for the todo's weight. */
-		admit(toolCallId: string, input: unknown, branch?: () => readonly unknown[]): { block: true; reason: string } | undefined {
+		/**
+		 * pi's `tool_call` for `subagent` (`tool`; any other tool, a resume among them, passes): on an attended device at red, a refusal with a ticket in the launch queue; on an unattended device with a budget, a refusal
+		 * when `input.agent` is a worker the device's points leave no room for. `branch`: the main's session entries, for the todo's weight and tier.
+		 */
+		admit(toolCallId: string, input: unknown, branch?: () => readonly unknown[], tool = "subagent"): { block: true; reason: string } | undefined {
 			const { agent, name } = (input ?? {}) as { agent?: unknown; name?: unknown };
-			if (typeof agent !== "string" || dutyOfAgent(agent) !== "worker" || !device || device.attended()) return undefined;
+			if (tool !== "subagent" || typeof agent !== "string" || dutyOfAgent(agent) !== "worker" || !device) return undefined;
+			if (side.delegated || device.attended()) return atRed(toolCallId, input as { name?: unknown; item?: unknown }, branch);
 			const budget = device.budget();
 			if (budget === undefined) return undefined;
 			const me = device.session() ?? "", need = weight(name, branch), item = uidOf((input as { item?: unknown }).item, branch);
@@ -111,14 +166,17 @@ export function createWorkerCap(device?: DeviceSide) {
 		},
 		/** pi's `tool_result` for `subagent`: the launch ended, and the registry holds the worker if it started. A reservation stays for a launch that returned, and goes for one that failed. */
 		ran(toolCallId: string, failed = false): void {
-			const id = admitted.get(toolCallId);
+			const id = admitted.get(toolCallId), ticket = starting.get(toolCallId);
 			admitted.delete(toolCallId);
+			starting.delete(toolCallId);
+			if (ticket !== undefined && !failed) try { device?.queue?.remove(ticket); device?.log?.("admit-started", { id: ticket }); } catch { /* a grant left unused returns to the queue */ }
 			if (id !== undefined && device) try { if (failed) device.store.drop(id); else device.store.launched(id); } catch { /* it expires */ }
 		},
 		/** The turn ended: every call of it has run, or was blocked by another extension, which leaves no result: its reservation goes. */
 		settle(): void {
 			for (const id of admitted.values()) if (device) try { device.store.drop(id); } catch { /* it expires */ }
 			admitted.clear();
+			starting.clear(); // a grant whose launch never ran stays until it expires
 		},
 	};
 }

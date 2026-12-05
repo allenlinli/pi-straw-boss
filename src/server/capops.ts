@@ -62,8 +62,8 @@ export interface StartCap {
 	allies(): AllySeen[];
 	/** The points of the workers opened for teammates' devices, by session (their routes). */
 	workerPoints?(): Map<string, number>;
-	/** One intercom message from the server to a live session (boardpanel.ts `tellVia`). */
-	tellSession(session: string, text: string): Promise<unknown>;
+	/** One intercom message from the server to a live session (boardpanel.ts `tellVia`), under its own kind or `kind`. */
+	tellSession(session: string, text: string, kind?: "capacity_grant"): Promise<unknown>;
 	/** The work pool's placement across devices (poolwire.ts `placeOf`), while a link holder runs: the minute's `auto` look pushes with it. */
 	place?(): PlaceDeps | undefined;
 	/** The box's side (poolbox.ts): what ended here goes home, a worker item waiting for a tower is tried again. */
@@ -119,6 +119,8 @@ export function startCap(o: StartCap): (() => void) | undefined {
 				(id, pane) => (pane !== undefined && monitors.has(pane)) || armedLoop(join(homedir(), ".pi", "loops"), id, now), o.workerPoints?.(), o.watches, worked);
 		},
 		tell: (e) => tellCap(e, o, o.now()), pool: (facts, caps, dev) => pool.tick(facts, caps, dev), poolItems: () => devicePool(o.stateDir),
+		grant: (session, text, kind) => o.tellSession(session, text, kind === "grant" ? "capacity_grant" : undefined).then((r) => r === "delivered" || r === "queued", () => false), // the launch queue's notices (capqueue.ts)
+		alive: () => (cwds.size ? new Set(cwds.keys()) : undefined), // every session of the reading, a main of another Herdr slot's too
 		...o.over,
 	});
 	let busy = false;

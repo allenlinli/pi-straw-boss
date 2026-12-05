@@ -61,7 +61,7 @@ pi-straw-boss 不需要任何設定就能運作。
 在無人值守裝置上，改由 root 擁有的 `/etc/straw-link/policy.json` 提供團隊與信任，`link` 區段會被忽略。
 
 優先級設在待辦上，不設在 `config.json`：`metadata.priority` 可填 `low`、`normal`（預設）、`high` 或 `urgent`。
-本機產能檔案會一併保留優先級、`metadata.ticket`（工單編號）和 `metadata.labels`（工單標籤）；這些欄位都不會改變點數預算。
+本機產能檔案會一併保留優先級、`metadata.ticket`（工單編號）和 `metadata.labels`（工單標籤）；這些欄位都不會改變點數預算。有人值守的電腦滿載時，優先級決定 `worker` 啟動佇列的順序；這個閘門沒有設定項。
 
 ## 專案的 `apps.json`
 

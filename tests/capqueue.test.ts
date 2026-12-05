@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { capDir, capLine, type MainCap, type MainFacts, type Pressure, readDevice, rowCap, writeCap } from "../src/capacity.ts";
+import { createQueue, createQueueWatch, placeOf, QUEUE, queueDir, type Ticket } from "../src/capqueue.ts";
+import type { Tier } from "../src/priority.ts";
+import { type Item, pickOffer, type PoolMain } from "../src/pool/rule.ts";
+import { createCapWatch } from "../src/server/capwatch.ts";
+import { fakeClock } from "./fake-clock.ts";
+
+// The launch queue of the attended device's red gate (docs/specs/2026-12-05-load-gate.md §2.3, §2.4): a ticket per queued worker launch, granted by the sb server at each capacity look in
+// `orderKey` order (none at red, one a minute at amber, up to three at green), a blocked ticket skipped, an unused grant returned with its queue time and dropped after two, a ticket gone with its
+// main or its todo, and at a red that does not clear one ticket that waited 60 minutes granted every 15 minutes for the whole device.
+
+const MIN = 60_000;
+const dirs: string[] = [];
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+
+function world() {
+	const root = mkdtempSync(join(tmpdir(), "psb-capq-")), dir = queueDir(capDir(join(root, "board")));
+	dirs.push(root);
+	const clock = fakeClock(Date.parse("2026-12-05T08:00:00Z")), logs: string[] = [];
+	const queue = createQueue(dir, clock.now), watch = createQueueWatch(dir);
+	const w = { dir, clock, logs, queue, watch, live: new Set(["s-api", "s-web"]), caps: [] as Pick<MainCap, "session" | "open" | "todos">[] };
+	/** A launch queued now by `session`. */
+	const add = (session: string, name: string, tier: Tier, o: { todo?: number; needs?: number[] } = {}) => queue.add({ session, name, tier, points: 1, ...o }).ticket;
+	const tick = (level: Pressure | undefined) => watch.tick({ now: clock.now(), level, live: w.live, caps: w.caps, log: (event, facts) => void logs.push(`${event} ${Object.entries(facts).map(([k, v]) => `${k}=${v}`).join(" ")}`) });
+	return { w, add, tick };
+}
+
+test("grants come in orderKey order: none at red, one a minute at amber, up to three per look at green", () => {
+	const { w, add, tick } = world();
+	add("s-web", "web-old", "normal");
+	w.clock.advance(30 * MIN);
+	add("s-api", "api-low", "low");
+	w.clock.advance(MIN);
+	add("s-web", "web-new", "normal");
+	w.clock.advance(1000);
+	add("s-web", "web-later", "normal");
+	add("s-api", "api-high", "high"); // queued 31 minutes after web-old: one 60-minute step ahead of it
+	assert.deepEqual(tick("red").notices, [], "red: nothing");
+	assert.equal(w.queue.all().filter((t) => t.granted).length, 0);
+
+	const amber = tick("amber");
+	assert.deepEqual(amber.notices.map((n) => [n.session, n.kind]), [["s-api", "grant"]]);
+	assert.equal(amber.notices[0]!.text, "sb: «api-high» may start now; call subagent with that name within 10 min.");
+	assert.match(w.logs.at(-1)!, /^admit-granted id=q_[0-9a-f]{10} tier=high waitedMs=0 level=amber session=s-api$/);
+	w.clock.advance(30_000);
+	assert.deepEqual(tick("amber").notices, [], "amber: one a minute");
+	w.clock.advance(30_000);
+	assert.deepEqual(tick("amber").notices.map((n) => n.text), ["sb: «web-old» may start now; call subagent with that name within 10 min."], "then the next in order");
+
+	w.clock.advance(MIN);
+	assert.deepEqual(tick("green").notices.map((n) => n.text.match(/«(.+)»/)![1]), ["web-new", "web-later", "api-low"], "green: up to three a look, in order (the low one last: a step behind the normal ones queued a minute after it)");
+	assert.deepEqual(tick(undefined).notices, [], "every ticket is granted; a look with no level is green");
+});
+
+test("a blocked ticket is skipped, and a prerequisite another ticket launches goes first with its dependent's place", () => {
+	const { w, add, tick } = world();
+	w.caps = [{ session: "s-api", open: 3, todos: [{ id: 1, subject: "schema" }, { id: 2, subject: "endpoint" }, { id: 3, subject: "docs" }] }];
+	const dependent = add("s-api", "api-endpoint", "high", { todo: 2, needs: [1] });
+	w.clock.advance(MIN);
+	add("s-web", "web-page", "normal");
+	w.clock.advance(MIN);
+	const prereq = add("s-api", "api-schema", "low", { todo: 1 }); // queued last and low: it stands in its high dependent's place
+	assert.deepEqual(tick("green").notices.map((n) => n.text.match(/«(.+)»/)![1]), ["api-schema", "web-page"], "the dependent waits on todo 1, which is open; its prerequisite goes first");
+	assert.equal(w.queue.all().find((t) => t.id === dependent.id)!.granted, undefined);
+	assert.ok(w.queue.all().find((t) => t.id === prereq.id)!.granted);
+
+	w.queue.remove(prereq.id); // its launch started
+	w.caps = [{ session: "s-api", open: 2, todos: [{ id: 2, subject: "endpoint" }, { id: 3, subject: "docs" }] }]; // todo 1 completed
+	w.clock.advance(MIN);
+	assert.deepEqual(tick("green").notices.map((n) => [n.kind, n.text.match(/«(.+)»/)![1]]), [["grant", "api-endpoint"]], "its prerequisite done, the dependent is granted");
+
+	const { w: v, add: addV, tick: tickV } = world();
+	v.caps = [{ session: "s-web", open: 2, todos: [{ id: 7, subject: "fixture" }, { id: 8, subject: "e2e" }] }];
+	addV("s-web", "web-e2e", "high", { todo: 8, needs: [7] }); // its prerequisite is no ticket: it blocks all the same
+	assert.deepEqual(tickV("green").notices, []);
+	v.caps = [{ session: "s-web", open: 1 }]; // a file that lists no todos: nothing can be known, so the prerequisite counts open
+	assert.deepEqual(tickV("green").notices, []);
+});
+
+test("an unused grant returns to the queue with its queue time kept, and two unused grants drop the ticket", () => {
+	const { w, add, tick } = world();
+	const t = add("s-web", "web-test", "normal");
+	tick("green");
+	w.clock.advance(QUEUE.grantMs - 1);
+	tick("red");
+	assert.ok(w.queue.all()[0]!.granted, "a grant holds 10 minutes, at any level");
+	w.clock.advance(1);
+	assert.deepEqual(tick("red").notices, [], "returned at red: no new grant");
+	const back = w.queue.all()[0]!;
+	assert.deepEqual([back.granted, back.queuedAt, back.unused], [undefined, t.queuedAt, 1]);
+	assert.equal(placeOf(w.queue.all(), back.id, w.clock.now()).place, 1);
+
+	tick("green");
+	w.clock.advance(QUEUE.grantMs);
+	const dropped = tick("green");
+	assert.deepEqual(w.queue.all(), [], "two unused grants drop it");
+	assert.deepEqual(dropped.notices.map((n) => [n.session, n.kind, n.text]), [["s-web", "drop", "sb: the queued launch of «web-test» was dropped: its grant went unused 2 times; call subagent again with that name to queue it anew."]]);
+	assert.match(w.logs.at(-1)!, /^admit-dropped id=q_[0-9a-f]{10} why=unused session=s-web$/);
+});
+
+test("a ticket goes when its main is no longer live, and when its todo completes or is deleted", () => {
+	const { w, add, tick } = world();
+	add("s-web", "web-test", "normal");
+	add("s-api", "api-fix", "normal", { todo: 4 });
+	w.caps = [{ session: "s-api", open: 2, todos: [{ id: 4, subject: "fix" }, { id: 5, subject: "next" }] }];
+	w.live.delete("s-web");
+	tick("red");
+	w.clock.advance(QUEUE.goneMs - 1);
+	tick("red");
+	assert.equal(w.queue.all().length, 2, "a main missing from one reading keeps its ticket a while (a /reload, a slow broker)");
+	w.clock.advance(1);
+	assert.deepEqual(tick("red").notices, [], "nobody to tell");
+	assert.deepEqual(w.queue.all().map((t) => t.name), ["api-fix"]);
+	assert.match(w.logs.at(-1)!, /^admit-dropped id=\S+ why=main session=s-web$/);
+
+	w.caps = [{ session: "s-api", open: 2, todos: [{ id: 5, subject: "next" }, { id: 6, subject: "more" }] }];
+	const gone = tick("red");
+	assert.deepEqual(w.queue.all(), []);
+	assert.deepEqual(gone.notices.map((n) => n.text), ["sb: the queued launch of «api-fix» was dropped: its todo is done or was deleted."]);
+	assert.match(w.logs.at(-1)!, /why=todo session=s-api$/);
+
+	const { w: v, add: addV, tick: tickV } = world();
+	addV("s-api", "api-big", "normal", { todo: 9000 });
+	v.caps = [{ session: "s-api", open: 6000, todos: [{ id: 1, subject: "a" }] }]; // the file lists 1 of its 6000 open todos: todo 9000 may be open
+	tickV("red");
+	assert.equal(v.queue.all().length, 1, "a todo the file may not list is not taken for done");
+});
+
+// Boss 2026-12-05, Q1: 「也不能讓低優先度的工作完全沒進展」, so at a red that does not clear a ticket that waited 60 minutes starts, one every 15 minutes for the whole device.
+test("the maximum wait: at red, one ticket that waited 60 minutes is granted every 15 minutes, first in order, across a server restart", () => {
+	const { w, add, tick } = world();
+	add("s-web", "web-a", "low");
+	w.clock.advance(5 * MIN);
+	add("s-api", "api-b", "normal");
+	w.clock.advance(30 * MIN);
+	add("s-web", "web-c", "high");
+	w.clock.advance(25 * MIN - 1); // web-a 60 min less 1 ms, api-b 55, web-c 25
+	assert.deepEqual(tick("red").notices, []);
+	w.clock.advance(1);
+	const first = tick("red");
+	assert.deepEqual(first.notices.map((n) => n.text), ["sb: «web-a» may start now (it waited over 60 min at full load); call subagent with that name within 10 min."]);
+	assert.match(w.logs.at(-1)!, /^admit-granted id=\S+ tier=low waitedMs=3600000 level=red why=maxwait session=s-web$/);
+	w.queue.remove(w.queue.find("s-web", "web-a")!.id); // its launch started
+	w.clock.advance(5 * MIN);
+	assert.deepEqual(tick("red").notices, [], "api-b waited 60 minutes now, but the last went 5 minutes ago");
+
+	const restarted = createQueueWatch(w.dir), look = () => restarted.tick({ now: w.clock.now(), level: "red", live: w.live, caps: [], log: () => {} }).notices.map((n) => n.text.match(/«(.+)»/)![1]); // a new server reads when the last went
+	w.clock.advance(9 * MIN);
+	assert.deepEqual(look(), [], "14 minutes since the last");
+	w.clock.advance(MIN);
+	assert.deepEqual(look(), ["api-b"], "15 minutes later the next that waited 60 minutes, though web-c ranks ahead of it");
+	w.queue.remove(w.queue.find("s-api", "api-b")!.id);
+	w.clock.advance(15 * MIN);
+	assert.deepEqual(look(), [], "web-c has waited 55 minutes");
+	w.clock.advance(5 * MIN);
+	assert.deepEqual(look(), ["web-c"]);
+});
+
+test("a ticket names its place: one per main and name, its queue time kept on a second call and its tier raised, never lowered", () => {
+	const { w, add } = world();
+	const a = add("s-web", "web-a", "normal");
+	w.clock.advance(MIN);
+	add("s-api", "api-b", "normal");
+	assert.deepEqual(placeOf(w.queue.all(), a.id, w.clock.now()), { place: 1, size: 2 });
+	w.clock.advance(MIN);
+	const again = w.queue.add({ session: "s-api", name: " API-B ", tier: "high", points: 2 });
+	assert.equal(again.created, false);
+	assert.equal(again.ticket.queuedAt, w.clock.now() - MIN, "the queue time stays");
+	assert.deepEqual(placeOf(w.queue.all(), again.ticket.id, w.clock.now()), { place: 1, size: 2 }, "high now: first");
+	assert.equal(w.queue.add({ session: "s-api", name: "api-b", tier: "low", points: 1 }).ticket.tier, "high", "never lowered");
+	assert.equal(readdirSync(w.dir).filter((n) => !n.startsWith("_")).length, 2);
+	assert.equal(w.queue.find("s-api", "Api-B")?.id, again.ticket.id);
+	w.queue.remove(again.ticket.id);
+	assert.equal(existsSync(join(w.dir, `${again.ticket.id}.json`)), false);
+	assert.deepEqual(w.queue.all().map((t: Ticket) => t.name), ["web-a"]);
+});
+
+// §2.1: at red the server offers a Mac main no pool item except an urgent one.
+test("no pool offer to an attended main at red but a verified urgent item", () => {
+	const NOW = Date.parse("2026-12-05T08:00:00Z");
+	const item = (id: string, o: Partial<Item> = {}): Item => ({ v: 1, id, project: "/r/web", kind: "once", task: { subject: id, points: 1 }, posted: { by: "s0", at: NOW - 20 * MIN }, state: "open", runs: 0, history: [], ...o });
+	const main = (session: string): PoolMain => ({ session, name: session, kind: "coordinator", tabMain: true, paneStatus: "idle", brokerIdle: true, doing: 0, ready: 0, runs: 0, covers: () => true, fits: () => true, offers: () => true, idleSince: NOW - 30 * MIN });
+	const plain = item("p_aaaaaaaaaa"), claimedUrgent = item("p_bbbbbbbbbb", { task: { subject: "hotfix", metadata: { priority: "urgent" } }, priorityProof: "ticket" }), unproven = item("p_cccccccccc", { task: { subject: "says urgent", metadata: { priority: "urgent" } } });
+	const offered = (red: boolean) => pickOffer([plain, claimedUrgent, unproven], [main("m1"), main("m2"), main("m3")], NOW, {}, undefined, red).map((o) => o.item.id).sort();
+	assert.deepEqual(offered(false), ["p_aaaaaaaaaa", "p_bbbbbbbbbb", "p_cccccccccc"]);
+	assert.deepEqual(offered(true), ["p_bbbbbbbbbb"], "at red only the item whose urgent tier the pool verified at post");
+});
+
+// §2.3, §2.5: the capacity watch makes the grants each look and sends them as `capacity_grant`, and the device line and each main's row show the queue.
+test("the capacity watch grants each look, tells the main, and puts the queue on the device line and the main's row", async () => {
+	const root = mkdtempSync(join(tmpdir(), "psb-capq-w-")), dir = capDir(join(root, "board"));
+	dirs.push(root);
+	const clock = fakeClock(Date.parse("2026-12-05T08:00:00Z")), told: [string, string, string][] = [];
+	let pressure: Pressure = "red";
+	const mains: MainFacts[] = [{ session: "s-web", name: "web", workspace: "w1", role: "main", state: "idle", workers: [] }, { session: "s-api", name: "api", workspace: "w1", role: "main", state: "idle", workers: [] }];
+	const watch = createCapWatch({ dir, now: clock.now, log: () => {}, budget: () => undefined, load: () => ({ load1: 31, cores: 14, pressure, memPct: 9, swapGrowPct: 6.5 }), unattended: () => false, mains: async () => mains, allies: () => [], tell: async () => true, grant: async (session, text, kind) => (told.push([session, kind, text]), true) });
+	for (const s of ["s-web", "s-api"]) writeCap(dir, { v: 1, session: s, updated: clock.now(), doing: [], ready: [], open: 0 });
+	const queue = createQueue(queueDir(dir), clock.now);
+	queue.add({ session: "s-web", name: "web-test", tier: "normal", points: 1 });
+	clock.advance(1000);
+	queue.add({ session: "s-web", name: "web-lint", tier: "normal", points: 1 });
+	queue.add({ session: "s-api", name: "api-fix", tier: "high", points: 1 });
+	await watch.tick();
+	clock.advance(12 * MIN);
+	await watch.tick();
+	assert.deepEqual(told, [], "red: no grant");
+	const dev = readDevice(dir, clock.now())!;
+	assert.equal(capLine(dev, clock.now()), "capacity 0 pts · load 31 / 14 cores · red 12 min · 3 queued (1 high, 2 normal) · ready 0");
+	assert.deepEqual([dev.memPct, dev.swapGrowPct], [9, 6.5], "the readings a refusal names");
+	assert.deepEqual(rowCap(dev, "s-web", clock.now()).queued, ["web-test", "web-lint"]);
+	pressure = "amber";
+	clock.advance(MIN);
+	await watch.tick();
+	assert.deepEqual(told, [["s-api", "grant", "sb: «api-fix» may start now; call subagent with that name within 10 min."]]);
+	assert.match(capLine(readDevice(dir, clock.now())!, clock.now()), / · amber · 3 queued \(1 high, 2 normal\) · /, "a granted ticket stays queued until its launch; amber entered this look");
+});
+
+test("a queued launch of a main the broker lists but this Herdr slot does not sample keeps its ticket; one the broker no longer lists goes after 5 minutes", async () => {
+	const root = mkdtempSync(join(tmpdir(), "psb-capq-a-")), dir = capDir(join(root, "board"));
+	dirs.push(root);
+	const clock = fakeClock(Date.parse("2026-12-05T08:00:00Z")), alive = new Set(["s-web", "s-other"]);
+	const watch = createCapWatch({ dir, now: clock.now, log: () => {}, budget: () => undefined, load: () => ({ load1: 31, cores: 14, pressure: "red" }), unattended: () => false, mains: async () => [{ session: "s-web", name: "web", workspace: "w1", role: "main", state: "idle", workers: [] }], allies: () => [], tell: async () => true, grant: async () => true, alive: () => alive });
+	const queue = createQueue(queueDir(dir), clock.now);
+	queue.add({ session: "s-other", name: "other-test", tier: "normal", points: 1 });
+	for (let i = 0; i < 7; i++) (await watch.tick(), clock.advance(MIN));
+	assert.deepEqual(queue.all().map((t) => t.name), ["other-test"], "its main is on the broker: kept");
+	alive.delete("s-other");
+	for (let i = 0; i < 6; i++) (await watch.tick(), clock.advance(MIN));
+	assert.deepEqual(queue.all(), []);
+});

@@ -323,3 +323,19 @@ test("R2-F007: the start sweep posts only moves from a main (a role record or a 
 	assert.deepEqual(readItems(w.dir, w.key).map((i) => i.task.subject), ["main's"]);
 	assert.equal((readItems(w.dir, w.key)[0]!.task.metadata as { cwd?: string } | undefined)?.cwd, w.r.sb, "R-F001: a swept task with no target gets its main's place as its target");
 });
+
+// docs/specs/2026-12-05-load-gate.md §2.1: at an attended device's red the server offers no pool item but an urgent one; an unattended device's red offers as before (its points gate the claim).
+test("at an attended device's red only an item whose urgent tier the pool verified is offered", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("idle-1");
+	w.main("idle-2");
+	const red = (unattended: boolean) => ({ v: 1 as const, at: w.now(), points: 0, load1: 30, cores: 8, pressure: "red" as const, ready: 0, open: 0, unattended, mains: [] });
+	const plain = postItem(w.dir, { project: w.r.sb, task: w.at("Port the parser"), by: "boss", now: w.now() });
+	await watch.tick(w.facts, w.caps, red(false));
+	assert.equal(w.told.length, 0, "a plain item waits while the device is red");
+	const urgent = postItem(w.dir, { project: w.r.sb, task: { ...w.at("Fix the outage"), metadata: { ...w.at("").metadata, priority: "urgent" } }, by: "boss", now: w.now(), priorityProof: "boss-turn" });
+	await watch.tick(w.facts, w.caps, red(false));
+	assert.deepEqual(w.told.map((t) => t.text.includes(urgent.id)), [true]);
+	await watch.tick(w.facts, w.caps, red(true));
+	assert.ok(w.told.at(-1)!.text.includes(plain.id), "an unattended device's red offers it");
+});

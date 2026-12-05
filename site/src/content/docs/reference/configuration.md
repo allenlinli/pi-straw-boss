@@ -61,7 +61,7 @@ The page and the `/boss link` commands write the `link` section's `teams` themse
 On an unattended device, the root-owned `/etc/straw-link/policy.json` takes the teams and the trust instead, and the `link` section is ignored.
 
 Set priority on the todo, not in `config.json`: `metadata.priority` takes `low`, `normal` (default), `high` or `urgent`.
-The local capacity file keeps the tier with `metadata.ticket` (the ticket id) and `metadata.labels` (its labels); none of these changes the points budget.
+The local capacity file keeps the tier with `metadata.ticket` (the ticket id) and `metadata.labels` (its labels); none of these changes the points budget. On an attended computer at full load the tier orders the launch queue of `worker` launches; there is no setting for that gate.
 
 ## The project's `apps.json`
 

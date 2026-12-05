@@ -60,6 +60,9 @@ pi-straw-boss 不需要任何設定就能運作。
 頁面與 `/boss link` 指令會自己寫入 `link` 區段的 `teams`；只有要修復時才手動編輯。
 在無人值守裝置上，改由 root 擁有的 `/etc/straw-link/policy.json` 提供團隊與信任，`link` 區段會被忽略。
 
+優先級設在待辦上，不設在 `config.json`：`metadata.priority` 可填 `low`、`normal`（預設）、`high` 或 `urgent`。
+本機產能檔案會一併保留優先級、`metadata.ticket`（工單編號）和 `metadata.labels`（工單標籤）；這些欄位都不會改變點數預算。
+
 ## 專案的 `apps.json`
 
 專案在 git 根目錄的 `.straw-boss/apps.json`（第一個不存在時用 `.claude/straw-boss/apps.json`）描述它的 app。

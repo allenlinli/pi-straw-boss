@@ -64,6 +64,7 @@ import { registerOwed } from "./owed.ts";
 import { createForks, registerForkGuard } from "./forkmain.ts";
 import { registerForkImport } from "./forkimport.ts";
 import { registerCarry } from "./carry.ts";
+import { registerPriority } from "./todoledger.ts";
 import { createPool } from "./pool/tool.ts";
 import { registerChildPoolGuard, registerPoolFence } from "./pool/fence.ts";
 import { poolEnabled } from "./pool/store.ts";
@@ -103,6 +104,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		registerTrust(pi, kit, undefined, auto.trust); // pi's startup trust question reaches the GUI too, before any session has joined the net (trust/ask.ts), subagents included
 		interceptUi(pi, auto); // any extension's select and confirm reach the same bridge, subagents included
 		// The doctor (doctorlive.ts): every session in a pane checks its own tools at each session start (a child never warns); /boss doctor goes to the ones that are no child, sb_doctor to the joined ones and the tower.
+		registerPriority(pi); // pi-todo-ledger validates each pane's own tier, children included
 		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell };
 		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), registerChildPoolGuard(pi), auto.attach()); // a child records its role for the net (childkind.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.

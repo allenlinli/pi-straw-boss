@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { dirname, join } from "node:path";
 import { BOARD, type BoardItem, clean, cleanPlan, cleanText, type Count, safeSession, STALE_MS } from "./board.ts";
 import type { Plan } from "./boardplan.ts";
+import { isTier, type Tier } from "./priority.ts";
 import { todoDeadlines } from "./todoledger.ts";
 import type { Todo } from "./items.ts";
 import { type PoolFacts, poolCap } from "./pool/cap.ts";
@@ -25,7 +26,7 @@ const JOBS = 50, DETAIL = 120;
 /** A main stopped on its model quota: `until` (epoch ms) when it expects to resume, if known. */
 export interface Pause { reason: "quota"; at: number; until?: number; detail?: string }
 /** A todo as capacity counts it: its owner, when it names one, and its points. */
-export interface Job { owner?: string; points: number; until?: number; /** The todo's uid (a pool claim's task is known by it, docs/specs/2026-12-02-todo-pool.md §7). */ uid?: string }
+export interface Job extends PriorityFacts { owner?: string; points: number; until?: number; /** The todo's uid (a pool claim's task is known by it, docs/specs/2026-12-02-todo-pool.md §7). */ uid?: string }
 /** An open todo as the stale reminder names it (docs/specs/2026-11-28-stale-snooze.md): `until`, when `metadata.until` or `metadata.waitsOn` defers it (8.64e15 for a wait on a person). */
 export interface CapTodo { id: number; subject: string; until?: number }
 /**
@@ -38,10 +39,15 @@ export interface MainCap { v: 1; session: string; updated: number; doing: Job[];
 
 const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
 const pointsOf = (t: Pick<Todo, "points">) => t.points ?? DEFAULT_POINTS;
-const job = (t: Pick<Todo, "owner" | "points" | "uid">): Job => ({ ...(t.owner ? { owner: t.owner } : {}), points: pointsOf(t), ...(t.uid ? { uid: t.uid } : {}) });
+interface PriorityFacts { tier?: Tier; ticket?: string; labels?: string[] }
+/** Absent tier means normal, including in older capacity files. These ticket details stay in the local main file. */
+function priorityFacts(tier: unknown, ticket: unknown, labels: unknown): PriorityFacts {
+	return { ...(isTier(tier) && { tier }), ...(typeof ticket === "string" && ticket.trim() && { ticket: ticket.trim() }), ...(Array.isArray(labels) && { labels: labels.filter((l): l is string => typeof l === "string") }) };
+}
+const job = (t: CapTask): Job => ({ ...priorityFacts(t.tier, t.ticket, t.labels), ...(t.owner ? { owner: t.owner } : {}), points: pointsOf(t), ...(t.uid ? { uid: t.uid } : {}) });
 
 /** A ledger record as capacity counts it. */
-export type CapTask = Pick<Todo, "id" | "subject" | "status" | "owner" | "blockedBy" | "points" | "uid">;
+export type CapTask = PriorityFacts & Pick<Todo, "id" | "subject" | "status" | "owner" | "blockedBy" | "points" | "uid">;
 const TASK_STATUSES = new Set(["pending", "in_progress", "completed"]);
 /** Every record of a todo snapshot as capacity counts it (review r2-F001): the whole ledger, apart from the board's display parser (items.ts `todosOf`) and its 200 rows. */
 export function capTasksOf(snapshot: unknown): CapTask[] {
@@ -49,7 +55,7 @@ export function capTasksOf(snapshot: unknown): CapTask[] {
 	return (Array.isArray(tasks) ? tasks : []).flatMap((t: Record<string, unknown> | null): CapTask[] => {
 		if (!(typeof t?.id === "number" && typeof t.subject === "string" && TASK_STATUSES.has(t.status as string))) return [];
 		const md = (typeof t.metadata === "object" && t.metadata !== null ? t.metadata : {}) as Record<string, unknown>, owner = typeof t.owner === "string" ? t.owner.trim().slice(0, 64) : "", points = num(md.points, 0, 10) ?? num(t.points, 0, 10);
-		return [{ id: t.id, subject: t.subject, status: t.status as Todo["status"], ...(owner ? { owner } : {}), ...(typeof t.uid === "string" && /^t_[a-z2-7]{10}$/.test(t.uid) ? { uid: t.uid } : {}), ...(Array.isArray(t.blockedBy) ? { blockedBy: t.blockedBy.filter(Number.isSafeInteger) } : {}), ...(points !== undefined ? { points } : {}) }];
+		return [{ ...priorityFacts(md.priority, md.ticket, md.labels), id: t.id, subject: t.subject, status: t.status as Todo["status"], ...(owner ? { owner } : {}), ...(typeof t.uid === "string" && /^t_[a-z2-7]{10}$/.test(t.uid) ? { uid: t.uid } : {}), ...(Array.isArray(t.blockedBy) ? { blockedBy: t.blockedBy.filter(Number.isSafeInteger) } : {}), ...(points !== undefined ? { points } : {}) }];
 	});
 }
 
@@ -131,7 +137,7 @@ const readJson = (file: string): Record<string, unknown> | undefined => {
 };
 const jobsOf = (v: unknown, max = JOBS): Job[] => (Array.isArray(v) ? v.slice(0, max).flatMap((j: Record<string, unknown> | null) => {
 	const points = num(j?.points, 0, 10), owner = clean(j?.owner, 64);
-	return points === undefined ? [] : [{ ...(owner ? { owner } : {}), points, ...(num(j?.until, 0, 8.64e15) !== undefined ? { until: j!.until as number } : {}), ...(typeof j?.uid === "string" && /^t_[a-z2-7]{10}$/.test(j.uid) ? { uid: j.uid } : {}) }];
+	return points === undefined ? [] : [{ ...priorityFacts(j?.tier, j?.ticket, j?.labels), ...(owner ? { owner } : {}), points, ...(num(j?.until, 0, 8.64e15) !== undefined ? { until: j!.until as number } : {}), ...(typeof j?.uid === "string" && /^t_[a-z2-7]{10}$/.test(j.uid) ? { uid: j.uid } : {}) }];
 }) : []);
 
 export function writeCap(dir: string, cap: MainCap): void {

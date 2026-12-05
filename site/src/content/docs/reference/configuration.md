@@ -60,6 +60,9 @@ The settings file is `<agentDir>/straw-boss/config.json`, where `<agentDir>` is 
 The page and the `/boss link` commands write the `link` section's `teams` themselves; edit it by hand only to fix it.
 On an unattended device, the root-owned `/etc/straw-link/policy.json` takes the teams and the trust instead, and the `link` section is ignored.
 
+Set priority on the todo, not in `config.json`: `metadata.priority` takes `low`, `normal` (default), `high` or `urgent`.
+The local capacity file keeps the tier with `metadata.ticket` (the ticket id) and `metadata.labels` (its labels); none of these changes the points budget.
+
 ## The project's `apps.json`
 
 A project describes its apps in `.straw-boss/apps.json` at the git root (or `.claude/straw-boss/apps.json` when the first is absent).

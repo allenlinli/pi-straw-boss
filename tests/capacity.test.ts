@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { capLine, capOfTodos, type DeviceCap, joinCaps, type MainCap, type MainFacts, pauseOf, pauseText, readCaps, readDevice, roomFor, staleOf, underFor, writeCap, writeDevice } from "../src/capacity.ts";
+import { capLine, capOfTodos, capTasksOf, type DeviceCap, joinCaps, type MainCap, type MainFacts, pauseOf, pauseText, readCaps, readDevice, roomFor, staleOf, underFor, writeCap, writeDevice } from "../src/capacity.ts";
 import { todosOf } from "../src/items.ts";
 
 // Device capacity (docs/specs/2026-11-24-capacity.md): the todo list's facts, the join with the workers that run, the device row's flags, and the files.
@@ -33,6 +33,15 @@ test("capOfTodos: in-progress todos with an owner are doing, pending todos whose
 		["blocker deleted", [t(2, "pending", { blockedBy: [9], owner: "w2" })], { doing: [], ready: [{ owner: "w2", points: 1 }], open: 1 }],
 	];
 	for (const [name, list, want] of cases) assert.deepEqual(capOfTodos(list), want, name);
+});
+
+test("capacity carries the todo tier, ticket and labels through a local job's file", () => {
+	const metadata = { priority: "high", ticket: "web-8", labels: ["release", "web"] };
+	const list = capTasksOf({ tasks: [{ id: 1, subject: "verify", status: "pending", metadata }, { id: 2, subject: "build", status: "in_progress", owner: "api", metadata }] });
+	const dir = tmp(), facts = capOfTodos(list);
+	writeCap(dir, cap("main", facts));
+	const [saved] = readCaps(dir);
+	for (const row of [...list, ...saved!.doing, ...saved!.ready]) assert.deepEqual([row.tier, row.ticket, row.labels], ["high", "web-8", ["release", "web"]]);
 });
 
 test("scheduled todos become ready on a server tick without a ledger change", () => {

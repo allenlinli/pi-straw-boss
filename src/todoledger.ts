@@ -1,3 +1,6 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isTier } from "./priority.ts";
+
 // pi-todo-ledger's public contract, version 1 (its CONTRACT.md and schema/todo-v1.schema.json; docs/specs/2026-11-24-todo-ledger.md): the names and shapes sb reads and registers through, with no import of that package.
 // A session's list is the newest valid `todo/v1` entry on its branch; the ledger asks registered guards before a change commits.
 export const TODO_V1 = "todo/v1";
@@ -8,6 +11,60 @@ export interface LedgerChange { /** `move` (pi-todo-ledger 0.12.0) reaches a gua
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A successful tracker read, never the model's arguments, a label, bash output, or prose. A newer reading without priority supplies no proof. */
+function ticketReading(entry: unknown): { id: string; urgent: boolean } | undefined {
+	if (!isObject(entry) || entry.type !== "message" || !isObject(entry.message)) return;
+	const m = entry.message, d = m.details;
+	if (m.role !== "toolResult" || m.isError !== false || !isObject(d)) return;
+	if (m.toolName !== "ttt" && !(m.toolName === "team_work" && (d.action === "start" || d.action === "pickup"))) return;
+	const ticket = isObject(d.ticket) ? d.ticket : d;
+	const id = isObject(d.ticket) ? ticket.id : d.ticket;
+	if (typeof id !== "string" || !id.trim()) return;
+	const seed = m.toolName === "team_work" && d.action === "start" && isObject(d.todoSeed) ? d.todoSeed.metadata : undefined;
+	const priority = ticket.priority ?? (isObject(seed) && seed.ticket === id ? seed.priority : undefined);
+	return { id, urgent: priority === 1 || priority === "Urgent" || priority === "urgent" };
+}
+
+/** The namespace validates the scalar on every write; only a change guard sees whether this call actually raises a task to urgent. */
+export function registerPriority(pi: ExtensionAPI): void {
+	let session: ExtensionContext["sessionManager"] | undefined, bossInput = false, bossTurn = false;
+	const reset = () => { bossInput = bossTurn = false; };
+	pi.on("session_start", (_e, ctx) => { reset(); session = ctx.sessionManager; });
+	pi.on("session_tree", (_e, ctx) => { reset(); session = ctx.sessionManager; });
+	pi.on("session_shutdown", () => { reset(); session = undefined; });
+	// The boss-insert sources (planhint.ts), at an idle start as in runmode.ts. A steer cannot lend its provenance to the running turn; a custom wake never consumes an earlier user input as its own.
+	pi.on("input", (e, ctx) => { bossInput = ctx.isIdle() && (e.source === "interactive" || e.source === "rpc"); });
+	pi.on("before_agent_start", e => { bossTurn = e.messageType === "user" && bossInput; bossInput = false; });
+	pi.on("agent_settled", reset);
+	const check = (change: LedgerChange): string | undefined => {
+		if (change.op !== "create" && change.op !== "update") return;
+		const urgent = (task: unknown): task is Json & { metadata: Json } => isObject(task) && isObject(task.metadata) && task.metadata.priority === "urgent";
+		const before = new Set(change.before.filter(urgent).map(t => t.id));
+		const added = change.after.filter(urgent).filter(t => !before.has(t.id));
+		if (!added.length) return;
+		const refuse = "sb: raising a todo to urgent needs a turn started by the boss or a matching Urgent ticket from the tracker on this session branch";
+		if (!session || session.getSessionId() !== change.sessionId) return refuse;
+		if (bossTurn) return;
+		const need = new Set<string>();
+		for (const t of added) {
+			const ticket = t.metadata.ticket;
+			if (typeof ticket !== "string" || !ticket.trim()) return refuse;
+			need.add(ticket.trim());
+		}
+		const branch = session.getBranch();
+		for (let i = branch.length - 1; i >= 0 && need.size; i--) {
+			const read = ticketReading(branch[i]);
+			if (read && need.delete(read.id) && !read.urgent) return refuse;
+		}
+		return need.size ? refuse : undefined;
+	};
+	const register = () => {
+		pi.events?.emit?.("todo:namespace", { v: 1, ns: "priority", validate: (v: unknown) => v === undefined || isTier(v) ? undefined : "use urgent, high, normal or low" });
+		pi.events?.emit?.(GUARD_EVENT, { v: 1, id: "sb-priority", imports: true, moves: true, check });
+	};
+	register(); pi.events?.on(READY_EVENT, d => { if (isObject(d) && d.v === 1) register(); });
+}
 /** Capacity-only deadlines by todo id, over the whole ledger (r2-F001). Date-only means midnight UTC; reject dates Date.parse would roll into the following month. */
 export function todoDeadlines(snapshot: unknown): Map<number, number> {
 	const dates = new Map<number, number>();

@@ -11,11 +11,15 @@ import { runEndOf } from "./run-end.ts";
 // drained, so an end still kept then was dropped: it goes again as Maestro sent it, and pi, idle, starts the turn that answers it. An aborted run proves
 // nothing: an abort outside the TUI's handler (pi's RPC mode, a compaction, a session teardown) leaves the queue for the next run, so its ends wait for the
 // next run that settles. Nothing is sent twice, and an abort is not undone by a wake.
+//
+// A kept message belongs to the session pi had when it was sent (review R-F002). The store outlives a session switch in the same process, so at each session start
+// it goes on only into that session (a `/reload`) or its rotation successor, the session boss_rotate starts with pi's `newSession` naming the old file as its parent;
+// a `/resume`, a fork or a plain `/new` drops it, with one log line.
 
 type Send = ExtensionAPI["sendMessage"];
 type Message = Parameters<Send>[0];
 type Options = Parameters<Send>[1];
-interface Kept { message: Message; options: Options }
+interface Kept { message: Message; options: Options; /** The session id and file it was sent into: unknown for one an older load kept. */ session?: string; file?: string }
 
 const SLOT = Symbol.for("pi-straw-boss/host-result-delivery/v1");
 /** The messages this process keeps, by `keyOf`. A `/reload` builds the host again and its new load takes them over, as Maestro's runtime outlives it. */
@@ -26,6 +30,21 @@ const keyOf = (m: { customType?: string; content?: unknown; details?: unknown })
 	const end = runEndOf(m);
 	return end ? `${end.kind}:${end.id}` : `${m.customType}\n${JSON.stringify([m.content ?? null, m.details ?? null])}`;
 };
+/** The session a context stands for; none for a context pi retired with its session. */
+function sessionOf(c: ExtensionContext | undefined): { id: string; file?: string; parent?: string } | undefined {
+	if (!c) return undefined;
+	try {
+		const sm = c.sessionManager;
+		return { id: sm.getSessionId(), file: sm.getSessionFile(), parent: sm.getHeader()?.parentSession };
+	} catch {
+		return undefined;
+	}
+}
+const mine = (kept: Kept, id: string | undefined): boolean => kept.session === undefined || kept.session === id;
+/** One log line for messages the store let go, which nothing will deliver. */
+function dropped(count: number, why: string): void {
+	if (count) console.warn(`[pi-straw-boss] dropped ${count} kept subagent message${count === 1 ? "" : "s"}: ${why}`);
+}
 /** Whether pi holds a send in its queue while it runs a turn: one with a turn, not stored for the next turn. */
 const queues = (options: Options): boolean => options?.triggerTurn !== false && options?.deliverAs !== "nextTurn";
 
@@ -49,22 +68,37 @@ export function steerKept(pi: Pick<ExtensionAPI, "sendMessage">, message: Messag
 
 export function resultDelivery(pi: ExtensionAPI): ResultDelivery {
 	let ctx: ExtensionContext | undefined;
-	const see = (_event: unknown, c: ExtensionContext) => void (ctx = c);
-	pi.on("session_start", see);
-	pi.on("agent_start", see);
+	pi.on("session_start", (event, c) => {
+		ctx = c;
+		const here = sessionOf(c);
+		if (!here) return;
+		let gone = 0;
+		for (const [key, kept] of keptEnds()) {
+			if (mine(kept, here.id)) continue;
+			if (event.reason === "new" && here.parent && kept.file === here.parent) Object.assign(kept, { session: here.id, file: here.file });
+			else (keptEnds().delete(key), gone++);
+		}
+		dropped(gone, `another session's (${event.reason})`);
+	});
+	pi.on("agent_start", (_event, c) => void (ctx = c));
 	pi.on("message_end", (event) => {
 		const m = event.message as { role?: string; customType?: string; content?: unknown; details?: unknown };
 		if (m.role === "custom" && keptEnds().size) keptEnds().delete(keyOf(m));
 	});
-	pi.on("agent_settled", (event) => {
+	pi.on("agent_settled", (event, c) => {
 		if (event.aborted) return;
-		const kept = keptEnds();
+		const kept = keptEnds(), id = sessionOf(c)?.id;
 		// pi defers a send with a turn made while it settles, and starts that turn once every handler has run. One that throws stays kept for the next settle.
-		for (const [key, { message, options }] of [...kept]) {
-			pi.sendMessage(message, options);
+		for (const [key, entry] of [...kept]) {
+			if (!mine(entry, id)) continue;
+			pi.sendMessage(entry.message, entry.options);
 			kept.delete(key);
 		}
 	});
+	const hold = (message: Message, options: Options) => {
+		const here = sessionOf(ctx);
+		keptEnds().set(keyOf(message), { message, options, ...(here ? { session: here.id, ...(here.file ? { file: here.file } : {}) } : {}) });
+	};
 	const delivery: ResultDelivery = {
 		busy() {
 			try {
@@ -74,13 +108,13 @@ export function resultDelivery(pi: ExtensionAPI): ResultDelivery {
 			}
 		},
 		keep(message, options) {
-			if (runEndOf(message) && queues(options)) keptEnds().set(keyOf(message), { message, options });
+			if (runEndOf(message) && queues(options)) hold(message, options);
 		},
 		send(message, options) {
 			const queued = delivery.busy();
 			pi.sendMessage(message, options);
 			// After the send: a send that threw is its sender's to retry, not ours to keep.
-			if (queued && queues(options)) keptEnds().set(keyOf(message), { message, options });
+			if (queued && queues(options)) hold(message, options);
 		},
 	};
 	installed.set(pi, delivery);

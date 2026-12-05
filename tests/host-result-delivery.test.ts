@@ -199,3 +199,44 @@ test("one of sb's own steers pi delivers from its queue is not kept, and a steer
 	assert.equal(keptEnds().size, 0, "an idle pi starts the turn at once: nothing to keep");
 	assert.ok(!w.said().includes("EXTRA"));
 });
+
+// A fake pi for what a real session cannot stage cheaply: other sessions in the same process, and the clock.
+function fakePi() {
+	const handlers = new Map<string, ((event: unknown, ctx: unknown) => unknown)[]>(), sent: { message: { customType?: string; details?: unknown }; options: unknown }[] = [];
+	const pi = { on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => void handlers.set(name, [...(handlers.get(name) ?? []), fn]), sendMessage: (message: never, options: unknown) => void sent.push({ message, options }) } as unknown as ExtensionAPI;
+	const emit = async (name: string, event: unknown, ctx: unknown) => { for (const fn of handlers.get(name) ?? []) await fn(event, ctx); };
+	let idle = false;
+	const ctxOf = (id: string, parent?: string) => ({ mode: "tui", isIdle: () => idle, sessionManager: { getSessionId: () => id, getSessionFile: () => `/s/${id}.jsonl`, getHeader: () => ({ type: "session", id, ...(parent ? { parentSession: parent } : {}) }) } });
+	return { pi, sent, emit, ctxOf, setIdle: (v: boolean) => void (idle = v) };
+}
+const orphan = (id: string) => ({ customType: "straw-boss-orphan-result", content: `Straw Boss: ${id} finished`, display: true, details: { id } });
+/** A steer kept in session `a` (sent while it ran a turn), then the start of session `b` for `reason`. */
+async function keptThen(reason: string, b: string, parent?: string) {
+	keptEnds().clear();
+	const f = fakePi(), d = resultDelivery(f.pi), a = f.ctxOf("a");
+	await f.emit("session_start", { type: "session_start", reason: "startup" }, a);
+	await f.emit("agent_start", { type: "agent_start" }, a);
+	d.send(orphan("o1"), { triggerTurn: true, deliverAs: "steer" });
+	f.sent.length = 0;
+	f.setIdle(true);
+	await f.emit("agent_settled", { type: "agent_settled", aborted: true }, a); // aborted: not resent here
+	const next = f.ctxOf(b, parent);
+	await f.emit("session_start", { type: "session_start", reason, previousSessionFile: "/s/a.jsonl" }, next);
+	await f.emit("agent_settled", { type: "agent_settled", aborted: false }, next);
+	return f.sent.map((s) => (s.message.details as { id: string }).id);
+}
+
+// (b) R-F002: a kept message belongs to the session it was sent into, or to that session's rotation successor (boss_rotate: pi's newSession with the old file as parent).
+test("a kept steer goes to its own session after a /reload and to a boss_rotate successor, and is dropped, logged once, for a /resume, a fork or a plain /new", async (t) => {
+	t.after(() => keptEnds().clear());
+	const warn = t.mock.method(console, "warn", () => {});
+	assert.deepEqual(await keptThen("reload", "a"), ["o1"], "a /reload is the same session");
+	assert.deepEqual(await keptThen("new", "b", "/s/a.jsonl"), ["o1"], "boss_rotate's successor owns its work");
+	assert.equal(warn.mock.callCount(), 0);
+	assert.deepEqual(await keptThen("resume", "c"), [], "an unrelated /resume gets nothing");
+	assert.equal(warn.mock.callCount(), 1, "logged once");
+	assert.match(String(warn.mock.calls[0]!.arguments[0]), /dropped 1 kept/);
+	assert.deepEqual(await keptThen("fork", "d", "/s/a.jsonl"), [], "a fork is not the session's successor");
+	assert.deepEqual(await keptThen("new", "e"), [], "a plain /new names no parent");
+	assert.equal(keptEnds().size, 0);
+});

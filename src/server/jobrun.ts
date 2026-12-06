@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gzip as gzipCb } from "node:zlib";
 import { capDir, readBudget, readDevice } from "../capacity.ts";
 import { createReservations } from "../capres.ts";
 import { readJobs } from "../jobs/config.ts";
@@ -26,7 +27,7 @@ import { serverCli } from "./version.ts";
 // stop (the time limit, a cancel, a revocation) reaps its group, SIGTERM then SIGKILL 10 s later. Every git, `ps` and file read here is async or a small sync write; nothing waits on a job.
 
 export const QUEUE_MS = 120 * 60_000, HALT_AGAIN_MS = 60_000, TAIL = 64 * 1024, GIT_MS = 120_000;
-const RANK = { urgent: 4, high: 3, normal: 2, low: 1 } as const;
+const RANK = { urgent: 4, high: 3, normal: 2, low: 1 } as const, gzip = promisify(gzipCb);
 type Exit = { code: number | null; signal: string | null; at: number };
 
 export interface RunnerDeps {
@@ -82,7 +83,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		const t = await tail(rec), text = t.text.toString("utf8");
 		const outcome = rec.stopped === "timeout" ? "timeout" : rec.stopped ? "error" : !exit ? "error" : exit.code === 0 ? "pass" : exit.code === null && !exit.signal ? "error" : "fail";
 		const line = rec.stopped === "cancelled" || rec.stopped === "revoked" ? `${rec.stopped}${summaryOf(text, rec.job?.summary) ? ` · ${summaryOf(text, rec.job?.summary)}` : ""}` : !exit && !rec.stopped ? "the runner ended without an exit code" : summaryOf(text, rec.job?.summary);
-		const gz = gzipSync(t.text), ms = Math.max(0, (exit?.at ?? now()) - (rec.startedAt ?? rec.at));
+		const gz = await gzip(t.text), ms = Math.max(0, (exit?.at ?? now()) - (rec.startedAt ?? rec.at));
 		const m: JobWire = { op: "result", id: rec.id, outcome, ...(exit?.code !== null && exit?.code !== undefined ? { exit: exit.code } : {}), ms, ...(rec.sha ? { sha: rec.sha } : {}), line, ...(t.size ? { file: { name: "out", bytes: t.text.length, sha256: createHash("sha256").update(gz).digest("hex"), gz, truncated: t.size > TAIL } } : {}) };
 		const done = move(rec, ["running"], { state: "done", endedAt: now() });
 		if (!done) return; // another look ended it

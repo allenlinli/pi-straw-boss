@@ -103,7 +103,7 @@ test("a target removed meanwhile is refused at run time; a restarted provider en
 
 test("fitGzip keeps the head that fits", async () => {
 	const noise = (await import("node:crypto")).randomBytes(400_000);
-	const fit = fitGzip(noise, 64 * 1024);
+	const fit = await fitGzip(noise, 64 * 1024);
 	assert.ok(fit.gz.length <= 64 * 1024 && fit.kept < noise.length && fit.kept > 0);
 	assert.equal(gunzipSync(fit.gz).length, fit.kept);
 });

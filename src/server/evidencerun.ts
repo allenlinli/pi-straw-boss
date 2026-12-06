@@ -1,8 +1,10 @@
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gzip as gzipCb } from "node:zlib";
 import { resolveExe } from "../exe.mjs";
 import { type EvidenceTarget, readEvidence } from "../jobs/config.ts";
 import { jobsDir, readRun, readRuns, type RunRecord, type RunState, runWork, transition } from "../jobs/ledger.ts";
@@ -33,10 +35,11 @@ export interface EvidenceDeps {
 export const evidenceOwner = (rec: Pick<RunRecord, "id">) => `evidence-${rec.id.slice(0, 8)}`;
 const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
-/** The head of `text` whose gzip fits `limit`: the whole when it fits, else a shorter head each try. */
-export function fitGzip(text: Buffer, limit: number = JOB_LIMITS.file): { gz: Buffer; kept: number } {
-	let kept = text.length, gz = gzipSync(text);
-	while (gz.length > limit && kept > 0) { kept = Math.floor(kept * (limit / gz.length) * 0.95); gz = gzipSync(text.subarray(0, kept)); }
+const gzip = promisify(gzipCb);
+/** The head of `text` whose gzip fits `limit`: the whole when it fits, else a shorter head each try. Off the main loop (zlib's thread pool); a text far over the limit is cut to 16 times it first, which no SQL output compresses past. */
+export async function fitGzip(text: Buffer, limit: number = JOB_LIMITS.file): Promise<{ gz: Buffer; kept: number }> {
+	let kept = Math.min(text.length, limit * 16), gz = await gzip(text.subarray(0, kept));
+	while (gz.length > limit && kept > 0) { kept = Math.floor(kept * (limit / gz.length) * 0.95); gz = await gzip(text.subarray(0, kept)); }
 	return { gz, kept };
 }
 
@@ -49,9 +52,9 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		try { mkdirSync(jobsDir(d.stateDir), { recursive: true, mode: 0o700 }); appendFileSync(join(jobsDir(d.stateDir), "evidence.log"), `${JSON.stringify(line)}\n`, { mode: 0o600 }); } catch (error) { d.log("evidence-audit-failed", { error: (error as Error).message.slice(0, 120) }); }
 	};
 	const refuse = (rec: RunRecord, why: string) => { if (!move(rec, ["queued", "approval"], { state: "refused", endedAt: d.now() })) return; d.send(rec, { op: "refused", id: rec.id, why }); audit(rec, "refused", 0); };
-	const end = (rec: RunRecord, outcome: Outcome, line: string, exit?: number, file?: { body: Buffer; total: number }) => {
+	const end = async (rec: RunRecord, outcome: Outcome, line: string, exit?: number, file?: { body: Buffer; total: number }) => {
 		let wire: JobWire = { op: "result", id: rec.id, outcome, ...(exit !== undefined ? { exit } : {}), ms: Math.max(0, d.now() - (rec.startedAt ?? rec.at)), line };
-		if (file) { const fit = fitGzip(file.body); wire = { ...wire, file: { name: rec.request.name, bytes: fit.kept, sha256: createHash("sha256").update(fit.gz).digest("hex"), gz: fit.gz, truncated: fit.kept < file.body.length } }; }
+		if (file) { const fit = await fitGzip(file.body); wire = { ...wire, file: { name: rec.request.name, bytes: fit.kept, sha256: createHash("sha256").update(fit.gz).digest("hex"), gz: fit.gz, truncated: fit.kept < file.body.length } }; }
 		const done = move(rec, ["running", "queued"], { state: "done", endedAt: d.now() });
 		if (!done) return; // ended another way first
 		const no = d.allowed(done);
@@ -65,7 +68,7 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		if (target.stdin === "file") writeFileSync(qfile, query, { mode: 0o600 });
 		const args = target.argv.map((a) => a.split("{file}").join(qfile));
 		let file: string;
-		try { file = resolveExe(args[0]!, { env: d.env ?? process.env }); } catch (error) { move(rec, ["queued"], { startedAt: d.now() }); return end(rec, "error", `the target's program cannot be found: ${(error as Error).message.slice(0, 120)}`); }
+		try { file = resolveExe(args[0]!, { env: d.env ?? process.env }); } catch (error) { move(rec, ["queued"], { startedAt: d.now() }); return void end(rec, "error", `the target's program cannot be found: ${(error as Error).message.slice(0, 120)}`); }
 		const started = move(rec, ["queued"], { state: "running", startedAt: d.now() });
 		if (!started) return; // refused or cancelled meanwhile: nothing starts
 		const child = life.start({ file, args: args.slice(1), cwd: dir, env: d.env ?? process.env, pipes: true, owner: evidenceOwner(rec) }, {
@@ -80,7 +83,7 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		const timer = setTimeout(() => { const p = procs.get(rec.id); if (p) p.stopped ??= "timeout"; halt(child); }, target.timeoutSec * 1000);
 		timer.unref();
 		procs.set(rec.id, { child, timer });
-		const finish = (code: number | null, error?: string) => {
+		const finish = async (code: number | null, error?: string): Promise<void> => {
 			const p = procs.get(rec.id);
 			clearTimeout(timer);
 			procs.delete(rec.id);
@@ -93,12 +96,13 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 			if (code !== 0) return end(now, "fail", first || `exit ${code}`, code);
 			const header = [`# evidence «${rec.request.name}»`, `# query sha256: ${createHash("sha256").update(query).digest("hex")}`, `# provider: ${d.label()}`, `# approved by: ${now.approval?.by ?? "?"} (${now.approval?.via ?? "?"})`, `# ran: ${new Date(now.startedAt ?? d.now()).toISOString()}`, `# exit: ${code}`, `# bytes: ${size}${cut ? " (cut at maxBytes)" : ""}`, "", ""].join("\n");
 			const result = Buffer.concat([Buffer.from(header), body]);
-			writeFileSync(join(dir, "result.txt"), result, { mode: 0o600 });
+			await writeFile(join(dir, "result.txt"), result, { mode: 0o600 });
 			const lines = body.toString("utf8").split("\n").filter((l, i, all) => l !== "" || i < all.length - 1).length;
-			end(now, "pass", `${lines} lines, ${kb(size)}${cut ? " (cut at maxBytes)" : ""} · approved by ${now.approval?.by ?? "?"}`, 0, { body: result, total: result.length });
+			return end(now, "pass", `${lines} lines, ${kb(size)}${cut ? " (cut at maxBytes)" : ""} · approved by ${now.approval?.by ?? "?"}`, 0, { body: result, total: result.length });
 		};
-		child.once("close", (code: number | null) => void (procs.has(rec.id) && finish(code)));
-		child.once("error", (error: Error) => { if (procs.has(rec.id)) finish(null, error.message); });
+		const failed = (error: Error) => d.log("evidence-end-failed", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) });
+		child.once("close", (code: number | null) => void (procs.has(rec.id) && finish(code).catch(failed)));
+		child.once("error", (error: Error) => { if (procs.has(rec.id)) void finish(null, error.message).catch(failed); });
 	}
 	const targets = () => readEvidence(d.stateDir).targets;
 	async function tick(): Promise<void> {
@@ -110,7 +114,7 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 			const look = looks[i]!;
 			if (look.state === "unknown") continue;
 			if (look.state === "live") await life.stop(look.ref, d.killAfterMs).catch((error: Error) => d.log("evidence-stop-failed", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) }));
-			end(rec, "error", "the provider's sb server restarted while the query ran");
+			await end(rec, "error", "the provider's sb server restarted while the query ran");
 		}
 		for (const rec of all.filter((r) => r.state === "queued" && r.approval).sort((a, b) => a.at - b.at)) {
 			if (procs.size >= AT_ONCE) break;

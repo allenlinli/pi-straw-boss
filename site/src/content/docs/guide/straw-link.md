@@ -57,13 +57,14 @@ A main on a controller hands a box work through the [work pool](/pi-straw-boss/d
 
 A standing main on a controller may move a box's worker cap by up to 2 points either way of the box's own `capacity.budget`, without asking you: `capacity_adjust {device, delta, why}`, for example `{device: "box-2", delta: 1, why: "six ready todos wait"}`.
 The box takes it only from a controller it trusts at `dispatch`, keeps it relative to your budget (a second +1 is still +1), and answers with its cap now or why it refused.
-`delta: 0` puts the cap back. More than 2 either way stays yours: the main asks you.
-Your `capacity.max` in the box's `config.json` caps any raise, and a new `capacity.budget` voids the adjustment.
+`delta: 0` puts the cap back, and the cap never goes below 1. More than 2 either way stays yours: the main asks you.
+Your `capacity.max` in the box's `config.json` caps any raise, and a new `capacity.budget` voids the adjustment for good. The box's towers read a quiet line of it at their next run.
 The box's `/boss board` line names it: `capacity 3 / 5 pts (boss 4, +1 by mac · standing)`.
 
 ### Skipped git hooks on a box
 
-On an unattended box an agent's `git commit`, `git push` or `git merge` may not skip the repository's hooks (`--no-verify`, `commit -n`, `-c core.hooksPath=…`): sb refuses the command and names the command that would allow it.
+On an unattended box an agent's `git commit`, `git push` or `git merge` may not skip the repository's hooks (`--no-verify`, `commit -n`, `-c core.hooksPath=…`, `GIT_CONFIG_*` naming core.hooksPath, `HUSKY=0`), nor may it set `core.hooksPath` with `git config`: sb refuses the command and names the command that would allow it.
+A `git config --global` or `--system` setting of it is always refused, and agents there may not write, edit or name the grants file `hookgrants.json`.
 To allow it for a while, type at the box's pi terminal, directly or through operate: `/boss hooks grant <repo|.> <hours> <reason>` (at most 168 hours).
 The grant covers the repository and all its worktrees. `/boss hooks` lists the grants and `/boss hooks revoke <id>` ends one. An attended computer is not guarded.
 

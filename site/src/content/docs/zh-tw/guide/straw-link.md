@@ -57,13 +57,14 @@ Straw Link 把做同一個專案的隊友電腦上的塔台連起來。
 
 控制端的常駐主智慧體可以把盒子的工作者上限，在盒子自己的 `capacity.budget` 上下 2 點以內調整，不必問你：`capacity_adjust {device, delta, why}`，例如 `{device: "box-2", delta: 1, why: "six ready todos wait"}`。
 盒子只接受它信任到 `dispatch` 的控制端，調整以你的預算為基準保存（第二次 +1 仍是 +1），並回答它現在的上限或拒絕的理由。
-`delta: 0` 把上限調回原值。上下超過 2 點仍由你決定：主智慧體會來問你。
-盒子 `config.json` 裡你設的 `capacity.max` 限制任何調高，新的 `capacity.budget` 則讓調整作廢。
+`delta: 0` 把上限調回原值，上限也不會低於 1。上下超過 2 點仍由你決定：主智慧體會來問你。
+盒子 `config.json` 裡你設的 `capacity.max` 限制任何調高，新的 `capacity.budget` 則讓調整永久作廢。盒子的塔台會在下次 run 時讀到一行安靜的紀錄。
 盒子的 `/boss board` 那一行會寫出調整：`capacity 3 / 5 pts (boss 4, +1 by mac · standing)`。
 
 ### 盒子上略過 git hook
 
-在無人值守的盒子上，智慧體的 `git commit`、`git push` 或 `git merge` 不得略過儲存庫的 hook（`--no-verify`、`commit -n`、`-c core.hooksPath=…`）：sb 會拒絕這道指令，並附上能核准它的指令。
+在無人值守的盒子上，智慧體的 `git commit`、`git push` 或 `git merge` 不得略過儲存庫的 hook（`--no-verify`、`commit -n`、`-c core.hooksPath=…`、指名 core.hooksPath 的 `GIT_CONFIG_*`、`HUSKY=0`），也不得用 `git config` 設定 `core.hooksPath`：sb 會拒絕這道指令，並附上能核准它的指令。
+`git config --global` 或 `--system` 的設定一律拒絕，而且那裡的智慧體不得寫入、編輯或提到核准檔 `hookgrants.json`。
 要暫時允許，在盒子的 pi 終端機輸入（直接或透過 operate）：`/boss hooks grant <repo|.> <hours> <reason>`（最多 168 小時）。
 核准涵蓋該儲存庫與它所有的 worktree。`/boss hooks` 列出核准，`/boss hooks revoke <id>` 結束其中一項。有人值守的電腦不受這道防護。
 

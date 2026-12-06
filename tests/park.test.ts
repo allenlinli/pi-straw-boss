@@ -148,7 +148,7 @@ test("partial failures: a cancel that fails is listed and left out of the record
 
 test("a parked run's cancelled result says parked by the boss and starts no turn; another cancel goes out as Maestro sent it", () => {
 	const sent: { message: { content: unknown; details: Record<string, unknown> }; options: unknown }[] = [];
-	const pi = { registerTool() {}, registerCommand() {}, sendMessage: (message: never, options: unknown) => void sent.push({ message, options }), events: { emit() {}, on: () => () => {} } };
+	const pi = { registerTool() {}, registerCommand() {}, on() {}, sendMessage: (message: never, options: unknown) => void sent.push({ message, options }), events: { emit() {}, on: () => () => {} } };
 	const api = simpleApi(pi as never, { persistentRole: () => false });
 	markParked(["run-p"]);
 	const cancelled = (id: string) => api.sendMessage({ customType: "subagent_result", content: "Sub-agent was cancelled by the parent", display: true, details: { id, name: "builder", error: "cancelled", cancellation: {}, sessionFile: "/s/b.jsonl" } } as never, { triggerTurn: true, deliverAs: "steer" });
@@ -182,7 +182,7 @@ test("F004: a parked run whose cancel was unconfirmed and that then ends by itse
 	await m.parking.park();
 	assert.deepEqual(m.parked().map((e) => [e.id, e.finished]), [["run-u", undefined]]);
 	const sent: unknown[] = [];
-	const api = simpleApi({ registerTool() {}, registerCommand() {}, sendMessage: (msg: unknown, options: unknown) => void sent.push([msg, options]), events: { emit() {}, on: () => () => {} } } as never, { persistentRole: () => false });
+	const api = simpleApi({ registerTool() {}, registerCommand() {}, on() {}, sendMessage: (msg: unknown, options: unknown) => void sent.push([msg, options]), events: { emit() {}, on: () => () => {} } } as never, { persistentRole: () => false });
 	api.sendMessage({ customType: "subagent_result", content: "done", display: true, details: { id: "run-u", name: "slow", exitCode: 0, sessionFile: file } } as never, { triggerTurn: true, deliverAs: "steer" });
 	assert.deepEqual(sent, [[{ customType: "subagent_result", content: "done", display: true, details: { id: "run-u", name: "slow", exitCode: 0, sessionFile: file } }, { triggerTurn: true, deliverAs: "steer" }]], "its own result goes out as Maestro sent it");
 	assert.deepEqual(m.parked().map((e) => [e.id, e.finished]), [["run-u", true]]);

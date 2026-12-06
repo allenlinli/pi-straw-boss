@@ -12,6 +12,7 @@ function world(listener?: (data: unknown) => void) {
 	const pi = {
 		registerTool() {},
 		registerCommand() {},
+		on() {},
 		sendMessage: (m: { customType: string; details?: unknown }) => void sent.push(m),
 		events: { emit: (channel: string, data: unknown) => { if (channel !== RUN_END_EVENT) return; events.push(data); listener?.(data); }, on: () => () => {} },
 	};

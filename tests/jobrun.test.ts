@@ -7,11 +7,12 @@ import { afterEach, beforeEach, test } from "node:test";
 import { readRun, type RunRecord, runWork, writeRun } from "../src/jobs/ledger.ts";
 import type { JobWire } from "../src/link/jobwire.ts";
 import { findItem } from "../src/pool/store.ts";
-import { createJobRunner, jobEnv, KILL_AFTER_MS, QUEUE_MS, summaryOf } from "../src/server/jobrun.ts";
+import type { Look, Procs, Tracked } from "../src/jobs/proc.ts";
+import { createJobRunner, jobEnv, jobOwner, QUEUE_MS, summaryOf } from "../src/server/jobrun.ts";
 
 // A box's runner (docs/specs/2026-12-06-straw-link-later.md §1): admission against the device's budget leaves a job queued, the queue goes by tier then time, the fetch and worktree come before the
-// detached `job exec`, which a pool script claim counts; an exit.json ends it (pass or fail, the worktree removed either way), the time limit gets SIGTERM then SIGKILL, a restarted runner adopts a
-// live pid and ends one that died without an exit code. Git, the start, the signals and the clock are the test's.
+// detached `job exec`, which a pool script claim counts; an exit.json ends it (pass or fail, the worktree removed either way), the time limit reaps it, a restarted runner adopts a live process
+// (by pid and start time, or by its owner marker) and ends one that died without an exit code. Git, the process lifecycle (jobs/proc.ts, tested in jobproc.test.ts) and the clock are the test's.
 
 const SHA = "a1b2c3d4e5f6".padEnd(40, "0"), FROM = "gr2q7gf5lh6pzfdnurnkvputhe";
 let root = "", stateDir = "", project = "";
@@ -27,15 +28,41 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 function config(budget: number | undefined, job: Record<string, unknown> = {}) {
 	writeFileSync(join(stateDir, "config.json"), JSON.stringify({ ...(budget !== undefined ? { capacity: { budget } } : {}), jobs: { "v3-unit": { repo: "rest-api-v3", argv: ["scripts/agent/gate.sh", "unit"], class: "test", timeoutMin: 1, summary: "^(Passed|Failed)!.*", ...job } } }));
 }
-function rig(o: { fetchFails?: boolean } = {}) {
-	let t = Date.now(), pid = 4000;
-	const sent: JobWire[] = [], git: string[][] = [], starts: string[][] = [], kills: [number, string][] = [], alive = new Set<number>(), envs: NodeJS.ProcessEnv[] = [];
+/** The process table of the test: each live pid with its start time, and the processes carrying an owner marker. */
+function fakeProcs(live: Map<number, string>, owned: Map<string, number>, starts: string[][], vars: NodeJS.ProcessEnv[], atStart: (RunRecord | undefined)[], stops: { pid: number; started: string }[]): Procs {
+	let pid = 4000;
+	const lookOne = (r: Tracked): Look => {
+		if (r.pid !== undefined && r.started !== undefined) return live.get(r.pid) === r.started ? { state: "live", ref: { pid: r.pid, started: r.started } } : { state: "gone" };
+		const p = owned.get(r.owner);
+		return p !== undefined && live.has(p) && (r.pid === undefined || r.pid === p) ? { state: "live", ref: { pid: p, started: live.get(p)! } } : { state: "gone" };
+	};
+	return {
+		start: (spec, on) => {
+			on.mark();
+			starts.push(spec.args.slice(0, 5));
+			vars.push(spec.env);
+			atStart.push(readRun(stateDir, spec.args[4]!));
+			live.set(++pid, `start-${pid}`);
+			owned.set(spec.owner, pid);
+			on.pid(pid);
+			on.started(`start-${pid}`);
+			return { pid, on: () => undefined } as never;
+		},
+		look: async (recs) => recs.map(lookOne),
+		stop: async (ref) => void stops.push(ref),
+		stopChild: () => {},
+	};
+}
+function rig(o: { fetchFails?: boolean; live?: Map<number, string>; owned?: Map<string, number> } = {}) {
+	let t = Date.now();
+	const sent: JobWire[] = [], git: string[][] = [], starts: string[][] = [], vars: NodeJS.ProcessEnv[] = [], atStart: (RunRecord | undefined)[] = [], stops: { pid: number; started: string }[] = [];
+	const live = o.live ?? new Map<number, string>(), owned = o.owned ?? new Map<string, number>();
 	const runner = createJobRunner({
-		stateDir, now: () => t, log: (e, f) => void (process.env.DBG && console.log(e, f)), send: (_rec, m) => void sent.push(m), project: () => project, allowed: () => undefined, cli: "cli.mjs", env: { PATH: "/bin", PI_SUBAGENT_ID: "x", HERDR_PANE_ID: "p", KEEP: "1" },
+		stateDir, now: () => t, log: () => {}, send: (_rec, m) => void sent.push(m), project: () => project, allowed: () => undefined, cli: "cli.mjs", env: { PATH: "/bin", PI_SUBAGENT_ID: "x", HERDR_PANE_ID: "p", KEEP: "1" },
 		git: async (args) => { git.push(args); if (o.fetchFails && args[0] === "fetch") throw new Error("git fetch failed: couldn't find remote ref"); return args[0] === "rev-parse" ? SHA : ""; },
-		start: (args, env) => { starts.push(args); envs.push(env); alive.add(++pid); return pid; }, kill: (p, s) => void kills.push([p, s]), alive: (p) => alive.has(p), worktreeOf: (_repo, id) => join(root, "wt", id.slice(0, 8)),
+		procs: fakeProcs(live, owned, starts, vars, atStart, stops), worktreeOf: (_repo, id) => join(root, "wt", id.slice(0, 8)),
 	});
-	return { runner, sent, git, starts, kills, alive, envs, advance: (ms: number) => void (t += ms) };
+	return { runner, sent, git, starts, stops, live, owned, envs: vars, atStart, advance: (ms: number) => void (t += ms) };
 }
 let n = 0;
 function queue(r: ReturnType<typeof rig>, tier: RunRecord["request"]["tier"] = "normal"): RunRecord {
@@ -55,9 +82,10 @@ test("a job runs: fetch, worktree, detached job exec without pi's variables, a p
 	await r.runner.tick();
 	assert.deepEqual(r.git.map((a) => a.slice(0, 2)), [["fetch", "--no-tags"], ["rev-parse", "FETCH_HEAD"], ["worktree", "add"]]);
 	assert.deepEqual(r.starts, [["cli.mjs", "job", "exec", "--id", rec.id]]);
+	assert.deepEqual([r.atStart[0]?.state, typeof r.atStart[0]?.starting, r.atStart[0]?.pid], ["running", "number", undefined], "marked starting before the spawn, with no pid yet");
 	assert.deepEqual([r.envs[0]!.PI_SUBAGENT_ID, r.envs[0]!.HERDR_PANE_ID, r.envs[0]!.KEEP, r.envs[0]!.SB_TIER, r.envs[0]!.STRAW_BOSS_OWNER], [undefined, undefined, "1", "normal", `job-${rec.id.slice(0, 8)}`]);
 	const running = readRun(stateDir, rec.id)!;
-	assert.deepEqual([running.state, running.sha, running.pid, running.job?.argv], ["running", SHA, 4001, ["scripts/agent/gate.sh", "unit"]]);
+	assert.deepEqual([running.state, running.sha, running.pid, running.started, running.starting, running.job?.argv], ["running", SHA, 4001, "start-4001", undefined, ["scripts/agent/gate.sh", "unit"]]);
 	assert.equal(findItem(stateDir, running.claim!.item)?.item.claim?.by, `script:job-${rec.id.slice(0, 8)}`, "the device row counts it as a script claim");
 	await r.runner.tick();
 	assert.equal(r.sent.length, 0, "running, nothing to say");
@@ -104,16 +132,14 @@ test("admission: no room leaves the job queued, the queue goes by tier then time
 	assert.match(refused!.why, /^not started in 120 minutes: the device runs .* capacity points/);
 });
 
-test("the time limit: SIGTERM to the group, SIGKILL 10 s later, a timeout result once it is gone; a cancel of a queued job refuses it", async () => {
+test("the time limit reaps the job's process by its pid and start time and says timeout once it is gone; a cancel of a queued job refuses it", async () => {
 	const r = rig(), rec = queue(r);
 	await r.runner.tick();
 	r.advance(61_000);
 	await r.runner.tick();
-	assert.deepEqual(r.kills, [[4001, "SIGTERM"]]);
-	r.advance(KILL_AFTER_MS);
-	await r.runner.tick();
-	assert.deepEqual(r.kills.at(-1), [4001, "SIGKILL"]);
-	r.alive.delete(4001);
+	assert.deepEqual(r.stops, [{ pid: 4001, started: "start-4001" }]);
+	assert.equal(readRun(stateDir, rec.id)!.stopped, "timeout");
+	r.live.delete(4001);
 	await r.runner.tick();
 	assert.deepEqual([(r.sent[0] as { outcome: string }).outcome, r.sent[0]!.op], ["timeout", "result"]);
 	config(0.5);
@@ -126,21 +152,47 @@ test("a restarted runner adopts a live job, ends one whose pid died without an e
 	const r = rig(), a = queue(r);
 	await r.runner.tick();
 	const again = rig();
-	again.alive.add(4001);
+	again.live.set(4001, "start-4001");
 	await again.runner.tick();
 	assert.equal(again.sent.length, 0, "alive: waits for its exit.json");
-	again.alive.delete(4001);
+	again.live.delete(4001);
 	await again.runner.tick();
 	assert.deepEqual([(again.sent[0] as { outcome: string }).outcome, (again.sent[0] as { line: string }).line], ["error", "the runner ended without an exit code"]);
 	const b = queue(r);
 	await r.runner.tick();
 	r.runner.stop(readRun(stateDir, b.id)!, "cancelled");
-	assert.deepEqual(r.kills.at(-1), [readRun(stateDir, b.id)!.pid, "SIGTERM"]);
+	await r.runner.tick();
+	assert.deepEqual(r.stops.at(-1), { pid: readRun(stateDir, b.id)!.pid, started: readRun(stateDir, b.id)!.started });
 	ended(b.id, null, "half\n");
 	await r.runner.tick();
 	const m = r.sent.at(-1) as { outcome: string; line: string };
 	assert.deepEqual([m.outcome, m.line], ["error", "cancelled · half"]);
 	void a;
+});
+
+test("a pid another process holds now is not the job's: its start time differs, so nothing is stopped and the job ends as gone (review RV-F001)", async () => {
+	const r = rig(), rec = queue(r);
+	await r.runner.tick();
+	const again = rig({ live: new Map([[4001, "start-of-another-process"]]) }); // a reboot or a long sleep: the pid was reused
+	again.runner.stop(readRun(stateDir, rec.id)!, "cancelled");
+	again.advance(61_000);
+	await again.runner.tick();
+	assert.deepEqual(again.stops, [], "no signal reaches the other process");
+	assert.deepEqual([(again.sent[0] as { outcome: string }).outcome, (again.sent[0] as { line: string }).line], ["error", "cancelled"]);
+});
+
+test("a server that stopped between the spawn and the pid's record: the next one finds job exec by its owner marker and adopts it, or ends the job when none carries it (review RV-F006)", async () => {
+	const r = rig(), rec = queue(r);
+	await r.runner.tick();
+	const { pid: _p, started: _s, ...lost } = readRun(stateDir, rec.id)!;
+	writeRun(stateDir, { ...lost, starting: lost.startedAt });
+	const again = rig({ live: new Map([[4001, "start-4001"]]), owned: new Map([[jobOwner(rec), 4001]]) });
+	await again.runner.tick();
+	assert.deepEqual([readRun(stateDir, rec.id)!.pid, readRun(stateDir, rec.id)!.started, readRun(stateDir, rec.id)!.starting, again.sent.length], [4001, "start-4001", undefined, 0]);
+	writeRun(stateDir, { ...lost, starting: lost.startedAt });
+	const none = rig();
+	await none.runner.tick();
+	assert.deepEqual([(none.sent[0] as { outcome: string }).outcome, (none.sent[0] as { line: string }).line], ["error", "the runner ended without an exit code"]);
 });
 
 test("summaryOf takes the last line the regex matches, else the last line; jobEnv keeps SB_TIER", () => {

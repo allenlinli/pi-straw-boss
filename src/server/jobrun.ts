@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { homedir, uptime } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { capDir, readBudget, readDevice } from "../capacity.ts";
 import { createReservations } from "../capres.ts";
 import { readJobs } from "../jobs/config.ts";
-import { signalGroup, startDetached } from "../jobs/proc.ts";
+import { createProcs, type Look, type Procs } from "../jobs/proc.ts";
 import { readRun, readRuns, type RunRecord, runWork, writeRun } from "../jobs/ledger.ts";
 import type { JobWire } from "../link/jobwire.ts";
 import { mapProject } from "../pool/away.ts";
@@ -21,10 +21,10 @@ import { serverCli } from "./version.ts";
 // A box's runner of link jobs (docs/specs/2026-12-06-straw-link-later.md §1, A4): a job the holder took (holdjob.ts) waits here, queued by tier and then time, until the device's admission has room for its
 // points (the worker cap's `admitPoints`, decision D3); then the box fetches its ref into a detached worktree, starts `cli.mjs job exec --id <id>` detached in a group of its own (no shell, no pi variables),
 // and registers it as a pool script claim with that pid, so the device row, the supply tray, `under` and the hold count it with no capacity code of their own. Each look (the minute's tick, and right after
-// a job is taken or ends) checks the running ones: an `exit.json` ends it, a pid gone without one is an error, the time limit gets SIGTERM and SIGKILL 10 s later. Every git and file read here is async or a
-// small sync write; nothing waits on a job.
+// a job is taken or ends) checks the running ones through jobs/proc.ts, by pid and start time: an `exit.json` ends it, a process gone without one is an error, one found by its owner marker is adopted, and a
+// stop (the time limit, a cancel, a revocation) reaps its group, SIGTERM then SIGKILL 10 s later. Every git, `ps` and file read here is async or a small sync write; nothing waits on a job.
 
-export const QUEUE_MS = 120 * 60_000, KILL_AFTER_MS = 10_000, TAIL = 64 * 1024, GIT_MS = 120_000;
+export const QUEUE_MS = 120 * 60_000, HALT_AGAIN_MS = 60_000, TAIL = 64 * 1024, GIT_MS = 120_000;
 const RANK = { urgent: 4, high: 3, normal: 2, low: 1 } as const;
 type Exit = { code: number | null; signal: string | null; at: number };
 
@@ -33,16 +33,17 @@ export interface RunnerDeps {
 	/** An answer to the job's requester (jobops.ts `send`). */ send(rec: RunRecord, m: JobWire): void;
 	/** The folder the team binds on this device. */ project(team: string): string | undefined;
 	/** Why the sender may no longer run a job here (out of the roster, below dispatch, the box held by another), or none. */ allowed(rec: RunRecord): string | undefined;
-	/** Seams for tests: git, the detached start, a signal to a group, whether a pid lives, the worktree folder, the admission. */
-	git?: Git; start?(args: string[], env: NodeJS.ProcessEnv): number | undefined; kill?(pid: number, signal: "SIGTERM" | "SIGKILL"): void; alive?(pid: number): boolean;
+	/** Seams for tests: git, the process lifecycle (jobs/proc.ts), the worktree folder. */
+	git?: Git; procs?: Procs;
 	worktreeOf?(repo: string, id: string): string; env?: NodeJS.ProcessEnv; /** The CLI `job exec` runs from (version.ts `serverCli`). */ cli?: string;
 }
-const realAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
+/** The owner marker a job's process carries: how a record that lost its pid finds it. */
+export const jobOwner = (rec: Pick<RunRecord, "id">) => `job-${rec.id.slice(0, 8)}`;
 /** The environment a job runs in: the server's, without the pi session, intercom and Herdr variables, with the requester's tier. */
 export function jobEnv(env: NodeJS.ProcessEnv, rec: RunRecord): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = {};
 	for (const [k, v] of Object.entries(env)) if (!/^(PI_SUBAGENT_ID|PI_INTERCOM_SESSION_ID|HERDR_|STRAW_BOSS_RUN_|STRAW_BOSS_ROLE)/.test(k)) out[k] = v;
-	return { ...out, SB_TIER: rec.request.tier, STRAW_BOSS_OWNER: `job-${rec.id.slice(0, 8)}` };
+	return { ...out, SB_TIER: rec.request.tier, STRAW_BOSS_OWNER: jobOwner(rec) };
 }
 /** The result line: the last line the job's `summary` matches in the tail of its output, else its last line that is not empty. */
 export function summaryOf(text: string, summary?: string): string {
@@ -52,11 +53,9 @@ export function summaryOf(text: string, summary?: string): string {
 }
 
 export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<void>; units(team?: string): { unit: string; state: string; monitors: string[] }[] } {
-	const git = d.git ?? runGit, alive = d.alive ?? realAlive, now = () => d.now();
-	const kill = d.kill ?? signalGroup;
-	const start = d.start ?? ((args, env) => { const c = startDetached({ file: process.execPath, args, env, pipes: false }); c.on("error", () => undefined); return c.pid; });
+	const git = d.git ?? runGit, procs = d.procs ?? createProcs(), now = () => d.now();
 	const worktreeOf = d.worktreeOf ?? ((repo, id) => join(homedir(), ".herdr", "worktrees", repo, `job-${id.slice(0, 8)}`));
-	const refusedWhy = new Map<string, string>(), starting = new Set<string>();
+	const refusedWhy = new Map<string, string>(), starting = new Set<string>(), halted = new Map<string, number>();
 	/** Passes run one after another; a call while one runs gets the next, which starts after it (so a caller's look sees its own change), and calls before that next starts share it. */
 	let chain: Promise<void> = Promise.resolve(), next: Promise<void> | undefined;
 	const jobs = () => readRuns(d.stateDir).filter((r) => r.kind === "job");
@@ -64,8 +63,6 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 	const save = (rec: RunRecord, change: Partial<RunRecord>) => { const now = readRun(d.stateDir, rec.id) ?? rec, next = { ...now, ...change }; writeRun(d.stateDir, next); return next; };
 	const refuse = (rec: RunRecord, why: string) => { save(rec, { state: "refused", endedAt: now() }); d.send(rec, { op: "refused", id: rec.id, why }); d.log("job-refused", { id: rec.id.slice(0, 8), name: rec.request.name, why: why.slice(0, 120) }); };
 	const device = () => ((dir) => ({ room: () => readDevice(dir, Date.now()), store: createReservations(dir, Date.now) }))(capDir(join(d.stateDir, "board")));
-	/** A pid of ours: alive, and started after this computer last booted (a reboot reuses pids). */
-	const ours = (rec: RunRecord) => rec.pid !== undefined && alive(rec.pid) && (rec.startedAt ?? 0) >= now() - uptime() * 1000;
 	const readExit = (rec: RunRecord): Exit | undefined => { try { return JSON.parse(readFileSync(join(runWork(d.stateDir, rec.id), "exit.json"), "utf8")) as Exit; } catch { return undefined; } };
 
 	async function tail(rec: RunRecord): Promise<{ text: Buffer; size: number }> {
@@ -84,19 +81,30 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		const gz = gzipSync(t.text), ms = Math.max(0, (exit?.at ?? now()) - (rec.startedAt ?? rec.at));
 		const m: JobWire = { op: "result", id: rec.id, outcome, ...(exit?.code !== null && exit?.code !== undefined ? { exit: exit.code } : {}), ms, ...(rec.sha ? { sha: rec.sha } : {}), line, ...(t.size ? { file: { name: "out", bytes: t.text.length, sha256: createHash("sha256").update(gz).digest("hex"), gz, truncated: t.size > TAIL } } : {}) };
 		const done = save(rec, { state: "done", endedAt: now() });
+		halted.delete(rec.id);
 		d.send(done, m);
 		d.log("job-ended", { id: rec.id.slice(0, 8), name: rec.request.name, outcome, ms });
 		if (rec.claim) { try { finishItem(d.stateDir, rec.claim.key, rec.claim.item, { n: rec.claim.n, now: now(), ...(rec.sha ? { sha: rec.sha } : {}) }); } catch (error) { d.log("job-claim-failed", { id: rec.id.slice(0, 8), error: (error as Error).message.slice(0, 120) }); } }
 		if (rec.worktree && rec.checkout && !rec.job?.keep) await git(["worktree", "remove", "--force", rec.worktree], rec.checkout, GIT_MS).catch((error: Error) => d.log("job-worktree-left", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) }));
 	}
-	async function check(rec: RunRecord): Promise<void> {
+	/** Reaps a live job's group (TERM, then KILL after the grace), then looks again so its end is told; a job still there a minute later (the table could not be read) is reaped again. */
+	function halt(rec: RunRecord, ref: { pid: number; started: string }): void {
+		const last = halted.get(rec.id);
+		if (last !== undefined && now() - last < HALT_AGAIN_MS) return;
+		halted.set(rec.id, now());
+		d.log("job-stopped", { id: rec.id.slice(0, 8), why: rec.stopped ?? "" });
+		void procs.stop(ref).catch((error: Error) => d.log("job-stop-failed", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) })).finally(() => void tick());
+	}
+	async function check(rec: RunRecord, look: Look): Promise<void> {
 		const exit = readExit(rec);
 		if (exit) return finish(rec, exit);
-		if (!ours(rec)) return finish(rec, undefined);
-		if (rec.stopped && rec.killAt !== undefined) return void (now() >= rec.killAt && (kill(rec.pid!, "SIGKILL"), save(rec, { killAt: now() + KILL_AFTER_MS })));
-		if (now() - (rec.startedAt ?? rec.at) > (rec.job?.timeoutMin ?? 60) * 60_000) return stop(rec, "timeout");
-		const no = d.allowed(rec);
-		if (no) stop(rec, "revoked", no);
+		if (look.state === "unknown") return; // the table could not be read: the next look decides
+		if (look.state === "gone") return finish(rec, undefined);
+		if (rec.pid !== look.ref.pid || rec.started !== look.ref.started) rec = save(rec, { pid: look.ref.pid, started: look.ref.started, starting: undefined }); // found by its owner marker
+		if (!rec.stopped && now() - (rec.startedAt ?? rec.at) > (rec.job?.timeoutMin ?? 60) * 60_000) rec = save(rec, { stopped: "timeout" });
+		const no = rec.stopped ? undefined : d.allowed(rec);
+		if (no) (rec = save(rec, { stopped: "revoked" })), d.log("job-revoked", { id: rec.id.slice(0, 8), why: no.slice(0, 120) });
+		if (rec.stopped) halt(rec, look.ref); // a stop this server began, or one the last server began before it stopped
 	}
 	/** Starts an admitted job: the fetch, the worktree, the detached `job exec`, and the pool claim that counts its points. */
 	async function begin(rec: RunRecord, reservation: string | undefined): Promise<void> {
@@ -117,10 +125,14 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		}
 		mkdirSync(runWork(d.stateDir, rec.id), { recursive: true, mode: 0o700 });
 		const job = { repo: def.repo, argv: def.argv, class: def.class, points: def.points, timeoutMin: def.timeoutMin, ...(def.summary ? { summary: def.summary.source } : {}), keep: def.keep };
-		let next = save(rec, { state: "running", job, checkout, worktree, sha, startedAt: now() });
-		const pid = start([d.cli ?? serverCli(), "job", "exec", "--id", rec.id], jobEnv(d.env ?? process.env, rec));
-		if (pid === undefined) { drop(); return finish(save(next, { stopped: undefined }), undefined); }
-		next = save(next, { pid });
+		const running = save(rec, { state: "running", job, checkout, worktree, sha, startedAt: now() });
+		const child = procs.start({ file: process.execPath, args: [d.cli ?? serverCli(), "job", "exec", "--id", rec.id], env: jobEnv(d.env ?? process.env, rec), pipes: false, owner: jobOwner(rec) }, {
+			mark: () => void save(running, { starting: now() }), pid: (pid) => void save(running, { pid, starting: undefined }), started: (started) => void save(running, { started }),
+		});
+		child.on("error", () => undefined);
+		const pid = child.pid;
+		if (pid === undefined) { drop(); return finish(save(running, { starting: undefined }), undefined); }
+		const next = readRun(d.stateDir, rec.id) ?? running;
 		try {
 			const by = `script:job-${rec.id.slice(0, 8)}`, item = postTask(d.stateDir, { subject: `job ${rec.request.name} for ${rec.fromLabel}`, points: def.points }, { project: checkout, by, name: `job-${rec.id.slice(0, 8)}`, now: now() });
 			const got = claimItem(d.stateDir, poolKey(checkout).key, item.id, { by, now: now(), pid, lease: now() + def.timeoutMin * 60_000 + 10 * 60_000 });
@@ -148,16 +160,17 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		}
 	}
 	async function pass(): Promise<void> {
-		for (const rec of jobs().filter((r) => r.state === "running")) await check(rec).catch((error: Error) => d.log("job-check-failed", { id: rec.id.slice(0, 8), error: error.message.slice(0, 160) }));
+		const running = jobs().filter((r) => r.state === "running"), looks = await procs.look(running.map((r) => ({ ...(r.pid !== undefined ? { pid: r.pid } : {}), ...(r.started ? { started: r.started } : {}), owner: jobOwner(r) })));
+		for (const [i, rec] of running.entries()) await check(rec, looks[i]!).catch((error: Error) => d.log("job-check-failed", { id: rec.id.slice(0, 8), error: error.message.slice(0, 160) }));
 		await admitQueued();
 	}
-	function stop(rec: RunRecord, why: "cancelled" | "revoked" | "timeout", reason?: string): void {
+	/** A queued job is refused; a running one is marked, and the next look (at once) reaps it after checking its identity. */
+	function stop(rec: RunRecord, why: "cancelled" | "revoked", reason?: string): void {
 		const fresh = readRun(d.stateDir, rec.id) ?? rec;
 		if (fresh.state === "queued") return refuse(fresh, why === "cancelled" ? "cancelled by its sender" : `revoked: ${reason ?? "the sender may no longer run jobs here"}`);
 		if (fresh.state !== "running" || fresh.stopped) return;
-		save(fresh, { stopped: why, killAt: now() + KILL_AFTER_MS });
-		if (fresh.pid !== undefined) kill(fresh.pid, "SIGTERM");
-		d.log("job-stopped", { id: rec.id.slice(0, 8), why });
+		save(fresh, { stopped: why });
+		void tick();
 	}
 	const tick = (): Promise<void> => (next ??= chain = chain.then(() => { next = undefined; return pass(); }).catch((error: Error) => d.log("job-tick-failed", { error: error.message.slice(0, 160) })));
 	return {

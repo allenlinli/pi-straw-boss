@@ -27,20 +27,21 @@ beforeEach(() => {
 	const file = script("file.mjs", `import { readFileSync } from "node:fs"; console.log("file says: " + readFileSync(process.argv[2], "utf8").trim());\n`);
 	const big = script("big.mjs", `process.stdout.write("x".repeat(5000));\n`);
 	const fail = script("fail.mjs", `console.error("psql: could not connect to postgres://reader:hunter2@db.example/ws01"); console.error("second"); process.exit(2);\n`);
+	const stubborn = script("stubborn.mjs", `process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\n`);
 	const slow = script("slow.mjs", `setInterval(() => {}, 1000);\n`), quick = script("quick.mjs", `setTimeout(() => console.log("done"), 400);\n`);
 	const node = process.execPath;
 	writeFileSync(join(stateDir, "config.json"), JSON.stringify({ evidence: { targets: {
 		echo: { argv: [node, echo], approve: "auto" }, file: { argv: [node, file, "{file}"], stdin: "file", approve: "auto" }, big: { argv: [node, big], approve: "auto", maxBytes: 2048 },
 		fail: { argv: [node, fail], approve: "auto" }, slow: { argv: [node, slow], approve: "auto", timeoutSec: 1 }, quick: { argv: [node, quick], approve: "auto" },
-		bad: { argv: [node, echo, "{file}"], approve: "auto" }, prod: { argv: [node, echo], approve: "never" },
+		bad: { argv: [node, echo, "{file}"], approve: "auto" }, stubborn: { argv: [node, stubborn], approve: "auto", timeoutSec: 60 }, prod: { argv: [node, echo], approve: "never" },
 	} } }));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function rig() {
+function rig(o: { killAfterMs?: number } = {}) {
 	const log: string[] = [];
 	const approval = createApproval({ stateDir, now: Date.now, log: (e) => void log.push(e), send: (rec, m) => void sent.push({ rec, m }), standing: async () => [], tell: async () => false, cards: { raise: () => undefined, pressed: () => undefined, close: () => {} } });
-	return createEvidence({ stateDir, now: Date.now, log: (e) => void log.push(e), send: (rec, m) => void sent.push({ rec, m }), approval, allowed: () => undefined, label: () => "mac", env: { PATH: process.env.PATH } });
+	return createEvidence({ stateDir, now: Date.now, log: (e) => void log.push(e), send: (rec, m) => void sent.push({ rec, m }), approval, allowed: () => undefined, label: () => "mac", env: { PATH: process.env.PATH }, ...o });
 }
 function ask(ev: ReturnType<typeof rig>, target: string, query = "select 1;"): RunRecord {
 	const rec: RunRecord = { v: 1, id: (++n).toString(16).padStart(32, "e"), kind: "evidence", team: "t", from: "gr2q7gf5lh6pzfdnurnkvputhe", fromLabel: "box-2", request: { kind: "evidence", name: target, query, why: "slip", tier: "normal", by: "worker" }, sentAt: Date.now(), at: Date.now() + n, state: "queued" };
@@ -104,4 +105,25 @@ test("fitGzip keeps the head that fits", async () => {
 	const fit = fitGzip(noise, 64 * 1024);
 	assert.ok(fit.gz.length <= 64 * 1024 && fit.kept < noise.length && fit.kept > 0);
 	assert.equal(gunzipSync(fit.gz).length, fit.kept);
+});
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test("a stop is SIGTERM to the query's group and SIGKILL after the grace: a program that ignores SIGTERM still ends, and the run says cancelled (review RV-F005)", async () => {
+	const ev = rig({ killAfterMs: 200 }), rec = ask(ev, "stubborn");
+	await until(() => readRun(stateDir, rec.id)?.started !== undefined, 5000, "the query's start time");
+	const pid = readRun(stateDir, rec.id)!.pid!;
+	ev.stop(readRun(stateDir, rec.id)!, "cancelled");
+	const m = await resultOf(rec.id);
+	assert.deepEqual([m.outcome, m.line], ["error", "cancelled"]);
+	assert.equal(alive(pid), false);
+});
+
+test("a query a stopped server left running is found by its pid and start time and reaped by the next server, which ends the run (review RV-F006)", async () => {
+	const before = rig(), rec = ask(before, "stubborn");
+	await until(() => readRun(stateDir, rec.id)?.started !== undefined, 5000, "the query's start time");
+	const pid = readRun(stateDir, rec.id)!.pid!;
+	await rig({ killAfterMs: 200 }).tick();
+	await until(() => !alive(pid), 5000, "the stray reaped");
+	assert.ok(sent.some((x) => x.m.id === rec.id && x.m.op === "result" && x.m.line === "the provider's sb server restarted while the query ran"));
 });

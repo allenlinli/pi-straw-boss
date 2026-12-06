@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 import { resolveExe } from "../exe.mjs";
 import { type EvidenceTarget, readEvidence } from "../jobs/config.ts";
 import { jobsDir, readRun, readRuns, type RunRecord, runWork, writeRun } from "../jobs/ledger.ts";
-import { signalGroup, startDetached } from "../jobs/proc.ts";
+import { createProcs, type Procs } from "../jobs/proc.ts";
 import { JOB_LIMITS, type JobWire, type Outcome } from "../link/jobwire.ts";
 import { blankUser } from "./carmirror.ts";
 import type { createApproval } from "./evidenceapprove.ts";
@@ -14,10 +14,11 @@ import type { EvidenceHandler } from "./jobsink.ts";
 
 // The device that serves evidence runs an approved query (docs/specs/2026-12-06-straw-link-later.md §2 "Who runs it"): its target's program with no shell and no TTY, stdin the query (or nothing, with the
 // query in `query.sql` for `{file}`), in `jobs/run/<id>/`. Stdout goes to `result.txt` up to the target's `maxBytes`, then a marker; the first 4 KiB of stderr is kept. Two run at once and the rest wait;
-// they are light, so they take no heavy slot. sb filters no SQL: the target's read-only login is the guard (D4). The result file, with a short header, goes back gzipped; past 128 KiB the head that fits
+// they are light, so they take no heavy slot. The process is started, stopped and found again through jobs/proc.ts: a stop is SIGTERM to its group and SIGKILL 10 s later, and a query a stopped server
+// left running is found by its pid and start time (or its owner marker) and reaped at the next server's first look. sb filters no SQL: the target's read-only login is the guard (D4). The result file, with a short header, goes back gzipped; past 128 KiB the head that fits
 // goes and the full file stays here 7 days. `jobs/evidence.log` keeps one line per request with no query text and no rows.
 
-export const AT_ONCE = 2, STDERR_KEPT = 4096, KILL_AFTER_MS = 10_000;
+export const AT_ONCE = 2, STDERR_KEPT = 4096;
 const CUT = "\n[sb: cut here at the target's maxBytes; the full output was not kept]\n";
 export interface EvidenceDeps {
 	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
@@ -26,7 +27,10 @@ export interface EvidenceDeps {
 	/** Why the requester may no longer have its result (it left the team), or none. */ allowed(rec: RunRecord): string | undefined;
 	/** This computer's label, for the header. */ label(): string;
 	env?: NodeJS.ProcessEnv;
+	/** The process lifecycle (jobs/proc.ts); a test's grace before SIGKILL. */ procs?: Procs; killAfterMs?: number;
 }
+/** The owner marker an evidence query's process carries. */
+export const evidenceOwner = (rec: Pick<RunRecord, "id">) => `evidence-${rec.id.slice(0, 8)}`;
 const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
 /** The head of `text` whose gzip fits `limit`: the whole when it fits, else a shorter head each try. */
@@ -37,7 +41,8 @@ export function fitGzip(text: Buffer, limit: number = JOB_LIMITS.file): { gz: Bu
 }
 
 export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Promise<void> } {
-	const procs = new Map<string, { child: ChildProcess; timer: ReturnType<typeof setTimeout>; stopped?: "cancelled" | "revoked" | "timeout" }>();
+	const procs = new Map<string, { child: ChildProcess; timer: ReturnType<typeof setTimeout>; stopped?: "cancelled" | "revoked" | "timeout" }>(), life = d.procs ?? createProcs();
+	const halt = (child: ChildProcess) => life.stopChild(child, d.killAfterMs);
 	const save = (rec: RunRecord, change: Partial<RunRecord>) => { const now = readRun(d.stateDir, rec.id) ?? rec, next = { ...now, ...change }; writeRun(d.stateDir, next); return next; };
 	const audit = (rec: RunRecord, outcome: string, bytes: number) => {
 		const line = { id: rec.id, device: rec.from, session: rec.request.by, target: rec.request.name, query: createHash("sha256").update(rec.request.query ?? "").digest("hex"), approval: rec.approval ? { via: rec.approval.via, by: rec.approval.by } : null, outcome, bytes, at: rec.at, ended: d.now() };
@@ -61,22 +66,21 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		let file: string;
 		try { file = resolveExe(args[0]!, { env: d.env ?? process.env }); } catch (error) { save(rec, { startedAt: d.now() }); return end(rec, "error", `the target's program cannot be found: ${(error as Error).message.slice(0, 120)}`); }
 		const started = save(rec, { state: "running", startedAt: d.now() });
-		const child = startDetached({ file, args: args.slice(1), cwd: dir, env: d.env ?? process.env, pipes: true });
+		const child = life.start({ file, args: args.slice(1), cwd: dir, env: d.env ?? process.env, pipes: true, owner: evidenceOwner(rec) }, {
+			mark: () => void save(rec, { starting: d.now() }), pid: (pid) => void save(rec, { pid, starting: undefined }), started: (t) => void save(rec, { started: t }),
+		});
 		const out: Buffer[] = [];
 		let size = 0, cut = false, err = "";
 		child.stdout!.on("data", (b: Buffer) => { if (cut) return; if (size + b.length > target.maxBytes) { out.push(b.subarray(0, target.maxBytes - size), Buffer.from(CUT)); size = target.maxBytes; cut = true; } else { out.push(b); size += b.length; } });
 		child.stderr!.setEncoding("utf8").on("data", (t: string) => { if (err.length < STDERR_KEPT) err = (err + t).slice(0, STDERR_KEPT); });
 		child.stdin!.on("error", () => undefined);
 		child.stdin!.end(target.stdin === "query" ? query : "");
-		const group = (signal: "SIGTERM" | "SIGKILL") => void (child.pid !== undefined ? signalGroup(child.pid, signal) : child.kill(signal));
-		let late: ReturnType<typeof setTimeout> | undefined;
-		const timer = setTimeout(() => { const p = procs.get(rec.id); if (p) p.stopped ??= "timeout"; group("SIGTERM"); (late = setTimeout(() => group("SIGKILL"), KILL_AFTER_MS)).unref(); }, target.timeoutSec * 1000);
+		const timer = setTimeout(() => { const p = procs.get(rec.id); if (p) p.stopped ??= "timeout"; halt(child); }, target.timeoutSec * 1000);
 		timer.unref();
 		procs.set(rec.id, { child, timer });
 		const finish = (code: number | null, error?: string) => {
 			const p = procs.get(rec.id);
 			clearTimeout(timer);
-			clearTimeout(late);
 			procs.delete(rec.id);
 			soon(); // a slot is free: the next approved query starts
 			const now = readRun(d.stateDir, rec.id) ?? started, body = Buffer.concat(out), stopped = p?.stopped;
@@ -91,14 +95,21 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 			const lines = body.toString("utf8").split("\n").filter((l, i, all) => l !== "" || i < all.length - 1).length;
 			end(now, "pass", `${lines} lines, ${kb(size)}${cut ? " (cut at maxBytes)" : ""} · approved by ${now.approval?.by ?? "?"}`, 0, { body: result, total: result.length });
 		};
-		child.once("close", (code) => void (procs.has(rec.id) && finish(code)));
-		child.once("error", (error) => { if (procs.has(rec.id)) finish(null, error.message); });
+		child.once("close", (code: number | null) => void (procs.has(rec.id) && finish(code)));
+		child.once("error", (error: Error) => { if (procs.has(rec.id)) finish(null, error.message); });
 	}
 	const targets = () => readEvidence(d.stateDir).targets;
 	async function tick(): Promise<void> {
 		d.approval.tick();
 		const all = readRuns(d.stateDir).filter((r) => r.kind === "evidence");
-		for (const rec of all.filter((r) => r.state === "running" && !procs.has(r.id))) end(rec, "error", "the provider's sb server restarted while the query ran");
+		// A query a stopped server left running: its output went with that server, so it is reaped (when it is still that process) and ended.
+		const left = all.filter((r) => r.state === "running" && !procs.has(r.id)), looks = await life.look(left.map((r) => ({ ...(r.pid !== undefined ? { pid: r.pid } : {}), ...(r.started ? { started: r.started } : {}), owner: evidenceOwner(r) })));
+		for (const [i, rec] of left.entries()) {
+			const look = looks[i]!;
+			if (look.state === "unknown") continue;
+			if (look.state === "live") await life.stop(look.ref, d.killAfterMs).catch((error: Error) => d.log("evidence-stop-failed", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) }));
+			end(rec, "error", "the provider's sb server restarted while the query ran");
+		}
 		for (const rec of all.filter((r) => r.state === "queued" && r.approval).sort((a, b) => a.at - b.at)) {
 			if (procs.size >= AT_ONCE) break;
 			const no = d.allowed(rec), target = targets().get(rec.request.name);
@@ -120,7 +131,7 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		},
 		stop(rec, why) {
 			const p = procs.get(rec.id);
-			if (p) { p.stopped = why; if (p.child.pid !== undefined) signalGroup(p.child.pid, "SIGTERM"); return; }
+			if (p) { p.stopped = why; halt(p.child); return; }
 			const fresh = readRun(d.stateDir, rec.id);
 			if (fresh && (fresh.state === "queued" || fresh.state === "approval")) refuse(fresh, why === "cancelled" ? "cancelled by its sender" : "revoked");
 		},

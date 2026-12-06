@@ -299,7 +299,7 @@ test("job exec runs the program through heavy run in the worktree, logs its outp
 	const { runJobExec } = await import("../src/jobs/exec.ts");
 	const cli = join(root, "fake-cli.mjs"), wt = join(root, "wt");
 	mkdirSync(wt, { recursive: true });
-	writeFileSync(cli, `const a = process.argv.slice(2); console.log(JSON.stringify({ progress: { message: "waiting" } })); console.log("args " + a.slice(0, 2).join(" ") + " -- " + a.slice(a.indexOf("--") + 1).join(" ")); console.log("cwd " + process.cwd()); console.error("warn"); process.exit(3);\n`);
+	writeFileSync(cli, `const a = process.argv.slice(2); console.log(JSON.stringify({ progress: { message: "waiting" } })); console.log("args " + a.slice(0, 2).join(" ") + " -- " + a.slice(a.indexOf("--") + 1).join(" ")); console.log("cwd " + process.cwd()); console.log("slot " + process.env.SB_HEAVY_SLOT_FILE); console.error("warn"); process.exit(3);\n`);
 	const id = "f".repeat(32);
 	const item = postItem(stateDir, { project, task: { subject: "job v3-unit", points: 1 }, by: "script:job-ffffffff", now: Date.now() }), key = poolKey(project).key;
 	const got = claimItem(stateDir, key, item.id, { by: "script:job-ffffffff", now: Date.now(), pid: process.pid, lease: Date.now() + 60_000 }) as { n: number };
@@ -313,6 +313,7 @@ test("job exec runs the program through heavy run in the worktree, logs its outp
 	assert.match(log, /^args heavy run -- gate\.sh unit$/m);
 	assert.ok(log.includes(`cwd ${realpathSync(wt)}`) || log.includes(`cwd ${wt}`), log);
 	assert.match(log, /warn/);
+	assert.ok(log.includes(`slot ${join(runWork(stateDir, id), "slot.json")}`), "heavy run is told where to write the end of its wait (review RV3-F001)");
 	assert.equal(JSON.parse(readFileSync(join(runWork(stateDir, id), "exit.json"), "utf8")).code, 3);
 	assert.equal(findItem(stateDir, item.id)!.item.state, "done", "job exec finishes its own pool claim right after exit.json (review RV2-F001)");
 	assert.equal(await runJobExec(["exec", "--id", "0".repeat(32)], { stateDir, env: {}, err: (t) => void errs.push(t) }), 1);

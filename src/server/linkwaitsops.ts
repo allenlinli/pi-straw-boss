@@ -1,3 +1,4 @@
+import type { Procs } from "./procs.ts";
 import { stillAllowed } from "../link/jobadmit.ts";
 import type { HerdrRun, Session } from "../herdr.ts";
 import { panes } from "../herdr.ts";
@@ -51,6 +52,8 @@ export interface StartWaits {
 	/** The server's intercom client and identity: the job wire's lines to the session that asked (jobdeliver.ts). */
 	client?(): Pick<IntercomLike, "isConnected" | "send"> | undefined;
 	serverId?: string;
+	/** The server's owner registry (procs.ts), read when used: a box's job exec is an owner of what it starts. */
+	owners?(): Pick<Procs, "hello" | "bye"> | undefined;
 }
 export interface WaitsHub {
 	router: LinkWaits;
@@ -112,7 +115,8 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		return stillAllowed(held ? { heldBy: held } : {}, { member: Boolean(m), senderAttended: m?.attended === true, level: o.link()?.levelOf(rec.from) ?? "none", from: rec.from });
 	};
 	let jobs: Jobs | undefined;
-	const runner = createJobRunner({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send: (rec, m) => jobs?.send(rec, m), project: (team) => o.link()?.holder?.policyOf(team)?.project, allowed, env: o.env });
+	const owner = { hello: (h: { pid: number; started: string; id: string; cwd: string }) => void o.owners?.()?.hello(h).catch((e: Error) => o.log("job-owner-refused", { id: h.id, error: e.message.slice(0, 120) })), bye: (id: string) => void o.owners?.()?.bye(id) };
+	const runner = createJobRunner({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send: (rec, m) => jobs?.send(rec, m), project: (team) => o.link()?.holder?.policyOf(team)?.project, allowed, env: o.env, owner });
 	// The device that serves evidence (evidenceapprove.ts, evidencerun.ts): its standing mains approve each query, else the boss's list; a requester that left the team gets nothing more.
 	const send = (rec: Parameters<Jobs["send"]>[0], m: Parameters<Jobs["send"]>[1]) => jobs?.send(rec, m), sessions = { sessions: o.sessions, panes: () => panes(o.run) };
 	const approval = createApproval({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send, standing: () => standingOf(sessions, undefined), tell: (to, text) => deliver.send(to, text, "evidence_request", false), cards: slotCards(o.slot, o.now, () => o.autoOn?.() === true, o.log) });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -12,11 +12,13 @@ import { until } from "./link/fakes.ts";
 let root = "";
 const started: number[] = [];
 beforeEach(() => void (root = mkdtempSync(join(process.env.SB_TEST_ROOT ?? tmpdir(), "psb-jobproc-")))); // inside the run's root: the kill guard lets its children be signalled
-afterEach(() => {
-	for (const pid of started.splice(0)) try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ }
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+afterEach(async () => {
+	const pids = started.splice(0);
+	for (const pid of pids) try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ }
+	await until(() => pids.every((pid) => !alive(pid)), 5000, "the test's processes gone");
 	rmSync(root, { recursive: true, force: true });
 });
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 function stubborn(owner: string, pipes = false) {
 	const script = join(root, "stubborn.mjs");
@@ -55,4 +57,18 @@ test("stop reaps the group: a process that ignores SIGTERM gets SIGKILL after th
 	const exited = new Promise<string | null>((done) => two.child.once("exit", (_code, signal) => done(signal)));
 	two.procs.stopChild(two.child, 200);
 	assert.equal(await exited, "SIGKILL");
+});
+
+test("adoption by the owner marker picks job exec, the root carrier, not a program heavy run put in a group of its own (review RV2-F007)", async () => {
+	const child = join(root, "child.mjs"), parent = join(root, "parent.mjs"), pidFile = join(root, "child.pid");
+	writeFileSync(child, `process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\n`);
+	writeFileSync(parent, `import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs"; const c = spawn(process.execPath, [${JSON.stringify(child)}], { detached: true, stdio: "ignore" }); writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\n`);
+	const procs = createProcs(), rec: Tracked = { owner: "job-ffffffff" };
+	const top = procs.start({ file: process.execPath, args: [parent], cwd: root, env: { PATH: process.env.PATH }, pipes: false, owner: "job-ffffffff" }, { mark: () => {}, pid: (p) => void (rec.pid = p), started: (t) => void (rec.started = t) });
+	started.push(top.pid!);
+	await until(() => { try { return readFileSync(pidFile, "utf8").length > 0; } catch { return false; } }, 5000, "the program's own group");
+	const program = Number(readFileSync(pidFile, "utf8"));
+	started.push(program);
+	const [look] = await procs.look([{ owner: "job-ffffffff" }]);
+	assert.equal(look!.state === "live" ? look!.ref.pid : undefined, top.pid);
 });

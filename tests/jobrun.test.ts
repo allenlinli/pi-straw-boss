@@ -57,7 +57,7 @@ function fakeProcs(live: Map<number, string>, owned: Map<string, number>, starts
 		stopChild: () => {},
 	};
 }
-function rig(o: { fetchFails?: boolean; live?: Map<number, string>; owned?: Map<string, number>; fetchGate?: Promise<void> } = {}) {
+function rig(o: { fetchFails?: boolean; live?: Map<number, string>; owned?: Map<string, number>; fetchGate?: Promise<void>; owners?: { hellos: unknown[]; byes: string[] } } = {}) {
 	let t = Date.now();
 	const sent: JobWire[] = [], git: string[][] = [], starts: string[][] = [], vars: NodeJS.ProcessEnv[] = [], atStart: (RunRecord | undefined)[] = [], stops: { pid: number; started: string }[] = [];
 	const live = o.live ?? new Map<number, string>(), owned = o.owned ?? new Map<string, number>();
@@ -65,6 +65,7 @@ function rig(o: { fetchFails?: boolean; live?: Map<number, string>; owned?: Map<
 		stateDir, now: () => t, log: () => {}, send: (_rec, m) => void sent.push(m), project: () => project, allowed: () => undefined, cli: "cli.mjs", env: { PATH: "/bin", PI_SUBAGENT_ID: "x", HERDR_PANE_ID: "p", KEEP: "1" },
 		git: async (args) => { git.push(args); if (args[0] === "fetch" && o.fetchGate) await o.fetchGate; if (o.fetchFails && args[0] === "fetch") throw new Error("git fetch failed: couldn't find remote ref"); return args[0] === "rev-parse" ? SHA : ""; },
 		procs: fakeProcs(live, owned, starts, vars, atStart, stops), worktreeOf: (_repo, id) => join(root, "wt", id.slice(0, 8)),
+		...(o.owners ? { owner: { hello: (h: unknown) => void o.owners!.hellos.push(h), bye: (id: string) => void o.owners!.byes.push(id) } } : {}),
 	});
 	return { runner, sent, git, starts, stops, live, owned, envs: vars, atStart, advance: (ms: number) => void (t += ms) };
 }
@@ -276,6 +277,15 @@ test("a box's job rows go to the team's controllers only when its policy shares 
 	assert.deepEqual(r.runner.units("t", "presence"), []);
 	assert.deepEqual(r.runner.units("t", undefined), []);
 	assert.deepEqual(r.runner.units("t", "status").map((u) => u.unit), ["job v3-unit"]);
+});
+
+test("job exec is an owner in the server's registry once its start time is known, and says bye at its end, so what it started is reaped (review RV2-F007)", async () => {
+	const owners = { hellos: [] as unknown[], byes: [] as string[] }, r = rig({ owners }), rec = queue(r);
+	await r.runner.tick();
+	assert.deepEqual(owners.hellos, [{ pid: 4001, started: "start-4001", id: jobOwner(rec), cwd: join(root, "wt", rec.id.slice(0, 8)) }]);
+	ended(rec.id, 0, "Passed!\n");
+	await r.runner.tick();
+	assert.deepEqual(owners.byes, [jobOwner(rec)]);
 });
 
 test("summaryOf takes the last line the regex matches, else the last line; jobEnv keeps SB_TIER", () => {

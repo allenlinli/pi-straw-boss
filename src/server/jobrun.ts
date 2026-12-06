@@ -37,6 +37,8 @@ export interface RunnerDeps {
 	/** Why the sender may no longer run a job here (out of the roster, below dispatch, the box held by another), or none. */ allowed(rec: RunRecord): string | undefined;
 	/** Seams for tests: git, the process lifecycle (jobs/proc.ts), the worktree folder. */
 	git?: Git; procs?: Procs;
+	/** The server's owner registry (procs.ts): job exec is an owner, so what it starts (heavy run, the program's own group, orphans in its worktree) is reaped when it ends. */
+	owner?: { hello(h: { pid: number; started: string; id: string; cwd: string }): void; bye(id: string): void };
 	worktreeOf?(repo: string, id: string): string; env?: NodeJS.ProcessEnv; /** The CLI `job exec` runs from (version.ts `serverCli`). */ cli?: string;
 }
 /** The owner marker a job's process carries: how a record that lost its pid finds it. */
@@ -95,6 +97,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		const done = move(rec, ["running"], { state: "done", endedAt: now() });
 		if (!done) return; // another look ended it
 		halted.delete(rec.id);
+		d.owner?.bye(jobOwner(rec)); // what job exec left is the registry's to reap
 		d.send(done, m);
 		d.log("job-ended", { id: rec.id.slice(0, 8), name: rec.request.name, outcome, ms });
 		if (rec.claim) endClaim(d.stateDir, rec.claim, now(), rec.sha, (error) => d.log("job-claim-failed", { id: rec.id.slice(0, 8), error: error.slice(0, 120) }));
@@ -146,7 +149,8 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 			return void d.log("job-start-dropped", { id: rec.id.slice(0, 8), why: "it moved on during the fetch" });
 		}
 		const child = procs.start({ file: process.execPath, args: [d.cli ?? serverCli(), "job", "exec", "--id", rec.id], env: jobEnv(d.env ?? process.env, rec), pipes: false, owner: jobOwner(rec) }, {
-			mark: () => void move(running, ["running"], { starting: now() }), pid: (pid) => void move(running, ["running"], { pid, starting: undefined }), started: (started) => void move(running, ["running"], { started }),
+			mark: () => void move(running, ["running"], { starting: now() }), pid: (pid) => void move(running, ["running"], { pid, starting: undefined }),
+			started: (started) => { const at = move(running, ["running"], { started }); if (at?.pid !== undefined) d.owner?.hello({ pid: at.pid, started, id: jobOwner(rec), cwd: worktree }); },
 		});
 		child.on("error", () => undefined);
 		const pid = child.pid;

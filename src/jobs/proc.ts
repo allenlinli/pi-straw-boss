@@ -65,7 +65,10 @@ export function createProcs(s: ProcSeams = {}): Procs {
 					return p && p.started === r.started ? { state: "live", ref: refOf(p) } : { state: "gone" };
 				}
 				if (!marks) return { state: "unknown" };
-				const hit = leaders.find((p) => (r.pid === undefined || p.pid === r.pid) && marks.get(p.pid) === r.owner);
+				// The marker is inherited: heavy run puts the program in a group of its own, which carries it too. The process found is the root carrier, the one with no carrier above it.
+				const carriers = leaders.filter((p) => marks.get(p.pid) === r.owner), byPid = new Map(live.map((p) => [p.pid, p]));
+				const above = (p: Proc) => { for (let q = byPid.get(p.ppid), n = 0; q && n < 64; q = byPid.get(q.ppid), n++) if (carriers.includes(q)) return true; return false; };
+				const hit = carriers.find((p) => (r.pid === undefined || p.pid === r.pid) && !above(p));
 				return hit ? { state: "live", ref: refOf(hit) } : { state: "gone" };
 			});
 		},

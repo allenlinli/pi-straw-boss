@@ -1,6 +1,6 @@
 # Straw Link, later items: link jobs (A4), evidence requests (A3), pre-gate clash query (C2) (2026-12-06)
 
-Status: design only, on `docs/link-later-spec` from `origin/main` 3da9f8e4 (0.147.0). Nothing here is built. The boss decides the items in [Decisions for the boss](#decisions-for-the-boss) before work starts.
+Status: accepted. The boss took every recommendation in [Decisions for the boss](#decisions-for-the-boss) (D1–D7) on 2026-12-06 and said to start building.
 
 ## Boss words (binding)
 

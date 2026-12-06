@@ -78,7 +78,11 @@ export function resumeFallback(pi: ExtensionAPI, deliver: Send) {
 				const { args, checkRole } = freshLaunchPlan(pi, ctx, mark, input, name, old);
 				launching.set(callId, { note, checkRole });
 				const outcome = await ctx.executeTool("subagent", args);
-				if (!outcome.isError) note(outcome.result.details);
+				if (outcome.isError) {
+					const reason = outcome.result.content.flatMap(b => b.type === "text" ? [b.text] : []).join(" ").replace(/, then call subagent again with the same name\.$/, ".");
+					throw new Error(`${reason || "launch refused"} After the grant, repeat the same subagent_resume call; sb then starts the fresh child with the saved settings and brief.`);
+				}
+				note(outcome.result.details);
 				if (!announced) throw new Error(outcome.result.content.flatMap(b => b.type === "text" ? [b.text] : []).join(" ") || "no start acknowledgement");
 			} catch (e) {
 				if (!announced) {

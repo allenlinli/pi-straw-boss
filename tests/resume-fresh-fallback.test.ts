@@ -142,7 +142,7 @@ for (const granted of [false,true]) test(`Pi's launch pipeline at red, grant=${g
 	runtime.registerProvider('faux',{api:faux.api as never,baseUrl:'http://faux.invalid',apiKey:'x',streamSimple:faux.streamSimple as never,models:[{id:'faux',name:'faux',reasoning:false,input:['text'],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:100000,maxTokens:4000}]});
 	let api!: ExtensionAPI;
 	const loader = new DefaultResourceLoader({cwd:c.dir,agentDir,noExtensions:true,noSkills:true,noPromptTemplates:true,noThemes:true,noContextFiles:true,extensionFactories:[pi=>{
-		api=simpleApi(Object.assign(Object.create(pi) as ExtensionAPI,{sendMessage:((m,o)=>{pi.sendMessage(m,o);wanted.resolve(m); if (m.content === 'Finished fresh review.') finished.resolve();}) as ExtensionAPI['sendMessage']}),{persistentRole:()=>false});
+		api=simpleApi(Object.assign(Object.create(pi) as ExtensionAPI,{sendMessage:((m,o)=>{if (!granted && String(m.content).includes('under full load')) createQueueWatch(queueDir(c.dir)).tick({now:Date.now(),level:'green',live:new Set([parent]),caps:[],log:()=>{}}); pi.sendMessage(m,o);wanted.resolve(m); if (m.content === 'Finished fresh review.') finished.resolve();}) as ExtensionAPI['sendMessage']}),{persistentRole:()=>false});
 		pi.on('tool_call',(e,ctx)=>{if(e.toolName==='subagent') {nested.push(e.parentToolCallId ?? 'no parent');return cap.admit(e.toolCallId,e.input,()=>ctx.sessionManager.getBranch());}});
 		pi.on('tool_result',e=>{if(e.toolName==='subagent') {cap.ran(e.toolCallId,e.isError);bound.push(e.input.item); api.sendMessage({customType:'subagent_result',display:true,content:'Finished fresh review.',details:{id:'fresh',name,sessionFile:join(c.dir,'new.jsonl'),exitCode:0}},{triggerTurn:false});}});
 		api.registerTool({name:'subagent_resume',label:'resume',description:'resume',parameters:Type.Object({sessionPath:Type.String(),name:Type.String(),message:Type.String()}),execute:async()=>({content:text('resumed') as never,details:{id:'resumed',status:'started',name,sessionPath:c.file}})});
@@ -152,17 +152,28 @@ for (const granted of [false,true]) test(`Pi's launch pipeline at red, grant=${g
 	const {session} = await createAgentSession({cwd:c.dir,agentDir,resourceLoader:loader,modelRuntime:runtime,model:runtime.getModel('faux','faux')!,sessionManager:sm,settingsManager:SettingsManager.inMemory({})} as never);
 	t.after(()=>session.dispose()); await session.bindExtensions({} as never);
 	sm.appendCustomEntry('todo/v1',{v:1,nextId:2,tasks:[{id:1,uid,subject:'review',status:'in_progress',owner:name,metadata:{herdr:{id:'old',name,runs:[{id:'old',name,session:c.file}]}}}]});
-	faux.setResponses([fauxAssistantMessage([fauxToolCall('subagent_resume',{name,message,sessionPath:c.file})]),fauxAssistantMessage('Waiting for the result.'),fauxAssistantMessage('Noted the refusal.')]);
+	faux.setResponses([fauxAssistantMessage([fauxToolCall('subagent_resume',{name,message,sessionPath:c.file})]),fauxAssistantMessage('Waiting for the result.'),fauxAssistantMessage([fauxToolCall('subagent_resume',{name,message,sessionPath:c.file})]),fauxAssistantMessage('Waiting again.')]);
 	await session.prompt('Resume the review.'); assert.ok(session.isIdle);
+	const failResume = async () => {
 	c.add(msg('assistant',[],{stopReason:'error',errorMessage:boundary}));
 	await createDelivery({runtime:{runningSubagents:new Map(),liveApi:api} as never,updateWidget() {},startPersistentStopTimeout() {}}).deliverPiCompletion(
 		{id:'resumed',name,lifecycle:{delivery:'pending'}} as never,
 		{run:{},name,sessionFile:c.file,elapsed:4,exitCode:1,errorMessage:boundary,summary:boundary,summarySource:'child-error'} as never,
 		{id:'resumed',name,prompt:message,role:'',cwd:c.dir} as never,{readResumeResult:()=>({sessionFile:c.file})} as never);
 
+	};
+	const settled = Promise.withResolvers<void>();
+	const unsubscribe = session.subscribe(e => { if (e.type === 'agent_end') settled.resolve(); }); t.after(unsubscribe);
+	await failResume();
 	const notice=await wanted.promise;
 	assert.equal(nested.length,1,'the automatic launch reached Pi tool_call after its parent settled'); assert.notEqual(nested[0],'no parent');
 	if(granted) { assert.match(String(notice.content),/fresh child started/); await finished.promise; assert.deepEqual(queue.all(),[]); assert.deepEqual(bound,[uid]); assert.deepEqual(session.messages.filter(m=>m.role==='custom').map(m=>m.role==='custom' && m.content).slice(-2),[notice.content,'Finished fresh review.']); }
-	else { assert.match(String(notice.content),/under full load/); assert.equal(queue.all()[0]?.name,name); assert.deepEqual(bound,[]); }
+	else {
+		assert.match(String(notice.content),/under full load/); assert.match(String(notice.content),/after the grant.*repeat the same subagent_resume.*saved settings and brief/i);
+		assert.equal(queue.all()[0]?.name,name); assert.deepEqual(bound,[]);
+		await settled.promise; await session.agent.waitForIdle();
+		assert.ok(queue.all()[0]?.granted); await failResume(); await finished.promise;
+		assert.equal(nested.length,2); assert.deepEqual(queue.all(),[]); assert.deepEqual(bound,[uid]);
+	}
 	await session.agent.waitForIdle();
 });

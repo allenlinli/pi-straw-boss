@@ -122,6 +122,15 @@ test("R-F003: the runbook and the head's prompt send the tower the wait and the 
 	}
 });
 
+// Review R-F002 (2026-12-06): since A1 a parked wait is shown to the boss when auto mode ends; the runbook and the head's prompt never say it goes back to its raiser, nor have the head record it again.
+test("A1: the runbook and the head's prompt keep a parked wait parked for the boss and never have it recorded again", () => {
+	const head = readFileSync(new URL("../prompts/head-run.md", import.meta.url), "utf8");
+	for (const text of [WATCH_RUNBOOK, head]) {
+		assert.doesNotMatch(text, /goes back to its raiser|asks the boss again|stays parked for the boss, or you record it/);
+		assert.match(text, /[Aa] parked wait (stays parked and is shown to the boss on the return list when auto mode ends, so|waits for the boss's return list:) never (record it again|re-record it); record a refused (or cancelled )?one for the morning with `?tower_memory`?\./);
+	}
+});
+
 test("R-F004: a watch state the period file holds broken costs the broken entries, not the return list or the return of the parked cards", async () => {
 	server().auto.switchOn(pi);
 	// a hand edit (or a foreign write) while auto mode is on, then a restart

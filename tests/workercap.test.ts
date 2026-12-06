@@ -237,14 +237,17 @@ test("on an attended device at red a normal worker gets a ticket whose block rea
 
 test("a writer passes CPU red but queues on the sampler's red memory signals", () => {
 	const { d, main } = attended(), cap = main(), writer = { agent: "writer", name: "manual" };
-	for (const [facts, waits] of [[{}, false], [{ memPct: 10, swapGrowPct: 4.9 }, false], [{ memPct: 9.9 }, true], [{ memPct: 17, swapGrowPct: 5 }, true], [{ psiFull60: 5 }, true]] as const) {
+	for (const [facts, waits] of [[{}, false], [{ memPct: 13, swapGrowPct: 2.49, psiFull60: 1.99 }, false], [{ memPct: 12.9 }, true], [{ memPct: 10 }, true], [{ memPct: 9.9 }, true], [{ memPct: 17, swapGrowPct: 2.5 }, true], [{ psiFull60: 2 }, true]] as const) {
 		d.row = { points: 1, pressure: "red", cores: 8, load1: 24, ...facts };
-		assert.equal(Boolean(cap.admit("write", writer)), waits, JSON.stringify(facts));
+		const refusal = cap.admit("write", writer);
+		assert.equal(Boolean(refusal), waits, JSON.stringify(facts));
+		if ("memPct" in facts && facts.memPct === 12.9) assert.match(refusal!.reason, /memory 12\.9 % free/);
+		if ("psiFull60" in facts && waits) assert.match(refusal!.reason, /memory PSI full avg60 2/);
 		assert.equal(Boolean(d.queue.find("s-a", "manual")), waits);
 		assert.equal(cap.admit("scout", { agent: "scout", name: "survey" }), undefined);
 	}
-	d.row = { points: 1, pressure: "red" };
-	assert.equal(cap.admit("retry", writer), undefined);
+	d.row = { points: 1, pressure: "red", memPct: 13, swapGrowPct: 0, load1: 24, cores: 8 };
+	assert.equal(cap.admit("retry", writer), undefined, "13% free releases the writer while CPU stays red");
 	cap.ran("retry");
 	assert.deepEqual(d.queue.all(), [], "a CPU-only retry consumes its old memory ticket");
 	assert.ok(cap.admit("code", worker("code")));

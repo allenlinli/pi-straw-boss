@@ -55,7 +55,7 @@ const ordinal = (n: number) => `${n}${["th", "st", "nd", "rd"][n % 100 >= 11 && 
 const todos = (ids: readonly number[]) => (ids.length === 1 ? `todo #${ids[0]} is` : `todos ${ids.slice(0, -1).map((n) => `#${n}`).join(", ")} and #${ids.at(-1)} are`);
 /** The refusal at red: the level with since when and the readings that made it, the ticket's place and the queue's size, and the open prerequisites (`blockers`) it waits on, which no grant passes (review RV-F001). */
 function fullLoad(r: Room, t: Ticket, place: number, size: number, now: number, blockers: readonly number[]): string {
-	const facts = [...(r.load1 && r.cores ? [`load ${pts(r.load1)} on ${r.cores} cores`] : []), ...(r.memPct !== undefined ? [`memory ${Math.round(r.memPct)} % free`] : []), ...(r.swapGrowPct ? [`swap +${Math.round((r.swapGrowPct / 100) * (totalmem() / 2 ** 30) * 10) / 10} GB in 10 min`] : []), ...(r.psiFull60 !== undefined && r.psiFull60 >= PRESSURE.red.signals.psiFull60 ? [`memory PSI full avg60 ${pts(r.psiFull60)}`] : [])];
+	const facts = [...(r.load1 && r.cores ? [`load ${pts(r.load1)} on ${r.cores} cores`] : []), ...(r.memPct !== undefined ? [`memory ${pts(r.memPct)} % free`] : []), ...(r.swapGrowPct ? [`swap +${Math.round((r.swapGrowPct / 100) * (totalmem() / 2 ** 30) * 10) / 10} GB in 10 min`] : []), ...(r.psiFull60 !== undefined && r.psiFull60 >= PRESSURE.redOut.signals.psiFull60 ? [`memory PSI full avg60 ${pts(r.psiFull60)}`] : [])];
 	return `sb: this computer is under full load (red${r.levelSince !== undefined ? ` for ${Math.max(0, Math.floor((now - r.levelSince) / MIN))} min` : ""}${facts.length ? `: ${facts.join(", ")}` : ""}); the launch of «${t.name || "unnamed"}» (${t.tier}) waits as ${ordinal(place)} of ${size}.${blockers.length ? ` It starts only after ${todos(blockers)} done; finish ${blockers.length === 1 ? "it" : "them"} or removeBlockedBy, then call subagent again.` : ""} Do other work; sb sends a grant when it may start, then call subagent again with the same name, or subagent_cancel with that name to withdraw it.`;
 }
 /** The row shows a launch: it lists the main's session with a running worker of the launch's (folded) name. */
@@ -130,7 +130,7 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 	};
 	/** The attended device's red gate (docs/specs/2026-12-05-load-gate.md §2): green, amber, or no fresh row passes; so do the exempt; a grant passes once; the rest queues. A ticket that cannot be written fails open. */
 	const atRed = (toolCallId: string, agent: string, givenName: unknown, f: Launch, tier: Tier): { block: true; reason: string } | undefined => {
-		const r = device!.room(), q = device!.queue, now = device!.now?.() ?? Date.now(), me = device!.session() ?? "", name = typeof givenName === "string" ? givenName : "", red = r?.pressure === "red" && !r.unattended && (agent !== "writer" || memoryOver(r, PRESSURE.red));
+		const r = device!.room(), q = device!.queue, now = device!.now?.() ?? Date.now(), me = device!.session() ?? "", name = typeof givenName === "string" ? givenName : "", red = r?.pressure === "red" && !r.unattended && (agent !== "writer" || memoryOver(r, PRESSURE.redOut));
 		if (side.delegated) return void (red && device!.log?.("admit-delegated", { session: me, name: name.slice(0, 120) }));
 		if (!safeSession(me)) return undefined; // no ticket can carry this session's id: fail open (review RV-F005)
 		let had: Ticket | undefined;

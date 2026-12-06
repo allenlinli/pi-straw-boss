@@ -97,7 +97,7 @@ Straw Boss ships the roles below; each role definition describes what it does.
 Any other role name stays a plain subagent.
 
 A main dispatches any of them without a plan; its prompt asks for a todo before each worker.
-There is no worker count limit. On an attended computer, a worker may queue at red; a writer queues only when a memory reading meets the red threshold. An unattended computer checks `capacity.budget` instead; a writer costs 0.25 points. Scouts, planners, and reviewers are never held.
+There is no worker count limit. On an attended computer, a worker may queue at red; a writer queues only while a memory reading still prevents the device from leaving red. An unattended computer checks `capacity.budget` instead; a writer costs 0.25 points. Scouts, planners, and reviewers are never held.
 
 ### Watching with boss_watch
 

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { constants } from "node:os";
+import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { resolveExe } from "../exe.mjs";
 import type { HeavyClass } from "../heavy.ts";
@@ -80,7 +81,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 		io.err(`sb: the heavy slots cannot be read (${(error as Error).message}); the command runs without one\n`);
 	}
 	try {
-		io.out(`${JSON.stringify({ progress: { message: held ? "holds a heavy slot" : "runs without a heavy slot" } })}\n`); // the wait is over: a link job's time limit counts from here (jobs/exec.ts)
+		if (io.env.SB_HEAVY_SLOT_FILE) try { writeFileSync(io.env.SB_HEAVY_SLOT_FILE, `${JSON.stringify({ at: now(), held: Boolean(held) })}\n`, { mode: 0o600 }); } catch { /* the job's limit then counts from its queue */ } // a link job's time limit counts from here (jobs/exec.ts); nothing is printed
 		return await runProgram(program, held, io, stopped);
 	} finally {
 		held?.release(); // before the process's last line
@@ -97,7 +98,7 @@ async function runProgram(program: string[], held: Held | undefined, io: HeavyIo
 		return 127;
 	}
 	const group = (io.platform ?? process.platform) !== "win32";
-	const child = spawn(file, program.slice(1), { cwd: io.cwd ?? process.cwd(), stdio: "inherit", detached: group, env: held ? { ...io.env, SB_HEAVY_HELD: String(held.k) } : io.env });
+	const child = spawn(file, program.slice(1), { cwd: io.cwd ?? process.cwd(), stdio: "inherit", detached: group, env: { ...io.env, SB_HEAVY_SLOT_FILE: undefined, ...(held ? { SB_HEAVY_HELD: String(held.k) } : {}) } });
 	const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null; error?: Error }>((done) => {
 		child.once("exit", (code, signal) => done({ code, signal }));
 		child.once("error", (error) => done({ code: null, signal: null, error }));

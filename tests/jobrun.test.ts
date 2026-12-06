@@ -288,6 +288,32 @@ test("job exec is an owner in the server's registry once its start time is known
 	assert.deepEqual(owners.byes, [jobOwner(rec)]);
 });
 
+test("the runner's look ends a job claim whose run record is gone or ended, the fallback the pool watch no longer gives; a running job's claim stays (review RV3-F002)", async () => {
+	const r = rig(), live = queue(r);
+	await r.runner.tick();
+	const claimOf = (id8: string) => {
+		const it = postItem(stateDir, { project, task: { subject: "job v3-unit", points: 1 }, by: `script:job-${id8}`, now: Date.now() });
+		claimItem(stateDir, poolKey(project).key, it.id, { by: `script:job-${id8}`, now: Date.now(), pid: 4999, lease: Date.now() + 60_000 });
+		return it.id;
+	};
+	const gone = claimOf("deadbeef"), ended = `cafe${(++n).toString(16).padStart(28, "0")}`;
+	writeRun(stateDir, { v: 1, id: ended, kind: "job", team: "t", from: FROM, fromLabel: "a", request: { kind: "job", name: "v3-unit", ref: "x", why: "", tier: "low", by: "" }, sentAt: 0, at: 0, state: "refused" });
+	const refused = claimOf(ended.slice(0, 8));
+	await r.runner.tick();
+	assert.deepEqual([findItem(stateDir, gone)!.item.state, findItem(stateDir, refused)!.item.state, findItem(stateDir, gone)!.item.claim?.by], ["done", "done", undefined]);
+	assert.equal(findItem(stateDir, readRun(stateDir, live.id)!.claim!.item)!.item.state, "claimed", "the running job's own claim is left");
+});
+
+test("a job adopted by its owner marker becomes an owner in the registry then (review RV3-F002 follow-up)", async () => {
+	const r = rig(), rec = queue(r);
+	await r.runner.tick();
+	const { pid: _p, started: _s, ...lost } = readRun(stateDir, rec.id)!;
+	writeRun(stateDir, { ...lost, starting: lost.startedAt });
+	const owners = { hellos: [] as unknown[], byes: [] as string[] };
+	await rig({ live: new Map([[4001, "start-4001"]]), owned: new Map([[jobOwner(rec), 4001]]), owners }).runner.tick();
+	assert.deepEqual(owners.hellos, [{ pid: 4001, started: "start-4001", id: jobOwner(rec), cwd: join(root, "wt", rec.id.slice(0, 8)) }]);
+});
+
 test("summaryOf takes the last line the regex matches, else the last line; jobEnv keeps SB_TIER", () => {
 	assert.equal(summaryOf("Passed! 1\nx\nFailed! 2\ny\n", "^(Passed|Failed)!"), "Failed! 2");
 	assert.equal(summaryOf("a\n\nb\n\n"), "b");
@@ -299,7 +325,7 @@ test("job exec runs the program through heavy run in the worktree, logs its outp
 	const { runJobExec } = await import("../src/jobs/exec.ts");
 	const cli = join(root, "fake-cli.mjs"), wt = join(root, "wt");
 	mkdirSync(wt, { recursive: true });
-	writeFileSync(cli, `const a = process.argv.slice(2); console.log(JSON.stringify({ progress: { message: "waiting" } })); console.log("args " + a.slice(0, 2).join(" ") + " -- " + a.slice(a.indexOf("--") + 1).join(" ")); console.log("cwd " + process.cwd()); console.error("warn"); process.exit(3);\n`);
+	writeFileSync(cli, `const a = process.argv.slice(2); console.log(JSON.stringify({ progress: { message: "waiting" } })); console.log("args " + a.slice(0, 2).join(" ") + " -- " + a.slice(a.indexOf("--") + 1).join(" ")); console.log("cwd " + process.cwd()); console.log("slot " + process.env.SB_HEAVY_SLOT_FILE); console.error("warn"); process.exit(3);\n`);
 	const id = "f".repeat(32);
 	const item = postItem(stateDir, { project, task: { subject: "job v3-unit", points: 1 }, by: "script:job-ffffffff", now: Date.now() }), key = poolKey(project).key;
 	const got = claimItem(stateDir, key, item.id, { by: "script:job-ffffffff", now: Date.now(), pid: process.pid, lease: Date.now() + 60_000 }) as { n: number };
@@ -313,6 +339,7 @@ test("job exec runs the program through heavy run in the worktree, logs its outp
 	assert.match(log, /^args heavy run -- gate\.sh unit$/m);
 	assert.ok(log.includes(`cwd ${realpathSync(wt)}`) || log.includes(`cwd ${wt}`), log);
 	assert.match(log, /warn/);
+	assert.ok(log.includes(`slot ${join(runWork(stateDir, id), "slot.json")}`), "heavy run is told where to write the end of its wait (review RV3-F001)");
 	assert.equal(JSON.parse(readFileSync(join(runWork(stateDir, id), "exit.json"), "utf8")).code, 3);
 	assert.equal(findItem(stateDir, item.id)!.item.state, "done", "job exec finishes its own pool claim right after exit.json (review RV2-F001)");
 	assert.equal(await runJobExec(["exec", "--id", "0".repeat(32)], { stateDir, env: {}, err: (t) => void errs.push(t) }), 1);

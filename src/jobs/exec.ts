@@ -20,7 +20,7 @@ export async function runJobExec(argv: string[], io: ExecIo): Promise<number> {
 	const rec = readRun(io.stateDir, argv[2]), job = rec?.job;
 	if (!rec || !job || !rec.worktree || rec.kind !== "job") return (io.err(`no admitted job ${argv[2].slice(0, 40)}\n`), 1);
 	const dir = runWork(io.stateDir, rec.id), log = openSync(join(dir, "out.log"), "a", 0o600);
-	let written = 0, cut = false, signalled: string | undefined, carry = "", slotAt: number | undefined;
+	let written = 0, cut = false, signalled: string | undefined, carry = "";
 	const write = (text: string) => {
 		if (cut) return;
 		const bytes = Buffer.from(text);
@@ -30,14 +30,11 @@ export async function runJobExec(argv: string[], io: ExecIo): Promise<number> {
 	};
 	(io.signals ?? ((leave) => (["SIGTERM", "SIGINT", "SIGHUP"] as const).forEach((s) => process.on(s, () => leave(s)))))((s) => void (signalled ??= s));
 	const tier = isTier(rec.request.tier) ? rec.request.tier : "normal";
-	const child = spawn(process.execPath, [io.cli ?? process.argv[1]!, "heavy", "run", "--class", job.class, "--tier", tier, "--session", `job:${rec.id}`, "--name", rec.request.name, "--label", `job ${rec.request.name}`, "--", ...job.argv], { cwd: rec.worktree, stdio: ["ignore", "pipe", "pipe"], env: io.env });
+	const child = spawn(process.execPath, [io.cli ?? process.argv[1]!, "heavy", "run", "--class", job.class, "--tier", tier, "--session", `job:${rec.id}`, "--name", rec.request.name, "--label", `job ${rec.request.name}`, "--", ...job.argv], { cwd: rec.worktree, stdio: ["ignore", "pipe", "pipe"], env: { ...io.env, SB_HEAVY_SLOT_FILE: join(dir, "slot.json") } }); // heavy run writes it once its wait is over: the job's time limit counts from there (server/jobrun.ts)
 	child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
 		const lines = (carry + chunk).split("\n");
 		carry = lines.pop()!;
-		for (const line of lines) {
-			if (!PROGRESS.test(line)) write(`${line}\n`);
-			else if (!slotAt && /"(holds a heavy slot|runs without a heavy slot)"/.test(line)) { slotAt = Date.now(); writeFileSync(join(dir, "slot.json"), `${JSON.stringify({ at: slotAt })}\n`, { mode: 0o600 }); }
-		}
+		for (const line of lines) if (!PROGRESS.test(line)) write(`${line}\n`);
 	});
 	child.stderr!.setEncoding("utf8").on("data", (chunk: string) => write(chunk));
 	const ended = await new Promise<{ code: number | null; signal: string | null; error?: string }>((done) => {

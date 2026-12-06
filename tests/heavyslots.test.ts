@@ -494,3 +494,14 @@ test("heavy run waits for a slot with a progress line, runs the command with SB_
 	assert.deepEqual(JSON.parse(json.join("")).holders, []);
 	assert.equal(await runHeavy(["run", "--class", "nope", "--", "true"], io), 2, "a usage error");
 });
+
+test("heavy run prints only its waiting lines, as before link jobs; with SB_HEAVY_SLOT_FILE it writes when the wait ended into that file, which the program's environment does not carry (review RV3-F001)", async () => {
+	const w = world(1), out: string[] = [], slot = join(w.base, "slot.json"), seen = join(w.base, "seen");
+	const io = { stateDir: w.base, env: { ...process.env, SB_HEAVY_HELD: undefined, SB_HEAVY_SLOT_FILE: undefined }, out: (t: string) => out.push(t), err: (t: string) => out.push(t), table: w.table(), now: () => w.t, sleep: fast, cwd: w.base, signals: () => {} };
+	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--name", "t", "--label", "t", "--", "sh", "-c", "exit 0"], io), 0);
+	assert.deepEqual(out, [], "no line when no wait");
+	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--name", "t", "--label", "t", "--", "sh", "-c", `echo "x$SB_HEAVY_SLOT_FILE" > '${seen}'`], { ...io, env: { ...io.env, SB_HEAVY_SLOT_FILE: slot } }), 0);
+	assert.deepEqual(out, []);
+	assert.equal(typeof JSON.parse(readFileSync(slot, "utf8")).at, "number");
+	assert.equal(readFileSync(seen, "utf8"), "x\n", "the program does not inherit it");
+});

@@ -7,6 +7,7 @@ import { type BoardReadInput, liveMains } from "./boardread.ts";
 import { boardRows, boardText } from "./boardview.ts";
 import { dirname } from "node:path";
 import { poolRows, poolText } from "./pool/view.ts";
+import { jobLines } from "./jobs/view.ts";
 
 // `/boss board` (docs/specs/2026-11-09-board-view.md): the same rows as the head page's work board, as text, for this computer only. No clear and no ask from pi in this change.
 
@@ -15,5 +16,5 @@ export function boardCommand(o: { dir: string; now: number; net: BoardReadInput[
 	const mains = liveMains(o.net, o.now, (text) => clean(text, 40)).map((m) => (m.commanding ? { ...m, state: "commanding" } : m));
 	const dev = readDevice(capDir(o.dir), o.now); // the capacity row the sb server writes (docs/specs/2026-11-24-capacity.md)
 	const pool = poolRows(dirname(o.dir)); // the work pool's open and claimed items (docs/specs/2026-12-02-todo-pool.md)
-	return [boardText(boardRows(lineEntries(o.dir, o.now), mains, o.now, new Set(o.net.sessions.map((s) => s.id)), dev), o.now, dev, [...boardHeavy(dirname(o.dir), o.now), ...holdLines(capDir(o.dir), o.now)]), ...(pool.length ? [`Pool: ${pool.length} item${pool.length === 1 ? "" : "s"}`, ...poolText(pool, o.now)] : [])].join("\n");
+	return [boardText(boardRows(lineEntries(o.dir, o.now), mains, o.now, new Set(o.net.sessions.map((s) => s.id)), dev), o.now, dev, [...boardHeavy(dirname(o.dir), o.now), ...holdLines(capDir(o.dir), o.now), ...jobLines(dirname(o.dir), o.now)]), ...(pool.length ? [`Pool: ${pool.length} item${pool.length === 1 ? "" : "s"}`, ...poolText(pool, o.now)] : [])].join("\n");
 }

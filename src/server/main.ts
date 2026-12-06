@@ -750,17 +750,17 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		units: async (team) => {
 			const policy = link?.holder?.policyOf(team), rows = towers?.status() ?? [];
 			for (const k of [...unitWorkspaces.keys()]) if (k.startsWith(`${team}\n`)) unitWorkspaces.delete(k);
-			if (policy?.share !== "status" || !rows.length) return [];
+			if (policy?.share !== "status" || !rows.length) return waitsHub?.jobUnits(team) ?? []; // the link jobs this box runs for the team's controllers are units too (jobrun.ts)
 			const here = await panes(cfg.run).catch(() => []), mons = guiHost!.dialogs().hub.monitors(), by = new Map<string, string[]>();
 			for (const m of mons) {
 				const ws = here.find((p) => p.pane_id === m.pane)?.workspace_id;
 				if (ws) by.set(ws, [...(by.get(ws) ?? []), allyLabel(m.what)]);
 			}
-			return rows.filter((r) => here.some((p) => p.workspace_id === r.workspace && p.cwd !== undefined && inside(p.cwd, policy.project))).map((r) => {
+			return [...(waitsHub?.jobUnits(team) ?? []), ...rows.filter((r) => here.some((p) => p.workspace_id === r.workspace && p.cwd !== undefined && inside(p.cwd, policy.project))).map((r) => {
 				const unit = allyLabel(r.label);
 				unitWorkspaces.set(`${team}\n${unit}`, r.workspace);
 				return { unit, state: r.service?.state ?? r.state, monitors: (by.get(r.workspace) ?? []).slice(0, 6) };
-			});
+			})];
 		},
 		// The later of the unit's last `tower_done` summary and the last `tower_send` text to this controller.
 		report: (unit, device, team) => {

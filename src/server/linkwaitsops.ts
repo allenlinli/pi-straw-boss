@@ -19,6 +19,8 @@ import { createDigest } from "../digest.ts";
 import type { AdjustSink } from "../link/capwire.ts";
 import { createDeliver } from "./jobdeliver.ts";
 import { createJobs, type Jobs } from "./jobops.ts";
+import { createJobRunner } from "./jobrun.ts";
+import { heldHere } from "../hold.ts";
 import type { IntercomLike } from "./kit.ts";
 
 // The wait router wired into the sb server (docs/specs/2026-11-21-box-mac-waits.md): its seams to the link holder (sends as a workspace's tower identity, a device's caps), to the tower service (a line from a tower identity, a card), and
@@ -57,6 +59,8 @@ export interface WaitsHub {
 	capAdjust: AdjustSink;
 	/** The job wire (jobops.ts): the holder's sink (HolderOptions `jobs`) and the minute's look. */
 	jobs: Jobs;
+	/** The link jobs this box runs for `team`, as unit rows of its unit-status (jobrun.ts). */
+	jobUnits(team: string): { unit: string; state: string; monitors: string[] }[];
 }
 
 export function startLinkWaits(o: StartWaits): WaitsHub {
@@ -98,7 +102,15 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 	const digest = createDigest(o.run, o.now), note = (text: string) => { for (const r of listServices(o.slot)) void digest.note(r.workspace, text).catch(() => undefined); };
 	const capAdjust = createCapAdjust({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended", note });
 	const deliver = createDeliver({ stateDir: o.slot.stateDir, sessions: o.sessions, panes: () => panes(o.run), client: () => o.client?.(), serverId: o.serverId ?? "sb-server", log: o.log });
-	const jobs = createJobs({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended", deliver });
+	// A box's runner (jobrun.ts): a sender that left the roster, fell below dispatch, or lost the box to another controller's hold has its queued and running jobs stopped at the next look.
+	const allowed = (rec: { team: string; from: string }) => {
+		const holder = o.link()?.holder, m = holder?.member(rec.team, rec.from), held = heldHere(o.slot.stateDir, o.now())?.device;
+		if (!holder) return undefined;
+		return !m || !m.attended ? "the sender is no longer an attended member of the team" : o.link()?.levelOf(rec.from) !== "dispatch" ? "this box no longer trusts the sender at dispatch" : held && held !== rec.from ? "another controller holds this box now" : undefined;
+	};
+	let jobs: Jobs | undefined;
+	const runner = createJobRunner({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send: (rec, m) => jobs?.send(rec, m), project: (team) => o.link()?.holder?.policyOf(team)?.project, allowed, env: o.env });
+	jobs = createJobs({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended", deliver, handlers: { job: runner } });
 	if (o.tickMs !== false) {
 		const timer = setInterval(() => void jobs.tick().catch((e: Error) => o.log("job-tick-failed", { error: e.message.slice(0, 160) })), o.tickMs ?? WAIT_TICK_MS);
 		timer.unref?.();
@@ -110,7 +122,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		return holder ? holder.resolveTeammate(device) : { ok: false as const, error: "No link holder is running" };
 	};
 	return {
-		router, capAdjust: capAdjust.sink, jobs,
+		router, capAdjust: capAdjust.sink, jobs, jobUnits: (team) => runner.units(team),
 		holder: {
 			// Only a workspace whose tower the server runs routes a wait: a resident pi tower holds no identity to wake mains or answer the device with, and its ledger would be swept by nobody (BMWR-F002).
 			take: (item, ws) => router.take(item, served(ws)), orphan: (item, asker, ws) => router.orphan(item, asker, served(ws)),

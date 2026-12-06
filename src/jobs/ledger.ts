@@ -26,8 +26,10 @@ export interface RunRecord {
 	pid?: number; started?: string; startedAt?: number;
 	/** A4: the box's checkout of `repo`, the worktree the job runs in, the sha it fetched, and the pool claim that counts its points. */
 	checkout?: string; worktree?: string; sha?: string; claim?: { key: string; item: string; n: number };
-	/** Why a running or queued run was stopped: `cancelled` by its sender, `revoked` by a roster, trust or hold change. */
-	stopped?: "cancelled" | "revoked";
+	/** A4: the job's definition as it was when the run started (a later change of config.json does not move a running job), and the summary regex's source. */
+	job?: { repo: string; argv: string[]; class: "test" | "build" | "browser"; points: number; timeoutMin: number; summary?: string; keep: boolean };
+	/** Why a running or queued run was stopped: `cancelled` by its sender, `revoked` by a roster, trust or hold change, `timeout` at its limit; and when its group gets SIGKILL if it is still there. */
+	stopped?: "cancelled" | "revoked" | "timeout"; killAt?: number;
 	last?: StoredWire; endedAt?: number;
 }
 export interface AskState { op: "sent" | "queued" | "refused" | "result" | "note" | "stale"; at: number; wait?: JobWait; position?: number; why?: string }

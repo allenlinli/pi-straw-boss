@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { gunzipSync } from "node:zlib";
-import { type AskRecord, askLabel, findAsk, loadWire, nextAskN, readAsk, readAsks, readRun, readRuns, type RunRecord, storeWire, writeAsk, writeIn, writeMeta, writeRun } from "../jobs/ledger.ts";
+import { type AskRecord, askLabel, findAsk, loadWire, nextAskN, purgeJobs, readAsk, readAsks, readRun, readRuns, type RunRecord, storeWire, writeAsk, writeIn, writeMeta, writeRun } from "../jobs/ledger.ts";
 import type { LinkHolder } from "../link/holder.ts";
 import { JOB_CAP, type JobIn, type JobKind, type JobPolicy, type JobRun, type JobSink, type JobWire, jobLine, JOB_LIMITS, NAME, SERVES_EVIDENCE } from "../link/jobwire.ts";
 import { JOB_STALE_MS } from "../link/holdjob.ts";
@@ -55,6 +55,7 @@ const head = (a: AskRecord) => `${a.kind === "job" ? "link_job" : "evidence"} ${
 export function createJobs(d: JobDeps) {
 	const listing = new Map<string, { at: number; device: string; done(names: { name: string; kind: JobKind }[]): void }>();
 	const listed = new Map<string, { at: number; names: { name: string; kind: JobKind }[] }>();
+	let purged = 0;
 	const pushState = (a: AskRecord, s: AskRecord["states"][number]) => writeAsk(d.stateDir, { ...a, states: [...a.states, s] });
 	const tell = async (a: AskRecord, text: string, quiet = false) => {
 		const to = await d.deliver.deliver({ session: a.session, ...(a.ws ? { ws: a.ws } : {}) }, text, { quiet });
@@ -238,6 +239,7 @@ export function createJobs(d: JobDeps) {
 		/** The requester's look: a request with no answer for 15 minutes gets one note, and one with none in 24 hours is refused here as stale; then each handler's look. */
 		async tick(): Promise<void> {
 			const now = d.now();
+			if (now - purged > 3600_000) { purged = now; try { purgeJobs(d.stateDir, now); } catch (error) { d.log("job-purge-failed", { error: (error as Error).message.slice(0, 160) }); } } // logs and files past 7 days, records past 14
 			for (const a of readAsks(d.stateDir)) {
 				if (a.result || a.states.some((s) => s.op !== "sent" && s.op !== "note")) continue;
 				if (now - a.at > JOB_STALE_MS) { pushState(a, { op: "stale", at: now, why: "no answer from the device in 24 hours" }); await tell(a, `${head(a)}: refused here · no answer from ${a.deviceLabel} in 24 hours`); }

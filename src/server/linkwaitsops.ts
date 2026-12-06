@@ -1,3 +1,5 @@
+import type { Procs } from "./procs.ts";
+import { stillAllowed } from "../link/jobadmit.ts";
 import type { HerdrRun, Session } from "../herdr.ts";
 import { panes } from "../herdr.ts";
 import type { HolderOptions } from "../link/holdertypes.ts";
@@ -17,6 +19,14 @@ import { placeOf, pushOp } from "./poolwire.ts";
 import { createCapAdjust } from "./capadjustops.ts";
 import { createDigest } from "../digest.ts";
 import type { AdjustSink } from "../link/capwire.ts";
+import { createDeliver } from "./jobdeliver.ts";
+import { isStandingPane, standingOf } from "../standing.ts";
+import { createApproval, slotCards } from "./evidenceapprove.ts";
+import { createEvidence } from "./evidencerun.ts";
+import { createJobs, type Jobs } from "./jobops.ts";
+import { createJobRunner } from "./jobrun.ts";
+import { heldHere } from "../hold.ts";
+import type { IntercomLike } from "./kit.ts";
 
 // The wait router wired into the sb server (docs/specs/2026-11-21-box-mac-waits.md): its seams to the link holder (sends as a workspace's tower identity, a device's caps), to the tower service (a line from a tower identity, a card), and
 // the holder ops sessions and runs ask it through (`device-resolve`, `wait-act`, `wait-cancel`, `waits-read`). Kept out of main.ts, which carries a line budget.
@@ -40,6 +50,11 @@ export interface StartWaits {
 	asks?: { find(ask: string): { for: string; workspace: string; device: string } | undefined } & Partial<Pick<Asks, "open">>;
 	/** A test's clock for the sweep; none starts the minute timer. */
 	tickMs?: number | false;
+	/** The server's intercom client and identity: the job wire's lines to the session that asked (jobdeliver.ts). */
+	client?(): Pick<IntercomLike, "isConnected" | "send"> | undefined;
+	serverId?: string;
+	/** The server's owner registry (procs.ts), read when used: a box's job exec is an owner of what it starts. */
+	owners?(): Pick<Procs, "hello" | "bye"> | undefined;
 }
 export interface WaitsHub {
 	router: LinkWaits;
@@ -49,6 +64,10 @@ export interface WaitsHub {
 	op(body: Record<string, unknown>, from: string): Promise<Answer>;
 	/** A box's worker cap moved by a standing main (capadjustops.ts): the holder's sink (HolderOptions `capAdjust`). */
 	capAdjust: AdjustSink;
+	/** The job wire (jobops.ts): the holder's sink (HolderOptions `jobs`) and the minute's look. */
+	jobs: Jobs;
+	/** The link jobs this box runs for `team`, as unit rows of its unit-status (jobrun.ts). */
+	jobUnits(team: string, share: string | undefined): { unit: string; state: string; monitors: string[] }[];
 }
 
 export function startLinkWaits(o: StartWaits): WaitsHub {
@@ -89,13 +108,33 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 	// The box's towers read an applied adjustment in their digest at their next run, which it does not start (review R-F008).
 	const digest = createDigest(o.run, o.now), note = (text: string) => { for (const r of listServices(o.slot)) void digest.note(r.workspace, text).catch(() => undefined); };
 	const capAdjust = createCapAdjust({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended", note });
+	const deliver = createDeliver({ stateDir: o.slot.stateDir, sessions: o.sessions, panes: () => panes(o.run), client: () => o.client?.(), serverId: o.serverId ?? "sb-server", log: o.log });
+	// A box's runner (jobrun.ts): a sender that left the roster, fell below dispatch, or lost the box to another controller's hold has its queued and running jobs stopped at the next look.
+	const allowed = (rec: { team: string; from: string }) => {
+		const holder = o.link()?.holder, m = holder?.member(rec.team, rec.from), held = heldHere(o.slot.stateDir, o.now())?.device;
+		if (!holder) return undefined;
+		return stillAllowed(held ? { heldBy: held } : {}, { member: Boolean(m), senderAttended: m?.attended === true, level: o.link()?.levelOf(rec.from) ?? "none", from: rec.from });
+	};
+	let jobs: Jobs | undefined;
+	const owner = { hello: (h: { pid: number; started: string; id: string; cwd: string }) => void o.owners?.()?.hello(h).catch((e: Error) => o.log("job-owner-refused", { id: h.id, error: e.message.slice(0, 120) })), bye: (id: string) => void o.owners?.()?.bye(id) };
+	const runner = createJobRunner({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send: (rec, m) => jobs?.send(rec, m), project: (team) => o.link()?.holder?.policyOf(team)?.project, allowed, env: o.env, owner });
+	// The device that serves evidence (evidenceapprove.ts, evidencerun.ts): its standing mains approve each query, else the boss's list; a requester that left the team gets nothing more.
+	const send = (rec: Parameters<Jobs["send"]>[0], m: Parameters<Jobs["send"]>[1]) => jobs?.send(rec, m), sessions = { sessions: o.sessions, panes: () => panes(o.run) };
+	const approval = createApproval({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send, standing: () => standingOf(sessions, undefined), tell: (to, text) => deliver.send(to, text, "evidence_request", false), cards: slotCards(o.slot, o.now, () => o.autoOn?.() === true, o.log) });
+	const evidence = createEvidence({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send, approval, env: o.env, label: () => restrictLabel(o.link()?.holder?.deviceLabel ?? "this computer"), allowed: (rec) => (o.link()?.holder && !o.link()!.holder!.member(rec.team, rec.from) ? "the requester left the team" : undefined) });
+	jobs = createJobs({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended", deliver, handlers: { job: runner, evidence } });
+	if (o.tickMs !== false) {
+		const timer = setInterval(() => void jobs.tick().catch((e: Error) => o.log("job-tick-failed", { error: e.message.slice(0, 160) })), o.tickMs ?? WAIT_TICK_MS);
+		timer.unref?.();
+		o.stops.push(() => clearInterval(timer));
+	}
 	const resolve = (device: unknown) => {
 		const holder = o.link()?.holder;
 		if (typeof device !== "string" || !device) return { ok: false as const, error: "a device is named by its label, short id, or id" };
 		return holder ? holder.resolveTeammate(device) : { ok: false as const, error: "No link holder is running" };
 	};
 	return {
-		router, capAdjust: capAdjust.sink,
+		router, capAdjust: capAdjust.sink, jobs, jobUnits: (team, share) => runner.units(team, share),
 		holder: {
 			// Only a workspace whose tower the server runs routes a wait: a resident pi tower holds no identity to wake mains or answer the device with, and its ledger would be swept by nobody (BMWR-F002).
 			take: (item, ws) => router.take(item, served(ws)), orphan: (item, asker, ws) => router.orphan(item, asker, served(ws)),
@@ -162,8 +201,13 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 					case "cap-adjust": {
 						// A2 (the boss's decision, 2026-12-06): a standing main moves a linked box's worker cap by up to ±2 with no boss; a late answer comes to it as a notice from its workspace's tower identity.
 						const n = await net(), me = n.sessions.find((s) => s.id === from), pane = me && n.ps.find((p) => p.pane_id === me.herdrLocation?.paneId), ws = pane?.workspace_id;
-						if (!me || pane?.tokens?.sb_role !== "main" || pane.tokens.sb_duty !== "standing") return { ok: false, error: "Only a standing main of this computer moves a box's worker cap; anyone else asks the standing main, or the boss" };
+						if (!me || !isStandingPane(pane)) return { ok: false, error: "Only a standing main of this computer moves a box's worker cap; anyone else asks the standing main, or the boss" };
 						return await capAdjust.request({ session: from, main: nameOf(me) || from, device: String(body.device ?? ""), delta: body.delta, why: body.why, tell: (text) => void (ws && o.towers()?.post(ws, [from], `sb: ${text}`, "link_notice", {})) });
+					}
+					case "link-job": {
+						// link_job (jobops.ts): any session of this computer, a subagent too; approve and decline only from a pane that says it is a standing main.
+						const n = await net(), me = n.sessions.find((s) => s.id === from), pane = me && n.ps.find((p) => p.pane_id === me.herdrLocation?.paneId);
+						return await jobs.op(body, { session: from, name: (me && nameOf(me)) || from.slice(0, 8), ...(pane?.workspace_id ? { ws: pane.workspace_id } : {}), standing: isStandingPane(pane) });
 					}
 					default: return { ok: false, error: "unknown request" };
 				}

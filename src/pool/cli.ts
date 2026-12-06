@@ -1,3 +1,4 @@
+import { isJobClaim } from "./rule.ts";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { capDir, readBudget, readDevice } from "../capacity.ts";
@@ -5,7 +6,7 @@ import { createReservations } from "../capres.ts";
 import { admitPoints } from "../workercap.ts";
 import { postTask } from "./post.ts";
 import { everyOf, SCRIPT_LEASE_MS } from "./rule.ts";
-import { claimItem, findItem, finishItem, poolKey, readItems, removeItem, returnItem, updateItem } from "./store.ts";
+import { claimItem, findItem, finishItem, poolKey, readItems, removeItem, returnItem, scriptClaim, updateItem } from "./store.ts";
 
 // `cli.mjs pool …` (docs/specs/2026-12-02-todo-pool.md §3, §7 "Scripts"): a script posts work, and registers work it runs outside sb's host (`pool run`: post and claim for `script:<label>` in one step, refused with the
 // admission's words on an unattended device with no room), so the device counts it until `done`, `return`, the pid's end or the lease. Exit codes: 0 done, 1 refused, 2 usage.
@@ -40,6 +41,7 @@ export function runPool(argv: string[], io: PoolCliIo): number {
 	let a: ReturnType<typeof parse>;
 	try { a = parse(argv); } catch (error) { io.err(`${(error as Error).message}\n`); return 2; }
 	const { sub, f } = a, now = (io.now ?? Date.now)(), dir = io.stateDir, label = (f.label ?? "cli").replace(/[^\w.-]/g, "").slice(0, 40) || "cli", by = `script:${label}`;
+	if (isJobClaim(by)) { io.err(`${JSON.stringify({ refused: "labels job-<8 hex> are link jobs': pick another --label" })}\n`); return 2; }
 	const json = (v: unknown) => (io.out(`${JSON.stringify(v)}\n`), 0), refuse = (why: string) => (io.err(`${JSON.stringify({ refused: why })}\n`), 1);
 	try {
 		const lease = () => now + (f.lease ? everyOf(f.lease) : SCRIPT_LEASE_MS);
@@ -48,11 +50,11 @@ export function runPool(argv: string[], io: PoolCliIo): number {
 			const project = resolve(f.project!), points = Number(task.points ?? 1);
 			const it = postTask(dir, task, { project, by, name: label, now, aim: project, ...(f.every ? { every: f.every } : {}) }); // --project is the target of a task that names none (§4)
 			if (sub === "post") return json({ item: it.id, project: it.project });
-			const key = poolKey(project).key, got = claimItem(dir, key, it.id, { by, now, pid: Number(f.pid), lease: lease() });
+			const got = scriptClaim(dir, it, { by, now, pid: Number(f.pid), lease: lease() });
 			if ("refusal" in got) return refuse(got.refusal);
 			// The admission a worker launch passes, under the claim's uid, so the row's count of the claim stands for it once it shows (review F002); no room: the item goes, nothing is left.
 			const cap = capDir(join(dir, "board")), budget = readBudget(dir), device = { room: () => readDevice(cap, Date.now()), store: createReservations(cap, Date.now) };
-			if (budget !== undefined && device.room()?.unattended) { const room = admitPoints(device, budget, points, { session: by, worker: `pool:${got.item.claim!.uid}` }); if ("refusal" in room) return (removeItem(dir, key, it.id), refuse(`${room.refusal}: this work needs ${points}`)); try { device.store.launched(room.id); } catch { /* it expires */ } }
+			if (budget !== undefined && device.room()?.unattended) { const room = admitPoints(device, budget, points, { session: by, worker: `pool:${got.uid}` }); if ("refusal" in room) return (removeItem(dir, got.key, it.id), refuse(`${room.refusal}: this work needs ${points}`)); try { device.store.launched(room.id); } catch { /* it expires */ } }
 			return json({ item: it.id, claim: got.n });
 		}
 		if (sub === "list") return json(readItems(dir, poolKey(resolve(f.project ?? process.cwd())).key));

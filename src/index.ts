@@ -75,6 +75,7 @@ import { resultDelivery } from "./host/result-delivery.ts";
 import { registerHeavy } from "./heavyguard.ts";
 import { registerHookGuard } from "./hookgrants.ts";
 import { createCapAdjustTool } from "./capadjusttool.ts";
+import { linkSetUp, registerJobTool, viaServer } from "./link/jobtool.ts";
 import { registerChatterPromotion } from "./chatter.ts";
 
 export type { Deps } from "./state.ts";
@@ -114,6 +115,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, env.HERDR_PANE_ID, "turn-only").takeSubmit : undefined;
 		const priorityProof = registerPriority(pi, { childSubmit, handed: c => handedTasks(guiDir, c, (file, to) => adoptedSource(guiDir, file, to)) });
 		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell };
+		if (env.PI_SUBAGENT_ID && linkSetUp(cfg.stateDir ?? guiDir, env)) registerJobTool({ pi, env, remote: () => false, ask: viaServer(serverAsk(kit), kit.me) }); // link_job (link/jobtool.ts): a subagent asks the server as its parent would
 		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), registerChildPoolGuard(pi), registerDelegated(pi, guiDir, env.PI_SUBAGENT_ID, env.SB_TIER), auto.attach(), registerHookGuard(kit), registerHeavy(kit, priorityProof)); // a child records its role for the net (childkind.ts); its worker launches pass the red gate (workercap.ts); its heavy commands take slots (heavyguard.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
 		parking = createParking(pi, { tell: kit.tell });
@@ -157,6 +159,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const capFill = createCapFill(kit); // a main's capacity facts for the board, and its snoozes (capfill.ts)
 		const tools = createTools(kit, { ...reach, mainDuty, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, { ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto }), bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
 		const capAdjust = createCapAdjustTool({ pi, standing: () => kit.role() === "main" && !s.isTower && !runMode.active() && mainDuty.now() === "standing" && link.inUse() && link.attended(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // a box's worker cap moved by a standing main (capadjusttool.ts)
+		if (link.inUse()) registerJobTool({ pi, env, remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // link_job (link/jobtool.ts), only where Straw Link is set up
 		const netTools = () => (tools.addNetTools(), doctor.addTool(), pool.addTool(), capAdjust.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
 		closeSelf = createClosing(kit, mainCloseout(kit, () => host.sessions())); // a main closed for good stops its unfinished subagent runs with it (closeout.ts)

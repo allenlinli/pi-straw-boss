@@ -52,6 +52,8 @@ export interface Item {
 
 /** The holder a claim's `by` names: a session id, or `script:<label>`. */
 export const isScript = (by: string) => by.startsWith("script:");
+/** A link job's claim (server/jobrun.ts): a script unit the pool counts, whose end its runner and its `job exec` own; the pool watch never returns it by its pid. */
+export const isJobClaim = (by: string) => /^script:job-[0-9a-f]{8}$/.test(by);
 
 /**
  * Whether `it` may be claimed now: open, every `after` item done, a standing item due, and a directed item only by its main (`who`) until `until`. `who` is the claimant's lineage head, which the caller resolves;

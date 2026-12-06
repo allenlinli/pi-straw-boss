@@ -177,6 +177,11 @@ export function finishItem(stateDir: string, key: string, id: string, o: { n: nu
 		return it.kind === "standing" ? { ...rest, state: "open", due: o.now + (it.every ?? 0), returns: 0, runs: it.runs + 1, last, history: line } : { ...rest, state: "done", runs: it.runs + 1, last, history: line };
 	});
 }
+/** A script's claim of the item it just posted (`pool run`, a link job's runner): the claim, the item's key and the claim's uid, or the refusal. */
+export function scriptClaim(stateDir: string, it: Item, o: { by: string; now: number; pid: number; lease: number }): { item: Item; n: number; key: string; uid?: string } | { refusal: string } {
+	const key = poolKey(it.project).key, got = claimItem(stateDir, key, it.id, o);
+	return "refusal" in got ? got : { item: got.item, n: got.n, key, ...(got.item.claim?.uid ? { uid: got.item.claim.uid } : {}) };
+}
 /** A tower's mark that no main of the item's project can take it (§4, "When nobody claims"): the sb server tells the head tower once at its next look. The caller checks it is a tower of the project. */
 export function markUnplaceable(stateDir: string, key: string, id: string, o: { by: string; why: string; now: number }): string | undefined {
 	const why = o.why.trim().slice(0, 300);

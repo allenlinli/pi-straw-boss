@@ -699,7 +699,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), log: (event, facts) => log.line(event, facts) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
 	stops.push(() => bossAsks?.stop());
 	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), stops });
-	waitsHub = startLinkWaits({ slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });
+	waitsHub = startLinkWaits({ slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, client: () => client, serverId: serverId(slot), owners: () => procs, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });
 	towers = createTowers({
 		ally: allyPort(() => link), allows, asks, cars: cars.book, waits: waitsHub.router,
 		slot, cfg, env, connect: () => mod.connect(), online: () => online(), log, pid, startedAt, enabled: () => towerRuns().enabled, server: serverTools, unattended,
@@ -750,17 +750,17 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		units: async (team) => {
 			const policy = link?.holder?.policyOf(team), rows = towers?.status() ?? [];
 			for (const k of [...unitWorkspaces.keys()]) if (k.startsWith(`${team}\n`)) unitWorkspaces.delete(k);
-			if (policy?.share !== "status" || !rows.length) return [];
+			if (policy?.share !== "status" || !rows.length) return waitsHub?.jobUnits(team, policy?.share) ?? []; // the link jobs this box runs for the team's controllers are units too, under the same share (jobrun.ts)
 			const here = await panes(cfg.run).catch(() => []), mons = guiHost!.dialogs().hub.monitors(), by = new Map<string, string[]>();
 			for (const m of mons) {
 				const ws = here.find((p) => p.pane_id === m.pane)?.workspace_id;
 				if (ws) by.set(ws, [...(by.get(ws) ?? []), allyLabel(m.what)]);
 			}
-			return rows.filter((r) => here.some((p) => p.workspace_id === r.workspace && p.cwd !== undefined && inside(p.cwd, policy.project))).map((r) => {
+			return [...(waitsHub?.jobUnits(team, policy.share) ?? []), ...rows.filter((r) => here.some((p) => p.workspace_id === r.workspace && p.cwd !== undefined && inside(p.cwd, policy.project))).map((r) => {
 				const unit = allyLabel(r.label);
 				unitWorkspaces.set(`${team}\n${unit}`, r.workspace);
 				return { unit, state: r.service?.state ?? r.state, monitors: (by.get(r.workspace) ?? []).slice(0, 6) };
-			});
+			})];
 		},
 		// The later of the unit's last `tower_done` summary and the last `tower_send` text to this controller.
 		report: (unit, device, team) => {
@@ -791,7 +791,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			dialogAnswer: (a) => dialogsOut().answer(a), pool: poolSink({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, confirmed: (it) => void poolBox.confirmed(it), tell: (to, text) => void tellVia(() => client, serverId(slot), "capacity_notice")(to, text) }), // the work pool across devices (poolwire.ts)
 			// A `unit-stop` that passed the holder's checks: the tower service decides which main and whose, and the revoker carries it out (unitstop.ts). Its presence puts `unit-stop` in this box's caps.
 			unitStop: (a) => (towers ? towers.unitStop(a) : Promise.reject(new Error("The tower service is not running"))),
-			capAdjust: waitsHub!.capAdjust, // a box's worker cap moved by a teammate's standing main (capadjustops.ts); its presence puts `cap.adjust` in the caps
+			capAdjust: waitsHub!.capAdjust, jobs: waitsHub!.jobs.sink, // a box's worker cap moved by a teammate's standing main (capadjustops.ts), and the job wire (jobops.ts); their presence puts `cap.adjust` and `job.v1` in the caps
 			// The tower service takes part in the holder's work (B6): an ask answered by a `tower-reply` is the main's, messages for a tower identity the server runs wake an ally run, and a `forward` answer reaches its run.
 			tower: { asks: { take: (q) => ((t) => ((wait) => (t && wait ? { ...t, wait } : t))(t ? waitsHub?.router.answered(q.ask) : undefined))(asks.take(q)) }, waits: waitsHub!.holder, waitOps: (body, from) => waitsHub!.op(body, from), served: (identity) => towers?.allyWaiting(identity), confirmed: (to, dialogId, allow) => towers?.confirmed(dialogId, allow) ?? false, servedTowers: () => towers?.servedTowers() ?? [],
 				openTower: towerOpener({ run: cfg.run, towers: () => towers, now, home: o.link?.home ?? homedir(), agentDir: env.PI_CODING_AGENT_DIR ?? join(o.link?.home ?? homedir(), ".pi", "agent"),

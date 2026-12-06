@@ -5,7 +5,7 @@ import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
-import { claimable, droppedText, urgentProven, heldText, type HolderFacts, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
+import { claimable, droppedText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
 import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
 import { readRecords } from "../roles.ts";
@@ -71,6 +71,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	/** The holder's state, read through its lineage head (§4, the lease table), and the journal it wrote. */
 	const holderOf = (it: Item, now: number): { facts: HolderFacts; file?: string } => {
 		const claim = it.claim!;
+		if (isJobClaim(claim.by)) return { facts: { kind: "handed", claim } }; // a link job's: its runner and its job exec end it, whatever its pid looks like from here
 		if (isScript(claim.by)) return { facts: { kind: "script", claim, pidAlive: pidAlive(claim.pid) } };
 		const head = lineageHead(d.stateDir, claim.by), live = d.live();
 		if (live.has(head)) return { facts: { kind: head === claim.by ? "live" : "handed", claim } };

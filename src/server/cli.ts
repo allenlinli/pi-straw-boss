@@ -31,6 +31,7 @@ import { localeOf } from "../locale.ts";
 import { runPrompt } from "../towerprompt/prompt.ts";
 import { serverSource } from "../towerprompt/serversource.ts";
 import { runPool } from "../pool/cli.ts";
+import { runJobExec } from "../jobs/exec.ts";
 import { runCapacity } from "./capcli.ts";
 import { USAGE } from "./cliusage.ts";
 import { runParkAll } from "./clipark.ts";
@@ -158,6 +159,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	const env = deps.env ?? process.env, out = deps.out ?? ((text) => void process.stdout.write(text)), err = deps.err ?? ((text) => void process.stderr.write(text));
 	if (argv[0] === "capacity") return ((slot) => runCapacity(argv.slice(1), { stateDir: slot.stateDir, logFile: fileOf(slot, "log"), now: Date.now, out, err }))(slotOf(deps.stateDir ?? stateDirOf(env), env)); // the load monitor's reports (capcli.ts)
 	if (argv[0] === "heavy") return runHeavy(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // heavy-job slots (heavycli.ts): a heavy MonitorCreate's wrapper, and the table
+	if (argv[0] === "job") return runJobExec(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, err }); // a box's link job, started detached by its runner (jobs/exec.ts)
 	if (argv[0] === "pool") return runPool(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, out, err }); // the work pool (pool/cli.ts), its own words and flags
 	let args: Args;
 	try {

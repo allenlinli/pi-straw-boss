@@ -1,3 +1,4 @@
+import { isStandingPane } from "../standing.ts";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -240,7 +241,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		const net = await d.net(), box = d.deviceId();
 		return net.sessions.flatMap((s) => {
 			const pane = net.ps.find((p) => p.pane_id === s.herdrLocation?.paneId);
-			return pane?.workspace_id === ws && pane.tokens?.sb_role === "main" ? [{ id: s.id, name: nameOf(s) || s.id, standing: pane.tokens.sb_duty === "standing", ...(box ? { board: `b:${handleOf(box, s.id)}` } : {}) }] : [];
+			return pane?.workspace_id === ws && pane.tokens?.sb_role === "main" ? [{ id: s.id, name: nameOf(s) || s.id, standing: isStandingPane(pane), ...(box ? { board: `b:${handleOf(box, s.id)}` } : {}) }] : [];
 		});
 	};
 	/** The one main an owner names: by board id, by exact name (case and spaces folded), or by a unique prefix of 4 or more characters. */

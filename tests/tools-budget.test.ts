@@ -61,6 +61,8 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// Own-topic requests (todo #252, 2026-12-04; measured, +60): boss_topic tells a main to ask for a topic change as `why: blocked` without a route, and examples use PROJ-123: all 13,575 to 13,635.
 	// The chatter rename (2026-12-06; measured): "member" → "chatter" in tool texts, all 13,635 to 13,636 (+1).
 	// Standing-main watch default (Straw Link B2, 2026-12-06; measured, +35): boss_watch `until` names the 48h standing default: all 13,636 to 13,671.
+	// link_job (Straw Link A4 and A3, docs/specs/2026-12-06-straw-link-later.md §0, 2026-12-06; measured 1,162 characters): registered only where Straw Link is set up, so this unlinked main is unchanged; a linked main and a subagent carry it.
+	assert.ok(!a.tools.has("link_job"), "no Straw Link here: no link_job");
 	assert.ok(all <= 13_671, `all of sb's tools hold ${all} characters`);
 });
 

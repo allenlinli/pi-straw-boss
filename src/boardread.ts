@@ -13,6 +13,7 @@ import { bookSection } from "./server/logbook.ts";
 import { holdsTopic, purgeTopics, readTopics, topicsDir, topicView } from "./topic.ts";
 import { owedDir, readOwed } from "./owed.ts";
 import { poolRows } from "./pool/view.ts";
+import { jobRows } from "./jobs/view.ts";
 
 // `board_read` (towers and mains): the local board joined with the live net, and the allies' boards from the link holder (docs/specs/2026-10-25-straw-link.md,
 // Work board, Reading). In a remote turn it shows only what the run's senders already receive.
@@ -69,6 +70,7 @@ export async function readBoard(o: BoardReadInput): Promise<Record<string, unkno
 		out.local = rows.map((r) => ({ ...(r.role ? { role: r.role } : {}), workspace: r.workspace, tab: r.tab, main: r.main, kind: kinds.get(r.session) ?? null, ...topicOf(r), ...owedOf(r), state: r.state, ...(r.now ? { now: r.now } : {}), items: r.items, ...(r.lineChangedSecondsAgo !== undefined ? { lineChangedSecondsAgo: r.lineChangedSecondsAgo } : {}), ...((c) => ({ ...c, stale: c.stale ?? r.stale }))(cap(r.session)) })).map(({ stale, ...r }) => (stale ? { ...r, stale: true } : r));
 		if (dev) out.capacity = capSection(dev, o.now, new Set(rows.map((r) => r.session)));
 		if (!scope) ((p) => p.length && (out.pool = p.map((r) => ({ ...r, ...(r.due !== undefined ? { due: new Date(r.due).toISOString() } : {}) }))))(poolRows(dirname(o.dir))); // the work pool (docs/specs/2026-12-02-todo-pool.md): this computer's own, never in a remote turn
+		if (!scope) ((j) => j.length && (out.jobs = j))(jobRows(dirname(o.dir), o.now)); // the link jobs this device runs for teammates (docs/specs/2026-12-06-straw-link-later.md §1), never in a remote turn
 		Object.assign(out, holdSections(capDir(o.dir), o.now)); // device holds (docs/specs/2026-11-26-device-hold.md): `held` on a held box, `holds` on one that holds one
 		if (!scope && o.workspace) ((b) => b && (out.logbook = b))(bookSection(dirname(o.dir), o.workspace, o.now, o.slotDir ?? dirname(o.dir))); // the tower's logbook (docs/specs/2026-11-28-tower-quiet.md), the senders' own words
 	}

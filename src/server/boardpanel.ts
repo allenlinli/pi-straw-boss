@@ -38,12 +38,16 @@ export function createBoardPanel(d: BoardPanelDeps) {
 }
 export type BoardPanel = ReturnType<typeof createBoardPanel>;
 
-/** The server's way to tell a live session: one intercom message under a `board_clear` header (or the kind given, or a call's own `as`), from the server's own session id; `delivered` only when the session's connection took it, `queued` when the broker holds it, `false` while it is not connected, when the send fails, or when the broker says nothing of how. */
-export const tellVia = (client: () => Pick<IntercomLike, "isConnected" | "send"> | undefined, serverId: string, given: "board_clear" | "auto_notice" | "capacity_notice" | "car_notice" = "board_clear") => async (to: string, text: string, as?: "capacity_grant"): Promise<Told> => {
+/**
+ * The server's way to tell a live session: one intercom message under a `board_clear` header (or the kind given, or a call's own `as`), from the server's own session id; `noWake` makes it a note the
+ * session reads on its next turn (the job wire's `queued`). `delivered` only when the session's connection took it, `queued` when the broker holds it, `false` while it is not connected, when the send
+ * fails, or when the broker says nothing of how.
+ */
+export const tellVia = (client: () => Pick<IntercomLike, "isConnected" | "send"> | undefined, serverId: string, given: "board_clear" | "auto_notice" | "capacity_notice" | "car_notice" | "link_job" | "evidence_request" = "board_clear") => async (to: string, text: string, as?: "capacity_grant", o: { noWake?: boolean } = {}): Promise<Told> => {
 	const kind = as ?? given;
 	const c = client();
 	if (!c?.isConnected()) return false;
 	const message = stamp({ from: { name: "straw boss", id: serverId, role: "session" }, kind, scope: "session", to: [{ name: to, id: to, role: "session" }], reply: false }, text);
-	const sent = await c.send(to, { text: message, messageId: `${kind.replace("_", "-")}-${randomUUID()}` }).catch(() => undefined);
+	const sent = await c.send(to, { text: message, messageId: `${kind.replace("_", "-")}-${randomUUID()}`, ...(o.noWake ? { noWake: true } : {}) }).catch(() => undefined);
 	return sent?.delivered !== true ? false : sent.delivery === "socket_delivered" ? "delivered" : sent.delivery === "queued" ? "queued" : false;
 };

@@ -1,6 +1,8 @@
 import { HolderSend } from "./holdsend.ts";
 import { HolderDialogs } from "./holddialogs.ts";
 import { HolderAdjust } from "./holdadjust.ts";
+import { HolderJob } from "./holdjob.ts";
+import type { JobWire } from "./jobwire.ts";
 import type { AdjustWire } from "./capwire.ts";
 import { TowerInbox } from "./holdinbox.ts";
 import { HolderBoard, streamState } from "./holdboard.ts";
@@ -32,6 +34,7 @@ export class LinkHolder {
 	private readonly sender: HolderSend;
 	private readonly dialogs: HolderDialogs;
 	private readonly adjust: HolderAdjust;
+	private readonly job: HolderJob;
 	private readonly inbox: TowerInbox;
 	private readonly board: HolderBoard;
 	private readonly views: HolderView;
@@ -90,6 +93,7 @@ export class LinkHolder {
 		this.sender = new HolderSend(this.core);
 		this.dialogs = new HolderDialogs(this.core, this.sender);
 		this.adjust = new HolderAdjust(this.core, this.sender);
+		this.job = new HolderJob(this.core, this.sender);
 		this.inbox = new TowerInbox(this.core, this.dialogs);
 		this.board = new HolderBoard(this.core, this.sender);
 		this.views = new HolderView(this.core, this.sender, this.dialogs, this.inbox, this.board);
@@ -421,7 +425,7 @@ export class LinkHolder {
 	}
 
 	private async receive(run: TeamRun, event: EnvelopeEvent, retried: boolean): Promise<Disposition> {
-		const { store } = this.o, replies: PoolWire[] = [], adjusts: AdjustWire[] = [];
+		const { store } = this.o, replies: PoolWire[] = [], adjusts: AdjustWire[] = [], jobs: JobWire[] = [];
 		const outcome = await store.withLock((): { d: Disposition } | { ahead: true } => {
 			// A displaced holder must not act: the record is read again under the lock.
 			if (!this.o.isHolder()) return (this.displaced(), { d: "keep" });
@@ -433,8 +437,9 @@ export class LinkHolder {
 				if (opened.reason === "roster-ahead" || opened.reason === "roster-mismatch") this.tellOnce(`mismatch/${run.team}/${header.from}`, `Straw Link: a message from ${shortId(header.from)} names a roster this device cannot match (${opened.reason}); the relay may be showing different rosters`);
 				return { d: "ack" };
 			}
-			const pool = header.kind === "tower" ? (opened.message as TowerMessage).pool : undefined, adjust = header.kind === "tower" ? (opened.message as TowerMessage).adjust : undefined;
-			if (adjust) adjusts.push(...this.adjust.take(run, roster, header, adjust)); // a capacity adjustment (capwire.ts) never enters the inbox either
+			const pool = header.kind === "tower" ? (opened.message as TowerMessage).pool : undefined, adjust = header.kind === "tower" ? (opened.message as TowerMessage).adjust : undefined, job = header.kind === "tower" ? (opened.message as TowerMessage).job : undefined;
+			if (job) jobs.push(...this.job.take(run, roster, header, job)); // a link job message (jobwire.ts) never enters the inbox
+			else if (adjust) adjusts.push(...this.adjust.take(run, roster, header, adjust)); // a capacity adjustment (capwire.ts) never enters the inbox either
 			else if (pool) replies.push(...this.takePool(run, roster, header, pool)); // a work pool message (Phase C) never enters the inbox
 			else if ((header.kind === "tower" || header.kind === "tower-reply") && this.inboxFull(run.team, header.from)) {
 				this.tellOnce(`full/${run.team}/${header.from}`, `Straw Link: the inbox holds too many messages from ${shortId(header.from)}; the relay keeps the rest until some are taken`);
@@ -463,6 +468,7 @@ export class LinkHolder {
 		}
 		if (outcome.d === "ack") void this.drain();
 		for (const reply of replies) void this.sendPool(run.team, event.envelope.header.from, reply).catch((error: Error) => store.log({ event: "pool-reply-failed", team: run.team, op: reply.op, error: error.message.slice(0, 200) }));
+		for (const reply of jobs) void this.sendJob(run.team, event.envelope.header.from, reply).catch((error: Error) => store.log({ event: "job-reply-failed", team: run.team, op: reply.op, error: error.message.slice(0, 200) }));
 		for (const reply of adjusts) void this.sendAdjust(run.team, event.envelope.header.from, reply).catch((error: Error) => store.log({ event: "cap-adjust-reply-failed", team: run.team, op: reply.op, error: error.message.slice(0, 200) }));
 		return outcome.d;
 	}
@@ -603,6 +609,8 @@ export class LinkHolder {
 	sendPool(team: string, device: string, message: PoolWire): Promise<void> { return this.dialogs.sendPool(team, device, message); }
 	/** A capacity adjustment message to a teammate (holdadjust.ts): a `set` only to a device that lists `cap.adjust`. */
 	sendAdjust(team: string, device: string, message: AdjustWire): Promise<void> { return this.adjust.send(team, device, message); }
+	/** A link job message to a teammate (holdjob.ts): a request only to a device that lists `job.v1`. */
+	sendJob(team: string, device: string, message: JobWire): Promise<void> { return this.job.send(team, device, message); }
 	sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[]): Promise<void> { return this.dialogs.sendUnitStatus(team, device, units, mains); }
 	sendLive(team: string, device: string, message: OperateMessage): Promise<{ delivered: number }> { return this.dialogs.sendLive(team, device, message); }
 	private takeUnitStatus(run: TeamRun, roster: RosterState, header: Header, p: { units: UnitStatus[]; mains?: MainStatus[] }): void { return this.dialogs.takeUnitStatus(run, roster, header, p); }

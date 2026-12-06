@@ -6,6 +6,7 @@ import type { IntercomLike } from "./kit.ts";
 import type { HerdrRun } from "../herdr.ts";
 import { panes, workspaces } from "../herdr.ts";
 import { trainFromToken } from "../trainrole.ts";
+import { receiptAcceptance } from "../train/acceptfile.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
 import { CarNotices, TICK_MS } from "./carnotices.ts";
 import { rehydrator } from "./carrehydrate.ts";
@@ -127,7 +128,7 @@ export function startCars(o: StartCars): Cars {
 	const checkoutOf = async (seen: Look) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd;
 	const book = new CarBook({
 		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), openOf: (project, code) => trainOpenOf(o.slot, project, code, o.now()), joinOpen: (project, code, head) => joinTrainOpen(o.slot, project, code, head, o.now()), tellTrain: tellVia(o.client, serverId(o.slot), "car_notice"), trainPanes: async (project, code) => (await panes(o.run)).filter((p) => ((t) => t?.project === project && t.code === code)(trainFromToken(p.tokens?.sb_train))).map((p) => p.pane_id), git: runGit, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
-		checkoutOf,
+		checkoutOf, acceptance: receiptAcceptance,
 		startOf: o.startOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
 		// The book's saved copy in the server's own folder (todo #189): a restart keeps only a private resend list of it, which the sessions it names read (`cars-read` with no project); nothing is sent.
 		store: carStore(o.slot.dir), ...o.over,

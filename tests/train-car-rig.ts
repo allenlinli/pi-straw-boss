@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CarBook, type Look, type PaneFacts } from "../src/server/carbook.ts";
+import { receiptAcceptance } from "../src/train/acceptfile.ts";
 import { type Cars, carsReply, runGit } from "../src/server/carops.ts";
 import { carStore } from "../src/server/carstore.ts";
 import { createCarClient } from "../src/traincar.ts";
@@ -17,7 +18,7 @@ export const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c"
 export const startOf = (pid: number) => `start-${pid}`;
 
 /** `store`: the book keeps its saved copy in the server's folder (todo #189), as the server's does; left out, it keeps everything in memory (a restart that restores nothing). */
-export function carWorld(o: { store?: boolean } = {}) {
+export function carWorld(o: { store?: boolean; checkEvidence?: boolean } = {}) {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "sb-car-")));
 	// `checkout` is the tower workspace's checkout (where the server reads the project's remote at the open), `work` the train's own clone.
 	const stateDir = join(root, "state"), dir = join(root, "server"), work = join(root, "work"), checkout = join(root, "checkout");
@@ -39,6 +40,7 @@ export function carWorld(o: { store?: boolean } = {}) {
 		startOf, secret: () => `secret-${++counter}`, log: (event: string, facts: Record<string, unknown>) => void logs.push(`${event} ${JSON.stringify(facts)}`),
 		// The integrator's workspace is the tower's: its checkout is where the check at `received` reads the remote and the app's base (nothing is read while `repo()` and `appBase()` have not made them).
 		checkoutOf: async () => checkout,
+		acceptance: o.checkEvidence ? receiptAcceptance : () => [], // unrelated book tests supply synthetic slips with no evidence files
 		// The opens the towers' opener ledgers keep, by `<project>/<code>`: the session, the integrator, and the base, heads and remote read at the open.
 		openOf: (project: string, code: string) => opens.get(`${project}/${code}`),
 		// The panes that carry a train's `sb_train` token, as Herdr lists them.

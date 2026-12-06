@@ -401,6 +401,12 @@ export class CarBook {
 				// A returned car goes to the session that really sent it, with the word.
 				fields.reason = word;
 			}
+			if (state === "received" && !file) {
+				const block = sent.blocks?.[head];
+				if (!block || !look.cwd) throw refusal("sb: cannot check receipt evidence without the forwarded slip and the integrator's folder");
+				const errors = this.d.acceptance(block, look.cwd, await this.d.checkoutOf?.(look));
+				if (errors.length) throw refusal(errors.join("; "));
+			}
 			if (state === "received" && !file) unchecked = checked && checked.head === head && checked.app === slip.app ? checked.unchecked : (await this.landing.unlanded(project, slip.app, head, label, look)).unchecked;
 			// After the last await: the integrator's receipt for a train it opened that is still forming joins the car to it (carjoin.ts); one past forming refuses.
 			const code = String(fields.train), record = this.trainOf(project, code);

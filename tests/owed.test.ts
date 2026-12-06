@@ -168,3 +168,20 @@ test("a refused reply answers nothing, and a tower's native ask is answered by i
 	assert.equal(owedOf([towerAsk, assistant(), result("call_tower", { towerId: TOWER.id })], "main-1", NOW).length, 1, "a call_tower does not answer the tower's native ask");
 	assert.deepEqual(owedOf([towerAsk, assistant(), result("intercom", { replyTo: "t1" })], "main-1", NOW), [], "its id does");
 });
+
+// B4 (boss 2026-12-06): the reminder fired twice for an ask pi-intercom already called no longer open. Its refusal of a reply to a closed ask (E_REPLY_TARGET), and of one whose asker left, dismiss
+// the ask there, so they clear the owed reply here too, by the replyTo the call named or the one native ask of the asker it addressed; any other refusal answers nothing.
+test("an ask pi-intercom reports no longer open clears the owed reply; another refusal does not", () => {
+	const ask = incoming("m1", INTEG, "ready?", { expectsReply: true }), other = incoming("m9", { id: "peer-0002", name: "peer" }, "and you?", { expectsReply: true });
+	const call = (id: string, args: Record<string, unknown>) => ({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "intercom", id, arguments: { message: "done", ...args } }] } });
+	const answer = (id: string, details: Record<string, unknown>) => ({ type: "message", message: { role: "toolResult", toolName: "intercom", toolCallId: id, isError: false, details } });
+	const closed = { delivered: false, delivery: "failed", code: "E_REPLY_TARGET", reason: "Reply target does not match a pending ask", error: true };
+	assert.deepEqual(remaining([ask, other, assistant(), call("r1", { action: "reply", replyTo: "m1" }), answer("r1", closed)]), ["m9"], "a reply refused as closed, by its replyTo");
+	assert.deepEqual(remaining([ask, other, assistant(), call("r2", { action: "reply", to: INTEG.id }), answer("r2", closed)]), ["m9"], "by the asker it named");
+	assert.deepEqual(remaining([ask, assistant(), call("r3", { action: "reply" }), answer("r3", closed)]), [], "the one native ask open");
+	assert.deepEqual(remaining([ask, other, assistant(), call("r4", { action: "send", to: "integ v3", replyTo: "m1" }), answer("r4", closed)]), ["m9"], "a send with replyTo refused as closed");
+	assert.deepEqual(remaining([ask, other, assistant(), call("r5", { action: "reply", replyTo: "m1" }), answer("r5", { delivered: false, reason: "Session not found" })]), ["m9"], "a reply whose asker left");
+	assert.deepEqual(remaining([ask, other, assistant(), call("r6", { action: "reply" }), answer("r6", closed)]), ["m1", "m9"], "two asks open and none named: nothing is guessed");
+	assert.deepEqual(remaining([ask, assistant(), call("r7", { action: "reply", replyTo: "m1" }), answer("r7", { delivered: false, code: "E_TIMEOUT", reason: "timed out", error: true })]), ["m1"], "another refusal answers nothing");
+	assert.deepEqual(remaining([ask, assistant(), call("r8", { action: "send", to: "integ v3", replyTo: "m1" }), answer("r8", { delivered: false, reason: "Session not found" })]), ["m1"], "a send's lost session is not intercom's dismissal");
+});

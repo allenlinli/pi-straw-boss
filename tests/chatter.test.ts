@@ -21,10 +21,10 @@ afterEach(async () => {
 
 const text = (content: unknown) => ((content as { type: string; text?: string }[] | undefined) ?? []).map((c) => c.text ?? "").join("\n");
 let calls = 0;
-/** pi's tool_result for a todo call that succeeded; what the handlers made of its content, read as pi chains them. */
-async function todo(a: Agent, input: Record<string, unknown>, isError = false): Promise<string> {
-	const ended = await a.fireChained("tool_result", { toolName: "todo", toolCallId: `c-${++calls}`, input, content: [{ type: "text", text: "todo done" }], isError });
-	await settle();
+/** pi's tool_result for a todo call (or `flow`, with `o.tool`); what the handlers made of its content, read as pi chains them. */
+async function todo(a: Agent, input: Record<string, unknown>, isError = false, o: { tool?: string; details?: unknown; settle?: false } = {}): Promise<string> {
+	const ended = await a.fireChained("tool_result", { toolName: o.tool ?? "todo", toolCallId: `c-${++calls}`, input, content: [{ type: "text", text: "todo done" }], details: o.details ?? {}, isError });
+	if (o.settle !== false) await settle();
 	return text(ended.content);
 }
 const PROMOTED = /Straw Boss: your first todo made you the main agent of tab \S+, a coordinator/;
@@ -42,6 +42,14 @@ test("a chatter's first todo create promotes it to its tab's coordinator main, a
 	assert.match(told, /^todo done\n/, "the todo's own result comes first");
 	assert.match(told, PROMOTED);
 	assert.doesNotMatch(await todo(a, { action: "create", subject: "more" }), /Straw Boss/, "told once: a main is not promoted again");
+});
+
+test("review F002: a todo the ledger refused (details.error, no isError) promotes nothing", async () => {
+	const a = world.agent({ id: "a", pane: "wA:p1", tab: "wA:t1" });
+	await a.start();
+	assert.equal(await todo(a, { action: "create", subject: "x" }, false, { details: { error: "subject is required" } }), "todo done");
+	assert.equal(a.tokens.sb_role, "member");
+	assert.match(await todo(a, { action: "create", subject: "x" }), PROMOTED);
 });
 
 test("a batch create, an import, and a move file imported into a chatter promote it the same way", async () => {

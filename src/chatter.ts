@@ -5,15 +5,18 @@ import type { Kit } from "./state.ts";
 // promoted to its tab's main as boss_promote does, and told so once on that call's result. A tab that already has a main keeps it: the todo stands, and the chatter is told once who the main is. Only a
 // chatter's own turn promotes: a child registers none of this (index.ts), and a tower, a train, a tower run, and a teammate's remote turn are no chatter's turn.
 
-/** Whether a todo call that succeeded created todos in this session's list. */
-export const createsTodo = (name: string, input: unknown, isError: boolean): boolean => !isError && name === "todo" && ["create", "import"].includes((input as { action?: unknown } | undefined)?.action as string);
+/** Whether a todo call that succeeded created todos in this session's list; a ledger refusal comes back with `details.error` and no isError (review F002). */
+export function createsTodo(name: string, input: unknown, isError: boolean, details?: unknown): boolean {
+	if (isError || (details as { error?: unknown } | undefined)?.error) return false;
+	return name === "todo" && ["create", "import"].includes((input as { action?: unknown } | undefined)?.action as string);
+}
 
 const article = (word: string) => (/^[aeiou]/.test(word) ? "an" : "a");
 
 export function registerChatterPromotion({ pi, s, me, role, tell }: Kit, d: { promote: Membership["promote"]; runActive(): boolean; remote(): boolean; migrate(): void; kind(): string }) {
 	let told = false;
 	pi.on("tool_result", async (event) => {
-		if (!createsTodo(event.toolName, event.input, event.isError) || d.runActive() || d.remote() || s.isTower || s.isTrain || role() !== "member") return undefined;
+		if (!createsTodo(event.toolName, event.input, event.isError, event.details) || d.runActive() || d.remote() || s.isTower || s.isTrain || role() !== "member") return undefined;
 		let line: string | undefined;
 		try {
 			const { promoted, text } = await d.promote(false, true); // boss_promote's promotion, on the automatic path a subagent call takes too: a transient Herdr or broker error is the background's

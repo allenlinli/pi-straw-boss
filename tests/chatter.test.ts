@@ -52,6 +52,17 @@ test("review F002: a todo the ledger refused (details.error, no isError) promote
 	assert.match(await todo(a, { action: "create", subject: "x" }), PROMOTED);
 });
 
+test("review F003: a flow expansion writes todos and promotes; a dry run, a refused or a failed one does not", async () => {
+	const a = world.agent({ id: "a", pane: "wA:p1", tab: "wA:t1" });
+	await a.start();
+	for (const [isError, details] of [[false, { dryRun: true }], [false, { error: "no such template" }], [true, {}]] as const) {
+		assert.equal(await todo(a, { name: "bugfix" }, isError, { tool: "flow", details }), "todo done", JSON.stringify(details));
+		assert.equal(a.tokens.sb_role, "member");
+	}
+	assert.match(await todo(a, { name: "bugfix" }, false, { tool: "flow" }), PROMOTED);
+	assert.equal(a.tokens.sb_role, "main");
+});
+
 test("a batch create, an import, and a move file imported into a chatter promote it the same way", async () => {
 	for (const [i, input] of ([{ action: "create", tasks: [{ subject: "one" }, { subject: "two" }] }, { action: "import", path: "todos.json" }, { action: "import", path: "move.json", append: true }] as Record<string, unknown>[]).entries()) {
 		const a = world.agent({ id: `c${i}`, pane: `wA:p${i + 1}`, tab: `wA:t${i + 1}` });

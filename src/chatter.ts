@@ -1,14 +1,15 @@
 import type { Membership } from "./membership.ts";
 import type { Kit } from "./state.ts";
 
-// The chatter's first todo (boss 2026-12-06): a chatter, the joined session that is no main, whose todo call creates a todo (create, single or batch; import, a snapshot or a move file into its list) is
-// promoted to its tab's main as boss_promote does, and told so once on that call's result. A tab that already has a main keeps it: the todo stands, and the chatter is told once who the main is. Only a
+// The chatter's first todo (boss 2026-12-06): a chatter, the joined session that is no main, whose todo call creates a todo (create, single or batch; import, a snapshot or a move file into its list; a flow
+// expansion) is promoted to its tab's main as boss_promote does, and told so once on that call's result. A tab that already has a main keeps it: the todo stands, and the chatter is told once who the main is. Only a
 // chatter's own turn promotes: a child registers none of this (index.ts), and a tower, a train, a tower run, and a teammate's remote turn are no chatter's turn.
 
-/** Whether a todo call that succeeded created todos in this session's list; a ledger refusal comes back with `details.error` and no isError (review F002). */
+/** Whether a call that succeeded wrote todos into this session's list: a todo create or import, or a flow expansion that is no dry run; a ledger refusal comes back with `details.error` and no isError (F002). */
 export function createsTodo(name: string, input: unknown, isError: boolean, details?: unknown): boolean {
-	if (isError || (details as { error?: unknown } | undefined)?.error) return false;
-	return name === "todo" && ["create", "import"].includes((input as { action?: unknown } | undefined)?.action as string);
+	const d = details as { error?: unknown; dryRun?: unknown } | undefined;
+	if (isError || d?.error) return false;
+	return name === "flow" ? d?.dryRun !== true : name === "todo" && ["create", "import"].includes((input as { action?: unknown } | undefined)?.action as string);
 }
 
 const article = (word: string) => (/^[aeiou]/.test(word) ? "an" : "a");

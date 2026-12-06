@@ -35,7 +35,7 @@ The `/boss` commands and tools that move between these roles are in [Commands](/
 ### Promotion
 
 - An agent whose work grows (several steps, dispatching workers, more than one app) calls `boss_promote`.
-- A chatter that dispatches a subagent is promoted first, automatically, and so is one whose first todo is created.
+- A chatter that dispatches a subagent is promoted first, automatically, and so is one whose first todo is created (by `todo` or a `flow` expansion).
 - A chatter gets none of the reminders meant for a main (the idle nudge, owed replies, stale and capacity notices).
 - A tab has one main. Nobody takes it over except you, with `/boss`.
 - A main never demotes. When its session ends, the tab has no main until a chatter promotes.

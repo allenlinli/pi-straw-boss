@@ -53,6 +53,20 @@ A box's card names each main by its kind and its tower's runs, in the words of t
 
 A main on a controller hands a box work through the [work pool](/pi-straw-boss/docs/guide/work-pool/#to-a-teammates-computer): the box takes an item only from a controller it trusts at `dispatch`, opens a worker for it when the item asks for one, and tells the controller when it is done.
 
+### Moving a box's worker cap
+
+A standing main on a controller may move a box's worker cap by up to 2 points either way of the box's own `capacity.budget`, without asking you: `capacity_adjust {device, delta, why}`, for example `{device: "box-2", delta: 1, why: "six ready todos wait"}`.
+The box takes it only from a controller it trusts at `dispatch`, keeps it relative to your budget (a second +1 is still +1), and answers with its cap now or why it refused.
+`delta: 0` puts the cap back. More than 2 either way stays yours: the main asks you.
+Your `capacity.max` in the box's `config.json` caps any raise, and a new `capacity.budget` voids the adjustment.
+The box's `/boss board` line names it: `capacity 3 / 5 pts (boss 4, +1 by mac · standing)`.
+
+### Skipped git hooks on a box
+
+On an unattended box an agent's `git commit`, `git push` or `git merge` may not skip the repository's hooks (`--no-verify`, `commit -n`, `-c core.hooksPath=…`): sb refuses the command and names the command that would allow it.
+To allow it for a while, type at the box's pi terminal, directly or through operate: `/boss hooks grant <repo|.> <hours> <reason>` (at most 168 hours).
+The grant covers the repository and all its worktrees. `/boss hooks` lists the grants and `/boss hooks revoke <id>` ends one. An attended computer is not guarded.
+
 See [Setting up an unattended device](/pi-straw-boss/docs/guide/unattended-device/).
 
 ## In pi

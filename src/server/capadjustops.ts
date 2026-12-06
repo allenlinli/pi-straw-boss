@@ -16,6 +16,7 @@ export interface CapAdjustDeps {
 	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
 	holder(): Pick<LinkHolder, "resolveTeammate" | "attendedOf" | "capsFor" | "sendAdjust"> | undefined;
 	/** Whether this computer is attended: only an attended device asks a box to move its cap. */ attended(): boolean;
+	/** The box: a quiet note for its towers of an adjustment it applied (review R-F008), read at their next run; it wakes nothing. */ note?(text: string): void;
 	waitMs?: number;
 }
 /** A call: the main that makes it (session id and name), the box by label, short id or id, the change from the box's base, the reason, and how a late answer reaches the main. */
@@ -37,6 +38,7 @@ export function createCapAdjust(d: CapAdjustDeps) {
 			if (m.message.op !== "set") return { op: "refused", id, why: "that is no request" };
 			const r = applyAdjust(d.stateDir, { delta: m.message.delta, by: { device: m.from, label: m.fromLabel, main: m.message.main }, why: m.message.why }, d.now());
 			d.log("cap-adjust", { from: m.from.slice(0, 6), label: restrictLabel(m.fromLabel), main: restrictLabel(m.message.main), delta: m.message.delta, verdict: r.ok ? "applied" : "refused", ...(r.ok ? { value: r.value, base: r.base } : {}) });
+			if (r.ok) d.note?.(`cap ${pts(r.value)} (boss ${pts(r.base)}, ${r.delta === 0 ? "back" : `${r.delta > 0 ? "+" : ""}${pts(r.delta)}`}) by ${restrictLabel(m.fromLabel)} · ${restrictLabel(m.message.main)}: ${m.message.why}`);
 			return r.ok ? { op: "applied", id, value: r.value, base: r.base, delta: r.delta } : { op: "refused", id, why: r.error };
 		},
 		// The controller: a box's answer to a request of this device, from the device it went to, taken once.

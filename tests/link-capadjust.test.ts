@@ -61,7 +61,7 @@ const entries: RosterEntry[] = (() => {
 	for (const who of ["dave", "eve", "carol"] as const) log.push(addEntry({ state: view(log), signer: alice, record: DEVICES[who], label: LABELS[who], attended: false, ...det(`add-${who}`) }));
 	return log;
 })();
-function rig(who: "alice" | "dave" | "eve" | "carol", o: { sink?: boolean; waitMs?: number; told?: string[] } = {}) {
+function rig(who: "alice" | "dave" | "eve" | "carol", o: { sink?: boolean; waitMs?: number; notes?: string[] } = {}) {
 	const keys = DEVICES[who], dir = join(root, who, "link"), project = join(root, `${who}-projects`), stateDir = join(root, who, "state");
 	mkdirSync(project, { recursive: true });
 	mkdirSync(stateDir, { recursive: true });
@@ -71,7 +71,7 @@ function rig(who: "alice" | "dave" | "eve" | "carol", o: { sink?: boolean; waitM
 	writeDevice(store, keys, LABELS[who]);
 	writeTeam(store, entries, keys);
 	let holder: LinkHolder | undefined;
-	const adjust = createCapAdjust({ stateDir, now: () => Date.now(), log: () => {}, holder: () => holder, attended: () => who === "alice", waitMs: o.waitMs ?? 3000 });
+	const adjust = createCapAdjust({ stateDir, now: () => Date.now(), log: () => {}, holder: () => holder, attended: () => who === "alice", waitMs: o.waitMs ?? 3000, note: (text) => void o.notes?.push(text) });
 	holder = new LinkHolder({
 		runsOn: () => true, store, isHolder: () => true, attended: () => who === "alice", net: async () => netOf([[`tower-${who}`, `w-${who}`, `label-${who}`, project]]), relay: clientFor(relay),
 		config: () => ({ teams: new Map([[TEAM_HEX, { project, share: "status" as const, name: "moldplan" }]]), trust: new Map([[alice.id, who === "carol" ? "forward" as const : "dispatch" as const]]), problems: [] }),
@@ -82,9 +82,10 @@ function rig(who: "alice" | "dave" | "eve" | "carol", o: { sink?: boolean; waitM
 	return { holder, stateDir, adjust };
 }
 
-test("a standing main's +1 reaches the box, which applies it inside its band and answers the cap; beyond ±2 is refused with the boss named; 0 clears it", async () => {
+test("a standing main's +1 reaches the box, which applies it inside its band, notes it for its towers, and answers the cap; beyond ±2 is refused with the boss named; 0 clears it", async () => {
 	relay.addTeam(TEAM, [alice.id, dave.id, eve.id, carol.id], entries);
-	const a = rig("alice"), d = rig("dave");
+	const notes: string[] = [];
+	const a = rig("alice"), d = rig("dave", { notes });
 	await Promise.all([a.holder.start(), d.holder.start()]);
 	await until(() => a.holder.capsFor(TEAM_HEX, dave.id).includes(ADJUST_CAP), 3000, "the box's caps");
 	const up = await a.adjust.request({ session: "s-standing", main: "standing", device: "ci-box", delta: 1, why: "six ready todos wait" });
@@ -92,6 +93,7 @@ test("a standing main's +1 reaches the box, which applies it inside its band and
 	assert.match(String(up.text), /^ci-box \([0-9a-z]{6}\) now caps its workers at 5 points \(its boss's 4, \+1\)\.$/);
 	assert.equal(readBudget(d.stateDir), 5);
 	assert.deepEqual(((r) => r && [r.base, r.delta, r.by, r.why])(readAdjust(d.stateDir)), [4, 1, { device: alice.id, label: "alice-mac", main: "standing" }, "six ready todos wait"]);
+	assert.deepEqual(notes, ["cap 5 (boss 4, +1) by alice-mac · standing: six ready todos wait"], "review R-F008: the box's towers get a quiet note of who, the change, the cap and why");
 	const far = await a.adjust.request({ session: "s-standing", main: "standing", device: "ci-box", delta: 3, why: "more" });
 	assert.equal(far.ok, false);
 	assert.match(String(far.error), /at most 2 either way.*boss/, "refused before it goes");

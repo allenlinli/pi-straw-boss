@@ -15,6 +15,7 @@ import { listServices } from "./towerstore.ts";
 import { nameOf } from "../reach.ts";
 import { placeOf, pushOp } from "./poolwire.ts";
 import { createCapAdjust } from "./capadjustops.ts";
+import { createDigest } from "../digest.ts";
 import type { AdjustSink } from "../link/capwire.ts";
 
 // The wait router wired into the sb server (docs/specs/2026-11-21-box-mac-waits.md): its seams to the link holder (sends as a workspace's tower identity, a device's caps), to the tower service (a line from a tower identity, a card), and
@@ -85,7 +86,9 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		const n = await net(), me = n.sessions.find((s) => s.id === from);
 		return n.ps.find((p) => p.pane_id === me?.herdrLocation?.paneId)?.workspace_id;
 	};
-	const capAdjust = createCapAdjust({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended" });
+	// The box's towers read an applied adjustment in their digest at their next run, which it does not start (review R-F008).
+	const digest = createDigest(o.run, o.now), note = (text: string) => { for (const r of listServices(o.slot)) void digest.note(r.workspace, text).catch(() => undefined); };
+	const capAdjust = createCapAdjust({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended", note });
 	const resolve = (device: unknown) => {
 		const holder = o.link()?.holder;
 		if (typeof device !== "string" || !device) return { ok: false as const, error: "a device is named by its label, short id, or id" };

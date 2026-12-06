@@ -15,7 +15,7 @@ import { listServices } from "./towerstore.ts";
 // (`link_job approve` or `decline`, checked where the call comes in). With no standing main live, or none answering in 30 minutes, the request becomes a card on the boss's list (Approve, Decline), parked
 // while auto mode is on as every card is (A1). `boss` goes to a card at once. Nothing approved in 12 hours is refused. Approval never runs the query itself: evidencerun.ts does, once it is approved.
 
-export const STANDING_MS = 30 * 60_000, APPROVE_MS = 12 * 3600_000;
+export const STANDING_MS = 30 * 60_000, APPROVE_MS = 12 * 3600_000, CARD_RETRY_MS = 5 * 60_000, CARD_RETRY_MAX_MS = 3600_000;
 type Answer = { ok: boolean; error?: string; [key: string]: unknown };
 /** The boss's list: a card raised for a request, what was pressed on it, and its close once decided another way. */
 export interface Cards { raise(rec: RunRecord, file: string): { ws: string; id: string } | undefined; pressed(c: { ws: string; id: string }): "approve" | "decline" | undefined; close(c: { ws: string; id: string }, outcome: string): void }
@@ -39,10 +39,18 @@ export function createApproval(d: ApproveDeps) {
 	const move = (rec: Pick<RunRecord, "id">, from: readonly RunState[], change: Partial<RunRecord>) => transition(d.stateDir, rec.id, from, change);
 	const refuse = (rec: RunRecord, why: string) => { if (move(rec, ["approval"], { state: "refused", endedAt: d.now() })) d.send(rec, { op: "refused", id: rec.id, why }); };
 	const queryFile = (rec: RunRecord) => { const dir = runWork(d.stateDir, rec.id); mkdirSync(dir, { recursive: true, mode: 0o700 }); const f = join(dir, "query.sql"); writeFileSync(f, rec.request.query ?? "", { mode: 0o600 }); return f; };
+	/** A card that could not be raised (no tower workspace on this computer) is tried again 5 minutes later, then 10, up to an hour apart; the failure is logged once. */
+	const retry = new Map<string, { at: number; wait: number }>();
 	const toCard = (rec: RunRecord) => {
+		const was = retry.get(rec.id);
+		if (was && d.now() < was.at) return undefined;
 		const c = d.cards.raise(rec, tilde(queryFile(rec)));
-		if (c) move(rec, ["approval"], { card: c });
-		else d.log("evidence-card-failed", { id: rec.id.slice(0, 8) });
+		if (c) (retry.delete(rec.id), move(rec, ["approval"], { card: c }));
+		else {
+			if (!was) d.log("evidence-card-failed", { id: rec.id.slice(0, 8) });
+			const wait = was ? Math.min(was.wait * 2, CARD_RETRY_MAX_MS) : CARD_RETRY_MS;
+			retry.set(rec.id, { at: d.now() + wait, wait });
+		}
 		return c;
 	};
 	const approved = (rec: RunRecord, by: string, via: "auto" | "standing" | "boss") => {
@@ -84,11 +92,17 @@ export function createApproval(d: ApproveDeps) {
 			else declined(rec, `the standing main ${by}`, cut(why.trim(), 300));
 			return { ok: true, text: `${ok ? "Approved" : "Declined"} ${rec.id.slice(0, 8)} («${rec.request.name}» from ${restrictLabel(rec.fromLabel)}).${ok ? " It runs next; its result goes to the requester." : ""}` };
 		},
+		/** A request its sender cancelled (or that was revoked) while it waited for approval: its card on the boss's list closes and it is refused. */
+		withdraw(rec: RunRecord, why: string): void {
+			if (rec.card) d.cards.close(rec.card, why);
+			retry.delete(rec.id);
+			refuse(rec, why);
+		},
 		/** The look at requests that wait: a card pressed, a standing main silent for 30 minutes, 12 hours with no approval. */
 		tick(): void {
 			const now = d.now();
 			for (const rec of readRuns(d.stateDir).filter((r) => r.kind === "evidence" && r.state === "approval")) {
-				if (now - rec.at > APPROVE_MS) { if (rec.card) d.cards.close(rec.card, "not approved in 12 h"); refuse(rec, "not approved in 12 h"); continue; }
+				if (now - rec.at > APPROVE_MS) { if (rec.card) d.cards.close(rec.card, "not approved in 12 h"); retry.delete(rec.id); refuse(rec, "not approved in 12 h"); continue; }
 				const press = rec.card ? d.cards.pressed(rec.card) : undefined;
 				if (press === "approve") approved(rec, "the boss", "boss");
 				else if (press === "decline") declined(rec, "the boss", "");

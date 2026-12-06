@@ -135,7 +135,8 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 			const p = procs.get(rec.id);
 			if (p) { p.stopped = why; halt(p.child); return; }
 			const fresh = readRun(d.stateDir, rec.id);
-			if (fresh && (fresh.state === "queued" || fresh.state === "approval")) refuse(fresh, why === "cancelled" ? "cancelled by its sender" : "revoked");
+			if (fresh?.state === "approval") d.approval.withdraw(fresh, why === "cancelled" ? "cancelled by its sender" : "revoked");
+			else if (fresh?.state === "queued") refuse(fresh, why === "cancelled" ? "cancelled by its sender" : "revoked");
 		},
 		async decide(by, id, ok, why) { const r = await d.approval.decide(by, id, ok, why); soon(); return r; },
 		tick,

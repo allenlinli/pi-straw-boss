@@ -120,3 +120,28 @@ test("the evidence config: requesters default to the team or list device ids, th
 	writeFileSync(join(stateDir, "config.json"), "{}");
 	assert.deepEqual(readEvidence(stateDir), { requesters: "team", targets: new Map() });
 });
+
+test("a cancel while it waits for approval closes its card; a card that cannot be raised is tried again 5, then 10 minutes later and logged once (review RV2-F011)", async () => {
+	const r = rig({ standing: [] }), rec = request();
+	r.a.admit(rec, target);
+	await settle();
+	assert.equal(r.raised.length, 1);
+	r.a.withdraw(readRun(stateDir, rec.id)!, "cancelled by its sender");
+	assert.deepEqual(r.closed, ["W1:cancelled by its sender"]);
+	assert.deepEqual(sent.at(-1), { op: "refused", id: rec.id, why: "cancelled by its sender" });
+	const logged: string[] = [];
+	let tries = 0;
+	const a = createApproval({ stateDir, now: () => t, log: (e) => void logged.push(e), send: () => {}, standing: async () => [], tell: async () => false, cards: { raise: () => void tries++, pressed: () => undefined, close: () => {} } });
+	const two = request();
+	a.admit(two, { ...target, approve: "boss" });
+	for (let i = 0; i < 4; i++) (t += 60_000), a.tick();
+	assert.equal(tries, 1, "not every minute");
+	t += 60_000;
+	a.tick();
+	assert.equal(tries, 2, "5 minutes later");
+	for (let i = 0; i < 9; i++) (t += 60_000), a.tick();
+	assert.equal(tries, 2);
+	t += 60_000;
+	a.tick();
+	assert.deepEqual([tries, logged.filter((e) => e === "evidence-card-failed").length], [3, 1]);
+});

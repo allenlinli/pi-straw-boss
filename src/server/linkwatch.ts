@@ -9,7 +9,7 @@ import { isOpen, type LinkWait } from "./linkwaits.ts";
 // unit rows and the mains it shows this computer), `link:<short>/<unit>` one tower unit of it, `link:<short>/main/<handle>` one of its mains. Its texts are the device's, cut and cleaned as a card cleans them. The waits on a key are the wait
 // router's ledger (linkwaits.ts): for a device every open wait with it, for a main the waits that main raised; for a main of this computer (`waitsOf`) the waits it raised or claimed.
 // What wakes a device key is its content (docs/specs/2026-11-26-standing-prompt.md, item 4; field: a standing main woke every minute or two on `link:<short>` with nothing it could see changed): its mains' states, its board's
-// entries (each main's `now` and items), its capacity points, budget, and paused mains, and whether it is online. Its tower units' run state, monitors, and last report move with every tower run and wake only their own `link:<short>/<unit>`.
+// entries (each main's `now` and items), and whether it is online. Capacity appears in the view but does not wake it. Its tower units' run state, monitors, and last report move with every tower run and wake only their own `link:<short>/<unit>`.
 
 /** A status older than this is offline, the page's own stale rule (holder.ts `UNITS_FRESH_MS`). */
 export const OFFLINE_MS = 3 * 60_000;
@@ -66,7 +66,7 @@ export function readLinkKey(k: LinkKey, d: LinkWatchDeps, now: number): LinkRead
 	const boards = k.unit === undefined ? d.boards?.(u.device) ?? [] : [], cap = boards.find((b) => b.capacity)?.capacity, entries = boards.flatMap((b) => b.entries);
 	const board = boards.length ? { board: { online: boards.some((b) => b.online), entries: entries.length, ...(cap ? { capacity: { points: cap.points, ...(cap.budget !== undefined ? { budget: cap.budget } : {}), paused: cap.paused.length } } : {}) } } : {};
 	const view = { ...base, ...(k.unit !== undefined ? unitRows[0]! : { units: unitRows }), mains: ours.map((m) => ({ name: m.name, state: m.state, ...activityAge(m.active, now), ...(m.kind ? { kind: m.kind } : {}), handle: m.handle })), ...board, waits: mine.map(waitView) };
-	const content = boards.map((b) => [b.online, b.entries.map((e) => [e.id, e.now, e.items.map((i) => [i.t, i.done])]), b.capacity ? [b.capacity.points, b.capacity.budget ?? null, b.capacity.paused.map((p) => [p.id, p.until ?? null])] : null]);
+	const content = boards.map((b) => [b.online, b.entries.map((e) => [e.id, e.now, e.items.map((i) => [i.t, i.done])])]);
 	const facts = k.unit === undefined ? hash([ours.map((m) => [m.handle, m.state, m.kind ?? null]), content]) : hash([rows.map((r) => [r.unit, r.state, r.monitors, line(r.report)]), ours.map((m) => [m.handle, m.state, m.kind ?? null])]);
 	return { facts, waits: waitFacts(mine), idle, ...(offlineAt !== undefined ? { offlineAt } : {}), view };
 }

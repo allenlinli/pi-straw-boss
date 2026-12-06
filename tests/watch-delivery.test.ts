@@ -87,6 +87,17 @@ test("a main with no watch on the server does not listen; boss_watch registers t
 	await assert.rejects(m.tool("boss_watch", { key: "u1", quiet: "30s" }), /quiet is at least 1m/);
 });
 
+test("a standing main defaults to 48h; changing duty or giving until changes the next watch only", async () => {
+	const { m } = await town();
+	writeFileSync(join(world.stateDir, "config.json"), JSON.stringify({ towerRuns: { enabled: true } }));
+	const add = async (until?: string) => { await m.tool("boss_watch", { key: "u1", until }); return asked.filter(r => r.cmd === "watch-add").at(-1)?.untilMs; };
+	assert.equal(await add(), undefined, "the ordinary server default is 6h");
+	await m.tool("boss_duty", { duty: "standing", reason: "minds the box" });
+	assert.equal(await add(), 48 * 3_600_000);
+	assert.equal(await add("2h"), 2 * 3_600_000);
+	await assert.rejects(add("49h"), /at most 48h/);
+});
+
 test("a change sent again with the same id (a restart lost the answer) is taken and not shown twice", async () => {
 	const { m } = await town();
 	const send = (reqId: string, id: string) => m.regs.get(CONTROL)!.onEvent({ type: "message", fromSessionId: "tower-wA", payload: { version: 1, type: "watch", to: m.id, reqId, key: "ward:%7", state: "blocked", id, text: "ward %7: blocked: it waits on a dialog." } });

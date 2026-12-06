@@ -1,3 +1,4 @@
+import { points, type Retained, type Tier } from "./risk.ts";
 import { missingSlipFields, parseSlip, slipBlocks, slipLines, ticketBound } from "./accept.ts";
 import { isCode, isObject, isName, isoTime, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE, shortCode } from "./spec.ts";
 
@@ -52,6 +53,8 @@ export function validateStateFields(state: CarState, fields: Record<string, unkn
 export interface Setter { role: "train" | "main"; name: string; session: string; workspace?: string }
 export type StateEntry = { state: CarState; at: string; by: Setter } & Record<string, unknown>;
 export interface CarFile {
+	effectiveTier?: Tier;
+	retained?: Retained;
 	v: 1; project: string; app: string;
 	car: { tickets: string[]; branch: string; head: string };
 	/** The session id the slip named and the tower's forward confirmed: the one every notice goes to. */
@@ -95,7 +98,9 @@ export function addState(file: CarFile, set: { state: CarState; fields: Record<s
 /** What a car file is refused for: its shape, each state's fields, and the order of the states. */
 export function validateCarFile(value: unknown): string[] {
 	if (!isObject(value)) return ["sb: car file must be an object"];
-	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states"].includes(k)).map((k) => `sb: car.${k} is not a field`);
+	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states", "retained", "effectiveTier"].includes(k)).map((k) => `sb: car.${k} is not a field`);
+	if (value.effectiveTier !== undefined && (typeof value.effectiveTier !== "string" || !Object.hasOwn(points, value.effectiveTier))) out.push("sb: car.effectiveTier must be light, medium or heavy");
+	if (value.retained !== undefined && (!isObject(value.retained) || typeof value.retained.head !== "string" || !SHA_RE.test(value.retained.head) || typeof value.retained.tier !== "string" || !Object.hasOwn(points, value.retained.tier))) out.push("sb: car.retained needs the previous head and tier");
 	if (value.v !== 1) out.push("sb: car.v must be 1");
 	for (const key of ["project", "app"]) if (!(typeof value[key] === "string" && isName(value[key]))) out.push(`sb: car.${key} must be a path-safe name`);
 	const car = isObject(value.car) ? value.car : undefined;
@@ -298,7 +303,7 @@ export const forwardsFor = (forwards: readonly Forward[], head: string): Forward
 export const headsIn = (text: string): string[] => [...new Set([...text.matchAll(/(?:^|[\s|])head:\s*([0-9a-f]{40})(?![0-9a-f])/gim)].map((m) => m[1]!))];
 
 /** One slip of a forwarded text, as the server reads it: the car's app, tickets, branch and head, and the coordinator the slip names. */
-export interface SlipFacts { risk?: string; app: string; tickets: string[]; branch: string; head: string; coordinator?: string; /** The refusal when the slip is over the bound of a car; its tickets are then kept only up to the bound, for the word, and the slip is never received. */ over?: string; /** What the parse refused in the slip (a key that is no slip field, a repeated key, `app:` and `car:` that differ): the door refuses such a slip with these words, so nothing in it is dropped unsaid (0.77.3). */ problems?: string[] }
+export interface SlipFacts { accept?: string; risk?: string; app: string; tickets: string[]; branch: string; head: string; coordinator?: string; /** The refusal when the slip is over the bound of a car; its tickets are then kept only up to the bound, for the word, and the slip is never received. */ over?: string; /** What the parse refused in the slip (a key that is no slip field, a repeated key, `app:` and `car:` that differ): the door refuses such a slip with these words, so nothing in it is dropped unsaid (0.77.3). */ problems?: string[] }
 
 /** The slips a forwarded text carries: a `car: <app> | tickets: …` that follows the tower's own words starts a block of its own line (`slipLines`). Only a slip that names app, tickets, branch and a 40-hex head is returned, with what its parse refused. */
 export function slipsInText(body: string, use?: "receipt"): SlipFacts[] {
@@ -311,7 +316,7 @@ export function slipFacts(block: string, use?: "receipt"): SlipFacts | undefined
 	if (use === "receipt") parsed.problems.push(...missingSlipFields(f));
 	if (!f.car || !isName(f.car) || !parsed.tickets.length || !f.branch || !SHA_RE.test(f.head ?? "")) return undefined;
 	const over = ticketBound(parsed.tickets).join("; "), tickets = over ? parsed.tickets.slice(0, MAX_CAR_TICKETS).map((t) => t.slice(0, MAX_TICKET_CHARS)) : parsed.tickets;
-	return { app: f.car, tickets, ...(f.risk && !parsed.problems.length ? {risk:f.risk} : {}), ...(over ? { over } : {}), branch: f.branch, head: f.head!, ...(f.coordinator ? { coordinator: f.coordinator } : {}), ...(parsed.problems.length ? { problems: parsed.problems } : {}) };
+	return { app: f.car, tickets, ...(f.accept !== undefined ? { accept: f.accept } : {}), ...(f.risk && !parsed.problems.length ? {risk:f.risk} : {}), ...(over ? { over } : {}), branch: f.branch, head: f.head!, ...(f.coordinator ? { coordinator: f.coordinator } : {}), ...(parsed.problems.length ? { problems: parsed.problems } : {}) };
 }
 
 /** The word for a slip whose `coordinator` is not the session that sent it (§5.5). */

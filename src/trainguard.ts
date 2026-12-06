@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { availableParallelism, devNull, homedir, loadavg } from "node:os";
-import { evidencePath } from "./train/evidencepath.ts";
+import { evidencePath, unreadEvidence } from "./train/evidencepath.ts";
 import { execFileSyncExe } from "./exe.mjs";
 import { startMs, writerAlive } from "./server/traingate.ts";
 import { serverCli } from "./server/version.ts";
@@ -14,7 +14,7 @@ import { checkContract, type Contract, type SkillCommand } from "./train/contrac
 import { loadRefusals, receiptRisk } from './train/risk.ts';
 import { type AppIntegration, carRepos, readAppIntegration } from "./train/appsconfig.ts";
 import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validDeparts, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
-import { type CarView, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
+import { type CarView, currentLife, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
 import { fieldsOf } from "./headerfields.ts";
 import { type Effect, isObject, type Json, shortCode, STEP_REQUIRED, todoEffects, validateStep } from "./train/spec.ts";
 import { heldInMove } from "./train/moves.ts";
@@ -471,7 +471,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			const own = sent.length === 0 ? [`sb: car ${ticket} has no forward by the tower on this branch: a car slip reaches the integrator as the tower's forward, whose header names its sender (fwd-from)`]
 				: sent.some((f) => f.from === car.coordinator) ? [] : [coordinatorWord(ticket, car.coordinator, sent.at(-1)!.from)];
 			const block = forwardedSlip(forwards, car.head), slip = block ? parseSlip(block) : undefined;
-			const bad = receiptRisk(slip?.fields.risk, car.head, car.risk, budgeted);
+			const bad = receiptRisk(slip?.fields.risk, car.head, car.risk, budgeted, currentLife(views, app, car.head)?.file.retained);
 			return [...own, ...(slip?.problems ?? []), ...(bad ? [`sb: car ${ticket}: ${bad}`] : []), ...receivedTold(views, { app, head: car.head, ticket })];
 		});
 	}
@@ -483,7 +483,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		for (const car of cars) {
 			if (car.accept.trim().toLowerCase() === "none") { out.push(...checkAcceptRef("none", appAccept).map((r) => `sb: car ${car.tickets[0]}: ${r.replace(/^sb: /, "")}`)); continue; }
 			const text = read(car.accept);
-			if (text === undefined) { out.push(`sb: car ${car.tickets[0]}: cannot read the evidence file ${car.accept}`); continue; }
+			if (text === undefined) { out.push(unreadEvidence(car.tickets[0], car.accept)); continue; }
 			const options: EvidenceOptions = { appAccept, head: car.head, exists: (path) => existsSync(expand(path, ctx)), isAncestor: isAncestorIn(ctx, app) };
 			out.push(...checkEvidence(text, options));
 		}

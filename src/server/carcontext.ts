@@ -30,6 +30,7 @@ export interface BookDeps {
 	/** git in a folder, with the folder's own configuration kept out of it (carops.ts `runGit`), and `env` added to the environment the server scrubbed; rejects when git exits non-zero. */
 	git(cwd: string, args: string[], env?: Record<string, string>): Promise<string>;
 	exists(path: string): boolean;
+	acceptance(slip: import("../train/cars.ts").SlipFacts, cwd: string, checkout: string, git: BookDeps["git"]): Promise<string[]>;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 	/** 32 random bytes in hex (tests give a fixed one). */
 	secret?(): string;

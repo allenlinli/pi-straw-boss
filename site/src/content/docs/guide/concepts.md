@@ -108,7 +108,7 @@ The server wakes the main with one line when the unit changes state, stalls, idl
 
 - `key`: the unit's session id or its key in the net;
 - `quiet` and `idle` (`30m`, `2h`; at least `1m`): when a stall or an idle spell matters;
-- `until`: how long the watch lasts (default `6h`, at most `48h`); `stop: true` ends it, and no key lists your watches.
+- `until`: how long the watch lasts (`48h` by default for a standing main, `6h` otherwise; maximum `48h`); `stop: true` ends it, and no key lists your watches.
 
 Each watch sends at most one message a minute, the newest state only, and a session gets at most 12 an hour; while the main works, the message waits for the end of its turn.
 The watches live in the sb server, so they survive a `/reload` and a server restart.

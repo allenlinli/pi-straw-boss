@@ -3,6 +3,7 @@ import { availableParallelism, devNull, homedir, loadavg, userInfo } from "node:
 import { dirname, join, resolve } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
 import { checkAcceptRef, checkCar, checkEvidence, missingSlipFields, parseAppAccept, parseSlip } from "../train/accept.ts";
+import { ancestorIn, readInput } from "../train/acceptfile.ts";
 import { evidencePath } from "../train/evidencepath.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "../train/needscheck.ts";
 import { appsFile, carRepos, enclosingAppsDir, projectAppsDir, readAppIntegration, repoRoot } from "../train/appsconfig.ts";
@@ -45,15 +46,7 @@ export interface TrainIo {
 	stream?: Pick<NodeJS.EventEmitter, "once" | "off"> & { write(text: string): boolean };
 }
 
-const MAX_INPUT = 256 * 1024;
 const usage = (io: TrainIo, text: string) => (io.err(`${text}\n`), 2);
-
-function readInput(file: string): string {
-	const stat = lstatSync(file);
-	if (!stat.isFile()) throw new Error("not a regular file");
-	if (stat.size > MAX_INPUT) throw new Error(`more than ${MAX_INPUT / 1024} KB`);
-	return readFileSync(file, "utf8");
-}
 
 export async function runTrain(flags: Record<string, string | true>, io: TrainIo): Promise<number> {
 	switch (flags.sub) {
@@ -132,15 +125,7 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 		}
 		if (!accept.refusal && !slip?.refusal && setting.ok && !refusals.length) {
 			const exists = io.exists ?? ((path: string) => existsSync(evidenceFile(path)));
-			const isAncestor = io.isAncestor ?? ((older: string, newer: string) => repos.some((at) => {
-				try {
-					// Replace refs off and no graft file, as the guard asks (RD0801-F002, R0802-F003).
-					execFileSyncExe("git", ["--no-replace-objects", "-c", "core.commitGraph=false", "merge-base", "--is-ancestor", older, newer], { cwd: at, stdio: "ignore", timeout: 15_000, killSignal: "SIGKILL", env: { ...process.env, GIT_GRAFT_FILE: devNull } });
-					return true;
-				} catch {
-					return false;
-				}
-			}));
+			const isAncestor = io.isAncestor ?? ancestorIn(repos);
 			const options = { appAccept: required, exists, isAncestor };
 			refusals.push(...(slip ? checkCar(slip.text!, accept.text, options) : none ? checkAcceptRef("none", required) : checkEvidence(accept.text!, options)));
 			if (fields) {

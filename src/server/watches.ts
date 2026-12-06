@@ -20,7 +20,7 @@ export const RATE_MS = 60_000, HOUR_MS = 3_600_000, PER_HOUR = 12, PER_SESSION =
 // A ward (ward.ts) is a watch whose key is `ward:<pane>`: its own read, its own line, and two more ends, `finished` and `dead`.
 const GONE_MS = 24 * HOUR_MS, RETRY_MS = 10_000, MAX_LINE = 600, ENDS = new Set(["gone", "expired", "finished", "dead"]);
 /** What changes with every reading and is no state: a monitor's age, last line and load reading, and the note. */
-const VOLATILE = new Set(["ageMs", "last", "note", "load"]);
+const VOLATILE = new Set(["ageMs", "last", "note", "load", "capacity"]);
 
 export interface WatchAdd { session: string; workspace: string; key: string; quietMs?: number; idleMs?: number; untilMs?: number; ward?: WardRec }
 export interface WatchesDeps {

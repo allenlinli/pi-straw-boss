@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readPolicy } from "./link/policy.ts";
-import { hookSkipsOf, repoOf } from "./hookskip.ts";
+import { type HookSkip, hookSkipsOf, repoOf } from "./hookskip.ts";
 import type { Kit } from "./state.ts";
 
 // Hook grants (the boss's decision A6, 2026-12-06): on an unattended box, sb refuses an agent's git commit, push or merge that skips the repository's hooks (hookskip.ts) unless the boss granted that
@@ -77,32 +77,45 @@ export function bossHooks(args: string, o: { stateDir: string; cwd: string; now:
 }
 export const HOOKS_ARGUMENTS = Object.entries({ hooks: "List the grants that let agents skip git hooks on this unattended box", "hooks grant": "Let agents skip git hooks in a repository for a while: hooks grant <repo|.> <hours> <reason> (at most 168 hours)", "hooks revoke": "End a hook grant: hooks revoke <id>" }).map(([value, description]) => ({ value, label: value, description }));
 
+/** How a skip is named in a refusal. */
+const HOW: Record<HookSkip["how"], string> = { "--no-verify": "--no-verify", "-n": "-n", "core.hooksPath": "core.hooksPath", GIT_CONFIG: "GIT_CONFIG_* naming core.hooksPath", "HUSKY=0": "HUSKY=0" };
 /** The refusal of a call that skips hooks: why, and the command that would allow it. */
-const refusal = (how: string, sub: string, repo: string | undefined) => repo
-	? `sb: this box is unattended, so an agent's git ${sub} may not skip the repository's hooks (${how}) in ${repo}. Run the hooks and fix what they report, or ask the boss to allow it for a while at this box's pi terminal (directly or through Straw Link operate): /boss hooks grant ${repo} <hours> <reason>.`
-	: `sb: this box is unattended, so an agent's git ${sub} may not skip hooks (${how}), and there is no git repository where it runs, so no grant can name it. Run it in the repository's folder with its hooks.`;
+const refusal = (h: HookSkip, repo: string | undefined) => h.global
+	? `sb: this box is unattended, so an agent may not set core.hooksPath with git config --global or --system: it skips the hooks of every repository on this box, and no grant covers that. Set it in one repository, which a grant can cover, or ask the boss.`
+	: repo
+		? `sb: this box is unattended, so an agent's git ${h.sub} may not skip the repository's hooks (${HOW[h.how]}) in ${repo}. Run the hooks and fix what they report, or ask the boss to allow it for a while at this box's pi terminal (directly or through Straw Link operate): /boss hooks grant ${repo} <hours> <reason>.`
+		: `sb: this box is unattended, so an agent's git ${h.sub} may not skip hooks (${HOW[h.how]}), and there is no git repository where it runs, so no grant can name it. Run it in the repository's folder with its hooks.`;
+const GRANTS_REFUSAL = `sb: this box is unattended, and its hook grants are the boss's: an agent may not write, edit or name ${HOOK_GRANTS_FILE}. The boss grants at this box's pi terminal with /boss hooks.`;
+/** A `write` or `edit` path as pi reads it: a leading `@` dropped. */
+const named = (path: unknown) => typeof path === "string" && basename(path.replace(/^@/, "").trim()) === HOOK_GRANTS_FILE;
 
 interface GuardPi { on: ExtensionAPI["on"] }
-/** The guard at pi's `tool_call`: a `bash` or `MonitorCreate` command with a git call that skips hooks is refused on an unattended device unless its repository is granted. */
+/**
+ * The guard at pi's `tool_call` on an unattended device: a `bash` or `MonitorCreate` command with a git call that skips hooks is refused unless its repository is granted (a `git config --global|--system`
+ * setting core.hooksPath always), and an agent's `write` or `edit` of the grants file, or a command that names it, is refused (review R-F003).
+ */
 export function hookGuard(pi: GuardPi, d: { stateDir: string; attended(): boolean; now?(): number }): void {
 	pi.on("tool_call", (event, ctx) => {
+		const input = event.input as { command?: unknown; path?: unknown } | undefined;
+		if (event.toolName === "write" || event.toolName === "edit") return named(input?.path) && !d.attended() ? { block: true, reason: GRANTS_REFUSAL } : undefined;
 		if (event.toolName !== "bash" && event.toolName !== "MonitorCreate") return undefined;
-		const command = (event.input as { command?: unknown } | undefined)?.command;
+		const command = input?.command;
 		if (typeof command !== "string") return undefined;
-		const hits = hookSkipsOf(command, (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd());
-		if (!hits.length || d.attended()) return undefined;
+		const touches = command.includes(HOOK_GRANTS_FILE), hits = hookSkipsOf(command, (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd());
+		if ((!hits.length && !touches) || d.attended()) return undefined;
+		if (touches) return { block: true, reason: GRANTS_REFUSAL };
 		const now = (d.now ?? Date.now)();
 		for (const h of hits) {
 			const repo = repoOf(h.dir, h.gitDir);
-			if (!repo || !grantFor(d.stateDir, repo, now)) return { block: true, reason: refusal(h.how === "core.hooksPath" ? "-c core.hooksPath" : h.how, h.sub, repo) };
+			if (h.global || !repo || !grantFor(d.stateDir, repo, now)) return { block: true, reason: refusal(h, repo) };
 		}
 		return undefined;
 	});
 }
-/** Whether this device is attended: its policy reads attended (link/runtime.ts `attended`), read at each call. */
+/** Whether this device is attended, read at each call: anything but a policy that reads unattended (review R-F004: a refused, broken policy leaves the guard off, as on an attended computer). */
 export function attendedOf(kit: Pick<Kit, "cfg">): () => boolean {
 	const home = kit.cfg.link?.home ?? homedir(), agentDir = kit.cfg.env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent");
-	return () => readPolicy({ home, agentDir, ...kit.cfg.link?.policy }).mode === "attended";
+	return () => readPolicy({ home, agentDir, ...kit.cfg.link?.policy }).mode !== "unattended";
 }
 /** The guard of a session in Herdr, a child, or a headless run. */
 export const registerHookGuard = (kit: Pick<Kit, "pi" | "cfg" | "guiDir">): void => hookGuard(kit.pi, { stateDir: kit.cfg.stateDir ?? kit.guiDir, attended: attendedOf(kit) });

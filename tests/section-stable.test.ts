@@ -44,7 +44,7 @@ test("a turn before join leaves the section unpinned; role changes after pinning
 	await b.fire("agent_settled", { aborted: false });
 	await world.quiet();
 	const pinned = await section(b);
-	assert.match(pinned, /member of tab work/);
+	assert.match(pinned, /chatter in tab work/);
 	b.idle = false;
 	await b.promote();
 	assert.equal(await section(b), pinned);
@@ -70,7 +70,7 @@ test("a joined member waits to pin until the first membership refresh supplies i
 		await world.quiet();
 	}
 	const pinned = await section(b);
-	assert.match(pinned, /member of tab work/);
+	assert.match(pinned, /chatter in tab work/);
 	b.idle = false;
 	await b.promote();
 	assert.equal(await section(b), pinned);
@@ -120,9 +120,9 @@ test("a resumed member replaces a stale main steer once without rewriting its se
 	await world.quiet();
 	b.idle = false;
 	const pinned = await section(b);
-	assert.match(pinned, /member of tab work/);
+	assert.match(pinned, /chatter in tab work/);
 	assert.equal(told(b).length, 1, "the first turn supersedes the history");
-	assert.match(told(b)[0]!, /replacing the system section and any earlier role updates[\s\S]*member of tab work/);
+	assert.match(told(b)[0]!, /replacing the system section and any earlier role updates[\s\S]*chatter in tab work/);
 	assert.equal(await section(b), pinned);
 	assert.equal(told(b).length, 1, "no repeated steer on the next turn");
 });
@@ -136,10 +136,10 @@ for (const prior of ["unsigned whole", "delta", "provisional"] as const) {
 		await b.fire("session_start", { reason: "reload" });
 		await world.quiet();
 		const pinned = await section(b);
-		assert.match(pinned, /member of tab work/);
+		assert.match(pinned, /chatter in tab work/);
 		assert.equal(await section(b), pinned);
 		assert.equal(told(b).length, 1);
-		assert.match(told(b)[0]!, /replacing the system section and any earlier role updates[\s\S]*member of tab work/);
+		assert.match(told(b)[0]!, /replacing the system section and any earlier role updates[\s\S]*chatter in tab work/);
 	});
 }
 
@@ -207,10 +207,10 @@ test("a member that joins during its first run is steered once: the first pin re
 	await b.deliver();
 	await b.fire("agent_settled", { aborted: false });
 	assert.equal(told(b).length, 1);
-	assert.match(told(b)[0]!, /member of tab work of workspace Alpha/);
+	assert.match(told(b)[0]!, /chatter in tab work of workspace Alpha/);
 	keep(b);
 	const pinned = await section(b);
-	assert.match(pinned, /member of tab work/);
+	assert.match(pinned, /chatter in tab work/);
 	assert.equal(told(b).length, 1, "no second whole steer at the first pin");
 	assert.equal(await section(b), pinned);
 });
@@ -269,7 +269,7 @@ test("a member's section names neither its tab's main nor the tower: it is the s
 	const b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1" });
 	await b.start();
 	const before = await section(b);
-	assert.match(before, /^Straw Boss: you are a member of tab work of workspace Alpha, and the tab has a main agent\. Before/);
+	assert.match(before, /^Straw Boss: you are a chatter in tab work of workspace Alpha, and the tab has a main agent\. Before/);
 	const status = (await towersOf(b)).details as { tabs: { main: string }[] };
 	assert.equal(status.tabs[0]!.main, "a", "the live name is boss_status's");
 	a.name = "ledger rounding"; // a `/name`: the session's name moves and its tab's label stays

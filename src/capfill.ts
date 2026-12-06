@@ -14,7 +14,7 @@ import { ownsBoard } from "./trainrole.ts";
 // The stale reminder's snoozes (docs/specs/2026-11-28-stale-snooze.md) live here too, set by `boss_snooze`: kept across a /reload as the pause is, a todo's gone with the todo, a passed one at the next turn.
 
 /** Refused writes of a session that is not its tab's main. */
-export const NOT_MAIN = "Only the main agent of a tab has a line on the work board; a member, a demoted main, a tower, or a subagent does not";
+export const NOT_MAIN = "Only the main agent of a tab has a line on the work board; a chatter, a demoted main, a tower, or a subagent does not";
 
 export interface CapFill {
 	refresh(): void;

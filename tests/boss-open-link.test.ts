@@ -64,7 +64,9 @@ function world({ ui = true, selects = [] as (string | undefined)[], confirm = tr
 test("parseOpen reads the kind, the folder (quoted or not), and the rest of the line; parseLink reads status and decide; anything else is undefined", () => {
 	assert.deepEqual(parseOpen("base ~/proj My base"), { kind: "base", dir: "~/proj", text: "My base" });
 	assert.deepEqual(parseOpen('main "my dir/x y" do the thing\nand more'), { kind: "main", dir: "my dir/x y", text: "do the thing\nand more" });
-	assert.deepEqual(parseOpen("member"), { kind: "member", text: "" });
+	assert.deepEqual(parseOpen("chatter"), { kind: "member", text: "" }, "a chatter opens under the server's kind word");
+	assert.deepEqual(parseOpen("chatter ~/x"), { kind: "member", dir: "~/x", text: "" });
+	assert.deepEqual(parseOpen("member"), { kind: "member", text: "" }, "the old word still works");
 	assert.deepEqual(parseOpen("member ../x"), { kind: "member", dir: "../x", text: "" });
 	assert.deepEqual([parseOpen(undefined), parseOpen(""), parseOpen("tower x")], [undefined, undefined, undefined]);
 	assert.deepEqual([parseLink(undefined), parseLink("status"), parseLink(" decide ab12 approve "), parseLink("decide ab12 refuse")], [{ action: "status" }, { action: "status" }, { action: "decide", id: "ab12", verdict: "approve" }, { action: "decide", id: "ab12", verdict: "refuse" }]);
@@ -171,7 +173,7 @@ test("a trust question the opening waits on is asked in pi once, and the choice 
 	assert.deepEqual({ ...answer!.json, answerId: typeof answer!.json.answerId }, { id: "q1", digest: "dg1", choice: "once", answerId: "string" });
 	assert.match(String(answer!.json.answerId), /^[0-9a-f]{32}$/);
 	assert.ok(w.told.some((t) => t.text === "Answered"));
-	assert.match(w.told.at(-1)!.text, /^Opened member /);
+	assert.match(w.told.at(-1)!.text, /^Opened chatter /);
 });
 
 test("a dismissed trust question sends nothing; an answer that went stale or was not confirmed is worded, not retried", async () => {
@@ -247,7 +249,7 @@ test("a failure names the create step as the page does (base, tab, split pane), 
 	}
 	w.reply("open/member", { status: 200, body: { session: "s3" } });
 	await w.paths.open("member", scratch);
-	assert.deepEqual([w.told.at(-2)!.text, w.told.at(-1)!.text], ["Opening member Shop base…", "Opened member Shop base (session s3)"]);
+	assert.deepEqual([w.told.at(-2)!.text, w.told.at(-1)!.text], ["Opening chatter Shop base…", "Opened chatter Shop base (session s3)"]);
 });
 
 test("link status lists the device, its teams and members, and the join requests waiting with a short id; it posts link/state only", async () => {
@@ -380,7 +382,7 @@ test("live: open base, member, and main reach the spawn route with the body the 
 		{ workspace: "wA", tab: "wA:t1", deploy: undefined },
 	]);
 	assert.ok(opens.every((o) => /^pi-[\w-]{8,64}$/.test(String(o.json.deploy))));
-	assert.deepEqual(w.told.filter((t) => t.text.startsWith("Opened")).map((t) => t.text.replace(/ \S*live-dir/, " DIR")), ["Opened base DIR (session sess-live)", "Opened main DIR (session sess-live)", `Opened member wA (session sess-live)`]);
+	assert.deepEqual(w.told.filter((t) => t.text.startsWith("Opened")).map((t) => t.text.replace(/ \S*live-dir/, " DIR")), ["Opened base DIR (session sess-live)", "Opened main DIR (session sess-live)", `Opened chatter wA (session sess-live)`]);
 });
 
 test("live: link status and decide go through link/state and link/decide of the real handler", async () => {

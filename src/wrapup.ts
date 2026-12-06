@@ -54,7 +54,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const refusal = (text: string): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";
 		if (role() === "train") return "A train does not wrap up: it ends with its milestone report and the tower closes it";
-		if (role() !== "main") return "Only a tab's main agent wraps up; a member's work ends with its main's";
+		if (role() !== "main") return "Only a tab's main agent wraps up; a chatter's work ends with its main's";
 		if (s.remoteOrigin || d.remote()) return "A teammate's turn cannot wrap up this main";
 		if (d.duty() === "standing") return "A standing main has no end: only the boss closes it (/boss close)";
 		if (d.duty() === "worker") return "A worker ends with its one call_tower why: milestone, its final report: the tower closes it then";

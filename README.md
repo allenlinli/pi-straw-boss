@@ -28,7 +28,7 @@ Run a few agents on the same project and they start stepping on each other: two 
 pi-straw-boss lets them find each other and coordinate, without a scheduler or a service to deploy.
 
 - **Everyone joins.** Each pi in Herdr joins its tab's net at start. An agent whose work grows (several steps, dispatching workers, more than one app) promotes itself to the tab's **main agent**; you, the boss, can take over with `/boss`.
-- **A tower per workspace**, an agent in a tab of its own, opens when agents start to collide: a member dispatches a subagent, or an agent promotes itself. It coordinates the mains and the other towers, and opens a tab with a new main for work no session owns. You don't need to talk to it.
+- **A tower per workspace**, an agent in a tab of its own, opens when agents start to collide: a chatter dispatches a subagent, or an agent promotes itself. It coordinates the mains and the other towers, and opens a tab with a new main for work no session owns. You don't need to talk to it.
 - **A head tower of your own** takes your instructions in one long conversation and hands each to the workspace that owns it.
 - **The browser view**, `/boss gui`: every workspace, agent, and subagent live, and the questions they wait on, answered in place from a desktop or a paired phone. Choose Storybook for a notebook that changes from day to night, or press Zen in the header to see one thing at a time.
 - **Merge trains**: a project can batch its reviewed branches, so the heavy gates (lint, build, full suites) run once per train instead of once per branch.
@@ -50,7 +50,7 @@ See [Install](https://wayne930242.github.io/pi-straw-boss/docs/guide/install/) f
 
 ## Quick start
 
-**You talk to the main agent of the tab you work in, and to nobody else.** It plans, dispatches subagents, talks to the tower for you, and comes back to you only for the decisions that are yours. One task, one tab: open a new Herdr tab for each new piece of work. The tower, the members, and the subagents need nothing from you; the optional head tower takes instructions that span workspaces. See [How you work with it](https://wayne930242.github.io/pi-straw-boss/docs/guide/quick-start/#how-you-work-with-it), and [Icons](https://wayne930242.github.io/pi-straw-boss/docs/guide/icons/) for what each icon stands for.
+**You talk to the main agent of the tab you work in, and to nobody else.** It plans, dispatches subagents, talks to the tower for you, and comes back to you only for the decisions that are yours. One task, one tab: open a new Herdr tab for each new piece of work. The tower, the chatters, and the subagents need nothing from you; the optional head tower takes instructions that span workspaces. See [How you work with it](https://wayne930242.github.io/pi-straw-boss/docs/guide/quick-start/#how-you-work-with-it), and [Icons](https://wayne930242.github.io/pi-straw-boss/docs/guide/icons/) for what each icon stands for.
 
 1. Open pi in a Herdr tab and give it work. It joins the net by itself, and promotes itself to the tab's main agent when its work grows, which also opens the workspace's tower.
 2. `/boss status` shows each tab's main agent and the towers.

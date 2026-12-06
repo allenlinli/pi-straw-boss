@@ -9,7 +9,7 @@ description: Herdr 側邊欄的網檢視，以及清理智慧體留在 worktree 
 ## 側邊欄的網檢視
 
 [`herdr-plugin/`](https://github.com/wayne930242/pi-straw-boss/tree/main/herdr-plugin) 裡的外掛，把側邊欄的 Agents 清單變成網。
-它先列主塔台的工作區（主塔台存在之後），接著在每個工作區裡列出塔台、每個分頁的主智慧體與成員，而每個子智慧體都緊接在啟動它的 session 之下，即使在 worktree 工作區也一樣。
+它先列主塔台的工作區（主塔台存在之後），接著在每個工作區裡列出塔台、每個分頁的主智慧體與聊天者，而每個子智慧體都緊接在啟動它的 session 之下，即使在 worktree 工作區也一樣。
 Herdr server 一啟動，這個檢視就是開的，一個按鍵可以關掉再開回來。
 它需要 Herdr 0.9.5 或更新版本與 node。
 

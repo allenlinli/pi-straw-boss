@@ -20,7 +20,7 @@ test("the sections come in the spec's order: who, mains, obligations, digest, no
 		assert.ok(found > at, `${part} comes after the one before`);
 		at = found;
 	}
-	assert.match(text, /work: main docs-main \(abcdef12\) working, opened by tower · Alpha; now: writing the spec \(2 open\); 3 members/);
+	assert.match(text, /work: main docs-main \(abcdef12\) working, opened by tower · Alpha; now: writing the spec \(2 open\); 3 chatters/);
 	assert.match(text, /idle: no main/);
 	assert.match(text, /Your identity for replies is sb-tower-wa; everything you send leaves under it\./);
 	assert.match(text, /Call tower_done with a handoff note when nothing is left for you\./);

@@ -10,7 +10,7 @@ export const SENTENCES: SentencePack = {
 		no_tower: "自主活動",
 		quit_tower: "關掉管家",
 		close_base_ask: "要關掉基地 {name} 嗎？裡面所有 agent 和管家都會退出。有會遺失的東西時什麼都不關。",
-		close_tower_ask: "要關掉管家 {name} 嗎？這個基地的血僕都會降格成成員。",
+		close_tower_ask: "要關掉管家 {name} 嗎？這個基地的血僕都會降格成狼。",
 		link_a_confirm: "{label}（{short}）請你確認它的管家 {tower} 的一次 {tool} 呼叫，該管家正在處理你送出的訊息",
 		link_a_inbox: "團隊 {team}：{who} 傳來 {count} 則訊息，{ago}前起就在等，要交給{where}，還沒送達。管家能接手時就會自動送達；{drop} 起會開始丟棄。",
 		link_a_inbox_where_workspace: "「{workspace}」工作區的管家",

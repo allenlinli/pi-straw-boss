@@ -13,7 +13,7 @@ One rule picks the mark:
 
 - A tower, the head tower, and a train always show their own mark (in Herdr, a tower's and the head tower's mark is on their tab).
 - A main agent or a subagent with a known [kind](/pi-straw-boss/docs/guide/concepts/#kinds) shows its kind's mark. A main sets its kind itself with the `boss_duty` tool (`coordinator` unless it says otherwise), and a subagent's from the role passed to Straw Boss's `subagent` tool.
-- Any other agent shows the plain mark of its position: main agent, member, or subagent.
+- Any other agent shows the plain mark of its position: main agent, chatter, or subagent.
 
 In the browser view the icon's color follows the unit's live state (working, waiting on you, idle, and so on); the drawing never changes with the state.
 
@@ -24,7 +24,7 @@ In the browser view the icon's color follows the unit's live state (working, wai
 | <NetIcon id="crown" /> | **Head tower**: one per computer, takes your instructions across workspaces | <NerdGlyph cp="F01A5" /> Crown on its tab (nf-md-crown, U+F01A5) |
 | <NetIcon id="tower" /> | **Tower**: one per workspace, coordinates its mains | <NerdGlyph cp="F043B" /> Radio tower on its tab (nf-md-radio_tower, U+F043B); no row mark |
 | <NetIcon id="main" /> | **Main agent** that has reported no kind | <NerdGlyph cp="F005" /> Star (U+F005) |
-| <NetIcon id="member" /> | **Member**: a pi in a tab that is not the tab's main | <NerdGlyph cp="F007" /> Person (U+F007) |
+| <NetIcon id="member" /> | **Chatter**: a pi in a tab that is not the tab's main | <NerdGlyph cp="F007" /> Person (U+F007) |
 | <NetIcon id="subagent" /> | **Subagent** whose kind is unknown | `[sub] <launcher name>`, the name of the session that launched it |
 | <NetIcon id="train" /> | **Train**: the session running one [merge train](/pi-straw-boss/docs/guide/merge-train/) | <NerdGlyph cp="F238" /> Train (U+F238) and the train's short code, such as `1106m` |
 
@@ -74,6 +74,6 @@ A train's row in the sidebar also shows the state of its current step (`sb_step`
 ## Notes
 
 - In your terminal the Herdr marks need a [Nerd Font](https://www.nerdfonts.com/); without one they show as empty boxes. This page draws them with Symbols Nerd Font Mono from Nerd Fonts 3.5.1, the version the glyphs were checked against.
-- Each kind's browser icon and Herdr glyph show the same object (a ship's wheel, a wrench, and so on), except the integrator: two joining arrows in the browser, a code fork in Herdr. The plain position marks differ between the two: a main is a robot helmet in the browser and a star in Herdr, a member a pawn in the browser and a person in Herdr.
-- The **Raven Keep** view draws its own icons for the positions (a hooded spawn for a main, a wolf for a member, a bat for a subagent, and so on) and keeps the icons above for the train and the kinds. The full list and the icons' credits are in [gui/ICONS.md](https://github.com/wayne930242/pi-straw-boss/blob/main/gui/ICONS.md).
+- Each kind's browser icon and Herdr glyph show the same object (a ship's wheel, a wrench, and so on), except the integrator: two joining arrows in the browser, a code fork in Herdr. The plain position marks differ between the two: a main is a robot helmet in the browser and a star in Herdr, a chatter a pawn in the browser and a person in Herdr.
+- The **Raven Keep** view draws its own icons for the positions (a hooded spawn for a main, a wolf for a chatter, a bat for a subagent, and so on) and keeps the icons above for the train and the kinds. The full list and the icons' credits are in [gui/ICONS.md](https://github.com/wayne930242/pi-straw-boss/blob/main/gui/ICONS.md).
 - The tokens behind the Herdr marks are in [Sidebar net view](/pi-straw-boss/docs/reference/how-it-works/sidebar-net-view/).

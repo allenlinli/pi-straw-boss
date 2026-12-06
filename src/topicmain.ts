@@ -88,7 +88,7 @@ export function createTopics(kit: Kit, holds: () => boolean, settle: () => void 
 			pi.registerTool({
 				name: "boss_topic", label: "boss_topic", description: BOSS_TOPIC_DESCRIPTION, parameters: topicParameter(), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
-					if (!isMain()) throw new Error("Only a tab's main has a topic; an integrator (its remit is its project's merge train), a member, a train, or a tower does not");
+					if (!isMain()) throw new Error("Only a tab's main has a topic; an integrator (its remit is its project's merge train), a chatter, a train, or a tower does not");
 					const now = current(ctx?.cwd)!;
 					const text = (t: Topic) => `${topicLine(t)}: ${t.scope}`;
 					if (params.name === undefined && params.scope === undefined && params.repos === undefined) return { content: [{ type: "text", text: `Your topic: ${text(now)}${now.by === "tower" ? "" : ". The tower records a provisional topic when it routes you work; ask it with call_tower why blocked to confirm or widen it."}` }], details: now };

@@ -98,6 +98,18 @@ test("a train that dispatches a subagent is not promoted, and says nothing about
 	assert.deepEqual(train.notices.filter((n) => n.level === "warning"), []);
 });
 
+test("a train's todo never promotes it; a chatter in its tab keeps its todo, is not promoted, and is told once why", async () => {
+	const { pane, train } = await withTrain();
+	const create = (a: typeof train, id: string) => a.fireChained("tool_result", { toolName: "todo", toolCallId: id, input: { action: "create", subject: "x" }, content: [], isError: false }).then((e) => JSON.stringify(e.content));
+	assert.doesNotMatch(await create(train, "t1"), /Straw Boss/);
+	assert.equal(train.tokens.sb_role, "train");
+	const other = world.agent({ id: "other", pane: "wA:p50", tab: pane.tab_id });
+	await other.start();
+	assert.match(await create(other, "t2"), /Straw Boss: A train \(train 1106m\) runs in this tab/);
+	assert.doesNotMatch(await create(other, "t3"), /Straw Boss/, "once");
+	assert.deepEqual([train.tokens.sb_role, other.tokens.sb_role, mainOf(pane.tab_id)], ["train", "member", undefined]);
+});
+
 test("a train may steer a child it dispatched without becoming main", async () => {
 	const { pane, train } = await withTrain();
 	assert.equal(train.tokens.sb_role, "train");

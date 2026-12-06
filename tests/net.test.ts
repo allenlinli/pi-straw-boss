@@ -65,7 +65,7 @@ test("entries saved by 0.4.0 (asked, then joined) bring the session back as a me
 	assert.deepEqual([a.tokens, b.tokens], [{ sb_role: "main" }, { sb_role: "member" }], "a saved join does not take over the live main");
 	assert.ok(b.tools.has("boss_promote"));
 	assert.equal(b.entries.length, 2, "no new entry");
-	assert.match((await b.run())["straw-boss"]!, /^Straw Boss: you are a member of tab work of workspace Alpha, and the tab has a main agent/);
+	assert.match((await b.run())["straw-boss"]!, /^Straw Boss: you are a chatter in tab work of workspace Alpha, and the tab has a main agent/);
 });
 
 test("boss_promote makes the first caller the main agent; a second caller is refused while that main lives", async () => {
@@ -83,7 +83,7 @@ test("boss_promote makes the first caller the main agent; a second caller is ref
 	await b.run();
 	assert.ok(!(b.active ?? []).includes("boss_topic"), "the member beside it holds none");
 	// The section names no other session (tests/section-stable.test.ts): boss_status and boss_promote's refusal have the main's name.
-	assert.match((await b.run())["straw-boss"]!, /^Straw Boss: you are a member of tab work of workspace Alpha, and the tab has a main agent\. Before you dispatch a subagent, tell it with `call_peer`/);
+	assert.match((await b.run())["straw-boss"]!, /^Straw Boss: you are a chatter in tab work of workspace Alpha, and the tab has a main agent\. Before you dispatch a subagent, tell it with `call_peer`/);
 	await assert.rejects(b.tool("boss_promote"), /already has a main agent/);
 });
 
@@ -135,7 +135,7 @@ test("/boss from a member forces a claim even when the tab has a main; the two s
 	assert.equal((await b.run())["straw-boss"], firstB);
 	assert.equal((await a.run())["straw-boss"], firstA);
 	assert.match(b.sent.find((m) => m.customType === "straw-boss")!.content, /You are the main agent/);
-	assert.match(a.sent.find((m) => m.customType === "straw-boss")!.content, /you are a member of tab work of workspace Alpha, and the tab has a main agent/);
+	assert.match(a.sent.find((m) => m.customType === "straw-boss")!.content, /you are a chatter in tab work of workspace Alpha, and the tab has a main agent/);
 	assert.equal(((await towersOf(a)).details as { tabs: { main: string }[] }).tabs[0]!.main, "b", "boss_status names the new main");
 	assert.deepEqual(a.notices.map((n) => n.text), ["This session is now the main agent of work", "This session is no longer the main agent of work"]);
 	assert.ok(b.notices.some((n) => n.text === "This session is now the main agent of work"));

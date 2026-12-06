@@ -51,7 +51,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	const refusePoster = () => {
 		if (d.remote()) return "a teammate's turn posts no pool work: its work arrives through its ally run";
 		if (s.isTrain || role() === "train") return "a train posts no pool work";
-		if (!who()) return "only a tab's main or a tower posts pool work (a member promotes first)";
+		if (!who()) return "only a tab's main or a tower posts pool work (a chatter promotes first)";
 		return undefined;
 	};
 	const projectOf = (cwd: string, given?: string) => {
@@ -161,7 +161,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		}
 		throw new Error(`unknown action ${String(p.action)}`);
 	}
-	// Registered inactive with the net tools, and active only while the session is a tab's main or a tower (a member promotes first), as boss_topic is.
+	// Registered inactive with the net tools, and active only while the session is a tab's main or a tower (a chatter promotes first), as boss_topic is.
 	pi.on("before_agent_start", () => {
 		if (!registered) return;
 		const active = pi.getActiveTools(), want = who() && poolEnabled(guiDir) ? [...new Set([...active, "pool"])] : active.filter((n) => n !== "pool");

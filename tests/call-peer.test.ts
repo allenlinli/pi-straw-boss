@@ -103,7 +103,7 @@ test("caller: an opened main reaches its opener (its successor after a handover)
 	await m.tool(PEER_TOOL, { to: "caller", message: "later" });
 	assert.deepEqual(sentBy("opened-1"), [["s1", "outcome"], ["s1b", "later"]]);
 	const [, b] = await tab("a", "b");
-	await assert.rejects(b.tool(PEER_TOOL, { to: "caller", message: "x" }), /No session opened you: you have no caller \(a member was started by the boss\)/);
+	await assert.rejects(b.tool(PEER_TOOL, { to: "caller", message: "x" }), /No session opened you: you have no caller \(a chatter was started by the boss\)/);
 	world.herdr.addTab("wA:t6", "peer");
 	world.herdr.addPane("wA:p6", "wA:t6").tokens = { sb_open_main: "1", sb_opened_by: "link:DEVICE01" };
 	const p = world.agent({ id: "peer-main", pane: "wA:p6", tab: "wA:t6", env: { STRAW_BOSS_ROLE: "main" } });

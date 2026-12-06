@@ -32,7 +32,7 @@ export function dispatcherLookup(d: { paneOf(key: string): string | undefined; l
  * The roles whose name alone does not say what the unit is: `main - docs`, `subagent - scout`. The others (a tower, an outside pi) are their name. The separator is ASCII because the controller's holder writes the label into its notice through
  * `restrictOwner` (letters, digits, space, `.`, `_`, `-` and the middle dot of a tab's name `main · trial11`; anything else becomes `_`, cut at 40), so the separator survives it. The name does not always: the card shows it whole, the notice restricted.
  */
-const KIND: Record<string, string> = { main: "main", member: "member", subagent: "subagent", ally: "ally run", run: "run" };
+const KIND: Record<string, string> = { main: "main", member: "chatter", subagent: "subagent", ally: "ally run", run: "run" };
 
 /** The unit's name for a controller, or nothing when the unit has none left after the scrub (a name that was all path or token is a bare mark). `found` is what the net's registry holds for the unit's key. A name that begins with its role word already is told as it is. */
 export function unitLabel(found: { name: string; role: string } | undefined): string | undefined {

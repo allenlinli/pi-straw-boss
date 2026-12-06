@@ -198,7 +198,7 @@ function pressedLine(row: Row, json: Record<string, unknown>, raiser: boolean): 
 export function mainWaitAsk({ pi, cfg, s, me, role, tell, guiDir }: Kit, o: { ask?: Ask; here: Here; auto: WaitAskDeps["auto"] }): void {
 	registerWaitAsk(pi, {
 		lang: localeOf(cfg.env, guiDir), scope: () => ({ kind: "raised", by: me(), from: rotatedFrom(guiDir, me()) }), auto: o.auto, here: o.here, now: cfg.now, every: cfg.face?.every ?? every, tell,
-		refusal: () => (role() !== "main" ? "Only a tab's main agent has sb ask the boss its wait cards again (the ones it raised); a member's go through its main, and a train's stay with the tower." : s.remoteOrigin ? "A teammate's turn does not ask the boss of this computer." : undefined),
+		refusal: () => (role() !== "main" ? "Only a tab's main agent has sb ask the boss its wait cards again (the ones it raised); a chatter's go through its main, and a train's stay with the tower." : s.remoteOrigin ? "A teammate's turn does not ask the boss of this computer." : undefined),
 		ask: async (request) => (o.ask ? o.ask(request, { start: "never" }) : { ok: false, error: "The sb server is not available in this session." }),
 	});
 }

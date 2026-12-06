@@ -195,7 +195,7 @@ export function createSpawn({ stateDir, run, sleep, call, live, sessionAt, home 
 		d.go("create");
 		const ws = await base(workspaceId);
 		if ("status" in ws) return ws;
-		if (!(await towered(ws))) return no(409, "no_tower", "This base has no tower yet: add a member, and the tower opens when a member promotes itself.");
+		if (!(await towered(ws))) return no(409, "no_tower", "This base has no tower yet: add a chatter, and the tower opens when a chatter promotes itself.");
 		const name = basename(dir) || dir;
 		await assertSettingsSafe([dir]);
 		const { tabId, paneId } = await createTab(run, ws.workspace_id, dir, ["STRAW_BOSS_ROLE=main"], name);
@@ -229,7 +229,7 @@ export function createSpawn({ stateDir, run, sleep, call, live, sessionAt, home 
 			created = { tabId: lead.tab_id, paneId, close: ["pane", "close", paneId] };
 			dir = cwd;
 		}
-		const failed = await orClose(created.close, () => boot(d, created.paneId, `member · ${basename(dir!) || dir}`, prompt));
+		const failed = await orClose(created.close, () => boot(d, created.paneId, `chatter · ${basename(dir!) || dir}`, prompt));
 		return failed ?? opened(ws.workspace_id, created.tabId, created.paneId);
 	}
 
@@ -273,7 +273,7 @@ export function createSpawn({ stateDir, run, sleep, call, live, sessionAt, home 
 			if (id) {
 				keep(id, { ...record, delivery }); // before pi starts: a restart in the join wait leaves the id known
 			}
-			return boot(d, paneId, `member · ${basename(dir) || dir}`, prompt, undefined, joinWaitMs, id ? (state) => void keep(id, { ...record, delivery: (delivery = state) }) : (state) => void (delivery = state), dir);
+			return boot(d, paneId, `chatter · ${basename(dir) || dir}`, prompt, undefined, joinWaitMs, id ? (state) => void keep(id, { ...record, delivery: (delivery = state) }) : (state) => void (delivery = state), dir);
 		}).catch((error) => {
 			if (id) try { openings.drop(id); } catch {} // the workspace is closed with the throw: the id is free again, and the failure that is reported is the first
 			return Promise.reject(error);

@@ -50,8 +50,9 @@ const rowOf = (t: Target, e: Entry, returned?: Returned): ParkedRow => ({ worksp
 /** A parked card that still waits for the boss: open, never pressed. One the boss answered while away (a press, or a reply in its box) is the tower's to resolve. */
 const waitsStill = (e: Entry) => Boolean(e.parked) && e.kind === "wait" && e.for === "boss" && e.state === "open" && !e.press;
 /**
- * The period is over (boss 2026-12-06, A1): every parked card loses the flag and stays as it is, so a card that still waits is open for the boss again. A boss wait keeps `listed`: the return list (the page's return panel, `/boss
- * auto off`'s text, `/boss wait`) is its one notice, in place of an alert per card. Nothing is closed and nobody is told to ask again. Returns the rows of the cards that still wait, for the list.
+ * The period is over (boss 2026-12-06, A1): every parked card loses the flag and stays as it is, so a card that still waits is open for the boss again. On the primary slot a boss wait keeps `listed`: the return list (the page's
+ * return panel, `/boss auto off`'s text, `/boss wait`) is its one notice, in place of an alert per card. A secondary slot's cards are on no return list (the list is the primary's), so they stay plain open cards that alert as
+ * any card does (review R-F003). Nothing is closed and nobody is told to ask again. Returns the rows of the cards that still wait, for the list.
  */
 export function showParked(slot: Slot, now: number, targets: Target[]): ParkedRow[] {
 	const out: ParkedRow[] = [];
@@ -60,7 +61,7 @@ export function showParked(slot: Slot, now: number, targets: Target[]): ParkedRo
 		if (probe.problem || !probe.memory.entries.some((e) => e.parked)) continue;
 		const { value } = updateMemory(slot, target.workspace, now, (m) => m.entries.flatMap((e) => {
 			const still = waitsStill(e);
-			if (e.parked && waitsForBoss(e)) e.listed = true;
+			if (e.parked && waitsForBoss(e) && slot.primary) e.listed = true;
 			delete e.parked;
 			delete e.parkedTold;
 			return still ? [rowOf(target, e)] : [];

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fieldsOf, header } from "../src/header.ts";
 import { reportSummary } from "../src/autostate.ts";
-import { basisOf, briefLine, buildReport, endEvent, parkedText, reportText } from "../src/server/autotower.ts";
+import { basisOf, briefLine, buildReport, endEvent, parkedText, reportText, showParked } from "../src/server/autotower.ts";
 import { buildHeadBrief } from "../src/server/headbrief.ts";
 import type { Slot } from "../src/server/record.ts";
 import { buildBrief } from "../src/server/towerbrief.ts";
@@ -292,4 +292,17 @@ test("A1: the head's parked card is shown again when auto mode ends after the he
 	const e = loadMemory(world.slot, HEAD_KEY).memory.entries[0]!;
 	assert.deepEqual([e.state, e.parked, e.listed, e.returned], ["open", undefined, true, undefined]);
 	assert.deepEqual(reportFile().parked.map((p) => [p.id, p.head, p.returned]), [["W1", true, undefined]]);
+});
+
+// Review R-F003: a secondary Herdr slot's server shows its parked cards again when it sees the primary's switch off, but the return list is the primary's alone, so its cards are on no list: they stay plain open cards
+// (no `listed`), which alert the boss as any card does, instead of going quiet.
+test("A1: a secondary slot's parked cards are shown again without `listed`, since no return list carries them; the primary's keep it", () => {
+	const now = Date.now(), target = [{ workspace: "wA", label: "Alpha" }];
+	const park = () => updateMemory(world.slot, "wA", now, (m) => void Object.assign(addWait(m, now, "r1", { text: "Approve the deploy", for: "boss" }), { parked: true }));
+	park();
+	assert.deepEqual(showParked({ ...world.slot, primary: false }, now, target).map((r) => r.id), ["W1"]);
+	assert.deepEqual([memory().entries[0]!.state, memory().entries[0]!.parked, memory().entries[0]!.listed], ["open", undefined, undefined]);
+	park();
+	showParked({ ...world.slot, primary: true }, now, target);
+	assert.deepEqual(memory().entries.map((e) => [e.id, e.parked, e.listed]), [["W1", undefined, undefined], ["W2", undefined, true]]);
 });

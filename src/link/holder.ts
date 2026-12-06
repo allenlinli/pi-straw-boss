@@ -297,6 +297,7 @@ export class LinkHolder {
 			onAckError: (error) => store.log({ event: "ack-failed", team, error: String(error) }),
 			onState: (st) => {
 				run.downSince = st.state === "open" ? undefined : st.state === "retrying" ? (run.downSince ?? this.now()) : run.downSince;
+				run.upSince = st.state === "open" ? (run.upSince ?? this.now()) : undefined;
 				// A stream that (re)starts is a reason to send the board once more (the 15 second spacing still holds).
 				if (st.state === "open") (Object.assign(run.boardSent, { hash: undefined, looked: 0 }), (run.capsSent.at = 0), (run.liveOffUntil = 0));
 			},

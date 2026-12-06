@@ -24,11 +24,20 @@ const MIN = 60_000;
 export interface AllySeen {
 	key: string; label: string; short: string; online: boolean; boardAgeMs: number; timed: boolean; open: boolean; mains?: { id: string; name: string }[]; paused?: { id: string; until?: number }[];
 	team?: string; device?: string; claim?: HoldClaim; echo?: { by: string; since: number }; cap?: { points: number; budget?: number; load1: number; cores: number };
+	/** Since when this device's relay stream for the ally's team has been open; null while it is down (nothing reaches this device, so no silence is judged); absent: not known, taken as up (B3). */
+	linkUp?: number | null;
 }
 export interface HoldClaim { by: string; since: number; until?: number; ts: number; attended: boolean; level: string }
 export type CapKind = "recovered" | "under" | "under-30m" | "stale" | "quota" | "resumed" | "silent" | "silent-2h" | "held" | "hold-ended" | "held-room";
 /** A device still silent this long after its first notice is escalated once, for the boss (`silent-2h`): the 2 hours are sb's, not a tower's or a standing main's own timer. */
 export const SILENT_ESCALATE_MS = 2 * 3600_000;
+/**
+ * B3 (boss 2026-12-06): a silence is judged only over the time this device watched. The watch is broken when the wall clock moved this much more than the monotonic one between two looks (the computer slept: macOS and Linux stop
+ * the monotonic clock then), or when two looks are `LOOK_GAP_MS` apart on both (the server stood still); an offline teammate counts once this device has watched `OFFLINE_WATCH_MS`, an old board once it has watched `SILENT_MS`.
+ */
+export const AWAY_MS = 3 * MIN, LOOK_GAP_MS = 10 * MIN, OFFLINE_WATCH_MS = 5 * MIN;
+/** The watch's own marks in `_sent.json`: the time of its last look and since when it has watched without a break, so a restart within `LOOK_GAP_MS` goes on watching. */
+const LOOK_AT = "look:at", WATCHED = "look:watched";
 /** The marks of a silence in `_sent.json`, kept while it lasts (not by the 30-minute throttle): when its first notice was told, and when its escalation was. */
 const FIRST = "first:", ESCALATED = "escalated:";
 /** A main still under capacity this long after its own `under` notice is escalated once per episode (`under-30m`), to its tower and the standing main; its marks are kept as a silence's are. */
@@ -70,6 +79,8 @@ export interface CapDeps {
 	grant?(session: string, text: string, kind: "grant" | "drop"): Promise<boolean>;
 	/** Every session the broker listed at this look's reading, of any Herdr slot: a queued launch's main is gone only when it is not among them; none: the live mains and trains. */
 	alive?(): ReadonlySet<string> | undefined;
+	/** A monotonic clock that stops while the computer sleeps (`performance.now`), against which the wall clock's jumps tell this device's own gaps (B3); none: the watch never breaks (a test's world). */
+	mono?(): number;
 }
 /** The mark in `_sent.json` of a box's hold its mains were told of, kept until they are told it ended (so a restart repeats neither). */
 const HOLD_MARK = "hold:", HOLD_MAIN = "holdmain:";
@@ -125,6 +136,16 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 	const queue = createQueueWatch(queueDir(d.dir)); // the red gate's launch queue (capqueue.ts): its grants and drops each look
 	/** Since when each box this device holds has had room (`held-room`), by `<team>:<device>`; when each teammate device was last among the allies, and when this watch started (R-F001). */
 	const roomSince = new Map<string, number>(), seenAt = new Map<string, number>(), started = d.now();
+	/** Since when this device has watched without a break (B3): kept from the file across a restart within `LOOK_GAP_MS`, else from now; with no monotonic clock, always. */
+	let watchedSince = !d.mono ? -Infinity : sent[LOOK_AT] !== undefined && started - sent[LOOK_AT] <= LOOK_GAP_MS ? Math.min(sent[WATCHED] ?? started, started) : started, lastLook: { wall: number; mono: number } | undefined;
+	/** What this device can say of a teammate (B3): `silent` it was watched long enough to be so, `unsure` it looks silent over a time this device did not watch (or its stream is down), `heard` otherwise. */
+	const judge = (a: AllySeen, now: number): { verdict: "silent" | "unsure" | "heard"; from: number } => {
+		const from = Math.max(watchedSince, a.linkUp ?? -Infinity), watched = now - from;
+		if (!a.open) return { verdict: "heard", from };
+		if (a.linkUp === null) return { verdict: (!a.online || (a.timed && a.boardAgeMs > SILENT_MS)) ? "unsure" : "heard", from };
+		if (!a.online) return { verdict: watched >= OFFLINE_WATCH_MS ? "silent" : "unsure", from };
+		return { verdict: a.timed && a.boardAgeMs > SILENT_MS ? (watched > SILENT_MS ? "silent" : "unsure") : "heard", from };
+	};
 	/** Told, or held by the throttle: true. False when nobody took it, so the next look tries again. */
 	const quotaSession = (mark: string) => mark.slice("quota:".length, mark.lastIndexOf("@"));
 	const markOf = (e: CapEvent) => `${e.kind}:${e.key}${e.tag !== undefined ? `@${e.tag}` : ""}`;
@@ -148,6 +169,13 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 		async tick(): Promise<DeviceCap | undefined> {
 			const now = d.now(), facts = ((f) => f && knownMoves(f, sent))(await d.mains().catch(() => undefined));
 			if (!facts) return undefined;
+			// B3: a wake (the wall clock past the monotonic one) or a long stand-still breaks the watch; no spawn, two clock reads.
+			if (d.mono) {
+				const mono = d.mono(), wall = now - (lastLook?.wall ?? now), still = mono - (lastLook?.mono ?? mono);
+				if (lastLook && (wall - still > AWAY_MS || wall > LOOK_GAP_MS)) (watchedSince = now, d.log("capacity-observer-away", { minutes: Math.round(wall / MIN) }));
+				lastLook = { wall: now, mono };
+				Object.assign(sent, { [LOOK_AT]: now, [WATCHED]: watchedSince });
+			}
 			woken.clear();
 			purgeCaps(d.dir, new Set(facts.map((m) => m.session)), now);
 			// The first end seen of each snooze, by its identity (review F001; docs/specs/2026-11-28-stale-snooze.md).
@@ -171,7 +199,8 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			// A main whose Herdr pane is working is not asked (boss 2026-11-26): its own copy of `under` is not sent, and `under-30m` tells its tower and the standing main to ask it nothing.
 			const bySession = new Map(facts.map(m => [m.session, m]));
 			const standing = (subject?: string) => dev.mains.find((r) => r.standing && r.session !== subject)?.session;
-			const allies = d.allies(), silent = allies.filter((a) => a.open && (!a.online || (a.timed && a.boardAgeMs > SILENT_MS))), silentKeys = new Set(silent.map((a) => a.key));
+			const allies = d.allies(), judged = new Map(allies.map((a) => [a.key, judge(a, now)])), silent = allies.filter((a) => judged.get(a.key)!.verdict === "silent"), silentKeys = new Set(silent.map((a) => a.key));
+			const unsureKeys = new Set(allies.filter((a) => judged.get(a.key)!.verdict === "unsure").map((a) => a.key)); // an episode it cannot judge now is kept as it stands
 			// Device hold (docs/specs/2026-11-26-device-hold.md): this box's judge and its file first, so a session's next look reads it; the holds this device has, for the ally notices' holding main.
 			const marks = Object.keys(sent).filter((k) => k.startsWith(HOLD_MARK)), prev = readHold(d.dir, now, true), ignored = readIgnored(d.dir, now), mine = d.holds?.() ?? { holds: [], ended: [] };
 			const was = marks[0] ? markHold(marks[0]) : undefined, verdict = holdOf(allies, { unattended: d.unattended(), now, ignored, ...(was ? { was } : {}) });
@@ -211,7 +240,8 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				const mark = markOf(e);
 				if (e.kind !== "stale") {
 					const unknown = e.kind === "quota" && !e.tag ? `quota-open:${e.key}` : undefined;
-					if (active.has(mark) || (unknown && sent[unknown] !== undefined) || (await send(e, now))) {
+					// One notice per silent device per episode (B3): a silence already told is not told again, a wake or a restart in it included.
+					if (active.has(mark) || (unknown && sent[unknown] !== undefined) || (e.kind === "silent" && sent[FIRST + e.key] !== undefined) || (await send(e, now))) {
 						next.add(mark);
 						if (unknown) sent[unknown] = now;
 					}
@@ -225,11 +255,11 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				if (!wake && ((last !== undefined && now - last < every) || (same && e.main === undefined))) continue;
 				if (await send({ ...e, ...(wake ? { tag: wake } : same ? { mainOnly: true as const } : {}) }, now)) (noted(r), wake && (sent[wake] = now));
 			}
-			// A silence is escalated once, 2 hours after its first notice was told, and routed as that notice; it ends when the device is no longer flagged.
+			// A silence is escalated once, 2 hours after its first notice was told (2 hours this device watched, B3), and routed as that notice; it ends when the device is heard again.
 			for (const a of silent) {
 				if (next.has(`silent:${a.key}`)) sent[FIRST + a.key] ??= now;
 				const first = sent[FIRST + a.key];
-				if (first !== undefined && sent[ESCALATED + a.key] === undefined && now - first >= SILENT_ESCALATE_MS && (await send(ally("silent-2h", a, first), now))) sent[ESCALATED + a.key] = now;
+				if (first !== undefined && sent[ESCALATED + a.key] === undefined && now - Math.max(first, judged.get(a.key)!.from) >= SILENT_ESCALATE_MS && (await send(ally("silent-2h", a, first), now))) sent[ESCALATED + a.key] = now;
 			}
 			// A main still under 30 minutes after its own notice is escalated once, to its tower and the standing main; the episode ends when the main is no longer under.
 			for (const r of under) {
@@ -274,7 +304,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			const spell = (k: string) => [FIRST, ESCALATED].find((p) => k.startsWith(p)), episode = (k: string) => [UFIRST, UESCALATED].find((p) => k.startsWith(p));
 			// A snooze's marks last while a main's file still holds it; a main's notice while the main is live, or a day.
 			const live = new Set(facts.map((m) => m.session)), snoozed = new Set(caps.flatMap((c) => (c.snoozes ?? []).map((s) => snoozeId(c.session, s)))), ofSnooze = (k: string) => [SNOOZE_END, WAKE].find((p) => k.startsWith(p)), notice = (k: string) => [NOTICE_MOVED, NOTICE_TODOS, NOTICE].find((p) => k.startsWith(p));
-			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (recoveryMark(k) || k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? silentKeys.has(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
+			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (recoveryMark(k) || k === LOOK_AT || k === WATCHED || k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? ((key) => silentKeys.has(key) || unsureKeys.has(key))(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
 			try { writeSent(d.dir, sent); } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 			return dev;
 		},

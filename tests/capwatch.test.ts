@@ -355,3 +355,62 @@ test("loadOf: the latest sample while it is under 5 minutes old, else the fallba
 	assert.deepEqual(loadOf({ at: now, sample: { cores: 8, level: "amber" } }, now, fallback, "darwin"), { load1: 1, cores: 8, pressure: "amber" });
 	assert.deepEqual(loadOf({ at: now, sample: { level: "green" } }, now, fallback), { load1: 1, cores: 2, pressure: "green" }, "no cores read: the fallback's numbers, the sample's level");
 });
+
+// B3 (boss 2026-12-06): the night of 12/05 this Mac, the observer, slept, and device-silent fired for four devices at 05:50 and device-silent-2h for the same four at 07:51, all false and all "needs the boss". A silence is
+// judged only over the time this device watched: since its last wake (the wall clock jumped past the monotonic clock between two looks, or the looks stopped for 10 minutes) and since its relay stream for that team
+// came up (`linkUp`; null while it is down). An offline device counts after 5 minutes of watching, an old board after 30, and a silence's escalation after 2 hours of watching it; one notice per device per episode.
+function watcher(o: { linkUp?: () => number | null } = {}) {
+	const { w } = world();
+	let mono = 0;
+	const sleep = (ms: number) => w.clock.advance(ms); // the wall clock moves, the monotonic one does not
+	const look = async (watch: ReturnType<typeof createCapWatch>, minutes: number) => { for (let i = 0; i < minutes; i++) (await watch.tick(), w.clock.advance(MIN), (mono += MIN)); };
+	const make = () => createCapWatch({
+		dir: w.dir, now: w.clock.now, mono: () => mono, log: (event) => void w.logs.push(event), budget: () => undefined, load: () => ({ load1: 0.2, cores: 8 }), unattended: () => false,
+		mains: async () => w.mains, allies: () => w.allies.map((a) => ({ ...a, ...(o.linkUp ? { linkUp: o.linkUp() } : {}) })), tell: async (e) => (w.told.push(e), true),
+	});
+	return { w, make, sleep, look };
+}
+const ally = (over: Partial<AllySeen> = {}): AllySeen => ({ key: "t:d1", label: "box 1", short: "d1", online: true, boardAgeMs: MIN, timed: true, open: true, ...over });
+
+test("B3: after this device slept, a teammate that only looks silent because nothing reached it is not told; one that stays silent while it watches is told once, and escalated 2 hours of watching later", async () => {
+	const { w, make, sleep, look } = watcher();
+	const watch = make();
+	w.allies = [ally()];
+	await look(watch, 10);
+	sleep(3 * 3600_000); // the Mac slept for 3 hours: at its wake every board is old and every device reads offline
+	w.allies = [ally({ online: false, boardAgeMs: 3 * 3600_000 }), ally({ key: "t:d2", label: "box 2", short: "d2", online: true, boardAgeMs: 3 * 3600_000 })];
+	await look(watch, 3);
+	assert.equal(w.told.length, 0, "nothing is judged at the wake");
+	assert.ok(w.logs.includes("capacity-observer-away"), "the gap is logged");
+	w.allies = [ally(), ally({ key: "t:d2", label: "box 2", short: "d2" })]; // both heard again within minutes
+	await look(watch, 60);
+	assert.equal(w.told.length, 0, "a false silence is never told");
+	// box 1 really goes offline, box 2's board really stops
+	w.allies = [ally({ online: false, boardAgeMs: 40 * MIN }), ally({ key: "t:d2", label: "box 2", short: "d2", boardAgeMs: 40 * MIN })];
+	await look(watch, 1);
+	assert.deepEqual(w.told.map((e) => [e.kind, e.key]), [["silent", "t:d1"], ["silent", "t:d2"]], "watched past the wake: told at once");
+	// the Mac sleeps again mid-silence: no second notice in the episode, and the escalation counts 2 hours of watching
+	await look(watch, 60);
+	sleep(3600_000);
+	await look(watch, 6);
+	assert.deepEqual(w.told.map((e) => e.kind), ["silent", "silent"], "one notice per device per episode, a wake included");
+	await look(watch, 110);
+	assert.deepEqual(w.told.map((e) => e.kind), ["silent", "silent"], "2 hours of wall clock since the first notice, but not 2 hours watched");
+	await look(watch, 10);
+	assert.deepEqual(w.told.map((e) => [e.kind, e.key]), [["silent", "t:d1"], ["silent", "t:d2"], ["silent-2h", "t:d1"], ["silent-2h", "t:d2"]]);
+});
+
+test("B3: a looks continuity outlives a restart within 10 minutes; a teammate is not judged while this device's relay stream is down, and an offline one only 5 minutes after it came up", async () => {
+	let up: number | null = null;
+	const { w, make, look } = watcher({ linkUp: () => up });
+	w.allies = [ally({ online: false, boardAgeMs: 40 * MIN })];
+	await look(make(), 20);
+	assert.equal(w.told.length, 0, "the stream is down: nothing reaches this device, so nothing is judged");
+	up = w.clock.now();
+	await look(make(), 5); // a restart too: the same watch continues from its file
+	assert.equal(w.told.length, 0, "up for under 5 minutes");
+	await look(make(), 1);
+	assert.deepEqual(w.told.map((e) => [e.kind, e.key]), [["silent", "t:d1"]]);
+	await look(make(), 30);
+	assert.equal(w.told.length, 1, "restarts in the episode tell nothing again");
+});

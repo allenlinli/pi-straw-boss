@@ -136,6 +136,9 @@ test("a chatter gets no idle nudge, no owed-reply reminder, no capacity file, an
 	const a = world.agent({ id: "a", pane: "wA:p1", tab: "wA:t1" }), b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1", deps: { now: () => Date.now() + off, idleLook: (fn) => (looks.push(fn), () => {}) } });
 	await Promise.all([a.start(), b.start()]);
 	await a.promote();
+	await todo(b, { action: "create", subject: "my own work" }); // its todo engages it (engaged.ts): only its role keeps the nudge away
+	assert.equal(b.tokens.sb_role, "member");
+	assert.ok(b.entries.some((e) => (e.data as { engaged?: number }).engaged), "engaged");
 	await b.fire("agent_start");
 	await b.fire("agent_settled");
 	off += 2 * IDLE_MS;

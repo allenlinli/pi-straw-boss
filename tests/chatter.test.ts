@@ -63,6 +63,15 @@ test("review F003: a flow expansion writes todos and promotes; a dry run, a refu
 	assert.equal(a.tokens.sb_role, "main");
 });
 
+test("review F004: creates in parallel in one turn promote once and say so once", async () => {
+	const a = world.agent({ id: "a", pane: "wA:p1", tab: "wA:t1" });
+	await a.start();
+	const told = await Promise.all([1, 2, 3].map((n) => todo(a, { action: "create", subject: `t${n}` }, false, { settle: false })));
+	await settle();
+	assert.equal(told.filter((x) => PROMOTED.test(x)).length, 1, told.join(" | "));
+	assert.equal(a.tokens.sb_role, "main");
+});
+
 test("a batch create, an import, and a move file imported into a chatter promote it the same way", async () => {
 	for (const [i, input] of ([{ action: "create", tasks: [{ subject: "one" }, { subject: "two" }] }, { action: "import", path: "todos.json" }, { action: "import", path: "move.json", append: true }] as Record<string, unknown>[]).entries()) {
 		const a = world.agent({ id: `c${i}`, pane: `wA:p${i + 1}`, tab: `wA:t${i + 1}` });

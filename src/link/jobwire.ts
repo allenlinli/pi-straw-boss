@@ -38,22 +38,22 @@ export type JobWire = { id: string } & (
 /** A job message the holder took: its team, its sender with its label and roster flag, the level this device gives it, when it was sent (the envelope's `ts`), and the message. */
 export interface JobIn { team: string; from: string; fromLabel: string; fromAttended: boolean; level: string; sentAt: number; message: JobWire }
 /**
- * The server's side (server/jobops.ts), called under the holder's lock. `policy` gives what the holder's checks of a `run` read of this device (its jobs, its evidence targets and requesters, its hold, the
- * sender's open requests); `take` answers a `run` that passed them (or one this device already holds); `cancel` and `list` answer the requester; `answered` gets a runner's answer. With it the holder
- * lists `job.v1`, and `serves:evidence` while `policy` says it serves evidence.
+ * The server's side (server/jobsink.ts), called under the holder's lock. `policy` and `ledger` give what the decision on a `run` (jobadmit.ts `admit`) reads of this device: what it declares and its hold,
+ * and what its ledger holds for that request; `take` records a `run` the decision let through; `cancel` and `list` answer the requester; `answered` gets a runner's answer. With it the holder lists
+ * `job.v1`, and `serves:evidence` while `policy` says it serves evidence.
  */
 export interface JobSink {
 	policy(): JobPolicy;
-	/** The answer this device last sent for `id` from `from`, when it holds that run: a redelivered `run` gets it again and is not run twice. */
-	known(from: string, id: string): JobWire | undefined;
+	/** The run this device holds under `id` (its sender and the answer last sent), and `from`'s open evidence requests and its requests in the last hour. */
+	ledger(from: string, id: string): { existing?: { from: string; last?: JobWire }; open: number; hour: number };
 	take(m: JobIn): JobWire;
 	cancel(m: JobIn): JobWire | undefined;
 	answered(m: JobIn): void;
 	/** A runner's answer that cannot be sent: the requester is gone from the team. */
 	dropped?(team: string, device: string, m: JobWire): void;
 }
-/** What the checks of a `run` read of the device that takes it. */
-export interface JobPolicy { jobs: string[]; evidence?: { targets: string[]; requesters: "team" | string[] }; heldBy?: string; open(from: string): { open: number; hour: number } }
+/** What the decision on a `run` reads of what the device that takes it declares: its jobs, its evidence targets and requesters, and the controller that holds it. */
+export interface JobPolicy { jobs: string[]; evidence?: { targets: string[]; requesters: "team" | string[] }; heldBy?: string }
 
 const HEX32 = /^[0-9a-f]{32}$/, SHA40 = /^[0-9a-f]{40}$/, HEX64 = /^[0-9a-f]{64}$/;
 /** A job or target name: the label charset of a config key. */

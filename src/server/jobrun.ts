@@ -15,7 +15,7 @@ import { postTask } from "../pool/post.ts";
 import { claimItem, finishItem, poolKey } from "../pool/store.ts";
 import { sendSignal } from "../procs/kill.ts";
 import { admitPoints } from "../workercap.ts";
-import type { KindHandler } from "./jobops.ts";
+import type { KindHandler } from "./jobsink.ts";
 import { type Git, runGit } from "./workeropen.ts";
 import { serverCli } from "./version.ts";
 

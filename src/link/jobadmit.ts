@@ -1,0 +1,42 @@
+import { type JobPolicy, type JobRun, type JobWire, JOB_LIMITS, refOk } from "./jobwire.ts";
+
+// Whether a device takes a `run` (docs/specs/2026-12-06-straw-link-later.md §1 "The box takes it", §2 "The provider takes it"): one pure decision over what the device declares (its policy), who asks
+// (the request as the roster and this device's trust see it), and what its ledger already holds. The holder (holdjob.ts) asks it under its lock and the sink records only what it lets through. A
+// requester's `why` is shown to whoever reads the request and grants nothing (the trust model): nothing here reads it.
+
+/** A `run` older than this at the device that takes it is stale: the relay held it while the device slept for a day. */
+export const JOB_STALE_MS = 24 * 3600_000;
+/** An evidence requester's open requests and its requests in the last hour, at most. */
+export const EVIDENCE_OPEN_MAX = 20, EVIDENCE_HOUR_MAX = 60;
+
+/** Who asks and what: a member of the team or not, this device's own attendance, the sender's, the level this device trusts it at, the request's age at arrival, its device id, and the request. */
+export interface JobRequest { member: boolean; selfAttended: boolean; senderAttended: boolean; level: string; ageMs: number; from: string; run: JobRun }
+/** What this device's ledger holds for the request: a run already recorded under its id (its sender and the answer last sent), and the sender's open evidence requests and its requests in the last hour. */
+export interface JobLedger { existing?: { from: string; last?: JobWire }; open: number; hour: number }
+/** Take it; answer again what was answered (a relay redelivery is never run twice); or refuse it, with the verdict word the log keeps and the reason the requester reads. */
+export type JobVerdict = { ok: true } | { again: JobWire } | { verdict: string; why: string };
+
+export function admit(policy: JobPolicy, q: JobRequest, ledger: JobLedger): JobVerdict {
+	const no = (verdict: string, why: string) => ({ verdict, why });
+	if (!q.member) return no("sender", "the sender is not a member of this team");
+	if (ledger.existing && ledger.existing.from === q.from && ledger.existing.last) return { again: ledger.existing.last };
+	if (q.run.kind === "job") {
+		if (q.selfAttended) return no("attended-device", "that device is attended: jobs run on unattended boxes only");
+		if (!q.senderAttended) return no("sender", "a job is sent by an attended teammate (a controller)");
+		if (q.level !== "dispatch") return no("level", "that box does not trust your device at dispatch, which a job needs");
+		if (q.ageMs > JOB_STALE_MS) return no("stale", "the request reached the box over 24 hours after it was sent");
+		if (policy.heldBy !== undefined && policy.heldBy !== q.from) return no("held", "that box is held by another controller: its capacity is that device's");
+		if (!policy.jobs.includes(q.run.name)) return no("unknown", policy.jobs.length ? `that box declares no job ${q.run.name}; it declares ${policy.jobs.join(", ")}` : "that box declares no jobs (config.json jobs)");
+		if (!refOk(q.run.ref)) return no("ref", "ref is a branch name or a 40-hex sha");
+		return { ok: true };
+	}
+	const ev = policy.evidence;
+	if (!ev) return no("unserved", "that device serves no evidence (config.json evidence.targets)");
+	if (ev.requesters !== "team" && !ev.requesters.includes(q.from)) return no("requester", "that device takes evidence requests from the devices its config lists, and yours is not one");
+	if (q.ageMs > JOB_STALE_MS) return no("stale", "the request reached the device over 24 hours after it was sent");
+	if (!ev.targets.includes(q.run.name)) return no("unknown", `no evidence target ${q.run.name} is declared there; it declares ${ev.targets.join(", ") || "none"}`);
+	if (!q.run.query || Buffer.byteLength(q.run.query) > JOB_LIMITS.query) return no("size", `a query is at most ${JOB_LIMITS.query} bytes`);
+	if (ledger.open >= EVIDENCE_OPEN_MAX) return no("rate", `your device has ${ledger.open} open requests there, ${EVIDENCE_OPEN_MAX} at most`);
+	if (ledger.hour >= EVIDENCE_HOUR_MAX) return no("rate", `your device sent ${ledger.hour} requests there in the last hour, ${EVIDENCE_HOUR_MAX} at most`);
+	return { ok: true };
+}

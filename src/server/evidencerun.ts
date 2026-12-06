@@ -11,7 +11,7 @@ import { sendSignal } from "../procs/kill.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { blankUser } from "./carmirror.ts";
 import type { createApproval } from "./evidenceapprove.ts";
-import type { EvidenceHandler } from "./jobops.ts";
+import type { EvidenceHandler } from "./jobsink.ts";
 
 // The device that serves evidence runs an approved query (docs/specs/2026-12-06-straw-link-later.md §2 "Who runs it"): its target's program with no shell and no TTY, stdin the query (or nothing, with the
 // query in `query.sql` for `{file}`), in `jobs/run/<id>/`. Stdout goes to `result.txt` up to the target's `maxBytes`, then a marker; the first 4 KiB of stderr is kept. Two run at once and the rest wait;

@@ -288,6 +288,32 @@ test("job exec is an owner in the server's registry once its start time is known
 	assert.deepEqual(owners.byes, [jobOwner(rec)]);
 });
 
+test("the runner's look ends a job claim whose run record is gone or ended, the fallback the pool watch no longer gives; a running job's claim stays (review RV3-F002)", async () => {
+	const r = rig(), live = queue(r);
+	await r.runner.tick();
+	const claimOf = (id8: string) => {
+		const it = postItem(stateDir, { project, task: { subject: "job v3-unit", points: 1 }, by: `script:job-${id8}`, now: Date.now() });
+		claimItem(stateDir, poolKey(project).key, it.id, { by: `script:job-${id8}`, now: Date.now(), pid: 4999, lease: Date.now() + 60_000 });
+		return it.id;
+	};
+	const gone = claimOf("deadbeef"), ended = `cafe${(++n).toString(16).padStart(28, "0")}`;
+	writeRun(stateDir, { v: 1, id: ended, kind: "job", team: "t", from: FROM, fromLabel: "a", request: { kind: "job", name: "v3-unit", ref: "x", why: "", tier: "low", by: "" }, sentAt: 0, at: 0, state: "refused" });
+	const refused = claimOf(ended.slice(0, 8));
+	await r.runner.tick();
+	assert.deepEqual([findItem(stateDir, gone)!.item.state, findItem(stateDir, refused)!.item.state, findItem(stateDir, gone)!.item.claim?.by], ["done", "done", undefined]);
+	assert.equal(findItem(stateDir, readRun(stateDir, live.id)!.claim!.item)!.item.state, "claimed", "the running job's own claim is left");
+});
+
+test("a job adopted by its owner marker becomes an owner in the registry then (review RV3-F002 follow-up)", async () => {
+	const r = rig(), rec = queue(r);
+	await r.runner.tick();
+	const { pid: _p, started: _s, ...lost } = readRun(stateDir, rec.id)!;
+	writeRun(stateDir, { ...lost, starting: lost.startedAt });
+	const owners = { hellos: [] as unknown[], byes: [] as string[] };
+	await rig({ live: new Map([[4001, "start-4001"]]), owned: new Map([[jobOwner(rec), 4001]]), owners }).runner.tick();
+	assert.deepEqual(owners.hellos, [{ pid: 4001, started: "start-4001", id: jobOwner(rec), cwd: join(root, "wt", rec.id.slice(0, 8)) }]);
+});
+
 test("summaryOf takes the last line the regex matches, else the last line; jobEnv keeps SB_TIER", () => {
 	assert.equal(summaryOf("Passed! 1\nx\nFailed! 2\ny\n", "^(Passed|Failed)!"), "Failed! 2");
 	assert.equal(summaryOf("a\n\nb\n\n"), "b");

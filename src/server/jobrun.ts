@@ -13,7 +13,7 @@ import { createProcs, type Look, type Procs } from "../jobs/proc.ts";
 import { readRun, readRuns, type RunRecord, type RunState, runWork, transition } from "../jobs/ledger.ts";
 import type { JobWire } from "../link/jobwire.ts";
 import { mapProject } from "../pool/away.ts";
-import { endClaim } from "../jobs/claim.ts";
+import { endClaim, endStrayClaims } from "../jobs/claim.ts";
 import { newUid, postItem, scriptClaim } from "../pool/store.ts";
 import { admitPoints } from "../workercap.ts";
 import type { KindHandler } from "./jobsink.ts";
@@ -116,7 +116,10 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		if (look.state === "unknown") return; // the table could not be read: the next look decides
 		if (look.state === "gone") return finish(rec, undefined);
 		const up = (change: Partial<RunRecord>) => (rec = move(rec, ["running"], change) ?? rec);
-		if (rec.pid !== look.ref.pid || rec.started !== look.ref.started) up({ pid: look.ref.pid, started: look.ref.started, starting: undefined }); // found by its owner marker
+		if (rec.pid !== look.ref.pid || rec.started !== look.ref.started) { // found by its owner marker, or its start time read only now: it becomes an owner in the registry then
+			up({ pid: look.ref.pid, started: look.ref.started, starting: undefined });
+			if (rec.worktree) d.owner?.hello({ pid: look.ref.pid, started: look.ref.started, id: jobOwner(rec), cwd: rec.worktree });
+		}
 		if (!rec.stopped && now() > limitAt(rec)) up({ stopped: "timeout" });
 		const no = rec.stopped ? undefined : d.allowed(rec);
 		if (no) up({ stopped: "revoked" }), d.log("job-revoked", { id: rec.id.slice(0, 8), why: no.slice(0, 120) });
@@ -186,6 +189,8 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 	async function pass(): Promise<void> {
 		const running = jobs().filter((r) => r.state === "running"), looks = await procs.look(running.map((r) => ({ ...(r.pid !== undefined ? { pid: r.pid } : {}), ...(r.started ? { started: r.started } : {}), owner: jobOwner(r) })));
 		for (const [i, rec] of running.entries()) await check(rec, looks[i]!).catch((error: Error) => d.log("job-check-failed", { id: rec.id.slice(0, 8), error: error.message.slice(0, 160) }));
+		const strays = endStrayClaims(d.stateDir, jobs(), now(), (error) => d.log("job-claim-failed", { error: error.slice(0, 120) }));
+		if (strays) d.log("job-claims-ended", { count: strays });
 		await admitQueued();
 	}
 	/** A queued job is refused; a running one is marked, and the next look (at once) reaps it after checking its identity. */

@@ -184,4 +184,6 @@ test("an ask pi-intercom reports no longer open clears the owed reply; another r
 	assert.deepEqual(remaining([ask, other, assistant(), call("r6", { action: "reply" }), answer("r6", closed)]), ["m1", "m9"], "two asks open and none named: nothing is guessed");
 	assert.deepEqual(remaining([ask, assistant(), call("r7", { action: "reply", replyTo: "m1" }), answer("r7", { delivered: false, code: "E_TIMEOUT", reason: "timed out", error: true })]), ["m1"], "another refusal answers nothing");
 	assert.deepEqual(remaining([ask, assistant(), call("r8", { action: "send", to: "integ v3", replyTo: "m1" }), answer("r8", { delivered: false, reason: "Session not found" })]), ["m1"], "a send's lost session is not intercom's dismissal");
+	// Review R-F001: the broker answers E_REPLY_TARGET also for a reply aimed at the wrong one of an asker's open asks ("the pending ask"); pi-intercom keeps that ask, and so does the owed list.
+	assert.deepEqual(remaining([ask, assistant(), call("r9", { action: "reply", replyTo: "m1" }), answer("r9", { ...closed, reason: "Reply target does not match the pending ask" })]), ["m1"], "a reply to the wrong ask: the ask is still open");
 });

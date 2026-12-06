@@ -61,10 +61,12 @@ export function applyReceipt(e: Json, open: Map<string, Owed & { seq: number }>,
 }
 
 /**
- * pi-intercom dismisses an ask it can no longer answer (B4, boss 2026-12-06): a reply the broker refuses as matching no open ask (`E_REPLY_TARGET`: the asker cancelled, disconnected, or the broker restarted), and a
- * `reply` whose asker left (`Session not found`). The owed reply goes with it, so the reminder agrees with intercom's own state; any other refusal leaves it owed.
+ * pi-intercom dismisses an ask it can no longer answer (B4, boss 2026-12-06): a reply the broker refuses as matching no open ask (`E_REPLY_TARGET` with `CLOSED`: the asker cancelled, disconnected, or the broker restarted),
+ * and a `reply` whose asker left (`Session not found`). The owed reply goes with it, so the reminder agrees with intercom's own state. The broker's same code for a reply aimed at the wrong one of an asker's open asks ("the pending
+ * ask") leaves the ask open, there as here (pi-intercom's `isClosedAskReply`; review R-F001), as does any other refusal.
  */
-const closedAsk = (d: Json, call: Send) => d.delivered === false && (d.code === "E_REPLY_TARGET" || (call.reply === true && d.reason === "Session not found"));
+const CLOSED = "Reply target does not match a pending ask";
+const closedAsk = (d: Json, call: Send) => d.delivered === false && ((d.code === "E_REPLY_TARGET" && d.reason === CLOSED) || (call.reply === true && d.reason === "Session not found"));
 /** The ask the refused call answered: its replyTo, else the one native ask of the asker it addressed, else the one native ask open; never a guess between two. */
 function dismiss(open: Map<string, Owed & { seq: number }>, call: Send): void {
 	if (call.replyTo) return void open.delete(call.replyTo);

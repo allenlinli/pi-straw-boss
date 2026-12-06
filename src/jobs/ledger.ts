@@ -57,6 +57,17 @@ const readJson = <T>(file: string): T | undefined => { try { return JSON.parse(r
 const ids = (dir: string) => { try { return readdirSync(dir).filter((n) => /^[0-9a-f]{32}\.json$/.test(n)).map((n) => n.slice(0, 32)); } catch { return []; } };
 
 export const writeRun = (stateDir: string, r: RunRecord) => put(runFile(stateDir, r.id), r);
+/**
+ * The one way a runner changes a record it already wrote: `change` is applied only while the record is in one of the states `from`, read fresh from the file. Undefined when it moved on (a cancel, a
+ * refusal or an end got there first), so the caller does nothing further: a stale copy is never written back over a newer state.
+ */
+export function transition(stateDir: string, id: string, from: readonly RunState[], change: Partial<RunRecord>): RunRecord | undefined {
+	const now = readRun(stateDir, id);
+	if (!now || !from.includes(now.state)) return undefined;
+	const next = { ...now, ...change };
+	writeRun(stateDir, next);
+	return next;
+}
 export function readRun(stateDir: string, id: string): RunRecord | undefined {
 	const r = jobIdOk(id) ? readJson<RunRecord>(runFile(stateDir, id)) : undefined;
 	return r?.v === 1 && r.id === id && (RUN_STATES as readonly string[]).includes(r.state) ? r : undefined;

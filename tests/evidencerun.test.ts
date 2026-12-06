@@ -8,7 +8,8 @@ import { readEvidence } from "../src/jobs/config.ts";
 import { jobsDir, readRun, readRuns, type RunRecord, runWork, writeRun } from "../src/jobs/ledger.ts";
 import type { JobWire } from "../src/link/jobwire.ts";
 import { createApproval } from "../src/server/evidenceapprove.ts";
-import { createEvidence, fitGzip } from "../src/server/evidencerun.ts";
+import { createProcs } from "../src/jobs/proc.ts";
+import { createEvidence, evidenceOwner, fitGzip } from "../src/server/evidencerun.ts";
 import { until } from "./link/fakes.ts";
 
 // The device that serves evidence runs an approved query (docs/specs/2026-12-06-straw-link-later.md §2 "Who runs it"): the target's program with the query on stdin or in `{file}`, stdout cut at
@@ -120,9 +121,13 @@ test("a stop is SIGTERM to the query's group and SIGKILL after the grace: a prog
 });
 
 test("a query a stopped server left running is found by its pid and start time and reaped by the next server, which ends the run (review RV-F006)", async () => {
-	const before = rig(), rec = ask(before, "stubborn");
-	await until(() => readRun(stateDir, rec.id)?.started !== undefined, 5000, "the query's start time");
-	const pid = readRun(stateDir, rec.id)!.pid!;
+	// The last server's query, as it left it: running, with its pid and start time; that server is gone, so nothing here holds the child's pipes.
+	const rec: RunRecord = { v: 1, id: (++n).toString(16).padStart(32, "e"), kind: "evidence", team: "t", from: "gr2q7gf5lh6pzfdnurnkvputhe", fromLabel: "box-2", request: { kind: "evidence", name: "stubborn", query: "q", why: "", tier: "normal", by: "w" }, sentAt: Date.now(), at: Date.now(), state: "running", startedAt: Date.now(), approval: { by: "auto", at: Date.now(), via: "auto" } };
+	const marks: { pid?: number; started?: string } = {}, procs = createProcs();
+	const child = procs.start({ file: process.execPath, args: [join(root, "stubborn.mjs")], cwd: root, env: { PATH: process.env.PATH }, pipes: false, owner: evidenceOwner(rec) }, { mark: () => {}, pid: (p) => void (marks.pid = p), started: (t) => void (marks.started = t) });
+	await until(() => marks.started !== undefined, 5000, "the stray's start time");
+	writeRun(stateDir, { ...rec, pid: marks.pid!, started: marks.started! });
+	const pid = child.pid!;
 	await rig({ killAfterMs: 200 }).tick();
 	await until(() => !alive(pid), 5000, "the stray reaped");
 	assert.ok(sent.some((x) => x.m.id === rec.id && x.m.op === "result" && x.m.line === "the provider's sb server restarted while the query ran"));

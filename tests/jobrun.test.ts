@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, beforeEach, test } from "node:test";
-import { readRun, type RunRecord, runWork, writeRun } from "../src/jobs/ledger.ts";
+import { readRun, type RunRecord, runWork, transition, writeRun } from "../src/jobs/ledger.ts";
 import type { JobWire } from "../src/link/jobwire.ts";
 import { capDir, type DeviceCap } from "../src/capacity.ts";
 import { createReservations } from "../src/capres.ts";
@@ -56,18 +56,19 @@ function fakeProcs(live: Map<number, string>, owned: Map<string, number>, starts
 		stopChild: () => {},
 	};
 }
-function rig(o: { fetchFails?: boolean; live?: Map<number, string>; owned?: Map<string, number> } = {}) {
+function rig(o: { fetchFails?: boolean; live?: Map<number, string>; owned?: Map<string, number>; fetchGate?: Promise<void> } = {}) {
 	let t = Date.now();
 	const sent: JobWire[] = [], git: string[][] = [], starts: string[][] = [], vars: NodeJS.ProcessEnv[] = [], atStart: (RunRecord | undefined)[] = [], stops: { pid: number; started: string }[] = [];
 	const live = o.live ?? new Map<number, string>(), owned = o.owned ?? new Map<string, number>();
 	const runner = createJobRunner({
 		stateDir, now: () => t, log: () => {}, send: (_rec, m) => void sent.push(m), project: () => project, allowed: () => undefined, cli: "cli.mjs", env: { PATH: "/bin", PI_SUBAGENT_ID: "x", HERDR_PANE_ID: "p", KEEP: "1" },
-		git: async (args) => { git.push(args); if (o.fetchFails && args[0] === "fetch") throw new Error("git fetch failed: couldn't find remote ref"); return args[0] === "rev-parse" ? SHA : ""; },
+		git: async (args) => { git.push(args); if (args[0] === "fetch" && o.fetchGate) await o.fetchGate; if (o.fetchFails && args[0] === "fetch") throw new Error("git fetch failed: couldn't find remote ref"); return args[0] === "rev-parse" ? SHA : ""; },
 		procs: fakeProcs(live, owned, starts, vars, atStart, stops), worktreeOf: (_repo, id) => join(root, "wt", id.slice(0, 8)),
 	});
 	return { runner, sent, git, starts, stops, live, owned, envs: vars, atStart, advance: (ms: number) => void (t += ms) };
 }
 let n = 0;
+const settle = () => new Promise((done) => setImmediate(done));
 function queue(r: ReturnType<typeof rig>, tier: RunRecord["request"]["tier"] = "normal"): RunRecord {
 	const id = (++n).toString(16).padStart(32, "0"), rec: RunRecord = { v: 1, id, kind: "job", team: "t", from: FROM, fromLabel: "alice-mac", request: { kind: "job", name: "v3-unit", ref: "feat/x", why: "gate", tier, by: "work-on" }, sentAt: Date.now(), at: Date.now() + n, state: "queued" };
 	writeRun(stateDir, rec);
@@ -206,6 +207,29 @@ test("a running job's points count once: the admission's reservation is held und
 	assert.deepEqual(booked.map((b) => [b.worker, b.launched, b.points]), [[`pool:${claim.uid}`, true, 2]]);
 	const row = { at: Date.now() + 1000, points: 2, pool: { claims: [{ uid: claim.uid, by: claim.by, points: 2 }] } } as DeviceCap;
 	assert.ok("id" in admitPoints({ room: () => row, store: createReservations(dir, Date.now) }, 4, 2, { session: "s", worker: "w" }), "the job's 2 points once, so 2 more fit a budget of 4");
+});
+
+test("a record changes only from the states its writer expects: one that moved on is not written back over (review RV2-F003)", async () => {
+	const r = rig(), rec = queue(r);
+	assert.ok(transition(stateDir, rec.id, ["queued"], { state: "refused", endedAt: 1 }));
+	assert.equal(transition(stateDir, rec.id, ["queued"], { state: "running" }), undefined);
+	assert.equal(readRun(stateDir, rec.id)!.state, "refused");
+});
+
+test("a cancel during the fetch wins: the job is refused once, nothing starts, the worktree goes and the reservation is dropped (review RV2-F003)", async () => {
+	let open: () => void = () => {};
+	const gate = new Promise<void>((done) => (open = done)), r = rig({ fetchGate: gate }), rec = queue(r);
+	const pass = r.runner.tick();
+	await settle();
+	assert.equal(readRun(stateDir, rec.id)!.state, "queued", "fetching");
+	r.runner.stop(readRun(stateDir, rec.id)!, "cancelled");
+	open();
+	await pass;
+	await r.runner.tick();
+	assert.deepEqual(r.sent, [{ op: "refused", id: rec.id, why: "cancelled by its sender" }]);
+	assert.deepEqual([r.starts.length, readRun(stateDir, rec.id)!.state, r.git.at(-1)!.slice(0, 3)], [0, "refused", ["worktree", "remove", "--force"]]);
+	const dir = capDir(join(stateDir, "board"));
+	assert.deepEqual((() => { try { return readdirSync(join(dir, "_reserved")); } catch { return []; } })(), [], "the admission's reservation is dropped");
 });
 
 test("summaryOf takes the last line the regex matches, else the last line; jobEnv keeps SB_TIER", () => {

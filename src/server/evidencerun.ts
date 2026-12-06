@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { resolveExe } from "../exe.mjs";
 import { type EvidenceTarget, readEvidence } from "../jobs/config.ts";
-import { jobsDir, readRun, readRuns, type RunRecord, runWork, writeRun } from "../jobs/ledger.ts";
+import { jobsDir, readRun, readRuns, type RunRecord, type RunState, runWork, transition } from "../jobs/ledger.ts";
 import { createProcs, type Procs } from "../jobs/proc.ts";
 import { JOB_LIMITS, type JobWire, type Outcome } from "../link/jobwire.ts";
 import { blankUser } from "./carmirror.ts";
@@ -43,16 +43,17 @@ export function fitGzip(text: Buffer, limit: number = JOB_LIMITS.file): { gz: Bu
 export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Promise<void> } {
 	const procs = new Map<string, { child: ChildProcess; timer: ReturnType<typeof setTimeout>; stopped?: "cancelled" | "revoked" | "timeout" }>(), life = d.procs ?? createProcs();
 	const halt = (child: ChildProcess) => life.stopChild(child, d.killAfterMs);
-	const save = (rec: RunRecord, change: Partial<RunRecord>) => { const now = readRun(d.stateDir, rec.id) ?? rec, next = { ...now, ...change }; writeRun(d.stateDir, next); return next; };
+	const move = (rec: Pick<RunRecord, "id">, from: readonly RunState[], change: Partial<RunRecord>) => transition(d.stateDir, rec.id, from, change);
 	const audit = (rec: RunRecord, outcome: string, bytes: number) => {
 		const line = { id: rec.id, device: rec.from, session: rec.request.by, target: rec.request.name, query: createHash("sha256").update(rec.request.query ?? "").digest("hex"), approval: rec.approval ? { via: rec.approval.via, by: rec.approval.by } : null, outcome, bytes, at: rec.at, ended: d.now() };
 		try { mkdirSync(jobsDir(d.stateDir), { recursive: true, mode: 0o700 }); appendFileSync(join(jobsDir(d.stateDir), "evidence.log"), `${JSON.stringify(line)}\n`, { mode: 0o600 }); } catch (error) { d.log("evidence-audit-failed", { error: (error as Error).message.slice(0, 120) }); }
 	};
-	const refuse = (rec: RunRecord, why: string) => { save(rec, { state: "refused", endedAt: d.now() }); d.send(rec, { op: "refused", id: rec.id, why }); audit(rec, "refused", 0); };
+	const refuse = (rec: RunRecord, why: string) => { if (!move(rec, ["queued", "approval"], { state: "refused", endedAt: d.now() })) return; d.send(rec, { op: "refused", id: rec.id, why }); audit(rec, "refused", 0); };
 	const end = (rec: RunRecord, outcome: Outcome, line: string, exit?: number, file?: { body: Buffer; total: number }) => {
 		let wire: JobWire = { op: "result", id: rec.id, outcome, ...(exit !== undefined ? { exit } : {}), ms: Math.max(0, d.now() - (rec.startedAt ?? rec.at)), line };
 		if (file) { const fit = fitGzip(file.body); wire = { ...wire, file: { name: rec.request.name, bytes: fit.kept, sha256: createHash("sha256").update(fit.gz).digest("hex"), gz: fit.gz, truncated: fit.kept < file.body.length } }; }
-		const done = save(rec, { state: "done", endedAt: d.now() });
+		const done = move(rec, ["running", "queued"], { state: "done", endedAt: d.now() });
+		if (!done) return; // ended another way first
 		const no = d.allowed(done);
 		if (no) d.log("evidence-result-dropped", { id: rec.id.slice(0, 8), why: no.slice(0, 120) });
 		else d.send(done, wire);
@@ -64,10 +65,11 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		if (target.stdin === "file") writeFileSync(qfile, query, { mode: 0o600 });
 		const args = target.argv.map((a) => a.split("{file}").join(qfile));
 		let file: string;
-		try { file = resolveExe(args[0]!, { env: d.env ?? process.env }); } catch (error) { save(rec, { startedAt: d.now() }); return end(rec, "error", `the target's program cannot be found: ${(error as Error).message.slice(0, 120)}`); }
-		const started = save(rec, { state: "running", startedAt: d.now() });
+		try { file = resolveExe(args[0]!, { env: d.env ?? process.env }); } catch (error) { move(rec, ["queued"], { startedAt: d.now() }); return end(rec, "error", `the target's program cannot be found: ${(error as Error).message.slice(0, 120)}`); }
+		const started = move(rec, ["queued"], { state: "running", startedAt: d.now() });
+		if (!started) return; // refused or cancelled meanwhile: nothing starts
 		const child = life.start({ file, args: args.slice(1), cwd: dir, env: d.env ?? process.env, pipes: true, owner: evidenceOwner(rec) }, {
-			mark: () => void save(rec, { starting: d.now() }), pid: (pid) => void save(rec, { pid, starting: undefined }), started: (t) => void save(rec, { started: t }),
+			mark: () => void move(rec, ["running"], { starting: d.now() }), pid: (pid) => void move(rec, ["running"], { pid, starting: undefined }), started: (t) => void move(rec, ["running"], { started: t }),
 		});
 		const out: Buffer[] = [];
 		let size = 0, cut = false, err = "";
@@ -124,7 +126,7 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		requesters: () => readEvidence(d.stateDir).requesters,
 		admit(rec) {
 			const target = targets().get(rec.request.name);
-			if (!target) return (save(rec, { state: "refused", endedAt: d.now() }), { op: "refused", id: rec.id, why: "target no longer declared" });
+			if (!target) return (move(rec, ["queued"], { state: "refused", endedAt: d.now() }), { op: "refused", id: rec.id, why: "target no longer declared" });
 			const answer = d.approval.admit(rec, target);
 			soon();
 			return answer;

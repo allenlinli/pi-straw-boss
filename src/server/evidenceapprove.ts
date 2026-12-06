@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readRun, readRuns, type RunRecord, runWork, writeRun } from "../jobs/ledger.ts";
+import { readRuns, type RunRecord, type RunState, runWork, transition } from "../jobs/ledger.ts";
 import type { EvidenceTarget } from "../jobs/config.ts";
 import type { JobWire } from "../link/jobwire.ts";
 import { restrictLabel } from "../link/text.ts";
@@ -36,17 +36,18 @@ export function standingLine(rec: RunRecord): string {
 }
 
 export function createApproval(d: ApproveDeps) {
-	const save = (rec: RunRecord, change: Partial<RunRecord>) => { const now = readRun(d.stateDir, rec.id) ?? rec, next = { ...now, ...change }; writeRun(d.stateDir, next); return next; };
-	const refuse = (rec: RunRecord, why: string) => { save(rec, { state: "refused", endedAt: d.now() }); d.send(rec, { op: "refused", id: rec.id, why }); };
+	const move = (rec: Pick<RunRecord, "id">, from: readonly RunState[], change: Partial<RunRecord>) => transition(d.stateDir, rec.id, from, change);
+	const refuse = (rec: RunRecord, why: string) => { if (move(rec, ["approval"], { state: "refused", endedAt: d.now() })) d.send(rec, { op: "refused", id: rec.id, why }); };
 	const queryFile = (rec: RunRecord) => { const dir = runWork(d.stateDir, rec.id); mkdirSync(dir, { recursive: true, mode: 0o700 }); const f = join(dir, "query.sql"); writeFileSync(f, rec.request.query ?? "", { mode: 0o600 }); return f; };
 	const toCard = (rec: RunRecord) => {
 		const c = d.cards.raise(rec, tilde(queryFile(rec)));
-		if (c) save(rec, { card: c });
+		if (c) move(rec, ["approval"], { card: c });
 		else d.log("evidence-card-failed", { id: rec.id.slice(0, 8) });
 		return c;
 	};
 	const approved = (rec: RunRecord, by: string, via: "auto" | "standing" | "boss") => {
-		const next = save(rec, { state: "queued", wait: "slot", approval: { by, at: d.now(), via } });
+		const next = move(rec, ["approval"], { state: "queued", wait: "slot", approval: { by, at: d.now(), via } });
+		if (!next) return;
 		if (rec.card && via !== "boss") d.cards.close(rec.card, `approved by ${by}`);
 		d.send(next, { op: "queued", id: rec.id, position: 1, wait: "slot" });
 		d.log("evidence-approved", { id: rec.id.slice(0, 8), via });
@@ -60,14 +61,14 @@ export function createApproval(d: ApproveDeps) {
 	async function ask(rec: RunRecord): Promise<void> {
 		let told = false;
 		for (const to of await d.standing().catch(() => [])) told = (await d.tell(to, standingLine(rec)).catch(() => false)) || told;
-		if (told) save(rec, { toldAt: d.now() });
+		if (told) move(rec, ["approval"], { toldAt: d.now() });
 		else toCard(rec);
 	}
 	return {
 		/** A request that passed the holder's checks, as its target says it is approved. */
 		admit(rec: RunRecord, target: EvidenceTarget): JobWire {
-			if (target.approve === "auto") return (save(rec, { state: "queued", wait: "slot", approval: { by: "auto", at: d.now(), via: "auto" } }), { op: "queued", id: rec.id, position: 1, wait: "slot" });
-			save(rec, { state: "approval", wait: "approval" });
+			if (target.approve === "auto") return (move(rec, ["queued"], { state: "queued", wait: "slot", approval: { by: "auto", at: d.now(), via: "auto" } }), { op: "queued", id: rec.id, position: 1, wait: "slot" });
+			move(rec, ["queued"], { state: "approval", wait: "approval" });
 			if (target.approve === "boss") toCard(rec);
 			else void ask(rec).catch((error: Error) => d.log("evidence-ask-failed", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) }));
 			return { op: "queued", id: rec.id, position: 1, wait: "approval" };

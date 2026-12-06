@@ -8,7 +8,7 @@ import { capDir, readBudget, readDevice } from "../capacity.ts";
 import { createReservations } from "../capres.ts";
 import { readJobs } from "../jobs/config.ts";
 import { createProcs, type Look, type Procs } from "../jobs/proc.ts";
-import { readRun, readRuns, type RunRecord, runWork, writeRun } from "../jobs/ledger.ts";
+import { readRun, readRuns, type RunRecord, type RunState, runWork, transition } from "../jobs/ledger.ts";
 import type { JobWire } from "../link/jobwire.ts";
 import { mapProject } from "../pool/away.ts";
 import { claimItem, finishItem, newUid, poolKey, postItem } from "../pool/store.ts";
@@ -62,8 +62,9 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 	let chain: Promise<void> = Promise.resolve(), next: Promise<void> | undefined;
 	const jobs = () => readRuns(d.stateDir).filter((r) => r.kind === "job");
 	const queue = () => jobs().filter((r) => r.state === "queued").sort((a, b) => RANK[b.request.tier] - RANK[a.request.tier] || a.at - b.at);
-	const save = (rec: RunRecord, change: Partial<RunRecord>) => { const now = readRun(d.stateDir, rec.id) ?? rec, next = { ...now, ...change }; writeRun(d.stateDir, next); return next; };
-	const refuse = (rec: RunRecord, why: string) => { save(rec, { state: "refused", endedAt: now() }); d.send(rec, { op: "refused", id: rec.id, why }); d.log("job-refused", { id: rec.id.slice(0, 8), name: rec.request.name, why: why.slice(0, 120) }); };
+	const move = (rec: Pick<RunRecord, "id">, from: readonly RunState[], change: Partial<RunRecord>) => transition(d.stateDir, rec.id, from, change);
+	/** A queued job refused; nothing is said when it had moved on already. */
+	const refuse = (rec: RunRecord, why: string) => { if (!move(rec, ["queued"], { state: "refused", endedAt: now() })) return; d.send(rec, { op: "refused", id: rec.id, why }); d.log("job-refused", { id: rec.id.slice(0, 8), name: rec.request.name, why: why.slice(0, 120) }); };
 	const device = () => ((dir) => ({ room: () => readDevice(dir, Date.now()), store: createReservations(dir, Date.now) }))(capDir(join(d.stateDir, "board")));
 	const readExit = (rec: RunRecord): Exit | undefined => { try { return JSON.parse(readFileSync(join(runWork(d.stateDir, rec.id), "exit.json"), "utf8")) as Exit; } catch { return undefined; } };
 
@@ -82,7 +83,8 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		const line = rec.stopped === "cancelled" || rec.stopped === "revoked" ? `${rec.stopped}${summaryOf(text, rec.job?.summary) ? ` · ${summaryOf(text, rec.job?.summary)}` : ""}` : !exit && !rec.stopped ? "the runner ended without an exit code" : summaryOf(text, rec.job?.summary);
 		const gz = gzipSync(t.text), ms = Math.max(0, (exit?.at ?? now()) - (rec.startedAt ?? rec.at));
 		const m: JobWire = { op: "result", id: rec.id, outcome, ...(exit?.code !== null && exit?.code !== undefined ? { exit: exit.code } : {}), ms, ...(rec.sha ? { sha: rec.sha } : {}), line, ...(t.size ? { file: { name: "out", bytes: t.text.length, sha256: createHash("sha256").update(gz).digest("hex"), gz, truncated: t.size > TAIL } } : {}) };
-		const done = save(rec, { state: "done", endedAt: now() });
+		const done = move(rec, ["running"], { state: "done", endedAt: now() });
+		if (!done) return; // another look ended it
 		halted.delete(rec.id);
 		d.send(done, m);
 		d.log("job-ended", { id: rec.id.slice(0, 8), name: rec.request.name, outcome, ms });
@@ -102,10 +104,11 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		if (exit) return finish(rec, exit);
 		if (look.state === "unknown") return; // the table could not be read: the next look decides
 		if (look.state === "gone") return finish(rec, undefined);
-		if (rec.pid !== look.ref.pid || rec.started !== look.ref.started) rec = save(rec, { pid: look.ref.pid, started: look.ref.started, starting: undefined }); // found by its owner marker
-		if (!rec.stopped && now() - (rec.startedAt ?? rec.at) > (rec.job?.timeoutMin ?? 60) * 60_000) rec = save(rec, { stopped: "timeout" });
+		const up = (change: Partial<RunRecord>) => (rec = move(rec, ["running"], change) ?? rec);
+		if (rec.pid !== look.ref.pid || rec.started !== look.ref.started) up({ pid: look.ref.pid, started: look.ref.started, starting: undefined }); // found by its owner marker
+		if (!rec.stopped && now() - (rec.startedAt ?? rec.at) > (rec.job?.timeoutMin ?? 60) * 60_000) up({ stopped: "timeout" });
 		const no = rec.stopped ? undefined : d.allowed(rec);
-		if (no) (rec = save(rec, { stopped: "revoked" })), d.log("job-revoked", { id: rec.id.slice(0, 8), why: no.slice(0, 120) });
+		if (no) up({ stopped: "revoked" }), d.log("job-revoked", { id: rec.id.slice(0, 8), why: no.slice(0, 120) });
 		if (rec.stopped) halt(rec, look.ref); // a stop this server began, or one the last server began before it stopped
 	}
 	/** Starts an admitted job: the fetch, the worktree, the detached `job exec`, and the pool claim that counts its points. */
@@ -127,18 +130,23 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		}
 		mkdirSync(runWork(d.stateDir, rec.id), { recursive: true, mode: 0o700 });
 		const job = { repo: def.repo, argv: def.argv, class: def.class, points: def.points, timeoutMin: def.timeoutMin, ...(def.summary ? { summary: def.summary.source } : {}), keep: def.keep };
-		const running = save(rec, { state: "running", job, checkout, worktree, sha, startedAt: now() });
+		const running = move(rec, ["queued"], { state: "running", job, checkout, worktree, sha, startedAt: now() });
+		if (!running) { // cancelled or revoked during the fetch: the cancel wins, nothing starts
+			drop();
+			if (!def.keep) await git(["worktree", "remove", "--force", worktree], checkout, GIT_MS).catch((error: Error) => d.log("job-worktree-left", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) }));
+			return void d.log("job-start-dropped", { id: rec.id.slice(0, 8), why: "it moved on during the fetch" });
+		}
 		const child = procs.start({ file: process.execPath, args: [d.cli ?? serverCli(), "job", "exec", "--id", rec.id], env: jobEnv(d.env ?? process.env, rec), pipes: false, owner: jobOwner(rec) }, {
-			mark: () => void save(running, { starting: now() }), pid: (pid) => void save(running, { pid, starting: undefined }), started: (started) => void save(running, { started }),
+			mark: () => void move(running, ["running"], { starting: now() }), pid: (pid) => void move(running, ["running"], { pid, starting: undefined }), started: (started) => void move(running, ["running"], { started }),
 		});
 		child.on("error", () => undefined);
 		const pid = child.pid;
-		if (pid === undefined) { drop(); return finish(save(running, { starting: undefined }), undefined); }
+		if (pid === undefined) { drop(); return finish(move(running, ["running"], { starting: undefined }) ?? running, undefined); }
 		const next = readRun(d.stateDir, rec.id) ?? running;
 		try {
 			const by = scriptBy(rec), item = postItem(d.stateDir, { project: checkout, task: { subject: `job ${rec.request.name} for ${rec.fromLabel}`, points: def.points, uid }, by, name: jobOwner(rec), now: now() });
 			const got = claimItem(d.stateDir, poolKey(checkout).key, item.id, { by, now: now(), pid, lease: now() + def.timeoutMin * 60_000 + 10 * 60_000 });
-			if (!("refusal" in got)) save(next, { claim: { key: poolKey(checkout).key, item: item.id, n: got.n } });
+			if (!("refusal" in got)) move(next, ["running"], { claim: { key: poolKey(checkout).key, item: item.id, n: got.n } });
 			if (!("refusal" in got) && got.item.claim?.uid !== uid) d.log("job-claim-uid", { id: rec.id.slice(0, 8), why: "the claim took another uid: its reservation expires in 10 minutes" });
 			if (reservation) try { device().store.launched(reservation); } catch { /* it expires */ }
 		} catch (error) { d.log("job-claim-failed", { id: rec.id.slice(0, 8), error: (error as Error).message.slice(0, 120) }); }
@@ -173,7 +181,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		const fresh = readRun(d.stateDir, rec.id) ?? rec;
 		if (fresh.state === "queued") return refuse(fresh, why === "cancelled" ? "cancelled by its sender" : `revoked: ${reason ?? "the sender may no longer run jobs here"}`);
 		if (fresh.state !== "running" || fresh.stopped) return;
-		save(fresh, { stopped: why });
+		move(fresh, ["running"], { stopped: why });
 		void tick();
 	}
 	const tick = (): Promise<void> => (next ??= chain = chain.then(() => { next = undefined; return pass(); }).catch((error: Error) => d.log("job-tick-failed", { error: error.message.slice(0, 160) })));
@@ -181,7 +189,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		names: () => [...readJobs(d.stateDir).keys()],
 		admit(rec) {
 			const queued = queue(); // its size was decided before the run was recorded (link/jobadmit.ts)
-			save(rec, { wait: "room" });
+			move(rec, ["queued"], { wait: "room" });
 			setImmediate(() => void tick());
 			return { op: "queued", id: rec.id, position: Math.max(1, queued.findIndex((r) => r.id === rec.id) + 1), wait: "room" };
 		},

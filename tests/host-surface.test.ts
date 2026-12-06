@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { registerWithdrawal } from "../src/queue/withdraw-bus.ts";
+import { createQueue, createQueueWatch } from "../src/capqueue.ts";
 import { createHost } from "../src/host/index.ts";
 import { DROPPED_PARAMS, droppedParamError } from "../src/host/surface.ts";
 import { hostState } from "../src/host/state.ts";
@@ -32,6 +34,37 @@ test("the real engine registers subagent, subagent_cancel, subagent_resume, suba
 	for (const dropped of Object.keys(DROPPED_PARAMS.subagent!)) assert.ok(!props.includes(dropped), dropped);
 	assert.deepEqual(Object.keys((w.tool("subagent_resume").parameters as { properties: object }).properties).sort(), ["autoExit", "item", "message", "name", "sessionPath", "topicOverride"], "a resume is judged by the topic gate too, so it takes the boss's words as a launch does");
 	assert.doesNotMatch(w.tool("subagent").description ?? "", /worktree|Core|persistent/i);
+});
+
+test("cancel by name withdraws only an unstarted ticket of this main, handing a live grant to the next eligible ticket", async () => {
+	const w = await loaded(), dir = join(process.env.PI_CODING_AGENT_DIR!, "cancel-queue");
+	const q = createQueue(dir), watch = createQueueWatch(dir), session = "stable-main", peer = "peer";
+	const add = (owner: string, name: string, tier: "high" | "normal" = "normal") => q.add({ session: owner, name, tier, points: 1 }).ticket;
+	const look = (level: "red" | "amber") => watch.tick({ now: Date.now(), level, live: new Set([session, peer]), caps: [], log() {} }).notices.map(n => n.id);
+	const cancel = async (input: { name?: string; id?: string }) => (await w.tool("subagent_cancel").execute("c", input, undefined, undefined, w.ctx) as { content: { text: string }[] }).content[0]!.text;
+	// The admission side owns the queue and the intercom identity, not the model's tool arguments.
+	registerWithdrawal(w.pi, { queue: q, session: () => session });
+	add(peer, "draft");
+	assert.doesNotMatch(await cancel({ name: "draft" }), /withdrew/);
+	add(session, "draft");
+	assert.doesNotMatch(await cancel({ id: "missing", name: "draft" }), /withdrew/);
+	assert.match(await cancel({ name: "Draft" }), /withdrew the queued launch «draft»/);
+	assert.ok(q.find(peer, "draft"));
+	assert.equal(q.find(session, "draft"), undefined);
+	const granted = add(session, "notes", "high");
+	const { __test__ } = await import("../src/host/engine.ts");
+	__test__.runningSubagents.set("live-notes", { id: "live-notes", name: "notes", persistent: true } as never);
+	try { assert.match(await cancel({ name: "notes" }), /persistent specialist/, "the live child's actual cancel result takes precedence"); }
+	finally { __test__.runningSubagents.delete("live-notes"); }
+	assert.ok(q.find(session, "notes"));
+	assert.deepEqual(look("amber"), [granted.id]);
+	q.mark(granted.id, Date.now());
+	assert.doesNotMatch(await cancel({ name: "notes" }), /withdrew/);
+	q.mark(granted.id);
+	assert.match(await cancel({ name: "notes" }), /withdrew the queued launch «notes»/);
+	assert.deepEqual(look("red"), [q.find(peer, "draft")!.id], "the surrendered grant transfers even at red");
+	add(peer, "later");
+	assert.deepEqual(look("red"), [], "one surrender cannot release two grants");
 });
 
 test("the registered launch rules point to the authenticated catalog returned by subagents_list", async () => {

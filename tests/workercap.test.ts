@@ -220,19 +220,43 @@ test("on an attended device at red a normal worker gets a ticket whose block rea
 	const branch = ledger([{ id: 1, owner: "web-schema" }, { id: 2, owner: "web-hotfix", priority: "urgent", blockedBy: [1] }, { id: 3, owner: "web-test" }]);
 	const refused = a.admit("c1", worker("web-test"), branch);
 	assert.equal(refused?.block, true);
-	assert.match(refused!.reason, /^sb: this computer is under full load \(red for 12 min: load 31 on 14 cores, memory 9 % free, swap \+\d+(\.\d)? GB in 10 min\); the launch of «web-test» \(normal\) waits as 1st of 1\. Do other work; sb sends a grant when it may start, then call subagent again with the same name\.$/);
+	assert.match(refused!.reason, /^sb: this computer is under full load \(red for 12 min: load 31 on 14 cores, memory 9 % free, swap \+\d+(\.\d)? GB in 10 min\); the launch of «web-test» \(normal\) waits as 1st of 1\. Do other work; sb sends a grant when it may start, then call subagent again with the same name, or subagent_cancel with that name to withdraw it\.$/);
 	assert.match(d.logs.at(-1)!, /^admit-queued id=q_[0-9a-f]{10} tier=normal points=1 session=s-a$/);
 	d.clock.advance(MIN);
 	assert.match(b.admit("c2", worker("api-fix"))?.reason ?? "", /the launch of «api-fix» \(normal\) waits as 2nd of 2\./, "another main's launch queues behind it");
 
 	assert.equal(a.admit("c3", worker("web-hotfix"), branch), undefined, "an urgent todo's launch passes (its tier was checked when the todo was written)");
 	assert.equal(a.admit("c4", worker("web-schema"), branch), undefined, "so does the launch of its prerequisite, which counts as urgent");
-	for (const agent of ["scout", "planner", "reviewer", "visual-tester"]) assert.equal(a.admit(`c-${agent}`, { agent, name: agent }), undefined, `${agent} is no worker`);
+	for (const agent of ["reader", "scout", "planner", "reviewer", "visual-tester"]) assert.equal(a.admit(`c-${agent}`, { agent, name: agent }), undefined, `${agent} is no worker`);
 	assert.equal(a.admit("c5", worker("web-test"), branch, "subagent_resume"), undefined, "a resume passes");
 	assert.equal(main("s-child", { delegated: true }).admit("c6", worker("child-step")), undefined, "a subagent's own launch passes: its parent waits on it");
 	assert.match(d.logs.at(-1)!, /^admit-delegated session=s-child name=child-step$/);
 	assert.equal(main("s-t", { train: () => true }).admit("c7", worker("train-step")), undefined, "a train's own step passes");
 	assert.deepEqual(d.queue.all().map((t) => [t.session, t.name, t.tier]).sort(), [["s-a", "web-test", "normal"], ["s-b", "api-fix", "normal"]], "only the two queued");
+});
+
+test("a writer passes CPU red but queues on the sampler's red memory signals", () => {
+	const { d, main } = attended(), cap = main(), writer = { agent: "writer", name: "manual" };
+	for (const [facts, waits] of [[{}, false], [{ memPct: 13, swapGrowPct: 2.49, psiFull60: 1.99 }, false], [{ memPct: 12.9 }, true], [{ memPct: 10 }, true], [{ memPct: 9.9 }, true], [{ memPct: 17, swapGrowPct: 2.5 }, true], [{ psiFull60: 2 }, true]] as const) {
+		d.row = { points: 1, pressure: "red", cores: 8, load1: 24, ...facts };
+		const refusal = cap.admit("write", writer);
+		assert.equal(Boolean(refusal), waits, JSON.stringify(facts));
+		if ("memPct" in facts && facts.memPct === 12.9) assert.match(refusal!.reason, /memory 12\.9 % free/);
+		if ("psiFull60" in facts && waits) assert.match(refusal!.reason, /memory PSI full avg60 2/);
+		assert.equal(Boolean(d.queue.find("s-a", "manual")), waits);
+		assert.equal(cap.admit("scout", { agent: "scout", name: "survey" }), undefined);
+	}
+	d.row = { points: 1, pressure: "red", memPct: 13, swapGrowPct: 0, load1: 24, cores: 8 };
+	assert.equal(cap.admit("retry", writer), undefined, "13% free releases the writer while CPU stays red");
+	cap.ran("retry");
+	assert.deepEqual(d.queue.all(), [], "a CPU-only retry consumes its old memory ticket");
+	assert.ok(cap.admit("code", worker("code")));
+});
+
+test("an unattended writer reserves a quarter point by default", () => {
+	const cap = device({ points: 0.75 }, 1).main();
+	assert.equal(cap.admit("w", { agent: "writer", name: "manual" }), undefined);
+	assert.match(cap.admit("w2", { agent: "writer", name: "notes" })?.reason ?? "", /0\.25 more held.*needs 0\.25/);
 });
 
 test("at green and amber every launch passes with no ticket; a stale or missing device row, an unattended one, and a queue that cannot be written pass", () => {

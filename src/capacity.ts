@@ -15,7 +15,7 @@ import { readSnoozes, type Snooze, snoozeEnd, snoozeId, type WatchFact } from ".
 
 const MIN = 60_000;
 /** A todo whose owner runs and that names no points counts this many; so does a running worker no in-progress todo names. */
-export const DEFAULT_POINTS = 1;
+export const DEFAULT_POINTS = 1, WRITER_POINTS = 0.25;
 export const STALE_UNATTENDED_MS = 30 * MIN, UNDER_HOLD_MS = 10 * MIN, SILENT_MS = 30 * MIN, THROTTLE_MS = 30 * MIN, LOAD_SHARE = 0.7;
 /** A device row older than this is no reading (the server stopped): readers show nothing. */
 export const DEVICE_FRESH_MS = 5 * MIN;
@@ -195,7 +195,7 @@ export function todosKey(c: Pick<MainCap, "open" | "todos" | "rest"> | undefined
 	return h >>> 0;
 }
 /** A live main as the server sees it: its workers are the names of the subagents of its pane that run now (and, for any main, the device's live trains). */
-export interface MainFacts { session: string; name: string; workspace: string; role: "main" | "train"; state: string; /** Its Herdr pane's `agent_status`. */ paneStatus?: string; commanding?: boolean; duty?: string; workers: string[]; fileMtime?: number; /** The newest entry of its session file that is not its taking of a stale notice (server/worked.ts, r2-F003); unread, `fileMtime` counts. */ worked?: number; /** Its last move lies before the readable tail, of unknown time (worked.ts): the watch takes the episode's (capwatch.ts `knownMoves`, r3-F002). */ movedUnknown?: true; entryUpdated?: number; background?: boolean; /** A main of kind worker opened for a teammate's device: its own points (its route). */ selfPoints?: number; /** Its `boss_watch` watches, which hold the stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */ watches?: WatchFact[] }
+export interface MainFacts { session: string; name: string; workspace: string; role: "main" | "train"; state: string; /** Its Herdr pane's `agent_status`. */ paneStatus?: string; commanding?: boolean; duty?: string; workers: string[]; writers?: string[]; fileMtime?: number; /** The newest entry of its session file that is not its taking of a stale notice (server/worked.ts, r2-F003); unread, `fileMtime` counts. */ worked?: number; /** Its last move lies before the readable tail, of unknown time (worked.ts): the watch takes the episode's (capwatch.ts `knownMoves`, r3-F002). */ movedUnknown?: true; entryUpdated?: number; background?: boolean; /** A main of kind worker opened for a teammate's device: its own points (its route). */ selfPoints?: number; /** Its `boss_watch` watches, which hold the stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */ watches?: WatchFact[] }
 /** One main's row of the device: points in use, its ready todos (the smallest's points), its open todos, its pause, and whether it is stale. */
 export interface MainRow { session: string; name: string; workspace: string; points: number; ready: number; minReady?: number; /** Idle with unsnoozed ready work and no running child: a red drop can wake this main. */ idleReady?: true; open: number; paused?: { until?: number; detail?: string }; stale?: true; standing?: true; /** The running workers sampled, folded (workercap.ts matches a launch to them); the local file only, never on the wire. */ workers?: string[]; /** The deployed units by name and points (the head page's supply tray); local only, like `workers`. */ units?: { name: string; points: number }[];
 	/** The stale reminder (docs/specs/2026-11-28-stale-snooze.md), local only like `workers`: a stale main's unanswered todos (the first three, and their count), its last move, the snooze whose end woke the reminder (by its identity), and the snoozes that hold. */
@@ -203,7 +203,7 @@ export interface MainRow { session: string; name: string; workspace: string; poi
 	/** The later of its own move in its session file and its entry's write, and its open todos as one number: a stale episode's identity, which a notice records (capwatch.ts, r2-F002). */
 	basis?: number; todosKey?: number; /** Why it is not stale, local only (`StaleFacts.hold`). */ hold?: StaleFacts["hold"]; /** Its launches waiting in the launch queue (capqueue.ts), local only like `workers`. */ queued?: string[] }
 /** The device row. `under`: since when the device has had room for its smallest ready todo (held 10 minutes before it is flagged). The launch queue (capqueue.ts, docs/specs/2026-12-05-load-gate.md §2.5): since when `pressure` holds, the memory readings a refusal names, and the queued launches by tier. */
-export interface DeviceCap { v: 1; at: number; points: number; budget?: number; load1: number; cores: number; /** The load monitor's level (server/loadsampler.ts), when a fresh sample gave one. */ pressure?: Pressure; levelSince?: number; memPct?: number; swapGrowPct?: number; queued?: Partial<Record<Tier, number>>; ready: number; minReady?: number; open: number; unattended: boolean; under?: number; mains: MainRow[]; /** The work pool's facts (docs/specs/2026-12-02-todo-pool.md §7), and its scripts' units (local only). */ pool?: PoolFacts & { units?: { name: string; points: number }[]; /** The claims in use (local only): a launch of one takes its points over (review F002). */ claims?: { uid: string; by: string; points: number }[] } }
+export interface DeviceCap { v: 1; at: number; points: number; budget?: number; load1: number; cores: number; /** The load monitor's level (server/loadsampler.ts), when a fresh sample gave one. */ pressure?: Pressure; levelSince?: number; memPct?: number; swapGrowPct?: number; psiFull60?: number; queued?: Partial<Record<Tier, number>>; ready: number; minReady?: number; open: number; unattended: boolean; under?: number; mains: MainRow[]; /** The work pool's facts (docs/specs/2026-12-02-todo-pool.md §7), and its scripts' units (local only). */ pool?: PoolFacts & { units?: { name: string; points: number }[]; /** The claims in use (local only): a launch of one takes its points over (review F002). */ claims?: { uid: string; by: string; points: number }[] } }
 
 /** A worker's or owner's name as they are matched: case- and space-folded. */ export const nameKey = (name: string) => name.trim().toLowerCase();
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -259,16 +259,17 @@ export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: numb
 		const self = m.duty === "worker" ? (m.selfPoints ?? DEFAULT_POINTS) : undefined; // a worker main counts itself, and its own steps are no ready work of the device
 		const doing = self !== undefined ? [] : (c?.doing ?? []).filter((j) => runs(j.owner)), ready = self !== undefined ? [] : (c?.ready ?? []).filter((j) => j.until === undefined || j.until <= o.now).slice(0, JOBS).filter((j) => !runs(j.owner));
 		doing.forEach((j) => named.add(nameKey(j.owner!)));
-		const points = (self ?? 0) + doing.reduce((n, j) => n + j.points, 0) + [...own].filter((w) => !doing.some((j) => nameKey(j.owner!) === w)).length * DEFAULT_POINTS;
+		const writers = new Set(m.writers?.map(nameKey)), weighted = doing.filter(j => !writers.has(nameKey(j.owner!))), fallback = (w: string) => writers.has(nameKey(w)) ? WRITER_POINTS : DEFAULT_POINTS;
+		const points = (self ?? 0) + weighted.reduce((n, j) => n + j.points, 0) + [...own].filter(w => !weighted.some(j => nameKey(j.owner!) === w)).reduce((n, w) => n + fallback(w), 0);
 		const minReady = ready.length ? Math.min(...ready.map((j) => j.points)) : undefined, units = new Map<string, { name: string; points: number }>();
-		for (const j of doing) units.set(nameKey(j.owner!), { name: clean(j.owner, 40), points: round((units.get(nameKey(j.owner!))?.points ?? 0) + j.points) });
+		for (const j of weighted) units.set(nameKey(j.owner!), { name: clean(j.owner, 40), points: round((units.get(nameKey(j.owner!))?.points ?? 0) + j.points) });
 		if (self !== undefined) units.set(nameKey(m.name), { name: clean(m.name, 40), points: self });
 		const sf = staleFacts({ ...m, points }, c, o.unattended, o.now, o.stale, o.ends);
 		const readyIds = new Set(ready.flatMap(j => j.todo ?? []));
 		for (const s of sf.snoozes) { if (s.todo === undefined) readyIds.clear(); else readyIds.delete(s.todo); }
 		const idle = m.state === "idle" && !["working", "blocked"].includes(m.paneStatus ?? "") && !m.commanding && !own.size && !doing.length && !c?.pause;
 		const idleReady = idle && readyIds.size > 0 && c?.todos?.some(t => readyIds.has(t.id) && (t.until === undefined || t.until <= o.now));
-		for (const w of m.workers) if (!units.has(nameKey(w))) units.set(nameKey(w), { name: clean(w, 40), points: DEFAULT_POINTS });
+		for (const w of m.workers) if (!units.has(nameKey(w))) units.set(nameKey(w), { name: clean(w, 40), points: fallback(w) });
 		return {
 			session: m.session, name: clean(m.name, 40), workspace: m.workspace, points: round(points), ready: ready.length, ...(idleReady ? { idleReady: true } : {}), ...(minReady !== undefined ? { minReady } : {}), open: c?.open ?? 0,
 			...(c?.pause ? { paused: { ...(c.pause.until !== undefined ? { until: c.pause.until } : {}), ...(c.pause.detail ? { detail: c.pause.detail } : {}) } } : {}),
@@ -295,9 +296,8 @@ export const PRESSURE = { amber: { perCore: 1, busy: 85, mem: 25, signals: { swa
 const finite = (v: number | undefined): v is number => typeof v === "number" && Number.isFinite(v);
 /** The CPU at or over a figure: the busy share when read, else the load per core; unknown is never over. */
 const cpuAt = (r: PressureReading, f: { perCore: number; busy: number }) => (finite(r.busyPct) ? r.busyPct >= f.busy : finite(r.load1) && finite(r.cores) && r.cores > 0 ? r.load1 / r.cores >= f.perCore : false);
-const memUnder = (r: PressureReading, mem: number) => finite(r.memPct) && r.memPct < mem;
-/** Any known signal can enter; every known signal must clear its leave figure. */
-const over = (r: PressureReading, f: { perCore: number; busy: number; mem: number; signals: Partial<Record<MemorySignal, number>> }) => cpuAt(r, f) || memUnder(r, f.mem) || (Object.keys(f.signals) as MemorySignal[]).some(key => finite(r[key]) && r[key] >= f.signals[key]!);
+export const memoryOver = (r: PressureReading, f: { mem: number; signals: Partial<Record<MemorySignal, number>> }) => (finite(r.memPct) && r.memPct < f.mem) || (Object.keys(f.signals) as MemorySignal[]).some(key => finite(r[key]) && r[key] >= f.signals[key]!);
+const over = (r: PressureReading, f: (typeof PRESSURE)["red" | "amber" | "redOut" | "amberOut"]) => cpuAt(r, f) || memoryOver(r, f);
 const clearOf = (level: Pressure, r: PressureReading) => level === "red" ? !over(r, PRESSURE.redOut) : level === "amber" ? !over(r, PRESSURE.amberOut) : true;
 /**
  * The next level from the last state and one sample at `now`. Amber is entered on 2 samples in a row over its figures, red when its figures have held 3 minutes (from green or amber). Red leaves to amber, never

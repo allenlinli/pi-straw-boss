@@ -2,6 +2,8 @@ import { closeSync, openSync, readSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { Type } from "typebox";
 import { type ExtensionAPI, getAgentDir, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@weihung1017/maestro/pi/subagents/state";
+import { requestWithdrawal } from "../queue/withdraw-bus.ts";
 import { SubagentParams } from "@weihung1017/maestro/pi/subagents/catalog";
 import { createBriefChecks } from "./brief-checks.ts";
 import { resumeFallback } from "./resume-fallback.ts";
@@ -113,7 +115,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			properties: { ...(tool.parameters as Schema).properties, item: { ...SubagentParams.properties.item, description: "Todo uid or <session8>#<id> supplying the checks for this follow-up." }, topicOverride: TOPIC_OVERRIDE },
 		} : launch ? { ...kept, properties: { ...(kept as Schema).properties, topicOverride: TOPIC_OVERRIDE } } : kept;
 		if (launch && !steerRegistered && !(process.env.PI_SUBAGENT_ID && process.env.PI_DENY_TOOLS?.split(",").some(n => n.trim() === "subagent_steer"))) { steerRegistered = true; deps.registerSteer?.(); }
-		const description = launch ? SUBAGENT_DESCRIPTION : resume ? RESUME_DESCRIPTION : list ? `${tool.description} See authenticated models and task-category shortlists here before choosing a model.` : tool.description;
+		const description = tool.name === "subagent_cancel" ? `${tool.description} With the name of a queued launch of this session and no running child of that name, withdraw its ticket instead.` : launch ? SUBAGENT_DESCRIPTION : resume ? RESUME_DESCRIPTION : list ? `${tool.description} See authenticated models and task-category shortlists here before choosing a model.` : tool.description;
 		let promptGuidelines = tool.promptGuidelines;
 		if (launch && promptGuidelines?.length) {
 			// Maestro's buildSubagentRoutingGuidelines puts the catalog last. session_start re-registers this tool with the scoped catalog.
@@ -124,6 +126,14 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 		const execute: ToolDefinition["execute"] = async (id, params, signal, onUpdate, ctx) => {
 			const refusal = droppedParamError(tool.name, params);
 			if (refusal) throw new Error(refusal);
+			if (tool.name === "subagent_cancel") {
+				const { name, id: runId } = params as { name?: string; id?: string };
+				const runs = readGlobalSlot<SubagentRuntime>(RUNTIME_KEY)?.runningSubagents;
+				if (!runId && name?.trim() && runs && ![...runs.values()].some(r => r.name.trim().toLowerCase() === name.trim().toLowerCase())) {
+					const withdrawn = requestWithdrawal(pi, name);
+					if (withdrawn) return { content: [{ type: "text", text: `withdrew the queued launch «${withdrawn}»` }], details: { withdrawn } };
+				}
+			}
 			const agent = (params as { agent?: unknown }).agent;
 			if (launch && typeof agent === "string" && agent && deps.persistentRole(agent, params as Record<string, unknown>))
 				throw new Error(`sb's subagent host runs in simple mode: role \`${agent}\` is defined as a persistent specialist, which it does not run. Launch it with a bare subagent and the role's instructions in the task, or use another role.`);

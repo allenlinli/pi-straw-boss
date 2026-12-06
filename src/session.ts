@@ -11,6 +11,7 @@ import { CONNECT_MS, type Membership } from "./membership.ts";
 import { dutyOfAgent, isMainKind, type MainKind } from "./duty.ts";
 import type { MainDuty } from "./mainduty.ts";
 import { orphans } from "./orphan.ts";
+import { registerWithdrawal } from "./queue/withdraw-bus.ts";
 import { createWorkerCap, deviceRoom } from "./workercap.ts";
 import { handOnClaims } from "./pool/lineage.ts";
 import { createPreflight } from "./preflight.ts";
@@ -357,10 +358,11 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	// Compaction and tree navigation can remove earlier steers. Resend current guidance without touching the role section.
 	pi.on("session_compact", (event) => void (!runMode.active() && briefing.fresh(event.willRetry)));
 	pi.on("session_tree", () => void (!runMode.active() && briefing.fresh()));
-
 	// A member that dispatches or resumes a subagent without promoting is promoted here, before the subagent starts, unless the tab already has a main.
 	// A tower only coordinates: it dispatches no subagent (one would outlive it with no one to take its result), and opens a main for the work instead.
-	const cap = createWorkerCap(deviceRoom(guiDir, me, attended), { ...(bossTurn ? { bossTurn } : {}), train: () => s.isTrain }), preflight = createPreflight(pi); // the red gate's launch queue (docs/specs/2026-12-05-load-gate.md §2)
+	const device = deviceRoom(guiDir, me, attended);
+	registerWithdrawal(pi, device);
+	const cap = createWorkerCap(device, { ...(bossTurn ? { bossTurn } : {}), train: () => s.isTrain }), preflight = createPreflight(pi); // the red gate's launch queue (docs/specs/2026-12-05-load-gate.md §2)
 	const adopt = adoption(guiDir, () => s.file, () => s.branch?.() ?? [], cfg.now);
 	const rescue = createRescue({ heads: adopt.heads, importRefusal: adopt.importRefusal, run, sleep: cfg.sleep, now: cfg.now, stateDir: guiDir, file: () => s.file, tracked: () => new Set(hostChildren().map((k) => k.id)), entries: () => s.branch?.() ?? [], tell }); // a launch's todo warnings ride on its result (preflight.ts)
 	pi.on("turn_end", () => cap.settle());

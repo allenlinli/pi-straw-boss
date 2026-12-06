@@ -2,7 +2,7 @@ import { totalmem } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { safeSession } from "./board.ts";
-import { capDir, capTasksOf, DEFAULT_POINTS, nameKey, type Pressure, readBudget, readDevice } from "./capacity.ts";
+import { capDir, capTasksOf, DEFAULT_POINTS, memoryOver, nameKey, PRESSURE, type Pressure, WRITER_POINTS, readBudget, readDevice } from "./capacity.ts";
 import { createQueue, isStarting, liveGrant, placeOf, type Queue, queueDir, type Ticket } from "./capqueue.ts";
 import { createReservations, type Holder, type Reservations } from "./capres.ts";
 import { dutyOfAgent } from "./duty.ts";
@@ -15,21 +15,21 @@ import { FILES } from "./server/record.ts";
 import { snapshotScan } from "./todo.ts";
 
 // Worker admission (docs/specs/2026-11-24-capacity.md, The cap). sb holds back no worker by count: on an attended device (the boss's own, who watches it) no budget gates a worker, and its
-// `capacity.budget` only feeds the board and the capacity notices; there only full load does (docs/specs/2026-12-05-load-gate.md §2): while the device row reads red, a `worker` launch waits in the
+// `capacity.budget` only feeds the board and the capacity notices; there only full load does (docs/specs/2026-12-05-load-gate.md §2): while the device row reads red, a `worker` launch (or a `writer` on red memory readings) waits in the
 // launch queue (capqueue.ts) for a grant, unless its todo is urgent, it is a train's own step, or the launching process is itself a subagent (delegation headroom). On an unattended device the device's points gate
-// `worker` subagents against `capacity.budget`, read from config.json at each admission (a change applies at once; none set: no cap, and no built-in figure). Scouts, planners, reviewers, and resumes are not workers and are never held.
+// workers (a writer costs a quarter point) against `capacity.budget`, read from config.json at each admission (a change applies at once; none set: no cap, and no built-in figure). Scouts, planners, reviewers, and resumes are not workers and are never held.
 
 const REGISTRY = Symbol.for("pi-subagents/runtime");
 
 /** The names of the workers pi-herdr-agents runs for this process (its registry of the children it still waits on), or undefined when the registry cannot be read. */
-function runningWorkers(): string[] | undefined {
+function runningWorkers(weigh: (name: string) => number): number[] | undefined {
 	const map = (globalThis as Record<symbol, { runningSubagents?: unknown } | undefined>)[REGISTRY]?.runningSubagents;
 	if (!(map instanceof Map)) return undefined;
-	return [...map.values()].flatMap((run) => (dutyOfAgent((run as { agent?: string } | null)?.agent) === "worker" ? [String((run as { name?: unknown }).name ?? "")] : []));
+	return [...map.values()].flatMap((run: { agent?: string; name?: unknown } | null) => dutyOfAgent(run?.agent) === "worker" ? [run?.agent === "writer" ? WRITER_POINTS : weigh(String(run?.name ?? ""))] : []);
 }
 
 /** The device's capacity as the sb server last wrote it (capacity.ts `readDevice`): points in use, when the row was sampled, and the mains it sampled with their running workers; its level, since when, and the readings behind it. */
-export interface Room { points: number; at?: number; mains?: readonly { session: string; workers?: readonly string[] }[]; /** The pool claims the row counts in use (review F002). */ pool?: { claims?: readonly { uid: string; by: string; points: number }[] }; unattended?: boolean; pressure?: Pressure | undefined; levelSince?: number; load1?: number; cores?: number; memPct?: number; swapGrowPct?: number }
+export interface Room { points: number; at?: number; mains?: readonly { session: string; workers?: readonly string[] }[]; /** The pool claims the row counts in use (review F002). */ pool?: { claims?: readonly { uid: string; by: string; points: number }[] }; unattended?: boolean; pressure?: Pressure | undefined; levelSince?: number; load1?: number; cores?: number; memPct?: number; swapGrowPct?: number; psiFull60?: number }
 /** What the cap reads of the device: its fresh row, the reservations every main of it shares (capres.ts), this main's session id, the budget now, and whether a person is at it; the launch queue, the server log, and the clock. */
 export interface DeviceSide { room(): Room | undefined; store: Reservations; session(): string | undefined; budget(): number | undefined; attended(): boolean; /** The lineage head of a claim's holder (pool/lineage.ts): a successor's launch takes over its predecessor's claim (review R2-F002). */ head?(by: string): string; queue?: Queue; log?(event: string, facts: Record<string, string | number>): void; now?(): number }
 /** What the red gate knows of the launching session (§2.2): it is itself a subagent, its turn was started by the boss's input (its launches queue as `high` at least), it is a train. */
@@ -55,8 +55,8 @@ const ordinal = (n: number) => `${n}${["th", "st", "nd", "rd"][n % 100 >= 11 && 
 const todos = (ids: readonly number[]) => (ids.length === 1 ? `todo #${ids[0]} is` : `todos ${ids.slice(0, -1).map((n) => `#${n}`).join(", ")} and #${ids.at(-1)} are`);
 /** The refusal at red: the level with since when and the readings that made it, the ticket's place and the queue's size, and the open prerequisites (`blockers`) it waits on, which no grant passes (review RV-F001). */
 function fullLoad(r: Room, t: Ticket, place: number, size: number, now: number, blockers: readonly number[]): string {
-	const facts = [...(r.load1 && r.cores ? [`load ${pts(r.load1)} on ${r.cores} cores`] : []), ...(r.memPct !== undefined ? [`memory ${Math.round(r.memPct)} % free`] : []), ...(r.swapGrowPct ? [`swap +${Math.round((r.swapGrowPct / 100) * (totalmem() / 2 ** 30) * 10) / 10} GB in 10 min`] : [])];
-	return `sb: this computer is under full load (red${r.levelSince !== undefined ? ` for ${Math.max(0, Math.floor((now - r.levelSince) / MIN))} min` : ""}${facts.length ? `: ${facts.join(", ")}` : ""}); the launch of «${t.name || "unnamed"}» (${t.tier}) waits as ${ordinal(place)} of ${size}.${blockers.length ? ` It starts only after ${todos(blockers)} done; finish ${blockers.length === 1 ? "it" : "them"} or removeBlockedBy, then call subagent again.` : ""} Do other work; sb sends a grant when it may start, then call subagent again with the same name.`;
+	const facts = [...(r.load1 && r.cores ? [`load ${pts(r.load1)} on ${r.cores} cores`] : []), ...(r.memPct !== undefined ? [`memory ${pts(r.memPct)} % free`] : []), ...(r.swapGrowPct ? [`swap +${Math.round((r.swapGrowPct / 100) * (totalmem() / 2 ** 30) * 10) / 10} GB in 10 min`] : []), ...(r.psiFull60 !== undefined && r.psiFull60 >= PRESSURE.redOut.signals.psiFull60 ? [`memory PSI full avg60 ${pts(r.psiFull60)}`] : [])];
+	return `sb: this computer is under full load (red${r.levelSince !== undefined ? ` for ${Math.max(0, Math.floor((now - r.levelSince) / MIN))} min` : ""}${facts.length ? `: ${facts.join(", ")}` : ""}); the launch of «${t.name || "unnamed"}» (${t.tier}) waits as ${ordinal(place)} of ${size}.${blockers.length ? ` It starts only after ${todos(blockers)} done; finish ${blockers.length === 1 ? "it" : "them"} or removeBlockedBy, then call subagent again.` : ""} Do other work; sb sends a grant when it may start, then call subagent again with the same name, or subagent_cancel with that name to withdraw it.`;
 }
 /** The row shows a launch: it lists the main's session with a running worker of the launch's (folded) name. */
 const shows = (r: Room, h: Holder) => (h.worker.startsWith("pool:") ? (r.pool?.claims ?? []).some((c) => `pool:${c.uid}` === h.worker) : h.self ? h.session !== "" && (r.mains ?? []).some((m) => m.session === h.session) : h.worker !== "" && (r.mains?.find((m) => m.session === h.session)?.workers ?? []).some((w) => nameKey(w) === h.worker));
@@ -65,15 +65,15 @@ const pts = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * The admission both a main's `subagent` call and the box's worker door (server/workerally.ts) run: a reservation of `need` for `who` is written first, then the row and the other reservations are read, and it stays when
- * all of it fits `budget`. `own`: the workers of a main no row lists yet, weighed by `weigh`, which its registry counts in place of its own launched reservations. Throws when the reservation cannot be written.
+ * all of it fits `budget`. `own`: weights of workers of a main no row lists yet, which its registry counts in place of its own launched reservations. Throws when the reservation cannot be written.
  */
-export function admitPoints(device: Pick<DeviceSide, "room" | "store" | "head">, budget: number, need: number, who: Holder, own?: { workers: string[]; weigh(name: string): number }, item?: string): { id: string } | { refusal: string; used: number; held: number } {
+export function admitPoints(device: Pick<DeviceSide, "room" | "store" | "head">, budget: number, need: number, who: Holder, own?: number[], item?: string): { id: string } | { refusal: string; used: number; held: number } {
 	const id = device.store.add(need, who);
 	try {
 		const r = device.room(); // read after the reservation is published
 		// The launch of a claimed pool task takes over the points the row counts for that claim (review F002).
 		const credit = item ? (r?.pool?.claims ?? []).filter((c) => c.uid === item && (device.head?.(c.by) ?? c.by) === who.session).reduce((n, c) => n + c.points, 0) : 0;
-		const used = Math.max(0, (r?.points ?? 0) - credit) + sum((own?.workers ?? []).map((w) => own!.weigh(w)));
+		const used = Math.max(0, (r?.points ?? 0) - credit) + sum(own ?? []);
 		const held = sum(device.store.live(r?.at ?? -Infinity, (h) => r !== undefined && shows(r, h)).filter((x) => x.id !== id && !(own && !who.self && x.session === who.session && x.launched)).map((x) => x.points));
 		if (used + held + need <= budget) return { id };
 		device.store.drop(id);
@@ -129,8 +129,8 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 		return { tier: ranks.get(String(todo.id))?.tier ?? "normal", points: todo.points ?? DEFAULT_POINTS, todo: todo.id, ...(todo.uid ? { uid: todo.uid } : {}), needs: [...needs], blockers: needsOf(todo.id).filter((n) => n !== todo.id).sort((a, b) => a - b) };
 	};
 	/** The attended device's red gate (docs/specs/2026-12-05-load-gate.md §2): green, amber, or no fresh row passes; so do the exempt; a grant passes once; the rest queues. A ticket that cannot be written fails open. */
-	const atRed = (toolCallId: string, input: { name?: unknown }, f: Launch, tier: Tier): { block: true; reason: string } | undefined => {
-		const r = device!.room(), q = device!.queue, now = device!.now?.() ?? Date.now(), me = device!.session() ?? "", name = typeof input.name === "string" ? input.name : "", red = r?.pressure === "red" && !r.unattended;
+	const atRed = (toolCallId: string, agent: string, givenName: unknown, f: Launch, tier: Tier): { block: true; reason: string } | undefined => {
+		const r = device!.room(), q = device!.queue, now = device!.now?.() ?? Date.now(), me = device!.session() ?? "", name = typeof givenName === "string" ? givenName : "", red = r?.pressure === "red" && !r.unattended && (agent !== "writer" || memoryOver(r, PRESSURE.redOut));
 		if (side.delegated) return void (red && device!.log?.("admit-delegated", { session: me, name: name.slice(0, 120) }));
 		if (!safeSession(me)) return undefined; // no ticket can carry this session's id: fail open (review RV-F005)
 		let had: Ticket | undefined;
@@ -160,16 +160,16 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 			const f = launchOf(name, given, branch), tier = raise(raise(f.tier, side.bossTurn?.() ? "high" : undefined), side.tier);
 			if (typeof name === "string") noteAdmitted(name, tier, f.uid);
 			if (!device) return undefined;
-			if (side.delegated || device.attended()) return atRed(toolCallId, input as { name?: unknown }, f, tier);
+			if (side.delegated || device.attended()) return atRed(toolCallId, agent, name, f, tier);
 			const budget = device.budget();
 			if (budget === undefined) return undefined;
-			const me = device.session() ?? "", need = weight(name, branch), item = uidOf((input as { item?: unknown }).item, branch);
+			const me = device.session() ?? "", need = agent === "writer" ? WRITER_POINTS : weight(name, branch), item = uidOf((input as { item?: unknown }).item, branch);
 			// A launch of a pool claim's task takes over the claim's reservation: the claim's goes, the launch's is written in its place, so the points are held once.
 			if (typeof item === "string") for (const r of device.store.live(-Infinity, () => false)) if ((device.head?.(r.session) ?? r.session) === me && r.worker === `pool:${item}`) device.store.drop(r.id);
 			let got: ReturnType<typeof admitPoints>;
 			try {
-				const listed = device.room()?.mains?.some((m) => m.session === me), own = listed ? undefined : runningWorkers(); // no row counts this main's workers: its registry does
-				got = admitPoints(device, budget, need, { session: me, worker: typeof name === "string" ? nameKey(name) : "" }, own ? { workers: own, weigh: (w) => weight(w, branch) } : undefined, typeof item === "string" ? item : undefined);
+				const listed = device.room()?.mains?.some((m) => m.session === me), own = listed ? undefined : runningWorkers(w => weight(w, branch)); // no row counts this main's workers: its registry does
+				got = admitPoints(device, budget, need, { session: me, worker: typeof name === "string" ? nameKey(name) : "" }, own, typeof item === "string" ? item : undefined);
 			} catch (error) {
 				return { block: true, reason: `sb: the device's capacity reservation could not be written (${(error as Error).message}): no worker starts until it can.` };
 			}

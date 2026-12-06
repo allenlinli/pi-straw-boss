@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { readBudget } from "../src/capacity.ts";
+import { joinCaps, readBudget } from "../src/capacity.ts";
 import type { HerdrRun, Pane, Session } from "../src/herdr.ts";
 import { MAIN_CAP_HINT } from "../src/moments.ts";
 import { armedLoop, mainFacts, tellCap } from "../src/server/capops.ts";
@@ -54,13 +54,17 @@ test("mainFacts: every running subagent of a main is a worker, not only the firs
 	mkdirSync(join(artifacts, "subagent-scripts"), { recursive: true });
 	for (let i = 0; i < 10; i++) {
 		writeFileSync(join(artifacts, "subagent-activity", `kid-${i}.json`), JSON.stringify({ phase: "active" }));
-		writeFileSync(join(artifacts, "subagent-scripts", `w${i}-kid-${i}.sh`), "#!/bin/bash\n");
+		writeFileSync(join(artifacts, "subagent-scripts", `w${i}-kid-${i}.sh`), `#!/bin/bash\ncd '/x' && PI_SUBAGENT_NAME='w${i}' PI_SUBAGENT_AGENT='${i === 0 ? "writer" : "worker"}' pi\n`);
 	}
 	const s: Session = { id: "m1", name: "m1", status: "idle", herdrLocation: { status: "current", paneId: "p1", workspace: { id: "wA", label: "Alpha" }, tab: { id: "t1", label: "t" } } } as Session;
 	const p: Pane = { pane_id: "p1", tab_id: "t1", workspace_id: "wA", agent: "pi", agent_status: "working", tokens: { sb_role: "main" }, agent_session: { value: join(sessions, `${parent}.jsonl`) } as never };
 	const kids = Array.from({ length: 10 }, (_, i): Pane => ({ pane_id: `k${i}`, tab_id: "t2", workspace_id: "wA", agent: "pi", agent_status: "working", agent_session: { value: join(sessions, `2026-11-24T00-00-00-000Z_kid-${i}.jsonl`) } as never }));
 	const [facts] = mainFacts([s], [p, ...kids], join(d, "board"), Date.now(), () => undefined);
 	assert.equal(facts!.workers.length, 10);
+	assert.deepEqual(facts!.writers, ["w0"]);
+	const row = joinCaps({ mains: [facts!], caps: [], unattended: true, now: Date.now(), load1: 0, cores: 4 });
+	assert.equal(row.points, 9.25);
+	assert.equal(row.mains[0]!.units!.find(u => u.name === "w0")?.points, 0.25);
 });
 
 test("an event goes to the tower of the main's workspace and to the standing main; an ally device's to the head tower", async () => {

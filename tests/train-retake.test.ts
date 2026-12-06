@@ -42,6 +42,15 @@ test("a returned car keeps its old weight across test-only retakes, not across a
 		await sendBack(second);
 		const third = head("widget.test.ts"); assert.deepEqual((await receive(third, "light")).retained, { head: second, tier: "medium" });
 		await sendBack(third);
+		const higher = head("higher.spec.ts"), heavy = await receive(higher, "heavy");
+		assert.deepEqual(heavy.retained, { head: third, tier: "heavy" }, "the new declaration cannot be discounted");
+		assert.equal(w.book.viewOf("acme", "web", higher)?.file.effectiveTier, "heavy");
+		const higherValue = `heavy @ ${higher} | scope: widget | signals: core`, higherRow = { ...row, retained: third, declared: "heavy", tier: "heavy" } as const;
+		const oldReceipt = { head: third, tier: "medium" } as const;
+		assert.equal(receiptRisk(higherValue, higher, higherRow, true, oldReceipt), undefined);
+		assert.match(String(rowRefusal({ ...higherRow, tier: "medium" })), /below the declared tier/);
+		assert.match(String(receiptRisk(higherValue, higher, { ...higherRow, tier: "medium" }, true, oldReceipt)), /keep tier heavy/);
+		await sendBack(higher);
 		head("new.test.ts"); const mixed = head("new.ts"); assert.equal((await receive(mixed, "medium")).retained, undefined);
 		assert.equal(w.book.viewOf("acme", "web", mixed)?.file.effectiveTier, "heavy", "the ordinary one-tier bump is recorded at receipt");
 		await sendBack(mixed);

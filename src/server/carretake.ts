@@ -1,7 +1,7 @@
 import { carRepos, readAppIntegration } from "../train/appsconfig.ts";
 import { readYard, yardPath } from "../train/board.ts";
 import { type CarFile, endOf, type SlipFacts } from "../train/cars.ts";
-import { bumpedTier, type Tier, declarationRefusal } from "../train/risk.ts";
+import { bumpedTier, heavierTier, type Tier, declarationRefusal } from "../train/risk.ts";
 import type { BookDeps } from "./carcontext.ts";
 
 /** Whitelist test source names, not directories: a build script or production module under tests/ does not qualify. */
@@ -34,7 +34,9 @@ export async function receiptWeight(d: BookDeps, lives: Iterable<{ file: CarFile
 	for (const repo of carRepos(dir, slip.app, cwd)) {
 		try {
 			const diff = await d.git(repo, ["diff", "--raw", "-z", "--no-ext-diff", "--no-relative", "--no-renames", "--ignore-submodules=none", head, slip.head, "--"]);
-			return testsOnly(diff) ? { effectiveTier: tier, retained: { head, tier } } : ordinary;
+			if (!testsOnly(diff)) return ordinary;
+			const effectiveTier = heavierTier(tier, declared);
+			return { effectiveTier, retained: { head, tier: effectiveTier } };
 		} catch { /* unavailable comparison never grants the exception */ }
 	}
 	return ordinary;

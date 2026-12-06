@@ -1,11 +1,16 @@
 import { isCode, isObject, SHA_RE } from './spec.ts';
 export type Departs = { maxCars: number; maxWaitMin: number; oldest: string; budget?: number; points?: number }
 export const bumpedTier = (tier: Tier): Tier => tier === 'light' ? 'medium' : 'heavy';
+export const heavierTier = (left: Tier, right: Tier): Tier => points[left] >= points[right] ? left : right;
 export interface Retained { head: string; tier: Tier }
 export interface Risk { tier: Tier; declared: Tier; signals: readonly string[]; bumped?: string; retained?: string }
 export function rowRefusal(v: unknown): string | undefined {
 	if (!isObject(v) || typeof v.tier !== "string" || !Object.hasOwn(points,v.tier) || typeof v.declared !== "string" || !Object.hasOwn(points,v.declared) || !validSignals(v.signals) || Object.keys(v).some(k=>!['declared','tier','signals','bumped','retained'].includes(k))) return 'risk needs a tier, declared tier and 1–6 signals';
-	if (v.retained !== undefined) return typeof v.retained === 'string' && SHA_RE.test(v.retained) && v.bumped === undefined ? undefined : 'risk.retained must be the prior head instead of a bumped train';
+	if (v.retained !== undefined) {
+		if (typeof v.retained !== 'string' || !SHA_RE.test(v.retained) || v.bumped !== undefined) return 'risk.retained must be the prior head instead of a bumped train';
+		if (heavierTier(v.tier as Tier, v.declared as Tier) !== v.tier) return 'risk.tier cannot be below the declared tier on a test-only retake';
+		return;
+	}
 	if (v.bumped !== undefined && !isCode(v.bumped)) return 'risk.bumped must name a train code';
 	const expected = v.bumped === undefined ? v.declared : bumpedTier(v.declared as Tier);
 	if (v.tier !== expected) return 'risk.tier must match declared, or rise one tier (capped at heavy) on a bumped train';
@@ -52,7 +57,7 @@ export function receiptRisk(value: string | undefined, head: string, row: Risk |
 	const bad = declarationRefusal(value, head);
 	if (bad) return bad;
 	if (!budgeted && !row) return undefined;
-	if (row?.retained !== retained?.head || (retained && row?.tier !== retained.tier)) return retained ? `test-only retake: keep tier ${retained.tier} and set risk.retained to ${retained.head}, without bumped` : 'risk.retained needs a test-only retake verified at receipt';
-	const match = declaration.exec(value)!;
+	const match = declaration.exec(value)!, effective = retained && heavierTier(retained.tier, match[1] as Tier);
+	if (row?.retained !== retained?.head || (retained && row?.tier !== effective)) return retained ? `test-only retake: keep tier ${effective} and set risk.retained to ${retained.head}, without bumped` : 'risk.retained needs a test-only retake verified at receipt';
 	if (row?.declared !== match[1] || JSON.stringify(row?.signals) !== JSON.stringify(match[4]!.split('; '))) return 'copy declared and signals exactly from the forwarded slip';
 }

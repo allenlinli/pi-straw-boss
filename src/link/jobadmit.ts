@@ -28,17 +28,29 @@ export function policyOf(i: PolicyInput): { policy: JobPolicy; withheld?: string
 /** Take it; answer again what was answered (a relay redelivery is never run twice); or refuse it, with the verdict word the log keeps and the reason the requester reads. */
 export type JobVerdict = { ok: true } | { again: JobWire } | { verdict: string; why: string };
 
+const no = (verdict: string, why: string) => ({ verdict, why });
+/** The sender of a job: an attended teammate this box trusts at dispatch. */
+const senderNo = (q: Pick<JobRequest, "senderAttended" | "level">) => !q.senderAttended ? no("sender", "a job is sent by an attended teammate (a controller)") : q.level !== "dispatch" ? no("level", "that box does not trust your device at dispatch, which a job needs") : undefined;
+/** A box held by a controller takes jobs from that controller only. */
+const heldNo = (policy: Pick<JobPolicy, "heldBy">, q: Pick<JobRequest, "from">) => (policy.heldBy !== undefined && policy.heldBy !== q.from ? no("held", "that box is held by another controller: its capacity is that device's") : undefined);
+const REVOKED: Record<string, string> = { sender: "the sender is no longer an attended member of the team", level: "this box no longer trusts the sender at dispatch", held: "another controller holds this box now" };
+/** Why a job taken earlier may no longer run (the runner's look at queued and running jobs): admit's own checks of the sender and the hold, read now; none when it still passes. */
+export function stillAllowed(policy: Pick<JobPolicy, "heldBy">, q: Pick<JobRequest, "member" | "senderAttended" | "level" | "from">): string | undefined {
+	const v = !q.member ? no("sender", "") : senderNo(q) ?? heldNo(policy, q);
+	return v && REVOKED[v.verdict];
+}
+
 export function admit(policy: JobPolicy, q: JobRequest, ledger: JobLedger): JobVerdict {
-	const no = (verdict: string, why: string) => ({ verdict, why });
 	if (!q.member) return no("sender", "the sender is not a member of this team");
 	if (ledger.existing && ledger.existing.from === q.from && ledger.existing.last) return { again: ledger.existing.last };
 	if (ledger.existing) return no("id", "that request id is already in use on this device");
 	if (q.run.kind === "job") {
 		if (policy.attended) return no("attended-device", "that device is attended: jobs run on unattended boxes only");
-		if (!q.senderAttended) return no("sender", "a job is sent by an attended teammate (a controller)");
-		if (q.level !== "dispatch") return no("level", "that box does not trust your device at dispatch, which a job needs");
+		const sender = senderNo(q);
+		if (sender) return sender;
 		if (q.ageMs > JOB_STALE_MS) return no("stale", "the request reached the box over 24 hours after it was sent");
-		if (policy.heldBy !== undefined && policy.heldBy !== q.from) return no("held", "that box is held by another controller: its capacity is that device's");
+		const held = heldNo(policy, q);
+		if (held) return held;
 		if (!policy.jobs.includes(q.run.name)) return no("unknown", policy.jobs.length ? `that box declares no job ${q.run.name}; it declares ${policy.jobs.join(", ")}` : "that box declares no jobs (config.json jobs)");
 		if (!refOk(q.run.ref)) return no("ref", "ref is a branch name or a 40-hex sha");
 		if (ledger.queued >= QUEUE_MAX) return no("full", `this box queues ${QUEUE_MAX} jobs at most`);

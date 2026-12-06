@@ -1,3 +1,4 @@
+import { stillAllowed } from "../link/jobadmit.ts";
 import type { HerdrRun, Session } from "../herdr.ts";
 import { panes } from "../herdr.ts";
 import type { HolderOptions } from "../link/holdertypes.ts";
@@ -108,7 +109,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 	const allowed = (rec: { team: string; from: string }) => {
 		const holder = o.link()?.holder, m = holder?.member(rec.team, rec.from), held = heldHere(o.slot.stateDir, o.now())?.device;
 		if (!holder) return undefined;
-		return !m || !m.attended ? "the sender is no longer an attended member of the team" : o.link()?.levelOf(rec.from) !== "dispatch" ? "this box no longer trusts the sender at dispatch" : held && held !== rec.from ? "another controller holds this box now" : undefined;
+		return stillAllowed(held ? { heldBy: held } : {}, { member: Boolean(m), senderAttended: m?.attended === true, level: o.link()?.levelOf(rec.from) ?? "none", from: rec.from });
 	};
 	let jobs: Jobs | undefined;
 	const runner = createJobRunner({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send: (rec, m) => jobs?.send(rec, m), project: (team) => o.link()?.holder?.policyOf(team)?.project, allowed, env: o.env });

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { writeHold } from "../src/hold.ts";
 import { writeRun } from "../src/jobs/ledger.ts";
-import { admit, EVIDENCE_HOUR_MAX, EVIDENCE_OPEN_MAX, type JobLedger, type JobRequest, JOB_STALE_MS, policyOf, QUEUE_MAX } from "../src/link/jobadmit.ts";
+import { admit, EVIDENCE_HOUR_MAX, EVIDENCE_OPEN_MAX, type JobLedger, type JobRequest, JOB_STALE_MS, policyOf, QUEUE_MAX, stillAllowed } from "../src/link/jobadmit.ts";
 import type { JobPolicy, JobWire } from "../src/link/jobwire.ts";
 import { createJobs } from "../src/server/jobops.ts";
 import { DEVICES } from "./link/scenario.ts";
@@ -100,4 +100,18 @@ test("the sink feeds the policy this device's hold (review RV-F003) and attendan
 		assert.equal(jobs.sink.ledger(alice.id, "0".repeat(32)).queued, 2);
 		assert.equal(jobs.sink.ledger(alice.id, "0".repeat(32)).existing?.from, alice.id);
 	} finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a job taken earlier keeps passing admit's checks of its sender and the hold, read now (review RV2-F005)", () => {
+	const q = { member: true, senderAttended: true, level: "dispatch", from: alice.id };
+	assert.equal(stillAllowed({}, q), undefined);
+	assert.equal(stillAllowed({ heldBy: alice.id }, q), undefined, "held by the sender itself");
+	const rows: [Partial<typeof q>, { heldBy?: string }, string][] = [
+		[{ member: false }, {}, "the sender is no longer an attended member of the team"],
+		[{ senderAttended: false }, {}, "the sender is no longer an attended member of the team"],
+		[{ level: "reply" }, {}, "this box no longer trusts the sender at dispatch"],
+		[{}, { heldBy: carol.id }, "another controller holds this box now"],
+	];
+	for (const [change, policy, want] of rows) assert.equal(stillAllowed(policy, { ...q, ...change }), want, JSON.stringify(change));
+	for (const [change, policy] of rows) assert.ok("verdict" in admit({ ...policy, attended: false, jobs: ["v3-unit"] }, { ...ok, ...change }, empty), "what revokes a job also refuses it");
 });

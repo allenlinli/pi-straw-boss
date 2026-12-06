@@ -11,7 +11,8 @@ import { createProcs, type Look, type Procs } from "../jobs/proc.ts";
 import { readRun, readRuns, type RunRecord, type RunState, runWork, transition } from "../jobs/ledger.ts";
 import type { JobWire } from "../link/jobwire.ts";
 import { mapProject } from "../pool/away.ts";
-import { claimItem, finishItem, newUid, poolKey, postItem } from "../pool/store.ts";
+import { endClaim } from "../jobs/claim.ts";
+import { claimItem, newUid, poolKey, postItem } from "../pool/store.ts";
 import { admitPoints } from "../workercap.ts";
 import type { KindHandler } from "./jobsink.ts";
 import { type Git, runGit } from "./workeropen.ts";
@@ -88,7 +89,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		halted.delete(rec.id);
 		d.send(done, m);
 		d.log("job-ended", { id: rec.id.slice(0, 8), name: rec.request.name, outcome, ms });
-		if (rec.claim) { try { finishItem(d.stateDir, rec.claim.key, rec.claim.item, { n: rec.claim.n, now: now(), ...(rec.sha ? { sha: rec.sha } : {}) }); } catch (error) { d.log("job-claim-failed", { id: rec.id.slice(0, 8), error: (error as Error).message.slice(0, 120) }); } }
+		if (rec.claim) endClaim(d.stateDir, rec.claim, now(), rec.sha, (error) => d.log("job-claim-failed", { id: rec.id.slice(0, 8), error: error.slice(0, 120) }));
 		if (rec.worktree && rec.checkout && !rec.job?.keep) await git(["worktree", "remove", "--force", rec.worktree], rec.checkout, GIT_MS).catch((error: Error) => d.log("job-worktree-left", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) }));
 	}
 	/** Reaps a live job's group (TERM, then KILL after the grace), then looks again so its end is told; a job still there a minute later (the table could not be read) is reaped again. */
@@ -146,7 +147,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		try {
 			const by = scriptBy(rec), item = postItem(d.stateDir, { project: checkout, task: { subject: `job ${rec.request.name} for ${rec.fromLabel}`, points: def.points, uid }, by, name: jobOwner(rec), now: now() });
 			const got = claimItem(d.stateDir, poolKey(checkout).key, item.id, { by, now: now(), pid, lease: now() + def.timeoutMin * 60_000 + 10 * 60_000 });
-			if (!("refusal" in got)) move(next, ["running"], { claim: { key: poolKey(checkout).key, item: item.id, n: got.n } });
+			if (!("refusal" in got)) move(next, ["running"], { claim: { key: poolKey(checkout).key, item: item.id, n: got.n, ...(got.item.claim?.uid ? { uid: got.item.claim.uid } : {}) } });
 			if (!("refusal" in got) && got.item.claim?.uid !== uid) d.log("job-claim-uid", { id: rec.id.slice(0, 8), why: "the claim took another uid: its reservation expires in 10 minutes" });
 			if (reservation) try { device().store.launched(reservation); } catch { /* it expires */ }
 		} catch (error) { d.log("job-claim-failed", { id: rec.id.slice(0, 8), error: (error as Error).message.slice(0, 120) }); }

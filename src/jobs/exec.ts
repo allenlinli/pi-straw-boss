@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { isTier } from "../priority.ts";
+import { endClaim } from "./claim.ts";
 import { readRun, runWork } from "./ledger.ts";
 
 // `cli.mjs job exec --id <id>` (docs/specs/2026-12-06-straw-link-later.md §1 "Run"): the detached process a box's runner (server/jobrun.ts) starts for one admitted job. It runs the job's program through
@@ -44,5 +45,8 @@ export async function runJobExec(argv: string[], io: ExecIo): Promise<number> {
 	if (ended.error) write(`\n[sb: the job could not start: ${ended.error}]\n`);
 	closeSync(log);
 	writeFileSync(join(dir, "exit.json"), `${JSON.stringify({ code: ended.code, signal: ended.signal ?? signalled ?? null, at: Date.now(), bytes: written, cut })}\n`, { mode: 0o600 });
+	// Its points stop counting now, as a `pool run` script's do at `pool done`: the runner's later end finds the claim finished and leaves it.
+	const claim = readRun(io.stateDir, rec.id)?.claim;
+	if (claim) endClaim(io.stateDir, claim, Date.now(), rec.sha, (error) => io.err(`the job's pool claim was not finished: ${error}\n`));
 	return 0;
 }

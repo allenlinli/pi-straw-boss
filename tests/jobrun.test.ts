@@ -8,7 +8,8 @@ import { readRun, type RunRecord, runWork, transition, writeRun } from "../src/j
 import type { JobWire } from "../src/link/jobwire.ts";
 import { capDir, type DeviceCap } from "../src/capacity.ts";
 import { createReservations } from "../src/capres.ts";
-import { findItem } from "../src/pool/store.ts";
+import { claimItem, findItem, poolKey, postItem, returnItem } from "../src/pool/store.ts";
+import { createPoolWatch } from "../src/server/poolwatch.ts";
 import { admitPoints } from "../src/workercap.ts";
 import type { Look, Procs, Tracked } from "../src/jobs/proc.ts";
 import { createJobRunner, jobEnv, jobOwner, QUEUE_MS, summaryOf } from "../src/server/jobrun.ts";
@@ -232,6 +233,25 @@ test("a cancel during the fetch wins: the job is refused once, nothing starts, t
 	assert.deepEqual((() => { try { return readdirSync(join(dir, "_reserved")); } catch { return []; } })(), [], "the admission's reservation is dropped");
 });
 
+test("one owner ends a job's pool claim: the pool watch leaves it whatever its pid and lease, the runner's end finishes it, and an item returned open with the job's uid is removed (review RV2-F001)", async () => {
+	const r = rig(), rec = queue(r);
+	await r.runner.tick();
+	const claim = readRun(stateDir, rec.id)!.claim!;
+	const watch = createPoolWatch({ stateDir, now: () => Date.now() + 3 * 3_600_000, log: () => {}, tell: async () => true, tellTower: async () => true, tellHead: async () => true, live: () => new Set(), cwdOf: () => project });
+	await watch.tick([], []);
+	assert.equal(findItem(stateDir, claim.item)!.item.state, "claimed", "its lease ran out and its pid is not this machine's, yet the watch leaves a job's claim");
+	r.live.delete(4001);
+	await r.runner.tick();
+	assert.equal(findItem(stateDir, claim.item)!.item.state, "done");
+	const b = queue(r);
+	await r.runner.tick();
+	const bc = readRun(stateDir, b.id)!.claim!;
+	assert.ok(returnItem(stateDir, bc.key, bc.item, { n: bc.n, now: Date.now(), why: "returned by an older build's watch" }));
+	r.live.delete(readRun(stateDir, b.id)!.pid!);
+	await r.runner.tick();
+	assert.equal(findItem(stateDir, bc.item), undefined, "no open item is left to be offered as work");
+});
+
 test("summaryOf takes the last line the regex matches, else the last line; jobEnv keeps SB_TIER", () => {
 	assert.equal(summaryOf("Passed! 1\nx\nFailed! 2\ny\n", "^(Passed|Failed)!"), "Failed! 2");
 	assert.equal(summaryOf("a\n\nb\n\n"), "b");
@@ -245,7 +265,9 @@ test("job exec runs the program through heavy run in the worktree, logs its outp
 	mkdirSync(wt, { recursive: true });
 	writeFileSync(cli, `const a = process.argv.slice(2); console.log(JSON.stringify({ progress: { message: "waiting" } })); console.log("args " + a.slice(0, 2).join(" ") + " -- " + a.slice(a.indexOf("--") + 1).join(" ")); console.log("cwd " + process.cwd()); console.error("warn"); process.exit(3);\n`);
 	const id = "f".repeat(32);
-	writeRun(stateDir, { v: 1, id, kind: "job", team: "t", from: FROM, fromLabel: "a", request: { kind: "job", name: "v3-unit", ref: "main", why: "", tier: "low", by: "" }, sentAt: 0, at: 0, state: "running", worktree: wt, job: { repo: "r", argv: ["gate.sh", "unit"], class: "test", points: 1, timeoutMin: 1, keep: false } });
+	const item = postItem(stateDir, { project, task: { subject: "job v3-unit", points: 1 }, by: "script:job-ffffffff", now: Date.now() }), key = poolKey(project).key;
+	const got = claimItem(stateDir, key, item.id, { by: "script:job-ffffffff", now: Date.now(), pid: process.pid, lease: Date.now() + 60_000 }) as { n: number };
+	writeRun(stateDir, { v: 1, id, kind: "job", team: "t", from: FROM, fromLabel: "a", request: { kind: "job", name: "v3-unit", ref: "main", why: "", tier: "low", by: "" }, sentAt: 0, at: 0, state: "running", worktree: wt, job: { repo: "r", argv: ["gate.sh", "unit"], class: "test", points: 1, timeoutMin: 1, keep: false }, claim: { key, item: item.id, n: got.n } });
 	mkdirSync(runWork(stateDir, id), { recursive: true });
 	const errs: string[] = [];
 	assert.equal(await runJobExec(["exec", "--id", id], { stateDir, env: { PATH: process.env.PATH }, err: (t) => void errs.push(t), cli, signals: () => {} }), 0);
@@ -256,6 +278,7 @@ test("job exec runs the program through heavy run in the worktree, logs its outp
 	assert.ok(log.includes(`cwd ${realpathSync(wt)}`) || log.includes(`cwd ${wt}`), log);
 	assert.match(log, /warn/);
 	assert.equal(JSON.parse(readFileSync(join(runWork(stateDir, id), "exit.json"), "utf8")).code, 3);
+	assert.equal(findItem(stateDir, item.id)!.item.state, "done", "job exec finishes its own pool claim right after exit.json (review RV2-F001)");
 	assert.equal(await runJobExec(["exec", "--id", "0".repeat(32)], { stateDir, env: {}, err: (t) => void errs.push(t) }), 1);
 	assert.equal(await runJobExec(["run"], { stateDir, env: {}, err: (t) => void errs.push(t) }), 2);
 });

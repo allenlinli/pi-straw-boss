@@ -26,7 +26,7 @@ export interface RunRecord {
 	 * pid's identity), and when it started. */
 	starting?: number; pid?: number; started?: string; startedAt?: number;
 	/** A4: the box's checkout of `repo`, the worktree the job runs in, the sha it fetched, and the pool claim that counts its points. */
-	checkout?: string; worktree?: string; sha?: string; claim?: { key: string; item: string; n: number };
+	checkout?: string; worktree?: string; sha?: string; claim?: { key: string; item: string; n: number; uid?: string };
 	/** A4: the job's definition as it was when the run started (a later change of config.json does not move a running job), and the summary regex's source. */
 	job?: { repo: string; argv: string[]; class: "test" | "build" | "browser"; points: number; timeoutMin: number; summary?: string; keep: boolean };
 	/** Why a running or queued run was stopped: `cancelled` by its sender, `revoked` by a roster, trust or hold change, `timeout` at its limit (its group is reaped: jobs/proc.ts `stop`). */

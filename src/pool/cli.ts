@@ -1,3 +1,4 @@
+import { isJobClaim } from "./rule.ts";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { capDir, readBudget, readDevice } from "../capacity.ts";
@@ -40,6 +41,7 @@ export function runPool(argv: string[], io: PoolCliIo): number {
 	let a: ReturnType<typeof parse>;
 	try { a = parse(argv); } catch (error) { io.err(`${(error as Error).message}\n`); return 2; }
 	const { sub, f } = a, now = (io.now ?? Date.now)(), dir = io.stateDir, label = (f.label ?? "cli").replace(/[^\w.-]/g, "").slice(0, 40) || "cli", by = `script:${label}`;
+	if (isJobClaim(by)) { io.err(`${JSON.stringify({ refused: "labels job-<8 hex> are link jobs': pick another --label" })}\n`); return 2; }
 	const json = (v: unknown) => (io.out(`${JSON.stringify(v)}\n`), 0), refuse = (why: string) => (io.err(`${JSON.stringify({ refused: why })}\n`), 1);
 	try {
 		const lease = () => now + (f.lease ? everyOf(f.lease) : SCRIPT_LEASE_MS);

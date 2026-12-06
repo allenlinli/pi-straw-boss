@@ -61,6 +61,18 @@ The box takes it only from a controller it trusts at `dispatch`, keeps it relati
 Your `capacity.max` in the box's `config.json` caps any raise, and a new `capacity.budget` voids the adjustment for good. The box's towers read a quiet line of it at their next run.
 The box's `/boss board` line names it: `capacity 3 / 5 pts (boss 4, +1 by mac · standing)`.
 
+### Jobs and evidence
+
+A controller can ask a box to run a gate it declared, with no model on either side: `link_job {action: "run", device: "box-2", job: "v3-unit", ref: "feat/x", why: "full unit suite before the slip"}`.
+You declare the box's jobs in its `config.json` `jobs` (the program, its repository, its points and its time limit); the controller only names one and gives a branch or a sha.
+The box queues the job against its `capacity.budget`, runs it in a fresh worktree through a heavy slot, and sends back one line with the tail of its log: `link_job J7 «v3-unit» on box-2 @a1b2c3d4e5f6: fail (exit 1) in 6m12s · Failed! 3 failed, 812 passed · log ~/.pi/agent/straw-boss/jobs/in/<id>/out.log`.
+The box's board shows its jobs, and the controller sees them as unit rows. It takes them only from a controller it trusts at `dispatch`, and only from its holder while held.
+
+A box has no database access. When a worker there needs rows, it asks the device that has: `link_job {action: "evidence", target: "ws01-staging", queryFile: "q.sql", why: "slip evidence for MP-6610"}`.
+That device declares its targets in `config.json` `evidence`. Its standing main reads each query in full and approves or declines it; with no standing main, or none answering in 30 minutes, the query becomes an Approve or Decline card on your list.
+sb filters no SQL: the read-only login in the target's `argv` is the guard, so never declare a production target. The result file (up to 128 KiB gzipped) comes back to the worker, and the device keeps an audit line per request with no query text.
+A requester's `why` is shown to whoever approves and grants nothing: a refusal is disputed with `call_tower why=blocked`, never by asking again with your words in it.
+
 ### Skipped git hooks on a box
 
 On an unattended box an agent's `git commit`, `git push` or `git merge` may not skip the repository's hooks (`--no-verify`, `commit -n`, `-c core.hooksPath=…`, `GIT_CONFIG_*` naming core.hooksPath, `HUSKY=0`), nor may it set `core.hooksPath` with `git config`: sb refuses the command and names the command that would allow it.

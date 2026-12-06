@@ -61,6 +61,18 @@ Straw Link 把做同一個專案的隊友電腦上的塔台連起來。
 盒子 `config.json` 裡你設的 `capacity.max` 限制任何調高，新的 `capacity.budget` 則讓調整永久作廢。盒子的塔台會在下次 run 時讀到一行安靜的紀錄。
 盒子的 `/boss board` 那一行會寫出調整：`capacity 3 / 5 pts (boss 4, +1 by mac · standing)`。
 
+### 工作與證據查詢
+
+控制者可以請盒子執行它宣告過的閘門，兩端都不經模型：`link_job {action: "run", device: "box-2", job: "v3-unit", ref: "feat/x", why: "full unit suite before the slip"}`。
+盒子的工作由你在它的 `config.json` `jobs` 宣告（程式、儲存庫、點數與時間限制）；控制者只能指名其中一個，並給一個分支或 sha。
+盒子依 `capacity.budget` 排入這個工作，透過重型槽位在新的 worktree 裡執行，送回一行結果與日誌尾段：`link_job J7 «v3-unit» on box-2 @a1b2c3d4e5f6: fail (exit 1) in 6m12s · Failed! 3 failed, 812 passed · log ~/.pi/agent/straw-boss/jobs/in/<id>/out.log`。
+盒子的看板會顯示它的工作，控制者則看到單位列。它只接受以 `dispatch` 信任的控制者送來的工作，被持有時只接受持有者的。
+
+盒子沒有資料庫存取權。那裡的工作者需要資料時，向有權限的裝置要：`link_job {action: "evidence", target: "ws01-staging", queryFile: "q.sql", why: "slip evidence for MP-6610"}`。
+那台裝置在 `config.json` `evidence` 宣告它的目標。它的常駐主智慧體會完整閱讀每個查詢並核准或拒絕；沒有常駐主智慧體，或 30 分鐘內沒人回答時，查詢會變成你清單上的一張核准或拒絕卡片。
+sb 不過濾 SQL：目標 `argv` 裡的唯讀登入才是防線，所以絕不要宣告正式環境目標。結果檔（gzip 後最多 128 KiB）會送回工作者，裝置也為每個請求留一行不含查詢文字的稽核記錄。
+請求者的 `why` 會顯示給核准者看，但不授予任何權限：對拒絕有異議時用 `call_tower why=blocked`，絕不是把你的話放進去再問一次。
+
 ### 盒子上略過 git hook
 
 在無人值守的盒子上，智慧體的 `git commit`、`git push` 或 `git merge` 不得略過儲存庫的 hook（`--no-verify`、`commit -n`、`-c core.hooksPath=…`、指名 core.hooksPath 的 `GIT_CONFIG_*`、`HUSKY=0`），也不得用 `git config` 設定 `core.hooksPath`：sb 會拒絕這道指令，並附上能核准它的指令。

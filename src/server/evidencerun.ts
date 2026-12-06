@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,9 +6,8 @@ import { gzipSync } from "node:zlib";
 import { resolveExe } from "../exe.mjs";
 import { type EvidenceTarget, readEvidence } from "../jobs/config.ts";
 import { jobsDir, readRun, readRuns, type RunRecord, runWork, writeRun } from "../jobs/ledger.ts";
+import { signalGroup, startDetached } from "../jobs/proc.ts";
 import { JOB_LIMITS, type JobWire, type Outcome } from "../link/jobwire.ts";
-import { sendSignal } from "../procs/kill.ts";
-import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { blankUser } from "./carmirror.ts";
 import type { createApproval } from "./evidenceapprove.ts";
 import type { EvidenceHandler } from "./jobsink.ts";
@@ -62,15 +61,14 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		let file: string;
 		try { file = resolveExe(args[0]!, { env: d.env ?? process.env }); } catch (error) { save(rec, { startedAt: d.now() }); return end(rec, "error", `the target's program cannot be found: ${(error as Error).message.slice(0, 120)}`); }
 		const started = save(rec, { state: "running", startedAt: d.now() });
-		const child = spawn(file, args.slice(1), { cwd: dir, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", env: d.env ?? process.env });
-		noteOwned(child.pid); // a test run's kill guard lets its own children be signalled; a no-op otherwise
+		const child = startDetached({ file, args: args.slice(1), cwd: dir, env: d.env ?? process.env, pipes: true });
 		const out: Buffer[] = [];
 		let size = 0, cut = false, err = "";
 		child.stdout!.on("data", (b: Buffer) => { if (cut) return; if (size + b.length > target.maxBytes) { out.push(b.subarray(0, target.maxBytes - size), Buffer.from(CUT)); size = target.maxBytes; cut = true; } else { out.push(b); size += b.length; } });
 		child.stderr!.setEncoding("utf8").on("data", (t: string) => { if (err.length < STDERR_KEPT) err = (err + t).slice(0, STDERR_KEPT); });
 		child.stdin!.on("error", () => undefined);
 		child.stdin!.end(target.stdin === "query" ? query : "");
-		const group = (signal: "SIGTERM" | "SIGKILL") => { try { if (child.pid !== undefined && process.platform !== "win32") sendSignal(-child.pid, signal); else child.kill(signal); } catch { /* gone */ } };
+		const group = (signal: "SIGTERM" | "SIGKILL") => void (child.pid !== undefined ? signalGroup(child.pid, signal) : child.kill(signal));
 		let late: ReturnType<typeof setTimeout> | undefined;
 		const timer = setTimeout(() => { const p = procs.get(rec.id); if (p) p.stopped ??= "timeout"; group("SIGTERM"); (late = setTimeout(() => group("SIGKILL"), KILL_AFTER_MS)).unref(); }, target.timeoutSec * 1000);
 		timer.unref();
@@ -80,7 +78,6 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 			clearTimeout(timer);
 			clearTimeout(late);
 			procs.delete(rec.id);
-			if (child.pid !== undefined) forgetOwned(child.pid);
 			soon(); // a slot is free: the next approved query starts
 			const now = readRun(d.stateDir, rec.id) ?? started, body = Buffer.concat(out), stopped = p?.stopped;
 			const first = blankUser(err.trim().split("\n")[0] ?? "").slice(0, 160);
@@ -123,7 +120,7 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		},
 		stop(rec, why) {
 			const p = procs.get(rec.id);
-			if (p) { p.stopped = why; try { if (p.child.pid !== undefined && process.platform !== "win32") sendSignal(-p.child.pid, "SIGTERM"); else p.child.kill("SIGTERM"); } catch { /* gone */ } return; }
+			if (p) { p.stopped = why; if (p.child.pid !== undefined) signalGroup(p.child.pid, "SIGTERM"); return; }
 			const fresh = readRun(d.stateDir, rec.id);
 			if (fresh && (fresh.state === "queued" || fresh.state === "approval")) refuse(fresh, why === "cancelled" ? "cancelled by its sender" : "revoked");
 		},

@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
@@ -8,12 +7,12 @@ import { gzipSync } from "node:zlib";
 import { capDir, readBudget, readDevice } from "../capacity.ts";
 import { createReservations } from "../capres.ts";
 import { readJobs } from "../jobs/config.ts";
+import { signalGroup, startDetached } from "../jobs/proc.ts";
 import { readRun, readRuns, type RunRecord, runWork, writeRun } from "../jobs/ledger.ts";
 import type { JobWire } from "../link/jobwire.ts";
 import { mapProject } from "../pool/away.ts";
 import { postTask } from "../pool/post.ts";
 import { claimItem, finishItem, poolKey } from "../pool/store.ts";
-import { sendSignal } from "../procs/kill.ts";
 import { admitPoints } from "../workercap.ts";
 import type { KindHandler } from "./jobsink.ts";
 import { type Git, runGit } from "./workeropen.ts";
@@ -54,8 +53,8 @@ export function summaryOf(text: string, summary?: string): string {
 
 export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<void>; units(team?: string): { unit: string; state: string; monitors: string[] }[] } {
 	const git = d.git ?? runGit, alive = d.alive ?? realAlive, now = () => d.now();
-	const kill = d.kill ?? ((pid, signal) => { try { sendSignal(-pid, signal); } catch { /* gone */ } });
-	const start = d.start ?? ((args, env) => { const c = spawn(process.execPath, args, { detached: true, stdio: "ignore", env }); c.unref(); c.on("error", () => undefined); return c.pid; });
+	const kill = d.kill ?? signalGroup;
+	const start = d.start ?? ((args, env) => { const c = startDetached({ file: process.execPath, args, env, pipes: false }); c.on("error", () => undefined); return c.pid; });
 	const worktreeOf = d.worktreeOf ?? ((repo, id) => join(homedir(), ".herdr", "worktrees", repo, `job-${id.slice(0, 8)}`));
 	const refusedWhy = new Map<string, string>(), starting = new Set<string>();
 	/** Passes run one after another; a call while one runs gets the next, which starts after it (so a caller's look sees its own change), and calls before that next starts share it. */

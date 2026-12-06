@@ -57,6 +57,15 @@ test("grants come in orderKey order: none at red, one a minute at amber, up to t
 	assert.deepEqual(tick(undefined).notices, [], "every ticket is granted; a look with no level is green");
 });
 
+test("the next amber look grants both its ordinary place and the withdrawn grant", () => {
+	const { w, add, tick } = world();
+	const a = add("s-api", "A", "high"), b = add("s-web", "B", "normal"), c = add("s-web", "C", "low");
+	assert.deepEqual(tick("amber").notices.map(n => n.id), [a.id]);
+	assert.equal(w.queue.withdraw("s-api", "A")?.id, a.id);
+	w.clock.advance(MIN);
+	assert.deepEqual(tick("amber").notices.map(n => n.id), [b.id, c.id]);
+});
+
 test("a grant surrendered just before expiry is handed on at the next look, but an expired grant returns no slot", () => {
 	for (const active of [true, false]) {
 		const { w, add, tick } = world();

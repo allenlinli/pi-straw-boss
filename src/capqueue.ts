@@ -131,7 +131,7 @@ export function createQueueWatch(dir: string) {
 			if (level === "green") picks.push(...waiting.slice(0, QUEUE.green).map((t) => ({ t })));
 			else if (level === "amber") { if (waiting[0] && o.now - last >= QUEUE.amberEveryMs - EARLY_MS) picks.push({ t: waiting[0] }); }
 			else if (o.now - maxwait >= QUEUE.maxWaitEveryMs - EARLY_MS) ((t) => t && picks.push({ t, why: "maxwait" }))(waiting.find((t) => o.now - t.queuedAt >= QUEUE.maxWaitMs));
-			for (const t of waiting.slice(0, released)) if (!picks.some(p => p.t.id === t.id)) picks.push({ t });
+			if (released) for (const t of waiting.filter(t => !picks.some(p => p.t.id === t.id)).slice(0, released)) picks.push({ t });
 			const grants = picks.filter(({ t }) => existsSync(file(t.id))); // a launch that started in the meantime took its ticket
 			// The pace first: a server that dies between the two never grants again before its time.
 			if (grants.length) writeJson(dir, STATE, { last: o.now, ...(grants.some((p) => p.why) ? { maxwait: o.now } : fin(state.maxwait) ? { maxwait: state.maxwait } : {}) });

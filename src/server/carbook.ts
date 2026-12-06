@@ -406,7 +406,7 @@ export class CarBook {
 			if (state === "received" && !file) {
 				if (!look.cwd) throw refusal("sb: cannot check receipt evidence without the integrator's folder");
 				const checkout = projectAppsDir(look.cwd) ?? enclosingAppsDir(look.cwd) ?? await this.d.checkoutOf?.(look) ?? look.cwd;
-				const errors = this.d.acceptance(slip, look.cwd, checkout);
+				const errors = await this.d.acceptance(slip, look.cwd, checkout, this.d.git);
 				if (errors.length) throw refusal(errors.join("; "));
 				retained = await retakeWeight(this.d, this.cars.get(project)?.values() ?? [], project, setter.session, slip, look.cwd, checkout);
 			}

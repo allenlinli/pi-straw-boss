@@ -40,7 +40,7 @@ export function carWorld(o: { store?: boolean; checkEvidence?: boolean } = {}) {
 		startOf, secret: () => `secret-${++counter}`, log: (event: string, facts: Record<string, unknown>) => void logs.push(`${event} ${JSON.stringify(facts)}`),
 		// The integrator's workspace is the tower's: its checkout is where the check at `received` reads the remote and the app's base (nothing is read while `repo()` and `appBase()` have not made them).
 		checkoutOf: async () => checkout,
-		acceptance: o.checkEvidence ? receiptAcceptance : () => [], // unrelated book tests supply synthetic slips with no evidence files
+		acceptance: o.checkEvidence ? receiptAcceptance : async () => [], // unrelated book tests supply synthetic slips with no evidence files
 		// The opens the towers' opener ledgers keep, by `<project>/<code>`: the session, the integrator, and the base, heads and remote read at the open.
 		openOf: (project: string, code: string) => opens.get(`${project}/${code}`),
 		// The panes that carry a train's `sb_train` token, as Herdr lists them.

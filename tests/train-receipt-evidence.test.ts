@@ -5,6 +5,27 @@ import { test } from "node:test";
 import { appBase, carWorld, COORD, INTEG } from "./train-car-rig.ts";
 import { CODE, evidence, SHA_A, SHA_B, slip } from "./train-fixtures.ts";
 
+test("receipt awaits the server's async git once per distinct delta head", async () => {
+	const w = carWorld({ checkEvidence: true });
+	try {
+		appBase(w);
+		const original = w.deps.git, calls: string[][] = [];
+		w.deps.git = async (cwd, args, env) => {
+			if (!args.includes("merge-base")) return original(cwd, args, env);
+			await new Promise<void>(done => setImmediate(done));
+			calls.push(args); return "";
+		};
+		const proof = evidence({}, { evidence: "proof.txt", delta: "proof.txt", on: { head: SHA_B } });
+		const entries = proof.accepted as unknown[];
+		writeFileSync(join(w.work, "proof.txt"), "passed");
+		writeFileSync(join(w.work, "accept.json"), JSON.stringify({ ...proof, accepted: [...entries, ...entries] }));
+		w.book.noteForward({ fwd: "e".repeat(16), from: COORD, to: [INTEG], text: slip({ accept: "accept.json" }) });
+		const got = await w.integ.set({ state: "received", car: { head: SHA_A, project: "acme" }, fields: { train: CODE, departs: "next" } });
+		assert.equal(got.state, "received");
+		assert.deepEqual(calls.map(args => args.slice(-2)), [[SHA_B, SHA_A]]);
+	} finally { w.done(); }
+});
+
 test("receipt checks the selected slip even when another block shares its head or the restart copy is too short", async () => {
 	for (const mode of ["duplicate", "long"]) {
 		const w = carWorld({ checkEvidence: true });

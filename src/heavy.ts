@@ -13,7 +13,7 @@ const SCRIPT_TEST = /^test/, SCRIPT_BUILD = /^(?:build|check|typecheck|type-chec
 const CHROME = new Set(["chromium", "chromium-browser", "chrome", "google-chrome", "google-chrome-stable"]);
 
 /** The segments of a command, each as its words with the shell's quotes taken off. A `#` at the start of a word comments out the rest of its line. */
-function segments(command: string): string[][] {
+export function segments(command: string): string[][] {
 	const out: string[][] = [];
 	let words: string[] = [], word = "", has = false, quote: string | undefined;
 	const endWord = () => { if (has) words.push(word); word = ""; has = false; };

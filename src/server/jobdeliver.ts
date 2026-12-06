@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { stamp } from "../header.ts";
 import { handovers, successorOf } from "../peertargets.ts";
+import { standingOf } from "../standing.ts";
+import { tellVia } from "./boardpanel.ts";
 import type { IntercomLike } from "./kit.ts";
 
 // Delivery of the job wire's lines to the session that asked (docs/specs/2026-12-06-straw-link-later.md §0, "Delivery to the requester"): a code-written line (`kind=link_job`, or `evidence_request` for
@@ -21,21 +21,9 @@ export interface DeliverDeps {
 /** Who a line goes to: the session that asked, and the workspace it asked from (for the standing main). */
 export interface Addressee { session: string; ws?: string }
 
-/** The standing mains of `ws` that are live: a pane whose tokens say `sb_role=main` and `sb_duty=standing`, and the session in it. */
-export async function standingOf(d: Pick<DeliverDeps, "sessions" | "panes">, ws: string | undefined): Promise<string[]> {
-	const [sessions, panes] = await Promise.all([d.sessions().catch(() => []), d.panes().catch(() => [])]);
-	const ids = panes.filter((p) => (ws === undefined || p.workspace_id === ws) && p.tokens?.sb_role === "main" && p.tokens.sb_duty === "standing").map((p) => p.pane_id);
-	return sessions.filter((s) => s.herdrLocation?.paneId && ids.includes(s.herdrLocation.paneId)).map((s) => s.id);
-}
 
 export function createDeliver(d: DeliverDeps) {
-	const send = async (to: string, text: string, kind: LineKind, quiet: boolean): Promise<boolean> => {
-		const c = d.client();
-		if (!c?.isConnected()) return false;
-		const message = stamp({ from: { name: "straw boss", id: d.serverId, role: "session" }, kind, scope: "session", to: [{ name: to, id: to, role: "session" }], reply: false }, text);
-		const sent = await c.send(to, { text: message, messageId: `${kind.replace("_", "-")}-${randomUUID()}`, ...(quiet ? { noWake: true } : {}) }).catch(() => undefined);
-		return sent?.delivered === true;
-	};
+	const send = async (to: string, text: string, kind: LineKind, quiet: boolean): Promise<boolean> => (await tellVia(d.client, d.serverId, kind)(to, text, undefined, { noWake: quiet })) !== false;
 	return {
 		send,
 		/**

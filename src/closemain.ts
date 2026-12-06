@@ -1,3 +1,4 @@
+import { isStandingPane } from "./standing.ts";
 import type { NormalEnd } from "./closing.ts";
 import { randomUUID } from "node:crypto";
 import { createDeadPanes } from "./deadpane.ts";
@@ -90,7 +91,7 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 	/** Whether `from` is a standing main of this device: listed by the broker in a pane Herdr marks main and standing. */
 	const standingAsks = async (from: string, all: Pane[]) => {
 		const at = (await s.c.listSessions()).find((x) => x.id === from)?.herdrLocation?.paneId, pane = at ? all.find((p) => p.pane_id === at) : undefined;
-		return pane?.tokens?.sb_role === "main" && pane.tokens.sb_duty === "standing";
+		return isStandingPane(pane);
 	};
 	/** Why this main will not close for `from`; none when it will. `busy`: something running would be lost, which may pass; the rest is a no. */
 	const judge = async (from: string, interrupt = false): Promise<{ reason: string; busy?: true } | undefined> => {

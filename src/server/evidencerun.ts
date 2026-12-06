@@ -1,3 +1,4 @@
+import { serial } from "../jobs/serial.ts";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -105,7 +106,7 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		child.once("error", (error: Error) => { if (procs.has(rec.id)) void finish(null, error.message).catch(failed); });
 	}
 	const targets = () => readEvidence(d.stateDir).targets;
-	async function tick(): Promise<void> {
+	async function pass(): Promise<void> {
 		d.approval.tick();
 		const all = readRuns(d.stateDir).filter((r) => r.kind === "evidence");
 		// A query a stopped server left running: its output went with that server, so it is reaped (when it is still that process) and ended.
@@ -124,7 +125,8 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 			run(rec, target);
 		}
 	}
-	const soon = () => setImmediate(() => void tick().catch((error: Error) => d.log("evidence-tick-failed", { error: error.message.slice(0, 160) })));
+	const tick = serial(pass, (error) => d.log("evidence-tick-failed", { error: error.message.slice(0, 160) }));
+	const soon = () => setImmediate(() => void tick());
 	return {
 		names: () => [...targets().keys()],
 		requesters: () => readEvidence(d.stateDir).requesters,

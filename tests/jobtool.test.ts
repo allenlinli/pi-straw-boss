@@ -95,7 +95,7 @@ test("a line reaches the session that asked; when it is gone, its successor by t
 		stateDir: root, serverId: "sb-server", log: (e) => void logged.push(e),
 		sessions: async () => [...live].map((id) => ({ id, herdrLocation: { paneId: `p-${id}` } })),
 		panes: async () => [{ pane_id: "p-s-standing", workspace_id: "w1", tokens: { sb_role: "main", sb_duty: "standing" } }, { pane_id: "p-s-new", workspace_id: "w1", tokens: { sb_role: "main", sb_duty: "coordinator" } }],
-		client: () => ({ isConnected: () => true, send: async (to: string, m: { text: string; noWake?: boolean }) => (sends.push({ to, text: m.text, ...(m.noWake ? { noWake: true } : {}) }), { id: "x", delivered: true }) }) as never,
+		client: () => ({ isConnected: () => true, send: async (to: string, m: { text: string; noWake?: boolean }) => (sends.push({ to, text: m.text, ...(m.noWake ? { noWake: true } : {}) }), { id: "x", delivered: true, delivery: "socket_delivered" }) }) as never,
 	});
 	assert.equal(await d.deliver({ session: "s-old", ws: "w1" }, "link_job J1: pass"), "s-old");
 	assert.match(sends[0]!.text, /^\[straw net from="straw boss" id=sb-server role=session .*kind=link_job .*\] link_job J1: pass$/);

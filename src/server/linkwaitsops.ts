@@ -19,7 +19,8 @@ import { placeOf, pushOp } from "./poolwire.ts";
 import { createCapAdjust } from "./capadjustops.ts";
 import { createDigest } from "../digest.ts";
 import type { AdjustSink } from "../link/capwire.ts";
-import { createDeliver, standingOf } from "./jobdeliver.ts";
+import { createDeliver } from "./jobdeliver.ts";
+import { isStandingPane, standingOf } from "../standing.ts";
 import { createApproval, slotCards } from "./evidenceapprove.ts";
 import { createEvidence } from "./evidencerun.ts";
 import { createJobs, type Jobs } from "./jobops.ts";
@@ -200,13 +201,13 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 					case "cap-adjust": {
 						// A2 (the boss's decision, 2026-12-06): a standing main moves a linked box's worker cap by up to ±2 with no boss; a late answer comes to it as a notice from its workspace's tower identity.
 						const n = await net(), me = n.sessions.find((s) => s.id === from), pane = me && n.ps.find((p) => p.pane_id === me.herdrLocation?.paneId), ws = pane?.workspace_id;
-						if (!me || pane?.tokens?.sb_role !== "main" || pane.tokens.sb_duty !== "standing") return { ok: false, error: "Only a standing main of this computer moves a box's worker cap; anyone else asks the standing main, or the boss" };
+						if (!me || !isStandingPane(pane)) return { ok: false, error: "Only a standing main of this computer moves a box's worker cap; anyone else asks the standing main, or the boss" };
 						return await capAdjust.request({ session: from, main: nameOf(me) || from, device: String(body.device ?? ""), delta: body.delta, why: body.why, tell: (text) => void (ws && o.towers()?.post(ws, [from], `sb: ${text}`, "link_notice", {})) });
 					}
 					case "link-job": {
 						// link_job (jobops.ts): any session of this computer, a subagent too; approve and decline only from a pane that says it is a standing main.
 						const n = await net(), me = n.sessions.find((s) => s.id === from), pane = me && n.ps.find((p) => p.pane_id === me.herdrLocation?.paneId);
-						return await jobs.op(body, { session: from, name: (me && nameOf(me)) || from.slice(0, 8), ...(pane?.workspace_id ? { ws: pane.workspace_id } : {}), standing: pane?.tokens?.sb_role === "main" && pane.tokens.sb_duty === "standing" });
+						return await jobs.op(body, { session: from, name: (me && nameOf(me)) || from.slice(0, 8), ...(pane?.workspace_id ? { ws: pane.workspace_id } : {}), standing: isStandingPane(pane) });
 					}
 					default: return { ok: false, error: "unknown request" };
 				}

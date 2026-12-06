@@ -5,7 +5,7 @@ import { resolveExe } from "../exe.mjs";
 import type { HeavyClass } from "../heavy.ts";
 import { type Held, heavyDirOf, heavyLines, heavyLog, JITTER_MS, type Look, openTable, ordinal, POLL_MS, slotCountOf, type Table } from "../heavyslots.ts";
 import { isTier } from "../priority.ts";
-import { sendSignal } from "../procs/kill.ts";
+import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { lockDirOf } from "./trainlock.ts";
 
@@ -109,14 +109,10 @@ async function runProgram(program: string[], held: Held | undefined, io: HeavyIo
 		return 1;
 	}
 	noteOwned(pid);
-	const groupAlive = () => { try { process.kill(group ? -pid : pid, 0); return true; } catch { return false; } };
-	const signal = (name: "SIGTERM" | "SIGKILL") => { try { if (group) sendSignal(-pid, name); else child.kill(name); } catch { /* gone */ } };
 	try {
 		const first = await Promise.race([exited, stopped.then(() => "stop" as const)]);
 		if (first !== "stop") return first.error ? (io.err(`could not start ${program[0]}: ${first.error.message}\n`), 1) : first.code ?? 128 + (first.signal ? constants.signals[first.signal] : 0);
-		signal("SIGTERM");
-		for (const end = Date.now() + GRACE_MS; groupAlive() && Date.now() < end;) await realSleep(50);
-		if (groupAlive()) signal("SIGKILL");
+		await endGroup(child, { group, graceMs: GRACE_MS, sleep: realSleep });
 		await Promise.race([exited, realSleep(500)]);
 		return 128 + constants.signals.SIGTERM;
 	} finally {

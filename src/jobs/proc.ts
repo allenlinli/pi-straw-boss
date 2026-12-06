@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { reap, sendSignal } from "../procs/kill.ts";
+import { endGroup } from "../procs/group.ts";
+import { reap } from "../procs/kill.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { OWNER_KEY, readOwners } from "../procs/marker.ts";
 import { type Proc, readTable, type Ref, refOf } from "../procs/table.ts";
@@ -31,13 +32,11 @@ export interface ProcSeams {
 	/** The owner marker each pid carries (procs/marker.ts `readOwners`). */ owners?(pids: readonly number[]): Promise<Map<number, string>>;
 	/** A pid's start time, read without blocking (startof.ts `startedLater`). */ started?(pid: number): Promise<string | undefined>;
 	/** The kill sequence (procs/kill.ts `reap`). */ reap?: typeof reap;
-	/** A signal to a group or a pid. */ signal?(target: number, signal: "SIGTERM" | "SIGKILL"): void;
 }
 
 export function createProcs(s: ProcSeams = {}): Procs {
 	const table = s.table ?? (() => readTable(undefined, { all: true })), owners = s.owners ?? ((pids) => readOwners(pids));
-	const started = s.started ?? ((pid) => startedLater(pid, { hold: false })), kill = s.reap ?? reap, signal = s.signal ?? sendSignal;
-	const group = (pid: number) => (process.platform === "win32" ? pid : -pid);
+	const started = s.started ?? ((pid) => startedLater(pid, { hold: false })), kill = s.reap ?? reap;
 	return {
 		start(spec, on) {
 			on.mark();
@@ -81,11 +80,7 @@ export function createProcs(s: ProcSeams = {}): Procs {
 		},
 		stopChild(child, graceMs = KILL_AFTER_MS) {
 			if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-			const pid = child.pid, send = (sig: "SIGTERM" | "SIGKILL") => { try { signal(group(pid), sig); } catch { /* gone */ } };
-			send("SIGTERM");
-			const late = setTimeout(() => send("SIGKILL"), graceMs);
-			late.unref();
-			child.once("exit", () => clearTimeout(late));
+			void endGroup(child, { group: process.platform !== "win32", graceMs });
 		},
 	};
 }

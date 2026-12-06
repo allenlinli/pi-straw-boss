@@ -1,3 +1,4 @@
+import { serial } from "../jobs/serial.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
@@ -13,7 +14,7 @@ import { readRun, readRuns, type RunRecord, type RunState, runWork, transition }
 import type { JobWire } from "../link/jobwire.ts";
 import { mapProject } from "../pool/away.ts";
 import { endClaim } from "../jobs/claim.ts";
-import { claimItem, newUid, poolKey, postItem } from "../pool/store.ts";
+import { newUid, postItem, scriptClaim } from "../pool/store.ts";
 import { admitPoints } from "../workercap.ts";
 import type { KindHandler } from "./jobsink.ts";
 import { type Git, runGit } from "./workeropen.ts";
@@ -62,8 +63,6 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 	const git = d.git ?? runGit, procs = d.procs ?? createProcs(), now = () => d.now();
 	const worktreeOf = d.worktreeOf ?? ((repo, id) => join(homedir(), ".herdr", "worktrees", repo, `job-${id.slice(0, 8)}`));
 	const refusedWhy = new Map<string, string>(), starting = new Set<string>(), halted = new Map<string, number>();
-	/** Passes run one after another; a call while one runs gets the next, which starts after it (so a caller's look sees its own change), and calls before that next starts share it. */
-	let chain: Promise<void> = Promise.resolve(), next: Promise<void> | undefined;
 	const jobs = () => readRuns(d.stateDir).filter((r) => r.kind === "job");
 	const queue = () => jobs().filter((r) => r.state === "queued").sort((a, b) => RANK[b.request.tier] - RANK[a.request.tier] || a.at - b.at);
 	const move = (rec: Pick<RunRecord, "id">, from: readonly RunState[], change: Partial<RunRecord>) => transition(d.stateDir, rec.id, from, change);
@@ -158,9 +157,9 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		const next = readRun(d.stateDir, rec.id) ?? running;
 		try {
 			const by = scriptBy(rec), item = postItem(d.stateDir, { project: checkout, task: { subject: `job ${rec.request.name} for ${rec.fromLabel}`, points: def.points, uid }, by, name: jobOwner(rec), now: now() });
-			const got = claimItem(d.stateDir, poolKey(checkout).key, item.id, { by, now: now(), pid, lease: now() + def.timeoutMin * 60_000 + 10 * 60_000 });
-			if (!("refusal" in got)) move(next, ["running"], { claim: { key: poolKey(checkout).key, item: item.id, n: got.n, ...(got.item.claim?.uid ? { uid: got.item.claim.uid } : {}) } });
-			if (!("refusal" in got) && got.item.claim?.uid !== uid) d.log("job-claim-uid", { id: rec.id.slice(0, 8), why: "the claim took another uid: its reservation expires in 10 minutes" });
+			const got = scriptClaim(d.stateDir, item, { by, now: now(), pid, lease: now() + def.timeoutMin * 60_000 + 10 * 60_000 });
+			if (!("refusal" in got)) move(next, ["running"], { claim: { key: got.key, item: item.id, n: got.n, ...(got.uid ? { uid: got.uid } : {}) } });
+			if (!("refusal" in got) && got.uid !== uid) d.log("job-claim-uid", { id: rec.id.slice(0, 8), why: "the claim took another uid: its reservation expires in 10 minutes" });
 			if (reservation) try { device().store.launched(reservation); } catch { /* it expires */ }
 		} catch (error) { d.log("job-claim-failed", { id: rec.id.slice(0, 8), error: (error as Error).message.slice(0, 120) }); }
 		d.log("job-started", { id: rec.id.slice(0, 8), name: rec.request.name, pid, sha: sha.slice(0, 12) });
@@ -197,7 +196,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		move(fresh, ["running"], { stopped: why });
 		void tick();
 	}
-	const tick = (): Promise<void> => (next ??= chain = chain.then(() => { next = undefined; return pass(); }).catch((error: Error) => d.log("job-tick-failed", { error: error.message.slice(0, 160) })));
+	const tick = serial(pass, (error) => d.log("job-tick-failed", { error: error.message.slice(0, 160) }));
 	return {
 		names: () => [...readJobs(d.stateDir).keys()],
 		admit(rec) {

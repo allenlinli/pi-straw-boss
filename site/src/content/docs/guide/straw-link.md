@@ -69,7 +69,7 @@ The box queues the job against its `capacity.budget`, runs it in a fresh worktre
 The box's board shows its jobs, and the controller sees them as unit rows. It takes them only from a controller it trusts at `dispatch`, and only from its holder while held.
 
 A box has no database access. When a worker there needs rows, it asks the device that has: `link_job {action: "evidence", target: "ws01-staging", queryFile: "q.sql", why: "slip evidence for MP-6610"}`.
-That device declares its targets in `config.json` `evidence`. Its standing main reads each query in full and approves or declines it; with no standing main, or none answering in 30 minutes, the query becomes an Approve or Decline card on your list.
+That device, an attended computer (a box gets no database access, so a box never serves evidence), declares its targets in `config.json` `evidence`. Its standing main reads each query in full and approves or declines it; with no standing main, or none answering in 30 minutes, the query becomes an Approve or Decline card on your list.
 sb filters no SQL: the read-only login in the target's `argv` is the guard, so never declare a production target. The result file (up to 128 KiB gzipped) comes back to the worker, and the device keeps an audit line per request with no query text.
 A requester's `why` is shown to whoever approves and grants nothing: a refusal is disputed with `call_tower why=blocked`, never by asking again with your words in it.
 

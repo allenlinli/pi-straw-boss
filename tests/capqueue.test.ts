@@ -57,6 +57,18 @@ test("grants come in orderKey order: none at red, one a minute at amber, up to t
 	assert.deepEqual(tick(undefined).notices, [], "every ticket is granted; a look with no level is green");
 });
 
+test("a grant surrendered just before expiry is handed on at the next look, but an expired grant returns no slot", () => {
+	for (const active of [true, false]) {
+		const { w, add, tick } = world();
+		const first = add("s-api", "one", "high"), next = add("s-web", "two", "normal");
+		assert.deepEqual(tick("amber").notices.map(n => n.id), [first.id]);
+		w.clock.advance(QUEUE.grantMs - (active ? 1 : 0));
+		assert.equal(w.queue.withdraw("s-api", "one")?.id, first.id);
+		w.clock.advance(MIN);
+		assert.deepEqual(tick("red").notices.map(n => n.id), active ? [next.id] : []);
+	}
+});
+
 test("a blocked ticket is skipped, and a prerequisite another ticket launches goes first with its dependent's place", () => {
 	const { w, add, tick } = world();
 	w.caps = [{ session: "s-api", open: 3, todos: [{ id: 1, subject: "schema" }, { id: 2, subject: "endpoint" }, { id: 3, subject: "docs" }] }];

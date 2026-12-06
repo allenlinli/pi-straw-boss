@@ -220,7 +220,7 @@ test("on an attended device at red a normal worker gets a ticket whose block rea
 	const branch = ledger([{ id: 1, owner: "web-schema" }, { id: 2, owner: "web-hotfix", priority: "urgent", blockedBy: [1] }, { id: 3, owner: "web-test" }]);
 	const refused = a.admit("c1", worker("web-test"), branch);
 	assert.equal(refused?.block, true);
-	assert.match(refused!.reason, /^sb: this computer is under full load \(red for 12 min: load 31 on 14 cores, memory 9 % free, swap \+\d+(\.\d)? GB in 10 min\); the launch of «web-test» \(normal\) waits as 1st of 1\. Do other work; sb sends a grant when it may start, then call subagent again with the same name\.$/);
+	assert.match(refused!.reason, /^sb: this computer is under full load \(red for 12 min: load 31 on 14 cores, memory 9 % free, swap \+\d+(\.\d)? GB in 10 min\); the launch of «web-test» \(normal\) waits as 1st of 1\. Do other work; sb sends a grant when it may start, then call subagent again with the same name, or subagent_cancel with that name to withdraw it\.$/);
 	assert.match(d.logs.at(-1)!, /^admit-queued id=q_[0-9a-f]{10} tier=normal points=1 session=s-a$/);
 	d.clock.advance(MIN);
 	assert.match(b.admit("c2", worker("api-fix"))?.reason ?? "", /the launch of «api-fix» \(normal\) waits as 2nd of 2\./, "another main's launch queues behind it");

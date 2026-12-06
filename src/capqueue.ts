@@ -1,15 +1,13 @@
+import { activeFiles, reclaim, withdraw } from "./queue/withdraw.ts";
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { safeSession } from "./board.ts";
 import { type MainCap, nameKey, type Pressure, writeJson } from "./capacity.ts";
 import { compareRank, type Edge, isTier, orderKey, type Rank, type Tier } from "./priority.ts";
 
-// The launch queue of the attended device's red gate (docs/specs/2026-12-05-load-gate.md §2.3, §2.4): a `worker` launch refused at red becomes a ticket, `<state dir>/capacity/_queue/<id>.json`,
-// which its main writes (workercap.ts) and the sb server grants at each capacity look (server/capwatch.ts), in `orderKey` order (priority.ts, the 60-minute step): none at red, one a minute at amber, up to three a
-// look at green, never a ticket whose todo waits on an open prerequisite. A grant holds 10 minutes; one left unused goes back with its queue time, and the second drops the ticket. At a red that does not clear,
-// one ticket that waited 60 minutes is granted every 15 minutes for the whole device (the boss's Q1, 2026-12-05). Nothing running is stopped and no grant is taken back. A launch that passes marks its ticket
-// `starting` until it ends (5 minutes at most), and the server leaves such a ticket alone; a grant nobody was told of is sent again while it lives and never counts as unused.
+// Launch queue (docs/specs/2026-12-05-load-gate.md §2.3–4): mains write their own tickets and may withdraw them until starting.
+// The server grants eligible tickets in priority order each capacity look. Withdrawn live grants pass to the next eligible ticket.
 
 const MIN = 60_000;
 /** A grant's life, the maximum wait and its pace, the unused grants that drop a ticket, the grants a green look makes, amber's pace, how long a main is missing before its tickets go, and how long a `starting` mark holds. */
@@ -26,16 +24,15 @@ const fin = (v: unknown): v is number => typeof v === "number" && Number.isFinit
 const ids = (v: unknown) => (Array.isArray(v) ? v.filter((n): n is number => Number.isSafeInteger(n) && n >= 1).slice(0, NEEDS) : []);
 const read = (file: string): Record<string, unknown> | undefined => { try { const v = JSON.parse(readFileSync(file, "utf8")) as unknown; return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : undefined; } catch { return undefined; } };
 
-/** Every ticket that passes the check, oldest first; a folder that cannot be read holds none. */
+function readTicket(dir: string, n: string, id: string): Ticket | undefined {
+	const t = read(join(dir, n)), g = t?.granted as Record<string, unknown> | undefined, needs = ids(t?.needs);
+	if (t?.v !== 1 || t.id !== id || typeof t.session !== "string" || !safeSession(t.session) || typeof t.name !== "string" || !isTier(t.tier) || !fin(t.queuedAt) || !fin(t.points)) return undefined;
+	const granted = g && fin(g.at) && (g.level === "green" || g.level === "amber" || g.level === "red") ? { at: g.at, level: g.level as Pressure, ...(g.why === "maxwait" ? { why: "maxwait" as const } : {}), ...(g.untold === true ? { untold: true as const } : {}) } : undefined;
+	return { v: 1, id, session: t.session, name: keep(t.name), key: keyOf(t.name), tier: t.tier, points: t.points, queuedAt: t.queuedAt, ...(Number.isSafeInteger(t.todo) ? { todo: t.todo as number } : {}), ...(needs.length ? { needs } : {}), ...(fin(t.unused) && t.unused > 0 ? { unused: t.unused } : {}), ...(granted ? { granted } : {}), ...(fin(t.starting) ? { starting: t.starting } : {}) };
+}
+/** Every active ticket that passes the check, oldest first. */
 export function readTickets(dir: string): Ticket[] {
-	let names: string[] = [];
-	try { names = readdirSync(dir).filter((n) => ID.test(n.slice(0, -5)) && n.endsWith(".json")); } catch { return []; }
-	return names.flatMap((n): Ticket[] => {
-		const t = read(join(dir, n)), g = t?.granted as Record<string, unknown> | undefined, needs = ids(t?.needs);
-		if (t?.v !== 1 || t.id !== n.slice(0, -5) || typeof t.session !== "string" || !safeSession(t.session) || typeof t.name !== "string" || !isTier(t.tier) || !fin(t.queuedAt) || !fin(t.points)) return [];
-		const granted = g && fin(g.at) && (g.level === "green" || g.level === "amber" || g.level === "red") ? { at: g.at, level: g.level as Pressure, ...(g.why === "maxwait" ? { why: "maxwait" as const } : {}), ...(g.untold === true ? { untold: true as const } : {}) } : undefined;
-		return [{ v: 1, id: t.id as string, session: t.session, name: keep(t.name), key: keyOf(t.name), tier: t.tier, points: t.points, queuedAt: t.queuedAt, ...(Number.isSafeInteger(t.todo) ? { todo: t.todo as number } : {}), ...(needs.length ? { needs } : {}), ...(fin(t.unused) && t.unused > 0 ? { unused: t.unused } : {}), ...(granted ? { granted } : {}), ...(fin(t.starting) ? { starting: t.starting } : {}) }];
-	}).sort((a, b) => a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : 1));
+	return activeFiles(dir).filter(n => ID.test(n.slice(0, -5))).map(n => readTicket(dir, n, n.slice(0, -5))).filter((t): t is Ticket => !!t).sort((a, b) => a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : 1));
 }
 const tierRank = { low: 1, normal: 2, high: 3, urgent: 4 } as const;
 /** A main's side of the queue in one folder: its tickets, one per main and folded name. */
@@ -46,6 +43,7 @@ export function createQueue(dir: string, now: () => number = Date.now) {
 	return {
 		all: () => readTickets(dir),
 		find,
+		withdraw(session: string, name: string) { const t = find(session, name), at = now(); return t && !isStarting(t, at) ? withdraw(dir, t, at) : undefined; },
 		/** Queues a launch, or refreshes its ticket: the queue time, unused grants and a grant stay, the tier only rises (an insert reorders nothing else), the todo's facts are the latest. Throws when it cannot write. */
 		add(o: Pick<Ticket, "session" | "name" | "tier" | "points" | "todo" | "needs">): { ticket: Ticket; created: boolean } {
 			const had = find(o.session, o.name), facts = { points: o.points, ...(o.todo !== undefined ? { todo: o.todo } : {}), ...(o.needs?.length ? { needs: o.needs.slice(0, NEEDS) } : {}) };
@@ -112,7 +110,7 @@ export function createQueueWatch(dir: string) {
 				o.log("admit-dropped", { id: t.id, why, session: t.session });
 				if (told) notices.push({ id: t.id, session: t.session, kind: "drop", text: `sb: the queued launch of «${t.name || "unnamed"}» was dropped: ${told}` });
 			};
-			const tickets = readTickets(dir);
+			const released = reclaim(dir, (n, id, at) => { const t = readTicket(dir, n, id); return !!t && liveGrant(t, at); }), tickets = readTickets(dir);
 			for (const s of [...missing.keys()]) if (o.live.has(s) || !tickets.some((t) => t.session === s)) missing.delete(s);
 			for (const t of tickets) {
 				// A main missing from one reading (a /reload, a slow broker) keeps its tickets 5 minutes.
@@ -133,6 +131,7 @@ export function createQueueWatch(dir: string) {
 			if (level === "green") picks.push(...waiting.slice(0, QUEUE.green).map((t) => ({ t })));
 			else if (level === "amber") { if (waiting[0] && o.now - last >= QUEUE.amberEveryMs - EARLY_MS) picks.push({ t: waiting[0] }); }
 			else if (o.now - maxwait >= QUEUE.maxWaitEveryMs - EARLY_MS) ((t) => t && picks.push({ t, why: "maxwait" }))(waiting.find((t) => o.now - t.queuedAt >= QUEUE.maxWaitMs));
+			for (const t of waiting.slice(0, released)) if (!picks.some(p => p.t.id === t.id)) picks.push({ t });
 			const grants = picks.filter(({ t }) => existsSync(file(t.id))); // a launch that started in the meantime took its ticket
 			// The pace first: a server that dies between the two never grants again before its time.
 			if (grants.length) writeJson(dir, STATE, { last: o.now, ...(grants.some((p) => p.why) ? { maxwait: o.now } : fin(state.maxwait) ? { maxwait: state.maxwait } : {}) });

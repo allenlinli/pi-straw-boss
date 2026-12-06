@@ -58,7 +58,7 @@ For an ended run or an expired delivery, use the `subagent_resume` arguments in 
 
 ## Cancel, resume, list
 
-- `subagent_cancel({ id | name })` ends a running child. Its intent is recorded first, so no fallback model starts; one `cancelled` result follows. `confirmed`: done; `requested`: the launch is still settling; `unconfirmed`: retry or report. Never close a pane or kill a process by hand to cancel.
+- `subagent_cancel({ id | name })` ends a running child. Its intent is recorded first, so no fallback model starts; one `cancelled` result follows. `confirmed`: done; `requested`: the launch is still settling; `unconfirmed`: retry or report. With only the name of a queued launch and no running child of that name, it withdraws your own ticket, granted or not. Never close a pane or kill a process by hand to cancel.
 - `subagent_resume({ sessionPath, name?, message?, autoExit?, item? })` continues a finished, failed or cancelled child in a new pane: answer its `caller_ping`, or send follow-up work. It keeps the stored model and tools. Pass `item` to include the checks from your current ledger in this follow-up.
 - `subagents_list` lists the roles you can launch and where each comes from.
 

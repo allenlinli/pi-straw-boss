@@ -81,6 +81,8 @@ export interface ServiceOptions {
 	pool?: HolderOptions["pool"];
 	/** A box's worker cap moved by a teammate's standing main (src/server/capadjustops.ts): with it the holder lists `cap.adjust`. */
 	capAdjust?: HolderOptions["capAdjust"];
+	/** The job wire (server/jobops.ts): its presence puts `job.v1` in the caps. */
+	jobs?: HolderOptions["jobs"];
 	/** Told after a holder runs and after it is gone (the operate host's clock follows the holder: one that comes after a page is connected must start it). */
 	onHolder?: () => void;
 	/** The tower service of the same server (towers.ts), when it runs: the asks local towers made for their mains, and what to tell when messages wait for a tower identity it runs. */
@@ -105,7 +107,7 @@ export function operateSink(attended: boolean, o: Pick<ServiceOptions, "operate"
 
 const NOTICES = 10;
 /** The holder ops the wait router answers (src/server/linkwaitsops.ts). */
-const WAIT_OPS = ["device-resolve", "wait-act", "wait-cancel", "waits-read", "standing-send", "pool-push", "cap-adjust"];
+const WAIT_OPS = ["device-resolve", "wait-act", "wait-cancel", "waits-read", "standing-send", "pool-push", "cap-adjust", "link-job"];
 /** A wait a send carries, checked as the wire's encoder will check it again. */
 const waitOf = (v: unknown): WaitWire | undefined => {
 	const w = v as Partial<WaitWire> | null;
@@ -118,7 +120,7 @@ export interface Notice { at: number; level: "info" | "warning" | "error"; text:
 type Answer = { ok: boolean; error?: string; [key: string]: unknown };
 type ChannelEvent = { type: string; fromSessionId?: string; payload?: unknown };
 
-export function createLinkService({ kit, stateDir, runsOn, version, started, pid = process.pid, notify, deps: opts = {}, tower, dialogAnswer, unitStop, operate, operateWatch, controller, onRoster, onHolder, pool, capAdjust }: ServiceOptions) {
+export function createLinkService({ kit, stateDir, runsOn, version, started, pid = process.pid, notify, deps: opts = {}, tower, dialogAnswer, unitStop, operate, operateWatch, controller, onRoster, onHolder, pool, capAdjust, jobs }: ServiceOptions) {
 	const { pi, cfg } = kit;
 	const store = new LinkStore(join(stateDir, "link"), { unattended: () => unattendedNow(policyDeps), unattendedStamp: () => policyStamp(policyDeps.path ?? POLICY_PATH) }); // an unattended box keeps its operate audit in link.log longer (decision 16)
 	const home = opts.home ?? homedir(), agentDir = cfg.env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent");
@@ -205,7 +207,7 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 				if (!tower?.confirmed?.(to, dialogId, allow)) void publish({ version: 1, type: "confirmed", to, id: dialogId, allow });
 			},
 			drainMs: opts.drainMs, presenceMs: opts.presenceMs, boardMinMs: opts.boardMs, offerAgainMs: opts.offerAgainMs, capsMs: opts.capsMs, capsMinMs: opts.capsMinMs,
-			...(tower?.asks ? { asks: tower.asks } : {}), ...(tower?.served ? { served: tower.served } : {}), ...(dialogAnswer ? { dialogAnswer } : {}), ...(unitStop ? { unitStop } : {}), ...operateSink(attended(), { operate, controller }), ...(operate && !attended() ? { operateOn: () => operateGranted(policy()), ...(operateWatch ? { operateChanged: operateWatch } : {}) } : {}), ...(onRoster ? { onRoster } : {}), ...(tower?.openTower ? { openTower: tower.openTower } : {}), ...(tower?.waits ? { waits: tower.waits } : {}), ...(pool ? { pool } : {}), ...(capAdjust ? { capAdjust } : {}),
+			...(tower?.asks ? { asks: tower.asks } : {}), ...(tower?.served ? { served: tower.served } : {}), ...(dialogAnswer ? { dialogAnswer } : {}), ...(unitStop ? { unitStop } : {}), ...operateSink(attended(), { operate, controller }), ...(operate && !attended() ? { operateOn: () => operateGranted(policy()), ...(operateWatch ? { operateChanged: operateWatch } : {}) } : {}), ...(onRoster ? { onRoster } : {}), ...(tower?.openTower ? { openTower: tower.openTower } : {}), ...(tower?.waits ? { waits: tower.waits } : {}), ...(pool ? { pool } : {}), ...(capAdjust ? { capAdjust } : {}), ...(jobs ? { jobs } : {}),
 		});
 		holder = fresh;
 		await fresh.start();

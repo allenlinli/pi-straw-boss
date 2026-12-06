@@ -5,6 +5,7 @@ import { activityMinute } from "./activity.ts";
 import { idOk } from "./device.ts";
 import { decodePool, encodePool, type PoolWire, WIRE_POOL_STATES, type WirePoolItem } from "./pool.ts";
 import { type AdjustWire, decodeAdjust, encodeAdjust } from "./capwire.ts";
+import { decodeJob, encodeJob, JOB_TAG, type JobWire } from "./jobwire.ts";
 
 // The message kinds of docs/specs/2026-10-25-straw-link.md (Message kinds): who may send each, whether it is ephemeral or goes to the
 // whole team, and its plaintext as a canonical structure. Every text field is cut to its limit, on the way out and on the way in, and a
@@ -82,7 +83,7 @@ const short = (s: string) => cutBytes(s, LIMITS.short);
  * `awaitsReply` is the optional fifth field: an ask id, 16 random bytes in hex. Written only to a device whose `caps` list `tower.awaitsReply`. `wait` is the optional sixth (docs/specs/2026-11-21-box-mac-waits.md §2.3), written only to
  * a device whose `caps` list `tower.wait`; with it the fifth field may be empty, which means no ask.
  */
-export interface TowerMessage { fromWorkspace: string; toWorkspace: string; replyExpected: boolean; text: string; awaitsReply?: string; wait?: WaitWire; /** The optional seventh field (docs/specs/2026-12-02-todo-pool.md §8, Phase C): a work pool message, written only while every teammate lists `pool.v1`; the fifth and sixth may then be empty. */ pool?: PoolWire; /** The optional eighth (capwire.ts): a standing main's move of a box's worker cap, written only to a device whose `caps` list `cap.adjust`; the fifth to seventh may then be empty. */ adjust?: AdjustWire }
+export interface TowerMessage { fromWorkspace: string; toWorkspace: string; replyExpected: boolean; text: string; awaitsReply?: string; wait?: WaitWire; /** The optional seventh field (docs/specs/2026-12-02-todo-pool.md §8, Phase C): a work pool message, written only while every teammate lists `pool.v1`; the fifth and sixth may then be empty. */ pool?: PoolWire; /** The optional eighth (capwire.ts): a standing main's move of a box's worker cap, written only to a device whose `caps` list `cap.adjust`; the fifth to seventh may then be empty. */ adjust?: AdjustWire; /** The optional ninth, a tagged extension `[tag, body]` (jobwire.ts): tag `job` carries a link job message, written only to a device whose `caps` list `job.v1`; the fifth to eighth may then be empty. The next add-on takes a tag here, not a tenth field. */ job?: JobWire }
 /**
  * The states a link wait moves through on the wire: the sender opens or cancels it, the receiver tells, takes, answers, or declines it, and either end lets it expire. `escalated` (D14, 0.81.7): an approval's delegate leaves it to the
  * boss; written only to a device whose `caps` list `tower.approval`. `carded` (field 2026-12-05): the receiver told no main and put it on its boss's list, the card's id (`W<n>`) as owner; written only to a device whose `caps` list
@@ -257,15 +258,19 @@ function decodeHolds(b: Buffer): WireHold[] {
 const encoders: { [K in Kind]: (p: Plaintexts[K]) => Buffer } = {
 	tower: (p) => {
 		const fields = [str(short(p.fromWorkspace)), str(short(p.toWorkspace)), bool(p.replyExpected), str(cutBytes(p.text, LIMITS.towerText))];
+		// Each optional field is written when it is set, as an empty field when a later one is, and not at all otherwise.
+		const later = [p.wait, p.pool, p.adjust, p.job], after = (i: number) => later.slice(i).some((x) => x !== undefined);
 		if (p.awaitsReply !== undefined) {
 			if (!askIdOk(p.awaitsReply)) throw new RangeError("an ask id is 32 lowercase hex digits");
 			fields.push(str(p.awaitsReply));
-		} else if (p.wait !== undefined || p.pool !== undefined || p.adjust !== undefined) fields.push(str(""));
+		} else if (after(0)) fields.push(str(""));
 		if (p.wait !== undefined) fields.push(encodeWait(p.wait));
-		else if (p.pool !== undefined || p.adjust !== undefined) fields.push(enc());
+		else if (after(1)) fields.push(enc());
 		if (p.pool !== undefined) fields.push(encodePool(p.pool));
-		else if (p.adjust !== undefined) fields.push(enc());
+		else if (after(2)) fields.push(enc());
 		if (p.adjust !== undefined) fields.push(encodeAdjust(p.adjust));
+		else if (after(3)) fields.push(enc());
+		if (p.job !== undefined) fields.push(enc(str(JOB_TAG), encodeJob(p.job)));
 		return enc(...fields);
 	},
 	presence: (p) => enc(str(short(p.label)), int(p.headSeq), p.headHash, list(p.workspaces.map((w) => enc(str(short(w.label)), str(short(w.tower)), list(w.tabs.map((t) => enc(str(short(t.label)), str(short(t.state))))))))),
@@ -313,9 +318,10 @@ const s = (f: Buffer, max: number = LIMITS.short) => cutBytes(readStr(f), max);
 const decoders: { [K in Kind]: (b: Buffer) => Plaintexts[K] } = {
 	tower: (b) => {
 		const fields = dec(b);
-		if (fields.length < 4 || fields.length > 8) throw new CanonError(`a tower has 4 to 8 fields, got ${fields.length}`);
-		const [from, to, reply, text, asked, held, got, adjust] = fields as [Buffer, Buffer, Buffer, Buffer, Buffer | undefined, Buffer | undefined, Buffer | undefined, Buffer | undefined];
-		const pool = got && !(adjust && dec(got).length === 0) ? got : undefined; // an empty seventh beside an eighth is no pool message
+		if (fields.length < 4 || fields.length > 9) throw new CanonError(`a tower has 4 to 9 fields, got ${fields.length}`);
+		const [from, to, reply, text, asked, held, got, moved, ext] = fields as [Buffer, Buffer, Buffer, Buffer, Buffer | undefined, Buffer | undefined, Buffer | undefined, Buffer | undefined, Buffer | undefined];
+		const adjust = moved && !(ext && dec(moved).length === 0) ? moved : undefined; // an empty eighth beside a ninth is no adjustment
+		const pool = got && !(moved && dec(got).length === 0) ? got : undefined; // an empty seventh beside an eighth is no pool message
 		// An empty sixth field beside a seventh is no wait, as an empty fifth beside a sixth is no ask.
 		const wait = held && !(got && dec(held).length === 0) ? held : undefined;
 		const out: TowerMessage = { fromWorkspace: s(from), toWorkspace: s(to), replyExpected: readBool(reply), text: s(text, LIMITS.towerText) };
@@ -328,6 +334,12 @@ const decoders: { [K in Kind]: (b: Buffer) => Plaintexts[K] } = {
 		if (wait) out.wait = decodeWait(wait);
 		if (pool) out.pool = decodePool(pool);
 		if (adjust) out.adjust = decodeAdjust(adjust);
+		if (ext) {
+			// The ninth field is a tagged extension: a tag this build does not know is refused, as an older build refuses a ninth field (a sender writes a tag only to a device whose caps list it).
+			const [tag, body] = dec(ext, 2) as [Buffer, Buffer];
+			if (readStr(tag) !== JOB_TAG) throw new CanonError("a tower's ninth field carries a tag this build does not know");
+			out.job = decodeJob(body);
+		}
 		return out;
 	},
 	presence: (b) => {

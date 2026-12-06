@@ -151,7 +151,7 @@ export class HolderSend {
 				sent.at = now; // a failed post is tried again after the spacing (`due` is set again by the catch), not at every tick
 				sent.due = false;
 				const hello = sent.hello;
-				const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device.keys, seq: 0, ts, kind: "caps", to: [], plaintext: encodePlaintext("caps", { features: capsList({ hello, unitStop: !!this.c.o.unitStop, operate: listed, waits: !!this.c.o.waits, pool: !!this.c.o.pool, capAdjust: !!this.c.o.capAdjust }) }) });
+				const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device.keys, seq: 0, ts, kind: "caps", to: [], plaintext: encodePlaintext("caps", { features: capsList({ hello, unitStop: !!this.c.o.unitStop, operate: listed, waits: !!this.c.o.waits, pool: !!this.c.o.pool, capAdjust: !!this.c.o.capAdjust, jobs: !!this.c.o.jobs, evidence: this.servesEvidence() }) }) });
 				await run.client.postEnvelope(run.teamId, envelope);
 				sent.ts = ts;
 				if (hello) sent.hello = false; // the word goes once: a post that failed carries it in the next
@@ -162,6 +162,11 @@ export class HolderSend {
 				} else (sent.due = true, this.c.o.store.log({ event: "caps-failed", team: run.team, error: String(error) }));
 			}
 		}
+	}
+
+	/** Whether this device's job sink declares evidence targets now (`serves:evidence`); a policy that cannot be read says no. A change goes out with the next hourly caps. */
+	private servesEvidence(): boolean {
+		try { return (this.c.o.jobs?.policy().evidence?.targets.length ?? 0) > 0; } catch { return false; }
 	}
 
 	/** Messages that wait for the tower identity `identity` the sb server runs, oldest received first (an ally run takes them). */

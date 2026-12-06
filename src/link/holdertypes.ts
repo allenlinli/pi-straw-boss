@@ -1,5 +1,6 @@
 import type { RosterState } from "./roster.ts";
 import { ADJUST_CAP, type AdjustSink } from "./capwire.ts";
+import { JOB_CAP, type JobSink, SERVES_EVIDENCE } from "./jobwire.ts";
 import { Buffer } from "node:buffer";
 import { restrictLabel } from "./text.ts";
 import type { Session } from "../herdrmodel.ts";
@@ -110,6 +111,8 @@ export interface HolderOptions {
 	pool?: PoolSink;
 	/** A box's worker cap moved by a teammate's standing main (capwire.ts, server/capadjustops.ts): with it this device lists `cap.adjust`. `take` answers a `set` that passed the holder's checks, under its lock. */
 	capAdjust?: AdjustSink;
+	/** The job wire (jobwire.ts, server/jobops.ts): with it this device lists `job.v1`, and `serves:evidence` while its policy declares evidence targets. Called under the holder's lock. */
+	jobs?: JobSink;
 }
 /** A pool message the holder took: its team, its sender with the roster's attended flag and the level this device gives it, and the message. */
 export interface PoolIn { team: string; from: string; fromLabel: string; fromAttended: boolean; level: string; message: PoolWire }
@@ -239,7 +242,7 @@ export const CAP_REFRESH_MS = 10 * 60_000;
 /** A hold whose main is missing from pi-intercom's list this long is gone (a /reload or a reconnect is shorter). */
 export const HOLD_GONE_MS = 2 * 60_000, HOLD_CAPS_WAIT_MS = 90_000;
 /** What this build takes (docs/specs/2026-10-26-sb-backend.md, Replies for a main). A `caps` older than 2 hours counts as none. */
-export const CAPS_FEATURES = ["tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded", "unit-status.active", "cap.adjust"] as const;
+export const CAPS_FEATURES = ["tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded", "unit-status.active", "cap.adjust", "job.v1", "serves:evidence"] as const;
 export const CAPS_STALE_MS = 2 * 3600_000;
 /** A live frame is worth nothing late: its post gives up after this, so a stalled relay does not hold the serial chain of sends (spec §11.1, task 5). */
 export const LIVE_POST_MS = 5000;
@@ -248,8 +251,8 @@ export const LIVE_FRESH_MS = 60_000;
 /** The word in this holder's first `caps` after it started (not a feature): see `capsSent`. */
 export const HELLO = "hello";
 /** The features a `caps` lists: `hello` first, so a decoder that keeps only the first 16 (before 0.99.0) still sees it and every feature it knows; the rest by what this holder runs. */
-export const capsList = (o: { hello: boolean; unitStop: boolean; operate: boolean; waits: boolean; pool?: boolean; capAdjust?: boolean }): string[] =>
-	(o.hello ? [HELLO] : []).concat((CAPS_FEATURES as readonly string[]).filter((f) => (f !== "unit-stop" || o.unitStop) && (f !== "operate/1" || o.operate) && ((f !== "tower.wait" && f !== "tower.standing" && f !== "tower.approval" && f !== "tower.note" && f !== "tower.carded") || o.waits) && (f !== POOL_CAP || o.pool === true) && (f !== ADJUST_CAP || o.capAdjust === true)));
+export const capsList = (o: { hello: boolean; unitStop: boolean; operate: boolean; waits: boolean; pool?: boolean; capAdjust?: boolean; jobs?: boolean; evidence?: boolean }): string[] =>
+	(o.hello ? [HELLO] : []).concat((CAPS_FEATURES as readonly string[]).filter((f) => (f !== "unit-stop" || o.unitStop) && (f !== "operate/1" || o.operate) && ((f !== "tower.wait" && f !== "tower.standing" && f !== "tower.approval" && f !== "tower.note" && f !== "tower.carded") || o.waits) && (f !== POOL_CAP || o.pool === true) && (f !== ADJUST_CAP || o.capAdjust === true) && (f !== JOB_CAP || o.jobs === true) && (f !== SERVES_EVIDENCE || (o.jobs === true && o.evidence === true))));
 export const CAPS_REFRESH_MS = 3600_000, CAPS_MIN_MS = 15_000, CAPS_OFF_MS = 3600_000, REPLY_OFF_MS = 3600_000, FALLBACK_LOG_MS = 3600_000;
 
 /** The default wait for the relay in `send`; the tower waits for the holder's answer longer than this plus the lock wait (runtime.ts `ASK_MS`), or it would give up on a message that was sent. */

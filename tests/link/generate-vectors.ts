@@ -99,9 +99,18 @@ function towerCases() {
 		mk("a wait with a handle of 15 digits", enc(...four, str(""), wait(WAIT_ID, "open", "", "x", HANDLE.slice(1))), null),
 		mk("a wait with four fields", enc(...four, str(""), enc(str(WAIT_ID), str("open"), str(""), str("x"))), null),
 		mk("seven fields", enc(...four, str(""), wait(WAIT_ID, "open", "", "x", ""), str("x")), null),
+		// The ninth field, a tagged extension `[tag, body]` (docs/specs/2026-12-06-straw-link-later.md §0): tag `job` is a link job message, written only to a device whose caps list job.v1; the fifth to eighth are then empty.
+		mk("nine fields, a job list in the tagged ninth", enc(...four, str(""), enc(), enc(), enc(), enc(str("job"), job("list", ASK_ID, "{}"))), { ...base, job: { id: ASK_ID, op: "list" } }),
+		mk("nine fields, a job run", enc(...four, str(""), enc(), enc(), enc(), enc(str("job"), job("run", ASK_ID, JSON.stringify({ kind: "job", name: "v3-unit", ref: "feat/x", why: "gate", tier: "normal", by: "work-on" })))), { ...base, job: { id: ASK_ID, op: "run", kind: "job", name: "v3-unit", ref: "feat/x", why: "gate", tier: "normal", by: "work-on" } }),
+		mk("nine fields, a queued answer beside an ask", enc(...four, str(ASK_ID), enc(), enc(), enc(), enc(str("job"), job("queued", ASK_ID, JSON.stringify({ position: 2, wait: "room" })))), { ...base, awaitsReply: ASK_ID, job: { id: ASK_ID, op: "queued", position: 2, wait: "room" } }),
+		mk("a ninth field whose tag this build does not know", enc(...four, str(""), enc(), enc(), enc(), enc(str("later"), str("x"))), null),
+		mk("a job run whose ref leads up a folder", enc(...four, str(""), enc(), enc(), enc(), enc(str("job"), job("run", ASK_ID, JSON.stringify({ kind: "job", name: "v3-unit", ref: "../x", why: "", tier: "normal", by: "" })))), null),
+		mk("a job op this build does not know", enc(...four, str(""), enc(), enc(), enc(), enc(str("job"), job("rerun", ASK_ID, "{}"))), null),
+		mk("ten fields", enc(...four, str(""), enc(), enc(), enc(), enc(str("job"), job("list", ASK_ID, "{}")), str("x")), null),
 	];
 }
 const WAIT_ID = "7a".repeat(16);
+const job = (op: string, id: string, body: string) => enc(str(op), str(id), str(body));
 const wait = (id: string, state: string, owner: string, what: string, handle: string) => enc(str(id), str(state), str(owner), str(what), str(handle));
 
 /** `caps` and `tower-reply` limits and refusals. */

@@ -103,6 +103,7 @@ export function createRemoteTurns({ pi, now, config, policy: policyDeps, home, a
 	const held = async (e: ToolCallEvent, ctx: ExtensionContext) => {
 		const input = e.input as Record<string, unknown>, level = turns.level!;
 		if (e.toolName === "link_request") return { block: true, reason: "a remote turn cannot ask for a link action, whatever its sender's level; a trust change (for example to dispatch) is asked from a local turn" };
+		if (e.toolName === "link_job") return { block: true, reason: "a remote turn cannot send, cancel or approve a link job, whatever its sender's level" };
 		// A peer could otherwise restart this computer's server: no level, dispatch included, may.
 		if (e.toolName === "boss_server") return { block: true, reason: "a remote turn cannot see or restart this computer's sb server, whatever its sender's level" };
 		if (e.toolName === "boss_handover" || e.toolName === "boss_rotate") return { block: true, reason: "a remote turn cannot open a successor of this main or rotate its session, whatever its sender's level" };

@@ -88,6 +88,7 @@ Straw Boss ships the roles below; each role definition describes what it does.
 | Kind | Role names | Typical job | Icon |
 | --- | --- | --- | --- |
 | `worker` | `worker` | Implements a task | Wrench |
+| `worker` | `writer` | Drafts and revises prose without running builds or tests | Wrench |
 | `scout` | `scout` | Investigates and reports | Binoculars |
 | `planner` | `planner` | Plans and designs | Pencil and ruler |
 | `reviewer` | `reviewer`, `visual-tester`, `adversarial-reviewer` | Reviews a change or checks a screen | Magnifier |
@@ -95,7 +96,7 @@ Straw Boss ships the roles below; each role definition describes what it does.
 Any other role name stays a plain subagent.
 
 A main dispatches any of them without a plan; its prompt asks for a todo before each worker.
-No count caps the workers: on your own computer you watch them. Only an unattended device holds a worker back, while its points would pass `capacity.budget` (`sb: the device runs … capacity points …`, until a result comes back). Scouts, planners, and reviewers are never held.
+There is no worker count limit. On an attended computer, a worker may queue at red; a writer queues only when a memory reading meets the red threshold. An unattended computer checks `capacity.budget` instead; a writer costs 0.25 points. Scouts, planners, and reviewers are never held.
 
 ### Watching with boss_watch
 

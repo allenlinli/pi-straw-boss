@@ -235,6 +235,27 @@ test("on an attended device at red a normal worker gets a ticket whose block rea
 	assert.deepEqual(d.queue.all().map((t) => [t.session, t.name, t.tier]).sort(), [["s-a", "web-test", "normal"], ["s-b", "api-fix", "normal"]], "only the two queued");
 });
 
+test("a writer passes CPU red but queues on the sampler's red memory signals", () => {
+	const { d, main } = attended(), cap = main(), writer = { agent: "writer", name: "manual" };
+	for (const [facts, waits] of [[{}, false], [{ memPct: 10, swapGrowPct: 4.9 }, false], [{ memPct: 9.9 }, true], [{ memPct: 17, swapGrowPct: 5 }, true], [{ psiFull60: 5 }, true]] as const) {
+		d.row = { points: 1, pressure: "red", cores: 8, load1: 24, ...facts };
+		assert.equal(Boolean(cap.admit("write", writer)), waits, JSON.stringify(facts));
+		assert.equal(Boolean(d.queue.find("s-a", "manual")), waits);
+		assert.equal(cap.admit("scout", { agent: "scout", name: "survey" }), undefined);
+	}
+	d.row = { points: 1, pressure: "red" };
+	assert.equal(cap.admit("retry", writer), undefined);
+	cap.ran("retry");
+	assert.deepEqual(d.queue.all(), [], "a CPU-only retry consumes its old memory ticket");
+	assert.ok(cap.admit("code", worker("code")));
+});
+
+test("an unattended writer reserves a quarter point by default", () => {
+	const cap = device({ points: 0.75 }, 1).main();
+	assert.equal(cap.admit("w", { agent: "writer", name: "manual" }), undefined);
+	assert.match(cap.admit("w2", { agent: "writer", name: "notes" })?.reason ?? "", /0\.25 more held.*needs 0\.25/);
+});
+
 test("at green and amber every launch passes with no ticket; a stale or missing device row, an unattended one, and a queue that cannot be written pass", () => {
 	for (const level of ["green", "amber", "none"] as const) {
 		const { d, main } = attended(level), cap = main();

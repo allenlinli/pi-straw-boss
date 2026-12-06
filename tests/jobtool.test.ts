@@ -125,3 +125,8 @@ test("the result line: a job's names the box, the sha, the time and the log; evi
 	assert.equal(resultLine({ kind: "job", n: 7, sent: { ...sent, kind: "job", name: "v3-unit" }, deviceLabel: "box-2" }, { outcome: "fail", exit: 1, ms: 372_000, sha: "a1b2c3d4e5f6".padEnd(40, "0"), line: "Failed! 3 failed, 812 passed", file: { path: "/x/out.log", bytes: 1, truncated: false } }),
 		"link_job J7 «v3-unit» on box-2 @a1b2c3d4e5f6: fail (exit 1) in 6m12s · Failed! 3 failed, 812 passed · log /x/out.log");
 });
+
+test("took rounds to whole seconds first: never 1m60s (review RV2-F012)", async () => {
+	const { took } = await import("../src/server/jobops.ts");
+	assert.deepEqual([took(59_600), took(119_700), took(372_000), took(4_400)], ["1m00s", "2m00s", "6m12s", "4s"]);
+});

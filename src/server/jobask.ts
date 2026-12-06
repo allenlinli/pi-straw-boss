@@ -27,7 +27,8 @@ export interface AskDeps {
 }
 
 const MIN = 60_000;
-export const took = (ms: number) => (ms < MIN ? `${Math.max(0, Math.round(ms / 1000))}s` : `${Math.floor(ms / MIN)}m${String(Math.round((ms % MIN) / 1000)).padStart(2, "0")}s`);
+/** A duration as `6m12s`, rounded to whole seconds first (59.6 s is `1m00s`, never `0m60s`). */
+export const took = (ms: number) => ((s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`))(Math.max(0, Math.round(ms / 1000)));
 const tilde = (path: string) => ((home) => (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path))(homedir());
 const clock = (at: number) => ((d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`)(new Date(at));
 const ordinal = (n: number) => `${n}${["th", "st", "nd", "rd"][n % 100 >= 11 && n % 100 <= 13 ? 0 : n % 10] ?? "th"}`;

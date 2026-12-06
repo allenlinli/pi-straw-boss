@@ -62,7 +62,7 @@ export interface WaitsHub {
 	/** The job wire (jobops.ts): the holder's sink (HolderOptions `jobs`) and the minute's look. */
 	jobs: Jobs;
 	/** The link jobs this box runs for `team`, as unit rows of its unit-status (jobrun.ts). */
-	jobUnits(team: string): { unit: string; state: string; monitors: string[] }[];
+	jobUnits(team: string, share: string | undefined): { unit: string; state: string; monitors: string[] }[];
 }
 
 export function startLinkWaits(o: StartWaits): WaitsHub {
@@ -128,7 +128,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		return holder ? holder.resolveTeammate(device) : { ok: false as const, error: "No link holder is running" };
 	};
 	return {
-		router, capAdjust: capAdjust.sink, jobs, jobUnits: (team) => runner.units(team),
+		router, capAdjust: capAdjust.sink, jobs, jobUnits: (team, share) => runner.units(team, share),
 		holder: {
 			// Only a workspace whose tower the server runs routes a wait: a resident pi tower holds no identity to wake mains or answer the device with, and its ledger would be swept by nobody (BMWR-F002).
 			take: (item, ws) => router.take(item, served(ws)), orphan: (item, asker, ws) => router.orphan(item, asker, served(ws)),

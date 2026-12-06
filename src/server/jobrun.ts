@@ -56,7 +56,7 @@ export function summaryOf(text: string, summary?: string): string {
 	return lines.at(-1) ?? "";
 }
 
-export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<void>; units(team?: string): { unit: string; state: string; monitors: string[] }[] } {
+export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<void>; units(team: string | undefined, share: string | undefined): { unit: string; state: string; monitors: string[] }[] } {
 	const git = d.git ?? runGit, procs = d.procs ?? createProcs(), now = () => d.now();
 	const worktreeOf = d.worktreeOf ?? ((repo, id) => join(homedir(), ".herdr", "worktrees", repo, `job-${id.slice(0, 8)}`));
 	const refusedWhy = new Map<string, string>(), starting = new Set<string>(), halted = new Map<string, number>();
@@ -68,6 +68,13 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 	/** A queued job refused; nothing is said when it had moved on already. */
 	const refuse = (rec: RunRecord, why: string) => { if (!move(rec, ["queued"], { state: "refused", endedAt: now() })) return; d.send(rec, { op: "refused", id: rec.id, why }); d.log("job-refused", { id: rec.id.slice(0, 8), name: rec.request.name, why: why.slice(0, 120) }); };
 	const device = () => ((dir) => ({ room: () => readDevice(dir, Date.now()), store: createReservations(dir, Date.now) }))(capDir(join(d.stateDir, "board")));
+	/** The time limit counts from when heavy run holds the slot (`slot.json`, jobs/exec.ts); until then the job may wait as long as the queue does, plus its limit. */
+	const limitAt = (rec: RunRecord) => {
+		let slot: number | undefined;
+		try { slot = (JSON.parse(readFileSync(join(runWork(d.stateDir, rec.id), "slot.json"), "utf8")) as { at?: number }).at; } catch { /* still waiting for a slot */ }
+		const limit = (rec.job?.timeoutMin ?? 60) * 60_000;
+		return typeof slot === "number" ? slot + limit : (rec.startedAt ?? rec.at) + QUEUE_MS + limit;
+	};
 	const readExit = (rec: RunRecord): Exit | undefined => { try { return JSON.parse(readFileSync(join(runWork(d.stateDir, rec.id), "exit.json"), "utf8")) as Exit; } catch { return undefined; } };
 
 	async function tail(rec: RunRecord): Promise<{ text: Buffer; size: number }> {
@@ -108,7 +115,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		if (look.state === "gone") return finish(rec, undefined);
 		const up = (change: Partial<RunRecord>) => (rec = move(rec, ["running"], change) ?? rec);
 		if (rec.pid !== look.ref.pid || rec.started !== look.ref.started) up({ pid: look.ref.pid, started: look.ref.started, starting: undefined }); // found by its owner marker
-		if (!rec.stopped && now() - (rec.startedAt ?? rec.at) > (rec.job?.timeoutMin ?? 60) * 60_000) up({ stopped: "timeout" });
+		if (!rec.stopped && now() > limitAt(rec)) up({ stopped: "timeout" });
 		const no = rec.stopped ? undefined : d.allowed(rec);
 		if (no) up({ stopped: "revoked" }), d.log("job-revoked", { id: rec.id.slice(0, 8), why: no.slice(0, 120) });
 		if (rec.stopped) halt(rec, look.ref); // a stop this server began, or one the last server began before it stopped
@@ -197,6 +204,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		},
 		stop: (rec, why) => stop(rec, why),
 		tick,
-		units: (team) => jobs().filter((r) => (r.state === "queued" || r.state === "running") && (team === undefined || r.team === team)).map((r) => ({ unit: `job ${r.request.name}`, state: r.state, monitors: [] })),
+		/** The box's job rows for `team`'s controllers, only when the team's policy shares status, as every unit row (presence shares none). */
+		units: (team, share) => share !== "status" ? [] : jobs().filter((r) => (r.state === "queued" || r.state === "running") && (team === undefined || r.team === team)).map((r) => ({ unit: `job ${r.request.name}`, state: r.state, monitors: [] })),
 	};
 }

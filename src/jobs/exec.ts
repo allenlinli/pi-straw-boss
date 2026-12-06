@@ -20,7 +20,7 @@ export async function runJobExec(argv: string[], io: ExecIo): Promise<number> {
 	const rec = readRun(io.stateDir, argv[2]), job = rec?.job;
 	if (!rec || !job || !rec.worktree || rec.kind !== "job") return (io.err(`no admitted job ${argv[2].slice(0, 40)}\n`), 1);
 	const dir = runWork(io.stateDir, rec.id), log = openSync(join(dir, "out.log"), "a", 0o600);
-	let written = 0, cut = false, signalled: string | undefined, carry = "";
+	let written = 0, cut = false, signalled: string | undefined, carry = "", slotAt: number | undefined;
 	const write = (text: string) => {
 		if (cut) return;
 		const bytes = Buffer.from(text);
@@ -34,7 +34,10 @@ export async function runJobExec(argv: string[], io: ExecIo): Promise<number> {
 	child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
 		const lines = (carry + chunk).split("\n");
 		carry = lines.pop()!;
-		for (const line of lines) if (!PROGRESS.test(line)) write(`${line}\n`);
+		for (const line of lines) {
+			if (!PROGRESS.test(line)) write(`${line}\n`);
+			else if (!slotAt && /"(holds a heavy slot|runs without a heavy slot)"/.test(line)) { slotAt = Date.now(); writeFileSync(join(dir, "slot.json"), `${JSON.stringify({ at: slotAt })}\n`, { mode: 0o600 }); }
+		}
 	});
 	child.stderr!.setEncoding("utf8").on("data", (chunk: string) => write(chunk));
 	const ended = await new Promise<{ code: number | null; signal: string | null; error?: string }>((done) => {

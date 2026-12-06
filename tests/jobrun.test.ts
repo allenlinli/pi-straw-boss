@@ -137,9 +137,12 @@ test("admission: no room leaves the job queued, the queue goes by tier then time
 	assert.match(refused!.why, /^not started in 120 minutes: the device runs .* capacity points/);
 });
 
+const holdsSlot = (id: string, at: number) => (mkdirSync(runWork(stateDir, id), { recursive: true }), writeFileSync(join(runWork(stateDir, id), "slot.json"), JSON.stringify({ at })));
+
 test("the time limit reaps the job's process by its pid and start time and says timeout once it is gone; a cancel of a queued job refuses it", async () => {
 	const r = rig(), rec = queue(r);
 	await r.runner.tick();
+	holdsSlot(rec.id, Date.now());
 	r.advance(61_000);
 	await r.runner.tick();
 	assert.deepEqual(r.stops, [{ pid: 4001, started: "start-4001" }]);
@@ -250,6 +253,29 @@ test("one owner ends a job's pool claim: the pool watch leaves it whatever its p
 	r.live.delete(readRun(stateDir, b.id)!.pid!);
 	await r.runner.tick();
 	assert.equal(findItem(stateDir, bc.item), undefined, "no open item is left to be offered as work");
+});
+
+test("the time limit counts from when heavy run holds the slot, not from the start of the slot wait (review RV2-F009)", async () => {
+	const r = rig(), rec = queue(r);
+	await r.runner.tick();
+	r.advance(30 * 60_000); // 30 minutes waiting for a heavy slot, with a limit of 1 minute
+	await r.runner.tick();
+	assert.deepEqual([r.stops.length, readRun(stateDir, rec.id)!.stopped], [0, undefined]);
+	holdsSlot(rec.id, Date.now() + 30 * 60_000);
+	r.advance(30_000);
+	await r.runner.tick();
+	assert.equal(r.stops.length, 0, "30 s into its minute");
+	r.advance(31_000);
+	await r.runner.tick();
+	assert.equal(readRun(stateDir, rec.id)!.stopped, "timeout");
+});
+
+test("a box's job rows go to the team's controllers only when its policy shares status, as other unit rows (review RV2-F008)", async () => {
+	const r = rig();
+	queue(r);
+	assert.deepEqual(r.runner.units("t", "presence"), []);
+	assert.deepEqual(r.runner.units("t", undefined), []);
+	assert.deepEqual(r.runner.units("t", "status").map((u) => u.unit), ["job v3-unit"]);
 });
 
 test("summaryOf takes the last line the regex matches, else the last line; jobEnv keeps SB_TIER", () => {

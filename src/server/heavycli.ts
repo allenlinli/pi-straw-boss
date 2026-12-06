@@ -80,6 +80,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 		io.err(`sb: the heavy slots cannot be read (${(error as Error).message}); the command runs without one\n`);
 	}
 	try {
+		io.out(`${JSON.stringify({ progress: { message: held ? "holds a heavy slot" : "runs without a heavy slot" } })}\n`); // the wait is over: a link job's time limit counts from here (jobs/exec.ts)
 		return await runProgram(program, held, io, stopped);
 	} finally {
 		held?.release(); // before the process's last line

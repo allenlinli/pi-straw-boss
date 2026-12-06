@@ -91,6 +91,7 @@ Straw Boss ships the roles below; each role definition describes what it does.
 | `worker` | `writer` | Drafts and revises prose without running builds or tests | Wrench |
 | `scout` | `scout` | Investigates and reports | Binoculars |
 | `planner` | `planner` | Plans and designs | Pencil and ruler |
+| `reviewer` | `reader` | Reads a draft with fresh eyes, reports confusing passages, and never edits | Magnifier |
 | `reviewer` | `reviewer`, `visual-tester`, `adversarial-reviewer` | Reviews a change or checks a screen | Magnifier |
 
 Any other role name stays a plain subagent.

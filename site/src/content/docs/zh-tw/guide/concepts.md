@@ -91,6 +91,7 @@ Straw Boss 隨附下列角色；各角色負責什麼，以它自己的定義為
 | `worker`（工作者） | `writer` | 撰寫或修改文章，不跑建置或測試 | 扳手 |
 | `scout`（偵察） | `scout` | 調查並回報 | 望遠鏡 |
 | `planner`（規劃） | `planner` | 規劃與設計 | 鉛筆加尺 |
+| `reviewer`（審查） | `reader` | 以初讀者的身分指出讀不懂的段落，不改稿 | 放大鏡 |
 | `reviewer`（審查） | `reviewer`、`visual-tester`、`adversarial-reviewer` | 審查變更，或檢查畫面 | 放大鏡 |
 
 其他角色名稱仍是一般的子智慧體。

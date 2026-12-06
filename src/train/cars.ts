@@ -1,4 +1,4 @@
-import { points, type Retained } from "./risk.ts";
+import { points, type Retained, type Tier } from "./risk.ts";
 import { missingSlipFields, parseSlip, slipBlocks, slipLines, ticketBound } from "./accept.ts";
 import { isCode, isObject, isName, isoTime, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE, shortCode } from "./spec.ts";
 
@@ -53,6 +53,7 @@ export function validateStateFields(state: CarState, fields: Record<string, unkn
 export interface Setter { role: "train" | "main"; name: string; session: string; workspace?: string }
 export type StateEntry = { state: CarState; at: string; by: Setter } & Record<string, unknown>;
 export interface CarFile {
+	effectiveTier?: Tier;
 	retained?: Retained;
 	v: 1; project: string; app: string;
 	car: { tickets: string[]; branch: string; head: string };
@@ -97,7 +98,8 @@ export function addState(file: CarFile, set: { state: CarState; fields: Record<s
 /** What a car file is refused for: its shape, each state's fields, and the order of the states. */
 export function validateCarFile(value: unknown): string[] {
 	if (!isObject(value)) return ["sb: car file must be an object"];
-	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states", "retained"].includes(k)).map((k) => `sb: car.${k} is not a field`);
+	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states", "retained", "effectiveTier"].includes(k)).map((k) => `sb: car.${k} is not a field`);
+	if (value.effectiveTier !== undefined && (typeof value.effectiveTier !== "string" || !Object.hasOwn(points, value.effectiveTier))) out.push("sb: car.effectiveTier must be light, medium or heavy");
 	if (value.retained !== undefined && (!isObject(value.retained) || typeof value.retained.head !== "string" || !SHA_RE.test(value.retained.head) || typeof value.retained.tier !== "string" || !Object.hasOwn(points, value.retained.tier))) out.push("sb: car.retained needs the previous head and tier");
 	if (value.v !== 1) out.push("sb: car.v must be 1");
 	for (const key of ["project", "app"]) if (!(typeof value[key] === "string" && isName(value[key]))) out.push(`sb: car.${key} must be a path-safe name`);

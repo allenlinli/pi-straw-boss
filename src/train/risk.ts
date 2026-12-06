@@ -1,12 +1,13 @@
 import { isCode, isObject, SHA_RE } from './spec.ts';
 export type Departs = { maxCars: number; maxWaitMin: number; oldest: string; budget?: number; points?: number }
+export const bumpedTier = (tier: Tier): Tier => tier === 'light' ? 'medium' : 'heavy';
 export interface Retained { head: string; tier: Tier }
 export interface Risk { tier: Tier; declared: Tier; signals: readonly string[]; bumped?: string; retained?: string }
 export function rowRefusal(v: unknown): string | undefined {
 	if (!isObject(v) || typeof v.tier !== "string" || !Object.hasOwn(points,v.tier) || typeof v.declared !== "string" || !Object.hasOwn(points,v.declared) || !validSignals(v.signals) || Object.keys(v).some(k=>!['declared','tier','signals','bumped','retained'].includes(k))) return 'risk needs a tier, declared tier and 1–6 signals';
 	if (v.retained !== undefined) return typeof v.retained === 'string' && SHA_RE.test(v.retained) && v.bumped === undefined ? undefined : 'risk.retained must be the prior head instead of a bumped train';
 	if (v.bumped !== undefined && !isCode(v.bumped)) return 'risk.bumped must name a train code';
-	const expected = v.bumped === undefined ? v.declared : v.declared === 'light' ? 'medium' : 'heavy';
+	const expected = v.bumped === undefined ? v.declared : bumpedTier(v.declared as Tier);
 	if (v.tier !== expected) return 'risk.tier must match declared, or rise one tier (capped at heavy) on a bumped train';
 }
 export function loadRefusals(cars: readonly {risk?: Risk}[], cfg?: Sizing): string[] {

@@ -43,5 +43,14 @@ test("a returned car keeps its old weight across test-only retakes, not across a
 		const third = head("widget.test.ts"); assert.deepEqual((await receive(third, "light")).retained, { head: second, tier: "medium" });
 		await sendBack(third);
 		head("new.test.ts"); const mixed = head("new.ts"); assert.equal((await receive(mixed, "medium")).retained, undefined);
+		assert.equal(w.book.viewOf("acme", "web", mixed)?.file.effectiveTier, "heavy", "the ordinary one-tier bump is recorded at receipt");
+		await sendBack(mixed);
+		writeYard(w.stateDir, { v: 1, project: "acme", updated: at, writer: { session: INTEG, pid: 111, started: at }, trains: [] });
+		const last = head("only.spec.ts"); assert.deepEqual((await receive(last, "light")).retained, { head: mixed, tier: "heavy" });
+		// A slip returned before receipt has no effective weight to carry forward.
+		const unknown = head("other.ts"), other = (h: string) => w.book.noteForward({ fwd: "e".repeat(16), from: COORD, to: [INTEG], text: slip({ head: h, tickets: "T-99", accept: "none" }) });
+		other(unknown); await sendBack(unknown);
+		const next = head("other.spec.ts"); other(next);
+		assert.equal((await w.integ.set({ state: "received", car: { head: next, project: "acme" }, fields: { train: CODE, departs: "next" } })).retained, undefined);
 	} finally { w.done(); }
 });

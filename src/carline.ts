@@ -65,7 +65,7 @@ function stageWords(f: Pick<CarFact, "stage">, lang: Locale): string {
 /** One car's line, what it waits on, and its tone. */
 export function factLine(f: CarFact, lang: Locale, now: number): { line: string; wait?: string; tone: Tone } {
 	const t = W[lang], code = short(f.train), at = code ? ` ${code}` : "";
-	const out = (line: string, tone: Tone, wait?: string) => ({ line, ...(wait ? { wait } : {}), tone });
+	const out = (line: string, tone: Tone, wait?: string) => ({ line: f.clashes?.length && (f.phase === 'waiting' || f.phase === 'riding') ? `${line} ⚠ clash ${f.clashes.join(', ')}` : line, ...(wait ? { wait } : {}), tone });
 	switch (f.phase) {
 		case "riding": {
 			const waits = (f.waits ?? []).slice(0, 2).map((w) => waitWords(w, lang)).join(" · ");

@@ -37,13 +37,13 @@ const KEEP_ENV = /^(?:PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TEMP|TMP|LANG|LC_[A-Z_
 /** A fetch of a base brings the whole branch into a fresh mirror (a large project's took 117 s for 135 MB, and 60 s refused its `landed` four times): it gets 10 minutes; every other git command, 60 s. */
 export const GIT_DEADLINE_MS = 60_000, GIT_FETCH_DEADLINE_MS = 10 * 60_000;
 export const gitDeadline = (args: readonly string[]): number => (args.includes("fetch") ? GIT_FETCH_DEADLINE_MS : GIT_DEADLINE_MS);
-export function runGit(cwd: string, args: string[], extra: Record<string, string> = {}): Promise<string> {
+export function runGit(cwd: string, args: string[], extra: Record<string, string> = {}, deadline?: number): Promise<string> {
 	const env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(process.env)) if (value !== undefined && KEEP_ENV.test(key)) env[key] = value;
 	// git looks for no repository above the root of the file system: the `ls-remote` of `landed` runs at that root with none to find, so no repository configuration is read.
 	Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CEILING_DIRECTORIES: parse(resolve(cwd)).root, ...extra });
 	const isolation = ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never", "-c", "submodule.recurse=false", "--no-replace-objects"];
-	return new Promise((resolvePromise, reject) => execFileExe("git", [...isolation, "-C", cwd, ...args], { encoding: "utf8", deadline: gitDeadline(args), env, windowsHide: true }, (error, stdout, stderr) => (error ? reject(Object.assign(error, { stderr })) : resolvePromise(String(stdout).trim()))));
+	return new Promise((resolvePromise, reject) => execFileExe("git", [...isolation, "-C", cwd, ...args], { encoding: "utf8", deadline: deadline ?? gitDeadline(args), env, windowsHide: true }, (error, stdout, stderr) => (error ? reject(Object.assign(error, { stderr, stdout })) : resolvePromise(deadline !== undefined && args.includes('-z') ? String(stdout) : String(stdout).trim()))));
 }
 
 const reply = (error: unknown): Reply => ({ ok: false, error: (error as Error).message });
@@ -60,6 +60,7 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 		case "cars-set":
 			return cars.book.set({ secret: request.secret, state: request.state as never, car: request.car as never, fields: request.fields as never }).then((r) => ({ ok: true, ...r }), reply);
 		// A read for display only: it grants nothing, and says what the page already shows anyone with the GUI, so it takes the session's id without its secret.
+		case 'cars-clash': return Promise.resolve(typeof request.project === 'string' && /^[\w.-]+$/.test(request.project) ? {ok:true, candidates:cars.book.candidates(request.project)} : {ok:false,error:'cars-clash needs a project'});
 		case "cars-rows":
 			if (typeof request.session !== "string" || !/^[\w.:-]{1,128}$/.test(request.session)) return Promise.resolve({ ok: false, error: "sb: cars-rows needs a session id" });
 			if (request.slip !== undefined) return Promise.resolve({ ok: true, ended: cars.ended?.(request.session, request.slip) ?? null });

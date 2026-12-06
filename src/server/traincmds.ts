@@ -20,6 +20,7 @@ import { heldLocks, lockDirOf } from "./trainlock.ts";
 // says (0, 1, 3, 143); `check` 0 when nothing is refused and 2 when something is (a usage error is 2 too); `status` 0 (`--watch` runs until it is killed, and ends with 1 when its stdout closes or fails); `clear` and `end` 0 done, 1 refused (the train's state does not allow it), 2 usage.
 
 export interface TrainIo {
+	clashQueue?(project:string):Promise<import('./procscli.ts').Asked>;
 	out(text: string): void;
 	err(text: string): void;
 	env: NodeJS.ProcessEnv;
@@ -50,6 +51,7 @@ const usage = (io: TrainIo, text: string) => (io.err(`${text}\n`), 2);
 
 export async function runTrain(flags: Record<string, string | true>, io: TrainIo): Promise<number> {
 	switch (flags.sub) {
+		case 'clash': return (await import('./clashcli.ts')).clashCli(flags,io);
 		case "gate": return typeof flags.spec === "string" ? runGate(flags.spec, gateDeps(io.env, { out: (line) => io.out(`${line}\n`), ...io.gate })) : usage(io, "train gate needs --spec <file>");
 		case "check": return await check(flags, io);
 		case "status": return status(flags, io);

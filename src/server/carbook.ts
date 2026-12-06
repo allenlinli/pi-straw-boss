@@ -7,6 +7,8 @@ import { join as joinTrain, type Joined, joining, tellJoined } from "./carjoin.t
 import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontext.ts";
 import { isAbsolute, join } from "node:path";
 import { boardPath, boardState, carsDir, readBoard, readEnd, readYard, trainboardDir, yardPath } from "../train/board.ts";
+import { compareCars } from './carclash.ts';
+import type { Candidate, Clash } from '../train/clash.ts';
 import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isName, isObject, SHA_RE } from "../train/spec.ts";
 import { slipBlocks, slipLines } from "../train/accept.ts";
@@ -34,7 +36,7 @@ import { openHeads } from "../train/takeback.ts";
 // `cars-read` (`restartFor`); nobody else does. The coordinator's resend and the tower's forward set everything again. Train opens do not come back from it: a train is this book's again when its integrator asks the tower to open it again on the same manifest, and the opener takes the live train back (train/takeback.ts). So a forward made before the start
 // is gone, and the integrator's refusal says so (todo #154): for as long as such a forward would have been kept, it names the server's start and the way back, which is the fact again (the coordinator sends the slip, the tower forwards it).
 
-const KEEP_MS = FORWARD_KEEP_MS, MAX_FILES = 256;
+const KEEP_MS = FORWARD_KEEP_MS;
 export { hostOf, safeUrl } from "./carlanding.ts";
 export { openingFacts } from "../train/opening.ts";
 export { reachClass, sshCommand } from "./carmirror.ts";
@@ -48,21 +50,15 @@ export interface ForwardRecord { fwd: string; from: string; to: string[]; slips:
 export interface CarRef { project?: string; app?: string; head: string; tickets?: string[]; branch?: string; coordinator?: string }
 export interface SetRequest { secret: unknown; state: CarState; car: CarRef; fields?: Record<string, unknown> }
 /** `notice` is the line the coordinator is sent for the state: the integrator's wait for a `returned` notice hands it to the tower when this server's book is gone before it was delivered (#13). */
-export interface SetResult { retained?: CarFile["retained"]; state: CarState; at: string; file: string; coordinator: string; notice?: string; /** Set on a `received` the server could not check against the base (the remote of the checkout was not read): why. */ unchecked?: string; /** Set on a `received` that joined the car to an open train (carjoin.ts): which, and whether the train was told. */ joined?: string }
+export interface SetResult { clash?: Clash; retained?: CarFile["retained"]; state: CarState; at: string; file: string; coordinator: string; notice?: string; /** Set on a `received` the server could not check against the base (the remote of the checkout was not read): why. */ unchecked?: string; /** Set on a `received` that joined the car to an open train (carjoin.ts): which, and whether the train was told. */ joined?: string }
 interface Held { file: CarFile; notice?: NoticeRecord; /** The slip block it was received from: what a restart checks again before it takes the car back (carrehydrate.ts). */ slip?: string }
 /** The check at `received` run before the queue (`precheck`): for which car, and why it was not checked when it could not be. */
-interface Checked { head: string; app: string; unchecked?: string }
+interface Checked { clash?: Clash; head: string; app: string; unchecked?: string }
 
 const noticeName = (name: string) => name.replace(/\.json$/, ".notice.json");
 /** What follows a car file's name in the key of an earlier life (`<name>#<n>`); no file name holds it. */
 const PAST = "#";
-const changedAt = (held: Held) => held.file.states.at(-1)?.at ?? "";
-/** The `MAX_FILES` cars whose newest state is newest, in the book's order: the book's order after a restart is the journal's file names, so a plain slice of it would drop a car that just changed (PROJ-123 was invisible to the integrator that received it). */
-const newestFiles = (list: Held[]): Held[] => {
-	if (list.length <= MAX_FILES) return list;
-	const keep = new Set([...list].sort((a, b) => (changedAt(a) < changedAt(b) ? 1 : changedAt(a) > changedAt(b) ? -1 : 0)).slice(0, MAX_FILES));
-	return list.filter((h) => keep.has(h));
-};
+import { changedAt, newestFiles } from './carfiles.ts';
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 export class CarBook {
 	private readonly cars = new Map<string, Map<string, Held>>();
@@ -245,7 +241,9 @@ export class CarBook {
 
 	// ---- reading
 
-	/** The newest `MAX_FILES` car files of a project with their notice records: for the sender's own bookkeeping and the tests. A caller over the socket gets `readFor`. */
+	candidates(project:string):Candidate[] {
+		return [...(this.cars.get(project)?.values() ?? [])].flatMap(({file}) => { const receipt=file.states.find(s=>s.state==='received'); if(!receipt || endOf(file)) return []; const train=String(receipt.train); return [{...file.car,app:file.app,train,phase:this.trainOf(project,train)?.heads.includes(file.car.head)?'riding':'waiting'}]; });
+	}
 	read(project: string): CarView[] {
 		return newestFiles([...(this.cars.get(project)?.values() ?? [])]).map((h) => ({ file: structuredClone(h.file), ...(h.notice ? { notice: structuredClone(h.notice) } : {}) }));
 	}
@@ -344,7 +342,8 @@ export class CarBook {
 		if (found.setter.role !== "main" || !isName(project) || !sent || sent.slip.over) return undefined;
 		const name = carFileName(sent.slip.app, head);
 		if (!this.startsLife(project, name, sent.at)) return undefined;
-		return { head, app: sent.slip.app, ...(await this.landing.unlanded(project, sent.slip.app, head, sent.slip.tickets[0] ?? name, found.look)) };
+		const [landing, clash] = await Promise.all([this.landing.unlanded(project, sent.slip.app, head, sent.slip.tickets[0] ?? name, found.look), found.look.cwd ? compareCars(projectAppsDir(found.look.cwd) ?? enclosingAppsDir(found.look.cwd) ?? await this.d.checkoutOf?.(found.look) ?? found.look.cwd, sent.slip, this.candidates(project), this.d.git) : undefined]);
+		return { head, app: sent.slip.app, ...landing, clash };
 	}
 	/** Whether a receipt now would start the car or a new life of it (no car under `name`, or one that ended before the forward). */
 	private startsLife(project: string, name: string, sentAt: number): boolean {
@@ -439,6 +438,7 @@ export class CarBook {
 			if (state === "landed") await this.landing.landed(project, record, head, String(fields.commit), label, file.app);
 		}
 		let next: CarFile;
+		if (state === 'received' && checked?.app === file.app && checked.clash) file = {...file, clash:checked.clash};
 		try { next = addState(file, { state, fields, by: setter, at: iso(this.d.now()) }); } catch (error) { throw refusal((error as Error).message); }
 		Object.assign(next, weight);
 		if (joins) joinTrain(this.d, joins.record, head);
@@ -447,7 +447,7 @@ export class CarBook {
 		this.keep(project, name, stored, before, label);
 		let notice: string | undefined;
 		try { notice = stateLine(next, entry); } catch { notice = undefined; }
-		return { state, ...(weight.retained ? { retained: weight.retained } : {}), at: entry.at, file: name, coordinator: next.coordinator, ...(notice ? { notice } : {}), ...(unchecked ? { unchecked } : {}), ...(joins ? { join: joins } : {}) };
+		return { state, ...(state === 'received' && next.clash ? {clash:next.clash} : {}), ...(weight.retained ? { retained: weight.retained } : {}), at: entry.at, file: name, coordinator: next.coordinator, ...(notice ? { notice } : {}), ...(unchecked ? { unchecked } : {}), ...(joins ? { join: joins } : {}) };
 	}
 
 	/** The cars a start took back that were received and have not ended, of which the book holds no life now: what carrehydrate.ts takes back or returns (todo #256). */

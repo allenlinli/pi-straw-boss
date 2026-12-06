@@ -12,7 +12,17 @@ import { cleanup, forwardEntry, slipBlock } from "./train-guard-rig.ts";
 // train kept only the heads of its manifest, and the train's train_car, its set and the integrator's land with carrier all refused the car, which really merged. Now the integrator's own receipt that names a train it opened, of the
 // car's app, which has not run its round-1 assemble, adds the car's head to that train; a train past that point refuses the receipt, and a train never adds a car itself.
 
+import { carFacts } from '../src/train/carfacts.ts';
+import { factLine } from '../src/carline.ts';
+import { stateLine } from '../src/train/cars.ts';
 const worlds: CarWorld[] = [];
+test('clash is receipt advice; the row forgets a peer that ends',async()=>{
+ const w=carWorld(); worlds.push(w);
+ for(const head of [SHA_A,SHA_B]) { w.book.noteForward({fwd:head.slice(0,16),from:COORD,to:[INTEG],text:slipBlock({...JOINED,head})}); const out=await receive(w,CODE,head); if(head===SHA_B) assert.match(out.text,/clashes: T-16 ticket/); }
+ const file=w.book.viewOf('acme','web',SHA_B)!.file; assert.equal(file.clash?.pairs[0]?.head,SHA_A); assert.match(stateLine(file,file.states[0]!),/clashes: T-16 ticket/);
+ const row=()=>{const lives=w.book.read('acme').map(v=>({file:v.file,lives:1})); const facts=carFacts({project:'acme',now:w.now(),trains:[],others:lives,life:(app,head)=>lives.find(l=>l.file.app===app&&l.file.car.head===head),seen:()=>0}); return factLine(facts.find(f=>f.head===SHA_B)!,'en',w.now()).line;};
+ assert.match(row(),/⚠ clash T-16/); await trainCar(integratorDeps(w),{car:'T-16',head:SHA_A,state:'returned',reason:'split',project:'acme'},joinedCtx(SHA_A)); assert.doesNotMatch(row(),/⚠ clash/);
+});
 afterEach(() => (worlds.splice(0).forEach((w) => w.done()), cleanup()));
 
 const JOINED = { tickets: "T-16", branch: "fix/t-16", head: SHA_B };

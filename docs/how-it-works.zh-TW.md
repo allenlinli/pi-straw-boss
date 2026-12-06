@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 7b338d552f80 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 1850f22ad60d -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1312,6 +1312,8 @@ app 的 `integration.stages` 列出整合員帶每列火車走過的階段：`me
 ##### 交接前的驗收
 
 e2e 和 UAT 在送出車廂單之前，在協調者自己的分支上進行，並取得老闆的同意，如同專案 skill 的 `## Acceptance` 所說（`integration.accept` 指名 app 要求的種類）。車廂單帶有 `accept:`（證據：跑了什麼、在哪個 head 上、結果、老闆的話）和 `departs:`（車廂何時可以離開：`next`、`alone`、`with <car>`、`after <time>` 或 `by <time>`，以逗號分隔）；`cli.mjs train check --accept <file>|none [--slip <file>] [--app <name>] [--app-accept K,…]` 驗證兩者。整合員收件時把車廂單交給這個命令檢查：`--accept` 必須指向單上填的證據檔，單上填 `none` 就給 `none`。sb 記下 `received` 或通知協調者之前，會核對轉來的車廂單，並從整合員的資料夾讀取證據檔。`on.head` 過期、`nod` 空白或證據檔格式錯誤，拒絕訊息都與 `train check --accept` 相同，協調者能在發車前修正。app 要求什麼，是專案 `apps.json` 裡的 `integration.accept`，整合員的防護和火車自己會讀它，所以旗標只能往上加，絕不能削弱它：證據缺少必要種類、或對要求某些種類的 app 寫 `none` 的車廂，在火車出發之前就被拒絕（`train check` 在自己的資料夾裡有檔案時就讀那個檔案，否則讀它儲存庫主 checkout 裡的那份，因為連結的 worktree 常常沒有，再否則讀它資料夾之上最近的那份，因為本身是儲存庫的 app（submodule）在它的根目錄沒有；都沒有時，它指名的 app 會以無法檢查為由被拒絕，絕不放行；沒有 `--app-accept` 時，要求的就是 app 的 `integration.accept`）。給了 `--slip` 時，車廂單的 `head:` 必須是 git 在車廂 commit 所在之處認得的 commit，而且是它的 `branch:` 在 `origin` 上的頂端（`git ls-remote`，30 秒）：不認得的 commit、別的頂端，或沒有那個分支，都會被拒絕並指名兩個 commit；問不到 origin 則是 stderr 上的警告。車廂單的 `car:` 指名車廂的 app，用 `apps.json` 裡的名字，絕不是票號；`app:` 是同一個欄位，兩者都給卻不一致的車廂單會被拒絕，不是車廂單欄位的鍵也一樣，在塔台門口和 `train check` 都會被拒絕。`train_car` 的 `car` 是車廂的第一張票，也就是車廂單 `tickets:` 的第一個。需要另一個 app 的某版本先部署好的車廂，帶著 `needs: <app>@<semver>`，每個 app 一行（這個鍵可以重複；`needs-<app>:` 這種鍵會被拒絕，並指出該用的寫法）。`train check --slip` 讀被需要的 app 那些指名 `version` 來源的 auto 目標，只要其中一個跑的版本較低、或此刻讀不到（網路斷了、回應不是 JSON），就以 3 結束並回報 `held`；整合員帶清單的呼叫也會以同樣的 hold 被拒絕：車廂維持已收下，等之後的檢查通過才出發，因為車廂本身沒有錯。沒有這種目標的 app 一律拒絕：車廂單被拒，並說明要補什麼。
+
+跑檢查前，可用 `train clash --app NAME (--head SHA | --slip FILE)` 比對同一個版本庫裡正在排隊的車廂。整合員收件時也會記錄結果，告知協調者。找不到提交就顯示 `unknown`；改到同一個檔案不一定會衝突。提示不會擋下收件或開車，即使文字合併成功，也不代表兩份修改在邏輯上相容。
 
 `train check --slip` 和整合員收件時都會檢查 `car`、`tickets`、`branch`、`head`（40 位十六進位數）、`tested-on`、`review`、`risk`、`migrations`、`lane`、`deploy`、`accept`、`auth`、`coordinator`；每缺一欄就列一項退件原因。`needs`、`departs` 和 `changelog` 可省略。要記錄變更日誌時，每張票寫一行 `changelog:`，例如 `changelog: entry-1`、`changelog: linked entry-1` 或 `changelog: none: docs only`。伺服器重啟時，不會用新的必填規則退回先前已收下的車廂。
 

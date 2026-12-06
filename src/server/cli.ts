@@ -16,7 +16,7 @@ import { ACL_TOKEN } from "./acl.ts";
 import { baseFolder, type DeskRecord, deskLockFor, ensureIntegration, makeBase, readDesk, stillBase } from "./desk.ts";
 import { ensureTowerVia } from "./towerclient.ts";
 import { onFatal } from "./fatal.ts";
-import { runProcs } from "./procscli.ts";
+import { askProcs, runProcs } from "./procscli.ts";
 import { runDoctor } from "./doctorcli.ts";
 import { type PaneDeps, runPane } from "./panecli.ts";
 import { runWard } from "./wardcli.ts";
@@ -53,7 +53,7 @@ const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
 };
 // `train` has a word of its own, and each word its flags.
 const TRAIN: Record<string, { value: string[]; switch: string[] }> = {
-	gate: { value: ["spec"], switch: [] }, check: { value: ["step", "accept", "app", "app-accept", "slip"], switch: [] }, status: { value: ["project", "state", "every"], switch: ["json", "watch"] }, clear: { value: ["project", "train", "lane", "target", "reason"], switch: [] }, end: { value: ["project", "train", "outcome", "reason", "evidence", "commit"], switch: [] }, notices: { value: ["project"], switch: ["pending", "json"] },
+	clash: {value:['app','head','slip'],switch:['json']}, gate: { value: ["spec"], switch: [] }, check: { value: ["step", "accept", "app", "app-accept", "slip"], switch: [] }, status: { value: ["project", "state", "every"], switch: ["json", "watch"] }, clear: { value: ["project", "train", "lane", "target", "reason"], switch: [] }, end: { value: ["project", "train", "outcome", "reason", "evidence", "commit"], switch: [] }, notices: { value: ["project"], switch: ["pending", "json"] },
 };
 export interface Args { command: string; flags: Record<string, string | true> }
 export function parseArgs(argv: string[]): Args {
@@ -66,7 +66,7 @@ export function parseArgs(argv: string[]): Args {
 	if (command === "worktrees" && rest.shift() !== "prune") throw new UsageError(`worktrees needs prune\n${USAGE}`);
 	if (command === "train") {
 		const sub = rest.shift() ?? "";
-		if (!Object.hasOwn(TRAIN, sub)) throw new UsageError(`train needs gate, check, status, clear, end or notices\n${USAGE}`);
+		if (!Object.hasOwn(TRAIN, sub)) throw new UsageError(`train needs gate, check, status, clear, end, notices or clash\n${USAGE}`);
 		allowed = TRAIN[sub]!;
 		flags.sub = sub;
 	}
@@ -205,7 +205,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			case "park": case "unpark": return await runParkAll(ctx, command, flags.json === true, { out, err });
 			case "ward": return runWard({ err });
 			case "doctor": return await runDoctor(flags, { env, run: deps.herdrCli ?? herdrRun }, { out, err });
-			case "train": return await runTrain(flags, { out, err, env, stateDir: slot.stateDir, ...(deps.out ? {} : { stream: process.stdout }), ...deps.train });
+			case "train": return await runTrain(flags, { clashQueue: project => askProcs(ctx,{cmd:'cars-clash',project}), out, err, env, stateDir: slot.stateDir, ...(deps.out ? {} : { stream: process.stdout }), ...deps.train });
 		}
 	} catch (error) {
 		if (error instanceof ServerError) return fail(error);

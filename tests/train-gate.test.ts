@@ -837,7 +837,7 @@ test("cli: train needs a command and its flags; unknown ones are usage errors (e
 	assert.equal(await go("train", "clear", "--project", "p"), 2);
 	assert.equal(await go("train", "clear", "--project", "p", "--train", CODE, "--lane", "a", "--target", "b", "--reason", "r"), 2);
 	assert.match(err.join(""), /train gate --spec/);
-	assert.match(err.join(""), /train needs gate, check, status, clear, end or notices/);
+	assert.match(err.join(""), /train needs gate, check, status, clear, end, notices or clash/);
 });
 
 test("cli: train gate runs the wrapper and returns its exit code", async () => {

@@ -59,7 +59,8 @@ export interface CarClientDeps {
 	held?: Map<string, string>;
 }
 export interface CarSet { state: CarState; car: Json; fields: Json }
-export interface SetAnswer { retained?: import("./train/risk.ts").Retained; state: CarState; at: string; file: string; coordinator: string; notice?: string; unchecked?: string; joined?: string }
+import { clashLine, type Clash } from './train/clash.ts';
+export interface SetAnswer { clash?: Clash; retained?: import("./train/risk.ts").Retained; state: CarState; at: string; file: string; coordinator: string; notice?: string; unchecked?: string; joined?: string }
 
 /** The session's way to the server's book of cars: it registers once, holds the secret in memory, and asks for states and for the cars of a project. */
 export function createCarClient(d: CarClientDeps) {
@@ -227,7 +228,7 @@ export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx
 	const waiting = role === "main" && state !== "received" && deps.returns !== undefined;
 	if (waiting) deps.returns!.add({ state: state as TerminalState, project: String(car.project), app: String(car.app), head: String(car.head), ticket, coordinator: told, at: answer.at, line: answer.notice ?? lineOf(state, ticket, String(car.head), fields) });
 	const waits = waiting ? "this session waits for that and calls the tower itself if the sb server loses the notice" : `${state === "received" ? "the train todo" : state === "landed" ? "the land step" : "the assemble that removes it"} waits for that${state === "received" ? " before the manifest goes to the tower" : ""}`;
-	const text = `Car ${ticket} is ${state}. sb tells its coordinator (${told}) by session id and confirms the delivery; ${waits}. You send no notice yourself.${answer.unchecked ? ` Received unchecked: ${answer.unchecked}.` : ""}${answer.joined ? ` ${answer.joined}` : ""}${answer.retained ? ` Test-only retake: keep risk.tier ${answer.retained.tier}, set risk.retained to ${answer.retained.head}, and omit bumped.` : ""}`;
+	const text = `Car ${ticket} is ${state}. sb tells its coordinator (${told}) by session id and confirms the delivery; ${waits}. You send no notice yourself.${answer.clash?.pairs.length ? `\n${clashLine(answer.clash)}` : ''}${answer.unchecked ? ` Received unchecked: ${answer.unchecked}.` : ""}${answer.joined ? ` ${answer.joined}` : ""}${answer.retained ? ` Test-only retake: keep risk.tier ${answer.retained.tier}, set risk.retained to ${answer.retained.head}, and omit bumped.` : ""}`;
 	return { text, details: { car: ticket, ...answer } };
 }
 

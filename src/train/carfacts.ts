@@ -14,6 +14,7 @@ export type CarPhase = "waiting" | "riding" | "landed" | "returned" | "dropped";
 /** Where a riding car's train is: the kind of its step, its place on the app's ladder (`at` of `of`, absent when the app has no landed train or the kind is off its ladder), the attempt at that kind, and `between` when no step runs (the last one done is shown). */
 export interface StageFact { kind: Kind; at?: number; of?: number; attempt: number; between?: true }
 export interface CarFact {
+	clashes?: string[];
 	/** `<project>/<app>-<head12>#<life>`: stable for one life of the car. */
 	id: string;
 	project: string; app: string; head: string; tickets: string[];
@@ -101,7 +102,8 @@ export function carFacts(input: FactInput): CarFact[] {
 		const coordinator = file?.coordinator ?? row?.coordinator, tickets = file?.car.tickets ?? row?.tickets;
 		if (!coordinator || !tickets?.length) return;
 		const integrator = received?.by.session ?? input.yard?.writer, code = typeof received?.train === "string" ? received.train : undefined;
-		const base = { id: `${project}/${app}-${head.slice(0, 12)}#${life?.lives ?? 1}`, project, app, head, tickets: [...tickets], coordinator, ...(integrator ? { integrator } : {}) };
+		const clashes=file?.clash?.pairs.filter(p=>{ const peer=input.life(p.app,p.head)?.file; return peer && !endOf(peer); }).map(p=>p.tickets[0]!);
+		const base = { ...(clashes?.length ? {clashes} : {}), id: `${project}/${app}-${head.slice(0, 12)}#${life?.lives ?? 1}`, project, app, head, tickets: [...tickets], coordinator, ...(integrator ? { integrator } : {}) };
 		const end = file ? endOf(file) : undefined;
 		if (end && TERMINAL.includes(end.state)) {
 			const at = ms(end.at);

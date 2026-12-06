@@ -52,7 +52,9 @@ export function validateStateFields(state: CarState, fields: Record<string, unkn
 /** Who set a state: the session's role, name and id, and the Herdr workspace it runs in (where an escalation goes) when the server knew it. */
 export interface Setter { role: "train" | "main"; name: string; session: string; workspace?: string }
 export type StateEntry = { state: CarState; at: string; by: Setter } & Record<string, unknown>;
+import { clashLine, validClash, type Clash } from './clash.ts';
 export interface CarFile {
+	clash?: Clash;
 	effectiveTier?: Tier;
 	retained?: Retained;
 	v: 1; project: string; app: string;
@@ -98,7 +100,8 @@ export function addState(file: CarFile, set: { state: CarState; fields: Record<s
 /** What a car file is refused for: its shape, each state's fields, and the order of the states. */
 export function validateCarFile(value: unknown): string[] {
 	if (!isObject(value)) return ["sb: car file must be an object"];
-	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states", "retained", "effectiveTier"].includes(k)).map((k) => `sb: car.${k} is not a field`);
+	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states", "retained", "effectiveTier", "clash"].includes(k)).map((k) => `sb: car.${k} is not a field`);
+	if (value.clash !== undefined && !validClash(value.clash)) out.push('sb: car.clash is not a clash result');
 	if (value.effectiveTier !== undefined && (typeof value.effectiveTier !== "string" || !Object.hasOwn(points, value.effectiveTier))) out.push("sb: car.effectiveTier must be light, medium or heavy");
 	if (value.retained !== undefined && (!isObject(value.retained) || typeof value.retained.head !== "string" || !SHA_RE.test(value.retained.head) || typeof value.retained.tier !== "string" || !Object.hasOwn(points, value.retained.tier))) out.push("sb: car.retained needs the previous head and tier");
 	if (value.v !== 1) out.push("sb: car.v must be 1");
@@ -152,13 +155,14 @@ export function noticeText(state: CarState, c: NoticeContext): string {
 /** The line sent for one state entry of a car file: the received state of the same car names the train. Throws as `noticeText` does when a field is missing. */
 export function stateLine(file: CarFile, entry: StateEntry): string {
 	const received = file.states.find((s) => s.state === "received"), f = entry as Record<string, unknown>, train = f.carrier ?? received?.train ?? f.train;
-	return noticeText(entry.state, {
+	const notice = noticeText(entry.state, {
 		ticket: file.car.tickets[0] ?? "?", head: file.car.head,
 		...(typeof train === "string" ? { train } : {}),
 		...(typeof f.departs === "string" ? { departs: f.departs } : {}), ...(typeof f.reason === "string" ? { reason: f.reason } : {}),
 		...(typeof f.round === "number" ? { round: f.round } : {}), ...(typeof f.evidence === "string" ? { evidence: f.evidence } : {}),
 		...(typeof f.version === "string" ? { version: f.version } : {}), ...(typeof f.commit === "string" ? { commit: f.commit } : {}),
 	});
+	return [notice, entry.state === 'received' && clashLine(file.clash)].filter(Boolean).join('\n');
 }
 
 export const OUTCOMES = ["delivered", "queued", "failed", "not-live", "unknown"] as const;

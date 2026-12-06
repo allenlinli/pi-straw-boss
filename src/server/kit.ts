@@ -38,7 +38,7 @@ export interface IntercomLike {
 type Event = Record<string, unknown> & { type: string };
 type Owner = { sessionId: string; epoch: string };
 interface Local { registration: { namespace: string; ownerEligible: boolean; onEvent(event: Event): void; onReady(channel: Channel): void }; owner?: Owner; state?: { revision: number; payload: unknown } }
-interface Outbox { version?: unknown; requestId?: unknown; extensionId?: unknown; extensionName?: unknown; to?: unknown; message?: unknown; /** `to` is a session id: that session or none (reach.ts `send`); `confirm`: and it counts only when that session took it (confirmsend.ts). */ exact?: unknown; confirm?: unknown }
+interface Outbox { version?: unknown; requestId?: unknown; extensionId?: unknown; extensionName?: unknown; to?: unknown; message?: unknown; /** `to` is a session id: that session or none (reach.ts `send`); `confirm`: and it counts only when that session took it (confirmsend.ts). */ exact?: unknown; confirm?: unknown; /** The receiver reads it on its next turn instead of starting one (pi-intercom 0.18.1's `noWake`). */ noWake?: unknown }
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 
 /** The kit of the sb server: `pi` is the event bus and nothing else (any other member throws), and `attach` points it at the broker connection, again after each reconnect. */
@@ -113,7 +113,7 @@ export function createHeadlessKit({ client, env, cfg, log = () => {}, receiptWai
 				if (matches.length > 1) return settle(trace, "blocked", { code: "target_ambiguous", detail: `Multiple sessions match "${to}".` });
 				if (matches[0]!.id === active.sessionId) return settle(trace, "blocked", { code: "self_target", detail: "Cannot message the current session." });
 				// A send that throws once the client has it (its timeout, a connection that closed under it) may have reached the session: its outcome is unknown (confirmsend.ts `failedCode`, MIDRUN5-F002).
-				const send = () => active.send(matches[0]!.id, { messageId: requestId, text: message, provenance: { type: "extension_outbox", extensionId, extensionName, requestId } }).catch((error: Error) => ({ id: requestId, delivered: false, reason: error.message, delivery: "unknown" as const }));
+				const send = () => active.send(matches[0]!.id, { messageId: requestId, text: message, provenance: { type: "extension_outbox", extensionId, extensionName, requestId }, ...(r.noWake === true ? { noWake: true } : {}) }).catch((error: Error) => ({ id: requestId, delivered: false, reason: error.message, delivery: "unknown" as const }));
 				// A send that must be confirmed (a car slip's forward, a reply that settles one) counts only when that session took it; any other keeps the broker's mailbox, which delivers it when the session reconnects (FWD-F005).
 				if (r.confirm === true) return ((got) => settle(trace, got.status, { messageId: got.id, ...(got.code ? { code: got.code } : {}), ...(got.detail ? { detail: got.detail } : {}) }))(await confirmSend(active, matches[0]!, requestId, send, receiptWait));
 				const sent = await send();

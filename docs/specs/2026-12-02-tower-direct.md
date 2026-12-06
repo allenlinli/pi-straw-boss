@@ -122,7 +122,7 @@ The only text the model adds is the message body.
 1. resolves the device from the header's short id (`link {op: "device-resolve"}`) and applies `raiserRefusal` again;
 2. sends the main's body as it came (see open question 1), with `reply: true`, `awaitsReply`, and the `wait` field;
 3. opens the raiser's ask, then writes the link-wait book with `waits.sent` (`event` = the derived id, `raiser` = the sender);
-4. tells the raiser in `link_wait_state`: "Your wait L<n> (<what>) went to <device>: …", with the same words as `forwardOpenedWait`.
+4. tells the raiser in `link_wait_state`: "Your wait L<n> (<what>) went to <device>: …", with the same words as `forwardOpenedWait`; since 2026-12-06 (boss, B1) as a `noWake` note, as are the device's `told` and `carded`: only `taken` and the wait's end wake the raiser.
 
 A device whose build takes no wait field gets the plain text with `[waits on you: …]`, as today (`plain`).
 

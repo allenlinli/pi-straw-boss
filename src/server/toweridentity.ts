@@ -66,7 +66,7 @@ export function createTowerIdentity(core: TowersCore) {
 		read: () => l.reach!.read(),
 		forward: (from, event, text) => forwardWait({
 			slot, ws: l.record.workspace, now, identity: l.record.id, log: (e, facts) => log.line(e, facts),
-			tell: (to, line, wait) => l.reach!.post(to, line, "link_wait_state", "session", false, undefined, undefined, { ...(wait ? { wait } : {}) }),
+			tell: (to, line, wait, quiet) => l.reach!.post(to, line, "link_wait_state", "session", false, undefined, undefined, { ...(wait ? { wait } : {}) }, false, false, quiet === true),
 			...(core.o.link ? { link: core.o.link } : {}), ...(core.o.asks ? { asks: core.o.asks } : {}), ...(core.o.waits ? { waits: core.o.waits } : {}),
 		}, from, event, text),
 	});
@@ -102,7 +102,7 @@ export function createTowerIdentity(core: TowersCore) {
 					// A wait a main an ally run opened raises (allywait.ts): the code forwards it to the opener as a local run's `waitsOn` would, or refuses it, and no run, ally or local, takes it (box-mac-waits §14).
 					// Before the local-expect precedence below: a newer local ask of that main must not bring its waits-on call into a local run, where `tower_send waitsOn.event` has no opener check (WR3-F003).
 					seen.add(from.id, message.id, message.content.text);
-					const tell = (to: string, text: string, wait?: string) => l.reach ? l.reach.post(to, text, "link_wait_state", "session", false, undefined, undefined, { ...(wait ? { wait } : {}), peer: { label: route.label, short: route.short } }) : Promise.resolve();
+					const tell = (to: string, text: string, wait?: string, quiet?: boolean) => l.reach ? l.reach.post(to, text, "link_wait_state", "session", false, undefined, undefined, { ...(wait ? { wait } : {}), peer: { label: route.label, short: route.short } }, false, false, quiet === true) : Promise.resolve();
 					void forwardOpenedWait({ ws, now, identity: l.record.id, log: (event, facts) => log.line(event, facts), tell, ...(core.o.link ? { link: core.o.link } : {}), ...(core.o.asks ? { asks: core.o.asks } : {}), ...(core.o.waits ? { waits: core.o.waits } : {}) }, route, { id: from.id, name: phrase(from.name ?? from.id, 40) }, message.id, message.content.text).catch((cause: Error) => error("ally-wait", cause.message));
 				} else if (route && (!local || route.at >= local.at)) {
 					// A session an ally run wrote to or opened is answering the device, not the local run: the answer waits for the device's next ally run.

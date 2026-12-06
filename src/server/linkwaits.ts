@@ -110,7 +110,8 @@ export interface WaitsDeps {
 	/** The live sessions and every pane: one reading of the broker and Herdr. */
 	net(): Promise<{ sessions: Session[]; ps: Pane[] }>;
 	/** A code-written line from the workspace's tower identity to these sessions, under its header; true when every one took it. */
-	post(workspace: string, to: string[], text: string, kind: "link_wait" | "link_wait_state" | "link_notice", extra: { wait?: string; peer?: { label: string; short: string } }): Promise<boolean>;
+	/** `quiet`: a note the session reads on its next turn, which starts none (pi-intercom's noWake; B1). */
+	post(workspace: string, to: string[], text: string, kind: "link_wait" | "link_wait_state" | "link_notice", extra: { wait?: string; peer?: { label: string; short: string }; quiet?: true }): Promise<boolean>;
 	/** A Straw Link send as the workspace's tower identity (the holder's `send`). */
 	send(workspace: string, req: { device: string; text: string; wait?: WaitWire; inReplyTo?: string }): Promise<{ ok: boolean; error?: string; details?: unknown }>;
 	/** What a device takes, from its last fresh `caps`. */
@@ -667,11 +668,12 @@ export function createLinkWaits(d: WaitsDeps) {
 			}
 			// Out: the other end's state, told to the raiser in a line the code writes, with no word of the peer's (D1, BMWR-F005): who holds it there is kept for board_read. A state that repeats or goes back is dropped.
 			// A card with no main told (`carded`, or an older box's `told` in its card words) is said as such, never "told to a main" (field 2026-12-05); its id is display only.
+			// B1 (boss 2026-12-06): told and carded are notes the raiser reads on its next turn; taken and a closing state wake it (the reply to its ask, which the holder delivers, wakes it on its own).
 			const card = cardedOf(wire, item.text), state: WaitState = card !== undefined ? "carded" : (wire.state as WaitState), label = restrictLabel(w.label);
 			if (!CLOSED.has(state) && ((RANK[state] ?? 0) < (RANK[w.state] ?? 0) || state === w.state)) return true;
 			set(at, w.n, { state, heldBy: card !== undefined ? `boss list${card ? ` (${card})` : ""}` : wire.owner ? restrictOwner(wire.owner) : w.state === "carded" ? undefined : w.heldBy });
 			const said = state === "told" ? "told to a main there" : state === "carded" ? `on ${label}'s boss list${card ? ` (card ${card})` : ""}, no main told` : state === "expired" ? "expired there" : state;
-			if (w.raiser) await d.post(at, [w.raiser.id], `${label} (${w.short}): your ${w.kind === "question" ? "question" : "wait"} L${w.n} (${w.what}) is ${said}.${CLOSED.has(state) ? " It is closed." : ""}`, "link_wait_state", { wait: `L${w.n}`, peer: peer(w) }).catch(() => false);
+			if (w.raiser) await d.post(at, [w.raiser.id], `${label} (${w.short}): your ${w.kind === "question" ? "question" : "wait"} L${w.n} (${w.what}) is ${said}.${CLOSED.has(state) ? " It is closed." : ""}`, "link_wait_state", { wait: `L${w.n}`, peer: peer(w), ...(state !== "taken" && !CLOSED.has(state) ? { quiet: true as const } : {}) }).catch(() => false);
 			return true;
 		}),
 		/** C2: the reply to an ask whose main is gone or no longer a main goes to another main of the workspace or the boss's list, never to an ally run. `held` as for `take`. */

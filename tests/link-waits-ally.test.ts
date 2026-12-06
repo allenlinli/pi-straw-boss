@@ -225,3 +225,29 @@ test("WR3-F003: a newer local ask of an opened main does not bring its waitsOn c
 	assert.deepEqual(readWaits(world.slot, "wA").entries.map((w) => [w.dir, w.raiser?.id, w.event]), [["out", "opened-1", "r3"]]);
 	assert.equal(ranAny(), 0, "no local run took it");
 });
+
+// B1 (boss 2026-12-06): a wait sent to another device brought its raiser three or four wakes (went to, told to a main, taken, the reply); about 29 waits the night of 12/05 cost some 100 turns. Where it went, told, and carded are
+// notes the raiser reads on its next turn (pi-intercom's noWake); taken, and the end of the wait (its reply, or a closing state with no reply), still wake it.
+test("B1: a wait's went-to, told, and carded lines reach the raiser without waking it; taken and a closing state wake it", async () => {
+	await openedMain();
+	tower().incoming({ id: "opened-1", name: "main" }, { id: "r1", content: { text: raised("aaaaaa") } } as never);
+	await until(() => toRaiser().length >= 1, "the raiser told where it went");
+	assert.match(toRaiser()[0]!.text, /went to mac \(aaaaaa\)/);
+	assert.equal(toRaiser()[0]!.noWake, true, "where it went is a note, not a wake");
+	const wire = world.linkCalls.find((c) => c.body.op === "send")!.body.wait as { id: string; what: string };
+	const router = createLinkWaits({ slot: world.slot, now: Date.now, log: () => {}, locale: () => "en", net: async () => ({ sessions: [], ps: [] }), post: (ws, to, text, kind, extra) => world.expose!.post(ws, to, text, kind, extra), send: async () => ({ ok: true }), caps: () => ["tower.wait", "tower-reply"], deviceId: () => "n2knna6dkfud5sura2vst4gsee", selfLabel: () => "box", workspaces: () => ["wA"] });
+	const from = { v: 1, team: TEAM, from: OPENER, fromLabel: "mac", fromShort: "aaaaaa", seq: 1, sentAt: 1, received: 1, fromWorkspace: "MP", toWorkspace: "", replyExpected: false } as const;
+	const state = async (n: number, st: string, text: string, owner = "") => {
+		assert.equal(await router.take({ ...from, id: String(n).repeat(32), text, wait: { id: wire.id, state: st, owner, what: wire.what, handle: "" } } as never, "wA"), true);
+		await until(() => toRaiser().length >= n + 1, `the ${st} line`);
+		return toRaiser()[n]!;
+	};
+	assert.equal((await state(1, "carded", "carded W3")).noWake, true, "on the boss list there: a note");
+	assert.equal((await state(2, "told", "told work-on")).noWake, true, "told to a main there: a note");
+	const taken = await state(3, "taken", "taken by work-on", "work-on");
+	assert.match(taken.text, /is taken\./);
+	assert.equal(taken.noWake, undefined, "taken wakes the raiser");
+	const done = await state(4, "done", "done on mac");
+	assert.match(done.text, /is done\. It is closed\./);
+	assert.equal(done.noWake, undefined, "a closing state wakes the raiser");
+});

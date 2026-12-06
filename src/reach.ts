@@ -46,7 +46,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 	const { run, api, sleep } = cfg;
 	const nonce = randomUUID().slice(0, 8);
 	let requests = 0, toldStopped = false;
-	const sendOnce = (to: string, message: string, requestId: string, exact: boolean, confirm: boolean) =>
+	const sendOnce = (to: string, message: string, requestId: string, exact: boolean, confirm: boolean, quiet = false) =>
 		new Promise<SendResult>((resolve) => {
 			const done = (result: SendResult) => {
 				off();
@@ -55,7 +55,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 			};
 			const off = pi.events.on(OUTBOX_RESULT, (data) => (data as SendResult).requestId === requestId && done(data as SendResult));
 			const timeout = setTimeout(() => done({ status: "failed", code: DELIVERY_UNKNOWN, detail: `no result within ${SEND_MS / 1000} s` }), SEND_MS);
-			pi.events.emit(OUTBOX, { version: 1, requestId, extensionId: "pi-straw-boss", extensionName: "Pi Straw Boss", to, message, ...(exact ? { exact: true } : {}), ...(confirm ? { confirm: true } : {}) });
+			pi.events.emit(OUTBOX, { version: 1, requestId, extensionId: "pi-straw-boss", extensionName: "Pi Straw Boss", to, message, ...(exact ? { exact: true } : {}), ...(confirm ? { confirm: true } : {}), ...(quiet ? { noWake: true } : {}) });
 		});
 	const live = async (id: string) => {
 		try {
@@ -69,11 +69,12 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 	 * concurrency), so a failed send to a tower identity of the sb server (`sb-tower-*`) is tried again, whatever the reason: at 2, 5, 10, and 20 s after the first failure (the restart budget is 30 s), or at
 	 * once when the identity is live again. pi-intercom's outbox refuses a request id it already used, so a retry goes under `<request id>~r<n>`; the tower service's dedupe makes a retry safe. `exact`: `to` is a session id read from the net, and the sb server's outbox (server/kit.ts) sends to that session alone, never to a name or prefix in its place (FWD-F003); `confirm`: and counts it only when that session took it (server/confirmsend.ts), for a car slip's forward and a reply that settles one (FWD-F005); pi-intercom's outbox ignores both.
 	 */
-	const send = async (to: string, message: string, exact = false, confirm = false) => {
+	/** `quiet`: the receiver reads it on its next turn instead of starting one (pi-intercom's `noWake`; only the sb server's outbox, server/kit.ts, passes it on). */
+	const send = async (to: string, message: string, exact = false, confirm = false, quiet = false) => {
 		// pi-intercom keeps a message id per sender session and refuses it again with other content, and a restarted pi keeps its session id: the id carries this process's own nonce.
 		const requestId = `straw-boss-${me()}-${nonce}-${++requests}`;
 		const began = limits.retryCapMs === undefined ? 0 : cfg.now(), capped = () => limits.retryCapMs !== undefined && cfg.now() - began >= limits.retryCapMs;
-		let result = await sendOnce(to, message, requestId, exact, confirm), unknown = result.code === DELIVERY_UNKNOWN;
+		let result = await sendOnce(to, message, requestId, exact, confirm, quiet), unknown = result.code === DELIVERY_UNKNOWN;
 		if (!to.startsWith("sb-tower-") && !to.startsWith("sb-head")) return result;
 		// `retryCapMs` (the server's reach, for a run's tool, whose request is held 30 s) stops the retries once that much time has gone, so the tool never fails while a resend is still under way (B5R-F008).
 		for (let n = 1, waited = 0; n <= TOWER_RETRY_AT.length && (result.status === "failed" || result.status === "blocked") && !capped(); n++) {
@@ -85,7 +86,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 				if (await live(to)) break;
 			}
 			if (capped()) break;
-			result = await sendOnce(to, message, `${requestId}~r${n}`, exact, confirm);
+			result = await sendOnce(to, message, `${requestId}~r${n}`, exact, confirm, quiet);
 			unknown ||= result.code === DELIVERY_UNKNOWN;
 		}
 		// A try whose outcome is unknown may have reached the tower, so the send's is unknown too, whatever a later try said (a tower gone meanwhile): its sender keeps what it holds for it (MIDRUN5-F002).
@@ -180,14 +181,14 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		return { name: nameOf(mine) || s.ownName || me(), id: me(), role: role() ?? "session", ...(head ? { head: true } : {}), ...(head ? { workspace: "head" } : workspace ? { workspace: workspace.label } : {}) };
 	};
 	/** The message under its header, once for the whole audience: every recipient reads the same line, with the others named in it. */
-	const deliver = async (targets: Session[], message: string, kind: Kind, scope: string, reply: boolean, net: Net, origin?: string, why?: Why, extra: Pick<Stamp, "ask" | "relay" | "inReplyTo" | "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork"> = {}, confirm = false) => {
+	const deliver = async (targets: Session[], message: string, kind: Kind, scope: string, reply: boolean, net: Net, origin?: string, why?: Why, extra: Pick<Stamp, "ask" | "relay" | "inReplyTo" | "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork"> = {}, confirm = false, quiet = false) => {
 		const line = stamp({ from: selfParty(net), kind, scope, to: targets.map((x) => partyOf(x, net)), reply, ...(origin ?? s.remoteOrigin ? { origin: (origin ?? s.remoteOrigin)! } : {}), ...(why ? { why } : {}), ...extra }, message);
-		return Promise.all(targets.map(async (x) => ({ id: x.id, name: nameOf(x), ...(await send(x.id, line, true, confirm)) })));
+		return Promise.all(targets.map(async (x) => ({ id: x.id, name: nameOf(x), ...(await send(x.id, line, true, confirm, quiet)) })));
 	};
-	/** One session by id, with a header. The result is intercom's. */
-	const post = async (to: string, message: string, kind: Kind, scope: string, reply: boolean, origin?: string, why?: Why, extra: Pick<Stamp, "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork"> = {}, confirm = false, retry = false): Promise<SendResult> => {
+	/** One session by id, with a header. The result is intercom's. `quiet`: a note the receiver reads on its next turn, which starts none (the sb server's sends only). */
+	const post = async (to: string, message: string, kind: Kind, scope: string, reply: boolean, origin?: string, why?: Why, extra: Pick<Stamp, "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork"> = {}, confirm = false, retry = false, quiet = false): Promise<SendResult> => {
 		const net = await read(retry);
-		const [result] = await deliver([net.sessions.find((x) => x.id === to) ?? { id: to }], message, kind, scope, reply, net, origin, why, extra, confirm);
+		const [result] = await deliver([net.sessions.find((x) => x.id === to) ?? { id: to }], message, kind, scope, reply, net, origin, why, extra, confirm, quiet);
 		return result!;
 	};
 	/**

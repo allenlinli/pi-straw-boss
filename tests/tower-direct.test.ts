@@ -177,6 +177,7 @@ test("a local waitsOn call goes by code: an L<n> with raiser, owner, what and th
 	await until(() => sentTo("main-1").length === 1, "the raiser told");
 	assert.match(bodyOf(sentTo("main-1")[0]!), /Your wait L1 \(merge !13\) went to mac \(abcdef\)/);
 	assert.equal(fieldsOf(sentTo("main-1")[0]!)?.kind, "link_wait_state");
+	assert.equal(tower().sent.find((m) => m.to === "main-1")!.noWake, true, "B1: where the wait went is a note on the raiser's next turn, not a wake");
 	await until(() => tower().receipts.some((r) => r.messageId === "w1"), "the receipt");
 	assert.deepEqual(readQueue(world.slot, "wA"), []);
 	assert.deepEqual(runs(), []);

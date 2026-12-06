@@ -35,8 +35,8 @@ export interface OpenedWaitDeps {
 	link?: (body: unknown, from: string, served?: boolean) => Promise<unknown>;
 	asks?: Pick<Asks, "open">;
 	waits?: Pick<LinkWaits, "sent" | "newId" | "handleOf">;
-	/** A line the code writes to the raiser (`link_wait_state`, about the opener), with the wait's `L<n>` once it has one. */
-	tell(to: string, text: string, wait?: string): Promise<unknown>;
+	/** A line the code writes to the raiser (`link_wait_state`, about the opener), with the wait's `L<n>` once it has one; `quiet`, a note it reads on its next turn, which starts none (B1). */
+	tell(to: string, text: string, wait?: string, quiet?: boolean): Promise<unknown>;
 }
 type Sent = { ok: boolean; error?: string; details?: { team?: string; device?: string; id?: string; asked?: boolean; waited?: boolean } };
 
@@ -51,7 +51,8 @@ async function sendWait(d: OpenedWaitDeps, target: Target, from: { id: string; n
 	if (asked) d.asks?.open({ ask, envelope: x.id!, device: x.device!, team: x.team!, for: from.id, forName: from.name, workspace: d.ws, tower: d.identity, at: d.now(), expires: d.now() + ASK_KEEP_MS });
 	const n = d.waits!.sent(d.ws, { wait: wait.id, ...(asked ? { ask } : {}), ...(x.id ? { envelope: x.id } : {}), device: target.device, team: x.team ?? target.team, label: target.label, short: target.short, raiser: from, owner, what, event, plain: x.waited !== true });
 	const how = x.waited === true ? "it routes it to its owner or its boss and says each step, which you hear here" : "its build takes no wait field, so it went as text that opens with [waits on you: …], which its ally run escalates";
-	await d.tell(from.id, `Your wait ${n} (${what}) went to ${named}: ${how}.${asked ? " Its answer comes to you directly." : ""}`, n).catch(() => undefined);
+	// B1 (boss 2026-12-06): where it went is a note, read on the raiser's next turn; the steps that need it (taken, the answer) wake it.
+	await d.tell(from.id, `Your wait ${n} (${what}) went to ${named}: ${how}.${asked ? " Its answer comes to you directly." : ""}`, n, true).catch(() => undefined);
 	return { n };
 }
 

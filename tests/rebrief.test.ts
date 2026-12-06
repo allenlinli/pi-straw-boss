@@ -10,7 +10,7 @@ test("a member promoted during a run gets the main prompt as a steer without rew
 	const a1 = world.agent({ id: "a1", pane: "wA:p1", tab: "wA:t1" });
 	await a1.start();
 	const first = (await a1.run())["straw-boss"] ?? "";
-	assert.match(first, /member/i, "the run starts with a member's prompt");
+	assert.match(first, /chatter/i, "the run starts with a chatter's prompt");
 	await a1.promote();
 	const steer = a1.sent.filter((m) => m.customType === "straw-boss");
 	assert.equal(steer.length, 1, "one steer for the change");

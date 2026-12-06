@@ -73,7 +73,7 @@ test("the opening this page runs shows its question in its deploy panel, not as 
 });
 
 test("the dialog's line says where the agent runs, or how many wait on the folder", () => {
-	assert.equal(whereOf(ASK), "member in Demo base");
+	assert.equal(whereOf(ASK), "chatter in Demo base");
 	assert.equal(whereOf({ ...ASK, agents: [{ pane: "p1", role: "none", base: "B", at: 1 }] }), "session in B");
 	assert.equal(whereOf({ ...ASK, agents: [...ASK.agents, { pane: "p2", role: "main", at: 2 }, { pane: "p3", role: "member", at: 3 }] }), "3 agents");
 });

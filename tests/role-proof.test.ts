@@ -170,7 +170,7 @@ test("a Herdr that cannot list the tabs proves nothing: the claimed tower is nei
 	await back.command(""); // /boss: its promotion waits for the answer, which proves the tower
 	await until(() => world.herdr.workspace("wA").tokens.tower === "tower-2", "the tower took its role once Herdr answered");
 	assert.equal(tokens("wA:p7").sb_role, "tower", "never a member or a main of its tab");
-	assert.ok(told(back, /This session is the tower of its workspace, not a member/), "the /boss that waited is refused");
+	assert.ok(told(back, /This session is the tower of its workspace, not a session of a tab's net/), "the /boss that waited is refused");
 	assert.equal(back.regs.has(`straw-boss/tab/${Buffer.from("wA:t7").toString("hex")}`) && back.tools.has("boss_promote"), false, "it registered no member's tools");
 });
 

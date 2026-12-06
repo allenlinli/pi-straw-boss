@@ -34,7 +34,7 @@ beforeEach(() => {
 	writeFileSync(join(stateDir, "config.json"), JSON.stringify({ evidence: { targets: {
 		echo: { argv: [node, echo], approve: "auto" }, file: { argv: [node, file, "{file}"], stdin: "file", approve: "auto" }, big: { argv: [node, big], approve: "auto", maxBytes: 2048 },
 		fail: { argv: [node, fail], approve: "auto" }, slow: { argv: [node, slow], approve: "auto", timeoutSec: 1 }, quick: { argv: [node, quick], approve: "auto" },
-		bad: { argv: [node, echo, "{file}"], approve: "auto" }, stubborn: { argv: [node, stubborn], approve: "auto", timeoutSec: 60 }, prod: { argv: [node, echo], approve: "never" },
+		bad: { argv: [node, echo, "{file}"], approve: "auto" }, std: { argv: [node, echo], approve: "standing" }, stubborn: { argv: [node, stubborn], approve: "auto", timeoutSec: 60 }, prod: { argv: [node, echo], approve: "never" },
 	} } }));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -131,4 +131,21 @@ test("a query a stopped server left running is found by its pid and start time a
 	await rig({ killAfterMs: 200 }).tick();
 	await until(() => !alive(pid), 5000, "the stray reaped");
 	assert.ok(sent.some((x) => x.m.id === rec.id && x.m.op === "result" && x.m.line === "the provider's sb server restarted while the query ran"));
+});
+
+test("a standing approval is not put on the boss's list while its standing main is being asked: the evidence look during a slow ask raises no card (review RV2-F002)", async () => {
+	let answer: (v: string[]) => void = () => {};
+	const raised: string[] = [], told: string[] = [];
+	const standing = new Promise<string[]>((done) => (answer = done));
+	const approval = createApproval({ stateDir, now: Date.now, log: () => {}, send: (rec, m) => void sent.push({ rec, m }), standing: () => standing, tell: async (to) => (told.push(to), true), cards: { raise: (rec) => (raised.push(rec.id), { ws: "w", id: "c" }), pressed: () => undefined, close: () => {} } });
+	const ev = createEvidence({ stateDir, now: Date.now, log: () => {}, send: (rec, m) => void sent.push({ rec, m }), approval, allowed: () => undefined, label: () => "mac", env: { PATH: process.env.PATH } });
+	const rec: RunRecord = { v: 1, id: (++n).toString(16).padStart(32, "e"), kind: "evidence", team: "t", from: "gr2q7gf5lh6pzfdnurnkvputhe", fromLabel: "box-2", request: { kind: "evidence", name: "std", query: "select 1;", why: "slip", tier: "normal", by: "worker" }, sentAt: Date.now(), at: Date.now(), state: "queued" };
+	writeRun(stateDir, rec);
+	assert.deepEqual(ev.admit(rec), { op: "queued", id: rec.id, position: 1, wait: "approval" });
+	await ev.tick();
+	assert.deepEqual(raised, [], "the ask has not answered yet: no card");
+	answer(["s-standing"]);
+	await until(() => told.length === 1, 2000, "the standing main told");
+	await ev.tick();
+	assert.deepEqual([raised.length, readRun(stateDir, rec.id)!.state], [0, "approval"]);
 });

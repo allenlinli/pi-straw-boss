@@ -57,7 +57,7 @@ export function createApproval(d: ApproveDeps) {
 		refuse(rec, `declined by ${by}${why ? `: ${why}` : ""}`);
 		d.log("evidence-declined", { id: rec.id.slice(0, 8) });
 	};
-	/** The standing mains are told; with none live, or none taking the line, it goes to the boss's list now. */
+	/** The standing mains are told; with none live, or none taking the line, it goes to the boss's list now (`toldAt` was set before the ask, so only this path raises a card early). */
 	async function ask(rec: RunRecord): Promise<void> {
 		let told = false;
 		for (const to of await d.standing().catch(() => [])) told = (await d.tell(to, standingLine(rec)).catch(() => false)) || told;
@@ -68,7 +68,8 @@ export function createApproval(d: ApproveDeps) {
 		/** A request that passed the holder's checks, as its target says it is approved. */
 		admit(rec: RunRecord, target: EvidenceTarget): JobWire {
 			if (target.approve === "auto") return (move(rec, ["queued"], { state: "queued", wait: "slot", approval: { by: "auto", at: d.now(), via: "auto" } }), { op: "queued", id: rec.id, position: 1, wait: "slot" });
-			move(rec, ["queued"], { state: "approval", wait: "approval" });
+			// A standing approval is marked as being asked in the same write that enters approval, before the ask starts: a look meanwhile leaves it to the standing mains for 30 minutes.
+			move(rec, ["queued"], { state: "approval", wait: "approval", ...(target.approve === "standing" ? { toldAt: d.now() } : {}) });
 			if (target.approve === "boss") toCard(rec);
 			else void ask(rec).catch((error: Error) => d.log("evidence-ask-failed", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) }));
 			return { op: "queued", id: rec.id, position: 1, wait: "approval" };

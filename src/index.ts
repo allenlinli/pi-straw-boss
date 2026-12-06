@@ -73,6 +73,7 @@ import { poolEnabled } from "./pool/store.ts";
 import { createParking, type Parking } from "./park.ts";
 import { resultDelivery } from "./host/result-delivery.ts";
 import { registerHeavy } from "./heavyguard.ts";
+import { registerChatterPromotion } from "./chatter.ts";
 
 export type { Deps } from "./state.ts";
 
@@ -162,6 +163,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const rotate = createRotate(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks }); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
 		const watch = createBossWatch(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
 		const ward = createWard(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()) }); // sb_ward (wardtool.ts)
+		registerChatterPromotion(kit, { promote: membership.promote, runActive: () => runMode.active(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), migrate: () => mainDuty.migrate(pi.getSessionName()), kind: () => mainDuty.now() }); // a chatter's first todo makes it the tab's main (chatter.ts), before the plan hint reads that result
 		registerSession(kit, { mainDuty, attended: () => link.attended(), bossTurn: () => priorityProof(undefined) === "boss-turn" /* with no ticket only the boss's own turn proves */, integration: createIntegrationWatch(kit), runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, startTower: createTower(kit, { membership, presence, tools: { ...tools, addNetTools: netTools }, control, digest, roles, reach }) });
 		trainGuard = registerTrainGuard(kit, cars.client, mainDuty);
 		registerHeavy(kit, priorityProof, runMode); // heavy-job slots, after the train guard: a train's MonitorCreate is a train gate before this sees it; a tower run of its own passes the line, an ally run waits

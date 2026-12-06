@@ -700,6 +700,15 @@ export class Agent {
 		for (const handler of this.handlers.get(type) ?? []) last = (await handler({ type, ...event }, this.ctx)) ?? last;
 		return last;
 	}
+	/** Fires one event as pi's runner fires `tool_result`: each handler sees the content the one before it returned. Returns the event as it ended. */
+	async fireChained(type: string, event: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+		let current: Record<string, unknown> = { type, ...event };
+		for (const handler of this.handlers.get(type) ?? []) {
+			const out = (await handler(current, this.ctx)) as { content?: unknown } | undefined;
+			if (out?.content !== undefined) current = { ...current, content: out.content };
+		}
+		return current;
+	}
 	async fire(type: string, event: Record<string, unknown> = {}): Promise<void> {
 		for (const handler of this.handlers.get(type) ?? []) await handler({ type, ...event }, this.ctx);
 	}

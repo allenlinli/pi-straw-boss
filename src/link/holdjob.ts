@@ -26,14 +26,14 @@ export class HolderJob {
 			if (m.op === "queued" || m.op === "refused" || m.op === "result" || m.op === "listed") return (log("answer"), sink.answered(base), []);
 			if (!member) return (log("sender"), []);
 			if (m.op === "list") {
-				const p = sink.policy(), names = [...(this.c.o.attended?.() ?? true ? [] : p.jobs.map((name) => ({ name, kind: "job" as const }))), ...(p.evidence?.targets ?? []).map((name) => ({ name, kind: "evidence" as const }))];
+				const p = sink.policy(), names = [...p.jobs.map((name) => ({ name, kind: "job" as const })), ...(p.evidence?.targets ?? []).map((name) => ({ name, kind: "evidence" as const }))];
 				return (log("listed"), [{ op: "listed", id: m.id, names }]);
 			}
 			if (m.op === "cancel") {
 				const reply = sink.cancel(base);
 				return (log(reply ? reply.op : "unknown"), reply ? [reply] : []);
 			}
-			const v = admit(sink.policy(), { selfAttended: this.c.o.attended?.() ?? true, member: true, senderAttended: member.attended === true, level: base.level, ageMs: this.c.now() - header.ts, from: header.from, run: m as JobRun }, sink.ledger(header.from, m.id));
+			const v = admit(sink.policy(), { member: true, senderAttended: member.attended === true, level: base.level, ageMs: this.c.now() - header.ts, from: header.from, run: m as JobRun }, sink.ledger(header.from, m.id));
 			if ("again" in v) return (log("again"), [v.again]);
 			if ("why" in v) return (log(v.verdict), [{ op: "refused", id: m.id, why: v.why }]);
 			const reply = sink.take(base);

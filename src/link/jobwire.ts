@@ -44,16 +44,16 @@ export interface JobIn { team: string; from: string; fromLabel: string; fromAtte
  */
 export interface JobSink {
 	policy(): JobPolicy;
-	/** The run this device holds under `id` (its sender and the answer last sent), and `from`'s open evidence requests and its requests in the last hour. */
-	ledger(from: string, id: string): { existing?: { from: string; last?: JobWire }; open: number; hour: number };
+	/** The run this device holds under `id` (its sender and the answer last sent), the jobs queued here, and `from`'s open evidence requests and its requests in the last hour. */
+	ledger(from: string, id: string): { existing?: { from: string; last?: JobWire }; queued: number; open: number; hour: number };
 	take(m: JobIn): JobWire;
 	cancel(m: JobIn): JobWire | undefined;
 	answered(m: JobIn): void;
 	/** A runner's answer that cannot be sent: the requester is gone from the team. */
 	dropped?(team: string, device: string, m: JobWire): void;
 }
-/** What the decision on a `run` reads of what the device that takes it declares: its jobs, its evidence targets and requesters, and the controller that holds it. */
-export interface JobPolicy { jobs: string[]; evidence?: { targets: string[]; requesters: "team" | string[] }; heldBy?: string }
+/** What the decision on a `run` reads of the device that takes it (jobadmit.ts `policyOf` builds it): whether a person is at it, its jobs, its evidence targets and requesters, the controller that holds it. */
+export interface JobPolicy { attended: boolean; jobs: string[]; evidence?: { targets: string[]; requesters: "team" | string[] }; heldBy?: string }
 
 const HEX32 = /^[0-9a-f]{32}$/, SHA40 = /^[0-9a-f]{40}$/, HEX64 = /^[0-9a-f]{64}$/;
 /** A job or target name: the label charset of a config key. */

@@ -25,7 +25,7 @@ import { serverCli } from "./version.ts";
 // a job is taken or ends) checks the running ones: an `exit.json` ends it, a pid gone without one is an error, the time limit gets SIGTERM and SIGKILL 10 s later. Every git and file read here is async or a
 // small sync write; nothing waits on a job.
 
-export const QUEUE_MAX = 16, QUEUE_MS = 120 * 60_000, KILL_AFTER_MS = 10_000, TAIL = 64 * 1024, GIT_MS = 120_000;
+export const QUEUE_MS = 120 * 60_000, KILL_AFTER_MS = 10_000, TAIL = 64 * 1024, GIT_MS = 120_000;
 const RANK = { urgent: 4, high: 3, normal: 2, low: 1 } as const;
 type Exit = { code: number | null; signal: string | null; at: number };
 
@@ -164,8 +164,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 	return {
 		names: () => [...readJobs(d.stateDir).keys()],
 		admit(rec) {
-			const queued = queue();
-			if (queued.length > QUEUE_MAX) return (save(rec, { state: "refused", endedAt: now() }), { op: "refused", id: rec.id, why: `this box queues ${QUEUE_MAX} jobs at most` });
+			const queued = queue(); // its size was decided before the run was recorded (link/jobadmit.ts)
 			save(rec, { wait: "room" });
 			setImmediate(() => void tick());
 			return { op: "queued", id: rec.id, position: Math.max(1, queued.findIndex((r) => r.id === rec.id) + 1), wait: "room" };

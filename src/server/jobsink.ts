@@ -1,5 +1,7 @@
+import { heldHere } from "../hold.ts";
 import { loadWire, readRun, readRuns, type RunRecord, storeWire, writeRun } from "../jobs/ledger.ts";
 import type { LinkHolder } from "../link/holder.ts";
+import { policyOf } from "../link/jobadmit.ts";
 import type { JobIn, JobKind, JobPolicy, JobSink, JobWire } from "../link/jobwire.ts";
 import { restrictLabel } from "../link/text.ts";
 
@@ -21,6 +23,7 @@ export interface Handlers { job?: KindHandler; evidence?: EvidenceHandler }
 export interface SinkDeps {
 	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
 	holder(): Pick<LinkHolder, "sendJob"> | undefined;
+	/** Whether this computer is attended (no unattended policy). */ attended(): boolean;
 	/** The runner's handlers: `job` on a box (jobrun.ts), `evidence` on the device that serves it (evidencerun.ts). Absent: that kind is refused as not declared. */
 	handlers?: Handlers;
 	/** A runner's answer for a request of this computer (the requester's side, jobask.ts). */
@@ -29,6 +32,7 @@ export interface SinkDeps {
 
 export function createSink(d: SinkDeps) {
 	const handler = (kind: JobKind): KindHandler | undefined => d.handlers?.[kind];
+	let withheldSaid: string | undefined;
 	/** An answer to a requester, sent once the holder's lock is let go: a requester gone from the team drops it, logged. */
 	const send = (rec: RunRecord, m: JobWire) => {
 		const holder = d.holder(), fresh = readRun(d.stateDir, rec.id);
@@ -38,13 +42,16 @@ export function createSink(d: SinkDeps) {
 	};
 	const sink: JobSink = {
 		policy(): JobPolicy {
-			const ev = d.handlers?.evidence;
-			return { jobs: handler("job")?.names() ?? [], ...(ev && ev.names().length ? { evidence: { targets: ev.names(), requesters: ev.requesters() } } : {}) };
+			const ev = d.handlers?.evidence, held = heldHere(d.stateDir, d.now())?.device;
+			const { policy, withheld } = policyOf({ attended: d.attended(), jobs: handler("job")?.names() ?? [], ...(ev ? { evidence: { targets: ev.names(), requesters: ev.requesters() } } : {}), ...(held ? { heldBy: held } : {}) });
+			if (withheld !== withheldSaid) { withheldSaid = withheld; if (withheld) d.log("evidence-withheld", { why: withheld }); }
+			return policy;
 		},
 		ledger(from, id) {
-			const existing = readRun(d.stateDir, id), mine = readRuns(d.stateDir).filter((r) => r.from === from && r.kind === "evidence");
+			const existing = readRun(d.stateDir, id), all = readRuns(d.stateDir), mine = all.filter((r) => r.from === from && r.kind === "evidence");
 			return {
 				...(existing ? { existing: { from: existing.from, ...(existing.last ? { last: loadWire(existing.last) } : {}) } } : {}),
+				queued: all.filter((r) => r.kind === "job" && r.state === "queued").length,
 				open: mine.filter((r) => r.state !== "done" && r.state !== "refused").length, hour: mine.filter((r) => d.now() - r.at < 3600_000).length,
 			};
 		},

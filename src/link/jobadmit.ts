@@ -6,13 +6,25 @@ import { type JobPolicy, type JobRun, type JobWire, JOB_LIMITS, refOk } from "./
 
 /** A `run` older than this at the device that takes it is stale: the relay held it while the device slept for a day. */
 export const JOB_STALE_MS = 24 * 3600_000;
-/** An evidence requester's open requests and its requests in the last hour, at most. */
-export const EVIDENCE_OPEN_MAX = 20, EVIDENCE_HOUR_MAX = 60;
+/** An evidence requester's open requests and its requests in the last hour, at most; the jobs a box queues, at most. */
+export const EVIDENCE_OPEN_MAX = 20, EVIDENCE_HOUR_MAX = 60, QUEUE_MAX = 16;
 
-/** Who asks and what: a member of the team or not, this device's own attendance, the sender's, the level this device trusts it at, the request's age at arrival, its device id, and the request. */
-export interface JobRequest { member: boolean; selfAttended: boolean; senderAttended: boolean; level: string; ageMs: number; from: string; run: JobRun }
-/** What this device's ledger holds for the request: a run already recorded under its id (its sender and the answer last sent), and the sender's open evidence requests and its requests in the last hour. */
-export interface JobLedger { existing?: { from: string; last?: JobWire }; open: number; hour: number }
+/** Who asks and what: a member of the team or not, the sender's attendance, the level this device trusts it at, the request's age at arrival, its device id, and the request. */
+export interface JobRequest { member: boolean; senderAttended: boolean; level: string; ageMs: number; from: string; run: JobRun }
+/** What this device's ledger holds for the request: a run already recorded under its id (its sender and the answer last sent), the jobs queued here, and the sender's open evidence requests and its requests in the last hour. */
+export interface JobLedger { existing?: { from: string; last?: JobWire }; queued: number; open: number; hour: number }
+
+/** What the device declares, as its config, its attendance and its hold give it. */
+export interface PolicyInput { attended: boolean; jobs: string[]; evidence?: { targets: string[]; requesters: "team" | string[] }; heldBy?: string }
+/**
+ * The device's policy, built in this one place: jobs run on an unattended box only, so an attended device declares none; a box gets no database access (the boss's decision of 2026-12-06), so an
+ * unattended device serves no evidence whatever its config declares, and `withheld` says why for its log.
+ */
+export function policyOf(i: PolicyInput): { policy: JobPolicy; withheld?: string } {
+	const serves = i.evidence && i.evidence.targets.length ? i.evidence : undefined;
+	const policy: JobPolicy = { attended: i.attended, jobs: i.attended ? [] : i.jobs, ...(serves && i.attended ? { evidence: serves } : {}), ...(i.heldBy !== undefined ? { heldBy: i.heldBy } : {}) };
+	return { policy, ...(serves && !i.attended ? { withheld: "this device is unattended: a box gets no database access, so the evidence targets its config.json declares are not served" } : {}) };
+}
 /** Take it; answer again what was answered (a relay redelivery is never run twice); or refuse it, with the verdict word the log keeps and the reason the requester reads. */
 export type JobVerdict = { ok: true } | { again: JobWire } | { verdict: string; why: string };
 
@@ -20,14 +32,16 @@ export function admit(policy: JobPolicy, q: JobRequest, ledger: JobLedger): JobV
 	const no = (verdict: string, why: string) => ({ verdict, why });
 	if (!q.member) return no("sender", "the sender is not a member of this team");
 	if (ledger.existing && ledger.existing.from === q.from && ledger.existing.last) return { again: ledger.existing.last };
+	if (ledger.existing) return no("id", "that request id is already in use on this device");
 	if (q.run.kind === "job") {
-		if (q.selfAttended) return no("attended-device", "that device is attended: jobs run on unattended boxes only");
+		if (policy.attended) return no("attended-device", "that device is attended: jobs run on unattended boxes only");
 		if (!q.senderAttended) return no("sender", "a job is sent by an attended teammate (a controller)");
 		if (q.level !== "dispatch") return no("level", "that box does not trust your device at dispatch, which a job needs");
 		if (q.ageMs > JOB_STALE_MS) return no("stale", "the request reached the box over 24 hours after it was sent");
 		if (policy.heldBy !== undefined && policy.heldBy !== q.from) return no("held", "that box is held by another controller: its capacity is that device's");
 		if (!policy.jobs.includes(q.run.name)) return no("unknown", policy.jobs.length ? `that box declares no job ${q.run.name}; it declares ${policy.jobs.join(", ")}` : "that box declares no jobs (config.json jobs)");
 		if (!refOk(q.run.ref)) return no("ref", "ref is a branch name or a 40-hex sha");
+		if (ledger.queued >= QUEUE_MAX) return no("full", `this box queues ${QUEUE_MAX} jobs at most`);
 		return { ok: true };
 	}
 	const ev = policy.evidence;

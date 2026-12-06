@@ -161,6 +161,7 @@ test("merge train: apps-config names the integration fields and points to the sk
 	// 0.77.3 raised 530 to 538 (measured): train_car's `car` is the slip's first ticket, and the slip's `car:` is the app (a coordinator wrote a ticket in car:).
 	// 0.81.6 raised 538 to 544 (measured, review HUR-F001): the departure waits for the tower's answer, unlike a heads-up; a refusal means no train opened.
 	// 2026-11-24 (capacity, measured): 544 to 599: aim for 2 or 3 cars that share no files within the skill's limits and each car's `departs`, a lone car waits for a second with a one-shot wake at `maxWaitMin` (prompts-review F005), a red gate drops the breaking car, never skip a gate.
+	assert.match(integrator, /assembling.*`train clash`/i);
 	assert.ok(words(integrator) <= 694 /* todo #254 (measured, +11): train check exit 3, a held car */, `integrator.md has ${words(integrator)} words`);
 });
 

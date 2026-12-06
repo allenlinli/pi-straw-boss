@@ -16,6 +16,12 @@ import { carFacts } from '../src/train/carfacts.ts';
 import { factLine } from '../src/carline.ts';
 import { stateLine } from '../src/train/cars.ts';
 const worlds: CarWorld[] = [];
+test('failed advisory checkout lookup cannot refuse receipt',async()=>{
+ const w=carWorld(); worlds.push(w); let reads=0;
+ w.deps.checkoutOf=async()=>{ if (++reads<=2) throw Error('workspaces unavailable'); return w.checkout; };
+ w.book.noteForward({fwd:'f'.repeat(16),from:COORD,to:[INTEG],text:slipBlock(JOINED)});
+ const result=await receive(w); assert.match(result.text,/is received/); assert.equal(w.book.viewOf('acme','web',SHA_B)?.file.clash,undefined);
+});
 test('clash is receipt advice; the row forgets a peer that ends',async()=>{
  const w=carWorld(); worlds.push(w);
  for(const head of [SHA_A,SHA_B]) { w.book.noteForward({fwd:head.slice(0,16),from:COORD,to:[INTEG],text:slipBlock({...JOINED,head})}); const out=await receive(w,CODE,head); if(head===SHA_B) assert.match(out.text,/clashes: T-16 ticket/); }

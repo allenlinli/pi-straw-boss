@@ -24,11 +24,16 @@ async function textual(run: Run, dir: string, x: Subject, y: Candidate, paths: s
 				const conflicts = error.stdout.split('\0').slice(1).filter(Boolean);
 				if (conflicts.length) return classify(x, y, { conflicts, note });
 			}
-			if (error.code === 129) return { kind: 'unknown', paths: paths.slice(0,10), note: 'textual check skipped (git 2.38 required)' };
+			if (error.code === 129) return { kind: 'files', paths: paths.slice(0,10), note: 'textual check skipped (git 2.38 required)' };
 			throw e;
 		}
 		return classify(x, y, { paths, note });
 	} finally { await rm(scratch, { recursive: true, force: true }); }
+}
+
+/** A receipt may omit advice when even its checkout or queue cannot be read. No mandatory receipt check goes inside this boundary. */
+export async function receiptAdvice(query: () => Promise<Clash | undefined>): Promise<Clash | undefined> {
+	try { return await query(); } catch { return undefined; }
 }
 
 export async function compareCars(cwd: string, x: Subject, queue: Candidate[], git: BookDeps['git'], now = Date.now, budget = 20_000): Promise<Clash> {

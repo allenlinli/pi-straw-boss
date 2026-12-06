@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { linkUpOf, streamState } from "../src/link/holdboard.ts";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,4 +98,22 @@ test("a teammate whose caps do not list board.capacity (an older build) gets the
 	assert.deepEqual(held.entries[0]!.items, [], "a main's line leaves as its name only, for an older decoder too (todo pool B1)");
 	assert.equal(held.capacity, undefined);
 	assert.equal(b.holder.allySeen()[0]!.timed, false);
+});
+
+// Review open question (2026-12-06): a relay that closes the stream more often than every 30 minutes would restart `linkUp` each time, and an old board would never be judged silent. A reconnect within 3 minutes keeps the time
+// the stream has been up; the stream reads down (null) while it is down, and a longer outage starts it again.
+test("B3: linkUp outlives a reconnect within 3 minutes, reads null while the stream is down, and starts again after a longer outage", () => {
+	const run: { upSince?: number; downSince?: number } = {}, at = (t: number) => t * 60_000;
+	streamState(run, "connecting", at(0));
+	assert.equal(linkUpOf(run), null, "never open yet");
+	streamState(run, "open", at(1));
+	assert.equal(linkUpOf(run), at(1));
+	streamState(run, "retrying", at(20));
+	assert.equal(linkUpOf(run), null, "down");
+	streamState(run, "connecting", at(21));
+	streamState(run, "open", at(22));
+	assert.equal(linkUpOf(run), at(1), "a 2-minute outage keeps the watch");
+	streamState(run, "retrying", at(40));
+	streamState(run, "open", at(45));
+	assert.equal(linkUpOf(run), at(45), "a 5-minute outage starts it again");
 });

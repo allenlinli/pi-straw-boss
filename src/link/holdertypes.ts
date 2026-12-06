@@ -298,7 +298,7 @@ export interface TeamRun {
 	waiters: Map<string, () => void>;
 	/** Since when the relay stream has been failing (undefined while it is open): a notice after 2 minutes. */
 	downSince: number | undefined;
-	/** Since when the relay stream has been open (undefined while it is not): the capacity watch judges no teammate's silence over a time nothing could reach this device (B3). */
+	/** Since when the relay stream has been up, kept through a reconnect within 3 minutes (holdboard.ts `streamState`, `linkUpOf`): the capacity watch judges no teammate's silence over a time nothing could reach this device (B3). */
 	upSince?: number;
 	/** Teammates seen on another roster head than ours, and since when: a notice after 2 minutes (spec, Presence). */
 	headDiff: Map<string, number>;

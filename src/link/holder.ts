@@ -1,7 +1,7 @@
 import { HolderSend } from "./holdsend.ts";
 import { HolderDialogs } from "./holddialogs.ts";
 import { TowerInbox } from "./holdinbox.ts";
-import { HolderBoard } from "./holdboard.ts";
+import { HolderBoard, streamState } from "./holdboard.ts";
 import { HolderView } from "./holdview.ts";
 import type { HolderCore } from "./holdertypes.ts";
 import { Buffer } from "node:buffer";
@@ -296,8 +296,7 @@ export class LinkHolder {
 			backoff: this.o.backoff, sleep: this.o.sleep,
 			onAckError: (error) => store.log({ event: "ack-failed", team, error: String(error) }),
 			onState: (st) => {
-				run.downSince = st.state === "open" ? undefined : st.state === "retrying" ? (run.downSince ?? this.now()) : run.downSince;
-				run.upSince = st.state === "open" ? (run.upSince ?? this.now()) : undefined;
+				streamState(run, st.state, this.now()); // downSince for the outage notice, upSince for the capacity watch (B3)
 				// A stream that (re)starts is a reason to send the board once more (the 15 second spacing still holds).
 				if (st.state === "open") (Object.assign(run.boardSent, { hash: undefined, looked: 0 }), (run.capsSent.at = 0), (run.liveOffUntil = 0));
 			},

@@ -21,6 +21,16 @@ import { inside, oneTeamEach, resolveDevice, type MemberRef, type NetView } from
 import { type AllyDevice, type AllyTeam, type AllyBoardEntry, type AllyBoard, listedStatus, BOARD_OFFLINE_MS, BOARD_MAX_AGE_MS, BOARD_MIN_MS, BOARD_REFRESH_MS, BOARD_OFF_MS, CAP_REFRESH_MS, HOLD_GONE_MS, HOLD_CAPS_WAIT_MS, PRESENCE_ONLINE_MS, MAX_LISTED_DEVICES, type TeamRun } from "./holdertypes.ts";
 import type { HolderSend } from "./holdsend.ts";
 
+/** An outage of the relay stream shorter than this keeps the time it has been up (B3 review): a relay that drops streams often must not keep a teammate's old board from ever being judged silent. */
+export const RECONNECT_MS = 3 * 60_000;
+/** The stream's state for the capacity watch, run at each change (holder.ts `onState`): `upSince` stays through a reconnect within `RECONNECT_MS`; `downSince` is the holder's own outage mark, set here as there. */
+export function streamState(run: { upSince?: number; downSince?: number }, state: string, now: number): void {
+	if (state === "open") run.upSince = run.upSince !== undefined && run.downSince !== undefined && now - run.downSince < RECONNECT_MS ? run.upSince : now;
+	run.downSince = state === "open" ? undefined : state === "retrying" ? (run.downSince ?? now) : run.downSince;
+}
+/** Since when the stream has been up, or null while it is down or has never opened. */
+export const linkUpOf = (run: { upSince?: number; downSince?: number }): number | null => (run.upSince !== undefined && run.downSince === undefined ? run.upSince : null);
+
 export class HolderBoard {
 	private readonly c: HolderCore;
 	private readonly sender: HolderSend;
@@ -208,7 +218,7 @@ export class HolderBoard {
 				// Its holds (docs/specs/2026-11-26-device-hold.md): its claim on this device with what the box judges it by (the sender's roster flag and this device's trust of it, the board's own `ts`), its echo of a hold this device has, and its row's numbers.
 				const mine = seen.board.holds?.find((h) => h.role === "holds" && h.device === self), echo = seen.board.holds?.find((h) => h.role === "held" && h.device === self), member = roster.members.get(id);
 				const holds = { ...(mine ? { claim: { by: mine.by, since: mine.since, ...(mine.until !== undefined ? { until: mine.until } : {}), ts: seen.ts, attended: Boolean(member?.attended), level: this.c.o.config().trust.get(id) ?? "none" } } : {}), ...(echo ? { echo: { by: echo.by, since: echo.since } } : {}), ...(c ? { cap: { points: c.points / 100, ...(c.budget !== undefined ? { budget: c.budget / 100 } : {}), load1: c.load1 / 100, cores: c.cores } } : {}) };
-				out.push({ key: `${run.team}:${id}`, label: restrictLabel(member?.label ?? shortId(id)), short: shortId(id), online, boardAgeMs: age, timed: c !== undefined, open, mains, ...(paused.length ? { paused } : {}), team: run.team, device: id, linkUp: run.upSince ?? null, ...holds });
+				out.push({ key: `${run.team}:${id}`, label: restrictLabel(member?.label ?? shortId(id)), short: shortId(id), online, boardAgeMs: age, timed: c !== undefined, open, mains, ...(paused.length ? { paused } : {}), team: run.team, device: id, linkUp: linkUpOf(run), ...holds });
 			}
 		}
 		return out;

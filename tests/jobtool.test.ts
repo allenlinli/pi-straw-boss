@@ -115,3 +115,13 @@ test("a line reaches the session that asked; when it is gone, its successor by t
 	await d.deliver({ session: "s-x" }, "n", { quiet: true });
 	assert.equal(sends.at(-1)!.noWake, true, "a queued note does not wake");
 });
+
+test("the result line: a job's names the box, the sha, the time and the log; evidence's says ok, the provider's line, the file under ~, and a cut it reports", async () => {
+	const { resultLine } = await import("../src/server/jobops.ts"), home = (await import("node:os")).homedir();
+	const sent = { kind: "evidence" as const, name: "ws01-staging", why: "", tier: "normal" as const, by: "" };
+	assert.equal(resultLine({ kind: "evidence", n: 4, sent, deviceLabel: "mac" }, { outcome: "pass", ms: 1, line: "84 lines, 12.3 KB · approved by standing main watch", file: { path: `${home}/.pi/agent/straw-boss/jobs/in/x/ws01-staging.txt`, bytes: 1, truncated: true } }),
+		"evidence E4 «ws01-staging» from mac: ok · 84 lines, 12.3 KB · approved by standing main watch · file ~/.pi/agent/straw-boss/jobs/in/x/ws01-staging.txt (cut; the full file stays on mac)");
+	assert.equal(resultLine({ kind: "evidence", n: 5, sent, deviceLabel: "mac" }, { outcome: "fail", exit: 2, ms: 1, line: "psql: could not connect" }), "evidence E5 «ws01-staging» from mac: fail (exit 2) · psql: could not connect");
+	assert.equal(resultLine({ kind: "job", n: 7, sent: { ...sent, kind: "job", name: "v3-unit" }, deviceLabel: "box-2" }, { outcome: "fail", exit: 1, ms: 372_000, sha: "a1b2c3d4e5f6".padEnd(40, "0"), line: "Failed! 3 failed, 812 passed", file: { path: "/x/out.log", bytes: 1, truncated: false } }),
+		"link_job J7 «v3-unit» on box-2 @a1b2c3d4e5f6: fail (exit 1) in 6m12s · Failed! 3 failed, 812 passed · log /x/out.log");
+});

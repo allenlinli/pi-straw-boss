@@ -139,6 +139,8 @@ test("no source file starts a program by a bare name: every child_process call i
 		"src/host/herdr/herdr-cli.ts": /^bin$/,
 		// src/server/heavycli.ts (heavy-job slots): `file`, the wrapped program through exe.mjs `resolveExe`.
 		"src/server/heavycli.ts": /^file$/,
+		// src/server/evidencerun.ts (Straw Link A3): `file`, an evidence target's program through exe.mjs `resolveExe`.
+		"src/server/evidencerun.ts": /^file$/,
 		"src/server/lineage.ts": /^file$/, "src/server/traingate.ts": /^file$/, "src/server/winprep.ts": /^file$/, "src/startof.ts": /^file$/, "src/trust/settings.ts": /^node$/, "src/server/runchild.ts": /^(o\.pi\.node|file)$/,
 	};
 	const offenders: string[] = [];

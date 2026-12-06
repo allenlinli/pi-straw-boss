@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { afterEach, beforeEach, test } from "node:test";
+import { readEvidence } from "../src/jobs/config.ts";
+import { jobsDir, readRun, readRuns, type RunRecord, runWork, writeRun } from "../src/jobs/ledger.ts";
+import type { JobWire } from "../src/link/jobwire.ts";
+import { createApproval } from "../src/server/evidenceapprove.ts";
+import { createEvidence, fitGzip } from "../src/server/evidencerun.ts";
+import { until } from "./link/fakes.ts";
+
+// The device that serves evidence runs an approved query (docs/specs/2026-12-06-straw-link-later.md §2 "Who runs it"): the target's program with the query on stdin or in `{file}`, stdout cut at
+// maxBytes with a marker, stderr's first line on a failure (URL userinfo blanked), a time limit, two at a time, a header on the result file, and an audit line with no query text. The programs are
+// small Node scripts.
+
+let root = "", stateDir = "", n = 0;
+const sent: { rec: RunRecord; m: JobWire }[] = [];
+beforeEach(() => {
+	root = mkdtempSync(join(process.env.SB_TEST_ROOT ?? tmpdir(), "psb-evidencerun-")); // inside the run's root: the kill guard lets its children be signalled
+	stateDir = join(root, "state");
+	mkdirSync(stateDir, { recursive: true });
+	sent.length = 0;
+	const script = (name: string, body: string) => (writeFileSync(join(root, name), body), join(root, name));
+	const echo = script("echo.mjs", `let q = ""; process.stdin.on("data", (b) => (q += b)); process.stdin.on("end", () => { console.log("rows for: " + q.trim()); for (let i = 0; i < 3; i++) console.log("row " + i); });\n`);
+	const file = script("file.mjs", `import { readFileSync } from "node:fs"; console.log("file says: " + readFileSync(process.argv[2], "utf8").trim());\n`);
+	const big = script("big.mjs", `process.stdout.write("x".repeat(5000));\n`);
+	const fail = script("fail.mjs", `console.error("psql: could not connect to postgres://reader:hunter2@db.example/ws01"); console.error("second"); process.exit(2);\n`);
+	const slow = script("slow.mjs", `setInterval(() => {}, 1000);\n`), quick = script("quick.mjs", `setTimeout(() => console.log("done"), 400);\n`);
+	const node = process.execPath;
+	writeFileSync(join(stateDir, "config.json"), JSON.stringify({ evidence: { targets: {
+		echo: { argv: [node, echo], approve: "auto" }, file: { argv: [node, file, "{file}"], stdin: "file", approve: "auto" }, big: { argv: [node, big], approve: "auto", maxBytes: 2048 },
+		fail: { argv: [node, fail], approve: "auto" }, slow: { argv: [node, slow], approve: "auto", timeoutSec: 1 }, quick: { argv: [node, quick], approve: "auto" },
+		bad: { argv: [node, echo, "{file}"], approve: "auto" }, prod: { argv: [node, echo], approve: "never" },
+	} } }));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function rig() {
+	const log: string[] = [];
+	const approval = createApproval({ stateDir, now: Date.now, log: (e) => void log.push(e), send: (rec, m) => void sent.push({ rec, m }), standing: async () => [], tell: async () => false, cards: { raise: () => undefined, pressed: () => undefined, close: () => {} } });
+	return createEvidence({ stateDir, now: Date.now, log: (e) => void log.push(e), send: (rec, m) => void sent.push({ rec, m }), approval, allowed: () => undefined, label: () => "mac", env: { PATH: process.env.PATH } });
+}
+function ask(ev: ReturnType<typeof rig>, target: string, query = "select 1;"): RunRecord {
+	const rec: RunRecord = { v: 1, id: (++n).toString(16).padStart(32, "e"), kind: "evidence", team: "t", from: "gr2q7gf5lh6pzfdnurnkvputhe", fromLabel: "box-2", request: { kind: "evidence", name: target, query, why: "slip", tier: "normal", by: "worker" }, sentAt: Date.now(), at: Date.now() + n, state: "queued" };
+	writeRun(stateDir, rec);
+	assert.deepEqual(ev.admit(rec), { op: "queued", id: rec.id, position: 1, wait: "slot" });
+	return rec;
+}
+const resultOf = async (id: string) => {
+	await until(() => sent.some((s) => s.m.id === id && s.m.op === "result"), 5000, `the result of ${id.slice(0, 8)}`);
+	return sent.find((s) => s.m.id === id && s.m.op === "result")!.m as Extract<JobWire, { op: "result" }>;
+};
+
+test("the query goes on stdin, the result file carries a header and the rows, mode 600, and the line counts them and names the approver; the audit line has no query text", async () => {
+	const ev = rig(), rec = ask(ev, "echo", "select count(*) from orders;");
+	const m = await resultOf(rec.id);
+	assert.equal(m.outcome, "pass");
+	assert.match(m.line, /^4 lines, 57 B · approved by auto$/);
+	const text = gunzipSync(m.file!.gz).toString();
+	assert.match(text, /^# evidence «echo»\n# query sha256: [0-9a-f]{64}\n# provider: mac\n# approved by: auto \(auto\)\n# ran: \S+Z\n# exit: 0\n# bytes: 57\n\nrows for: select count\(\*\) from orders;\nrow 0\n/);
+	assert.equal(m.file!.truncated, false);
+	assert.equal(statSync(join(runWork(stateDir, rec.id), "result.txt")).mode & 0o777, 0o600);
+	const audit = readFileSync(join(jobsDir(stateDir), "evidence.log"), "utf8");
+	assert.ok(!audit.includes("orders"), "no query text");
+	assert.deepEqual(((l) => [l.target, l.outcome, l.approval.via])(JSON.parse(audit)), ["echo", "pass", "auto"]);
+});
+
+test("{file} mode writes query.sql and passes its path; stdout past maxBytes is cut with a marker; a failure returns its first stderr line with the userinfo blanked", async () => {
+	const ev = rig(), f = ask(ev, "file", "select 2;"), b = ask(ev, "big");
+	assert.match(gunzipSync((await resultOf(f.id)).file!.gz).toString(), /file says: select 2;/);
+	const big = gunzipSync((await resultOf(b.id)).file!.gz).toString();
+	assert.match(big, /# bytes: 2048 \(cut at maxBytes\)/);
+	assert.match(big, /x{2048}\n\[sb: cut here at the target's maxBytes/);
+	const bad = ask(ev, "fail"), m = await resultOf(bad.id);
+	assert.deepEqual([m.outcome, m.exit, m.line, m.file], ["fail", 2, "psql: could not connect to postgres://***@db.example/ws01", undefined]);
+});
+
+test("a query past its time limit is ended and says timeout; two run at once and the third waits for a slot", async () => {
+	const ev = rig(), slow = ask(ev, "slow");
+	const m = await resultOf(slow.id);
+	assert.deepEqual([m.outcome, m.line], ["timeout", "timed out after 1s"]);
+	const three = [ask(ev, "quick"), ask(ev, "quick"), ask(ev, "quick")];
+	await until(() => readRuns(stateDir).filter((r) => r.state === "running").length === 2, 3000, "two running");
+	assert.equal(readRun(stateDir, three[2]!.id)!.state, "queued", "the third waits");
+	for (const r of three) assert.equal((await resultOf(r.id)).outcome, "pass");
+});
+
+test("a target removed meanwhile is refused at run time; a restarted provider ends a query it was running; the config reader drops a malformed target", async () => {
+	const ev = rig(), rec = ask(ev, "quick");
+	writeRun(stateDir, { ...readRun(stateDir, rec.id)!, request: { ...rec.request, name: "gone" } });
+	await until(() => sent.some((s) => s.m.op === "refused"), 3000, "the refusal");
+	assert.deepEqual(sent.at(-1)!.m, { op: "refused", id: rec.id, why: "target no longer declared" });
+	writeRun(stateDir, { ...rec, id: "d".repeat(32), state: "running", startedAt: Date.now() });
+	await rig().tick();
+	assert.deepEqual([(sent.at(-1)!.m as { outcome: string }).outcome, (sent.at(-1)!.m as { line: string }).line], ["error", "the provider's sb server restarted while the query ran"]);
+	const targets = [...readEvidence(stateDir).targets.keys()];
+	assert.ok(!targets.includes("bad") && !targets.includes("prod") && targets.includes("file"), "a {file} without stdin file, an approval that is no mode");
+});
+
+test("fitGzip keeps the head that fits", async () => {
+	const noise = (await import("node:crypto")).randomBytes(400_000);
+	const fit = fitGzip(noise, 64 * 1024);
+	assert.ok(fit.gz.length <= 64 * 1024 && fit.kept < noise.length && fit.kept > 0);
+	assert.equal(gunzipSync(fit.gz).length, fit.kept);
+});

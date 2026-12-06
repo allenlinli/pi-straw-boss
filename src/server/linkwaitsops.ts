@@ -17,7 +17,9 @@ import { placeOf, pushOp } from "./poolwire.ts";
 import { createCapAdjust } from "./capadjustops.ts";
 import { createDigest } from "../digest.ts";
 import type { AdjustSink } from "../link/capwire.ts";
-import { createDeliver } from "./jobdeliver.ts";
+import { createDeliver, standingOf } from "./jobdeliver.ts";
+import { createApproval, slotCards } from "./evidenceapprove.ts";
+import { createEvidence } from "./evidencerun.ts";
 import { createJobs, type Jobs } from "./jobops.ts";
 import { createJobRunner } from "./jobrun.ts";
 import { heldHere } from "../hold.ts";
@@ -110,7 +112,11 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 	};
 	let jobs: Jobs | undefined;
 	const runner = createJobRunner({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send: (rec, m) => jobs?.send(rec, m), project: (team) => o.link()?.holder?.policyOf(team)?.project, allowed, env: o.env });
-	jobs = createJobs({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended", deliver, handlers: { job: runner } });
+	// The device that serves evidence (evidenceapprove.ts, evidencerun.ts): its standing mains approve each query, else the boss's list; a requester that left the team gets nothing more.
+	const send = (rec: Parameters<Jobs["send"]>[0], m: Parameters<Jobs["send"]>[1]) => jobs?.send(rec, m), sessions = { sessions: o.sessions, panes: () => panes(o.run) };
+	const approval = createApproval({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send, standing: () => standingOf(sessions, undefined), tell: (to, text) => deliver.send(to, text, "evidence_request", false), cards: slotCards(o.slot, o.now, () => o.autoOn?.() === true, o.log) });
+	const evidence = createEvidence({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send, approval, env: o.env, label: () => restrictLabel(o.link()?.holder?.deviceLabel ?? "this computer"), allowed: (rec) => (o.link()?.holder && !o.link()!.holder!.member(rec.team, rec.from) ? "the requester left the team" : undefined) });
+	jobs = createJobs({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended", deliver, handlers: { job: runner, evidence } });
 	if (o.tickMs !== false) {
 		const timer = setInterval(() => void jobs.tick().catch((e: Error) => o.log("job-tick-failed", { error: e.message.slice(0, 160) })), o.tickMs ?? WAIT_TICK_MS);
 		timer.unref?.();

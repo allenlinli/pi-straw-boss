@@ -28,3 +28,25 @@ export function readJobs(stateDir: string): Map<string, JobDef> {
 	}
 	return out;
 }
+
+/**
+ * A device's evidence targets (§2 "The capable device declares it"): the program and its arguments (no shell; `{file}` stands for the query's file), whether the query goes on stdin or in `query.sql`,
+ * who approves each query (D4: `auto`, `standing`, `boss`), its time limit, and the most bytes of output kept. The config never holds a credential: the program uses what this computer's user has.
+ */
+export interface EvidenceTarget { argv: string[]; stdin: "query" | "file"; approve: "auto" | "standing" | "boss"; timeoutSec: number; maxBytes: number }
+/** `requesters` (D5): `team`, any roster member of a team this device runs, or a list of device ids. */
+export interface EvidenceConfig { requesters: "team" | string[]; targets: Map<string, EvidenceTarget> }
+const DEVICE = /^[a-z2-7]{26}$/;
+export function readEvidence(stateDir: string): EvidenceConfig {
+	const v = readConfig(stateDir).evidence, targets = new Map<string, EvidenceTarget>();
+	if (!isObject(v)) return { requesters: "team", targets };
+	const requesters = Array.isArray(v.requesters) ? v.requesters.filter((d): d is string => typeof d === "string" && DEVICE.test(d)) : "team";
+	if (isObject(v.targets)) for (const [name, t] of Object.entries(v.targets)) {
+		if (!NAME.test(name) || !isObject(t)) continue;
+		const argv = argvOf(t.argv), stdin = t.stdin ?? "query", approve = t.approve ?? "standing", timeoutSec = t.timeoutSec ?? 300, maxBytes = t.maxBytes ?? 1024 * 1024;
+		if (!argv || (stdin !== "query" && stdin !== "file") || (stdin === "file") !== argv.some((a) => a.includes("{file}"))) continue;
+		if ((approve !== "auto" && approve !== "standing" && approve !== "boss") || typeof timeoutSec !== "number" || !(timeoutSec >= 1 && timeoutSec <= 3600) || typeof maxBytes !== "number" || !(maxBytes >= 1024 && maxBytes <= 64 * 1024 * 1024)) continue;
+		targets.set(name, { argv, stdin, approve, timeoutSec, maxBytes: Math.floor(maxBytes) });
+	}
+	return { requesters, targets };
+}

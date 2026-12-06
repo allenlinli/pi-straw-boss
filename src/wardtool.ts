@@ -52,7 +52,7 @@ export function createWard({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?: Ask
 					stop: Type.Optional(Type.Boolean()),
 				}),
 				execute: async (_id, { pane, item, until, stop }) => {
-					if (s.isTower || role() !== "main") throw new Error("Only a tab's main wards a worker; a train or a member reports to its main");
+					if (s.isTower || role() !== "main") throw new Error("Only a tab's main wards a worker; a train or a chatter reports to its main");
 					if (s.remoteOrigin || d.remote()) throw new Error("A teammate's turn cannot set this main's wards");
 					const key = `ward:${pane.trim()}`, reply = (text: string, details: unknown) => ({ content: [{ type: "text" as const, text }], details });
 					if (stop) return (await ask({ cmd: "watch-stop", session: me(), key }), reply(`Stopped warding ${pane}.`, { pane, stopped: true }));

@@ -135,10 +135,10 @@ test("each refusal names its reason and creates nothing: a member, a tower, a ma
 		assert.equal(world.herdr.commands("tab", "create").length, 0, String(reason));
 	};
 	// A member has no record.
-	await refused("someone-else", /A member has no role record and holds nothing a tower restores: resume it with pi --session/);
+	await refused("someone-else", /A chatter has no role record and holds nothing a tower restores: resume it with pi --session/);
 	// A tower comes back by itself: its record is not a candidate.
 	crashed(w, { id: "b0000000-0000-4000-8000-000000000001", name: "old tower", record: { role: "tower" } });
-	await refused("old tower", /A member has no role record/);
+	await refused("old tower", /A chatter has no role record/);
 	// Opened for a teammate's device.
 	crashed(w, { id: "b0000000-0000-4000-8000-000000000002", name: "peer main", record: { openedBy: "link:DEVICE01" } });
 	await refused("peer main", /opened for a teammate's device \(link:DEVICE01\): its route has lapsed/);

@@ -141,7 +141,7 @@ test("a member, a missing handoff file, and a tower are refused; nothing opens",
 	const { handoff } = await main();
 	const member = world.agent({ id: "member-1", name: "helper", pane: "wA:p2", tab: "wA:t1" });
 	await member.start();
-	await assert.rejects(member.tool("boss_handover", { handoff, reason: "x" }), /Only a tab's main agent hands over; a member has no role to pass on/);
+	await assert.rejects(member.tool("boss_handover", { handoff, reason: "x" }), /Only a tab's main agent hands over; a chatter has no role to pass on/);
 	const m = world.agents.find((a) => a.id === "main-1")!;
 	await assert.rejects(m.tool("boss_handover", { handoff: "/nowhere/handoff.md", reason: "x" }), /does not exist .*: write it first/);
 	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");

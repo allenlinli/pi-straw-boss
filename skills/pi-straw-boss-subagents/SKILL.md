@@ -9,7 +9,7 @@ Adapted from pi-herdr-agents' operating guide (`skills/pi-herdr-agents/SKILL.md`
 
 ## What the host is
 
-pi-straw-boss hosts subagents on the Maestro engine, in a simple mode. Any pi session can dispatch: a main, a member, a session that never joined the net, with or without todos. Each child is a real pi in a Herdr split pane of your tab. It runs one task, exits when done, and its result comes back to you as one message. Start pi inside Herdr.
+pi-straw-boss hosts subagents on the Maestro engine, in a simple mode. Any pi session can dispatch: a main, a chatter, a session that never joined the net, with or without todos. Each child is a real pi in a Herdr split pane of your tab. It runs one task, exits when done, and its result comes back to you as one message. Start pi inside Herdr.
 
 The tools: `subagent`, `subagent_steer`, `subagent_cancel`, `subagent_resume`, `subagents_list`, and the `/subagent` command. A child has `caller_ping` to ask you for help, and `subagent_done` when it does not exit by itself.
 
@@ -34,7 +34,7 @@ The simple mode has no persistent specialists (`subagent_send`, `subagent_stop`)
 | `topicOverride` | Only when the boss said to do work outside your topic here: his words, verbatim, from his message in this session. |
 | `systemPrompt`, `skills`, `tools`, `fork`, `interactive` | As their descriptions say. |
 
-A tab's main is held to its topic (`boss_topic`): a writing launch (any role but `scout`, `reviewer`, `adversarial-reviewer`, `visual-tester`, or a research or review role; a bare launch writes) whose `cwd` is in a repository outside the topic is refused, and so are a `git worktree add` or a new branch there and a todo anchored there. The refusal gives the `call_tower` arguments (`why: "route"`, the repository as `route`) that hand the work to the tower, which routes it to that topic's main or opens one. Only the tower widens a topic. A tower, a train, an integrator, and a member are not held to one.
+A tab's main is held to its topic (`boss_topic`): a writing launch (any role but `scout`, `reviewer`, `adversarial-reviewer`, `visual-tester`, or a research or review role; a bare launch writes) whose `cwd` is in a repository outside the topic is refused, and so are a `git worktree add` or a new branch there and a todo anchored there. The refusal gives the `call_tower` arguments (`why: "route"`, the repository as `route`) that hand the work to the tower, which routes it to that topic's main or opens one. Only the tower widens a topic. A tower, a train, an integrator, and a chatter are not held to one.
 
 Name coordinated children `<task>-<role>[-n]`, for example `login-api`.
 

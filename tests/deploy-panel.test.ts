@@ -88,7 +88,7 @@ const step = (id: "create" | "start" | "join" | "deliver" | "trust", state: Prog
 test("the panel starts from the steps the open will have and advances them only from the server's progress, with the count and the bar following", async () => {
 	const p = setup();
 	assert.equal(p.panel.dataset.state, "running");
-	assert.match(p.panel.cls("deploy-title").text, /Deploying member · hello-test2/);
+	assert.match(p.panel.cls("deploy-title").text, /Deploying chatter · hello-test2/);
 	assert.deepEqual(p.rows().map((r) => r.split("~")[0]), ["pending", "pending", "pending", "pending"]);
 	await p.clock.advance(5000);
 	assert.deepEqual(p.rows().map((r) => r.split("~")[0]), ["pending", "pending", "pending", "pending"], "no progress arrived: nothing moves, however long it takes");

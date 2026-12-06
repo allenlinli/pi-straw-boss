@@ -1,6 +1,6 @@
 ---
 title: Concepts
-description: Members, main agents, towers, the head tower, every kind of agent and run, and how they talk.
+description: Chatters, main agents, towers, the head tower, every kind of agent and run, and how they talk.
 ---
 
 pi-straw-boss gives the agents you run across Herdr tabs a light chain of command.
@@ -16,15 +16,15 @@ flowchart TD
   head -->|tower_send| tower["Tower<br/>1 per workspace"]
   tower -->|boss_open_main| main["Main agent<br/>1 per tab"]
   tower -->|boss_open_main| train["Train"]
-  member["Member"] -.->|boss_promote| main
+  chatter["Chatter"] -.->|boss_promote| main
   main -->|call_tower| tower
   main -->|subagent| sub["Subagents<br/>kinds in the table below"]
 ```
 
 | Role | Who | What it does |
 | --- | --- | --- |
-| **Member** | Every pi in a Herdr tab, from its start | Works on its own. With a main in the tab, it tells the main before it dispatches subagents. |
-| **Main agent** | One per tab: the member that promotes first, or you with `/boss` | Plans, dispatches workers, checks their results, and asks you before it merges or deploys. |
+| **Chatter** | Every pi in a Herdr tab, from its start | Works on its own. With a main in the tab, it tells the main before it dispatches subagents. |
+| **Main agent** | One per tab: the chatter that promotes first, or you with `/boss` | Plans, dispatches workers, checks their results, and asks you before it merges or deploys. |
 | **Tower** | One per workspace, in its own tab pinned first | Coordinates the mains of its workspace and the other towers, and opens a tab with a new main for work no session owns. It never asks you. |
 | **Head tower** | One per computer, belonging to no project | Takes your instructions and hands each to the tower of the workspace that owns it. See [The head tower](/pi-straw-boss/docs/guide/head-tower/). |
 | **Train** | One per merge train, named `train <MMDDx>`, opened by the tower | Merges a batch of reviewed branches and ends. See [Merge train](/pi-straw-boss/docs/guide/merge-train/). |
@@ -35,9 +35,9 @@ The `/boss` commands and tools that move between these roles are in [Commands](/
 ### Promotion
 
 - An agent whose work grows (several steps, dispatching workers, more than one app) calls `boss_promote`.
-- A member that dispatches a subagent is promoted first, automatically.
+- A chatter that dispatches a subagent is promoted first, automatically.
 - A tab has one main. Nobody takes it over except you, with `/boss`.
-- A main never demotes. When its session ends, the tab has no main until a member promotes.
+- A main never demotes. When its session ends, the tab has no main until a chatter promotes.
 
 ### Rotating a main's session
 
@@ -56,11 +56,11 @@ The tracker gets a comment only if you confirm it in `team_work`.
 
 A tower opens in its own tab when agents start to collide:
 
-- a member dispatches a subagent, or an agent promotes itself;
-- a workspace has two members while another workspace already has a tower;
+- a chatter dispatches a subagent, or an agent promotes itself;
+- a workspace has two joined sessions while another workspace already has a tower;
 - you type `/boss tower`.
 
-Mains and the tower go together: a tower that opens promotes each tab's earliest member, and a tower that quits turns every main back into a member (their subagents stay).
+Mains and the tower go together: a tower that opens promotes each tab's earliest chatter, and a tower that quits turns every main back into a chatter (their subagents stay).
 
 ## Kinds
 
@@ -172,7 +172,7 @@ You still talk to a main in its own pane as before; the head's viewer is for zen
 
 Routine milestones and heads-ups go to the logbook without waking the tower. Read them with `/boss board log`.
 
-- **`tower_list` and `tower_send`**: a tower lists every workspace's tower and writes to one or all of them. A workspace without a tower is reached through its mains, else its members.
+- **`tower_list` and `tower_send`**: a tower lists every workspace's tower and writes to one or all of them. A workspace without a tower is reached through its mains, else its chatters.
 - **`boss_broadcast`**: a message to a tab, a workspace, every tower, or every session.
 - Every such message opens with a header the code writes: who sent it, in what role, to whom, and whether a reply is expected. See [Talking between towers](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#talking-between-towers).
 

@@ -54,7 +54,7 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 			const from = s.saved.handoverFrom;
 			if (typeof from === "string" && from) return { id: from, what: "the main that handed its work to you" };
 			const by = s.openedBy;
-			if (!by) throw new Error(`No session opened you: you have no caller${role() === "member" ? " (a member was started by the boss)" : " (the boss opened you)"}. Use to: main with of, or call_tower.`);
+			if (!by) throw new Error(`No session opened you: you have no caller${role() === "member" ? " (a chatter was started by the boss)" : " (the boss opened you)"}. Use to: main with of, or call_tower.`);
 			if (by.startsWith("link:")) throw new Error("You were opened for a teammate's device, which is no session here: report with call_tower; the tower relays it.");
 			if (integratorOf(by)) return { id: (await openTower(undefined, false)).id, what: "the tower that opened you" };
 			return after(by, "who opened you");

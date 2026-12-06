@@ -367,7 +367,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	pi.on("tool_call", async (event, ctx) => {
 		if (event.toolName === "subagent_steer") {
 			await checked;
-			if (runMode.mode !== "normal" || s.isTower || role() === "member" || s.remoteOrigin) return { block: true, reason: "A tower, member, tower run or remote turn cannot steer a child." };
+			if (runMode.mode !== "normal" || s.isTower || role() === "member" || s.remoteOrigin) return { block: true, reason: "A tower, chatter, tower run or remote turn cannot steer a child." };
 			return; // Steering an existing run never promotes its caller or reserves another worker slot.
 		}
 		if (!SUBAGENT_TOOLS.includes(event.toolName) || runMode.active()) return;

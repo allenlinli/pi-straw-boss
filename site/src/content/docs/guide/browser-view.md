@@ -14,7 +14,7 @@ The sb server serves it, one per computer, so it does not depend on which sessio
 Each workspace is a **base**, with its tower, its tabs as **squads**, and every agent and subagent as a **unit** in a live state: working, waiting on you, commanding (idle while a subagent or a monitor of it works), idle, finished, or failed.
 Click a base to zoom in, and click a unit to read its chat as a live comms log.
 A unit's icon and the word beside its name tell its kind; [Icons](/pi-straw-boss/docs/guide/icons/) shows every icon and what it stands for.
-The tower and the head tower keep their own icons, and a unit with no known kind keeps the plain main, member, or subagent icon.
+The tower and the head tower keep their own icons, and a unit with no known kind keeps the plain main, chatter, or subagent icon.
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-comms.png" width="49%" alt="A unit's comms: its chat as a live log, the messages queued for its next turn, its todo list, its background monitors, and its dossier"> <img src="/pi-straw-boss/docs/img/gui-alert.png" width="49%" alt="An alert dialog with the question a unit waits on, with its options to pick and a note to add"></p>
 
@@ -105,8 +105,8 @@ A main's unit card shows where its train cars stand, including which check a car
 
 ## Opening and closing
 
-- **+ New base**, the last card on the map, opens a base in a folder you pick, with one member and no tower. The folder picker stays inside your home folder and skips hidden folders.
-- **+ Member** adds a member to a base without a tower; **+ Main** adds a main, in a tab of its own, to a base with a tower.
+- **+ New base**, the last card on the map, opens a base in a folder you pick, with one chatter and no tower. The folder picker stays inside your home folder and skips hidden folders.
+- **+ Chatter** adds a chatter to a base without a tower; **+ Main** adds a main, in a tab of its own, to a base with a tower.
 - Each opening form takes an optional first message. While the unit opens, a deploy panel shows the real steps (create, start, join the net, deliver the first message) with each step's clock, and names the step and the reason when one fails.
 - A pi that must confirm [project trust](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#before-pi-starts-in-a-folder-the-settings-check) before it starts asks in the page as an alert too: Trust, Trust this time, or Don't trust.
 - **Quit** closes a base, a squad, or a unit after a confirmation: each agent quits pi as `/quit` would, then its pane, tab, or workspace closes. Nothing closes if one of them refuses.

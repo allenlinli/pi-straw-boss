@@ -278,7 +278,7 @@ export function pick(rows: DeadRow[], query: string): DeadRow {
 	const found = rows.filter((r) => r.session === q || (q.length >= 8 && r.session.startsWith(q)) || r.name === q);
 	if (found.length === 1) return found[0]!;
 	if (found.length > 1) throw new ReviveRefused(`${found.length} sessions match ${JSON.stringify(q.slice(0, 40))} (${found.map((r) => `${r.name ?? "unnamed"} ${r.session.slice(0, 8)}`).join(", ")}): name one by its id`);
-	throw new ReviveRefused(`No main or train of this workspace with a role record matches ${JSON.stringify(q.slice(0, 40))}. A member has no role record and holds nothing a tower restores: resume it with pi --session. A main closed on purpose (/boss close, boss_close_main) has none either.`);
+	throw new ReviveRefused(`No main or train of this workspace with a role record matches ${JSON.stringify(q.slice(0, 40))}. A chatter has no role record and holds nothing a tower restores: resume it with pi --session. A main closed on purpose (/boss close, boss_close_main) has none either.`);
 }
 
 /** What a run sees of one row: the facts, no text a peer chose. */

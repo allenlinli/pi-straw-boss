@@ -9,7 +9,7 @@ Neither is installed with the pi package.
 ## Net view in the sidebar
 
 The plugin in [`herdr-plugin/`](https://github.com/wayne930242/pi-straw-boss/tree/main/herdr-plugin) turns the sidebar's Agents list into the net.
-It lists the head tower's workspace first (once the head tower exists), then in each workspace the tower, each tab's main agent and members, and every subagent right under the session that launched it, even in a worktree workspace.
+It lists the head tower's workspace first (once the head tower exists), then in each workspace the tower, each tab's main agent and chatters, and every subagent right under the session that launched it, even in a worktree workspace.
 The view is on whenever the Herdr server starts, and one key switches it off and on again.
 It needs Herdr 0.9.5 or newer and node.
 

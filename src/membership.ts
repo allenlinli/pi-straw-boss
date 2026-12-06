@@ -111,7 +111,7 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 			if (s.joined) return;
 			await s.recheck?.(); // a session whose sub workspace check failed (or is still running) asks Herdr again, or shares the ask in flight, before it is refused
 			if (s.barred) throw new Error(s.barred);
-			if (s.isTower) throw fatal("This session is the tower of its workspace, not a member of a tab's net"); // the check may have just proven a restored tower (session.ts `towerProof`), and a caller that waited for it joins nothing
+			if (s.isTower) throw fatal("This session is the tower of its workspace, not a session of a tab's net"); // the check may have just proven a restored tower (session.ts `towerProof`), and a caller that waited for it joins nothing
 			// A session with a sign of a train (trainguard.ts `signsOfTrain`) whose start has not settled the role yet (Herdr did not list its pane or tab) joins nothing early: /boss or a subagent call
 			// would publish it as a member, and a promotion would make a train's pane its tab's main. The start's own join comes after it has settled (session.ts `proceed`).
 			if (s.trainSign && !s.trainSettled) throw new Error("This session's train role is not settled yet: Herdr has not answered for its pane and tab; it is asked again");
@@ -135,9 +135,9 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		// A train is never a tab's main, and no one is crowned beside it (docs/specs/2026-11-07-train-workers.md §3.3), the boss's /boss included.
 		if (s.isTrain) return { promoted: false, text: `A train runs in this tab: ${trainLabel(s.train!.code)} is a worker of its own and is never the tab's main agent.` };
 		const trained = await trainInTab(run, s.at.workspaceId, s.at.tabId).catch(() => undefined);
-		if (trained) return { promoted: false, text: `A train (${trainLabel(trained.code)}) runs in this tab, so it has no main agent and you stay a member the train does not command: you may dispatch your own subagents, but tell the tower with call_tower what you will do and which resources you will use.` };
+		if (trained) return { promoted: false, text: `A train (${trainLabel(trained.code)}) runs in this tab, so it has no main agent and you stay a chatter the train does not command: you may dispatch your own subagents, but tell the tower with call_tower what you will do and which resources you will use.` };
 		if (s.isMain) return { promoted: true, text: `You are already the main agent of tab ${s.info.tab}.` };
-		const refused = () => ({ promoted: false, text: `Tab ${s.info.tab} already has a main agent, ${s.info.main}. Stay a member: you may dispatch your own subagents, but tell ${s.info.main} first with call_peer (to: main) what you will do and which resources you will use.` });
+		const refused = () => ({ promoted: false, text: `Tab ${s.info.tab} already has a main agent, ${s.info.main}. Stay a chatter: you may dispatch your own subagents, but tell ${s.info.main} first with call_peer (to: main) what you will do and which resources you will use.` });
 		if (!force && s.mainId) return refused();
 		if (s.c.snapshot().owner?.sessionId === me()) await (s.queue = s.queue.then(() => election.claim(s.c, me(), force, automatic ? "event" : undefined)));
 		else s.c.publish({ type: "claim", force }, { audience: "owner" });

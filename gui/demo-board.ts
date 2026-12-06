@@ -42,7 +42,7 @@ export function boardRows(now: number): BoardViewRow[] {
 		row("bd-markup", "Board Beta", "mobile", "mobile-spike", "working", { now: "<img src=x onerror=alert(1)> **not bold** [not a link](https://example.com)", src: "set", updated: now - 40_000 }),
 		{ ...row("bd-train", "Board Beta", "trains", "train 1109a", "working", { now: said("第二輪：unit 測試跑到一半", "Round 2: the unit tests are half way"), src: "set", updated: now - 2 * MIN }), role: "train" },
 		row("bd-ended", "", "", "old-main", "ended", { now: said("上線檢查做完了", "The launch check is done"), src: "todo", updated: now - 26 * 60 * MIN, count: { done: 5, total: 5 } }),
-		row("bd-open", "", "", "web-helper", "ended", { now: said("改當成員，不再是 main", "Became a member, no longer a main"), src: "set", updated: now - 7 * 60 * MIN, open: true }),
+		row("bd-open", "", "", "web-helper", "ended", { now: said("改當聊天者，不再是 main", "Became a chatter, no longer a main"), src: "set", updated: now - 7 * 60 * MIN, open: true }),
 	];
 }
 

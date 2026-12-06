@@ -63,7 +63,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		if (d.remote()) throw new Error("A teammate's turn cannot split this main's work");
 		if (s.isTower || role() === "tower") throw new Error("A tower does not fork: it opens mains, and holds no todos to fork");
 		if (s.isTrain || role() === "train") throw new Error("A train does not fork: its steps are its own, and its list never moves");
-		if (role() !== "main") throw new Error("Only a tab's main forks; a member promotes first (boss_promote)");
+		if (role() !== "main") throw new Error("Only a tab's main forks; a chatter promotes first (boss_promote)");
 		if (d.duty() === "integrator") throw new Error("An integrator does not fork: its remit is its project's merge train, and it holds no topic");
 		if (s.openedBy?.startsWith("link:")) throw new Error(`A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) does not fork: its work would run outside the device's revoke and signed stop`);
 	};

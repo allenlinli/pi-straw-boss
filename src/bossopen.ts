@@ -22,13 +22,13 @@ type Reply = { status: number; body: Record<string, unknown> };
 type Post = (record: GuiRecord, path: string, json: Record<string, unknown>, timeoutMs: number) => Promise<Reply>;
 const WORDS = {
 	en: {
-	openUsage: "/boss open base <dir> [label] | open member [dir] | open main <dir> [prompt]: a new base with one member, a member (beside this session, or in a tab of its own in <dir>), or a main in a tab of this base",
+	openUsage: "/boss open base <dir> [label] | open chatter [dir] | open main <dir> [prompt]: a new base with one chatter, a chatter (beside this session, or in a tab of its own in <dir>; `open member` still works), or a main in a tab of this base",
 		openNeedDir: (kind: string) => `open ${kind} needs a folder: /boss open ${kind} <dir>`,
 		openNoDir: (d: string) => `"${d}" is not a folder`,
 		openNoBase: "This session is not in a base yet, so there is nothing to add a unit to",
-		openMemberText: "open member takes only a folder; the first message goes to the member once it is open",
+		openMemberText: "open chatter takes only a folder; the first message goes to the chatter once it is open",
 		opening: (kind: string, name: string) => `Opening ${kind} ${name}…`,
-		kindBase: "base", kindMain: "main", kindMember: "member",
+		kindBase: "base", kindMain: "main", kindMember: "chatter",
 		opened: (kind: string, name: string, session: unknown) => `Opened ${kind} ${name}${typeof session === "string" ? ` (session ${session})` : ""}`,
 		openFailed: (step: string, why: string) => `Failed at "${step}": ${why}`,
 		openTimeout: "The server did not answer in time. The unit may still open: look at the map",
@@ -89,13 +89,13 @@ const WORDS = {
 		stopSent: (box: string, main: string, queued: boolean) => `${queued ? "Queued" : "Sent"} the request to stop ${main} on ${box}${queued ? ": the relay has not taken it yet, and it is sent again until it does" : ""}. The box's notice tells what came of it`,
 	},
 	"zh-TW": {
-	openUsage: "/boss open base <資料夾> [名稱] | open member [資料夾] | open main <資料夾> [提示]：開新基地（含一位成員）、加一位成員（在本工作階段旁，或在 <資料夾> 的新分頁），或在本基地開一位主智慧體",
+	openUsage: "/boss open base <資料夾> [名稱] | open chatter [資料夾] | open main <資料夾> [提示]：開新基地（含一位聊天者）、加一位聊天者（在本工作階段旁，或在 <資料夾> 的新分頁；`open member` 仍可用），或在本基地開一位主智慧體",
 		openNeedDir: (kind: string) => `open ${kind} 需要資料夾：/boss open ${kind} <資料夾>`,
 		openNoDir: (d: string) => `「${d}」不是資料夾`,
 		openNoBase: "本工作階段還不在任何基地裡，沒有地方可以加單位",
-		openMemberText: "open member 只接資料夾；第一則訊息等成員開好後再交給它",
+		openMemberText: "open chatter 只接資料夾；第一則訊息等聊天者開好後再交給它",
 		opening: (kind: string, name: string) => `正在開啟${kind} ${name}…`,
-		kindBase: "基地", kindMain: "主智慧體", kindMember: "成員",
+		kindBase: "基地", kindMain: "主智慧體", kindMember: "聊天者",
 		opened: (kind: string, name: string, session: unknown) => `已開啟${kind} ${name}${typeof session === "string" ? `（工作階段 ${session}）` : ""}`,
 		openFailed: (step: string, why: string) => `在「${step}」失敗：${why}`,
 		openTimeout: "伺服器沒有及時回應。單位可能仍會開好，請看地圖確認",
@@ -165,12 +165,12 @@ export function firstWord(text: string): { word: string; rest: string } {
 	return { word: plain?.[1] ?? "", rest: (plain?.[2] ?? "").trim() };
 }
 
-/** `/boss open base|main|member [dir] [text]`: the kind, the folder as typed, and the rest of the line (a base's label, a main's first message). Undefined for any other kind. */
+/** `/boss open base|main|chatter [dir] [text]`: the kind, the folder as typed, and the rest of the line (a base's label, a main's first message). `chatter` and its old word `member` both give the kind `member`, the server's word. Undefined for any other kind. */
 export function parseOpen(rest: string | undefined): { kind: "base" | "main" | "member"; dir?: string; text: string } | undefined {
-	const kind = firstWord((rest ?? "").trim());
-	if (kind.word !== "base" && kind.word !== "main" && kind.word !== "member") return;
+	const kind = firstWord((rest ?? "").trim()), word = kind.word === "chatter" ? "member" : kind.word;
+	if (word !== "base" && word !== "main" && word !== "member") return;
 	const dir = firstWord(kind.rest);
-	return { kind: kind.word, ...(dir.word ? { dir: dir.word } : {}), text: dir.rest };
+	return { kind: word, ...(dir.word ? { dir: dir.word } : {}), text: dir.rest };
 }
 
 /** `/boss link [status]`, `link decide <id> approve|refuse`, `link units [box]`, or `link stop <box> <main> [--interrupt] [reason]` (`--interrupt` is the whole word anywhere after the main); "usage" for a malformed units or stop. */

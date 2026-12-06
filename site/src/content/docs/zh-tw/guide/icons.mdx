@@ -13,7 +13,7 @@ import NerdGlyph from "../../../../components/NerdGlyph.astro";
 
 - 塔台、主塔台與火車，一律顯示自己的標記（在 Herdr 裡，塔台與主塔台的標記在它們的分頁上）。
 - 已知[種類](/pi-straw-boss/docs/zh-tw/guide/concepts/#種類)的主智慧體或子智慧體，顯示它種類的標記。主智慧體用 `boss_duty` 工具自己設定種類（沒設定就是 `coordinator`），子智慧體的種類來自派工時交給 Straw Boss `subagent` 的角色。
-- 其他智慧體顯示它所在位置的一般標記：主智慧體、成員或子智慧體。
+- 其他智慧體顯示它所在位置的一般標記：主智慧體、聊天者或子智慧體。
 
 在瀏覽器檢視裡，圖示的顏色跟著單位的即時狀態（工作中、等你、閒置等）變化；圖案本身不隨狀態改變。
 
@@ -24,7 +24,7 @@ import NerdGlyph from "../../../../components/NerdGlyph.astro";
 | <NetIcon id="crown" /> | **主塔台**：每台電腦一座，接收你跨工作區的指示 | <NerdGlyph cp="F01A5" /> 分頁上的皇冠（nf-md-crown，U+F01A5） |
 | <NetIcon id="tower" /> | **塔台**：每個工作區一座，協調該區的主智慧體 | <NerdGlyph cp="F043B" /> 分頁上的無線電塔（nf-md-radio_tower，U+F043B）；列上沒有標記 |
 | <NetIcon id="main" /> | 沒有回報種類的**主智慧體** | <NerdGlyph cp="F005" /> 星號（U+F005） |
-| <NetIcon id="member" /> | **成員**：分頁裡不是主智慧體的 pi | <NerdGlyph cp="F007" /> 人形（U+F007） |
+| <NetIcon id="member" /> | **聊天者**：分頁裡不是主智慧體的 pi | <NerdGlyph cp="F007" /> 人形（U+F007） |
 | <NetIcon id="subagent" /> | 種類不明的**子智慧體** | `[sub] <啟動者名稱>`，啟動者是派出它的 session |
 | <NetIcon id="train" /> | **火車**：負責一列[合併火車](/pi-straw-boss/docs/zh-tw/guide/merge-train/)的 session | <NerdGlyph cp="F238" /> 火車（U+F238）加上火車的短代碼，例如 `1106m` |
 
@@ -74,6 +74,6 @@ import NerdGlyph from "../../../../components/NerdGlyph.astro";
 ## 補充
 
 - 在終端機裡，Herdr 的標記需要 [Nerd Font](https://www.nerdfonts.com/)；沒有的話會顯示成空方框。本頁用 Nerd Fonts 3.5.1 的 Symbols Nerd Font Mono 畫出它們，這些字形也是依這個版本核對的。
-- 每個種類的瀏覽器圖示與 Herdr 字形畫的是同一樣東西（舵輪、扳手等），只有整合員例外：瀏覽器是兩支匯合的箭頭，Herdr 是程式分支。一般的位置標記在兩邊不同：主智慧體在瀏覽器是機器人頭盔、在 Herdr 是星號；成員在瀏覽器是兵卒、在 Herdr 是人形。
-- **鴉閣**檢視為各個位置畫了自己的圖示（主智慧體是戴兜帽的眷屬、成員是狼、子智慧體是蝙蝠等），火車與各種類則沿用上面的圖示。完整清單與圖示出處見 [gui/ICONS.md](https://github.com/wayne930242/pi-straw-boss/blob/main/gui/ICONS.md)。
+- 每個種類的瀏覽器圖示與 Herdr 字形畫的是同一樣東西（舵輪、扳手等），只有整合員例外：瀏覽器是兩支匯合的箭頭，Herdr 是程式分支。一般的位置標記在兩邊不同：主智慧體在瀏覽器是機器人頭盔、在 Herdr 是星號；聊天者在瀏覽器是兵卒、在 Herdr 是人形。
+- **鴉閣**檢視為各個位置畫了自己的圖示（主智慧體是戴兜帽的眷屬、聊天者是狼、子智慧體是蝙蝠等），火車與各種類則沿用上面的圖示。完整清單與圖示出處見 [gui/ICONS.md](https://github.com/wayne930242/pi-straw-boss/blob/main/gui/ICONS.md)。
 - Herdr 標記背後的 token，見[側邊欄網檢視](/pi-straw-boss/docs/zh-tw/reference/how-it-works/sidebar-net-view/)。

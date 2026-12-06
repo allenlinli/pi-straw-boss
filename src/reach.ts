@@ -111,7 +111,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		const held = target.tokens?.tower;
 		if (!create || target.workspace_id !== s.at.workspaceId) {
 			if (held && (await live(held))) return { target, routed: target !== asked ? asked : undefined, id: held, opened: false };
-			throw new Error(`${target.label} has no tower yet: it opens when a member there promotes itself to main`);
+			throw new Error(`${target.label} has no tower yet: it opens when a chatter there promotes itself to main`);
 		}
 		if (towerRunsEnabled(cfg.stateDir ?? guiDir)) {
 			// A legacy resident already has a tab. A managed identity may be live without a viewer.

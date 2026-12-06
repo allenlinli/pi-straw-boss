@@ -56,7 +56,7 @@ export function createBossWatch({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?
 					key: Type.Optional(Type.String({ description: "Main/train/subagent key or session ID, or link:<short>[/<unit>|/main/<handle>]. Omit to list watches." })),
 					quiet: Type.Optional(Type.String({ description: "Stalled after no activity (min 1m; e.g. 30m, 2h)." })),
 					idle: Type.Optional(Type.String({ description: "Idle threshold (min 1m)." })),
-					until: Type.Optional(Type.String({ description: "How long the watch lasts. Default 6h, at most 48h." })),
+					until: Type.Optional(Type.String({ description: "How long the watch lasts. Default 48h for a standing main, 6h otherwise. Maximum 48h." })),
 					stop: Type.Optional(Type.Boolean({ description: "true: end the watch on key." })),
 				}),
 				execute: async (_id, { key, quiet, idle, until, stop }) => {
@@ -71,7 +71,7 @@ export function createBossWatch({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?
 					}
 					if (stop) return (await (key.startsWith("ward:") && d.owned ? d.owned : ask)({ cmd: "watch-stop", session: me(), key }), reply(`Stopped watching ${key}.`, { key, stopped: true }));
 					if (!towerRunsEnabled(cfg.stateDir ?? guiDir)) throw new Error("tower runs are off on this computer (towerRuns.enabled is false): boss_watch needs the workspace's tower identity of the sb server, which sends the wakes. Watch with MonitorCreate instead");
-					const quietMs = span("quiet", quiet), idleMs = span("idle", idle), untilMs = span("until", until);
+					const quietMs = span("quiet", quiet), idleMs = span("idle", idle), untilMs = span("until", until) ?? (role() === "main" && s.duty === "standing" ? MAX_MS : undefined);
 					await d.openTower(undefined, true); // the workspace's tower identity sends the lines, as it carries call_tower
 					try { d.control.register(); } catch (error) { throw new Error(`boss_watch cannot listen for the server's lines: ${(error as Error).message}`); }
 					const added = (await ask({ cmd: "watch-add", session: me(), workspace: s.at.workspaceId, key, ...(quietMs ? { quietMs } : {}), ...(idleMs ? { idleMs } : {}), ...(untilMs ? { untilMs } : {}) })).watch as { until: number; line: string };

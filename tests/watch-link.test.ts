@@ -113,7 +113,7 @@ test("`idleMs` gives `idle` once per idle spell, for a device key and for a main
 });
 
 // Item 4 of docs/specs/2026-11-26-standing-prompt.md (field 2026-11-25: a standing main's `link:yixv3j` woke as `changed` every minute or two with nothing it could see): a device key wakes on its content only.
-test("a device key wakes on its content (a main's board `now` or items, a main's state, capacity points or paused, online), not on a refresh, a tower run's state, or its report", async () => {
+test("a device key wakes on its content (a main's board `now` or items, a main's state, online), not on capacity alone, a refresh, a tower run's state, or its report", async () => {
 	const w = world(), key = "link:aaaaaa";
 	const board = (over: Partial<LinkBoard> = {}, now = "M17 retest (2/5)"): LinkBoard => ({ online: true, entries: [{ id: "e1", now, items: [{ t: "M17 retest", done: false }] }], capacity: { points: 2, budget: 6, paused: [] }, ...over });
 	w.set({ boards: [board()] });
@@ -124,15 +124,13 @@ test("a device key wakes on its content (a main's board `now` or items, a main's
 	// A refresh: a new status with the same content (the box resends every minute), a tower run's state and report, a new board of the same entries.
 	const quiet = await w.follow({ key, since: first.since }, 5 * 60_000, (i) => {
 		w.patch({ at: w.clock.now(), units: [{ unit: "moldplan", state: i % 2 ? "running" : "standing", monitors: ["M20 pipeline 47762"], report: `run ${i} done` }] });
-		w.set({ boards: [board()] });
+		w.set({ boards: [board({ capacity: { points: i % 2 ? 4 : 2, budget: i % 2 ? 4 : 6, paused: i % 2 ? [{ id: "e1" }] : [] } })] });
 	});
 	assert.equal(quiet, undefined, "no wake for a refresh");
 	let since = first.since;
 	for (const [what, next] of [
 		["a main's now", () => w.set({ boards: [board({}, "M17 retest (3/5)")] })],
 		["a main's items", () => w.set({ boards: [board({ entries: [{ id: "e1", now: "M17 retest (3/5)", items: [{ t: "M17 retest", done: true }] }] })] })],
-		["capacity points", () => w.set({ boards: [board({ entries: [{ id: "e1", now: "M17 retest (3/5)", items: [{ t: "M17 retest", done: true }] }], capacity: { points: 3, budget: 6, paused: [] } })] })],
-		["a paused main", () => w.set({ boards: [board({ entries: [{ id: "e1", now: "M17 retest (3/5)", items: [{ t: "M17 retest", done: true }] }], capacity: { points: 3, budget: 6, paused: [{ id: "e1" }] } })] })],
 		["online", () => w.set({ boards: [board({ online: false, entries: [{ id: "e1", now: "M17 retest (3/5)", items: [{ t: "M17 retest", done: true }] }], capacity: { points: 3, budget: 6, paused: [{ id: "e1" }] } })] })],
 		["a main's state", () => w.patch({ at: w.clock.now(), mains: [main({ state: "blocked" })] })],
 	] as const) {

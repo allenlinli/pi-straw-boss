@@ -2832,7 +2832,7 @@ sb 隨附它的智慧體所用的 pi-herdr-agents 角色：`roles/` 裡的 `work
 <details>
 <summary>細節</summary>
 
-**`boss_watch({ key?, quiet?, idle?, until?, stop? })`**。`key` 是這台電腦的網裡某個單位的鍵或 session id，或隊友裝置的 `link:` 鍵（見下）。`quiet` 與 `idle`（`30m`、`2h`；至少 `1m`）要求 `stalled` 與 `idle` 的判定；`until` 是盯多久（預設 `6h`，最多 `48h`）；`stop: true` 結束 `key` 上的盯守；不給鍵時，工具列出這個 session 的盯守，各附最新的狀態。聊天者、塔台、隊友的輪次，以及塔台執行關閉時（`towerRuns.enabled: false`）都會被拒絕，因為送出那一行的是工作區的塔台身分；它和 `call_tower` 一樣，會先確保那個身分存在。server 回答單位此刻的狀態，第一次變化就以它為準。每個 session 的每個鍵只有一個盯守（新的取代舊的），每個 session 最多 8 個，每台 server 最多 64 個。
+**`boss_watch({ key?, quiet?, idle?, until?, stop? })`**。`key` 是這台電腦的網裡某個單位的鍵或 session id，或隊友裝置的 `link:` 鍵（見下）。`quiet` 與 `idle`（`30m`、`2h`；至少 `1m`）要求 `stalled` 與 `idle` 的判定；`until` 是盯多久（值守主智慧體預設 `48h`，其餘預設 `6h`；上限均為 `48h`）；`stop: true` 結束 `key` 上的盯守；不給鍵時，工具列出這個 session 的盯守，各附最新的狀態。聊天者、塔台、隊友的輪次，以及塔台執行關閉時（`towerRuns.enabled: false`）都會被拒絕，因為送出那一行的是工作區的塔台身分；它和 `call_tower` 一樣，會先確保那個身分存在。server 回答單位此刻的狀態，第一次變化就以它為準。每個 session 的每個鍵只有一個盯守（新的取代舊的），每個 session 最多 8 個，每台 server 最多 64 個。
 
 **判定**。每個盯守是 server 裡一個跑 `watch-read` 的迴圈，就是監控者的工具用過的那種等待（最多 45 秒，然後再問），戳記 `since` 在 server 裡串接。除了 `unchanged`，每個判定都送出一行：
 
@@ -2857,7 +2857,7 @@ sb 隨附它的智慧體所用的 pi-herdr-agents 角色：`roles/` 裡的 `work
 
 **存續**。盯守連同各自上次告知的內容存在 server 資料夾的 `watches.json`，所以 server 重啟後仍在，也不會重複（重啟後的第一個判定是事實相同的 `changed`，會被丟掉）。盯守在 `gone`、`expired` 或 `stop` 時結束，或在它的 session 離開網達 15 分鐘時結束；復活的主智慧體保有原本的 session id，盯守也跟著保留。session 從第一次呼叫 `boss_watch` 起就在這個頻道上聽，之後每次加入網時，只要 server 上有它自己的盯守就再聽一次，所以 `/reload` 之後仍收得到。
 
-**隊友裝置的鍵**（`link:`，[規格](specs/2026-11-21-box-mac-waits.md) §5）。`link:<short>` 是這台電腦的 Link holder 最後一次在 `unit-status` 裡聽到的那台裝置（[盒子回報什麼](#盒子回報什麼)），`link:<short>/<unit>` 是它的一個塔台單位，`link:<short>/main/<handle>` 是它讓這台電腦看到的一個主智慧體。讀它不花裝置任何成本：讀的是記憶體裡最新的狀態。它的檢視是裝置標籤與短 id、單位列（`state`、回報的第一行、`monitors`）或主智慧體的 `state`、`name`、`kind`、它的 `mains`、裝置的 `board`（是否在線、條目數、產能點數、預算、停機數），以及未結的 `waits`；文字照卡片的方式清理、截斷。叫醒 `changed` 的是內容：`link:<short>` 看的是它主智慧體的狀態、它看板的條目（每個主智慧體的 `now` 與項目）、產能點數、預算與停機的主智慧體，以及是否在線；重新整理、塔台 run 的狀態與它的回報只叫醒 `link:<short>/<unit>`（2026-11-26，[值守規格](specs/2026-11-26-standing-prompt.md)）。那一行依狀態列出裝置的主智慧體，並列出它的看板（`mains 3 (2 working, 1 idle) · board 3 entries · capacity 2/6 pts`）。holder 30 分鐘沒聽到的裝置、狀態裡已不再有的單位或主智慧體，都是 `gone`（不認得的鍵會立即被拒絕）。
+**隊友裝置的鍵**（`link:`，[規格](specs/2026-11-21-box-mac-waits.md) §5）。`link:<short>` 是這台電腦的 Link holder 最後一次在 `unit-status` 裡聽到的那台裝置（[盒子回報什麼](#盒子回報什麼)），`link:<short>/<unit>` 是它的一個塔台單位，`link:<short>/main/<handle>` 是它讓這台電腦看到的一個主智慧體。讀它不花裝置任何成本：讀的是記憶體裡最新的狀態。它的檢視是裝置標籤與短 id、單位列（`state`、回報的第一行、`monitors`）或主智慧體的 `state`、`name`、`kind`、它的 `mains`、裝置的 `board`（是否在線、條目數、產能點數、預算、停機數），以及未結的 `waits`；文字照卡片的方式清理、截斷。叫醒 `changed` 的是內容：`link:<short>` 看的是它主智慧體的狀態、它看板的條目（每個主智慧體的 `now` 與項目），以及看板是否在線。只有產能變動時不會喚醒盯守；重新整理、塔台 run 的狀態與它的回報只叫醒 `link:<short>/<unit>`（2026-11-26，[值守規格](specs/2026-11-26-standing-prompt.md)）。那一行依狀態列出裝置的主智慧體，並列出它的看板（`mains 3 (2 working, 1 idle) · board 3 entries · capacity 2/6 pts`）。holder 30 分鐘沒聽到的裝置、狀態裡已不再有的單位或主智慧體，都是 `gone`（不認得的鍵會立即被拒絕）。
 
 **常駐提示**。用 `boss_watch` 開始盯守的 `coordinator` 主智慧體，每個 session 會在那次呼叫的結果上收到一行：它的工作看來是常駐的盯守，`boss_duty standing` 會把它設成這個種類。sb 自己從不切換種類。
 

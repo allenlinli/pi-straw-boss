@@ -99,7 +99,7 @@ const grantText = (t: Ticket, why?: "maxwait") => `sb: Â«${t.name || "unnamed"}Â
 export function createQueueWatch(dir: string) {
 	const missing = new Map<string, number>(), file = (id: string) => join(dir, `${id}.json`);
 	return {
-		/** The grant `id`'s notice reached its main, or reached nobody (`Queue.told`). */
+		active: (id: string) => activeFiles(dir).includes(`${id}.json`), // recheck just before an asynchronous send
 		told: createQueue(dir).told,
 		tick(o: QueueLook): { notices: QueueNotice[]; tickets: Ticket[] } {
 			const notices: QueueNotice[] = [], kept: Ticket[] = [], level = o.level ?? "green";
@@ -142,7 +142,8 @@ export function createQueueWatch(dir: string) {
 				o.log("admit-granted", { id: t.id, tier: t.tier, waitedMs: o.now - t.queuedAt, level, ...(why ? { why } : {}), session: t.session });
 				notices.push({ id: t.id, session: t.session, kind: "grant", text: grantText(t, why) });
 			}
-			return { notices, tickets: kept };
+			const live = notices.length ? new Set(activeFiles(dir)) : undefined;
+			return live ? { notices: notices.filter(n => n.kind !== "grant" || live.has(`${n.id}.json`)), tickets: kept.filter(t => live.has(`${t.id}.json`)) } : { notices, tickets: kept };
 		},
 	};
 }

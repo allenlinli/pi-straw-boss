@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import fs, { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -76,6 +77,26 @@ test("a grant surrendered just before expiry is handed on at the next look, but 
 		w.clock.advance(MIN);
 		assert.deepEqual(tick("red").notices.map(n => n.id), active ? [next.id] : []);
 	}
+});
+
+test("withdrawal between the grant check and its rename suppresses the notice and returns the recreated grant once", () => {
+	const { w, add, tick } = world(), a = add("s-api", "A", "high"), b = add("s-web", "B", "normal");
+	const path = join(w.dir, `${a.id}.json`), rename = fs.renameSync;
+	let raced = false;
+	try {
+		fs.renameSync = (from, to) => {
+			if (to === path) { assert.equal(w.queue.withdraw(a.session, a.name)?.id, a.id); raced = true; }
+			rename(from, to);
+		};
+		syncBuiltinESMExports();
+		const granting = tick("amber");
+		assert.ok(raced && existsSync(path), "the grant write recreated the withdrawn ticket");
+		const next = tick("red");
+		assert.deepEqual({ notified: granting.notices.map(n => n.id), next: next.notices.map(n => n.id) }, { notified: [], next: [b.id] });
+		assert.ok(!granting.tickets.some(t => t.id === a.id), "the board should not show the withdrawn grant");
+		add("s-api", "C", "low");
+		assert.deepEqual(tick("red").notices, [], "the returned grant was used once");
+	} finally { fs.renameSync = rename; syncBuiltinESMExports(); }
 });
 
 test("a blocked ticket is skipped, and a prerequisite another ticket launches goes first with its dependent's place", () => {
@@ -280,6 +301,14 @@ test("a grant whose notice nobody took is sent again while it lives, and is not 
 	clock.advance(QUEUE.grantMs);
 	await watch.tick();
 	assert.equal(queue.all()[0]!.unused, 1, "a told grant left unused counts");
+});
+
+test("a withdrawal while the first grant is being delivered suppresses the later notice", async () => {
+	const { w, add } = world(), a = add("s-api", "A", "high"), b = add("s-web", "B", "low"), sent: string[] = [];
+	const watch = createCapWatch({ dir: join(w.dir, ".."), now: w.clock.now, log() {}, budget: () => undefined, load: () => ({ load1: 1, cores: 8, pressure: "green" }), unattended: () => false, mains: async () => [], allies: () => [], tell: async () => true,
+		grant: async (session) => { sent.push(session); if (session === a.session) assert.ok(w.queue.withdraw(b.session, b.name)); return true; } });
+	await watch.tick();
+	assert.deepEqual(sent, [a.session]);
 });
 
 test("the pace is written before the grant: a server that dies right after a maximum-wait grant does not grant again early", () => {

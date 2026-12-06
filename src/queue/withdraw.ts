@@ -23,8 +23,10 @@ export function reclaim(dir: string, transferable: (file: string, id: string, at
 	for (const name of list(dir)) {
 		const m = receipt.exec(name);
 		if (!m) continue;
-		if (transferable(name, m[1]!, Number(m[2]))) slots++;
-		rmSync(join(dir, `${m[1]}.json`), { force: true }); // discard any write made after the rename
+		const id = m[1]!, at = Number(m[2]), original = `${id}.json`;
+		// The grant can be in the receipt or in a write that recreated the original. These are the same ticket, never two places.
+		if (transferable(name, id, at) || transferable(original, id, at)) slots++;
+		rmSync(join(dir, original), { force: true });
 		rmSync(join(dir, name)); // a crash may lose a replacement grant, never duplicate it
 	}
 	return slots;

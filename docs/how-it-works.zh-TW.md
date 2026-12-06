@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 4209841abf8e -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 314c9ac7062c -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1463,7 +1463,7 @@ HEAD 指向的提交、工作樹的索引與 HEAD 檔案，以及上述目錄以
 
 每個子代理啟動時都會設定建置和測試的執行緒上限，Windows 也一樣；主代理與塔台不設定。在 14 核心、48 GiB 記憶體的電腦上，每項工作預設用 4 條執行緒。專案可以讀取 `SB_JOB_THREADS`，也可以自行設定工具的環境變數；啟動腳本會保留既有值。將 `capacity.jobThreads` 設為 0，就不會匯出這些變數。
 
-pi-straw-boss 自己當子代理的宿主，跑在 Maestro 引擎上（`@nubl/maestro`，釘在 weihung fork 的一個 commit），用簡單模式：每個子代理一件任務，開在 Herdr 的分割窗格，結果以一則訊息送回來。一般的 `pi install npm:pi-straw-boss` 就會裝好它；派工只需要 Herdr。`worker` 在 macOS 與 Linux 上以 nice 10 啟動（啟動腳本在 pi 開始前先 renice 自己，所以工作者跑的東西都繼承它）：資源吃緊時，sb server、broker、塔台和你正在打字的 session 會先被服務。`config.json` 的 `capacity.workerNice` 設定它（0 到 19；0 表示關閉）；Windows、其他代理，以及 renice 失敗時，維持一般優先權。
+pi-straw-boss 自己當子代理的宿主，跑在 Maestro 引擎上（`@weihung1017/maestro`，從 npm 安裝 0.2.0 版），用簡單模式：每個子代理一件任務，開在 Herdr 的分割窗格，結果以一則訊息送回來。一般的 `pi install npm:pi-straw-boss` 就會裝好它；派工只需要 Herdr。`worker` 在 macOS 與 Linux 上以 nice 10 啟動（啟動腳本在 pi 開始前先 renice 自己，所以工作者跑的東西都繼承它）：資源吃緊時，sb server、broker、塔台和你正在打字的 session 會先被服務。`config.json` 的 `capacity.workerNice` 設定它（0 到 19；0 表示關閉）；Windows、其他代理，以及 renice 失敗時，維持一般優先權。
 
 - **工具。** `subagent`（`name`、`task`、`agent`、`model`：精確 id、備援清單或 `task:<category>`、`thinking`、`cwd`、`item`、`solutionSpace`、`systemPrompt`、`skills`、`tools`、`fork`、`interactive`）、`subagent_cancel`、`subagent_resume`、`subagents_list` 與 `/subagent`；子代理有 `caller_ping`，不會自己結束的子代理還有 `subagent_done`。名稱和參數都沿用 pi-herdr-agents，所以 prompt 和 skill 不必改。不註冊的有：常駐專員（`subagent_send`、`subagent_stop`）、`subagent_interrupt`、受管 worktree（`worktree_list`、`worktree_remove`、`/worktree`）、任務模型寫入器（`subagents_write_task_models`、`/subagents-init`）、Herdr Core 與 Herdr 側欄外掛。帶了 `persistent`、`notify`、`worktree` 或 `accept` 的呼叫，或指名一個定義成常駐的角色，會被拒絕，並說明改用什麼做法。
 - **補充指示給執行中的子代理。** 這項工具需要 pi-intercom 0.19.0 以上版本；sb server 仍可使用 0.18.1。`subagent_steer({ name, message })` 或 `subagent_steer({ id, message })` 只能傳給這個 session 派出或恢復的子代理。同時有兩個同名子代理時，用完整的 run id 指定。忙碌的子代理會在下一步讀到訊息，閒置的則開始新回合。子代理的 pi 收到指示後，會透過 pi-intercom 回報並記入活動紀錄。這份回執能證明指示已進入子代理的 pi，前提是信任同一作業系統帳號下的程序：這些程序本來就能寫入 session 檔案，也能在子代理的窗格輸入文字。十秒內沒有確認就回傳 `unconfirmed`，不要逕自重送。如果訊息已失效或子代理已結束，拒絕訊息會附上 `subagent_resume` 的參數。火車也能補充指示給自己的子代理，包括它派出的審查員。成員、塔台、盟友執行及遠端回合不能使用這項工具。
@@ -4372,7 +4372,7 @@ server 只接受這個 run收下的、由為它自己的裝置開啟的主智慧
 
 **在 session 裡。** `sb_doctor`（已加入的 session 和塔台，與其他網路工具相同）和 `/boss doctor`（窗格裡每個不是子代理的 session）回報結論、缺少的工具及其狀態、戳記、pi 版本和模型。每次 session 開始（啟動、`/reload`、new、resume、fork）後的第一個回合，窗格裡每個不是子代理的 session 都做一次同樣的檢查：缺少預期的工具時，它顯示警告，並在那個回合加入一則訊息，說不要用一般窗格繞過它，要執行 `sb_doctor` 並交接。子代理不會收到這則訊息：它的工具由啟動方式決定（角色的工具清單會略去 `intercom`、`todo` 或 `subagent`；自動結束的啟動沒有 `subagent_done`），由父代理監看，而被叫去交接的子代理還沒開工就停了（2026-11-26）。
 
-**宿主。** 報告會寫出子代理宿主是誰：sb 的（`active`，附上 Maestro 的版本與它的 lock 解析出的 commit）、`stood down`（是誰、從哪裡註冊了 `subagent`）、`off`，或 `failed to load`。在 sb 的宿主下，各角色預期的是 pi-straw-boss 的五個工具，而不是 pi-herdr-agents 的六個。doctor 會提醒：補充指示和 sb server 需要 pi-intercom，派工則不需要。
+**宿主。** 報告會寫出子代理宿主是誰：sb 的（`active`，附上 已安裝的 Maestro 版本與路徑）、`stood down`（是誰、從哪裡註冊了 `subagent`）、`off`，或 `failed to load`。在 sb 的宿主下，各角色預期的是 pi-straw-boss 的五個工具，而不是 pi-herdr-agents 的六個。doctor 會提醒：補充指示和 sb server 需要 pi-intercom，派工則不需要。
 
 **從 shell。** `cli.mjs doctor --session <id|prefix|pane> [--json]` 檢查另一個 session，例如工具不見的那一個。它讀不到那個程序，所以讀得到的都讀：用 pi 自己的 loader 對同一個資料夾和 settings 做一次新的載入（在一個沒有該 session 的 Herdr、subagent 和 intercom 環境變數的子 `node` 裡），錯誤就是 pi 的錯誤；session 檔，找出 pi 程序啟動後 provider 回答「No such tool available」的預期工具；以及 Herdr 裡的窗格，拿它的 pi 啟動時間對照 pi-herdr-agents 的安裝時間。新的載入有、session 卻被拒絕的工具就是 `H1-or-H3`：故障在那個程序裡，在它裡面執行 `sb_doctor` 就分得出是哪一種。健康時結束碼是 0，有故障或無法查看時是 1。
 

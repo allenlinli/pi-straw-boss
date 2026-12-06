@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { testsOnly } from "../src/server/carretake.ts";
+import { writeYard } from "../src/train/board.ts";
+import { receiptRisk, rowRefusal } from "../src/train/risk.ts";
+import { carWorld, COORD, git, INTEG } from "./train-car-rig.ts";
+import { CODE, slip } from "./train-fixtures.ts";
+
+test("test-only means known test sources on both sides of a rename, never a config, link, or unreadable diff", () => {
+	const raw = (p: string, status = "M", modes = "100644 100644") => `:${modes} aaaaaaa bbbbbbb ${status}\0${p}\0`;
+	for (const p of ["src/foo.test.mts", "foo.vitest.spec.ts", "a b/foo.spec.jsx", "foo_test.go", "test_foo.py", "foo_test.py", "FooTests.cs"]) assert.ok(testsOnly(raw(p)), p);
+	for (const text of ["", raw("tests/package.json"), raw("tests/deploy.ts"), raw("foo.test.ts", "M", "120000 120000"), raw("foo.test.ts", "M", "160000 160000"), raw("prod.ts", "D") + raw("foo.test.ts", "A")]) assert.equal(testsOnly(text), false);
+});
+
+test("a returned car keeps its old weight across test-only retakes, not across a mixed delta", async () => {
+	const w = carWorld();
+	try {
+		git(w.work, "init");
+		mkdirSync(join(w.work, ".straw-boss"));
+		writeFileSync(join(w.work, ".straw-boss/apps.json"), JSON.stringify({ apps: [{ name: "web", dir: ".", integration: { budget: 6 } }] }));
+		const head = (name: string) => { writeFileSync(join(w.work, name), name); git(w.work, "add", name); git(w.work, "commit", "-m", name); return git(w.work, "rev-parse", "HEAD"); };
+		const receive = async (h: string, tier: string) => {
+			w.tick(1000);
+			w.book.noteForward({ fwd: "e".repeat(16), from: COORD, to: [INTEG], text: slip({ head: h, risk: `${tier} @ ${h} | scope: widget | signals: core`, accept: "none" }) });
+			return w.integ.set({ state: "received", car: { head: h, project: "acme" }, fields: { train: CODE, departs: "next" } });
+		};
+		const sendBack = (h: string) => w.integ.set({ state: "returned", car: { project: "acme", head: h }, fields: { reason: "fix test types" } });
+		const first = head("widget.ts"); await receive(first, "light"); await sendBack(first);
+		// Its former train actually carried it at medium (already bumped), not the slip's light.
+		const at = new Date(w.now()).toISOString();
+		writeYard(w.stateDir, { v: 1, project: "acme", updated: at, writer: { session: INTEG, pid: 111, started: at }, trains: [{ code: CODE, app: "web", status: "opened", session: "train", cars: [{ tickets: ["T-15"], branch: "fix/t-15", head: first, coordinator: COORD, departs: "next", accept: "none", risk: { declared: "light", tier: "medium", signals: ["core"], bumped: "2026-11-06-a" } }] }] });
+		const second = head("widget.spec.ts"), kept = await receive(second, "light");
+		assert.deepEqual(kept.retained, { head: first, tier: "medium" });
+		const value = `light @ ${second} | scope: widget | signals: core`, row = { declared: "light", tier: "medium", signals: ["core"], retained: first } as const;
+		assert.equal(rowRefusal(row), undefined);
+		assert.equal(receiptRisk(value, second, row, true, kept.retained), undefined);
+		assert.match(String(receiptRisk(value, second, row, true)), /verified at receipt/);
+		assert.match(String(receiptRisk(value, second, { ...row, retained: undefined, bumped: CODE }, true, kept.retained)), /keep tier medium/);
+		assert.match(String(rowRefusal({ ...row, bumped: CODE })), /instead of/);
+		await sendBack(second);
+		const third = head("widget.test.ts"); assert.deepEqual((await receive(third, "light")).retained, { head: second, tier: "medium" });
+		await sendBack(third);
+		head("new.test.ts"); const mixed = head("new.ts"); assert.equal((await receive(mixed, "medium")).retained, undefined);
+	} finally { w.done(); }
+});

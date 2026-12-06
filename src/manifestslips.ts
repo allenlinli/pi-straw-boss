@@ -47,9 +47,9 @@ export function manifestWithSlips(message: string, rows: readonly Row[], entries
 	for (const car of cars) {
 		const block = slips.get(car.head) ?? forwardedSlip(forwards, car.head);
 		if (!block) return { refusal: `sb: car ${car.tickets?.[0] ?? "?"} (${short(car.head)}) of the train todo has no forward by the tower on this branch: sb appends each car's slip from the tower's forward, so its coordinator sends the slip to the tower again (call_tower why=shared), the tower forwards it, and then call again` };
-		const parsed = parseSlip(block), bad = receiptRisk(parsed.fields.risk, car.head, car.risk, budgeted);
+		const parsed = parseSlip(block), life = currentLife(views, parsed.fields.car ?? String(sbOf(todo)!.app), car.head), bad = receiptRisk(parsed.fields.risk, car.head, car.risk, budgeted, life?.file.retained);
 		if (bad) return { refusal: `sb: car ${car.tickets[0]}: ${bad}` };
-		const life = currentLife(views, parsed.fields.car ?? String(sbOf(todo)!.app), car.head), ended = life ? endOf(life.file) : undefined;
+		const ended = life ? endOf(life.file) : undefined;
 		if (ended) return { refusal: `sb: car ${car.tickets?.[0] ?? "?"} (${short(car.head)}) of the train todo is ${ended.state} in the sb server's book (set ${ended.at}): an ended car rides no train, so take it off the train todo, then call again` };
 		slips.set(car.head, block);
 	}

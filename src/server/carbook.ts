@@ -1,3 +1,5 @@
+import { retakeWeight } from "./carretake.ts";
+import { projectAppsDir, enclosingAppsDir } from "../train/appsconfig.ts";
 import { iso } from "./phrase.ts";
 import { CarRegistration } from "./carregistration.ts";
 import { CarLanding } from "./carlanding.ts";
@@ -46,7 +48,7 @@ export interface ForwardRecord { fwd: string; from: string; to: string[]; slips:
 export interface CarRef { project?: string; app?: string; head: string; tickets?: string[]; branch?: string; coordinator?: string }
 export interface SetRequest { secret: unknown; state: CarState; car: CarRef; fields?: Record<string, unknown> }
 /** `notice` is the line the coordinator is sent for the state: the integrator's wait for a `returned` notice hands it to the tower when this server's book is gone before it was delivered (#13). */
-export interface SetResult { state: CarState; at: string; file: string; coordinator: string; notice?: string; /** Set on a `received` the server could not check against the base (the remote of the checkout was not read): why. */ unchecked?: string; /** Set on a `received` that joined the car to an open train (carjoin.ts): which, and whether the train was told. */ joined?: string }
+export interface SetResult { retained?: CarFile["retained"]; state: CarState; at: string; file: string; coordinator: string; notice?: string; /** Set on a `received` the server could not check against the base (the remote of the checkout was not read): why. */ unchecked?: string; /** Set on a `received` that joined the car to an open train (carjoin.ts): which, and whether the train was told. */ joined?: string }
 interface Held { file: CarFile; notice?: NoticeRecord; /** The slip block it was received from: what a restart checks again before it takes the car back (carrehydrate.ts). */ slip?: string }
 /** The check at `received` run before the queue (`precheck`): for which car, and why it was not checked when it could not be. */
 interface Checked { head: string; app: string; unchecked?: string }
@@ -363,7 +365,7 @@ export class CarBook {
 		if (setter.role === "train" && car.project !== undefined && car.project !== project) throw refusal(`sb: this train works for project ${project}, not ${String(car.project)}`);
 		if (setter.role === "train" && state === "received") throw refusal("sb: only the integrator sets received");
 
-		let file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined, joins: Joined | undefined;
+		let retained: CarFile["retained"], file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined, joins: Joined | undefined;
 		if (setter.role === "main") {
 			// The integrator's: the slip arrived as a tower's forward to this session; the car is what that slip says, and the session that sent it to the tower is the coordinator. Nothing of the car comes from the caller.
 			const sent = this.forwardOf(head, setter.session);
@@ -402,10 +404,11 @@ export class CarBook {
 				fields.reason = word;
 			}
 			if (state === "received" && !file) {
-				const block = sent.blocks?.[head];
-				if (!block || !look.cwd) throw refusal("sb: cannot check receipt evidence without the forwarded slip and the integrator's folder");
-				const errors = this.d.acceptance(block, look.cwd, await this.d.checkoutOf?.(look));
+				if (!look.cwd) throw refusal("sb: cannot check receipt evidence without the integrator's folder");
+				const checkout = projectAppsDir(look.cwd) ?? enclosingAppsDir(look.cwd) ?? await this.d.checkoutOf?.(look) ?? look.cwd;
+				const errors = this.d.acceptance(slip, look.cwd, checkout);
 				if (errors.length) throw refusal(errors.join("; "));
+				retained = await retakeWeight(this.d, this.cars.get(project)?.values() ?? [], project, setter.session, slip, look.cwd, checkout);
 			}
 			if (state === "received" && !file) unchecked = checked && checked.head === head && checked.app === slip.app ? checked.unchecked : (await this.landing.unlanded(project, slip.app, head, label, look)).unchecked;
 			// After the last await: the integrator's receipt for a train it opened that is still forming joins the car to it (carjoin.ts); one past forming refuses.
@@ -437,13 +440,14 @@ export class CarBook {
 		}
 		let next: CarFile;
 		try { next = addState(file, { state, fields, by: setter, at: iso(this.d.now()) }); } catch (error) { throw refusal((error as Error).message); }
+		if (retained) next.retained = retained;
 		if (joins) joinTrain(this.d, joins.record, head);
 		// A new life starts with a notice record of its own, written at once so the journal never shows the new file beside the old life's record.
 		const entry = next.states.at(-1)!, kept = held?.slip ?? slipText, stored: Held = { file: next, ...(held?.notice ? { notice: held.notice } : before ? { notice: { v: 1, states: {} } } : {}), ...(kept ? { slip: kept } : {}) };
 		this.keep(project, name, stored, before, label);
 		let notice: string | undefined;
 		try { notice = stateLine(next, entry); } catch { notice = undefined; }
-		return { state, at: entry.at, file: name, coordinator: next.coordinator, ...(notice ? { notice } : {}), ...(unchecked ? { unchecked } : {}), ...(joins ? { join: joins } : {}) };
+		return { state, ...(retained ? { retained } : {}), at: entry.at, file: name, coordinator: next.coordinator, ...(notice ? { notice } : {}), ...(unchecked ? { unchecked } : {}), ...(joins ? { join: joins } : {}) };
 	}
 
 	/** The cars a start took back that were received and have not ended, of which the book holds no life now: what carrehydrate.ts takes back or returns (todo #256). */

@@ -1313,7 +1313,7 @@ e2e 和 UAT 在送出車廂單之前，在協調者自己的分支上進行，�
 
 `risk:` 寫在 `review:` 後的新一行：`light|medium|heavy @ <sha40> | scope: <change and users> | signals: <s1>; <s2>`。範圍最多 160 字；列一至六項依據，每項最多 80 字。工作者在最終提交申報；專案若有評級指令，先執行再申報。協調者將原文抄入交接與車廂單。審查後只要有新提交，就要在新的提交補申報。
 
-設了 `integration.budget`，輕、中、重車各計 1、2、4 點。前 `minCars` 節（預設 4）不受點數限制；超過才檢查總點數與重車上限 `maxHeavy`（預設 1）。`maxCars` 是節數上限：有預算時預設 32，沒有則預設 4。在 app 設定 `budget: null` 可停用繼承的預算。各 app 可覆寫專案設定；`maxWaitMin: 0` 表示車道一空就發車。
+設了 `integration.budget`，輕、中、重車各計 1、2、4 點。前 `minCars` 節（預設 4）不受點數限制；超過才檢查總點數與重車上限 `maxHeavy`（預設 1）。`maxCars` 是節數上限：有預算時預設 32，沒有則預設 4。在 app 設定 `budget: null` 可停用繼承的預算。各 app 可覆寫專案設定；`maxWaitMin: 0` 表示車道一空就發車。重送的車通常升一級；若收件結果給了 `retained` 的 head 和等級，就照填，不加 `bumped`。sb 比對上次退回或卸下的 head 與新 head。更名要看新舊兩條路徑，每一條有變動的路徑都必須是一般測試原始檔：JavaScript 或 TypeScript 的 `*.test.*`、`*.spec.*`（含 JSX、TSX 與模組副檔名），或 `*_test.go`、`test_*.py`、`*_test.py`、`*Tests.cs`。差異為空或讀不到差異時不適用。
 
 <details>
 <summary>細節</summary>

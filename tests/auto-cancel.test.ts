@@ -83,15 +83,15 @@ test("a notice while a turn runs is a steer; the end of auto mode tells every se
 	auto.switchOff(pi);
 	await until(() => sentTexts(a).length === 2, "the off message");
 	assert.match(sentTexts(a)[1]!.content, new RegExp(offNotice(undefined, "main").replace(/\d\d:\d\d|\?/, ".+").slice(0, 40)));
-	// AR-D3 (docs/specs/2026-11-21-auto-return.md, boss 2026-11-21): a parked wait comes back to its raiser as a wait_returned message, and the raiser asks the boss again itself; this inverts the 2026-11-16 rule.
+	// A1 (boss 2026-12-06, replacing AR-D3 of docs/specs/2026-11-21-auto-return.md): a parked wait stays open for the boss, shown with the others as one list, and its raiser does not ask it again.
 	const said = sentTexts(a)[1]!.content;
-	assert.match(said, /A wait parked for them is not kept for them: it comes back to you as a wait_returned message, and its card is closed\. Ask them again then, with call_tower why: blocked and boss\./);
-	assert.match(said, /A card that was not parked still waits for them: when the boss is with you and the answer cannot wait, call boss_wait_ask \(its id, or none for every card you raised\): sb shows the card and his answer resolves it everywhere\.$/);
-	assert.doesNotMatch(said, /Never re-ask a parked wait|Parked waits go to them in one list/);
-	assert.match(offNotice(undefined, "train"), /Ask again with call_tower then\.$/);
-	assert.match(offNotice(undefined, "subagent"), /Ask again then as your brief allows \(caller_ping your dispatcher\)\.$/);
+	assert.match(said, /A wait parked for them stays open for them, shown with the others as one list: do not ask it again; their answer comes to you as a wait_card message\./);
+	assert.match(said, /When the boss is with you and the answer cannot wait, call boss_wait_ask \(its id, or none for every card you raised\): sb shows the card and his answer resolves it everywhere\.$/);
+	assert.doesNotMatch(said, /wait_returned|its card is closed|Ask them again/);
+	assert.match(offNotice(undefined, "train"), /their answer comes to you as a wait_card message\.$/);
+	assert.match(offNotice(undefined, "subagent"), /their answer comes to you as your dispatcher's word\.$/);
 	for (const kind of ["subagent", "train"] as const) assert.ok(!offNotice(undefined, kind).includes("boss_wait_ask"), kind);
-	assert.match(offNotice(undefined, "run"), /it comes back to you as an event, and its card is closed\. Record it again with tower_memory if it still needs them\./);
+	assert.match(offNotice(undefined, "run"), /do not ask it again; their answer comes to you as an event\./);
 	assert.ok(offNotice(undefined, "run").includes("call boss_wait_ask"), "a tower run has the tool");
 	await settle();
 	assert.equal(sentTexts(a).length, 2);

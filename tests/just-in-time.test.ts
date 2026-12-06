@@ -6,7 +6,7 @@ import { CAR_OFF_MESSAGE, registerCarOff, slipMessage } from "../src/carslip.ts"
 import { withMoment } from "../src/link/waitcall.ts";
 import { ACT_ON_IT, BLOCKED_NOTE, CALL_TOWER_DESCRIPTION, CAR_OFF_NOTE, MAIN_CAP_HINT, NUDGE_TEXT, SLIP_NOTE, withNext } from "../src/moments.ts";
 import { handoff } from "../src/opener.ts";
-import { returnedText } from "../src/server/autotower.ts";
+import { parkedText } from "../src/server/autotower.ts";
 import { STANDING_HINT } from "../src/standinghint.ts";
 import { strip } from "../src/trainswitch.ts";
 import { PROMPT_DIR, World } from "./fakes.ts";
@@ -46,14 +46,14 @@ test("pairing, kind, board, and call_tower: the tool descriptions carry the deta
 	assert.ok(!a.tools.has("board_set") && a.tools.has("boss_snooze"), "the line is the todo list's; the snooze has its own tool (todo pool B2)");
 });
 
-test("waits: call_tower's blocked result names the wait_card answer and boss_wait_ask, the wait_card message says to act, wait_returned says how to ask again", () => {
+test("waits: call_tower's blocked result names the wait_card answer and boss_wait_ask, the wait_card message says to act, wait_parked says not to ask again", () => {
 	gone("`wait_card`", "`wait_returned`", "Re-ask a wait");
 	const r = withMoment({ text: "Sent to the tower of Alpha. It replies through intercom." }, "need a go", "blocked");
 	assert.equal(r.text, `Sent to the tower of Alpha. It replies through intercom. ${BLOCKED_NOTE}`);
 	assert.ok(BLOCKED_NOTE.includes("wait_card message: act on it (it says when to call secret_drop)") && BLOCKED_NOTE.includes("only with boss_wait_ask"));
 	assert.equal(withMoment({ text: "x" }, "landed", "milestone").text, "x", "a milestone gets no note");
 	assert.equal(ACT_ON_IT, "This is the boss's answer to your wait: act on it.");
-	assert.match(returnedText("W1", "go?", "2026-11-26T01:00:00Z", "main"), /ask them again now with call_tower why: blocked and boss/);
+	assert.match(parkedText("W1"), /do not ask it again/);
 });
 
 test("a main a tower opened reads its report and close in the brief that opens it", () => {

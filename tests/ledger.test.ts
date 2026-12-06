@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { WaitWire } from "../src/link/kinds.ts";
 import type { InboxItem } from "../src/link/store.ts";
-import { parkOpen, returnParked } from "../src/server/autotower.ts";
+import { parkOpen, showParked } from "../src/server/autotower.ts";
 import { ledgerFile, ledgerRow, noteLedger } from "../src/server/ledger.ts";
 import { createLinkWaits } from "../src/server/linkwaits.ts";
 import { slotOf, type Slot } from "../src/server/record.ts";
@@ -71,7 +71,7 @@ const card = (over: Record<string, unknown> = {}) => {
 const T = Date.parse("2026-11-26T10:00:00Z");
 const pressDeps = () => ({ slot, now: () => T, log: { line() {}, hide() {} } as never, locale: "en" as const, live: async () => false, send: async () => ({ status: "failed" }), boss() {} });
 
-test("waits: raised, parked, answered by the door it came in (page, phone, terminal, a message the tower took), and returned, with the raiser and the workspace", async () => {
+test("waits: raised, parked, answered by the door it came in (page, phone, terminal, a message the tower took), with the raiser and the workspace; auto mode's end closes none", async () => {
 	const add = (parked = false) => updateMemory(slot, "wA", T, (m) => addCardWait(m, T, "run-1", card(), raiser, parked)).value.id;
 	const [w1, w2, w3, w4] = [add(), add(), add(), add(true)];
 	const d = pressDeps();
@@ -81,14 +81,14 @@ test("waits: raised, parked, answered by the door it came in (page, phone, termi
 	assert.equal(memoryRequest(slot, "wA", T, { op: "answer", id: w4 }).status, 200, "a message to the tower named it");
 	const w5 = add();
 	parkOpen(slot, T, [{ workspace: "wA", label: "Alpha" }]);
-	returnParked(slot, T, [{ workspace: "wA", label: "Alpha" }], () => "raiser");
+	showParked(slot, T, [{ workspace: "wA", label: "Alpha" }]);
 	const agent = updateMemory(slot, "wA", T, (m) => addWait(m, T, "run-1", { text: `the build ${PLANT}`, for: "agent", on: { id: "peer-9", name: "peer" } })).value.id;
 	noteMessage(slot, "wA", T, "peer-9");
 	assert.deepEqual(kinds(), [
 		["wait_raised", "W1"], ["wait_raised", "W2"], ["wait_raised", "W3"], ["wait_raised", "W4"], ["wait_parked", "W4"],
 		["wait_answered", w1, "gui"], ["wait_answered", w2, "phone"], ["wait_answered", w3, "terminal"], ["wait_answered", w4, "tower"],
-		// Auto mode parks the boss waits still open or answered (W1 and W3 were answered, W2 declined, W4 parked already); its end gives back the one that still waits.
-		["wait_raised", w5], ["wait_parked", w1], ["wait_parked", w3], ["wait_parked", w5], ["wait_returned", w5],
+		// Auto mode parks the boss waits still open or answered (W1 and W3 were answered, W2 declined, W4 parked already); its end shows the one that still waits to the boss again, open, which is no ledger event (A1).
+		["wait_raised", w5], ["wait_parked", w1], ["wait_parked", w3], ["wait_parked", w5],
 		["wait_raised", agent], ["wait_answered", agent, "tower"],
 	]);
 	const all = rows();
@@ -107,7 +107,7 @@ test("waits: a secret card's first step is no answer, its done is; a second pres
 	assert.equal(rows().at(-1)!.session, null);
 });
 
-test("waits: one that ends without an answer is wait_closed, resolved (the boss's, a run's) or dropped; one answered first, declined, or returned is not; a box controller's press is by box", async () => {
+test("waits: one that ends without an answer is wait_closed, resolved (the boss's, a run's) or dropped; one answered first, declined, or shown again at auto mode's end is not; a box controller's press is by box", async () => {
 	const boss = (text: string) => updateMemory(slot, "wA", T, (m) => addWait(m, T, "run-1", { text: `${text} ${PLANT}`, for: "boss" })).value.id;
 	const [bossResolved, runResolved, dropped, answeredFirst, boxed] = [boss("a"), boss("b"), boss("c"), boss("d"), add()];
 	function add() { return updateMemory(slot, "wA", T, (m) => addCardWait(m, T, "run-1", card(), raiser)).value.id; }
@@ -118,12 +118,12 @@ test("waits: one that ends without an answer is wait_closed, resolved (the boss'
 	assert.equal(memoryRequest(slot, "wA", T, { op: "answer", id: answeredFirst }).status, 200);
 	assert.equal(memoryRequest(slot, "wA", T, { op: "resolve", id: answeredFirst, rev: rev() }).status, 200);
 	assert.equal((await pressRequest(pressDeps(), "wA", { op: "press", id: boxed, act: "decline" }, "box")).status, 200);
-	const back = add();
+	add(); // parked, then shown to the boss again at auto mode's end: still open, so no wait_closed
 	parkOpen(slot, T, [{ workspace: "wA", label: "Alpha" }]);
-	returnParked(slot, T, [{ workspace: "wA", label: "Alpha" }], () => "tower");
+	showParked(slot, T, [{ workspace: "wA", label: "Alpha" }]);
 	assert.deepEqual(kinds().filter(([k]) => k !== "wait_raised" && k !== "wait_parked"), [
 		["wait_closed", bossResolved, "resolved"], ["wait_closed", runResolved, "resolved"], ["wait_closed", dropped, "dropped"],
-		["wait_answered", answeredFirst, "tower"], ["wait_answered", boxed, "box"], ["wait_returned", back],
+		["wait_answered", answeredFirst, "tower"], ["wait_answered", boxed, "box"],
 	]);
 });
 

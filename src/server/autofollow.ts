@@ -17,10 +17,10 @@ export interface FollowDeps {
 	primary: Slot;
 	log(event: string, facts: Record<string, string | number | boolean | undefined>): void;
 	/**
-	 * This slot's towers: the waits parked at the switch on are told by the tower service itself; at the end of the period every parked card goes back to whoever raised it and is closed (docs/specs/2026-11-21-auto-return.md,
-	 * AR-D3, AR-D4), and the head is told once. The return list is the primary's: this slot's cards are not on it.
+	 * This slot's towers: the waits parked at the switch on are told by the tower service itself; at the end of the period every parked card that still waits is open for the boss again (boss 2026-12-06, A1), and the head is told
+	 * once. The return list is the primary's: this slot's cards are not on it.
 	 */
-	returnParked?(): { settled: Promise<unknown> } | undefined;
+	showParked?(): unknown;
 	tellHead?(text: string): void;
 	/** A seam for tests: one request to the primary server. */
 	call?(request: Request): Promise<Reply>;
@@ -60,7 +60,7 @@ export function createAutoFollower(d: FollowDeps): AutoFollower {
 		if (next.on === from.on) return;
 		try {
 			if (!next.on) {
-				void d.returnParked?.()?.settled.catch((error: Error) => d.log("auto-return", { text: error.message }));
+				d.showParked?.();
 				const report = readReportFile(d.dir);
 				if (report) d.tellHead?.(endEvent(report));
 			}

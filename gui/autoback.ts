@@ -5,8 +5,8 @@ import { h, nodes } from "./dom.ts";
 import { type Answer, post } from "./post.ts";
 import { m } from "./sentences.ts";
 
-// The return panel (docs/specs/2026-11-09-auto-mode.md, section 8, point 3): when the boss is back, one panel with what auto mode left. The parked waits come first: since 2026-11-21 (docs/specs/2026-11-21-auto-return.md, AR-D3) as
-// lines that say where each went back to, to be asked again there; a list written before draws them as the same cards the tower's rows draw (pressable). Then the rest folded:
+// The return panel (docs/specs/2026-11-09-auto-mode.md, section 8, point 3): when the boss is back, one panel with what auto mode left. The parked waits come first, as the same cards the tower's rows draw (pressable): the boss's
+// one batch of decisions (boss 2026-12-06, A1), each press resolving its card everywhere; a list written under AR-D3 (2026-11-21 to 2026-12-06) has lines that say where each went back to instead. Then the rest folded:
 // what was cancelled or refused, what a tower answered on its own, what still waits, the boss's other computers' asks. Closing it leaves the cards as open waits. The list is the server's (`auto/report`); the panel opens once per report on
 // each device, on the next page load or when this page's own switch ends auto mode.
 
@@ -68,7 +68,7 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 		cards = new Map();
 		find = new Map();
 		let settled = 0;
-		// Since AR-D3 a parked card is closed and goes back to whoever raised it: the list says where, and nothing is left here to press.
+		// A list written under AR-D3 (2026-11-21 to 2026-12-06) closed its parked cards and sent them back: it says where, and nothing is left here to press.
 		const returned = report.parked.filter((row) => row.returned);
 		const wentTo = (row: BackRow) => (row.returned === "tower" ? m.back_to_tower({}, o) : row.returned === "gone" ? m.back_gone({ name: row.from ?? "?" }, o) : m.back_to_raiser({ name: row.from ?? "?" }, o));
 		const drawn = report.parked.filter((row) => !row.returned).flatMap((row) => {

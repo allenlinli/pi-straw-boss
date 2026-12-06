@@ -7,7 +7,7 @@ import type { WaitWire } from "../src/link/kinds.ts";
 import type { InboxItem } from "../src/link/store.ts";
 import { CLOSED_PER_DEVICE, createLinkWaits, OPEN_PER_DEVICE, readWaits, TEXT_SHOWN, type WaitsDeps } from "../src/server/linkwaits.ts";
 import { slotOf, type Slot } from "../src/server/record.ts";
-import { returnParked } from "../src/server/autotower.ts";
+import { showParked } from "../src/server/autotower.ts";
 import { loadMemory, memorySummary, readMemory, resolveWait, updateMemory } from "../src/server/towermemory.ts";
 import { towerDir } from "../src/server/towerstore.ts";
 import { pressRequest } from "../src/server/waitpress.ts";
@@ -228,22 +228,20 @@ test("waits older than 7 days expire on both ends; a C2 reply with no live main 
 	assert.equal(await none.router.orphan({ ...item({}), wait: undefined } as InboxItem, "x", undefined), false, "no workspace: it stays in the inbox");
 });
 
-test("the router never lets a card's close end a wait: a link card auto mode's end gives back (no session raiser: gone) is raised again at the next sweep, and the wait stays open", async () => {
+test("a link card auto mode parked is shown to the boss again at its end: the same card stays open, and the sweep raises no second one", async () => {
 	let auto = true;
 	const w = world({ auto: () => auto });
 	await w.router.take(item({}), "w15X");
 	const [parked] = cards();
 	assert.equal(parked!.parked, true, "parked under auto mode, like every card");
 	auto = false;
-	const back = returnParked(slot, w.t, [{ workspace: "w15X", label: "MP Center" }], () => "gone");
-	assert.deepEqual(back.map((b) => [b.entry.id, b.to]), [[parked!.id, "gone"]]);
-	assert.equal(cards().find((c) => c.id === parked!.id)!.state, "resolved");
+	assert.deepEqual(showParked(slot, w.t, [{ workspace: "w15X", label: "MP Center" }]).map((r) => r.id), [parked!.id]);
+	const shown = cards().find((c) => c.id === parked!.id)!;
+	assert.deepEqual([shown.state, shown.parked, shown.listed], ["open", undefined, true]);
 	w.t += 60_000;
 	await w.router.tick();
-	const open = cards().filter((c) => c.state === "open");
-	assert.equal(open.length, 1, "a card again");
-	assert.notEqual(open[0]!.id, parked!.id);
-	assert.deepEqual(ledger().map((e) => [e.state, e.card]), [["open", open[0]!.id]], "the wait is still open and names the new card");
+	assert.deepEqual(cards().filter((c) => c.state === "open").map((c) => c.id), [parked!.id], "no second card");
+	assert.deepEqual(ledger().map((e) => [e.state, e.card]), [["open", parked!.id]], "the wait is still open and names its card");
 	assert.equal(w.sends.some((x) => /declined|done/.test(x.req.text)), false, "the device is told nothing closed it");
 });
 

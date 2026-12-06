@@ -12,7 +12,6 @@ import type { HeadEnsured } from "./head.ts";
 import type { Requester } from "../autostate.ts";
 import type { AutoMode } from "./automode.ts";
 import type { ParkedRow } from "./autotower.ts";
-import type { Returns } from "./autoreturn.ts";
 import type { Allows } from "./allows.ts";
 import type { Asks } from "./asks.ts";
 import type { PromptReply, StandingTimers } from "./standing.ts";
@@ -92,8 +91,9 @@ export interface TowersOptions {
 }
 export interface Ensured { id: string; workspace: string; label: string; tab?: string; pane?: string; opened: boolean; resident?: true; live: boolean }
 export interface TowerRow { workspace: string; label: string; id: string; state: "waiting" | "registering" | "live"; queue: number; service?: ServiceStatus }
-/** `returnParked` and `returning`, the end of auto mode for the towers, are autoreturn.ts's (`Returns`). */
-export interface Towers extends Returns {
+export interface Towers {
+	/** The end of auto mode for the towers and the head (autotower.ts `showParked`, A1): every parked card loses the flag and a card that still waits is open for the boss again, listed; the rows of those, for the return list. */
+	showParked(): ParkedRow[];
 	/** Starts the service when the flag is on: converts resident-tower records, adopts every `service.json`, registers the identities, and watches Herdr. Idempotent. */
 	activate(): Promise<void>;
 	/** Whether the runs of the last server are loaded and the identities adopted (true when the tower runs are off: there is nothing to load). */

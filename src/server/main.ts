@@ -65,7 +65,7 @@ import { towerPanel } from "./towerpanel.ts";
 import { runsStopMs } from "./runcore.ts";
 import { bossDoor, entryReply, withLines } from "./entrycmds.ts";
 import { DRAIN_MS } from "./runkids.ts";
-import { askRefused, doorOf, NOTICE_WAIT_MS } from "./waitpress.ts";
+import { askRefused, doorOf } from "./waitpress.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { packageRoot, VERSION } from "./version.ts";
 
@@ -199,9 +199,9 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	let link: LinkService | undefined, linkFirst: Promise<void> | undefined;
 	let procs: ReturnType<typeof startProcs> | undefined; // the owner registry (procsops.ts), assigned before the first request is taken
 	// Auto mode (docs/specs/2026-11-09-auto-mode.md): the primary server alone writes `auto.json` at the state root, so every Herdr slot of this computer reads one file; the head's notices go through the tower service once it exists.
-	const auto = slot.primary ? createAutoMode({ dir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), returnParked: () => towers?.returnParked(), watch: reportWatch(slot, now, () => towers), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } }) : undefined;
+	const auto = slot.primary ? createAutoMode({ dir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), watch: reportWatch(slot, now, () => towers), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } }) : undefined;
 	// A secondary slot follows the primary's files and forwards its asks (autofollow.ts, AMC-F002).
-	const follower = slot.primary ? undefined : createAutoFollower({ dir: slot.stateDir, primary: { ...slot, primary: true, dir: slot.stateDir }, log: (event, facts) => log.line(event, facts), returnParked: () => towers?.returnParked(), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } });
+	const follower = slot.primary ? undefined : createAutoFollower({ dir: slot.stateDir, primary: { ...slot, primary: true, dir: slot.stateDir }, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } });
 	// An unattended device has no boss at it (autoops.ts): the link holder says which this computer is.
 	const unattended = () => Boolean(link?.holder) && !link!.attended();
 	let dog: WatchRoutes | undefined, threads: ReturnType<typeof startThreads> | undefined, cars: Cars | undefined, waitsHub: WaitsHub | undefined, bossAsks: AskOps | undefined; // the watch routes (watchesops.ts), assigned with the GUI host; the book of cars and the notice sender (carops.ts), and the wait router (linkwaitsops.ts), assigned before the first request is taken
@@ -364,8 +364,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		await Promise.race([link?.stop().catch((error: Error) => log.line("error", { code: "link", text: phrase(error.message, 300) })), sleep(LINK_STOP_MS)]);
 		// The GUI listeners and the remote entry go before the intercom ids are released.
 		await Promise.race([guiHost?.leave(phase === "stopping").catch(() => {}), sleep(GUI_LEAVE_MS)]);
-		// The tower identities leave the broker with the server's own session; their tokens and files stay for the server that comes next. The parked cards auto mode's end sent back go out first, each within its wait (AR-F004).
-		await Promise.race([towers?.returning(), sleep(NOTICE_WAIT_MS)]);
+		// The tower identities leave the broker with the server's own session; their tokens and files stay for the server that comes next.
 		// Headless runs drain (F-5): up to 60 s each to settle, then they end and the next word resumes. The bound's timer is cleared when the drain ends first, so it holds no process open for 70 s.
 		if (phase === "restarting") {
 			let bound: ReturnType<typeof setTimeout> | undefined;

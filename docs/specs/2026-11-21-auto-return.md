@@ -1,5 +1,7 @@
 # Auto mode: the head switches it directly, and parked waits go back to whoever raised them (2026-11-21)
 
+> **Superseded in part (boss 2026-12-06, A1).** AR-D3 and AR-D4 are replaced: when auto mode ends, every parked card that still waits stays open and is shown to the boss again, as one list (the GUI's return panel draws the cards to press, `/boss auto off` prints them, `/boss wait` and the head's `boss_wait_ask` with no id walk them), with `listed` so no card alerts on its own. Nothing is closed, no `wait_returned` is sent, and no tower is told to ask again; the boss's answer reaches the raiser as any card's does. The field night of 12/05: six questions went park, close, re-ask, and a box waited 9.5 hours. The `wait_parked` message and every session's end notice say not to ask again. `server/autoreturn.ts` is gone; `autotower.ts` `showParked` does the change. AR-D1 and AR-D2 stand.
+
 Status: implemented on `feat/auto-return` (base `main` a71441fe, 0.80.17). It amends [2026-11-09-auto-mode.md](2026-11-09-auto-mode.md) (§2, §6, §8), [2026-11-16-wait-cards-flow.md](2026-11-16-wait-cards-flow.md) (the end notice), and [2026-11-07-wait-cards.md](2026-11-07-wait-cards.md) (its auto mode amendment). The standing pane's stand-in is in [docs/how-it-works.md](../how-it-works.md#the-standing-pane).
 
 ## Boss words (binding, 2026-11-21)

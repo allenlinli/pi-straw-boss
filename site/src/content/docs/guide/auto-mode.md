@@ -1,6 +1,6 @@
 ---
 title: Auto mode
-description: "For when you are away: no agent waits on you, and what needed you goes back to the agent that asked, to ask you again."
+description: "For when you are away: no agent waits on you, and what needed you waits for you as one list when you are back."
 ---
 
 Auto mode is for when you are away, asleep or out.
@@ -26,7 +26,7 @@ stateDiagram-v2
 
 - **Waits are refused.** In every session, a new `ask_user_question`, `question`, `robot_hand`, `secret_drop`, `link_request`, or browser login is refused with a note that says you are away, and a confirm opened inside a tool call is answered as Escape. Your own `/boss` commands still confirm.
 - **Open waits are cancelled.** The ones open when it turns on are cancelled, and the agent is told why.
-- **Towers park what needs you.** A wait card a tower records for you is parked: it raises no notification, sound, or Zen cue. The session that raised it is told once that it comes back when you do.
+- **Towers park what needs you.** A wait card a tower records for you is parked: it raises no notification, sound, or Zen cue. The session that raised it is told once not to ask it again: you see the card when you are back, and your answer reaches it.
 - **Agents keep working.** `call_tower`, monitors, loops, and subagents are not refused.
 
 ## The head tower keeps watch
@@ -44,10 +44,10 @@ While auto mode is on, the sb server reads every workspace every 15 minutes and 
 
 ## When you are back
 
-When auto mode ends, the towers do not relay the parked waits to you. Each parked card is closed and goes back to whoever raised it: a main gets it back as a message and asks you again itself, with its own question; a tower's own card goes back to that tower, which records it again if it still needs you. A card whose raiser has gone is closed with nothing left for you. One list says what happened:
+When auto mode ends, every parked card is shown to you again, open, as one list: nothing is closed, and nobody asks you the same question twice. The cards do not alert you one by one; the list is their notice. Answer them together, wherever you are, and each answer resolves its card everywhere and reaches whoever raised it. One list says what happened:
 
-- **On the page**, a return panel opens on the next load: where each parked card went first, then what was cancelled or refused, what a tower decided on its own, and what still waits.
-- **In pi**, `/boss auto off` prints the same list. A card that was not parked still waits for you as usual: `/boss wait`, or `/boss memory done|choose|decline W<n>`.
+- **On the page**, a return panel opens on the next load: the parked cards first, each one you can press, then what was cancelled or refused, what a tower decided on its own, and what still waits.
+- **In pi**, `/boss auto off` prints the same list, and `/boss wait` walks the cards one after another (or `/boss memory done|choose|decline W<n>`). At the head tower's pane, the head tower shows them to you the same way.
 - **The watch's part.** The list ends with how many readings the server took, how many were calm, how often the head tower was woken, the messages it sent on its own, and the workspaces that showed no output for 2 hours or more. Then every finding of the night is in one place: still open at the last reading (told, and still there: a held tower, a stuck train, an unanswered forward), carried only by notices parked after crashes, in a last notice a head tower run still holds, or told to nobody (no head tower run took it; one gone by the last reading is marked so). A finding that was told and is gone is left out. `/boss auto off` prints it; the page's return panel does not show it yet.
 
 The rules are in [Auto mode](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#auto-mode).

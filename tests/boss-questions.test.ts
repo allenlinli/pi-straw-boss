@@ -6,7 +6,7 @@ import { AUTO_FILE, seal } from "../src/autostate.ts";
 import { offNotice, refusedText } from "../src/autotext.ts";
 import { checkAnswer } from "../src/dialogs.ts";
 import { type Bus, bossQuestion, type Dialog } from "../src/owners.ts";
-import { returnedText } from "../src/server/autotower.ts";
+import { parkedText } from "../src/server/autotower.ts";
 import { createAutoMode } from "../src/server/automode.ts";
 import { createBossAsk, OWN_ANSWER } from "../src/bossask.ts";
 import { BLOCKED_NOTE, CALL_TOWER_DESCRIPTION } from "../src/moments.ts";
@@ -42,8 +42,8 @@ const ask = (a: Agent, boss: Record<string, unknown>, extra: Record<string, unkn
 
 test("the standing prompts carry none of 0.90.0's sentences: main.md's blocked covers a decision again, tower-run.md routes it as in 0.89.0; call_tower names boss in one clause", () => {
 	const main = read("main.md");
-	// 0.92.0 (docs/specs/2026-11-26-just-in-time-prompts.md): the re-ask rules come at their moment: call_tower's blocked result names boss_wait_ask, wait_returned names call_tower boss.
-	assert.ok(!main.includes("Re-ask a wait") && BLOCKED_NOTE.includes("only with boss_wait_ask") && returnedText("W1", "x", "2026-11-25T00:00:00Z", "main").includes("call_tower why: blocked and boss"), "one re-ask way (F003)");
+	// 0.92.0 (docs/specs/2026-11-26-just-in-time-prompts.md): the re-ask rules come at their moment: call_tower's blocked result names boss_wait_ask; a parked wait is never asked again (A1, boss 2026-12-06).
+	assert.ok(!main.includes("Re-ask a wait") && BLOCKED_NOTE.includes("only with boss_wait_ask") && parkedText("W1").includes("do not ask it again"), "one re-ask way (F003)");
 	for (const gone of ["ask him yourself with `ask_user_question`", "other than the boss", "parks it and it returns as `wait_returned` when he is back", "call `boss_wrap`", "daily memory entry"]) assert.ok(!main.includes(gone), `main.md: ${gone}`);
 	assert.ok(main.includes("blocked (external wait, unauthorized decision, unknown owner)"));
 	// 0.134.0 (todo pool B): the board line is the todo list's, so there is no separate board to clear.
@@ -91,12 +91,12 @@ test("Esc: the boss did not answer, and nothing is sent", async () => {
 	assert.equal(toTower().length, 0);
 });
 
-test("auto mode on: no dialog; the question goes to the tower as blocked, and the result says it comes back as wait_returned", async () => {
+test("auto mode on: no dialog; the question goes to the tower as blocked, and the result says the boss is shown it when he is back (A1)", async () => {
 	const r = await rig();
 	auto(true, 1);
 	const done = await ask(r.a, { question: "Deploy MP-1 to prod?", options: ["Deploy", "Wait"] });
 	assert.equal(r.a.dialogs.length, 0, "nothing drawn");
-	assert.match(textOf(done), /^Sent to the tower of .*Auto mode is on \(the boss is away\): the tower parks it, and it comes back to you as a wait_returned message when he is back\. Ask him again then, with call_tower boss\.$/);
+	assert.match(textOf(done), /^Sent to the tower of .*Auto mode is on \(the boss is away\): the tower parks it, and he is shown it when he is back; his answer comes to you as a wait_card message\. Do not ask him again\.$/);
 	const sent = toTower();
 	assert.equal(sent.length, 1);
 	assert.match(sent[0]!.message, /why=blocked/);
@@ -233,7 +233,7 @@ test("F002: auto mode starting between the pick of a typed answer and its input:
 	assert.ok(!result.content.some((c) => /is refused|was cancelled by sb/.test(c.text)), "no refusal or cancel line");
 });
 
-test("F003: one way to ask again: a wait that comes back says call_tower with boss", () => {
-	assert.match(returnedText("W2", "Pick a host.", "2026-11-21T07:40:00Z", "main"), /ask them again now with call_tower why: blocked and boss\.$/);
-	assert.match(offNotice("2026-11-25T01:00:00Z", "main"), /Ask them again then, with call_tower why: blocked and boss\./);
+test("A1: a parked wait is not asked again: it is shown to the boss when he is back, and his answer comes as a wait_card message", () => {
+	assert.match(parkedText("W2"), /do not ask it again: when they are back it is shown to them with the other parked cards, and their answer comes to you as a wait_card message\.$/);
+	assert.match(offNotice("2026-11-25T01:00:00Z", "main"), /do not ask it again; their answer comes to you as a wait_card message\./);
 });

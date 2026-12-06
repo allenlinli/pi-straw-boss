@@ -149,7 +149,7 @@ export function updateMemory<T>(slot: Slot, workspace: string, now: number, chan
 const marks = (m: Memory) => new Map(m.entries.filter((e) => e.kind === "wait").map((e) => [e.id, { state: e.state, press: e.press?.at, parked: e.parked === true, returned: e.returned, session: sessionOf(e) }]));
 /**
  * The ledger's wait events of one write: `wait_raised` for a new wait, `wait_parked` when auto mode parked it, `wait_answered` for a press (a secret card's first step is none) or an open wait that became answered,
- * `wait_returned` when auto mode's end gave it back, and `wait_closed` for one that ended with no answer: resolved while open (`resolved`), or gone from the file while open or answered (`dropped`: a drop, a delete, a
+ * `wait_returned` when auto mode's end gave it back (a card written under AR-D3, 2026-11-21 to 2026-12-06; since A1 none is), and `wait_closed` for one that ended with no answer: resolved while open (`resolved`), or gone from the file while open or answered (`dropped`: a drop, a delete, a
  * restatement). The session is a card's raiser (a teammate device's card names none), or the session an agent wait is on.
  */
 function noteWaits(slot: Slot, workspace: string, now: number, was: ReturnType<typeof marks>, m: Memory, by: AnsweredBy): void {

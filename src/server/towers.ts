@@ -4,8 +4,7 @@ import { nameOf } from "../reach.ts";
 import { trustDir } from "../trust/files.ts";
 import { towerId } from "./record.ts";
 import { createHead } from "./head.ts";
-import { parkedRows, parkedText, parkOpen, type Target } from "./autotower.ts";
-import { returner } from "./autoreturn.ts";
+import { parkedRows, parkedText, parkOpen, showParked, type Target } from "./autotower.ts";
 import { createStanding } from "./standing.ts";
 import { createKids } from "./runkids.ts";
 import { resolvePi } from "./runchild.ts";
@@ -189,7 +188,7 @@ export function createTowers(o: TowersOptions): Towers {
 			return l && !l.stopped ? digestOf(waitRows(slot, isHeadL(l) ? HEAD_KEY : workspace, now(), isHeadL(l)).rows, core.o.auto?.view().on === true) : undefined;
 		},
 		parked: () => parkedRows(slot, now(), targets()),
-		...returner(() => ({ slot, now, log, error, targets: targets(), reach: (workspace) => services.get(workspace)?.reach, notice: (workspace, text, key) => runs.notice(workspace, text, key), head: (id) => ((h) => (h?.record.id === id ? h.record.workspace : undefined))(headLive()) })),
+		showParked: () => showParked(slot, now(), targets()),
 		runTool: runToolFor,
 		runApprove: runApproveFor,
 		servedTowers: () => !readTowerRuns(slot.stateDir).headless ? [] : [...services.values()].flatMap((l) => (l.stopped || isHeadL(l) || l.record.pane || !l.record.cwd ? [] : [{ id: l.record.id, workspace: l.record.workspace, cwd: l.record.cwd }])),

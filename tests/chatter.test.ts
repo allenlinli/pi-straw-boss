@@ -85,6 +85,18 @@ test("a chatter in a tab that has a main is not promoted by its todo: the todo s
 	assert.equal(b.tokens.sb_role, "member");
 });
 
+test("review F001: after a refusal a chatter's later todos ask Herdr nothing", async () => {
+	const a = world.agent({ id: "a", pane: "wA:p1", tab: "wA:t1" }), b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1" });
+	await Promise.all([a.start(), b.start()]);
+	await a.promote();
+	await todo(b, { action: "create", subject: "first" });
+	await world.quiet();
+	const before = world.herdr.calls.length;
+	for (const n of [1, 2, 3]) await todo(b, { action: "create", subject: `more ${n}` }, false, { settle: false });
+	assert.deepEqual(world.herdr.calls.slice(before), [], "no promotion is tried again");
+	assert.equal(b.tokens.sb_role, "member");
+});
+
 test("a child never promotes by its todos, nor does a tower", async () => {
 	const child = world.agent({ id: "kid", pane: "wA:p5", tab: "wA:t1", env: { PI_SUBAGENT_ID: "run-1" } });
 	await child.start();

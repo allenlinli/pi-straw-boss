@@ -11,8 +11,7 @@ import { createProcs, type Look, type Procs } from "../jobs/proc.ts";
 import { readRun, readRuns, type RunRecord, runWork, writeRun } from "../jobs/ledger.ts";
 import type { JobWire } from "../link/jobwire.ts";
 import { mapProject } from "../pool/away.ts";
-import { postTask } from "../pool/post.ts";
-import { claimItem, finishItem, poolKey } from "../pool/store.ts";
+import { claimItem, finishItem, newUid, poolKey, postItem } from "../pool/store.ts";
 import { admitPoints } from "../workercap.ts";
 import type { KindHandler } from "./jobsink.ts";
 import { type Git, runGit } from "./workeropen.ts";
@@ -20,7 +19,8 @@ import { serverCli } from "./version.ts";
 
 // A box's runner of link jobs (docs/specs/2026-12-06-straw-link-later.md §1, A4): a job the holder took (holdjob.ts) waits here, queued by tier and then time, until the device's admission has room for its
 // points (the worker cap's `admitPoints`, decision D3); then the box fetches its ref into a detached worktree, starts `cli.mjs job exec --id <id>` detached in a group of its own (no shell, no pi variables),
-// and registers it as a pool script claim with that pid, so the device row, the supply tray, `under` and the hold count it with no capacity code of their own. Each look (the minute's tick, and right after
+// and registers it as a pool script claim with that pid, so the device row, the supply tray, `under` and the hold count it with no capacity code of their own. Its points are counted once: the
+// admission's reservation is held under the claim's own key (`pool:<uid>`, the uid minted before the admission), which the worker cap's rule retires as soon as a device row counts the claim. Each look (the minute's tick, and right after
 // a job is taken or ends) checks the running ones through jobs/proc.ts, by pid and start time: an `exit.json` ends it, a process gone without one is an error, one found by its owner marker is adopted, and a
 // stop (the time limit, a cancel, a revocation) reaps its group, SIGTERM then SIGKILL 10 s later. Every git, `ps` and file read here is async or a small sync write; nothing waits on a job.
 
@@ -39,6 +39,8 @@ export interface RunnerDeps {
 }
 /** The owner marker a job's process carries: how a record that lost its pid finds it. */
 export const jobOwner = (rec: Pick<RunRecord, "id">) => `job-${rec.id.slice(0, 8)}`;
+/** Who holds a job's pool claim: a script, so the pool counts it as a unit with no main. */
+const scriptBy = (rec: Pick<RunRecord, "id">) => `script:${jobOwner(rec)}`;
 /** The environment a job runs in: the server's, without the pi session, intercom and Herdr variables, with the requester's tier. */
 export function jobEnv(env: NodeJS.ProcessEnv, rec: RunRecord): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = {};
@@ -107,7 +109,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		if (rec.stopped) halt(rec, look.ref); // a stop this server began, or one the last server began before it stopped
 	}
 	/** Starts an admitted job: the fetch, the worktree, the detached `job exec`, and the pool claim that counts its points. */
-	async function begin(rec: RunRecord, reservation: string | undefined): Promise<void> {
+	async function begin(rec: RunRecord, reservation: string | undefined, uid: string): Promise<void> {
 		const def = readJobs(d.stateDir).get(rec.request.name), drop = () => { if (reservation) try { device().store.drop(reservation); } catch { /* it expires */ } };
 		if (!def) return (drop(), refuse(rec, `job ${rec.request.name} is no longer declared on this box`));
 		const mapped = mapProject(d.project(rec.team), def.repo);
@@ -134,9 +136,10 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		if (pid === undefined) { drop(); return finish(save(running, { starting: undefined }), undefined); }
 		const next = readRun(d.stateDir, rec.id) ?? running;
 		try {
-			const by = `script:job-${rec.id.slice(0, 8)}`, item = postTask(d.stateDir, { subject: `job ${rec.request.name} for ${rec.fromLabel}`, points: def.points }, { project: checkout, by, name: `job-${rec.id.slice(0, 8)}`, now: now() });
+			const by = scriptBy(rec), item = postItem(d.stateDir, { project: checkout, task: { subject: `job ${rec.request.name} for ${rec.fromLabel}`, points: def.points, uid }, by, name: jobOwner(rec), now: now() });
 			const got = claimItem(d.stateDir, poolKey(checkout).key, item.id, { by, now: now(), pid, lease: now() + def.timeoutMin * 60_000 + 10 * 60_000 });
 			if (!("refusal" in got)) save(next, { claim: { key: poolKey(checkout).key, item: item.id, n: got.n } });
+			if (!("refusal" in got) && got.item.claim?.uid !== uid) d.log("job-claim-uid", { id: rec.id.slice(0, 8), why: "the claim took another uid: its reservation expires in 10 minutes" });
 			if (reservation) try { device().store.launched(reservation); } catch { /* it expires */ }
 		} catch (error) { d.log("job-claim-failed", { id: rec.id.slice(0, 8), error: (error as Error).message.slice(0, 120) }); }
 		d.log("job-started", { id: rec.id.slice(0, 8), name: rec.request.name, pid, sha: sha.slice(0, 12) });
@@ -150,13 +153,14 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 			if (now() - rec.at > QUEUE_MS) { refuse(rec, `not started in 120 minutes: ${refusedWhy.get(rec.id) ?? "no room on the box"}`); continue; }
 			const def = readJobs(d.stateDir).get(rec.request.name), budget = readBudget(d.stateDir);
 			let reservation: string | undefined;
+			const uid = newUid();
 			if (def && budget !== undefined) {
-				const got = admitPoints(device(), budget, def.points, { session: `job:${rec.id}`, worker: `job ${rec.request.name}` });
+				const got = admitPoints(device(), budget, def.points, { session: scriptBy(rec), worker: `pool:${uid}` });
 				if ("refusal" in got) { refusedWhy.set(rec.id, got.refusal); break; } // the front waits: what follows waits behind it, in order
 				reservation = got.id;
 			}
 			starting.add(rec.id);
-			try { await begin(rec, reservation); } finally { starting.delete(rec.id); refusedWhy.delete(rec.id); }
+			try { await begin(rec, reservation, uid); } finally { starting.delete(rec.id); refusedWhy.delete(rec.id); }
 		}
 	}
 	async function pass(): Promise<void> {

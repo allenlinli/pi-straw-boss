@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, beforeEach, test } from "node:test";
 import { readRun, type RunRecord, runWork, writeRun } from "../src/jobs/ledger.ts";
 import type { JobWire } from "../src/link/jobwire.ts";
+import { capDir, type DeviceCap } from "../src/capacity.ts";
+import { createReservations } from "../src/capres.ts";
 import { findItem } from "../src/pool/store.ts";
+import { admitPoints } from "../src/workercap.ts";
 import type { Look, Procs, Tracked } from "../src/jobs/proc.ts";
 import { createJobRunner, jobEnv, jobOwner, QUEUE_MS, summaryOf } from "../src/server/jobrun.ts";
 
@@ -193,6 +196,16 @@ test("a server that stopped between the spawn and the pid's record: the next one
 	const none = rig();
 	await none.runner.tick();
 	assert.deepEqual([(none.sent[0] as { outcome: string }).outcome, (none.sent[0] as { line: string }).line], ["error", "the runner ended without an exit code"]);
+});
+
+test("a running job's points count once: the admission's reservation is held under its pool claim's key, which a row that counts the claim retires (review RV-F002)", async () => {
+	const r = rig(), rec = queue(r);
+	await r.runner.tick();
+	const claim = findItem(stateDir, readRun(stateDir, rec.id)!.claim!.item)!.item.claim!, dir = capDir(join(stateDir, "board"));
+	const booked = readdirSync(join(dir, "_reserved")).map((f) => JSON.parse(readFileSync(join(dir, "_reserved", f), "utf8")) as { worker: string; launched: boolean; points: number });
+	assert.deepEqual(booked.map((b) => [b.worker, b.launched, b.points]), [[`pool:${claim.uid}`, true, 2]]);
+	const row = { at: Date.now() + 1000, points: 2, pool: { claims: [{ uid: claim.uid, by: claim.by, points: 2 }] } } as DeviceCap;
+	assert.ok("id" in admitPoints({ room: () => row, store: createReservations(dir, Date.now) }, 4, 2, { session: "s", worker: "w" }), "the job's 2 points once, so 2 more fit a budget of 4");
 });
 
 test("summaryOf takes the last line the regex matches, else the last line; jobEnv keeps SB_TIER", () => {

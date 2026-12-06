@@ -14,6 +14,8 @@ import { standingReach } from "./waitreach.ts";
 import { listServices } from "./towerstore.ts";
 import { nameOf } from "../reach.ts";
 import { placeOf, pushOp } from "./poolwire.ts";
+import { createCapAdjust } from "./capadjustops.ts";
+import type { AdjustSink } from "../link/capwire.ts";
 
 // The wait router wired into the sb server (docs/specs/2026-11-21-box-mac-waits.md): its seams to the link holder (sends as a workspace's tower identity, a device's caps), to the tower service (a line from a tower identity, a card), and
 // the holder ops sessions and runs ask it through (`device-resolve`, `wait-act`, `wait-cancel`, `waits-read`). Kept out of main.ts, which carries a line budget.
@@ -44,6 +46,8 @@ export interface WaitsHub {
 	holder: NonNullable<HolderOptions["waits"]>;
 	/** The holder ops of a session or a run. */
 	op(body: Record<string, unknown>, from: string): Promise<Answer>;
+	/** A box's worker cap moved by a standing main (capadjustops.ts): the holder's sink (HolderOptions `capAdjust`). */
+	capAdjust: AdjustSink;
 }
 
 export function startLinkWaits(o: StartWaits): WaitsHub {
@@ -81,13 +85,14 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		const n = await net(), me = n.sessions.find((s) => s.id === from);
 		return n.ps.find((p) => p.pane_id === me?.herdrLocation?.paneId)?.workspace_id;
 	};
+	const capAdjust = createCapAdjust({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended" });
 	const resolve = (device: unknown) => {
 		const holder = o.link()?.holder;
 		if (typeof device !== "string" || !device) return { ok: false as const, error: "a device is named by its label, short id, or id" };
 		return holder ? holder.resolveTeammate(device) : { ok: false as const, error: "No link holder is running" };
 	};
 	return {
-		router,
+		router, capAdjust: capAdjust.sink,
 		holder: {
 			// Only a workspace whose tower the server runs routes a wait: a resident pi tower holds no identity to wake mains or answer the device with, and its ledger would be swept by nobody (BMWR-F002).
 			take: (item, ws) => router.take(item, served(ws)), orphan: (item, asker, ws) => router.orphan(item, asker, served(ws)),
@@ -150,6 +155,12 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						const n = await net(), me = n.sessions.find((s) => s.id === from), pane = me && n.ps.find((p) => p.pane_id === me.herdrLocation?.paneId), ws = pane?.workspace_id, identity = ws ? o.towers()?.identityOf(ws) : undefined;
 						if (!me || pane?.tokens?.sb_role !== "main") return { ok: false, error: "Only a main of this computer pushes pool work to a teammate's device" };
 						return await pushOp(placeOf({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended" }), { from, name: nameOf(me) || from, item: String(body.item ?? ""), ...(ws ? { ws } : {}), ...(identity ? { identity } : {}), ...(o.asks?.open ? { asks: { open: o.asks.open.bind(o.asks) } } : {}) });
+					}
+					case "cap-adjust": {
+						// A2 (the boss's decision, 2026-12-06): a standing main moves a linked box's worker cap by up to ±2 with no boss; a late answer comes to it as a notice from its workspace's tower identity.
+						const n = await net(), me = n.sessions.find((s) => s.id === from), pane = me && n.ps.find((p) => p.pane_id === me.herdrLocation?.paneId), ws = pane?.workspace_id;
+						if (!me || pane?.tokens?.sb_role !== "main" || pane.tokens.sb_duty !== "standing") return { ok: false, error: "Only a standing main of this computer moves a box's worker cap; anyone else asks the standing main, or the boss" };
+						return await capAdjust.request({ session: from, main: nameOf(me) || from, device: String(body.device ?? ""), delta: body.delta, why: body.why, tell: (text) => void (ws && o.towers()?.post(ws, [from], `sb: ${text}`, "link_notice", {})) });
 					}
 					default: return { ok: false, error: "unknown request" };
 				}

@@ -1,7 +1,7 @@
 import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@nubl/maestro/pi/subagents/state";
+import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@weihung1017/maestro/pi/subagents/state";
 import { RUN_END_EVENT, type RunEnd, runEndOf } from "./run-end.ts";
 import { steerSender } from "./steer-bus.ts";
 

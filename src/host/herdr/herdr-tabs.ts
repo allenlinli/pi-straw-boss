@@ -2,22 +2,22 @@
 import {
 	DEFAULT_MIN_SPLIT_COLS,
 	parsePaneConfig,
-} from "@nubl/maestro/core/config/pane-config";
+} from "@weihung1017/maestro/core/config/pane-config";
 import { canSplitParent } from "./split-capacity.ts";
 import { placement, withPlacement } from "./placement-queue.ts";
 import { resolve, relative, isAbsolute, sep } from "node:path";
-import { isNonEmptyString, isString } from "@nubl/maestro/core/config/type-guards";
-import { Deadline } from "@nubl/maestro/core/deadline";
+import { isNonEmptyString, isString } from "@weihung1017/maestro/core/config/type-guards";
+import { Deadline } from "@weihung1017/maestro/core/deadline";
 import {
 	realpathWithoutOpening,
-} from "@nubl/maestro/core/realpath-without-opening";
+} from "@weihung1017/maestro/core/realpath-without-opening";
 import {
 	AcquisitionUncertainError,
 	isAcquisitionUncertainError,
 	type AcquisitionControl,
 	type RecoveredWorktreeProvisioning,
 	type UncertainAcquisition,
-} from "@nubl/maestro/core/surface-provider";
+} from "@weihung1017/maestro/core/surface-provider";
 import {
 	herdrExecAsync,
 	HerdrClientError,

@@ -1,16 +1,16 @@
 // Copied from pi-herdr-agents f1590cb (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md. Split from herdr.ts.
 import { placement, withPlacement } from "./placement-queue.ts";
-import { isPlainObject, isString } from "@nubl/maestro/core/config/type-guards";
-import { Deadline } from "@nubl/maestro/core/deadline";
+import { isPlainObject, isString } from "@weihung1017/maestro/core/config/type-guards";
+import { Deadline } from "@weihung1017/maestro/core/deadline";
 import {
 	rememberOpenedPrimaryWorkspace,
-} from "@nubl/maestro/core/opened-primary-workspace";
+} from "@weihung1017/maestro/core/opened-primary-workspace";
 import {
 	AcquisitionUncertainError,
 	isAcquisitionUncertainError,
 	WorktreeProvisioningError,
 	type AcquisitionControl,
-} from "@nubl/maestro/core/surface-provider";
+} from "@weihung1017/maestro/core/surface-provider";
 import {
 	herdrExecAsync,
 	HERDR_WORKTREE_TIMEOUT_MS,

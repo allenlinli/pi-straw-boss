@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { readSubagentSessionPolicy, readSubagentSystemPrompt } from "@nubl/maestro/adapters/pi/session";
-import { loadAgentDefaults, resolveDenyTools } from "@nubl/maestro/pi/subagents/catalog";
+import { readSubagentSessionPolicy, readSubagentSystemPrompt } from "@weihung1017/maestro/adapters/pi/session";
+import { loadAgentDefaults, resolveDenyTools } from "@weihung1017/maestro/pi/subagents/catalog";
 import { createBriefChecks } from "./brief-checks.ts";
 import { snapshotOfBranch } from "../todo.ts";
 import { encoded } from "../straggler.ts";

@@ -1,7 +1,7 @@
 // Copied from pi-herdr-agents 2045e55 (branch feat/run-rows-probe; MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md. The event name and payload are a contract: pi-todo-ledger 0.7.1 reads them.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { RunningSubagent } from "@nubl/maestro/pi/subagents/state";
-import { projectLifecycle } from "@nubl/maestro/core/lifecycle";
+import type { RunningSubagent } from "@weihung1017/maestro/pi/subagents/state";
+import { projectLifecycle } from "@weihung1017/maestro/core/lifecycle";
 
 export class RunRows {
 	private claims = new Map<string, { ids: Set<string>; expires: number }>();

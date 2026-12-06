@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { LifecycleProjection } from "@nubl/maestro/core/lifecycle";
-import { encodeHostValue, HOST_PATH_CHARS } from "@nubl/maestro/core/host-text";
-import { formatElapsedDuration, normalizeStatusName } from "@nubl/maestro/core/status";
+import type { LifecycleProjection } from "@weihung1017/maestro/core/lifecycle";
+import { encodeHostValue, HOST_PATH_CHARS } from "@weihung1017/maestro/core/host-text";
+import { formatElapsedDuration, normalizeStatusName } from "@weihung1017/maestro/core/status";
 import type { Locale } from "../locale.ts";
 
 // The done nudge (docs/specs/2026-11-28-done-nudge.md; boss 2026-11-28 「subagent idle/finished 太久，也要提醒他們做 subagent done」): a child of sb's host whose turn has ended

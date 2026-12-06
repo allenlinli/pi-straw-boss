@@ -35,8 +35,8 @@ peers = {p: os.path.exists(os.path.join(nm, *p.split("/"))) for p in ["@earendil
 res = {
     "settings": json.load(open(os.path.join(agent, "settings.json"))),
     "pi-straw-boss": lock.get("node_modules/pi-straw-boss"),
-    "@nubl/maestro": lock.get("node_modules/@nubl/maestro"),
-    "nested maestro copies": [k for k in lock if k.endswith("node_modules/@nubl/maestro") and k != "node_modules/@nubl/maestro"],
+    "@weihung1017/maestro": lock.get("node_modules/@weihung1017/maestro"),
+    "nested maestro copies": [k for k in lock if k.endswith("node_modules/@weihung1017/maestro") and k != "node_modules/@weihung1017/maestro"],
     "maestro realpath": os.path.realpath(root),
     "maestro dist files": len(files),
     "maestro dist digest": h.hexdigest(),

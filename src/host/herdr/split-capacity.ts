@@ -2,7 +2,7 @@
 import {
 	isFiniteNumber,
 	isRecord,
-} from "@nubl/maestro/core/config/type-guards";
+} from "@weihung1017/maestro/core/config/type-guards";
 import { herdrExecAsync, parseHerdrJson } from "./herdr-cli.ts";
 
 /** Layout rectangles include the one-cell border on each edge. Herdr's

@@ -1,5 +1,5 @@
 // Copied from pi-herdr-agents f1590cb (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
-import type { Deadline } from "@nubl/maestro/core/deadline";
+import type { Deadline } from "@weihung1017/maestro/core/deadline";
 
 const placementKey = Symbol.for("pi-herdr-subagents:placement-queue");
 // SAFETY: only this module owns this reload-surviving queue and retention set.

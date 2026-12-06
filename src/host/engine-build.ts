@@ -1,9 +1,9 @@
 // Copied from pi-herdr-agents f1590cb (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
 /**
- * weihung fork: one native module graph per @nubl/maestro build.
+ * weihung fork: one native module graph per @weihung1017/maestro build.
  *
  * Pi's `/reload` re-imports this package through jiti with `moduleCache:
- * false`, which re-reads its TypeScript. `@nubl/maestro` ships compiled ESM
+ * false`, which re-reads its TypeScript. `@weihung1017/maestro` ships compiled ESM
  * (`"type": "module"`), and jiti hands async imports of such files to Node's
  * native `import()`, whose registry keeps each module for the life of the
  * process. After the install moves in place, a reload would run the new
@@ -38,7 +38,7 @@ const QUERY = "engine-build";
 export interface EngineBuildSources {
 	/** The wrapper package root. */
 	readonly wrapperRoot: string;
-	/** The @nubl/maestro package root Node resolves from the wrapper. */
+	/** The @weihung1017/maestro package root Node resolves from the wrapper. */
 	readonly maestroRoot: string;
 }
 
@@ -88,11 +88,11 @@ export function engineBuildKey(sources: EngineBuildSources): string {
 	const lock = readJson<HiddenLockfile>(
 		join(sources.maestroRoot, "..", "..", ".package-lock.json"),
 	);
-	const entry = lock?.packages?.["node_modules/@nubl/maestro"];
+	const entry = lock?.packages?.["node_modules/@weihung1017/maestro"];
 	if (entry?.resolved || entry?.integrity)
 		return `lock ${entry.resolved ?? ""} ${entry.integrity ?? ""}`;
 	const spec = readJson<Manifest>(join(sources.wrapperRoot, "package.json"))
-		?.dependencies?.["@nubl/maestro"];
+		?.dependencies?.["@weihung1017/maestro"];
 	const version = readJson<Manifest>(
 		join(sources.maestroRoot, "package.json"),
 	)?.version;
@@ -146,7 +146,7 @@ export function prepareEngineBuild(
 	const tag = nextEngineTag(previous, key, loadedBefore);
 	if (tag !== undefined && !register)
 		throw new Error(
-			"pi-herdr-agents: this Pi process already loaded another @nubl/maestro build, and loading the installed one needs node:module registerHooks (Node.js 22.15 or later). Restart Pi.",
+			"pi-herdr-agents: this Pi process already loaded another @weihung1017/maestro build, and loading the installed one needs node:module registerHooks (Node.js 22.15 or later). Restart Pi.",
 		);
 	previous?.hooks?.deregister();
 	let hooks: nodeModule.ModuleHooks | undefined;
@@ -172,7 +172,7 @@ prepareEngineBuild(
 		maestroRoot: dirname(
 			nodeModule
 				.createRequire(import.meta.url)
-				.resolve("@nubl/maestro/package.json"),
+				.resolve("@weihung1017/maestro/package.json"),
 		),
 	},
 	// SAFETY: only this module writes ENGINE_BUILD_KEY, always an EngineBuildState.

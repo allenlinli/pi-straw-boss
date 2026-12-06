@@ -7,8 +7,8 @@ import {
 	classifyPaneShell,
 	type PaneShell,
 	type ScriptShellResolver,
-} from "@nubl/maestro/core/script-launch";
-import { shellQuote } from "@nubl/maestro/core/shell";
+} from "@weihung1017/maestro/core/script-launch";
+import { shellQuote } from "@weihung1017/maestro/core/shell";
 import {
 	closeHerdrSurface,
 	focusHerdrWorkspace,
@@ -94,7 +94,7 @@ export function splitCurrentPane(
 	name: string,
 	direction: SplitDirection,
 	cwd?: string,
-	config?: import("@nubl/maestro/core/config/pane-config").PaneConfig,
+	config?: import("@weihung1017/maestro/core/config/pane-config").PaneConfig,
 ): Promise<PaneId> {
 	assertTerminalAvailable();
 	return createHerdrSurfaceSplit(name, direction, cwd, undefined, config);
@@ -206,7 +206,7 @@ export async function readPaneAsync(
 export type {
 	PaneInspection,
 	SurfaceAgentStatus as HerdrAgentStatus,
-} from "@nubl/maestro/core/types";
+} from "@weihung1017/maestro/core/types";
 
 export async function listPanes(): Promise<
 	import("./herdr-pane.ts").HerdrPaneListEntry[] | null
@@ -217,7 +217,7 @@ export async function listPanes(): Promise<
 
 export async function inspectPane(
 	paneId: PaneId,
-): Promise<import("@nubl/maestro/core/types").PaneInspection> {
+): Promise<import("@weihung1017/maestro/core/types").PaneInspection> {
 	assertTerminalAvailable();
 	const result = await inspectHerdrPane(paneId);
 	if (result.kind === "present") {

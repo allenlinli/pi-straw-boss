@@ -41,9 +41,9 @@ test("the manifest ships only src, the built GUI and server bundles, prompts, th
 	const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 	assert.deepEqual(manifest.files, ["src", "dist/gui", "dist/server", "prompts", "roles", "skills", "README.md", "NOTICE.md", "config.json.example", "LICENSE"]);
 	assert.deepEqual(manifest.pi.skills, ["./skills"], "the subagent host's operating skill");
-	// tsx: the server loads pi-intercom's TypeScript client through it (docs/specs/2026-10-26-sb-backend.md, Process model). @nubl/maestro: the subagent engine src/host/ hosts, a git dependency with committed dist/ (spike 0a).
-	assert.deepEqual(Object.keys(manifest.dependencies).sort(), ["@nubl/maestro", "tsx"]);
-	assert.match(manifest.dependencies["@nubl/maestro"], /^git\+https:\/\/github\.com\/wayne930242\/maestro\.git#[0-9a-f]{40}$/, "Maestro is pinned to a full commit over https");
+	// tsx: the server loads pi-intercom's TypeScript client through it (docs/specs/2026-10-26-sb-backend.md, Process model). @weihung1017/maestro: the subagent engine src/host/ hosts, an exact npm release.
+	assert.deepEqual(Object.keys(manifest.dependencies).sort(), ["@weihung1017/maestro", "tsx"]);
+	assert.match(manifest.dependencies["@weihung1017/maestro"], /^\d+\.\d+\.\d+$/, "Maestro is pinned to an exact npm release");
 	assert.ok(manifest.devDependencies.vite, "the page is built with Vite, as a development dependency only");
 	assert.equal(manifest.scripts.prepack, "npm run gui:build && npm run build:server");
 	assert.equal(manifest.scripts.pretest, "npm run gui:build");

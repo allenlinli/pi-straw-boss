@@ -1,7 +1,7 @@
 // Copied from pi-herdr-agents f1590cb (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
 import { placement, withPlacement } from "./placement-queue.ts";
-import { isNonEmptyString } from "@nubl/maestro/core/config/type-guards";
-import { Deadline } from "@nubl/maestro/core/deadline";
+import { isNonEmptyString } from "@weihung1017/maestro/core/config/type-guards";
+import { Deadline } from "@weihung1017/maestro/core/deadline";
 import {
 	herdrExec,
 	herdrExecAsync,

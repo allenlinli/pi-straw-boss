@@ -68,7 +68,7 @@ test("a listener that throws does not reach Maestro, which would retry the send 
 });
 
 test("through Maestro's own delivery: a result and a ping reach the ledger's event with the run id Maestro names", async () => {
-	const { createDelivery } = await import("@nubl/maestro/pi/subagents/delivery");
+	const { createDelivery } = await import("@weihung1017/maestro/pi/subagents/delivery");
 	const w = world();
 	const deliver = createDelivery({ runtime: { runningSubagents: new Map(), liveApi: w.api } as never, updateWidget() {}, startPersistentStopTimeout() {} }).deliverPiCompletion;
 	const record = (id: string) => ({ id, name: "w", agent: "worker", lifecycle: { delivery: "pending" } }) as never;

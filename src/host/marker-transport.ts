@@ -11,7 +11,7 @@ import {
 	DELEGATED_MARKER_TTL_MS,
 	type MarkerWriter,
 	type MarkerSessionReader,
-} from "@nubl/maestro/runtime/delegated-marker";
+} from "@weihung1017/maestro/runtime/delegated-marker";
 
 export function herdrMarkerWriter(socketPath: string): MarkerWriter {
 	return ({ paneId, seq, live }) => {

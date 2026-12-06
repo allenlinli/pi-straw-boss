@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { encodeHostValue, HOST_ERROR_CHARS } from "@nubl/maestro/core/host-text";
+import { encodeHostValue, HOST_ERROR_CHARS } from "@weihung1017/maestro/core/host-text";
 import { freshLaunchPlan, record } from "./resume-launch.ts";
 import { resumeMark, resumeTranscript, transcriptError, type ResumeMark } from "./resume-transcript.ts";
 

@@ -3,31 +3,31 @@ import type { RunRows } from "./run-rows.ts";
 import type { Nudger } from "./nudge.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import type { SupervisionConfig } from "@nubl/maestro/core/config/supervision-config";
-import { encodeHostValue } from "@nubl/maestro/core/host-text";
+import type { SupervisionConfig } from "@weihung1017/maestro/core/config/supervision-config";
+import { encodeHostValue } from "@weihung1017/maestro/core/host-text";
 import {
 	capStatusLines,
 	formatElapsedDuration,
 	formatStatusAggregate,
 	normalizeStatusName,
 	type StatusConfig,
-} from "@nubl/maestro/core/status";
+} from "@weihung1017/maestro/core/status";
 import {
 	formatLifecycleTransitionLine,
 	lifecycleTransition,
 	projectLifecycle,
-} from "@nubl/maestro/core/lifecycle";
+} from "@weihung1017/maestro/core/lifecycle";
 import {
 	WIDGET_INTERVAL_KEY,
 	STATUS_INTERVAL_KEY,
 	writeGlobalSlot,
 	type RunningSubagent,
 	type SubagentRuntime,
-} from "@nubl/maestro/pi/subagents/state";
+} from "@weihung1017/maestro/pi/subagents/state";
 import {
 	type Observation,
 	formatNoProgressAdvisoryLine,
-} from "@nubl/maestro/pi/subagents/observation";
+} from "@weihung1017/maestro/pi/subagents/observation";
 
 // ── Widget management ──
 

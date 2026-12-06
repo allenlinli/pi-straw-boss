@@ -1,13 +1,13 @@
 // Copied from pi-herdr-agents f1590cb (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
 import { Text } from "@earendil-works/pi-tui";
-import { isPlainObject, isString } from "@nubl/maestro/core/config/type-guards";
+import { isPlainObject, isString } from "@weihung1017/maestro/core/config/type-guards";
 import {
 	encodeHostValue,
 	HOST_ERROR_CHARS,
-} from "@nubl/maestro/core/host-text";
-import { getFirstText } from "@nubl/maestro/pi/subagents/presentation";
-import type { SubagentCancelDetails } from "@nubl/maestro/pi/subagents/controls";
-import type { PiToolRenderers } from "@nubl/maestro/pi/subagents/presentation-hooks";
+} from "@weihung1017/maestro/core/host-text";
+import { getFirstText } from "@weihung1017/maestro/pi/subagents/presentation";
+import type { SubagentCancelDetails } from "@weihung1017/maestro/pi/subagents/controls";
+import type { PiToolRenderers } from "@weihung1017/maestro/pi/subagents/presentation-hooks";
 
 interface PartialWorktreeArgs {
 	branch?: unknown;

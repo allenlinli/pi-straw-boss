@@ -5,13 +5,13 @@ import { Box, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import {
 	isFiniteNumber,
 	isString,
-} from "@nubl/maestro/core/config/type-guards";
-import { displayLines, encodeHostValue } from "@nubl/maestro/core/host-text";
+} from "@weihung1017/maestro/core/config/type-guards";
+import { displayLines, encodeHostValue } from "@weihung1017/maestro/core/host-text";
 import {
 	formatElapsed,
 	resumeCommandLine,
 	splitChildReport,
-} from "@nubl/maestro/pi/subagents/presentation";
+} from "@weihung1017/maestro/pi/subagents/presentation";
 
 /**
  * The human view of a delivered message: host lines unprefixed, the child's

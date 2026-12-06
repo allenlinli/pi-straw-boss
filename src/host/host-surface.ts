@@ -1,12 +1,12 @@
 // Copied from pi-herdr-agents f1590cb, without the Core provider (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
-import type { HerdrBinding } from "@nubl/maestro/core/config/herdr-config";
-import type { PaneConfig } from "@nubl/maestro/core/config/pane-config";
-import type { SurfaceProvider } from "@nubl/maestro/core/surface-provider";
-import type { ScriptShellResolver } from "@nubl/maestro/core/script-launch";
+import type { HerdrBinding } from "@weihung1017/maestro/core/config/herdr-config";
+import type { PaneConfig } from "@weihung1017/maestro/core/config/pane-config";
+import type { SurfaceProvider } from "@weihung1017/maestro/core/surface-provider";
+import type { ScriptShellResolver } from "@weihung1017/maestro/core/script-launch";
 import { HerdrSurfaceProvider } from "./herdr/herdr-surface-provider.ts";
-import { createPiScriptShellResolver } from "@nubl/maestro/adapters/pi/script-shell";
-import type { PiLaunchSnapshot } from "@nubl/maestro/runtime/pi-run-session-types";
-import type { HostSurfaceBinding } from "@nubl/maestro/runtime/host-surface-binding";
+import { createPiScriptShellResolver } from "@weihung1017/maestro/adapters/pi/script-shell";
+import type { PiLaunchSnapshot } from "@weihung1017/maestro/runtime/pi-run-session-types";
+import type { HostSurfaceBinding } from "@weihung1017/maestro/runtime/host-surface-binding";
 import {
 	herdrMarkerWriter,
 	herdrMarkerSessionReader,

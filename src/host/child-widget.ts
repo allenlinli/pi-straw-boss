@@ -1,6 +1,6 @@
 // Copied from pi-herdr-agents f1590cb (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
 import { Box, Text } from "@earendil-works/pi-tui";
-import type { ChildPresentationHook } from "@nubl/maestro/pi/child";
+import type { ChildPresentationHook } from "@weihung1017/maestro/pi/child";
 
 export const renderChildWidget: ChildPresentationHook = (
 	ctx,

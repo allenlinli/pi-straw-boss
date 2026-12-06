@@ -8,11 +8,11 @@ import type {
 	SurfaceProvider,
 	WorktreeSurface,
 	WorktreeSurfaceInfo,
-} from "@nubl/maestro/core/surface-provider";
-import type { OpenedPrimaryWorkspaceReport } from "@nubl/maestro/core/opened-primary-workspace";
-import type { PaneInspection, SurfaceHandle } from "@nubl/maestro/core/types";
-import type { PaneConfig } from "@nubl/maestro/core/config/pane-config";
-import type { ScriptShellResolver } from "@nubl/maestro/core/script-launch";
+} from "@weihung1017/maestro/core/surface-provider";
+import type { OpenedPrimaryWorkspaceReport } from "@weihung1017/maestro/core/opened-primary-workspace";
+import type { PaneInspection, SurfaceHandle } from "@weihung1017/maestro/core/types";
+import type { PaneConfig } from "@weihung1017/maestro/core/config/pane-config";
+import type { ScriptShellResolver } from "@weihung1017/maestro/core/script-launch";
 import {
 	closeHerdrSurface,
 	focusHerdrWorkspace,

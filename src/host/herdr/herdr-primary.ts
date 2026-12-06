@@ -4,16 +4,16 @@ import {
 	isFiniteNumber,
 	isNonEmptyString,
 	isPlainObject,
-} from "@nubl/maestro/core/config/type-guards";
+} from "@weihung1017/maestro/core/config/type-guards";
 import {
 	isCompletePrimaryWorkspaceClaim,
 	type OpenedPrimaryWorkspaceReport,
 	type PrimaryWorkspaceClaim,
 	type ReleasedPrimaryWorkspaceClaim,
-} from "@nubl/maestro/core/opened-primary-workspace";
+} from "@weihung1017/maestro/core/opened-primary-workspace";
 import {
 	realpathWithoutOpening,
-} from "@nubl/maestro/core/realpath-without-opening";
+} from "@weihung1017/maestro/core/realpath-without-opening";
 import { herdrExecAsync, parseHerdrJson } from "./herdr-cli.ts";
 
 /** Each launch snapshot: `worktree list` before and after create, and the opened workspace's `pane list`. */

@@ -1,8 +1,8 @@
 import { readdirSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isChildBusy } from "@nubl/maestro/core/child-busy";
-import { hasUndeliveredChildren } from "@nubl/maestro/core/undelivered-children";
+import { isChildBusy } from "@weihung1017/maestro/core/child-busy";
+import { hasUndeliveredChildren } from "@weihung1017/maestro/core/undelivered-children";
 import { ACK_MS, REQUEST_MS, ackFile, isRequestId, nudgeDir, nudgeText, readJson, requestFile, take, writeAtomic, type NudgeAck, type NudgeOutcome, type NudgeRequest } from "./nudge.ts";
 
 // The child's half of the done nudge (docs/specs/2026-11-28-done-nudge.md): sb's child entry takes the parent's request from its run's folder beside its

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { LifecycleProjection } from "@nubl/maestro/core/lifecycle";
+import type { LifecycleProjection } from "@weihung1017/maestro/core/lifecycle";
 import { ACK_MS, NUDGE_SUFFIX, REQUEST_MS, RESEND_MS, RETRY_MS, ackFile, createNudger, newNudgeStore, nudgeDir, nudgeText, readNudgeSettings, requestFile, sharedNudgeStore, type NudgeOutcome, type NudgeSettings, type NudgeStore } from "../src/host/nudge.ts";
 import { ACCEPT_MS, createInbox, nudgeInbox } from "../src/host/nudge-child.ts";
 import { createWidgetController } from "../src/host/widgets.ts";

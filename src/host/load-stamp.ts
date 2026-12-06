@@ -1,7 +1,7 @@
 // Copied from pi-herdr-agents f1590cb (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
 /**
  * weihung fork: the load stamp. Each load of this extension writes which
- * wrapper and which @nubl/maestro build the process runs under one branded
+ * wrapper and which @weihung1017/maestro build the process runs under one branded
  * global, so a doctor (pi-straw-boss) can tell a stale or failed load from a
  * healthy one without importing either package. A load that throws writes
  * `failed` before the error leaves.
@@ -16,7 +16,7 @@ export interface LoadStamp {
 	readonly wrapperRoot: string;
 	/** HEAD of the wrapper checkout, when it is one (a git install is). */
 	readonly wrapperHead?: string;
-	/** The `@nubl/maestro` dependency spec in the wrapper's package.json. */
+	/** The `@weihung1017/maestro` dependency spec in the wrapper's package.json. */
 	readonly maestroSpec?: string;
 	readonly maestroVersion?: string;
 	readonly maestroRoot?: string;
@@ -84,7 +84,7 @@ function writeStamp(sources: StampSources, failed: string | undefined): void {
 		wrapperVersion: pkg?.version,
 		wrapperRoot: sources.root,
 		wrapperHead: readGitHead(sources.root),
-		maestroSpec: pkg?.dependencies?.["@nubl/maestro"],
+		maestroSpec: pkg?.dependencies?.["@weihung1017/maestro"],
 		maestroVersion: maestro.version,
 		maestroRoot: maestro.root,
 		maestroError: maestro.error,

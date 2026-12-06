@@ -2,8 +2,8 @@
 import { spawn, execFileSync } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
-import { Deadline } from "@nubl/maestro/core/deadline";
-import { gitEnvironment } from "@nubl/maestro/core/git-environment";
+import { Deadline } from "@weihung1017/maestro/core/deadline";
+import { gitEnvironment } from "@weihung1017/maestro/core/git-environment";
 import { resolveExe } from "../../exe.mjs";
 
 /** The herdr program by its full path (`HERDR_BIN_PATH`, else PATH), as sb starts every program; a bare name is never started. */

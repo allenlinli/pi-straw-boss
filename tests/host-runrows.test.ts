@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createLifecycle } from "@nubl/maestro/core/lifecycle";
+import { createLifecycle } from "@weihung1017/maestro/core/lifecycle";
 import { createHost } from "../src/host/index.ts";
 import { __test__ } from "../src/host/engine.ts";
 import { fakePi } from "./host-fake.ts";

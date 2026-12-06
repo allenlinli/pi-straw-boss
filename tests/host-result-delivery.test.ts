@@ -48,7 +48,7 @@ async function world({ tui }: { tui: boolean }) {
 	const { session } = await createAgentSession({ cwd: project, agentDir, modelRuntime: runtime, model: runtime.getModel("faux", "faux-1")!, resourceLoader: loader, sessionManager: SessionManager.inMemory(), settingsManager: SettingsManager.inMemory({}) } as never);
 	const escape = () => { session.clearQueue(); return session.abort(); };
 	await session.bindExtensions((tui ? { abortHandler: () => void escape(), mode: "tui" } : {}) as never);
-	const { createDelivery } = await import("@nubl/maestro/pi/subagents/delivery");
+	const { createDelivery } = await import("@weihung1017/maestro/pi/subagents/delivery");
 	/** The child's end as Maestro delivers it to the parent: through the API it holds (sb's surface), with a turn, as a steer while the parent runs. */
 	const deliver = (id: string) => createDelivery({ runtime: { runningSubagents: new Map(), liveApi: api } as never, updateWidget() {}, startPersistentStopTimeout() {} }).deliverPiCompletion(
 		{ id, name: "loadgate-review", agent: "reviewer", lifecycle: { delivery: "pending" } } as never,

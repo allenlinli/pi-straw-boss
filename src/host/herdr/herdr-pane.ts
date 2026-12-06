@@ -3,14 +3,14 @@ import {
 	isFiniteNumber,
 	isPlainObject,
 	isString,
-} from "@nubl/maestro/core/config/type-guards";
+} from "@weihung1017/maestro/core/config/type-guards";
 import { herdrExecAsync, parseHerdrJson } from "./herdr-cli.ts";
-import { Deadline } from "@nubl/maestro/core/deadline";
+import { Deadline } from "@weihung1017/maestro/core/deadline";
 
 export type {
 	PaneInspection,
 	SurfaceAgentStatus as HerdrAgentStatus,
-} from "@nubl/maestro/core/types";
+} from "@weihung1017/maestro/core/types";
 
 export type PaneInspectionResult =
 	| {

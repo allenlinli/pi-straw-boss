@@ -2,12 +2,12 @@
 // The entry a child pi loads with `-e`. First, so a reload into another maestro build loads it fresh.
 import "./engine-build.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createChildExtension } from "@nubl/maestro/pi/child";
+import { createChildExtension } from "@weihung1017/maestro/pi/child";
 import { renderChildWidget } from "./child-widget.ts";
 import { nudgeInbox } from "./nudge-child.ts";
 import { steerInbox } from "./steer-bus.ts";
 
-export * from "@nubl/maestro/adapters/pi/child/protocol";
+export * from "@weihung1017/maestro/adapters/pi/child/protocol";
 
 const maestroChild = createChildExtension(renderChildWidget);
 

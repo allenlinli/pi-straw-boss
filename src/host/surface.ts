@@ -7,7 +7,7 @@ import { createBriefChecks } from "./brief-checks.ts";
 import { resumeFallback } from "./resume-fallback.ts";
 import { RUN_END_EVENT, runEndOf } from "./run-end.ts";
 import { parkedEnded, parkedResult, setHostCancel, unmarkParked } from "./park.ts";
-import type { ResultDelivery } from "./result-delivery.ts";
+import { steerKept, type ResultDelivery } from "./result-delivery.ts";
 import { TOPIC_GATE_EVENT, type TopicGateQuery } from "../topicgate.ts";
 
 // sb's simple host (docs/how-it-works.md#the-subagent-host): Maestro registers its whole surface, and this API in front of Pi keeps only what the
@@ -155,14 +155,15 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 		if (DROPPED_COMMANDS.includes(name)) return;
 		pi.registerCommand(name, options);
 	};
-	const deliver: ExtensionAPI["sendMessage"] = (message, options) => {
+	const deliver = (message: Parameters<ExtensionAPI['sendMessage']>[0], options?: Parameters<ExtensionAPI['sendMessage']>[1], deferred = false) => {
 		// A run `/boss park` cancelled says so, and wakes nobody: it is no failure for the coordinator to act on (park.ts).
 		const parked = parkedResult(message), queued = !parked && deps.delivery?.busy() === true;
-		pi.sendMessage(parked ?? message, parked ? { triggerTurn: false } : options);
+		if (deferred) steerKept(pi, parked ?? message, parked ? { triggerTurn: false } : options);
+		else pi.sendMessage(parked ?? message, parked ? { triggerTurn: false } : options);
 		if (parked) unmarkParked(String((parked.details as { id: string }).id));
 		else parkedEnded(message);
 		// After the send, as the event below: a send that threw is Maestro's to retry, not ours to keep.
-		if (queued) deps.delivery!.keep(message, options);
+		if (queued && !deferred) deps.delivery!.keep(message, options);
 		const end = runEndOf(message);
 		// After the send: Maestro retries a send that throws, so a listener's throw must not reach it (it would deliver the end twice); the ledger counts a run id once.
 		if (end) try { pi.events.emit(RUN_END_EVENT, end); } catch (error) { console.warn(`[pi-straw-boss] ${RUN_END_EVENT} listener failed: ${error instanceof Error ? error.message : String(error)}`); }

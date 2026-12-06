@@ -13,13 +13,13 @@ const started = (d: unknown): d is Json & {id: string} => record(d) && d.status 
 
 /** A very fast child can end inside Maestro's launch, before its acknowledgement supplies the ID. Hold matching ends only until that execute returns (success, refusal or throw). Names/files delay a send; only a confirmed ID can trigger a replacement. */
 function starting() {
-	const opening = new Set<{matches(d: Json): boolean; held: (() => void)[]}>();
+	const opening = new Set<{matches(d: Json): boolean; held: ((owner: string) => void)[]}>();
 	return {
-		open(matches: (d: Json) => boolean) {
-			const slot = {matches, held: [] as (() => void)[]}; opening.add(slot);
-			return () => { opening.delete(slot); for (const send of slot.held) try { send(); } catch (e) { deliveryError(e); } };
+		open(owner: string, matches: (d: Json) => boolean) {
+			const slot = {matches, held: [] as ((owner: string) => void)[]}; opening.add(slot);
+			return () => { opening.delete(slot); for (const send of slot.held) send(owner); };
 		},
-		hold(d: Json, send: () => void) {
+		hold(d: Json, send: (owner: string) => void) {
 			for (const slot of opening) if (slot.matches(d)) { slot.held.push(send); return true; }
 			return false;
 		},
@@ -27,7 +27,16 @@ function starting() {
 }
 
 /** Maestro acknowledges immediately and delivers the end later. Only a started resume of this API may launch a replacement. */
-export function resumeFallback(pi: ExtensionAPI, deliver: Send) {
+export function resumeFallback(pi: ExtensionAPI, deliver: (...args: [...Parameters<Send>, deferred?: boolean]) => void) {
+	// Once Maestro has returned, a throwing send is ours to retry, in the same parent only.
+	const retry = new Map<() => void, string>();
+	pi.on('agent_settled', (event, ctx) => {
+		if (!event.aborted) for (const [send, owner] of retry) if (ctx.sessionManager.getSessionId() === owner) { send(); retry.delete(send); }
+	});
+	const deferred = (owner: string, ...args: Parameters<Send>) => {
+		const send = () => deliver(args[0], args[1], true);
+		try { send(); } catch (e) { retry.set(send, owner); deliveryError(e); }
+	};
 	const resumed = new Map<string, Resume>(), opening = starting();
 	// Pi names a nested call <parent tool call ID>/<n>. When its engine acknowledges, announce the fresh child before any slow tool_result observers or the new child's end.
 	const launching = new Map<string, { note(ack: unknown): void; checkRole(): void }>();
@@ -36,25 +45,26 @@ export function resumeFallback(pi: ExtensionAPI, deliver: Send) {
 			const at = callId.lastIndexOf("/"), plan = at < 0 ? undefined : launching.get(callId.slice(0, at));
 			if (!plan) return;
 			plan.checkRole(); // admission hooks can wait before Maestro reads the named role
-			const release = opening.open(d => d.name === input.name);
+			const release = opening.open(ctx.sessionManager.getSessionId(), d => d.name === input.name);
 			return (ack: unknown) => { try { plan.note(ack); } finally { release(); } };
 		}
 		const mark = typeof ctx.executeTool === "function" && resumeMark(input.sessionPath);
 		if (!mark) return;
-		const parent = ctx.sessionManager.getSessionId(), release = opening.open(d => typeof d.sessionFile === "string" && resolve(d.sessionFile) === mark.file);
+		const parent = ctx.sessionManager.getSessionId(), release = opening.open(parent, d => typeof d.sessionFile === "string" && resolve(d.sessionFile) === mark.file);
 		return (ack: unknown) => {
 			if (started(ack)) resumed.set(ack.id, { callId, mark, input, ctx, parent });
 			release();
 		};
 	}
-	const send: Send = (message, options) => {
+	const send = (message: Parameters<Send>[0], options?: Parameters<Send>[1], owner?: string) => {
 		const d = message.details;
 		if ((message.customType !== "subagent_result" && message.customType !== "subagent_ping") || !record(d) || typeof d.id !== "string") return deliver(message, options);
-		if (opening.hold(d, () => send(message, options))) return;
+		if (opening.hold(d, parent => send(message, options, parent))) return;
 		const run = resumed.get(d.id);
-		if (!run) return deliver(message, options);
+		const forward = () => owner === undefined ? deliver(message, options) : deferred(owner, message, options);
+		if (!run) return forward();
 		resumed.delete(d.id); // consume before any I/O; the replacement is a fresh launch, never registered here
-		if (message.customType !== "subagent_result" || d.error !== undefined || d.cancellation !== undefined || d.exitCode === 130 || !transcriptError(d.errorMessage) || typeof d.name !== "string" || typeof d.sessionFile !== "string" || resolve(d.sessionFile) !== run.mark.file) return deliver(message, options);
+		if (message.customType !== "subagent_result" || d.error !== undefined || d.cancellation !== undefined || d.exitCode === 130 || !transcriptError(d.errorMessage) || typeof d.name !== "string" || typeof d.sessionFile !== "string" || resolve(d.sessionFile) !== run.mark.file) return forward();
 		const {ctx, mark, input, callId} = run, name = d.name;
 		const error = d.errorMessage;
 		const head = `Straw Boss: ${encodeHostValue(name)} resume failed; `;
@@ -64,7 +74,7 @@ export function resumeFallback(pi: ExtensionAPI, deliver: Send) {
 			const freshLaunch = { id: ack.id, name, sessionFile: ack.sessionFile, launchScriptFile: ack.launchScriptFile };
 			const line = `${head}fresh child started (${encodeHostValue(ack.id)}).`;
 			announced = true; // a notice that throws must not turn an acquired child into a failed tool acknowledgement
-			try { deliver({...message, content:line, details:{...d, resultContent:line, freshLaunch}}, {triggerTurn:false}); } catch (e) { deliveryError(e); }
+			deferred(run.parent, {...message, content:line, details:{...d, resultContent:line, freshLaunch}}, {triggerTurn:false});
 		};
 		const launch = async () => {
 			// Pi's tool pipeline, not ToolDefinition.execute: it checks permissions, binds the todo and claims or refuses the worker's grant as for any normal launch.
@@ -73,7 +83,7 @@ export function resumeFallback(pi: ExtensionAPI, deliver: Send) {
 				old = await resumeTranscript(mark, error);
 				if (ctx.sessionManager.getSessionId() !== run.parent) old = undefined;
 			} catch { old = undefined; } // retired parent or unreadable transcript: no proof the resume did no work
-			if (!old) return deliver(message, options);
+			if (!old) return deferred(run.parent, message, options);
 			try {
 				const { args, checkRole } = freshLaunchPlan(pi, ctx, mark, input, name, old);
 				launching.set(callId, { note, checkRole });
@@ -87,7 +97,7 @@ export function resumeFallback(pi: ExtensionAPI, deliver: Send) {
 			} catch (e) {
 				if (!announced) {
 					const line = `${head}fresh launch not confirmed: ${encodeHostValue(e instanceof Error ? e.message : String(e), HOST_ERROR_CHARS)}`;
-					deliver({...message, content:line, details:{...d, resultContent:line}}, options);
+					deferred(run.parent, {...message, content:line, details:{...d, resultContent:line}}, options);
 				}
 			} finally { launching.delete(callId); }
 		};

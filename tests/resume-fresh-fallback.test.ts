@@ -12,6 +12,7 @@ import { createReservations } from "../src/capres.ts";
 import { createQueue, createQueueWatch, queueDir } from "../src/capqueue.ts";
 import { writeSubagentSessionPolicy } from "@nubl/maestro/adapters/pi/session";
 import { createDelivery } from "@nubl/maestro/pi/subagents/delivery";
+import { resultDelivery } from '../src/host/result-delivery.ts';
 import { registerSteer } from "../src/host/steer.ts";
 import { simpleApi } from "../src/host/surface.ts";
 import { RUN_END_EVENT } from "../src/host/run-end.ts";
@@ -52,7 +53,8 @@ async function world(t: TestContext, options: {item?:string; refusal?:string; au
 		assert.equal(tool, 'subagent'); launches.push(args);
 		return options.refusal ? {isError:true,result:{content:text(options.refusal)}} : {isError:false,result:{content:text('started'),details:{id:'fresh',name,status:'started',sessionFile:join(c.dir,'fresh.jsonl'),launchScriptFile:join(f.ctx.sessionManager.getSessionDir(),'artifacts','s','subagent-scripts','fresh.sh')}}};
 	}});
-	const api = simpleApi(f.pi,{persistentRole:()=>false});
+	const api = simpleApi(f.pi,{persistentRole:()=>false,delivery:resultDelivery(f.pi)});
+	await f.emit('session_start');
 	api.registerTool({name:'subagent_resume',parameters:{},execute:async()=>{
 		if (options.early) { c.add(msg('assistant',[],{stopReason:'error',errorMessage:boundary})); api.sendMessage({customType:'subagent_result',display:true,content:'early boundary error',details:{id:'resume',name,exitCode:1,errorMessage:boundary,sessionFile:c.file}}); }
 		return {content:text('resumed'),details:{id:'resume',name,status:'started',sessionPath:c.file}};
@@ -90,6 +92,15 @@ test('a provider that cannot open its session need not have appended an assistan
 test('an incomplete tail is not proof that no tool ran',async t => {
 	const w = await world(t); appendFileSync(w.file,'{"type":"message",'); w.end(boundary);
 	assert.equal((await w.delivered).content,`failed: ${boundary}`); assert.equal(w.launches.length,0);
+});
+
+test('a refused fresh launch whose notice throws is retried at settle', async t => {
+	const w = await world(t,{refusal:'launch refused'}), attempted = Promise.withResolvers<void>();
+	const accept = w.f.pi.sendMessage;
+	w.f.pi.sendMessage = () => { attempted.resolve(); throw new Error('send unavailable'); };
+	w.failure(boundary); w.end(boundary); await attempted.promise;
+	w.f.pi.sendMessage = accept; await w.f.emit('agent_settled');
+	assert.match(String(w.sent[0]?.content),/fresh launch not confirmed/); assert.equal(w.launches.length,1);
 });
 
 test('another parent session does not inherit authority to start the fallback',async t => {

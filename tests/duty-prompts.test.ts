@@ -34,7 +34,7 @@ test("size caps: standing.md renders within 2,800 characters and 13 lines, integ
 		const standing = compose("standing", off).replace(/\{\{tab\}\}/g, "Ops 7");
 		assert.ok(lines(standing) <= 13 && standing.length <= 2800, `standing off=${off}: ${lines(standing)} lines, ${standing.length} characters`);
 	}
-	assert.equal(lines(read("integrator")), 14); // One line on naming the actual carrier when ending a transferred car.
+	assert.equal(lines(read("integrator")), 15); // One line on naming the actual carrier when ending a transferred car; one on `train clash` when assembling (C2, 2026-12-07).
 });
 
 test("standing.md carries what every standing turn needs and none of main.md's dispatch, done, car, or pairing rules", () => {

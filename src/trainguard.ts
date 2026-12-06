@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { availableParallelism, devNull, homedir, loadavg } from "node:os";
-import { evidencePath } from "./train/evidencepath.ts";
+import { evidencePath, unreadEvidence } from "./train/evidencepath.ts";
 import { execFileSyncExe } from "./exe.mjs";
 import { startMs, writerAlive } from "./server/traingate.ts";
 import { serverCli } from "./server/version.ts";
@@ -483,7 +483,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		for (const car of cars) {
 			if (car.accept.trim().toLowerCase() === "none") { out.push(...checkAcceptRef("none", appAccept).map((r) => `sb: car ${car.tickets[0]}: ${r.replace(/^sb: /, "")}`)); continue; }
 			const text = read(car.accept);
-			if (text === undefined) { out.push(`sb: car ${car.tickets[0]}: cannot read the evidence file ${car.accept}`); continue; }
+			if (text === undefined) { out.push(unreadEvidence(car.tickets[0], car.accept)); continue; }
 			const options: EvidenceOptions = { appAccept, head: car.head, exists: (path) => existsSync(expand(path, ctx)), isAncestor: isAncestorIn(ctx, app) };
 			out.push(...checkEvidence(text, options));
 		}

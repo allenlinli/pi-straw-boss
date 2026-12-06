@@ -4,7 +4,7 @@ import { execFileSyncExe } from "../exe.mjs";
 import { checkAcceptRef, checkEvidence } from "./accept.ts";
 import type { SlipFacts } from "./cars.ts";
 import { carRepos, readAppIntegration } from "./appsconfig.ts";
-import { evidencePath } from "./evidencepath.ts";
+import { evidencePath, unreadEvidence } from "./evidencepath.ts";
 
 /** Bounded regular-file inputs to `train check` and to receipt. */
 export function readInput(file: string): string {
@@ -24,7 +24,7 @@ export const ancestorIn = (repos: readonly string[]) => (older: string, newer: s
 });
 
 /** Run the CLI's slip/evidence checks on the stamped forward. Relative evidence is the integrator's, not the server's. */
-export async function receiptAcceptance({ accept, app, head }: SlipFacts, cwd: string, dir: string, git: (cwd: string, args: string[], env?: Record<string, string>) => Promise<string>): Promise<string[]> {
+export async function receiptAcceptance({ accept, app, head, tickets }: SlipFacts, cwd: string, dir: string, git: (cwd: string, args: string[], env?: Record<string, string>) => Promise<string>): Promise<string[]> {
 	const config = readAppIntegration(dir, app);
 	if (!config.ok) return [config.refusal];
 	const expand = (path: string) => evidencePath(path, cwd, homedir());
@@ -32,7 +32,7 @@ export async function receiptAcceptance({ accept, app, head }: SlipFacts, cwd: s
 	if (!/\.json$/i.test(accept)) return [`sb: accept: ${accept} is not an evidence file (.json)`];
 	let raw: string;
 	try { raw = readInput(expand(accept)); }
-	catch (error) { return [`sb: cannot read --accept ${accept}: ${(error as Error).message}`]; }
+	catch { return [unreadEvidence(tickets[0], accept)]; }
 	const options = { head, appAccept: config.accept, exists: (path: string) => existsSync(expand(path)) };
 	const queries = new Set<string>(), proven = new Set<string>();
 	// Let the validator identify precisely which delta entries need git. Do not reparse another schema or fan out processes per entry.

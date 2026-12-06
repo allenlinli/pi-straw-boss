@@ -46,6 +46,7 @@ test("receipt checks the forwarded evidence before recording a car or queuing it
 		const accept = "accept.json", text = slip({ accept });
 		w.book.noteForward({ fwd: "e".repeat(16), from: COORD, to: [INTEG], text });
 		const receive = () => w.integ.set({ state: "received", car: { head: SHA_A, project: "acme" }, fields: { train: CODE, departs: "next" } });
+		await assert.rejects(receive(), { message: "sb: car T-15: cannot read the evidence file accept.json" });
 		writeFileSync(join(w.work, "proof.txt"), "passed");
 		for (const [bad, message] of [
 			[[], "sb: evidence file must be a JSON object"],

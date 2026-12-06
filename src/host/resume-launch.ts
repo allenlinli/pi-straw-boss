@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readSubagentSessionPolicy, readSubagentSystemPrompt } from "@nubl/maestro/adapters/pi/session";
 import { loadAgentDefaults, resolveDenyTools } from "@nubl/maestro/pi/subagents/catalog";
+import { createBriefChecks } from "./brief-checks.ts";
 import { snapshotOfBranch } from "../todo.ts";
 import { encoded } from "../straggler.ts";
 import type { ResumeMark, resumeTranscript } from "./resume-transcript.ts";
@@ -24,11 +25,12 @@ function boundItem(branch: ReturnType<ExtensionContext['sessionManager']['getBra
 
 export function freshLaunchPlan(pi: ExtensionAPI, ctx: ExtensionContext, mark: ResumeMark, input: Json, name: string, old: NonNullable<Awaited<ReturnType<typeof resumeTranscript>>>) {
 	const sm = ctx.sessionManager, branch = sm.getBranch();
-	const launch = branch.flatMap(e => {
+	const saved = branch.flatMap((e, index) => {
 		if (e.type !== "message" || e.message.role !== "toolResult" || e.message.toolName !== "subagent" || e.message.isError) return [];
 		const d = e.message.details;
-		return record(d) && d.status === "started" && d.sessionFile === mark.file ? [d] : [];
+		return record(d) && d.status === "started" && d.sessionFile === mark.file ? [{launch:d, index}] : [];
 	}).at(-1);
+	const launch = saved?.launch;
 	const policy = readSubagentSessionPolicy(mark.file);
 	if (policy.owner !== "public" || policy.persistent) throw new Error("the saved launch is not an ordinary child");
 	if (policy.version === 1 && !launch) throw new Error("the saved policy does not identify the role");
@@ -45,7 +47,9 @@ export function freshLaunchPlan(pi: ExtensionAPI, ctx: ExtensionContext, mark: R
 	const model = old.model ?? string(launch?.model), thinking = old.thinking ?? string(launch?.thinking);
 	if (!model || !/^[^/\s,]+\/[^\s,]+$/.test(model) || !thinking) throw new Error("the saved model or thinking level could not be recovered");
 	const item = boundItem(branch, mark.file, sm.getSessionId(), string(launch?.item));
-	const original = string(launch?.task) ?? old.task, follow = string(input.message);
+	const savedTask = string(launch?.task) ?? old.task, follow = string(input.message);
+	const block = saved && typeof launch?.item === 'string' && createBriefChecks()(launch.item, {getBranch:()=>branch.slice(0,saved.index), getSessionId:()=>sm.getSessionId()});
+	const original = block && savedTask?.endsWith(`\n\n${block}`) ? savedTask.slice(0,-block.length-2) : block && savedTask === block ? undefined : savedTask;
 	const task = ["Your previous session could not be resumed. Continue in this fresh session.", original && `Original task:\n${original}`, old.report && `Previous assistant report:\n${encoded(name, old.report, Infinity)}`, follow && `Resume message:\n${follow}`].filter(Boolean).join("\n\n");
 	const systemPrompt = !agent && readSubagentSystemPrompt(mark.file)?.prompt;
 	return { checkRole, args: { name, task, model, thinking, tools: policy.tools?.join(",") ?? "", cwd: old.cwd, fork: false, ...(agent && { agent }), ...(item && { item }), ...(input.autoExit === false && { interactive: true }), ...(systemPrompt && { systemPrompt }), ...(typeof input.topicOverride === "string" && { topicOverride: input.topicOverride }) } };

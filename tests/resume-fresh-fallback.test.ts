@@ -12,6 +12,7 @@ import { createReservations } from "../src/capres.ts";
 import { createQueue, createQueueWatch, queueDir } from "../src/capqueue.ts";
 import { writeSubagentSessionPolicy } from "@nubl/maestro/adapters/pi/session";
 import { createDelivery } from "@nubl/maestro/pi/subagents/delivery";
+import { createBriefChecks } from '../src/host/brief-checks.ts';
 import { resultDelivery } from '../src/host/result-delivery.ts';
 import { registerSteer } from "../src/host/steer.ts";
 import { simpleApi } from "../src/host/surface.ts";
@@ -121,6 +122,17 @@ test('even a child that reports before the start acknowledgement returns gets on
 test('the resume item supplies checks, never rebinds the fresh child to another todo',async t => {
 	const w = await world(t,{item:'t_anothertod',autoExit:false}); w.failure(boundary); w.end(boundary); await w.delivered;
 	assert.equal(w.launches[0]?.item,uid); assert.equal(w.launches[0]?.interactive,true);
+});
+
+test('a fresh brief replaces the launch-time checks with one current block', async t => {
+	const w = await world(t), sm = w.f.ctx.sessionManager, ledger = sm.getBranch()[0] as unknown as {data:{tasks:{anchor?:string}[]}};
+	ledger.data.tasks[0]!.anchor = 'old check';
+	const original = 'Inspect the kept-end delivery.', oldBlock = createBriefChecks()(uid,sm); assert.ok(oldBlock);
+	const changed = structuredClone(ledger); changed.data.tasks[0]!.anchor = 'current check';
+	Object.assign(sm,{getBranch:()=>[ledger,msg('toolResult',[],{toolName:'subagent',details:{status:'started',sessionFile:w.file,item:uid,task:`${original}\n\n${oldBlock}`}}),changed]});
+	w.failure(boundary); w.end(boundary); await w.delivered;
+	const brief = `${w.launches[0]?.task}\n\n${createBriefChecks()(uid,sm)}`;
+	assert.ok(brief.includes(original)); assert.equal(brief.match(/Your check:/g)?.length,1); assert.match(brief,/Your check: current check/);
 });
 
 test('the replacement is addressable by its fresh run ID, but a copied notice is not proof of ownership',async t => {

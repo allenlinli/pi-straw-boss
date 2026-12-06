@@ -1,4 +1,5 @@
 import { snoozeId } from "../snooze.ts";
+import type { CapAdjust } from "../capadjust.ts";
 import { createQueueWatch, queueDir, queueSummary } from "../capqueue.ts";
 import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, joinCaps, LOAD_SHARE, type MainCap, type MainFacts, type MainRow, pauseText, purgeCaps, readCaps, type SnoozeEnds, readDevice, readSent, roomFor, SILENT_MS, STALE_DEFAULTS, type StaleMs, THROTTLE_MS, UNDER_HOLD_MS, underFor, writeDevice, writeSent } from "../capacity.ts";
 import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf, writeHold } from "../hold.ts";
@@ -59,6 +60,8 @@ export interface CapDeps {
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** `capacity.budget` of config.json; none when unset. */
 	budget(): number | undefined;
+	/** A standing main's move of the budget in force (capadjust.ts), which the device row names beside it. */
+	adjust?(): Omit<CapAdjust, "v"> | undefined;
 	/** `capacity.staleMinutes` and `capacity.staleUnattendedMinutes` of config.json; today's 120 and 30 without it. */
 	stale?(): StaleMs;
 	/** The machine's load, and its pressure level and memory readings when the load monitor has a fresh sample (`loadOf`). */
@@ -180,7 +183,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			purgeCaps(d.dir, new Set(facts.map((m) => m.session)), now);
 			// The first end seen of each snooze, by its identity (review F001; docs/specs/2026-11-28-stale-snooze.md).
 			const caps = readCaps(d.dir), ends: SnoozeEnds = Object.fromEntries(Object.entries(sent).flatMap(([k, at]) => (k.startsWith(SNOOZE_END) ? [[k.slice(SNOOZE_END.length), at]] : [])));
-			const { load1, cores, pressure, memPct, swapGrowPct, psiFull60 } = d.load(), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
+			const { load1, cores, pressure, memPct, swapGrowPct, psiFull60 } = d.load(), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), adjust: d.adjust?.(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
 			for (const [id, at] of Object.entries(ends)) sent[SNOOZE_END + id] = at;
 			const every = dev.unattended ? spans.unattendedMs : spans.attendedMs; // the stale reminder's interval, its repeat, and its throttle
 			underSince = roomFor(dev) ? (underSince ?? now) : undefined;

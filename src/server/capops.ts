@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { safeSession } from "../board.ts";
 import { lineEntries } from "../boardline.ts";
 import { capDir, type MainFacts, readBudget, readStale } from "../capacity.ts";
+import { readAdjust } from "../capadjust.ts";
 import type { WatchFact } from "../snooze.ts";
 import { type HerdrRun, panes as herdrPanes, type Session, workspaces as herdrWorkspaces } from "../herdr.ts";
 import { readHolds } from "../link/holds.ts";
@@ -114,7 +115,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	// The local load monitor (loadsampler.ts) samples once a minute on its own timer; the watch reads its latest sample (a test's seams bring their own load).
 	const sampler = o.over ? undefined : startLoadSampler({ dir: join(capDir(boardDir), "load"), now: o.now, log: o.log });
 	const watch = createCapWatch({
-		dir: capDir(boardDir), now: o.now, mono: () => performance.now(), log: o.log, budget: () => readBudget(o.stateDir), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
+		dir: capDir(boardDir), now: o.now, mono: () => performance.now(), log: o.log, budget: () => readBudget(o.stateDir), adjust: () => ((a) => a && (({ v: _v, ...rest }) => rest)(a))(readAdjust(o.stateDir)), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
 		load: () => loadOf(sampler?.latest(), o.now(), () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() })), holds: () => readHolds(join(o.stateDir, "link"), o.now()),
 		mains: async () => {
 			const sessions = await o.sessions(), panes = await herdrPanes(o.run), monitors = o.monitorPanes(), now = o.now();

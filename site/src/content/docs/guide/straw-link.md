@@ -82,6 +82,12 @@ The grant covers the repository and all its worktrees. `/boss hooks` lists the g
 
 See [Setting up an unattended device](/pi-straw-boss/docs/guide/unattended-device/).
 
+## When a wait is held
+
+`held · full (25 open from you)` means your device has used all 25 slots in that workspace. Leave the wait in place: the receiver retries it when a slot frees. A wait already `taken` or `told` frees its slot after 24 hours without a state change; you can still find and answer it on the board.
+
+To withdraw only L1384, use `call_tower` with `why: milestone` and `waitsOn: {device: "box", cancel: true, wait: "L1384"}`. Without `wait`, you withdraw **all** your open waits to that device.
+
 ## In pi
 
 `/boss link` lists this computer's teams, members, and waiting join requests; the other `/boss link` lines answer confirms and forwarded questions, make, show and cancel invites, run the admin acts above, and stop a unit on a box.

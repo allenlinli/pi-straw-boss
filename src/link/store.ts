@@ -60,6 +60,8 @@ export interface TeamFile {
 }
 /** A message waiting for a tower, as the holder decrypted and checked it. */
 export interface InboxItem {
+	/** Local only: its sender has a receipt saying the open wait is held for a slot. */
+	heldNotified?: true;
 	v: 1;
 	/** The envelope id, hex. */
 	id: string;

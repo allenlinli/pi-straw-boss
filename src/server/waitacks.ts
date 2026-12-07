@@ -1,11 +1,52 @@
-import type { WaitWireState } from "../link/kinds.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { waitOwner, type WaitWire, type WaitWireState } from "../link/kinds.ts";
 import type { LinkWait, WaitsDeps } from "./linkwaits.ts";
+import { ensureDir, towerDir, writeDurable } from "./towerstore.ts";
 
-/** A state goes back only for a wait the sender sent with the sixth field. A notice expects no answer. */
-export function waitAcks(d: WaitsDeps) {
-	return async (ws: string, w: LinkWait, state: WaitWireState, text: string, owner = ""): Promise<void> => {
-		if (!w.wait || w.kind === "notice" || !d.caps(w.team, w.device).includes("tower.wait")) return;
-		const sent = await d.send(ws, { device: w.device, text, wait: { id: w.wait, state, owner, what: w.what, handle: "" } }).catch((e: Error) => ({ ok: false, error: e.message }));
-		if (!sent.ok) d.log("link-wait-ack-failed", { ws, n: w.n, state, error: String(sent.error ?? "").slice(0, 160) });
+interface Receipt { team: string; device: string; text: string; wait: WaitWire; at: number }
+const MAX_ACKS = 128, BATCH = 8;
+
+/** Only code-written receipts, not answer bodies. The router serializes writers. Keep the latest state per thread;
+ * a crash after a send can replay it, which the raiser's state comparison makes a no-op. */
+export function waitAcks(d: WaitsDeps, keepMs: number) {
+	const file = (ws: string) => join(towerDir(d.slot, ws), "waitacks.json");
+	const read = (ws: string): Receipt[] => {
+		try { return JSON.parse(readFileSync(file(ws), "utf8")) as Receipt[]; }
+		catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
+	};
+	const write = (ws: string, rows: Receipt[]) => { ensureDir(towerDir(d.slot, ws)); writeDurable(file(ws), rows); };
+	const attempt = async (ws: string, row: Receipt) => {
+		const { team, device, text, wait } = row;
+		if (!d.caps(team, device).includes(wait.state === "held" ? "tower.held" : "tower.wait")) return { ok: false, error: "no fresh wait capability" };
+		return d.send(ws, { team, device, text, wait }).catch((e: Error) => ({ ok: false, error: e.message }));
+	};
+	const send = async (ws: string, team: string, device: string, wait: WaitWire, text: string) => {
+		const before = read(ws), rows = before.filter(r => r.team !== team || r.device !== device || r.wait.id !== wait.id);
+		const row = { team, device, wait, text, at: d.now() }, result = await attempt(ws, row);
+		if (result.ok) { if (rows.length !== before.length) write(ws, rows); return; }
+		if (rows.length >= MAX_ACKS) {
+			const old = rows.shift()!;
+			d.log("link-wait-ack-evicted", { ws, wait: old.wait.id, state: old.wait.state, reason: "queue full" });
+		}
+		// Receipt text is explanatory; a told receipt can list many standing mains. The structured fields carry the state.
+		write(ws, [...rows, { ...row, text: row.text.slice(0, 2048) }]);
+		d.log("link-wait-ack-queued", { ws, wait: wait.id, state: wait.state, error: String(result.error ?? "").slice(0, 160) });
+	};
+	return {
+		send,
+		async ack(ws: string, w: LinkWait, state: WaitWireState, text: string, owner = "") {
+			if (w.wait && w.kind !== "notice") await send(ws, w.team, w.device, { id: w.wait, state, owner: waitOwner(owner), what: w.what, handle: "" }, text);
+		},
+		async drain(ws: string) {
+			const rows = read(ws);
+			for (let i = 0, count = Math.min(BATCH, rows.length); i < count; i++) {
+				const row = rows.shift()!;
+				if (d.now() - row.at >= keepMs) d.log("link-wait-ack-expired", { ws, wait: row.wait.id, state: row.wait.state });
+				else if (!(await attempt(ws, row)).ok) rows.push(row);
+				else d.log("link-wait-ack-sent", { ws, wait: row.wait.id, state: row.wait.state });
+				write(ws, rows);
+			}
+		},
 	};
 }

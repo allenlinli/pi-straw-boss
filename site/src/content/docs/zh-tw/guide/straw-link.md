@@ -82,6 +82,12 @@ sb 不過濾 SQL：目標 `argv` 裡的唯讀登入才是防線，所以絕不�
 
 見[設定無人值守裝置](/pi-straw-boss/docs/zh-tw/guide/unattended-device/)。
 
+## 等待額滿時
+
+看到 `held · full (25 open from you)`，表示你的裝置在該工作區的 25 個名額都已用完。不用重送；有空位時，接收端會繼續處理。已經 `taken` 或 `told` 的等待，連續 24 小時沒變更狀態就會讓出名額，仍可在看板上找到並回覆。
+
+若只要撤回 L1384，請用 `call_tower`，帶 `why: milestone` 和 `waitsOn: {device: "box", cancel: true, wait: "L1384"}`。省略 `wait` 會撤回**你送往該裝置的所有未結等待**。
+
 ## 在 pi 裡
 
 `/boss link` 列出這台電腦的團隊、成員與等待中的加入請求；其他 `/boss link` 行則回答 confirm 與轉送來的問題、建立、顯示並取消邀請、執行上述管理動作，以及停掉盒子上的單位。

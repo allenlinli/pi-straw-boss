@@ -101,7 +101,7 @@ export interface HolderOptions {
 	 */
 	waits?: {
 		/** True: taken (it leaves the inbox). False: no tower here routes it (none is open, or one the server does not run), so it is a tower message that found no tower. `held`: it stays in the inbox for a later pass. */
-		take(item: InboxItem, workspace: string | undefined): Promise<boolean | "held">;
+		take(item: InboxItem, workspace: string | undefined): Promise<boolean | "held" | "held-notified">;
 		orphan?(item: InboxItem, mainName: string, workspace: string | undefined): Promise<boolean | "held">;
 		notice?(n: { team: string; device: string; label: string; kind: string; text: string; ref: string }): void;
 		/** The open waits a device's mains have on this computer, by the main's handle (`L<n>` ids): the ally card's "waiting on" line (item D). */
@@ -148,7 +148,7 @@ export const CONFIRM_MAX = 20;
 /** `awaitsReply`: an ask id (32 hex) a local tower made for a main; `inReplyTo`: the ask id of the message this one answers (an ally run's reply). Each is written to the wire only against the peer's `caps` (Replies for a main). */
 /** `wait`: a link wait or its state (docs/specs/2026-11-21-box-mac-waits.md §2.3), written as the sixth field to a peer whose `caps` list `tower.wait`; to any other an open wait goes as text whose first line is `[waits on you: <what>]`, and a state is not sent. */
 /** `served`: as in `ConfirmRequestInput`. */
-export interface SendRequest { fromSession: string; served?: boolean; device: string; workspace?: string; text: string; reply: boolean; awaitsReply?: string; inReplyTo?: string; wait?: WaitWire }
+export interface SendRequest { fromSession: string; served?: boolean; team?: string; device: string; workspace?: string; text: string; reply: boolean; awaitsReply?: string; inReplyTo?: string; wait?: WaitWire }
 export type SendResult = { ok: true; text: string; details: Record<string, unknown> } | { ok: false; error: string };
 /** What the GUI shows as a notice. `data` is plain text and numbers: the page puts them in text nodes. */
 export type AlertKind = "join-request" | "confirm" | "dialog" | "fork" | "mismatch" | "unreachable" | "inbox" | "held" | "served" | "notice";
@@ -242,7 +242,7 @@ export const CAP_REFRESH_MS = 10 * 60_000;
 /** A hold whose main is missing from pi-intercom's list this long is gone (a /reload or a reconnect is shorter). */
 export const HOLD_GONE_MS = 2 * 60_000, HOLD_CAPS_WAIT_MS = 90_000;
 /** What this build takes (docs/specs/2026-10-26-sb-backend.md, Replies for a main). A `caps` older than 2 hours counts as none. */
-export const CAPS_FEATURES = ["tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded", "unit-status.active", "cap.adjust", "job.v1", "serves:evidence"] as const;
+export const CAPS_FEATURES = ["tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded", "unit-status.active", "cap.adjust", "job.v1", "serves:evidence", "tower.held"] as const;
 export const CAPS_STALE_MS = 2 * 3600_000;
 /** A live frame is worth nothing late: its post gives up after this, so a stalled relay does not hold the serial chain of sends (spec §11.1, task 5). */
 export const LIVE_POST_MS = 5000;
@@ -252,7 +252,7 @@ export const LIVE_FRESH_MS = 60_000;
 export const HELLO = "hello";
 /** The features a `caps` lists: `hello` first, so a decoder that keeps only the first 16 (before 0.99.0) still sees it and every feature it knows; the rest by what this holder runs. */
 export const capsList = (o: { hello: boolean; unitStop: boolean; operate: boolean; waits: boolean; pool?: boolean; capAdjust?: boolean; jobs?: boolean; evidence?: boolean }): string[] =>
-	(o.hello ? [HELLO] : []).concat((CAPS_FEATURES as readonly string[]).filter((f) => (f !== "unit-stop" || o.unitStop) && (f !== "operate/1" || o.operate) && ((f !== "tower.wait" && f !== "tower.standing" && f !== "tower.approval" && f !== "tower.note" && f !== "tower.carded") || o.waits) && (f !== POOL_CAP || o.pool === true) && (f !== ADJUST_CAP || o.capAdjust === true) && (f !== JOB_CAP || o.jobs === true) && (f !== SERVES_EVIDENCE || (o.jobs === true && o.evidence === true))));
+	(o.hello ? [HELLO] : []).concat((CAPS_FEATURES as readonly string[]).filter((f) => (f !== "unit-stop" || o.unitStop) && (f !== "operate/1" || o.operate) && ((f !== "tower.wait" && f !== "tower.standing" && f !== "tower.approval" && f !== "tower.note" && f !== "tower.carded" && f !== "tower.held") || o.waits) && (f !== POOL_CAP || o.pool === true) && (f !== ADJUST_CAP || o.capAdjust === true) && (f !== JOB_CAP || o.jobs === true) && (f !== SERVES_EVIDENCE || (o.jobs === true && o.evidence === true))));
 export const CAPS_REFRESH_MS = 3600_000, CAPS_MIN_MS = 15_000, CAPS_OFF_MS = 3600_000, REPLY_OFF_MS = 3600_000, FALLBACK_LOG_MS = 3600_000;
 
 /** The default wait for the relay in `send`; the tower waits for the holder's answer longer than this plus the lock wait (runtime.ts `ASK_MS`), or it would give up on a message that was sent. */

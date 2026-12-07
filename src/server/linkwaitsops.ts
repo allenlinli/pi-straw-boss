@@ -81,7 +81,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		send: async (ws, req) => {
 			const link = o.link(), identity = o.towers()?.identityOf(ws);
 			if (!link || !identity) return { ok: false, error: "no tower or link holder runs for this workspace" };
-			return link.request({ op: "send", device: req.device, text: req.text, reply: false, ...(req.wait ? { wait: req.wait } : {}), ...(req.inReplyTo ? { inReplyTo: req.inReplyTo } : {}) }, identity, true);
+			return link.request({ op: "send", device: req.device, ...(req.team ? { team: req.team } : {}), text: req.text, reply: false, ...(req.wait ? { wait: req.wait } : {}), ...(req.inReplyTo ? { inReplyTo: req.inReplyTo } : {}) }, identity, true);
 		},
 		caps: (team, device) => o.link()?.holder?.capsFor(team, device) ?? [],
 		deviceId: () => o.link()?.holder?.deviceId,
@@ -164,9 +164,17 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						return reach ? { ...target, warning: reach.warn } : target;
 					}
 					case "wait-act": return { ok: true, text: await router.act(from, String(body.id ?? ""), body.state, typeof body.message === "string" ? body.message : undefined) };
+					case "wait-cancel-one":
 					case "wait-cancel": {
 						const target = resolve(body.device);
 						if (!target.ok) return target;
+						const id = body.wait;
+						if (body.op === "wait-cancel-one" || id !== undefined) {
+							if (typeof id !== "string" || !/^(?:L[1-9]\d*|[0-9a-f]{32})$/.test(id)) throw new Error("wait must be L<n> or the 32-hex wire id");
+							const count = await router.cancel(from, target.id, id);
+							if (!count) throw new Error(`No open wait ${id} of yours to ${target.label}`);
+							return { ok: true, count, text: `Withdrew ${id} to ${target.label}.` };
+						}
 						const count = await router.cancel(from, target.id);
 						return { ok: true, count, text: count ? `Withdrew ${count} open wait${count > 1 ? "s" : ""} to ${target.label}; it is told.` : `You have no open wait to ${target.label}.` };
 					}

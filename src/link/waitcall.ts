@@ -38,17 +38,18 @@ export const callTowerParameters = (towerCall: boolean) => {
 		route: Type.Optional(Type.String({ description: "why route: the repo or app path the work is in." })),
 		waitsOn: Type.Optional(Type.Object({
 			device: Type.String({ description: "Label, short id, or id." }),
-			owner: Type.Optional(Type.String({ description: "Owner there: main name or b:<16 hex>, max 40 chars." })),
-			what: Type.Optional(Type.String({ description: "Pending step, 1 line, max 200 bytes." })),
-			cancel: Type.Optional(Type.Boolean({ description: "With why milestone: withdraw your open wait." })),
-		}, { description: "why blocked: only that device can take the next step; sb forwards the wait." })),
+			owner: Type.Optional(Type.String({ description: "Main name or b:<16 hex>; max 40 chars." })),
+			what: Type.Optional(Type.String({ description: "Step, 1 line, ≤200 bytes." })),
+			cancel: Type.Optional(Type.Boolean({ description: "milestone: withdraw wait (L<n>/wire id); omit wait for all." })),
+			wait: Type.Optional(Type.String()),
+		}, { description: "blocked: only this device can take the next step." })),
 		linkWait: Type.Optional(Type.Object({
 			id: Type.String({ description: "L<n> from board_read, section waits." }),
 			state: Type.Union([Type.Literal("taken"), Type.Literal("note"), Type.Literal("done"), Type.Literal("declined"), Type.Literal("escalated")], { description: "taken: own it; note: send message, keep open; done/declined: send message, close; escalated (why blocked): leave to boss." }),
 		}, { description: "Answer a linked device's wait here (kind=link_wait)." })),
 		standing: Type.Optional(Type.Object({
 			device: Type.String({ description: "Label, short id, or id." }),
-			what: Type.Optional(Type.String({ description: "One line of at most 200 bytes; default the message's first line." })),
+			what: Type.Optional(Type.String({ description: "≤200 bytes; default: message's first line." })),
 		}, { description: "To that device's standing main, not your tower: question (why blocked) or notice (why milestone). A notice on a wait you hold from that device: linkWait note." })),
 		boss: bossParameter(),
 	});
@@ -66,6 +67,7 @@ export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["
 			if (standing) return standingMode(m, call, standing);
 			if (linkWait) return linkWaitMode(m, call, linkWait);
 			if (!waitsOn) return plainMode(m, call);
+			if (waitsOn.wait !== undefined && !waitsOn.cancel) throw new Error("waitsOn.wait goes with cancel: true");
 			return waitsOn.cancel ? cancelMode(m, call, waitsOn) : waitsOnMode(m, call, waitsOn);
 		});
 }
@@ -73,7 +75,7 @@ export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["
 // The modes of a call: one function each, after the check that at most one of waitsOn, linkWait, standing, and boss is given.
 interface Modes { callTower: Reach["callTower"]; link: Pick<Link, "waitOp">; bossAsk?: BossAsk }
 interface Call { message: string; why?: "milestone" | "shared" | "blocked" | "route"; workspace?: string; reply?: boolean; route?: string }
-interface WaitsOn { device: string; owner?: string; what?: string; cancel?: boolean }
+interface WaitsOn { device: string; owner?: string; what?: string; cancel?: boolean; wait?: string }
 
 /** Work outside this main's topic (docs/specs/2026-11-30-topic-mains.md): the tower routes it to the main of that topic or opens one; the header carries the repository, which the sb server matches with the topics. */
 async function routeMode({ callTower }: Modes, { message, why, workspace, reply, route }: Call) {
@@ -111,6 +113,12 @@ async function linkWaitMode({ callTower, link }: Modes, { message, why, workspac
 /** The withdrawal of this session's open wait on a teammate device. */
 async function cancelMode({ callTower, link }: Modes, { message, why, workspace, reply }: Call, waitsOn: WaitsOn) {
 	if (why !== "milestone") throw new Error("waitsOn cancel goes with why milestone");
+	if (waitsOn.wait !== undefined) {
+		// An old server must refuse, never interpret the request or milestone as a blanket withdrawal.
+		const withdrawn = await link.waitOp({ op: "wait-cancel-one", device: waitsOn.device, wait: waitsOn.wait });
+		const sent = await callTower(message, workspace, reply ?? false, why);
+		return { text: `${String(withdrawn.text)} ${sent.text}`, details: sent.details };
+	}
 	const target = await link.waitOp({ op: "device-resolve", device: waitsOn.device }), withdrawn = await link.waitOp({ op: "wait-cancel", device: waitsOn.device });
 	const sent = await callTower(message, workspace, reply ?? false, why, { waitsOn: { short: String(target.short), cancel: true } });
 	return { text: `${String(withdrawn.text)} ${sent.text}`, details: sent.details };

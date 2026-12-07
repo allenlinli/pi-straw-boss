@@ -343,6 +343,8 @@ test("BMWR2-F001: a held wait the holder offers again every 5 s, while its devic
 	for (let i = 0; i < OPEN_PER_DEVICE; i++) assert.equal(await w.router.take(item({ what: `w${i}` }), "w15X"), true);
 	const at = join(towerDir(slot, "w15X"), "linkwaits.json"), before = statSync(at), held = item({ what: "one more" });
 	for (let i = 0; i < 3; i++) assert.equal(await w.router.take(held, "w15X"), "held");
+	w.t += 2 * 24 * 3600_000;
+	assert.equal(await w.router.take(held, "w15X"), "held", "unclaimed open cards never age out of their slots; no unknown state goes to an older peer");
 	const after = statSync(at);
 	assert.deepEqual([after.ino, after.mtimeMs], [before.ino, before.mtimeMs], "the ledger is not written");
 	assert.equal(w.logs.filter((e) => e === "link-wait-full").length, 1);
@@ -354,9 +356,10 @@ test("full: the inbox gets one held receipt and drains when told/taken slots rea
 	await w.router.act("s", "L1", "taken");
 	const next = item({});
 	w.t += 24 * 3600_000 - 1;
+	await w.router.act("s", "L1", "taken"); // same owner and same state: no extension
 	assert.equal(await w.router.take(next, "w15X"), "held-notified");
 	assert.equal(w.sends.at(-1)?.req.wait?.state, "held");
-	const marked = { ...next, heldNotified: true };
+	const marked = { ...next, heldNotified: true as const };
 	assert.equal(await w.router.take(marked, "w15X"), "held");
 	assert.equal(w.sends.filter(s => s.req.wait?.id === next.wait!.id).length, 1);
 	w.t++;
@@ -372,9 +375,10 @@ test("state ack survives a restart without a tower; the next sweep delivers it o
 	first.refused = true;
 	await first.router.take(item({}), "w15X");
 	assert.ok(first.logs.includes("link-wait-ack-queued"));
+	await first.router.act("s", "L1", "taken"); // a later receipt supersedes the undelivered told
 	const next = world({ mains: first.mains });
 	await next.router.tick(); await next.router.tick();
-	assert.deepEqual(next.sends.map(s => [s.ws, s.req.wait?.state, s.req.wait?.id]), [["w15X", "told", ledger()[0]!.wait]]);
+	assert.deepEqual(next.sends.map(s => [s.ws, s.req.team, s.req.wait?.state, s.req.wait?.id]), [["w15X", "t1", "taken", ledger()[0]!.wait]]);
 });
 
 test("a raiser sees full once, then told; its targeted cancel never touches another wait or raiser", async () => {
@@ -383,7 +387,7 @@ test("a raiser sees full once, then told; its targeted cancel never touches anot
 	sent(1, "s"); sent(2, "s"); sent(3, "other");
 	const id = ledger()[0]!.wait!;
 	for (const state of ["held", "held", "told", "held"] as const) {
-		await w.router.take(item({ id, state } as Partial<WaitWire>), "w15X");
+		await w.router.take(item({ id, state }), "w15X");
 		if (w.posts.length === 1) assert.match(JSON.stringify(w.router.view({})[0]), /full.*25 open from you/);
 	}
 	assert.equal(w.posts.length, 2); assert.match(w.posts[0]!.text, /held.*full.*25 open from you/);

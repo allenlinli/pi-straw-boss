@@ -89,7 +89,7 @@ export interface TowerMessage { fromWorkspace: string; toWorkspace: string; repl
  * boss; written only to a device whose `caps` list `tower.approval`. `carded` (field 2026-12-05): the receiver told no main and put it on its boss's list, the card's id (`W<n>`) as owner; written only to a device whose `caps` list
  * `tower.carded` (an older decoder refuses a state it does not know), to any other as `told`.
  */
-export const WAIT_STATES = ["open", "told", "taken", "done", "declined", "cancelled", "expired", "escalated", "carded"] as const;
+export const WAIT_STATES = ["open", "told", "taken", "done", "declined", "cancelled", "expired", "escalated", "carded", "held"] as const;
 export type WaitWireState = (typeof WAIT_STATES)[number];
 /**
  * A link wait as it travels: its id (16 random bytes in hex), its state, the owner the sender named (40 characters), what it waits on (one line, 200 bytes), and the sender main's handle (16 hex, or empty). `kind`, the optional sixth
@@ -156,7 +156,7 @@ export const waitOwner = (text: string) => cutChars(oneLine(text, LIMITS.short).
 export const waitWhat = (text: string) => oneLine(text, LIMITS.stopReason).trim();
 const encodeWait = (w: WaitWire): Buffer => {
 	if (!askIdOk(w.id)) throw new RangeError("a wait id is 32 lowercase hex digits");
-	if (!(WAIT_STATES as readonly string[]).includes(w.state)) throw new RangeError("a wait's state is one of open, told, taken, done, declined, cancelled, expired, escalated, carded");
+	if (!(WAIT_STATES as readonly string[]).includes(w.state)) throw new RangeError("a wait's state is one of open, told, taken, done, declined, cancelled, expired, escalated, carded, held");
 	if (w.handle !== "" && !handleOk(w.handle)) throw new RangeError("a main's handle is 16 lowercase hex digits");
 	if (w.kind !== undefined && !(WAIT_KINDS as readonly string[]).includes(w.kind)) throw new RangeError("a wait's kind is question, notice, or approval");
 	if (w.re !== undefined && w.kind !== "notice") throw new RangeError("re goes with a notice");

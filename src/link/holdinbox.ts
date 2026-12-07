@@ -96,9 +96,23 @@ export class TowerInbox {
 				// A link wait, or a state of one: the router takes it (docs/specs/2026-11-21-box-mac-waits.md §2.2); no ally run ever gets it. One it holds waits here for the next pass. One no tower here routes goes on below as a tower
 				// message that found no tower (woken, opened, or told to the boss), or to a tower the server does not run, never to an ally run (BMWR-F002).
 				const took = await this.c.o.waits.take(item, pickedWs()).catch((error: Error) => (store.log({ event: "wait-take-failed", id, error: error.message }), "held" as const));
+				if (took === "held-notified") await store.withLock(() => {
+					const current = store.readInbox(id);
+					if (current) store.putInbox({ ...current, heldNotified: true });
+				});
 				if (took === true) {
 					this.waiting.delete(id);
-					await store.withLock(() => store.removeInbox(id));
+					await store.withLock(() => {
+						// The open may still be held here, without a ledger row to cancel. Match its authenticated sender and team too.
+						if (item.wait?.state === "cancelled" || item.wait?.state === "expired") for (const other of store.inboxIds()) {
+							const pending = store.readInbox(other);
+							if (pending?.wait?.state === "open" && pending.from === item.from && pending.team === item.team && pending.wait.id === item.wait.id) {
+								store.removeInbox(other);
+								this.waiting.delete(other);
+							}
+						}
+						store.removeInbox(id);
+					});
 				}
 				if (took !== false) continue;
 			}

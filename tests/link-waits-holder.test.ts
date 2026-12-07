@@ -45,7 +45,7 @@ interface Rig {
 	orphans: { item: InboxItem; asker: string; ws: string | undefined }[];
 	notices: string[];
 	/** What the router's take answers (true by default); `false` is a wait no tower here routes. */
-	takes: (ws: string | undefined) => boolean | "held";
+	takes: (ws: string | undefined, item: InboxItem) => boolean | "held" | "held-notified";
 }
 function rig(name: "a" | "b", o: { entries?: ReturnType<typeof rosterOf>; capsMs?: number; waits?: boolean } = {}): Rig {
 	const keys = name === "a" ? alice : bob, entries = o.entries ?? rosterOf();
@@ -66,7 +66,7 @@ function rig(name: "a" | "b", o: { entries?: ReturnType<typeof rosterOf>; capsMs
 		capsMs: o.capsMs ?? 3600_000, capsMinMs: 5,
 		asks: { take: (q) => (r.taken.push(q), r.open) },
 		served: (identity) => void r.served.push(identity),
-		...(o.waits ? { waits: { take: async (item: InboxItem, ws: string | undefined) => (r.waited.push({ item, ws }), r.takes(ws)), orphan: async (item: InboxItem, asker: string, ws: string | undefined) => (r.orphans.push({ item, asker, ws }), true) } } : {}),
+		...(o.waits ? { waits: { take: async (item: InboxItem, ws: string | undefined) => (r.waited.push({ item, ws }), r.takes(ws, item)), orphan: async (item: InboxItem, asker: string, ws: string | undefined) => (r.orphans.push({ item, asker, ws }), true) } } : {}),
 	});
 	cleanup.push(() => r.holder.stop());
 	relay.addTeam(TEAM, [alice.id, bob.id], entries);
@@ -146,6 +146,20 @@ const withoutCap = (r: Rig, device: string, feature: string) => {
 		if (seen) seen.features = seen.features.filter((f) => f !== feature);
 	}
 };
+
+test("held receipts use the negotiated wire, and withdrawing a held inbox wait cannot admit it later", async () => {
+	const { a, b } = await pair({ waits: { a: true, b: true } });
+	await until(() => capsOf(a, bob.id).includes("tower.held") && capsOf(b, alice.id).includes("tower.held"), 3000, "both support held");
+	b.takes = (_ws, item) => item.wait?.state !== "open" ? true : item.heldNotified ? "held" : "held-notified";
+	assert.equal((await sendTo(a, "merge", { wait: WAIT })).ok, true);
+	await until(() => b.waited.some(w => w.item.heldNotified), 3000, "the next drain reads the receipt mark from disk");
+	assert.equal((await sendTo(b, "full", { wait: { ...WAIT, state: "held" } })).ok, true);
+	await until(() => a.waited.some(w => w.item.wait?.state === "held"), 3000, "the held state crosses the relay");
+	withoutCap(b, alice.id, "tower.held");
+	assert.equal((await sendTo(b, "full", { wait: { ...WAIT, state: "held" } })).ok, false, "never put the new state on an old peer's wire");
+	assert.equal((await sendTo(a, "withdrawn", { wait: { ...WAIT, state: "cancelled" } })).ok, true);
+	await until(() => b.store.inboxIds().length === 0, 3000, "the cancellation removes both itself and the held open");
+});
 
 test("D13: a wait for the standing main goes with its kind to a build that lists tower.standing, and its router takes it; to a 0.81.2 build (tower.wait, no tower.standing) it is the plain tower of before: no wait field, no lead line, the ask kept", async () => {
 	const { a, b } = await pair({ waits: { b: true } });

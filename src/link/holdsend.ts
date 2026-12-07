@@ -47,6 +47,7 @@ export class HolderSend {
 		}));
 		const target = resolveDevice(req.device, members, this.device.keys.id);
 		if (!target.ok) return { ok: false, error: target.error };
+		if (req.team !== undefined && req.team !== target.team) return { ok: false, error: "The wait belongs to another team: not sent" };
 		const run = teams.find((r) => r.team === target.team)!;
 		if (run.outbox.haltedBy) return { ok: false, error: `The relay is refusing this device (${restrictLabel(run.outbox.haltedBy.code)}), so nothing is sent to team ${run.team.slice(0, 6)} right now; it is tried again every ${Math.round((this.c.o.haltRetryMs ?? 60_000) / 1000)} s` };
 		const workspace = net.workspaces.find((w) => w.workspace_id === pane.workspace_id);
@@ -57,6 +58,7 @@ export class HolderSend {
 		// An approval (D14) and its `escalated` go only to a build that lists `tower.approval`: there is no plain form of a card for another device's boss.
 		const approval = req.wait?.kind === "approval" || req.wait?.state === "escalated";
 		const withAsk = req.awaitsReply !== undefined && peer.includes("tower.awaitsReply"), withWait = req.wait !== undefined && peer.includes("tower.wait") && (req.wait.kind === undefined || peer.includes(approval ? "tower.approval" : "tower.standing")) && (!approval || peer.includes("tower.approval"));
+		if (req.wait?.state === "held" && !peer.includes("tower.held")) return { ok: false, error: "That device does not list tower.held" };
 		if (approval && !withWait) return { ok: false, error: "That device's build takes no approvals (tower.approval), so nothing was sent" };
 		// A note's wait (`re`, 0.93.0) goes only to a build that lists tower.note; to any other the notice goes without it, to its standing main.
 		// `carded` goes only to a build that lists tower.carded; any other reads it as `told`, as before (an older decoder refuses a state it does not know).

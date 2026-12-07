@@ -159,7 +159,7 @@ test("escalation: an out wait open, told, or carded and not taken 15 minutes aft
 	assert.equal(mac.posts.length, before + 1);
 	const line = mac.posts.at(-1)!;
 	assert.deepEqual([line.to, line.kind], [["raiser-1"], "link_wait_state"]);
-	assert.equal(line.text, "box 1 (n2knna): your wait L1 (merge !13) is still on box 1's boss list (card W53), no main told, 15 min after its last change, and no main there took it. Its mains there: coordinator idle, main working. Reach box 1's people another way, raise it again with an owner, or withdraw it (call_tower waitsOn {device: \"n2knna\", cancel: true}).");
+	assert.equal(line.text, "box 1 (n2knna): your wait L1 (merge !13) is still on box 1's boss list (card W53), no main told, 15 min after its last change, and no main there took it. Its mains there: coordinator idle, main working. Reach box 1's people another way, raise it again with an owner, or withdraw it (call_tower why milestone, waitsOn {device: \"n2knna\", cancel: true, wait: \"L1\"}).");
 	assert.doesNotMatch(line.text, /ticket coordinator|docs/, "no name a peer wrote");
 	mac.t += 60 * 60_000;
 	await mac.router.tick();

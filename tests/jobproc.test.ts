@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -21,14 +21,15 @@ afterEach(async () => {
 });
 
 function stubborn(owner: string, pipes = false) {
-	const script = join(root, "stubborn.mjs");
-	writeFileSync(script, `process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\n`);
+	const script = join(root, "stubborn.mjs"), ready = join(root, `${owner}.ready`);
+	// It says it is ready once it ignores SIGTERM: a stop sent before that (a fast Linux runner) would end it by SIGTERM.
+	writeFileSync(script, `import { writeFileSync } from "node:fs"; process.on("SIGTERM", () => {}); writeFileSync(process.argv[2], ""); setInterval(() => {}, 1000);\n`);
 	const procs = createProcs(), marks: string[] = [], rec: Tracked = { owner };
-	const child = procs.start({ file: process.execPath, args: [script], cwd: root, env: { PATH: process.env.PATH }, pipes, owner }, {
+	const child = procs.start({ file: process.execPath, args: [script, ready], cwd: root, env: { PATH: process.env.PATH }, pipes, owner }, {
 		mark: () => void marks.push(`mark pid=${String(rec.pid)}`), pid: (pid) => void (rec.pid = pid), started: (t) => void (rec.started = t),
 	});
 	started.push(child.pid!);
-	return { procs, child, rec, marks };
+	return { procs, child, rec, marks, ready: () => until(() => existsSync(ready), 5000, "the process ignoring SIGTERM") };
 }
 
 test("start marks the record before the spawn, then gives the pid and its start time; a look tells it by both, and a different start time reads as gone (review RV-F001)", async () => {
@@ -51,10 +52,12 @@ test("a record that lost its pid finds its process by the owner marker; one no p
 test("stop reaps the group: a process that ignores SIGTERM gets SIGKILL after the grace; stopChild does the same by the handle (review RV-F005)", async () => {
 	const one = stubborn("job-dddddddd");
 	await until(() => one.rec.started !== undefined, 5000, "the start time");
+	await one.ready();
 	await one.procs.stop({ pid: one.rec.pid!, started: one.rec.started! }, 200);
 	await until(() => !alive(one.rec.pid!), 5000, "the SIGKILL after the grace");
 	const two = stubborn("evidence-eeeeeeee", true);
 	const exited = new Promise<string | null>((done) => two.child.once("exit", (_code, signal) => done(signal)));
+	await two.ready();
 	two.procs.stopChild(two.child, 200);
 	assert.equal(await exited, "SIGKILL");
 });

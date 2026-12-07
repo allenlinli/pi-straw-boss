@@ -1239,7 +1239,7 @@ Straw Boss 不指名任何 skill 套件。火車的 prompt 假設 `integrating` 
 
 #### 欄位
 
-`apps.json` 有頂層的 `integration`（`skill`、`minCars` 4、`budget`、`maxHeavy` 1、`maxCars` 4（設預算時為 32）、`maxWaitMin` 60、`maxTrains` 3）和每個 app 的 `integration`（`base`、可選的 `skill`、`stages`、`accept` 和 `targets`）。沒有這個欄位的 app 保持現在的流程。
+`apps.json` 有頂層的 `integration`（`skill`、`minCars` 4、`budget`、`maxHeavy` 1、`maxCars` 4（設預算時為 32）、`maxWaitMin` 60、`maxTrains` 3）和每個 app 的 `integration`（`base`、可選的 `skill`、`stages`、`accept` 和 `targets`）。沒有這個欄位的 app 保持現在的流程。每個讀者（session、sb server、`train check`）讀的都是 repository 主 checkout 的檔案，從 linked worktree 讀也一樣：它只讀檔案，循著 worktree 的 `.git` 檔和其 git dir 的 `commondir` 找到主 checkout，所以每個 worktree 讀同一份，分支自己那份 `apps.json` 不會被讀（bare repository 的 worktree 沒有主 checkout，讀自己那份）。每次用到時才讀，所以改了立刻生效。`train check` 和開火車用同樣的措辭拒絕一份檔案（`validateApps`：`stages`、`accept`、各項大小、`maxTrains`、`project`、`skill`，以及每個 auto target 的 `version`）。
 
 #### Skill 契約
 

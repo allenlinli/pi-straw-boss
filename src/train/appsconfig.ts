@@ -3,10 +3,14 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { commonDirOf, gitdirLine } from "../gitdir.ts";
 import { sizing, type Sizing } from './risk.ts';
 import { checkStages, parseAppAccept } from "./accept.ts";
+import { versionSourceOf } from "./needs.ts";
 import { isName, isObject } from "./spec.ts";
 
-// What the code reads of an app in `.straw-boss/apps.json` before it lets a car depart (docs/specs/2026-11-07-train-workers.md §14, TB-F001, TB-F002): the kinds of acceptance the app requires (`integration.accept`) and its `stages`, which may no longer list
-// `uat`. The integrator's guard, the train's manifest check, the train open and `train check` all read it here, so the requirement is the file's and not a flag a model passes. A file or an app that cannot be read is a refusal naming the file, never an empty list.
+// The one read funnel of a project's `.straw-boss/apps.json` (docs/specs/2026-12-06-integration-advisor.md B.1): every reader in the extension, the server and the CLI reads the file here, at each use, and nothing else parses
+// it (tests/appsconfig-main.test.ts checks that no other module names its path). The file is the repository's main checkout's: from a linked worktree the funnel follows the worktree's `.git` file to its git dir and that one's
+// `commondir` to the common dir, whose folder is the main checkout (gitdir.ts; file reads only, no git process), so every worktree of a repository reads one file and a branch's own copy is not read. That lookup is kept per
+// checkout root; the file never is. What the code reads of an app before it lets a car depart (docs/specs/2026-11-07-train-workers.md §14, TB-F001, TB-F002): the kinds of acceptance the app requires (`integration.accept`)
+// and its `stages`, which may no longer list `uat`. A file or an app that cannot be read is a refusal naming the file, never an empty list. `validateApps` holds every check of the file, which `train check` and the train open share.
 
 const MIGRATION = "see docs/how-it-works.md, Moving a project to 0.65.0";
 
@@ -18,11 +22,31 @@ export function gitRoot(dir: string): string {
 	}
 }
 
-/** The apps.json of the project at `dir`, in the order `prompts/apps-config.md` gives: `<root>/.straw-boss/apps.json`, else `<root>/.claude/straw-boss/apps.json`. When neither exists the first is returned, and `both` names the two for the refusal. */
-export function appsFile(dir: string): { file: string; exists: boolean; both: string } {
-	const root = gitRoot(dir), first = join(root, ".straw-boss", "apps.json"), second = join(root, ".claude", "straw-boss", "apps.json");
+/** The apps.json of the project at `dir`, in the order `prompts/apps-config.md` gives: `<main checkout>/.straw-boss/apps.json`, else `<main checkout>/.claude/straw-boss/apps.json`. When neither exists the first is returned, and `both` names the two for the refusal. */
+function appsFile(dir: string): { file: string; exists: boolean; both: string } {
+	const root = mainCheckout(dir), first = join(root, ".straw-boss", "apps.json"), second = join(root, ".claude", "straw-boss", "apps.json");
 	const file = existsSync(first) || !existsSync(second) ? first : second;
 	return { file, exists: existsSync(file), both: `${first} or ${second}` };
+}
+/** Where the project at `dir` keeps its apps.json, both places in words, for a refusal that found none. */
+export const appsPlaces = (dir: string): string => appsFile(dir).both;
+
+/** Each checkout root's main checkout, kept while the root's `.git` is the same entry (its inode and mtime): a worktree removed and its path checked out again is looked up anew. At most `MAX_MAINS`; the file itself is never kept. */
+const mains = new Map<string, { sig: string; main: string }>();
+const MAX_MAINS = 256;
+/**
+ * The folder whose apps.json speaks for the checkout at `dir` (B.1): the repository's main checkout when the git root of `dir` is a linked worktree whose common dir is a main checkout's `.git`; else that git root (a main checkout,
+ * a submodule, a worktree of a bare repository, which has no main checkout, or no repository at all, where it is `dir`).
+ */
+function mainCheckout(dir: string): string {
+	const root = gitRoot(dir), st = statSync(join(root, ".git"), { throwIfNoEntry: false });
+	if (!st) return root;
+	const sig = `${st.ino}:${st.mtimeMs}`, kept = mains.get(root);
+	if (kept?.sig === sig) return kept.main;
+	const common = linkedCommon(root), main = common !== undefined && basename(common) === ".git" ? dirname(common) : root;
+	if (mains.size >= MAX_MAINS) mains.clear();
+	mains.set(root, { sig, main });
+	return main;
 }
 
 /** The one read of a project's apps.json: its text parsed, or why it was not (the error as fs or JSON.parse threw it). Every reader of the file reads it here. */
@@ -103,26 +127,56 @@ export function noTrainRefusal(dir: string, apps: readonly string[]): string | u
 	return undefined;
 }
 
+/** What a skill name must be (`integration.skill`, top level and per app): a path-safe name, as `gitWorkflowSkill` is. */
+const skillRefusal = (at: string, value: unknown) => (value === undefined || isName(value) ? [] : [`${at}integration.skill must be a skill's name (letters, digits, ".", "_" and "-", at most 64), not ${String(JSON.stringify(value)).slice(0, 80)}`]);
+
 /**
- * The refusal of a train open (§14.2): the `stages` or `accept` of the manifest's app, or of every app with an `integration` when the manifest names none. A file that is not there refuses nothing here (the open reads `maxTrains` the same way, and
- * the guard of the integrator refuses a car whose app it cannot read); one that exists and cannot be read or parsed refuses.
+ * Every refusal of an apps.json's content, `file` naming it (B.3): the top-level `integration` (an object; `maxTrains`, `project` and `skill`), the `apps` list, and each app's `integration` (`stages` and `accept`, the sizes,
+ * `skill`, and the version source of each auto target). With `app`, the top level and that app only; without, every app. `train check`, the train open and `sb config validate` call it, so they cannot disagree. Empty when the
+ * content is right. A file that cannot be read or parsed is the reader's refusal, before this.
+ */
+export function validateApps(config: unknown, file: string, app?: string): string[] {
+	if (!isObject(config)) return [`${file} must hold an object, such as {"apps": []}`];
+	const out: string[] = [], top = config.integration;
+	if (top !== undefined && !isObject(top)) out.push(`${file}: integration must be an object`);
+	if (isObject(top)) {
+		const max = maxTrainsOf(top.maxTrains);
+		if (typeof max !== "number") out.push(`${file}: ${max.refusal.replace(/^apps\.json: /, "")}`);
+		if (top.project !== undefined && !isName(top.project)) out.push(`${file}: integration.project must be a path-safe name, not ${String(JSON.stringify(top.project)).slice(0, 80)}`);
+		out.push(...skillRefusal(`${file}: `, top.skill));
+	}
+	if (config.apps !== undefined && !Array.isArray(config.apps)) return [...out, `${file}: apps must be a list`];
+	for (const entry of (config.apps ?? []) as unknown[]) {
+		if (!isObject(entry) || !isObject(entry.integration) || (app !== undefined && entry.name !== app)) continue;
+		const name = String(entry.name), integration = entry.integration, at = `${file}: app ${name}: `, limits = sizing(isObject(top) ? top : {}, integration);
+		if (typeof limits === "string") out.push(`${at}${limits}`);
+		out.push(...integrationRefusals(file, name, integration), ...skillRefusal(at, integration.skill));
+		for (const [target, value] of Object.entries(isObject(integration.targets) ? integration.targets : {})) {
+			const source = versionSourceOf(target, value, `${at}integration.targets.${target}.version`, dirname(file));
+			if (source && "refusal" in source) out.push(source.refusal.replace(/^sb: /, ""));
+		}
+	}
+	return out;
+}
+
+/**
+ * The refusal of a train open (§14.2) and of `train check`: `validateApps` for the manifest's app (with the top level), or for every app when the manifest names none. A file that is not there refuses nothing here (the open
+ * reads `maxTrains` the same way, and the guard of the integrator refuses a car whose app it cannot read); one that exists and cannot be read or parsed refuses.
  */
 export function openRefusal(dir: string, app: string | undefined): string | undefined {
-	const read = readApps(dir);
-	if (!read.ok) return read.missing ? undefined : `sb: ${read.refusal}`;
-	const named = app === undefined ? read.apps : read.apps.filter((a) => a.name === app);
-	const out = named.flatMap((a) => (isObject(a.integration) ? integrationRefusals(read.file, String(a.name), a.integration) : []));
+	const read = readConfig(dir);
+	if ("unread" in read) return read.unread.code === "ENOENT" ? undefined : `sb: ${read.file} cannot be read (${read.unread.message}), so integration.accept of the app is unknown`;
+	if ("unparsed" in read) return `sb: ${read.file} cannot be parsed (${read.unparsed.message}), so integration.accept of the app is unknown`;
+	const out = validateApps(read.config, read.file, app);
 	return out.length ? `sb: ${out.join("; ")}` : undefined;
 }
 
 /**
- * The folder whose apps.json speaks for the project at `dir`: `dir` when its git root has one, else the main checkout of its repository when that has one (a linked worktree of a coordinator often lacks an untracked
- * `.claude/straw-boss/apps.json` the main checkout keeps, and the tower reads the project's), else undefined: no apps.json is found, and nothing that needs one can be checked.
+ * The folder whose apps.json speaks for the project at `dir`: `dir` when the funnel finds one for it (the main checkout's, also from a linked worktree whose own folder has none, or an untracked `.claude/straw-boss/apps.json`
+ * only the main checkout keeps), else undefined: no apps.json is found, and nothing that needs one can be checked.
  */
 export function projectAppsDir(dir: string): string | undefined {
-	if (appsFile(dir).exists) return dir;
-	const main = repoRoot(dir);
-	return appsFile(main).exists ? main : undefined;
+	return appsFile(dir).exists ? dir : undefined;
 }
 
 /** Whether the project at `dir` (its apps.json as `projectAppsDir`, else the nearest above it, finds it) names an app with an `integration` object: the sessions there may need `train_car`. A file that cannot be read names none. */

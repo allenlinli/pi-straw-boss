@@ -1239,7 +1239,7 @@ The block binds: the **Handoff route** to `call_tower` `why: shared`, which the 
 
 #### Fields
 
-`apps.json` has a top-level `integration` (`skill`, `minCars` 4, `budget`, `maxHeavy` 1, `maxCars` 4 (32 with a budget), `maxWaitMin` 60, `maxTrains` 3) and a per-app `integration` (`base`, optional `skill`, `stages`, `accept`, and `targets`). An app without the field keeps today's flow.
+`apps.json` has a top-level `integration` (`skill`, `minCars` 4, `budget`, `maxHeavy` 1, `maxCars` 4 (32 with a budget), `maxWaitMin` 60, `maxTrains` 3) and a per-app `integration` (`base`, optional `skill`, `stages`, `accept`, and `targets`). An app without the field keeps today's flow. Every reader (a session, the sb server, `train check`) reads the file of the repository's main checkout, from a linked worktree too: it follows the worktree's `.git` file and its git dir's `commondir` to the main checkout by file reads, so every worktree reads one file and a branch's own copy of `apps.json` is not read (a worktree of a bare repository, which has no main checkout, reads its own). Each reads it when it uses it, so an edit counts at once. `train check` and the train open refuse a file in the same words (`validateApps`: `stages`, `accept`, the sizes, `maxTrains`, `project`, `skill`, and each auto target's `version`).
 
 #### Skill contract
 

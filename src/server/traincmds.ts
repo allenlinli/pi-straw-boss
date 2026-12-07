@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { availableParallelism, devNull, homedir, loadavg, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
@@ -6,7 +6,7 @@ import { checkAcceptRef, checkCar, checkEvidence, missingSlipFields, parseAppAcc
 import { ancestorIn, readInput } from "../train/acceptfile.ts";
 import { evidencePath } from "../train/evidencepath.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "../train/needscheck.ts";
-import { appsFile, carRepos, enclosingAppsDir, projectAppsDir, readAppIntegration, repoRoot } from "../train/appsconfig.ts";
+import { appsPlaces, carRepos, enclosingAppsDir, openRefusal, projectAppsDir, readAppIntegration } from "../train/appsconfig.ts";
 import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readTrainboards, type Writer, writeBoard } from "../train/board.ts";
 import { isName, isObject, SHA_RE, validateStep } from "../train/spec.ts";
 import { endOf as carEnd, noticeStatus, stateLine, type Attempt } from "../train/cars.ts";
@@ -104,9 +104,9 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 		const fields = slip?.text !== undefined ? parseSlip(slip.text).fields : undefined;
 		if (fields) refusals.push(...missingSlipFields(fields));
 		if (!none && fields?.accept && (fields.accept.toLowerCase() === "none" || evidenceFile(String(flags.accept)) !== evidenceFile(fields.accept))) refusals.push(`sb: --accept ${flags.accept} differs from slip accept: ${fields.accept}`);
-		// What the app requires is the file's (TB-F001): the project's apps.json, for the app `--app` names, else the slip's `car:` (or `app:`), else the evidence's `car.app`. `--app-accept` can only add to it. The file is this folder's, else
-		// that of the repository's main checkout (a coordinator's linked worktree may have none, and the tower reads the project's). When neither has one, a named app could not be checked, and the check says so instead of ok (0.77.3);
-		// with no app named, the flag alone is checked.
+		// What the app requires is the file's (TB-F001): the project's apps.json, for the app `--app` names, else the slip's `car:` (or `app:`), else the evidence's `car.app`. `--app-accept` can only add to it. The file is the
+		// repository's main checkout's, from any worktree (appsconfig.ts). When there is none, a named app could not be checked, and the check says so instead of ok (0.77.3); with no app named, the flag alone is checked. The file's
+		// refusals are the train open's own (`openRefusal`, appsconfig.ts `validateApps`), so the check and the open cannot disagree.
 		// Where git answers about the car's commits: `cwd`, or the app's own repository when the app is one (a submodule of the project, `carRepos`; 0.80.1).
 		let required: string[] = setting.ok ? setting.accept : [], repos = [cwd];
 		if (!accept.refusal && !slip?.refusal && setting.ok) {
@@ -116,8 +116,9 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 			if (dir === undefined) {
 				if (app) refusals.push(`sb: app ${app} could not be checked: ${noAppsWhere(cwd)}; run train check in the project's checkout`);
 			} else {
-				const found = app ? readAppIntegration(dir, app) : { ok: false as const, refusal: "sb: the project has an apps.json, so name the app to check against: --app <name>" };
-				if (found.ok) {
+				const config = app ? openRefusal(dir, app) : undefined, found = app ? readAppIntegration(dir, app) : { ok: false as const, refusal: "sb: the project has an apps.json, so name the app to check against: --app <name>" };
+				if (config) refusals.push(config);
+				else if (found.ok) {
 					required = [...new Set([...required, ...found.accept])]; repos = carRepos(dir, app, cwd);
 					if (fields?.car && fields.car !== app) refusals.push(`sb: --app ${app} differs from slip car: ${fields.car}`);
 					if (found.sizing?.budget !== undefined && !fields) refusals.push('sb: this app has a budget; supply a slip with a risk: declaration at its head');
@@ -184,12 +185,8 @@ function headRefusals(fields: Record<string, string>, repos: string[], io: Pick<
 	return tip.sha === head ? { refusals: [], warnings: [] } : { refusals: [`sb: slip head ${head} is not the tip of ${branch} on origin, which is ${tip.sha}: push the branch, or name its tip in the slip`], warnings: [] };
 }
 
-/** Where `train check` looked for an apps.json and found none: the folder's git root, and the repository's main checkout when that is another folder. */
-function noAppsWhere(cwd: string): string {
-	const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
-	const here = appsFile(real(cwd)).both, main = appsFile(repoRoot(cwd)).both;
-	return `no apps.json at ${here}${main === here ? "" : `, nor in the main checkout of this repository (${main})`}`;
-}
+/** Where `train check` looked for an apps.json and found none: the repository's main checkout, whose file every worktree of it reads (appsconfig.ts). */
+const noAppsWhere = (cwd: string): string => `no apps.json at ${appsPlaces(cwd)}`;
 
 /** The app an evidence file names (`car.app`), if it is one. */
 function evidenceApp(text: string | undefined): string | undefined {

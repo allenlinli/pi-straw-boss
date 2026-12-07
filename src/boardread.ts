@@ -1,8 +1,8 @@
 import { dirname } from "node:path";
 import { allyLabel } from "./boardauto.ts";
 import { clean, forAllies, joinLocal, type LiveMain, withoutTickets } from "./board.ts";
-import { waitSection } from "./boardwaits.ts";
-export { boardWaits } from "./boardwaits.ts";
+import { waitSection } from "./link/boardwaits.ts";
+export { boardWaits } from "./link/boardwaits.ts";
 import { lineEntries } from "./boardline.ts";
 import { capDir, capSection, readDevice, rowCap } from "./capacity.ts";
 import { holdSections } from "./hold.ts";

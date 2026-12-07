@@ -834,7 +834,7 @@ test("SLH-F002: a holder whose start fails is not active, and starts again once 
 	writeFileSync(file, "{ not json");
 	await assert.rejects(b.holder.start(), /device\.json is damaged/);
 	assert.equal(b.holder.active, false, "no holder: a send says so rather than 'queued'");
-	assert.deepEqual(await b.holder.send({ fromSession: "x", device: "alice-mac", text: "hi", reply: false }), { ok: false, error: "This computer's link holder is not running" });
+	assert.deepEqual(await b.holder.send({ fromSession: "x", device: "alice-mac", text: "hi", reply: false }), { ok: false, code: "no_holder", error: "This computer's link holder is not running" });
 	writeFileSync(file, good);
 	await b.holder.start();
 	assert.equal(b.holder.active, true);

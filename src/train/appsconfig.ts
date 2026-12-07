@@ -8,7 +8,8 @@ import { isName, isObject } from "./spec.ts";
 
 // The one read funnel of a project's `.straw-boss/apps.json` (docs/specs/2026-12-06-integration-advisor.md B.1): every reader in the extension, the server and the CLI reads the file here, at each use, and nothing else parses
 // it (tests/appsconfig-main.test.ts checks that no other module names its path). The file is the repository's main checkout's: from a linked worktree the funnel follows the worktree's `.git` file to its git dir and that one's
-// `commondir` to the common dir, whose folder is the main checkout (gitdir.ts; file reads only, no git process), so every worktree of a repository reads one file and a branch's own copy is not read. That lookup is kept per
+// `commondir` to the common dir, whose folder is the main checkout (gitdir.ts; file reads only, no git process), so every worktree of a repository reads one file and a branch's own copy is not read; a linked worktree of a
+// submodule, whose common dir is in its project's `.git/modules`, reads the project's main checkout's. That lookup is kept per
 // checkout root; the file never is. What the code reads of an app before it lets a car depart (docs/specs/2026-11-07-train-workers.md §14, TB-F001, TB-F002): the kinds of acceptance the app requires (`integration.accept`)
 // and its `stages`, which may no longer list `uat`. A file or an app that cannot be read is a refusal naming the file, never an empty list. `validateApps` holds every check of the file, which `train check` and the train open share.
 
@@ -24,7 +25,7 @@ export function gitRoot(dir: string): string {
 
 /** The apps.json of the project at `dir`, in the order `prompts/apps-config.md` gives: `<main checkout>/.straw-boss/apps.json`, else `<main checkout>/.claude/straw-boss/apps.json`. When neither exists the first is returned, and `both` names the two for the refusal. */
 function appsFile(dir: string): { file: string; exists: boolean; both: string } {
-	const root = mainCheckout(dir), first = join(root, ".straw-boss", "apps.json"), second = join(root, ".claude", "straw-boss", "apps.json");
+	const root = mainCheckout(dir).main, first = join(root, ".straw-boss", "apps.json"), second = join(root, ".claude", "straw-boss", "apps.json");
 	const file = existsSync(first) || !existsSync(second) ? first : second;
 	return { file, exists: existsSync(file), both: `${first} or ${second}` };
 }
@@ -32,21 +33,36 @@ function appsFile(dir: string): { file: string; exists: boolean; both: string } 
 export const appsPlaces = (dir: string): string => appsFile(dir).both;
 
 /** Each checkout root's main checkout, kept while the root's `.git` is the same entry (its inode and mtime): a worktree removed and its path checked out again is looked up anew. At most `MAX_MAINS`; the file itself is never kept. */
-const mains = new Map<string, { sig: string; main: string }>();
+const mains = new Map<string, { sig: string; main: string; outer: boolean }>();
 const MAX_MAINS = 256;
 /**
- * The folder whose apps.json speaks for the checkout at `dir` (B.1): the repository's main checkout when the git root of `dir` is a linked worktree whose common dir is a main checkout's `.git`; else that git root (a main checkout,
- * a submodule, a worktree of a bare repository, which has no main checkout, or no repository at all, where it is `dir`).
+ * The folder whose apps.json speaks for the checkout at `dir` (B.1): the repository's main checkout when the git root of `dir` is a linked worktree whose common dir is a main checkout's `.git`; the project's main checkout
+ * (`outer`) when it is a linked worktree of a submodule, wherever it is (its common dir is the submodule's git dir under the project's `.git`, `superprojectOf`); else that git root (a main checkout, a submodule inside its project,
+ * a worktree of a bare repository, which has no main checkout, or no repository at all, where it is `dir`).
  */
-function mainCheckout(dir: string): string {
+function mainCheckout(dir: string): { main: string; outer: boolean } {
 	const root = gitRoot(dir), st = statSync(join(root, ".git"), { throwIfNoEntry: false });
-	if (!st) return root;
+	if (!st) return { main: root, outer: false };
 	const sig = `${st.ino}:${st.mtimeMs}`, kept = mains.get(root);
-	if (kept?.sig === sig) return kept.main;
-	const common = linkedCommon(root), main = common !== undefined && basename(common) === ".git" ? dirname(common) : root;
+	if (kept?.sig === sig) return kept;
+	const common = linkedCommon(root), project = common === undefined || basename(common) === ".git" ? undefined : superprojectOf(common);
+	const main = common !== undefined && basename(common) === ".git" ? dirname(common) : project ?? root;
 	if (mains.size >= MAX_MAINS) mains.clear();
-	mains.set(root, { sig, main });
-	return main;
+	const found = { sig, main, outer: project !== undefined };
+	mains.set(root, found);
+	return found;
+}
+/**
+ * The project checkout whose `.git` holds the submodule git dir `common`: `<checkout>/.git/modules/<name>`, or `<checkout>/.git/worktrees/<id>/modules/<name>` for a submodule a linked worktree of the project checked out. Undefined
+ * for any other git dir, such as a bare repository's, even one kept in another checkout's folder.
+ */
+function superprojectOf(common: string): string | undefined {
+	for (let d = dirname(common); dirname(d) !== d; d = dirname(d)) {
+		if (basename(d) !== ".git") continue;
+		const [first, , third] = relative(d, common).split(sep);
+		return first === "modules" || (first === "worktrees" && third === "modules") ? dirname(d) : undefined;
+	}
+	return undefined;
 }
 
 /** The one read of a project's apps.json: its text parsed, or why it was not (the error as fs or JSON.parse threw it). Every reader of the file reads it here. */
@@ -194,10 +210,13 @@ export function openRefusal(dir: string, app: string | undefined): string | unde
 
 /**
  * The folder whose apps.json speaks for the project at `dir`: `dir` when the funnel finds one for it (the main checkout's, also from a linked worktree whose own folder has none, or an untracked `.claude/straw-boss/apps.json`
- * only the main checkout keeps), else undefined: no apps.json is found, and nothing that needs one can be checked.
+ * only the main checkout keeps); the project's main checkout for a linked worktree of a submodule, whose folder is none of the project's (the app's `dir` and the `.gitmodules` are read from the project's root); else undefined:
+ * no apps.json is found, and nothing that needs one can be checked.
  */
 export function projectAppsDir(dir: string): string | undefined {
-	return appsFile(dir).exists ? dir : undefined;
+	if (!appsFile(dir).exists) return undefined;
+	const { main, outer } = mainCheckout(dir);
+	return outer ? main : dir;
 }
 
 /** Whether the project at `dir` (its apps.json as `projectAppsDir`, else the nearest above it, finds it) names an app with an `integration` object: the sessions there may need `train_car`. A file that cannot be read names none. */
@@ -311,14 +330,14 @@ export function carRepos(dir: string, app: string | undefined, fallback = dir): 
 export type CheckoutProject = { ok: true; project: string; /** Where the name is from, in words. */ from: string; file: string } | { ok: false; refusal: string };
 
 /**
- * The project of the checkout at `dir`, as its integrator is named (`integ <project>`): the top-level `integration.project` of its apps.json, else the folder name of its repository (R151-F002). The code reads it, so a checkout
- * has one project whatever a caller words, and a slip of its apps reaches no other project's integrator. Fails closed: a file that cannot be read, a `project` that is no path-safe name, and a folder name that is none are refusals.
+ * The project of the checkout at `dir`, as its integrator is named (`integ <project>`): the top-level `integration.project` of its apps.json, else the folder name of its repository (R151-F002), the one whose main checkout holds the file
+ * (a linked worktree of a submodule is its project's). The code reads it, so a checkout has one project whatever a caller words, and a slip of its apps reaches no other project's integrator. Fails closed: a file that cannot be read, a `project` that is no path-safe name, and a folder name that is none are refusals.
  */
 export function checkoutProject(dir: string): CheckoutProject {
 	const read = readConfig(dir), { file } = read;
 	if (!("config" in read)) return { ok: false, refusal: `sb: ${file} cannot be read (${("unread" in read ? read.unread : read.unparsed).message}), so the project of this checkout is unknown` };
 	const config = read.config, integration = isObject(config) ? config.integration : undefined, named: unknown = isObject(integration) ? integration.project : undefined, shown = String(JSON.stringify(named)).slice(0, 80);
 	if (named !== undefined) return isName(named) ? { ok: true, project: named, from: `integration.project in ${file}`, file } : { ok: false, refusal: `sb: ${file}: integration.project must be a path-safe name, not ${shown}` };
-	const folder = basename(repoRoot(dir)), odd = folder.slice(0, 80);
+	const folder = basename(repoRoot(mainCheckout(dir).main)), odd = folder.slice(0, 80);
 	return isName(folder) ? { ok: true, project: folder, from: `the folder name of its repository; ${file} names no integration.project`, file } : { ok: false, refusal: `sb: ${file} names no integration.project, and the folder name of its repository (${odd}) is not a path-safe name: set integration.project` };
 }

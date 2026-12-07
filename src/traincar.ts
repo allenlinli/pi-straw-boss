@@ -269,7 +269,7 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 	// The project's apps.json (its main checkout's, appsconfig.ts) is stat'ed at each run's start (docs/specs/2026-12-06-integration-advisor.md B.1): when it moved, `carApp` is read again, and a session whose project turned an app's
 	// integration on gets the tool at that run, with no /reload. Turning it off keeps the tool, whose calls `noTrainRefusal` refuses.
 	pi.on("before_agent_start", () => {
-		if (registered || s.isTower || s.isTrain) return;
+		if (registered || s.isTower || s.isTrain || s.toolSet?.cars === false) return; // with the merge train off at the session start nothing can register
 		const now = appsStamp(cfg.cwd());
 		if (now === stamp) return;
 		stamp = now;

@@ -1,7 +1,4 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { HEAD_LABEL, type HerdrRun, panes, TOWER_LABEL } from "./herdr.ts";
-import { appsFile } from "./train/appsconfig.ts";
 import { isCode, isName, shortCode } from "./train/spec.ts";
 
 // The role `train` in Straw Boss's own records (docs/specs/2026-11-07-train-workers.md §3.3). A train is opened by the tower on an integrator's manifest, runs in a tab of its own, and is
@@ -10,9 +7,8 @@ import { isCode, isName, shortCode } from "./train/spec.ts";
 export const TRAIN = "train";
 /** What the session says on pi's event bus once it knows it is a train (`{ train: true }`): process hygiene registers the pi as an owner of its own on that word, not on the shell's role. */
 export const TRAIN_EVENT = "straw-boss:train";
-/** `maxTrains` of the project's apps.json (top-level `integration`) when it names none (D4). */
-export const DEFAULT_MAX_TRAINS = 3;
-const MAX_TRAINS_CAP = 32;
+/** `maxTrains` of the project's apps.json (top-level `integration`), read through the one apps.json reader (train/appsconfig.ts). */
+export { DEFAULT_MAX_TRAINS, maxTrainsOf, readMaxTrains } from "./train/appsconfig.ts";
 
 /** The roles whose sessions count as joined sessions of a workspace (the guard's and the tower's member counts): a train needs its tower like a member does. */
 export const isSessionRole = (token: string | undefined): boolean => token === "member" || token === "main" || token === TRAIN;
@@ -53,26 +49,6 @@ export function trainFromRequest(request: string): TrainId | { refusal: string }
 
 /** The manifest header's `app:` line, if it has one (the same line the train's manifest check reads). */
 export const appFromRequest = (request: string): string | undefined => /^\s*app:\s*([A-Za-z0-9._-]{1,64})\s*$/m.exec(request.split(/\r?\n(?=\s*(?:car:|app:[^|\n]*\|\s*(?:car|tickets):))/i)[0] ?? request)?.[1];
-
-/** `integration.maxTrains` as apps.json gives it: absent is the default; anything but a whole number from 1 to 32 is a refusal naming the field. */
-export function maxTrainsOf(value: unknown): number | { refusal: string } {
-	if (value === undefined) return DEFAULT_MAX_TRAINS;
-	return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_TRAINS_CAP ? value : { refusal: `apps.json: integration.maxTrains must be a whole number from 1 to ${MAX_TRAINS_CAP}, not ${JSON.stringify(value)?.slice(0, 40)}` };
-}
-/** `maxTrains` of the project in `dir` (`.straw-boss/apps.json`): the default when the file is not there; a file that cannot be read or does not say it right is a refusal, not a guess. */
-export function readMaxTrains(dir: string): number | { refusal: string } {
-	const { file } = appsFile(dir);
-	let text: string;
-	try { text = readFileSync(file, "utf8"); } catch (error) {
-		return (error as NodeJS.ErrnoException).code === "ENOENT" ? DEFAULT_MAX_TRAINS : { refusal: `${file} cannot be read (${(error as Error).message}), so maxTrains is unknown` };
-	}
-	let config: unknown;
-	try { config = JSON.parse(text.replace(/^\uFEFF/, "")); } catch (error) { return { refusal: `${file} cannot be parsed (${(error as Error).message}), so maxTrains is unknown` }; }
-	const integration = typeof config === "object" && config !== null && !Array.isArray(config) ? (config as Record<string, unknown>).integration : undefined;
-	if (integration === undefined) return DEFAULT_MAX_TRAINS;
-	if (typeof integration !== "object" || integration === null || Array.isArray(integration)) return { refusal: `${file}: integration must be an object` };
-	return maxTrainsOf((integration as Record<string, unknown>).maxTrains);
-}
 
 /** The live train of a tab, from its pane's tokens (`sb_role=train`, `sb_train`): the pi that runs in it, if any. A pane list that cannot be had is no answer, and throws. */
 export async function trainInTab(run: HerdrRun, workspaceId: string, tabId: string): Promise<TrainId | undefined> {

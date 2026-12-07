@@ -25,21 +25,47 @@ export function appsFile(dir: string): { file: string; exists: boolean; both: st
 	return { file, exists: existsSync(file), both: `${first} or ${second}` };
 }
 
+/** The one read of a project's apps.json: its text parsed, or why it was not (the error as fs or JSON.parse threw it). Every reader of the file reads it here. */
+type Config = { file: string; both: string } & ({ config: unknown } | { unread: NodeJS.ErrnoException } | { unparsed: Error });
+function readConfig(dir: string): Config {
+	const { file, both } = appsFile(dir);
+	let text: string;
+	try { text = readFileSync(file, "utf8"); } catch (error) { return { file, both, unread: error as NodeJS.ErrnoException }; }
+	try { return { file, both, config: JSON.parse(text.replace(/^\uFEFF/, "")) }; } catch (error) { return { file, both, unparsed: error as Error }; }
+}
+
 export type Apps = { ok: true; file: string; defaults?: Record<string, unknown>; apps: Record<string, unknown>[]; missing?: undefined } | { ok: false; file: string; refusal: string; missing?: true };
 
 /** The `apps` list of `<dir>/.straw-boss/apps.json` (empty when the file names none). A file that is not there is `missing`; one that cannot be read or parsed, or whose `apps` is no list, is a refusal. */
 export function readApps(dir: string): Apps {
-	const { file, both } = appsFile(dir);
-	let text: string;
-	try { text = readFileSync(file, "utf8"); } catch (error) {
-		const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
-		return { ok: false, file: missing ? both : file, refusal: `${missing ? both : file} ${missing ? "is not there" : `cannot be read (${(error as Error).message})`}, so integration.accept of the app is unknown`, ...(missing ? { missing: true as const } : {}) };
+	const read = readConfig(dir), { file, both } = read;
+	if ("unread" in read) {
+		const missing = read.unread.code === "ENOENT";
+		return { ok: false, file: missing ? both : file, refusal: `${missing ? both : file} ${missing ? "is not there" : `cannot be read (${read.unread.message})`}, so integration.accept of the app is unknown`, ...(missing ? { missing: true as const } : {}) };
 	}
-	let config: unknown;
-	try { config = JSON.parse(text.replace(/^\uFEFF/, "")); } catch (error) { return { ok: false, file, refusal: `${file} cannot be parsed (${(error as Error).message}), so integration.accept of the app is unknown` }; }
-	const apps = isObject(config) ? config.apps : undefined;
+	if ("unparsed" in read) return { ok: false, file, refusal: `${file} cannot be parsed (${read.unparsed.message}), so integration.accept of the app is unknown` };
+	const { config } = read, apps = isObject(config) ? config.apps : undefined;
 	if (apps !== undefined && !Array.isArray(apps)) return { ok: false, file, refusal: `${file}: apps must be a list, so integration.accept of the app is unknown` };
 	return { ok: true, file, ...(isObject(config) && isObject(config.integration) ? {defaults:config.integration} : {}), apps: (apps ?? []).filter(isObject) };
+}
+
+/** `maxTrains` of the project's apps.json (top-level `integration`) when it names none (D4). */
+export const DEFAULT_MAX_TRAINS = 3;
+const MAX_TRAINS_CAP = 32;
+/** `integration.maxTrains` as apps.json gives it: absent is the default; anything but a whole number from 1 to 32 is a refusal naming the field. */
+export function maxTrainsOf(value: unknown): number | { refusal: string } {
+	if (value === undefined) return DEFAULT_MAX_TRAINS;
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_TRAINS_CAP ? value : { refusal: `apps.json: integration.maxTrains must be a whole number from 1 to ${MAX_TRAINS_CAP}, not ${JSON.stringify(value)?.slice(0, 40)}` };
+}
+/** `maxTrains` of the project in `dir` (`.straw-boss/apps.json`): the default when the file is not there; a file that cannot be read or does not say it right is a refusal, not a guess. */
+export function readMaxTrains(dir: string): number | { refusal: string } {
+	const read = readConfig(dir), { file } = read;
+	if ("unread" in read) return read.unread.code === "ENOENT" ? DEFAULT_MAX_TRAINS : { refusal: `${file} cannot be read (${read.unread.message}), so maxTrains is unknown` };
+	if ("unparsed" in read) return { refusal: `${file} cannot be parsed (${read.unparsed.message}), so maxTrains is unknown` };
+	const integration = isObject(read.config) ? read.config.integration : undefined;
+	if (integration === undefined) return DEFAULT_MAX_TRAINS;
+	if (!isObject(integration)) return { refusal: `${file}: integration must be an object` };
+	return maxTrainsOf(integration.maxTrains);
 }
 
 /** The refusals of one app's `integration`: `stages` that list `uat` (or are otherwise wrong) and an `accept` that is not a list of kind names. */
@@ -214,10 +240,9 @@ export type CheckoutProject = { ok: true; project: string; /** Where the name is
  * has one project whatever a caller words, and a slip of its apps reaches no other project's integrator. Fails closed: a file that cannot be read, a `project` that is no path-safe name, and a folder name that is none are refusals.
  */
 export function checkoutProject(dir: string): CheckoutProject {
-	const { file } = appsFile(dir);
-	let config: unknown;
-	try { config = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")); } catch (error) { return { ok: false, refusal: `sb: ${file} cannot be read (${(error as Error).message}), so the project of this checkout is unknown` }; }
-	const integration = isObject(config) ? config.integration : undefined, named: unknown = isObject(integration) ? integration.project : undefined, shown = String(JSON.stringify(named)).slice(0, 80);
+	const read = readConfig(dir), { file } = read;
+	if (!("config" in read)) return { ok: false, refusal: `sb: ${file} cannot be read (${("unread" in read ? read.unread : read.unparsed).message}), so the project of this checkout is unknown` };
+	const config = read.config, integration = isObject(config) ? config.integration : undefined, named: unknown = isObject(integration) ? integration.project : undefined, shown = String(JSON.stringify(named)).slice(0, 80);
 	if (named !== undefined) return isName(named) ? { ok: true, project: named, from: `integration.project in ${file}`, file } : { ok: false, refusal: `sb: ${file}: integration.project must be a path-safe name, not ${shown}` };
 	const folder = basename(repoRoot(dir)), odd = folder.slice(0, 80);
 	return isName(folder) ? { ok: true, project: folder, from: `the folder name of its repository; ${file} names no integration.project`, file } : { ok: false, refusal: `sb: ${file} names no integration.project, and the folder name of its repository (${odd}) is not a path-safe name: set integration.project` };

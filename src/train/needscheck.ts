@@ -2,16 +2,15 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { gitRoot, readApps } from "./appsconfig.ts";
 import { parseSlip } from "./accept.ts";
-import { compareSemver, type Need, needsOf, semver } from "./needs.ts";
+import { compareSemver, type Need, needsOf, semver, type VersionSource, versionSourceOf } from "./needs.ts";
 import { isObject } from "./spec.ts";
 
 // The check of a car's `needs:` (todo #254, needs.ts) against the needed app's auto targets: their version sources in apps.json, read with `fetchVersion` (or a caller's reader), and compared. A source that is not configured is a refusal;
 // a version that is lower, or that cannot be read now (the network is down, the target answers no JSON), holds the car: it stays received and waits, since nothing about the car itself is wrong and a later check passes on its own.
 
-export type VersionSource = { target: string; path: string; timeoutSec?: number } & ({ url: string } | { argv: string[]; cwd: string; env?: Record<string,string> });
+export type { VersionSource } from "./needs.ts";
 const runFile = promisify(execFile);
 const BYTE_LIMIT = 1_000_000;
-const PATH_RE = /^[A-Za-z0-9_$-]+(?:\.[A-Za-z0-9_$-]+)*$/;
 /** How long one version read may take. */
 export const VERSION_READ_MS = 10_000;
 
@@ -23,24 +22,10 @@ export function versionSources(dir: string, app: string): VersionSource[] | { re
 	if (!entry) return { refusal: `sb: ${read.file} has no app named ${app}, so no car can need it` };
 	const out: VersionSource[] = [];
 	for (const [target, value] of Object.entries(isObject(targets) ? targets : {})) {
-		if (!isObject(value) || value.mode !== "auto" || value.version === undefined) continue;
-		const v = value.version, where = `${read.file}: app ${app}: integration.targets.${target}.version`;
-		if (!isObject(v) || ("url" in v) === ("argv" in v)) return { refusal: `sb: ${where} requires exactly one of url or argv` };
-		if (typeof v.path !== "string" || !PATH_RE.test(v.path)) return { refusal: `sb: ${where}.path must be keys joined by dots, such as meta.version` };
-		const timeoutSec = v.timeoutSec;
-		if (timeoutSec !== undefined && (typeof timeoutSec !== "number" || !Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 60)) return { refusal: `sb: ${where}.timeoutSec must be an integer from 1 to 60` };
-		const base = { target, path: v.path, ...(timeoutSec === undefined ? {} : { timeoutSec }) };
-		if ("argv" in v) {
-			if (!Array.isArray(v.argv) || !v.argv.length || !v.argv.every(a => typeof a === "string") || !v.argv[0]) return { refusal: `sb: ${where}.argv must name an executable followed by string arguments` };
-			if (v.env !== undefined && (!isObject(v.env) || !Object.values(v.env).every(e => typeof e === "string"))) return { refusal: `sb: ${where}.env must map names to strings` };
-			out.push({ ...base, argv: v.argv, cwd: gitRoot(dir), env: v.env as Record<string,string> | undefined });
-			continue;
-		}
-		if (typeof v.url !== "string") return { refusal: `sb: ${where}.url must be a URL` };
-		let url: URL;
-		try { url = new URL(v.url); } catch { return { refusal: `sb: ${where}.url is not a URL` }; }
-		if (url.protocol !== "https:" && url.protocol !== "http:") return { refusal: `sb: ${where}.url must be http or https` };
-		out.push({ ...base, url: v.url });
+		const source = versionSourceOf(target, value, `${read.file}: app ${app}: integration.targets.${target}.version`, gitRoot(dir));
+		if (source === undefined) continue;
+		if ("refusal" in source) return source;
+		out.push(source);
 	}
 	return out.length ? out : { refusal: `sb: app ${app} has no auto target with a version source in ${read.file}, so a car that needs it cannot be checked: give one, as integration.targets.<target> = { "mode": "auto", "version": { "url": "https://…/meta", "path": "meta.version" } }` };
 }

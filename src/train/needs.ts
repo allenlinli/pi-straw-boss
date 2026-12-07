@@ -1,4 +1,4 @@
-import { isName } from "./spec.ts";
+import { isName, isObject } from "./spec.ts";
 
 // A car that needs another app's version deployed first (todo #254): the slip's `needs: <app>@<semver>`, one key per app, repeatable. The car may depart only when every auto target of the needed app that names a version source runs that
 // version or a later one. Straw Boss knows no app: the source is the target's own config in apps.json, `integration.targets.<target>` as `{ "mode": "auto", "version": { "url": "https://…", "path": "Meta.version" } }` (the plain `"auto"`
@@ -42,4 +42,30 @@ export function needsOf(entries: readonly { key: string; value: string; line: nu
 		needs.push({ app: m[1]!, version: m[2]!.replace(/^v/, "") });
 	}
 	return { needs, problems };
+}
+
+export type VersionSource = { target: string; path: string; timeoutSec?: number } & ({ url: string } | { argv: string[]; cwd: string; env?: Record<string,string> });
+const PATH_RE = /^[A-Za-z0-9_$-]+(?:\.[A-Za-z0-9_$-]+)*$/;
+/**
+ * The version source of one deploy target of an app (`integration.targets.<target>` in apps.json), `where` naming its `version` in a refusal and `cwd` the folder a command source runs in: undefined when the target is no
+ * auto target with a `version`, a refusal when that is not exactly one of `url` (http or https) or `argv`, with a dotted `path` and a `timeoutSec` from 1 to 60. needscheck.ts reads the sources; appsconfig.ts `validateApps` checks them.
+ */
+export function versionSourceOf(target: string, value: unknown, where: string, cwd: string): VersionSource | { refusal: string } | undefined {
+	if (!isObject(value) || value.mode !== "auto" || value.version === undefined) return undefined;
+	const v = value.version;
+	if (!isObject(v) || ("url" in v) === ("argv" in v)) return { refusal: `sb: ${where} requires exactly one of url or argv` };
+	if (typeof v.path !== "string" || !PATH_RE.test(v.path)) return { refusal: `sb: ${where}.path must be keys joined by dots, such as meta.version` };
+	const timeoutSec = v.timeoutSec;
+	if (timeoutSec !== undefined && (typeof timeoutSec !== "number" || !Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 60)) return { refusal: `sb: ${where}.timeoutSec must be an integer from 1 to 60` };
+	const base = { target, path: v.path, ...(timeoutSec === undefined ? {} : { timeoutSec }) };
+	if ("argv" in v) {
+		if (!Array.isArray(v.argv) || !v.argv.length || !v.argv.every(a => typeof a === "string") || !v.argv[0]) return { refusal: `sb: ${where}.argv must name an executable followed by string arguments` };
+		if (v.env !== undefined && (!isObject(v.env) || !Object.values(v.env).every(e => typeof e === "string"))) return { refusal: `sb: ${where}.env must map names to strings` };
+		return { ...base, argv: v.argv, cwd, env: v.env as Record<string,string> | undefined };
+	}
+	if (typeof v.url !== "string") return { refusal: `sb: ${where}.url must be a URL` };
+	let url: URL;
+	try { url = new URL(v.url); } catch { return { refusal: `sb: ${where}.url is not a URL` }; }
+	if (url.protocol !== "https:" && url.protocol !== "http:") return { refusal: `sb: ${where}.url must be http or https` };
+	return { ...base, url: v.url };
 }

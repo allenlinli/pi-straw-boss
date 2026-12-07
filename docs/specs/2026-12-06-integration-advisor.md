@@ -1,6 +1,6 @@
 # Integration advisor and live config commands (2026-12-06)
 
-Status: designed on `docs/integration-advisor` from `origin/main` 919eedc3 (0.144.0). Nothing here is implemented. The boss answered every [decision](#decisions) on 2026-12-06.
+Status: accepted 2026-12-06 (every decision answered); building started 2026-12-07 on sb 0.148.0, one release per slice (Rollout).
 
 ## Boss words (binding)
 

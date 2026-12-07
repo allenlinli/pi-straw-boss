@@ -48,9 +48,8 @@ const RANK: Partial<Record<WaitState, number>> = { open: 0, "sent-plain": 0, hel
 export const isOpen = (w: LinkWait) => !CLOSED.has(w.state);
 const fullReason = (limit: WaitLimit) => `full (${limit} open from you)`;
 // `ask` on an ordinary inbound wait is the peer's question, not evidence it answered ours.
-const solicited = (w: Pick<LinkWait, "kind" | "re" | "noteOn" | "reportFor">) => (w.kind === "reply" && (!w.reportFor || w.re !== undefined)) || (w.kind === "notice" && (w.re !== undefined || w.noteOn !== undefined));
-function fullAt(entries: LinkWait[], device: string, now: number): WaitLimit | undefined {
-	const inbound = entries.filter(w => w.device === device && w.dir === "in" && isOpen(w) && !solicited(w));
+const verifiedReply = (w: Pick<LinkWait, "kind" | "re" | "reportFor">) => w.kind === "reply" && (!w.reportFor || w.re !== undefined);
+function fullAt(inbound: LinkWait[], now: number): WaitLimit | undefined {
 	if (inbound.length >= OPEN_TOTAL_PER_DEVICE) return OPEN_TOTAL_PER_DEVICE;
 	// A day, as for a notice: longer than the 15-minute nudge. Only the active slot ages out, never the wait itself.
 	return inbound.filter(w => !((w.state === "taken" || w.state === "told") && now - w.at >= CLOSED_KEEP_MS)).length >= OPEN_PER_DEVICE ? OPEN_PER_DEVICE : undefined;
@@ -104,6 +103,8 @@ export interface LinkWait {
 	delegated?: number;
 	/** In, a notice (0.93.0): the `L<n>` (its number) of the out wait it is a note on (the wire's `re`); its raiser is told, not the standing main. */
 	re?: number;
+	/** One of three note slots on an outbound wire thread; valid only while that thread is open. */
+	noteSlot?: string;
 	/** A terminal report's wire thread; never used as an inbound wait to acknowledge. */
 	reportFor?: string;
 	/** A verified reply's original local main, never a peer-supplied owner. */
@@ -408,12 +409,18 @@ export function createLinkWaits(d: WaitsDeps) {
 	const full = new Map<string, WaitLimit>(); // log once per bound, not on every inbox retry
 	const open = async (ws: string, w: Omit<LinkWait, "n" | "since" | "at" | "state" | "dir">): Promise<{ id: string } | { full: WaitLimit }> => {
 		const key = `${ws}\n${w.device}`, before = loadWaits(d.slot, ws);
-		const limit = before.problem || solicited(w) ? undefined : fullAt(before.ledger.entries, w.device, d.now());
+		const local = before.ledger.entries.filter(e => e.device === w.device && e.dir === "in" && isOpen(e));
+		const threads = new Set(local.flatMap(e => e.noteSlot ? [e.noteSlot] : []));
+		if (w.noteSlot) threads.add(w.noteSlot);
+		const related = threads.size ? [...new Set([ws, ...d.workspaces()])].flatMap(at => at === ws ? before.ledger.entries : readWaits(d.slot, at).entries).filter(e => e.device === w.device && isOpen(e)) : [];
+		if (w.noteSlot && related.filter(e => e.noteSlot === w.noteSlot && e.team === w.team).length >= 3) delete w.noteSlot;
+		const exempt = (e: typeof w) => verifiedReply(e) || (!!e.noteSlot && related.some(out => out.dir === "out" && out.wait === e.noteSlot && out.team === e.team));
+		const limit = before.problem || exempt(w) ? undefined : fullAt(local.filter(e => !exempt(e)), d.now());
 		if (limit !== undefined) {
 			if (full.get(key) !== limit) (full.set(key, limit), d.log("link-wait-full", { ws, device: w.short, open: limit }));
 			return { full: limit };
 		}
-		if (!solicited(w)) full.delete(key);
+		if (!exempt(w)) full.delete(key);
 		const n = change(ws, (l) => {
 			const mine = l.entries.filter((e) => e.device === w.device);
 			const old = new Set(mine.filter((e) => !isOpen(e)).sort((a, b) => b.at - a.at).slice(CLOSED_PER_DEVICE));
@@ -641,7 +648,7 @@ export function createLinkWaits(d: WaitsDeps) {
 			if (wire.state === "open") {
 				if (held) return true; // a copy
 				// A note (0.93.0): a notice about a wait this computer sent that device is kept in that wait's workspace, for its raiser.
-				const on = wire.kind === "notice" && wire.re ? find((e) => e.dir === "out" && e.wait === wire.re && e.device === item.from && e.team === item.team && e.kind !== "approval") : undefined;
+				const on = wire.kind === "notice" && wire.re ? find((e) => e.dir === "out" && isOpen(e) && e.wait === wire.re && e.device === item.from && e.team === item.team && e.kind !== "approval") : undefined;
 				let at = on?.ws ?? ws, re = on?.w.n, noteOn: string | undefined, via = on && ws !== undefined && ws !== on.ws ? ws : undefined;
 				if (at === undefined) return false;
 				// T5R-F002: a note whose wait's workspace has neither its raiser nor a standing main live goes to a standing main of the workspace the message arrived in, as a note that names no wait would; with none there either, the tower.
@@ -658,7 +665,7 @@ export function createLinkWaits(d: WaitsDeps) {
 				// D13: a question or a notice for the standing main names no owner here; a notice carries no ask (D12).
 				// D14: an approval names the owner the raising device's delegate entry gives (none: the standing main) and carries no ask; its answer is the wait's state.
 				const kind: WaitKind = wire.kind === "question" ? "question" : wire.kind === "notice" ? "notice" : wire.kind === "approval" ? "approval" : "wait", ask = kind !== "notice" && kind !== "approval" ? item.awaitsReply : undefined;
-				const admitted = await open(at, { wait: wire.id, ...(ask ? { ask } : {}), kind, device: item.from, team: item.team, label: item.fromLabel, short: item.fromShort, owner: wire.kind && wire.kind !== "approval" ? "" : waitOwner(wire.owner), what: waitWhat(wire.what) || "(no summary)", text: item.text, ...(wire.handle ? { handle: wire.handle } : {}), ...(re !== undefined ? { re } : {}), ...(noteOn ? { noteOn } : {}), ...(via ? { via } : {}) });
+				const admitted = await open(at, { wait: wire.id, ...(ask ? { ask } : {}), kind, device: item.from, team: item.team, label: item.fromLabel, short: item.fromShort, owner: wire.kind && wire.kind !== "approval" ? "" : waitOwner(wire.owner), what: waitWhat(wire.what) || "(no summary)", text: item.text, ...(wire.handle ? { handle: wire.handle } : {}), ...(re !== undefined ? { re } : {}), ...(noteOn ? { noteOn } : {}), ...(on ? { noteSlot: wire.re } : {}), ...(via ? { via } : {}) });
 				if ("id" in admitted) return true;
 				if (!item.heldNotified && kind !== "notice" && d.caps(item.team, item.from).includes("tower.held")) {
 					const accepted = await receipts.send(at, item.team, item.from, { id: wire.id, state: "held", owner: "", what: waitWhat(wire.what), handle: "" }, fullReason(admitted.full));

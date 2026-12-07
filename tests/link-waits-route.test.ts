@@ -359,6 +359,15 @@ for (const limit of [25, 100]) test(`verified replies bypass the ${limit}-wait c
 	assert.equal(ledger().at(-1)?.kind, "reply");
 });
 
+test("only three open notes on one live outbound wait bypass the cap", async () => {
+	const w = world({ mains: [{ id: "s", name: "owner", standing: true }] }), wire = "f".repeat(32);
+	const target = w.router.sent("w15X", { wait: wire, device: BOX, team: "t1", label: "box", short: "n2knna", raiser: { id: "s", name: "owner" }, owner: "", what: "report", plain: false });
+	for (let i = 0; i < 30; i++) assert.equal(await w.router.take(item({ kind: "notice", re: wire }), "w15X"), i < 28 ? true : "held", `note ${i + 1}`);
+	await w.router.cancel("s", BOX, target);
+	await w.router.act("s", "L2", "done");
+	assert.equal(await w.router.take(item({ kind: "notice", re: wire }), "w15X"), "held", "a closed thread no longer grants places");
+});
+
 test("BMWR2-F001: a held wait the holder offers again every 5 s, while its device stays full, writes nothing and is logged full once", async () => {
 	const w = world();
 	for (let i = 0; i < OPEN_PER_DEVICE; i++) assert.equal(await w.router.take(item({ what: `w${i}` }), "w15X"), true);

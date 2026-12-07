@@ -28,7 +28,7 @@ afterEach(async () => {
 	worlds.splice(0).forEach((w) => w.done());
 	cleanup();
 });
-const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "protocol.file.allow=always", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const writeApps = (dir: string, config: unknown) => { mkdirSync(join(dir, ".straw-boss"), { recursive: true }); writeFileSync(join(dir, ".straw-boss", "apps.json"), typeof config === "string" ? config : JSON.stringify(config)); };
 const web = (integration?: Record<string, unknown>, top: Record<string, unknown> = {}) => ({ ...(Object.keys(top).length ? { integration: top } : {}), apps: [{ name: "web", dir: ".", match: ["web"], ...(integration ? { integration } : {}) }] });
 
@@ -64,6 +64,30 @@ test("train_car registers on a live session in another worktree, with no session
 	writeApps(main, web());
 	await a.run();
 	assert.equal(has(), true, "turning off keeps the tool; its calls are refused");
+});
+
+test("train_car registers live in a submodule's sessions, in its folder inside the project and in its own worktree outside it, once the project's main checkout turns an app's integration on", async () => {
+	const { root, main } = repoWith(web());
+	const origin = join(root, "api-origin");
+	mkdirSync(origin);
+	git(origin, "init", "-q");
+	writeFileSync(join(origin, "README"), "api");
+	git(origin, "add", ".");
+	git(origin, "commit", "-qm", "api");
+	git(main, "submodule", "add", "-q", origin, "apps/api");
+	git(main, "commit", "-qm", "api");
+	const inTree = join(main, "apps", "api"), outside = join(root, "worktrees", "api", "agent-1");
+	git(inTree, "worktree", "add", "-q", outside, "-b", "agent-1");
+	world = new World();
+	sw = new ServerWorld();
+	const { slot: _slot, version: _version, by: _by, env: _env, cli: _cli, now: _now, log: _log, ...reach } = sw.ctx({ version: "0.44.0" });
+	const session = (id: string, n: number, cwd: string) => world!.agent({ id, name: id, pane: `wA:p${n}`, tab: `wA:t${n}`, ui: true, env: { HOME: sw!.env.HOME! }, deps: { stateDir: world!.stateDir, version: "0.44.0", adoptMs: 30, cwd: () => cwd, server: sw!.server(reach) } });
+	const sessions = [session("in-tree", 1, inTree), session("outside", 2, outside)];
+	for (const a of sessions) await a.start(), await a.promote(), await a.run();
+	assert.deepEqual(sessions.map((a) => a.tools.has("train_car")), [false, false], "no app has an integration");
+	writeApps(main, web({ base: "develop" }));
+	for (const a of sessions) await a.run();
+	assert.deepEqual(sessions.map((a) => a.tools.has("train_car")), [true, true], "each read the project's file at its next run's start");
 });
 
 test("train check reads the main checkout's new accept at once, from a worktree", async () => {

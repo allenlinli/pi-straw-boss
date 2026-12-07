@@ -90,11 +90,11 @@ export function readApps(dir: string): Apps {
 }
 
 /**
- * The stamp of the apps.json the funnel reads for `dir`: its path, inode, mtime and size, or `none` and the path. A session compares it at each run's start and reads the file again only when it moved (traincar.ts, B.1); a stat,
- * never a read.
+ * The stamp of the apps.json `hasIntegrationApp` reads for `dir` (the project's above a submodule's folder too): its path, inode, mtime and size, or `none` and the path. A session compares it at each run's start and reads the file
+ * again only when it moved (traincar.ts, B.1); stats, never a read.
  */
 export function appsStamp(dir: string): string {
-	const { file } = appsFile(dir), st = statSync(file, { throwIfNoEntry: false });
+	const { file } = appsFile(speakerOf(dir) ?? dir), st = statSync(file, { throwIfNoEntry: false });
 	return st ? `${file}:${st.ino}:${st.mtimeMs}:${st.size}` : `none:${file}`;
 }
 
@@ -219,9 +219,12 @@ export function projectAppsDir(dir: string): string | undefined {
 	return outer ? main : dir;
 }
 
+/** The folder whose apps.json a session at `dir` goes by: `projectAppsDir`, else the nearest above it (`enclosingAppsDir`: a submodule's folder inside its project). */
+const speakerOf = (dir: string): string | undefined => projectAppsDir(dir) ?? enclosingAppsDir(dir);
+
 /** Whether the project at `dir` (its apps.json as `projectAppsDir`, else the nearest above it, finds it) names an app with an `integration` object: the sessions there may need `train_car`. A file that cannot be read names none. */
 export function hasIntegrationApp(dir: string): boolean {
-	const at = projectAppsDir(dir) ?? enclosingAppsDir(dir);
+	const at = speakerOf(dir);
 	if (at === undefined) return false;
 	const read = readApps(at);
 	return read.ok && read.apps.some((app) => isObject(app.integration));

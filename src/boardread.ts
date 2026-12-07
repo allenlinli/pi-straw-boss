@@ -1,6 +1,8 @@
 import { dirname } from "node:path";
 import { allyLabel } from "./boardauto.ts";
 import { clean, forAllies, joinLocal, type LiveMain, withoutTickets } from "./board.ts";
+import { waitSection } from "./boardwaits.ts";
+export { boardWaits } from "./boardwaits.ts";
 import { lineEntries } from "./boardline.ts";
 import { capDir, capSection, readDevice, rowCap } from "./capacity.ts";
 import { holdSections } from "./hold.ts";
@@ -40,17 +42,11 @@ export function liveMains(net: BoardReadInput["net"], now: number, label: (text:
 	});
 }
 
-/** Older servers ignore `device` in waits-read. Don't display their unfiltered answer on a device read. */
-export const boardWaits = (ask: (op: Record<string, unknown>) => Promise<Record<string, unknown>>, teams?: readonly string[]) => (device?: string, wait?: string) => ask({ op: "waits-read", ...(wait ? { wait } : {}), ...(teams ? { teams } : {}), ...(device !== undefined ? { device } : {}) }).then(a => (device === undefined || typeof a.filteredDevice === "string") && Array.isArray(a.waits) ? a.waits : undefined, () => undefined);
-
 export async function readBoard(o: BoardReadInput): Promise<Record<string, unknown>> {
 	const scope = o.link.remoteScope();
 	const out: Record<string, unknown> = { note: NOTE };
 	const several = Boolean(scope && scope.teams.length > 1); // senders of several teams get no ally rows and no waits, the same rule as for the local part
-	if (o.only === "waits" || o.wait !== undefined) {
-		const id = o.wait?.trim().toUpperCase(), all = (several ? undefined : await o.waits?.(o.device, id)) ?? [], picked = id ? all.filter((w) => (w as { id?: unknown }).id === id) : all;
-		return { ...out, waits: picked, ...(id && !picked.length ? { missing: `${id} is not an open wait of yours: board_read {only: "waits"} lists them` } : {}) };
-	}
+	if (o.only === "waits" || o.wait !== undefined) return { ...out, ...await waitSection(o, several) };
 	// A device names one ally, so the local part has nothing to add.
 	if (o.scope !== "remote" && o.device === undefined) {
 		// In a remote turn the labels are scrubbed from the raw text and cut last (the same gate as on the wire).

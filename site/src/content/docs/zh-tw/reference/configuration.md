@@ -69,7 +69,7 @@ pi-straw-boss 不需要任何設定就能運作。
 
 ## 專案的 `apps.json`
 
-專案在主 checkout 根目錄的 `.straw-boss/apps.json`（第一個不存在時用 `.claude/straw-boss/apps.json`）描述它的 app。repository 的每個 worktree 都讀這份檔案，不讀自己那份，改了立刻生效：某個 app 的 `integration` 打開後，session 在下一次執行就有 `train_car`，不必重新載入；已經出發的火車則保留它出發時的設定。
+專案在主 checkout 根目錄的 `.straw-boss/apps.json`（第一個不存在時用 `.claude/straw-boss/apps.json`）描述它的 app。repository 的每個 worktree 都讀這份檔案，不讀自己那份（submodule 的 linked worktree 讀它所屬專案的那份），改了立刻生效：某個 app 的 `integration` 打開後，session 在下一次執行就有 `train_car`，不必重新載入；已經出發的火車則保留它出發時的設定。
 主智慧體依 app 拆分工作時會讀它，合併火車則讀它的 `integration` 欄位。
 沒有這個檔案時，只含一個程式碼庫的儲存庫自己就是唯一的 app。
 設了 `integration.budget`，每節車廂都要有 `risk:`。輕、中、重各計 1、2、4 點。前 `minCars` 節（預設 4）不受點數限制；超過才檢查總點數與重車上限 `maxHeavy`（預設 1）。`maxCars` 是節數上限：有預算時預設 32，沒有則預設 4。在 app 設定 `budget: null` 可停用繼承的預算。各 app 可覆寫專案設定；`maxWaitMin: 0` 表示車道一空就發車。

@@ -69,7 +69,7 @@ The local capacity file keeps the tier with `metadata.ticket` (the ticket id) an
 
 ## The project's `apps.json`
 
-A project describes its apps in `.straw-boss/apps.json` at the root of its main checkout (or `.claude/straw-boss/apps.json` when the first is absent). Every worktree of the repository reads that file, never its own copy, and an edit counts at once: a session gets `train_car` at its next run after an app's `integration` turned on, with no reload, while a train that already departed keeps the settings it departed with.
+A project describes its apps in `.straw-boss/apps.json` at the root of its main checkout (or `.claude/straw-boss/apps.json` when the first is absent). Every worktree of the repository reads that file, never its own copy (a linked worktree of a submodule reads its project's), and an edit counts at once: a session gets `train_car` at its next run after an app's `integration` turned on, with no reload, while a train that already departed keeps the settings it departed with.
 A main reads it when it splits work by app, and a merge train reads its `integration` fields.
 Without the file, a repository holding one codebase is its own single app.
 With `integration.budget`, every car needs `risk:`. Light, medium and heavy cost 1, 2 and 4 points. Take up to `minCars` (default 4) regardless of points. Beyond that floor, stay within the budget and `maxHeavy` (default 1). `maxCars` is the ceiling: 32 by default with a budget, 4 without one. Set `budget: null` on an app to opt out of an inherited budget. Apps may override the project settings; `maxWaitMin: 0` departs when the lane is free.

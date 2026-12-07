@@ -1,6 +1,6 @@
 # Apps configuration
 
-The project's managed apps live in `.straw-boss/apps.json` at the root of the repository's main checkout, or in `.claude/straw-boss/apps.json` there when the first is absent; Straw Boss reads that file from every worktree of the repository, never a worktree's own copy, so edit and commit it in the main checkout. Without either file, a repository holding one codebase is its own single app; with several plausible apps, ask which one the request targets.
+The project's managed apps live in `.straw-boss/apps.json` at the root of the repository's main checkout, or in `.claude/straw-boss/apps.json` there when the first is absent; Straw Boss reads that file from every worktree of the repository, never a worktree's own copy (a linked worktree of a submodule reads its project's), so edit and commit it in the main checkout. Without either file, a repository holding one codebase is its own single app; with several plausible apps, ask which one the request targets.
 
 ```json
 {"apps": [{"name": "api", "dir": "apps/api", "match": ["backend", "rest api"]}]}

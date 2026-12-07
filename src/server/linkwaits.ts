@@ -17,6 +17,7 @@ import { ensureDir, towerDir, writeDurable } from "./towerstore.ts";
 import { handleOf } from "./unitstop.ts";
 import { noteLedger } from "./ledger.ts";
 import { type Card, CARD, type Delivery, type Raiser } from "./waitcard.ts";
+import { waitAcks } from "./waitacks.ts";
 import { cardedOf, NUDGE_MS, nudgeText } from "./waitreach.ts";
 
 // The wait router (docs/specs/2026-11-21-box-mac-waits.md §2): one ledger per workspace (`tower/<ws>/linkwaits.json`) of the link waits between this computer and its teammates' devices, both ways. A wait is the record; a
@@ -254,12 +255,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		return prefix.length === 1 ? prefix[0] : undefined;
 	};
 
-	/** A state goes back to the sender only for a wait it sent with the sixth field, and only to a build that takes waits; never for a notice, which expects nothing back (D12). */
-	const ack = async (ws: string, w: LinkWait, state: WaitWireState, text: string, owner = ""): Promise<void> => {
-		if (!w.wait || w.kind === "notice" || !d.caps(w.team, w.device).includes("tower.wait")) return;
-		const sent = await d.send(ws, { device: w.device, text, wait: { id: w.wait, state, owner, what: w.what, handle: "" } }).catch((e: Error) => ({ ok: false, error: e.message }));
-		if (!sent.ok) d.log("link-wait-ack-failed", { ws, n: w.n, state, error: String(sent.error ?? "").slice(0, 160) });
-	};
+	const ack = waitAcks(d);
 
 	/** A wait's card as the boss reads it: what it waits on, then as much of its message as the card has room for, then who was told (D11), and what each press does. */
 	const cardBody = (w: LinkWait): Omit<Card, "from"> => {

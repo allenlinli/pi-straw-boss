@@ -24,7 +24,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const BOX = "n2knna6dkfud5sura2vst4gsee", MAC = "ibzkd5ijmtravej475kmrykvye", ASK = "c".repeat(32), CLAIM_MS = 30 * 60_000; // the claim window of 0.81.2; since D10 no told wait becomes a card by age
 const SECRET_TEXT = "please merge !13 now — here is everything about it";
-interface World { t: number; logs: string[]; hold?: Promise<void>; posts: { ws: string; to: string[]; text: string; kind: string; wait?: string }[]; sends: { ws: string; req: Parameters<WaitsDeps["send"]>[1] }[]; mains: { id: string; name: string; standing?: boolean }[]; router: ReturnType<typeof createLinkWaits>; caps: string[] }
+interface World { t: number; refused?: boolean; logs: string[]; hold?: Promise<void>; posts: { ws: string; to: string[]; text: string; kind: string; wait?: string }[]; sends: { ws: string; req: Parameters<WaitsDeps["send"]>[1] }[]; mains: { id: string; name: string; standing?: boolean }[]; router: ReturnType<typeof createLinkWaits>; caps: string[] }
 function world(o: { mains?: { id: string; name: string; standing?: boolean }[]; locale?: "en" | "zh-TW"; self?: string; caps?: string[]; auto?: () => boolean } = {}): World {
 	const w = { t: Date.parse("2026-11-21T10:00:00Z"), logs: [], posts: [], sends: [], mains: o.mains ?? [], caps: o.caps ?? ["tower.wait", "tower-reply", "tower.awaitsReply"] } as unknown as World;
 	w.router = createLinkWaits({
@@ -32,7 +32,7 @@ function world(o: { mains?: { id: string; name: string; standing?: boolean }[]; 
 		net: async () => ({ sessions: w.mains.map((m, i) => ({ id: m.id, name: m.name, herdrLocation: { paneId: `p${i}` } })) as never, ps: w.mains.map((m, i) => ({ pane_id: `p${i}`, workspace_id: "w15X", tokens: { sb_role: "main", ...(m.standing ? { sb_duty: "standing" } : {}) } })) as never }),
 		// A test that sets `hold` holds every wake and send made while it is set until it resolves; each is recorded when it is made.
 		post: async (ws, to, text, kind, extra) => (w.posts.push({ ws, to, text, kind, ...(extra.wait ? { wait: extra.wait } : {}) }), await w.hold, true),
-		send: async (ws, req) => (w.sends.push({ ws, req }), await w.hold, { ok: true }),
+		send: async (ws, req) => (w.sends.push({ ws, req }), await w.hold, w.refused ? { ok: false, error: "Only the tower of a workspace bound to a team can send over Straw Link" } : { ok: true }),
 		caps: () => w.caps, deviceId: () => o.self ?? MAC, selfLabel: () => "mac", workspaces: () => ["w15X"],
 	});
 	return w;
@@ -346,6 +346,52 @@ test("BMWR2-F001: a held wait the holder offers again every 5 s, while its devic
 	const after = statSync(at);
 	assert.deepEqual([after.ino, after.mtimeMs], [before.ino, before.mtimeMs], "the ledger is not written");
 	assert.equal(w.logs.filter((e) => e === "link-wait-full").length, 1);
+});
+
+test("full: the inbox gets one held receipt and drains when told/taken slots reach 24 h without a state change", async () => {
+	const w = world({ mains: [{ id: "s", name: "owner", standing: true }], caps: ["tower.wait", "tower.held"] });
+	for (let i = 0; i < OPEN_PER_DEVICE; i++) await w.router.take(item({}), "w15X");
+	await w.router.act("s", "L1", "taken");
+	const next = item({});
+	w.t += 24 * 3600_000 - 1;
+	assert.equal(await w.router.take(next, "w15X"), "held-notified");
+	assert.equal(w.sends.at(-1)?.req.wait?.state, "held");
+	const marked = { ...next, heldNotified: true };
+	assert.equal(await w.router.take(marked, "w15X"), "held");
+	assert.equal(w.sends.filter(s => s.req.wait?.id === next.wait!.id).length, 1);
+	w.t++;
+	for (let i = 0; i < OPEN_PER_DEVICE; i++) assert.equal(await w.router.take(i ? item({}) : marked, "w15X"), true);
+	assert.equal(w.router.view({}).length, OPEN_PER_DEVICE * 2);
+	assert.equal(ledger()[0]?.state, "taken");
+	assert.equal(ledger()[1]?.state, "told");
+	assert.equal(await w.router.take(item({}), "w15X"), "held-notified");
+});
+
+test("state ack survives a restart without a tower; the next sweep delivers it only once", async () => {
+	const first = world({ mains: [{ id: "s", name: "owner", standing: true }] });
+	first.refused = true;
+	await first.router.take(item({}), "w15X");
+	assert.ok(first.logs.includes("link-wait-ack-queued"));
+	const next = world({ mains: first.mains });
+	await next.router.tick(); await next.router.tick();
+	assert.deepEqual(next.sends.map(s => [s.ws, s.req.wait?.state, s.req.wait?.id]), [["w15X", "told", ledger()[0]!.wait]]);
+});
+
+test("a raiser sees full once, then told; its targeted cancel never touches another wait or raiser", async () => {
+	const w = world();
+	const sent = (id: number, who: string) => w.router.sent("w15X", { wait: String(id).padStart(32, "0"), device: BOX, team: "t1", label: "box", short: "n2knna", owner: "", what: "merge", raiser: { id: who, name: who }, plain: false });
+	sent(1, "s"); sent(2, "s"); sent(3, "other");
+	const id = ledger()[0]!.wait!;
+	for (const state of ["held", "held", "told", "held"] as const) {
+		await w.router.take(item({ id, state } as Partial<WaitWire>), "w15X");
+		if (w.posts.length === 1) assert.match(JSON.stringify(w.router.view({})[0]), /full.*25 open from you/);
+	}
+	assert.equal(w.posts.length, 2); assert.match(w.posts[0]!.text, /held.*full.*25 open from you/);
+	assert.equal(await w.router.cancel("s", BOX, "L3"), 0);
+	assert.equal(await w.router.cancel("s", BOX, "L2"), 1);
+	assert.deepEqual(ledger().map(r => r.state), ["told", "cancelled", "open"]);
+	assert.equal(await w.router.cancel("s", BOX, id), 1);
+	assert.equal(await w.router.cancel("other", BOX), 1);
 });
 
 test("BMWR2-F004: a declined state that comes after the reply closed the sender's wait as done relabels it declined, with no wake", async () => {

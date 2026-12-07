@@ -1,4 +1,4 @@
-import { readBoard } from "../boardread.ts";
+import { boardWaits, readBoard } from "../boardread.ts";
 import { type Control, refuseStanding } from "../closemain.ts";
 import { deadList } from "../deadpane.ts";
 import { INTEGRATOR } from "../integrator.ts";
@@ -368,12 +368,12 @@ async function scopedBoards(host: ToolHost, args: Record<string, unknown>): Prom
 		},
 	};
 	const board = await readBoard({ dir: host.boardDir, now: host.now(), net: await host.reach.read(), link, scope, ...(device !== undefined ? { device } : {}), ...waitsOnly, waits: waitsOf(host, [team]) });
-	return json(waitsOnly.only || waitsOnly.wait !== undefined ? board : { ...board, towers: await host.reach.status({ project: host.project }) });
+	return json(device !== undefined || waitsOnly.only || waitsOnly.wait !== undefined ? board : { ...board, towers: await host.reach.status({ project: host.project }) });
 }
 /** board_read's `only` and `wait` (B5) as readBoard takes them. */
 const waitArgs = (args: Record<string, unknown>): { only?: "waits"; wait?: string } => ({ ...(args.only === "waits" ? { only: "waits" as const } : {}), ...(typeof args.wait === "string" ? { wait: args.wait } : {}) });
 /** The `waits` section of a run's `board_read`: its workspace's link waits, or for an ally run its sender's team's. */
-const waitsOf = (host: ToolHost, teams?: string[]) => () => host.link({ op: "waits-read", ...(teams ? { teams } : {}) }).then((a) => (a.ok ? (a.waits as unknown[]) : undefined), () => undefined);
+const waitsOf = (host: ToolHost, teams?: string[]) => boardWaits(op => host.link(op), teams);
 
 /** The escalations of each ally run (at most 5, and one item once), for the run's life. */
 const escalated = new Map<string, Set<string>>();
@@ -567,7 +567,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 				},
 			};
 			const board = await readBoard({ dir: host.boardDir, now: host.now(), net: await reach.read(), link, scope, workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), ...waitsOnly, waits: waitsOf(host) });
-			return json(waitsOnly.only || waitsOnly.wait !== undefined ? board : { ...board, towers: await reach.status() });
+			return json(device !== undefined || waitsOnly.only || waitsOnly.wait !== undefined ? board : { ...board, towers: await reach.status() });
 		}
 		case "call_tower": {
 			if ("worker" in args) throw new Error("Use pool post with for (a main) or device (a teammate's box).");

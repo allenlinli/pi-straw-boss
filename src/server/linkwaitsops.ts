@@ -180,9 +180,10 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 					}
 					case "waits-read": {
 						const teams = Array.isArray(body.teams) ? (body.teams.filter((t) => typeof t === "string") as string[]) : undefined;
-						if (teams) return { ok: true, waits: router.view({ teams }) };
-						const ws = await wsOf(from);
-						return { ok: true, waits: ws ? router.view({ workspaces: [ws] }) : [] };
+						const target = typeof body.device === "string" ? o.link()?.holder?.resolveTeammate(body.device, teams) : undefined;
+						if (body.device !== undefined && !target?.ok) return { ok: false, error: target?.error ?? "No device resolved" };
+						const device = target?.ok ? target.id : undefined, ws = teams ? undefined : await wsOf(from);
+						return { ok: true, ...(device ? { filteredDevice: device } : {}), waits: router.view({ device, ...(teams ? { teams } : { workspaces: ws ? [ws] : [] }) }) };
 					}
 					case "standing-send": {
 						// D13: a main's `call_tower` `standing`: a question (why blocked) or a notice (milestone) for a teammate device's standing main, sent by the code as the workspace's tower identity; an opened main reaches only its opener.

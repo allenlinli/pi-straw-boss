@@ -756,9 +756,9 @@ export function createLinkWaits(d: WaitsDeps) {
 			return sent.ok ? "delivered" : "failed";
 		}),
 		/** The `waits` section of `board_read`: the open waits of the workspaces given (a local reader's own), or of the teams given (a remote turn's or an ally run's senders). */
-		view(scope: { workspaces?: readonly string[]; teams?: readonly string[] }): Record<string, unknown>[] {
+		view(scope: { workspaces?: readonly string[]; teams?: readonly string[]; device?: string }): Record<string, unknown>[] {
 			const wss = scope.workspaces ?? d.workspaces();
-			return wss.flatMap((ws) => readWaits(d.slot, ws).entries.filter((w) => isOpen(w) && (!scope.teams || scope.teams.includes(w.team))).map((w) => ({
+			return wss.flatMap((ws) => readWaits(d.slot, ws).entries.filter((w) => isOpen(w) && (!scope.teams || scope.teams.includes(w.team)) && (scope.device === undefined || w.device === scope.device)).map((w) => ({
 				id: `L${w.n}`, dir: w.dir, kind: w.kind, device: w.short, label: restrictLabel(w.label), owner: w.owner, what: w.what, ...(w.dir === "in" ? { text: cut(w.text, TEXT_SHOWN) } : {}), since: iso(w.since), state: w.state, ...(w.state === "held" ? { reason: fullReason(w.heldLimit ?? OPEN_PER_DEVICE) } : {}),
 				...(w.toldTo?.length ? { toldTo: w.toldTo.map((m) => m.name) } : {}), ...(w.claimedBy ? { claimedBy: w.claimedBy.name } : {}), ...(w.heldBy ? { heldBy: w.heldBy } : {}), ...(w.raiser ? { raiser: w.raiser.name } : {}), ...(w.card ? { card: w.card } : {}), ...(w.handle ? { handle: w.handle } : {}), ...(w.re !== undefined ? { re: `L${w.re}` } : {}), ...(w.noteOn ? { noteOn: w.noteOn } : {}),
 			})));

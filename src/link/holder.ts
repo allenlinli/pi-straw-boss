@@ -645,9 +645,9 @@ export class LinkHolder {
 		return this.device?.label;
 	}
 	/** A teammate device named by a label, a short id, or an id, among every team this holder runs (a main's `waitsOn`, docs/specs/2026-11-21-box-mac-waits.md §2.1): one that fits two, or this device, is refused with the candidates. */
-	resolveTeammate(device: string): { ok: true; id: string; short: string; label: string; team: string } | { ok: false; error: string } {
+	resolveTeammate(device: string, only?: readonly string[]): { ok: true; id: string; short: string; label: string; team: string } | { ok: false; error: string } {
 		if (!this.running || !this.device) return { ok: false, error: "This computer's link holder is not running" };
-		const members: MemberRef[] = oneTeamEach([...this.runs.values()].filter((run) => !run.dead).flatMap((run) => {
+		const members: MemberRef[] = oneTeamEach([...this.runs.values()].filter((run) => !run.dead && (!only || only.includes(run.team))).flatMap((run) => {
 			try {
 				return [...this.loadTeam(run.team).state.members].map(([id, m]) => ({ team: run.team, id, ...(m.label !== undefined ? { label: m.label } : {}) }));
 			} catch {

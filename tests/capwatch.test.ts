@@ -58,6 +58,38 @@ test("only the main whose own command is queued trades stale reminders for 50-mi
 	assert.match(w.told.filter(e => e.key === main.session).at(-1)!.text, /capacity stale .*31 min/);
 });
 
+for (const gap of ["stale heartbeat", "absent main", "absent on release", "busy pane", "different ticket"] as const) test(`heavy queue: ${gap}`, async (t) => {
+	const { w, make } = world({ unattended: true }), main = w.mains[0]!;
+	main.workers = []; main.state = "idle";
+	w.cap(main.session, { open: 1 });
+	const table = openTable({ dir: heavyDirOf(lockDirOf(w.root)), now: w.clock.now, slots: () => ({ total: 1, inForce: 1, level: "green" }) });
+	const req = { session: main.session, name: "api", label: "tests", class: "test", tier: "normal", head: "npm test" } as const;
+	const held = table.ticket({ ...req, session: "other" }).try().held!; let ticket = table.ticket(req), watch = make();
+	t.after(() => { held.release(); ticket.leave(); });
+	const tick = async (min: number, beat = true) => { w.clock.advance(min * MIN); held.beat(); if (beat) ticket.try(); await watch.tick(); };
+	const warms = () => w.told.filter(e => e.kind === "heavy-wait").length;
+	await tick(0);
+	if (gap === "busy pane") {
+		main.paneStatus = "working"; await tick(50); assert.equal(warms(), 0);
+		main.paneStatus = "idle"; await tick(1); await tick(1); assert.equal(warms(), 1); return;
+	}
+	await tick(50); assert.equal(warms(), 1);
+	if (gap === "different ticket") {
+		w.clock.advance(10 * MIN); ticket.leave(); ticket = table.ticket(req); await tick(0); await tick(40);
+		assert.equal(warms(), 1, "a new ticket did not wait the old ticket's 50 minutes"); await tick(10); assert.equal(warms(), 2); return;
+	}
+	if (gap !== "stale heartbeat") w.mains.shift();
+	if (gap === "absent on release") { held.release(); const mine = ticket.try().held!; t.after(() => mine.release()); }
+	await tick(4, gap === "absent main"); watch = make();
+	if (gap !== "stale heartbeat") w.mains.unshift(main);
+	if (gap === "absent on release") {
+		await tick(30, false); assert.equal(w.told.filter(e => e.kind === "stale").length, 0, "release observed even without the main");
+		await tick(1, false); assert.match(w.told.at(-1)!.text, /time since leaving the heavy-slot queue: 31 min/); return;
+	}
+	await tick(1); assert.equal(warms(), 1, "same ticket keeps its delivered wake across a gap and restart");
+	await tick(45); assert.equal(warms(), 2);
+});
+
 test("under capacity: told after 10 minutes held, once per main, to its tower and the standing main; nothing on clear; again only 30 minutes after the last", async () => {
 	const { w, make } = world({ budget: 4 });
 	w.cap("s-a", { doing: [{ owner: "w1", points: 2 }], ready: [{ points: 1 }, { points: 2 }], open: 3 });

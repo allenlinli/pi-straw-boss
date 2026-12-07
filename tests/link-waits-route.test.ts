@@ -370,6 +370,47 @@ test("full: the inbox gets one held receipt and drains when told/taken slots rea
 	assert.equal(await w.router.take(item({}), "w15X"), "held-notified");
 });
 
+test("100 total inbound waits: even aged owners count, and the raiser sees why until a wait closes", async () => {
+	const w = world({ mains: [{ id: "s", name: "owner", standing: true }], caps: ["tower.wait", "tower.held"] });
+	await w.router.take(item({}), "w15X");
+	const first = ledger()[0]!;
+	const rows = Array.from({ length: 99 }, (_, i) => ({ ...first, n: i + 1, wait: i.toString(16).padStart(32, "0"), state: i % 2 ? "taken" : "told" }));
+	writeFileSync(join(towerDir(slot, "w15X"), "linkwaits.json"), JSON.stringify({ v: 1, next: 103, entries: [...rows, { ...first, n: 100, dir: "out" }, { ...first, n: 101, device: MAC }, { ...first, n: 102, state: "done" }] }));
+	w.t += 24 * 3600_000;
+	assert.equal(await w.router.take(item({}), "w15X"), true, "99 aged inbound waits still leave one place");
+	const next = item({}), wakes = w.posts.length;
+	assert.equal(await w.router.take(next, "w15X"), "held-notified");
+	assert.equal(w.posts.length, wakes, "no new main woken");
+	const ack = w.sends.at(-1)!.req;
+	assert.deepEqual([ack.wait?.state, ack.text], ["held", "full (100 open from you)"]);
+	const out = w.router.sent("w15X", { wait: next.wait!.id, device: MAC, team: "t1", label: "mac", short: "ibzkd5", raiser: { id: "s", name: "owner" }, owner: "", what: "review", plain: false });
+	await w.router.take(item(ack.wait!, { from: MAC, text: ack.text }), "w15X");
+	assert.match(w.posts.at(-1)!.text, /held · full \(100 open from you\)/);
+	assert.equal(w.router.view({}).find(r => r.id === out)?.reason, ack.text);
+	await w.router.take(item({ id: rows[0]!.wait, state: "cancelled" }), "w15X");
+	assert.equal(await w.router.take({ ...next, heldNotified: true }, "w15X"), true, "one closing frees a place");
+});
+
+test("a full receipt queue keeps closing receipts ahead of progress, including when the arrival is the only progress", async () => {
+	const w = world({ mains: [{ id: "s", name: "owner", standing: true }] });
+	w.refused = true;
+	const file = join(towerDir(slot, "w15X"), "waitacks.json");
+	mkdirSync(towerDir(slot, "w15X"), { recursive: true });
+	const closed = Array.from({ length: 128 }, (_, i) => ({ at: w.t, team: "t1", device: BOX, text: "closed", wait: { ...item({}).wait!, state: (["done", "declined", "cancelled", "expired", "escalated"] as const)[i % 5]! } }));
+	const ids = () => (JSON.parse(readFileSync(file, "utf8")) as { wait: WaitWire }[]).map(r => r.wait.id);
+	const progress = { ...closed[1]!, wait: { ...closed[1]!.wait, state: "taken" } };
+	writeFileSync(file, JSON.stringify([closed[0], progress, ...closed.slice(2)]));
+	const arrival = item({});
+	await w.router.take(arrival, "w15X");
+	assert.deepEqual(ids(), [closed[0]!.wait.id, ...closed.slice(2).map(r => r.wait.id), arrival.wait!.id]);
+	writeFileSync(file, JSON.stringify(closed));
+	await w.router.take(item({}), "w15X");
+	assert.deepEqual(ids(), closed.map(r => r.wait.id), "a progress receipt cannot displace a closing receipt");
+	const wire = "f".repeat(32), target = w.router.sent("w15X", { wait: wire, device: BOX, team: "t1", label: "box", short: "n2knna", raiser: { id: "s", name: "owner" }, owner: "", what: "merge", plain: false });
+	await w.router.cancel("s", BOX, target);
+	assert.deepEqual(ids(), [...closed.slice(1).map(r => r.wait.id), wire], "all closing including the new one: evict oldest");
+});
+
 test("state ack survives a restart without a tower; the next sweep delivers it only once", async () => {
 	const first = world({ mains: [{ id: "s", name: "owner", standing: true }] });
 	first.refused = true;

@@ -51,7 +51,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 
 	const requestOf = (ctx: Ctx, found: Heavy, command: string): HeavyRequest => {
 		let session = d.env.PI_SUBAGENT_ID || "session";
-		try { session = ctx.sessionManager?.getSessionId() || session; } catch { /* a replaced session */ }
+		try { session = (!d.env.PI_SUBAGENT_ID && d.env.PI_INTERCOM_SESSION_ID) || ctx.sessionManager?.getSessionId() || session; } catch { /* a replaced session */ }
 		const bypass = d.tower() ? "tower" : d.bossTurn() ? "boss" : undefined, name = d.env.PI_SUBAGENT_NAME || pi.getSessionName?.() || session.slice(0, 8);
 		return { session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), ...(bypass ? { bypass } : {}) };
 	};

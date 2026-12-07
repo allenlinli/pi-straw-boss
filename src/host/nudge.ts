@@ -160,6 +160,8 @@ export function sharedNudgeStore(): NudgeStore {
 export interface Nudger {
 	/** One look at a running child: may write or revoke a request, and may queue a notice for the parent. */
 	look(run: NudgeRun, projection: LifecycleProjection, now: number): void;
+	/** A heavy-slot wait ends this idle stretch; revoke a request the child has not taken. */
+	pause(id: string, now: number): void;
 	/** The notices to send now, oldest first: those not sent, and those sent that pi has not confirmed when they are due again and `idle` says pi holds no turn that could still take them. Each returned counts as sent at `now`. */
 	outbox(now: number, idle: boolean): readonly { id: string; text: string }[];
 	/** The send of these threw: they go at the next tick. */
@@ -225,13 +227,15 @@ export function createNudger(deps: NudgerDeps): Nudger {
 		return awaited;
 	};
 	/** Takes in the open request's ack when it is there; false when there is none to read. */
-	const settle = (dir: string, run: NudgeRun, s: RunState, now: number): boolean => {
+	const settle = (dir: string, run: NudgeRun, s: RunState, now: number, quiet = false): boolean => {
 		const p = s.pending;
 		if (!p) return false;
 		const ack = readJson<NudgeAck>(ackFile(dir, p.id));
 		if (!(ack?.v === 2 && ack.id === p.id && ack.runId === run.id && OUTCOMES.includes(ack.outcome))) return false;
 		close(dir, s);
-		if (ack.outcome === "auto-exit") tell(run, s, now, "auto-exit");
+		if (ack.outcome === "auto-exit") {
+			if (quiet) s.done = true; else tell(run, s, now, "auto-exit");
+		}
 		else if (ack.outcome === "sent" || ack.outcome === "lost") {
 			if (ack.outcome === "sent") s.sent++;
 			else s.lost++;
@@ -285,6 +289,13 @@ export function createNudger(deps: NudgerDeps): Nudger {
 			}
 			s.pending = { id, at: now, since: projection.stateDurationSince };
 			s.retryAt = undefined;
+		},
+		pause(id, now) {
+			const entry = runs.get(id);
+			if (!entry) return;
+			const { state, dir, run } = entry;
+			if (state.pending && !settle(dir, run, state, now, true) && close(dir, state)) state.lost++; // taken but not acked: it may already have entered the child
+			delete state.idleFrom;
 		},
 		outbox(now, idle) {
 			const due = queue.filter((n) => n.sentAt === undefined || (idle && now - n.sentAt >= Math.min(RESEND_MS * 2 ** Math.max(0, n.tries - 1), RESEND_MAX_MS)));

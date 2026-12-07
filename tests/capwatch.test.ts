@@ -6,6 +6,8 @@ import { afterEach, test } from "node:test";
 import { capDir, capLine, capSection, type MainCap, type MainFacts, type Pressure, readDevice, writeCap } from "../src/capacity.ts";
 import { type AllySeen, type CapEvent, createCapWatch, loadOf } from "../src/server/capwatch.ts";
 import { fakeClock } from "./fake-clock.ts";
+import { heavyDirOf, openTable } from "../src/heavyslots.ts";
+import { lockDirOf } from "../src/server/trainlock.ts";
 
 // The capacity watch (src/server/capwatch.ts) on a world the test edits, with the fake clock: a flag is told once when it is entered, at most once per main per kind per 30 minutes, never when
 // it clears except a quota that resumed; under capacity is held 10 minutes first; the throttle outlives a server restart.
@@ -19,13 +21,13 @@ function world(o: { budget?: number; unattended?: boolean } = {}) {
 	dirs.push(root);
 	const clock = fakeClock(Date.parse("2026-11-24T10:00:00Z"));
 	const w = {
-		dir, clock, told: [] as CapEvent[], logs: [] as string[], reach: true, budget: o.budget as number | undefined, unattended: o.unattended ?? false, load1: 0.2, pressure: undefined as Pressure | undefined,
+		root, dir, clock, told: [] as CapEvent[], logs: [] as string[], reach: true, budget: o.budget as number | undefined, unattended: o.unattended ?? false, load1: 0.2, pressure: undefined as Pressure | undefined,
 		mains: [{ session: "s-a", name: "api", workspace: "w1", role: "main", state: "working", workers: ["w1"], fileMtime: clock.now(), entryUpdated: clock.now() }, { session: "s-st", name: "standing", workspace: "w0", role: "main", state: "idle", duty: "standing", workers: [], fileMtime: clock.now(), entryUpdated: clock.now() }] as MainFacts[],
 		allies: [] as AllySeen[],
 		cap: (session: string, over: Partial<MainCap> = {}) => writeCap(dir, { v: 1, session, updated: clock.now(), doing: [], ready: [], open: 0, ...over }),
 	};
 	const make = () => createCapWatch({
-		dir, now: clock.now, log: (event) => void w.logs.push(event), budget: () => w.budget, load: () => ({ load1: w.load1, cores: 8, ...(w.pressure ? { pressure: w.pressure } : {}) }), unattended: () => w.unattended,
+		dir, stateDir: root, now: clock.now, log: (event) => void w.logs.push(event), budget: () => w.budget, load: () => ({ load1: w.load1, cores: 8, ...(w.pressure ? { pressure: w.pressure } : {}) }), unattended: () => w.unattended,
 		mains: async () => w.mains, allies: () => w.allies, tell: async (e) => (w.reach ? (w.told.push(e), true) : false),
 	});
 	return { w, make };
@@ -34,6 +36,27 @@ function world(o: { budget?: number; unattended?: boolean } = {}) {
 async function run(watch: ReturnType<typeof createCapWatch>, clock: ReturnType<typeof fakeClock>, minutes: number) {
 	for (let i = 0; i < minutes; i++) (await watch.tick(), clock.advance(MIN));
 }
+
+test("only the main whose own command is queued trades stale reminders for 50-minute main-only wakes, even across restart", async (t) => {
+	const { w, make } = world({ unattended: true });
+	const main = w.mains[0]!; main.workers = []; main.state = "idle";
+	w.cap(main.session, { open: 1 }); w.cap("s-st", { open: 1 });
+	const table = openTable({ dir: heavyDirOf(lockDirOf(w.root)), now: w.clock.now, slots: () => ({ total: 1, inForce: 1, level: "green" }) });
+	const req = { session: "s-st", name: main.name, label: "tests", class: "test", tier: "normal", head: "npm test" } as const;
+	const held = table.ticket(req).try().held!, ticket = table.ticket({ ...req, session: main.session });
+	t.after(() => { held.release(); ticket.leave(); });
+	let watch = make();
+	const tick = async (min: number) => { w.clock.advance(min * MIN); held.beat(); ticket.try(); return watch.tick(); };
+	await tick(0); await tick(31);
+	assert.deepEqual(w.told.map(e => [e.kind, e.key]), [["stale", "s-st"]], "a holder, even with the same display name, gets its normal reminder");
+	await tick(19); watch = make(); await tick(1); await tick(49);
+	assert.deepEqual(w.told.filter(e => e.key === main.session).map(e => [e.main, e.mainOnly, e.mainText]), [[main.session, true, "api still queued for a heavy slot, 1st, 50 min; no action needed"], [main.session, true, "api still queued for a heavy slot, 1st, 100 min; no action needed"]]);
+	held.release(); const mine = ticket.try().held!; t.after(() => mine.release());
+	await watch.tick(); w.clock.advance(30 * MIN); await watch.tick();
+	assert.equal(w.told.filter(e => e.key === main.session).length, 2);
+	w.clock.advance(MIN); await watch.tick();
+	assert.match(w.told.filter(e => e.key === main.session).at(-1)!.text, /capacity stale .*31 min/);
+});
 
 test("under capacity: told after 10 minutes held, once per main, to its tower and the standing main; nothing on clear; again only 30 minutes after the last", async () => {
 	const { w, make } = world({ budget: 4 });

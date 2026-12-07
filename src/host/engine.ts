@@ -50,7 +50,7 @@ const extension = stampedOnFailure(
 					// sb's state folder, as the host entry reads it (index.ts): the done nudge's settings and the notice's language. Its store outlives a reload.
 					const stateDir = join(getAgentDir(), "straw-boss");
 					const nudger = createNudger({ settings: () => readNudgeSettings(stateDir), locale: () => localeOf(process.env, stateDir), store: sharedNudgeStore() });
-					const controller = createWidgetController(deps, presenters, nudger);
+					const controller = createWidgetController(deps, presenters, nudger, stateDir);
 					resumeNotices = controller.resumeNotices;
 					return controller;
 				},

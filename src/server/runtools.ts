@@ -120,7 +120,7 @@ export interface ToolHost {
 	/** The wait router (linkwaits.ts). */
 	waits?: Pick<LinkWaits, "sent" | "escalate" | "handleOf" | "newId">;
 	/** An ally run's own messages from its device, with the ask each carries (runs.ts `allyMessages`). */
-	allyMessages?(): { id: string; text: string; ask?: string; expects?: boolean }[];
+	allyMessages?(): { id: string; text: string; ask?: string; expects?: boolean; fallbackReply?: true }[];
 	/** An ally run: the ids of the messages it took that carry the ask `ask` (runs.ts `askedIn`), which a send with that `inReplyTo` answers and so settles. */
 	askedIn?(ask: string): string[];
 	/** An event this run took, by its id (runevents.ts `took`): what a call that names one, or acts in the turn it began, settles. */
@@ -398,11 +398,11 @@ async function allyEscalate(host: ToolHost, args: Record<string, unknown>): Prom
 	const asks = [...new Set(messages.flatMap((m) => (m.ask ? [m.ask] : [])))], ask = asks.length === 1 ? asks[0] : undefined;
 	// Whether the device expects an answer is the messages' own (an ask, reply expected), never the model's word: one that expects none and does not say it waits here is a notice, never a wait (D12).
 	const expects = messages.some((m) => m.ask !== undefined || m.expects === true);
-	const { id, kind: opened } = await host.waits.escalate(who.workspace, { team: who.team, device: who.device, label: who.deviceLabel ?? who.device.slice(0, 6), short: who.deviceShort ?? who.device.slice(0, 6), ...(typeof args.owner === "string" && args.owner.trim() ? { owner: waitOwner(args.owner) } : {}), what, kind, text: messages.map((m) => m.text).join("\n\n").slice(0, 8192), ...(ask ? { ask } : {}), expects, lead: lead !== undefined });
+	const { id, kind: opened } = await host.waits.escalate(who.workspace, { team: who.team, device: who.device, label: who.deviceLabel ?? who.device.slice(0, 6), short: who.deviceShort ?? who.device.slice(0, 6), ...(typeof args.owner === "string" && args.owner.trim() ? { owner: waitOwner(args.owner) } : {}), what, kind, text: messages.map((m) => m.text).join("\n\n").slice(0, 8192), ...(ask ? { ask } : {}), fallbackReply: messages.length > 0 && messages.every(m => m.fallbackReply), expects, lead: lead !== undefined });
 	escalated.set(who.id, done.add(key));
 	for (const k of escalated.keys()) if (escalated.size > 200) escalated.delete(k); else break;
 	if (opened === "notice") return { text: `Noted as ${id}, a notice: the message expects no answer and says it waits on nobody here, so it opens no wait and no card; the standing main here, or the main it names, is told it as information. Close the message with tower_done when nothing else is left.`, details: { id, kind: opened } };
-	return { text: `Escalated as ${id}: the server tells the main it names, else the workspace's standing main, else the boss's list, and tells the device each step. Nothing of the message went into a session. Close the message with tower_done when nothing else is left.`, details: { id, kind, ...(ask ? { ask } : {}) } };
+	return { text: `Escalated as ${id}: the server tells the main it names, else the workspace's standing main, else the boss's list, and tells the device each step. Nothing of the message went into a session. Close the message with tower_done when nothing else is left.`, details: { id, kind: opened, ...(ask ? { ask } : {}) } };
 }
 
 // --- the integrator's door ----------------------------------------------------------------------------------------------------------------------------------------------------

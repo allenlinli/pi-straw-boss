@@ -338,6 +338,25 @@ test("BMWR-F004: a device's text is kept as board_read shows it, its open waits 
 	assert.deepEqual(kept.filter((e) => e.state !== "done").map((e) => e.n), [200]);
 });
 
+for (const limit of [25, 100]) test(`verified replies bypass the ${limit}-wait cap without consuming a place`, async () => {
+	const w = world({ mains: [{ id: "s", name: "owner", standing: true }] });
+	await w.router.take(item({}), "w15X");
+	const base = ledger()[0]!;
+	const rows = Array.from({ length: limit - 1 }, (_, i) => ({ ...base, n: i + 1, wait: i.toString(16).padStart(32, "0"), at: limit === 100 ? w.t - 86_400_000 : w.t }));
+	writeFileSync(join(towerDir(slot, "w15X"), "linkwaits.json"), JSON.stringify({ v: 1, next: limit, entries: rows }));
+	const wire = "f".repeat(32);
+	w.router.sent("w15X", { wait: wire, device: BOX, team: "t1", label: "box", short: "n2knna", raiser: { id: "s", name: "owner" }, owner: "away", what: "report", plain: false });
+	const note = () => w.router.take(item({ kind: "notice", re: wire }), "w15X");
+	assert.equal(await note(), true);
+	assert.equal(await w.router.take(item({}), "w15X"), true, "thread note did not consume the last place");
+	assert.equal(await w.router.take(item({ kind: "notice" }), "w15X"), "held");
+	assert.equal(await w.router.take(item({ kind: "notice", re: "b".repeat(32) }), "w15X"), "held");
+	assert.equal(await w.router.take(item({ kind: "notice", re: wire }, { team: "other" }), "w15X"), "held");
+	assert.equal(await note(), true, "at the cap the raiser still hears its note");
+	assert.equal(await w.router.orphan(item({}, { wait: undefined, reply: { ask: ASK, main: "gone", mainName: "former", tower: "t" } }), "former", "w15X"), true);
+	assert.equal(ledger().at(-1)?.kind, "reply");
+});
+
 test("BMWR2-F001: a held wait the holder offers again every 5 s, while its device stays full, writes nothing and is logged full once", async () => {
 	const w = world();
 	for (let i = 0; i < OPEN_PER_DEVICE; i++) assert.equal(await w.router.take(item({ what: `w${i}` }), "w15X"), true);

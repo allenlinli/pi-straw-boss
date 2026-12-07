@@ -398,11 +398,11 @@ export function createRuns(o: RunsOptions) {
 			const took = new Set(a.rec.events);
 			return itemsOf(a, true).flatMap((i) => (took.has(i.id) && i.awaitsReply === ask ? [i.id] : []));
 		},
-		allyMessages(token: unknown): { id: string; text: string; ask?: string; expects?: boolean }[] {
+		allyMessages(token: unknown): { id: string; text: string; ask?: string; expects?: boolean; fallbackReply?: true }[] {
 			const a = of(token);
 			if (!a || a.ended || a.rec.kind !== "ally") return [];
 			const took = new Set(a.rec.events);
-			return itemsOf(a, true).flatMap((i) => (!i.local && took.has(i.id) ? [{ id: i.id, text: i.text, ...(i.awaitsReply ? { ask: i.awaitsReply } : {}), ...(i.replyExpected ? { expects: true } : {}) }] : []));
+			return itemsOf(a, true).flatMap((i) => (!i.local && took.has(i.id) ? [{ id: i.id, text: i.text, ...(i.awaitsReply ? { ask: i.awaitsReply } : {}), ...(i.replyExpected ? { expects: true } : {}), ...(i.askedBy !== undefined ? { fallbackReply: true as const } : {}) }] : []));
 		},
 		/**
 		 * The pi session file the run's pane reports, kept in the record. An ally run's file is kept only when it is named for the pi session the run reports (`<time>_<session id>.jsonl`, as pi names it), so a run cannot

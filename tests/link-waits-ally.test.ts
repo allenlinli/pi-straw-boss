@@ -67,6 +67,28 @@ test("ally_escalate runs at reply with no gate, opens L1 from the message's firs
 	assert.equal(done.ok, true, JSON.stringify(done));
 });
 
+test("an ally escalation of the holder's verified fallback reply gets through a full ledger", async () => {
+	const s = await world.start();
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	const router = createLinkWaits({ slot: world.slot, now: Date.now, log() {}, locale: () => "en", net: async () => ({ sessions: [], ps: [] }), post: async () => false, send: async () => ({ ok: true }), caps: () => [], deviceId: () => undefined, selfLabel: () => "here", workspaces: () => ["wA"] });
+	for (let i = 0; i < 25; i++) await router.escalate("wA", { device: DEV, team: "team-1", label: "Box", short: "aaaaaa", what: "unrelated", text: "new notice", kind: "wait", expects: false, lead: false });
+	world.ally.add("reply1", DEV, "Here is the answer", { askedBy: "former main" });
+	world.expose?.allyWaiting("sb-tower-wa");
+	await until(() => world.pis.size >= 1, "the ally pi");
+	const [id, pi] = [...world.pis.entries()][0]!;
+	await until(() => readRun(world.slot, "wA", id)?.pid, "the pid");
+	const token = String((await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })).token);
+	for (;;) {
+		const event = (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string } | undefined;
+		if (!event) break;
+		await ask(s, { cmd: "run-taken", token, id: event.id });
+	}
+	const up = await ask(s, { cmd: "run-tool", token, tool: "ally_escalate", args: { what: "the answer" } });
+	assert.equal(up.ok, true, JSON.stringify(up));
+	assert.equal(readWaits(world.slot, "wA").entries.at(-1)?.text, "Here is the answer");
+});
+
 test("D12 (0.81.3): an ally run's escalation of a message that expects no answer and does not say it waits here is a notice whatever kind the run names: no wait, no card, nothing back", async () => {
 	const s = await world.start();
 	await s.handle.ready;

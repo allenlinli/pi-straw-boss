@@ -46,8 +46,10 @@ const DELEGABLE = new Set<WaitKind>(["wait", "incident", "question"]);
 const RANK: Partial<Record<WaitState, number>> = { open: 0, "sent-plain": 0, held: 0.5, told: 1, carded: 1, taken: 2 };
 export const isOpen = (w: LinkWait) => !CLOSED.has(w.state);
 const fullReason = (limit: WaitLimit) => `full (${limit} open from you)`;
+// `ask` on an ordinary inbound wait is the peer's question, not evidence it answered ours.
+const solicited = (w: Pick<LinkWait, "kind" | "re" | "noteOn">) => w.kind === "reply" || (w.kind === "notice" && (w.re !== undefined || w.noteOn !== undefined));
 function fullAt(entries: LinkWait[], device: string, now: number): WaitLimit | undefined {
-	const inbound = entries.filter(w => w.device === device && w.dir === "in" && isOpen(w));
+	const inbound = entries.filter(w => w.device === device && w.dir === "in" && isOpen(w) && !solicited(w));
 	if (inbound.length >= OPEN_TOTAL_PER_DEVICE) return OPEN_TOTAL_PER_DEVICE;
 	// A day, as for a notice: longer than the 15-minute nudge. Only the active slot ages out, never the wait itself.
 	return inbound.filter(w => !((w.state === "taken" || w.state === "told") && now - w.at >= CLOSED_KEEP_MS)).length >= OPEN_PER_DEVICE ? OPEN_PER_DEVICE : undefined;
@@ -397,12 +399,12 @@ export function createLinkWaits(d: WaitsDeps) {
 	const full = new Map<string, WaitLimit>(); // log once per bound, not on every inbox retry
 	const open = async (ws: string, w: Omit<LinkWait, "n" | "since" | "at" | "state" | "dir">): Promise<{ id: string } | { full: WaitLimit }> => {
 		const key = `${ws}\n${w.device}`, before = loadWaits(d.slot, ws);
-		const limit = before.problem ? undefined : fullAt(before.ledger.entries, w.device, d.now());
+		const limit = before.problem || solicited(w) ? undefined : fullAt(before.ledger.entries, w.device, d.now());
 		if (limit !== undefined) {
 			if (full.get(key) !== limit) (full.set(key, limit), d.log("link-wait-full", { ws, device: w.short, open: limit }));
 			return { full: limit };
 		}
-		full.delete(key);
+		if (!solicited(w)) full.delete(key);
 		const n = change(ws, (l) => {
 			const mine = l.entries.filter((e) => e.device === w.device);
 			const old = new Set(mine.filter((e) => !isOpen(e)).sort((a, b) => b.at - a.at).slice(CLOSED_PER_DEVICE));
@@ -630,7 +632,7 @@ export function createLinkWaits(d: WaitsDeps) {
 			if (wire.state === "open") {
 				if (held) return true; // a copy
 				// A note (0.93.0): a notice about a wait this computer sent that device is kept in that wait's workspace, for its raiser.
-				const on = wire.kind === "notice" && wire.re ? find((e) => e.dir === "out" && e.wait === wire.re && e.device === item.from && e.kind !== "approval") : undefined;
+				const on = wire.kind === "notice" && wire.re ? find((e) => e.dir === "out" && e.wait === wire.re && e.device === item.from && e.team === item.team && e.kind !== "approval") : undefined;
 				let at = on?.ws ?? ws, re = on?.w.n, noteOn: string | undefined, via = on && ws !== undefined && ws !== on.ws ? ws : undefined;
 				if (at === undefined) return false;
 				// T5R-F002: a note whose wait's workspace has neither its raiser nor a standing main live goes to a standing main of the workspace the message arrived in, as a note that names no wait would; with none there either, the tower.
@@ -696,8 +698,8 @@ export function createLinkWaits(d: WaitsDeps) {
 		 * An ally run's `ally_escalate` (§3): a wait or an incident with the run's device as sender. A message that expects no answer (no ask, no reply expected) and whose first line does not say it waits on this computer is a notice
 		 * whatever kind the run gave (D12): no card ever comes of it. The run's server says both from the messages the run took, never the model.
 		 */
-		escalate: (ws: string, e: { team: string; device: string; label: string; short: string; owner?: string; what: string; kind: "wait" | "incident"; text: string; ask?: string; expects: boolean; lead: boolean }) => serial(async () => {
-			const kind: WaitKind = !e.expects && !e.lead && !e.ask ? "notice" : e.kind;
+		escalate: (ws: string, e: { team: string; device: string; label: string; short: string; owner?: string; what: string; kind: "wait" | "incident"; text: string; ask?: string; fallbackReply?: boolean; expects: boolean; lead: boolean }) => serial(async () => {
+			const kind: WaitKind = e.fallbackReply ? "reply" : !e.expects && !e.lead && !e.ask ? "notice" : e.kind;
 			const admitted = await open(ws, { kind, device: e.device, team: e.team, label: e.label, short: e.short, owner: waitOwner(e.owner ?? ""), what: waitWhat(e.what) || "(no summary)", text: e.text, ...(e.ask ? { ask: e.ask } : {}) });
 			if ("full" in admitted) throw new Error(`Refused: ${restrictLabel(e.label)} has ${admitted.full} open waits on this computer already; they reach their owners or the boss's list as they are`);
 			return { id: admitted.id, kind };

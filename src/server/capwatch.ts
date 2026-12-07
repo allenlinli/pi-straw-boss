@@ -1,3 +1,4 @@
+import { heavyMainFacts, heavyMark } from "./capheavy.ts";
 import { snoozeId } from "../snooze.ts";
 import type { CapAdjust } from "../capadjust.ts";
 import { createQueueWatch, queueDir, queueSummary } from "../capqueue.ts";
@@ -29,7 +30,7 @@ export interface AllySeen {
 	linkUp?: number | null;
 }
 export interface HoldClaim { by: string; since: number; until?: number; ts: number; attended: boolean; level: string }
-export type CapKind = "recovered" | "under" | "under-30m" | "stale" | "quota" | "resumed" | "silent" | "silent-2h" | "held" | "hold-ended" | "held-room";
+export type CapKind = "heavy-wait" | "recovered" | "under" | "under-30m" | "stale" | "quota" | "resumed" | "silent" | "silent-2h" | "held" | "hold-ended" | "held-room";
 /** A device still silent this long after its first notice is escalated once, for the boss (`silent-2h`): the 2 hours are sb's, not a tower's or a standing main's own timer. */
 export const SILENT_ESCALATE_MS = 2 * 3600_000;
 /**
@@ -56,6 +57,8 @@ export interface CapEvent { kind: CapKind; key: string; text: string; subject?: 
 export interface CapDeps {
 	/** The capacity folder (`<state dir>/capacity`). */
 	dir: string;
+	/** The heavy queue lives in the machine's state folder, not the capacity folder. */
+	stateDir?: string;
 	now(): number;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** `capacity.budget` of config.json; none when unset. */
@@ -99,7 +102,7 @@ export function capText(kind: CapKind, d: DeviceCap, now: number, row?: MainRow,
 	switch (kind) {
 		case "under": return `capacity under · main ${q(row!.name)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · held ${Math.floor((underFor(d, now) ?? 0) / MIN)} min`;
 		case "under-30m": return `capacity under-30m · main ${q(row!.name)} · still under 30 min after its notice at ${clock(since ?? now, now)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · ${main?.paneStatus === "working" ? "its pane is working now: ask it nothing" : "ask it to dispatch or say why"}`;
-		case "stale": return `capacity stale · main ${q(row!.name)} · ${row!.woke ? `its snooze ended at ${clock(row!.woke.at, now)} (${q(row!.woke.why)}) · ` : ""}${todosText(row!)} · ${!d.unattended && main?.entryUpdated !== undefined ? "work board line unchanged for" : "no recorded session or board activity for"} ${row!.moved !== undefined ? Math.floor((now - row!.moved) / MIN) : d.unattended ? "30+" : "120+"} min · state of the device: ${capLine(d, now)}`;
+		case "stale": return `capacity stale · main ${q(row!.name)} · ${row!.woke ? `its snooze ended at ${clock(row!.woke.at, now)} (${q(row!.woke.why)}) · ` : ""}${todosText(row!)} · ${main?.heavyEnded !== undefined && row!.moved === main.heavyEnded ? "time since leaving the heavy-slot queue:" : !d.unattended && main?.entryUpdated !== undefined ? "work board line unchanged for" : "no recorded session or board activity for"} ${row!.moved !== undefined ? Math.floor((now - row!.moved) / MIN) : d.unattended ? "30+" : "120+"} min · state of the device: ${capLine(d, now)}`;
 		case "quota": return `capacity quota · main ${q(row!.name)}${on(ally)} · ${pauseText(row!.paused ?? {}, now)}${row!.paused?.detail ? ` · ${row!.paused.detail}` : ""}`;
 		case "resumed": return `capacity quota resumed · main ${q(row!.name)}${on(ally)}`;
 		case "silent": return `capacity device-silent · device ${q(ally!.label)} (${ally!.short}) · last board ${Math.floor(ally!.boardAgeMs / MIN)} min ago · ${ally!.online ? "online" : "offline"} · its last board had open work`;
@@ -170,8 +173,9 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 	return {
 		/** One look: the device row written and returned, and the events of the flags entered since the last look. */
 		async tick(): Promise<DeviceCap | undefined> {
-			const now = d.now(), facts = ((f) => f && knownMoves(f, sent))(await d.mains().catch(() => undefined));
-			if (!facts) return undefined;
+			const now = d.now(), mains = await d.mains().catch(() => undefined);
+			if (!mains) return undefined;
+			const facts = await heavyMainFacts(d, knownMoves(mains, sent), sent, now);
 			// B3: a wake (the wall clock past the monotonic one) or a long stand-still breaks the watch; no spawn, two clock reads.
 			if (d.mono) {
 				const mono = d.mono(), wall = now - (lastLook?.wall ?? now), still = mono - (lastLook?.mono ?? mono);
@@ -307,7 +311,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			const spell = (k: string) => [FIRST, ESCALATED].find((p) => k.startsWith(p)), episode = (k: string) => [UFIRST, UESCALATED].find((p) => k.startsWith(p));
 			// A snooze's marks last while a main's file still holds it; a main's notice while the main is live, or a day.
 			const live = new Set(facts.map((m) => m.session)), snoozed = new Set(caps.flatMap((c) => (c.snoozes ?? []).map((s) => snoozeId(c.session, s)))), ofSnooze = (k: string) => [SNOOZE_END, WAKE].find((p) => k.startsWith(p)), notice = (k: string) => [NOTICE_MOVED, NOTICE_TODOS, NOTICE].find((p) => k.startsWith(p));
-			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (recoveryMark(k) || k === LOOK_AT || k === WATCHED || k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? ((key) => silentKeys.has(key) || unsureKeys.has(key))(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
+			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (heavyMark(k) || recoveryMark(k) || k === LOOK_AT || k === WATCHED || k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? ((key) => silentKeys.has(key) || unsureKeys.has(key))(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
 			try { writeSent(d.dir, sent); } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 			return dev;
 		},

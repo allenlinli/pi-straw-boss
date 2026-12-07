@@ -1,6 +1,8 @@
 // Copied from pi-herdr-agents f1590cb, with the run-row changes of 2045e55 (branch feat/run-rows-probe; MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md. sb: one row per worker, name · model · state · time.
 import type { RunRows } from "./run-rows.ts";
 import type { Nudger } from "./nudge.ts";
+import { cachedHeavyWaits, waitDetail } from "../heavy/waits.ts";
+import { childAdvisory, childProjection, observeQueue, queueState } from "./queued-child.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { SupervisionConfig } from "@weihung1017/maestro/core/config/supervision-config";
@@ -162,8 +164,10 @@ export function createWidgetController(
 	presenters = new WeakMap<ExtensionAPI, RunRows>(),
 	/** sb's done nudge (nudge.ts): asked about each child at each look; its queued notices ride in the same status message. */
 	nudger?: Nudger,
+	stateDir?: string,
 ) {
 	const runningSubagents = runtime.runningSubagents;
+	const queueSnapshot = stateDir ? cachedHeavyWaits(stateDir) : undefined;
 
 	/** Interval timer for widget re-renders. */
 	let widgetInterval: ReturnType<typeof setInterval> | null = null;
@@ -184,7 +188,7 @@ export function createWidgetController(
 		if (hidden && !visible.length) return [];
 		const rendered = visible.map((agent) => ({
 			agent,
-			projection: projectLifecycle(agent.lifecycle, now),
+			projection: childProjection(agent, now),
 		}));
 		const activeCount = rendered.filter(
 			({ projection }) =>
@@ -221,12 +225,13 @@ export function createWidgetController(
 				? ` · ${encodeHostValue(agent.runtimePlan.modelId)}`
 				: "";
 			const left = ` ${encodeHostValue(agent.name)}`;
+			const waiting = queueState(agent)?.wait;
 			const state =
 				agent.cancelState === "unconfirmed"
 					? "cancel unconfirmed"
 					: agent.cancelState
 						? "cancelling…"
-						: statusConfig.enabled
+						: waiting ? `queued for a heavy slot (${waitDetail(waiting, now)})` : statusConfig.enabled
 							? formatLifecycleWidgetLabel(projection, now).trim()
 							: "starting…";
 			const right = `${model} · ${state} · ${elapsed} `;
@@ -307,7 +312,7 @@ export function createWidgetController(
 		}
 
 		// sb: the done nudge's notices go first and outside the line cap; a notice pi has not confirmed goes again while this session is idle.
-		const send = (lines: string[], now: number) => {
+		const send = (lines: string[], now: number, warm: string[] = []) => {
 			let idle = false;
 			try {
 				idle = runtime.latestCtx?.isIdle() === true;
@@ -315,9 +320,9 @@ export function createWidgetController(
 				// A context gone stale holds no turn we know of: wait for the next one.
 			}
 			const notices = nudger ? nudger.outbox(now, idle) : [];
-			const all = [...notices.map((n) => n.text), ...lines];
+			const all = [...notices.map((n) => n.text), ...warm, ...lines];
 			if (all.length === 0) return;
-			const limit = statusConfig.lineLimit + notices.length;
+			const limit = statusConfig.lineLimit + notices.length + warm.length;
 			const capped = capStatusLines(all, limit);
 			const ids = notices.map((n) => n.id);
 			try {
@@ -346,13 +351,21 @@ export function createWidgetController(
 				return;
 			}
 
-			const transitionLines: string[] = [];
+			const transitionLines: string[] = [], warmLines: string[] = [];
+			const warmed: RunningSubagent[] = [];
+			const waits = queueSnapshot?.(now) ?? new Map(); // shared by all children, never read in render
 			let shouldRefreshWidget = false;
 
 			for (const running of runningSubagents.values()) {
 				// Dual-writes lifecycle + statusState for reload hydration; steers use lifecycle only.
 				observeRunningSubagent(running, now);
-				const projection = projectLifecycle(running.lifecycle, now);
+				const queued = observeQueue(running, waits, now);
+				if (queued) {
+					if (queued.entered) nudger?.pause(running.id, now);
+					if (queued.notice) { warmLines.push(queued.notice); warmed.push(running); }
+					continue;
+				}
+				const projection = childProjection(running, now);
 				const transition = lifecycleTransition(
 					running.lastProjectedKind,
 					projection.kind,
@@ -379,7 +392,7 @@ export function createWidgetController(
 					);
 				}
 
-				const noProgress = evaluateNoProgressAdvisory(
+				const noProgress = childAdvisory(evaluateNoProgressAdvisory,
 					running,
 					projection,
 					now,
@@ -397,7 +410,8 @@ export function createWidgetController(
 
 			if (shouldRefreshWidget) updateWidget();
 
-			send(transitionLines, now);
+			send(transitionLines, now, warmLines);
+			for (const run of warmed) queueState(run)!.lastWarm = now;
 		};
 
 		statusInterval = setInterval(() => {

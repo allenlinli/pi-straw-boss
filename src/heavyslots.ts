@@ -232,7 +232,7 @@ export function openTable(d: TableDeps) {
 
 	return {
 		count: () => d.slots(),
-		ticket,
+		ticket, waiters: () => waiters(false),
 		/** What the table holds now, read only: the live holders by slot and the live waiters in their order. */
 		look: (): Look => ({ holders: holders(false), waiters: waiters(false), count: d.slots() }),
 		/** Waits for a slot: a look every 2 s and up to 0.5 s more, `onWait` after each that did not take one; nothing when `signal` ends the wait or the slots are turned off, its waiter then gone. */

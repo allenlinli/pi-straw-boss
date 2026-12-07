@@ -437,6 +437,11 @@ test("a heavy MonitorCreate is rewritten to heavy run; a train gate command, a l
 	assert.equal(await pi.fire("tool_call", { toolName: "MonitorCreate", toolCallId: "m1", input: monitor }, ctxOf()), undefined);
 	assert.equal(monitor.command, "'/node' '/cli.mjs' heavy run --class test --tier high --session 'sess-1' --name 'web-test' --label 'web npm test' -- sh -c 'npm test'");
 	assert.deepEqual(locks(w), [], "the wrapper takes the slot, not the session");
+	for (const [env, session] of [[{ PI_INTERCOM_SESSION_ID: "stable-main" }, "stable-main"], [{ PI_INTERCOM_SESSION_ID: "inherited-id", PI_SUBAGENT_ID: "child-run" }, "sess-1"]] as const) {
+		const command = { command: "npm test" };
+		await guard(w, { env }).fire("tool_call", { toolName: "MonitorCreate", toolCallId: "identity", input: command }, ctxOf());
+		assert.ok(command.command.includes(`--session '${session}'`));
+	}
 	const quoted = { command: "echo 'it''s' && make" };
 	await pi.fire("tool_call", { toolName: "MonitorCreate", toolCallId: "m2", input: quoted }, ctxOf());
 	assert.match(quoted.command, / -- sh -c 'echo '\\''it'\\'''\\''s'\\'' && make'$/);

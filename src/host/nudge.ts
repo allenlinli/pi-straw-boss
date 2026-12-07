@@ -131,6 +131,8 @@ interface RunState {
 	/** The open request: its id, when it was written, and the idle stretch it was written for. */
 	pending?: { id: string; at: number; since: number | undefined };
 	retryAt?: number;
+	/** The pre-queue idle stretch's auto-exit notice, held until the first normal look. */
+	afterWait?: string;
 	done?: true;
 }
 
@@ -160,6 +162,8 @@ export function sharedNudgeStore(): NudgeStore {
 export interface Nudger {
 	/** One look at a running child: may write or revoke a request, and may queue a notice for the parent. */
 	look(run: NudgeRun, projection: LifecycleProjection, now: number): void;
+	/** A heavy-slot wait ends this idle stretch; revoke a request the child has not taken. */
+	pause(id: string, now: number): void;
 	/** The notices to send now, oldest first: those not sent, and those sent that pi has not confirmed when they are due again and `idle` says pi holds no turn that could still take them. Each returned counts as sent at `now`. */
 	outbox(now: number, idle: boolean): readonly { id: string; text: string }[];
 	/** The send of these threw: they go at the next tick. */
@@ -209,10 +213,11 @@ export function createNudger(deps: NudgerDeps): Nudger {
 			return `${name} has been idle ${idle} and has not delivered its result. Straw Boss did not remind it: it closes when a turn ends, so a reminder would close it and deliver its unfinished work as done. ${next}`;
 		return `${name} has not delivered its result, and its pi sent no acknowledgement of Straw Boss's reminder request within a minute, so Straw Boss will not remind it. ${next}`;
 	};
-	const tell = (run: NudgeRun, s: RunState, now: number, kind: NoticeKind) => {
+	const enqueue = (s: RunState, text: string) => {
 		s.done = true;
-		queue.push({ id: randomUUID(), text: notice(run, s, now, kind), tries: 0 });
+		queue.push({ id: randomUUID(), text, tries: 0 });
 	};
+	const tell = (run: NudgeRun, s: RunState, now: number, kind: NoticeKind) => enqueue(s, notice(run, s, now, kind));
 	/** Removes the files of the open request, never another's, and forgets it. One the child took and has not acked yet is watched for its late ack (F007). */
 	const close = (dir: string, s: RunState): boolean => {
 		const p = s.pending;
@@ -225,13 +230,15 @@ export function createNudger(deps: NudgerDeps): Nudger {
 		return awaited;
 	};
 	/** Takes in the open request's ack when it is there; false when there is none to read. */
-	const settle = (dir: string, run: NudgeRun, s: RunState, now: number): boolean => {
+	const settle = (dir: string, run: NudgeRun, s: RunState, now: number, quiet = false): boolean => {
 		const p = s.pending;
 		if (!p) return false;
 		const ack = readJson<NudgeAck>(ackFile(dir, p.id));
 		if (!(ack?.v === 2 && ack.id === p.id && ack.runId === run.id && OUTCOMES.includes(ack.outcome))) return false;
 		close(dir, s);
-		if (ack.outcome === "auto-exit") tell(run, s, now, "auto-exit");
+		if (ack.outcome === "auto-exit") {
+			if (quiet) s.afterWait = notice(run, s, now, "auto-exit"); else tell(run, s, now, "auto-exit");
+		}
 		else if (ack.outcome === "sent" || ack.outcome === "lost") {
 			if (ack.outcome === "sent") s.sent++;
 			else s.lost++;
@@ -250,6 +257,7 @@ export function createNudger(deps: NudgerDeps): Nudger {
 			// A cancel revokes the open request, so a child that outlives it takes nothing.
 			if (run.cancelState) return void close(dir, s);
 			if (s.done) return;
+			if (s.afterWait) { enqueue(s, s.afterWait); delete s.afterWait; return; }
 			if (s.pending) {
 				const p = s.pending;
 				if (settle(dir, run, s, now)) {
@@ -285,6 +293,13 @@ export function createNudger(deps: NudgerDeps): Nudger {
 			}
 			s.pending = { id, at: now, since: projection.stateDurationSince };
 			s.retryAt = undefined;
+		},
+		pause(id, now) {
+			const entry = runs.get(id);
+			if (!entry) return;
+			const { state, dir, run } = entry;
+			if (state.pending && !settle(dir, run, state, now, true) && close(dir, state)) state.lost++; // taken but not acked: it may already have entered the child
+			delete state.idleFrom;
 		},
 		outbox(now, idle) {
 			const due = queue.filter((n) => n.sentAt === undefined || (idle && now - n.sentAt >= Math.min(RESEND_MS * 2 ** Math.max(0, n.tries - 1), RESEND_MAX_MS)));

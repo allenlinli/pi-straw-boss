@@ -1,8 +1,6 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { waitQueue } from "./waitqueue.ts";
 import { CLOSING_WAIT_STATES, waitOwner, type WaitWire, type WaitWireState } from "../link/kinds.ts";
 import type { LinkWait, WaitsDeps } from "./linkwaits.ts";
-import { ensureDir, towerDir, writeDurable } from "./towerstore.ts";
 
 interface Receipt { team: string; device: string; text: string; wait: WaitWire; at: number }
 const MAX_ACKS = 128, BATCH = 8;
@@ -10,12 +8,7 @@ const MAX_ACKS = 128, BATCH = 8;
 /** Only code-written receipts, not answer bodies. The router serializes writers. Keep the latest state per thread;
  * a crash after a send can replay it, which the raiser's state comparison makes a no-op. */
 export function waitAcks(d: WaitsDeps, keepMs: number) {
-	const file = (ws: string) => join(towerDir(d.slot, ws), "waitacks.json");
-	const read = (ws: string): Receipt[] => {
-		try { return JSON.parse(readFileSync(file(ws), "utf8")) as Receipt[]; }
-		catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
-	};
-	const write = (ws: string, rows: Receipt[]) => { ensureDir(towerDir(d.slot, ws)); writeDurable(file(ws), rows); };
+	const { read, write } = waitQueue<Receipt>(d.slot, "waitacks.json");
 	const attempt = async (ws: string, row: Receipt) => {
 		const { team, device, text, wait } = row;
 		if (!d.caps(team, device).includes(wait.state === "held" ? "tower.held" : "tower.wait")) return { ok: false, error: "no fresh wait capability" };

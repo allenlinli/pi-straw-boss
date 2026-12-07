@@ -1198,7 +1198,7 @@ sequenceDiagram
     S-->>C: 車廂通知
 ```
 
-車廂有四種狀態，由整合員與火車用 `train_car` 設定（火車一定有這個工具；其他 session 要在整合開啟、且專案的 apps.json 有帶 `integration` 的 app 時才有；兩者都在 session 啟動時決定，所以整個 session 的工具清單不變）：
+車廂有四種狀態，由整合員與火車用 `train_car` 設定（火車一定有這個工具；其他 session 要在整合開啟、且專案的 apps.json 有帶 `integration` 的 app 時才有；整合是否開啟在 session 啟動時決定，而 session 在每次執行開始時 stat 一次 apps.json，某個 app 的 `integration` 打開後的第一次執行就加上這個工具，不必重新載入；關掉時工具保留，但它的呼叫會被拒絕）：
 
 ```mermaid
 stateDiagram-v2
@@ -1239,7 +1239,7 @@ Straw Boss 不指名任何 skill 套件。火車的 prompt 假設 `integrating` 
 
 #### 欄位
 
-`apps.json` 有頂層的 `integration`（`skill`、`minCars` 4、`budget`、`maxHeavy` 1、`maxCars` 4（設預算時為 32）、`maxWaitMin` 60、`maxTrains` 3）和每個 app 的 `integration`（`base`、可選的 `skill`、`stages`、`accept` 和 `targets`）。沒有這個欄位的 app 保持現在的流程。每個讀者（session、sb server、`train check`）讀的都是 repository 主 checkout 的檔案，從 linked worktree 讀也一樣：它只讀檔案，循著 worktree 的 `.git` 檔和其 git dir 的 `commondir` 找到主 checkout，所以每個 worktree 讀同一份，分支自己那份 `apps.json` 不會被讀（bare repository 的 worktree 沒有主 checkout，讀自己那份）。每次用到時才讀，所以改了立刻生效。`train check` 和開火車用同樣的措辭拒絕一份檔案（`validateApps`：`stages`、`accept`、各項大小、`maxTrains`、`project`、`skill`，以及每個 auto target 的 `version`）。
+`apps.json` 有頂層的 `integration`（`skill`、`minCars` 4、`budget`、`maxHeavy` 1、`maxCars` 4（設預算時為 32）、`maxWaitMin` 60、`maxTrains` 3）和每個 app 的 `integration`（`base`、可選的 `skill`、`stages`、`accept` 和 `targets`）。沒有這個欄位的 app 保持現在的流程。每個讀者（session、sb server、`train check`）讀的都是 repository 主 checkout 的檔案，從 linked worktree 讀也一樣：它只讀檔案，循著 worktree 的 `.git` 檔和其 git dir 的 `commondir` 找到主 checkout，所以每個 worktree 讀同一份，分支自己那份 `apps.json` 不會被讀（bare repository 的 worktree 沒有主 checkout，讀自己那份）。每次用到時才讀，所以改了立刻生效。`train check` 和開火車用同樣的措辭拒絕一份檔案（`validateApps`：`stages`、`accept`、各項大小、`maxTrains`、`project`、`skill`，以及每個 auto target 的 `version`）。火車保留它出發時的設定：開火車時，opener 把它那個 app 的 `integration`、頂層預設值和檔案的版本寫進 `<state>/trainboard/<project>/departures/<code>.json`，火車的 guard（它的 manifest 檢查，以及整合員那個代碼的 `train` todo）和伺服器對收進這列火車的車廂所做的檢查（base）都讀這個檔案；在這之前開的火車照現在的 apps.json 讀，而決定下一次出發的整合員 yard 一律讀現在的。讀不到的快照會拒絕；清掃時它跟著火車的資料夾一起移除，火車從沒寫過 board 時則在 30 天後移除。
 
 #### Skill 契約
 

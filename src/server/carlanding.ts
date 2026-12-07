@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { isAbsolute } from "node:path";
 import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/appsconfig.ts";
+import { departedBase } from "../train/departure.ts";
 import { type BoardEnd, boardPath, endOf as boardEnd, readBoard, readEnd } from "../train/board.ts";
 import { type CarFile, type CarState, endOf, landedWord, type Setter, type StateEntry } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
@@ -260,8 +261,8 @@ export class CarLanding {
 	 * `landed`, into a mirror of its own. When the checkout's remote cannot be read nothing is checked (`cars-received-unchecked` is logged, and the integrator's tool says so). When the remote is read but the app names no usable `integration.base`, `received` is refused (car-forward-F003; the boss's rule that a car is never landed twice wins), and so it is when git fails for any reason but reaching the remote. When
 	 * `ls-remote` or the fetch fails because the remote cannot be reached or authenticated (the server's git has no credential helper, RR3-F002; repository not found counts), the car is received unchecked with that class as the reason (0.77.2). A head that is not in the base's history is the usual car. A car merged by squash or rebase has no head on the base and is not found here.
 	 */
-	async unlanded(project: string, app: string, head: string, label: string, look: Look): Promise<{ unchecked?: string }> {
-		const where = await this.baseOf(look, app), remote = remoteWord(where.own ? app : undefined);
+	async unlanded(project: string, app: string, head: string, label: string, look: Look, code?: string): Promise<{ unchecked?: string }> {
+		const where = await this.baseOf(look, app, project, code), remote = remoteWord(where.own ? app : undefined);
 		if ("unread" in where) {
 			this.d.log?.("cars-received-unchecked", { project, car: label.slice(0, 40), reason: "unread" });
 			return { unchecked: `the remote of ${where.own ? `app ${app.slice(0, 64)}'s own repository in ` : ""}the integrator's workspace checkout could not be read, so whether head ${head.slice(0, 12)} is on the base already was not checked` };
@@ -299,8 +300,9 @@ export class CarLanding {
 	/**
 	 * Where a car of `app` lands, read now and from nothing the book holds: the remote of the checkout of the session's workspace (its own folder when the workspace has none) and the app's `integration.base` in that checkout's apps.json. `own` says the app is a repository of its
 	 * own there (`appRepos`, or a submodule with no checkout: `gitlink`): the remote is then read by `appRemote`, never replaced by the project's. `unread` when the remote cannot be read, `refused` (why) when the remote is read and the base is not there or not usable.
+	 * A car received for train `code` that has departed is checked against the base that train departed with (train/departure.ts, B.5), not the file's now.
 	 */
-	private async baseOf(look: Look, app: string): Promise<{ own: boolean } & ({ url: string; base: string } | { unread: true } | { refused: string })> {
+	private async baseOf(look: Look, app: string, project?: string, code?: string): Promise<{ own: boolean } & ({ url: string; base: string } | { unread: true } | { refused: string })> {
 		let checkout: string | undefined;
 		try { checkout = await this.d.checkoutOf?.(look); } catch { checkout = undefined; }
 		checkout ??= look.cwd;
@@ -308,11 +310,17 @@ export class CarLanding {
 		const appUrl = await this.appRemote(checkout, app), own = appUrl !== undefined;
 		const url = own ? appUrl : await this.remoteOf(checkout);
 		if (!url) return { own, unread: true };
-		const apps = readApps(checkout), entry = apps.ok ? apps.apps.find((a) => a.name === app) : undefined;
-		if (!apps.ok) return { own, refused: "the apps.json of the integrator's workspace checkout cannot be read" };
-		if (!entry) return { own, refused: `the apps.json of the integrator's workspace checkout names no app ${app}` };
-		const base = isObject(entry.integration) ? entry.integration.base : undefined;
-		if (typeof base !== "string" || !BASE_RE.test(base) || base.includes("..")) return { own, refused: `app ${app} names no usable integration.base in the apps.json of the integrator's workspace checkout` };
+		const departed = project !== undefined && code !== undefined ? departedBase(this.d.stateDir, project, code, app) : undefined;
+		if (departed && "refusal" in departed) return { own, refused: departed.refusal.replace(/^sb: /, "") };
+		let base: unknown, where = "the apps.json of the integrator's workspace checkout";
+		if (departed) (base = departed.base), (where = `the settings train ${code} departed with`);
+		else {
+			const apps = readApps(checkout), entry = apps.ok ? apps.apps.find((a) => a.name === app) : undefined;
+			if (!apps.ok) return { own, refused: "the apps.json of the integrator's workspace checkout cannot be read" };
+			if (!entry) return { own, refused: `the apps.json of the integrator's workspace checkout names no app ${app}` };
+			base = isObject(entry.integration) ? entry.integration.base : undefined;
+		}
+		if (typeof base !== "string" || !BASE_RE.test(base) || base.includes("..")) return { own, refused: `app ${app} names no usable integration.base in ${where}` };
 		return { own, url, base };
 	}
 }

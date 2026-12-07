@@ -13,6 +13,7 @@ import { type Fetched, slipNeeds, type VersionSource } from "./train/needscheck.
 import { checkContract, type Contract, type SkillCommand } from "./train/contract.ts";
 import { loadRefusals, receiptRisk } from './train/risk.ts';
 import { type AppIntegration, carRepos, readAppIntegration } from "./train/appsconfig.ts";
+import { departedIntegration } from "./train/departure.ts";
 import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validDeparts, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
 import { type CarView, currentLife, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
 import { fieldsOf } from "./headerfields.ts";
@@ -271,7 +272,9 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	};
 	const appsDir = (ctx: Ctx) => ctx.cwd ?? process.cwd();
 	const isAncestorIn = (ctx: Ctx, app: string | undefined) => (older: string, newer: string): boolean => carRepos(appsDir(ctx), app).some((dir) => { try { git(dir, ["--no-replace-objects", "-c", "core.commitGraph=false", "merge-base", "--is-ancestor", older, newer], { GIT_GRAFT_FILE: devNull }); return true; } catch { return false; } }); // replace refs off (GIT_NO_REPLACE_OBJECTS; RD0801-F002) and no graft file (R0802-F003): neither makes a commit an ancestor in the repository asked
-	const manifestCheck = (ctx: Ctx): ManifestCheck => ({ config: (app) => (app ? readAppIntegration(appsDir(ctx), app) : { ok: false, refusal: "sb: the manifest names no app, so integration.accept of the app is unknown" }), exists: (path) => existsSync(expand(path, ctx)), isAncestor: (older, newer, app) => isAncestorIn(ctx, app)(older, newer) });
+	/** The integration of `app` for train `t` (the train's own, or the one an integrator's `train` todo names): the settings it departed with when it kept them (train/departure.ts, B.5), else apps.json as it is now. */
+	const configOf = (ctx: Ctx, app: string, t?: { project: unknown; code: unknown }): AppIntegration => (typeof t?.project === "string" && typeof t.code === "string" ? departedIntegration(env.stateDir, t.project, t.code, app) : undefined) ?? readAppIntegration(appsDir(ctx), app);
+	const manifestCheck = (ctx: Ctx): ManifestCheck => ({ config: (app) => (app ? configOf(ctx, app, env.train()) : { ok: false, refusal: "sb: the manifest names no app, so integration.accept of the app is unknown" }), exists: (path) => existsSync(expand(path, ctx)), isAncestor: (older, newer, app) => isAncestorIn(ctx, app)(older, newer) });
 	const writer = (): Writer => {
 		const pid = env.pid ?? process.pid, said = startOf(pid), at = said ? startMs(said) : Number.NaN;
 		return { session: env.session().id, ...(env.session().pane ? { pane: env.session().pane } : {}), pid, started: Number.isNaN(at) ? created : new Date(at).toISOString() };
@@ -428,14 +431,14 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	// ---- the integrator's `train` todo (§7.4)
 
 	/** Checks both new and imported trains. Only a new departure needs receipt forwards from this branch. */
-	function budgetOf(ctx: Ctx, app: string): boolean | string {
-		const config = readAppIntegration(appsDir(ctx), app);
+	function budgetOf(ctx: Ctx, app: string, train?: { project: unknown; code: unknown }): boolean | string {
+		const config = configOf(ctx, app, train);
 		return config.ok ? config.sizing?.budget !== undefined : config.refusal;
 	}
 	function trainRefusals(sb: unknown, ctx: Ctx, status: string, id: number, project?: string): string[] {
 		const refusals = validateTrainTodo(sb, { status, id, project });
 		if (refusals.length || !isObject(sb) || !isObject(sb.spec)) return refusals;
-		const cars = sb.spec.cars as CarRow[], app = String(sb.app), config = readAppIntegration(appsDir(ctx), app);
+		const cars = sb.spec.cars as CarRow[], app = String(sb.app), config = configOf(ctx, app, { project: sb.project, code: sb.train });
 		if (config.ok && sb.spec.departs !== undefined && !validDeparts(sb.spec.departs, config.sizing?.budget !== undefined)) return ["sb: count-only app: omit budget and points from spec.departs"];
 		return config.ok ? [...loadRefusals(cars,config.sizing), ...claimedRefusals(cars), ...evidenceRefusals(cars, ctx, app, config.accept)] : [config.refusal];
 	}
@@ -456,7 +459,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				if (typeof got === "string") refusals.push(got);
 				else {
 					views = got;
-					refusals.push(...receiptRefusals((sb.spec.cars as CarRow[]) ?? [], String(sb.app), got, forwardsOf(ctx.sessionManager.getBranch(), fieldsOf), budgetOf(ctx,String(sb.app))));
+					refusals.push(...receiptRefusals((sb.spec.cars as CarRow[]) ?? [], String(sb.app), got, forwardsOf(ctx.sessionManager.getBranch(), fieldsOf), budgetOf(ctx, String(sb.app), { project: sb.project, code: sb.train })));
 				}
 			}
 			if (refusals.length) return batch ? refusals.map((r) => r.replace(/^sb: /, `sb: tasks[${effect.item}]: `)) : refusals;

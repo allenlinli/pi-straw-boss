@@ -1198,7 +1198,7 @@ sequenceDiagram
     S-->>C: car notice
 ```
 
-A car has four states, set with `train_car` by the integrator and the train (the tool is in a train, and in a session whose project's apps.json names an app with `integration`, with integration on; both decided at the session start, so the tool list stays put for the session):
+A car has four states, set with `train_car` by the integrator and the train (the tool is in a train, and in a session whose project's apps.json names an app with `integration`, with integration on; whether integration is on is decided at the session start, and the session stats apps.json at each run's start and adds the tool at the first run after an app's `integration` turned on, with no reload; turning it off keeps the tool, and its calls are refused):
 
 ```mermaid
 stateDiagram-v2
@@ -1239,7 +1239,7 @@ The block binds: the **Handoff route** to `call_tower` `why: shared`, which the 
 
 #### Fields
 
-`apps.json` has a top-level `integration` (`skill`, `minCars` 4, `budget`, `maxHeavy` 1, `maxCars` 4 (32 with a budget), `maxWaitMin` 60, `maxTrains` 3) and a per-app `integration` (`base`, optional `skill`, `stages`, `accept`, and `targets`). An app without the field keeps today's flow. Every reader (a session, the sb server, `train check`) reads the file of the repository's main checkout, from a linked worktree too: it follows the worktree's `.git` file and its git dir's `commondir` to the main checkout by file reads, so every worktree reads one file and a branch's own copy of `apps.json` is not read (a worktree of a bare repository, which has no main checkout, reads its own). Each reads it when it uses it, so an edit counts at once. `train check` and the train open refuse a file in the same words (`validateApps`: `stages`, `accept`, the sizes, `maxTrains`, `project`, `skill`, and each auto target's `version`).
+`apps.json` has a top-level `integration` (`skill`, `minCars` 4, `budget`, `maxHeavy` 1, `maxCars` 4 (32 with a budget), `maxWaitMin` 60, `maxTrains` 3) and a per-app `integration` (`base`, optional `skill`, `stages`, `accept`, and `targets`). An app without the field keeps today's flow. Every reader (a session, the sb server, `train check`) reads the file of the repository's main checkout, from a linked worktree too: it follows the worktree's `.git` file and its git dir's `commondir` to the main checkout by file reads, so every worktree reads one file and a branch's own copy of `apps.json` is not read (a worktree of a bare repository, which has no main checkout, reads its own). Each reads it when it uses it, so an edit counts at once. `train check` and the train open refuse a file in the same words (`validateApps`: `stages`, `accept`, the sizes, `maxTrains`, `project`, `skill`, and each auto target's `version`). A train keeps the settings it departed with: at its open the opener writes its app's `integration`, the top-level defaults and the file's revision to `<state>/trainboard/<project>/departures/<code>.json`, and the train's guard (its manifest check, and the integrator's `train` todo of that code) and the server's check of a car received for it (the base) read that file; a train opened before this reads apps.json as it is, and the integrator's yard, which decides the next departure, always does. A snapshot that cannot be read refuses; the sweep removes it with its train's folder, or after 30 days when the train never wrote a board.
 
 #### Skill contract
 

@@ -2,7 +2,8 @@ import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Board, carsDir, expired, KEEP_MS, readJsonFile, readTrainboards, readYard, trainboardDir, type Writer, yardPath } from "../train/board.ts";
 import { carFileName } from "../train/cars.ts";
-import { shortCode } from "../train/spec.ts";
+import { departureFile, staleDepartures } from "../train/departure.ts";
+import { isName, shortCode } from "../train/spec.ts";
 import { carsFolderOk } from "../trainboard.ts";
 import { writerAlive } from "./traingate.ts";
 
@@ -22,6 +23,7 @@ export interface Sweep {
 
 const headsOf = (board: Board): string[] => [...board.cars.map((c) => c.head), ...(board.removed ?? []).flatMap((r) => r.head ? [r.head] : [])];
 const isDir = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+const projectsOf = (root: string): string[] => { try { return readdirSync(root).filter(isName); } catch { return []; } };
 const countFiles = (folder: string): number => readdirSync(folder, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? countFiles(join(folder, e.name)) : 1), 0);
 
 // These indexes are written by integrators, not a schema we own. Protect a canonical or legacy short code wherever it appears (including explicit path references or map keys).
@@ -84,16 +86,18 @@ export function sweepTrainboards(d: SweepDeps): Sweep {
 			if (referenced?.board) continue;
 			const dropLedger = st?.isFile() && !referenced?.ledger;
 			if (dropLedger && st && now - st.mtimeMs < KEEP_MS) continue; // an integrator may still be writing a new ledger against an old board
-			const files = countFiles(folder);
+			const departure = departureFile(stateDir, t.project, t.code), kept = lstatSync(departure, { throwIfNoEntry: false })?.isFile() ? 1 : 0, files = countFiles(folder) + kept;
 			if (dropLedger) {
 				if (!d.dryRun) rmSync(ledger);
 				out.ledgerFiles++;
 			}
-			if (!d.dryRun) rmSync(folder, { recursive: true });
+			if (!d.dryRun) (rmSync(folder, { recursive: true }), kept && rmSync(departure, { force: true })); // the settings it departed with go with the train (train/departure.ts)
 			out.files += files;
 			gone.add(t);
 		} catch (error) { out.problems.push(`${t.project}/${t.code}: ${(error as Error).message}`); }
 	}
+	// The settings of a train that opened and never wrote a board have no folder to go with: they go after the keep time.
+	for (const project of projectsOf(root)) out.files += staleDepartures(stateDir, project, now, KEEP_MS, d.dryRun).length;
 	for (const t of trains) if (t.ok && !gone.has(t)) for (const head of headsOf(t.board)) carried.add(carKey(t.project, t.board.app, head));
 	const handled = new Set<string>();
 	for (const t of gone) {

@@ -73,6 +73,25 @@ export function readApps(dir: string): Apps {
 	return { ok: true, file, ...(isObject(config) && isObject(config.integration) ? {defaults:config.integration} : {}), apps: (apps ?? []).filter(isObject) };
 }
 
+/**
+ * The stamp of the apps.json the funnel reads for `dir`: its path, inode, mtime and size, or `none` and the path. A session compares it at each run's start and reads the file again only when it moved (traincar.ts, B.1); a stat,
+ * never a read.
+ */
+export function appsStamp(dir: string): string {
+	const { file } = appsFile(dir), st = statSync(file, { throwIfNoEntry: false });
+	return st ? `${file}:${st.ino}:${st.mtimeMs}:${st.size}` : `none:${file}`;
+}
+
+/** What a train keeps of apps.json when it departs (train/departure.ts, B.5): the file and its revision (mtime), the top-level `integration`, and the `integration` of `app`, or of every app that has one when none is named. Undefined without a readable file. */
+export interface AppsSnapshot { file: string; revision: number; defaults?: Record<string, unknown>; apps: Record<string, Record<string, unknown>> }
+export function appsSnapshot(dir: string, app: string | undefined): AppsSnapshot | undefined {
+	const read = readApps(dir);
+	if (!read.ok) return undefined;
+	const revision = statSync(read.file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+	const apps = read.apps.flatMap((a) => (typeof a.name === "string" && isObject(a.integration) && (app === undefined || a.name === app) ? [[a.name, a.integration] as const] : []));
+	return { file: read.file, revision, ...(read.defaults ? { defaults: read.defaults } : {}), apps: Object.fromEntries(apps) };
+}
+
 /** `maxTrains` of the project's apps.json (top-level `integration`) when it names none (D4). */
 export const DEFAULT_MAX_TRAINS = 3;
 const MAX_TRAINS_CAP = 32;

@@ -10,6 +10,7 @@ import { type CoordinatorDuty, isCoordinatorDuty, type MainKind } from "./duty.t
 import { assertSettingsSafe, SettingsRefused } from "./trust/settings.ts";
 import { inside } from "./link/routing.ts";
 import { checkoutProject, noTrainRefusal, openRefusal, repoRoot } from "./train/appsconfig.ts";
+import { dropDeparture, writeDeparture } from "./train/departure.ts";
 import { missingReceiptFields } from "./train/accept.ts";
 import { slipsInText } from "./train/cars.ts";
 import { openingFacts } from "./train/opening.ts";
@@ -137,6 +138,10 @@ async function projectTurn(project: string): Promise<() => void> {
 }
 
 /** Opens once per sender and request. A failed attempt closes its tab and is remembered; a refusal before opening may be retried. */
+/** The departure snapshot of a train about to open; a write that fails opens nothing and may be asked again. */
+function keepDeparture(stateDir: string, train: TrainId, dir: string, app: string | undefined): string | undefined {
+	try { return writeDeparture(stateDir, train, dir, app); } catch (error) { throw new OpenLimitError(`The settings ${trainLabel(train.code)} of project ${train.project} departs with could not be kept (${(error as Error).message}); nothing opened`); }
+}
 export function opener(env: OpenerEnv) {
 	const seen = new Map<string, Promise<Opened>>();
 	for (const row of env.ledger?.entries() ?? []) {
@@ -316,7 +321,8 @@ export function opener(env: OpenerEnv) {
 		if (localRun && !role && !pool && !fork && !adopt && env.pendingRouteEvent?.(localRun, sender.id)) throw new OpenLimitError("Read the pending event first: a message from this route's sender comes at your next idle moment. Then open the main with the full request.");
 		const pooledAt = pool === undefined ? (worker ? poolClaim : undefined) : ((p) => { if ("refusal" in p) throw new OpenLimitError(`Nothing opened: ${p.refusal}`); return p; })(poolOpenPlan(env.stateDir, pool, Date.now())), unpool = () => { try { if (pooledAt) poolOpenFailed(env.stateDir!, pooledAt, Date.now()); } catch { /* busy: its opening deadline returns it (review R2-F004) */ } }; // claimed for the reserved id last, right before the tab
 		const untake = adopted ? takeForAdopt(adopted) : undefined; // `taken` before its pi starts: a reopen after it is refused
-		const { tabId, paneId } = await createTab(run, workspace.workspace_id, dir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label).catch((error) => (untake?.(), unpool(), Promise.reject(error)));
+		const departed = train && env.stateDir ? keepDeparture(env.stateDir, train, dir, appFromRequest(request)) : undefined; // the settings the train departs with (train/departure.ts, B.5), dropped again when the open fails
+		const { tabId, paneId } = await createTab(run, workspace.workspace_id, dir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label).catch((error) => (untake?.(), unpool(), dropDeparture(departed), Promise.reject(error)));
 		try {
 			// The marker counts toward the limits at once; sb_open_main authorises exactly one pi in this shell to promote itself (it consumes the token).
 			await report(run, "pane", paneId, { sb_opened_by: integ ? integMark(integ) : sender.id, sb_open_main: "1", ...(train ? { sb_train: trainToken(train) } : {}), ...(openDuty ? { sb_open_duty: openDuty } : {}) });
@@ -344,6 +350,7 @@ export function opener(env: OpenerEnv) {
 		} catch (error) {
 			untake?.(); // an adopt that fails leaves the closed main's work for another try
 			unpool(); // a pool item whose main did not open goes back to the pool
+			dropDeparture(departed);
 			// Nothing was handed over, so no work is lost with the pane it made; it closes alone, never the tab: a split the boss made there during the waits stays, and Herdr closes the tab its last pane leaves.
 			await run(["pane", "close", paneId]).catch(() => {});
 			throw error;

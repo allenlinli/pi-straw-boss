@@ -9,7 +9,7 @@ import { startOf } from "./startof.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { parseSlip, slipLines } from "./train/accept.ts";
-import { hasIntegrationApp } from "./train/appsconfig.ts";
+import { appsStamp, hasIntegrationApp } from "./train/appsconfig.ts";
 import { CAR_STATES, type CarState, type CarView, coordinatorWord, forwardsOf, noticeText, type RestartSection, type TerminalState, unconfirmedWord, validateStateFields } from "./train/cars.ts";
 import { isName, isObject, type Json } from "./train/spec.ts";
 import { type Manifest, rowsOfSnapshot, slipBlocks, type TrainGuard } from "./trainguard.ts";
@@ -265,9 +265,20 @@ const FIRST_LOOK_MS = 3_000;
 /** The tool of a train and of the integrator. Registered when the session has joined the net, unless the merge train is off. `callTower` is this session's `blocked` call to its tower, for a returned car whose notice the server lost (carwait.ts). */
 export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link: ReturnType<typeof carLink>, callTower: (text: string) => Promise<unknown>) {
 	const { pi, s, cfg } = kit, { client } = link;
-	let registered = false;
-	return () => {
-		// A train always has its cars; any other session only in a project whose apps.json names an app with `integration` (docs/specs/2026-11-23-lite-main.md §4). Both read at the session start (`s.toolSet`): the tool list stays put.
+	let registered = false, joined = false, stamp: string | undefined;
+	// The project's apps.json (its main checkout's, appsconfig.ts) is stat'ed at each run's start (docs/specs/2026-12-06-integration-advisor.md B.1): when it moved, `carApp` is read again, and a session whose project turned an app's
+	// integration on gets the tool at that run, with no /reload. Turning it off keeps the tool, whose calls `noTrainRefusal` refuses.
+	pi.on("before_agent_start", () => {
+		if (registered || s.isTower || s.isTrain) return;
+		const now = appsStamp(cfg.cwd());
+		if (now === stamp) return;
+		stamp = now;
+		if (s.toolSet) s.toolSet.carApp = hasIntegrationApp(cfg.cwd());
+		if (joined) add();
+	});
+	const add = () => {
+		// A train always has its cars; any other session only in a project whose apps.json names an app with `integration` (docs/specs/2026-11-23-lite-main.md §4). Whether the merge train is on is read at the session start
+		// (`s.toolSet.cars`); `carApp` at the session start and again when apps.json moves (above).
 		const set = s.toolSet;
 		if (s.isTower || registered || !(set ? set.cars : link.enabled()) || !(s.isTrain || (set ? set.carApp : hasIntegrationApp(cfg.cwd())))) return;
 		registered = true;
@@ -316,6 +327,7 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 			},
 		});
 	};
+	return () => { joined = true; add(); };
 }
 
 const CHECK_MS = 15_000;

@@ -10,7 +10,7 @@ import { boardPath, boardState, carsDir, readBoard, readEnd, readYard, trainboar
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
 import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
-import { isName, isObject, SHA_RE } from "../train/spec.ts";
+import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { slipBlocks, slipLines } from "../train/accept.ts";
 import { writePrivate } from "../trainboard.ts";
 import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, MAX_SLIP_CHARS, RESTART_KEEP_MS, restartEntries, restartWord, restoredOf, savedOf, type Kept, type Unconfirmed } from "./carkeep.ts";
@@ -342,7 +342,7 @@ export class CarBook {
 		if (found.setter.role !== "main" || !isName(project) || !sent || sent.slip.over) return undefined;
 		const name = carFileName(sent.slip.app, head);
 		if (!this.startsLife(project, name, sent.at)) return undefined;
-		const [landing, clash] = await Promise.all([this.landing.unlanded(project, sent.slip.app, head, sent.slip.tickets[0] ?? name, found.look), receiptAdvice(async () => found.look.cwd ? compareCars(projectAppsDir(found.look.cwd) ?? enclosingAppsDir(found.look.cwd) ?? await this.d.checkoutOf?.(found.look) ?? found.look.cwd, sent.slip, this.candidates(project), this.d.git) : undefined)]);
+		const [landing, clash] = await Promise.all([this.landing.unlanded(project, sent.slip.app, head, sent.slip.tickets[0] ?? name, found.look, ((t) => (isCode(t) ? t : undefined))(req.fields?.train)), receiptAdvice(async () => found.look.cwd ? compareCars(projectAppsDir(found.look.cwd) ?? enclosingAppsDir(found.look.cwd) ?? await this.d.checkoutOf?.(found.look) ?? found.look.cwd, sent.slip, this.candidates(project), this.d.git) : undefined)]);
 		return { head, app: sent.slip.app, ...landing, clash };
 	}
 	/** Whether a receipt now would start the car or a new life of it (no car under `name`, or one that ended before the forward). */

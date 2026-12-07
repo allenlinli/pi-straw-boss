@@ -47,6 +47,12 @@ test("waitsOn cancel goes with why milestone and withdraws the open wait; linkWa
 	assert.deepEqual(r.calls.at(-1)!.extra, { wait: "L3" });
 });
 
+test("a failed local tower heads-up cannot turn an accepted wait answer into a failed call", async () => {
+	let call!: Body;
+	callTowerTool(((_n: string, _d: string, _p: unknown, body: Body) => { call = body; }) as never, false, async () => { throw new Error("the tower isn't live"); }, { waitOp: async () => ({ ok: true, text: "L3 answer queued" }) });
+	assert.match((await call({ message: "report", why: "milestone", linkWait: { id: "L3", state: "done" } })).text, /L3 answer queued/);
+});
+
 test("targeted withdrawal cannot fall back to the old withdraw-all operation or header", async () => {
 	const r = rig({ "device-resolve": () => MAC, "wait-cancel-one": () => ({ ok: true, text: "Withdrew L3." }) });
 	await r.call({ message: "no longer needed", why: "milestone", waitsOn: { device: "mac", cancel: true, wait: "L3" } });

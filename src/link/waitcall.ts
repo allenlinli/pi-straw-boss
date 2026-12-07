@@ -106,7 +106,7 @@ async function standingMode({ link }: Modes, { message, why }: Call, standing: {
 async function linkWaitMode({ callTower, link }: Modes, { message, why, workspace, reply }: Call, linkWait: { id: string; state: "taken" | "note" | "done" | "declined" | "escalated" }) {
 	if (linkWait.state === "escalated" && why !== "blocked") throw new Error("linkWait escalated goes with why blocked: you leave the decision to the boss");
 	const acted = await link.waitOp({ op: "wait-act", id: linkWait.id, state: linkWait.state, ...(linkWait.state !== "taken" ? { message } : {}) });
-	const sent = await callTower(message, workspace, reply ?? false, why, { wait: /^L\d{1,6}$/.test(linkWait.id) ? linkWait.id : undefined });
+	const sent = await callTower(message, workspace, reply ?? false, why, { wait: /^L\d{1,6}$/.test(linkWait.id) ? linkWait.id : undefined }).catch((error: Error) => ({ text: `The local tower heads-up failed (${error.message}); do not resend the answer.`, details: {} }));
 	return { text: `${String(acted.text)} ${sent.text}`, details: { ...sent.details, linkWait } };
 }
 

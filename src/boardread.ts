@@ -26,7 +26,7 @@ export interface BoardReadInput {
 	net: { sessions: Session[]; ps: Pane[] };
 	link: Pick<Link, "boards" | "remoteScope">;
 	scope: "local" | "remote" | "all"; device?: string;
-	/** The open link waits of the reader's workspace, or of its senders' teams (src/server/linkwaits.ts): section `waits`, under the same note. */ waits?: (device?: string) => Promise<unknown[] | undefined>;
+	/** The open link waits of the reader's workspace, or of its senders' teams (src/server/linkwaits.ts): section `waits`, under the same note. */ waits?: (device?: string, wait?: string) => Promise<unknown[] | undefined>;
 	/** B5: `waits` returns the note and section `waits` alone, `wait` (L<n>) that one wait (it implies `only`), so a link_wait wake costs one small read. */ only?: "waits"; wait?: string;
 	/** The reader's workspace and its Herdr slot's folder (record.ts `Slot.dir`; default the state folder, the default Herdr's): section `logbook`, the milestones and heads-ups sb recorded for its tower (server/logbook.ts), never in a remote turn. */ workspace?: string; slotDir?: string;
 }
@@ -41,14 +41,14 @@ export function liveMains(net: BoardReadInput["net"], now: number, label: (text:
 }
 
 /** Older servers ignore `device` in waits-read. Don't display their unfiltered answer on a device read. */
-export const boardWaits = (ask: (op: Record<string, unknown>) => Promise<Record<string, unknown>>, teams?: readonly string[]) => (device?: string) => ask({ op: "waits-read", ...(teams ? { teams } : {}), ...(device !== undefined ? { device } : {}) }).then(a => (device === undefined || typeof a.filteredDevice === "string") && Array.isArray(a.waits) ? a.waits : undefined, () => undefined);
+export const boardWaits = (ask: (op: Record<string, unknown>) => Promise<Record<string, unknown>>, teams?: readonly string[]) => (device?: string, wait?: string) => ask({ op: "waits-read", ...(wait ? { wait } : {}), ...(teams ? { teams } : {}), ...(device !== undefined ? { device } : {}) }).then(a => (device === undefined || typeof a.filteredDevice === "string") && Array.isArray(a.waits) ? a.waits : undefined, () => undefined);
 
 export async function readBoard(o: BoardReadInput): Promise<Record<string, unknown>> {
 	const scope = o.link.remoteScope();
 	const out: Record<string, unknown> = { note: NOTE };
 	const several = Boolean(scope && scope.teams.length > 1); // senders of several teams get no ally rows and no waits, the same rule as for the local part
 	if (o.only === "waits" || o.wait !== undefined) {
-		const all = (several ? undefined : await o.waits?.(o.device)) ?? [], id = o.wait?.trim().toUpperCase(), picked = id ? all.filter((w) => (w as { id?: unknown }).id === id) : all;
+		const id = o.wait?.trim().toUpperCase(), all = (several ? undefined : await o.waits?.(o.device, id)) ?? [], picked = id ? all.filter((w) => (w as { id?: unknown }).id === id) : all;
 		return { ...out, waits: picked, ...(id && !picked.length ? { missing: `${id} is not an open wait of yours: board_read {only: "waits"} lists them` } : {}) };
 	}
 	// A device names one ally, so the local part has nothing to add.

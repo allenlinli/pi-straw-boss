@@ -1,3 +1,4 @@
+import { waitBodies } from "./waitbodies.ts";
 import { waitQueue } from "./waitqueue.ts";
 import { CLOSING_WAIT_STATES, waitOwner, type WaitWire, type WaitWireState } from "../link/kinds.ts";
 import type { LinkWait, WaitsDeps } from "./linkwaits.ts";
@@ -33,12 +34,14 @@ export function waitAcks(d: WaitsDeps, keepMs: number) {
 		d.log("link-wait-ack-queued", { ws, wait: wait.id, state: wait.state, error: String(result.error ?? "").slice(0, 160) });
 		return true;
 	};
+	const bodies = waitBodies(d, keepMs);
 	return {
-		send,
+		send, deliver: bodies.deliver,
 		async ack(ws: string, w: LinkWait, state: WaitWireState, text: string, owner = "") {
 			if (w.wait && w.kind !== "notice") await send(ws, w.team, w.device, { id: w.wait, state, owner: waitOwner(owner), what: w.what, handle: "" }, text);
 		},
 		async drain(ws: string) {
+			await bodies.drain(ws);
 			const rows = read(ws);
 			for (let i = 0, count = Math.min(BATCH, rows.length); i < count; i++) {
 				const row = rows.shift()!;

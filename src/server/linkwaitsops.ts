@@ -80,7 +80,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		post: (ws, to, text, kind, extra) => o.towers()?.post(ws, to, text, kind, extra) ?? Promise.resolve(false),
 		send: async (ws, req) => {
 			const link = o.link(), identity = o.towers()?.identityOf(ws);
-			if (!link || !identity) return { ok: false, error: "no tower or link holder runs for this workspace" };
+			if (!link || !identity) return { ok: false, code: "no_tower", error: "no tower or link holder runs for this workspace" };
 			return link.request({ op: "send", device: req.device, ...(req.team ? { team: req.team } : {}), text: req.text, reply: false, ...(req.wait ? { wait: req.wait } : {}), ...(req.inReplyTo ? { inReplyTo: req.inReplyTo } : {}) }, identity, true);
 		},
 		caps: (team, device) => o.link()?.holder?.capsFor(team, device) ?? [],
@@ -137,7 +137,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		router, capAdjust: capAdjust.sink, jobs, jobUnits: (team, share) => runner.units(team, share),
 		holder: {
 			// Only a workspace whose tower the server runs routes a wait: a resident pi tower holds no identity to wake mains or answer the device with, and its ledger would be swept by nobody (BMWR-F002).
-			take: (item, ws) => router.take(item, served(ws)), orphan: (item, asker, ws) => router.orphan(item, asker, served(ws)),
+			take: (item, ws) => router.take(item, served(ws)), orphan: (item, asker, ws) => router.orphan(item, asker, served(item.reply && listServices(o.slot).find(s => s.id === item.reply!.tower)?.workspace) ?? served(ws)),
 			openOn: (device) => {
 				const by: Record<string, string[]> = {};
 				for (const ws of listServices(o.slot)) for (const w of readWaits(o.slot, ws.workspace).entries) if (w.dir === "in" && w.device === device && w.handle && isOpen(w)) (by[w.handle] ??= []).push(`L${w.n}`);
@@ -183,7 +183,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						const target = typeof body.device === "string" ? o.link()?.holder?.resolveTeammate(body.device, teams) : undefined;
 						if (body.device !== undefined && !target?.ok) return { ok: false, error: target?.error ?? "No device resolved" };
 						const device = target?.ok ? target.id : undefined, ws = teams ? undefined : await wsOf(from);
-						return { ok: true, ...(device ? { filteredDevice: device } : {}), waits: router.view({ device, ...(teams ? { teams } : { workspaces: ws ? [ws] : [] }) }) };
+						return { ok: true, ...(device ? { filteredDevice: device } : {}), waits: router.view({ device, ...(teams ? { teams } : { workspaces: ws ? [ws] : [], ...(typeof body.wait === "string" ? { wait: body.wait } : {}) }) }) };
 					}
 					case "standing-send": {
 						// D13: a main's `call_tower` `standing`: a question (why blocked) or a notice (milestone) for a teammate device's standing main, sent by the code as the workspace's tower identity; an opened main reaches only its opener.

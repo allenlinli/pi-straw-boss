@@ -29,12 +29,12 @@ export class HolderSend {
 	}
 	async send(req: SendRequest): Promise<SendResult> {
 		const { store } = this.c.o;
-		if (!this.c.running() || !this.device) return { ok: false, error: "This computer's link holder is not running" };
+		if (!this.c.running() || !this.device) return { ok: false, code: "no_holder", error: "This computer's link holder is not running" };
 		const bytes = Buffer.byteLength(req.text, "utf8");
 		if (bytes > LIMITS.towerText) return { ok: false, error: `The message is ${bytes} bytes; a message over Straw Link may hold at most ${LIMITS.towerText}` };
 		const net = await this.c.o.net();
 		const at = towerAt(net, req.fromSession, req.served === true), cwd = at?.cwd, pane = at && { workspace_id: at.workspace };
-		if (!cwd || !pane) return { ok: false, error: "Only the tower of a workspace bound to a team can send over Straw Link" };
+		if (!cwd || !pane) return { ok: false, code: "no_tower", error: "Only the tower of a workspace bound to a team can send over Straw Link" };
 		const config = this.c.o.config();
 		const teams = nearestTeams(cwd, [...this.c.runs().values()].filter((run) => !run.dead && config.teams.has(run.team)).map((run) => ({ run, project: config.teams.get(run.team)!.project }))).map((x) => x.run);
 		if (teams.length === 0) return { ok: false, error: `This tower's folder (${cwd}) is not inside the project of any team this device belongs to` };

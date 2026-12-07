@@ -7,6 +7,7 @@ import type { WaitWire } from "../src/link/kinds.ts";
 import type { InboxItem } from "../src/link/store.ts";
 import { CLOSED_PER_DEVICE, createLinkWaits, OPEN_PER_DEVICE, readWaits, TEXT_SHOWN, type WaitsDeps } from "../src/server/linkwaits.ts";
 import { slotOf, type Slot } from "../src/server/record.ts";
+import { recordPath } from "../src/roles.ts";
 import { showParked } from "../src/server/autotower.ts";
 import { loadMemory, memorySummary, readMemory, resolveWait, updateMemory } from "../src/server/towermemory.ts";
 import { towerDir } from "../src/server/towerstore.ts";
@@ -32,7 +33,7 @@ function world(o: { mains?: { id: string; name: string; standing?: boolean }[]; 
 		net: async () => ({ sessions: w.mains.map((m, i) => ({ id: m.id, name: m.name, herdrLocation: { paneId: `p${i}` } })) as never, ps: w.mains.map((m, i) => ({ pane_id: `p${i}`, workspace_id: "w15X", tokens: { sb_role: "main", ...(m.standing ? { sb_duty: "standing" } : {}) } })) as never }),
 		// A test that sets `hold` holds every wake and send made while it is set until it resolves; each is recorded when it is made.
 		post: async (ws, to, text, kind, extra) => (w.posts.push({ ws, to, text, kind, ...(extra.wait ? { wait: extra.wait } : {}) }), await w.hold, true),
-		send: async (ws, req) => (w.sends.push({ ws, req }), await w.hold, w.refused ? { ok: false, error: "Only the tower of a workspace bound to a team can send over Straw Link" } : { ok: true }),
+		send: async (ws, req) => (w.sends.push({ ws, req }), await w.hold, w.refused ? { ok: false, code: "no_tower", error: "Only the tower of a workspace bound to a team can send over Straw Link" } : { ok: true }),
 		caps: () => w.caps, deviceId: () => o.self ?? MAC, selfLabel: () => "mac", workspaces: () => ["w15X"],
 	});
 	return w;
@@ -428,6 +429,49 @@ test("a full receipt queue keeps closing receipts ahead of progress, including w
 	const wire = "f".repeat(32), target = w.router.sent("w15X", { wait: wire, device: BOX, team: "t1", label: "box", short: "n2knna", raiser: { id: "s", name: "owner" }, owner: "", what: "merge", plain: false });
 	await w.router.cancel("s", BOX, target);
 	assert.deepEqual(ids(), [...closed.slice(1).map(r => r.wait.id), wire], "all closing including the new one: evict oldest");
+});
+
+for (const state of ["done", "declined"] as const) test(`offline tower queues a note and ${state} answer in order through restart`, async () => {
+	const opts = { mains: [{ id: "s", name: "owner", standing: true }], caps: ["tower.note", "tower.standing", "tower.wait", "tower-reply"] };
+	const w = world(opts), q = item({});
+	await w.router.take(q, "w15X");
+	w.refused = true;
+	assert.match(await w.router.act("s", "L1", "note", "reviewing"), /queued/i);
+	const report = "final report\n".repeat(300);
+	assert.match(await w.router.act("s", "L1", state, report), /queued/i);
+	assert.equal(ledger()[0]?.state, state);
+	const fresh = world(opts);
+	await fresh.router.tick(); await fresh.router.tick();
+	assert.deepEqual(fresh.sends.map(({ req }) => [req.team, req.wait?.re, req.inReplyTo, req.wait?.state, req.text]), [
+		["t1", q.wait!.id, undefined, "open", "reviewing"], ["t1", undefined, ASK, undefined, report.trim()], ["t1", undefined, undefined, state, `${state} on mac`],
+	]);
+});
+
+test("a wait-state report reaches the raiser, not the named owner; an unmatched report reaches standing or the list once", async () => {
+	const w = world({ mains: [{ id: "s", name: "raiser" }, { id: "wrong", name: "away owner" }, { id: "st", name: "standing", standing: true }] });
+	const q = "f".repeat(32), report = item({ state: "done", id: q, owner: "away owner" }, { text: "finished car report", awaitsReply: undefined });
+	w.router.sent("w15X", { wait: q, device: BOX, team: "t1", label: "box", short: "n2knna", raiser: { id: "s", name: "raiser" }, owner: "away owner", what: "car", plain: false });
+	await w.router.take(report, "w15X");
+	assert.deepEqual(ledger().find(e => e.text === report.text)?.toldTo?.map(r => r.id), ["s"]);
+	assert.equal(w.router.view({ workspaces: ["w15X"], wait: "L1" })[0]?.text, report.text);
+	assert.deepEqual(w.router.view({}), [], "closed reports do not fill the board");
+	const file = join(root, "session_s.jsonl");
+	mkdirSync(join(slot.stateDir, "roles"), { recursive: true });
+	writeFileSync(recordPath(slot.stateDir, file), JSON.stringify({ role: "main", pane: "p0", tab: "tab", workspace: "w15X", file, at: 1, handedOver: { at: 2, to: "new" } }));
+	w.mains = [{ id: "new", name: "successor" }, ...w.mains.filter(m => m.id !== "s")];
+	const next = "e".repeat(32);
+	w.router.sent("w15X", { wait: next, device: BOX, team: "t1", label: "box", short: "n2knna", raiser: { id: "s", name: "raiser" }, owner: "away owner", what: "review", plain: false });
+	await w.router.tick(); await w.router.tick();
+	await w.router.take(item({ state: "declined", id: next, owner: "away owner" }), "w15X");
+	assert.deepEqual(w.posts.at(-1)?.to, ["new"], "a live successor inherits the wait");
+	for (const live of [true, false]) {
+		if (!live) w.mains = [];
+		const unmatched = item({ state: "declined", owner: "away owner" }, { text: `unmatched ${live}` });
+		await w.router.take(unmatched, "w15X"); await w.router.take(unmatched, "w15X");
+		const rows = ledger().filter(e => e.text === unmatched.text);
+		assert.equal(rows.length, 1);
+		if (live) assert.deepEqual(rows[0]!.toldTo?.map(r => r.id), ["st"]); else assert.ok(rows[0]!.card);
+	}
 });
 
 test("state ack survives a restart without a tower; the next sweep delivers it only once", async () => {

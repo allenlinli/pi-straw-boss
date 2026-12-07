@@ -83,8 +83,8 @@ export function createRemoteTurns({ pi, now, config, policy: policyDeps, home, a
 	pi.on("session_shutdown", () => (turns.settle(), gate.dispose()));
 	pi.on("message_start", (e) => void turns.see(e.message));
 	pi.on("message_end", (e) => void turns.see(e.message));
-	pi.on("context", (e) => {
-		const hidden = hideOldRemote(e.messages, turns);
+	pi.on("context", (e, ctx) => {
+		const hidden = hideOldRemote(e.messages, turns, turns.active ? undefined : ctx.sessionManager.getSessionId());
 		return hidden ? { messages: hidden } : undefined;
 	});
 	/** A failing tool_call hook blocks the call in pi (a tool_result hook's error lets the result through), so a failure while holding a remote turn must refuse explicitly: tool_call blocks, tool_result shows nothing. */

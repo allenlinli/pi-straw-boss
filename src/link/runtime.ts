@@ -69,7 +69,7 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 	let channel: Channel | undefined;
 	let stopped = false, told = false;
 	let ticker: ReturnType<typeof setInterval> | undefined;
-	let lastCtx: Pick<ExtensionContext, "isIdle" | "hasPendingMessages"> | undefined;
+	let lastCtx: Pick<ExtensionContext, "isIdle" | "hasPendingMessages" | "sessionManager"> | undefined;
 	const sid = () => me();
 	let lastSummary: { at: number; summary: LinkSummary } | undefined;
 	const failed = (what: string) => (error: Error) => store.log({ event: `${what}-failed`, error: error.message });
@@ -129,7 +129,7 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 			const read = store.readInbox(next.id), item = read && takes(read) ? read : undefined;
 			if (!item) return void schedule(0);
 			try {
-				pi.sendMessage({ customType: MESSAGE_TYPE, content: lineFor(item), display: true, details: { id: next.id, team: item.team, from: item.from, label: item.fromLabel, short: item.fromShort, seq: item.seq, sentAt: item.sentAt } }, { triggerTurn: true });
+				pi.sendMessage({ customType: MESSAGE_TYPE, content: lineFor(item), display: true, details: { id: next.id, team: item.team, from: item.from, label: item.fromLabel, short: item.fromShort, seq: item.seq, sentAt: item.sentAt, ...(item.reply ? { replyFor: lastCtx!.sessionManager.getSessionId() } : {}) } }, { triggerTurn: true });
 			} catch (error) {
 				tell(`Straw Link: a message from ${item.fromLabel} could not be put into this session: ${(error as Error).message}`, "error");
 				return void schedule();

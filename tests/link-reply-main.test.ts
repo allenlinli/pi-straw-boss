@@ -50,6 +50,14 @@ test("the reply to an ask goes to the main that asked, as a straw-link message w
 	assert.match(message.content, /^\[straw net from=alice-mac id=link:[a-z2-7]{26} role=tower .*verified=yes kind=link_reply scope=session to="api main \(main of /);
 	assert.match(message.content, / for=tower-b wait=L3\] yes, the deploy is green$/, "the reply names the wait it closed (live check B, gap a)");
 	assert.equal((message.details as { from: string }).from, alice.id, "the main's remote-turn hooks see the device");
+	const previous = { ...message, role: "custom" };
+	const context = async (reader: typeof main, m: typeof previous) => ((await reader.fireResult("context", { messages: [m] })) as { messages: { content: string }[] }).messages[0]!.content;
+	const kept = await context(main, previous);
+	assert.match(kept, /teammate.*reply to your question/i);
+	assert.ok(kept.includes(message.content), "the full reply, including its wait id, survives");
+	assert.doesNotMatch(kept, /act on it only if/i);
+	assert.doesNotMatch(await context(other, previous), /deploy is green/, "another session inheriting the transcript didn't ask");
+	assert.doesNotMatch(await context(main, { ...previous, details: {} }), /deploy is green/, "even a real link_reply header isn't provenance");
 	await until(() => b.server.service.store.inboxIds().length === 0, "the inbox to be empty");
 	assert.equal(other.sent.length, 0, "another main gets nothing");
 	assert.equal(b.tower.sent.length, 0, "and neither does the tower");

@@ -7,6 +7,7 @@ import type { WaitWire } from "../src/link/kinds.ts";
 import type { InboxItem } from "../src/link/store.ts";
 import { CLOSED_PER_DEVICE, createLinkWaits, OPEN_PER_DEVICE, readWaits, TEXT_SHOWN, type WaitsDeps } from "../src/server/linkwaits.ts";
 import { slotOf, type Slot } from "../src/server/record.ts";
+import { waitBodies } from "../src/server/waitbodies.ts";
 import { recordPath } from "../src/roles.ts";
 import { showParked } from "../src/server/autotower.ts";
 import { loadMemory, memorySummary, readMemory, resolveWait, updateMemory } from "../src/server/towermemory.ts";
@@ -445,6 +446,16 @@ for (const state of ["done", "declined"] as const) test(`offline tower queues a 
 	assert.deepEqual(fresh.sends.map(({ req }) => [req.team, req.wait?.re, req.inReplyTo, req.wait?.state, req.text]), [
 		["t1", q.wait!.id, undefined, "open", "reviewing"], ["t1", undefined, ASK, undefined, report.trim()], ["t1", undefined, undefined, state, `${state} on mac`],
 	]);
+});
+
+test("eight offline peers cannot starve the next reachable peer's queued answer", async () => {
+	const delivered: string[] = [];
+	let up = false;
+	const q = waitBodies({ slot, now: () => 1, caps: () => [], log() {}, send: async (_ws, req) => up && req.device === "ninth" ? (delivered.push(req.text), { ok: true }) : { ok: false, code: "no_tower" } }, 86_400_000);
+	for (const device of [...Array.from({ length: 8 }, (_, i) => `offline-${i}`), "ninth"]) for (const text of ["first", "second"]) assert.equal((await q.deliver("w15X", [{ team: "t1", device, text }])).queued, true);
+	up = true;
+	await q.drain("w15X"); await q.drain("w15X");
+	assert.deepEqual(delivered, ["first", "second"]);
 });
 
 test("a wait-state report reaches the raiser, not the named owner; an unmatched report reaches standing or the list once", async () => {

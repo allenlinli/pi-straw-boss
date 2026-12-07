@@ -5,10 +5,11 @@ import { waitQueue } from "./waitqueue.ts";
 type Part = Parameters<WaitsDeps["send"]>[1] & { team: string };
 interface Body { at: number; parts: Part[] }
 const MAX = 128;
+const destination = (p: Part) => `${p.team}/${p.device}`;
 
 /** The wait queue's body lane. Unlike progress receipts, answers and notes must never be coalesced,
  * truncated or evicted by another wait. Old servers can still drain their unchanged receipt file. */
-export function waitBodies(d: WaitsDeps, keepMs: number) {
+export function waitBodies(d: Pick<WaitsDeps, "slot" | "now" | "send" | "caps" | "log">, keepMs: number) {
 	const q = waitQueue<Body>(d.slot, "waitanswers.json");
 	const send = async (ws: string, part: Part) => {
 		const needed = part.inReplyTo ? "tower-reply" : part.wait?.re ? "tower.note" : part.wait?.kind === "approval" ? "tower.approval" : part.wait ? "tower.wait" : undefined;
@@ -20,7 +21,7 @@ export function waitBodies(d: WaitsDeps, keepMs: number) {
 			if (parts.some(p => Buffer.byteLength(p.text) > LIMITS.towerText)) return { ok: false, error: "answer exceeds the Straw Link message limit" };
 			const rows = q.read(ws), first = parts[0]!;
 			if (rows.length >= MAX) return { ok: false, error: "wait answer queue is full; retry after a delivery" };
-			if (!rows.some(r => r.parts[0]?.device === first.device && r.parts[0].team === first.team)) {
+			if (!rows.some(r => destination(r.parts[0]!) === destination(first))) {
 				while (parts.length) {
 					const r = await send(ws, parts[0]!);
 					if (!r.ok) {
@@ -36,17 +37,24 @@ export function waitBodies(d: WaitsDeps, keepMs: number) {
 			return { ok: true, queued: true };
 		},
 		async drain(ws: string) {
-			const rows = q.read(ws), blocked = new Set<string>();
+			let rows = q.read(ws);
+			const blocked = new Set<string>();
 			let budget = 8;
 			for (const row of [...rows]) {
-				const part = row.parts[0]!, key = `${part.team}/${part.device}`;
+				const part = row.parts[0]!, key = destination(part);
 				if (d.now() - row.at >= keepMs) d.log("link-wait-answer-expired", { ws, device: part.device });
 				else {
 					if (blocked.has(key)) continue;
 					while (row.parts.length) {
 						if (!budget--) return;
 						const result = await send(ws, row.parts[0]!);
-						if (!result.ok) { blocked.add(key); break; }
+						if (!result.ok) {
+							blocked.add(key);
+							// Move this peer's whole queue behind the others, preserving its order for the next sweep.
+							rows = [...rows.filter(r => destination(r.parts[0]!) !== key), ...rows.filter(r => destination(r.parts[0]!) === key)];
+							q.write(ws, rows);
+							break;
+						}
 						row.parts.shift();
 						if (row.parts.length) q.write(ws, rows);
 					}

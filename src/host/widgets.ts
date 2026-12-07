@@ -1,7 +1,7 @@
 // Copied from pi-herdr-agents f1590cb, with the run-row changes of 2045e55 (branch feat/run-rows-probe; MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md. sb: one row per worker, name · model · state · time.
 import type { RunRows } from "./run-rows.ts";
 import type { Nudger } from "./nudge.ts";
-import { heavyWaits, waitDetail } from "../heavy/waits.ts";
+import { cachedHeavyWaits, waitDetail } from "../heavy/waits.ts";
 import { childAdvisory, childProjection, observeQueue, queueState } from "./queued-child.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
@@ -167,6 +167,7 @@ export function createWidgetController(
 	stateDir?: string,
 ) {
 	const runningSubagents = runtime.runningSubagents;
+	const queueSnapshot = stateDir ? cachedHeavyWaits(stateDir) : undefined;
 
 	/** Interval timer for widget re-renders. */
 	let widgetInterval: ReturnType<typeof setInterval> | null = null;
@@ -352,7 +353,7 @@ export function createWidgetController(
 
 			const transitionLines: string[] = [], warmLines: string[] = [];
 			const warmed: RunningSubagent[] = [];
-			const waits = stateDir ? heavyWaits(stateDir, now) : new Map(); // shared by all children, never read in render
+			const waits = queueSnapshot?.(now) ?? new Map(); // shared by all children, never read in render
 			let shouldRefreshWidget = false;
 
 			for (const running of runningSubagents.values()) {

@@ -131,6 +131,8 @@ interface RunState {
 	/** The open request: its id, when it was written, and the idle stretch it was written for. */
 	pending?: { id: string; at: number; since: number | undefined };
 	retryAt?: number;
+	/** The pre-queue idle stretch's auto-exit notice, held until the first normal look. */
+	afterWait?: string;
 	done?: true;
 }
 
@@ -211,10 +213,11 @@ export function createNudger(deps: NudgerDeps): Nudger {
 			return `${name} has been idle ${idle} and has not delivered its result. Straw Boss did not remind it: it closes when a turn ends, so a reminder would close it and deliver its unfinished work as done. ${next}`;
 		return `${name} has not delivered its result, and its pi sent no acknowledgement of Straw Boss's reminder request within a minute, so Straw Boss will not remind it. ${next}`;
 	};
-	const tell = (run: NudgeRun, s: RunState, now: number, kind: NoticeKind) => {
+	const enqueue = (s: RunState, text: string) => {
 		s.done = true;
-		queue.push({ id: randomUUID(), text: notice(run, s, now, kind), tries: 0 });
+		queue.push({ id: randomUUID(), text, tries: 0 });
 	};
+	const tell = (run: NudgeRun, s: RunState, now: number, kind: NoticeKind) => enqueue(s, notice(run, s, now, kind));
 	/** Removes the files of the open request, never another's, and forgets it. One the child took and has not acked yet is watched for its late ack (F007). */
 	const close = (dir: string, s: RunState): boolean => {
 		const p = s.pending;
@@ -234,7 +237,7 @@ export function createNudger(deps: NudgerDeps): Nudger {
 		if (!(ack?.v === 2 && ack.id === p.id && ack.runId === run.id && OUTCOMES.includes(ack.outcome))) return false;
 		close(dir, s);
 		if (ack.outcome === "auto-exit") {
-			if (quiet) s.done = true; else tell(run, s, now, "auto-exit");
+			if (quiet) s.afterWait = notice(run, s, now, "auto-exit"); else tell(run, s, now, "auto-exit");
 		}
 		else if (ack.outcome === "sent" || ack.outcome === "lost") {
 			if (ack.outcome === "sent") s.sent++;
@@ -254,6 +257,7 @@ export function createNudger(deps: NudgerDeps): Nudger {
 			// A cancel revokes the open request, so a child that outlives it takes nothing.
 			if (run.cancelState) return void close(dir, s);
 			if (s.done) return;
+			if (s.afterWait) { enqueue(s, s.afterWait); delete s.afterWait; return; }
 			if (s.pending) {
 				const p = s.pending;
 				if (settle(dir, run, s, now)) {

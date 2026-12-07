@@ -16,5 +16,13 @@ export function heavyWaits(stateDir: string, now: number): Map<string, HeavyWait
 	}
 	return rows;
 }
+/** The host ticks every second. Reuse one snapshot, even an empty one, for five seconds; the server's minute watch reads directly. */
+export function cachedHeavyWaits(stateDir: string) {
+	let at: number, rows: ReadonlyMap<string, HeavyWait>;
+	return (now: number) => {
+		if (!rows || now < at || now - at >= 5_000) { rows = heavyWaits(stateDir, now); at = now; }
+		return rows;
+	};
+}
 export const waitDetail = (w: HeavyWait, now: number) => `${ordinal(w.place)}, ${Math.max(0, Math.floor((now - w.queuedAt) / 60_000))} min`;
 export const waitNotice = (name: string, w: HeavyWait, now: number) => `${name} still queued for a heavy slot, ${waitDetail(w, now)}; no action needed`;

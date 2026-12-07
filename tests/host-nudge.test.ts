@@ -187,6 +187,14 @@ test("F006: a request no child acknowledges within a minute: removed, and the pa
 	assert.equal(w.request(), undefined);
 });
 
+test("an auto-exit ack arriving at queue entry waits for the first normal look without losing its notice", () => {
+	const w = world(); w.nudger.look(w.run, waiting(0), 10 * MIN); w.ack("auto-exit", 10 * MIN);
+	w.nudger.pause(w.run.id, 10 * MIN); assert.deepEqual(w.told(), []); assert.equal(w.request(), undefined);
+	w.nudger.look(w.run, waiting(66 * MIN), 66 * MIN);
+	assert.match(w.told()[0] ?? "", /has been idle 10m.*it closes when a turn ends/);
+	w.nudger.look(w.run, waiting(66 * MIN), 90 * MIN); assert.deepEqual(w.told(), []); assert.equal(w.request(), undefined);
+});
+
 test("F001: an auto-exit child answers that it closes by itself: the parent is told once, in plain words, and it is never asked again", () => {
 	for (const [locale, words] of [
 		["en", "build-api has been idle 10m and has not delivered its result. Straw Boss did not remind it: it closes when a turn ends, so a reminder would close it and deliver its unfinished work as done. Read its pane;"],
@@ -845,7 +853,8 @@ test("a heavy waiter wakes its parent only at 50-minute intervals; holding start
 	ahead.try(); ticket.try(); l.controller.startStatusRefresh(l.pi as never);
 	tick(15, true); Object.assign(child.lifecycle, { pane: { kind: "unknown" } }); tick(49, true);
 	assert.deepEqual([l.messages.length, s.looked.length], [0, 0], "no stalled transition or nudge while actually queued");
-	tick(50, true); tick(99, true); tick(100, true);
+	tick(50, true); tick(54, false); tick(55, true); // stalled heartbeat, then the very same ticket reappears
+	tick(99, true); tick(100, true);
 	assert.deepEqual(l.messages.map((_, i) => l.content(i).split("• ")[1]), ["w-r1 still queued for a heavy slot, 2nd, 50 min; no action needed", "w-r1 still queued for a heavy slot, 2nd, 100 min; no action needed"]);
 	ahead.leave(); held.release(); const mine = ticket.try().held!; t.after(() => mine.release());
 	Object.assign(child.lifecycle, { pane: { kind: "unknown" } });
@@ -856,6 +865,21 @@ test("a heavy waiter wakes its parent only at 50-minute intervals; holding start
 	Object.assign(child.lifecycle, { turn: { kind: "waiting", startedAt: 0 } }); tick(118, false);
 	assert.deepEqual(projections.at(-1), waiting(start + 101 * MIN), "the done nudge counts from release, not from before queuing");
 	assert.ok(s.looked.length > 0, "holding is not waiting");
+});
+
+test("one heavy queue snapshot serves five one-second status ticks, including an empty snapshot", (t) => {
+	const stateDir = dir(), s = spied(), l = loop(t, 10, s.nudger, { runs: ["r1"], stateDir });
+	const table = openTable({ dir: heavyDirOf(lockDirOf(stateDir)), slots: () => ({ total: 1, inForce: 1, level: "green" }) });
+	const req = { session: "r1", name: "worker", label: "test", class: "test", tier: "normal", head: "npm test" } as const;
+	const holder = table.ticket({ ...req, session: "other" }).try().held!, ticket = table.ticket(req);
+	t.after(() => { holder.release(); ticket.leave(); rmSync(stateDir, { recursive: true, force: true }); });
+	l.controller.startStatusRefresh(l.pi as never); t.mock.timers.tick(1000); // first read: empty
+	ticket.try(); for (let i = 0; i < 4; i++) t.mock.timers.tick(1000);
+	assert.equal(s.looked.length, 5, "no new queue read before the fifth second");
+	t.mock.timers.tick(1000); assert.equal(s.looked.length, 5, "cache expires: r1 now waits");
+	ticket.leave(); for (let i = 0; i < 4; i++) t.mock.timers.tick(1000);
+	assert.equal(s.looked.length, 5, "the non-empty snapshot is cached too");
+	t.mock.timers.tick(1000); assert.equal(s.looked.length, 6);
 });
 
 // ── the cost of an idle poll ──

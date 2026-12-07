@@ -1,4 +1,4 @@
-import { waitBodies } from "./waitbodies.ts";
+import { waitBodies, type AnswerFailure } from "./waitbodies.ts";
 import { waitQueue } from "./waitqueue.ts";
 import { CLOSING_WAIT_STATES, waitOwner, type WaitWire, type WaitWireState } from "../link/kinds.ts";
 import type { LinkWait, WaitsDeps } from "./linkwaits.ts";
@@ -8,7 +8,7 @@ const MAX_ACKS = 128, BATCH = 8;
 
 /** Only code-written receipts, not answer bodies. The router serializes writers. Keep the latest state per thread;
  * a crash after a send can replay it, which the raiser's state comparison makes a no-op. */
-export function waitAcks(d: WaitsDeps, keepMs: number) {
+export function waitAcks(d: WaitsDeps, keepMs: number, notify: AnswerFailure) {
 	const { read, write } = waitQueue<Receipt>(d.slot, "waitacks.json");
 	const attempt = async (ws: string, row: Receipt) => {
 		const { team, device, text, wait } = row;
@@ -34,7 +34,7 @@ export function waitAcks(d: WaitsDeps, keepMs: number) {
 		d.log("link-wait-ack-queued", { ws, wait: wait.id, state: wait.state, error: String(result.error ?? "").slice(0, 160) });
 		return true;
 	};
-	const bodies = waitBodies(d, keepMs);
+	const bodies = waitBodies(d, keepMs, notify);
 	return {
 		send, deliver: bodies.deliver,
 		async ack(ws: string, w: LinkWait, state: WaitWireState, text: string, owner = "") {

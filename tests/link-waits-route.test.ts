@@ -26,7 +26,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const BOX = "n2knna6dkfud5sura2vst4gsee", MAC = "ibzkd5ijmtravej475kmrykvye", ASK = "c".repeat(32), CLAIM_MS = 30 * 60_000; // the claim window of 0.81.2; since D10 no told wait becomes a card by age
 const SECRET_TEXT = "please merge !13 now — here is everything about it";
-interface World { t: number; refused?: boolean; logs: string[]; hold?: Promise<void>; posts: { ws: string; to: string[]; text: string; kind: string; wait?: string }[]; sends: { ws: string; req: Parameters<WaitsDeps["send"]>[1] }[]; mains: { id: string; name: string; standing?: boolean }[]; router: ReturnType<typeof createLinkWaits>; caps: string[] }
+interface World { t: number; refused?: boolean; rejected?: string; logs: string[]; hold?: Promise<void>; posts: { ws: string; to: string[]; text: string; kind: string; wait?: string }[]; sends: { ws: string; req: Parameters<WaitsDeps["send"]>[1] }[]; mains: { id: string; name: string; standing?: boolean }[]; router: ReturnType<typeof createLinkWaits>; caps: string[] }
 function world(o: { mains?: { id: string; name: string; standing?: boolean }[]; locale?: "en" | "zh-TW"; self?: string; caps?: string[]; auto?: () => boolean } = {}): World {
 	const w = { t: Date.parse("2026-11-21T10:00:00Z"), logs: [], posts: [], sends: [], mains: o.mains ?? [], caps: o.caps ?? ["tower.wait", "tower-reply", "tower.awaitsReply"] } as unknown as World;
 	w.router = createLinkWaits({
@@ -34,7 +34,7 @@ function world(o: { mains?: { id: string; name: string; standing?: boolean }[]; 
 		net: async () => ({ sessions: w.mains.map((m, i) => ({ id: m.id, name: m.name, herdrLocation: { paneId: `p${i}` } })) as never, ps: w.mains.map((m, i) => ({ pane_id: `p${i}`, workspace_id: "w15X", tokens: { sb_role: "main", ...(m.standing ? { sb_duty: "standing" } : {}) } })) as never }),
 		// A test that sets `hold` holds every wake and send made while it is set until it resolves; each is recorded when it is made.
 		post: async (ws, to, text, kind, extra) => (w.posts.push({ ws, to, text, kind, ...(extra.wait ? { wait: extra.wait } : {}) }), await w.hold, true),
-		send: async (ws, req) => (w.sends.push({ ws, req }), await w.hold, w.refused ? { ok: false, code: "no_tower", error: "Only the tower of a workspace bound to a team can send over Straw Link" } : { ok: true }),
+		send: async (ws, req) => (w.sends.push({ ws, req }), await w.hold, w.rejected === req.text ? { ok: false, code: "forbidden", error: "untrusted remote reason" } : w.refused ? { ok: false, code: "no_tower", error: "Only the tower of a workspace bound to a team can send over Straw Link" } : { ok: true }),
 		caps: () => w.caps, deviceId: () => o.self ?? MAC, selfLabel: () => "mac", workspaces: () => ["w15X"],
 	});
 	return w;
@@ -457,11 +457,35 @@ for (const state of ["done", "declined"] as const) test(`offline tower queues a 
 	]);
 });
 
+for (const mode of ["permanent", "successor", "expiry"] as const) test(`queued answer failure (${mode}) notifies its writer or the boss, without blocking later answers`, async () => {
+	const w = world({ mains: [{ id: "writer", name: "writer" }, { id: "s", name: "owner", standing: true }] });
+	for (let i = 0; i < 2; i++) await w.router.take(item({ owner: "owner" }, { awaitsReply: undefined }), "w15X");
+	w.refused = true;
+	assert.match(await w.router.act("writer", "L1", "done", SECRET_TEXT), /queued/);
+	w.t += 86_400_000;
+	assert.match(await w.router.act("writer", "L2", "done", "next answer"), /queued/);
+	const fresh = world({ mains: mode === "successor" ? [{ id: "next", name: "new writer" }] : mode === "expiry" ? [] : w.mains });
+	if (mode === "successor") {
+		const file = join(root, "session_writer.jsonl");
+		mkdirSync(join(slot.stateDir, "roles"), { recursive: true });
+		writeFileSync(recordPath(slot.stateDir, file), JSON.stringify({ role: "main", pane: "p0", tab: "tab", workspace: "w15X", file, at: 1, handedOver: { at: 2, to: "next" } }));
+	}
+	fresh.t += (mode === "expiry" ? 7 : 1) * 86_400_000;
+	fresh.rejected = SECRET_TEXT;
+	await fresh.router.tick(); await fresh.router.tick();
+	assert.equal(fresh.sends.filter(s => s.req.text === SECRET_TEXT).length, mode === "expiry" ? 0 : 1);
+	assert.equal(fresh.sends.filter(s => s.req.text === "next answer").length, 1);
+	const notices = mode === "expiry" ? loadMemory(slot, "w15X").memory.entries.filter(e => e.for === "boss").map(e => e.text) : fresh.posts.filter(p => p.to.includes(mode === "successor" ? "next" : "writer")).map(p => p.text);
+	assert.equal(notices.length, 1);
+	assert.match(notices[0]!, /did not reach waydosoft \(wait L1\)/);
+	assert.doesNotMatch(notices[0]!, /untrusted remote reason|please merge/);
+});
+
 test("eight offline peers cannot starve the next reachable peer's queued answer", async () => {
 	const delivered: string[] = [];
 	let up = false;
-	const q = waitBodies({ slot, now: () => 1, caps: () => [], log() {}, send: async (_ws, req) => up && req.device === "ninth" ? (delivered.push(req.text), { ok: true }) : { ok: false, code: "no_tower" } }, 86_400_000);
-	for (const device of [...Array.from({ length: 8 }, (_, i) => `offline-${i}`), "ninth"]) for (const text of ["first", "second"]) assert.equal((await q.deliver("w15X", [{ team: "t1", device, text }])).queued, true);
+	const q = waitBodies({ slot, now: () => 1, caps: () => [], log() {}, send: async (_ws, req) => up && req.device === "ninth" ? (delivered.push(req.text), { ok: true }) : { ok: false, code: "no_tower" } }, 86_400_000, async () => assert.fail("no permanent failures"));
+	for (const device of [...Array.from({ length: 8 }, (_, i) => `offline-${i}`), "ninth"]) for (const text of ["first", "second"]) assert.equal((await q.deliver("w15X", [{ team: "t1", device, text }], { n: 1, label: device })).queued, true);
 	up = true;
 	await q.drain("w15X"); await q.drain("w15X");
 	assert.deepEqual(delivered, ["first", "second"]);

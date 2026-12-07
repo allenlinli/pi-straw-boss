@@ -12,7 +12,7 @@ import { type Approval, approvalText, DELEGATE_LEVEL, DELEGATE_TAKE_MS, DELEGATE
 import { foldName } from "../namefold.ts";
 import { nameOf } from "../reach.ts";
 import type { Slot } from "./record.ts";
-import { addCardWait, cut, iso, MEM, readMemory, resolveWait, updateMemory } from "./towermemory.ts";
+import { addCardWait, addWait, cut, iso, MEM, readMemory, resolveWait, updateMemory } from "./towermemory.ts";
 import { ensureDir, towerDir, writeDurable } from "./towerstore.ts";
 import { handleOf } from "./unitstop.ts";
 import { noteLedger } from "./ledger.ts";
@@ -273,7 +273,16 @@ export function createLinkWaits(d: WaitsDeps) {
 		return prefix.length === 1 ? prefix[0] : undefined;
 	};
 
-	const receipts = waitAcks(d, WAIT_KEEP_MS), { ack } = receipts;
+	const receipts = waitAcks(d, WAIT_KEEP_MS, async (ws, origin, part) => {
+		const label = restrictLabel(origin?.label ?? part.device), id = origin ? `L${origin.n}` : undefined;
+		const text = `Your queued ${part.wait?.re ? "note" : "answer"} did not reach ${label}${id ? ` (wait ${id})` : ""}. Check with the teammate before sending again.`;
+		if (origin?.writer) {
+			const live = await mainsOf(ws).catch(() => []), next = successor(origin.writer);
+			const to = [next, origin.writer].find(s => s && live.some(m => m.id === s));
+			if (to && await d.post(ws, [to], text, "link_wait_state", { wait: id }).catch(() => false)) return;
+		}
+		updateMemory(d.slot, ws, d.now(), m => addWait(m, d.now(), "link", { for: "boss", text }));
+	}), { ack } = receipts;
 
 	/** A wait's card as the boss reads it: what it waits on, then as much of its message as the card has room for, then who was told (D11), and what each press does. */
 	const cardBody = (w: LinkWait): Omit<Card, "from"> => {
@@ -447,10 +456,10 @@ export function createLinkWaits(d: WaitsDeps) {
 	 * The answer to the sender: a reply to its ask when its build takes replies, else a `tower` with the wait's state, else plain text (an older build). A reply to the ask of a wait it sent with the sixth field is followed by the
 	 * wait's state (BMWR-F008): the sender's ask lives 24 hours and its wait 7 days, so the state closes the wait there when the ask has gone, and says declined when it was.
 	 */
-	const answer = async (ws: string, w: LinkWait, state: "done" | "declined", text: string) => {
+	const answer = async (ws: string, w: LinkWait, state: "done" | "declined", text: string, writer?: string) => {
 		const caps = d.caps(w.team, w.device), reply = !!w.ask && (!caps.length || caps.includes("tower-reply"));
 		const peer = { team: w.team, device: w.device }, wait = w.wait ? { id: w.wait, state, owner: "", what: w.what, handle: "" } : undefined;
-		return receipts.deliver(ws, reply ? [{ ...peer, text, inReplyTo: w.ask }, ...(wait ? [{ ...peer, wait, text: `${state} on ${d.selfLabel()}` }] : [])] : [{ ...peer, text, ...(wait ? { wait } : {}) }]);
+		return receipts.deliver(ws, reply ? [{ ...peer, text, inReplyTo: w.ask }, ...(wait ? [{ ...peer, wait, text: `${state} on ${d.selfLabel()}` }] : [])] : [{ ...peer, text, ...(wait ? { wait } : {}) }], { n: w.n, label: w.label, writer });
 	};
 	/** Closes an in wait: its card resolves, and a told main hears of an end it did not make. */
 	const close = (ws: string, w: LinkWait, state: WaitState, outcome: string) => {
@@ -525,7 +534,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		const caps = d.caps(w.team, w.device);
 		if (caps.length && !caps.includes("tower.note")) throw new Error(`${label}'s build takes no note in a wait's thread (tower.note): put it in your done answer, or send it with call_tower standing, which reaches its standing main`);
 		const wire: WaitWire = { id: randomBytes(16).toString("hex"), state: "open", owner: "", what: waitWhat(text.split("\n")[0] ?? "") || w.what, handle: handle(from), kind: "notice", re: w.wait };
-		const sent = await receipts.deliver(ws, [{ team: w.team, device: w.device, text, wait: wire }]);
+		const sent = await receipts.deliver(ws, [{ team: w.team, device: w.device, text, wait: wire }], { n: w.n, label, writer: from });
 		if (!sent.ok) throw new Error(`The note on L${w.n} was not sent to ${label} (${sent.error ?? "no reason"})`);
 		d.log("link-wait-note", { ws, n: w.n });
 		if (sent.queued) return `Your note on L${w.n} is queued for ${label}; the server retries it. L${w.n} stays ${w.state}.`;
@@ -767,7 +776,7 @@ export function createLinkWaits(d: WaitsDeps) {
 			if (w.kind === "approval" || state === "escalated") {
 				// D14: the delegate's answer goes back as the wait's state with its words, which the raising device marks as the delegate's.
 				const said = message?.trim() || `${who.name} on ${d.selfLabel()} ${state === "done" ? "approved it" : state === "declined" ? "would not approve it" : "leaves it to the boss"}.`;
-				const sent = await receipts.deliver(ws, [{ team: w.team, device: w.device, text: said, wait: { id: w.wait!, state, owner: waitOwner(who.name), what: w.what, handle: "", kind: "approval" } }]);
+				const sent = await receipts.deliver(ws, [{ team: w.team, device: w.device, text: said, wait: { id: w.wait!, state, owner: waitOwner(who.name), what: w.what, handle: "", kind: "approval" } }], { n: w.n, label: w.label, writer: from });
 				if (!sent.ok) throw new Error(`L${w.n} stays open: the answer to ${restrictLabel(w.label)} was not sent (${sent.error ?? "no reason"})`);
 				close(ws, w, state, `${state} by ${who.name}`);
 				if (sent.queued) return `L${w.n} is ${state}; your decision is queued for ${restrictLabel(w.label)}.`;
@@ -776,7 +785,7 @@ export function createLinkWaits(d: WaitsDeps) {
 			const text = message?.trim() || `${who.name} on ${d.selfLabel()} ${state === "done" ? "marked it done" : "declined it"}.`;
 			let queued = false;
 			if (w.kind !== "reply" && w.kind !== "notice" && (w.kind !== "incident" || message?.trim())) {
-				const sent = await answer(ws, w, state, text);
+				const sent = await answer(ws, w, state, text, from);
 				queued = sent.queued === true;
 				if (!sent.ok) throw new Error(`L${w.n} stays open: the answer to ${restrictLabel(w.label)} was not sent (${sent.error ?? "no reason"})`);
 			}

@@ -132,7 +132,7 @@ test("a submodule's own linked worktree outside the project reads the project's 
 		write(subWt, apps("own", { project: "api" }));
 		readsMold(subWt, mold);
 		// The in-tree submodule: no file at its own root; the project's is the nearest above it.
-		assert.equal(readApps(sub).file, fileOf(sub));
+		assert.equal(((r) => !r.ok && r.missing && r.file)(readApps(sub)), `${fileOf(sub)} or ${join(sub, ".claude", "straw-boss", "apps.json")}`, "its own main checkout's, where there is none");
 		assert.equal(projectAppsDir(sub), undefined);
 		assert.equal(enclosingAppsDir(sub), mold);
 		assert.equal(hasIntegrationApp(sub), true);

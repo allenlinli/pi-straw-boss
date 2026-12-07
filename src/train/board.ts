@@ -267,7 +267,7 @@ export const carsDir = (stateDir: string, project: string) => (safe(project), jo
 
 let counter = 0;
 /** Writes `file` whole, or not at all: a private temp file in the same folder, renamed over it. The folders it makes are 700 and the file 600. */
-function writePrivate(file: string, content: string, folders: string[]) {
+export function writePrivate(file: string, content: string, folders: string[]) {
 	for (const dir of folders) {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		chmodSync(dir, 0o700);

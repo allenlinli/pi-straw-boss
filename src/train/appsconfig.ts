@@ -105,13 +105,15 @@ export type AppIntegration = { ok: true; accept: string[]; sizing?: Sizing } | {
 /** `integration.accept` of the app `app` in `<dir>/.straw-boss/apps.json`, after its `stages` and `accept` passed. Fails closed: a file, an app, or an `integration` that is not there is a refusal. */
 export function readAppIntegration(dir: string, app: string): AppIntegration {
 	const read = readApps(dir);
-	if (!read.ok) return { ok: false, refusal: `sb: ${read.refusal}` };
-	const entry = read.apps.find((a) => a.name === app);
-	if (!entry) return { ok: false, refusal: `sb: ${read.file} has no app named ${app}, so integration.accept of the app is unknown` };
-	if (!isObject(entry.integration)) return { ok: false, refusal: `sb: ${read.file}: app ${app} has no integration, so it takes no train` };
-	const refusals = integrationRefusals(read.file, app, entry.integration), accept = parseAppAccept(entry.integration.accept);
-	const limits = sizing(read.defaults ?? {}, entry.integration);
-	if (typeof limits === 'string') return {ok:false,refusal:`sb: ${read.file}: app ${app}: ${limits}`};
+	return read.ok ? appIntegrationOf(read.file, read.defaults, read.apps.find((a) => a.name === app), app) : { ok: false, refusal: `sb: ${read.refusal}` };
+}
+/** The integration of the app `app` given as its entry of the apps.json `file` names, with the file's top-level `integration` as `defaults`; the checks of `readAppIntegration`, on content already read. */
+export function appIntegrationOf(file: string, defaults: Record<string, unknown> | undefined, entry: Record<string, unknown> | undefined, app: string): AppIntegration {
+	if (!entry) return { ok: false, refusal: `sb: ${file} has no app named ${app}, so integration.accept of the app is unknown` };
+	if (!isObject(entry.integration)) return { ok: false, refusal: `sb: ${file}: app ${app} has no integration, so it takes no train` };
+	const refusals = integrationRefusals(file, app, entry.integration), accept = parseAppAccept(entry.integration.accept);
+	const limits = sizing(defaults ?? {}, entry.integration);
+	if (typeof limits === 'string') return {ok:false,refusal:`sb: ${file}: app ${app}: ${limits}`};
 	return refusals.length || !accept.ok ? { ok: false, refusal: `sb: ${refusals.join("; ")}` } : { ok: true, accept: accept.accept, sizing: limits };
 }
 

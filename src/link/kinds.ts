@@ -91,6 +91,8 @@ export interface TowerMessage { fromWorkspace: string; toWorkspace: string; repl
  */
 export const WAIT_STATES = ["open", "told", "taken", "done", "declined", "cancelled", "expired", "escalated", "carded", "held"] as const;
 export type WaitWireState = (typeof WAIT_STATES)[number];
+/** Terminal on both the board and the receipt queue. */
+export const CLOSING_WAIT_STATES: ReadonlySet<string> = new Set<WaitWireState>(["done", "declined", "cancelled", "expired", "escalated"]);
 /**
  * A link wait as it travels: its id (16 random bytes in hex), its state, the owner the sender named (40 characters), what it waits on (one line, 200 bytes), and the sender main's handle (16 hex, or empty). `kind`, the optional sixth
  * part (D13, 0.81.3), is for the receiver's standing main: `question` (it carries an ask) or `notice` (it expects nothing back); written only to a device whose `caps` list `tower.standing`. `approval` (D14, 0.81.7): a card for the

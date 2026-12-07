@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { waitOwner, type WaitWire, type WaitWireState } from "../link/kinds.ts";
+import { CLOSING_WAIT_STATES, waitOwner, type WaitWire, type WaitWireState } from "../link/kinds.ts";
 import type { LinkWait, WaitsDeps } from "./linkwaits.ts";
 import { ensureDir, towerDir, writeDurable } from "./towerstore.ts";
 
@@ -24,14 +24,21 @@ export function waitAcks(d: WaitsDeps, keepMs: number) {
 	const send = async (ws: string, team: string, device: string, wait: WaitWire, text: string) => {
 		const before = read(ws), rows = before.filter(r => r.team !== team || r.device !== device || r.wait.id !== wait.id);
 		const row = { team, device, wait, text, at: d.now() }, result = await attempt(ws, row);
-		if (result.ok) { if (rows.length !== before.length) write(ws, rows); return; }
-		if (rows.length >= MAX_ACKS) {
-			const old = rows.shift()!;
-			d.log("link-wait-ack-evicted", { ws, wait: old.wait.id, state: old.wait.state, reason: "queue full" });
-		}
+		if (result.ok) { if (rows.length !== before.length) write(ws, rows); return true; }
 		// Receipt text is explanatory; a told receipt can list many standing mains. The structured fields carry the state.
-		write(ws, [...rows, { ...row, text: row.text.slice(0, 2048) }]);
+		const added = { ...row, text: row.text.slice(0, 2048) };
+		rows.push(added);
+		if (rows.length > MAX_ACKS) {
+			// Losing progress delays a board update; losing a closing receipt can leave the raiser waiting for days.
+			const progress = rows.filter(r => !CLOSING_WAIT_STATES.has(r.wait.state));
+			const old = (progress.length ? progress : rows).reduce((a, b) => a.at <= b.at ? a : b);
+			d.log("link-wait-ack-evicted", { ws, wait: old.wait.id, state: old.wait.state, reason: "queue full" });
+			if (old === added) return false; // the queue on disk already holds the 128 survivors
+			rows.splice(rows.indexOf(old), 1);
+		}
+		write(ws, rows);
 		d.log("link-wait-ack-queued", { ws, wait: wait.id, state: wait.state, error: String(result.error ?? "").slice(0, 160) });
+		return true;
 	};
 	return {
 		send,

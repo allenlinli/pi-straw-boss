@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Pane, Session } from "../herdr.ts";
-import { type MainStatus, type WaitWire, type WaitWireState, waitOwner, waitWhat } from "../link/kinds.ts";
+import { CLOSING_WAIT_STATES as CLOSED, type MainStatus, type WaitWire, type WaitWireState, waitOwner, waitWhat } from "../link/kinds.ts";
 import type { InboxItem } from "../link/store.ts";
 import { restrictLabel, restrictOwner } from "../link/text.ts";
 import type { Locale } from "../locale.ts";
@@ -34,20 +34,24 @@ import { cardedOf, NUDGE_MS, nudgeText } from "./waitreach.ts";
 
 export const WAIT_KEEP_MS = 7 * 86_400_000, CLOSED_KEEP_MS = 24 * 3600_000, CARDS_PER_DEVICE = 3, TEXT_SHOWN = 2048, GONE_SWEEPS = 2;
 /** The bounds a device holds in a workspace's ledger: open waits on this computer (one more stays in the inbox until one closes) and closed entries kept (the oldest go first). The text is kept as `board_read` shows it. */
-export const OPEN_PER_DEVICE = 25, CLOSED_PER_DEVICE = 25;
+export const OPEN_PER_DEVICE = 25, OPEN_TOTAL_PER_DEVICE = 100, CLOSED_PER_DEVICE = 25;
+type WaitLimit = typeof OPEN_PER_DEVICE | typeof OPEN_TOTAL_PER_DEVICE;
 /** `carded`, out only: the other end put it on its boss's list and told no main (waitreach.ts `cardedOf`). */
 export type WaitState = "open" | "held" | "sent-plain" | "told" | "carded" | "taken" | "done" | "declined" | "cancelled" | "expired" | "escalated";
 /** `notice` (D12): information for the standing mains, with nothing to answer; it never becomes a card and lapses after a day. `question` (D13): a teammate's question for the standing mains, answered as a wait is. */
 export type WaitKind = "wait" | "incident" | "reply" | "notice" | "question" | "approval";
-const CLOSED = new Set<WaitState>(["done", "declined", "cancelled", "expired", "escalated"]);
 /** The in waits whose card the boss's delegate may decide instead (D14): not a reply or a notice, which ask the boss nothing, and not an approval, which is another device's card already. */
 const DELEGABLE = new Set<WaitKind>(["wait", "incident", "question"]);
 /** How far an open out wait is: a state the other end sends again, or one behind, changes nothing; told and carded are one step, so a card told to a main later (or a told main gone to a card) is heard. */
 const RANK: Partial<Record<WaitState, number>> = { open: 0, "sent-plain": 0, held: 0.5, told: 1, carded: 1, taken: 2 };
 export const isOpen = (w: LinkWait) => !CLOSED.has(w.state);
-const FULL_REASON = `full (${OPEN_PER_DEVICE} open from you)`;
-// A day, as for a notice: longer than the 15-minute nudge. Only ownership ages out, never the wait itself.
-const usesSlot = (w: LinkWait, now: number) => w.dir === "in" && isOpen(w) && !((w.state === "taken" || w.state === "told") && now - w.at >= CLOSED_KEEP_MS);
+const fullReason = (limit: WaitLimit) => `full (${limit} open from you)`;
+function fullAt(entries: LinkWait[], device: string, now: number): WaitLimit | undefined {
+	const inbound = entries.filter(w => w.device === device && w.dir === "in" && isOpen(w));
+	if (inbound.length >= OPEN_TOTAL_PER_DEVICE) return OPEN_TOTAL_PER_DEVICE;
+	// A day, as for a notice: longer than the 15-minute nudge. Only the active slot ages out, never the wait itself.
+	return inbound.filter(w => !((w.state === "taken" || w.state === "told") && now - w.at >= CLOSED_KEEP_MS)).length >= OPEN_PER_DEVICE ? OPEN_PER_DEVICE : undefined;
+}
 export interface Who { id: string; name: string }
 export interface LinkWait {
 	/** The local display id is `L<n>`. */
@@ -87,6 +91,8 @@ export interface LinkWait {
 	missed?: string[];
 	/** Out: who the other end says holds it (peer text cut to label characters; `board_read` only, never a wake). */
 	heldBy?: string;
+	/** Out, while held for a slot: the bound the peer hit. Older receipts and rows mean 25. */
+	heldLimit?: WaitLimit;
 	/** Out: its raiser heard once that it is stuck (`NUDGE_MS` after its last state change, waitreach.ts); kept so a restart does not say it again. */
 	nudged?: true;
 	/** Out, kind approval (D14): the card this computer sent its boss's delegate, kept to raise it as it was when the delegate does not approve it. */
@@ -387,13 +393,14 @@ export function createLinkWaits(d: WaitsDeps) {
 		close(ws, w, "escalated", "no main here to decide it");
 		await receipts.send(ws, w.team, w.device, { id: w.wait, state: "escalated", owner: "", what: w.what, handle: "", kind: "approval" }, text);
 	};
-	/** A new wait in a workspace's ledger, routed at once; none while the device has `OPEN_PER_DEVICE` open here already. The device's closed entries past `CLOSED_PER_DEVICE` go, oldest first. */
-	const full = new Set<string>(); // workspace + device pairs logged full; the holder retries a held wait every 5 s (BMWR2-F001)
-	const open = async (ws: string, w: Omit<LinkWait, "n" | "since" | "at" | "state" | "dir">): Promise<string | undefined> => {
-		const key = `${ws}\n${w.device}`, before = loadWaits(d.slot, ws), now = d.now();
-		if (!before.problem && before.ledger.entries.filter((e) => e.device === w.device && usesSlot(e, now)).length >= OPEN_PER_DEVICE) {
-			if (!full.has(key)) (full.add(key), d.log("link-wait-full", { ws, device: w.short, open: OPEN_PER_DEVICE }));
-			return undefined; // read only: nothing is written while the device stays full
+	/** Admit and route an inbound wait, or return the bound that kept it in the inbox. */
+	const full = new Map<string, WaitLimit>(); // log once per bound, not on every inbox retry
+	const open = async (ws: string, w: Omit<LinkWait, "n" | "since" | "at" | "state" | "dir">): Promise<{ id: string } | { full: WaitLimit }> => {
+		const key = `${ws}\n${w.device}`, before = loadWaits(d.slot, ws);
+		const limit = before.problem ? undefined : fullAt(before.ledger.entries, w.device, d.now());
+		if (limit !== undefined) {
+			if (full.get(key) !== limit) (full.set(key, limit), d.log("link-wait-full", { ws, device: w.short, open: limit }));
+			return { full: limit };
 		}
 		full.delete(key);
 		const n = change(ws, (l) => {
@@ -406,7 +413,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		});
 		d.log("link-wait-open", { ws, n, kind: w.kind, device: w.short });
 		await route(ws, n);
-		return `L${n}`;
+		return { id: `L${n}` };
 	};
 	/** The card of a wait ends with the router's outcome; a card another wait folded into stays for the others. */
 	const closeCard = (ws: string, w: LinkWait, outcome: string) => {
@@ -615,7 +622,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		cancel: (raiser: string, device: string, id?: string) => serial(() => cancelNow(raiser, device, undefined, id)),
 		/**
 		 * The holder's hand-off of a message that carries a wait. An open one for this computer is routed in the workspace delivery picked (none: false, and the holder treats it as a tower message that found no tower); a state of a
-		 * wait either end holds updates it. True when the message is taken (it leaves the inbox); `held` when the device has `OPEN_PER_DEVICE` open waits here already (it stays in the inbox until one closes).
+		 * wait either end holds updates it. True when the message is taken (it leaves the inbox); `held` at either inbound bound (keep it in the inbox), `held-notified` once its held receipt was sent or queued.
 		 */
 		take: (item: InboxItem, ws: string | undefined): Promise<boolean | "held" | "held-notified"> => serial(async () => {
 			const wire = item.wait!;
@@ -639,11 +646,11 @@ export function createLinkWaits(d: WaitsDeps) {
 				// D13: a question or a notice for the standing main names no owner here; a notice carries no ask (D12).
 				// D14: an approval names the owner the raising device's delegate entry gives (none: the standing main) and carries no ask; its answer is the wait's state.
 				const kind: WaitKind = wire.kind === "question" ? "question" : wire.kind === "notice" ? "notice" : wire.kind === "approval" ? "approval" : "wait", ask = kind !== "notice" && kind !== "approval" ? item.awaitsReply : undefined;
-				const id = await open(at, { wait: wire.id, ...(ask ? { ask } : {}), kind, device: item.from, team: item.team, label: item.fromLabel, short: item.fromShort, owner: wire.kind && wire.kind !== "approval" ? "" : waitOwner(wire.owner), what: waitWhat(wire.what) || "(no summary)", text: item.text, ...(wire.handle ? { handle: wire.handle } : {}), ...(re !== undefined ? { re } : {}), ...(noteOn ? { noteOn } : {}), ...(via ? { via } : {}) });
-				if (id) return true;
+				const admitted = await open(at, { wait: wire.id, ...(ask ? { ask } : {}), kind, device: item.from, team: item.team, label: item.fromLabel, short: item.fromShort, owner: wire.kind && wire.kind !== "approval" ? "" : waitOwner(wire.owner), what: waitWhat(wire.what) || "(no summary)", text: item.text, ...(wire.handle ? { handle: wire.handle } : {}), ...(re !== undefined ? { re } : {}), ...(noteOn ? { noteOn } : {}), ...(via ? { via } : {}) });
+				if ("id" in admitted) return true;
 				if (!item.heldNotified && kind !== "notice" && d.caps(item.team, item.from).includes("tower.held")) {
-					await receipts.send(at, item.team, item.from, { id: wire.id, state: "held", owner: "", what: waitWhat(wire.what), handle: "" }, FULL_REASON);
-					return "held-notified";
+					const accepted = await receipts.send(at, item.team, item.from, { id: wire.id, state: "held", owner: "", what: waitWhat(wire.what), handle: "" }, fullReason(admitted.full));
+					if (accepted) return "held-notified";
 				}
 				return "held";
 			}
@@ -661,9 +668,11 @@ export function createLinkWaits(d: WaitsDeps) {
 				if (to.length) await d.post(at, to, `${restrictLabel(w.label)} ${wire.state === "cancelled" ? "withdrew" : "let expire"} wait L${w.n}: nothing more to do for it.`, "link_wait_state", { wait: `L${w.n}`, peer: peer(w) }).catch(() => false);
 				return true;
 			}
+			// Interpret only the exact total-cap receipt; peer prose never becomes a raiser's state line.
+			const heldLimit = wire.state === "held" ? (item.text === fullReason(OPEN_TOTAL_PER_DEVICE) ? OPEN_TOTAL_PER_DEVICE : OPEN_PER_DEVICE) : undefined;
 			if (w.kind === "approval") {
 				// D14: the delegate device's main has it, or answered; the words of an answer are the message's text.
-				if (wire.state === "held" || wire.state === "told" || wire.state === "taken") return void ((RANK[wire.state] ?? 0) > (RANK[w.state] ?? 0) && set(at, w.n, { state: wire.state, ...(wire.owner ? { heldBy: restrictOwner(wire.owner) } : {}) })), true;
+				if (wire.state === "held" || wire.state === "told" || wire.state === "taken") return void ((RANK[wire.state] ?? 0) > (RANK[w.state] ?? 0) && set(at, w.n, { state: wire.state, heldLimit, ...(wire.owner ? { heldBy: restrictOwner(wire.owner) } : {}) })), true;
 				if (wire.state === "carded") return true; // a delegate's router never cards an approval: nothing to settle
 				if (wire.state !== "open") await settle(at, w, wire.state as WaitWireState, item.text, wire.owner);
 				return true;
@@ -673,15 +682,15 @@ export function createLinkWaits(d: WaitsDeps) {
 			// B1 (boss 2026-12-06): told and carded are notes the raiser reads on its next turn; taken and a closing state wake it (the reply to its ask, which the holder delivers, wakes it on its own).
 			const card = cardedOf(wire, item.text), state: WaitState = card !== undefined ? "carded" : (wire.state as WaitState), label = restrictLabel(w.label);
 			if (!CLOSED.has(state) && ((RANK[state] ?? 0) < (RANK[w.state] ?? 0) || state === w.state)) return true;
-			set(at, w.n, { state, heldBy: card !== undefined ? `boss list${card ? ` (${card})` : ""}` : wire.owner ? restrictOwner(wire.owner) : w.state === "carded" ? undefined : w.heldBy });
-			const said = state === "held" ? `held · ${FULL_REASON}` : state === "told" ? "told to a main there" : state === "carded" ? `on ${label}'s boss list${card ? ` (card ${card})` : ""}, no main told` : state === "expired" ? "expired there" : state;
+			set(at, w.n, { state, heldLimit, heldBy: card !== undefined ? `boss list${card ? ` (${card})` : ""}` : wire.owner ? restrictOwner(wire.owner) : w.state === "carded" ? undefined : w.heldBy });
+			const said = heldLimit !== undefined ? `held · ${fullReason(heldLimit)}` : state === "told" ? "told to a main there" : state === "carded" ? `on ${label}'s boss list${card ? ` (card ${card})` : ""}, no main told` : state === "expired" ? "expired there" : state;
 			if (w.raiser) await d.post(at, [w.raiser.id], `${label} (${w.short}): your ${w.kind === "question" ? "question" : "wait"} L${w.n} (${w.what}) is ${said}.${CLOSED.has(state) ? " It is closed." : ""}`, "link_wait_state", { wait: `L${w.n}`, peer: peer(w), ...(state !== "taken" && !CLOSED.has(state) ? { quiet: true as const } : {}) }).catch(() => false);
 			return true;
 		}),
 		/** C2: the reply to an ask whose main is gone or no longer a main goes to another main of the workspace or the boss's list, never to an ally run. `held` as for `take`. */
 		orphan: (item: InboxItem, asker: string, ws: string | undefined): Promise<boolean | "held"> => serial(async () => {
 			if (ws === undefined) return false;
-			return (await open(ws, { kind: "reply", device: item.from, team: item.team, label: item.fromLabel, short: item.fromShort, owner: waitOwner(asker), what: waitWhat(`answer to ${asker}'s ask`), text: item.text, ...(item.reply ? { ask: item.reply.ask } : {}) })) ? true : "held";
+			return "id" in (await open(ws, { kind: "reply", device: item.from, team: item.team, label: item.fromLabel, short: item.fromShort, owner: waitOwner(asker), what: waitWhat(`answer to ${asker}'s ask`), text: item.text, ...(item.reply ? { ask: item.reply.ask } : {}) })) ? true : "held";
 		}),
 		/**
 		 * An ally run's `ally_escalate` (§3): a wait or an incident with the run's device as sender. A message that expects no answer (no ask, no reply expected) and whose first line does not say it waits on this computer is a notice
@@ -689,9 +698,9 @@ export function createLinkWaits(d: WaitsDeps) {
 		 */
 		escalate: (ws: string, e: { team: string; device: string; label: string; short: string; owner?: string; what: string; kind: "wait" | "incident"; text: string; ask?: string; expects: boolean; lead: boolean }) => serial(async () => {
 			const kind: WaitKind = !e.expects && !e.lead && !e.ask ? "notice" : e.kind;
-			const id = await open(ws, { kind, device: e.device, team: e.team, label: e.label, short: e.short, owner: waitOwner(e.owner ?? ""), what: waitWhat(e.what) || "(no summary)", text: e.text, ...(e.ask ? { ask: e.ask } : {}) });
-			if (!id) throw new Error(`Refused: ${restrictLabel(e.label)} has ${OPEN_PER_DEVICE} open waits on this computer already, the most one device may; they reach their owners or the boss's list as they are`);
-			return { id, kind };
+			const admitted = await open(ws, { kind, device: e.device, team: e.team, label: e.label, short: e.short, owner: waitOwner(e.owner ?? ""), what: waitWhat(e.what) || "(no summary)", text: e.text, ...(e.ask ? { ask: e.ask } : {}) });
+			if ("full" in admitted) throw new Error(`Refused: ${restrictLabel(e.label)} has ${admitted.full} open waits on this computer already; they reach their owners or the boss's list as they are`);
+			return { id: admitted.id, kind };
 		}),
 		/** A local main's `call_tower` `linkWait` (§2.4): it must be a live main of the wait's workspace. */
 		act: (from: string, id: string, state: unknown, message?: string): Promise<string> => serial(async () => {
@@ -748,7 +757,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		view(scope: { workspaces?: readonly string[]; teams?: readonly string[] }): Record<string, unknown>[] {
 			const wss = scope.workspaces ?? d.workspaces();
 			return wss.flatMap((ws) => readWaits(d.slot, ws).entries.filter((w) => isOpen(w) && (!scope.teams || scope.teams.includes(w.team))).map((w) => ({
-				id: `L${w.n}`, dir: w.dir, kind: w.kind, device: w.short, label: restrictLabel(w.label), owner: w.owner, what: w.what, ...(w.dir === "in" ? { text: cut(w.text, TEXT_SHOWN) } : {}), since: iso(w.since), state: w.state, ...(w.state === "held" ? { reason: FULL_REASON } : {}),
+				id: `L${w.n}`, dir: w.dir, kind: w.kind, device: w.short, label: restrictLabel(w.label), owner: w.owner, what: w.what, ...(w.dir === "in" ? { text: cut(w.text, TEXT_SHOWN) } : {}), since: iso(w.since), state: w.state, ...(w.state === "held" ? { reason: fullReason(w.heldLimit ?? OPEN_PER_DEVICE) } : {}),
 				...(w.toldTo?.length ? { toldTo: w.toldTo.map((m) => m.name) } : {}), ...(w.claimedBy ? { claimedBy: w.claimedBy.name } : {}), ...(w.heldBy ? { heldBy: w.heldBy } : {}), ...(w.raiser ? { raiser: w.raiser.name } : {}), ...(w.card ? { card: w.card } : {}), ...(w.handle ? { handle: w.handle } : {}), ...(w.re !== undefined ? { re: `L${w.re}` } : {}), ...(w.noteOn ? { noteOn: w.noteOn } : {}),
 			})));
 		},

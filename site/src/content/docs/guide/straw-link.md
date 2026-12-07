@@ -84,7 +84,7 @@ See [Setting up an unattended device](/pi-straw-boss/docs/guide/unattended-devic
 
 ## When a wait is held
 
-`held · full (25 open from you)` means your device has used all 25 slots in that workspace. Leave the wait in place: the receiver retries it when a slot frees. A wait already `taken` or `told` frees its slot after 24 hours without a state change; you can still find and answer it on the board.
+`held · full (25 open from you)` means your device has used all 25 slots in that workspace. Leave the wait in place: the receiver retries it when a slot frees. A wait already `taken` or `told` frees its slot after 24 hours without a state change; you can still find and answer it on the board. A `held · full (100 open from you)` receipt counts those waits too: no more can enter until one closes.
 
 To withdraw only L1384, use `call_tower` with `why: milestone` and `waitsOn: {device: "box", cancel: true, wait: "L1384"}`. Without `wait`, you withdraw **all** your open waits to that device.
 

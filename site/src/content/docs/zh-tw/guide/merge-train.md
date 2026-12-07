@@ -75,7 +75,77 @@ stateDiagram-v2
 
 - **`apps.json`**：頂層的 `integration`（`skill`、`minCars` 4、`budget`、`maxHeavy` 1、`maxCars` 4（設預算時為 32）、`maxWaitMin` 60、`maxTrains` 3），以及每個 app 的 `integration`（`base`、`skill`、`stages`、`accept`、`targets`）。[`prompts/apps-config.md`](https://github.com/wayne930242/pi-straw-boss/blob/main/prompts/apps-config.md) 說明每個欄位。
 - **階段。** `merge` 一定有，之後可選 `deploy`。`auto` 目標憑設定裡的長期指示接受每列火車；`strict` 目標（預設）只在每張車廂單都帶著你對它的授權時才接受火車。
-- **專案 skill。** 每項具體檢查都在那裡，放在 `integrating` skill 的 Project skill contract 列出的標題底下：`## Light checks`、`## Train assembly`、`## Full gates`、`## Merge`、`## Post-merge`，以及視需要的 `## Deploy`、`## Deploy verify` 與 `## Acceptance`。Straw Boss 設定流程，不指名任何環境。
+- **專案 skill。** 把專案的檢查和步驟寫在這裡。見[撰寫專案 skill](#撰寫專案-skill)。
+
+## 撰寫專案 skill
+
+把專案的檢查和步驟寫在 pi 能載入的 `SKILL.md` 裡。
+在 `apps.json` 的頂層 `integration.skill` 填入這個 skill 的 `name`，不是檔案路徑。
+個別 app 可以用自己的 `integration.skill` 覆寫預設值；只有設了 `integration` 的 app 才會用合併火車。
+設定檔放在 repository 根目錄的 `.straw-boss/apps.json`；沒有這份檔案時，就讀 `.claude/straw-boss/apps.json`。
+
+Straw Boss 依照 [`integrating` skill 的專案 skill 契約][project-skill-contract] 找段落，標題必須一字不差，包含 `##` 和英文字母的大小寫。
+合併火車不讀專案 skill 的其他部分。
+如果你的專案 skill 和 `integrating` 會因同一項工作觸發，請在專案 skill 寫明流程依 `integrating` 執行。
+下表標為「整合員」的段落供負責整批車廂的整合員使用；發車後，由火車自己的 session 執行步驟。
+
+| 標題 | 誰讀 | 要寫什麼 | 必填嗎？ |
+| --- | --- | --- | --- |
+| `## Light checks` | 協調者 | 交接前要跑哪些檢查，以及怎麼回報結果。 | 必填 |
+| `## Train assembly` | 整合員 | 合併各節車廂後、跑關卡前要做的專案步驟，例如重排 migration 或重新產生快照。 | 非必填 |
+| `## Full gates` | 整合員 | 要跑哪些重型檢查、哪些要在低負載時跑、怎麼找出造成失敗的車廂，以及哪些失敗可以當成偶發問題重跑。 | 必填 |
+| `## Merge` | 整合員 | 怎麼把火車合併到整合分支。 | 必填 |
+| `## Post-merge` | 整合員 | 合併後要監看什麼、怎麼確認發版，以及由誰關閉票單。 | 非必填 |
+| `## Deploy` | 整合員 | 各目標的部署方式與順序、除了車廂單的 `auth` 還需要什麼，以及部署失敗時怎麼回滾。 | `stages` 包含 `deploy` 時必填 |
+| `## Deploy verify` | 整合員 | 要用什麼證據確認各目標正在跑這列火車的版本。 | `stages` 包含 `deploy` 時必填 |
+| `## Acceptance` | 協調者 | 哪些車廂要做哪些驗收、交接前在哪裡做、怎麼做，以及是否允許驗收通過後再改動分支。整合員不做驗收。 | app 在 `integration.accept` 列了驗收種類時必填 |
+| `## Urgent lane` | 整合員 | 車廂何時可以插隊，以及能不能中斷正在跑的關卡。沒寫可以中斷，就不中斷。 | 選填 |
+| `## Load` | 整合員 | 專案的鎖名稱和負載門檻。 | 選填 |
+
+少了必填標題，整合員就不發車，會用 `why=blocked` 通知塔台，指出哪一處設定有誤。
+
+複製下面的 `SKILL.md`，把提示換成你專案的做法，用不到且非必填的段落可以刪掉。
+
+```markdown
+---
+name: project-merge-train
+description: 專案的分支已通過審查、準備搭上合併火車時使用。
+---
+
+合併火車的流程依 `integrating` skill 執行。
+
+## Light checks
+列出交接前要跑的指令，以及怎麼回報結果。
+
+## Train assembly
+列出合併各節車廂後、跑關卡前要做的事。
+
+## Full gates
+列出重型檢查、哪些要在低負載時跑、怎麼找出失敗車廂，以及哪些偶發失敗可以重跑。
+
+## Merge
+說明怎麼把火車合併到整合分支。
+
+## Post-merge
+寫明合併後要監看什麼、怎麼確認發版，以及由誰關閉票單。
+
+## Deploy
+按順序列出部署目標、每個目標的步驟、`auth` 之外的前提，以及怎麼回滾。
+
+## Deploy verify
+寫明怎麼確認各目標正在跑這列火車的版本。
+
+## Acceptance
+寫明哪些車廂要做哪些驗收、在哪裡做、怎麼做，以及驗收後還能有什麼變更。
+
+## Urgent lane
+寫明車廂何時可以插隊或中斷正在跑的關卡。
+
+## Load
+寫明專案的鎖名稱和負載門檻。
+```
+
+[project-skill-contract]: https://github.com/wayne930242/anchorloop/blob/master/skills/integrating/SKILL.md#project-skill-contract
 
 ## 合併火車契約
 
@@ -92,7 +162,7 @@ metadata:
 
 - 它們名為 `integrating` 與 `deploying`，階段是 `merge`，之後可選 `deploy`。
 - 它們從 session 的指示讀一個 `## Seam bindings` 區塊，接縫有 Handoff route、Batch owner、Approval、Record、Escalation route、Settings 與 Step runner。
-- 它們照上面那些 Project skill 標題（另有 `## Urgent lane` 與 `## Load`）找專案的檢查，標題一字不差。
+- 它們照[專案 skill 的標題](#撰寫專案-skill)找專案的檢查，標題一字不差。
 - 車廂的協調者在交接之前照 `## Acceptance` 跑完驗收；火車沒有任何階段等人。
 - 車廂以 `car:` 車廂單送來，帶著 `auth`、`accept`、`deploy`、`departs` 與 `coordinator`。
 - 設定有 `base`、`skill`、`stages`、`accept`、`targets`（`auto` 或 `strict`）、`minCars`、`budget`、`maxHeavy`、`maxCars` 與 `maxWaitMin`。

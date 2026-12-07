@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { commonDirOf, gitdirLine } from "../gitdir.ts";
 import { sizing, type Sizing } from './risk.ts';
 import { checkStages, parseAppAccept } from "./accept.ts";
 import { isName, isObject } from "./spec.ts";
@@ -119,26 +120,32 @@ export function enclosingAppsDir(dir: string): string | undefined {
 
 /** The repository `dir` is a checkout of, as its main checkout's real folder: a linked worktree's `.git` is a file naming its git dir, whose `commondir` leads to the repository's own `.git`. Two worktrees of one repository answer the same; anything else answers its git root. */
 export function repoRoot(dir: string): string {
-	const real = (path: string) => { try { return realpathSync(path); } catch { return resolve(path); } };
-	const root = gitRoot(dir), dot = join(root, ".git");
+	const root = gitRoot(dir), common = linkedCommon(root);
+	return real(common === undefined ? root : basename(common) === ".git" ? dirname(common) : common);
+}
+const real = (path: string) => { try { return realpathSync(path); } catch { return resolve(path); } };
+/** The common dir of the linked worktree checked out at `root` (gitdir.ts), or undefined when `root` is none: its `.git` (followed when a symlink) is no file naming a git dir that has a `commondir` it can read. */
+function linkedCommon(root: string): string | undefined {
 	try {
-		if (!statSync(dot).isFile()) return real(root);
-		const gitdir = resolve(root, /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"))![1]!.trim()), common = resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim());
-		return real(basename(common) === ".git" ? dirname(common) : common);
-	} catch { return real(root); }
+		const dot = join(root, ".git");
+		if (!statSync(dot).isFile()) return undefined;
+		const named = gitdirLine(readFileSync(dot, "utf8")), gitdir = named === undefined ? undefined : resolve(root, named);
+		return gitdir !== undefined && existsSync(join(gitdir, "commondir")) ? commonDirOf(gitdir) : undefined;
+	} catch { return undefined; }
 }
 
 /** The git dir of the checkout at `root` and the common dir that one names, as real paths: its `.git` when that is a folder, else the git dir its `.git` file names (a linked worktree, a submodule of another repository, `--separate-git-dir`). None when it cannot be read. */
 function gitDirs(root: string): string[] {
 	try {
-		const dot = join(root, ".git"), named = statSync(dot).isFile() ? /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"))![1]!.trim() : dot, gitdir = realpathSync(resolve(root, named));
+		const dot = join(root, ".git"), named = statSync(dot).isFile() ? gitdirLine(readFileSync(dot, "utf8"))! : dot, gitdir = realpathSync(resolve(root, named));
 		return [gitdir, commonOf(gitdir)];
 	} catch { return []; }
 }
-/** The common dir of a git dir, as a real path: what its `commondir` file names, else the git dir itself. git reads the objects and refs there. */
+/** The common dir of a git dir, as a real path (gitdir.ts `commonDirOf`); throws when its `commondir` cannot be read or names a folder that is not there. git reads the objects and refs there. */
 function commonOf(gitdir: string): string {
-	const file = join(gitdir, "commondir");
-	return existsSync(file) ? realpathSync(resolve(gitdir, readFileSync(file, "utf8").trim())) : gitdir;
+	const common = commonDirOf(gitdir);
+	if (common === undefined || !existsSync(common)) throw new Error(`${gitdir}: its commondir cannot be read`);
+	return common;
 }
 
 /**
@@ -161,7 +168,7 @@ export function appRepos(dir: string, app: string | undefined): string[] {
 			for (let d = realpathSync(folder); inside(d, real); d = dirname(d)) {
 				const dot = join(d, ".git"), stat = statSync(dot, { throwIfNoEntry: false });
 				if (!stat) continue;
-				const named = stat.isDirectory() ? dot : stat.isFile() ? /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"))?.[1]?.trim() : undefined;
+				const named = stat.isDirectory() ? dot : stat.isFile() ? gitdirLine(readFileSync(dot, "utf8")) : undefined;
 				if (named === undefined) return [];
 				const gitdir = realpathSync(resolve(d, named)), common = commonOf(gitdir);
 				if (common === mine[1] || !existsSync(join(gitdir, "HEAD"))) return [];

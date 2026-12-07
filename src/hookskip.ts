@@ -1,6 +1,5 @@
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { segments } from "./heavy.ts";
 
 // Which git commands skip the repository's hooks (the boss's decision A6, 2026-12-06, and the review's R-F002): on an unattended box sb refuses an agent's `git commit`, `git push` or `git merge` that carries
@@ -150,26 +149,5 @@ export function hookSkipsOf(command: string, cwd: string, depth = 0, exported = 
 	return out;
 }
 
-const isDir = (p: string) => { try { return lstatSync(p).isDirectory(); } catch { return false; } };
-const isFile = (p: string) => { try { return lstatSync(p).isFile(); } catch { return false; } };
-const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
-/** A git dir's common dir: its `commondir` file when it has one (a linked worktree's), else itself. */
-function commonOf(gitDir: string): string {
-	try { return real(resolve(gitDir, readFileSync(join(gitDir, "commondir"), "utf8").trim())); } catch { return real(gitDir); }
-}
-/**
- * The repository a folder is in, as its git common dir (the main checkout's `.git`, which every worktree of it shares), found by reading `.git` files from `dir` up: a `.git` folder is the git dir; a `.git`
- * file names it (`gitdir: …`, relative to the file's folder). None outside a repository. A `--git-dir` given is taken as the git dir.
- */
-export function repoOf(dir: string, gitDir?: string): string | undefined {
-	if (gitDir) return isDir(gitDir) ? commonOf(gitDir) : undefined;
-	for (let d = resolve(dir); ; d = dirname(d)) {
-		const dot = join(d, ".git");
-		if (isDir(dot)) return commonOf(dot);
-		if (isFile(dot)) {
-			const m = /^gitdir:\s*(.+?)\s*$/m.exec((() => { try { return readFileSync(dot, "utf8"); } catch { return ""; } })());
-			if (m) return commonOf(isAbsolute(m[1]!) ? m[1]! : resolve(d, m[1]!));
-		}
-		if (dirname(d) === d) return undefined;
-	}
-}
+/** The repository a folder is in, as its git common dir: shared with train/appsconfig.ts in gitdir.ts. */
+export { repoOf } from "./gitdir.ts";

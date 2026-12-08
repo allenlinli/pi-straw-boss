@@ -89,6 +89,7 @@ Straw Boss ships the roles below; each role definition describes what it does.
 | Kind | Role names | Typical job | Icon |
 | --- | --- | --- | --- |
 | `worker` | `worker` | Implements a task | Wrench |
+| `worker` | `isolated` | Works without skills or user-wide AGENTS.md; keeps project instructions | Wrench |
 | `worker` | `writer` | Drafts and revises prose without running builds or tests | Wrench |
 | `scout` | `scout` | Investigates and reports | Binoculars |
 | `planner` | `planner` | Plans and designs | Pencil and ruler |

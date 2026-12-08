@@ -22,6 +22,7 @@ test("graphOf: review 6's live values map to a graph; anything else has none", (
 
 test("dutyOfAgent: the reviewer roles share a kind; unknown names, and names on Object.prototype, have none", () => {
 	assert.equal(dutyOfAgent("worker"), "worker");
+	assert.equal(dutyOfAgent("isolated"), "worker");
 	assert.equal(dutyOfAgent("writer"), "worker");
 	for (const name of ["reader", "reviewer", "visual-tester", "adversarial-reviewer"]) assert.equal(dutyOfAgent(name), "reviewer", name);
 	for (const name of ["constructor", "toString", "__proto__", "nope", "", undefined]) assert.equal(dutyOfAgent(name), undefined, String(name));

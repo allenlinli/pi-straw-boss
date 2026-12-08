@@ -48,6 +48,7 @@ const routeOf = (reason: string) => JSON.parse(/^call_tower (\{.*\})$/m.exec(rea
 
 test("a worker launched outside the topic is refused with the topic, the place, and ready call_tower args (why route, the repository); a bare launch is a writing one", async () => {
 	const { a, r } = await sbMain();
+	assert.match(launch(a, { agent: "isolated", cwd: r.ttt })!, /outside this main's topic/);
 	const refusal = launch(a, { agent: "worker", cwd: join(r.ttt, "apps", "fe2") })!;
 	// F003: the app folder stays in the place and in the route, so the tower never reads it as the whole repository.
 	assert.match(refusal, /^sb: outside this main's topic\. Topic «sb tower and releases» covers pi-straw-boss; this worker subagent works in ttt\/apps\/fe2 \(.*\/ttt\/apps\/fe2\), so sb refused it\.$/m);

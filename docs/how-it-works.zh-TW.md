@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 4df48266a734 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 54c3a13c3a2f -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -847,6 +847,15 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 **在哪裡看得到。** 在 box 上：`board_read` 的 `held` 區段（`device`、`label`、`short`、`main`、`sinceSecondsAgo`）、`/boss board` 標題下一行 `held by …`、主塔台頁面的看板摺疊行，以及 `/boss link held`。在控制者上：`board_read` 的 `holds` 區段（每台 box 與它的主智慧體、`honoured`、`boxBoardSecondsAgo`）、一行 `holds "box 2" (k3f9qa) · work-on · honoured`、摺疊行裡相同的內容，以及 `/boss link holds`。遠端列帶著 `holds` 與 `heldBy`，所以第三台裝置看得到兩邊。當它接管、而且看板回應了接管的 box，有 1 點空間且負載低於每核 0.7 達 10 分鐘，接管的主智慧體會收到 `capacity held-room · device "box 2" (k3f9qa) · 6 / 16 pts · load 3.1 / 32 cores · you hold it: post pool work or release it`。它也會收到那台 box 的 `device-silent` 與 `quota` 通知；從 0.135.0 起，只有它和值守主智慧體都沒收下時，主塔台才會收到 `quota`。
 
 </details>
+
+### 現在有事要老闆回答嗎？
+
+指示器可以定期讀取 `<state dir>/attention.json` 或執行 `cli.mjs attention`，兩者都不需要擁有者的控制 socket。
+主要 sb 伺服器會一次換上整份檔案，權限為 `0600`，每分鐘至少更新一次。
+檔案只有五個欄位：`v`（1）、`state`、`computedAt`（ISO 時間戳記）、`scope`（`boss-waits,owner-dialogs,link-dialogs`）和 `freshForMs`（60000）。
+`active` 表示至少還有一件事要老闆回答：工作區塔台或主塔台的待答事項、原生對話框裡的提問或核准請求，或本機收到的轉送對話或確認請求。閒置窗格和排隊等候的建置都不算。
+`clear` 表示每個來源都能讀取，而且全部讀完了。如果沒有看到待答事項，但有來源無法讀取（例如 Link 持有者尚未啟動），結果就是 `unknown`。
+伺服器停止時會寫入 `unknown`，但當機可能留下舊檔。請比照 CLI：檔案不存在、讀不到、時間戳記在未來，或檔案所記時間距今已超過 `freshForMs`，都視為 `unknown`。
 
 ### 自動模式
 

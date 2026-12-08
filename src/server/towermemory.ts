@@ -95,11 +95,13 @@ const isProposal = (e: unknown): e is Proposal => {
 /** The workspace's memory; `problem` when the file is there but cannot be read (nothing is written over it then). A missing file is an empty memory. */
 export function loadMemory(slot: Slot, workspace: string): { memory: Memory; problem?: string } {
 	let text: string;
-	try {
-		text = readFileSync(fileOf(slot, workspace), "utf8");
-	} catch (cause) {
-		return (cause as NodeJS.ErrnoException).code === "ENOENT" ? { memory: emptyMemory() } : { memory: emptyMemory(), problem: `memory.json cannot be read (${(cause as NodeJS.ErrnoException).code ?? "unknown"})` };
-	}
+	try { text = readFileSync(fileOf(slot, workspace), "utf8"); } catch (cause) { return memoryError(cause); }
+	return decodeMemory(text);
+}
+function memoryError(cause: unknown): { memory: Memory; problem?: string } {
+	return (cause as NodeJS.ErrnoException).code === "ENOENT" ? { memory: emptyMemory() } : { memory: emptyMemory(), problem: `memory.json cannot be read (${(cause as NodeJS.ErrnoException).code ?? "unknown"})` };
+}
+function decodeMemory(text: string): { memory: Memory; problem?: string } {
 	let raw: Partial<Memory> | undefined;
 	try {
 		raw = JSON.parse(text) as Partial<Memory>;

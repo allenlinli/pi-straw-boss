@@ -39,13 +39,13 @@ const subjectOf = (u: Place["u"]) => {
 	const p = u.pending!, qs = p.asks ?? (p.ask ? [p.ask] : (p.answer?.questions ?? []).map((q) => ({ question: q.question })));
 	return qs.length ? `${oneLine(qs[0]!.question)}${qs.length > 1 ? ` (+${qs.length - 1})` : ""}` : p.tool;
 };
-const openWait = (w: BossWait) => !w.state && !w.answered && !w.returned;
+export const openBossWait = (w: BossWait) => !w.state && !w.answered && !w.returned;
 
 export function asksOfNet(net: Pick<Net, "bases" | "head">, { now, paneOf }: { now: number; paneOf?: (key: string) => string | undefined }): { entries: MirrorEntry[]; live: Set<string>; place(session: string): Partial<Asker> | undefined } {
 	const all = places(net), entries: MirrorEntry[] = [], byKey = new Map(all.map((p) => [p.u.key, p]));
 	/** One tower's open waits for the boss: the asker is the card's raiser, a teammate's device, else the tower (`self`). */
 	const waits = (ws: string, list: BossWait[] | undefined, self: Asker | undefined) => {
-		for (const w of (list ?? []).filter(openWait)) {
+		for (const w of (list ?? []).filter(openBossWait)) {
 			const from = w.card?.from, raiser = from?.key ? byKey.get(from.key) : undefined, device = from?.role === "device";
 			const asker: Asker | undefined = device ? { session: `device:${from!.id ?? from!.name}`, name: from!.name, device: from!.name } : raiser ? askerOf(raiser, paneOf) : self;
 			if (!asker) continue;

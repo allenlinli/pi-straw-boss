@@ -103,7 +103,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		for (const w of [...watchers]) try { w(); } catch { /* a subscriber must not break the relay */ }
 	};
 	let bound = new Map<string, { from: string; b: Dialogs }>(), targets = new Map<string, Target>(), reach = new Map<string, { from: string; bridgeId: string }>(), placed = new Map<string, string>();
-	const bridges = new Map<string, Dialogs>(), waiting = new Map<string, (ack?: Ack) => void>(), done = new Map<string, { key: string; at: number; sent: Sent }>(), retries = new Map<string, (local?: boolean) => void>(), probes = new Map<string, (e?: Editor) => void>(), lists = new Map<string, (c?: Cmd[]) => void>(), pulls = new Map<string, (p?: Pull) => void>();
+	const bridges = new Map<string, Dialogs & { seenEpoch?: string }>(), waiting = new Map<string, (ack?: Ack) => void>(), done = new Map<string, { key: string; at: number; sent: Sent }>(), retries = new Map<string, (local?: boolean) => void>(), probes = new Map<string, (e?: Editor) => void>(), lists = new Map<string, (c?: Cmd[]) => void>(), pulls = new Map<string, (p?: Pull) => void>();
 	const closes = new Map<string, (r?: Pick<CloseResult, "accepted" | "reason">) => void>(), checks = new Map<string, (r?: { reason?: string }) => void>(), parks = new Map<string, (r?: ParkResult) => void>();
 	const caps = createCaps(), forms = new Map<string, (r?: FormReply) => void>();
 	/** The gates and approvals each bridge has open (the last lists), so a close with `allow` can be told what it allowed. */
@@ -147,7 +147,8 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		const queued = msg.type === "dialogs" && Array.isArray(msg.queued) && msg.queued.length <= MAX_QUEUED && msg.queued.every((q) => typeof q?.text === "string" && q.text.length <= QUEUED_TEXT && (q.as === "steer" || q.as === "followUp")) ? msg.queued.map(({ text, as }) => ({ text, as })) : undefined;
 		const monitors = msg.type === "dialogs" && monitorsOk(msg.monitors) ? msg.monitors.map(({ id, what, status, exit, last, load, lines, at, ended }) => ({ id, what, status, exit, last, load, lines, at, ended })) : undefined;
 		const todo = msg.type === "dialogs" && todoOk(msg.todo) ? { done: msg.todo.done, total: msg.todo.total, ...(msg.todo.now && { now: msg.todo.now }), ...(msg.todo.graph && { graph: msg.todo.graph }), ...(msg.todo.doing !== undefined && { doing: msg.todo.doing }), ...(msg.todo.doingUid && { doingUid: msg.todo.doingUid }), ...(msg.todo.runs && { runs: msg.todo.runs.map(({ id, run, uid }) => ({ id, run, ...(uid && { uid }) })) }), ...(msg.todo.steps && { steps: msg.todo.steps.map(({ id, kind, status, name, round, outcome }) => ({ id, kind, status, ...(name !== undefined && { name }), ...(round !== undefined && { round }), ...(outcome && { outcome }) })) }) } : undefined;
-		if (closed && str(msg.pane) && (msg.file === null || str(msg.file)) && Array.isArray(msg.dialogs) && msg.dialogs.every(valid)) (noteAllows(from, msg), bridges.set(from, { ...msg, ...(docs ? { documents: docs } : { documents: [], docsCut: true as const }), queued, monitors, todo, can: Array.isArray(msg.can) && msg.can.includes("park") ? ["park"] : undefined }), changed());
+		if (closed && str(msg.pane) && (msg.file === null || str(msg.file)) && Array.isArray(msg.dialogs) && msg.dialogs.every(valid)) (noteAllows(from, msg), bridges.set(from, { ...msg, seenEpoch: channel?.snapshot().owner?.epoch, ...(docs ? { documents: docs } : { documents: [], docsCut: true as const }), queued, monitors, todo, can: Array.isArray(msg.can) && msg.can.includes("park") ? ["park"] : undefined }), changed());
+		else if (msg.type === "dialogs" && bridges.has(from)) delete bridges.get(from)!.seenEpoch;
 		if (msg.type === "ack") waiting.get([from, msg.bridgeId, msg.id, msg.answerId].join("\n"))?.(msg);
 		if (msg.type === "retry-turn-result") retries.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(msg.local === true);
 		if (msg.type === "probe-result") probes.get([from, msg.bridgeId, msg.probeId].join("\n"))?.(checkProbe({ ...msg }));
@@ -205,6 +206,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		return d.busy ? terminal("An answer is on its way; check the terminal.") : { ...rest, answer };
 	};
 	const hub: LocalHub & {
+		attention(sessions: Session[]): boolean | undefined;
 		localRetry(session: string, turn: string): Promise<boolean>; readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; openIds(): string[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; target(key: string): Target | undefined;
 		has(key: string, owner: string, at?: { pane?: string; file?: string }): boolean; replay(answerId: string, key: string): Sent | undefined; ended(key: string, dialog: string, answerId: string): Sent | undefined; send(key: string, t: Target, a: Answer): Promise<Sent>;
 		probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; pull(key: string, step: "begin" | "finish", ref?: string): Promise<Pull | undefined>; commands(key: string, prefix: string): Promise<Cmd[] | undefined>; close(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; closeCheck(key: string): Promise<{ reason?: string } | undefined>; parkable(key: string): boolean | undefined; park(key: string, op: "park" | "unpark"): Promise<ParkResult | undefined>; doc(cap: string): { key: string; doc: Doc } | undefined; form(cap: string, answerId: string, fields: Fields, answer?: BlockAnswer): Promise<FormResult | undefined>;
@@ -212,6 +214,18 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		receive,
 		/** Whether the bridge bound to `key` relays an open dialog of `owner` (a signal from the runtime that owns the approval, not from the session file). With `at` (the unit's pane and file) the bridges are read directly too, so a dialog relayed since the last net reading counts at once, on the pane intercom placed it on at that reading or the one it names (a guard's signal: a match only adds a refusal). */
 		has: (key, owner, at) => Boolean(bound.get(key)?.b.dialogs.some((d) => d.owner === owner)) || Boolean(at?.pane && at.file && [...bridges].some(([from, b]) => (b.pane === at.pane || placed.get(from) === at.pane) && canonical(b.file ?? undefined) === canonical(at.file) && b.dialogs.some((d) => d.owner === owner))),
+		attention(sessions) {
+			const ch = channel?.snapshot();
+			if (!(active || tracking) || !ch?.connected || ch.owner?.sessionId !== me) return undefined;
+			let complete = true;
+			for (const s of sessions) {
+				if (s.id === me || s.herdrLocation?.status === "not_hosted") continue;
+				const b = bridges.get(s.id);
+				if (s.herdrLocation?.status !== "current" || !s.herdrLocation.paneId || !b || b.seenEpoch !== ch.owner.epoch) { complete = false; continue; }
+				if (b.dialogs.some(d => !d.busy && !d.secret && OWNERS.some(o => o.name === d.owner))) return true;
+			}
+			return complete ? false : undefined;
+		},
 		get running() { return active; },
 		me,
 		/** Calls `cb` after each change in what bridges relay, with or without a page (`track` suffices); returns the way to stop. */

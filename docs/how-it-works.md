@@ -848,6 +848,15 @@ A main on an attended device can hold a teammate's unattended box: while the hol
 
 </details>
 
+### Does the boss need to answer?
+
+An indicator can poll `<state dir>/attention.json` or run `cli.mjs attention`; neither needs the owner socket.
+The primary sb server replaces this file atomically with mode `0600` and refreshes it at least once a minute.
+Its five fields are `v` (1), `state`, `computedAt` (an ISO timestamp), `scope` (`boss-waits,owner-dialogs,link-dialogs`), and `freshForMs` (60000).
+`active` means at least one open workspace or head tower wait for the boss, a native question or approval, or a forwarded dialog or confirmation received by this computer still needs an answer. An idle pane or a build waiting its turn does not count.
+`clear` means every source was available and read in full. If no decision is visible but a source is missing (including a Link holder that has not started), the result is `unknown`.
+On shutdown the server writes `unknown`. After a crash the old file may remain: treat a missing or unreadable file, a future timestamp, or an age greater than `freshForMs` as `unknown`, as the CLI does.
+
 ### Auto mode
 
 For when the boss is away and nothing may wait for them (`src/auto.ts`, `autostate.ts`, `autotext.ts`, `autoscope.ts`, `bossauto.ts`, `declined.ts`, `server/automode.ts`, `autoops.ts`, `autoback.ts`, `autotower.ts`, `gui/auto.ts`; the design is `docs/specs/2026-11-09-auto-mode.md`, amended by `docs/specs/2026-11-21-auto-return.md`, whose return of parked cards the boss's decision of 2026-12-06 replaced). It covers this computer and every Herdr slot on it; Straw Link teammates are not told, and an unattended device has none.

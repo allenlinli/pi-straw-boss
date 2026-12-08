@@ -1,6 +1,6 @@
 export const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout SECONDS] [--exact] [--force --reason TEXT]   (--dir and --label are the desk steps and need STRAW_BOSS_DESK=1; --force restarts while a train runs)
        cli.mjs serve
-       cli.mjs stop | status
+       cli.mjs stop | status | attention
        cli.mjs restart [--reason TEXT] [--by TEXT] [--downgrade] [--force]   (refused while a train runs; --force, with --reason, restarts anyway)
        cli.mjs logs [--lines N] [--follow]
        cli.mjs worktrees prune [--json] [--apply]   (report idle linked worktrees; --apply attempts safe removal)

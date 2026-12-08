@@ -621,6 +621,7 @@ export class LinkHolder {
 	private takeDialogAnswer(run: TeamRun, roster: RosterState, header: Header, p: DialogAnswer): void { return this.dialogs.takeDialogAnswer(run, roster, header, p); }
 	private takeUnitStop(run: TeamRun, roster: RosterState, header: Header, p: UnitStop): void { return this.dialogs.takeUnitStop(run, roster, header, p); }
 	requestUnitStop(team: string, device: string, req: { handle: string; mode: string; reason?: string }): Promise<UnitStopResult> { return this.dialogs.requestUnitStop(team, device, req); }
+	attention() { return this.dialogs.attention(); }
 	dialogRequests(ended = false) { return this.dialogs.dialogRequests(ended); }
 	answerDialog(device: string, dialogId: string, digest: string, answer: string): Promise<{ ok: true } | { ok: false; error: string }> { return this.dialogs.answerDialog(device, dialogId, digest, answer); }
 	private sendPresence(run: TeamRun): Promise<void> { return this.board.sendPresence(run); }

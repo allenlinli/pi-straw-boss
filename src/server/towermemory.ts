@@ -1,5 +1,7 @@
 import { iso } from "./phrase.ts";
+import { attentionChanged } from "../attention/change.ts";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { clean } from "../board.ts";
 import type { MemorySummary } from "../net.ts";
@@ -98,6 +100,9 @@ export function loadMemory(slot: Slot, workspace: string): { memory: Memory; pro
 	try { text = readFileSync(fileOf(slot, workspace), "utf8"); } catch (cause) { return memoryError(cause); }
 	return decodeMemory(text);
 }
+export async function loadMemoryLater(slot: Slot, workspace: string) {
+	return readFile(fileOf(slot, workspace), "utf8").then(decodeMemory, memoryError);
+}
 function memoryError(cause: unknown): { memory: Memory; problem?: string } {
 	return (cause as NodeJS.ErrnoException).code === "ENOENT" ? { memory: emptyMemory() } : { memory: emptyMemory(), problem: `memory.json cannot be read (${(cause as NodeJS.ErrnoException).code ?? "unknown"})` };
 }
@@ -144,6 +149,7 @@ export function updateMemory<T>(slot: Slot, workspace: string, now: number, chan
 	secretDir(towersDir(slot));
 	ensureDir(towerDir(slot, workspace));
 	writeDurable(fileOf(slot, workspace), memory);
+	attentionChanged(slot.dir);
 	noteWaits(slot, workspace, now, was, memory, by);
 	return { value, memory };
 }

@@ -12,6 +12,7 @@ import { rememberStart, startedLater, startOf as processStartOf } from "../start
 import { AclError, applyAcl, awaitAclMarker } from "./acl.ts";
 import { createGuiLink, elsewhereLink, type GuiLink, inProcessLink, NO_LINK } from "../link/guiport.ts";
 import { herdrListens, intercomOf, RESTART_EVERY_MS, runsAs, serverEnv } from "./client.ts";
+import { serverAttention } from "./attention.ts";
 import { createAllows } from "./allows.ts";
 import { tellVia } from "./boardpanel.ts";
 import { allyPort } from "./allyport.ts";
@@ -327,6 +328,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	const facts = () => ({ pid, ...(own.started ? { started: own.started } : {}), version, mode, desk, phase, ready: phase === "ready" });
 
 	// The dialog forwarder (src/link/dialogs-out.ts) and the unit reporter (src/link/unitstatus.ts) are built later, with the link; they are declared here so a start that gives up early can shut down before either exists.
+	let attention: ReturnType<typeof serverAttention> | undefined;
 	let forwarder: DialogForwarder | undefined;
 	let reporter: UnitReporter | undefined;
 	let operateBox: OperateWire | undefined;
@@ -358,6 +360,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		const began = now();
 		timers.forEach(clearInterval);
 		stops.forEach((stop) => stop());
+		await attention?.stop();
 		forwarder?.stop(); // the link holder's record goes before the server does, so the next server takes it at its first look and no relay stream is left half open
 		operateBox?.stop(); // each operate session says `close` to its operator while the holder still runs
 		operateHost?.stop(); // and each session of this computer's own to a box
@@ -608,6 +611,11 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	clearInterval(early);
 	timers.splice(timers.indexOf(early!), 1);
 	writeOwn();
+	if (slot.primary) {
+		attention = serverAttention({ slot, now, ready: () => phase === "ready", towers: () => towers, hub: () => guiHost?.dialogs().hub, link: () => link,
+			sessions: () => client?.isConnected() ? client.listSessions() : Promise.reject(), failed: () => log.line("error", { code: "attention-write" }) });
+		await attention.initial;
+	}
 	trace("listen", listening);
 	void startedAtLast.then((started) => {
 		if (!started || phase === "stopping") return;
@@ -850,6 +858,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// Not when the start gave up while it waited (a stop, a restart, a displacement): a timer made now would outlive `shutdown`, which has run its list already.
 	if (slot.primary && !leaving && phase === "starting") {
 		dialogsOut().start();
+		if (attention) stops.push(guiHost.dialogs().hub.onChange(attention.changed));
 		// A controller that gained `dispatch` mid-dialog gets it, a dialog unanswered for 30 minutes is told, and each controller's unit-status goes out when it changed or a minute has passed.
 		timers.push(setInterval(() => void meter.run("dialogs-units", () => Promise.all([dialogsOut().tick(), unitsOut().tick()])), o.unitsMs ?? 15_000));
 		// Auto mode's backstop (autoback.ts): a wait older than 30 s that a session on an older sb did not cancel gets the GUI's cancel, once, with an intercom message.
@@ -880,6 +889,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		});
 		clearStartError(slot);
 		log.line("ready", { ms: now() - startedAt });
+		void attention?.tick();
 		markReady(true);
 	}
 	return handle;

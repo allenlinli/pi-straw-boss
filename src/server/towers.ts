@@ -179,6 +179,7 @@ export function createTowers(o: TowersOptions): Towers {
 	const cardsFor = (l: Live): number => openCards(waitRows(slot, isHeadL(l) ? HEAD_KEY : l.record.workspace, now(), isHeadL(l)).rows);
 	const cardsElsewhere = (): number => listed().reduce((n, t) => n + openCards(waitRows(slot, t.workspace, now(), false).rows), 0);
 	const api: Towers = {
+		waitWorkspaces: () => ({ keys: [HEAD_KEY, ...listed().map(t => t.workspace)], complete: core.n.loadedAll && now() >= core.n.recoverUntil }),
 		waitList: (only, own) => {
 			const h = headLive();
 			return waitList({ slot, now, locale: localeOf(core.o.env, slot.stateDir), auto: autoView }, listed(), h ? { at: h.record.workspace } : waitRows(slot, HEAD_KEY, now(), true).rows.length ? {} : undefined, only, own);

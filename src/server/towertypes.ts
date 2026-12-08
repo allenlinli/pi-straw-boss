@@ -148,6 +148,7 @@ export interface Towers {
 	memory(workspace: string, json: Record<string, unknown>, via?: PressDoor): { status: number; body: Record<string, unknown> } | Promise<{ status: number; body: Record<string, unknown> }>;
 	/** The boss's open waits of every tower and the head, or of one workspace (or `head`): the read behind `boss-waits` (waitlist.ts). Throws for a workspace nobody serves. */
 	waitList(only?: string, own?: string): WaitList;
+	waitWorkspaces(): { keys: string[]; complete: boolean };
 	/** The digest of one workspace's own waits that its standing prompt's and its runs' polls carry; undefined when the server stands in for no tower there. */
 	waitDigest(workspace: string): WaitDigest | undefined;
 	/** A tool a run calls (`run-tool`): checked against the token's kind, done as the tower identity. */

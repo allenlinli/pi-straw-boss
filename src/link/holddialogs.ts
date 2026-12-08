@@ -1,3 +1,4 @@
+import { attentionChanged } from "../attention/change.ts";
 import type { HolderCore } from "./holdertypes.ts";
 import { Buffer } from "node:buffer";
 import { allyLabel } from "../boardauto.ts";
@@ -79,6 +80,7 @@ export class HolderDialogs {
 		if (held && held.from !== from) return void this.c.o.store.log({ event: "drop", team: run.team, reason: "confirm-request-id-taken", from, kind: "confirm-request" });
 		while (this.confirms.size >= CONFIRM_MAX) this.confirms.delete(this.confirms.keys().next().value!);
 		this.confirms.set(p.dialogId, { dialogId: p.dialogId, team: run.team, from, fromLabel: sender?.label ?? shortId(from), fromShort: shortId(from), digest: p.digest, tool: p.tool, args: p.args, tower: p.tower, at: now });
+		attentionChanged(this.c.o.stateDir);
 		this.c.o.notify(`Straw Link: ${sender?.label ?? shortId(from)} asks you to confirm a ${restrictLabel(p.tool)} call from its tower`, "warning");
 	}
 	takeConfirmAnswer(run: TeamRun, roster: RosterState, header: Header, p: ConfirmAnswer): void {
@@ -106,6 +108,7 @@ export class HolderDialogs {
 		const run = this.c.runs().get(c.team);
 		if (!run || run.dead || !this.c.running() || !this.device) return { ok: false, error: "That team is not running on this device" };
 		this.confirms.delete(dialogId);
+		attentionChanged(this.c.o.stateDir);
 		await run.outbox.submit((seq) => {
 			const { state } = this.c.loadTeam(run.team), key = state.keys.get(state.epoch);
 			if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
@@ -289,12 +292,14 @@ export class HolderDialogs {
 		if (!(this.c.o.attended?.() ?? true) || !sender || sender.attended) return void this.c.o.store.log({ event: "drop", team: run.team, reason: "dialog-open-unexpected", from: header.from, kind: "dialog-open" });
 		const fresh = this.dialogViews.put({ team: run.team, device: header.from, dialogId: p.dialogId, digest: p.digest, owner: p.owner, dialog: p.dialog, at: this.c.now() });
 		this.c.o.store.log({ event: "dialog-in", team: run.team, from: header.from, dialog: p.dialogId, fresh });
+		attentionChanged(this.c.o.stateDir);
 		if (fresh) this.c.o.notify(`Straw Link: ${sender.label} asks a question (${restrictOwner(p.owner)})`, "warning");
 	}
 	takeDialogClose(run: TeamRun, header: Header, p: DialogClose): void {
 		// Only the team that holds the card may close it: a withdrawal sent on one team can arrive after the open on another.
 		if (this.dialogViews.get(header.from, p.dialogId)?.team !== run.team) return;
 		this.dialogViews.close(header.from, p.dialogId, p.by, this.c.now());
+		attentionChanged(this.c.o.stateDir);
 	}
 	takeDialogAnswer(run: TeamRun, roster: RosterState, header: Header, p: DialogAnswer): void {
 		const drop = (reason: string) => this.c.o.store.log({ event: "drop", team: run.team, reason, from: header.from, kind: "dialog-answer", dialog: p.dialogId });
@@ -366,6 +371,21 @@ export class HolderDialogs {
 		if (outcome instanceof Error) return { ok: false, error: outcome instanceof RelayError && outcome.code === "unknown-kind" ? "The relay does not take stop requests yet" : `The stop request was not sent: ${refusal(outcome)}` };
 		return { ok: true, status: outcome === "posted" ? "sent" : "queued", stopId, id };
 	}
+	/** Read the holder's local inbox. Unlike the page list this must distinguish an unreadable roster from no members. */
+	attention(): boolean | undefined {
+		if (!this.c.running() || !this.device) return undefined;
+		const cfg = this.c.o.config(), confirms = this.confirmRequests(), now = this.c.now();
+		let complete = !cfg.problems.length;
+		for (const team of cfg.teams.keys()) {
+			const r = this.c.runs().get(team);
+			if (!r || r.dead || r.upSince === undefined || r.downSince !== undefined) { complete = false; continue; }
+			try {
+				const members = this.c.loadTeam(team).state.members;
+				if (this.dialogViews.waiting(team, members, now) || confirms.some(c => c.team === team && members.has(c.from))) return true;
+			} catch { complete = false; }
+		}
+		return complete ? false : undefined;
+	}
 	/** The forwarded dialogs of devices still in their team: those waiting for this device's boss, and with `ended` the ones that closed in the last two minutes (the card says how). */
 	dialogRequests(ended = false) {
 		const all = this.dialogViews.list((v) => {
@@ -388,6 +408,7 @@ export class HolderDialogs {
 		const run = this.c.runs().get(v.team);
 		if (!run || run.dead || !this.c.running() || !this.device) return { ok: false, error: "That team is not running on this device" };
 		v.answered = true;
+		attentionChanged(this.c.o.stateDir);
 		try {
 			await run.outbox.submit((seq) => {
 				const { state } = this.c.loadTeam(run.team), key = state.keys.get(state.epoch);

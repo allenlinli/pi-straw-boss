@@ -395,6 +395,10 @@ export class DialogViews {
 	get(device: string, dialogId: string): DialogView | undefined {
 		return this.views.get(this.key(device, dialogId));
 	}
+	/** Non-mutating look at the same incoming cards, not their close notices or answers in flight. */
+	waiting(team: string, members: ReadonlyMap<string, unknown>, now: number): boolean {
+		return [...this.views.values()].some(v => v.team === team && members.has(v.device) && !v.closed && !v.answered && now - v.at <= OPEN_STALE_MS);
+	}
 	/** Those of devices `keep` still counts as members; an ended one only until `CLOSED_MS` after it ended, and an open one only until `OPEN_STALE_MS` after the device last sent it. */
 	list(keep: (v: DialogView) => boolean, now: number): DialogView[] {
 		for (const [k, v] of this.views) if (!keep(v) || (v.closed ? now - v.closed.at > CLOSED_MS : now - v.at > OPEN_STALE_MS)) this.views.delete(k);

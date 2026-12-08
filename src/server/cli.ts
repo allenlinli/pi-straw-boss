@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { stateDirOf } from "./paths.ts";
+import { readAttention } from "./attentionfile.ts";
 import { herdrCall, herdrRun, type HerdrRun, panes, type Session, socketRun, workspaces } from "../herdr.ts";
 import { loadIntercom } from "./intercom.ts";
 import { pruneState } from "./stateprune.ts";
@@ -47,7 +48,7 @@ export class UsageError extends Error {}
 /** `watch` is retired in 0.83.0 (docs/specs/2026-11-23-lite-b2-d-e-f.md §3, e_cli=retire): a monitor that still starts it fails at once and says where to go. */
 export const WATCH_RETIRED = "`watch` is retired in 0.83.0: a main or a train watches with the boss_watch tool (key, quiet, idle, until), and the sb server wakes it with one message per change. Stop this monitor.";
 const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
-	worktrees: { value: [], switch: ["json", "apply"] },
+	attention: { value: [], switch: [] }, worktrees: { value: [], switch: ["json", "apply"] },
 	park: { value: [], switch: ["all", "json"] }, unpark: { value: [], switch: ["all", "json"] },
 	up: { value: ["timeout", "dir", "label", "reason"], switch: ["exact", "force"] }, serve: { value: [], switch: [] }, stop: { value: [], switch: [] }, status: { value: [], switch: [] },
 	restart: { value: ["reason", "by"], switch: ["downgrade", "force"] }, logs: { value: ["lines"], switch: ["follow"] }, prompt: { value: ["workspace", "state-dir"], switch: [] }, procs: { value: ["owner", "checkout"], switch: [] }, pane: { value: ["checkout"], switch: ["force"] }, ward: { value: ["item", "until"], switch: ["stop"] }, doctor: { value: ["session"], switch: ["json"] }, train: { value: [], switch: [] }, run: { value: ["by", "detach", "detach-reason", "acl-token"], switch: ["detached"] }, prune: { value: [], switch: ["dry-run"] },
@@ -170,6 +171,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 		return 2;
 	}
 	const { command, flags } = args;
+	if (command === "attention") { out(`${JSON.stringify(await readAttention(deps.stateDir ?? stateDirOf(env), deps.ctx?.now))}\n`); return 0; }
 	if (command === "run" && flags["acl-token"] !== undefined && !ACL_TOKEN.test(String(flags["acl-token"]))) {
 		err(`--acl-token is 32 hex digits\n${USAGE}\n`);
 		return 2;

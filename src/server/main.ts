@@ -613,7 +613,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	writeOwn();
 	if (slot.primary) {
 		attention = serverAttention({ slot, now, ready: () => phase === "ready", towers: () => towers, hub: () => guiHost?.dialogs().hub, link: () => link,
-			sessions: () => client?.isConnected() ? client.listSessions() : Promise.reject(), failed: () => log.line("error", { code: "attention-write" }) });
+			sessions: () => client?.isConnected() ? client.listSessions() : Promise.reject(), failed: () => log.line("error", { code: "attention-write" }), unknown: sources => log.line("attention-unknown", { sources: sources.join(",") }) });
 		await attention.initial;
 	}
 	trace("listen", listening);

@@ -194,6 +194,7 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 
 | 指令 | 做什麼 |
 | --- | --- |
+| `cli.mjs attention` | 直接讀取 `attention.json`，不連擁有者的控制 socket。輸出的 JSON 以 `active`、`clear` 或 `unknown` 表示狀態；快照過期或不存在時為 `unknown`。 |
 | `cli.mjs status`、`cli.mjs logs` | server 的狀態與它的 log。 |
 | `cli.mjs worktrees prune [--json] [--apply]` | 列出可清理的閒置 Git 工作樹及其他工作樹保留的原因。加上 `--apply` 才會重新檢查並刪除；Git 拒絕時回報原因，不強制移除工作樹或分支。 |
 | `cli.mjs prune --dry-run` | 預先計算會清除多少過期角色紀錄、已結束火車檔和消失工作區的塔台資料夾。不寫入資料目錄。 |

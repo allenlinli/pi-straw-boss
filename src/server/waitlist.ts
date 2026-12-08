@@ -4,7 +4,7 @@ import { HEAD_KEY } from "../headkey.ts";
 import { tidy, type View, type ViewCard } from "../memorycmd.ts";
 import type { Locale } from "../locale.ts";
 import type { Slot } from "./record.ts";
-import { lapsed, MEM, memoryView, readMemory } from "./towermemory.ts";
+import { lapsed, MEM, type Memory, memoryView, readMemory } from "./towermemory.ts";
 
 // The waits that wait for the boss, as one read (docs/specs/2026-11-10-wait-cards-tui.md, §1): the control command `boss-waits` lists every tower's and the head's open cards for `/boss wait` and the tower prompt's picker, and the polls of
 // a standing prompt and of a local or head run carry a short digest of the pane's own tower. Read only. A run token never gets here (the commands are in no list of rungate.ts); the text of a card is cleaned again at this reader
@@ -56,17 +56,19 @@ export interface ListDeps {
 export function waitRows(slot: Slot, key: string, now: number, head: boolean): { rows: WaitRow[]; problem?: string } {
 	const { memory, problem } = readMemory(slot, key, now);
 	if (problem) return { rows: [], problem };
+	return { rows: rowsFromMemory(memory, now, head) };
+}
+
+export function rowsFromMemory(memory: Memory, now: number, head: boolean): WaitRow[] {
 	const kept = { ...memory, entries: memory.entries.filter((e) => e.kind === "wait" && e.for === "boss" && (e.state === "open" || e.state === "answered") && !(head && lapsed(e, now))) };
 	// SAFETY: the view's entries are what `View` repeats (memorycmd.ts), with `state` and `at` the types of this reader.
 	const view = tidy(memoryView(kept) as unknown as View);
-	return {
-		rows: view.entries.reverse().map((e): WaitRow => ({
-			id: e.id, text: e.text, at: clean(e.at, 40), state: e.state === "answered" ? "answered" : "open",
-			...(e.answered ? { answered: clean(e.answered, 40) } : {}), ...(e.card ? { card: e.card } : {}),
-			...(e.press ? { press: { act: clean(e.press.act, 20), ...(Number.isInteger(e.press.option) ? { option: e.press.option! } : {}), ...(e.press.reason ? { reason: clean(e.press.reason, 1000) } : {}), ...(e.press.at ? { at: clean(e.press.at, 40) } : {}), ...(e.press.secretAsked ? { secretAsked: clean(e.press.secretAsked, 40) } : {}) } } : {}),
-			...(e.parked ? { parked: true as const } : {}),
-		}))
-	};
+	return view.entries.reverse().map((e): WaitRow => ({
+		id: e.id, text: e.text, at: clean(e.at, 40), state: e.state === "answered" ? "answered" : "open",
+		...(e.answered ? { answered: clean(e.answered, 40) } : {}), ...(e.card ? { card: e.card } : {}),
+		...(e.press ? { press: { act: clean(e.press.act, 20), ...(Number.isInteger(e.press.option) ? { option: e.press.option! } : {}), ...(e.press.reason ? { reason: clean(e.press.reason, 1000) } : {}), ...(e.press.at ? { at: clean(e.press.at, 40) } : {}), ...(e.press.secretAsked ? { secretAsked: clean(e.press.secretAsked, 40) } : {}) } } : {}),
+		...(e.parked ? { parked: true as const } : {}),
+	}));
 }
 
 /** The head's label in the server's own words (a pane has no theme). */

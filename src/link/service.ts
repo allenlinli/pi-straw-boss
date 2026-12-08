@@ -376,7 +376,7 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 		get store(): LinkStore {
 			return store;
 		},
-		attended,
+		attended, inUse,
 		/** The policy as the file reads now, and the path the box watches (operatebox.ts). */
 		policyNow: (): Policy => policy(),
 		policyPath: policyDeps.path,

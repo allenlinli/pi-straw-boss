@@ -1,11 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export type Attention = "active" | "clear" | "unknown";
 const SCOPE = "boss-waits,owner-dialogs,link-dialogs", FRESH_MS = 60_000;
 const file = (dir: string) => join(dir, "attention.json");
 const snapshot = (state: Attention, at: number) => ({ v: 1 as const, state, computedAt: new Date(at).toISOString(), scope: SCOPE, freshForMs: FRESH_MS });
+
+export async function sweepAttention(dir: string): Promise<void> {
+	const entries = await readdir(dir, { withFileTypes: true });
+	await Promise.all(entries.filter(e => e.isFile() && /^attention\.json\..+\.tmp$/.test(e.name)).map(e => unlink(join(dir, e.name))));
+}
 
 export async function writeAttention(dir: string, state: Attention, at: number): Promise<void> {
 	const dst = file(dir), tmp = `${dst}.${randomUUID()}.tmp`;

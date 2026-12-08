@@ -222,7 +222,8 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 				if (s.id === me || s.herdrLocation?.status === "not_hosted") continue;
 				const b = bridges.get(s.id);
 				if (s.herdrLocation?.status !== "current" || !s.herdrLocation.paneId || !b || b.seenEpoch !== ch.owner.epoch) { complete = false; continue; }
-				if (b.dialogs.some(d => !d.busy && !d.secret && OWNERS.some(o => o.name === d.owner))) return true;
+				if (b.secretOpen === true || b.dialogs.some(d => !d.busy && !d.secret && OWNERS.some(o => o.name === d.owner))) return true;
+				if (b.secretOpen !== false) complete = false; // an older bridge omits terminal-only prompts
 			}
 			return complete ? false : undefined;
 		},

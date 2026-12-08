@@ -4,14 +4,17 @@ import { HEAD_KEY } from "../headkey.ts";
 import type { Session } from "../herdr.ts";
 import type { LinkService } from "../link/service.ts";
 import { readTowerRuns } from "./towerruns.ts";
-import { openBossWait } from "./askmirror.ts";
-import { type Attention, writeAttention } from "./attentionfile.ts";
+import { openCards, rowsFromMemory } from "./waitlist.ts";
+import { type Attention, sweepAttention, writeAttention } from "./attentionfile.ts";
 import { headId, type Slot, towerId } from "./record.ts";
-import { lapsed, loadMemoryLater, memorySummary, sweep } from "./towermemory.ts";
+import { lapsed, loadMemoryLater, sweep } from "./towermemory.ts";
 import type { Towers } from "./towertypes.ts";
 
 // Only a witnessed open decision is positive. A negative needs every source, including the membership
 // of the hub in this broker epoch. No page, event replay, Herdr CLI, or net-wide GUI rebuild is needed.
+const SOURCES = ["boss-waits", "owner-dialogs", "run-dialogs", "link-dialogs"] as const;
+type Missing = readonly (typeof SOURCES[number])[];
+type Unknown = (sources: Missing) => void;
 type Reading = boolean | undefined;
 const combine = (read: Reading[]): Reading => read.includes(true) ? true : read.every(r => r === false) ? false : undefined;
 const safe = async (read: () => Reading | Promise<Reading>): Promise<Reading> => { try { return await read(); } catch { return undefined; } };
@@ -20,7 +23,7 @@ interface Sources {
 	towers(): ReturnType<Towers["waitWorkspaces"]> | undefined; hub(): Pick<Hub, "attention"> | undefined; sessions(): Promise<Session[]>;
 	runDialog(): boolean | undefined; linkDialog(): boolean | undefined;
 }
-export async function attentionOf(d: Sources): Promise<Attention> {
+export async function attentionOf(d: Sources, unknown?: Unknown): Promise<Attention> {
 	const towers = d.towers(), workspaces = towers?.keys ?? [], at = d.now();
 	const read = await Promise.all([
 		safe(async () => {
@@ -28,8 +31,8 @@ export async function attentionOf(d: Sources): Promise<Attention> {
 				const { memory, problem } = await loadMemoryLater(d.slot, ws);
 				if (problem) return undefined;
 				sweep(memory, at);
-				memory.entries = memory.entries.filter(e => e.state === "open" && !(e.parked && lapsed(e, at)));
-				return memorySummary(memory, ws === HEAD_KEY ? at : undefined).bossWaits.some(openBossWait);
+				memory.entries = memory.entries.filter(e => !e.returned && !(e.parked && lapsed(e, at)));
+				return openCards(rowsFromMemory(memory, at, ws === HEAD_KEY)) > 0;
 			})));
 			return combine([...waits, towers?.complete ? false : undefined]);
 		}),
@@ -43,44 +46,55 @@ export async function attentionOf(d: Sources): Promise<Attention> {
 		safe(d.runDialog), safe(d.linkDialog),
 	]);
 	const any = combine(read);
+	if (any === undefined) unknown?.(SOURCES.filter((_, i) => read[i] === undefined));
 	return any === true ? "active" : any === false ? "clear" : "unknown";
 }
 
 export function serverAttention(d: Pick<Sources, "slot" | "now" | "sessions" | "hub"> & {
-	ready(): boolean; towers(): Towers | undefined; link(): LinkService | undefined; failed(): void;
+	ready(): boolean; towers(): Towers | undefined; link(): LinkService | undefined; failed(): void; unknown: Unknown;
 }) {
-	return startAttention(d.slot.stateDir, d.now, () => {
+	return startAttention(d.slot.stateDir, d.now, missing => {
 		if (!d.ready()) return Promise.resolve("unknown");
 		const towers = d.towers();
 		return attentionOf({ ...d, towers: () => towers?.waitWorkspaces(),
 			linkDialog: () => {
 				const link = d.link();
-				if (!link || link.policyMode() === "refused" || readTowerRuns(d.slot.stateDir).problem) return undefined;
-				return link.holder?.attention();
+				if (!link) return undefined;
+				if (link.policyMode() === "refused") return false;
+				if (readTowerRuns(d.slot.stateDir).problem) return undefined;
+				return link.inUse() ? link.holder?.attention() : false;
 			},
-			runDialog: () => towers?.runs.kids()?.dialogs().some(d => d.approval || ["confirm", "select", "input"].includes(d.method)) ?? false,
-		});
-	}, d.failed);
+			runDialog: () => Boolean(towers?.runs.kids()?.dialogs().length),
+		}, missing);
+	}, d.failed, d.unknown);
 }
 
 /** A single writer. Source reads can finish after stop but cannot overwrite its unknown. A stalled
  * read cannot extend the lifetime of an earlier verdict: each heartbeat then publishes unknown. */
-export function startAttention(dir: string, now: () => number, read: () => Promise<Attention>, failed: () => void) {
-	let stopped = false, pending: Promise<void> | undefined, writes = Promise.resolve(), last: { state: Attention; at: number } | undefined;
-	const publish = (state: Attention, at: number, force = false) => {
+export function startAttention(dir: string, now: () => number, read: (missing: Unknown) => Promise<Attention>, failed: () => void, unknown?: Unknown) {
+	let warnedAt: number | undefined, lastMissing = "";
+	const warn = () => { const at = now(); if (warnedAt === undefined || at < warnedAt || at - warnedAt >= 60_000) { warnedAt = at; failed(); } };
+	let stopped = false, pending: Promise<void> | undefined, writes = sweepAttention(dir).catch(warn), last: { state: Attention; at: number } | undefined;
+	const publish = (state: Attention, at: number, force = false, missing: Missing = SOURCES) => {
 		writes = writes.then(async () => {
-			if (!force && (stopped || (last?.state === state && at >= last.at && at - last.at < 30_000))) return;
+			if (!force && stopped) return;
+			const key = !force && state === "unknown" ? missing.join(",") : "";
+			if (key && key !== lastMissing) unknown?.(missing);
+			lastMissing = key;
+			if (!force && last?.state === state && at >= last.at && at - last.at < 30_000) return;
 			await writeAttention(dir, state, at);
-			last = { state, at };
-		}).catch(failed);
+			last = { state, at }; warnedAt = undefined;
+		}).catch(warn);
 		return writes;
 	};
 	const tick = () => {
 		if (stopped) return;
 		if (pending) { if (!last || now() - last.at >= 30_000) void publish("unknown", now()); return pending; }
 		const at = now();
-		pending = Promise.resolve().then(read).catch(() => "unknown" as const).then(state => {
-			if (!stopped) return publish(now() - at < 30_000 && now() >= at ? state : "unknown", at);
+		let missing: Missing = SOURCES;
+		pending = Promise.resolve().then(() => read(s => { missing = s; })).catch(() => "unknown" as const).then(state => {
+			const fresh = now() - at < 30_000 && now() >= at;
+			if (!stopped) return publish(fresh ? state : "unknown", at, false, fresh ? missing : SOURCES);
 		}).finally(() => { pending = undefined; });
 		return pending;
 	};

@@ -377,9 +377,11 @@ export class HolderDialogs {
 		const cfg = this.c.o.config(), confirms = this.confirmRequests(), now = this.c.now();
 		let complete = !cfg.problems.length;
 		for (const team of cfg.teams.keys()) {
-			const r = this.c.runs().get(team);
-			if (!r || r.dead || r.upSince === undefined || r.downSince !== undefined) { complete = false; continue; }
 			try {
+				const store = this.c.o.store, stamp = store.teamStamp(team);
+				if (stamp === "missing" || stamp === (this.c.stopped.get(team) ?? store.readStopped(team)?.stamp)) continue;
+				const r = this.c.runs().get(team);
+				if (!r || r.dead || r.upSince === undefined || r.downSince !== undefined) { complete = false; continue; }
 				const members = this.c.loadTeam(team).state.members;
 				if (this.dialogViews.waiting(team, members, now) || confirms.some(c => c.team === team && members.has(c.from))) return true;
 			} catch { complete = false; }

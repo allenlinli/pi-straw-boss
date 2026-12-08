@@ -853,8 +853,8 @@ A main on an attended device can hold a teammate's unattended box: while the hol
 An indicator can poll `<state dir>/attention.json` or run `cli.mjs attention`; neither needs the owner socket.
 The primary sb server replaces this file atomically with mode `0600` and refreshes it at least once a minute.
 Its five fields are `v` (1), `state`, `computedAt` (an ISO timestamp), `scope` (`boss-waits,owner-dialogs,link-dialogs`), and `freshForMs` (60000).
-`active` means at least one open workspace or head tower wait for the boss, a native question or approval, or a forwarded dialog or confirmation received by this computer still needs an answer. An idle pane or a build waiting its turn does not count.
-`clear` means every source was available and read in full. If no decision is visible but a source is missing (including a Link holder that has not started), the result is `unknown`.
+`active` means a tower card, a local prompt (including an editor or `secret_drop`), or a forwarded question or approval still needs the boss. Pressing a card clears it from the indicator unless it still needs secret entry. The bridge reports only whether a secret prompt is open. An idle pane or queued build does not count.
+`clear` means every source in scope was read in full. Link contributes no pending questions when it is not set up or its policy is refused; stopped teams and teams without a local team file are skipped. If no question is visible but an expected source cannot report (for example, its Link holder has not started), the result is `unknown`.
 On shutdown the server writes `unknown`. After a crash the old file may remain: treat a missing or unreadable file, a future timestamp, or an age greater than `freshForMs` as `unknown`, as the CLI does.
 
 ### Auto mode

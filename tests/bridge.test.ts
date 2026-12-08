@@ -96,7 +96,7 @@ test("G's channel from the start when gui.json names another session (the server
 	s.own();
 	assert.deepEqual(s.published.map((p) => [p.ns, p.audience]), [[guiNamespace("G"), "owner"]]);
 	const list = s.published[0]!.payload as Dialogs;
-	assert.deepEqual({ ...list, bridgeId: "" }, { version: 1, type: "dialogs", bridgeId: "", pane: "wA:p1", file: "/s/2026_S.jsonl", dialogs: [{ owner: "robot-hand", id: "d1", toolCallId: "c1", digest: DIGEST, select: SELECT }], closed: [], documents: [] });
+	assert.deepEqual({ ...list, bridgeId: "" }, { version: 1, type: "dialogs", bridgeId: "", pane: "wA:p1", file: "/s/2026_S.jsonl", secretOpen: false, dialogs: [{ owner: "robot-hand", id: "d1", toolCallId: "c1", digest: DIGEST, select: SELECT }], closed: [], documents: [] });
 	s.regs[0]!.onEvent({ type: "connection", connected: true });
 	assert.equal(s.lists().length, 2, "resent when the connection comes back");
 	s.events.emit("robot-hand:closed", { version: 1, id: "d1", by: "local" });
@@ -735,6 +735,17 @@ test("secret_drop (SB-F001): a secret dialog is never relayed to the GUI, with o
 	const x = secretSession();
 	assert.deepEqual(x.s.lists().at(-1), [], "the secret's label, steps, and destination do not leave the session either");
 	assert.equal(JSON.stringify(x.s.published).includes('"key"'), false, "no public key is made or relayed");
+});
+
+test("a secret prompt reports only its open bit, then clears it without sending its id or contents", () => {
+	const { s, digest } = secretSession();
+	const last = () => s.published.at(-1)!.payload;
+	assert.equal(Reflect.get(last(), "secretOpen"), true);
+	s.events.emit("robot-hand:secret:closed", { version: 1, id: "s1", by: "local" });
+	assert.equal(Reflect.get(last(), "secretOpen"), false, "explicit false distinguishes a current bridge from an older one");
+	const sent = JSON.stringify(s.published);
+	for (const privateValue of [digest, '"s1"', '"c1"', "Deploy token", "Create one.", ".env.local"]) assert.ok(!sent.includes(privateValue));
+	s.fire("session_shutdown");
 });
 
 test("secret_drop (SB-F001): whatever an answer to the secret dialog carries (a plain value, a sealed one, nothing) is refused and nothing reaches the owner", () => {

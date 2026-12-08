@@ -35,7 +35,7 @@ test("boss_server status omits GUI credentials in text and details", async (t) =
 	const world = new World();
 	try {
 		const agent = world.agent({
-			id: "main", pane: "wA:p1", tab: "wA:t1", ui: true, env: sw.env,
+			id: "main", pane: "wA:p1", tab: "wA:t1", ui: true, env: { HOME: sw.env.HOME!, PI_CODING_AGENT_DIR: sw.env.PI_CODING_AGENT_DIR! },
 			deps: { stateDir: sw.stateDir, version: "0.44.0", server: sw.server() },
 		});
 		await agent.start();

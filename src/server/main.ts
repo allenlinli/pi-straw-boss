@@ -360,7 +360,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		const began = now();
 		timers.forEach(clearInterval);
 		stops.forEach((stop) => stop());
-		await attention?.stop();
+		const snapshotStopped = attention?.stop(); // Stop collecting now; flushing the file must not delay GUI leave, run quits or socket closure.
 		forwarder?.stop(); // the link holder's record goes before the server does, so the next server takes it at its first look and no relay stream is left half open
 		operateBox?.stop(); // each operate session says `close` to its operator while the holder still runs
 		operateHost?.stop(); // and each session of this computer's own to a box
@@ -377,7 +377,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		// A stop on purpose waits for its runs to quit (and, off Windows, for the signal to a pi that stays): the exit does not come before it has either happened or been decided, however long the process table read takes.
 		await Promise.race([Promise.all([towers?.stop({ quitRuns: phase === "stopping" }), client?.disconnect().catch(() => {})]), sleep(LEAVE_MS + (phase === "stopping" ? runsStopMs() : 0))]);
 		const disconnected = now();
-		await control?.close();
+		await Promise.all([control?.close(), snapshotStopped]);
 		log.line("exit", { code, disconnectMs: disconnected - began, closeMs: now() - disconnected });
 		markReady(false);
 		finish(code);

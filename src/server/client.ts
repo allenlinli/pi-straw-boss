@@ -811,8 +811,7 @@ export async function describe(ctx: Ctx): Promise<Record<string, unknown>> {
 		...(record ? {
 			pid: record.pid, ...(record.started ? { started: record.started } : {}), version: record.version, mode: record.mode, desk: record.desk,
 			...(record.stopped ? { stopped: true } : {}), ...(record.restarting ? { restarting: record.restarting } : {}), ...(record.lastError ? { lastError: record.lastError } : {}),
-			...(record.lastRestart ? { lastRestart: record.lastRestart } : {}),
-			...(record.gui ? { gui: { port: record.gui.port, ...(record.gui.stopped ? { stopped: true } : {}) } } : {}),
+			...(record.lastRestart ? { lastRestart: record.lastRestart } : {}), ...(record.gui ? { gui: { port: record.gui.port, ...(record.gui.stopped ? { stopped: true } : {}) } } : {}),
 			...(record.detach ? { detach: record.detach, ...(record.detachFailure ? { detachFailure: record.detachFailure } : {}) } : {}), ...(detachWarning(record) ? { warning: detachWarning(record) } : {}),
 			...(seen.denied ? { reachable: false, warning: unreachableText(record) } : {}),
 			...(seen.runs && !seen.live && !seen.denied && !seen.legacy ? { reachable: false, warning: heldText(ctx, seen) } : {}),

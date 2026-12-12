@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { boardPath } from "../train/board.ts";
 import { HEAD_KEY } from "../headkey.ts";
 import type { LedgerRow } from "../opener.ts";
+import type { TrainDeployment } from "../train/targets.ts";
 import { renameInto, secretDir, type Slot } from "./record.ts";
 
 // What the tower service keeps on disk (docs/specs/2026-10-26-sb-backend.md, State): `tower/<workspace id>/` in the server's slot, mode 700, each file written by rename, mode 600. The head tower keeps the same files in
@@ -345,13 +346,17 @@ function trainOpens(slot: Slot, project: string, code: string, now: number): { f
 export function trainOpenOf(slot: Slot, project: string, code: string, now: number): LedgerRow["opened"] {
 	return trainOpens(slot, project, code, now).at(-1)?.e.opened;
 }
-/** A car that joined a train after its open (carjoin.ts): its head goes into `kept.joined` of every row of that open that keeps its manifest, so a take-back after a restart notes the train with it. */
-export function joinTrainOpen(slot: Slot, project: string, code: string, head: string, now: number): void {
+/** A join and its deployment requirements persist together. A return/drop changes only the plan, never the heads the train may set. */
+export function joinTrainOpen(slot: Slot, project: string, code: string, head: string, now: number, deployment?: TrainDeployment): void {
 	const files = new Map<string, { entries: LedgerRow[] }>();
 	for (const { file, found, e } of trainOpens(slot, project, code, now)) {
 		const kept = e.opened?.kept;
-		if (!kept || !Array.isArray(kept.heads) || kept.heads.includes(head) || kept.joined?.includes(head)) continue;
-		kept.joined = [...(Array.isArray(kept.joined) ? kept.joined : []), head].slice(0, 64);
+		if (!kept || !Array.isArray(kept.heads)) continue;
+		if (!kept.heads.includes(head) && !kept.joined?.includes(head)) {
+			if (deployment?.cars[head] === null) continue;
+			kept.joined = [...(Array.isArray(kept.joined) ? kept.joined : []), head].slice(0, 64);
+		} else if (!deployment) continue;
+		if (deployment) kept.deployment = deployment;
 		files.set(file, found);
 	}
 	for (const [file, found] of files) writeDurable(file, found);

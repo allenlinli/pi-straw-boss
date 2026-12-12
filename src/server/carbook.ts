@@ -13,6 +13,8 @@ import type { Candidate, Clash } from '../train/clash.ts';
 import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { slipBlocks, slipLines } from "../train/accept.ts";
+import { openHeads } from "../train/takeback.ts";
+import { requiredTargets, withReceipt, type DeploymentReceipt } from "../train/targets.ts";
 import { writePrivate } from "../trainboard.ts";
 import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, MAX_SLIP_CHARS, RESTART_KEEP_MS, restartEntries, restartWord, restoredOf, savedOf, type Kept, type Unconfirmed } from "./carkeep.ts";
 import type { Loaded, SavedForward } from "./carstore.ts";
@@ -237,6 +239,31 @@ export class CarBook {
 	appNamesOf(checkout: string | undefined) { return this.landing.appNamesOf(checkout); }
 	noteTrain(t: Omit<TrainRecord, "at">): void { this.landing.noteTrain(t); }
 	trainOf(project: string, code: string) { return this.landing.trainOf(project, code); }
+	/** Only for the opener. A later forward of the same head cannot replace the slip the server actually received. Include transfers by head. */
+	deploymentReceipts(project: string, code: string, sender: string, heads: string[]): DeploymentReceipt[] {
+		return [...(this.cars.get(project)?.values() ?? [])].flatMap(({ file, slip }) => {
+			const receipt = file.states[0];
+			if (receipt?.state !== "received" || receipt.by.session !== sender || endOf(file) || (receipt.train !== code && !heads.includes(file.car.head))) return [];
+			return [{ head: file.car.head, slip }];
+		});
+	}
+	/** The proof owed for a landing, including an ended train after restart. Never substitute today's checkout or a trainboard for an unknown plan. */
+	deploymentFor(project: string, code: string, app: string): { targets: string[] } | { refusal: string } {
+		const record = this.trainOf(project, code), kept = record ? undefined : this.d.openOf?.(project, code)?.kept;
+		const plan = record?.deployment ?? kept?.deployment, heads = record?.heads ?? (kept && openHeads(kept));
+		if (!plan || !heads || plan.app !== app || !Array.isArray(plan.auto) || !isObject(plan.cars) || heads.some(h => !Object.hasOwn(plan.cars, h)) ||
+			!plan.auto.every(isName) || Object.values(plan.cars).some(row => row !== null && !(Array.isArray(row) && row.every(isName)))) {
+			return { refusal: `sb: train ${code} has no complete departure targets for ${app}` };
+		}
+		return { targets: requiredTargets(plan) };
+	}
+	private leaveDeployment(project: string, code: string, head: string) {
+		const record = this.trainOf(project, code), plan = record ? record.deployment : this.d.openOf?.(project, code)?.kept?.deployment;
+		if (!plan?.cars[head]) return;
+		const next = { ...plan, cars: { ...plan.cars, [head]: null } };
+		this.d.joinOpen?.(project, code, head, next);
+		if (record) record.deployment = next;
+	}
 	/** The owner lookup's read (docs/specs/2026-12-09-owner-lookup.md §1): the forwards, each life with whether its train holds its head (a car riding it), and the history a start took back. No copy: read only. */
 	ownerRead() { return { forwards: this.forwards, unconfirmed: [...this.unconfirmed.values()], lives: [...this.cars].flatMap(([project, held]) => [...held.values()].map(({ file }) => ({ project, file, riding: ((r) => r !== undefined && Boolean(this.trainOf(project, String(r.train))?.heads.includes(file.car.head)))(file.states.find((s) => s.state === "received")) }))) }; }
 	/** Sessions whose wrap records are needed by a queued car or unconfirmed restart history. */
@@ -431,6 +458,11 @@ export class CarBook {
 			const code = String(fields.train), record = this.trainOf(project, code);
 			if (state === "received") joins = joining(this.d, { project, code }, record, { ticket: label, app: slip.app, head, session: setter.session, label }, [...(this.cars.get(project)?.values() ?? [])].map((h) => h.file).filter((f) => f.states.some((s) => s.state === "received" && s.train === code)), record !== undefined && this.registration.registered(record.session));
 			if (!file) (file = emptyCar({ project, app: slip.app, tickets: slip.tickets, branch: slip.branch, head, coordinator: sent.from })), (slipText = sent.blocks?.[head]);
+			if (state === "received" && record?.deployment && record.integrator === setter.session) {
+				const next = withReceipt(record.deployment, head, held?.slip ?? slipText, other => this.lifeFor(project, other, code)?.[1].slip);
+				if ("refusal" in next) throw refusal(next.refusal);
+				if (joins) joins.deployment = next;
+			}
 		} else {
 			// A train's claim, limited to its own train: the car is one of the manifest the server was handed at the open, and the integrator received it.
 			const record = this.trainOf(project, train!.code)!;
@@ -456,10 +488,15 @@ export class CarBook {
 		}
 		let next: CarFile;
 		if (state === 'received' && checked?.app === file.app && checked.clash) file = {...file, clash:checked.clash};
-		if (rebook) { Object.assign(rebook, fields); next = file; } // keep the receipt's notice and identity, including a delivery in flight
+		if (rebook) next = file; // keep the receipt's notice and identity, including a delivery in flight
 		else try { next = addState(file, { state, fields, by: setter, at: iso(this.d.now()) }); } catch (error) { throw refusal((error as Error).message); }
 		Object.assign(next, weight);
-		if (joins) joinTrain(this.d, joins.record, head);
+		if (joins) joinTrain(this.d, joins.record, head, joins.deployment);
+		if (state === "returned" || state === "dropped" || rebook) {
+			const code = fields.carrier ?? next.states.find(s => s.state === "received")?.train;
+			if (isCode(code)) this.leaveDeployment(project, code, head);
+		}
+		if (rebook) Object.assign(rebook, fields);
 		// A new life starts with a notice record of its own, written at once so the journal never shows the new file beside the old life's record.
 		const entry = next.states.at(-1)!, kept = held?.slip ?? slipText, stored: Held = { file: next, ...(held?.notice ? { notice: held.notice } : before ? { notice: { v: 1, states: {} } } : {}), ...(kept ? { slip: kept } : {}) };
 		this.keep(project, name, stored, before, label);

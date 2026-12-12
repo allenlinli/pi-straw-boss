@@ -5,7 +5,9 @@ import type { CarRow } from "./train/board.ts";
 import { type CarView, currentLife, endOf, forwardsOf } from "./train/cars.ts";
 import { isObject, type Json } from "./train/spec.ts";
 import type { Row } from "./trainboard.ts";
-import { trainFromRequest } from "./trainrole.ts";
+import { appFromRequest, trainFromRequest } from "./trainrole.ts";
+import { departureTargets } from "./train/targets.ts";
+import { appsSnapshot } from "./train/appsconfig.ts";
 
 // The integrator's departure (boss W45, train 2026-11-17-q): the manifest the integrator sends the tower carries every car's slip because sb appends it, never because the model restates it. The tower hands the train the manifest verbatim, and the
 // train's own manifest check (trainguard.ts `parseManifest`) reads the cars only from slip blocks: a manifest that named its slips by path gave the train no car, so it could set no car's fate. The slips come from the tower's forwards on the
@@ -34,7 +36,7 @@ export function forwardedSlip(forwards: ReturnType<typeof forwardsOf>, head: str
  * The integrator's `call_tower` message with every car's forwarded slip appended, or the refusal that sends nothing; undefined when the message is no train manifest (it names no `project:` and train `code:`, as the open reads them).
  * A slip block the message holds already must be the forwarded slip of a car of the train todo, word for word, and is not appended again. `views` is the sb server's book of the project (`cars-read`): a car whose life there has ended rides no train.
  */
-export function manifestWithSlips(message: string, rows: readonly Row[], entries: readonly unknown[], views: readonly CarView[], budgetOf: (app: string) => boolean | string): { message: string } | { refusal: string } | undefined {
+export function manifestWithSlips(message: string, rows: readonly Row[], entries: readonly unknown[], views: readonly CarView[], budgetOf: (app: string) => boolean | string, dir: string): { message: string } | { refusal: string } | undefined {
 	const id = trainFromRequest(message);
 	if ("refusal" in id) return undefined;
 	const sbOf = (r: Row) => (isObject(r.metadata?.sb) ? (r.metadata!.sb as Json) : undefined);
@@ -61,5 +63,9 @@ export function manifestWithSlips(message: string, rows: readonly Row[], entries
 		held.add(head);
 	}
 	const missing = [...slips].filter(([head]) => !held.has(head)).map(([, block]) => block);
-	return missing.length ? { message: `${message.replace(/\s+$/, "")}\n\n${missing.join("\n\n")}\n` } : { message };
+	const complete = missing.length ? `${message.replace(/\s+$/, "")}\n\n${missing.join("\n\n")}\n` : message;
+	const app = String(sbOf(todo)!.app), named = appFromRequest(message);
+	if (named && named !== app) return { refusal: `sb: manifest app ${named} differs from the train todo's ${app}` };
+	const checked = departureTargets(complete, app, appsSnapshot(dir, app)?.apps[app]);
+	return "refusal" in checked ? checked : { message: complete };
 }

@@ -8,6 +8,7 @@ import { DEFAULT_MAX_TRAINS, maxTrainsOf, readMaxTrains, trainFromRequest, train
 import { opener } from "../src/opener.ts";
 import { type Board, trainboardDir, writeBoard } from "../src/train/board.ts";
 import { World } from "./fakes.ts";
+import { slip } from "./train-fixtures.ts";
 
 // The tower opens a train with boss_open_main and role "train" (docs/specs/2026-11-07-train-workers.md §3.3, task 3): a tab of its own, counted per project against maxTrains and taking
 // no place of a sender's opened main, no limit per sender, once per code, and only while the merge train is on.
@@ -173,6 +174,25 @@ test("a train is not opened for an app whose apps.json still lists uat in stages
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("the opener rechecks slips and the checkout's auto targets before creating any tab or snapshot", async () => {
+	world.autoMains();
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "psb-targets-")));
+	try {
+		mkdirSync(join(dir, ".straw-boss"));
+		writeFileSync(join(dir, ".straw-boss", "apps.json"), JSON.stringify({ apps: [{ name: "web", integration: { stages: ["merge", "deploy"], targets: { ws01: { mode: "auto" }, ws04: "strict" } } }] }));
+		world.herdr.workspace("wA").worktree = { checkout_path: dir };
+		const { tower } = await net();
+		const send = (targets: string, deploy = "ws04", stages = "[merge, deploy]") => tower.tool("boss_open_main", { role: "train", sender: "sender-1", request: `${manifest(M).replace("[merge]", stages)}\n  targets: ${targets}\n\n${slip({ deploy, auth: '"deploy to ws04"' })}` });
+		await assert.rejects(send("[ws01]"), /targets.*ws04/);
+		await assert.rejects(send("none", "none"), /targets.*ws01/);
+		await assert.rejects(send("[ws01, ws04]", "ws04", "[merge]"), /stages.*deploy/);
+		await assert.rejects(send("[ws01, ws04]\n  targets: none"), /targets.*twice/);
+		assert.deepEqual(world.herdr.commands("tab", "create"), []);
+		await send("[ws01, ws04]");
+		assert.equal(trains().length, 1);
+	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("the same code twice is refused whatever the request, in the same project only", async () => {

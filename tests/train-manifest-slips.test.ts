@@ -20,8 +20,8 @@ const life = (ticket: string, head: string, after: { state: "returned" | "droppe
 	file: { v: 1, project: "acme", app: "web", car: { tickets: [ticket], branch: `fix/${ticket.toLowerCase()}`, head }, coordinator: COORD, states: [{ state: "received", at: received, by: { role: "main", name: "integ acme", session: INTEG }, train: CODE, departs: "next" }, ...after.map((s) => ({ ...s, by: { role: "main" as const, name: "integ acme", session: INTEG }, ...(s.state === "returned" ? { reason: "late" } : { round: 1, reason: "unit red", evidence: "/r/unit.log" }) }))] } as never,
 });
 
-async function integrator(cars = [car(["T-15"], SHA_A, "fix/t-15"), car(["T-16"], SHA_B, "fix/t-16")], forwards = [SLIP_A, SLIP_B], book: { views: CarView[]; error?: string } | null = { views: [] }) {
-	const r = rig({ main: true, train: false, ...(book ? { cars: book } : {}) });
+async function integrator(cars = [car(["T-15"], SHA_A, "fix/t-15"), car(["T-16"], SHA_B, "fix/t-16")], forwards = [SLIP_A, SLIP_B], book: { views: CarView[]; error?: string } | null = { views: [] }, apps?: string) {
+	const r = rig({ main: true, train: false, apps, ...(book ? { cars: book } : {}) });
 	for (const text of forwards) r.entries.push(forwardEntry(COORD, text));
 	const made = await r.create(trainTodo(cars));
 	assert.equal(made.ok, true, String(made.reason));
@@ -78,6 +78,45 @@ test("a car the integrator ended before its train opens is refused at the manife
 	assert.match(String((await callTower(down, pathOnly())).blocked), /^sb: the sb server did not answer for the cars of project acme \(connect ECONNREFUSED\); try again/);
 	const unlinked = await integrator(undefined, undefined, null);
 	assert.match(String((await callTower(unlinked, pathOnly())).blocked), /^sb: this guard has no link to the sb server/);
+});
+
+const ws01 = "waydosoft01-staging", ws04 = "waydosoft04-staging";
+const deployApps = (targets: Json) => JSON.stringify({ apps: [{ name: "web", integration: { stages: ["merge", "deploy"], targets } }] });
+const departing = (targets: string, note = "") => `${pathOnly()}  stages: [merge, deploy]\n  targets: ${targets}\n${note}`;
+const approved = `"merge develop and deploy ${ws04}"`;
+
+test("1212o: only header targets count, never the slip itself, a path, a delegated note, or a prefix", async () => {
+	const slip = slipBlock({ deploy: ws04, auth: approved });
+	const r = await integrator([car(["T-15"], SHA_A, "fix/t-15")], [slip], undefined, deployApps({ [ws01]: "auto", [ws04]: "strict" }));
+	for (const message of [departing(`[${ws01}]`, `notes: coordinator deploys ${ws04} after landing`), departing(`${ws01}, ${ws04}-other`), `${pathOnly()}\n${slip}`, departing("none")]) {
+		const out = await callTower(r, message);
+		assert.match(String(out.blocked), /targets.*waydosoft04-staging/);
+		assert.equal(out.message, message);
+	}
+	assert.match(String((await callTower(r, departing(`[${ws01}, ${ws04}]`, `notes: coordinator deploys ${ws04} after landing`))).blocked), /delegat/);
+	for (const targets of [`[${ws01}, ${ws04}]`, `${ws01} (auto), ${ws04} (strict)`, JSON.stringify({ [ws01]: "auto", [ws04]: "strict" })]) {
+		assert.equal((await callTower(r, departing(targets))).blocked, undefined);
+	}
+});
+
+test("auto is per app, string or object; deploy: none cannot drop an auto target or authorize an extra one", async () => {
+	const r = await integrator(undefined, undefined, undefined, deployApps({ [ws01]: { mode: "auto" }, blue: "auto", [ws04]: "strict" }));
+	assert.match(String((await callTower(r, departing("blue"))).blocked), /targets.*waydosoft01-staging/);
+	assert.match(String((await callTower(r, departing(`${ws01},blue,${ws04}`))).blocked), /waydosoft04-staging/);
+	assert.equal((await callTower(r, departing(`\n    - ${ws01}\n    - blue`))).blocked, undefined);
+	const none = await integrator(undefined, undefined, undefined, deployApps({ prod: "strict" }));
+	assert.equal((await callTower(none, departing("none"))).blocked, undefined);
+	assert.equal((await callTower(none, departing("[]"))).blocked, undefined);
+});
+
+test("all riders need strict coverage; merge-only and malformed lists never discard a slip target", async () => {
+	const slip = slipBlock({ deploy: ws04, auth: approved });
+	const r = await integrator(undefined, [slip, SLIP_B], undefined, deployApps({}));
+	assert.match(String((await callTower(r, departing(ws04))).blocked), /T-16.*auth.*waydosoft04-staging/);
+	const merge = await integrator([car(["T-15"], SHA_A, "fix/t-15")], [slip]);
+	assert.match(String((await callTower(merge, departing(ws04))).blocked), /merge.only/);
+	const bad = await integrator([car(["T-15"], SHA_A, "fix/t-15")], [slipBlock({ deploy: `none,${ws04}` })], undefined, deployApps({}));
+	assert.match(String((await callTower(bad, departing("none"))).blocked), /deploy:.*none/);
 });
 
 const declaredSlip = slipBlock({ risk: `heavy @ ${SHA_A} | scope: storage | signals: migration` });

@@ -9,9 +9,10 @@ import { ForwardAsBefore, INTEGRATOR, integMark, integratorHandoff, integratorOf
 import { type CoordinatorDuty, isCoordinatorDuty, type MainKind } from "./duty.ts";
 import { assertSettingsSafe, SettingsRefused } from "./trust/settings.ts";
 import { inside } from "./link/routing.ts";
-import { checkoutProject, noTrainRefusal, openRefusal, repoRoot } from "./train/appsconfig.ts";
-import { dropDeparture, writeDeparture } from "./train/departure.ts";
-import { missingReceiptFields } from "./train/accept.ts";
+import { appsSnapshot, checkoutProject, noTrainRefusal, openRefusal, repoRoot } from "./train/appsconfig.ts";
+import { dropDeparture, saveDeparture } from "./train/departure.ts";
+import { departureTargets, type DeploymentReceipt } from "./train/targets.ts";
+import { manifestBlocks, missingReceiptFields, parseSlip } from "./train/accept.ts";
 import { slipsInText } from "./train/cars.ts";
 import { openingFacts } from "./train/opening.ts";
 import { takeBack, type TrainOpening } from "./train/takeback.ts";
@@ -84,7 +85,10 @@ export interface PeerSender { id: string; label: string; short: string }
 /**
  * `role`: "train" opens a train on an integrator's manifest (docs/specs/2026-11-07-train-workers.md §3.3); "integrator" finds the one integrator of `project` or opens it, on the car slip the request carries; anything else is refused.
  */
-export interface OpenRequest { request: string; sender: string; model?: string; /** Set only by the server from a local run's claim. */ localRun?: string; label?: string; peer?: PeerSender; role?: string; /** `role: "integrator"`: the project as the caller words it. The code reads the project from the checkout (appsconfig.ts `checkoutProject`), and another word is refused. */ project?: string; /** `role: "integrator"`, an ally run's: the folder its team binds on this computer, which the workspace's checkout must be inside. */ within?: string; /** `role: "integrator"`: only the refusals are wanted, and nothing opens. */ dry?: true; /** The new main's kind (docs/specs/2026-11-09-agent-kinds.md §6): `coordinator` or `standing`; an integrator comes only through `role: "integrator"`, and a train's kind is fixed. */ duty?: string; /** `role: "worker"`: what the server prepared (server/workeropen.ts); `request` is the brief. */ worker?: WorkerOpen; /** `role: "worker"` from an ally run: the slip the run's device sent and its ask (runtools.ts), which the server's door turns into `worker`. */ slip?: { spec: WorkerSpec; ask?: string }; /** A main's topic (docs/specs/2026-11-30-topic-mains.md): the tower records it for the main it opens, the label and the folder by default; not for a train, an integrator, or a worker. */ topic?: TopicInput; /** A fork's id (docs/specs/2026-11-30-boss-fork.md): the main opens under that reserved session id, in its source's folder, with the fork's handoff; its source is the sender. */ fork?: string; /** A closed main's session id (docs/specs/2026-12-01-straggler-rescue.md §5, Adopt): the main opens under a reserved id in that main's folder, with its topic, and imports its todos first; its sender is that main. */ adopt?: string; /** A pool item (docs/specs/2026-12-02-todo-pool.md §4): the main opens under a reserved session id claimed for it, in the item's project, and imports the claim first. */ pool?: string; /** `role: "worker"` for an item a teammate pushed (Phase C, server/poolbox.ts): the claim the box made for the reserved id the worker starts under; never from a model's arguments. */ poolClaim?: PoolOpen; /** `sender` is a session id the caller verified (a train of a tower run: server/runtools.ts `trainOpenOf`): it is matched by id alone, and a session gone since is a refusal, never a name. */ senderId?: true; /** A train's: the remotes the sb server read before the open (server/trainnote.ts), kept in its ledger row; never from a model's arguments. */ remote?: Pick<TrainOpening, "url" | "appUrls" | "apps"> }
+export interface OpenRequest {
+	/** Server-only, called on fresh departure after resolving the sender; never persisted. */
+	receipts?(project: string, code: string, sender: string, heads: string[]): DeploymentReceipt[];
+	request: string; sender: string; model?: string; /** Set only by the server from a local run's claim. */ localRun?: string; label?: string; peer?: PeerSender; role?: string; /** `role: "integrator"`: the project as the caller words it. The code reads the project from the checkout (appsconfig.ts `checkoutProject`), and another word is refused. */ project?: string; /** `role: "integrator"`, an ally run's: the folder its team binds on this computer, which the workspace's checkout must be inside. */ within?: string; /** `role: "integrator"`: only the refusals are wanted, and nothing opens. */ dry?: true; /** The new main's kind (docs/specs/2026-11-09-agent-kinds.md §6): `coordinator` or `standing`; an integrator comes only through `role: "integrator"`, and a train's kind is fixed. */ duty?: string; /** `role: "worker"`: what the server prepared (server/workeropen.ts); `request` is the brief. */ worker?: WorkerOpen; /** `role: "worker"` from an ally run: the slip the run's device sent and its ask (runtools.ts), which the server's door turns into `worker`. */ slip?: { spec: WorkerSpec; ask?: string }; /** A main's topic (docs/specs/2026-11-30-topic-mains.md): the tower records it for the main it opens, the label and the folder by default; not for a train, an integrator, or a worker. */ topic?: TopicInput; /** A fork's id (docs/specs/2026-11-30-boss-fork.md): the main opens under that reserved session id, in its source's folder, with the fork's handoff; its source is the sender. */ fork?: string; /** A closed main's session id (docs/specs/2026-12-01-straggler-rescue.md §5, Adopt): the main opens under a reserved id in that main's folder, with its topic, and imports its todos first; its sender is that main. */ adopt?: string; /** A pool item (docs/specs/2026-12-02-todo-pool.md §4): the main opens under a reserved session id claimed for it, in the item's project, and imports the claim first. */ pool?: string; /** `role: "worker"` for an item a teammate pushed (Phase C, server/poolbox.ts): the claim the box made for the reserved id the worker starts under; never from a model's arguments. */ poolClaim?: PoolOpen; /** `sender` is a session id the caller verified (a train of a tower run: server/runtools.ts `trainOpenOf`): it is matched by id alone, and a session gone since is a refusal, never a name. */ senderId?: true; /** A train's: the remotes the sb server read before the open (server/trainnote.ts), kept in its ledger row; never from a model's arguments. */ remote?: Pick<TrainOpening, "url" | "appUrls" | "apps"> }
 export interface Opened { tab: string; pane: string; main: string; sender: string; /** Nothing opened: an earlier open of the same request, or the project's integrator that already runs. */ repeated?: true; /** Set for a train: its project and code. */ train?: TrainId; /** Set for an integrator: its project. */ integrator?: string; /** Set for a train: what its open went on, kept in the ledger (server/trainnote.ts strips it before any caller sees it). */ kept?: TrainOpening }
 
 /** The text the new main starts from: who asked, and what, with nothing summarised. A coordinator answers the sender and the tower that opened it, then waits to be closed; a standing main (`duty`) has no end, so it is told no close is coming. */
@@ -135,8 +139,12 @@ async function projectTurn(project: string): Promise<() => void> {
 
 /** Opens once per sender and request. A failed attempt closes its tab and is remembered; a refusal before opening may be retried. */
 /** The departure snapshot of a train about to open; a write that fails opens nothing and may be asked again. */
-function keepDeparture(stateDir: string, train: TrainId, dir: string, app: string | undefined): string | undefined {
-	try { return writeDeparture(stateDir, train, dir, app); } catch (error) { throw new OpenLimitError(`The settings ${trainLabel(train.code)} of project ${train.project} departs with could not be kept (${(error as Error).message}); nothing opened`); }
+function keepDeparture(stateDir: string | undefined, train: TrainId, dir: string, request: string, sender: string, receipts: OpenRequest["receipts"]) {
+	const facts = openingFacts(request), app = appFromRequest(request) ?? parseSlip(manifestBlocks(request).blocks[0] ?? "").fields.car;
+	const snapshot = appsSnapshot(dir, app), settings = app && snapshot ? snapshot.apps[app] : undefined;
+	const checked = departureTargets(request, app, settings, receipts?.(train.project, train.code, sender, facts.heads));
+	if ("refusal" in checked) throw new OpenLimitError(checked.refusal);
+	try { return { kept: { ...facts, ...checked }, file: stateDir ? saveDeparture(stateDir, train, app, snapshot) : undefined }; } catch (error) { throw new OpenLimitError(`The settings ${trainLabel(train.code)} of project ${train.project} departs with could not be kept (${(error as Error).message}); nothing opened`); }
 }
 export function opener(env: OpenerEnv) {
 	const seen = new Map<string, Promise<Opened>>();
@@ -154,7 +162,7 @@ export function opener(env: OpenerEnv) {
 			throw error;
 		} finally { turn.end?.(); }
 	};
-	const openHeld = async ({ request, sender: asked, localRun, label: asked_label, peer, role, project, within, dry, duty, worker, model, topic, fork, senderId, adopt, pool, poolClaim, remote }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
+	const openHeld = async ({ request, sender: asked, localRun, label: asked_label, peer, role, project, within, dry, duty, worker, model, topic, fork, senderId, adopt, pool, poolClaim, remote, receipts }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
 		const { run, sleep } = env;
 		const badTopic = topic === undefined ? undefined : topicProblem(topic, role); // opens nothing and is not remembered, so the request may come again fixed
 		if (badTopic) throw new OpenLimitError(badTopic);
@@ -331,7 +339,8 @@ export function opener(env: OpenerEnv) {
 		// The claim found the repository held by another workspace (M11): released with no new round, and the caller hands the item to that workspace's tower.
 		if (pooledAt && holder) throw (releaseOpening(env.stateDir!, pooledAt, Date.now(), "handed over", (x) => x), new DispatchHandOver(holder, pooledAt.item.id));
 		const untake = adopted ? takeForAdopt(adopted) : undefined; // `taken` before its pi starts: a reopen after it is refused
-		const departed = train && env.stateDir ? keepDeparture(env.stateDir, train, dir, appFromRequest(request)) : undefined; // the settings the train departs with (train/departure.ts, B.5), dropped again when the open fails
+		const departure = train ? keepDeparture(env.stateDir, train, dir, request, sender.id, receipts) : undefined;
+		const departed = departure?.file; // drop the snapshot again when the open fails
 		const { tabId, paneId } = await createTab(run, workspace.workspace_id, dir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label).catch((error) => (untake?.(), unpool(), dropDeparture(departed), Promise.reject(error)));
 		try {
 			// The marker counts toward the limits at once; sb_open_main authorises exactly one pi in this shell to promote itself (it consumes the token).
@@ -357,7 +366,7 @@ export function opener(env: OpenerEnv) {
 			if (!train && !integ && !worker && env.stateDir) try { recorded = openedTopic({ dir: topicsDir(env.stateDir), session: main.id, ...((given) => (given ? { given } : {}))(topic ?? (adopted ? ((t) => t && { name: t.name, scope: t.scope, repos: t.repos })(readTopic(topicsDir(env.stateDir), adopted.record.main.session)) : undefined)), label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now() }); } catch { recorded = undefined; }
 			const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? workerHandoff(workspace.label, peer, worker, pooledAt ? poolRequest(request, pooledAt) : request, env.tower()) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(adopted ? adoptText(adopted.record, request) : handoff(workspace.label, sender, pooledAt ? poolRequest(request, pooledAt) : request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded));
 			if (sent.status !== "sent") throw new Error(`The new ${train ? "train" : integ ? "integrator" : "main"} ${main.name ?? main.id} did not take the ${integ ? "handoff" : "request"}: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
-			return { tab: tabId, pane: paneId, main: main.id, sender: sender.id, ...(train ? { train, kept: { ...openingFacts(request), ...remote } } : {}), ...(integ ? { integrator: integ } : {}) };
+			return { tab: tabId, pane: paneId, main: main.id, sender: sender.id, ...(train && departure ? { train, kept: { ...departure.kept, ...remote } } : {}), ...(integ ? { integrator: integ } : {}) };
 		} catch (error) {
 			untake?.(); // an adopt that fails leaves the closed main's work for another try
 			unpool(); // a pool item whose main did not open goes back to the pool

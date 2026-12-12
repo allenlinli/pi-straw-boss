@@ -766,7 +766,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const views = await fetchViews(id.project, "which cars of the manifest ended, so the manifest is not sent");
 		if (typeof views === "string") return { block: true, reason: views };
 		try {
-			const entries = ctx.sessionManager.getBranch(), out = manifestWithSlips(input.message, rowsOfSnapshot(snapshotOfBranch(entries)).rows, entries, views, app => budgetOf(ctx,app));
+			const entries = ctx.sessionManager.getBranch(), out = manifestWithSlips(input.message, rowsOfSnapshot(snapshotOfBranch(entries)).rows, entries, views, app => budgetOf(ctx, app), appsDir(ctx));
 			if (out && "refusal" in out) return { block: true, reason: out.refusal };
 			// A car whose `needs:` the needed app's auto target does not run yet, or cannot say now, holds the departure (todo #254); it stays received.
 			const needs = out ? await slipNeeds(manifestBlocks(out.message).blocks, appsDir(ctx), env.versions) : { refusals: [], held: [] }, word = [...needs.refusals, ...needs.held];

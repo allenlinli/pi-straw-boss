@@ -23,7 +23,11 @@ export function departureFile(stateDir: string, project: string, code: string): 
 
 /** Writes the settings train `t` departs with, from the apps.json of its checkout `dir` (`app`: the manifest's, else every app with an integration), whole or not at all. Returns the file, or undefined when the project has no apps.json to keep. */
 export function writeDeparture(stateDir: string, t: { project: string; code: string }, dir: string, app: string | undefined): string | undefined {
-	const snapshot = appsSnapshot(dir, app);
+	return saveDeparture(stateDir, t, app, appsSnapshot(dir, app));
+}
+
+/** The opener checks targets against the very same snapshot it saves, before the train's tab exists. */
+export function saveDeparture(stateDir: string, t: { project: string; code: string }, app: string | undefined, snapshot: ReturnType<typeof appsSnapshot>): string | undefined {
 	if (!snapshot) return undefined;
 	const file = departureFile(stateDir, t.project, t.code), root = trainboardDir(stateDir), departure: Departure = { v: 1, project: t.project, code: t.code, ...(app ? { app } : {}), ...snapshot };
 	writePrivate(file, `${JSON.stringify(departure)}\n`, [root, join(root, t.project), dirname(file)]);

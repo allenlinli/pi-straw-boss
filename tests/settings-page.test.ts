@@ -26,15 +26,93 @@ function page(allowed = { phone: true, server: true }) {
 	const root = { querySelector: (selector: string) => boxes.get(selector.replace("#set-", "")) ?? null } as unknown as HTMLElement;
 	const made: string[] = [], closed: string[] = [], selected: string[] = [], gate = new Map<string, () => void>();
 	const panel = (name: string, tab: Tab): Panel => ({ id: name, title: name, body: () => ({}) as HTMLElement, closed: () => void closed.push(name), ...(name === "phone" ? { select: (t: Tab) => void selected.push(t) } : {}), ...(made.push(`${name}:${tab}`) && {}) });
-	const make = Object.fromEntries((["phone", "teams", "server"] as Part[]).map((n) => [n, (tab: () => Tab, local: boolean) => new Promise<Panel>((done) => gate.set(n, () => {
-		if (n === "teams") assert.equal(local, allowed.server, "Teams uses the host page, even in a desk window");
-		done(panel(n, tab()));
-	}))])) as Parameters<typeof mountSettings>[2];
+	const failures = new Map<string, () => void>();
+	const make = Object.fromEntries((["phone", "teams", "server"] as Part[]).map((n) => [n, (tab: () => Tab, local: boolean) => new Promise<Panel>((done, reject) => {
+		failures.set(n, () => reject(new Error("chunk offline")));
+		gate.set(n, () => {
+			if (n === "teams") assert.equal(local, allowed.server, "Teams uses the host page, even in a desk window");
+			done(panel(n, tab()));
+		});
+	})])) as Parameters<typeof mountSettings>[2];
 	const settings = mountSettings(root, allowed, make);
 	/** Lets a panel's chunk arrive. */
 	const arrive = async (name: string) => { gate.get(name)?.(); gate.delete(name); await new Promise<void>((r) => setImmediate(r)); };
-	return { boxes, settings, made, closed, selected, arrive, gate };
+	const fail = async (name: string) => { failures.get(name)!(); gate.delete(name); await settle(); };
+	return { boxes, settings, made, closed, selected, arrive, gate, fail };
 }
+
+const settle = () => new Promise<void>((done) => setImmediate(done));
+
+test("offline Teams navigation waits for live; a rejected Settings chunk retries only the current route", async () => {
+	const { settingsRoute } = await import("../gui/settingsroute.ts");
+	const p = page();
+	let loads = 0;
+	const route = settingsRoute(async () => {
+		if (++loads === 1) throw new Error("Settings offline");
+		return p.settings;
+	});
+	route.show("teams");
+	assert.equal(loads, 0);
+	route.live(true);
+	await settle();
+	route.live(true);
+	assert.equal(loads, 1, "a ping is not another reconnect");
+	route.live(false);
+	route.live(true);
+	await settle();
+	assert.equal(loads, 2);
+	assert.ok(p.gate.has("teams"));
+	await p.arrive("teams");
+	route.live(false);
+	route.live(true);
+	assert.deepEqual([p.made, p.closed, p.boxes.get("teams")!.focused], [["teams:tailscale"], [], 1]);
+	route.hide();
+	route.live(false);
+	route.show("phone");
+	route.hide();
+	route.live(true);
+	assert.equal(p.gate.size, 0, "leaving cancels an offline visit");
+});
+
+test("reconnect refills an open Teams section after a nested chunk failure without reopening or remounting other panels", async () => {
+	const p = page();
+	p.settings.show("phone");
+	await p.arrive("phone");
+	p.settings.show("teams");
+	await p.fail("teams");
+	const box = p.boxes.get("teams")!;
+	assert.deepEqual([box.open, box.body.kids], [true, 0]);
+	p.settings.resume();
+	assert.deepEqual([...p.gate.keys()], ["teams"]);
+	await p.arrive("teams");
+	p.settings.resume();
+	assert.deepEqual([p.made, p.closed, p.selected, box.body.kids, box.focused], [["phone:tailscale", "teams:tailscale"], [], [], 1, 1]);
+	box.press();
+	p.settings.resume();
+	assert.equal(p.gate.size, 0);
+	assert.equal(box.open, false);
+});
+
+test("a failure arriving after reconnect retries once at either lazy boundary, without replaying the visit", async () => {
+	const { settingsRoute } = await import("../gui/settingsroute.ts");
+	const p = page();
+	let loads = 0, reject!: () => void;
+	const route = settingsRoute(async () => ++loads === 1 ? new Promise<ReturnType<typeof mountSettings>>((_, fail) => { reject = () => fail(new Error("late failure")); }) : p.settings);
+	route.live(true);
+	route.show("phone");
+	route.live(false);
+	route.show("teams");
+	route.live(true);
+	reject();
+	await settle();
+	assert.deepEqual([loads, ...p.gate.keys()], [2, "teams"]);
+	route.live(false);
+	route.live(true);
+	await p.fail("teams");
+	assert.deepEqual([...p.gate.keys()], ["teams"]);
+	await p.arrive("teams");
+	assert.deepEqual([p.made, p.boxes.get("teams")!.focused], [["teams:tailscale"], 1]);
+});
 
 test("a section this page may not have stays hidden, and a route to it opens nothing and fetches nothing", async () => {
 	for (const [allowed, hidden] of [[{ phone: false, server: false }, ["phone", "server"]], [{ phone: false, server: true }, ["phone"]], [{ phone: true, server: true }, []]] as const) {

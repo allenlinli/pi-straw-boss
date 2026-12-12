@@ -122,6 +122,40 @@ for (const local of [true, false]) test(`Effective host policy, not the roster, 
 	readonly();
 });
 
+test("a paired no_holder policy refusal never displays a host path or diagnostic", async (t) => {
+	const rejection = { error: "no_holder", reason: "invalid policy at /Users/example/.pi/host-policy.json", linkStatus: { state: "refused" } };
+	const { root, calls } = await open(t, snapshot(), new Map([["link/state", reply(rejection, 409)]]), false);
+	assert.match(root.textContent, /Policy refused/);
+	assert.doesNotMatch(root.dump(), /invalid policy|Users|host-policy/);
+	assert.deepEqual(calls.map(([name]) => name), ["link/state"]);
+});
+
+test("missed Teams polls keep the unattended reading and mark it stale without repeating announcements", async (t) => {
+	const view = snapshot(), ok = reply({ view, linkStatus: { ...active, policy: "unattended" } });
+	const responses = new Map([["link/state", ok]]);
+	const { root, tick } = await open(t, view, responses);
+	const badge = root.querySelector(".link-usage")!, note = root.querySelector(".link-mode")!, read = root.querySelector(".link-read")!;
+	const last = () => {
+		assert.equal(badge.textContent, "Running");
+		assert.match(note.textContent, /infrastructure policy/);
+		assert.equal(root.querySelector("button, form"), null);
+	};
+	last();
+	responses.set("link/state", reply({ reason: "temporary timeout" }, 502));
+	await tick();
+	last();
+	assert.match(read.textContent, /Waiting for update.*temporary timeout/);
+	const unchanged = read.textContent;
+	const write = t.mock.setter(read, "textContent");
+	await tick();
+	assert.equal(write.mock.callCount(), 0);
+	assert.equal(read.textContent, unchanged);
+	responses.set("link/state", ok);
+	await tick();
+	last();
+	assert.equal(read.textContent, "");
+});
+
 test("A temporary Teams read failure keeps both drafts, selection and focus through recovery without reapplying a prefill", async (t) => {
 	const view = snapshot(), responses = new Map<string, Reply>();
 	view.prefill = { kind: "create", session: "s", reason: "sample request", project: "/h/app", label: "default" };

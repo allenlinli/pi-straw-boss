@@ -58,6 +58,29 @@ test("Home uses listed counts, separates host reviews and names only the team ma
 	assert.equal(slot.querySelector('[role="status"]')!.textContent, "Running", "no count in the live region");
 });
 
+test("a focused Teams entry follows both modal transitions, without stealing focus from another control", async () => {
+	const { home: h, slot, overlay } = await home();
+	const offline = { state: "offline" as const, attempt: 9 }, other = new El("button"), retry = new El("button");
+	slot.append(other);
+	overlay.append(retry);
+	h.status(live);
+	const entry = slot.querySelector("a")!;
+	entry.focus();
+	h.status(offline, () => retry.focus()); // showModal moves focus before the summary moves
+	assert.ok(page.activeElement === entry && overlay.contains(entry));
+	h.status(live, () => other.focus()); // close restores the old page focus
+	assert.ok(page.activeElement === entry && slot.contains(entry));
+	other.focus();
+	h.status(offline, () => retry.focus());
+	assert.ok(page.activeElement === retry);
+	h.status(live, () => other.focus());
+	assert.ok(page.activeElement === other);
+	h.status(offline);
+	entry.focus();
+	h.status(live);
+	assert.ok(page.activeElement === entry);
+});
+
 test("the modal stops document clicks, so an offline Teams visit navigates in place without reloading the disconnected page", async () => {
 	const { home: h, overlay, visits } = await home();
 	h.status({ state: "offline", attempt: 9 });

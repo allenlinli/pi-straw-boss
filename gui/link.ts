@@ -16,8 +16,10 @@ export function linkTile(local: boolean): Tile {
 
 function mount(local: boolean) {
 	const root = h("div", { class: "teams-tile" }), status = h("p", { class: "link-status", role: "status" });
+	const readStatus = h("p", { class: "link-status link-read", role: "status" });
 	const head = h("div", { class: "link-head" }), requests = h("div", { class: "link-requests" }), teams = h("div", { class: "link-teams" });
-	const actions = teamActions(root, status, draw, unavailable);
+	const base = [head, status, readStatus, requests, teams];
+	const actions = teamActions(root, status, readStatus, draw, unavailable);
 	// The forms start folder requests, so build them only after a successful reading on the host.
 	function panel(editable: boolean) {
 		const read = teamRead(editable);
@@ -40,10 +42,11 @@ function mount(local: boolean) {
 	}
 	let active: ReturnType<typeof panel> | undefined;
 	function unavailable(setup: boolean) {
+		if (!setup || status.textContent !== m.link_setup_wait()) status.textContent = "";
 		if (active) {
 			active.close();
 			active = undefined;
-			root.replaceChildren(head, status, requests, teams);
+			root.replaceChildren(...base);
 			requests.replaceChildren();
 			teams.replaceChildren();
 		}
@@ -53,12 +56,9 @@ function mount(local: boolean) {
 		if (local) head.append(button(m.link_setup(), actions.enable, "go"));
 	}
 	function draw(v: LinkView) {
-		if (!active) {
-			status.textContent = "";
-			active = panel(local);
-		}
-		active.paint(v);
+		if (!active) status.textContent = "";
+		(active ??= panel(local)).paint(v);
 	}
-	root.append(head, status, requests, teams);
+	root.append(...base);
 	return { root, close: actions.watch(() => active?.close()) };
 }

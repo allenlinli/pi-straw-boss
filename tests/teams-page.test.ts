@@ -78,6 +78,69 @@ for (const local of [true, false]) test(`Teams with no holder: only a local page
 	assert.match(root.textContent, local ? /primary sb server/ : /host computer/);
 });
 
+test("A temporary Teams read failure keeps both drafts, selection and focus through recovery without reapplying a prefill", async (t) => {
+	const view = snapshot(), responses = new Map<string, Reply>();
+	view.prefill = { kind: "create", session: "s", reason: "sample request", project: "/h/app", label: "default" };
+	const { root, calls, tick } = await open(t, view, responses);
+	const form = root.querySelector(".link-form")!, token = form.querySelector('input[type="password"]')!;
+	const relay = form.querySelector('input[type="url"]')!, label = form.querySelector('input[type="text"]')!, paste = root.querySelector(".link-form textarea")!;
+	relay.type("https://example.test"); token.type("sample token"); label.type("edited label"); paste.type("sample invite");
+	button(form, "Select current folder").click();
+	token.focus();
+	const kept = () => {
+		assert.ok(form.isConnected && paste.isConnected && page.activeElement === token, "original inputs stay mounted and focused");
+		assert.deepEqual([relay.value, token.value, label.value, paste.value], ["https://example.test", "sample token", "edited label", "sample invite"]);
+		assert.equal(button(form, "Create team").disabled, false);
+		assert.match(form.querySelector(".link-project")!.textContent, /\/h\/app/);
+		assert.match(root.textContent, /sample request/, "a refresh does not erase the existing form status");
+	};
+	const before = calls.length;
+	responses.set("link/state", reply({ error: "link_failed", reason: "Sample read timeout" }, 409));
+	await tick();
+	assert.match(root.textContent, /Sample read timeout/);
+	kept();
+	responses.clear();
+	await tick();
+	assert.doesNotMatch(root.textContent, /Sample read timeout/);
+	kept();
+	assert.deepEqual(calls.slice(before), [["link/state", {}], ["link/state", {}]]);
+});
+
+test("Recovery clears only the Teams read error, not an action refusal that arrived while the read was failing", async (t) => {
+	const responses = new Map<string, Reply>();
+	const { root, tick } = await open(t, snapshot(), responses);
+	responses.set("link/state", reply({ reason: "Temporary read error" }, 502));
+	responses.set("link/remove", reply({ reason: "Removal refused" }, 409));
+	const remove = button(root, "Remove");
+	remove.click(); remove.click();
+	await settle();
+	assert.match(root.textContent, /Temporary read error/);
+	assert.match(root.textContent, /Removal refused/);
+	responses.clear();
+	await tick();
+	assert.doesNotMatch(root.textContent, /Temporary read error/);
+	assert.match(root.textContent, /Removal refused/);
+});
+
+test("A failed network read on paired Teams keeps the read-only roster and never opens local controls on recovery", async (t) => {
+	const responses = new Map<string, Reply | Promise<Reply>>();
+	const { root, calls, tick } = await open(t, snapshot(), responses, false);
+	const roster = root.querySelector(".link-roster")!;
+	let reject!: () => void;
+	responses.set("link/state", new Promise<Reply>((_, fail) => { reject = () => fail(new Error("offline")); }));
+	await tick();
+	reject();
+	await settle();
+	assert.match(root.textContent, /The server did not answer/);
+	assert.ok(roster.isConnected);
+	responses.clear();
+	await tick();
+	assert.doesNotMatch(root.textContent, /The server did not answer/);
+	assert.ok(roster.isConnected);
+	assert.equal(root.querySelector("form, input, button, select, textarea, .picker"), null);
+	assert.deepEqual(calls.map(([name]) => name), ["link/state", "link/state", "link/state"]);
+});
+
 test("A local desk keeps Teams controls; an unavailable reading drops them, and a later identical roster comes back", async (t) => {
 	const responses = new Map<string, ReturnType<typeof reply>>();
 	const { root, tick } = await open(t, snapshot(), responses, settingsAllowed("127.0.0.1", true).server);
@@ -114,7 +177,7 @@ for (const local of [false, true]) test(`Join notice keeps confirms and chimes b
 test("Teams polls once per two seconds until detached; a same-minute poll keeps the invite draft and focus, a new notice redraws with the draft", async (t) => {
 	const view = snapshot(), { root, calls, tick } = await open(t, view);
 	assert.deepEqual(calls.map(([name]) => name), ["link/state", "dirs/places", "dirs", "dirs/places", "dirs"]);
-	assert.deepEqual(root.children.map((el) => el.className), ["link-head", "link-status", "link-requests", "link-teams", "link-invite", "link-invites", "link-form", "link-form"]);
+	assert.deepEqual(root.children.map((el) => el.className), ["link-head", "link-status", "link-status link-read", "link-requests", "link-teams", "link-invite", "link-invites", "link-form", "link-form"]);
 	button(root, "Invite an unattended device").click();
 	const input = root.querySelector(".link-inline input")!;
 	assert.equal(page.activeElement, input);

@@ -7,19 +7,19 @@ const reason = (r: Answer) => r.body.reason ?? m.refused({ status: r.status });
 export type Act = (name: string, body?: Record<string, unknown>) => Promise<Answer>;
 
 /** Ordinary actions refresh at once. Setup waits for the next poll; acknowledging a prefill is silent. */
-export function teamActions(root: HTMLElement, status: HTMLElement, draw: (view: LinkView) => void, unavailable: (setup: boolean) => void) {
+export function teamActions(root: HTMLElement, status: HTMLElement, readStatus: HTMLElement, draw: (view: LinkView) => void, unavailable: (setup: boolean) => void) {
 	let sent = 0, applied = 0, closed = false;
 	async function refresh() {
 		const turn = ++sent;
 		const r = await post("link/state", {}).catch(() => undefined);
-		if (!r || closed || !root.isConnected || turn < applied) return;
+		if (closed || !root.isConnected || turn < applied) return;
 		applied = turn;
-		// SAFETY: control.ts passes through the holder's LinkView; the page has no schema to check it against.
-		if (r.ok) return draw(r.body.view as unknown as LinkView);
-		const setup = r.body.error === "no_holder";
-		unavailable(setup);
-		if (!setup) status.textContent = reason(r);
-		else if (status.textContent !== m.link_setup_wait()) status.textContent = "";
+		const code = r?.body.error, setup = code === "no_holder";
+		const warning = r?.ok || setup ? "" : r ? reason(r) : m.no_answer();
+		if (readStatus.textContent !== warning) readStatus.textContent = warning;
+		// SAFETY: control.ts passes through the holder's LinkView. A failed poll alone cannot tell us the holder is gone.
+		if (r?.ok) return draw(r.body.view as unknown as LinkView);
+		if (setup || code === "no_link" || code === "unavailable" || r?.status === 401 || r?.status === 403) unavailable(setup);
 	}
 	const act: Act = async (name, body = {}) => {
 		const r = await post(`link/${name}`, body).catch(() => ({ ok: false, status: 0, body: { reason: m.no_answer() } }));

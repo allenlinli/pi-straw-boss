@@ -38,7 +38,7 @@ async function open(t: TestContext, view: LinkView, responses = new Map<string, 
 		calls.push([name, body]);
 		if (responses.has(name)) return responses.get(name);
 		if (name === "dirs/places") return reply({ home: "/h", places: [], recent: [] });
-		if (name === "dirs") return reply({ home: "/h", path: body.path ?? "/h", parent: body.path ? "/h" : null, sep: "/", dirs: ["app"], truncated: false });
+		if (name === "dirs") return reply({ home: "/h", path: body.path === "/h/alias" ? "/h/app" : (body.path ?? "/h"), parent: body.path && body.path !== "/h" ? "/h" : null, sep: "/", dirs: ["app"], truncated: false });
 		return reply(name === "link/state" ? { view: structuredClone(view) } : {});
 	};
 	t.mock.method(globalThis, "fetch", fetch);
@@ -289,19 +289,97 @@ test("Teams applies a prefill once, keeps edits, updates join progress independe
 	assert.equal(calls.filter(([name]) => name === "link/prefill-clear").length, 1);
 	button(root, "Join").click();
 	await settle();
-	assert.deepEqual(calls.slice(-4), [["link/join-start", { text: "edited", label: "box" }], ["link/state", {}], ["link/join-project", { project: "/h", share: "presence" }], ["link/state", {}]], "the initial folder currently counts as selected");
+	assert.deepEqual(calls.slice(-2), [["link/join-start", { text: "edited", label: "box" }], ["link/state", {}]]);
+	assert.equal(button(root, "Use this folder").disabled, true);
+	const cols = root.querySelectorAll(".picker-cols")[1]!;
+	cols.bubble("keydown", { key: "ArrowDown" });
+	await settle();
+	assert.equal(button(root, "Use this folder").disabled, true, "browsing is not a selection");
+	cols.bubble("keydown", { key: "Enter" });
+	await settle();
+	await tick();
+	assert.ok(!calls.some(([name]) => name === "link/join-project"), "neither Enter nor a poll commits the choice");
+	assert.equal(button(root, "Use this folder").disabled, false);
+	button(root, "Use this folder").click();
+	await settle();
+	assert.deepEqual(calls.slice(-2), [["link/join-project", { project: "/h/app", share: "presence" }], ["link/state", {}]]);
 	view.join = undefined;
 	await tick();
 	assert.equal(root.querySelector(".link-join-progress")!.children.length, 0);
 });
 
-test("Teams creates from the prefilled project, clears the token only on success and closes the form", async (t) => {
+test("a picker first drawn inside a closed disclosure does not collapse its desktop columns", async (t) => {
+	t.mock.method(globalThis, "requestAnimationFrame", (run: FrameRequestCallback) => { run(0); return 0; });
+	const { root } = await open(t, snapshot());
+	for (const cols of root.querySelectorAll(".picker-cols")) assert.notEqual(cols.style["--pw"], "0px");
+});
+
+test("Home is only a starting point; the project selection clears on navigation and history never restores it", async (t) => {
+	const { root, calls, tick } = await open(t, snapshot());
+	const form = root.querySelector(".link-form")!, create = button(form, "Create team");
+	assert.equal(create.disabled, true);
+	assert.match(form.textContent, /Home cannot be a project/);
+	const select = button(form, "Select current folder");
+	assert.equal(select.disabled, true);
+	button(form, "app").click();
+	await settle();
+	assert.equal(create.disabled, true);
+	select.click();
+	assert.equal(create.disabled, false);
+	assert.match(form.querySelector(".link-project")!.textContent, /\/h\/app/);
+	await tick();
+	assert.equal(create.disabled, false);
+	button(form, "Home").click();
+	assert.equal(create.disabled, true, "pending navigation invalidates the selection immediately");
+	await settle();
+	assert.equal(select.disabled, true);
+	form.querySelector('[aria-label="Back"]')!.click();
+	await settle();
+	assert.equal(select.disabled, false);
+	assert.equal(create.disabled, true);
+	create.click();
+	assert.ok(!calls.some(([name]) => name === "link/create"));
+});
+
+test("A refused project prefill cannot keep a previous project, even while the response is pending", async (t) => {
+	const view = snapshot(), responses = new Map<string, ReturnType<typeof reply>>();
+	const { root, tick, calls } = await open(t, view, responses);
+	const form = root.querySelector(".link-form")!, create = button(form, "Create team");
+	button(form, "app").click();
+	await settle();
+	button(form, "Select current folder").click();
+	assert.equal(create.disabled, false);
+	view.prefill = { kind: "create", session: "s", reason: "new team", project: "/outside" };
+	responses.set("dirs", reply({ reason: "Outside home" }, 403));
+	await tick();
+	assert.equal(create.disabled, true);
+	assert.equal(button(form, "Select current folder").disabled, true);
+	assert.match(form.textContent, /Outside home/);
+	assert.ok(calls.some(([name, body]) => name === "dirs" && body.path === "/outside"));
+	assert.equal(calls.filter(([name]) => name === "link/prefill-clear").length, 1);
+});
+
+test("Join with a confirmed project still posts join-start before join-project and uses the resolved path", async (t) => {
+	const view = snapshot();
+	view.prefill = { kind: "join", session: "s", reason: "join Lab", project: "/h/alias", text: "example", share: "status" };
+	const { root, calls } = await open(t, view);
+	const form = root.querySelectorAll(".link-form")[1]!;
+	button(form, "Select current folder").click();
+	button(form, "Join").click();
+	await settle();
+	assert.deepEqual(calls.slice(-4), [["link/join-start", { text: "example" }], ["link/state", {}], ["link/join-project", { project: "/h/app", share: "status" }], ["link/state", {}]]);
+});
+
+test("Teams creates only after confirming a valid prefill, clears the token only on success and closes the form", async (t) => {
 	const view = snapshot(), responses = new Map([["link/create", reply({ reason: "Try again" }, 409)]]);
 	view.prefill = { kind: "create", session: "s", reason: "new team", project: "/h/app", label: "me", share: "status" };
-	const { root, calls } = await open(t, view, responses);
+	const { root, calls, tick } = await open(t, view, responses);
 	const form = root.querySelector(".link-form")! as El & { open: boolean }, token = form.querySelector('input[type="password"]')!;
 	assert.equal(form.open, true);
 	token.type(" test ");
+	await tick();
+	assert.equal(button(form, "Create team").disabled, true, "showing a prefill is not consent");
+	button(form, "Select current folder").click();
 	button(form, "Create team").click();
 	await settle();
 	assert.deepEqual(calls.at(-2), ["link/create", { relay: view.relay, token: "test", project: "/h/app", label: "me", share: "status" }]);

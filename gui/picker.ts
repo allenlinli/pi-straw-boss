@@ -16,7 +16,7 @@ interface Places { home: string; places: { name: string; path: string }[]; recen
 const refusal = (r: { status: number; body: { reason?: string } }) => new Error(r.body.reason ?? m.refused({ status: r.status }));
 
 /** `start` names where the picker opens (a base's own folder, by `workspace` and `tab`; home when empty). `changed` hears each selected folder, `chosen` an Enter on one. */
-export function folderPicker(start: Record<string, unknown>, changed: (path: string, home: string) => void, chosen: () => void) {
+export function folderPicker(start: Record<string, unknown>, changed: (path: string, home: string) => void, chosen: () => void, locationLabel = m.folder_here()) {
 	const picker = createPicker({
 		list: async (path) => {
 			const r = await post("dirs", path ? { path } : start).catch(() => Promise.reject(new Error(m.no_answer())));
@@ -54,8 +54,8 @@ export function folderPicker(start: Record<string, unknown>, changed: (path: str
 			if (lit) requestAnimationFrame(() => (el.scrollTop = Math.max(0, lit.offsetTop - el.clientHeight / 2)));
 			return el;
 		}));
-		requestAnimationFrame(() => { // the newest column in view, the columns widened to share the width whole so the scroll lands on a column's edge and none shows in part; the scroll itself is CSS's (smooth, unless motion is reduced)
-			const fit = Math.max(1, Math.floor(cols.clientWidth / 176)), width = cols.clientWidth / fit, n = cols.children.length;
+		requestAnimationFrame(() => { // Inside a closed disclosure the width is zero: keep the CSS column width until the first visible draw.
+			const fit = Math.max(1, Math.floor(cols.clientWidth / 176)), width = cols.clientWidth / fit || 176, n = cols.children.length;
 			cols.style.setProperty("--pw", `${width}px`);
 			[cols.scrollLeft, crumbs.scrollLeft] = [Math.max(0, n - fit) * width, crumbs.scrollWidth];
 		});
@@ -97,5 +97,5 @@ export function folderPicker(start: Record<string, unknown>, changed: (path: str
 		places.replaceChildren(button(m.picker_home(), found.home), ...(["Desktop", "Documents"] as const).flatMap((n) => ((p) => (p ? [button(n === "Desktop" ? m.picker_desktop() : m.picker_documents(), p.path)] : []))(named(n))), ...(found.recent.length ? [h("b", null, m.picker_recent()), ...found.recent.map((path) => button(path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1), path))] : []));
 	}, () => {});
 	void picker.start();
-	return { picker, el: h("div", { class: "picker" }, h("div", { class: "picker-bar" }, back, forward, crumbs, make, choose), made, h("div", { class: "picker-body" }, places, cols), h("p", { class: "spawn-at" }, m.folder_here(), " ", where), note) };
+	return { picker, el: h("div", { class: "picker" }, h("div", { class: "picker-bar" }, back, forward, crumbs, make, choose), made, h("div", { class: "picker-body" }, places, cols), h("p", { class: "spawn-at" }, locationLabel, " ", where), note) };
 }

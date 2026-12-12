@@ -1,7 +1,7 @@
 import type { JoinView, Prefill } from "../src/link/admin.ts";
 import { h } from "./dom.ts";
 import { countdown } from "./linkmodel.ts";
-import { folderPicker } from "./picker.ts";
+import { teamProject } from "./teamproject.ts";
 import { m } from "./sentences.ts";
 import { type Act, button } from "./teamactions.ts";
 
@@ -14,36 +14,48 @@ const detectorClass = () => (globalThis as unknown as { BarcodeDetector?: Detect
 function fields() {
 	const label = h("input", { type: "text", maxlength: "40", "aria-label": m.link_label() }), share = h("select", { "aria-label": m.link_share() });
 	share.append(new Option(m.link_share_status_long(), "status"), new Option(m.link_share_presence_long(), "presence"));
-	let project = "";
-	const pick = folderPicker({}, (path) => (project = path), () => {});
-	const controls = [h("label", null, m.link_label(), label), h("label", null, m.link_share(), share), h("p", null, m.link_project_pick()), pick.el];
+	const project = teamProject();
+	const controls = [h("label", null, m.link_label(), label), h("label", null, m.link_share(), share), h("p", null, m.link_project_pick()), ...project.controls];
 	const name = () => label.value.trim() ? { label: label.value.trim() } : {};
-	return { label, share, pick, controls, name, get project() { return project; } };
+	return { label, share, project, controls, name };
 }
 
 export function teamForms(act: Act, status: HTMLElement) {
 	const relayIn = h("input", { type: "url", "aria-label": m.link_relay() }), tokenIn = h("input", { type: "password", autocomplete: "off", "aria-label": m.link_token() });
-	const submit = (text: string, send: () => ReturnType<Act>, success: (body: Record<string, unknown>) => void) => {
+	const submit = (text: string, send: () => ReturnType<Act>, success?: (body: Record<string, unknown>) => void, required?: ReturnType<typeof teamProject>) => {
 		const go = h("button", { type: "button", class: "go" }, text);
-		go.onclick = () => {
-			go.disabled = true;
-			void send().then((r) => { go.disabled = false; if (r.ok) success(r.body); });
+		let busy = false;
+		const update = () => { go.disabled = busy || (!!required && !required.value); };
+		required?.onChange(update);
+		update();
+		const run = async () => {
+			if (busy || (required && !required.value)) return;
+			busy = true;
+			update();
+			try {
+				const r = await send();
+				if (r.ok) success?.(r.body);
+			} finally { busy = false; update(); }
 		};
-		return go;
+		go.onclick = run;
+		return { go, run };
 	};
 	const create = fields();
-	const createGo = submit(m.link_create_go(), () => act("create", { relay: relayIn.value.trim(), token: tokenIn.value.trim(), project: create.project, share: create.share.value, ...create.name() }), (body) => {
+	const { go: createGo } = submit(m.link_create_go(), () => act("create", { relay: relayIn.value.trim(), token: tokenIn.value.trim(), project: create.project.value, share: create.share.value, ...create.name() }), (body) => {
 		tokenIn.value = ""; // a team token works once
 		status.textContent = m.link_created({ name: String(body.name) });
 		createBox.open = false;
-	});
+	}, create.project);
 	const createBox = h("details", { class: "link-form" }, h("summary", null, m.link_create_title()), h("p", null, m.link_create_help()), h("label", null, m.link_relay(), relayIn), h("label", null, m.link_token(), tokenIn), ...create.controls, createGo);
 
 	const pasteIn = h("textarea", { rows: "3", placeholder: "strawlink1:…", "aria-label": m.link_paste() });
 	const join = fields(), joinProgress = h("div", { class: "link-join-progress" });
-	const useProject = async () => { if (join.project) await act("join-project", { project: join.project, share: join.share.value }); };
-	const useFolder = button(m.link_use_folder(), useProject, "go");
-	const joinGo = submit(m.link_join_go(), () => act("join-start", { text: pasteIn.value.trim(), ...join.name() }), useProject);
+	const { go: useFolder, run: useProject } = submit(m.link_use_folder(), () => act("join-project", { project: join.project.value, share: join.share.value }), undefined, join.project);
+	let startingWith: string | undefined;
+	const { go: joinGo } = submit(m.link_join_go(), () => {
+		startingWith = join.project.value;
+		return act("join-start", { text: pasteIn.value.trim(), ...join.name() });
+	}, () => { if (startingWith && startingWith === join.project.value) void useProject(); });
 	const scanBox = h("div", { class: "link-scan", hidden: "" });
 	let stopScan: (() => void) | undefined;
 	const scan = button(m.link_scan(), async () => {
@@ -90,7 +102,7 @@ export function teamForms(act: Act, status: HTMLElement) {
 		const joining = p.kind === "join", target = joining ? join : create;
 		if (joining && p.text) pasteIn.value = p.text;
 		if (!joining && p.relay) relayIn.value = p.relay;
-		if (p.project) void target.pick.picker.go(p.project);
+		target.project.prefill(p.project);
 		if (p.label) target.label.value = p.label;
 		if (p.share) target.share.value = p.share;
 		(joining ? joinBox : createBox).open = true;

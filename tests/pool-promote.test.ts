@@ -64,7 +64,6 @@ test("D7/D8: age starts at availability, holder and poster follow lineage, tower
 	const timed = a.post({ until: a.now + 2 * DAY });
 	a.take(held, "former");
 	writeHeir(a.dir, "former", a.m.id, a.now); writeHeir(a.dir, "old", "poster", a.now);
-	// The heir marks themselves have a short lifetime. Set the items' ages without relying on a wall clock.
 	a.clock.advance(DAY - 1); await a.tick();
 	assert.deepEqual(a.notices(held), []); assert.deepEqual(a.notices(open), []);
 	a.clock.advance(1); await a.tick(); await a.tick();
@@ -126,7 +125,7 @@ test("before T5: no early write, standing, reach without dispatch, ticket hint, 
 	const bound = a.post(old), ended = a.post(old), other = a.post({ ...old, project: a.r.ttt });
 	a.store.transact(reached, "pool", r => ({ ...r, local: { ...r.local, reach: "offered" } }));
 	a.bind(bound);
-	a.store.transactSteps(ended, "pool", [r => releaseOp(r, { outcome: "done", now: a.now })]);
+	a.store.transactSteps(ended, "pool", [r => releaseOp(r, { outcome: "done", now: a.now, why: "finished locally" })]);
 	a.listen(); await a.tick();
 	for (const id of [early, standing, reached, hint, bound, ended]) {
 		assert.equal((await promote(a.m, id)).isError, true); assert.deepEqual(a.notices(id), []);
@@ -180,7 +179,7 @@ test("T5 binds as sync outside the lock. Same item, claim, ledger UID, wait link
 	assert.ok(JSON.stringify((await a.m.call("pool", { action: "list", all: true })).result.details).includes(id));
 	await a.tick(caps); assert.deepEqual(wakes(), []);
 	assert.equal((await promote(a.m, id)).isError, true); assert.equal(a.calls.length, 1);
-	a.store.transactSteps(id, "sync", [r => releaseOp(r, { now: a.clock.now(), outcome: "done" })]);
+	a.store.transactSteps(id, "sync", [r => releaseOp(r, { now: a.clock.now(), outcome: "done", why: "closed at source" })]);
 	await a.tick(caps); await a.tick(caps);
 	assert.equal(wakes().length, 2); assert.match(wakes().join(" "), /item:p_.*clear waitsOn/); assert.match(wakes().join(" "), /ticket:APP-1.*clear waitsOn/);
 	assert.deepEqual(a.get(waiting).waitsOn, [`item:${id}`, "ticket:APP-1"]);
@@ -208,14 +207,19 @@ test("one durable attempt even across overlapping calls and lost, malformed, con
 	const a = await rig(t);
 	for (const reply of [undefined, null, {}, { ticket: "" }, { ticket: "APP-1" }, { ticket: "APP-1", refusal: "no" }, { ticket: "bad id" }, { refusal: "Cannot verify ttt create (exit 3). Check the tracker before retrying." }]) {
 		const id = a.post({ now: a.now - DAY }); await a.tick();
+		let overlap: boolean | undefined;
 		const off = a.listen(async () => {
 			if (reply === undefined) throw new Error("lost response");
-			assert.equal((await promote(a.m, id)).isError, true);
+			if (overlap === undefined) {
+				overlap = false;
+				overlap = (await promote(a.m, id)).isError;
+			}
 			return reply;
 		});
 		const before = a.calls.length;
 		assert.match(text(await promote(a.m, id)), /check the tracker/i);
 		await a.tick(); assert.equal((await promote(a.m, id)).isError, true);
+		if (reply !== undefined) assert.equal(overlap, true);
 		assert.equal(a.calls.length, before + 1); assert.equal(a.get(id).source, undefined); off();
 	}
 });

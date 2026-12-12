@@ -103,6 +103,53 @@ test("tier before age, then direction: ticket 0 is normal, only proved local urg
 	for (const id of [proved, urgent, high, unproved, none, mid, directed, normal, low]) assert.equal(await a.take(), id);
 });
 
+test("at equal tier a parked ticket and post join the queue at their respective deadlines", async t => {
+	const a = await rig(t), hour = 3_600_000, first = a.now + hour, second = first + hour;
+	const ticket = a.ticket("APP-1", 3, a.now - 10 * hour, { until: iso(second) });
+	const parked = a.post("parked", a.now - hour, { until: first });
+	const waiting = a.post("already waiting", a.now + 60_000), between = a.post("between", first + 60_000);
+	a.start(); a.clock.advance(2 * hour);
+	const listed = await a.m.call("pool", { action: "list" });
+	const rows = (listed.result.details as { items: { id: string; age: string }[] }).items;
+	const order = [waiting.id, parked.id, between.id, ticket];
+	for (const id of order) assert.equal(await a.take(), id);
+	assert.deepEqual(rows.map(r => r.id), order);
+	assert.deepEqual(rows.map(r => r.age), ["119m", "60m", "59m", "0m"]);
+});
+
+test("a named ticket explains its deadline, then its remaining waits, without printing the links or making a reservation", async t => {
+	const a = await rig(t), until = iso(a.now + 60_000), secret = "ticket:PRIVATE-998";
+	const uid = a.ticket("APP-1", 2, a.now, { title: "private title", until, waits: [secret] });
+	a.start();
+	for (const id of [uid, "app-1"]) {
+		const result = await a.claim(id);
+		assert.ok(result.isError); assert.ok(text(result).includes(`blocked until ${until}`), text(result));
+		assert.doesNotMatch(text(result), /private/i);
+	}
+	a.clock.advance(60_000);
+	for (const id of [uid, "app-1"]) {
+		const result = await a.claim(id);
+		assert.ok(result.isError); assert.match(text(result), /waits.*not done/i);
+		assert.doesNotMatch(text(result), /private|until/i);
+	}
+	assert.deepEqual(a.events, []); assert.equal(a.taken(), false);
+});
+
+test("a named ticket rechecks item waits after the point query and keeps unrelated refusals generic", async t => {
+	const a = await rig(t), dep = a.post("prerequisite"), uid = a.ticket();
+	const until = iso(a.now + 60_000), waits = [`item:${dep.id}`];
+	for (const [n, to] of [{ user: "private" }, { session: "private", until }].entries()) {
+		const other = a.ticket(`APP-${n + 2}`, 2, a.now, { until, waits, for: to });
+		const result = await a.claim(other);
+		assert.ok(result.isError); assert.match(text(result), /not claimable now\./); assert.doesNotMatch(text(result), /private|until|waits/i);
+	}
+	a.point(() => { a.store.transact(uid, "ttt", r => ({ ...r, local: { ...r.local, waits } })); return {}; });
+	a.start();
+	const result = await a.claim(uid);
+	assert.ok(result.isError); assert.match(text(result), /waits.*not done/i); assert.ok(!text(result).includes(dep.id));
+	assert.deepEqual(a.events, ["point APP-1 reserved=true"]); assert.equal(a.taken(), false);
+});
+
 test("a ttt-only store is available on the first claim; naming either uid or ticket never substitutes a higher tier", async t => {
 	const a = await rig(t), top = a.ticket(), pick = a.ticket("APP-2", 4), other = a.ticket("APP-3", 3);
 	a.start();

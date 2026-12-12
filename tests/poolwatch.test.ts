@@ -56,6 +56,26 @@ test("the pool skips the poster's successor and offers its item to another main"
 	assert.deepEqual(w.told.map(t => t.to), ["other"]);
 });
 
+for (const recipient of ["poster", "successor"]) test(`an elapsed item wakes its ${recipient} and offers it once, only after the last link lands`, async () => {
+	const w = world(), until = w.now() + 60 * MIN;
+	w.main(recipient);
+	if (recipient !== "poster") { writeHeir(w.dir, "poster", "middle", w.now()); writeHeir(w.dir, "middle", recipient, w.now()); }
+	const dep = postItem(w.dir, { project: w.r.sb, task: w.at("dependency"), by: "boss", now: w.now() });
+	const held = claimItem(w.dir, w.key, dep.id, { by: "script:busy", pid: process.pid, lease: until + MIN, now: w.now() });
+	assert.ok("n" in held);
+	const it = postItem(w.dir, { project: w.r.sb, task: w.at("later"), by: "session:poster", now: w.now(), until, after: [dep.id] });
+	const bound = syncTicket(w, "MP-1", { until: new Date(until).toISOString(), cwd: w.r.sb });
+	const wakes: string[] = [];
+	w.deps.waitDelivery = async () => ({ live: w.deps.live(), tell: async (to, text) => { if (text.includes("time reached")) wakes.push(to); return true; }, tower: async () => false });
+	const tick = () => createPoolWatch(w.deps).tick(w.facts, w.caps);
+	w.step(60 * MIN - 1); await tick(); assert.deepEqual(w.told, []); assert.deepEqual(wakes, []);
+	w.step(1); await tick(); assert.deepEqual(w.told, []); assert.deepEqual(wakes, [recipient]);
+	finishItem(w.dir, w.key, dep.id, { n: held.n, now: w.now() });
+	w.step(MIN); await tick(); await tick();
+	assert.deepEqual(w.told.map(t => t.to), [recipient]); assert.ok(w.told[0]!.text.includes(it.id));
+	assert.deepEqual(wakes, [recipient]); assert.ok(!w.towers.some(t => t.text.includes(bound.uid)));
+});
+
 test("one offer to one idle main, never again to it; none to a working pane", async () => {
 	const w = world(), watch = createPoolWatch(w.deps);
 	w.main("idle-1");

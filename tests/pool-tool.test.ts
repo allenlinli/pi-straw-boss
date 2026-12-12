@@ -190,6 +190,19 @@ for (const recovery of ["agent_end", "boss_wrap", "startup sweep", "retry withou
 	assert.equal(w.rows().length, 2);
 });
 
+test("a recovered move queues behind work posted before its deadline, even for the original poster", async () => {
+	const w = await timedMove(), deadline = start + 25 * hour;
+	assert.match(text(await w.post("25h")), /24 hours.*ttt/);
+	assert.equal(w.sweep(start + 2 * hour), 2);
+	const waiting = postItem(world.stateDir, { project: w.r.sb, by: "boss", now: deadline - 1, task: { subject: "already waiting" } });
+	w.clock.now = deadline;
+	for (const expected of [waiting.id, w.rows().find(i => i.task.subject === "ready")!.id]) {
+		const got = await w.m.call("pool", { action: "claim" });
+		assert.equal(got.isError, false, text(got)); assert.equal((got.result.details as { item: string }).item, expected);
+	}
+	assert.equal((await w.m.call("pool", { action: "claim" })).isError, true, "the second move still waits on the first");
+});
+
 test("a held move appears in the wrap summary but does not prevent auto wrap or later recovery", async () => {
 	await enableAutoWrap();
 	const w = await timedMove(), refusal = text(await w.post("3d")), deadline = start + 72 * hour;

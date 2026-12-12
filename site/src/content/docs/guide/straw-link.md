@@ -7,12 +7,21 @@ Straw Link connects the towers of teammates' computers that work on the same pro
 A tower writes to the tower of a teammate's computer (`tower_send` with `device`), reads the teammates' work boards, and sees their bases beside its own on the page.
 Messages go through a relay ([straw-relay](https://github.com/wayne930242/straw-relay)), signed by the sending device and encrypted with the team's keys.
 
-On each computer the sb server holds the link, so no pi session has to stay open for it.
+On each computer the primary sb server holds the link, so no pi session has to stay open for it.
+
+On the map, **Straw Link** counts each listed device once, even if it has several bases or belongs to several teams.
+The count covers the devices on the map, not every name on every roster.
+**Unknown** means the page has no current reading, not that nobody is online.
+If the page disconnects, the time next to the figures tells you when it last received them.
+A relay outage concerns the team named in the notice; the page shows a duration only when the server reports one.
 
 ## A team
 
 A paired browser shows the roster and trust levels, but you manage teams and review join requests on the host computer.
 You can still answer forwarded confirms and dialogs on a paired browser.
+On an unattended host the infrastructure policy sets the teams and trust levels.
+Only the host page offers **Set up Straw Link**, and only when the server reports **Not set up**.
+If the holder is starting or the policy refuses it, setting it up again is not an option.
 
 1. **Set it up.** On the host page, Settings → Teams → **Set up Straw Link**, or `/boss link on` in pi.
 2. **Create a team** for a project folder with the relay's origin and its one-time team token: Settings → Teams → Create, or `/boss link create <relay> <dir>`.

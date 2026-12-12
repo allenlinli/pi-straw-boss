@@ -179,7 +179,7 @@ test('a moved todo does not unlock a pool claim; a genuine deletion at the desti
 	const index = waitIndexer();
 	const target = (status: string) => ({ ...w.cap, ...index({ tasks: [{ id: 5, uid, status, origin: { session: poster, id: 1 } }] }) });
 	await w.tick([source]); await w.tick([source, target('pending')]);
-	assert.equal(w.store.get(item.id)!.local.reached?.[link], undefined);
+	assert.equal(w.store.get(item.id)!.local.reached?.[link]?.state, 'open');
 	assert.equal(w.told.length, 0); assert.equal(w.offers.length, 0); assert.ok('refusal' in w.claim(item.id));
 	await w.tick([source, target('deleted')]); await w.tick([source]);
 	assert.equal(w.store.get(item.id)!.local.reached?.[link]?.state, 'landed');

@@ -68,7 +68,7 @@ for (const last of ['time', 'item']) test(`a bound ticket starts once, only afte
 	assert.equal((await claim()).isError, true); assert.deepEqual(events, []);
 	if (last === 'time') now += 1000; else finish(1);
 	const ready = await claim();
-	assert.equal(ready.isError, false, ready.result.content[0]!.text);
+	assert.equal(ready.isError, false, ready.result.content[0]!.text ?? 'ticket claim failed');
 	assert.equal((await claim()).isError, true);
 	assert.deepEqual(events, ['point EX-9', 'start EX-9']);
 });

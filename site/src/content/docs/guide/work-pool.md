@@ -103,7 +103,8 @@ At the time shown, **Blocked until** disappears, but the item may still be waiti
 
 When the server lists what the item is waiting on, the board shows each link, its state and whether it blocks the item.
 For example, if you’re waiting on two cars, one may have **Landed** while the other was **Returned** and is still **Blocking**.
-**Unknown** means the board has no result for that link.
+**Unknown** means the board doesn't recognize the state the server reported for that link.
+The same line still tells you whether the link is **Blocking** or **Not blocking**.
 If the server supplies only a count, **2 prerequisites** includes finished items and tells you nothing about how many still block the item.
 
 A **Claimed** row names the holder when known.

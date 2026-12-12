@@ -103,6 +103,24 @@ test("USC-F001: at phone width a main's Stop is 44 px tall and wide after the ca
 	assert.equal(phoneValue("quit-btn", "min-height"), "44px");
 });
 
+test("pool clocks switch in one named board query, even when a scrollbar narrows only the pool", () => {
+	const board = bodyIn(phoneRules(), ".head-board");
+	assert.match(board, /container:\s*pool-board\s*\/\s*inline-size/);
+	const desktop = phoneRules("@container pool-board (width > 704px)"); // 680 plus the header's two 12 px insets
+	const header = ".head-board[open]:has(.board-pool[open]) > summary .board-pool-clock";
+	const phone = ".board-pool[open] .board-pool-clock-phone";
+	assert.match(bodyIn(phoneRules(), phone), /display:\s*block/);
+	assert.match(bodyIn(desktop, header), /display:\s*block/);
+	assert.match(bodyIn(desktop, phone), /display:\s*none/);
+	const pool = phoneRules("@container (max-width: 680px)");
+	assert.equal(bodyIn(pool, phone), bodyIn(phoneRules(), phone), "the nested fold cannot independently turn the phone clock back on");
+});
+
+test("the desktop ticket occupies the subject and status line, not the ID line", () => {
+	const layout = bodyIn(phoneRules("@container (width > 680px)"), ".board-pool-row:has(.board-pool-ticket)");
+	assert.match(layout, /grid-template-areas:\s*"subject state facts ticket drop"\s*"id project facts \. drop"/);
+});
+
 test("pool time disclosures keep both phone minima after the base and container rules cascade", () => {
 	const rules = phoneRules("@container (max-width: 680px)");
 	const styles = bodyIn(rules, ".board-pool-stamp > summary");

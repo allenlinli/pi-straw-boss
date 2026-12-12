@@ -1365,7 +1365,7 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .head-log > summary b { flex: none; } .head-log > summary span { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dim); }
 .head-log[open] > .head-asks { margin: 0; padding: 0 8px 8px; max-height: calc((var(--vvh, 100vh) - var(--hud, 64px) - 64px) * 0.3); overflow-y: auto; overscroll-behavior: contain; }
 /* The head page's work board (docs/specs/2026-11-09-board-view.md): folded to one line like the log; open, a section per workspace and a row per main. Words carry every state (idle over 2 hours, ended, not written), colour only helps. Buttons and the name link are 44 px tall. */
-.head-board { min-width: 0; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 12px; }
+.head-board { container: pool-board / inline-size; min-width: 0; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 12px; }
 .head-board > summary { display: flex; align-items: center; gap: 4px 12px; box-sizing: border-box; min-height: 44px; padding: 6px 12px; font-size: 13px; cursor: pointer; list-style: none; }
 .head-board > summary::-webkit-details-marker { display: none; }
 .head-board > summary::after { content: "▾"; flex: none; margin-left: auto; font-size: 18px; line-height: 1; color: var(--text); transition: rotate 0.15s; } .head-board[open] > summary::after { rotate: 180deg; }
@@ -1392,8 +1392,10 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .board-pool > summary::before { content: "▸"; } .board-pool[open] > summary::before { content: "▾"; }
 .board-pool > summary b { font-size: 16px; } .board-pool > summary span { margin-left: auto; font-size: 13px; color: var(--dim); }
 .board-pool-clock, .board-pool-clock-phone, .board-pool-claim-phone, .board-pool-due-phone { display: none; }
-.head-board > summary { container-type: inline-size; }
-@container (width > 680px) {
+/* Both clocks use the header's 680px plus its two 12px insets. A scrollbar can narrow the rows alone. */
+.board-pool[open] .board-pool-clock-phone { display: block; }
+@container pool-board (width > 704px) {
+	.board-pool[open] .board-pool-clock-phone { display: none; }
 	.head-board[open]:has(.board-pool[open]) > summary .board-pool-clock { display: block; flex: none; font-variant-numeric: tabular-nums; }
 }
 .board-pool-stamp > summary { width: fit-content; min-height: 24px; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; list-style: none; }
@@ -1405,7 +1407,7 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .board-pool-identity { display: contents; } .board-pool-identity code { grid-area: id; font: 13px var(--mono); color: var(--dim); }
 .board-pool-ticket { grid-area: ticket; justify-self: start; padding: 3px 10px; border-radius: 20px; font-size: 13px; font-weight: 600; color: var(--violet); background: color-mix(in srgb, currentColor 12%, transparent); }
 @container (width > 680px) {
-	.board-pool-row:has(.board-pool-ticket) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 2fr) fit-content(9rem) auto; grid-template-areas: "subject state facts ticket drop" "id project facts ticket drop"; }
+	.board-pool-row:has(.board-pool-ticket) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 2fr) fit-content(9rem) auto; grid-template-areas: "subject state facts ticket drop" "id project facts . drop"; }
 }
 .board-pool-waits { grid-column: 1 / -1; grid-row: -1; display: grid; grid-template-columns: 16% 1fr; align-items: baseline; margin-top: 6px; border-top: 1px solid var(--line); font-size: 15px; }
 .board-pool-waits > b, .board-pool-waits [data-resolution] { color: var(--dim); }
@@ -1423,7 +1425,7 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .board-pool-drop { grid-area: drop; min-height: 44px; min-width: 5em; color: var(--err-soft); border-color: color-mix(in srgb, var(--err) 35%, var(--line)); background: color-mix(in srgb, var(--err) 10%, transparent); font-size: 14px; text-transform: none; letter-spacing: normal; }
 .board-pool :is(summary, button, .board-pool-row):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 @container (max-width: 680px) {
-	.board-pool-counts { display: none; } .board-pool[open] .board-pool-clock-phone { display: block; }
+	.board-pool-counts { display: none; }
 	.board-pool-identity { grid-area: id; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
 	.board-pool-ticket > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 	.board-pool-waits { display: block; font-size: 13px; } .board-pool-waits > b { display: none; }

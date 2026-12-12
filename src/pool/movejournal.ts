@@ -28,29 +28,38 @@ function read(file: string) {
 
 /** The original session keeps retrying until its move posts, possibly by the server in between turns. */
 class HeldMove extends Error {
-	posted: () => boolean;
-	constructor(at: number, posted: () => boolean) {
-		super(`sb: move held with deadline ${new Date(at).toISOString()}. With 24 hours or more left, this project's ttt binding prevents posting. No ticket was created. sb retries automatically when less than 24 hours remain. To correct the deadline, retry pool post with the same move and a shorter until.`);
+	readonly posted: () => boolean;
+	readonly summary: string;
+	constructor(hold: Pending, tasks: Task[], posted: () => boolean, named: boolean) {
+		const time = new Date(latest(hold)).toISOString();
+		super(`sb: move held with deadline ${time}. With 24 hours or more left, this project's ttt binding prevents posting. No ticket was created. sb retries automatically when less than 24 hours remain.${named ? ' The blocked move stays on this computer.' : ''} To correct the deadline, retry pool post with the same move and a shorter until.`);
 		this.posted = posted;
+		this.summary = `Held pool move ${tasks.map(t => `#${t.id}`).join(', ')} until ${time} (no ticket).`;
 	}
 }
 
-/** A turn-end refusal leaves only held moves in the queue. At wrap, surface any refusal to the poster. */
+/** A durable hold belongs in the wrap summary, not the unclaimed-work guard. Other wrap errors still surface. */
 export class PendingMoves {
 	private readonly files = new Map<string, (() => boolean) | undefined>();
 	add(file: string) { if (!this.files.has(file)) this.files.set(file, undefined); }
 	delete(file: string) { this.files.delete(file); }
 	clear() { this.files.clear(); }
 	flush(wrapping: boolean, post: (file: string) => void) {
+		const held: string[] = [];
 		for (const [file, posted] of this.files) {
 			try { if (!posted?.()) post(file); }
 			catch (error) {
-				if (error instanceof HeldMove) this.files.set(file, error.posted);
+				if (error instanceof HeldMove) {
+					this.files.set(file, error.posted);
+					held.push(error.summary);
+					continue;
+				}
 				if (wrapping) throw error;
-				if (this.files.get(file)) continue;
+				if (posted) continue;
 			}
 			this.files.delete(file);
 		}
+		return held.join('\n');
 	}
 }
 
@@ -101,7 +110,8 @@ export function ingestMove(state: string, m: Move, o: Attempt, prepare: (task: T
 	const dir = journal(state), name = digest([m.from, m.moveId]), holds = join(dir, 'pending'), file = join(holds, name);
 	const done = join(dir, 'posted'), posted = () => read(join(done, name)) !== undefined;
 	return sideLock(holds, name, () => {
-		if (posted() || (o.retry && o.retry !== name)) return [];
+		if (o.retry && o.retry !== name) return [];
+		if (posted()) { rmSync(file, { force: true }); return []; } // crashed before removing the pending receipt
 		const { batch: tasks, after, order } = planBatch(m.tasks);
 		const batch = digest(tasks.map((t, i) => [t.id, t.uid, after[i]])), previous = pending(file, batch, tasks.length);
 		if (o.retry && !previous) return [];
@@ -120,9 +130,14 @@ export function ingestMove(state: string, m: Move, o: Attempt, prepare: (task: T
 		const attempt = { key, project, file: previous?.file ?? basename(o.file), batch, post, carried };
 		const no = moveWaitRefusal(state, project, tasks, o.now, post.until) ?? edgeRefusal(state, key, post.waitsOn ?? []);
 		if (no === longMoveRefusal && (previous || (o.verified && o.until !== undefined))) {
-			const hold = !previous || (!previous.ids && o.verified && (o.until ?? -Infinity) > (previous.post.until ?? -Infinity)) ? attempt : previous;
-			if (hold !== previous) writeJson(holds, name, hold);
-			throw new HeldMove(latest(hold), posted);
+			if (previous && (o.automatic || previous.ids)) throw new HeldMove(previous, tasks, posted, false);
+			// Keep edits to links or placement even when the corrected deadline still needs ttt.
+			post.until = Math.max(previous?.post.until ?? -Infinity, post.until!);
+			// A named push is a one-shot operation by the poster. Only auto placement can run later.
+			const named = !!post.device && post.device.to !== 'auto';
+			if (named) post.device = undefined;
+			writeJson(holds, name, attempt);
+			throw new HeldMove(attempt, tasks, posted, named);
 		}
 		if (no) throw new Error(no);
 		const ids = previous?.ids ?? tasks.map(() => newItemId());

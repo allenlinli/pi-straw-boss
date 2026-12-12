@@ -228,12 +228,12 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (event.toolName === "todo" && !event.isError && input?.action === "move" && input.to === "pool" && typeof details?.movePath === "string" && !refusePoster()) pending.add(details.movePath); // a poster the spec refuses records nothing (review F003)
 	});
 	const flushMoves = (cwd: string, wrapping = false) => {
-		if (!poolEnabled(guiDir)) return void pending.clear();
-		pending.flush(wrapping, file => postMove(guiDir, file, {
+		if (!poolEnabled(guiDir)) { pending.clear(); return ""; }
+		return pending.flush(wrapping, file => postMove(guiDir, file, {
 			project: poolKey(cwd).project, by: `session:${me()}`, name: name(), now: cfg.now(), from: me(), ledger, automatic: true,
 		}));
 	};
-	pi.on("agent_end", (_event, ctx) => flushMoves(ctx?.cwd ?? cfg.cwd()));
+	pi.on("agent_end", (_event, ctx) => { flushMoves(ctx?.cwd ?? cfg.cwd()); });
 	return { flushMoves,
 		/** Why this session may not post now, or none: the guard sb-pool refuses its move to `pool` on it (fence.ts). */
 		refusal: refusePoster,

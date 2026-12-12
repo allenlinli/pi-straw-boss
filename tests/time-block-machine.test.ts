@@ -141,7 +141,7 @@ test('the original poster can start the ticket once at the precise deadline, nev
 	assert.equal((await claim()).isError, true); assert.deepEqual(events, ['point', 'APP-1']);
 });
 
-for (const path of ['auto', 'direct']) test(`a long park bound through T5 cannot bypass ticket admission with a ${path} push`, async t => {
+for (const path of ['auto', 'direct']) test(`a long park bound through T5 cannot bypass ticket admission via push (${path})`, async t => {
 	const a = await rig(t); a.listen();
 	const { items: [id] } = await a.call('pool', { action: 'post', what: 'check release', device: 'auto', until: '24h' });
 	assert.ok(id); assert.equal(a.get(id).source?.id, 'APP-1'); assert.equal(a.get(id).device?.to, 'auto');

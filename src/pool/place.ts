@@ -35,7 +35,7 @@ export function pickAuto(it: Item, targets: readonly PoolTarget[], self: string,
 	return targets.find((t) => !t.attended && t.poolOk && (!t.heldBy || t.heldBy === self) && !refused.has(t.label) && roomFor(t, it.task.points ?? 1, now));
 }
 /** An `auto` item nobody here took in 5 minutes since it was posted or came back. */
-const autoDue = (it: Item, pool:Item[], now: number, link: Links) => it.device?.to === "auto" && claimable(it,pool,now,undefined,link) && it.kind === "once" && !it.claim && !it.from && now - Math.max(it.posted.at,it.until??0, ...it.history.filter((h) => h.what === "returned").map((h) => h.at)) >= AUTO_AFTER_MS;
+const autoDue = (it: Item, pool:Item[], now: number, link: Links) => it.device?.to === "auto" && !it.source && claimable(it,pool,now,undefined,link) && it.kind === "once" && !it.claim && !it.from && now - Math.max(it.posted.at,it.until??0, ...it.history.filter((h) => h.what === "returned").map((h) => h.at)) >= AUTO_AFTER_MS;
 
 export interface PlaceDeps {
 	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;

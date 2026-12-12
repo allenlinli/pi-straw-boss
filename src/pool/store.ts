@@ -9,6 +9,7 @@ import { type Dispatched, dispatchModel, isDispatched, withGiveBack, withOpened,
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
 import { timeBlocked } from "./timeblock.ts";
 import { boundRefusal } from "./bound.ts";
+import { unpark } from "./promotion-facts.ts";
 import { backTask, claimMetadata, itemWaits, returnedCopy, taskWaits, waitFields } from './waits.ts';
 export { backTask } from './waits.ts';
 
@@ -230,7 +231,6 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 export function updateItem(stateDir: string, key: string, id: string, n: number | undefined, change: (it: Item) => Item | undefined, patch?: Partial<Side>): Item | undefined {
 	return mutate(stateDir, key, id, (it) => (!it || (n !== undefined && (it.state !== "claimed" || it.claim?.n !== n)) ? undefined : change(it)), patch);
 }
-
 // Hand claim n to a closing main's successor: transactSteps moves the record holder (row 22) then its sidecar under one lock.
 // Nothing changes if the claim number or state folder differs or the successor already holds it.
 export function handItem(stateDir: string, key: string, id: string, n: number, to: string, now: number): Item | undefined {
@@ -247,11 +247,12 @@ export function handItem(stateDir: string, key: string, id: string, n: number, t
 	return out;
 }
 /** A claim given back (`pool return`, the lease, a delete of the holder's copy): open again with the latest copy; a standing item due as `nextDue` says. `drop` drops it instead. */
-export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
+export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; closeout?: true; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
 		const ticket = it.task.metadata?.ticket;
-		if (o.copy && !o.drop) it = returnedCopy(it, o.copy);
+		if (o.copy && !o.drop) it = returnedCopy({ ...it, ...unpark(it, o.now) }, o.copy);
+		if (!o.drop && it.kind === "once" && (o.closeout || it.claim?.imported !== undefined)) it = { ...it, promotion: { ...it.promotion, returned: true } };
 		if (it.dispatch && !o.drop) { // a give-back of a dispatched item (M8): round + 1, or held for the boss after round 3; the holder's copy kept apart (RV-F004)
 			const { claim: _c, priorityProof: _p, ...r } = o.release ? withRelease(it as Dispatched, o.now, o.why.slice(0, 200)) : withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined);
 			return { ...r, state: "open", last: { at: o.now, outcome: "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };

@@ -6,8 +6,8 @@ import type { Holder, Local, NewRecord, WorkRecord } from "@weihung1017/work-sto
 import type { Claim, Item, ItemState, PoolTask } from "./rule.ts";
 import { type Dispatch, describe } from "./dispatch.ts";
 import { sourceOf } from "./bound.ts";
+import { promotionFields, promotionView } from "./promotion-facts.ts";
 import { itemWaits, waitFields, waitStarts } from './waits.ts';
-
 // The pool item as sb reads it: a record of the work store (docs/specs/2026-12-11-work-store.md §4) and this computer's sidecar (§6, "What stays in sb's sidecar"), `<pool>/side/<uid>.json`. `itemOf` builds the
 // `Item` view the pool's modules read, and `splitItem` takes an `Item` they wrote apart again: what the record holds goes to the record, the rest of sb's process facts to the sidecar. The same fact is never kept
 // twice: the task's subject, description, anchor, points, priority, cwd and ticket live in `local` and `remote`, the rest of the task in `ext.sb.task`.
@@ -120,7 +120,7 @@ export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home
 	const foreign = l.state === "claimed" && home !== undefined && sb.home !== home && !(h?.kind === "device" && side.away);
 	const fo = l.for as { session?: string; until?: string; user?: string } | undefined;
 	return {
-		v: 1, id: r.uid, project, kind: l.every !== undefined ? "standing" : "once", task, ...(r.remote ? { source: sourceOf(r.remote) } : {}), ...(side.movedUid && side.movedUid === task.uid && { movedUid: side.movedUid }), ...(side.priorityProof ? { priorityProof: side.priorityProof } : {}), posted: postedOf(r),
+		v: 1, id: r.uid, project, ...promotionView(r), kind: l.every !== undefined ? "standing" : "once", task, ...(r.remote ? { source: sourceOf(r.remote) } : {}), ...(side.movedUid && side.movedUid === task.uid && { movedUid: side.movedUid }), ...(side.priorityProof ? { priorityProof: side.priorityProof } : {}), posted: postedOf(r),
 		...(fo?.session !== undefined ? { for: { session: fo.session, until: Date.parse(fo.until ?? "") } } : {}), ...(fo?.user !== undefined ? { forUser: fo.user } : {}),
 		...(l.waits && waitFields(l.waits, l.reached)), ...(waitSince && { waitSince }), ...(l.reached && { reached: l.reached }), ...(l.until !== undefined ? { until: Date.parse(l.until) } : {}), ...(l.every !== undefined ? { every: l.every } : {}), ...(l.due !== undefined ? { due: Date.parse(l.due) } : {}),
 		state, ...(claim ? { claim } : {}), ...(holder ? { holder } : {}), ...(foreign ? { foreign: true as const } : {}), ...(side.claims !== undefined ? { claims: side.claims } : {}), runs: side.runs ?? 0, ...(isObject(sb.last) ? { last: sb.last as Item["last"] } : {}),
@@ -171,7 +171,7 @@ export function splitItem(it: Item, was?: WorkRecord, home?: string): { record: 
 	const { task: _t, ticket: _k, last: _l, dispatch: _d, ...sb0 } = was?.ext?.sb ?? {};
 	const dRecord = it.dispatch ? Object.fromEntries(Object.entries(it.dispatch).filter(([k]) => !(SIDE_KEYS as readonly string[]).includes(k))) : undefined;
 	const dSide = it.dispatch ? (Object.fromEntries(SIDE_KEYS.flatMap((k) => (it.dispatch![k] !== undefined ? [[k, it.dispatch![k]]] : []))) as SideDispatch) : undefined;
-	const sb = { ...sb0, ...(home !== undefined && (!was || (state === "claimed" && l0?.state !== "claimed")) ? { home } : {}), task: t.rest, ...(t.ticket !== undefined && t.ticket !== was?.remote?.id ? { ticket: t.ticket } : {}), ...(it.last ? { last: it.last } : {}), ...(dRecord ? { dispatch: dRecord } : {}) };
+	const sb = { ...sb0, ...promotionFields(it), ...(home !== undefined && (!was || (state === "claimed" && l0?.state !== "claimed")) ? { home } : {}), task: t.rest, ...(t.ticket !== undefined && t.ticket !== was?.remote?.id ? { ticket: t.ticket } : {}), ...(it.last ? { last: it.last } : {}), ...(dRecord ? { dispatch: dRecord } : {}) };
 	if (it.waitSince || sb0.waitSince) put(sb, 'waitSince', waitStarts(waits, it.waitSince));
 	const posted = it.posted.by.startsWith("session:") ? { session: it.posted.by.slice(8) } : { sb: it.posted.by };
 	const record = { ...(was ?? { uid: it.id, created: iso(it.posted.at), by: { ...posted, ...(it.posted.name ? { name: it.posted.name } : {}) } }), local, ext: { ...(was?.ext ?? {}), sb } };

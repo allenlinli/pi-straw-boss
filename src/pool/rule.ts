@@ -1,9 +1,9 @@
 // The work pool's rules (docs/specs/2026-12-02-todo-pool.md §2, §4, §6): an item's shape, which item may be claimed and by whom, which main is idle and so offered work, and what the state of a claim's
 // holder makes of the claim. Pure: no IO, so the session, the server and the CLI share it (tests/pure-imports.test.ts).
-
 import { blocks, type Holder, type LinkState, type WorkRecord } from "@weihung1017/work-store/rules";
 import { itemWaits, type ItemWaits } from './waits.ts';
 import type { Dispatch } from './dispatch.ts';
+import type { PromotionFacts } from './promotion-facts.ts';
 const MIN = 60_000, HOUR = 60 * MIN;
 /** A claim not imported is reminded after 10 minutes and returned after 30 (§4, the lease). */
 export const CLAIM_REMIND_MS = 10 * MIN, CLAIM_IMPORT_MS = 30 * MIN;
@@ -40,7 +40,7 @@ export interface From { team: string; device: string; label: string; pushId: str
 /** A ticket record's facts at its source (docs/specs/2026-12-11-work-store.md §13.2): its id and what ttt's last read cached (`remote.cache`), and when the ticket was made (`remote.created`). */
 export interface ItemSource { id: string; type?: string; mine?: boolean; assignee?: string; priority?: number; created?: number }
 export interface Item extends ItemWaits {
-	v: 1; id: string; project: string; kind: "once" | "standing"; task: PoolTask;
+	v: 1; id: string; project: string; kind: "once" | "standing"; task: PoolTask; promotion?: PromotionFacts;
 	/** A record bound to a remote ticket (`remote`, which only ttt's sync writes): taken through pi-team-work, never offered, raised or claimed as a pool item (pool/bound.ts). */ source?: ItemSource;
 	/** Local proofs from the poster's ledger or turn, never from a task. The original UID can differ from the claim's. */
 	movedUid?: string; priorityProof?: "ledger" | "boss-turn" | "ticket";

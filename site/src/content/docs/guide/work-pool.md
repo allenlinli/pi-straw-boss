@@ -29,6 +29,7 @@ The pool compares its own items with unstarted tickets from `ttt sync` that are 
 For example, a High ticket comes before a normal item even if the item waited longer.
 At the same priority, the older post or ticket wins. If the times match, work directed to this main wins.
 To take only one ticket, name its ticket id or pool id, for example `pool {"action":"claim","item":"APP-42"}`.
+Even a named ticket must wait until its `until` time and every link in `waitsOn` have been reached.
 
 The server never offers tickets on its own.
 It skips tickets reserved here or on a main's open todo list, and asks only devices with mutual `dispatch` trust about the selected ticket.
@@ -84,6 +85,19 @@ pool {"action":"post","what":"Check the release","waitsOn":["release:api/prod@1.
 Nobody can claim or push the item until both links are reached and two hours have passed.
 Use `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}` to clear just the links, or supply a new array to replace them.
 Once you claim the item, import it first, then use the `todo update` call that `pool wait` gives you.
+
+## Creating a ticket for an item
+
+You can ask for a ticket with `/boss pool promote p_k3f9qa2bcd`.
+Otherwise sb asks once after 24 hours, counting from the end of any time block.
+It asks sooner if the item comes back after import or close-out, goes on a car slip or is pushed to another device with a worker.
+If the project has no tracker binding, sb only reminds the poster at 24 hours to finish, drop or keep the item.
+
+The notice goes to the holder, then to the poster if the holder is offline, or to the project's tower if neither is online.
+Use the call in the notice, for example `pool {"action":"promote","item":"p_k3f9qa2bcd"}`.
+With pi-team-work 0.7 and ttt 4.2 or later, the reply names the ticket and gives the holder a `todo update` call to set `metadata.ticket`.
+Keep waiting on `item:p_k3f9qa2bcd` as before. Anyone waiting on the new ticket also gets notified on completion.
+If the result is uncertain, check the tracker. Do not create a second ticket.
 
 ## Standing work
 

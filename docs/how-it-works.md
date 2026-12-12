@@ -835,8 +835,21 @@ Links already reached at claim send the holder no notice, but sb notifies the ho
 **Claiming.** `pool list` shows open items from every local project; `all: true` adds claimed items. The default `board_read` shows up to twelve open items and the reader's waits. `only:"capacity"` includes device holds; use `link_job status` for jobs, `thread:"T1"` for a thread, and the tower's `only:"logbook"` for the log. `pool {action: "claim", item?}` takes only the named item or ticket. Without `item`, sb ranks eligible work in this project by priority, then by time posted (time created for a ticket), then favors work directed to this main. An unverified `urgent` post and a ticket with priority 0 count as normal. A local item is claimed under its record lock. After the capacity check, sb asks the ledger to import the `todo/move-v1` claim file through `todo:import` and waits for the new todo number. The task keeps its uid, anchor, evidence, branch binding and run history. If no ledger answers, the main gets the manual call `todo {action: "import", path, append: true}`. An error can come after the ledger has written the todo. Retry only the import with the same file on the original session branch: a verified receipt adds nothing. A coordinator claims any item its topic covers; a standing main only standing items and items directed at it; an integrator, a train and a worker main claim none. An item directed at a main that handed over is its successor's. A teammate's turn takes no pool action at all, `boss_open_main {pool}` included. A record a person holds or is assigned through ttt is never offered or claimed here; one a person made there with no assignee is offered like any item.
 
 **Ticket claims.** Only a main calling `pool claim` can take a ticket from `ttt sync`. The server never offers it to a main or a tower, and teammates cannot pull it. Only unstarted tickets that are unassigned or confirmed as yours qualify. `pool list` hides other tickets unless `all: true`. A local ticket claim or an open todo in a main's ticket index rules the ticket out.
+Even if you name the ticket, its `until` must have passed and all its `waitsOn` links must have landed.
 
 sb reserves the ticket on this computer, then asks devices with mutual `dispatch` trust about that ticket alone. A hit rules it out. After five seconds, unanswered queries count as `unknown`, not proof that nobody holds it. If the device has room, pi-team-work claims the ticket at the source. A refusal frees the reservation and sb tries the next candidate unless you named one. Without a compatible responder, use `team_work start <id>` for a ticket. On success sb imports the ticket's todo without `metadata.pool`. If the outcome is uncertain, check the tracker before doing anything else. sb never undoes a tracker write.
+
+**Creating a ticket for pool work.** After 24 hours, sb sends one notice to the holder, otherwise the poster, otherwise the project's tower.
+For timed work, the clock starts when the time block ends.
+A return after import or close-out, a car slip for the item, a push with a worker or `/boss pool promote <item>` can trigger the notice sooner.
+Without a tracker binding, only the poster gets a reminder at 24 hours to finish, drop or keep the item. The clock never drops it.
+
+On the notice or the boss's request, the recipient calls `pool {action:"promote", item}`.
+Standing work, offers limited to named sessions, ended items and items with tickets cannot be promoted.
+The session reserves the item for one creation attempt, releases the lock and asks pi-team-work 0.7 to run `ttt create --item` (ttt 4.2 or later).
+Only verified urgent work gets priority 1. If the result is uncertain, check the tracker instead of creating another ticket.
+The ticket binds to the original record, with its claim and waits intact. The holder runs the `todo update` in the reply to set `metadata.ticket`.
+Both `item:<id>` and `ticket:<id>` still wait for completion. Creating a ticket wakes neither waiter.
 
 <details>
 <summary>Details</summary>

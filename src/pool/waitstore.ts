@@ -57,7 +57,11 @@ export function mirrorCopy(stateDir: string, key: string, it: Item, task: PoolTa
 		const since = waitStarts(copy.waitsOn, r.ext.sb.waitSince, { before: r.local.waits ?? [], now });
 		if (since) r.ext.sb.waitSince = since; else delete r.ext.sb.waitSince;
 		if (copy.waitsOn.length) r.local.waits = copy.waitsOn; else delete r.local.waits;
-		if (copy.until !== undefined) r.local.until = new Date(copy.until).toISOString(); else delete r.local.until;
+		if (copy.until !== undefined) r.local.until = new Date(copy.until).toISOString();
+		else if (r.local.until !== undefined) {
+			r.ext.sb.available = Math.min(Date.parse(r.local.until), now);
+			delete r.local.until;
+		}
 		return r;
 	});
 }

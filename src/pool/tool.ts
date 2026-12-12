@@ -16,6 +16,7 @@ import { holdsFor, lineageHead, lineageOf } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
 import { declinedAnswer, isDispatched, mayWithdraw, newDispatch, pendingOffer, withOffer, withWithdrawn } from "./dispatch.ts";
 import { claimWork } from "./claim.ts";
+import { promote, recordPoolSlips } from "./promote.ts";
 import { claimable, HISTORY, type Item, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
 import { findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
 import { timeBlocked } from './timeblock.ts';
@@ -25,9 +26,9 @@ import { branchProblem } from "../workerslip.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post what/move; claim top item/ticket to todos. {item,device}: claim pulls, post approves. post/wait: waitsOn (all), until ISO/2h. wait item/#todo. done item/release. return: release/decline. list open; all adds taken.";
+export const POOL_DESCRIPTION = "post what/move; claim top item/ticket to todos. {item,device}: claim pulls, post approves. post/wait: waitsOn (all), until ISO/2h. wait item/#todo. done item/release. return: release/decline. list open; all adds taken. promote item: create its ticket on notice or boss request.";
 export const poolParameters = () => Type.Object({
-	action: Type.Union([Type.Literal("post"), Type.Literal("wait"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
+	action: Type.String({ enum: ["post", "wait", "claim", "done", "return", "drop", "unplaceable", "list", "promote"] }),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
 	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
@@ -167,6 +168,11 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		}
 		if (!id) throw new Error(`${String(p.action)} needs item`);
 		if (p.action === 'done') return done(kit, key, id, who() === 'main', mine);
+		if (p.action === "promote") {
+			if (Object.keys(p).some(k => !["action", "item", "project"].includes(k))) throw new Error("promote takes only an item id and project");
+			const target = projectOf(cwd, p.project as string | undefined);
+			return promote(kit, { ...target, cwd: who() === "tower" ? target.project : cwd, id, role: who, remote: d.remote, towerMay, bossTurn: () => d.priorityProof?.(undefined) === "boss-turn" });
+		}
 		const it = readItem(guiDir, key, id);
 		if (!it) throw new Error(`No pool item ${id} in the pool of ${project}`);
 		if (p.action === 'decline') throw new Error('use return to decline an offer');
@@ -213,8 +219,9 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 	// A move to `pool` this turn that no `pool post` took: posted with the defaults when the turn ends.
-	pi.on("tool_result", (event) => {
+	pi.on("tool_result", (event, ctx) => {
 		const input = event.input as Json | undefined, details = event.details as Json | undefined;
+		if (event.toolName === "call_tower" && !event.isError && input?.why === "shared" && typeof input.message === "string" && who() === "main" && !d.remote() && poolEnabled(guiDir)) recordPoolSlips(guiDir, ctx.cwd, me(), input.message);
 		if (event.toolName === "todo" && !event.isError && input?.action === "move" && input.to === "pool" && typeof details?.movePath === "string" && !refusePoster()) pending.add(details.movePath); // a poster the spec refuses records nothing (review F003)
 	});
 	const flushMoves = (cwd: string, wrapping = false) => {

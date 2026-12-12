@@ -250,11 +250,11 @@ test('R-F002: a new wait and deadline on the imported todo wake once; another li
 	assert.match(w.told[2]!.text, /time reached.*All links reached/);
 });
 
-test('R-F002: clearing then adding the same link starts a real wait, even between looks', async () => {
+for (const step of [0, 1000]) test(`R-F002: clearing then adding the same link starts a real wait between looks (${step}ms apart)`, async () => {
 	const w = claimBeforeLook();
-	w.advance(1000); await w.tick([w.copy([w.link])]); assert.equal(w.told.length, 0);
+	w.advance(step); await w.tick([w.copy([w.link])]); assert.equal(w.told.length, 0);
 	w.copy([]); const cap = w.copy([w.link]);
-	w.advance(1000); await w.tick([cap]); await w.tick([cap]);
+	w.advance(step); await w.tick([cap]); await w.tick([cap]);
 	assert.deepEqual(w.told.map(m => m.to), [worker]); assert.match(w.told[0]!.text, /todo #7.*1 of 1.*clear waitsOn/);
 });
 

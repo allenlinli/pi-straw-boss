@@ -88,7 +88,13 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			const chain = lineage(w.session), target = chain.at(-1)!, task = taskKey(w);
 			const aliases = [...new Set([w.session, target, ...(prior.get(task) ?? [])])].filter(s => lineage(s).at(-1) === target);
 			const key = (s: string, link: string, state: string) => `wake:${s}:${task}:${link}:${state}`;
-			const last = (link: string, state: string) => aliases.reduce((at, s) => Math.max(at, sent.marks[key(s, link, state)] ?? -Infinity), -Infinity);
+			const held = w.item ?? w.held, claim = held?.claim;
+			const last = (link: string, state: string) => {
+				const at = aliases.reduce((at, s) => Math.max(at, sent.marks[key(s, link, state)] ?? -Infinity), -Infinity);
+				// Only a new wait on the current copy can supersede a claim-time receipt.
+				if (state === 'landed' && claim?.inherited && at === claim.at && held?.waitsOn?.includes(link) && !claim.inherited.includes(link)) return -Infinity;
+				return at;
+			};
 			// An item has its own proofs. A todo can outlive the car book or the closure index too.
 			const reached = w.links.filter(l => w.facts.get(l)?.state === 'landed' || (!w.item && w.facts.get(l)?.state === 'open' && last(l, 'landed') > Math.max(last(l, 'ambiguous'), last(l, 'returned'), last(l, 'dropped')))).length;
 			const label = w.item?.id ?? `todo #${w.id}`, all = reached === w.links.length;
@@ -105,14 +111,17 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					continue;
 				}
 				const k = key(target, l, f.state), previous = last(l, f.state);
+				// The cap may outlive the claim. Remember the landing at claim time, not at the first look.
+				if (claim && f.state === 'landed' && beforeClaim(w, l)) {
+					if (previous < claim.at) { sent.marks[k] = claim.at; await sent.save(); }
+					continue;
+				}
 				if (previous !== -Infinity) {
 					// A known state can become current again without a second notice. Keep the order across a restart.
 					const contrary = f.state === 'landed' ? last(l, 'ambiguous') : f.state === 'ambiguous' ? last(l, 'landed') : -Infinity;
 					if (contrary >= previous && now > previous) { sent.marks[k] = now; await sent.save(); }
 					continue;
 				}
-				// No delivery receipt: the holder can clear this link and wait on it again.
-				if (f.state === 'landed' && beforeClaim(w, l)) continue;
 				const text = l.startsWith('time:')
 					? `sb: ${label}: time reached (${new Date(w.until!).toISOString()}).${!w.item && w.links.length > 1 && all ? ` All links reached; clear the wait on #${w.id}.` : ''}`
 					: `sb: ${label} waits on ${l}${f.detail ?? `: ${f.state}`} (${reached} of ${w.links.length} links reached)${!w.item && all ? `: clear waitsOn and take #${w.id}.` : '.'}`;
@@ -129,7 +138,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					const ws = [...chain].reverse().map(id => routing.records.find(r => idOfFile(r.record.file) === id)?.record.workspace ?? routing.closeouts.find(r => r.record.main.session === id)?.record.main.workspace).find(Boolean);
 					ok = await delivery.tower(ws, `Waiter ${target} is not live. ${text}`, msg + '-tower');
 				}
-				if (ok) { sent.marks[k] = d.now(); await sent.save(); }
+				// A real delivery follows the claim even when both share a clock tick.
+				if (ok) { sent.marks[k] = claim ? Math.max(d.now(), claim.at + 1) : d.now(); await sent.save(); }
 				return true;
 			}
 		}

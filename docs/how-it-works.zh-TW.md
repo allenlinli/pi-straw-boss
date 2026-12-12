@@ -830,6 +830,7 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 對未認領的項目，用 `pool wait` 的 `waitsOn` 替換連結，填 `[]` 就清除連結，只改 `until` 則保留連結。
 要提早解除時間限制、保留連結，填 `until: "0s"`。
 認領檔會把等待條件帶進 todo；匯入後，`pool wait` 會告訴認領者該怎麼呼叫 `todo update`，交還項目時則把最新的等待條件帶回工作池。
+認領時已達成的連結不會觸發通知；匯入後才加上的連結達成時，sb 會通知認領者一次，清除後再加回的連結也一樣。
 
 **認領。** `pool list` 列出本機各專案的開放項目；加 `all: true` 才會列出已認領的項目。`board_read` 預設列出最多十二件開放項目和讀者自己的等待；`only:"capacity"` 包含裝置持有狀態。工作執行查 `link_job status`，討論串查 `thread:"T1"`，塔台日誌查 `only:"logbook"`。`pool {action: "claim", item?}` 在項目的鎖底下拿走指名的項目，或這個 main 可以認領的最舊一件（指名給它的優先），所以兩個認領者不會同時成功。回覆會給出認領檔，一個 `todo/move-v1` 檔，main 再用 `todo {action: "import", path, append: true}` 匯入：整個 todo 原樣帶過來，uid、anchor、evidence、分支綁定與執行紀錄都在。coordinator 可以認領主題涵蓋的任何項目；值守 main 只認領常駐型項目和指名給它的項目；integrator、train 和 worker main 都不認領。指名給已交棒 main 的項目歸它的接班者。隊友的回合完全不能操作工作池，`boss_open_main {pool}` 也一樣。透過 ttt 由某個人持有或指派給某個人的紀錄，這裡永遠不提供也不能認領；有人在那裡建立、沒有指派對象的紀錄，則和一般項目一樣會被提供。`ttt sync` 為追蹤器 ticket 建立的紀錄是 ticket 紀錄：每分鐘的巡視不會把它提供給 main，也不會通報塔台；`pool claim` 會略過它，指名認領時則拒絕並指向 `team_work start <id>`；隊友要求拉走它也會被拒絕；`pool list` 不列出已在來源端被接走的 ticket（已開始或更後面、指派給別人，或已有指派但 ttt 還沒說是不是這位使用者），加 `all: true` 才列出。
 

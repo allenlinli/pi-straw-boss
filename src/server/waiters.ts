@@ -48,7 +48,7 @@ export async function resolveWaiters(dir: string, caps: readonly MainCap[], item
 			const key = `${scope ?? ''}\0${link}`;
 			if (!lookups.has(key)) lookups.set(key, resolve(link, scope));
 			let fact = await lookups.get(key)!;
-			// Inherited landings have no wake receipt. Count their proof even after a book entry ages out.
+			// The first look after import may find only the item's proof, not a book entry or receipt.
 			if (w.held?.claim?.inherited?.includes(link) && observation(link, fact) === undefined && w.held.reached?.[link]?.state === 'landed') fact = { state: 'landed' };
 			return [link, fact] as const;
 		}));

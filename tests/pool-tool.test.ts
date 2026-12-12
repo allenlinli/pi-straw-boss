@@ -127,11 +127,14 @@ test("a move to pool becomes one item per todo, its blockedBy their after; a mov
 	assert.equal(sweepMoves(world.stateDir, moves, Date.now(), () => r.sb), 0, "posted once");
 });
 
-test("claim with no item takes the item directed at this main, then the oldest its topic covers; one its topic does not cover is refused", async () => {
+test("claim with no item takes the oldest its topic covers, breaking a time tie in favor of this main's directed item", async () => {
 	const r = repos(), { m, ledger } = await mainAt("m1", r.sb), key = poolKey(r.sb).key, now = Date.now();
-	postItem(world.stateDir, { project: r.sb, task: { subject: "old" }, by: "boss", now: now - 60_000 });
+	const older = postItem(world.stateDir, { project: r.sb, task: { subject: "older" }, by: "boss", now: now - 60_000 });
+	postItem(world.stateDir, { project: r.sb, task: { subject: "same age" }, by: "boss", now });
 	const directed = postItem(world.stateDir, { project: r.sb, task: { subject: "mine" }, by: "boss", now, for: { session: "m1", until: now + 600_000 } });
 	const far = postItem(world.stateDir, { project: r.sb, task: { subject: "elsewhere", anchor: `cd ${r.ttt} && npm test` }, by: "boss", now: now - 120_000 });
+	const first = await m.call("pool", { action: "claim" });
+	assert.equal((first.result.details as { item: string }).item, older.id, "age precedes direction (shared-pool §6)");
 	const got = await m.call("pool", { action: "claim" });
 	assert.equal(got.isError, false, text(got));
 	assert.equal((got.result.details as { item: string }).item, directed.id);
@@ -139,7 +142,7 @@ test("claim with no item takes the item directed at this main, then the oldest i
 	await m.call("todo", call);
 	assert.equal(ledger.state.tasks.at(-1)!.subject, "mine");
 	const next = await m.call("pool", { action: "claim" });
-	assert.equal(readItem(world.stateDir, key, (next.result.details as { item: string }).item)!.task.subject, "old", "the oldest covered, not the uncovered older one");
+	assert.equal(readItem(world.stateDir, key, (next.result.details as { item: string }).item)!.task.subject, "same age", "the oldest covered, not the uncovered older one");
 	const refused = await m.call("pool", { action: "claim", item: far.id });
 	assert.match(text(refused), /topic/);
 });

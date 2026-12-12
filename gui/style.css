@@ -1390,7 +1390,12 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .board-pool > summary { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; min-height: 48px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-1); cursor: pointer; list-style: none; }
 .board-pool > summary::-webkit-details-marker { display: none; }
 .board-pool > summary::before { content: "▸"; } .board-pool[open] > summary::before { content: "▾"; }
-.board-pool > summary b { font-size: 16px; } .board-pool > summary span { margin-left: auto; font-size: 13px; color: var(--dim); } .board-pool-clock { display: none; }
+.board-pool > summary b { font-size: 16px; } .board-pool > summary span { margin-left: auto; font-size: 13px; color: var(--dim); }
+.board-pool-clock, .board-pool-clock-phone, .board-pool-claim-phone, .board-pool-due-phone { display: none; }
+.board-pool[open] > summary .board-pool-clock { display: block; order: -1; flex-basis: 100%; text-align: end; }
+.board-pool-stamp > summary { width: fit-content; min-height: 24px; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; list-style: none; }
+.board-pool-stamp > summary::-webkit-details-marker { display: none; }
+.board-pool-full { display: block; font-size: 13px; color: var(--dim); font-weight: normal; }
 .board-pool > ul { display: grid; gap: 10px; list-style: none; padding: 0; margin-top: 12px; }
 .board-pool-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 2fr) auto; grid-template-areas: "subject state facts drop" "id project facts drop"; align-items: center; gap: 8px 16px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-0); }
 .board-pool-row > b { grid-area: subject; font-size: 16px; } .board-pool-row > code { grid-area: id; font: 13px var(--mono); color: var(--dim); }
@@ -1402,7 +1407,11 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .board-pool-drop { grid-area: drop; min-height: 44px; min-width: 5em; color: var(--err-soft); border-color: color-mix(in srgb, var(--err) 35%, var(--line)); background: color-mix(in srgb, var(--err) 10%, transparent); font-size: 14px; text-transform: none; letter-spacing: normal; }
 .board-pool :is(summary, button):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 @container (max-width: 680px) {
-	.board-pool-counts { display: none; } .board-pool[open] .board-pool-clock { display: block; }
+	.board-pool-counts, .board-pool[open] > summary .board-pool-clock { display: none; } .board-pool[open] .board-pool-clock-phone { display: block; }
+	.board-pool-row[data-state="claimed"] { grid-template-areas: "subject subject drop" "id id drop" "state state state" "project project project" "facts facts facts"; }
+	.board-pool-row[data-state="claimed"] :is(.board-pool-holder, .board-pool-state, .board-pool-standing, .board-pool-due) { display: none; }
+	.board-pool-claim-phone { display: block; grid-area: state; color: var(--ok); font-weight: 600; }
+	.board-pool-due-phone { display: inline; color: var(--dim); }
 	.board-pool-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "subject subject drop" "id id drop" "state project project" "facts facts facts"; padding: 12px; gap: 6px 10px; }
 	.board-pool-drop { align-self: start; min-width: 4em; } .board-pool-state { padding: 2px 8px; }
 }

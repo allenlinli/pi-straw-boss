@@ -1484,6 +1484,9 @@
 		}
 	],
 	"board_pool_counts": "{open} open / {claimed} claimed",
+	"board_pool_clock": "This computer · {time}",
+	"board_pool_claim_phone": "Claimed by {holder}",
+	"board_pool_due_phone": "Due: {time}",
 	"board_pool_open": "Open",
 	"board_pool_claimed": "Claimed",
 	"board_pool_holder": "Holder: {holder}",

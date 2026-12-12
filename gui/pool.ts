@@ -1,6 +1,7 @@
 import { timeBlocked } from "../src/pool/timeblock.ts";
 import type { PoolRow } from "../src/pool/view.ts";
 import { h } from "./dom.ts";
+import { poolClock, poolStamp } from "./pooltime.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
 
@@ -25,23 +26,19 @@ async function drop(r: PoolRow, button: HTMLButtonElement, io: Io, done: (text: 
 	} finally { dropping.delete(r.id); button.disabled = false; }
 }
 
-function stamp(at: number, label: (input: { time: string }) => string) {
-	const date = new Date(at);
-	const time = date.toLocaleString(undefined, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "shortOffset",
-		...(at % 60_000 && { second: "2-digit" }), ...(at % 1000 && { fractionalSecondDigits: 3 }) });
-	return h("time", { datetime: date.toISOString() }, label({ time }));
-}
-
 function rowContent(r: PoolRow, now: number) {
-	const facts = h("div", { class: "board-pool-facts" });
+	const facts = h("div", { class: "board-pool-facts" }), claimed = r.state === "claimed";
+	const phone = claimed && h("span", { class: "board-pool-claim-phone" }, r.holder ? m.board_pool_claim_phone({ holder: r.holder }) : m.board_pool_claimed(),
+		r.kind === "standing" && m.board_cap_sep(), r.kind === "standing" && m.board_pool_standing());
 	if (r.state === "claimed" && r.holder) facts.append(h("span", { class: "board-pool-holder" }, m.board_pool_holder({ holder: r.holder })));
 	if (r.state === "open" && r.until !== undefined && timeBlocked(r.until, now)) {
-		facts.append(h("span", { class: "board-pool-limit", "data-until": String(r.until) }, stamp(r.until, m.board_pool_until)));
+		facts.append(h("div", { class: "board-pool-limit", "data-until": String(r.until) }, poolStamp(r.until, now, "limit")));
 	}
 	// All prerequisites count, even finished ones. This projection says nothing about their resolution.
 	if (r.after && r.after > 0) facts.append(h("span", null, m.board_pool_after({ count: r.after })));
-	if (r.kind === "standing") facts.append(h("span", null, m.board_pool_standing(), r.due !== undefined && m.board_cap_sep(), r.due !== undefined && stamp(r.due, m.board_pool_due)));
-	return [h("b", null, r.subject), h("code", null, r.id),
+	if (r.kind === "standing") facts.append(r.due === undefined ? h("span", { class: "board-pool-standing" }, m.board_pool_standing())
+		: poolStamp(r.due, now, claimed ? "claimed-due" : "due"));
+	return [h("b", null, r.subject), h("code", null, r.id), ...(phone ? [phone] : []),
 		h("span", { class: "board-pool-state" }, r.state === "claimed" ? m.board_pool_claimed() : m.board_pool_open()),
 		h("span", { class: "board-pool-project" }, r.project, m.board_cap_sep(), m.board_cap_points({ points: String(r.points) })), facts];
 }
@@ -59,15 +56,16 @@ function order(list: HTMLElement, rows: HTMLElement[]) {
 }
 
 function mountPool(body: HTMLElement, io: Io, done: (text: string) => void) {
-	const title = h("b", null), counts = h("span", { class: "board-pool-counts" }), clock = h("span", { class: "board-pool-clock" });
-	const list = h("ul", null), fold = h("details", { class: "board-pool" }, h("summary", null, title, counts, clock), list);
+	const title = h("b", null), counts = h("span", { class: "board-pool-counts" });
+	const list = h("ul", null), clock = poolClock(list);
+	const fold = h("details", { class: "board-pool" }, h("summary", null, title, counts, clock.desktop, clock.phone), list);
 	const keyed = new Map<string, { row: HTMLElement; button: HTMLButtonElement; signature: string }>();
 	let cancel: void | (() => void);
 	const tick = (now = io.now()) => {
 		cancel?.();
 		cancel = undefined;
 		if (!fold.isConnected || !fold.hasAttribute("open")) return;
-		clock.textContent = new Date(now).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
+		clock.update(now);
 		let delay = 60_000 - now % 60_000;
 		for (const limit of list.querySelectorAll<HTMLElement>(".board-pool-limit")) {
 			const until = Number(limit.dataset.until);

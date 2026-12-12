@@ -126,6 +126,22 @@ test("with no new snapshot, remove each time block in place at its own deadline;
 	assert.doesNotMatch(second!.textContent, /Blocked until/);
 });
 
+test("the desktop clock and phone layout distinguish the holder and due time; a short local time expands to its full timestamp", () => {
+	process.env.TZ = "Asia/Taipei";
+	overwriteGetLocale(() => "zh-TW");
+	const { box, rows, clock } = board([{ ...open, kind: "standing", state: "claimed", holder: "01c9a2b3", due: END + 321 }]);
+	const [row] = rows();
+	assert.match(box.querySelector(".board-pool-clock")!.textContent, /這台電腦/);
+	assert.match(row!.querySelector(".board-pool-claim-phone")?.textContent ?? "", /01c9a2b3 已認領 · 常駐/);
+	const due = row!.querySelector(".board-pool-stamp")!;
+	assert.match(due.querySelector("summary")!.textContent, /2026/);
+	assert.doesNotMatch(due.querySelector("summary")!.textContent, /GMT|321/);
+	assert.match(due.querySelector(".board-pool-due-phone")!.textContent, /到期：/);
+	clock.advance(1000); // local midnight: today no longer needs the date on the summary
+	assert.doesNotMatch(row!.querySelector(".board-pool-stamp summary")!.textContent, /2026/);
+	assert.match(row!.querySelector(".board-pool-full")!.textContent, /2026.*321/);
+});
+
 for (const tz of ["Asia/Taipei", "America/Los_Angeles"]) test(`local date and time for until and standing due in ${tz}, without hover`, () => {
 	process.env.TZ = tz;
 	overwriteGetLocale(() => "zh-TW");
@@ -143,7 +159,8 @@ for (const tz of ["Asia/Taipei", "America/Los_Angeles"]) test(`local date and ti
 		const time = row.querySelector("time")!;
 		assert.equal(time.getAttribute("datetime"), new Date(at).toISOString());
 		const parts = new Intl.DateTimeFormat(undefined, { timeZone: tz, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).formatToParts(at);
-		for (const p of parts.filter(p => p.type !== "literal")) assert.ok(time.textContent.includes(p.value), `${time.textContent} missing ${p.type} ${p.value}`);
+		const full = row.querySelector(".board-pool-full")!.textContent;
+		for (const p of parts.filter(p => p.type !== "literal")) assert.ok(full.includes(p.value), `${full} missing ${p.type} ${p.value}`);
 	}
 });
 

@@ -9,7 +9,7 @@ import { projectLinks } from '../pool/waitstore.ts';
 import { parseLinks } from '../pool/links.ts';
 import type { LinkState } from '@weihung1017/work-store/rules';
 import { endOf as trainEnd, MAX_BOARD_BYTES, MAX_END_BYTES, trainboardDir, validateBoard, validateEnd, validateYard, type Board, type BoardEnd, type Yard } from '../train/board.ts';
-import { endOf, type CarFile } from '../train/cars.ts';
+import { endOf, type CarFile, type StateEntry } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
 
 type State = 'open' | 'landed' | 'dropped' | 'returned' | 'ambiguous';
@@ -28,19 +28,20 @@ async function json(file: string, limit: number) {
 }
 const ambiguous = (fix: string): Fact => ({ state: 'ambiguous', detail: `: ambiguous; ${fix}` });
 const clean = (v: unknown) => String(v ?? '').replace(/[\p{C}\p{Z}]+/gu, ' ').trim().slice(0, 120);
+const landing = (end: StateEntry) => end.version ? `landed in ${clean(end.version)}` : `landed without a new release (${clean(end.reason)})`;
+
 /** Car progress is deliberately separate from ticket resolution. Only the store can close a ticket. */
 export function ticketProgress(cars: readonly CarFile[]) {
 	const byTicket = new Map<string, Map<string, { at: number; project: string; detail: string }>>();
 	for (const c of cars) {
 		const end = endOf(c);
 		if (end?.state !== 'landed') continue;
+		const detail = `car:${c.car.head.slice(0, 12)} (${clean(c.app)}) ${landing(end)}; the ticket is still open.`;
+		const event = { project: c.project, at: Date.parse(end.at), detail };
 		for (const ticket of c.car.tickets) {
 			const link = `ticket:${ticket}`;
 			if (!byTicket.has(link)) byTicket.set(link, new Map());
-			byTicket.get(link)!.set(`${c.project}/${c.app}/${c.car.head}`, {
-				project: c.project, at: Date.parse(end.at),
-				detail: `car:${c.car.head.slice(0, 12)} (${clean(c.app)}) landed in ${clean(end.version)}; the ticket is still open.`,
-			});
+			byTicket.get(link)!.set(`${c.project}/${c.app}/${c.car.head}`, event);
 		}
 	}
 	return byTicket;
@@ -98,7 +99,8 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 				const c = matches[0], e = c && endOf(c);
 				if (!c) return { state: 'open', unknown: true };
 				if (!e || e.state === 'received') return { state: 'open', owners: [c.coordinator] };
-				return { state: e.state, detail: ` (${clean(c.app)}, ${clean(c.car.tickets.join(', '))}): ${e.state}${e.state === 'landed' ? ` ${e.version ? `in ${clean(e.version)}` : `without a new release (${clean(e.reason)})`} at ${clean(e.commit).slice(0, 12)}` : `: ${clean(e.reason)}`}` };
+				const outcome = e.state === 'landed' ? `${landing(e)} at ${clean(e.commit).slice(0, 12)}` : `${e.state}: ${clean(e.reason)}`;
+				return { state: e.state, detail: ` (${clean(c.app)}, ${clean(c.car.tickets.join(', '))}): ${outcome}` };
 			}
 			case 'train': return train(ref);
 			case 'item': { const it = items.find(t => t.id === ref); return it?.state === 'done' ? LANDED : it?.state === 'dropped' ? { state: 'dropped' } : it ? OPEN : fromStore(link); } // a swept item by its tomb (RV-F002)

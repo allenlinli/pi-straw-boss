@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { enc, str } from "../src/link/canon.ts";
+import { openEnvelope } from "../src/link/envelope.ts";
+import { LinkHolder } from "../src/link/holder.ts";
+import { decodePlaintext, encodePlaintext } from "../src/link/kinds.ts";
+import { LinkStore } from "../src/link/store.ts";
+import { ownerLines, type OwnerAnswer } from "../src/owner.ts";
+import * as ops from "../src/server/ownerops.ts";
+import { fakeClock } from "./fake-clock.ts";
+import { FakeRelay } from "./link/fake-relay.ts";
+import { until } from "./link/fakes.ts";
+import { alice, bob, clientFor, config, netOf, rosterOf, stateOf, TEAM_HEX, writeDevice, writeTeam } from "./link/holder-world.ts";
+import { LABELS, TEAM } from "./link/scenario.ts";
+
+const id = "ab".repeat(16), blank = { fromWorkspace: "", toWorkspace: "", text: "", replyExpected: false };
+test("one ticket in a dedicated, strict tower extension; no batch, mixed payload or extra field", () => {
+	const owner = { op: "ask" as const, id, ticket: "team/web#34" };
+	const m = { ...blank, owner };
+	assert.deepEqual(decodePlaintext("tower", encodePlaintext("tower", m)), m);
+	const tower = (...fields: string[]) => Buffer.concat([encodePlaintext("tower", blank), enc(str(""), enc(), enc(), enc(), enc(str("owner"), enc(...fields.map(str))))]);
+	for (const ticket of ["", "A-1 B-2", "A-1,B-2", "A-1\nB-2", "*", "A".repeat(41), "\u200bA-1", "[\"A\"]"]) {
+		assert.equal(decodePlaintext("tower", tower("ask", id, ticket)), null, ticket);
+		assert.throws(() => encodePlaintext("tower", { ...blank, owner: { ...owner, ticket } }));
+	}
+	for (const fields of [["list", id], ["ask", id, "A", "B"], ["ask", "bad", "A"], ["no", id, "details"], ["yes", id, "next", "x"]]) assert.equal(decodePlaintext("tower", tower(...fields)), null);
+	assert.throws(() => encodePlaintext("tower", { ...m, text: "also deliver this" }));
+	assert.throws(() => encodePlaintext("tower", { ...m, awaitsReply: id }));
+});
+
+let root: string, relay: FakeRelay, clock: ReturnType<typeof fakeClock>;
+const entries = rosterOf(["bob"], ["bob"]), holders: LinkHolder[] = [];
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "sb-owner-"));
+	clock = fakeClock();
+	relay = new FakeRelay();
+	relay.addTeam(TEAM, [alice.id, bob.id], entries);
+});
+afterEach(async () => {
+	await Promise.all(holders.splice(0).map(h => h.stop()));
+	rmSync(root, { recursive: true, force: true });
+});
+function rig(who: "alice" | "bob", old = false) {
+	const self = who === "alice" ? alice : bob, peer = who === "alice" ? bob : alice;
+	const stateDir = join(root, who), project = join(stateDir, "project"), store = new LinkStore(join(stateDir, "link"), { alive: () => true });
+	mkdirSync(project, { recursive: true });
+	writeDevice(store, self, LABELS[who]);
+	writeTeam(store, entries, self);
+	const policy = config(project)(), calls: string[] = [], fact = { session: `private-${who}`, name: `Main /private/CANARY ${who}`, workspace: "CANARY", workers: [], state: "working" };
+	policy.trust.set(peer.id, "dispatch");
+	const scope = new Map([[fact.session, { cwd: project, name: fact.name }]]);
+	const o: ops.OwnerOps = { stateDir, now: clock.now, look: () => ({ at: clock.now(), facts: [fact], scope }), book: () => ({ ownerRead: () => ({ lives: [], forwards: [], unconfirmed: [] }) }) };
+	mkdirSync(join(stateDir, "capacity"));
+	writeFileSync(join(stateDir, "capacity", `${fact.session}.json`), JSON.stringify({ session: fact.session, tickets: ["in_progress", "pending", "completed"].map((status, i) => ({ id: `WEB-${i}`, todo: i + 1, status, since: clock.now(), owner: "CANARY" })), todos: [{ id: 9, subject: "WEB-9" }] }));
+	const sink = { answer: async (ticket: string, bound: string) => { calls.push(ticket); return ops.answerForPeer(o, ticket, bound); }, sleep: (ms: number) => new Promise<void>(resolve => clock.at(clock.elapsed() + ms, resolve)) };
+	const holder = new LinkHolder({ store, isHolder: () => true, now: clock.now, config: () => policy, runsOn: () => true, net: async () => netOf([]), relay: clientFor(relay), offer: () => {}, notify: () => {}, drainMs: 20, capsMinMs: 1, ...(old ? {} : { owner: sink }) });
+	holders.push(holder);
+	const options = { ...o, point: (ticket: string, fresh: boolean) => holder.ownerPoint(ticket, fresh) };
+	return { holder, o, sink, scope, fact, calls, policy, project, query: (ticket: unknown, cmd = "owner-point") => ops.ownerReply(options, { cmd, ticket }) };
+}
+async function pair(old = false) {
+	const a = rig("alice"), b = rig("bob", old);
+	await Promise.all(holders.map(h => h.start()));
+	await until(() => a.holder.capsFor(TEAM_HEX, bob.id).length > 0 && b.holder.capsFor(TEAM_HEX, alice.id).length > 0, 3000, "both caps");
+	return { a, b };
+}
+function wire() {
+	return relay.stored.filter(x => x.envelope.header.kind === "tower").map(({ envelope }) => {
+		const self = envelope.header.from === alice.id ? bob : alice, roster = stateOf(entries, self);
+		assert.deepEqual(envelope.header.to, [self.id]);
+		const opened = openEnvelope(envelope, { self: self.id, team: TEAM, keys: roster.keys, roster, lastSeq: new Map(), lastEphemeral: new Map(), now: clock.now() });
+		assert.ok(opened.ok);
+		return opened.message;
+	});
+}
+const unknown = [{ device: LABELS.bob, why: "no answer" }];
+const hit = { device: LABELS.bob, hit: true, name: "Main … bob", relation: "doing" };
+test("two holders: proof before disclosure; only yes, a scrubbed live name and relation return, no forwarding", async () => {
+	const { a, b } = await pair();
+	assert.deepEqual(await a.query("web-0"), { ok: true, peers: [hit] });
+	assert.deepEqual([a.calls, b.calls], [[], ["web-0"]]);
+	const messages = wire(), bytes = JSON.stringify(messages);
+	assert.equal(messages.length, 4);
+	assert.doesNotMatch(JSON.stringify(messages.slice(0, 2)), /web-0/i);
+	assert.equal(bytes.match(/web-0/gi)?.length, 1);
+	assert.doesNotMatch(bytes, /CANARY|private|WEB-[129]|session|todo|evidence|workspace|child|since/);
+	assert.deepEqual(await a.query("WEB-1"), { ok: true, peers: [{ ...hit, relation: "waiting" }] });
+	for (const t of ["WEB-2", "WEB-9"]) assert.deepEqual(await a.query(t), { ok: true, peers: [{ device: LABELS.bob, hit: false }] });
+	assert.deepEqual(await a.query(["WEB-0", "WEB-1"]), { ok: false, error: `Not a ticket id: a ticket id is 1 to 40 letters, digits and _ # . / - (such as ABC-123 or acme/web#42).` });
+	assert.equal(b.calls.length, 4);
+});
+test("a local answer never waits; another read collects the late reply, and dropping trust hides it", async () => {
+	const { a, b } = await pair();
+	const gate = Promise.withResolvers<void>(), answer = b.sink.answer;
+	b.sink.answer = async (...args) => { await gate.promise; return answer(...args); };
+	const now = await a.query("WEB-0", "owner");
+	assert.equal((now?.owners as unknown[]).length, 1);
+	assert.deepEqual(now?.unknown, [{ device: LABELS.bob, why: "pending" }]);
+	gate.resolve();
+	const found = await a.holder.ownerPoint("web-0").done;
+	assert.deepEqual(found, { peers: [hit] });
+	const later = await a.query("WEB-0", "owner");
+	assert.deepEqual(later?.peers, [hit]);
+	assert.match(ownerLines(later as unknown as OwnerAnswer).join("\n"), /bob-mac.*doing.*Main … bob/);
+	assert.equal(b.calls.length, 1);
+	a.policy.trust.delete(bob.id);
+	assert.deepEqual((await a.query("WEB-0", "owner"))?.unknown, unknown);
+});
+test("old builds and local refusals are unknown without sending a ticket", async () => {
+	const { a } = await pair(true);
+	assert.deepEqual(await a.query("WEB-1"), { ok: true, unknown });
+	assert.deepEqual(wire(), []);
+});
+test("both ends must grant dispatch and share status; a silent peer is unknown at 5 seconds, never a no", async () => {
+	const { a, b } = await pair();
+	const team = (r: typeof a) => r.policy.teams.get(TEAM_HEX)!;
+	a.policy.trust.set(bob.id, "forward");
+	assert.deepEqual(await a.query("WEB-0"), { ok: true, unknown });
+	a.policy.trust.set(bob.id, "dispatch"); team(a).share = "presence";
+	assert.deepEqual(await a.query("WEB-0"), { ok: true, unknown });
+	assert.deepEqual(wire(), []);
+	team(a).share = "status";
+	for (const why of ["trust", "share"]) {
+		b.policy.trust.set(alice.id, why === "trust" ? "forward" : "dispatch"); team(b).share = why === "share" ? "presence" : "status";
+		let done = false;
+		const pending = a.query("WEB-0")!.then(r => (done = true, r));
+		await until(() => relay.acks.some(x => x.device === bob.id && x.ids.includes(relay.stored.filter(s => !s.ephemeral).at(-1)?.id ?? "")) && wire().length === (why === "trust" ? 1 : 2), 3000, "probe processed");
+		clock.advance(4999); await Promise.resolve(); assert.equal(done, false);
+		clock.advance(1); assert.deepEqual(await pending, { ok: true, unknown });
+	}
+	assert.doesNotMatch(JSON.stringify(wire()), /WEB-0/);
+	assert.deepEqual(b.calls, []);
+});
+test("a responder rechecks its policy after reading; an out-of-project live main never counts, even via a symlink", async () => {
+	const { a, b } = await pair();
+	const outside = join(b.project, "outside"); symlinkSync(a.project, outside, "dir");
+	b.scope.get(b.fact.session)!.cwd = outside;
+	assert.deepEqual(await a.query("WEB-0"), { ok: true, peers: [{ device: LABELS.bob, hit: false }] });
+	b.scope.get(b.fact.session)!.cwd = b.project;
+	const ready = Promise.withResolvers<void>(), answer = b.sink.answer;
+	b.sink.answer = async (...args) => { const r = await answer(...args); b.policy.trust.clear(); ready.resolve(); return r; };
+	const pending = a.query("WEB-0");
+	assert.ok(pending);
+	await ready.promise; clock.advance(5000);
+	assert.deepEqual(await pending, { ok: true, unknown });
+	assert.doesNotMatch(JSON.stringify(wire()), /Main/);
+});
+test("per-device rolling budget: at most 12 distinct queries per minute; a fresh window admits again", async () => {
+	const { a, b } = await pair();
+	for (let n = 0; n < 12; n++) assert.ok((await a.query(`ID-${n}`))?.peers);
+	assert.deepEqual(await a.query("WEB-0"), { ok: true, unknown });
+	assert.equal(b.calls.length, 12);
+	clock.advance(60000);
+	assert.deepEqual(await a.query("WEB-0"), { ok: true, peers: [hit] });
+});

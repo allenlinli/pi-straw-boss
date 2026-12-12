@@ -14,9 +14,10 @@ export function canNudge(w: Waiter) {
 
 /** One journal row per waiter and link. At count zero the value is the original start, thereafter the last successful delivery.
  * The source stamp detects a remove/re-add between looks. Re-indexing under a successor is not a new wait. */
-export function nudgeBook(sent: ReturnType<typeof poolSent>, now: number, caps: readonly MainCap[], head: (s: string) => string) {
+export function nudgeBook(sent: ReturnType<typeof poolSent>, now: number, caps: readonly MainCap[], head: (s: string) => string, mayForget: (session: string) => boolean) {
 	const prior = new Map<string, { key: string; session: string; stamp: number; count: number; at: number }>();
 	const seen = new Set<string>(), present = new Set(caps.map(c => c.session));
+	const groups = new Map<string, { owner: string; link: string; receipts: { mark: string; next: string }[] }>();
 	let dirty = false;
 	const identity = (session: string, task: string, link: string) => `${session === '@' ? session : head(session)}:${task}:${link}`;
 	for (const [key, at] of Object.entries(sent.marks)) if (key.startsWith('nudge:')) {
@@ -41,14 +42,22 @@ export function nudgeBook(sent: ReturnType<typeof poolSent>, now: number, caps: 
 			sent.marks[mark] = at; dirty = true;
 		}
 		if (count >= 3 || now - at < (count ? DAY : FIRST) || timeBlocked(w.until, now) || item?.claim?.inherited?.includes(link)) return;
-		return { key: key + (count + 1), async delivered(when: number) {
-			delete sent.marks[mark]; sent.marks[key + (count + 1)] = when;
-			await sent.save(); dirty = false;
-		} };
+		return (owner: string) => {
+			const group = `${head(owner)}:${link}`;
+			if (!groups.has(group)) groups.set(group, { owner, link, receipts: [] });
+			groups.get(group)!.receipts.push({ mark, next: key + (count + 1) });
+		};
 	}
-	return { due, async finish(periodic: boolean) {
-		// Missing snapshots and brief gaps in ownership are not new waits. Active rows never age out.
-		if (periodic) for (const [id, row] of prior) if (!seen.has(id) && now - row.at >= 7 * DAY && (row.session === '@' || present.has(head(row.session)))) {
+	return { due, async finish(periodic: boolean, send?: (owner: string, link: string, key: string) => Promise<number | undefined>) {
+		// Every wait covered by the same line advances in the same journal write, or none does.
+		if (send) for (const { owner, link, receipts } of groups.values()) {
+			const at = await send(owner, link, receipts.map(r => r.next).sort()[0]!);
+			if (at === undefined) continue;
+			for (const { mark, next } of receipts) { delete sent.marks[mark]; sent.marks[next] = at; }
+			await sent.save(); dirty = false;
+		}
+		// A missing capacity file is not an end while its session or successor is recoverable.
+		if (periodic) for (const [id, row] of prior) if (!seen.has(id) && now - row.at >= 7 * DAY && (row.session === '@' || mayForget(row.session))) {
 			delete sent.marks[row.key]; dirty = true;
 		}
 		if (dirty) await sent.save();

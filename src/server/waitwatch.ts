@@ -66,18 +66,19 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				projects.set(w.item.project, name.ok ? name.project : undefined);
 			}
 		}
-		const due = waiters.some(w => canNudge(w) || w.links.some(l => w.facts.get(l)?.state !== 'open' || progress.has(l))) || (periodic && Object.keys(sent.marks).some(k => k.startsWith('nudge:')));
+		const due = waiters.some(w => canNudge(w) || w.links.some(l => w.facts.get(l)?.state !== 'open' || progress.has(l))) || (periodic && Object.entries(sent.marks).some(([k, at]) => k.startsWith('nudge:') && at <= cutoff));
 		if (!expired.length && (!due || !d.waitDelivery)) return;
 		const routing = await routes(), chains = new Map<string, string[]>();
 		const lineage = (id: string) => { let chain = chains.get(id); if (!chain) chains.set(id, chain = lineageOf(d.stateDir, id, routing)); return chain; };
+		const headOf = (session: string) => lineage(session).at(-1)!;
+		const recoverable = new Set(routing.records.map(r => idOfFile(r.record.file)));
+		for (const { record } of routing.closeouts) if (now - record.at <= CLOSEOUT_MS) recoverable.add(record.main.session);
+		const mayForget = (session: string) => snapshot.length > 0 && !recoverable.has(session) && !recoverable.has(headOf(session));
 		if (expired.length) {
-			const active = new Set(waiters.map(w => `${lineage(w.session).at(-1)}:${taskKey(w)}`));
-			const recoverable = new Set(routing.records.map(r => idOfFile(r.record.file)));
-			for (const { record } of routing.closeouts) if (now - record.at <= CLOSEOUT_MS) recoverable.add(record.main.session);
+			const active = new Set(waiters.map(w => `${headOf(w.session)}:${taskKey(w)}`));
 			const stale = expired.filter(k => {
 				const [, session, task] = k.split(':'); if (!session) return false;
-				const head = lineage(session).at(-1)!;
-				return !recoverable.has(session) && !recoverable.has(head) && !active.has(`${head}:${task}`);
+				return mayForget(session) && !active.has(`${headOf(session)}:${task}`);
 			});
 			for (const k of stale) delete sent.marks[k];
 			if (stale.length) await sent.save(); // persists even when pool offers are disabled
@@ -85,7 +86,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		if (!due || !d.waitDelivery) return;
 		const prior = new Map<string, Set<string>>();
 		for (const mark of Object.keys(sent.marks)) if (mark.startsWith('wake:')) { const [, session, task] = mark.split(':'); if (session && task) { if (!prior.has(task)) prior.set(task, new Set()); prior.get(task)!.add(session); } }
-		const nudges = nudgeBook(sent, now, snapshot, s => lineage(s).at(-1)!);
+		const nudges = nudgeBook(sent, now, snapshot, headOf, mayForget);
 		const owner = blockerOwners(d.stateDir, snapshot, pool, now, lineage);
 		let delivery: WaitDelivery | undefined;
 		async function deliver(chain: string[], text: string, k: string, posterOnly = false, role = 'Waiter') {
@@ -118,7 +119,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 						delivery ??= await d.waitDelivery();
 						if (!delivery) return nudges.finish(false);
 						const to = await owner(w, l, delivery.live);
-						if (to && await deliver(lineage(to), `sb: work is waiting on ${l}. Please check its progress.`, nudge.key, false, 'Owner').catch(() => false)) await nudge.delivered(d.now());
+						if (to) nudge(to);
 					}
 					if (!w.session) continue;
 					for (const [car, event] of progress.get(l) ?? []) {
@@ -157,7 +158,10 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				return true;
 			}
 		}
-		await nudges.finish(periodic);
+		await nudges.finish(periodic, async (to, link, key) => {
+			const ok = await deliver(lineage(to), `sb: work is waiting on ${link}. Please check its progress.`, key, false, 'Owner').catch(() => false);
+			return ok ? d.now() : undefined;
+		});
 	};
 	const kick = (): Promise<void> => {
 		again = true;

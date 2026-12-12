@@ -884,7 +884,25 @@ A `car:` link takes 7–40 hex digits. A `train:` link is reached at its first l
 
 If a car prefix matches two heads, a train code occurs in two projects, or two sessions share the first eight digits of their UUID, sb sends one `ambiguous` notice for the link instead of counting it as reached. Use a longer unique car SHA, the `car:<sha>` of the car you need on the train, or the task's `todo:<uid>` rather than its session prefix. If even the full car head is shared, use a unique train or todo link.
 
-The server checks once a minute and again when its car book changes. Each notice goes to the waiter's current successor, or to the tower if that session is offline. A local capacity file lists its open link waits and its 64 most recent closures. Neither index travels over Straw Link; `pool/_sent.json` keeps already delivered notices from repeating after restart. Moving a todo to a successor keeps its UID and does not repeat the notice. An older todo without a UID is keyed by its local `#id`; if the move renumbers it, it can receive the notice again. A minute check removes wake records at least seven days old only when the todo no longer has a link wait anywhere in its lineage. The server does not edit the todo.
+The server checks once a minute and again when its car book changes.
+Each wake goes to the waiter's current successor, or to the tower if that session is offline.
+Moving a todo to a successor keeps its UID and does not repeat the notice.
+An older todo without a UID is keyed by its local `#id`; if the move renumbers it, it can receive the notice again.
+The server does not edit the todo.
+
+When a todo or pool item has waited 15 minutes on an open link, sb reminds the owner of the work it needs.
+For `car:` that is the coordinator; for `train:` it is the integrator named by the receipt or the yard.
+For `ticket:` sb takes the first `doing` result of the local owner lookup, then falls back to a local claim.
+For `item:` it reminds the holder, and for `todo:` the session with that open todo.
+The reminder follows the owner's handovers and goes to the tower if the current session is offline.
+It names the link, not the waiting task, and sb checks only this computer.
+There is no reminder while `until` is in the future, for `release:`, or for an unknown, ambiguous or ended link.
+
+If several reminders for one owner and link are due in the same check, sb sends one line.
+Each wait gets at most three reminders, at least 24 hours apart from the last successful delivery.
+A handover or restart keeps the count, and a claimed item and its imported todo count as one wait.
+The local capacity file lists open todo keys, the start of each link wait and the 64 most recent closures; these indexes never travel over Straw Link.
+The minute check removes inactive wake and reminder records from `pool/_sent.json` after seven days, keeping todo records while the session or its successor can still be recovered.
 
 #### Who owns a ticket
 

@@ -171,6 +171,21 @@ for (const state of ['dropped', 'returned'] as const) test(`${state} survives a 
 	w.wait(it.id, []); assert.ok(!('refusal' in w.claim(it.id)));
 });
 
+test('a moved todo does not unlock a pool claim; a genuine deletion at the destination does', async () => {
+	const w = rig(), item = w.post('after transfer'), uid = 't_abcdefghij', link = `todo:${uid}`;
+	w.wait(item.id, [link]);
+	const moved = { moveId: 'm1', from: poster, to: worker, status: 'pending' };
+	const source = { ...w.cap, session: poster, ...waitIndexer()({ tasks: [{ id: 1, uid, status: 'deleted', moved }] }) };
+	const index = waitIndexer();
+	const target = (status: string) => ({ ...w.cap, ...index({ tasks: [{ id: 5, uid, status, origin: { session: poster, id: 1 } }] }) });
+	await w.tick([source]); await w.tick([source, target('pending')]);
+	assert.equal(w.store.get(item.id)!.local.reached?.[link], undefined);
+	assert.equal(w.told.length, 0); assert.equal(w.offers.length, 0); assert.ok('refusal' in w.claim(item.id));
+	await w.tick([source, target('deleted')]); await w.tick([source]);
+	assert.equal(w.store.get(item.id)!.local.reached?.[link]?.state, 'landed');
+	assert.equal(w.told.length, 1); assert.ok(!('refusal' in w.claim(item.id)));
+});
+
 test('R-F002: neither a reserved claim nor its later todo replays earlier landings or the passed deadline', async () => {
 	const w = rig(), it = w.post('wait'); w.wait(it.id, [CAR], '1s'); w.end('landed'); await w.tick();
 	w.advance(1000); await w.tick(); const got = w.claim(it.id); assert.ok(!('refusal' in got));

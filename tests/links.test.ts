@@ -12,6 +12,20 @@ test('free text indexes only whole potential heads and codes for verification in
 	const index = waitIndexer()({ tasks: [{ id: 38, status: 'pending', metadata: { waitsOn: 'after MP-1 817D7EBF1 123abc 2026-12-09-a x817d7ebf1' } }] });
 	assert.deepEqual(index, { waits }); assert.deepEqual(readWaitIndex({ ...index }), index);
 });
+test('a fresh snapshot repairs old move proofs without evicting the most recent local closure on reload', () => {
+	const uid = 't_abcdefghij', moved = { moveId: 'm1', from: '01a253b4', to: 'pool', status: 'pending' };
+	const others = Array.from({ length: 70 }, (_, i) => ({ id: i + 2, status: 'completed' }));
+	const tasks = [{ id: 1, uid, status: 'deleted', moved }, ...others];
+	const recent = others.slice(-63).reverse().map(({ id }) => ({ id }));
+	const old = readWaitIndex({ closed: [{ id: 1, uid }, ...recent] });
+	const refreshed = waitIndexer(old.closed)({ tasks });
+	assert.deepEqual(refreshed.closed, [{ id: 1 }, ...recent]);
+	const saved = readWaitIndex(JSON.parse(JSON.stringify(refreshed)));
+	const reload = waitIndexer(saved.closed);
+	assert.deepEqual(reload({ tasks }), refreshed);
+	const next = reload({ tasks: [...tasks, { id: 72, status: 'deleted', uid: 't_zyxwvutsrq' }] });
+	assert.deepEqual(next.closed, [{ id: 72, uid: 't_zyxwvutsrq' }, { id: 1 }, ...recent.slice(0, 62)]);
+});
 test('no partial, inferred or malformed link lists', () => {
 	for (const s of ['CI car:817d7ebf1', '817d7ebf1', '2026-12-09-a', 'unknown:x', undefined]) assert.equal(parseLinks(s), undefined);
 	for (const s of ['car:123456', 'car:1234567 later', 'car:1234567 foo:bar', 'car:1234567 ticketX', 'train:2026-02-31-z', 'item:../escape', 'todo:123#1', 'todo:abcdefff#0', 'ticket:', 'ticket:a@b', 'release:a/../b@1.0']) assert.equal(parseLinks(s), 'invalid', s);

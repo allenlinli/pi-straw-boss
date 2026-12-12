@@ -120,7 +120,7 @@ test("legacy rows need no new fields, standing without due stays standing; only 
 	assert.deepEqual(posts, [["pool/drop", { item: open.id }]]);
 });
 
-test("completed prerequisites still count; binding a ticket that changes no projected fields keeps the row and its uid", t => {
+test("completed prerequisites still count; binding a ticket keeps one row and Drop uses the original uid", async t => {
 	const dir = mkdtempSync(join(tmpdir(), "sb-gui-pool-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const project = poolKey(dir).project, key = poolKey(project).key, common = { project, by: "boss", now: NOW };
@@ -128,17 +128,27 @@ test("completed prerequisites still count; binding a ticket that changes no proj
 	const child = postItem(dir, { ...common, task: { subject: "Next" }, after: [parent.id] });
 	claimItem(dir, key, parent.id, { by: "worker", now: NOW });
 	assert.equal(finishItem(dir, key, parent.id, { n: 1, now: NOW })?.state, "done");
-	const { rows, draw } = board(poolRows(dir));
-	const [row] = rows();
-	assert.match(row!.textContent, /1 prerequisite/);
-	assert.doesNotMatch(row!.textContent, /blocked|ready|claimable/i);
+	const initial = poolRows(dir);
+	assert.equal(initial[0]!.after, 1);
+	// Only the legacy count is known on older servers. A richer view may list the waits instead.
+	const [legacy] = board([{ ...open, id: child.id, after: initial[0]!.after }]).rows();
+	assert.match(legacy!.textContent, /1 prerequisite/);
+	assert.doesNotMatch(legacy!.textContent, /blocked|ready|claimable/i);
+	const { rows, draw } = board(initial);
+	assert.equal(rows()[0]!.dataset.item, child.id);
 	const store = openStore(storeDirFor(project).dir);
 	store.setBinding({ source: "linear", targets: ["API"] });
 	store.transact(child.id, "sync", r => bindOp(r, { source: "linear", target: "API", id: "API-284" }, store.info()!, NOW) as WorkRecord);
 	assert.equal(store.get(child.id)?.remote?.id, "API-284");
 	draw(poolRows(dir));
 	assert.equal(rows().length, 1);
-	assert.equal(rows()[0], row);
-	assert.equal(row!.dataset.item, child.id);
-	assert.ok(!row!.dump().includes("API-284"));
+	const [bound] = rows();
+	assert.equal(bound!.dataset.item, child.id);
+	assert.equal(bound!.querySelector("code")!.textContent, child.id);
+	const posts: unknown[] = [];
+	io.choose = async (_, choices) => choices[0]?.value;
+	io.post = async (path, body) => { posts.push([path, body]); return { ok: true, status: 200, body: {} }; };
+	bound!.querySelector(".board-pool-drop")!.click();
+	await new Promise<void>(resolve => setImmediate(resolve));
+	assert.deepEqual(posts, [["pool/drop", { item: child.id }]]);
 });

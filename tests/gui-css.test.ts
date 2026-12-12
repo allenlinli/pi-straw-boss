@@ -102,6 +102,17 @@ test("the settings column keeps one width: auto side margins never shrink it to 
 
 const zen = readFileSync(new URL("../gui/zen.css", import.meta.url), "utf8");
 
+test("Map, Settings and Teams share the selected tab style and the desktop Link label; other layouts use the compact name", () => {
+	assert.match(rule("#link-alerts .link-wide {"), /display: none/);
+	const desktop = css.slice(css.lastIndexOf("@media (min-width: 641px)"), css.lastIndexOf("@media (min-width: 1100px)"));
+	const routes = 'body:is([data-route="map"], [data-route="settings"])';
+	assert.ok(desktop.includes(`${routes} #map-nav { display: flex;`));
+	assert.ok(desktop.includes(`${routes} #link-alerts .link-compact`) && desktop.includes(`${routes} #link-alerts .link-wide`));
+	assert.match(desktop, /\.link-compact[^{}]*\{ display: none; \}/);
+	assert.match(desktop, /\.link-wide[^{}]*\{ display: inline; \}/);
+	assert.match(css, /#map-nav \[aria-current\], #prefs\[aria-current\] \{ background:/);
+});
+
 test("the Zen corner menu has its own framed surface, distinct pressed choices, and a visible keyboard ring", () => {
 	assert.ok(/\.zen-menu \{[^}]*width: min\(390px,[^}]*border: 1px solid var\(--zen-[^)]+\);[^}]*background: var\(--zen-[^)]+\)/.test(zen));
 	assert.ok(/\.zen-menu \.zen-opt\[aria-pressed="true"\] \{[^}]*background: var\(--zen-/.test(zen));

@@ -147,14 +147,7 @@ function icon(n: number, again = false) {
 }
 const frame = mapFrame(el), phone = matchMedia("(max-width: 640px)");
 phone.addEventListener("change", moreActs);
-/** On Home, Settings alone is enough to keep More available on a phone. */
-function moreActs() {
-	const map = core.current.view === "map";
-	const none = !map && el("dismiss-all").hidden && el("head-btn").hidden && el("auto-sw").hidden;
-	el("bar-more").hidden = none;
-	frame(map, phone.matches);
-	if (none && el("bar-pop").matches(":popover-open")) el("bar-pop").hidePopover();
-}
+function moreActs() { frame(core.current.view, phone.matches); }
 /** Standard's page for a snapshot while it is shown (pagecore.ts says when). */
 function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 	page.stats(net);
@@ -183,7 +176,6 @@ function navigate(next: Route, before: Route) {
 	el("settings-view").hidden = next.view !== "settings"; // the settings page has a header of its own
 	el("crumbs").hidden = next.view === "settings";
 	el("legend").hidden = slot === "session" || next.view === "settings";
-	el("prefs").toggleAttribute("aria-current", next.view === "settings");
 	el("stage").dataset.view = next.view === "head" || (next.view === "session" && next.ws === HEAD_KEY) ? "head" : slot; // the head page has no dossier (its facts are the page's own); the side column (the dossier) is the session view's alone
 	withFocus((f) => f.show(netOf(next), netOf(before), from));
 	if (next.view === "settings") {

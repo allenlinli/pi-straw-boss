@@ -19,7 +19,6 @@
 	"view_storybook": "Storybook",
 	"map_tab": "Map",
 	"map_heading": "Work map",
-	"map_none": "No bases",
 	"map_bases": [{
 		"declarations": ["input count", "local plural = count: plural"],
 		"selectors": ["plural"],

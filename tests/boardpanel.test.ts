@@ -8,6 +8,7 @@ import { bindOp, releaseOp, reopenOp } from '@weihung1017/work-store/rules';
 import { boardCommand } from '../src/boardcmd.ts';
 import { boardSeam } from '../src/boardview.ts';
 import { claimItem, poolKey, postItem, storeOf } from '../src/pool/store.ts';
+import { bossPool } from '../src/pool/boss.ts';
 import { poolText } from '../src/pool/view.ts';
 import { observeWaits } from '../src/pool/waitstore.ts';
 
@@ -54,6 +55,13 @@ test('non-item waits block independently of the clock, with only landed counted 
 	assert.match(text(), /blocked · 3\/4 links blocking · until 2026-12-12T12:00:01.000Z/);
 	assert.ok(text(now + 1000).includes(`${it.id} blocked · 3/4 links blocking`));
 	assert.doesNotMatch(text(now + 1000), /until| · after /);
+});
+
+test('the project list and the board agree about blocked work without echoing unparsed store text', () => {
+	const { root, post, rows, text } = panel();
+	const it = post(root, ['car:abcdef0', 'car:abcdef0\nprivate note']);
+	for (const out of [bossPool('', root, root, now), text()]) assert.ok(out.includes(`${it.id} blocked · 2/2 links blocking`), out);
+	assert.doesNotMatch(JSON.stringify(rows()), /private note/);
 });
 
 test('a claimed row keeps its holder while waiting; legacy rows without links keep their after count', () => {

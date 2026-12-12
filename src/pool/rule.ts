@@ -65,20 +65,20 @@ export const isScript = (by: string) => by.startsWith("script:");
 /** A link job's claim (server/jobrun.ts): a script unit the pool counts, whose end its runner and its `job exec` own; the pool watch never returns it by its pid. */
 export const isJobClaim = (by: string) => /^script:job-[0-9a-f]{8}$/.test(by);
 
-/**
- * Whether `it` may be claimed now: open, a pushed item once its home confirmed it, and no block of the work store's rules (docs/specs/2026-12-11-work-store.md §6): every `after` item done, every other wait landed,
- * no future `until`, a standing item due, and a directed item only by its main (`who`) until `until`; an item assigned to a person never. `who` is the claimant's lineage head, which the caller resolves; left out, a
- * directed item counts as claimable only past its `until`. `link`: the store's links (`poolLinks`), required, so an `item:` swept away stays reached by its tomb (RV-F002, RV2-F002).
- */
-/** How the store answers a link (store.ts `poolLinks`). */
+/** The store's poolLinks includes tombs for swept items (RV-F002, RV2-F002). */
 export type Links = (token: string) => LinkState | undefined;
-export function claimable(it: Item, pool: readonly Item[], now: number, who: string | undefined, link: Links, opening = false): boolean {
+/** Return only a wait category, never the store's raw text or tokens. Other blocks take precedence. */
+export function claimBlock(it: Item, pool: readonly Item[], now: number, who: string | undefined, link: Links, opening = false): "other" | "time" | "waits" | undefined {
 	// A dispatched item (tower dispatch D2, rule kept as today, RV-F019): only the offered lineage while its offer is pending or after its return, else only an opener's claim; never once withdrawn or held.
-	if (it.dispatch && (it.state !== "open" || it.dispatch.withdrawn || it.dispatch.held || (opening ? it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome === undefined) : !it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome !== "failed" && o.to === who)))) return false;
-	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
+	if (it.dispatch && (it.state !== "open" || it.dispatch.withdrawn || it.dispatch.held || (opening ? it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome === undefined) : !it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome !== "failed" && o.to === who)))) return "other";
+	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return "other";
 	const states = new Map(pool.map((x) => [x.id, x.state]));
-	return blocks(blockRecord(it), { now, ...(it.dispatch ? { offered: offeredTo1(it.dispatch, who, opening) } : {}), ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") && states.has(t.slice(5)) ? itemLink(states.get(t.slice(5))) : link(t)) }).length === 0;
+	const reasons = blocks(blockRecord(it), { now, ...(it.dispatch ? { offered: offeredTo1(it.dispatch, who, opening) } : {}), ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") && states.has(t.slice(5)) ? itemLink(states.get(t.slice(5))) : link(t)) });
+	if (!reasons.length) return;
+	if (reasons.some(b => b.kind !== "time" && b.kind !== "after" && b.kind !== "link")) return "other";
+	return reasons.some(b => b.kind === "time") ? "time" : "waits";
 }
+export const claimable = (...args: Parameters<typeof claimBlock>): boolean => claimBlock(...args) === undefined;
 /** An item's state as an `item:` link: done is landed, dropped dropped, unknown none (the rules count it open). */
 const itemLink = (s: ItemState | undefined): LinkState | undefined => (s === undefined ? undefined : s === "done" ? "landed" : s === "dropped" ? "dropped" : "open");
 const iso = (ms: number) => new Date(ms).toISOString();

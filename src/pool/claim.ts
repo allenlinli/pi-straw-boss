@@ -9,7 +9,7 @@ import { claimReservation, deviceRoom } from "../workercap.ts";
 import { boundRefusal, sourceFree } from "./bound.ts";
 import { importClaim } from "./claim-import.ts";
 import { rank } from "./rank.ts";
-import { claimable, type Item, type Links, mayClaim, type PoolMain } from "./rule.ts";
+import { claimBlock, type Item, type Links, mayClaim, type PoolMain } from "./rule.ts";
 import { claimItem, openPool, PoolBusy, poolEnabled, poolKey, poolLinks, readItem, readItems, returnItem, storeOf } from "./store.ts";
 import { receivedRefusal } from "./target.ts";
 import { startTicket } from "./ticket-start.ts";
@@ -79,17 +79,20 @@ export async function claimWork(kit: Kit, side: ClaimSide) {
 		items = readItems(dir, key);
 	}
 	let indexed: Set<string> | undefined, links: Links | undefined, unsupported = false, reason: string | undefined;
-	const ready = (it: Item) => claimable(it, items, cfg.now(), side.as(it), links ??= poolLinks(dir, key));
+	const block = (it: Item) => claimBlock(it, items, cfg.now(), side.as(it), links ??= poolLinks(dir, key));
 	const allowed = (it: Item) => session !== me() || side.remote() || !poolEnabled(dir) ? "the claiming session changed" : mayClaim(side.main(), it);
 	const checkTicket = (it: Item, ticket: string) => {
 		if (it.source?.id !== ticket || poolKey(cwd).key !== key || !sourceFree(it)) return `Ticket ${ticket} is not free at its source in this project.`;
 		const folded = ticket.toLowerCase();
 		if (indexed?.has(folded)) return `A main here has an open todo for ${ticket}.`;
 		if (items.some(x => x.id !== it.id && x.state === "claimed" && typeof x.task.metadata?.ticket === "string" && x.task.metadata.ticket.toLowerCase() === folded)) return `Ticket ${ticket} is already on a claimed pool item.`;
-		if (!ready(it)) return `Ticket ${ticket} is not claimable now.`;
+		const reason = block(it), unavailable = `Ticket ${ticket} is not claimable now.`;
+		if (reason && (id === undefined || reason === "other")) return unavailable;
 		// A checkout can switch trackers or teams. Never send an old record's id to the new target.
 		const store = storeOf(project), binding = store.info()?.binding, remote = store.get(it.id, { reach: true })?.remote;
-		if (remote?.id !== ticket || (binding && (remote.source !== binding.source || !binding.targets.includes(remote.target)))) return `Ticket ${ticket} is outside this workspace.`;
+		if (remote?.id !== ticket || (binding && (remote.source !== binding.source || !binding.targets.includes(remote.target)))) return reason ? unavailable : `Ticket ${ticket} is outside this workspace.`;
+		if (reason === "time") return `Ticket ${ticket} is blocked until ${new Date(it.until!).toISOString()}.`;
+		if (reason === "waits") return `Ticket ${ticket} is not claimable now: its waits are not done.`;
 		return it.from && receivedRefusal(dir, it.from, cfg.now());
 	};
 	for (const candidate of choices(items, side, cfg.now())) {
@@ -130,7 +133,7 @@ export async function claimWork(kit: Kit, side: ClaimSide) {
 			if (result.unsupported === "session") side.responder.missing = true;
 			indexed = undefined;
 		} else {
-			if (id === undefined && !ready(it)) continue;
+			if (id === undefined && block(it)) continue;
 			const result = await plainClaim(kit, side, it);
 			if (!("refusal" in result)) return result;
 			reason ??= result.refusal;

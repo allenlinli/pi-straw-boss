@@ -890,10 +890,19 @@ The server checks once a minute and again when its car book changes. Each notice
 
 `cli.mjs owner <id> [--json]`, `board_read({ ticket })` and `/boss owner <id>` answer who holds a ticket on this computer now, from one sb server op, `owner` (`src/owner.ts`, `src/ownersources.ts`, `src/server/ownerops.ts`, `src/boardowner.ts`; the design is `docs/specs/2026-12-09-owner-lookup.md`). It lists every hit and picks none.
 
+**Who started the ticket?** With the pool enabled, pi-team-work 0.7 and ttt 4.2, `team_work start` reserves the ticket on this computer before ttt claims it at the source.
+The reservation names the pi session, even before it imports a todo, and follows it through a handover.
+A second session in the same project gets the holder's id instead of starting the same ticket.
+
+The sb server checks the work store once a minute and removes the reservation on release, closure or cancellation, or after 10 minutes if the claim never took.
+On closure or cancellation it tells the holder once unless the ticket's todos are already complete.
+If the holder stays offline for more than 30 minutes, sb removes the local reservation and tells the project's tower once how to resume with `team_work pickup <id>`.
+The ticket stays In Progress at the source.
+
 <details>
 <summary>Details</summary>
 
-**Sources.** Each main's capacity file: its ticket index (every open todo with a ticket, then the done ones, 64 at most, each with `since`, when its ticket was first seen on that todo, kept across a `/reload`), and its open todos whose subject names the id. The replies a main owes, the close-out records (the open todos with a ticket at the close, and who took them), the work pool's items, the train boards and the yard, the link jobs this device runs for a teammate, and the car book in the server's memory (a forward, a car riding a train or waiting for one, its end, and after a restart its history as `unconfirmed (restart)`). The index never leaves the computer: the capacity readers leave it out, so no board, device row or ally wire carries it.
+**Sources.** Each main's capacity file: its ticket index (every open todo with a ticket, then the done ones, 64 at most, each with `since`, when its ticket was first seen on that todo, kept across a `/reload`), and its open todos whose subject names the id. The replies a main owes, the close-out records (the open todos with a ticket at the close, and who took them), the work pool's items and local ticket reservations, the train boards and the yard, the link jobs this device runs for a teammate, and the car book in the server's memory (a forward, a car riding a train or waiting for one, its end, and after a restart its history as `unconfirmed (restart)`). The index never leaves the computer: the capacity readers leave it out, so no board, device row or ally wire carries it.
 
 **Matching.** The query and each recorded id pass the board's ticket check (`ticketField`), then fold case: `abc-42` is `ABC-42`, and `#92` is not `acme#92`. An id the check empties is refused with the allowed form. A hit is `ticket` (the recorded id) or `subject` (the id as a whole token of a todo subject, a plan node, a pool task or an owed reply's first words: `ABC-12` is in `fix ABC-12:` and not in `ABC-123`).
 

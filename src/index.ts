@@ -71,6 +71,7 @@ import { registerChildPool } from './pool/waittool.ts';
 import { createPool } from "./pool/tool.ts";
 import { registerChildPoolGuard, registerPoolFence } from "./pool/fence.ts";
 import { poolEnabled } from "./pool/store.ts";
+import { registerTicketClaims } from "./pool/teamwork.ts";
 import { createParking, type Parking } from "./park.ts";
 import { createReloadSelf } from "./reloadself.ts";
 import { resultDelivery } from "./host/result-delivery.ts";
@@ -94,10 +95,10 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 	const run = given ?? socketRun(herdrRun, call), world = reading ?? (given ? worldOf(given) : herdrWorld(call));
 	const cfg: Config = { run, world, api, call, copy, env, sleep, promptDir, openUrl, watch, stateDir, autoTower, nudgeMs, version, guardMs, couple, events, detectMs, now, later, adoptMs, restoreMs, integrationMs, joinRetryMs, link, server, ask, startRead, runSide, face, cwd, idleLook };
 	return function strawBoss(pi: ExtensionAPI): void {
-		// A child never joins, but even a Core-launched child without a pane can set waits through the pool.
+		// A child, even one with no pane, has a review thread and local pool hooks but never joins the net itself.
 		const childPool = env.PI_SUBAGENT_ID && !env.STRAW_BOSS_RUN_NONCE;
 		if (env.HERDR_PANE_ID || childPool) registerLinkGuard(pi.events);
-		if (env.PI_SUBAGENT_ID) { registerThreadTools(pi, env); if (childPool) registerChildPool(createKit(pi,cfg)); } // every child, a Core-launched one with no pane too: the review thread's tools (threadtools.ts), active only in a child its dispatcher paired
+		if (env.PI_SUBAGENT_ID) { registerThreadTools(pi, env); if (childPool) { const child = createKit(pi, cfg); registerChildPool(child); registerTicketClaims(child); } }
 		// A headless tower run (server/runchild.ts) is the server's child with no pane: it is a run and nothing else, so only its run module, the look it asks the server through, and the link hooks of an ally run load.
 		if (!env.HERDR_PANE_ID) return void (env.STRAW_BOSS_RUN_NONCE && headlessRun(pi, cfg));
 		const kit = createKit(pi, cfg), { s, guiDir } = kit;
@@ -142,6 +143,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		registerForkGuard(kit);
 		registerForkImport(kit, { callTower: (...a) => reach.callTower(...a) });
 		registerPoolFence(kit, () => (poolEnabled(guiDir) ? pool.refusal() : "the work pool is off on this computer (config.json pool.enabled: false)")); // the guard sb-pool: a pool claim's copy counts only where its claim is held, and its end reaches the pool (pool/fence.ts)
+		registerTicketClaims(kit, () => Boolean(s.remoteOrigin || link.remoteScope() || runMode.active()));
 		registerCarry(kit); // the guard sb-carry: a rotation's or a handover's successor imports its predecessor's todos before it creates any (carry.ts)
 		const forks = createForks(kit, { holds: holdsTopic, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), callTower: (...a) => reach.callTower(...a), read: () => reach.read(), post: (...a) => reach.post(...a), refresh: () => capFill.refresh() });
 		const pool = createPool(kit, { pull:async(item,device,approve)=>String((await link.waitOp({op:'pool-pull',item,device,approve})).text), priorityProof, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), topic: (cwd) => topics.current(cwd), attended: () => link.attended(), push: async (item) => String((await link.waitOp({ op: "pool-push", item })).text) }); // the work pool (docs/specs/2026-12-02-todo-pool.md)

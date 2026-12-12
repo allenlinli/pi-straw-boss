@@ -148,12 +148,25 @@ test("missed Teams polls keep the unattended reading and mark it stale without r
 	const unchanged = read.textContent;
 	const write = t.mock.setter(read, "textContent");
 	await tick();
+	responses.set("link/state", reply({})); // a truncated JSON response is not a new reading
+	await tick();
+	last();
 	assert.equal(write.mock.callCount(), 0);
 	assert.equal(read.textContent, unchanged);
 	responses.set("link/state", ok);
 	await tick();
 	last();
 	assert.equal(read.textContent, "");
+});
+
+test("a missed Teams reading retains the last setup state but not a stale setup action", async (t) => {
+	const responses = new Map([["link/state", reply({ error: "no_holder", linkStatus: { state: "not_configured" } }, 409)]]);
+	const { root, tick } = await open(t, snapshot(), responses);
+	button(root, "Set up Straw Link");
+	responses.set("link/state", reply({ reason: "timeout" }, 502));
+	await tick();
+	assert.match(root.textContent, /Not set up.*Waiting for update/);
+	assert.equal(root.querySelector("button"), null);
 });
 
 test("A temporary Teams read failure keeps both drafts, selection and focus through recovery without reapplying a prefill", async (t) => {

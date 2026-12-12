@@ -8,8 +8,8 @@ const reason = (r: Answer) => r.body.reason ?? m.refused({ status: r.status });
 export type Act = (name: string, body?: Record<string, unknown>) => Promise<Answer>;
 
 /** Ordinary actions refresh at once. Setup waits for the next poll; acknowledging a prefill is silent. */
-export function teamActions(root: HTMLElement, status: HTMLElement, readStatus: HTMLElement, draw: (view: LinkView, reading?: GuiLinkStatus) => void, unavailable: (state: GuiLinkStatus["state"], transient: boolean) => void) {
-	let sent = 0, applied = 0, closed = false;
+export function teamActions(root: HTMLElement, status: HTMLElement, readStatus: HTMLElement, draw: (view: LinkView, reading?: GuiLinkStatus) => void, unavailable: (state: GuiLinkStatus["state"], transient: boolean) => void, local: boolean) {
+	let sent = 0, applied = 0, closed = false, missed = false;
 	async function refresh() {
 		const turn = ++sent;
 		const r = await post("link/state", {}).catch(() => undefined);
@@ -19,10 +19,14 @@ export function teamActions(root: HTMLElement, status: HTMLElement, readStatus: 
 		const code = r?.body.error, reading = r?.body.linkStatus as GuiLinkStatus | undefined;
 		const unsupported = code === "no_link" || code === "unavailable";
 		const state = reading?.state ?? (unsupported ? "unavailable" : "unknown");
-		const warning = r?.ok || (code === "no_holder" && state !== "refused") ? "" : r ? reason(r) : m.no_answer();
+		const view = r?.ok && r.body.view;
+		const transient = !view && state === "unknown" && code !== "no_holder" && !unsupported && r?.status !== 401 && r?.status !== 403;
+		if (transient && missed) return; // announce the first missed poll, not each retry or change of diagnostic
+		missed = transient;
+		const error = r?.ok || (code === "no_holder" && (!local || state !== "refused")) ? "" : r ? reason(r) : m.no_answer();
+		const warning = transient ? [m.link_home_updating(), error].filter(Boolean).join(" · ") : error;
 		if (readStatus.textContent !== warning) readStatus.textContent = warning;
-		if (r?.ok && r.body.view) return draw(r.body.view as LinkView, reading);
-		const transient = state === "unknown" && code !== "no_holder" && !unsupported && r?.status !== 401 && r?.status !== 403;
+		if (view) return draw(view as LinkView, reading);
 		unavailable(state, transient);
 	}
 	const act: Act = async (name, body = {}) => {

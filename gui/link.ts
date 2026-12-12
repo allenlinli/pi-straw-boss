@@ -29,7 +29,7 @@ function mount(local: boolean) {
 		badge.dataset.state = state;
 		if (mode.textContent !== note) mode.textContent = note;
 	}
-	const actions = teamActions(root, status, readStatus, draw, unavailable);
+	const actions = teamActions(root, status, readStatus, draw, unavailable, local);
 	// The forms start folder requests, so build them only after a successful reading on the host.
 	function panel(editable: boolean) {
 		const read = teamRead(editable);
@@ -74,8 +74,11 @@ function mount(local: boolean) {
 		teams.replaceChildren();
 	}
 	function unavailable(state: GuiLinkStatus["state"], transient: boolean) {
+		if (transient) {
+			if (!active) info.querySelector("button")?.remove(); // no setup from a stale reading
+			return; // keep the last reading, policy, drafts and focus
+		}
 		show(state);
-		if (transient && active) return; // Leave the drafts and focus in place on a missed poll.
 		if (active) reset();
 		if (state === "not_configured" && info.querySelector("button")) return;
 		status.textContent = "";

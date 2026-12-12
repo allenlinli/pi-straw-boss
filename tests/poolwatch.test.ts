@@ -68,8 +68,8 @@ for (const recipient of ["poster", "successor"]) test(`an elapsed item wakes its
 	const wakes: string[] = [];
 	w.deps.waitDelivery = async () => ({ live: w.deps.live(), tell: async (to, text) => { if (text.includes("time reached")) wakes.push(to); return true; }, tower: async () => false });
 	const tick = () => createPoolWatch(w.deps).tick(w.facts, w.caps);
-	w.step(60 * MIN - 1); await tick(); assert.deepEqual(w.told, []); assert.deepEqual(wakes, []);
-	w.step(1); await tick(); assert.deepEqual(w.told, []); assert.deepEqual(wakes, [recipient]);
+	w.step(60 * MIN - 1); await tick(); assert.equal(w.told.length, 0); assert.equal(wakes.length, 0);
+	w.step(1); await tick(); assert.equal(w.told.length, 0); assert.deepEqual(wakes, [recipient]);
 	finishItem(w.dir, w.key, dep.id, { n: held.n, now: w.now() });
 	w.step(MIN); await tick(); await tick();
 	assert.deepEqual(w.told.map(t => t.to), [recipient]); assert.ok(w.told[0]!.text.includes(it.id));

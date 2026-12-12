@@ -8,7 +8,7 @@ import { isItemId, poolEnabled, poolKey, poolLinks, readItem, updateItem } from 
 import { edgeRefusal } from './waitguard.ts';
 import { withHistory } from './rule.ts';
 import { untilInput, timeBlocked } from './timeblock.ts';
-import { itemWaits, waitFields, waitStates } from './waits.ts';
+import { itemWaits, waitFields, waitStarts, waitStates } from './waits.ts';
 
 type Params = Record<string, unknown>;
 interface Task { id?: unknown; status?: unknown; metadata?: unknown }
@@ -80,7 +80,8 @@ export function poolWait(dir: string, key: string, session: string, tasks: reado
 		if (it.state !== 'open') throw new Error(`item is ${it.state}`);
 		const added = links?.filter(l => l.startsWith('ticket:') && !itemWaits(it).includes(l));
 		const history = added?.length ? withHistory(it, { at: now, what: 'ticket wait', by: session, why: added.join(' ') }) : it.history;
-		return { ...it, history, ...(links && waitFields(links, it.reached)), ...(until !== undefined && { until: timeBlocked(until, now) ? until : undefined }) };
+		const waitSince = links ? waitStarts(links, it.waitSince, { before: itemWaits(it), now }) : it.waitSince;
+		return { ...it, history, waitSince, ...(links && waitFields(links, it.reached)), ...(until !== undefined && { until: timeBlocked(until, now) ? until : undefined }) };
 	});
 	if (!saved) throw new Error('no such pool item');
 	return { text: `Set the wait on ${item}.`, details: { item, links: waitStates(saved, poolLinks(dir, key)) } };

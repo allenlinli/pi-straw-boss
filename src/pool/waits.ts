@@ -6,6 +6,8 @@ import { untilOf } from './timeblock.ts';
 /** All links in record order, and the watch writer's observations. `after` and `links` are the CLI projections. */
 export interface ItemWaits {
 	waitsOn?: string[];
+	/** Local starts for links added after posting. The watch's proof timestamps are not wait starts. */
+	waitSince?: Record<string, number>;
 	reached?: Local['reached'];
 	after?: string[];
 	links?: string[];
@@ -15,6 +17,16 @@ export interface ItemWaits {
 /** The record's ordered list, including reached links. Legacy pool files kept only `after`. */
 export function itemWaits(it: ItemWaits): string[] {
 	return it.waitsOn ?? [...(it.after ?? []).map(id => `item:${id}`), ...(it.links ?? [])];
+}
+
+/** Keep the start of each retained link. A clear followed by the same link is a new wait even between looks. */
+export function waitStarts(links: readonly string[], prior: unknown, added?: { before: readonly string[]; now: number }) {
+	const starts: Record<string, number> = {}, existing = new Set(added?.before);
+	for (const link of links) {
+		const at = added && !existing.has(link) ? added.now : isObject(prior) ? prior[link] : undefined;
+		if (typeof at === 'number' && Number.isSafeInteger(at) && at >= 0) starts[link] = at;
+	}
+	return Object.keys(starts).length ? starts : undefined;
 }
 
 /** `after` and `links` remain projections for old readers, never a second source of truth. */

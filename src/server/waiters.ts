@@ -11,7 +11,7 @@ export interface Waiter {
 	session: string; id: number; uid?: string; item?: Item; until?: number; inferred?: true;
 	links: string[]; facts: Map<string, Fact>;
 	/** The same claim can show up as an item, an imported todo or both during one look. */
-	held?: Item; ticketSince?: Record<string, number>; indexedAt?: number;
+	held?: Item; since?: Record<string, number>; indexedAt?: number; poolCopy?: true;
 }
 
 /** A missing book entry or a closure aged out of the 64 most recent is no contrary evidence. A collision is. */
@@ -33,14 +33,14 @@ export async function resolveWaiters(dir: string, caps: readonly MainCap[], item
 		const session = item.claim?.by ?? (item.posted.by.startsWith('session:') ? item.posted.by.slice(8) : '');
 		// The holder's mirrored item and its imported todo are one waiter, even if the cap arrives a look later.
 		const uid = item.claim?.uid ?? item.id;
-		let ticketSince: Waiter['ticketSince'];
+		let since: Waiter['since'];
 		// Rotation can put the copy on the successor before the sidecar changes hands.
 		if (item.claim?.uid) for (const copy of copies.get(uid) ?? []) {
 			if (session !== copy.session && !(await sameLineage(session, copy.session))) continue;
 			copy.held = item;
-			ticketSince ??= copy.ticketSince;
+			since ??= copy.since;
 		}
-		waiters.push({ session, uid, item, id: 0, links, until: item.until, ticketSince, facts: new Map() });
+		waiters.push({ session, uid, item, id: 0, links, until: item.until, since, facts: new Map() });
 	}
 	await Promise.all(waiters.map(async w => {
 		const entries = await Promise.all(w.links.map(async link => {
@@ -69,7 +69,8 @@ export async function resolveWaiters(dir: string, caps: readonly MainCap[], item
 				if (!observations.has(link) && state) w.facts.set(link, { state });
 			}
 		}
-		if (!w.session || w.session.startsWith('script:')) continue;
+		// A post without a session has nobody to wake, but its blocker can still have an owner.
+		if (w.session.startsWith('script:')) continue;
 		if (w.until !== undefined) w.facts.set(`time:${w.until}`, { state: timeBlocked(w.until, now) ? 'open' : 'landed' });
 		w.links = [...w.facts.keys()];
 		rows.push(w);

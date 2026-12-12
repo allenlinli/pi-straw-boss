@@ -118,5 +118,6 @@ test('old waits stay readable: infer whole heads and train codes in prose, never
 	const data = { v: 1, tasks, nextId: 4 };
 	const snapshot = snapshotOfBranch([{ type: 'custom', customType: 'todo/v1', data }]);
 	assert.deepEqual(snapshot, data);
-	assert.deepEqual(waitIndexer()(snapshot), { waits: [{ id: 2, inferred: true, links: ['car:817d7ebf1', 'train:2026-12-09-a'] }] });
+	const links = ['car:817d7ebf1', 'train:2026-12-09-a'];
+	assert.deepEqual(waitIndexer()(snapshot, 50), { waits: [{ id: 2, inferred: true, links, since: Object.fromEntries(links.map(l => [l, 50])) }] });
 });

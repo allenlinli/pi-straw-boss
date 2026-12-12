@@ -6,7 +6,7 @@ import type { Holder, Local, NewRecord, WorkRecord } from "@weihung1017/work-sto
 import type { Claim, Item, ItemState, PoolTask } from "./rule.ts";
 import { type Dispatch, describe } from "./dispatch.ts";
 import { sourceOf } from "./bound.ts";
-import { itemWaits, waitFields } from './waits.ts';
+import { itemWaits, waitFields, waitStarts } from './waits.ts';
 
 // The pool item as sb reads it: a record of the work store (docs/specs/2026-12-11-work-store.md §4) and this computer's sidecar (§6, "What stays in sb's sidecar"), `<pool>/side/<uid>.json`. `itemOf` builds the
 // `Item` view the pool's modules read, and `splitItem` takes an `Item` they wrote apart again: what the record holds goes to the record, the rest of sb's process facts to the sidecar. The same fact is never kept
@@ -94,7 +94,6 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const keepIso = (was: unknown, at: number | undefined) => (at === undefined ? undefined : typeof was === "string" && Date.parse(was) === at ? was : iso(at));
 const TIERS = ["urgent", "high", "normal", "low"];
 const put = <T extends object>(o: T, k: string, v: unknown) => { if (v === undefined) delete (o as Json)[k]; else (o as Json)[k] = v; };
-
 /** Who posted it: sb's own `by` (`sb`), a session, or a ttt user. */
 function postedOf(r: WorkRecord): Item["posted"] {
 	const b = r.by ?? {}, by = typeof b.sb === "string" ? b.sb : typeof b.session === "string" ? `session:${b.session}` : typeof b.user === "string" ? `user:${b.user}` : "ttt";
@@ -112,7 +111,7 @@ export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home
 	const task = { ...xt, subject: l.title } as PoolTask;
 	// A dispatched record keeps no body: its description is rebuilt from `dispatch` (§8, RV-F023).
 	put(task, "description", dispatch ? describe(dispatch) : (l.body ?? xt.description)); put(task, "anchor", l.check ?? xt.anchor); put(task, "points", l.points ?? xt.points); put(task, "metadata", metadata);
-	const h = l.holder;
+	const h = l.holder, waitSince = sb.waitSince && l.waits ? waitStarts(l.waits, sb.waitSince) : undefined;
 	let state: ItemState = l.state as ItemState, claim: Claim | undefined = side.claim ? { ...side.claim, ...(h?.kind === "session" && h.todo ? { imported: side.claim.at } : {}) } : undefined, holder: Holder | undefined;
 	if (l.state === "claimed") {
 		if (h?.kind === "device" && side.away) state = side.away.acked !== undefined ? "sent" : "sending";
@@ -123,7 +122,7 @@ export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home
 	return {
 		v: 1, id: r.uid, project, kind: l.every !== undefined ? "standing" : "once", task, ...(r.remote ? { source: sourceOf(r.remote) } : {}), ...(side.priorityProof ? { priorityProof: side.priorityProof } : {}), posted: postedOf(r),
 		...(fo?.session !== undefined ? { for: { session: fo.session, until: Date.parse(fo.until ?? "") } } : {}), ...(fo?.user !== undefined ? { forUser: fo.user } : {}),
-		...(l.waits && waitFields(l.waits, l.reached)), ...(l.reached && { reached: l.reached }), ...(l.until !== undefined ? { until: Date.parse(l.until) } : {}), ...(l.every !== undefined ? { every: l.every } : {}), ...(l.due !== undefined ? { due: Date.parse(l.due) } : {}),
+		...(l.waits && waitFields(l.waits, l.reached)), ...(waitSince && { waitSince }), ...(l.reached && { reached: l.reached }), ...(l.until !== undefined ? { until: Date.parse(l.until) } : {}), ...(l.every !== undefined ? { every: l.every } : {}), ...(l.due !== undefined ? { due: Date.parse(l.due) } : {}),
 		state, ...(claim ? { claim } : {}), ...(holder ? { holder } : {}), ...(foreign ? { foreign: true as const } : {}), ...(side.claims !== undefined ? { claims: side.claims } : {}), runs: side.runs ?? 0, ...(isObject(sb.last) ? { last: sb.last as Item["last"] } : {}),
 		...(side.returns !== undefined ? { returns: side.returns } : {}), ...(side.held ? { held: side.held } : {}), history: (l.log ?? []).map((e) => ({ ...e, at: Date.parse(e.at) })),
 		...(side.device ? { device: side.device } : {}), ...(side.away ? { away: side.away } : {}), ...(side.from ? { from: side.from } : {}), ...(side.declines ? { declines: side.declines } : {}), ...(side.unplaceable ? { unplaceable: side.unplaceable } : {}), ...(side.dropTold !== undefined ? { dropTold: side.dropTold } : {}), ...(dispatch ? { dispatch } : {}),
@@ -173,6 +172,7 @@ export function splitItem(it: Item, was?: WorkRecord, home?: string): { record: 
 	const dRecord = it.dispatch ? Object.fromEntries(Object.entries(it.dispatch).filter(([k]) => !(SIDE_KEYS as readonly string[]).includes(k))) : undefined;
 	const dSide = it.dispatch ? (Object.fromEntries(SIDE_KEYS.flatMap((k) => (it.dispatch![k] !== undefined ? [[k, it.dispatch![k]]] : []))) as SideDispatch) : undefined;
 	const sb = { ...sb0, ...(home !== undefined && (!was || (state === "claimed" && l0?.state !== "claimed")) ? { home } : {}), task: t.rest, ...(t.ticket !== undefined && t.ticket !== was?.remote?.id ? { ticket: t.ticket } : {}), ...(it.last ? { last: it.last } : {}), ...(dRecord ? { dispatch: dRecord } : {}) };
+	if (it.waitSince || sb0.waitSince) put(sb, 'waitSince', waitStarts(waits, it.waitSince));
 	const posted = it.posted.by.startsWith("session:") ? { session: it.posted.by.slice(8) } : { sb: it.posted.by };
 	const record = { ...(was ?? { uid: it.id, created: iso(it.posted.at), by: { ...posted, ...(it.posted.name ? { name: it.posted.name } : {}) } }), local, ext: { ...(was?.ext ?? {}), sb } };
 	const { imported: _i, ...claim } = it.claim ?? ({} as Claim);

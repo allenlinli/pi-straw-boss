@@ -8,8 +8,9 @@ test('all six link kinds, whitespace separated, are one all-of list without dupl
 	assert.deepEqual(parseLinks(` ${links.join('\t')} car:817D7EBF1`), { links });
 });
 test('free text indexes only whole potential heads and codes for verification in the book', () => {
-	const waits = [{ id: 38, links: ['car:817d7ebf1', 'train:2026-12-09-a'], inferred: true }];
-	const index = waitIndexer()({ tasks: [{ id: 38, status: 'pending', metadata: { waitsOn: 'after MP-1 817D7EBF1 123abc 2026-12-09-a x817d7ebf1' } }] });
+	const links = ['car:817d7ebf1', 'train:2026-12-09-a'];
+	const waits = [{ id: 38, links, inferred: true, since: Object.fromEntries(links.map(l => [l, 50])) }];
+	const index = waitIndexer()({ tasks: [{ id: 38, status: 'pending', metadata: { waitsOn: 'after MP-1 817D7EBF1 123abc 2026-12-09-a x817d7ebf1' } }] }, 50);
 	assert.deepEqual(index, { waits }); assert.deepEqual(readWaitIndex({ ...index }), index);
 });
 test('no partial, inferred or malformed link lists', () => {

@@ -11,6 +11,8 @@ import { checkoutProject } from '../train/appsconfig.ts';
 import type { poolSent } from './poolsent.ts';
 import { ticketProgress } from './waitresolve.ts';
 import { resolveWaiters, type Waiter } from './waiters.ts';
+import { canNudge, nudgeBook } from './waitnudge.ts';
+import { blockerOwners } from './waitowner.ts';
 
 export interface WaitDelivery {
 	live: ReadonlySet<string>;
@@ -35,7 +37,7 @@ function beforeClaim(w: Waiter, link: string) {
 }
 function ticketStart(w: Waiter, link: string) {
 	const item = w.item ?? w.held;
-	if (w.ticketSince?.[link] !== undefined) return w.ticketSince[link];
+	if (w.since?.[link] !== undefined) return w.since[link];
 	if (!item) return w.indexedAt ?? 0;
 	return item.claim?.at ?? item.history.findLast(h => h.what === 'ticket wait' && h.why?.split(' ').includes(link))?.at ?? item.posted.at;
 }
@@ -64,7 +66,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				projects.set(w.item.project, name.ok ? name.project : undefined);
 			}
 		}
-		const due = waiters.some(w => w.links.some(l => w.facts.get(l)?.state !== 'open' || progress.has(l)));
+		const due = waiters.some(w => canNudge(w) || w.links.some(l => w.facts.get(l)?.state !== 'open' || progress.has(l))) || (periodic && Object.keys(sent.marks).some(k => k.startsWith('nudge:')));
 		if (!expired.length && (!due || !d.waitDelivery)) return;
 		const routing = await routes(), chains = new Map<string, string[]>();
 		const lineage = (id: string) => { let chain = chains.get(id); if (!chain) chains.set(id, chain = lineageOf(d.stateDir, id, routing)); return chain; };
@@ -83,7 +85,16 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		if (!due || !d.waitDelivery) return;
 		const prior = new Map<string, Set<string>>();
 		for (const mark of Object.keys(sent.marks)) if (mark.startsWith('wake:')) { const [, session, task] = mark.split(':'); if (session && task) { if (!prior.has(task)) prior.set(task, new Set()); prior.get(task)!.add(session); } }
+		const nudges = nudgeBook(sent, now, snapshot, s => lineage(s).at(-1)!);
+		const owner = blockerOwners(d.stateDir, snapshot, pool, now, lineage);
 		let delivery: WaitDelivery | undefined;
+		async function deliver(chain: string[], text: string, k: string, posterOnly = false, role = 'Waiter') {
+			const target = chain.at(-1)!, msg = `wait-${createHash('sha256').update(k).digest('hex').slice(0, 32)}`;
+			if (delivery!.live.has(target)) return delivery!.tell(target, text, msg);
+			if (posterOnly) return false;
+			const ws = [...chain].reverse().map(id => routing.records.find(r => idOfFile(r.record.file) === id)?.record.workspace ?? routing.closeouts.find(r => r.record.main.session === id)?.record.main.workspace).find(Boolean);
+			return delivery!.tower(ws, `${role} ${target} is not live. ${text}`, msg + '-tower');
+		}
 		for (const w of waiters) {
 			const chain = lineage(w.session), target = chain.at(-1)!, task = taskKey(w);
 			const aliases = [...new Set([w.session, target, ...(prior.get(task) ?? [])])].filter(s => lineage(s).at(-1) === target);
@@ -96,11 +107,20 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				return at;
 			};
 			// An item has its own proofs. A todo can outlive the car book or the closure index too.
-			const reached = w.links.filter(l => w.facts.get(l)?.state === 'landed' || (!w.item && w.facts.get(l)?.state === 'open' && last(l, 'landed') > Math.max(last(l, 'ambiguous'), last(l, 'returned'), last(l, 'dropped')))).length;
+			const landed = (l: string) => w.facts.get(l)?.state === 'landed' || (!w.item && w.facts.get(l)?.state === 'open' && last(l, 'landed') > Math.max(last(l, 'ambiguous'), last(l, 'returned'), last(l, 'dropped')));
+			const reached = w.links.filter(landed).length;
 			const label = w.item?.id ?? `todo #${w.id}`, all = reached === w.links.length;
 			for (const l of w.links) {
 				const f = w.facts.get(l)!;
 				if (f.state === 'open') {
+					const nudge = !landed(l) && nudges.due(w, l);
+					if (nudge) {
+						delivery ??= await d.waitDelivery();
+						if (!delivery) return nudges.finish(false);
+						const to = await owner(w, l, delivery.live);
+						if (to && await deliver(lineage(to), `sb: work is waiting on ${l}. Please check its progress.`, nudge.key, false, 'Owner').catch(() => false)) await nudge.delivered(d.now());
+					}
+					if (!w.session) continue;
 					for (const [car, event] of progress.get(l) ?? []) {
 						const item = w.item ?? w.held;
 						if (item && event.project !== projects.get(item.project)) continue;
@@ -110,6 +130,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					}
 					continue;
 				}
+				if (!w.session) continue;
 				const k = key(target, l, f.state), previous = last(l, f.state);
 				// The cap may outlive the claim. Remember the landing at claim time, not at the first look.
 				if (claim && f.state === 'landed' && beforeClaim(w, l)) {
@@ -130,19 +151,13 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			}
 			async function send(k: string, text: string, posterOnly: boolean) {
 				delivery ??= await d.waitDelivery?.(); if (!delivery) return false;
-				const msg = `wait-${createHash('sha256').update(k).digest('hex').slice(0, 32)}`;
-				let ok: boolean;
-				if (delivery.live.has(target)) ok = await delivery.tell(target, text, msg);
-				else if (posterOnly) return true;
-				else {
-					const ws = [...chain].reverse().map(id => routing.records.find(r => idOfFile(r.record.file) === id)?.record.workspace ?? routing.closeouts.find(r => r.record.main.session === id)?.record.main.workspace).find(Boolean);
-					ok = await delivery.tower(ws, `Waiter ${target} is not live. ${text}`, msg + '-tower');
-				}
+				const ok = await deliver(chain, text, k, posterOnly);
 				// A real delivery follows the claim even when both share a clock tick.
 				if (ok) { sent.marks[k] = claim ? Math.max(d.now(), claim.at + 1) : d.now(); await sent.save(); }
 				return true;
 			}
 		}
+		await nudges.finish(periodic);
 	};
 	const kick = (): Promise<void> => {
 		again = true;

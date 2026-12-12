@@ -5,7 +5,7 @@ import { ticketField } from "./boardticket.ts";
 import type { Todo } from "./items.ts";
 
 // The ticket index of a main's capacity file (docs/specs/2026-12-09-owner-lookup.md §1, S2): its todos that carry a ticket, which the owner lookup reads (ownersources.ts). The board line keeps 8 items and 20 plan nodes; this keeps
-// every open todo with a ticket, then the done ones, 64 at most. It stays in this computer's file: the capacity readers (capacity.ts `readCaps`) leave it out, so no board, device row or ally wire carries it.
+// every open todo with a ticket, then the done ones, 64 at most. It stays in this computer's file: only the local wait watch opts into those facts in `readCaps`, so no board, device row or ally wire carries them.
 
 export const TICKETS = 64;
 /** One todo with a ticket: its status, its owner and bound child, and when its ticket was first seen on it (epoch ms). */

@@ -45,6 +45,14 @@ The sb server tells you about each landing, whoever sent the car slip. When both
 You can also wait on `item:<id>`, `train:<code>`, `todo:<session8>#<id>`, `todo:<uid>`, `ticket:<id>` or `release:<app>/<env>@<version>`.
 A car landing for a ticket tells you about progress; the ticket itself must close.
 
+If a todo or pool item has waited 15 minutes for a car, sb reminds the car's coordinator.
+For a train, sb reminds the integrator; for a ticket, its owner.
+For a pool item or todo, sb reminds the session that holds it.
+After a handover, the successor gets the reminder.
+If the session is offline, sb tells its tower.
+Reminders for the same wait are at least 24 hours apart, three at most, even if the server restarts.
+While `until` is still in the future, sb sends no reminder.
+
 To keep a pool item off the offer list until a release and a ticket are both ready, pass an array:
 
 ```text

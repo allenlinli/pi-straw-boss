@@ -3,7 +3,7 @@ import type { LinkState } from '@weihung1017/work-store/rules';
 import type { Item, Links, PoolTask } from './rule.ts';
 import { readSide, writeSide } from './side.ts';
 import { homeOf, poolDir, storeOf, updateItem } from './store.ts';
-import { copyWaits, itemWaits } from './waits.ts';
+import { copyWaits, itemWaits, waitStarts } from './waits.ts';
 
 /** One store snapshot per project per look. A ticket id may name different work in another checkout. */
 export function projectLinks() {
@@ -54,6 +54,8 @@ export function mirrorCopy(stateDir: string, key: string, it: Item, task: PoolTa
 		// A later add of a removed link is a new wait, even if no watch ran while it was absent.
 		const inherited = claim.inherited?.filter(link => copy.waitsOn.includes(link));
 		if (inherited && inherited.length !== claim.inherited?.length) writeSide(folder, it.id, { ...side, claim: { ...claim, inherited } });
+		const since = waitStarts(copy.waitsOn, r.ext.sb.waitSince, { before: r.local.waits ?? [], now });
+		if (since) r.ext.sb.waitSince = since; else delete r.ext.sb.waitSince;
 		if (copy.waitsOn.length) r.local.waits = copy.waitsOn; else delete r.local.waits;
 		if (copy.until !== undefined) r.local.until = new Date(copy.until).toISOString(); else delete r.local.until;
 		return r;

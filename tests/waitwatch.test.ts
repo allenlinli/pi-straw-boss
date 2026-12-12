@@ -67,6 +67,7 @@ test('minute prune: after seven days keep only tasks still waiting in the same l
 
 test('a purged cap does not forget the wakes of a recoverable session or its successor', async () => {
 	const w = rig(), day = 86_400_000, start = w.deps.now(), watch = createPoolWatch(w.deps), file = (s: string) => join(w.dir, `${s}.jsonl`);
+	w.cap.waits[0]!.links.splice(1); // isolate the landing receipts: a second, still-open car now gets owner reminders
 	w.end(0, 'landed'); await watch.tick([], [w.cap, { ...w.cap, session: other }]);
 	mkdirSync(rolesDir(w.dir)); writeFileSync(recordPath(w.dir, file(waiter)), JSON.stringify({ role: 'main', workspace: 'ws', pane: 'p', tab: 't', file: file(waiter), at: start }));
 	writeHeir(w.dir, other, successor, start); w.live.add(successor);

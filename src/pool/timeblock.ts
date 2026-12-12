@@ -9,8 +9,16 @@ export function parkedUntil(it: Item): number | undefined {
 	return until;
 }
 
-/** Queue age starts at arrival, not at the post or ticket creation that preceded the block. */
-export const queueAt = (it: Item) => parkedUntil(it) ?? it.source?.created ?? it.posted.at;
+/** Capture the entry under the record lock at claim, before a holder can change the waits,
+ * or on an explicit lift. Repeating a clear leaves the saved clock alone. */
+export function queueStamp(it: Item, now: number) {
+	const until = parkedUntil(it);
+	return until === undefined ? {} : { queueSince: Math.min(until, now) };
+}
+
+/** A new park supersedes the saved entry. A ttt-only edit (clear, unshelve or reopen) may
+ * leave neither fact; in that case only ticket creation or posting is known. */
+export const queueAt = (it: Item) => parkedUntil(it) ?? it.queueSince ?? it.source?.created ?? it.posted.at;
 
 /** All eligibility checks use the caller's clock. At the deadline the block is already over. */
 export const timeBlocked = (until: number | undefined, now: number): boolean => until !== undefined && until > now;

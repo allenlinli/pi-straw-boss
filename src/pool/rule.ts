@@ -44,6 +44,7 @@ export interface Item extends ItemWaits {
 	/** Local proofs from the poster's ledger or turn, never from a task. The original UID can differ from the claim's. */
 	movedUid?: string; priorityProof?: "ledger" | "boss-turn" | "ticket";
 	posted: { by: string; name?: string; at: number };
+	/** Queue entry retained across a claim or an explicit lift, never an offer exemption. */ queueSince?: number;
 	for?: { session: string; until: number };
 	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;
 	runs: number; last?: { at: number; outcome: "done" | "returned" | "dropped"; by?: string; sha?: string };
@@ -190,11 +191,11 @@ export function leaseVerdict(h: HolderFacts, now: number): LeaseVerdict {
 	}
 }
 
-const ago = (at: number, now: number) => `${Math.max(0, Math.floor((now - at) / MIN))} min ago`;
+const ago = (it: Item, now: number, at = queueAt(it)) => `${at === it.posted.at ? "" : ", queued"} ${Math.max(0, Math.floor((now - at) / MIN))} min ago`;
 const pts = (it: Item) => `${it.task.points ?? 1} pt${(it.task.points ?? 1) === 1 ? "" : "s"}`;
 /** The offer to one idle main (§4, "The offer"): once per round; a decline moves the item on. */
 export const offerText = (it: Item, project: string, now: number) =>
-	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}»${parkedUntil(it) === undefined ? "" : ", queued"} ${ago(queueAt(it), now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}; import manually only if asked. Not yours: pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}.`;
+	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}»${ago(it, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}; import manually only if asked. Not yours: pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}.`;
 const waitsWords: Record<WaitsWhy, (it: Item, now: number) => string> = {
 	untargeted: () => "has no target (no metadata.cwd or anchor path), so sb offers it to no main",
 	unclaimed: (it) => ((d) => `was offered to the mains whose topic covers it and none took it${d?.why ? ` (last decline: ${d.why})` : ""}`)((it.declines ?? []).filter((x) => x.round === offerRound(it)).at(-1)),

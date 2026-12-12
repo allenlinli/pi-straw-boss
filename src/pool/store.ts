@@ -7,7 +7,7 @@ import { receivedRefusal, type ReceivedCheck, refuseClaim } from "./target.ts";
 import { itemOf, keepSide, readSide, type Side, sideLock, splitItem, writeSide } from "./side.ts";
 import { type Dispatched, dispatchModel, isDispatched, withGiveBack, withOpened, withRelease } from "./dispatch.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
-import { timeBlocked } from "./timeblock.ts";
+import { queueStamp, timeBlocked } from "./timeblock.ts";
 import { boundRefusal } from "./bound.ts";
 import { backTask, claimMetadata, itemWaits, returnedCopy, taskWaits, waitFields } from './waits.ts';
 export { backTask } from './waits.ts';
@@ -222,7 +222,7 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 		file = claimFile(stateDir, key, id, n);
 		put(file, { kind: "todo/move-v1", moveId: randomUUID(), from: `pool:${key}`, to: o.by, tasks: [{ ...it.task, uid, id: 1, status: "pending", metadata: { ...claimMetadata(it), pool: { key, item: id, claim: n } } }] });
 		const claim: Claim = { n, by: o.by, at: o.now, uid, inherited: itemWaits(it), ...(o.pid !== undefined ? { pid: o.pid } : {}), ...(o.lease !== undefined ? { lease: o.lease } : {}), ...(o.opening !== undefined ? { opening: o.opening } : {}) };
-		return { ...(o.opening !== undefined && isDispatched(it) ? withOpened(it, o.by, o.now, o.model) : it), state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
+		return { ...(o.opening !== undefined && isDispatched(it) ? withOpened(it, o.by, o.now, o.model) : it), ...queueStamp(it, o.now), state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
 	});
 	return next?.state === "claimed" && file ? { item: next, file, n } : { refusal };
 }

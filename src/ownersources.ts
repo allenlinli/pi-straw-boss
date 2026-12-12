@@ -31,8 +31,7 @@ export interface OwnerDeps {
 	includePool?(project: string): Promise<boolean>;
 	/** The deadline's wait (a test's clock); default a real timer. */
 	sleep?(ms: number): Promise<void>;
-	/** Replaces a source (tests). */
-	sources?: Partial<Record<Source, (key: string) => Promise<Hit[]>>>;
+	sources?: Partial<Record<Source, (key: string) => Promise<Hit[]>>>; // Test overrides.
 }
 const json = async (file: string): Promise<Record<string, unknown> | undefined> => { try { const v = JSON.parse(await readFile(file, "utf8")) as unknown; return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined; } catch { return undefined; } };
 const list = async (dir: string, keep: (name: string) => boolean = (n) => n.endsWith(".json")) => { try { return (await readdir(dir)).filter(keep).sort(); } catch { return []; } };

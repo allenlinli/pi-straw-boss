@@ -316,12 +316,14 @@ body:has(#remind[data-state="blocked"]) .prefs-btn { color: var(--err-soft); } /
 body:not([data-route="map"]) :is(#link-home, #link-wait), [data-view="zen"] #link-wait, #link-wait:empty { display: none; }
 #link-home:not(:empty) { margin-top: 14px; }
 .link-summary { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 8px 20px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 8%, var(--panel)), var(--panel)); font-size: 15px; overflow-wrap: anywhere; }
-.link-summary > b { display: inline-flex; align-items: center; gap: 12px; font-size: 18px; }
-.link-summary > b::before, .zen-teams > b::before { content: ""; flex: none; width: 21px; height: 21px; background: var(--accent); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19'/%3E%3C/svg%3E") center / contain no-repeat; }
+.link-summary > b, .link-title > b { display: inline-flex; align-items: center; gap: 12px; font-size: 18px; }
+.link-summary > b::before, .link-title > b::before, .zen-teams > b::before { content: ""; flex: none; width: 21px; height: 21px; background: var(--accent); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19'/%3E%3C/svg%3E") center / contain no-repeat; }
 .link-summary .link-usage { padding: 5px 12px; border-radius: 16px; background: color-mix(in srgb, currentColor 10%, transparent); }
 .link-activity { line-height: 1.5; font-variant-numeric: tabular-nums; }
 .link-entry { display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-height: 44px; padding-inline: 22px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 10px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); font-weight: 700; text-decoration: none; }
 .link-entry:hover { text-decoration: underline; }
+@media (min-width: 741px) { .link-entry .link-compact { display: none; } }
+@media (max-width: 740px) { .link-entry .link-wide { display: none; } }
 .link-entry:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 @media (forced-colors: active) { .link-entry:focus-visible { outline-color: Highlight; } }
 @media (max-width: 740px) {
@@ -1179,7 +1181,16 @@ html.paused *, html.paused *::before, html.paused *::after { animation-play-stat
 .teams-tile :is(input, select, button, textarea) { min-width: 0; max-width: 100%; }
 .teams-tile :is(button, select, summary):focus-visible, .link-alert :is(button, a):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 @media (forced-colors: active) { .teams-tile :is(button, select, summary):focus-visible, .link-pop .link-alert :focus-visible { outline-color: Highlight; } }
-.link-head { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.link-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.link-head > * { grid-column: 1; }
+.link-head > .link-shortcuts { grid-column: 2; grid-row: 1 / 3; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.link-shortcuts button { min-height: 44px; }
+.link-shortcuts button:first-child { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); }
+@container (max-width: 660px) {
+	.link-head { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+	.link-head > .link-shortcuts { grid-column: 1; grid-row: auto; margin-top: 12px; }
+	.link-shortcuts button { flex: 1; white-space: normal; }
+}
 .link-head p { margin: 0; } .link-head .go { margin-top: 10px; }
 .link-title { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 8px; font-size: 16px; }
 .link-usage { font-size: 13px; color: var(--amber); }

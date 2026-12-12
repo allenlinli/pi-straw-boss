@@ -30,7 +30,8 @@ function activity(net: Net) {
 /** One region, even while the connection guard makes the shell inert. Only a new snapshot can freshen it, never a ping or a theme repaint. */
 export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement, openTeams: () => void) {
 	const badge = h("strong", { class: "link-usage", role: "status" }), detail = h("span", { class: "link-activity" });
-	const entry = h("a", { class: "link-entry", href: "settings/teams", "data-route": "settings/teams" }, m.link_tile_title(), h("span", { "aria-hidden": "true" }, " ›"));
+	const entry = h("a", { class: "link-entry", href: "settings/teams", "data-route": "settings/teams" },
+		h("span", { class: "link-wide" }, m.link_open_teams()), h("span", { class: "link-compact" }, m.link_tile_title()), h("span", { "aria-hidden": "true" }, " ›"));
 	const region = h("section", { class: "link-summary", "aria-label": m.link_name() }, h("b", null, m.link_name()), badge, detail, entry);
 	let target: HTMLElement | undefined, connection = CONNECTING, state: GuiLinkStatus | undefined;
 	let line = "", at: number | undefined, stale = false;

@@ -36,7 +36,19 @@ function mount(local: boolean) {
 		const invites = editable ? teamInvites(actions.act, status) : undefined;
 		const roster = teamRoster(invites && { act: actions.act, invite: invites.invite });
 		const forms = editable ? teamForms(actions.act, status) : undefined;
-		if (invites && forms) root.append(invites.shown, invites.list, forms.createBox, forms.joinBox);
+		const shortcuts = h("div", { class: "link-shortcuts" });
+		if (invites && forms) {
+			for (const box of [forms.createBox, forms.joinBox]) {
+				const summary = box.querySelector("summary")!;
+				shortcuts.append(button(summary.textContent, () => {
+					box.open = true;
+					summary.focus();
+					box.scrollIntoView({ block: "start" });
+				}));
+			}
+			head.append(shortcuts);
+			root.append(invites.shown, invites.list, forms.createBox, forms.joinBox);
+		}
 		const paint = (v: LinkView, reading?: GuiLinkStatus) => {
 			const { redraw, prefill } = read(v);
 			invites?.update(v.invites, redraw);
@@ -50,7 +62,7 @@ function mount(local: boolean) {
 			requests.replaceChildren(...v.joinRequests.map(roster.requestCard));
 			teams.replaceChildren(...(cards.length ? cards : [h("p", { class: "chat-empty" }, editable ? m.link_no_teams() : m.link_no_teams_readonly())]));
 		};
-		return { editable, paint, close() { invites?.close(); forms?.close(); } };
+		return { editable, paint, close() { shortcuts.remove(); invites?.close(); forms?.close(); } };
 	}
 	let active: ReturnType<typeof panel> | undefined;
 	function reset() {

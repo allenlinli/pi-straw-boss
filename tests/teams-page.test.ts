@@ -274,6 +274,21 @@ test("Teams polls once per two seconds until detached; a same-minute poll keeps 
 	assert.equal(calls.length, 7, "detaching stopped the poll, even if the old tree is attached again");
 });
 
+test("local Teams header opens the existing Create and Join drafts by keyboard without an action or picker reload", async (t) => {
+	const { root, calls, tick } = await open(t, snapshot());
+	const header = root.querySelector(".link-head")!, forms = root.querySelectorAll(".link-form");
+	const before = calls.length;
+	for (const form of forms) {
+		const summary = form.querySelector("summary")!;
+		button(header, summary.textContent).click();
+		assert.equal((form as El & { open: boolean }).open, true);
+		assert.equal(page.activeElement, summary);
+	}
+	assert.equal(calls.length, before);
+	await tick();
+	assert.equal(page.activeElement, forms[1]!.querySelector("summary"));
+});
+
 test("Teams presents invitations only to an attended member of that team", async (t) => {
 	const view = snapshot();
 	view.teams[0]!.self = { role: "member", attended: false };

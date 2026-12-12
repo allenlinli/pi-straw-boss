@@ -7,9 +7,10 @@ import { lineageOf } from '../pool/lineage.ts';
 import type { Item } from '../pool/rule.ts';
 import { idOfFile } from '../stragglerscan.ts';
 import type { CarFile } from '../train/cars.ts';
+import { checkoutProject } from '../train/appsconfig.ts';
 import type { poolSent } from './poolsent.ts';
 import { ticketProgress } from './waitresolve.ts';
-import { resolveWaiters } from './waiters.ts';
+import { resolveWaiters, type Waiter } from './waiters.ts';
 
 export interface WaitDelivery {
 	live: ReadonlySet<string>;
@@ -22,7 +23,22 @@ export interface WaitDeps {
 }
 const WEEK = 7 * 24 * 3_600_000;
 const taskKey = (w: { id: number; uid?: string }) => w.uid ?? `#${w.id}`;
+/** Claim files deliberately carry satisfied prerequisites. They are not new wakes for the holder or its tower. */
+function beforeClaim(w: Waiter, link: string) {
+	const item = w.item ?? w.held;
+	if (!item?.claim) return false;
+	if (link.startsWith('time:')) return w.until !== undefined && w.until <= item.claim.at;
+	const proof = item.reached?.[link];
+	return proof?.state === 'landed' && proof.at !== undefined && Date.parse(proof.at) <= item.claim.at;
+}
+function ticketStart(w: Waiter, link: string) {
+	const item = w.item ?? w.held;
+	if (w.ticketSince?.[link] !== undefined) return w.ticketSince[link];
+	if (!item) return w.indexedAt ?? 0;
+	return item.claim?.at ?? item.history.findLast(h => h.what === 'ticket wait' && h.why?.split(' ').includes(link))?.at ?? item.posted.at;
+}
 export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) {
+	const projects = new Map<string, string | undefined>();
 	let caps: readonly MainCap[] = [], items: readonly Item[] = [], again = false, minute = false, running: Promise<void> | undefined;
 	const look = async () => {
 		const snapshot = caps, pool = items, periodic = minute;
@@ -33,6 +49,14 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		const cars = snapshot.some(c => c.waits?.length) || pool.some(i => i.waitsOn?.length || i.after?.length) ? d.waitCars?.() ?? [] : [];
 		const waiters = await resolveWaiters(d.stateDir, snapshot, pool, cars, now);
 		const progress = ticketProgress(cars);
+		// Train books use the checkout's configured project name, not its path. Never read apps.json on a car kick.
+		if (periodic) {
+			projects.clear();
+			for (const w of waiters) if (w.item && !projects.has(w.item.project) && w.links.some(l => l.startsWith('ticket:'))) {
+				const name = checkoutProject(w.item.project);
+				projects.set(w.item.project, name.ok ? name.project : undefined);
+			}
+		}
 		const due = waiters.some(w => w.links.some(l => w.facts.get(l)?.state !== 'open' || progress.has(l)));
 		if (!expired.length && (!due || !d.waitDelivery)) return;
 		const routing = await lineageFiles(d.stateDir), chains = new Map<string, string[]>();
@@ -64,9 +88,12 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			for (const l of w.links) {
 				const f = w.facts.get(l)!;
 				if (f.state === 'open') {
-					for (const [car, detail] of progress.get(l) ?? []) {
+					for (const [car, event] of progress.get(l) ?? []) {
+						const item = w.item ?? w.held;
+						if (item && event.project !== projects.get(item.project)) continue;
+						if (!(event.at >= ticketStart(w, l))) continue;
 						const part = `progress:${l}:${car}`;
-						if (last(part, 'landed') === -Infinity && !(await send(key(target, part, 'landed'), `sb: ${label} waits on ${l}: progress: ${detail}`))) return;
+						if (last(part, 'landed') === -Infinity && !(await send(key(target, part, 'landed'), `sb: ${label} waits on ${l}: progress: ${event.detail}`, w.item?.state === 'open'))) return;
 					}
 					continue;
 				}
@@ -77,16 +104,21 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					if (contrary >= previous && now > previous) { sent.marks[k] = now; await sent.save(); }
 					continue;
 				}
+				if (f.state === 'landed' && beforeClaim(w, l)) {
+					sent.marks[k] = now; await sent.save(); continue;
+				}
 				const text = l.startsWith('time:')
 					? `sb: ${label}: time reached (${new Date(w.until!).toISOString()}).${!w.item && w.links.length > 1 && all ? ` All links reached; clear the wait on #${w.id}.` : ''}`
 					: `sb: ${label} waits on ${l}${f.detail ?? `: ${f.state}`} (${reached} of ${w.links.length} links reached)${!w.item && all ? `: clear waitsOn and take #${w.id}.` : '.'}`;
-				if (!(await send(k, text))) return;
+				const posterOnly = w.item?.state === 'open' && f.state === 'landed' && !l.startsWith('time:');
+				if (!(await send(k, text, posterOnly))) return;
 			}
-			async function send(k: string, text: string) {
+			async function send(k: string, text: string, posterOnly: boolean) {
 				delivery ??= await d.waitDelivery?.(); if (!delivery) return false;
 				const msg = `wait-${createHash('sha256').update(k).digest('hex').slice(0, 32)}`;
 				let ok: boolean;
 				if (delivery.live.has(target)) ok = await delivery.tell(target, text, msg);
+				else if (posterOnly) return true;
 				else {
 					const ws = [...chain].reverse().map(id => routing.records.find(r => idOfFile(r.record.file) === id)?.record.workspace ?? routing.closeouts.find(r => r.record.main.session === id)?.record.main.workspace).find(Boolean);
 					ok = await delivery.tower(ws, `Waiter ${target} is not live. ${text}`, msg + '-tower');

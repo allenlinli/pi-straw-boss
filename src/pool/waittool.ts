@@ -4,7 +4,9 @@ import { ledgerList } from '../forkimport.ts';
 import { parseLinks } from './links.ts';
 import { postTask } from './post.ts';
 import { holdsFor } from './lineage.ts';
-import { isItemId, poolEnabled, poolKey, poolLinks, readItem, readItems, updateItem } from './store.ts';
+import { isItemId, poolEnabled, poolKey, poolLinks, readItem, updateItem } from './store.ts';
+import { edgeRefusal } from './waitguard.ts';
+import { withHistory } from './rule.ts';
 import { untilInput, timeBlocked } from './timeblock.ts';
 import { itemWaits, waitFields, waitStates } from './waits.ts';
 
@@ -33,24 +35,8 @@ function linkInput(p: Params): string[] | undefined {
 }
 
 function checkEdges(dir: string, key: string, links: string[], item?: string) {
-	const targets = links.filter(l => l.startsWith('item:'));
-	if (!targets.length) return;
-	const items = new Map(readItems(dir, key).map(it => [`item:${it.id}`, it]));
-	const unknown = targets.filter(t => !items.has(t));
-	if (unknown.length) {
-		const resolve = poolLinks(dir, key);
-		if (unknown.some(t => !resolve(t))) throw new Error('after or item: link names no item of this project');
-	}
-	if (!item) return;
-	const seen = new Set<string>();
-	while (targets.length) {
-		const link = targets.pop()!;
-		if (link === `item:${item}`) throw new Error('a pool item cannot wait on itself, even through other items');
-		if (seen.has(link)) continue;
-		seen.add(link);
-		const dep = items.get(link);
-		if (dep) for (const edge of itemWaits(dep)) if (edge.startsWith('item:')) targets.push(edge);
-	}
+	const no = edgeRefusal(dir, key, links, item);
+	if (no) throw new Error(no);
 }
 
 export function postWaits(dir: string, key: string, p: Params, now: number) {
@@ -92,7 +78,9 @@ export function poolWait(dir: string, key: string, session: string, tasks: reado
 	const saved = updateItem(dir, key, item, undefined, it => {
 		if (it.posted.by !== `session:${session}` && !(it.claim && holdsFor(dir, it.claim.by, session))) throw new Error('only the poster or holder sets a wait');
 		if (it.state !== 'open') throw new Error(`item is ${it.state}`);
-		return { ...it, ...(links && waitFields(links, it.reached)), ...(until !== undefined && { until: timeBlocked(until, now) ? until : undefined }) };
+		const added = links?.filter(l => l.startsWith('ticket:') && !itemWaits(it).includes(l));
+		const history = added?.length ? withHistory(it, { at: now, what: 'ticket wait', by: session, why: added.join(' ') }) : it.history;
+		return { ...it, history, ...(links && waitFields(links, it.reached)), ...(until !== undefined && { until: timeBlocked(until, now) ? until : undefined }) };
 	});
 	if (!saved) throw new Error('no such pool item');
 	return { text: `Set the wait on ${item}.`, details: { item, links: waitStates(saved, poolLinks(dir, key)) } };

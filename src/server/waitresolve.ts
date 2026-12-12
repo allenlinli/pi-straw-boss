@@ -30,14 +30,17 @@ const ambiguous = (fix: string): Fact => ({ state: 'ambiguous', detail: `: ambig
 const clean = (v: unknown) => String(v ?? '').replace(/[\p{C}\p{Z}]+/gu, ' ').trim().slice(0, 120);
 /** Car progress is deliberately separate from ticket resolution. Only the store can close a ticket. */
 export function ticketProgress(cars: readonly CarFile[]) {
-	const byTicket = new Map<string, Map<string, string>>();
+	const byTicket = new Map<string, Map<string, { at: number; project: string; detail: string }>>();
 	for (const c of cars) {
 		const end = endOf(c);
 		if (end?.state !== 'landed') continue;
 		for (const ticket of c.car.tickets) {
 			const link = `ticket:${ticket}`;
 			if (!byTicket.has(link)) byTicket.set(link, new Map());
-			byTicket.get(link)!.set(`${c.project}/${c.app}/${c.car.head}`, `car:${c.car.head.slice(0, 12)} (${clean(c.app)}) landed in ${clean(end.version)}; the ticket is still open.`);
+			byTicket.get(link)!.set(`${c.project}/${c.app}/${c.car.head}`, {
+				project: c.project, at: Date.parse(end.at),
+				detail: `car:${c.car.head.slice(0, 12)} (${clean(c.app)}) landed in ${clean(end.version)}; the ticket is still open.`,
+			});
 		}
 	}
 	return byTicket;

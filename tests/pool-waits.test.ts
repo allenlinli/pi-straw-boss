@@ -206,7 +206,7 @@ test('R-F005: a todo remembers when it started waiting for a ticket across index
 	const refresh = waitIndexer([], index.waits);
 	const cap = () => ({ ...w.cap, updated: start + 2000, ...refresh({ tasks }, start + 2000) });
 	await w.tick([cap()]); assert.equal(w.told.length, 0);
-	const old = w.cars[0]!;
+	w.advance(1000); const old = w.cars[0]!;
 	w.cars.push({ ...old, car: { ...old.car, head: 'c'.repeat(40) }, states: [{ ...old.states[0]!, at: new Date(start + 1500).toISOString() }] });
 	await w.tick([cap()]); assert.equal(w.told.length, 1); assert.match(w.told[0]!.text, /progress: car:cccccccccccc/);
 });

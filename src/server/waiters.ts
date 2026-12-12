@@ -10,6 +10,8 @@ import { waitResolver, type Fact } from './waitresolve.ts';
 export interface Waiter {
 	session: string; id: number; uid?: string; item?: Item; until?: number; inferred?: true;
 	links: string[]; facts: Map<string, Fact>;
+	/** The same claim can show up as an item, an imported todo or both during one look. */
+	held?: Item; ticketSince?: Record<string, number>; indexedAt?: number;
 }
 
 /** A missing book entry or a closure aged out of the 64 most recent is no contrary evidence. A collision is. */
@@ -22,7 +24,8 @@ function observation(link: string, fact: Fact): LinkState | undefined {
 /** Resolve once per source and token. An item uses its own store's ticket binding and its own last observations. */
 export async function resolveWaiters(dir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], now: number) {
 	const resolve = waitResolver(dir, caps, items, cars), lookups = new Map<string, Promise<Fact>>();
-	const waiters: Waiter[] = caps.flatMap(c => (c.waits ?? []).map(w => ({ ...w, session: c.session, facts: new Map() })));
+	const waiters: Waiter[] = caps.flatMap(c => (c.waits ?? []).map(w => ({ ...w, session: c.session, indexedAt: c.updated, facts: new Map() })));
+	const copies = new Map(waiters.filter(w => w.uid).map(w => [`${w.session}\0${w.uid}`, w]));
 	for (const item of items) {
 		if (item.state !== 'open' && !(item.state === 'claimed' && item.claim)) continue;
 		const links = itemWaits(item);
@@ -30,11 +33,13 @@ export async function resolveWaiters(dir: string, caps: readonly MainCap[], item
 		const session = item.claim?.by ?? (item.posted.by.startsWith('session:') ? item.posted.by.slice(8) : '');
 		// The holder's mirrored item and its imported todo are one waiter, even if the cap arrives a look later.
 		const uid = item.claim?.uid ?? item.id;
-		waiters.push({ session, uid, item, id: 0, links, until: item.until, facts: new Map() });
+		const copy = item.claim?.uid ? copies.get(`${session}\0${uid}`) : undefined;
+		if (copy) copy.held = item;
+		waiters.push({ session, uid, item, id: 0, links, until: item.until, ticketSince: copy?.ticketSince, facts: new Map() });
 	}
 	await Promise.all(waiters.map(async w => {
 		const entries = await Promise.all(w.links.map(async link => {
-			const scope = /^(item|ticket):/.test(link) ? w.item?.project : undefined;
+			const scope = /^(item|ticket):/.test(link) ? (w.item ?? w.held)?.project : undefined;
 			const key = `${scope ?? ''}\0${link}`;
 			if (!lookups.has(key)) lookups.set(key, resolve(link, scope));
 			return [link, await lookups.get(key)!] as const;

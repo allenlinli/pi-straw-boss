@@ -863,10 +863,11 @@ A main on an attended device can hold a teammate's unattended box: while the hol
 
 Set a todo's `waitsOn` to space-separated links, for example `car:817d7ebf1 car:a2e6a6c1e`. The sb server tells the waiter when either car lands, even if someone else sent the slip. The first notice says `1 of 2`; only `2 of 2` asks the waiter to clear `waitsOn`. A dropped or returned car gets a notice but does not count as landed.
 
-If the first word of `waitsOn` starts with `car:`, `train:`, `item:`, `todo:`, `ticket:` or `release:`, sb checks every link before pi-todo-ledger saves the change.
-The ledger rejects the whole change and lists the accepted formats if any link is malformed (`car:zz`) or mixed with prose (`car:817d7ebf1 later`).
-If the first word has none of those prefixes, `waitsOn` is free text, such as `Wei Hung` or `CI`.
-An old todo with a malformed list stays readable, but to update it, correct or clear `waitsOn` in the same call.
+sb checks `waitsOn` only when a `todo create` (including a batch) or `todo update` sets it, either directly or through `metadata.waitsOn`.
+If the first word starts with `car:`, `train:`, `item:`, `todo:`, `ticket:` or `release:`, every word must be a link.
+For `car:817d7ebf1 later`, pi-todo-ledger rejects the whole change, identifies `later` as the first bad link and lists the accepted formats.
+Without one of those prefixes on the first word, `waitsOn` is free text, such as `Wei Hung` or `CI`.
+A malformed list on an old todo does not prevent imports, moves, edits to other fields, or completion.
 
 A `car:` link takes 7–40 hex digits. A `train:` link is reached at its first landing or its recorded end (including `none`); `item:` when the pool item is done; `todo:<session8>#<id>` or `todo:<uid>` when the capacity file records completion or deletion. Dropping an item does not satisfy its link. `ticket:` stays open. A main records `release:<app>/<env>@<version>` with `pool done`; the tower logbook names the reporter, and the release reaches waits on that version or earlier ones in that environment. In prose, a whole token counts only if it matches a known car head (at least seven hex digits) or a known train code. A ticket number alone does not count.
 

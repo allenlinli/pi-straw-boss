@@ -226,9 +226,18 @@ A moved `only` value answers for one release with a line that names the new plac
 
 ## 4. The ledger contract (pi-todo-ledger, owned by the anchorloop main 01a25f44)
 
-The ledger stays the only writer of todos. sb reads snapshots (as capfill does), registers namespace validators, and asks through reply slots; it never writes a `todo/v1` entry.
+The ledger stays the only writer of todos. sb reads snapshots (as capfill does), registers namespace validators and change guards, and asks through reply slots; it never writes a `todo/v1` entry.
 
-**Structured `waitsOn`, with no shape change.** `metadata.waitsOn` stays a non-empty string (CONTRACT §3, Wait marks), so every reader and every ledger version keeps working. A string whose first token is `kind:` with a known kind is a **link list**: whitespace-separated link tokens, satisfied when all are reached. Any other string is free text, as today (a person's name, "CI"). sb validates the link form itself by registering a `todo:namespace` validator for `waitsOn` (allowed today: "A validator for a wait key follows the general rule"): a string that starts as a link list and has a token that is not a link is refused with the grammar. A free-text string passes.
+**Structured `waitsOn`, with no shape change.** `metadata.waitsOn` stays a non-empty string (CONTRACT §3, Wait marks), so every reader and every ledger version keeps working.
+A string whose first token starts with a known `kind:` is a **link list**: whitespace-separated link tokens, satisfied when all are reached.
+Any other string is free text, as today (a person's name, "CI").
+
+**Check only newly written waits (boss, 2026-12-13: 「只檢查新寫入的等待條件」).** A `todo:namespace` validator sees imports as creates and checks the old wait even when only the task's status changes (CONTRACT §3).
+One old wait such as `train:2026-12-11-b ready` could therefore prevent a successor from importing the entire list.
+The `sb-wait-links` change guard (`todo:guard`, CONTRACT §4) checks `waitsOn` or `metadata.waitsOn` only when a direct create, a member of a create batch, or an update supplies it.
+The top-level field takes precedence; clearing a wait, completing or deleting a task, and editing unrelated fields leave old waits unchecked.
+The guard opts into imports and moves and lets both pass, including snapshot and append imports.
+For a malformed link list it refuses the call, names the first bad token and shows the grammar; free text passes.
 
 **How a todo links to a pool item.** Unchanged: a claimed task carries `metadata.pool {key, item, claim}`, sb's namespace guarded by `sb-pool`. A todo that waits on an item says `waitsOn: "item:p_…"`. A todo bound to a ticket keeps `metadata.ticket`, optional as now.
 
@@ -360,7 +369,7 @@ Each slice is red-test-first, ships its docs (`docs/how-it-works.md` and its zh-
 |---|---|---|---|---|
 | S1 | **Waits on board things wake their waiters.** Link grammar (pure); capfill writes a `waits` index (open todos whose `waitsOn` is a link list) and a `closed` index (the 64 newest completed or deleted todo ids and uids) into the capacity file, local only; `server/waitwatch.ts` resolves `car:` (book), `train:` (trainboard), `item:` (pool store), `todo:` (capacity files) once a minute and on a car book kick, and sends wake notices with the carnotices fallback; `main.md` gets the link-wait clause. | none | `src/pool/links.ts`, `src/capfill.ts`, `src/capacity.ts`, `src/server/waitwatch.ts`, `src/server/capwatch.ts`, `src/server/carbook.ts` (kick), `prompts/main.md` | `npm run test:one -- tests/links.test.ts tests/waitwatch.test.ts && npm run check:fast`: the 12/10 case (two cars, one notice each to the waiter, not only the coordinator; the second says 2 of 2); `returned` tells and does not satisfy; a restart resends nothing; a waiter that rotated gets it at its successor; never on the Straw Link wire (`tests/ally-egress.test.ts` extended). |
 | S1b | Free-text car heads and train codes count as links. | D5 | `src/pool/links.ts` | `tests/links.test.ts`: `817d7ebf1` in prose matches a known car; `MP-1` in prose does not. |
-| S2 | sb validates the link form through a `waitsOn` namespace validator. | L1, L2 docs only | `src/pool/linkguard.ts`, `src/index.ts` | `tests/link-guard.test.ts`: `car:zz` refused with the grammar; "Wei Hung" passes. |
+| S2 | Check only newly written `waitsOn` values with `todo:guard` (§4, 2026-12-13): a namespace validator would block imports of old waits. | L1, L2 docs only | `src/pool/linkguard.ts`, `src/index.ts` | `tests/link-guard.test.ts`: name the first bad token and give the grammar; accept "Wei Hung", imports, moves and unrelated edits. |
 | S3 | **Pool items wait.** `pool post {waitsOn}`, `pool wait`, `after` read as `item:` links, items with open waits neither claimable nor offered nor pushed; blockers' owners nudged. | D4, L4 | `src/pool/tool.ts`, `rule.ts`, `store.ts`, `post.ts`, `src/server/poolwatch.ts`, `waitwatch.ts` | `tests/pool-waits.test.ts`: an item waiting on a car is offered only after it lands; the car's coordinator is nudged at 15 min, then daily, three times. |
 | S4 | `pool done` for items without a todo and for `release:` links, with version order; the logbook records it. | none | `src/pool/tool.ts`, `src/pool/links.ts`, `src/server/waitwatch.ts` | `tests/pool-done.test.ts`: `release:v3/yuchiun-prod@1.66` reaches a wait on `@1.65`, not one on `@1.70`. |
 | S5 | **Lean tools.** The new `pool` schema and description, `return` as decline, `board_read`'s default view with pool and waits, moved `only` values answering where they went, prompts updated, budget cap lowered. | D3 | `src/pool/tool.ts`, `src/tools.ts`, `src/boardread.ts`, `src/boardlevels.ts`, `prompts/*.md`, `tests/tools-budget.test.ts` | `tests/tools-budget.test.ts` at the measured cap; `tests/boardread-pool.test.ts`: claimed items hidden unless `all`. |

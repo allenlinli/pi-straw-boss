@@ -863,10 +863,11 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 把連結用空格隔開，填進 todo 的 `waitsOn`，例如 `car:817d7ebf1 car:a2e6a6c1e`。即使是別人送的車單，每台車落地時，sb server 都會通知等待的主智慧體。第一則通知寫 `1 of 2`；直到 `2 of 2`，才會提醒它清除 `waitsOn`。車被撤下或退回也會通知，但不算落地。
 
-如果 `waitsOn` 的第一個詞以 `car:`、`train:`、`item:`、`todo:`、`ticket:` 或 `release:` 開頭，sb 會在 pi-todo-ledger 儲存變更前逐一檢查連結。
-只要有一個連結格式錯誤（`car:zz`），或是清單裡夾了說明文字（`car:817d7ebf1 later`），pi-todo-ledger 就會拒絕整次變更，並列出可用的格式。
+只有用 `todo create`（含批次建立）或 `todo update` 設定 `waitsOn` 時，sb 才會檢查新填的值，直接填寫或透過 `metadata.waitsOn` 設定都一樣。
+如果第一個詞以 `car:`、`train:`、`item:`、`todo:`、`ticket:` 或 `release:` 開頭，每個詞都必須是連結。
+例如填入 `car:817d7ebf1 later`，pi-todo-ledger 會拒絕整次變更，指出第一個不合格式的詞是 `later`，並列出可用的格式。
 第一個詞沒有上述前綴時，`waitsOn` 就算一般文字，例如 `Wei Hung` 或 `CI`。
-舊 todo 的清單格式有誤，仍然能讀取，但更新時要一併修正或清除 `waitsOn`。
+即使舊 todo 的連結清單格式有誤，仍可匯入、移動、修改別的欄位或標成完成。
 
 `car:` 後接 7 到 40 個十六進位數字。`train:` 等到第一台車落地，或等到列車留下結束紀錄（包括 `none`）；`item:` 等到工作池項目完成；`todo:<session8>#<id>` 或 `todo:<uid>` 等到容量檔記下該 todo 已完成或刪除。工作池項目被撤下不算完成。`ticket:` 會維持等待。主智慧體用 `pool done` 回報 `release:<app>/<env>@<version>`；塔台日誌會記下回報者，同一環境等待該版本或更早版本的工作就會收到通知。一般文字裡，只有用空白隔開的已知車頭 SHA 前綴（至少七碼）或已知列車代碼算連結；光寫票號不算。
 

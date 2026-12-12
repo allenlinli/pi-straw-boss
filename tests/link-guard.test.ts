@@ -66,6 +66,8 @@ test('F001: validate only the wait written, including batch members and metadata
 		assert.ok(check(change('create', { tasks: [{ subject: 'build' }, spec] }, [task(1), task(2, 'car:zz')])));
 		assert.ok(check(change('update', { id: 2, ...fields }, [task(2, 'car:zz')], [old])));
 	}
+	assert.equal(check(change('create', { subject: 'build' }, [old, task(3)], [old])), undefined);
+	assert.equal(check(change('update', { id: 3, waitsOn: 'CI' }, [old, task(3, 'CI')], [old, task(3)])), undefined);
 	const override = { waitsOn: 'CI', metadata: { waitsOn: 'car:zz' } };
 	assert.equal(check(change('create', { subject: 'ship', ...override }, [task(1, 'CI')])), undefined);
 	assert.equal(check(change('update', { id: 2, ...override }, [task(2, 'CI')], [old])), undefined);
@@ -81,13 +83,8 @@ test('F001: validate only the wait written, including batch members and metadata
 
 test('F002: name only the first bad token and keep the diagnostic on one line', () => {
 	const a = new World().agent({ id: 'main', pane: 'p1' });
-	const value = 'car:817d7ebf1\nlater train:oops';
-	for (const [event, data] of a.emitted) {
-		const ns = data as Namespace;
-		if (event === 'todo:namespace' && ns.ns === 'waitsOn') assert.match(ns.validate(value, task(1, value), 'create') ?? '', /later/);
-	}
 	const { check } = registrations(a)[0]!;
-	const reason = check(create(value))!;
+	const reason = check(create('car:817d7ebf1\nlater train:oops'))!;
 	assert.match(reason, /later/);
 	assert.doesNotMatch(reason, /train:oops|\n/);
 	assert.match(check(create('car:zz'))!, /car:zz/);

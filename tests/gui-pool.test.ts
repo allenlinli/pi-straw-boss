@@ -34,7 +34,11 @@ function board(pool: PoolRow[], start = NOW) {
 		return () => { alarms.delete(fn); };
 	};
 	body.className = "board-rows";
-	box.append(body);
+	box.className = "head-board";
+	box.setAttribute("open", "");
+	const header = new El("summary");
+	header.append(new El("b"), new El("span"));
+	box.append(header, body);
 	page.body.append(box);
 	const draw = (rows: PoolRow[], main = "c") => fillBoard(box as never, { bases: [], board: [{ session: "s", workspace: "a", tab: "b", main, state: "idle", items: [] }], pool: rows });
 	draw(pool);
@@ -126,12 +130,56 @@ test("with no new snapshot, remove each time block in place at its own deadline;
 	assert.doesNotMatch(second!.textContent, /Blocked until/);
 });
 
+test("timestamp focus follows the same kind across updates and goes to a safe target on expiry or removal", () => {
+	const timed: PoolRow = { ...open, kind: "standing", until: END, due: END + 1000 };
+	const other = { ...open, id: "p_yeabcd3z4x" };
+	const { box, rows, draw, clock } = board([timed, other]);
+	const row = rows()[0]!, fold = box.querySelector(".board-pool")!;
+	const times = () => row.querySelectorAll(".board-pool-stamp summary");
+	let drops = 0;
+	io.choose = async () => { drops++; return undefined; };
+	times()[1]!.focus();
+	times()[1]!.closest("details")!.setAttribute("open", "");
+	draw([other, { ...timed, after: 1 }]);
+	assert.ok(page.activeElement === times()[1], "due keeps focus even with a time block before it");
+	assert.ok(times()[1]!.closest("details")!.hasAttribute("open"));
+	times()[0]!.focus();
+	draw([{ ...timed, subject: "Updated" }, other]);
+	assert.ok(page.activeElement === times()[0], "the time limit stays focused");
+	clock.advance(1000);
+	assert.ok(page.activeElement === row && row.getAttribute("tabindex") === "-1", "expiry focuses the row, not Drop or a different timestamp");
+	times()[0]!.focus();
+	draw([{ ...timed, state: "claimed", holder: "owner" }, other]);
+	assert.ok(page.activeElement === times()[0], "a newly claimed standing row keeps due focus");
+	draw([other]);
+	assert.ok(page.activeElement === fold.querySelector("summary"), "the focused row left the list");
+	assert.equal(drops, 0);
+});
+
+test("removing a timestamp on refresh keeps focus in its row, without taking unrelated focus on expiry or update", () => {
+	const timed = { ...open, until: END };
+	const { clock, draw, rows } = board([timed]);
+	const row = rows()[0]!;
+	row.querySelector(".board-pool-stamp summary")!.focus();
+	draw([open]);
+	assert.ok(page.activeElement === row);
+	const outside = page.body.appendChild(new El("button"));
+	outside.focus();
+	draw([timed]);
+	clock.advance(1000);
+	draw([]);
+	assert.ok(page.activeElement === outside);
+});
+
 test("the desktop clock and phone layout distinguish the holder and due time; a short local time expands to its full timestamp", () => {
 	process.env.TZ = "Asia/Taipei";
 	overwriteGetLocale(() => "zh-TW");
 	const { box, rows, clock } = board([{ ...open, kind: "standing", state: "claimed", holder: "01c9a2b3", due: END + 321 }]);
 	const [row] = rows();
-	assert.match(box.querySelector(".board-pool-clock")!.textContent, /這台電腦/);
+	const header = box.firstElementChild!;
+	assert.match(header.querySelector(".board-pool-clock")?.textContent ?? "", /這台電腦/);
+	assert.equal(box.querySelector(".board-pool .board-pool-clock"), null);
+	assert.ok(box.querySelector(".board-pool summary .board-pool-clock-phone"));
 	assert.match(row!.querySelector(".board-pool-claim-phone")?.textContent ?? "", /01c9a2b3 已認領 · 常駐/);
 	const due = row!.querySelector(".board-pool-stamp")!;
 	assert.match(due.querySelector("summary")!.textContent, /2026/);

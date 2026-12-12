@@ -55,10 +55,26 @@ function order(list: HTMLElement, rows: HTMLElement[]) {
 	}
 }
 
+// Limit and due are separate disclosures, even when both times happen to be the same.
+function refreshContent(row: HTMLElement, button: HTMLButtonElement, r: PoolRow, now: number) {
+	const active = document.activeElement;
+	const stamp = active && row.contains(active) ? active.closest<HTMLDetailsElement>(".board-pool-stamp") : null;
+	for (const child of Array.from(row.children)) if (child !== button) child.remove();
+	button.before(...rowContent(r, now));
+	if (stamp && document.activeElement === document.body) {
+		const next = row.querySelector<HTMLDetailsElement>(`[data-stamp="${stamp.dataset.stamp}"]`);
+		if (stamp.hasAttribute("open")) next?.setAttribute("open", "");
+		(next?.querySelector("summary") ?? row).focus();
+	}
+}
+
 function mountPool(body: HTMLElement, io: Io, done: (text: string) => void) {
 	const title = h("b", null), counts = h("span", { class: "board-pool-counts" });
 	const list = h("ul", null), clock = poolClock(list);
-	const fold = h("details", { class: "board-pool" }, h("summary", null, title, counts, clock.desktop, clock.phone), list);
+	const header = body.closest(".head-board")?.querySelector("summary");
+	header?.append(clock.desktop);
+	const summary = h("summary", null, title, counts, clock.phone);
+	const fold = h("details", { class: "board-pool" }, summary, list);
 	const keyed = new Map<string, { row: HTMLElement; button: HTMLButtonElement; signature: string }>();
 	let cancel: void | (() => void);
 	const tick = (now = io.now()) => {
@@ -70,7 +86,10 @@ function mountPool(body: HTMLElement, io: Io, done: (text: string) => void) {
 		for (const limit of list.querySelectorAll<HTMLElement>(".board-pool-limit")) {
 			const until = Number(limit.dataset.until);
 			if (timeBlocked(until, now)) delay = Math.min(delay, until - now);
-			else limit.remove();
+			else {
+				if (limit.contains(document.activeElement)) limit.closest<HTMLElement>(".board-pool-row")?.focus();
+				limit.remove();
+			}
 		}
 		cancel = io.later(() => tick(), delay);
 	};
@@ -81,6 +100,8 @@ function mountPool(body: HTMLElement, io: Io, done: (text: string) => void) {
 			cancel?.();
 			for (const cell of keyed.values()) cell.button.onclick = null;
 			keyed.clear();
+			if (fold.contains(document.activeElement)) header?.focus();
+			clock.desktop.remove();
 			fold.remove();
 		},
 		update(rows: PoolRow[], now: number) {
@@ -90,6 +111,7 @@ function mountPool(body: HTMLElement, io: Io, done: (text: string) => void) {
 			const ids = new Set(rows.map(r => r.id));
 			for (const [id, cell] of keyed) if (!ids.has(id)) {
 				cell.button.onclick = null;
+				if (cell.row.contains(document.activeElement)) summary.focus();
 				cell.row.remove();
 				keyed.delete(id);
 			}
@@ -97,7 +119,7 @@ function mountPool(body: HTMLElement, io: Io, done: (text: string) => void) {
 				let cell = keyed.get(r.id);
 				if (!cell) {
 					const button = h("button", { type: "button", class: "pair-btn board-pool-drop" });
-					cell = { button, row: h("li", { class: "board-pool-row", "data-item": r.id }, button), signature: "" };
+					cell = { button, row: h("li", { class: "board-pool-row", "data-item": r.id, tabindex: "-1" }, button), signature: "" };
 					keyed.set(r.id, cell);
 				}
 				const signature = JSON.stringify([r, m.board_pool_open()]);
@@ -105,8 +127,7 @@ function mountPool(body: HTMLElement, io: Io, done: (text: string) => void) {
 					const { row, button } = cell;
 					cell.signature = signature;
 					row.dataset.state = r.state;
-					for (const child of Array.from(row.children)) if (child !== button) child.remove();
-					button.before(...rowContent(r, now));
+					refreshContent(row, button, r, now);
 					button.textContent = m.board_pool_drop();
 					button.setAttribute("aria-label", m.board_pool_drop_label({ id: r.id, subject: r.subject }));
 					button.onclick = () => void drop(r, button, io, done);

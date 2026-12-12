@@ -6,7 +6,7 @@ const painters = new WeakMap<HTMLElement, (now: number) => void>();
 export function poolStamp(at: number, now: number, kind: "limit" | "due" | "claimed-due") {
 	const date = new Date(at), time = h("time", { datetime: date.toISOString() });
 	const full = h("span", { class: "board-pool-full" });
-	const stamp = h("details", { class: "board-pool-stamp" }, h("summary", null, time), full);
+	const stamp = h("details", { class: "board-pool-stamp", "data-stamp": kind === "limit" ? "limit" : "due" }, h("summary", null, time), full);
 	const paint = (today: number) => {
 		const showDate = date.toDateString() !== new Date(today).toDateString();
 		const short = date.toLocaleString(undefined, { ...(showDate && { year: "numeric", month: "numeric", day: "numeric" }), hour: "numeric", minute: "2-digit" });

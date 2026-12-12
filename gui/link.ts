@@ -22,9 +22,9 @@ function mount(local: boolean) {
 	const head = h("div", { class: "link-head" }), requests = h("div", { class: "link-requests" }), teams = h("div", { class: "link-teams" });
 	const badge = h("strong", { class: "link-usage", role: "status" }), info = h("div", null), mode = h("strong", { class: "link-mode" });
 	head.append(h("div", { class: "link-title" }, h("b", null, m.link_name()), badge), info, mode);
-	const base = [head, status, readStatus, requests, teams];
-	function show(state: GuiLinkStatus["state"], managed = false) {
-		const name = usage(state), note = !local ? m.link_paired() : managed ? m.link_policy_managed() : "";
+	const base = [head, status, readStatus, teams, requests];
+	function show(state: GuiLinkStatus["state"], managed = false, admin = false) {
+		const name = usage(state), note = !local ? m.link_paired() : managed ? m.link_policy_managed() : admin ? m.link_host_admin() : "";
 		if (badge.textContent !== name) badge.textContent = name;
 		badge.dataset.state = state;
 		if (mode.textContent !== note) mode.textContent = note;
@@ -92,7 +92,7 @@ function mount(local: boolean) {
 		// A legacy local view has no policy. Keep its existing controls, never promote a known read-only panel on an unknown reading.
 		const editable = local && (state === "unknown" ? active?.editable ?? true : state === "active" && !managed);
 		if (active?.editable !== editable) reset();
-		show(state, managed);
+		show(state, managed, editable && v.teams.some((team) => team.self.role === "admin"));
 		(active ??= panel(editable)).paint(v, reading);
 	}
 	show("unknown");

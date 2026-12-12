@@ -51,7 +51,7 @@ test("offline Teams navigation waits for live; a rejected Settings chunk retries
 	const route = settingsRoute(async () => {
 		if (++loads === 1) throw new Error("Settings offline");
 		return p.settings;
-	});
+	}, new El("div") as unknown as HTMLElement);
 	route.show("teams");
 	assert.equal(loads, 0);
 	route.live(true);
@@ -129,7 +129,7 @@ test("a failure arriving after reconnect retries once at either lazy boundary, w
 	const { settingsRoute } = await import("../gui/settingsroute.ts");
 	const p = page();
 	let loads = 0, reject!: () => void;
-	const route = settingsRoute(async () => ++loads === 1 ? new Promise<ReturnType<typeof mountSettings>>((_, fail) => { reject = () => fail(new Error("late failure")); }) : p.settings);
+	const route = settingsRoute(async () => ++loads === 1 ? new Promise<ReturnType<typeof mountSettings>>((_, fail) => { reject = () => fail(new Error("late failure")); }) : p.settings, new El("div") as unknown as HTMLElement);
 	route.live(true);
 	route.show("phone");
 	route.live(false);

@@ -10,6 +10,7 @@ export type Act = (name: string, body?: Record<string, unknown>) => Promise<Answ
 /** Ordinary actions refresh at once. Setup waits for the next poll; acknowledging a prefill is silent. */
 export function teamActions(root: HTMLElement, status: HTMLElement, readStatus: HTMLElement, draw: (view: LinkView, reading?: GuiLinkStatus) => void, unavailable: (state: GuiLinkStatus["state"], transient: boolean) => void, local: boolean) {
 	let sent = 0, applied = 0, closed = false, missed = false;
+	const detail = h("p", null), diagnostic = h("details", { class: "link-diagnostic" }, h("summary", null, m.link_diagnostic()), detail);
 	async function refresh() {
 		const turn = ++sent;
 		const r = await post("link/state", {}).catch(() => undefined);
@@ -24,7 +25,15 @@ export function teamActions(root: HTMLElement, status: HTMLElement, readStatus: 
 		if (transient && missed) return; // announce the first missed poll, not each retry or change of diagnostic
 		missed = transient;
 		const error = r?.ok || (code === "no_holder" && (!local || state !== "refused")) ? "" : r ? reason(r) : m.no_answer();
-		const warning = transient ? [m.link_home_updating(), error].filter(Boolean).join(" · ") : error;
+		// Only fold text already shown on this page. Paired no_holder never includes the host diagnostic.
+		const seconds = /^The link holder did not answer within (\d+(?:\.\d+)?) s$/.exec(error)?.[1];
+		const classified = state === "unavailable" || state === "refused";
+		const line = classified ? "" : seconds ? m.link_holder_timeout({ seconds }) : error;
+		if (error && (classified || seconds)) {
+			if (detail.textContent !== error) { diagnostic.open = false; detail.textContent = error; }
+			if (!diagnostic.isConnected) root.querySelector(".link-head")!.append(diagnostic);
+		} else diagnostic.remove();
+		const warning = transient ? [m.link_home_updating(), line].filter(Boolean).join(" · ") : line;
 		if (readStatus.textContent !== warning) readStatus.textContent = warning;
 		if (view) return draw(view as LinkView, reading);
 		unavailable(state, transient);

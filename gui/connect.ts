@@ -36,7 +36,8 @@ const pageParts = (): Parts => ({ win: window, dialog: byId("connect") as HTMLDi
 
 /** Mounts the overlay on the page's markup and returns what each stream status is told to. `retry` asks the stream for another attempt. */
 export function mountConnect(retry: () => void, parts: Parts = pageParts()) {
-	const { win, dialog, text, guarded } = parts;
+	const { win, dialog, text, guarded } = parts, doc = dialog.ownerDocument;
+	let previous: HTMLElement | undefined;
 	let kind: Kind | undefined, modal = false, closing = false;
 	const close = () => {
 		closing = true; // a close of its own is no Escape to put back
@@ -46,6 +47,7 @@ export function mountConnect(retry: () => void, parts: Parts = pageParts()) {
 	const show = () => {
 		if (!modal) {
 			if (dialog.open) close(); // the markup's own, which is open but not yet modal
+			if (doc?.activeElement && doc.activeElement !== doc.body && !dialog.contains(doc.activeElement)) previous = doc.activeElement as HTMLElement;
 			dialog.showModal();
 			modal = true;
 		}
@@ -54,6 +56,8 @@ export function mountConnect(retry: () => void, parts: Parts = pageParts()) {
 	const hide = () => {
 		for (const root of guarded) root.inert = false;
 		if (dialog.open) close();
+		if (previous && doc.activeElement === doc.body) previous.focus({ preventScroll: true });
+		previous = undefined;
 		modal = false;
 	};
 	// Escape asks the browser to close it; the first is refused, and a second that gets through (Chrome allows it) is put back.
@@ -79,6 +83,7 @@ export function mountConnect(retry: () => void, parts: Parts = pageParts()) {
 		if (!kind) return hide();
 		dialog.dataset.state = kind;
 		text.textContent = SAY[kind](status);
+		if (kind !== "offline" && doc?.activeElement === parts.retry) text.focus({ preventScroll: true });
 		parts.retry.hidden = kind !== "offline";
 		show();
 	};

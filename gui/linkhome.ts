@@ -7,18 +7,19 @@ import { m } from "./sentences.ts";
 import { CONNECTING, type Status } from "./stream.ts";
 
 type Active = Extract<GuiLinkStatus, { state: "active" }>;
-const presence = ({ known, online, teams }: Active) => !teams ? m.link_home_none() : !known ? m.link_home_empty()
+const presence = ({ known, online, teams }: Active) => !teams ? m.link_home_none() : !online ? m.link_home_empty()
 	: m.link_home_online({ online: String(online), known: String(known) });
 
 /** The counts already describe distinct devices and requests. Look up only the authorized display names. */
-function activity(net: Net) {
+function activity(net: Net, local: boolean) {
 	const s = net.linkStatus;
-	if (s?.state !== "active") return s?.state === "not_configured" ? m.link_home_setup() : explanation(s?.state);
+	if (s?.state === "not_configured") return local ? m.link_home_local_setup() : m.link_home_setup();
+	if (s?.state !== "active") return explanation(s?.state);
 	const lines = [presence(s)];
 	if (s.pending) lines.push(m.link_home_decisions({ count: s.pending }));
 	if (s.joins) lines.push(m.link_home_joins({ count: s.joins }));
 	if (s.notices) lines.push(m.link_home_notices({ count: s.notices }));
-	if (!s.pending && !s.joins && !s.notices && s.known && !s.outages.length) lines.push(m.link_home_quiet());
+	if (!s.pending && !s.joins && !s.notices && s.online && !s.outages.length) lines.push(m.link_home_quiet());
 	for (const { team, minutes } of s.outages) {
 		const label = net.link?.alerts.find((a) => a.team === team && a.kind === "unreachable")?.teamName
 			|| net.link?.allies.find((a) => a.team === team)?.teamName;
@@ -28,18 +29,20 @@ function activity(net: Net) {
 }
 
 /** One region, even while the connection guard makes the shell inert. Only a new snapshot can freshen it, never a ping or a theme repaint. */
-export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement, openTeams: () => void) {
+export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement, openTeams: () => void, local = false) {
 	const badge = h("strong", { class: "link-usage", role: "status" }), detail = h("span", { class: "link-activity" });
 	const entry = h("a", { class: "link-entry", href: "settings/teams", "data-route": "settings/teams" },
 		h("span", { class: "link-wide" }, m.link_open_teams()), h("span", { class: "link-compact" }, m.link_tile_title()), h("span", { "aria-hidden": "true" }, " ›"));
 	const region = h("section", { class: "link-summary", "aria-label": m.link_name() }, h("b", null, m.link_name()), badge, detail, entry);
 	let target: HTMLElement | undefined, connection = CONNECTING, state: GuiLinkStatus | undefined;
 	let line = "", at: number | undefined, stale = false;
+	const lastReport = () => at === undefined ? "" : m.link_home_last({ time: new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) });
 	// connect.ts contains events inside the modal. Route a plain click there without reloading a disconnected page.
 	entry.addEventListener("click", (event) => {
 		if (target !== overlay || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 		event.preventDefault();
 		openTeams();
+		overlay.closest("dialog")?.querySelector<HTMLElement>("#connect-text")?.focus({ preventScroll: true });
 	});
 	function paint(focused = false) {
 		const { state: page } = connection, live = page === "live", host = live ? slot : overlay;
@@ -56,26 +59,25 @@ export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement, openTeams
 		if (badge.dataset.state !== tone) badge.dataset.state = tone;
 		let text = line || m.link_unknown_reason();
 		if (loading) text = m.link_home_loading();
-		else if (expired && at !== undefined) {
-			const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-			text = m.link_home_last({ time }) + (state?.state === "active" ? ` · ${presence(state)}` : "");
-		}
+		else if (expired && at !== undefined) text = lastReport() + (state?.state === "active" ? ` · ${presence(state)}` : "");
 		if (detail.textContent !== text) detail.textContent = text;
 	}
 	return {
+		lastReport,
 		net(net: Net) {
 			at = Date.now();
 			state = net.linkStatus;
-			line = activity(net);
+			line = activity(net, local);
 			stale = false;
 			paint();
 		},
 		status(next: Status, guard?: (status: Status) => void) {
 			const focused = document.activeElement === entry;
+			const returning = target === overlay && next.state === "live" && overlay.closest("dialog")?.contains(document.activeElement);
 			guard?.(next); // showModal and close can both move focus before the region changes parents
 			if (next.problem || (connection.state === "live" && next.state !== "live")) stale = true;
 			connection = next;
-			paint(focused);
+			paint(focused || (returning && document.activeElement === document.body));
 		},
 	};
 }

@@ -458,8 +458,10 @@ export class CarBook {
 			const code = String(fields.train), record = this.trainOf(project, code);
 			if (state === "received") joins = joining(this.d, { project, code }, record, { ticket: label, app: slip.app, head, session: setter.session, label }, [...(this.cars.get(project)?.values() ?? [])].map((h) => h.file).filter((f) => f.states.some((s) => s.state === "received" && s.train === code)), record !== undefined && this.registration.registered(record.session));
 			if (!file) (file = emptyCar({ project, app: slip.app, tickets: slip.tickets, branch: slip.branch, head, coordinator: sent.from })), (slipText = sent.blocks?.[head]);
-			if (state === "received" && record?.deployment && record.integrator === setter.session) {
-				const next = withReceipt(record.deployment, head, held?.slip ?? slipText, other => this.lifeFor(project, other, code)?.[1].slip);
+			const prior = state === "received" && !record ? this.d.openOf?.(project, code) : undefined;
+			const plan = record?.deployment ?? prior?.kept?.deployment;
+			if (state === "received" && plan && (record?.integrator ?? prior?.sender) === setter.session) {
+				const next = withReceipt(plan, head, held?.slip ?? slipText, other => this.lifeFor(project, other, code)?.[1].slip);
 				if ("refusal" in next) throw refusal(next.refusal);
 				if (joins) joins.deployment = next;
 			}

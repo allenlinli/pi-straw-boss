@@ -167,6 +167,7 @@ test("departure uses the receipt, keeps auto and all active slip targets through
 	config("changed");
 	const reopen = await restart(w, [], ledger);
 	assert.deepEqual(targets(), { targets: ["blue", "ws01"] }, "ended train: use the opener ledger without a live record");
+	await assert.rejects(receive(slipBlock({ ...second, deploy: "none", auth }), "T-16"), /deploy differs from the receipt/, "a resend before take-back cannot drop the joined target");
 	await reopen({ request: manifest(), sender: INTEG, senderId: true, role: "train" });
 	assert.deepEqual(targets(), { targets: ["blue", "ws01"] }, "take-back cannot rewrite the original targets");
 });

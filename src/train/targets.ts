@@ -52,8 +52,8 @@ function names(raw: string, where: string, auto?: readonly string[]): string[] |
 function strictRefusal(slips: ParsedSlip[], plan: TrainDeployment): Refusal | undefined {
 	const strict = requiredTargets(plan).filter(name => !plan.auto.includes(name));
 	for (const slip of slips) {
-		const words = (slip.fields.auth ?? "").match(/[A-Za-z0-9._-]+/g) ?? [];
-		const missing = strict.filter(name => !words.includes(name));
+		const words = new Set<string>((slip.fields.auth ?? "").match(/[A-Za-z0-9._-]+/g));
+		const missing = strict.filter(name => !words.has(name));
 		if (missing.length) return refuse(`car ${slip.tickets[0]}: auth must name every strict target of the train; missing ${missing.join(", ")}`);
 	}
 	return undefined;

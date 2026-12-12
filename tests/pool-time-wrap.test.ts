@@ -106,6 +106,12 @@ test("only suggest whole movable groups, preserving both directions of dependenc
 	await assert.rejects(w.wrap(), (e: Error) => /blocked until/.test(e.message) && !/delete/i.test(e.message) && !moveOf(e.message));
 });
 
+test("a far wait after the 200-row display limit still needs a move before wrap", async () => {
+	const w = await rig(); w.auto();
+	w.list([...Array.from({ length: 200 }, (_, i) => task(i + 1, { status: "deleted" })), task(201)]);
+	await assert.rejects(w.wrap(), (e: Error) => moveOf(e.message)?.ids[0] === 201);
+});
+
 test("a subagent cannot move a timed todo to the pool", async () => {
 	const w = await rig(false, true); w.list([task(1)]);
 	assert.equal(moveOf(await w.result()), null);

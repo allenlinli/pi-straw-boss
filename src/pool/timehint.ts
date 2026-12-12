@@ -10,7 +10,7 @@ import { poolMark } from "./waits.ts";
 
 type Task = Snapshot["tasks"][number];
 const metadata = (t: Task) => t.metadata as Record<string, unknown> | undefined;
-export const farWait = (at: number | undefined, now: number) => at !== undefined && at - now > 30 * 60_000;
+const farWait = (at: number | undefined, now: number) => at !== undefined && at - now > 30 * 60_000;
 
 /** A move may not cut even a settled edge. Keep every connected group with a noncandidate on the list. */
 function wholeGroups(tasks: Task[], candidates: Task[]) {
@@ -40,7 +40,7 @@ export async function timedMoveHint(kit: Kit, cwd: string, branch: readonly unkn
 		const free = far.filter(t => !facts || !childLine(t, facts));
 		const candidates = moveWaitRefusal(guiDir, cwd, free, now) ? free.filter(t => !moveWaitRefusal(guiDir, cwd, [t], now)) : free;
 		const ids = wholeGroups(tasks, candidates);
-		if (ids.length) return `sb: More than 30 minutes left. Move these waits to the pool: todo ${JSON.stringify({ action: "move", ids, to: "pool" })}, then pool {"action":"post","move":"<movePath from todo>"}.`;
+		if (ids.length) return `sb: More than 30 minutes left. Move these waits to the pool: todo ${JSON.stringify({ action: "move", ids, to: "pool" })}, then pool {"action":"post","move":"<movePath from todo>"}`;
 	} catch { /* A failed eligibility read must not turn a successful todo into an error. */ }
 }
 

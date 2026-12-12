@@ -29,8 +29,9 @@ It appears only when more than 30 minutes remain and the work can move without d
 Run the call and use its `movePath` in `pool post` as above.
 The item keeps its deadline. Leaving the todo open instead prevents `boss_wrap` from closing the session.
 
-For each unclaimed post with a future `until`, the wrap summary lists the item ID and deadline without asking for a separate decision.
-The boss still decides on unclaimed posts that are due, have no deadline or wait only on links, even in auto mode.
+At wrap-up, sb checks only your posts and your predecessors’ posts that nobody has claimed.
+For each post with a future `until`, the summary lists the item ID and deadline without asking for a separate decision.
+The boss still decides on posts that are due, have no deadline or wait only on links, even in auto mode.
 
 ## Claiming
 

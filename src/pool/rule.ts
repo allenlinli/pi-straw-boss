@@ -1,4 +1,4 @@
-// Pure rules shared by sessions, the server and CLI (docs/specs/2026-12-02-todo-pool.md §2, §4, §6).
+// Pool items, claims, idle mains, offers and leases (docs/specs/2026-12-02-todo-pool.md §2, §4, §6). Sessions, server and CLI share these rules without I/O (tests/pure-imports.test.ts).
 import { parkedUntil, queueAt } from './timeblock.ts';
 import { blocks, type Holder, type LinkState, type WorkRecord } from "@weihung1017/work-store/rules";
 import { itemWaits, type ItemWaits } from './waits.ts';
@@ -10,10 +10,7 @@ export const CLAIM_REMIND_MS = 10 * MIN, CLAIM_IMPORT_MS = 30 * MIN;
 export const DEAD_HOLD_MS = 30 * MIN;
 /** A closed-out holder's claim waits this long for a reopen or an adopt (the straggler spec's 24 h). */
 export const CLOSEOUT_HOLD_MS = 24 * HOUR;
-/**
- * A directed item is its main's alone this long by default; an offer waits this long for its main's claim or decline before the next main whose topic covers the item gets it; a pool wait of an item with a target and
- * no offer is raised after 15 minutes, once per 2 hours.
- */
+/** Default windows: exclusive direction, reply to an offer, first notice of a targeted item with no offer, and repeat notices to the tower. */
 export const FOR_MS = 15 * MIN, OFFER_WAIT_MS = 30 * MIN, WAITS_AFTER_MS = 15 * MIN, WAITS_EVERY_MS = 2 * HOUR;
 /** A standing item's cadence bounds, and the hold after three returns in a row. */
 export const EVERY_MIN_MS = 5 * MIN, EVERY_MAX_MS = 7 * 24 * HOUR, RETURN_HOLD_MS = 2 * HOUR, RETURNS_HELD = 3;
@@ -68,7 +65,9 @@ export const isJobClaim = (by: string) => /^script:job-[0-9a-f]{8}$/.test(by);
 
 /** The store's poolLinks includes tombs for swept items (RV-F002, RV2-F002). */
 export type Links = (token: string) => LinkState | undefined;
-/** Return only a wait category, never the store's raw text or tokens. Other blocks take precedence. */
+/** Claimable means open, confirmed if pushed, due, past any time block and all waits met. Never claim a person's item (work-store §6).
+ * `who` is the claimant's lineage head. Without it, a directed item can be taken only after its reservation expires. Pass `poolLinks` so swept `item:` tombs still count.
+ * Other blocks take precedence over waits. Return only a category, never the store's raw text or tokens. */
 export function claimBlock(it: Item, pool: readonly Item[], now: number, who: string | undefined, link: Links, opening = false): "other" | "time" | "waits" | undefined {
 	// A dispatched item (tower dispatch D2, rule kept as today, RV-F019): only the offered lineage while its offer is pending or after its return, else only an opener's claim; never once withdrawn or held.
 	if (it.dispatch && (it.state !== "open" || it.dispatch.withdrawn || it.dispatch.held || (opening ? it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome === undefined) : !it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome !== "failed" && o.to === who)))) return "other";
@@ -145,8 +144,9 @@ export const declinedBy = (it: Pick<Item, "claims" | "declines">) => new Set((it
 const pending = (it: Item, sent: Readonly<Record<string, number>>, now: number) => ((no) => offeredTo(it, sent).some((o) => !no.has(o.session) && now - o.at < OFFER_WAIT_MS))(declinedBy(it));
 const directed = (it: Item, now: number) => Boolean(it.for && now < it.for.until);
 /** An item whose urgent tier the pool verified at post: the only kind an attended device at full load is offered (docs/specs/2026-12-05-load-gate.md §2.1). */ export const urgentProven = (it: Item) => it.priorityProof !== undefined && it.task.metadata?.priority === "urgent";
-/** One offer per idle main per look, longest idle first. Directed work precedes queue age.
- * Only a time-parked item can be offered back to its poster's lineage (§1). */
+/** Longest idle first, one offer per main per look. Directed items go first to their own main; others go by queue age to a main whose topic covers their targets. No target, no offer.
+ * Offer an item to each main once per round. After a decline or 30 minutes, try the next main. At `red` only `urgentProven` items qualify.
+ * Only a time-parked item can be offered back to its poster's lineage (shared-pool §1). Towers place dispatches; tickets get no offers. */
 export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>, link: Links, pool: readonly Item[] = items, red = false, posters?: ReadonlyMap<string, readonly string[]>): { item: Item; main: PoolMain }[] {
 	const out: { item: Item; main: PoolMain }[] = [], taken = new Set<string>();
 	const idle = mains.filter(idleFor).sort((a, b) => (a.idleSince ?? now) - (b.idleSince ?? now));
@@ -164,7 +164,8 @@ export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], no
 }
 const waited = (it: Item, now: number) => now - Math.max(queueAt(it), it.due ?? 0);
 export type WaitsWhy = "untargeted" | "unclaimed" | "waited";
-/** `offered`: a main was offered it in this look. `targeted`: the item has targets of its own (or a teammate's push named its project). None while an offer waits, or once a tower marked it unplaceable this round. */
+/** Notify the tower (§4) for no target, for offers declined or left unanswered for 30 minutes, or after 15 minutes with no offer.
+ * A teammate's push naming the project counts as targeted. Skip a new or pending offer and an item marked unplaceable this round. */
 export function waitsWhy(it: Item, now: number, sent: Readonly<Record<string, number>>, o: { offered: boolean; targeted: boolean }): WaitsWhy | undefined {
 	if (it.dispatch || o.offered || pending(it, sent, now) || (it.unplaceable && it.unplaceable.round === offerRound(it))) return undefined;
 	if (!directed(it, now) && !o.targeted) return "untargeted";

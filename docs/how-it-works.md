@@ -889,7 +889,9 @@ Each device accepts and sends at most 12 queries per peer per minute.
 A reply in `peers` says whether a live main in the team's project holds that exact ticket and, if so, gives only its scrubbed name and relation (`doing`, `waiting` or `car`).
 The board still carries no ticket ids, and the other device never forwards the query.
 If `unknown` says `pending`, repeat the lookup after five seconds and within 15 seconds of the first call to see late replies.
-An older device or one that does not answer within five seconds stays `unknown` (`no answer`), not a negative reply.
+Each device appears once, even if you share several teams.
+Under `unknown`, `not asked` means the device lacks support or local policy ruled it out, `rate limited` means this computer reached its query limit, and `no answer` means no usable reply arrived within five seconds.
+An unknown result does not tell you whether the ticket is free.
 
 **Without the server.** `board_read({ ticket })` and `/boss owner` read the files themselves with the session's own look of the net and say `cars: unknown (sb server not running)`; `cli.mjs owner` refuses and says how to start the server. In a remote turn `board_read` leaves `owners` out, as it does `pool`. A tower run's `board_read({ ticket })` asks the server's op directly.
 

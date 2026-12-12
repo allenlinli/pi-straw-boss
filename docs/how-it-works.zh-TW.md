@@ -889,7 +889,9 @@ sb server 每分鐘檢查一次，車籍狀態改變時也會檢查。已經交�
 `peers` 列出對方的回覆：團隊專案裡是否有仍在線的主智慧體持有這張票，票號須完全相符；有的話，只附上遮蔽敏感資訊後的名稱和關係（`doing`、`waiting` 或 `car`）。
 看板仍不帶票號，收到查詢的裝置也不會轉問其他裝置。
 若 `unknown` 顯示 `pending`，請在第一次查詢後 5 到 15 秒內再查同一張票，就能看到稍晚送達的回覆。
-舊版裝置或 5 秒內沒回覆的裝置仍列在 `unknown`（`no answer`），不代表沒人持有。
+即使同屬多個團隊，每台裝置也只列一次。
+`unknown` 裡的 `not asked` 表示對方版本不支援，或本機設定不允許查詢；`rate limited` 表示本機已用完查詢次數；`no answer` 表示 5 秒內沒收到可用的回覆。
+這幾種情況都不代表沒人持有這張票。
 
 **沒有 server 時。** `board_read({ ticket })` 與 `/boss owner` 用 session 自己看到的網路自行讀檔，並說 `cars: unknown (sb server not running)`；`cli.mjs owner` 會拒絕，並說明如何啟動 server。遠端回合裡 `board_read` 不給 `owners`，就像不給 `pool`。塔台回合的 `board_read({ ticket })` 直接問 server 的操作。
 

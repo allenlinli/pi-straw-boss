@@ -11,6 +11,9 @@ import { restrictLabel } from "./text.ts";
 // No ticket before ready. Each side checks its own policy, including again before posting. No inbox or board.
 interface Route { run: TeamRun; device: string; project: string; until: number }
 interface Question extends Route { ticket: string; asked: boolean; finish(answer?: PeerOwner): void }
+interface Row { device: string; route?: Route; why: "not asked" | "rate limited" | "pending" | "no answer"; answer?: PeerOwner }
+// One device may be in several teams. A hit settles it; do not report a negative while another answer may yet arrive.
+const priority = (row: Row) => row.answer?.hit ? 5 : row.why === "pending" ? 4 : row.answer ? 3 : row.why === "no answer" ? 2 : row.why === "rate limited" ? 1 : 0;
 const PER_MINUTE = 12, COLLECT_MS = 15_000;
 class Budget {
 	private readonly events = new Map<string, number[]>();
@@ -59,24 +62,25 @@ export class HolderOwner {
 		for (const [k, v] of this.recent) if (v.until <= start) this.recent.delete(k);
 		const prior = !fresh && this.recent.get(key);
 		if (prior) return prior.point;
-		const rows: { device: string; route?: Route; pending?: boolean; answer?: PeerOwner }[] = [], waits: Promise<void>[] = [];
+		const rows = new Map<string, Row[]>(), waits: Promise<void>[] = [];
 		for (const run of this.c.runs().values()) {
 			if (run.dead) continue;
 			let members;
 			try { members = this.c.loadTeam(run.team).state.members; } catch { continue; }
 			for (const [device, member] of members) {
 				if (device === this.c.device()?.keys.id) continue;
-				const row: (typeof rows)[number] = { device: restrictLabel(member.label ?? shortId(device)) };
-				rows.push(row);
+				const row: Row = { device: restrictLabel(member.label ?? shortId(device)), why: "not asked" };
+				rows.set(device, [...(rows.get(device) ?? []), row]);
 				const project = this.project(run, device);
-				if (!project || !this.outbound.take(device, start)) continue;
+				if (!project) continue;
+				if (!this.outbound.take(device, start)) { row.why = "rate limited"; continue; }
 				const route = { run, device, project, until: start + OWNER_MS }, id = randomBytes(16).toString("hex");
 				row.route = route;
-				row.pending = true;
+				row.why = "pending";
 				waits.push(new Promise<void>(resolve => {
 					const finish = (answer?: PeerOwner) => {
 						if (!this.pending.delete(id)) return;
-						row.pending = false;
+						row.why = "no answer";
 						if (answer && this.c.now() < route.until) row.answer = answer;
 						resolve();
 					};
@@ -88,10 +92,11 @@ export class HolderOwner {
 		}
 		const read = (): OwnerReports => {
 			const peers = [], unknown = [];
-			for (const row of rows) {
-				const allowed = row.route && this.allowed(row.route);
-				if (allowed && row.answer) peers.push({ device: row.device, ...row.answer });
-				else unknown.push({ device: row.device, why: allowed && row.pending ? "pending" : "no answer" });
+			for (const group of rows.values()) {
+				const best = group.map((r): Row => r.route && !this.allowed(r.route) ? { device: r.device, why: "no answer" } : r)
+					.reduce((a, b) => priority(a) >= priority(b) ? a : b);
+				if (best.answer) peers.push({ device: best.device, ...best.answer });
+				else unknown.push({ device: best.device, why: best.why });
 			}
 			return { ...(peers.length ? { peers } : {}), ...(unknown.length ? { unknown } : {}) };
 		};

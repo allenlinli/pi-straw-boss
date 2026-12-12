@@ -1,3 +1,25 @@
+import type { Item } from './rule.ts';
+
+/** A deadline must have blocked this open round. A return can carry an expired todo wait;
+ * the store's untilOp also records a past edit (an unpark) without clearing the field. */
+export function parkedUntil(it: Item): number | undefined {
+	const { until } = it;
+	if (until === undefined || until <= it.posted.at || (it.last && until <= it.last.at)) return;
+	if (it.history.some(h => h.at >= until && (h.what === 'returned' || h.what === 'reopened' || h.what === 'unshelved' || h.what.startsWith('until ')))) return;
+	return until;
+}
+
+/** Capture the entry under the record lock at claim, before a holder can change the waits,
+ * or on an explicit lift. Repeating a clear leaves the saved clock alone. */
+export function queueStamp(it: Item, now: number) {
+	const until = parkedUntil(it);
+	return until === undefined ? {} : { queueSince: Math.min(until, now) };
+}
+
+/** A new park supersedes the saved entry. A ttt-only edit (clear, unshelve or reopen) may
+ * leave neither fact; in that case only ticket creation or posting is known. */
+export const queueAt = (it: Item) => parkedUntil(it) ?? it.queueSince ?? it.source?.created ?? it.posted.at;
+
 /** All eligibility checks use the caller's clock. At the deadline the block is already over. */
 export const timeBlocked = (until: number | undefined, now: number): boolean => until !== undefined && until > now;
 /** Ledger date (UTC midnight) or ISO timestamp. Reject rolled-over calendar days. */

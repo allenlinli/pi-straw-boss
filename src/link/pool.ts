@@ -1,6 +1,6 @@
 import { CanonError, cutBytes, dec, enc, readStr, str } from "./canon.ts";
-import type { Evidence, Item, PoolTask, PoolWorker } from "../pool/rule.ts";
-import { withHistory } from "../pool/rule.ts";
+import { type Evidence, type Item, type PoolTask, type PoolWorker, withHistory } from "../pool/rule.ts";
+import { queueStamp } from "../pool/timeblock.ts";
 import { parseLinks } from '../pool/links.ts';
 import { checkTask } from "../pool/task.ts";
 
@@ -86,9 +86,9 @@ export const repoName = (project: string) => project.replace(/[\\/]+$/, "").spli
 /** What a push of `it` carries. */
 export const pushBody = (it: Item, ask?: string): PushBody => ({ repo: repoName(it.project), task: wireTask(it.task), posted: { at: it.posted.at, ...(it.posted.name ? { name: it.posted.name } : {}) }, ...(it.device?.worker ? { worker: it.device.worker } : {}), ...(ask ? { ask } : {}) });
 
-/** The home's item as its push goes: `sending` to `target`. */
+/** Keep queue entry at home in case of a timeout or return. The push body still carries only the original post time. */
 export function pushed(it: Item, o: { team: string; device: string; label: string; pushId: string; now: number; ask?: string }): Item {
-	return { ...it, state: "sending", away: { team: o.team, device: o.device, label: o.label, pushId: o.pushId, at: o.now, ...(o.ask ? { ask: o.ask } : {}) }, history: withHistory(it, { at: o.now, what: "pushed", by: o.label }) };
+	return { ...it, ...queueStamp(it, o.now), state: "sending", away: { team: o.team, device: o.device, label: o.label, pushId: o.pushId, at: o.now, ...(o.ask ? { ask: o.ask } : {}) }, history: withHistory(it, { at: o.now, what: "pushed", by: o.label }) };
 }
 /** A push not acked in 10 minutes goes back to the home's pool; a `sent` one never does. */
 export const revertDue = (it: Item, now: number) => it.state === "sending" && it.away !== undefined && now - it.away.at >= PUSH_ACK_MS;

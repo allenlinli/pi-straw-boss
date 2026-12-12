@@ -1,5 +1,5 @@
-// The work pool's rules (docs/specs/2026-12-02-todo-pool.md §2, §4, §6): an item's shape, which item may be claimed and by whom, which main is idle and so offered work, and what the state of a claim's
-// holder makes of the claim. Pure: no IO, so the session, the server and the CLI share it (tests/pure-imports.test.ts).
+// Pool items, claims, idle mains, offers and leases (docs/specs/2026-12-02-todo-pool.md §2, §4, §6). Sessions, server and CLI share these rules without I/O (tests/pure-imports.test.ts).
+import { parkedUntil, queueAt } from './timeblock.ts';
 import { blocks, type Holder, type LinkState, type WorkRecord } from "@weihung1017/work-store/rules";
 import { itemWaits, type ItemWaits } from './waits.ts';
 import type { Dispatch } from './dispatch.ts';
@@ -11,10 +11,7 @@ export const CLAIM_REMIND_MS = 10 * MIN, CLAIM_IMPORT_MS = 30 * MIN;
 export const DEAD_HOLD_MS = 30 * MIN;
 /** A closed-out holder's claim waits this long for a reopen or an adopt (the straggler spec's 24 h). */
 export const CLOSEOUT_HOLD_MS = 24 * HOUR;
-/**
- * A directed item is its main's alone this long by default; an offer waits this long for its main's claim or decline before the next main whose topic covers the item gets it; a pool wait of an item with a target and
- * no offer is raised after 15 minutes, once per 2 hours.
- */
+/** Default windows: exclusive direction, reply to an offer, first notice of a targeted item with no offer, and repeat notices to the tower. */
 export const FOR_MS = 15 * MIN, OFFER_WAIT_MS = 30 * MIN, WAITS_AFTER_MS = 15 * MIN, WAITS_EVERY_MS = 2 * HOUR;
 /** A standing item's cadence bounds, and the hold after three returns in a row. */
 export const EVERY_MIN_MS = 5 * MIN, EVERY_MAX_MS = 7 * 24 * HOUR, RETURN_HOLD_MS = 2 * HOUR, RETURNS_HELD = 3;
@@ -45,6 +42,7 @@ export interface Item extends ItemWaits {
 	/** Local proofs from the poster's ledger or turn, never from a task. The original UID can differ from the claim's. */
 	movedUid?: string; priorityProof?: "ledger" | "boss-turn" | "ticket";
 	posted: { by: string; name?: string; at: number };
+	/** Queue entry retained across a claim or an explicit lift, never an offer exemption. */ queueSince?: number;
 	for?: { session: string; until: number };
 	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;
 	runs: number; last?: { at: number; outcome: "done" | "returned" | "dropped"; by?: string; sha?: string };
@@ -66,20 +64,22 @@ export const isScript = (by: string) => by.startsWith("script:");
 /** A link job's claim (server/jobrun.ts): a script unit the pool counts, whose end its runner and its `job exec` own; the pool watch never returns it by its pid. */
 export const isJobClaim = (by: string) => /^script:job-[0-9a-f]{8}$/.test(by);
 
-/**
- * Whether `it` may be claimed now: open, a pushed item once its home confirmed it, and no block of the work store's rules (docs/specs/2026-12-11-work-store.md §6): every `after` item done, every other wait landed,
- * no future `until`, a standing item due, and a directed item only by its main (`who`) until `until`; an item assigned to a person never. `who` is the claimant's lineage head, which the caller resolves; left out, a
- * directed item counts as claimable only past its `until`. `link`: the store's links (`poolLinks`), required, so an `item:` swept away stays reached by its tomb (RV-F002, RV2-F002).
- */
-/** How the store answers a link (store.ts `poolLinks`). */
+/** The store's poolLinks includes tombs for swept items (RV-F002, RV2-F002). */
 export type Links = (token: string) => LinkState | undefined;
-export function claimable(it: Item, pool: readonly Item[], now: number, who: string | undefined, link: Links, opening = false): boolean {
+/** Claimable means open, confirmed if pushed, due, past any time block and all waits met. Never claim a person's item (work-store §6).
+ * `who` is the claimant's lineage head. Without it, a directed item can be taken only after its reservation expires. Pass `poolLinks` so swept `item:` tombs still count.
+ * Other blocks take precedence over waits. Return only a category, never the store's raw text or tokens. */
+export function claimBlock(it: Item, pool: readonly Item[], now: number, who: string | undefined, link: Links, opening = false): "other" | "time" | "waits" | undefined {
 	// A dispatched item (tower dispatch D2, rule kept as today, RV-F019): only the offered lineage while its offer is pending or after its return, else only an opener's claim; never once withdrawn or held.
-	if (it.dispatch && (it.state !== "open" || it.dispatch.withdrawn || it.dispatch.held || (opening ? it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome === undefined) : !it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome !== "failed" && o.to === who)))) return false;
-	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
+	if (it.dispatch && (it.state !== "open" || it.dispatch.withdrawn || it.dispatch.held || (opening ? it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome === undefined) : !it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome !== "failed" && o.to === who)))) return "other";
+	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return "other";
 	const states = new Map(pool.map((x) => [x.id, x.state]));
-	return blocks(blockRecord(it), { now, ...(it.dispatch ? { offered: offeredTo1(it.dispatch, who, opening) } : {}), ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") && states.has(t.slice(5)) ? itemLink(states.get(t.slice(5))) : link(t)) }).length === 0;
+	const reasons = blocks(blockRecord(it), { now, ...(it.dispatch ? { offered: offeredTo1(it.dispatch, who, opening) } : {}), ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") && states.has(t.slice(5)) ? itemLink(states.get(t.slice(5))) : link(t)) });
+	if (!reasons.length) return;
+	if (reasons.some(b => b.kind !== "time" && b.kind !== "after" && b.kind !== "link")) return "other";
+	return reasons.some(b => b.kind === "time") ? "time" : "waits";
 }
+export const claimable = (...args: Parameters<typeof claimBlock>): boolean => claimBlock(...args) === undefined;
 /** An item's state as an `item:` link: done is landed, dropped dropped, unknown none (the rules count it open). */
 const itemLink = (s: ItemState | undefined): LinkState | undefined => (s === undefined ? undefined : s === "done" ? "landed" : s === "dropped" ? "dropped" : "open");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -145,32 +145,33 @@ export const declinedBy = (it: Pick<Item, "claims" | "declines">) => new Set((it
 const pending = (it: Item, sent: Readonly<Record<string, number>>, now: number) => ((no) => offeredTo(it, sent).some((o) => !no.has(o.session) && now - o.at < OFFER_WAIT_MS))(declinedBy(it));
 const directed = (it: Item, now: number) => Boolean(it.for && now < it.for.until);
 /** An item whose urgent tier the pool verified at post: the only kind an attended device at full load is offered (docs/specs/2026-12-05-load-gate.md §2.1). */ export const urgentProven = (it: Item) => it.priorityProof !== undefined && it.task.metadata?.priority === "urgent";
-/**
- * The offers of one look (§4, "The offer"): for each claimable item, oldest first (a directed item first), one idle main that may claim it, longest idle first: a directed item's own main, any other item a main whose
- * topic covers the item's own targets (`offers`), so an item with no target is offered to nobody. Each main is offered an item once per round: an item waits 30 minutes for the main offered it, then goes to the next,
- * and a decline moves it on at once. One offer per main per look. `red`: an attended device at full load is offered only an `urgentProven` item.
- */
+/** Longest idle first, one offer per main per look. Directed items go first to their own main; others go by queue age to a main whose topic covers their targets. No target, no offer.
+ * Offer an item to each main once per round. After a decline or 30 minutes, try the next main. At `red` only `urgentProven` items qualify.
+ * Only a time-parked item can be offered back to its poster's lineage (shared-pool §1). Towers place dispatches; tickets get no offers. */
 export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>, link: Links, pool: readonly Item[] = items, red = false, posters?: ReadonlyMap<string, readonly string[]>): { item: Item; main: PoolMain }[] {
 	const out: { item: Item; main: PoolMain }[] = [], taken = new Set<string>();
 	const idle = mains.filter(idleFor).sort((a, b) => (a.idleSince ?? now) - (b.idleSince ?? now));
-	// A dispatched item is the tower's to place (M9).
-	const order = items.filter((it) => !it.dispatch && (!red || urgentProven(it))).sort((a, b) => Number(directed(b, now)) - Number(directed(a, now)) || a.posted.at - b.posted.at);
+	const order = items.filter(it => !it.dispatch && !it.source && (!red || urgentProven(it))).sort((a, b) => Number(directed(b, now)) - Number(directed(a, now)) || queueAt(a) - queueAt(b));
 	for (const it of order) {
 		if (pending(it, sent, now)) continue;
 		const asked = new Set(offeredTo(it, sent).map((o) => o.session)), no = declinedBy(it);
-		const m = idle.find((x) => it.posted.by !== `session:${x.session}` && !posters?.get(it.posted.by)?.includes(x.session) && !taken.has(x.session) && !asked.has(x.session) && !no.has(x.session) && claimable(it, pool, now, x.session, link) && !mayClaim(x, it) && (directed(it, now) || x.offers?.(it) === true));
+		const until = parkedUntil(it), arrived = until !== undefined && until <= now;
+		const m = idle.find(x => (arrived || (it.posted.by !== `session:${x.session}` && !posters?.get(it.posted.by)?.includes(x.session)))
+			&& !taken.has(x.session) && !asked.has(x.session) && !no.has(x.session)
+			&& claimable(it, pool, now, x.session, link) && !mayClaim(x, it) && (directed(it, now) || x.offers?.(it) === true));
 		if (m) (taken.add(m.session), out.push({ item: it, main: m }));
 	}
 	return out;
 }
-/** Why the project's tower hears of an open item now (§4, "When nobody claims"): it has no target, so code offers it to nobody; the mains offered it declined it or let 30 minutes pass; or it waited 15 minutes with none offered. */
+const waited = (it: Item, now: number) => now - Math.max(queueAt(it), it.due ?? 0);
 export type WaitsWhy = "untargeted" | "unclaimed" | "waited";
-/** `offered`: a main was offered it in this look. `targeted`: the item has targets of its own (or a teammate's push named its project). None while an offer waits, or once a tower marked it unplaceable this round. */
+/** Notify the tower (§4) for no target, for offers declined or left unanswered for 30 minutes, or after 15 minutes with no offer.
+ * A teammate's push naming the project counts as targeted. Skip a new or pending offer and an item marked unplaceable this round. */
 export function waitsWhy(it: Item, now: number, sent: Readonly<Record<string, number>>, o: { offered: boolean; targeted: boolean }): WaitsWhy | undefined {
 	if (it.dispatch || o.offered || pending(it, sent, now) || (it.unplaceable && it.unplaceable.round === offerRound(it))) return undefined;
 	if (!directed(it, now) && !o.targeted) return "untargeted";
 	if (offeredTo(it, sent).length || declinedBy(it).size) return "unclaimed";
-	return now - Math.max(it.posted.at, it.due ?? 0) >= WAITS_AFTER_MS ? "waited" : undefined;
+	return waited(it, now) >= WAITS_AFTER_MS ? "waited" : undefined;
 }
 
 /** A claim's holder as the server reads it (§4, the lease table). `completed`: its journal shows the claimed task completed. */
@@ -192,15 +193,15 @@ export function leaseVerdict(h: HolderFacts, now: number): LeaseVerdict {
 	}
 }
 
-const ago = (at: number, now: number) => `${Math.max(0, Math.floor((now - at) / MIN))} min ago`;
+const ago = (it: Item, now: number, at = queueAt(it)) => `${at === it.posted.at ? "" : ", queued"} ${Math.max(0, Math.floor((now - at) / MIN))} min ago`;
 const pts = (it: Item) => `${it.task.points ?? 1} pt${(it.task.points ?? 1) === 1 ? "" : "s"}`;
 /** The offer to one idle main (§4, "The offer"): once per round; a decline moves the item on. */
 export const offerText = (it: Item, project: string, now: number) =>
-	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}» ${ago(it.posted.at, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}; import manually only if asked. Not yours: pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}.`;
+	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}»${ago(it, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}; import manually only if asked. Not yours: pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}.`;
 const waitsWords: Record<WaitsWhy, (it: Item, now: number) => string> = {
 	untargeted: () => "has no target (no metadata.cwd or anchor path), so sb offers it to no main",
 	unclaimed: (it) => ((d) => `was offered to the mains whose topic covers it and none took it${d?.why ? ` (last decline: ${d.why})` : ""}`)((it.declines ?? []).filter((x) => x.round === offerRound(it)).at(-1)),
-	waited: (it, now) => `has waited ${Math.floor((now - Math.max(it.posted.at, it.due ?? 0)) / MIN)} min and no main whose topic covers it is idle`,
+	waited: (it, now) => `has waited ${Math.floor(waited(it, now) / MIN)} min and no main whose topic covers it is idle`,
 };
 /** The notice to the project's tower (§4, "When nobody claims"): the tower decides who takes it, or marks it unplaceable for the head tower. */
 export const waitsText = (it: Item, project: string, now: number, why: WaitsWhy) =>

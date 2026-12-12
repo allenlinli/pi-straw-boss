@@ -2,6 +2,8 @@
 
 Status: approved 2026-12-09 on origin/main 136ed5f5 (all seven recommendations, see [Boss decisions](#boss-decisions-2026-12-09)). Nothing is built. Amends [2026-12-05-load-gate.md](2026-12-05-load-gate.md) (the "load gate"), whose L1 to L5 are built (heavy slots, job exports, admission queue). The [open questions](#open-questions-for-the-boss) are answered; no slice waits on the boss.
 
+Backlog (boss 2026-12-13): the slice todos were removed from the sb main's list; this document is the record. When work starts, split it into todos again from the slices below.
+
 ## Boss words (binding)
 
 > 「三件都做」 (2026-12-09), on: (1) cap test runners' own worker count by load level, the minimum at red; (2) measure each heavy slot's real CPU and memory, and list runs over 1 hour to the command center; (3) a light lane, so single-package type-checks and single test files do not queue behind big suites.

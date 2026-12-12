@@ -2,6 +2,8 @@
 
 Status: proposed 2026-12-09 on sb 0.155.1 (origin/main c9179a51). Nothing is built. The [open questions](#open-questions-for-the-boss) at the end are the boss's; slices that name one wait for its answer.
 
+Backlog (boss 2026-12-13): the slice todos were removed from the sb main's list; this document is the record. When work starts, split it into todos again from the slices below.
+
 ## Boss words (binding)
 
 > 「我似乎真會需要一個總 main agent ，負責管理整體的負載和 agent system，也就是 head tower 可能要改成實體的（就是現在 sb 扮演的角色，由他來處理），不要叫 head tower（一般 tower 只負責轉達），應該叫指揮中心」 (2026-12-09)

@@ -9,6 +9,7 @@ import { repos } from "./topic-fixture.ts";
 import { sweepMoves } from "../src/pool/post.ts";
 import { claimItem, poolKey, postItem, readItem, readItems, storeOf } from "../src/pool/store.ts";
 import { recordPath, rolesDir } from "../src/roles.ts";
+import { createPoolWatch } from "../src/server/poolwatch.ts";
 
 // The `pool` tool (docs/specs/2026-12-02-todo-pool.md §3, §4): posting fresh work and moves, the turn's-end and start-sweep ingest of a move nobody posted, the claim's pick and its topic test, return and drop.
 
@@ -129,7 +130,8 @@ test("a move to pool becomes one item per todo, its blockedBy their after; a mov
 
 const hour = 3_600_000, start = Date.parse("2026-12-12T01:02:03.456Z");
 async function timedMove(bound = true) {
-	const r = repos(), dir = world.stateDir, { key } = poolKey(r.sb), { m, ledger, moves } = await mainAt("poster", r.wt, undefined, () => start);
+	const clock = { now: start };
+	const r = repos(), dir = world.stateDir, { key } = poolKey(r.sb), { m, ledger, moves } = await mainAt("poster", r.wt, undefined, () => clock.now);
 	const store = storeOf(r.sb);
 	store.init({ root: r.sb });
 	if (bound) store.setBinding({ source: "linear", targets: ["EX"] });
@@ -151,7 +153,7 @@ async function timedMove(bound = true) {
 		assert.ok("refusal" in claimItem(dir, key, first!.id, { by: "other", now: deadline - 1 }));
 		assert.ok("item" in claimItem(dir, key, first!.id, { by: "other", now: deadline }));
 	};
-	return { r, m, ledger, move, original, rows, sweep, pending, posted, post, moveAgain };
+	return { r, m, ledger, moves, move, original, rows, sweep, pending, posted, post, moveAgain, clock };
 }
 
 for (const recovery of ["agent_end", "boss_wrap", "startup sweep", "retry without until"]) test(`a refused post keeps its absolute deadline through ${recovery} and restart`, async () => {
@@ -170,6 +172,75 @@ for (const recovery of ["agent_end", "boss_wrap", "startup sweep", "retry withou
 	assert.equal(w.sweep(start + hour + 2), 0);
 	await w.moveAgain(); assert.match(text(await w.post("23h")), /posted already/);
 	assert.equal(w.rows().length, 2);
+});
+
+test("a held move explains recovery, survives the first turn end and still counts at wrap", async () => {
+	const w = await timedMove(), refusal = text(await w.post("25h"));
+	await w.m.fire("agent_end");
+	const wrap = text(await w.m.call("boss_wrap", { summary: "Done." }));
+	for (const message of [refusal, wrap]) {
+		assert.match(message, /held/i); assert.ok(message.includes(new Date(start + 25 * hour).toISOString()));
+		assert.match(message, /no ticket/i); assert.match(message, /retry.*until/i);
+	}
+	w.pending();
+});
+
+test("another turn can recover without a restart once the wait is under 24 hours", async () => {
+	const w = await timedMove();
+	assert.match(text(await w.post("25h")), /24 hours.*ttt/); await w.m.fire("agent_end");
+	w.clock.now = start + hour; await w.m.fire("agent_end"); w.pending();
+	w.clock.now++; await w.m.fire("agent_end"); await w.m.fire("agent_end"); w.posted(start + 25 * hour);
+});
+
+test("a running server retries only held moves, not unrelated fresh files, without needing another turn", async () => {
+	const w = await timedMove(), dir = world.stateDir, file = join(dir, `date_${w.m.id}.jsonl`);
+	mkdirSync(rolesDir(dir), { recursive: true });
+	writeFileSync(recordPath(dir, file), JSON.stringify({ role: "main", pane: "w:p", tab: "w:t", workspace: "w", file, at: start }));
+	writeFileSync(file, [{ type: "session", id: w.m.id }, { type: "custom", id: "leaf", parentId: null, customType: "todo/v1", data: { v: 1, ...w.ledger.state } }].map(v => JSON.stringify(v)).join("\n"));
+	assert.match(text(await w.post("25h")), /24 hours.*ttt/); await w.m.fire("agent_end");
+	const watch = createPoolWatch({ stateDir: dir, now: () => w.clock.now, ledgerMoves: w.moves, cwdOf: () => w.r.sb, live: () => new Set([w.m.id]),
+		log: event => assert.doesNotMatch(event, /error/), tell: async () => false, tellTower: async () => false, tellHead: async () => false });
+	await watch.tick([], []); w.pending();
+	const fresh = join(w.moves, "fresh.json");
+	writeFileSync(fresh, JSON.stringify({ ...JSON.parse(w.original), moveId: "fresh", tasks: [{ id: 3, subject: "this turn" }] }));
+	w.clock.now += hour; await watch.tick([], []); w.pending();
+	w.clock.now++; await watch.tick([], []); await watch.tick([], []); w.posted(start + 25 * hour);
+	assert.deepEqual(w.rows().map(i => i.movedUid), w.ledger.state.tasks.map(t => t.uid));
+	assert.ok(existsSync(fresh)); await w.m.fire("agent_end"); assert.equal(w.rows().length, 2);
+});
+
+for (const mode of ["turn", "sweep", "correction"]) test(`a held move keeps its post links and placement at ${mode}`, async () => {
+	const w = await timedMove(), target = await mainAt("recipient", w.r.sb), link = "car:abcdef1";
+	const placement = mode === "turn" ? { every: "1h" } : { device: "auto" };
+	const refused = await w.m.call("pool", { action: "post", move: w.move, until: "25h", waitsOn: [link], for: target.m.id, ...placement });
+	assert.match(text(refused), /24 hours.*ttt/); await w.m.fire("agent_end");
+	w.clock.now += 2 * hour;
+	if (mode === "turn") await w.m.fire("agent_end");
+	if (mode === "sweep") assert.equal(w.sweep(w.clock.now), 2);
+	if (mode === "correction") assert.equal((await w.post("22h")).isError, false);
+	const [first, second] = w.rows(); assert.ok(first && second);
+	assert.equal(first.until, start + (mode === "correction" ? 24 : 25) * hour);
+	assert.deepEqual(first.waitsOn, [link]); assert.ok(second.waitsOn?.includes(link));
+	assert.equal(first.for?.session, target.m.id);
+	if (mode === "turn") assert.equal(first.every, hour); else assert.equal(first.device?.to, "auto");
+	assert.ok("refusal" in claimItem(world.stateDir, poolKey(w.r.sb).key, first.id, { by: target.m.id, now: start + 30 * hour }));
+});
+
+test("only an authorized sweep may use the held project's path when the source topic has changed", async () => {
+	const w = await timedMove(); assert.match(text(await w.post("25h")), /24 hours.*ttt/);
+	assert.equal(sweepMoves(world.stateDir, w.moves, start + 2 * hour, () => undefined), 0); w.pending();
+	w.m.cwd = w.r.ttt;
+	assert.equal((await w.post("1h")).isError, true, "no cross-project explicit retry"); w.pending();
+	assert.equal(w.sweep(start + 2 * hour, w.r.ttt), 2); w.posted(start + 25 * hour);
+	assert.deepEqual(readItems(world.stateDir, poolKey(w.r.ttt).key), []);
+	assert.equal(w.rows()[0]!.task.metadata?.cwd, w.r.sb);
+});
+
+test("a sweep and a session resolving different projects cannot publish the same move twice", async () => {
+	const w = await timedMove(); assert.equal(w.sweep(start, w.r.ttt), 2);
+	await w.moveAgain(); await w.m.fire("agent_end");
+	assert.deepEqual(w.rows(), []);
+	assert.equal(readItems(world.stateDir, poolKey(w.r.ttt).key).length, 2);
 });
 
 test("only the poster can correct a refused deadline; the later carried wait and source proof survive", async () => {

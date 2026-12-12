@@ -81,6 +81,17 @@ test("a failed local write refuses synchronously; no bad or partial reservation 
 	assert.ok(existsSync(file));
 });
 
+test("F003: a damaged ticket claim stays exclusive and names its path on refusal and once in the watch log", async t => {
+	const w = rig(t), errors: string[] = [];
+	w.start(w.first); writeFileSync(w.file, "{");
+	w.deps.log = (event, facts) => { if (event === "pool-error") errors.push(String(facts.text)); };
+	const look = createPoolWatch(w.deps);
+	await look.tick([], []); await look.tick([], []);
+	assert.ok(w.start(w.second)?.includes(w.file));
+	assert.equal(errors.filter(e => e.includes(w.file)).length, 1);
+	assert.equal(readFileSync(w.file, "utf8"), "{");
+});
+
 test("the responder leaves an earlier refusal, other protocol versions and a disabled pool alone", t => {
 	const { stateDir, first, folder, start, r } = rig(t);
 	for (const [v, out] of [[2, {}], [1, { refuse: "already refused" }]] as const) {
@@ -129,8 +140,9 @@ test("a pool refusal frees its own reservation but cannot free a newer start", a
 	assert.ok("release" in held);
 	assert.ok(ticketTaken(w.stateDir, w.key, "mp-1"));
 	assert.ok("refusal" in reserveTicket(w.stateDir, options));
+	w.clock.advance(1);
 	assert.equal(w.start(w.first), undefined, "T2 may re-enter, unlike another pool claim");
-	assert.equal(held.release(), true);
+	assert.equal(held.release(), true, "the pool can still roll back after T2 renews the start");
 	assert.equal(w.start(w.second), undefined);
 	assert.equal(held.release(), false);
 	assert.match(w.start(w.first) ?? "", /second/);
@@ -151,6 +163,35 @@ test("unconfirmed starts (missing or open record) last ten minutes, never offere
 	assert.match(w.start(w.second) ?? "", /first/); assert.match(w.start(w.second, "MP-2") ?? "", /first/);
 	w.clock.advance(1); await w.tick();
 	assert.deepEqual(readdirSync(w.folder), []); assert.deepEqual([w.told, w.towers], [[], []]);
+});
+
+test("F001: a bad record elsewhere in the project cannot pin an unconfirmed ticket", async t => {
+	const w = rig(t); w.start(w.first);
+	writeFileSync(join(storeDirFor(w.r.sb).dir, "records", "p_bbbbbbbbbb.json"), '{"v":2}');
+	assert.equal(w.store.list().bad.length, 1);
+	w.clock.advance(10 * MIN); await w.tick();
+	assert.equal(w.start(w.second), undefined);
+});
+
+for (const missing of [true, false]) test(`F002: a retry gets its own ten minutes (missing record: ${missing})`, async t => {
+	const w = rig(t), uid = missing ? undefined : w.record();
+	assert.equal(w.start(w.first), undefined);
+	w.clock.advance(10 * MIN - 10_000);
+	assert.equal(w.start(w.first), undefined);
+	w.clock.advance(10_000); await w.tick();
+	assert.match(w.start(w.second) ?? "", /first/);
+	w.claim(uid ?? w.record()); w.clock.advance(MIN); await w.tick();
+	assert.match(w.start(w.second) ?? "", /first/);
+});
+
+test("F002: a late pool refusal cannot release a later retry by its own session", async t => {
+	const w = rig(t), { reserveTicket } = await import("../src/pool/tickets.ts");
+	const held = reserveTicket(w.stateDir, { session: w.first.id, cwd: w.r.sb, ticket: "MP-1", now: w.clock.now() });
+	assert.ok("release" in held);
+	w.clock.advance(1); assert.equal(w.start(w.first), undefined); // pool's own T2
+	w.clock.advance(1); assert.equal(w.start(w.first), undefined); // explicit retry
+	assert.equal(held.release(), false);
+	assert.match(w.start(w.second) ?? "", /first/);
 });
 
 test("a busy record waits for another look; a stale end never frees a new claim", async t => {

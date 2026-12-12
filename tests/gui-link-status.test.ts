@@ -4,7 +4,8 @@ import { get } from "node:http";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createControl } from "../src/control.ts";
-import { elsewhereLink, inProcessLink, type GuiLink } from "../src/link/guiport.ts";
+import { elsewhereLink, homeLink, inProcessLink, type GuiLink } from "../src/link/guiport.ts";
+import { LinkHolder } from "../src/link/holder.ts";
 import type { LinkAlert, LinkSummary } from "../src/link/holdertypes.ts";
 import type { PolicyDeps } from "../src/link/policy.ts";
 import { LinkStore } from "../src/link/store.ts";
@@ -68,6 +69,40 @@ test("an enabled primary waiting for the holder is not a setup prompt; a seconda
 	const secondary = await page(elsewhereLink())();
 	assert.deepEqual([secondary.status, secondary.body.error, secondary.body.linkStatus], [409, "no_link", { state: "unavailable" }]);
 	assert.deepEqual((await home(elsewhereLink())).linkStatus, { state: "unavailable" });
+});
+
+for (const fail of [false, true]) test(`Home and Teams wait for the first roster read, then ${fail ? "clear a failed start and recover" : "report active"}`, async (t) => {
+	let unattended = true;
+	const server = linkServer(world, { start: false, deps: { policy: policy(() => JSON.stringify({ unattended })) } });
+	const link = inProcessLink(noLink, () => server.service, () => server.id);
+	const states = async () => [(await homeLink(link)).linkStatus, (await page(link)()).body.linkStatus];
+	// Hold the real start() after it sets running, so a failure also takes its real stop path.
+	const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), refresh = LinkHolder.prototype.refresh;
+	t.mock.method(LinkHolder.prototype, "refresh", async function (this: LinkHolder) {
+		entered.resolve();
+		await release.promise;
+		if (fail) throw new Error("first roster failed");
+		await refresh.call(this);
+	}, { times: 1 });
+	const look = server.service.look();
+	try {
+		await Promise.race([entered.promise, look.then(() => assert.fail("start skipped the first roster read"))]);
+		assert.equal(server.service.holder?.active, true);
+		assert.deepEqual(await states(), [{ state: "waiting" }, { state: "waiting" }]);
+	} finally {
+		release.resolve();
+		if (fail) await assert.rejects(look, /first roster failed/);
+		else await look;
+	}
+	if (fail) {
+		assert.equal(server.service.holder?.active, false);
+		assert.equal(server.service.store.readHolder(), undefined);
+		unattended = false;
+		assert.deepEqual(await states(), [{ state: "not_configured" }, { state: "not_configured" }]);
+		unattended = true;
+		await server.service.look();
+	}
+	assert.deepEqual(await states(), [active, { ...active, policy: "unattended" }]);
 });
 
 test("an explicit policy refusal reaches shared Home as a category only; enable remains a separate local route", async () => {

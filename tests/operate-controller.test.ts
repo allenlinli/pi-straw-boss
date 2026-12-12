@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { createControl } from "../src/control.ts";
 import { startGui } from "../src/gui.ts";
+import { activeStatus } from "../src/link/guistatus.ts";
+import type { LinkAlert, LinkSummary } from "../src/link/holdertypes.ts";
 import type { Net, Unit } from "../src/net.ts";
 import { REQUEST_MS } from "../src/server/operatehost.ts";
 import type { Reply } from "../src/control.ts";
@@ -176,6 +178,35 @@ test("the tower of a team-only session is a stub whose live ally runs of the ses
 	w.box(B).snap(netOf(baseOf("wA", [], { tower: tower(["r2"]) })));
 	await w.pump();
 	assert.deepEqual(w.host.merge(LOCAL).bases[1]!.tower!.service!.allyRuns.map((r) => r.id).sort(), ["r1", "r2"]);
+});
+
+test("Home counts only visible Link decisions on a first merge and on box changes without another local read", async () => {
+	const dialog = (dialogId: string, team: string): LinkAlert => ({ id: `dialog/${dave.id}/${dialogId}`, kind: "dialog", level: "warning", team, teamName: team, data: { device: dave.id, dialogId, answered: 0 } });
+	const confirm = { dialogId: "c", args: "", team: A, from: "d", fromLabel: "d", fromShort: "d", digest: "digest", tool: "tool", tower: "tower", at: 0 };
+	const link: LinkSummary = { allies: [], units: [], confirms: [confirm], alerts: [
+		dialog("d1", A), dialog("d1", B), dialog("d2", A), dialog("d2", B),
+		{ ...dialog("sent", A), data: { device: dave.id, dialogId: "sent", answered: 1 } },
+		{ id: "confirm/c", kind: "confirm", team: A, teamName: A, level: "warning", data: {} },
+	] };
+	const local: Net = { ...LOCAL, link, linkStatus: activeStatus(link, 2) }, original = structuredClone(local);
+	const snapshot = (...ids: string[]) => netOf(baseOf("wA", [["t1", ids.map((id) => unit(id, { mark: "waiting", pending: PENDING(id) }))]]));
+	const w = await live({}, snapshot("d1"));
+	const counts = (net: Net) => {
+		const status = net.linkStatus;
+		return status?.state === "active" ? [net.link!.alerts.length, status.pending, status.notices] : undefined;
+	};
+	assert.deepEqual(counts(w.host.merge(local)), [4, 2, 1]);
+	assert.deepEqual(w.host.merge({ ...LOCAL, link, linkStatus: { state: "unknown" } }).linkStatus, { state: "unknown" });
+	assert.equal("linkStatus" in w.host.merge({ ...LOCAL, link }), false);
+	const updates: Net[] = [], stop = w.host.onChange(() => updates.push(w.host.merge(local)));
+	w.box().snap(snapshot("d1", "d2", "sent"));
+	await w.run(500);
+	assert.deepEqual(counts(updates.at(-1)!), [1, 1, 0]);
+	w.partition(true);
+	await w.run(50_000);
+	stop();
+	assert.deepEqual(counts(updates.at(-1)!), [6, 3, 1]);
+	assert.deepEqual(local, original);
 });
 
 test("the box's events join the net's, and a dialog the remote unit answers is no longer shown as a forwarded card", async () => {

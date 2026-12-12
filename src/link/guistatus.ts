@@ -22,18 +22,24 @@ export type GuiLinkStatus =
 
 /** Alert IDs are the holder's request keys (holdview.ts): a confirm repeats a row of confirms,
  * and the same dialog on two teams is one request from one device. Nothing here creates an alert. */
+export function activityCounts(summary: LinkSummary) {
+	const pending = new Set(summary.confirms.map((c) => `confirm/${c.dialogId}`)), joins = new Set<string>(), notices = new Set<string>();
+	for (const { id, kind, data } of summary.alerts) {
+		if (kind === "join-request") joins.add(id);
+		else if (kind === "confirm" || (kind === "dialog" && data.closed === undefined && !data.answered)) pending.add(id);
+		else notices.add(id);
+	}
+	return { pending: pending.size, joins: joins.size, notices: notices.size };
+}
+
 export function activeStatus(summary: LinkSummary, teams: number, rows?: LinkView["teams"]): GuiLinkStatus {
 	const known = new Set<string>(), online = new Set<string>();
 	for (const ally of summary.allies) {
 		known.add(ally.device);
 		if (ally.online) online.add(ally.device);
 	}
-	const pending = new Set(summary.confirms.map((c) => `confirm/${c.dialogId}`)), joins = new Set<string>(), notices = new Set<string>();
 	const outages = new Map<string, number | undefined>();
-	for (const { id, kind, team, data } of summary.alerts) {
-		if (kind === "join-request") joins.add(id);
-		else if (kind === "confirm" || (kind === "dialog" && data.closed === undefined && !data.answered)) pending.add(id);
-		else notices.add(id);
+	for (const { kind, team, data } of summary.alerts) {
 		if (kind === "unreachable") {
 			const n = data.minutes;
 			if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) outages.set(team, n);
@@ -42,7 +48,7 @@ export function activeStatus(summary: LinkSummary, teams: number, rows?: LinkVie
 	}
 	for (const row of rows ?? []) if (row.relayDown && !outages.has(row.team)) outages.set(row.team, undefined);
 	return {
-		state: "active", teams, known: known.size, online: online.size, pending: pending.size, joins: joins.size, notices: notices.size,
+		state: "active", teams, known: known.size, online: online.size, ...activityCounts(summary),
 		outages: Array.from(outages, ([team, minutes]) => minutes === undefined ? { team } : { team, minutes }),
 	};
 }

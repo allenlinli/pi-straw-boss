@@ -3,6 +3,7 @@ import type { DeviceUnits, LinkSummary } from "../src/link/holdertypes.ts";
 import type { Base, Net, Unit } from "../src/net.ts";
 import type { HeadUnit } from "../src/nethead.ts";
 import { mountCalm } from "./calm.ts";
+import { mapTotals } from "./mapframe.ts";
 import type { CarCardView } from "./trains.ts";
 import { menuAround, nameMenu } from "./menu.ts";
 import { replay } from "./dom.ts";
@@ -440,6 +441,7 @@ export function mountPage(): Page {
 		/** The totals in the header: drawn for every route, since the header is always in view. */
 		stats(net) {
 			const units = net.bases.flatMap((b) => [...(b.tower?.subs ?? []), ...b.tabs.flatMap((t) => t.units.flatMap((u) => [u, ...u.subs]))]);
+			byId("map-counts", HTMLElement).textContent = mapTotals(net.bases.length, units.length);
 			const count = (m?: Mark) => String(units.filter((u) => !m || u.mark === m).length);
 			byId("s-commanding", HTMLElement).parentElement!.toggleAttribute("data-on", units.some((u) => u.mark === "commanding"));
 			const T = net.yards ? yardsModel : undefined, loose = T?.yardMap(net).loose ?? [], chip = byId("yard-loose", HTMLElement); // projects no unit of the net places keep a chip of their own in the header
@@ -455,6 +457,7 @@ export function mountPage(): Page {
 			useYards(T?.trainNotes(net, ctx) ?? new Map(), map?.integrators ?? new Map(), T?.trainWaits(net), T?.carCards(net, ctx.now));
 			const yardOf = (id: string) => ((projects) => (T && projects?.length ? { projects, chip: T.chipWords(T.sumCounts(projects.map((p) => counts.get(p)!))) } : undefined))(map?.byBase.get(id));
 			const { bases: ordered, loose, under } = arrange(net, mergeAllies(net.link?.allies ?? [])), allies = loose.map((a) => ({ ...a, id: `ally/${a.id}`, ally: true as const })); // local bases, remote bases, then the ally cards no live remote base holds
+			byId("map", HTMLElement).toggleAttribute("data-empty", !ordered.length && !loose.length);
 			fillHeadNode(byId("head-node", HTMLElement), net.head);
 			sync(bases, [...ordered, ...allies], (item) => ("ally" in item ? allyEl() : baseEl()), (el, item) => ("ally" in item ? fillAlly(el, item, net.link) : fillBase(el, item, { under: under.get(item.id), link: net.link, yard: yardOf(item.id) })));
 			for (const el of bases.children) if (!packed.has(el)) (packed.add(el), pack.observe(el));

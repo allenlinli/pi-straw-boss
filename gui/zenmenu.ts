@@ -19,14 +19,14 @@ export function mountMenu(deps: MenuDeps, leave: () => void) {
 	const panel = h("div", { class: "zen-menu", role: "group", "aria-label": m.zen_menu(), hidden: "" }), host = h("div", { class: "zen-menuhost" }, button, panel);
 	const redraw: (() => void)[] = [], controls: HTMLElement[] = [];
 	const row = (label: string, ...ctl: HTMLElement[]) => (controls.push(...ctl), h("div", { class: "zen-row" }, h("span", { class: "zen-rowlab" }, label), h("span", { class: "zen-ctl" }, ...ctl)));
-	const pick = (text: string, pressed: () => boolean, run: () => void) => {
-		const b = h("button", { type: "button", class: "zen-opt" }, text);
+	const pick = (text: string, lang: string, pressed: () => boolean, run: () => void) => {
+		const b = h("button", { type: "button", class: "zen-opt", lang }, text);
 		b.onclick = () => (run(), close()); // a choice is made: the menu has done its work
 		redraw.push(() => b.setAttribute("aria-pressed", String(pressed())));
 		return b;
 	};
 	const { language, sound } = deps;
-	if (language) panel.append(row(m.language(), ...language.names().map((l) => pick(l.name, () => language.get() === l.id, () => language.set(l.id)))));
+	if (language) panel.append(row(m.language(), ...language.names().map((l) => pick(l.name, l.id, () => language.get() === l.id, () => language.set(l.id)))));
 	if (sound) {
 		// One class: its switch, then its volume. A volume's release plays the class's sample (the effects' bowl; Background has none), the switch of another tab redraws an open panel.
 		const strip = (label: string, cls: Switch, extra: HTMLElement[] = []) => {
@@ -36,7 +36,7 @@ export function mountMenu(deps: MenuDeps, leave: () => void) {
 			vol.oninput = () => cls.setVolume(Number(vol.value));
 			vol.onchange = () => cls.try();
 			redraw.push(draw), cls.onChange(() => open && draw());
-			panel.append(row(label, on, ...extra), row(m.sound_volume(), vol));
+			panel.append(row(label, ...extra, on), row(m.sound_volume(), vol));
 		};
 		const eff = sound.effects.all, tryBtn = eff && h("button", { type: "button", class: "zen-opt" }, m.zen_try());
 		if (tryBtn) tryBtn.onclick = () => eff();

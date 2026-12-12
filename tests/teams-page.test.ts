@@ -292,6 +292,8 @@ for (const local of [false, true]) test(`Join notice keeps confirms and chimes b
 	bar.net(view);
 	bar.net(view);
 	assert.deepEqual(news, [1]);
+	assert.equal(btn.querySelector(".link-wide")?.textContent, "Link alerts 2");
+	assert.equal(btn.querySelector(".link-compact")?.textContent, "Link 2");
 	assert.deepEqual(list.querySelectorAll("button").map((b) => b.textContent), ["Allow", "Deny"]);
 	const join = list.querySelector('[data-kind="join-request"]')!;
 	assert.match(join.textContent, local ? /Review$/ : /Review on the host computer\./);

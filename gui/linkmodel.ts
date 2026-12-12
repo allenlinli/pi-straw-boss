@@ -44,7 +44,7 @@ export function alertLine(a: LinkAlert): string {
 	}
 }
 
-/** The line of a confirm a teammate's tower asked of this computer (the header's Link notices and Zen's card say it the same way). */
+/** The header's Link notice for a tool call a teammate's tower asked this computer to confirm. */
 export const confirmLine = (c: ConfirmView): string => alertLine({ id: "", kind: "confirm", level: "warning", team: c.team, teamName: "", data: { label: c.fromLabel, short: c.fromShort, tool: c.tool, tower: c.tower } });
 
 /** The alerts that want the boss to act or look now (everything but a quiet inbox note), most urgent first. */

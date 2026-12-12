@@ -12,7 +12,6 @@ import { type AnswerPost, mountAsk } from "./ask.ts";
 import type { Chat, Data, HistoryEvent, Who } from "./chat.ts";
 import { mountComposer } from "./composer.ts";
 import { h } from "./dom.ts";
-import { confirmLine } from "./linkmodel.ts";
 import { type PairRequest, pairLine } from "./pairs.ts";
 import { proposalText } from "./towermodel.ts";
 import { confirmPanel, pairPanel, proposalPanel } from "./zendecide.ts";
@@ -161,8 +160,14 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 	const endedOf = (outcome?: Outcome) => outcome === "elsewhere" || outcome === "gone" || outcome === "error" || outcome === "ended" || outcome === "expired";
 	/** Who asks on a run card (§2.3): the tower and its base, the head, or a teammate's run on this computer. */
 	const runWho = (a: Alert, d: RunDialog) => (a.role === "head" ? noun("head_tower") : d.run === "ally" ? m.zen_run_ally({ device: d.label ?? "", name: deps.label(d.workspace) }) : `${m.zen_run_who({ name: a.name })}${deps.label(d.workspace) && deps.label(d.workspace) !== a.name ? `   ${deps.label(d.workspace)}` : ""}`);
-	/** What a card asks, in the page's language: the long sentence of the Link notice, the request's line, or the run's proposal with the message it comes from. */
-	const cardSaid = (c: NonNullable<Alert["card"]>) => (c.kind === "confirm" ? confirmLine(c.confirm) : c.kind === "dialog" ? c.line : c.kind === "pair" ? pairLine(c.request) : c.kind === "run" ? "" : proposalText(c.proposal));
+	/** The forwarded dialog already supplies the question in its answer panel. */
+	const cardSaid = (c: NonNullable<Alert["card"]>) => {
+		if (c.kind === "confirm") {
+			const { tower, tool, fromLabel: label } = c.confirm;
+			return tower ? m.zen_link_confirm({ tower, tool, label }) : m.zen_link_plain({ tool, label });
+		}
+		return c.kind === "pair" ? pairLine(c.request) : c.kind === "proposal" ? proposalText(c.proposal) : "";
+	};
 	/** A control that can be pressed takes the focus; false when there is none, or it is off. */
 	const focusOn = (b?: HTMLElement | null | false) => Boolean(b && b.isConnected && !(b as HTMLButtonElement).disabled && (b.focus(), true));
 	function makeCard(a: Alert): Card {
@@ -170,8 +175,11 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		const slot = h("div", { class: "zen-answer" }), skip = h("button", { type: "button", class: "cmp-alt zen-skip" }, m.zen_not_now());
 		const unit = unitOf(a), run = a.card?.kind === "run" ? a.card.dialog : undefined, hist = trust || a.wait || (a.card && !(run && a.unit)) ? undefined : mountHistory({ key: unit, chat: mounts.chat, data: deps.data, who: () => locate(net, unit)?.u ?? { key: unit, name: a.name, role: a.role, mark: a.mark }, away: () => !can(locate(net, unit)?.base, "input"), watch: deps.watch, changed: () => sync() });
 		const ctx = h("button", { type: "button", class: "cmp-link zen-history-btn", "aria-keyshortcuts": "H", "aria-expanded": "false", "aria-controls": hist?.el.getAttribute("id") ?? "" }, m.zen_history());
-		const inner = h("div", { class: "zen-card-in" }, run ? h("p", { class: "zen-meta zen-run-who" }, runWho(a, run)) : null, h("h2", { class: "zen-who" }, titleOf(a)), run ? h("p", { class: "zen-run-title" }, run.title) : null, a.wait || a.card ? null : h("p", { class: "zen-meta" }, trust ? whereOf(trust) : `${((u) => (u ? roleWord(u.role, u.duty) : roleName(a.role)))(locate(net, unit)?.u)} · ${deps.label(a.ws)}`), trust || run ? null : said, slot, run ? said : null, hist?.el, h("div", { class: "zen-acts" }, hist && ctx, skip), out);
+		const link = a.card?.kind === "confirm" || a.card?.kind === "dialog" ? a.card : undefined;
+		const source = link && (link.kind === "confirm" ? `${m.link_name()} / ${link.confirm.fromShort}` : link.line);
+		const inner = h("div", { class: "zen-card-in" }, run ? h("p", { class: "zen-meta zen-run-who" }, runWho(a, run)) : null, h("h2", { class: "zen-who" }, titleOf(a)), source ? h("p", { class: "zen-meta" }, source) : null, run ? h("p", { class: "zen-run-title" }, run.title) : null, a.wait || a.card ? null : h("p", { class: "zen-meta" }, trust ? whereOf(trust) : `${((u) => (u ? roleWord(u.role, u.duty) : roleName(a.role)))(locate(net, unit)?.u)} · ${deps.label(a.ws)}`), trust || run ? null : said, slot, run ? said : null, hist?.el, h("div", { class: "zen-acts" }, hist && ctx, skip), out);
 		const el = h("section", { class: "zen-card", tabindex: "-1" }, inner);
+		if (link) el.dataset.link = link.kind;
 		const sync = () => {
 			const has = Boolean(hist) && hasHistory(net, unit);
 			if (!has) hist?.close();

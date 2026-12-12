@@ -58,7 +58,9 @@ export function mountLinkBar(local: boolean, news: (count: number) => void) {
 			[known, first] = [need, false];
 			const count = alerts.length + confirms.length;
 			btn.hidden = count === 0;
-			btn.textContent = m.link_alerts_button({ count: String(count) });
+			const full = m.link_alerts_wide({ count: String(count) });
+			btn.setAttribute("aria-label", full);
+			btn.replaceChildren(h("span", { class: "link-wide" }, full), h("span", { class: "link-compact" }, m.link_alerts_button({ count: String(count) })));
 			btn.dataset.state = confirms.length || alerts.some((a) => a.level === "error") ? "error" : alerts.some((a) => a.level === "warning") ? "waiting" : "done";
 			if (!count && pop.matches(":popover-open")) pop.hidePopover();
 			list.replaceChildren(...nodes(...confirms.map(confirmRow), ...alerts.map((a) => {

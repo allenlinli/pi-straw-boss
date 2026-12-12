@@ -23,6 +23,7 @@ import { MODAL, mountHotkeys } from "./hotkeys.ts";
 import { mountLinkBar } from "./linkbar.ts";
 import { mountLinkHome } from "./linkhome.ts";
 import { mountMenus } from "./menu.ts";
+import { mapFrame } from "./mapframe.ts";
 import { mountNotify } from "./notify.ts";
 import { mountQuit, showDismissAll } from "./quit.ts";
 import { mountPage } from "./render.ts";
@@ -144,10 +145,14 @@ function icon(n: number, again = false) {
 	const requested = plain;
 	void requested.then((svg) => svg && requested === plain && n === badged && (tabIcon.href = iconHref(svg, n, badgeOf(themeMap, view.face(), phaseNow()))));
 }
-/** A phone's `⋯` in the header shows only while something is behind it (Dismiss finished, head, auto mode); when all go, its panel closes. */
+const frame = mapFrame(el), phone = matchMedia("(max-width: 640px)");
+phone.addEventListener("change", moreActs);
+/** On Home, Settings alone is enough to keep More available on a phone. */
 function moreActs() {
-	const none = el("dismiss-all").hidden && el("head-btn").hidden && el("auto-sw").hidden;
+	const map = core.current.view === "map";
+	const none = !map && el("dismiss-all").hidden && el("head-btn").hidden && el("auto-sw").hidden;
 	el("bar-more").hidden = none;
+	frame(map, phone.matches);
 	if (none && el("bar-pop").matches(":popover-open")) el("bar-pop").hidePopover();
 }
 /** Standard's page for a snapshot while it is shown (pagecore.ts says when). */
@@ -170,7 +175,8 @@ function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 function navigate(next: Route, before: Route) {
 	const from = next.view === "workspace" && before.view === "map" ? document.querySelector(`#bases [data-key="${CSS.escape(next.ws)}"]`)?.getBoundingClientRect() : undefined;
 	const slot = next.view === "head" ? "session" : next.view; // the head page is the session view, on the head's key
-	document.body.dataset.route = slot; // a phone's map has no location bar (style.css): the page is the net itself
+	document.body.dataset.route = slot;
+	moreActs();
 	drawer?.route(next);
 	if (next.view === "workspace" || next.view === "session" || next.view === "head") loadFocus();
 	el("map").hidden = next.view !== "map";

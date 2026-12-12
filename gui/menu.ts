@@ -7,7 +7,8 @@ import { m } from "./sentences.ts";
 // they always had (style.css, "A phone's menus"), so nothing here changes the desktop layout. The controls inside keep their own `data-close` and handlers: Quit still asks first (quit.ts).
 
 let serial = 0;
-const ITEMS = "button:not([disabled]):not([hidden]), a[href]:not([hidden])";
+// The auto chip remains mounted when its whole row is hidden. Never focus a control under such a row.
+const items = (pop: HTMLElement) => [...pop.querySelectorAll<HTMLElement>("button:not([disabled]), a[href]")].filter((item) => !item.closest("[hidden]"));
 
 /** The `⋯` button of the popover `panel` (given an id when it has none). `name` says what the menu is for, in the button's label. */
 export function moreButton(panel: HTMLElement, name?: string): HTMLButtonElement {
@@ -63,13 +64,13 @@ export function mountMenus() {
 		if (!pop || (event as ToggleEvent).newState !== "open") return;
 		const button = invoker(pop);
 		if (button) place(pop, button);
-		pop.querySelector<HTMLElement>(ITEMS)?.focus({ preventScroll: true }); // a keyboard or a switch lands in the panel; Tab would otherwise have to find it
+		items(pop)[0]?.focus({ preventScroll: true }); // a keyboard or a switch lands in the panel; Tab would otherwise have to find it
 	}, true);
 	document.addEventListener("keydown", (event) => {
 		const pop = pops(event.target);
 		if (!pop || !pop.matches(":popover-open")) return; // above 640 px the panel is `display: contents` and never open: the arrows keep scrolling the page
 		if (event.key === "Escape") return void (event.preventDefault(), pop.hidePopover(), invoker(pop)?.focus());
-		const list = [...pop.querySelectorAll<HTMLElement>(ITEMS)], next = step(list, list.indexOf(document.activeElement as HTMLElement), event.key);
+		const list = items(pop), next = step(list, list.indexOf(document.activeElement as HTMLElement), event.key);
 		if (next) (event.preventDefault(), next.focus());
 	});
 	// An item that acts closes the menu (a Quit opens its own dialog); one that opens another popover or says it keeps the menu (`data-menu-keep`: a result shows inside) leaves it open.

@@ -1,10 +1,9 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { everyOf, FOR_MS, type Item, type PoolTask } from "./rule.ts";
 import { checkTask, withoutProof } from "./task.ts";
-import { postBatch } from './movewaits.ts';
-import { isItemId, poolDir, poolKey, postItem } from "./store.ts";
-import { moveWaitRefusal } from './waitguard.ts';
+import { ingestMove } from './movejournal.ts';
+import { isItemId, postItem, preparePost } from "./store.ts";
 import { taskTargets } from "../topic.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
@@ -35,14 +34,14 @@ export function readPoolMove(file: string): { moveId: string; from: string; task
 	try { m = JSON.parse(readFileSync(file, "utf8")); } catch (error) { throw new Error(`the move file cannot be read (${(error as Error).message.slice(0, 120)})`); }
 	if (!isObject(m) || m.kind !== "todo/move-v1" || typeof m.moveId !== "string" || typeof m.from !== "string" || !Array.isArray(m.tasks)) throw new Error("that is no todo/move-v1 file");
 	if (m.to !== "pool") throw new Error(`that move went to ${JSON.stringify(m.to)}, not to "pool": move the todos with todo {"action":"move","ids":[…],"to":"pool"}`);
-	return { moveId: m.moveId, from: m.from, tasks: m.tasks.filter(isObject) };
+	if (!m.tasks.length || !m.tasks.every(isObject) || m.tasks.some(t => typeof t.subject !== 'string')) throw new Error('a move needs todos with subjects');
+	return { moveId: m.moveId, from: m.from, tasks: m.tasks };
 }
 /** A stopped poster has no live branch to inspect: sb's own role record locates its session ledger. */
 function ledgerOfPoster(state: string, from: string): Json[] {
 	const record = readRecords(state).find(r => idOfFile(r.record.file) === from);
 	return record ? sessionTasks(record.record.file, from) : [];
 }
-const markOf = (stateDir: string, key: string, moveId: string) => join(poolDir(stateDir, key), "ingested", encodeURIComponent(moveId));
 /** A ledger task as a pool task: without `id`, `status`, `blockedBy`, `origin` and `moved`; every other field kept, the branch binding with its start too (the ledger judged the move). */
 export const poolTaskOf = (t: Json): PoolTask => (({ id: _i, status: _s, blockedBy: _b, origin: _o, moved: _m, ...rest }) => rest as PoolTask)(t);
 
@@ -50,10 +49,6 @@ export const poolTaskOf = (t: Json): PoolTask => (({ id: _i, status: _s, blocked
 export function postMove(stateDir: string, file: string, o: PostOpts & { from?: string; ledger?: () => Json[] }): Item[] {
 	const m = readPoolMove(file);
 	if (o.from !== undefined && m.from !== o.from) throw new Error("that move is another session's: post your own moves");
-	const { key } = poolKey(o.project), mark = markOf(stateDir, key, m.moveId);
-	try { readFileSync(mark); return []; } catch { /* not posted yet */ }
-	const no = moveWaitRefusal(stateDir, o.project, m.tasks, o.now, o.until);
-	if (no) throw new Error(no);
 	// The move file is an input, not evidence. Check the entire batch before writing its first item. An offline sweep finds the same tombstones through sb's role record.
 	const urgent = m.tasks.filter(t => isObject(t.metadata) && t.metadata.priority === "urgent");
 	const source = o.ledger?.() ?? (m.tasks.some(t => typeof t.uid === 'string') ? ledgerOfPoster(stateDir, m.from) : []);
@@ -64,13 +59,13 @@ export function postMove(stateDir: string, file: string, o: PostOpts & { from?: 
 		const was = tombs.get(t.uid);
 		if (typeof t.uid !== "string" || !t.uid || was?.id !== t.id || !isObject(was?.metadata) || was.metadata.priority !== "urgent" || was.metadata.ticket !== (t.metadata as Json).ticket) throw new Error("sb: an urgent move to the pool needs the matching urgent todo in the source ledger");
 	}
-	const items = postBatch(m.tasks, (t, after) => postItem(stateDir, {
-		...common(o), movedUid: movedUid(t), ...(isObject(t.metadata) && t.metadata.priority === 'urgent' ? { priorityProof: 'ledger' } : {}),
+	const verified = o.from === m.from && m.tasks.length === tombs.size && m.tasks.every(movedUid)
+		&& new Set(m.tasks.map(t => t.uid)).size === tombs.size;
+	const items = ingestMove(stateDir, m, { ...o, verified }, (t, after, id, until) => preparePost({
+		...common(o), until, movedUid: movedUid(t), ...(isObject(t.metadata) && t.metadata.priority === 'urgent' ? { priorityProof: 'ledger' } : {}),
 		task: aimed(withoutProof(poolTaskOf(t)), o), after: [...after, ...(o.after ?? [])],
-	}));
-	mkdirSync(join(mark, ".."), { recursive: true, mode: 0o700 });
-	writeFileSync(mark, `${JSON.stringify({ at: o.now, items: items.map((i) => i.id) })}\n`, { mode: 0o600 });
-	rmSync(file, { force: true });
+	}, id));
+	if (items.length) rmSync(file, { force: true });
 	return items;
 }
 
@@ -84,7 +79,7 @@ export function sweepMoves(stateDir: string, ledgerMoves: string, now: number, p
 		try { m = readPoolMove(file); } catch { continue; }
 		const project = projectOf(m.from);
 		if (!project) continue;
-		try { n += postMove(stateDir, file, { project, by: `session:${m.from}`, now, aim: project }).length; } catch { /* the next sweep tries again */ }
+		try { n += postMove(stateDir, file, { project, by: `session:${m.from}`, now, aim: project, from: m.from }).length; } catch { /* the next sweep tries again */ }
 	}
 	return n;
 }

@@ -825,6 +825,9 @@ A project's work pool holds todos nobody has claimed and todos that come back on
 The pool offers the item, lets a main claim it or pushes it to another device only after both links have landed and two hours have passed.
 In a project bound to a tracker through ttt, sb refuses the whole `todo move` to the pool if any selected todo's `until` is 24 hours or more away.
 The todos stay pending in the original list; sb does not create a ticket.
+If the poster first sets `until: "25h"` on `pool post` after the move, sb refuses the post but keeps the move file and remembers the exact time.
+At turn end, wrap-up or server startup, sb retries with that same deadline and posts the batch only if less than 24 hours remain.
+The poster can retry with the same `move` path and a corrected `until`.
 Without a tracker binding, the pool accepts longer waits.
 A moved todo keeps its links and deadline as well as the conditions on the post; the later deadline applies.
 `pool wait` replaces the links on an open item with `waitsOn`, clears them with `[]` and leaves them alone if only `until` changes.

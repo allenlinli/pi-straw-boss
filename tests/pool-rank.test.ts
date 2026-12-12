@@ -7,6 +7,7 @@ import { claimOp, type Local, type Remote } from "@weihung1017/work-store/rules"
 import { writeJson } from "../src/capacity.ts";
 import { claimItem, movesDir, poolDir, poolKey, postItem, readItem, type PostInput } from "../src/pool/store.ts";
 import { reserveTicket, ticketTaken } from "../src/pool/tickets.ts";
+import { admitPoints, createWorkerCap, deviceRoom } from "../src/workercap.ts";
 import { type Agent, World } from "./fakes.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { attachLedger } from "./ledger-fake.ts";
@@ -159,6 +160,50 @@ test("unknown is reported, not a hit or a claim that every peer answered; no led
 	assert.equal(a.ledger.state.tasks.length, 1);
 });
 
+test("PR2-F006: the tool names the return action and what list all adds", async t => {
+	const a = await rig(t), description = a.m.tools.get("pool")!.description;
+	assert.match(description, /return: release\/decline/); assert.match(description, /all adds (?:taken|claimed)/);
+});
+
+test("PR2-F005: an older server's refusal and a reply without peer reports never imply availability", async t => {
+	const a = await rig(t); a.ticket(); a.ticket("APP-2"); a.start();
+	a.point(() => ({ ok: false, error: "unknown cmd: owner-point" }));
+	const result = await a.claim("APP-1");
+	assert.equal(result.isError, false); assert.match(text(result), /unknown cmd: owner-point/);
+	a.point(() => ({}));
+	assert.match(text(await a.claim("APP-2")), /unknown: no peer reports/i);
+});
+
+test("PR2-F004: a claimed post with the same ticket excludes a bound record even before the holder imports", async t => {
+	const a = await rig(t), uid = a.ticket(), fallback = a.post("fallback");
+	const posted = a.post("linked", a.now, { task: { subject: "linked", metadata: { ticket: "app-1" } } });
+	assert.ok("item" in claimItem(a.dir, a.key, posted.id, { by: "other", now: a.now }));
+	a.start();
+	assert.match(text(await a.claim(uid)), /APP-1.*claimed/i);
+	assert.equal(await a.take(), fallback.id);
+	assert.deepEqual(a.events, []); assert.equal(a.taken(), false);
+});
+
+test("PR2-F003: a missing responder costs one query per pool instance, with the right manual alternative on later calls", async t => {
+	const a = await rig(t); a.ticket("APP-1", 1); a.ticket("APP-2");
+	assert.equal(await a.take(), a.post("fallback").id);
+	assert.match(text(await a.claim("APP-2")), /team_work start APP-2/);
+	assert.equal(await a.take(), a.post("again").id);
+	assert.deepEqual(a.events, ["point APP-1 reserved=true"]);
+	assert.equal(a.taken(), false); assert.equal(a.taken("APP-2"), false);
+});
+
+for (const refusal of ["No ttt workspace at /repo: run `ttt init` there first.", "The workspace's source linear is not one ttt 4.2.0 supports (github).", "ttt 3.0.0 has no `ttt capabilities --toon`; team_work needs ttt >= 3.5.0."]) test(`PR2-F002: skip other tickets this call only: ${refusal}`, async t => {
+	const a = await rig(t), first = a.ticket("APP-1", 1); a.ticket("APP-2");
+	let ready = false;
+	a.start(id => ready ? ok(id) : { ok: false, refusal });
+	const result = await a.claim();
+	assert.equal(result.isError, true); assert.ok(text(result).includes(refusal)); assert.doesNotMatch(text(result), /team_work start/);
+	assert.deepEqual(a.events, ["point APP-1 reserved=true", "start APP-1"]); assert.equal(a.taken(), false);
+	ready = true;
+	assert.equal(await a.take(), first);
+});
+
 test("the query holds no item lock: recheck the source and pending main todos before starting; skip a local race too", async t => {
 	const a = await rig(t), first = a.ticket("APP-1", 1), second = a.ticket("APP-2"), raced = a.post("raced", a.now - 2), last = a.post("last");
 	a.point(id => {
@@ -183,6 +228,29 @@ test("an unattended main checks capacity before starting and a refusal frees its
 	assert.equal(await a.take(), last.id);
 	assert.deepEqual(a.events.filter(e => e.startsWith("start")), ["start APP-2"]);
 	assert.equal(a.taken("APP-2"), false);
+});
+
+for (const by of ["owner", "uid"] as const) test(`PR2-F001: a worker launched by ${by} takes over only its own ticket's reservation, only on admission`, async t => {
+	const a = await rig(t, true); a.ticket("APP-1", 1, a.now, { points: 2 }); a.start();
+	writeJson(a.dir, "config.json", { capacity: { budget: 3 } });
+	const result = await a.claim(); assert.equal(result.isError, false, text(result));
+	await a.m.tool("todo", { action: "import", path: details(result).path, append: true });
+	await a.m.tool("todo", { action: "update", id: 1, owner: "fix" });
+	const uid = a.ledger.state.tasks[0]!.uid!, branch = () => a.m.entries.map(e => ({ type: "custom", ...e }));
+	let points = 0;
+	const device = { ...deviceRoom(a.dir, () => a.m.id, () => false), room: () => ({ points, mains: [{ session: a.m.id }] }) };
+	const held = () => device.store.live(-Infinity, () => false).map(r => [r.session, r.worker, r.points]);
+	const claim = [[a.m.id, `pool:${uid}`, 2]];
+	assert.deepEqual(held(), claim);
+	assert.ok("refusal" in admitPoints(device, 3, 2, { session: "other", worker: "fix" }, undefined, uid));
+	points = 2;
+	const cap = createWorkerCap(device);
+	assert.ok("refusal" in admitPoints(device, 3, 2, { session: a.m.id, worker: "fix" }, undefined, uid));
+	assert.deepEqual(held(), claim);
+	points = 0;
+	const got = by === "owner" ? cap.admit("fit", { agent: "worker", name: "fix" }, branch) : admitPoints(device, 3, 2, { session: a.m.id, worker: "fix" }, undefined, uid);
+	assert.ok(!got || "id" in got, JSON.stringify(got));
+	assert.deepEqual(held(), [[a.m.id, "fix", 2]]);
 });
 
 test("a refused start cannot delete a later reservation, even a same-session retry", async t => {

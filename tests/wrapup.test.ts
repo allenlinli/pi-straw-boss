@@ -23,10 +23,11 @@ import { bob, TEAM_HEX } from "./link/holder-world.ts";
 // reports to the tower and closes the session. The clock is the test's own (`now`), and the look runs when the test calls it (`idleLook`).
 
 let world = new World();
-afterEach(async () => {
+async function reset() {
 	await world.stopAll();
 	world = new World();
-});
+}
+afterEach(reset);
 const textOf = (r: { content: { type: string; text?: string }[] }) => r.content.map((c) => c.text).join("");
 
 test("the clock: due once after 30 idle minutes, the nudge's own turn is no new work, a new turn opens a new period", () => {
@@ -141,8 +142,7 @@ test("a guard-crowned main that did no sb work gets no nudge; an engaging call m
 	assert.equal(r.a.entries.filter((e) => (e.data as { engaged?: number }).engaged).length, 1);
 	await r.look();
 	assert.equal(r.nudges().length, 1, "engaged now");
-	await world.stopAll();
-	world = new World();
+	await reset();
 	const again = await crownedRig(marks);
 	again.advance(2 * IDLE_MS);
 	await again.look();
@@ -591,6 +591,15 @@ test("boss_wrap names what each open todo lacks, by the ledger's todo:phase read
 	await until(() => done !== undefined, "wrapped");
 	assert.match(textOf(done!), /Wrapped up[\s\S]*end your turn now\.\nMerged branches of your todos[\s\S]*branch -d 'feat\/a'/);
 	await until(() => a.stopped, "session closed");
+});
+
+test("a failed reset reports its error but leaves the next test a fresh world", async () => {
+	const { a } = await mainRig();
+	const failed = new Error("service failed to stop");
+	world.stoppers.push(async () => { throw failed; });
+	await assert.rejects(reset(), failed);
+	assert.equal(world.gone.has(a.id), false, "the next main has the same id but no previous role");
+	assert.equal(world.herdr.panes.length, 0);
 });
 
 test("boss_wrap without a ledger answering says what it said before", async () => {

@@ -186,9 +186,11 @@ test("PR2-F004: a claimed post with the same ticket excludes a bound record even
 
 test("PR2-F003: a missing responder costs one query per pool instance, with the right manual alternative on later calls", async t => {
 	const a = await rig(t); a.ticket("APP-1", 1); a.ticket("APP-2");
-	assert.equal(await a.take(), a.post("fallback").id);
+	const fallback = a.post("fallback");
+	assert.equal(await a.take(), fallback.id);
 	assert.match(text(await a.claim("APP-2")), /team_work start APP-2/);
-	assert.equal(await a.take(), a.post("again").id);
+	const again = a.post("again");
+	assert.equal(await a.take(), again.id);
 	assert.deepEqual(a.events, ["point APP-1 reserved=true"]);
 	assert.equal(a.taken(), false); assert.equal(a.taken("APP-2"), false);
 });

@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { bindOp, blocks, claimOp, claimable, handOp, type Holder, isRefusal, LIFE_STATES, location, phase, releaseOp, reopenOp, shelveOp, step, TIME_BLOCK, type TimeEvent, untilOp, type WorkRecord } from '@weihung1017/work-store/rules';
 import { claimable as sbClaimable } from '../src/pool/rule.ts';
+import { AUTO_AFTER_MS, autoLook } from '../src/pool/place.ts';
+import { pushItem } from '../src/pool/away.ts';
 import { itemOf } from '../src/pool/side.ts';
 import { devicePool, poolKey, readItem, readItems, storeOf } from '../src/pool/store.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
@@ -139,6 +141,37 @@ test('the original poster can start the ticket once at the precise deadline, nev
 	assert.equal((await claim()).isError, true); assert.deepEqual(events, ['point', 'APP-1']);
 });
 
+for (const path of ['auto', 'direct']) test(`a long park bound through T5 cannot bypass ticket admission with a ${path} push`, async t => {
+	const a = await rig(t); a.listen();
+	const { items: [id] } = await a.call('pool', { action: 'post', what: 'check release', device: 'auto', until: '24h' });
+	assert.ok(id); assert.equal(a.get(id).source?.id, 'APP-1'); assert.equal(a.get(id).device?.to, 'auto');
+	a.clock.advance(DAY + AUTO_AFTER_MS);
+	const now = a.clock.now(), sent: string[] = [], log: string[] = [];
+	const target = { device: 'd'.repeat(26), team: '0f'.repeat(16), label: 'box', short: 'dddddd', attended: false, poolOk: true,
+		cap: { points: 0, budget: 6, load1: 0, cores: 8, at: now } };
+	const send = async (_team: string, device: string) => { sent.push(device); };
+	if (path === 'auto') {
+		const n = await autoLook({ stateDir: a.dir, now: a.clock.now, self: () => 'alice', attended: () => true,
+			targets: () => [target], teamProject: () => a.project, send, log: event => { log.push(event); } });
+		assert.equal(n, 0); assert.deepEqual(log, []);
+	} else await assert.rejects(pushItem({ stateDir: a.dir, key: a.key, id, target, now, send }), /not open|ticket/);
+	assert.deepEqual(sent, []); assert.equal(phase(a.store.get(id)!, now), 'ttt-open'); assert.equal(a.store.get(id)!.local.holder, undefined);
+});
+
+for (const mode of ['unbound', 'missing listener', 'refusal', 'bound']) test(`a long untargeted post explains what remains in the pool: ${mode}`, async t => {
+	const a = await rig(t, mode !== 'unbound');
+	if (mode === 'bound') a.listen();
+	if (mode === 'refusal') a.listen(() => ({ refusal: 'ttt create (exit 3): Issue not created: busy' }));
+	const result = await a.m.call('pool', { action: 'post', what: 'check release', until: '25h' });
+	const message = text(result), [it] = readItems(a.dir, a.key); assert.ok(it);
+	if (mode === 'bound') assert.doesNotMatch(message, /no target/);
+	else assert.ok(message.includes(`${it.id}: no target: the tower decides`), message);
+	if (mode === 'missing listener' || mode === 'refusal') {
+		assert.equal(result.isError, true);
+		assert.match(message, /stays posted.*do not post.*promotion notice/i);
+	}
+});
+
 test('standing and previously ticketed long parks never request a second ticket', async t => {
 	const a = await rig(t); a.listen();
 	for (const option of [{ every: '1d' }, { ticket: 'APP-1' }]) await a.call('pool', { action: 'post', what: 'keep here', until: '25h', ...option });
@@ -163,6 +196,8 @@ test('a definite refusal and a missing binding do not lose the rest of the batch
 	assert.equal(result.isError, true); assert.match(text(result), /busy/); assert.match(text(result), /unconfirmed/);
 	const [refused, uncertain, success] = a.calls;
 	assert.ok(refused && uncertain && success); assert.equal(a.get(success).source?.id, 'APP-3');
+	assert.ok(text(result).includes(`${refused}, ${uncertain}: no target:`));
+	assert.match(text(result), /stays posted.*do not post.*promotion notice/i);
 	assert.ok(a.calls.every(id => text(result).includes(id) && a.get(id).until === a.now + DAY));
 	await a.m.fire('agent_end'); await a.tick(); await a.tick();
 	assert.equal(a.notices.length, 1); assert.ok(a.notices[0]!.includes(refused));

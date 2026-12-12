@@ -4,16 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { enc, str } from "../src/link/canon.ts";
-import { openEnvelope } from "../src/link/envelope.ts";
+import { type Envelope, openEnvelope } from "../src/link/envelope.ts";
+import { HolderOwner } from "../src/link/holdowner.ts";
+import { HolderSend } from "../src/link/holdsend.ts";
+import type { HolderCore, TeamRun } from "../src/link/holdertypes.ts";
 import { LinkHolder } from "../src/link/holder.ts";
-import { decodePlaintext, encodePlaintext } from "../src/link/kinds.ts";
+import { decodePlaintext, encodePlaintext, type TowerMessage } from "../src/link/kinds.ts";
 import { LinkStore } from "../src/link/store.ts";
 import { ownerLines, type OwnerAnswer } from "../src/owner.ts";
 import * as ops from "../src/server/ownerops.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { FakeRelay } from "./link/fake-relay.ts";
 import { until } from "./link/fakes.ts";
-import { alice, bob, clientFor, config, netOf, rosterOf, stateOf, TEAM_HEX, writeDevice, writeTeam } from "./link/holder-world.ts";
+import { alice, bob, carol, clientFor, config, netOf, rosterOf, stateOf, TEAM_HEX, writeDevice, writeTeam } from "./link/holder-world.ts";
 import { LABELS, TEAM } from "./link/scenario.ts";
 
 const id = "ab".repeat(16), blank = { fromWorkspace: "", toWorkspace: "", text: "", replyExpected: false };
@@ -76,7 +79,7 @@ function wire() {
 		return opened.message;
 	});
 }
-const unknown = [{ device: LABELS.bob, why: "no answer" }];
+const unknown = [{ device: LABELS.bob, why: "no answer" }], skipped = [{ device: LABELS.bob, why: "not asked" }];
 const hit = { device: LABELS.bob, hit: true, name: "Main … bob", relation: "doing" };
 test("two holders: proof before disclosure; only yes, a scrubbed live name and relation return, no forwarding", async () => {
 	const { a, b } = await pair();
@@ -111,16 +114,16 @@ test("a local answer never waits; another read collects the late reply, and drop
 });
 test("old builds and local refusals are unknown without sending a ticket", async () => {
 	const { a } = await pair(true);
-	assert.deepEqual(await a.query("WEB-1"), { ok: true, unknown });
+	assert.deepEqual(await a.query("WEB-1"), { ok: true, unknown: skipped });
 	assert.deepEqual(wire(), []);
 });
 test("both ends must grant dispatch and share status; a silent peer is unknown at 5 seconds, never a no", async () => {
 	const { a, b } = await pair();
 	const team = (r: typeof a) => r.policy.teams.get(TEAM_HEX)!;
 	a.policy.trust.set(bob.id, "forward");
-	assert.deepEqual(await a.query("WEB-0"), { ok: true, unknown });
+	assert.deepEqual(await a.query("WEB-0"), { ok: true, unknown: skipped });
 	a.policy.trust.set(bob.id, "dispatch"); team(a).share = "presence";
-	assert.deepEqual(await a.query("WEB-0"), { ok: true, unknown });
+	assert.deepEqual(await a.query("WEB-0"), { ok: true, unknown: skipped });
 	assert.deepEqual(wire(), []);
 	team(a).share = "status";
 	for (const why of ["trust", "share"]) {
@@ -148,10 +151,45 @@ test("a responder rechecks its policy after reading; an out-of-project live main
 	assert.deepEqual(await pending, { ok: true, unknown });
 	assert.doesNotMatch(JSON.stringify(wire()), /Main/);
 });
+// Feed the post-verification handler the same kinds of events the two-holder tests deliver through the relay.
+// A second team has the same members. Neither its reply nor another member's can settle the first team's id.
+test("F002/F003: one result per device; a different member, team or stale reply cannot settle a live question", async () => {
+	const roster = stateOf(rosterOf(["bob", "carol"]), alice), sent: Envelope[] = [], policy = config(root)();
+	const run = (team: string) => ({ team, teamId: TEAM, caps: new Map([bob, carol].map(d => [d.id, { at: clock.now(), features: ["owner.point"] }])),
+		outbox: { submit: async (build: (n: number) => Envelope) => sent.push(build(sent.length + 1)) } }) as unknown as TeamRun;
+	const first = run(TEAM_HEX), other = run("other"), runs = new Map([[first.team, first], [other.team, other]]);
+	policy.teams.set(other.team, { name: "other", project: root, share: "presence" });
+	policy.trust.set(bob.id, "dispatch");
+	const c = { now: clock.now, runs: () => runs, running: () => true, device: () => ({ keys: alice }), loadTeam: () => ({ state: roster }),
+		o: { isHolder: () => true, config: () => policy, owner: { sleep: (ms: number) => new Promise<void>(r => clock.at(ms, r)) } } } as unknown as HolderCore;
+	const link = new HolderOwner(c, new HolderSend(c)), point = link.lookup("WEB-0");
+	assert.equal(sent.length, 1);
+	const probe = openEnvelope(sent[0]!, { team: TEAM, self: bob.id, roster, keys: roster.keys, lastSeq: new Map(), lastEphemeral: new Map(), now: clock.now() });
+	assert.ok(probe.ok);
+	const { id } = (probe.message as TowerMessage).owner!, header = { ...probe.header, from: bob.id, to: [alice.id] };
+	policy.trust.set(carol.id, "dispatch"); policy.teams.get(other.team)!.share = "status";
+	await link.take(first, header, { op: "ready", id });
+	assert.equal(sent.length, 2);
+	const yes = { op: "yes", id, name: "wrong", relation: "doing" } as const;
+	await link.take(first, { ...header, from: carol.id }, yes);
+	await link.take(other, header, yes);
+	await link.take(first, { ...header, ts: clock.now() - 5000 }, yes);
+	await link.take(first, { ...header, ts: clock.now() + 5000 }, yes);
+	clock.advance(5000);
+	assert.deepEqual(await point.done, { unknown: [...unknown, { device: LABELS.carol, why: "not asked" }] });
+	policy.trust.delete(carol.id); policy.teams.get(other.team)!.share = "presence";
+	const fresh = link.lookup("WEB-1"), next = openEnvelope(sent[2]!, { team: TEAM, self: bob.id, roster, keys: roster.keys, lastSeq: new Map(), lastEphemeral: new Map(), now: clock.now() });
+	assert.ok(next.ok);
+	const again = (next.message as TowerMessage).owner!.id, reply = { ...header, ts: clock.now() };
+	await link.take(first, reply, { op: "ready", id: again });
+	await link.take(first, reply, { ...yes, id: again, name: hit.name });
+	assert.deepEqual(await fresh.done, { peers: [hit], unknown: [{ device: LABELS.carol, why: "not asked" }] });
+});
+
 test("per-device rolling budget: at most 12 distinct queries per minute; a fresh window admits again", async () => {
 	const { a, b } = await pair();
 	for (let n = 0; n < 12; n++) assert.ok((await a.query(`ID-${n}`))?.peers);
-	assert.deepEqual(await a.query("WEB-0"), { ok: true, unknown });
+	assert.deepEqual(await a.query("WEB-0"), { ok: true, unknown: [{ device: LABELS.bob, why: "rate limited" }] });
 	assert.equal(b.calls.length, 12);
 	clock.advance(60000);
 	assert.deepEqual(await a.query("WEB-0"), { ok: true, peers: [hit] });

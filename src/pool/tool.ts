@@ -18,6 +18,7 @@ import { declinedAnswer, isDispatched, mayWithdraw, newDispatch, pendingOffer, w
 import { claimable, claimedText, HISTORY, type Item, mayClaim, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
 import { claimItem, findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
 import { timeBlocked } from './timeblock.ts';
+import { timedTodoResult } from './timehint.ts';
 import { branchProblem } from "../workerslip.ts";
 import { boundRefusal } from "./bound.ts";
 
@@ -223,9 +224,11 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 	// Unposted moves get the defaults at turn end. A held move stays pending until this session or the server posts it.
-	pi.on("tool_result", (event) => {
+	pi.on("tool_result", (event, ctx) => {
 		const input = event.input as Json | undefined, details = event.details as Json | undefined;
-		if (event.toolName === "todo" && !event.isError && input?.action === "move" && input.to === "pool" && typeof details?.movePath === "string" && !refusePoster()) pending.add(details.movePath); // a poster the spec refuses records nothing (review F003)
+		if (event.toolName !== "todo" || event.isError || refusePoster()) return;
+		if (input?.action === "move" && input.to === "pool" && typeof details?.movePath === "string") pending.add(details.movePath);
+		if (!details?.error) return timedTodoResult(kit, ctx.cwd ?? cfg.cwd(), event);
 	});
 	const flushMoves = (cwd: string, wrapping = false) => {
 		if (!poolEnabled(guiDir)) { pending.clear(); return ""; }

@@ -17,7 +17,7 @@ const moveOf = (text: string) => {
 	const call = /todo (\{[^\n}]*"action":\s*"move"[^\n}]*\})/.exec(text);
 	return call && JSON.parse(call[1]!);
 };
-const textOf = (result: { content: { text?: string }[] }) => result.content.map(c => c.text).join("\n");
+const textOf = (result: { content: { type: string; text?: string }[] }) => result.content.map(c => c.text).join("\n");
 
 async function rig(ui = false, child = false) {
 	const clock = { now: start }, state = world.stateDir, project = repos().sb;

@@ -4,17 +4,14 @@ import { holdsFor } from "./lineage.ts";
 import { type Item, nextDue, staleText } from "./rule.ts";
 import { finishItem, handItem, readItem, returnItem } from "./store.ts";
 import { mirrorCopy } from './waitstore.ts';
+import { poolMark, type PoolMark } from './waits.ts';
 import { changedWaitRefusal, moveWaitRefusal } from './waitguard.ts';
+export { poolMark, type PoolMark };
 
 // Only the holder or its lineage head changes a claim. Deletion returns it; a fork hands it on (§4).
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export interface PoolMark { key: string; item: string; claim: number }
-export const poolMark = (t: unknown): PoolMark | undefined => {
-	const p = isObject(t) && isObject(t.metadata) ? t.metadata.pool : undefined;
-	return isObject(p) && typeof p.key === "string" && typeof p.item === "string" && typeof p.claim === "number" ? { key: p.key, item: p.item, claim: p.claim } : undefined;
-};
 const shaOf = (t: Json) => (Array.isArray(t.evidence) ? t.evidence : []).filter((e: Json) => isObject(e) && e.result === "pass" && typeof e.sha === "string").map((e: Json) => e.sha as string).at(-1);
 
 /** Whether the copy of claim `m` may change in `session`: the claim is current and held by it or its lineage, or the claim ended done by it. */

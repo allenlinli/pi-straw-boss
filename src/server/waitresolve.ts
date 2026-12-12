@@ -13,7 +13,7 @@ import { endOf, type CarFile } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
 
 type State = 'open' | 'landed' | 'dropped' | 'returned' | 'ambiguous';
-export interface Fact { state: State; detail?: string; unknown?: true }
+export interface Fact { state: State; detail?: string; unknown?: true; knownOpen?: true }
 const OPEN: Fact = { state: 'open' }, LANDED: Fact = { state: 'landed' };
 /** Read only regular bounded files, without holding the car setter or the server event loop on a filesystem read. */
 async function json(file: string, limit: number) {
@@ -64,6 +64,9 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 	let store: ((token: string) => LinkState | undefined) | undefined;
 	const fromStore = (link: string): Fact => { const s = (store ??= poolLinks(stateDir))(link); return s === 'landed' ? LANDED : s === 'dropped' ? { state: 'dropped' } : OPEN; };
 	const scoped = projectLinks();
+	// Only a move verified against the source ledger owns its UID. A returned copy can still be in a cap's closed list.
+	const moved = new Map<string, Item>();
+	for (const item of items) if (item.movedUid) moved.set(item.movedUid, item);
 	return async (link: string, project?: string): Promise<Fact> => {
 		// A store record can predate the tool's validator. Never interpret an invalid token as a path.
 		const parsed = parseLinks(link);
@@ -87,7 +90,11 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 			case 'train': return train(ref);
 			case 'item': { const it = items.find(t => t.id === ref); return it?.state === 'done' ? LANDED : it?.state === 'dropped' ? { state: 'dropped' } : it ? OPEN : fromStore(link); } // a swept item by its tomb (RV-F002)
 			case 'todo': {
-				if (ref.startsWith('t_')) return caps.some(c => c.closed?.some(t => t.uid === ref)) ? LANDED : OPEN;
+				if (ref.startsWith('t_')) {
+					const item = moved.get(ref);
+					if (item) return item.state === 'done' ? LANDED : { state: 'open', knownOpen: true };
+					return caps.some(c => c.closed?.some(t => t.uid === ref)) ? LANDED : OPEN;
+				}
 				const [s, id] = ref.split('#'), matches = caps.filter(c => c.session.slice(0, 8) === s);
 				if (matches.length > 1) return ambiguous('more than one session has this prefix; use todo:<uid>');
 				return matches[0]?.closed?.some(t => t.id === Number(id)) ? LANDED : OPEN;

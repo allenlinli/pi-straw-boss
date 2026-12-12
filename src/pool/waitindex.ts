@@ -1,5 +1,6 @@
 import {untilOf,timeBlocked} from './timeblock.ts';
 import { parseLinks, waitLinks } from './links.ts';
+import { poolMark } from './waits.ts';
 
 interface TodoKey { id: number; uid?: string }
 export interface WaitIndex { waits?: (TodoKey & { links: string[]; until?:number; inferred?: true; ticketSince?: Record<string, number> })[]; closed?: TodoKey[] }
@@ -35,8 +36,8 @@ export function waitIndexer(prior: TodoKey[] = [], priorWaits:WaitIndex['waits']
 		const recent = new Map(prior.map(t => [ident(t), t]));
 		for (const x of Array.isArray(raw) ? raw : []) {
 			const key = keyOf(x); if (!key) continue;
-			if (x.status === 'deleted' && x.moved) {
-				// A move closes the source number only. Keep its place in an older cap that also recorded the UID.
+			if (x.status === 'deleted' && (x.moved || poolMark(x))) {
+				// A move or a returned copy closes only its local number. Preserve its place in an older cap.
 				const local = { id: key.id };
 				ended.set(ident(local), local);
 				if (recent.has(ident(key))) recent.set(ident(key), local);

@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { reopenOp } from '@weihung1017/work-store/rules';
 import { readCaps, writeCap } from '../src/capacity.ts';
+import { pushBody } from '../src/link/pool.ts';
 import { readerWaits } from '../src/pool/readerwaits.ts';
-import { claimItem, devicePool, finishItem, poolKey, postItem, readItem, storeOf } from '../src/pool/store.ts';
+import { claimItem, devicePool, finishItem, poolKey, postItem, purgeItems, readItem, storeOf } from '../src/pool/store.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
 import { type Agent, World } from './fakes.ts';
 import { attachLedger } from './ledger-fake.ts';
@@ -75,6 +76,7 @@ async function moved(t: TestContext) {
 for (const finish of ['reclaim', 'pool done']) test(`a move to the pool closes its original UID once on ${finish}, unlocking a dependent claim`, async t => {
 	const w = await moved(t), id = await w.post();
 	assert.equal(w.item(id).task.uid, w.uid);
+	assert.doesNotMatch(JSON.stringify(pushBody(w.item(id))), /movedUid/);
 	await w.tick(); w.blocked();
 	if (finish === 'reclaim') {
 		const copy = await w.claim(w.source, id);
@@ -87,6 +89,9 @@ for (const finish of ['reclaim', 'pool done']) test(`a move to the pool closes i
 		await call(w.source.a, 'pool', { action: 'done', item: id });
 	}
 	assert.equal(w.item(id).state, 'done');
+	await w.landed();
+	purgeItems(w.dir, Date.now() + 8 * 86_400_000);
+	assert.equal(w.item(id), undefined);
 	await w.landed(); assert.ok(!('refusal' in w.claimNext()));
 });
 
@@ -101,6 +106,9 @@ test('deleting a returned same-UID claim, finishing its stale claim number and d
 	await w.tick(); w.blocked();
 	await call(w.source.a, 'pool', { action: 'drop', item: id });
 	await w.tick(); w.blocked(); assert.equal(w.told.length, 1);
+	purgeItems(w.dir, Date.now() + 8 * 86_400_000);
+	assert.equal(w.item(id), undefined);
+	await w.tick(); w.blocked(); assert.equal(w.told.length, 1);
 });
 
 test('a live reopen beats the old claim closure and saved observation, without a second wake on reclose', async t => {
@@ -111,7 +119,10 @@ test('a live reopen beats the old claim closure and saved observation, without a
 	storeOf(w.project).transact(id, 'ttt', r => { const result = reopenOp(r, Date.now()); assert.ok(!('refused' in result)); return result; });
 	assert.equal(w.item(id).state, 'open'); await w.tick(); w.blocked();
 	const rows = await readerWaits(join(w.dir, 'board'), waiter, Date.now());
-	assert.ok(rows.every(row => row.links.includes(`${w.link} open`)));
+	assert.equal(rows.length, 2); assert.ok(rows.every(row => row.links.includes(`${w.link} open`)));
+	const caps = join(w.dir, 'capacity'), cap = readCaps(caps, Date.now(), true).find(c => c.session === waiter)!;
+	cap.waits![0]!.links.push(`todo:${other}#${copy.id}`); writeCap(caps, cap);
+	await w.tick(); assert.match(w.told.at(-1)!, /2 of 3 links reached\)\.$/);
 	await call(w.source.a, 'pool', { action: 'done', item: id });
 	await w.landed(); assert.ok(!('refusal' in w.claimNext()));
 });
@@ -119,9 +130,11 @@ test('a live reopen beats the old claim closure and saved observation, without a
 test('a supplied move file with the same task UID but no matching ledger move cannot establish completion', async t => {
 	const w = await moved(t), file = join(w.dir, 'unrelated.json');
 	const move = JSON.parse(readFileSync(w.move, 'utf8'));
-	writeFileSync(file, JSON.stringify({ ...move, moveId: 'unrelated' }));
-	const id = await w.post(file);
-	assert.equal(w.item(id).task.uid, w.uid);
-	await call(w.source.a, 'pool', { action: 'done', item: id });
-	await w.tick(); w.blocked(); assert.equal(w.told.length, 1);
+	for (const fake of [{ ...move, moveId: 'unrelated' }, { ...move, tasks: [{ ...move.tasks[0], id: 5, movedUid: w.uid }] }]) {
+		writeFileSync(file, JSON.stringify(fake));
+		const id = await w.post(file);
+		assert.equal(w.item(id).task.uid, w.uid);
+		await call(w.source.a, 'pool', { action: 'done', item: id });
+		await w.tick(); w.blocked(); assert.equal(w.told.length, 1);
+	}
 });

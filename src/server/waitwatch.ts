@@ -83,7 +83,11 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			const key = (s: string, link: string, state: string) => `wake:${s}:${task}:${link}:${state}`;
 			const last = (link: string, state: string) => aliases.reduce((at, s) => Math.max(at, sent.marks[key(s, link, state)] ?? -Infinity), -Infinity);
 			// An item has its own proofs. A todo can outlive the car book or the closure index too.
-			const reached = w.links.filter(l => w.facts.get(l)?.state === 'landed' || (!w.item && w.facts.get(l)?.state === 'open' && last(l, 'landed') > Math.max(last(l, 'ambiguous'), last(l, 'returned'), last(l, 'dropped')))).length;
+			const reached = w.links.filter(l => {
+				const fact = w.facts.get(l)!;
+				if (w.item || fact.state !== 'open' || fact.knownOpen) return fact.state === 'landed';
+				return last(l, 'landed') > Math.max(last(l, 'ambiguous'), last(l, 'returned'), last(l, 'dropped'));
+			}).length;
 			const label = w.item?.id ?? `todo #${w.id}`, all = reached === w.links.length;
 			for (const l of w.links) {
 				const f = w.facts.get(l)!;

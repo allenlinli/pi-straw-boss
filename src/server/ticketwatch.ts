@@ -34,12 +34,14 @@ function reconcile(c: TicketClaim, r: WorkRecord, head: string, live: boolean, n
 	}
 	const dead = live ? undefined : c.dead?.head === head ? c.dead : { head, since: now };
 	if (dead && now - dead.since > DEAD_HOLD_MS) return change() ? "dead" : undefined;
-	if (c.uid !== r.uid || dead !== c.dead) change({ ...c, uid: r.uid, dead });
+	if (c.uid !== r.uid || dead !== c.dead) change({ ...c, uid: r.uid, dead, poolStart: undefined });
 }
 
 /** A ticket's user claim is never a pool lease. Recheck changes under the record lock (waitMs: 0), then notify only the winner of the file removal, outside both locks. */
-export async function ticketLook(d: PoolWatchDeps, key: string, project: string, items: readonly Item[], now: number, workspace: () => string | undefined) {
-	const claims = await ticketClaims(d.stateDir, key);
+export async function ticketLook(d: PoolWatchDeps, key: string, project: string, items: readonly Item[], now: number, unreadable: Map<string, Set<string>>, workspace: () => string | undefined) {
+	const bad = new Set<string>(), claims = await ticketClaims(d.stateDir, key, file => bad.add(file));
+	for (const file of bad) if (!unreadable.get(key)?.has(file)) d.log("pool-error", { text: `Unreadable local ticket claim: ${file}` });
+	if (bad.size) unreadable.set(key, bad); else unreadable.delete(key);
 	if (!claims.length) return;
 	const memo = await lineageFiles(d.stateDir), store = storeOf(project), binding = store.info()?.binding;
 	const inProject = (r: WorkRecord, c: TicketClaim) => r.remote?.id.toLowerCase() === c.ticket.toLowerCase() && (!binding || (binding.source === r.remote.source && binding.targets.includes(r.remote.target)));
@@ -58,8 +60,9 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 			return undefined;
 		});
 		if (!found && now - claim.at >= START_MS) {
-			const { records, bad } = store.list(); // a start may have landed since the directory read
-			if (bad.length || records.some(r => inProject(r, claim))) continue;
+			// A start may have landed since the directory read. A bad *known* uid throws in transact above;
+			// an unrelated unreadable record or tomb index must not extend an unconfirmed reservation.
+			if (store.list().records.some(r => inProject(r, claim))) continue;
 			const tomb = uid && store.tombs().get(uid);
 			if (change() && tomb) notice = tomb.state;
 		}

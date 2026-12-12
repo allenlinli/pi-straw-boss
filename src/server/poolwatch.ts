@@ -63,7 +63,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	lockWait.ms = 0; // the server's event loop never spins on a busy item: the look skips it until the next minute (review R2-F004)
 	const journal = poolSent(d.stateDir), sent = journal.marks, waits = createWaitWatch(d, journal);
 	let swept = false, migrated = false, purged = -Infinity;
-	const busyLogged = new Set<string>();
+	const busyLogged = new Set<string>(), unreadableTickets = new Map<string, Set<string>>();
 	const topicOf = (session: string): Topic | undefined => readTopic(topicsDir(d.stateDir), session);
 	/** The item's own targets: its task's `metadata.cwd` and anchor paths; a teammate's push names its project, so that is its target. */
 	const ownTargets = (it: Item) => ((t) => (t.length || !it.from ? t : [it.project]))(taskTargets(it.task as Json, it.project));
@@ -173,7 +173,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					if (told) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.held ? { ...x, held: { ...x.held, told: now } } : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				}
 				const items = readItems(d.stateDir, key), links = poolLinks(d.stateDir, key), open = items.filter((it) => !it.source && claimable(it, items, now, it.for?.session, links) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts); a ticket record is taken only at a main's claim, never offered or raised (docs/specs/2026-12-11-work-store.md §13.5, Q2)
-				await ticketLook(d, key, project, items, now, () => facts.find(f => f.role === "main" && coversAll(f.session, [project]))?.workspace).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
+				await ticketLook(d, key, project, items, now, unreadableTickets, () => facts.find(f => f.role === "main" && coversAll(f.session, [project]))?.workspace).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 				for (const it of items) if (it.state === "open") rounds.add(`${it.id}#${offerRound(it)}:`);
 				const offeredNow = new Set<string>();
 				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, links, items, red, posterLineages(d.stateDir, open))) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item, main.session)] = now, offered.add(main.session), offeredNow.add(item.id)); // one offer per main per look, over every pool; at an attended device's red only urgent items (docs/specs/2026-12-05-load-gate.md §2.1)

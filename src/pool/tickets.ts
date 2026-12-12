@@ -11,6 +11,8 @@ export interface TicketClaim {
 	v: 1; ticket: string; session: string; at: number;
 	/** Set only once the look saw the record claimed, never just because a candidate has a uid. */
 	uid?: string;
+	/** Only a pool request can roll back, and only through its own first pre-claim event. */
+	poolStart?: { token: string; entered?: true };
 	dead?: { head: string; since: number };
 }
 const ticketsDir = (stateDir: string, key: string) => join(poolDir(stateDir, key), "tickets");
@@ -25,6 +27,7 @@ const validTime = (ms: number) => Number.isSafeInteger(ms) && ms >= 0 && ms <= 8
 function parse(file: string, dir: string, data: string): TicketClaim {
 	const c = JSON.parse(data) as TicketClaim;
 	if (c?.v !== 1 || typeof c.ticket !== "string" || fileOf(dir, c.ticket) !== file || typeof c.session !== "string" || !safeSession(c.session) || !validTime(c.at)
+		|| (c.poolStart !== undefined && (typeof c.poolStart?.token !== "string" || (c.poolStart.entered !== undefined && c.poolStart.entered !== true)))
 		|| (c.uid !== undefined && !isItemId(c.uid)) || (c.dead !== undefined && (typeof c.dead.head !== "string" || !safeSession(c.dead.head) || !validTime(c.dead.since)))) throw new Error("invalid ticket claim");
 	return c;
 }
@@ -43,23 +46,30 @@ function put(dir: string, claim: TicketClaim, create: boolean) {
 /** The ranker's cheap exclusion. The reservation, not this read, decides a race. */
 export const ticketTaken = (stateDir: string, key: string, ticket: string) => existsSync(fileOf(ticketsDir(stateDir, key), ticket));
 /** One point read for the owner op; the minute look reads the directory instead. Neither trusts a file under the wrong name. */
-async function read(dir: string, file: string): Promise<TicketClaim | undefined> {
-	try { return parse(file, dir, await readFile(file, "utf8")); } catch { return undefined; }
+async function read(dir: string, file: string, invalid?: (file: string) => void): Promise<TicketClaim | undefined> {
+	try { return parse(file, dir, await readFile(file, "utf8")); }
+	catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") invalid?.(file);
+		return undefined;
+	}
 }
 export function ticketOwner(stateDir: string, key: string, ticket: string) {
 	const dir = ticketsDir(stateDir, key);
 	return read(dir, fileOf(dir, ticket));
 }
-export async function ticketClaims(stateDir: string, key: string): Promise<TicketClaim[]> {
+export async function ticketClaims(stateDir: string, key: string, invalid: (file: string) => void): Promise<TicketClaim[]> {
 	const dir = ticketsDir(stateDir, key), entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
 	const files = entries.filter(e => e.isFile() && e.name.endsWith(".json"));
-	return (await Promise.all(files.map(e => read(dir, join(dir, e.name))))).filter(c => c !== undefined);
+	return (await Promise.all(files.map(e => read(dir, join(dir, e.name), invalid)))).filter(c => c !== undefined);
 }
 /** A stale look or a late refusal must not overwrite or remove a later claimant. Never hold the lock over a tracker call or notice. */
 export function changeTicket(stateDir: string, key: string, seen: TicketClaim, next?: TicketClaim): boolean {
-	const dir = ticketsDir(stateDir, key), file = fileOf(dir, seen.ticket);
-	return sideLock(dir, stem(seen.ticket), () => {
-		if (!existsSync(file) || JSON.stringify(current(dir, file)) !== JSON.stringify(seen)) return false;
+	return changeIf(ticketsDir(stateDir, key), seen.ticket, c => JSON.stringify(c) === JSON.stringify(seen), next);
+}
+function changeIf(dir: string, ticket: string, matches: (claim: TicketClaim) => boolean, next?: TicketClaim): boolean {
+	const file = fileOf(dir, ticket);
+	return sideLock(dir, stem(ticket), () => {
+		if (!existsSync(file) || !matches(current(dir, file))) return false;
 		if (next) put(dir, next, false); else rmSync(file);
 		return true;
 	});
@@ -73,13 +83,21 @@ export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string
 		const name = stem(ticket), key = openPool(stateDir, o.cwd), dir = ticketsDir(stateDir, key), file = fileOf(dir, ticket);
 		return sideLock(dir, name, () => {
 			if (existsSync(file)) {
-				const owner = current(dir, file).session, holder = head?.(owner) ?? owner;
-				if (head && holder === session) return { key, release: () => false };
-				return { refusal: `Ticket ${ticket} is already held by pi session ${holder} on this computer.` };
+				let held: TicketClaim;
+				try { held = current(dir, file); }
+				catch { return { refusal: `Could not read the local claim for ${ticket}. Check ${file} before retrying.` }; }
+				const holder = head?.(held.session) ?? held.session;
+				if (!head || holder !== session) return { refusal: `Ticket ${ticket} is already held by pi session ${holder} on this computer.` };
+				if (!held.uid) {
+					// Give this attempt its full grace period. A later retry supersedes the pool's right to roll back.
+					const poolStart = held.poolStart && !held.poolStart.entered ? { ...held.poolStart, entered: true as const } : undefined;
+					put(dir, { ...held, at, poolStart }, false);
+				}
+				return { key, release: () => false };
 			}
-			const claim: TicketClaim = { v: 1, ticket, session, at };
-			put(dir, claim, true);
-			return { key, release: () => changeTicket(stateDir, key, claim) };
+			const poolStart = head ? undefined : { token: randomUUID() };
+			put(dir, { v: 1, ticket, session, at, poolStart }, true);
+			return { key, release: () => !!poolStart && changeIf(dir, ticket, c => !c.uid && c.session === session && c.poolStart?.token === poolStart.token) };
 		}, 2000);
 	} catch { return { refusal: "Could not reserve this ticket on this computer. Check the local pool and retry." }; }
 }

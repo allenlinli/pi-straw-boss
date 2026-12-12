@@ -5,11 +5,6 @@ import { artifacts, readJson } from "../netdata.ts";
 import { posterLineages } from "./lineage.ts";
 import { readItems, readPools } from "./store.ts";
 
-/** A held move has not been posted. List it in the milestone and the tool reply, never in the guard below. */
-export function wrapReport(text: string, held: string, cleanup?: string) {
-	return { report: held ? `${text}\n${held}` : text, notes: [held, cleanup].filter(Boolean).join("\n") };
-}
-
 /** Only a wrap reads these records. The boss sees paths, never worktree or session contents. */
 export function poolAtWrap(state: string, session: string, file: string | undefined, branch: readonly unknown[]): string {
 	const open = readPools(state).flatMap(p => readItems(state, p.key)).filter(it => it.state === "open"), posters = posterLineages(state, open);

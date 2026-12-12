@@ -201,7 +201,7 @@ async function board(code: string, ended: boolean) {
 }
 const closeAsks = () => tower().frames.filter((f) => f.namespace === "straw-boss/control" && (f.payload as { type?: string }).type === "close-main");
 
-const landed = "train 1212o landed\nCar: MP-7134 403471e3 landed (train_car)";
+const landed = "train 1212o landed\nCar: MP-7134 403471e3 landed (train_car); head ancestor of origin/develop. Assembly clean, fetch-gen no diff.";
 for (const [code, name, report] of [
 	[CODE, "train 1202q", "train 1202q landed nothing: merged nothing"],
 	["2026-12-12-o", "train 1212o", landed],
@@ -316,6 +316,7 @@ const closeNotices = () => readQueue(world.slot, "wA").filter((e) => e.kind === 
 test("a car result never hides a slip or manifest, or changes a non-train's routing", async () => {
 	const t = await endedTrain();
 	for (const [id, sender, body] of [
+		["inline", t, `${landed} ${carSlip("T-15", "a".repeat(40)).replaceAll("\n", " | ")}`],
 		["slip", t, `${landed}\n${carSlip("T-15", "a".repeat(40))}`],
 		["manifest", t, `${landed}\n${manifest()}`],
 		["main", COORD, landed],

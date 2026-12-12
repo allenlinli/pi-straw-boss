@@ -38,8 +38,8 @@ const ROUTED = ["waits-on", "ask", "relay", "in-reply-to", "fwd", "origin", "rem
  */
 const TRAIN_LINE = /^[ \t>*-]*["']?train["']?[ \t]*:/im, TRAIN_BLOCK = /^[ \t>*-]*["']?train["']?[ \t]*:[ \t]*(?:\{.*)?$/im, MANIFEST_KEY = /^[ \t>*-]*["']?(?:project|code)["']?[ \t]*[:=]/im;
 export const isManifest = (body: string) => TRAIN_BLOCK.test(body) || (TRAIN_LINE.test(body) && MANIFEST_KEY.test(body));
-/** A landed car's result in a train's done report, not a `car: <app>` slip. Match the whole line so other slip fields cannot disappear. */
-const LANDED_CAR = /^[ \t]*Car:[ \t]+[\w.-]+[ \t]+[a-f0-9]{7,40}[ \t]+landed[ \t]+\(train_car\)[ \t]*$/gim;
+/** Match only a landed result's prefix so a slip later on the same line remains visible. */
+const LANDED_CAR = /^[ \t]*Car:(?=[ \t]+[\w.-]+[ \t]+[a-f0-9]{7,40}[ \t]+landed[ \t]+\(train_car\))/gim;
 /**
  * The handover notice of a Straw Boss before `handed-to` (closemain.ts `handedNotice`, the same words since 0.99.0, which box 2 runs): a plain milestone to the code that reads only its header. Its words name the
  * session that steps down, which must be the sender's own.
@@ -284,7 +284,7 @@ export function createGate(d: GateDeps) {
 			const expects = (id: string) => readExpects(d.slot, ws, now).some((x) => x.to === id);
 			const train = head?.kind === "call_tower" && head.why === "milestone" && !ROUTED.some((k) => head[k] !== undefined) && i.train && direct("train") && !expects(from.id) ? openedTrain(readLedger(d.slot, ws, now), from.id) : undefined;
 			const ended = train && trainEnded(d.slot.stateDir, train, now);
-			// Sort without the result lines only for an ended train that wants no answer. The logbook and queue keep the original message.
+			// Ignore the result prefix only for an ended train that wants no answer. The logbook and queue keep the original message.
 			const text = ended && head?.reply === "none" ? message.content.text.replace(LANDED_CAR, "") : message.content.text;
 			const sort = sortCall(text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects, fork: (id) => readFork(forksDir(d.slot.stateDir), id) }, head?.["waits-cancel"] === "yes" && direct("wait") && !waitQueued(ws, from.id, head["waits-on"]));
 			if (!sort.book) return false;

@@ -19,26 +19,26 @@
   },
   "zen": {
     "ceiling": 180000,
-    "raw": 143882,
-    "gz": 43785,
-    "sha": "32ce400bbe40c92351da3ac0e265b2655435fba2"
+    "raw": 149760,
+    "gz": 45131,
+    "sha": "95ac3ac7a74e1f21198df9eb4e2d641544791aff"
   },
   "eager": {
     "ceiling": 180000,
-    "raw": 152299,
-    "gz": 54891,
-    "sha": "2438c929793e56b39a6cec344fc0a880d026f184"
+    "raw": 154664,
+    "gz": 55573,
+    "sha": "95ac3ac7a74e1f21198df9eb4e2d641544791aff"
   },
   "chat": {
     "ceiling": 700000,
-    "raw": 553233,
-    "gz": 206292,
-    "sha": "32ce400bbe40c92351da3ac0e265b2655435fba2"
+    "raw": 556030,
+    "gz": 207475,
+    "sha": "95ac3ac7a74e1f21198df9eb4e2d641544791aff"
   },
   "stylesheet": {
     "ceiling": 200000,
-    "raw": 167510,
-    "gz": 33885,
-    "sha": "2438c929793e56b39a6cec344fc0a880d026f184"
+    "raw": 173314,
+    "gz": 35068,
+    "sha": "95ac3ac7a74e1f21198df9eb4e2d641544791aff"
   }
 }

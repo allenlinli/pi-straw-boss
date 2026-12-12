@@ -9,7 +9,8 @@ import {claimable, offerText, pickOffer, type PoolMain, waitsWhy, waitsText} fro
 import {rank} from '../src/pool/rank.ts';
 import {writeSide} from '../src/pool/side.ts';
 import {mirrorCopy} from '../src/pool/waitstore.ts';
-import {claimItem,poolDir,postItem,poolKey,readItem,returnItem,returnUnheld,storeOf} from '../src/pool/store.ts';
+import {claimItem,poolDir,postItem,poolKey,readItem,returnItem,returnUnheld,storeOf,updateItem} from '../src/pool/store.ts';
+import {homeTake, PUSH_ACK_MS, reverted} from '../src/link/pool.ts';
 import {untilOp, type WorkRecord} from '@weihung1017/work-store/rules';
 import {poolList} from '../src/pool/list.ts';
 import {poolHeadlines} from '../src/link/poolheadlines.ts';
@@ -66,6 +67,31 @@ for (const path of ['early lift', 'no room', 'lease', 'lost sidecar', 'holder cl
 	const reparked = readItem(dir, key, id)!;
 	assert.equal(pickOffer([reparked], [poster], now + 2 * min, {}, none).length, 1);
 	assert.equal(poolList(dir, now + 3 * min).items.find(r => r.id === id)?.age, '1m');
+});
+
+for (const path of ['ack timeout', 'device return']) test(`the home keeps queue entry after a push and ${path}`, async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'queue-push-')), key = poolKey(dir).key, min = 60_000, entry = 600 * min;
+	const post = (subject: string, now: number, until?: number) => postItem(dir, { project: dir, by: 'session:boss', task: { subject }, now, until });
+	const { id } = post('parked', 0, entry), older = post('waiting', entry - min);
+	const target = { team: 't', device: 'd', label: 'box' }, now = entry + min;
+	const home = await pushItem({ stateDir: dir, key, id, target, now, send: async (_team, _device, message) => {
+		assert.ok(message.op === 'push');
+		assert.deepEqual(message.push.posted, { at: 0 });
+		assert.ok(!('queueSince' in message.push) && !('queueSince' in message.push.task));
+	} });
+	const back = now + PUSH_ACK_MS;
+	if (path === 'ack timeout') updateItem(dir, key, id, undefined, it => reverted(it, back));
+	else {
+		const msg = { item: id, pushId: home.away!.pushId };
+		updateItem(dir, key, id, undefined, it => homeTake(it, { ...msg, op: 'ack' }, target.device, now).item);
+		assert.equal(readItem(dir, key, id)?.state, 'sent');
+		updateItem(dir, key, id, undefined, it => homeTake(it, { ...msg, op: 'refuse', why: 'returned' }, target.device, back).item);
+	}
+	const item = readItem(dir, key, id)!;
+	assert.equal(item.state, 'open');
+	assert.deepEqual(poolList(dir, back + min).items.map(r => [r.id, r.age]), [[older.id, '13m'], [id, '12m']]);
+	assert.equal(rank([item, older], () => false)[0]?.id, older.id);
+	assert.deepEqual(pickOffer([item], [poster], back + min, {}, none), []);
 });
 
 for (const writer of ['return', 'ttt']) test(`a past until supplied by ${writer} after posting never parked the open item`, () => {

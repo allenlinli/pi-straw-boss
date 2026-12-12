@@ -32,7 +32,9 @@ export function requestPromotion(dir: string, id: string): string {
 		localFacts(r).promoteRequested = true;
 		return r;
 	});
-	return saved ? `Promotion requested for ${id}. The pool sends one notice to the holder, poster or project tower.` : `No pool item ${id}.`;
+	if (!saved) return `No pool item ${id}.`;
+	if (readSent(poolsDir(dir))[promotionKey(key, id, true)] !== undefined) return `Promotion notice already sent for ${id}. The pool does not send it twice.`;
+	return `Promotion requested for ${id}. The pool sends one notice to the holder, poster or project tower.`;
 }
 
 /** A successful outgoing slip (same parser as carrows.ts). Only an explicit item id links it to pool work, not a subject or a wait. */
@@ -54,8 +56,17 @@ export function recordPoolSlips(dir: string, cwd: string, session: string, messa
 }
 
 interface CreateRequest { v: 1; cwd: string; item: string; priority: number; out?: unknown }
-type Reply = { ticket: string } | { refusal: string; beforeCreate: boolean };
+type Reply = { ticket: string } | { refusal: string; noWrite: boolean };
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** pi-team-work 0.7 has no typed write status. Match only its preflight errors and ttt 4.2.1's explicit negative receipt, never a substring of a create error. */
+function noWrite(reason: string): boolean {
+	if (/^ttt create \(exit \d+\): Issue not created: /.test(reason)) return true;
+	if (/^(?:The pool request needs an absolute cwd\.|Pool create needs an item uid and a priority from 1 to 4\.)$/.test(reason)) return true;
+	if (/^(?:No ttt workspace at |The workspace's source \S+ is not one ttt |ttt was not found(?: \(|\.))/.test(reason)) return true;
+	if (/^ttt (?:\S+|\(version unknown\)) (?:does not support the shared pool\.|has no `ttt capabilities --toon`|is too old for team_work)/.test(reason)) return true;
+	return /^(?:(?:Cannot verify )?ttt config show \(exit |ttt (?:capabilities|config) did not finish within \d+ s\.$)/.test(reason);
+}
 
 /** pi-team-work 0.7 reserves out during emit. A refusal can also mean ttt lost the result of a write. */
 async function create(events: Kit["pi"]["events"], req: CreateRequest): Promise<Reply | undefined> {
@@ -64,25 +75,31 @@ async function create(events: Kit["pi"]["events"], req: CreateRequest): Promise<
 		if (isPromise(req.out)) await req.out.catch(() => {});
 		return;
 	}
-	if (req.out === undefined) return { beforeCreate: true, refusal: "No pi-team-work listener. Promotion needs pi-team-work 0.7 and ttt 4.2 or later." };
+	if (req.out === undefined) return { noWrite: true, refusal: "No pi-team-work listener. Promotion needs pi-team-work 0.7 and ttt 4.2 or later." };
 	if (!isPromise(req.out)) return;
 	const reply: unknown = await req.out.catch(() => undefined);
 	if (!object(reply) || Object.keys(reply).length !== 1) return;
 	if (typeof reply.ticket === "string" && ticketField(reply.ticket).ticket === reply.ticket) return { ticket: reply.ticket };
 	if (typeof reply.refusal !== "string" || !reply.refusal.trim()) return;
-	const beforeCreate = /^(?:ttt [\w.+-]+ does not support the shared pool\.|No ttt workspace at |ttt was not found\.|ttt config show \(exit |ttt [\w.+-]+ is too old for team_work)/.test(reply.refusal);
-	return { refusal: reply.refusal, beforeCreate };
+	return { refusal: reply.refusal, noWrite: noWrite(reply.refusal) };
 }
 
-function todoHint(kit: Kit, key: string, it: Item, ticket: string) {
+function myCopy(kit: Kit, key: string, it: Item) {
 	const claim = it.claim;
-	if (!claim || it.state !== "claimed" || !holdsFor(kit.guiDir, claim.by, kit.me())) return "";
-	const todo = ledgerList(kit.s.branch())?.tasks.find(t => {
+	if (!claim || it.state !== "claimed" || !holdsFor(kit.guiDir, claim.by, kit.me())) return;
+	return ledgerList(kit.s.branch())?.tasks.find(t => {
 		const mark = poolMark(t);
 		return mark?.item === it.id && mark.key === key && mark.claim === claim.n && (t.status === "pending" || t.status === "in_progress");
 	});
+}
+
+function todoHint(kit: Kit, key: string, it: Item, ticket: string) {
+	if (!it.claim || it.state !== "claimed" || !holdsFor(kit.guiDir, it.claim.by, kit.me())) return "";
+	const todo = myCopy(kit, key, it), metadata = object(todo?.metadata) ? todo.metadata : it.task.metadata;
+	if (it.claim.ticketed || (todo && metadata?.ticket !== undefined)) return "";
 	const action = { action: "update", id: todo?.id ?? "<your todo number>", metadata: { ticket } };
-	return ` ${todo ? "Update your copy" : "After importing the claim, use its todo number"}: todo ${JSON.stringify(action)}.`;
+	const proof = metadata?.priority === "urgent" ? ` First read team_work ${JSON.stringify({ action: "pickup", ticket })}. Continue only if it confirms Urgent.` : "";
+	return `${proof} ${todo ? "Update your copy" : "After importing the claim, use its todo number"}: todo ${JSON.stringify(action)}.`;
 }
 
 interface Caller {
@@ -109,7 +126,9 @@ export async function promote(kit: Kit, caller: Caller) {
 		if (!it || r.uid !== id || r.local.reach !== undefined) throw invalid();
 		const recipient = promotionRecipient(it, true, x => lineageHead(dir, x), live);
 		if (recipient ? recipient !== session : role !== "tower") throw new Error("Only the live holder, else the poster, else the project's tower promotes this item.");
-		const refusal = excluded(it);
+		// The holder may have added the ticket before this sb version, or while the sidecar was busy.
+		const metadata = myCopy(kit, key, it)?.metadata;
+		const refusal = object(metadata) && metadata.ticket !== undefined ? "the item already has a ticket" : excluded(it);
 		if (refusal) throw new Error(`Not promoted: ${refusal}.${it.source ? todoHint(kit, key, it, it.source.id) : ""}`);
 		if (!store.info()?.binding) throw new Error(`No tracker binding for ${project}. ${id} stays in the pool.`);
 		if (!boss && (!noticed || !promotionDue(it, cfg.now(), true))) throw new Error("Promote only on the pool's notice or the boss's request.");
@@ -122,7 +141,7 @@ export async function promote(kit: Kit, caller: Caller) {
 	const result = await create(pi.events, { v: 1, cwd, item: id, priority });
 	const remote = store.get(id)?.remote, binding = store.info()?.binding;
 	const verified = result && "ticket" in result && remote?.id === result.ticket && binding?.source === remote.source && binding.targets.includes(remote.target);
-	if (verified || (result && "refusal" in result && result.beforeCreate && !remote)) {
+	if (verified || (result && "refusal" in result && result.noWrite && !remote)) {
 		store.transact(id, "pool", r => {
 			if (r.ext?.sb?.promoting !== attempt) return;
 			delete r.ext.sb.promoting;
@@ -132,6 +151,9 @@ export async function promote(kit: Kit, caller: Caller) {
 		const ticket = result.ticket, item = readItem(dir, key, id);
 		return { text: `Bound ${id} to ${ticket}.${item ? todoHint(kit, key, item, ticket) : ""}`, details: { item: id, ticket } };
 	}
-	const reason = result && "refusal" in result ? `${result.refusal} ` : "";
-	throw new Error(`${reason}Promotion of ${id} is unconfirmed. Check the tracker; do not create another ticket.`);
+	const reported = result && "ticket" in result ? result.ticket : undefined;
+	const reason = reported ? `pi-team-work reported ${reported}. ` : result && "refusal" in result ? `${result.refusal} ` : "";
+	const item = reported && !remote && readItem(dir, key, id);
+	const hint = reported && item && todoHint(kit, key, item, reported);
+	throw new Error(`${reason}Promotion of ${id} is unconfirmed. Check the tracker; do not create another ticket.${hint ? ` If this is the correct ticket:${hint}` : ""}`);
 }

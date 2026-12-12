@@ -45,15 +45,20 @@ export function observeWaits(it: Item, states: ReadonlyMap<string, LinkState>, n
 export function mirrorCopy(stateDir: string, key: string, it: Item, task: PoolTask, now: number): void {
 	if (!it.claim) return;
 	if (it.claim.imported === undefined) updateItem(stateDir, key, it.id, it.claim.n, x => ({ ...x, claim: { ...x.claim!, imported: now } }));
-	const copy = copyWaits(it, task);
-	if (copy.until === it.until && JSON.stringify(copy.waitsOn) === JSON.stringify(itemWaits(it))) return;
+	const copy = copyWaits(it, task), ticketed = task.metadata?.ticket !== undefined;
+	const sameWaits = copy.until === it.until && JSON.stringify(copy.waitsOn) === JSON.stringify(itemWaits(it));
+	if (sameWaits && ticketed === !!it.claim.ticketed) return;
 	const folder = poolDir(stateDir, key);
 	storeOf(it.project).transact(it.id, 'mirror', r => {
 		const holder = r.local.holder, side = readSide(folder, it.id), claim = side?.claim;
 		if (holder?.kind !== 'session' || !holder.todo || !side || !claim || claim.n !== it.claim?.n || claim.by !== it.claim.by || holder.session !== claim.by || r.ext?.sb?.home !== homeOf(stateDir)) return;
 		// A later add of a removed link is a new wait, even if no watch ran while it was absent.
 		const inherited = claim.inherited?.filter(link => copy.waitsOn.includes(link));
-		if (inherited && inherited.length !== claim.inherited?.length) writeSide(folder, it.id, { ...side, claim: { ...claim, inherited } });
+		// The watch needs the existence of a ticket, not its id. A private ledger edit must not appear as a public binding.
+		if (ticketed !== !!claim.ticketed || inherited?.length !== claim.inherited?.length) {
+			writeSide(folder, it.id, { ...side, claim: { ...claim, inherited, ticketed: ticketed ? true : undefined } });
+		}
+		if (sameWaits) return;
 		const since = waitStarts(copy.waitsOn, r.ext.sb.waitSince, { before: r.local.waits ?? [], now });
 		if (since) r.ext.sb.waitSince = since; else delete r.ext.sb.waitSince;
 		if (copy.waitsOn.length) r.local.waits = copy.waitsOn; else delete r.local.waits;

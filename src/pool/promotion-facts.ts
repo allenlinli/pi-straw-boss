@@ -36,7 +36,7 @@ export function excluded(it: Item): string | undefined {
 	if (it.promotion?.restricted || it.dispatch) return "offered work stays private";
 	if (it.state === "done" || it.state === "dropped") return `the item ended ${it.state}`;
 	if (it.kind === "standing") return "standing work stays in the pool";
-	if (it.source || it.task.metadata?.ticket !== undefined) return "the item already has a ticket";
+	if (it.source || it.task.metadata?.ticket !== undefined || it.claim?.ticketed) return "the item already has a ticket";
 	if (it.from || it.foreign || it.holder || it.forUser !== undefined) return "the item is not this pool's to promote";
 	if (it.promotion?.pending) return "a prior promotion is in progress or unconfirmed. Check the tracker; do not create another ticket";
 	return undefined;

@@ -594,6 +594,31 @@
 	"link_policy_reason": "This computer’s policy does not allow Straw Link to run.",
 	"link_unsupported_reason": "This server does not support Straw Link.",
 	"link_unknown_reason": "No current Straw Link status.",
+	"link_home_setup": "Open Teams on the host computer to set up Straw Link.",
+	"link_home_loading": "Checking this computer’s status…",
+	"link_home_stale": "Page offline",
+	"link_home_updating": "Waiting for update",
+	"link_home_last": "Last report {time}",
+	"link_home_none": "No teams on this computer",
+	"link_home_empty": "No listed teammates online",
+	"link_home_online": "{online} of {known} listed online",
+	"link_home_quiet": "No pending Link activity",
+	"link_home_down": "Relay unreachable",
+	"link_home_decisions": [{
+		"declarations": ["input count", "local plural = count: plural"],
+		"selectors": ["plural"],
+		"match": { "plural=one": "{count} decision", "plural=other": "{count} decisions" }
+	}],
+	"link_home_joins": [{
+		"declarations": ["input count", "local plural = count: plural"],
+		"selectors": ["plural"],
+		"match": { "plural=one": "{count} join request to review on the host", "plural=other": "{count} join requests to review on the host" }
+	}],
+	"link_home_notices": [{
+		"declarations": ["input count", "local plural = count: plural"],
+		"selectors": ["plural"],
+		"match": { "plural=one": "{count} notice", "plural=other": "{count} notices" }
+	}],
 	"link_policy_managed": "Unattended · The infrastructure policy manages teams and trust.",
 	"link_alerts_title": "Straw Link notices",
 	"link_alerts_button": "Link {count}",

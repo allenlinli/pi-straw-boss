@@ -21,6 +21,7 @@ import { mountAutoSwitch } from "./auto.ts";
 import { mountConnect } from "./connect.ts";
 import { MODAL, mountHotkeys } from "./hotkeys.ts";
 import { mountLinkBar } from "./linkbar.ts";
+import { mountLinkHome } from "./linkhome.ts";
 import { mountMenus } from "./menu.ts";
 import { mountNotify } from "./notify.ts";
 import { mountQuit, showDismissAll } from "./quit.ts";
@@ -220,10 +221,12 @@ let firstNet = true;
 const backCheck = (net: Net) => (firstNet ? ((firstNet = false), withBack((b) => b.check())) : back && withBack((b) => b.net(net)));
 const autoSw = mountAutoSwitch(el("auto-sw"), { after: () => (el("bar-pop").matches(":popover-open") && el("bar-pop").hidePopover(), withBack((b) => b.check(true))) });
 const linkBar = mountLinkBar(allowed.server, core.news);
+const linkHome = mountLinkHome(el("link-home"), el("link-wait"));
 const notify = mountNotify(core.notified);
 
 function report(next: Status) {
 	connect(next); // the overlay opens or closes before Zen's card redraws under it (its controls change with the state, and the overlay notes and restores the focus)
+	linkHome.status(next);
 	core.status(next);
 	const stale = next.state === "reconnecting" || next.state === "offline" || next.state === "replaced";
 	document.body.dataset.stale = el("stage").dataset.stale = String(stale);
@@ -323,7 +326,7 @@ const stream = createStream({
 	clearTimeout: (id) => window.clearTimeout(id),
 	random: Math.random,
 	hidden: () => document.hidden,
-	onNet: (net) => (core.snapshot(net), backCheck(net)),
+	onNet: (net) => (linkHome.net(net), core.snapshot(net), backCheck(net)),
 	onStatus: report,
 	replaced: () => fetch("./", { cache: "no-store" }).then((r) => r.status === 403),
 });

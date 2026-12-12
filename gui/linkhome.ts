@@ -1,0 +1,67 @@
+import type { GuiLinkStatus } from "../src/link/guistatus.ts";
+import type { Net } from "../src/net.ts";
+import { h } from "./dom.ts";
+import { outageLine } from "./linkmodel.ts";
+import { explanation, usage } from "./linkusage.ts";
+import { m } from "./sentences.ts";
+import { CONNECTING, type Status } from "./stream.ts";
+
+type Active = Extract<GuiLinkStatus, { state: "active" }>;
+const presence = ({ known, online, teams }: Active) => !teams ? m.link_home_none() : !known ? m.link_home_empty()
+	: m.link_home_online({ online: String(online), known: String(known) });
+
+/** The counts already describe distinct devices and requests. Look up only the authorized display names. */
+function activity(net: Net) {
+	const s = net.linkStatus;
+	if (s?.state !== "active") return s?.state === "not_configured" ? m.link_home_setup() : explanation(s?.state);
+	const lines = [presence(s)];
+	if (s.pending) lines.push(m.link_home_decisions({ count: s.pending }));
+	if (s.joins) lines.push(m.link_home_joins({ count: s.joins }));
+	if (s.notices) lines.push(m.link_home_notices({ count: s.notices }));
+	if (!s.pending && !s.joins && !s.notices && s.known && !s.outages.length) lines.push(m.link_home_quiet());
+	for (const { team, minutes } of s.outages) {
+		const label = net.link?.alerts.find((a) => a.team === team && a.kind === "unreachable")?.teamName
+			|| net.link?.allies.find((a) => a.team === team)?.teamName;
+		lines.push(label ? outageLine(label, minutes) : m.link_home_down());
+	}
+	return lines.join(" · ");
+}
+
+/** One region, even while the connection guard makes the shell inert. Only a new snapshot can freshen it, never a ping or a theme repaint. */
+export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement) {
+	const badge = h("strong", { class: "link-usage", role: "status" }), detail = h("span", { class: "link-activity" });
+	const entry = h("a", { class: "link-entry", href: "settings/teams", "data-route": "settings/teams" }, m.link_tile_title(), h("span", { "aria-hidden": "true" }, " ›"));
+	const region = h("section", { class: "link-summary", "aria-label": m.link_name() }, h("b", null, m.link_name()), badge, detail, entry);
+	let target: HTMLElement | undefined, connection = CONNECTING, state: GuiLinkStatus | undefined;
+	let line = "", at: number | undefined, stale = false;
+	function paint() {
+		const { state: page } = connection, live = page === "live", host = live ? slot : overlay;
+		if (host !== target) (target = host).append(region);
+		const loading = page === "connecting", expired = stale || !live;
+		const title = loading ? m.loading() : !expired ? usage(state?.state)
+			: page === "offline" || page === "replaced" ? m.link_home_stale() : m.link_home_updating();
+		if (badge.textContent !== title) badge.textContent = title;
+		badge.dataset.state = expired ? "stale" : state?.state ?? "unknown";
+		let text = line || m.link_unknown_reason();
+		if (loading) text = m.link_home_loading();
+		else if (expired && at !== undefined) {
+			const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+			text = m.link_home_last({ time }) + (state?.state === "active" ? ` · ${presence(state)}` : "");
+		}
+		if (detail.textContent !== text) detail.textContent = text;
+	}
+	return {
+		net(net: Net) {
+			at = Date.now();
+			state = net.linkStatus;
+			line = activity(net);
+			stale = false;
+			paint();
+		},
+		status(next: Status) {
+			if (next.problem || (connection.state === "live" && next.state !== "live")) stale = true;
+			connection = next;
+			paint();
+		},
+	};
+}

@@ -30,6 +30,7 @@ import { ALLY_ENTRY, ENTRY, type Kit } from "./state.ts";
 import { MEMORY_DESCRIPTION, memoryParameters } from "./memorytool.ts";
 import { createTools, FORWARD_DESCRIPTION, LINK_REQUEST_DESCRIPTION, linkRequestParameters } from "./tools.ts";
 import { steerKept } from "./host/result-delivery.ts";
+import { checkMainModel } from "./host/main-model.ts";
 
 // A pi the sb server started for a tower run (docs/specs/2026-10-26-sb-backend.md, Local runs): it is a short life of its own and no part of a tab's net. At its start it claims its run over the
 // control socket (`--sb-run <run id>`; a pi without the flag in a standing pane asks `pane-role`), gets the brief and a run token, registers the tower tools as clients of the server, and lives off
@@ -277,10 +278,11 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 				if (key === "registerTool") {
 					return (def: Parameters<ExtensionAPI["registerTool"]>[0]) => {
 						if (!(claim!.kind === "ally" ? ALLY_REGISTERED : claim!.kind === "head" ? HEAD_REGISTERED : REGISTERED).has(def.name)) return;
-						target.registerTool({ ...def, execute: async (id: string, params: unknown) => {
+						target.registerTool({ ...def, execute: async (id, params, _signal, _update, context) => {
+							if (def.name === "boss_open_main") checkMainModel(context, params as { model?: unknown; role?: unknown });
 							const done = await tool(def.name, params, id);
 							return { content: [{ type: "text" as const, text: done.text }], details: done.details };
-						} } as never);
+						} });
 					};
 				}
 				const value = Reflect.get(target, key) as unknown;

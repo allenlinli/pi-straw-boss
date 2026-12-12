@@ -13,7 +13,9 @@ import type { Membership } from "./membership.ts";
 import { type CloseMain, type Control, handedNotice, refuseStanding, remoteCloseTarget } from "./closemain.ts";
 import { deadList } from "./deadpane.ts";
 import type { Link } from "./link/runtime.ts";
-import { callTowerTool, prepareTowerCall, type ToolCtx } from "./link/waitcall.ts";
+import { callTowerTool, prepareTowerCall } from "./link/waitcall.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { checkMainModel } from "./host/main-model.ts";
 import { INTEGRATOR } from "./integrator.ts";
 import { foldName } from "./namefold.ts";
 import { openSuccessor, opener } from "./opener.ts";
@@ -82,7 +84,7 @@ export const closeParameters = () => Type.Object({
 });
 /** The tools the agent calls: what a joined session has (status, call_tower, broadcast, rename, promote), and the tower's boss_open_main. */
 export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, link, server, retryTower, towerCall, capFill, pair, waitAsk, bossAsk, topics, forks }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { mainDuty: MainDuty; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; /** The stale reminder's snoozes, and the board line a rename moves (capfill.ts). */ capFill: Pick<CapFill, "snooze" | "refresh">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4]; /** A promotion's topic proposal, and the topic a successor inherits (topicmain.ts). */ topics?: Pick<Topics, "propose" | "inherit">; /** The forks a successor takes over (forkmain.ts). */ forks?: { inherit(to: string, ctx?: unknown): Promise<string> } }) {
-	const tool = <P extends TSchema>(name: string, description: string, parameters: P, body: (params: Static<P>, signal?: AbortSignal, ctx?: ToolCtx, id?: string) => Promise<{ text: string; details?: unknown }>) =>
+	const tool = <P extends TSchema>(name: string, description: string, parameters: P, body: (params: Static<P>, signal?: AbortSignal, ctx?: ExtensionContext, id?: string) => Promise<{ text: string; details?: unknown }>) =>
 		pi.registerTool({
 			name, label: name, description, parameters, ...(name === "call_tower" ? { prepareArguments: (args: unknown) => prepareTowerCall(args) as Static<P> } : {}),
 			execute: async (id, params, signal, _update, ctx) => {
@@ -96,10 +98,8 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		const twin = net?.sessions.find((x) => x.id !== id && x.name !== undefined && foldName(x.name) === folded && net.ps.some((p) => p.pane_id === x.herdrLocation?.paneId && p.workspace_id === workspace && p.tokens?.sb_role === "main" && p.tokens.sb_duty === "standing"));
 		return twin ? `\nWarning: ${JSON.stringify(twin.name?.trim())} (${twin.id.slice(0, 8)}) is another standing main with this name in your workspace. A link wait that names this session as its owner matches both, so it goes to every standing main instead of to one. If you took over from that session, tell it by intercom to complete the handoff: call boss_duty with duty coordinator, then boss_rename itself. Otherwise, rename one of the sessions.` : "";
 	};
-	/**
-	 * A pi tower's one opener (RVR-F005): boss_open_main and boss_revive_main share its queue, so an open and a revive never count the caps at once. A pi tower knows neither Herdr's recovery window nor the waits a
-	 * session holds (the server's tower does), so its revives pass neither: the spec lists that as a known limit.
-	 */
+	// Share the queue with boss_revive_main so an open and a revive cannot count the caps at once (RVR-F005).
+	// Unlike the server, a pi tower knows neither Herdr's recovery window nor the session's waits.
 	let shared: ReturnType<typeof opener> | undefined;
 	const towerOpener = () => (shared ??= opener({ run: cfg.run, sleep: cfg.sleep, workspaceId: s.at.workspaceId, cwd: process.cwd(), sessions: () => s.c.listSessions(), send: (to, message) => post(to, message, "handoff", "main", true), tower: () => ({ id: me(), name: s.ownName || me() }), trustDir: trustDir(guiDir), integrationOff: () => integrationOff(cfg.env, guiDir), stateDir: guiDir, sessionsRoot: sessionsDir(cfg.env) }));
 	/** A handover of this main under way (RVR-F006): set before the successor's tab is made, so a second call in parallel is refused before either await. */
@@ -286,10 +286,10 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		},
 		// Tower only. The tower runs no commands: this is its one way to start work, in a new tab of its own workspace.
 		addOpenMain() {
-			// The request reaches the new main under a header, and names the tower the main reports to as well as the sender.
 			const open = towerOpener();
-			tool("boss_open_main", "Open a new tab in this workspace with a new pi as its main agent and hand it a request that no session owns. Does not ask the boss and does not take focus. Opens at most one main per request; when it fails, tell the sender. The main reports its outcome to the sender and to you; close it with boss_close_main after its done report. With duty standing it tells the sender once, sends no done report, and is closed only by the boss: do not close it.",
+			tool("boss_open_main", "Open a new main for an unowned request in a new tab here. Optional model: exact authenticated provider/model-id, without role. Pass a fork's model unchanged. Does not ask the boss and does not take focus. Opens at most one main per request; when it fails, tell the sender. The main reports its outcome to the sender and to you; close it with boss_close_main after its done report. With duty standing it tells the sender once, sends no done report, and is closed only by the boss: do not close it.",
 				Type.Object({
+					model: Type.Optional(Type.String()),
 					request: Type.Optional(Type.String({ description: "The sender's request exactly as it reached you, with every boss decision it quotes kept verbatim. Not needed with forward or pool." })),
 					forward: Type.Optional(Type.String({ description: "Tower run: the [event id: <id>] of a work event (as tower_reply forward). The code posts its text as a pool item and the new main takes it first; request is then not needed." })),
 					sender: Type.String({ description: "The intercom name or session id of the session that made the request; the new main reports back to it. For a request from a teammate's device (an ally run): the message header's id= value as it stands (it reads link:<device id>)." }),
@@ -302,7 +302,8 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					pool: Type.Optional(Type.String({ description: "For a pool_waits or a dispatch_returned notice: the pool item id. The new main opens in the item's project under a session id the item is claimed for, and imports it first." })),
 					adopt: Type.Optional(Type.String({ description: "For a main_closed notice: the closed main's session id. The new main opens in that main's folder with its topic (unless topic is given), copies its todos first, and is offered its stopped subagent runs; sender is that main's session id, request the notice verbatim. Refused once the work was reopened or adopted, or after 24 h." })),
 				}),
-				async (input) => {
+				async (input, _signal, ctx) => {
+					checkMainModel(ctx, input);
 					if (input.pool !== undefined && (s.remoteOrigin || link.remoteScope())) throw new Error("A teammate's turn takes no pool action here: this computer's pool is its own"); // review R2-F008
 					if (input.request === undefined || input.forward !== undefined) throw new Error("A pi tower opens with request (and pool for a pool item); forward works in a tower run of the sb server");
 					if (input.role === INTEGRATOR) throw new Error("role integrator works in a tower run of the sb server (the server holds the call_tower messages a slip came in, and forwards it)");

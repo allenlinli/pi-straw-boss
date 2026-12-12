@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { openStore, storeDirFor, type WorkRecord } from "@weihung1017/work-store";
+import { bindOp } from "@weihung1017/work-store/rules";
+import { claimItem, finishItem, poolKey, postItem } from "../src/pool/store.ts";
+import { poolRows, type PoolRow } from "../src/pool/view.ts";
+import { fakeClock } from "./fake-clock.ts";
+import { El, page, sessionGlobals } from "./fake-dom.ts";
+
+sessionGlobals();
+const { fillBoard, io } = await import("../gui/board.ts");
+const { overwriteGetLocale } = await import("../gui/paraglide/runtime.js");
+const NOW = Date.parse("2026-12-13T15:59:59.000Z"), END = NOW + 1000;
+const open: PoolRow = { id: "p_k3f7qa2bcd", subject: "Check <img> totals", project: "Harbor API", points: 3, state: "open", kind: "once" };
+const saved = { ...io }, zone = process.env.TZ;
+afterEach(() => {
+	page.body.replaceChildren();
+	Object.assign(io, saved);
+	overwriteGetLocale(() => "en");
+	if (zone === undefined) delete process.env.TZ;
+	else process.env.TZ = zone;
+});
+
+function board(pool: PoolRow[], start = NOW) {
+	const clock = fakeClock(start), box = new El("details"), body = new El("div");
+	io.now = clock.now;
+	io.later = (fn, ms) => clock.at(clock.elapsed() + ms, fn);
+	body.className = "board-rows";
+	box.append(body);
+	page.body.append(box);
+	const draw = (rows: PoolRow[]) => fillBoard(box as never, { bases: [], board: [{ session: "s", workspace: "a", tab: "b", main: "c", state: "idle", items: [] }], pool: rows });
+	draw(pool);
+	const fold = box.querySelector(".board-pool")!;
+	const toggle = (on: boolean) => { fold.toggleAttribute("open", on); fold.dispatchEvent({ type: "toggle" }); };
+	if (fold) toggle(true);
+	return { box, clock, toggle, draw, rows: () => box.querySelectorAll(".board-pool-row") };
+}
+
+test("only future open rows say Blocked until; every positive count is neutral, including at equality and on claimed rows", () => {
+	for (const state of ["open", "claimed"] as const) for (const until of [END + 1, END, END - 1, undefined]) for (const after of [2, 1, 0, undefined]) {
+		const [row] = board([{ ...open, state, until, after, ...(state === "claimed" && { holder: "01c9a2b3" }) }], END).rows();
+		const text = row!.textContent, why = JSON.stringify({ state, until, after });
+		assert.equal(text.includes("Blocked until"), state === "open" && Boolean(until && until > END), why);
+		const counts = row!.querySelectorAll("span").map(s => s.textContent).filter(s => /^\d+ prerequisites?$/.test(s));
+		assert.deepEqual(counts, after ? [after === 1 ? "1 prerequisite" : "2 prerequisites"] : [], why);
+		assert.ok(text.includes(state === "claimed" ? "01c9a2b3" : "Open"), why);
+		assert.doesNotMatch(text, /ready|claimable|landed|cleared/i);
+	}
+});
+
+test("with no new snapshot, remove each time block in place at its own deadline; keep the fold, focus and prerequisites", () => {
+	const { clock, rows, box, toggle } = board([{ ...open, until: END - 500, after: 3 }, { ...open, id: "p_yeabcd3z4x", until: END + 42 }]);
+	const [first, second] = rows(), button = first!.querySelector("button")!;
+	button.focus();
+	clock.advance(499); // The first deadline is between minute ticks.
+	assert.match(first!.textContent, /Blocked until/);
+	clock.advance(1);
+	assert.doesNotMatch(first!.textContent, /Blocked until|ready|claimable/i);
+	assert.equal(first!.querySelector("time"), null);
+	assert.match(first!.textContent, /3 prerequisites/);
+	assert.match(second!.textContent, /Blocked until/);
+	assert.equal(rows()[0], first);
+	assert.equal(page.activeElement, button);
+	assert.ok(box.querySelector(".board-pool[open]"));
+	toggle(false);
+	clock.advance(542);
+	toggle(true);
+	assert.doesNotMatch(second!.textContent, /Blocked until/);
+});
+
+for (const tz of ["Asia/Taipei", "America/Los_Angeles"]) test(`local date and time for until and standing due in ${tz}, without hover`, () => {
+	process.env.TZ = tz;
+	overwriteGetLocale(() => "zh-TW");
+	const due = END + 86_400_000, { rows } = board([{ ...open, until: END, after: 3 }, { ...open, id: "p_nwy4r56zuq", state: "claimed", holder: "01c9a2b3", kind: "standing", due }]);
+	const [first, second] = rows();
+	assert.match(first!.textContent, /開放/);
+	assert.doesNotMatch(first!.textContent, /待認領/);
+	assert.match(first!.textContent, /時間限制至/);
+	assert.match(first!.textContent, /3 個前置項目/);
+	assert.match(second!.textContent, /已認領/);
+	assert.match(second!.textContent, /01c9a2b3/);
+	assert.match(second!.textContent, /常駐/);
+	assert.match(second!.textContent, /到期/);
+	for (const [row, at] of [[first!, END], [second!, due]] as const) {
+		const time = row.querySelector("time")!;
+		assert.equal(time.getAttribute("datetime"), new Date(at).toISOString());
+		const parts = new Intl.DateTimeFormat(undefined, { timeZone: tz, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).formatToParts(at);
+		for (const p of parts.filter(p => p.type !== "literal")) assert.ok(time.textContent.includes(p.value), `${time.textContent} missing ${p.type} ${p.value}`);
+	}
+});
+
+test("legacy rows need no new fields, standing without due stays standing; only Drop, with the original id after confirmation", async () => {
+	assert.equal(board([]).box.querySelector(".board-pool"), null);
+	const { rows } = board([open, { ...open, id: "p_yeabcd3z4x", kind: "standing" }]);
+	assert.deepEqual(rows().map(r => r.querySelector("code")!.textContent), [open.id, "p_yeabcd3z4x"]);
+	assert.match(rows()[1]!.textContent, /standing/i);
+	const row = rows()[0]!;
+	assert.equal(row.dataset.item, open.id);
+	assert.equal(row.querySelector("img, a, time"), null);
+	assert.match(row.textContent, /Check <img> totals/);
+	assert.match(row.textContent, /Harbor API · 3 pts/);
+	assert.doesNotMatch(row.textContent, /prerequisite|blocked|ready|claimable/i);
+	assert.deepEqual(row.querySelectorAll("button").map(b => b.textContent), ["Drop"]);
+	const button = row.querySelector("button")!;
+	assert.ok(button.getAttribute("aria-label")?.includes(open.id));
+	let question = "", confirmed = false;
+	const posts: unknown[] = [];
+	io.choose = async (q, choices) => { question = q; return confirmed ? choices[0]?.value : undefined; };
+	io.post = async (path, body) => { posts.push([path, body]); return { ok: true, status: 200, body: {} }; };
+	button.click();
+	await Promise.resolve();
+	assert.ok(question.includes(open.id));
+	assert.deepEqual(posts, []);
+	confirmed = true;
+	button.click();
+	await new Promise<void>(resolve => setImmediate(resolve));
+	assert.deepEqual(posts, [["pool/drop", { item: open.id }]]);
+});
+
+test("completed prerequisites still count; binding a ticket that changes no projected fields keeps the row and its uid", t => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-gui-pool-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const project = poolKey(dir).project, key = poolKey(project).key, common = { project, by: "boss", now: NOW };
+	const parent = postItem(dir, { ...common, task: { subject: "First" } });
+	const child = postItem(dir, { ...common, task: { subject: "Next" }, after: [parent.id] });
+	claimItem(dir, key, parent.id, { by: "worker", now: NOW });
+	assert.equal(finishItem(dir, key, parent.id, { n: 1, now: NOW })?.state, "done");
+	const { rows, draw } = board(poolRows(dir));
+	const [row] = rows();
+	assert.match(row!.textContent, /1 prerequisite/);
+	assert.doesNotMatch(row!.textContent, /blocked|ready|claimable/i);
+	const store = openStore(storeDirFor(project).dir);
+	store.setBinding({ source: "linear", targets: ["API"] });
+	store.transact(child.id, "sync", r => bindOp(r, { source: "linear", target: "API", id: "API-284" }, store.info()!, NOW) as WorkRecord);
+	assert.equal(store.get(child.id)?.remote?.id, "API-284");
+	draw(poolRows(dir));
+	assert.equal(rows().length, 1);
+	assert.equal(rows()[0], row);
+	assert.equal(row!.dataset.item, child.id);
+	assert.ok(!row!.dump().includes("API-284"));
+});

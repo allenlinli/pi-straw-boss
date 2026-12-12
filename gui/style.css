@@ -1385,6 +1385,27 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .board-items > summary { display: flex; align-items: center; min-height: 44px; font-size: 12px; color: var(--dim); cursor: pointer; }
 .board-items ul { margin: 0 0 4px; padding: 0 0 0 4px; } .board-items li { padding: 2px 0; overflow-wrap: anywhere; } .board-items li[data-done="true"] { color: var(--dim); text-decoration: line-through; }
 .board-acts { grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; } .board-acts .pair-btn { min-height: 44px; }
+/* The work pool: an open item can still have a time limit. Only that limit carries the clock, not the count of prerequisites. */
+.board-pool { container-type: inline-size; margin: 4px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.board-pool > summary { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; min-height: 48px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-1); cursor: pointer; list-style: none; }
+.board-pool > summary::-webkit-details-marker { display: none; }
+.board-pool > summary::before { content: "▸"; } .board-pool[open] > summary::before { content: "▾"; }
+.board-pool > summary b { font-size: 16px; } .board-pool > summary span { margin-left: auto; font-size: 13px; color: var(--dim); } .board-pool-clock { display: none; }
+.board-pool > ul { display: grid; gap: 10px; list-style: none; padding: 0; margin-top: 12px; }
+.board-pool-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 2fr) auto; grid-template-areas: "subject state facts drop" "id project facts drop"; align-items: center; gap: 8px 16px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-0); }
+.board-pool-row > b { grid-area: subject; font-size: 16px; } .board-pool-row > code { grid-area: id; font: 13px var(--mono); color: var(--dim); }
+.board-pool-state { grid-area: state; justify-self: start; padding: 3px 12px; border-radius: 20px; color: var(--dim); background: color-mix(in srgb, currentColor 10%, transparent); font-size: 13px; font-weight: 600; }
+.board-pool-row[data-state="claimed"] .board-pool-state, .board-pool-holder { color: var(--ok); } .board-pool-project { grid-area: project; }
+.board-pool-facts { grid-area: facts; display: grid; gap: 8px; } .board-pool-facts:empty { display: none; }
+.board-pool-limit { display: flex; gap: 8px; color: var(--gold); font-weight: 600; }
+.board-pool-limit::before { content: ""; flex: none; width: 1em; height: 1em; margin-top: .18em; border: 1.5px solid; border-radius: 50%; background: linear-gradient(currentColor, currentColor) center 25% / 1.5px 35% no-repeat, linear-gradient(currentColor, currentColor) 70% center / 30% 1.5px no-repeat; }
+.board-pool-drop { grid-area: drop; min-height: 44px; min-width: 5em; color: var(--err-soft); border-color: color-mix(in srgb, var(--err) 35%, var(--line)); background: color-mix(in srgb, var(--err) 10%, transparent); font-size: 14px; text-transform: none; letter-spacing: normal; }
+.board-pool :is(summary, button):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@container (max-width: 680px) {
+	.board-pool-counts { display: none; } .board-pool[open] .board-pool-clock { display: block; }
+	.board-pool-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "subject subject drop" "id id drop" "state project project" "facts facts facts"; padding: 12px; gap: 6px 10px; }
+	.board-pool-drop { align-self: start; min-width: 4em; } .board-pool-state { padding: 2px 8px; }
+}
 /* The supply board (docs/specs/2026-11-24-capacity-supply/spec.md): the budget as 1-point slots (10 a row, 4 on a phone), each deployed unit a chip over its slots, the free slots with a "+" that pulse only while the device is
    flagged under capacity, and the barracks with the ready work beside them; the fold carries mini slots, each main its chips and ready count (one line on a phone). Raven draws the same DOM as graves (raven.css); Geek hides it (geek.css). */
 .head-board > summary .board-mini { display: flex; flex: none; gap: 2px; } .board-mini:empty { display: none; }

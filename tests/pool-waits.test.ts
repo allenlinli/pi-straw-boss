@@ -21,7 +21,7 @@ import { poolWait } from '../src/pool/waittool.ts';
 import { readWaitIndex, waitIndexer } from '../src/pool/waitindex.ts';
 import { createPoolWatch, type PoolWatchDeps } from '../src/server/poolwatch.ts';
 import { writeEnd } from '../src/train/board.ts';
-import { emptyCar } from '../src/train/cars.ts';
+import { addState, emptyCar } from '../src/train/cars.ts';
 import { World } from './fakes.ts';
 import { attachLedger } from './ledger-fake.ts';
 
@@ -290,6 +290,25 @@ test('R-F003: a landed link on an open item never calls a tower for an absent po
 	await w.tick(); assert.equal(w.told.length, 0);
 	w.advance(1000); await w.tick(); await w.tick();
 	assert.equal(w.told.length, 1); assert.equal(w.told[0]!.to, 'tower'); assert.match(w.told[0]!.text, /time reached/);
+});
+
+for (const [fields, detail] of [
+	[{ version: '1.65.0' }, 'in 1.65.0'],
+	[{ reason: '  docs\r\n\t\u200bonly  ' }, 'without a new release (docs only)'],
+] as const) test(`a car landed ${detail} reports progress once without closing the ticket`, async () => {
+	const w = rig(), item = w.post('wait for closure');
+	w.wait(item.id, [CAR, TICKET]);
+	w.cars[0] = addState(w.cars[0]!, {
+		state: 'landed', fields: { ...fields, commit: 'a'.repeat(40) },
+		at: new Date(w.advance(1000)).toISOString(), by: { role: 'train', name: 'train', session: 'train' },
+	});
+	await w.tick(); await w.tick(); // Rebuild the watch from disk on each look.
+	assert.deepEqual(w.told.map(m => m.to), [poster, poster]);
+	const [landing, progress] = w.told.map(m => m.text);
+	assert.ok(landing!.includes(`landed ${detail} at aaaaaaaaaaaa (1 of 2 links reached)`), landing);
+	assert.equal(progress, `sb: ${item.id} waits on ${TICKET}: progress: car:817d7ebf1000 (api) landed ${detail}; the ticket is still open.`);
+	assert.equal(w.store.get(item.id)!.local.reached?.[TICKET]?.state, 'open');
+	assert.ok('refusal' in w.claim(item.id));
 });
 
 test('R-F005: ticket progress belongs to the waiting project and starts when the ticket link was added', async () => {

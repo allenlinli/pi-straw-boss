@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,7 +7,8 @@ import { repos } from "./topic-fixture.ts";
 import type { MainCap, MainFacts } from "../src/capacity.ts";
 import { writeHeir } from "../src/carry.ts";
 import { recordPath } from "../src/roles.ts";
-import { type Dispatched, newDispatch, withOffer, withOpened } from "../src/pool/dispatch.ts";
+import { type Dispatched, newDispatch, withHanded, withOffer, withOpened } from "../src/pool/dispatch.ts";
+import { poolOpenPlan } from "../src/pool/open.ts";
 import { claimItem, poolKey, postItemOnce, readItem, returnItem, updateItem } from "../src/pool/store.ts";
 import { offerDispatch } from "../src/server/dispatch.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
@@ -123,6 +124,21 @@ test("an accept sends the requester one line and wakes no run; an opened main's 
 	await w.tick();
 	assert.equal(w.notes.length, 2);
 	assert.deepEqual(w.expects, ["sb-tower-wb>m1"]);
+});
+
+test("opening a handed dispatch records the requested model and inherits its satisfied waits in the same claim", () => {
+	const w = world(), dep = w.post({ event: "prior" }), it = w.post(), link = `item:${dep.id}`, model = "provider/exact";
+	updateItem(w.dir, w.key, it.id, undefined, x => ({ ...withHanded(x as Dispatched, "sb-tower-wb", w.now(), model), waitsOn: [link] }));
+	assert.ok("refusal" in poolOpenPlan(w.dir, it.id, w.now(), undefined, model));
+	updateItem(w.dir, w.key, dep.id, undefined, x => ({ ...x, state: "done" }));
+	assert.ok("refusal" in poolOpenPlan(w.dir, it.id, w.now(), undefined, "provider/other"));
+	const plan = poolOpenPlan(w.dir, it.id, w.now(), undefined, model);
+	assert.ok(!("refusal" in plan), JSON.stringify(plan));
+	const saved = w.item(it.id);
+	assert.equal(saved.dispatch.opened?.main, plan.id);
+	assert.equal(saved.dispatch.opened?.model, model);
+	assert.deepEqual(saved.claim?.inherited, [link]);
+	assert.equal(JSON.parse(readFileSync(plan.file, "utf8")).tasks[0].metadata.waitsOn, link);
 });
 
 test("items start in round 1; the second give-back starts round 3, and the third (it would make round 4) holds the item and asks for a boss wait", async () => {

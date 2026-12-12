@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { type GateFile } from "../src/server/traingate.ts";
+import { writeBoard, writeEnd } from "../src/train/board.ts";
+import { stateLine, validateCarFile } from "../src/train/cars.ts";
+import { validateStep } from "../src/train/spec.ts";
+import { buildBoard, freezeStep, type Row } from "../src/trainboard.ts";
+import { frozenText, specHash } from "../src/trainguard.ts";
+import { carWorld, type CarWorld, COORD, git, INTEG, repo, TRAIN } from "./train-car-rig.ts";
+import { CODE, type Json, result, runCheck, sb, slip } from "./train-fixtures.ts";
+
+const worlds: CarWorld[] = [];
+afterEach(() => worlds.splice(0).forEach(w => w.done()));
+const version = "4.2.0-beta.3", project = "acme", app = "web";
+const reason = "merge only: documentation, no release cut";
+const when = (w: CarWorld, delta = 0) => new Date(w.now() + delta).toISOString();
+
+async function riding(targets: string[] = ["ws01", "ws04"], as: "train" | "carrier" | "ended" = "train") {
+	const w = carWorld(); worlds.push(w);
+	const { pushed: base, local: head, url } = repo(w), car = { project, app, head };
+	const text = slip({ head, deploy: targets.at(1) ?? "none", auth: "ws04" });
+	w.book.noteForward({ fwd: "e".repeat(16), text, from: COORD, to: [INTEG] });
+	await w.integ.set({ state: "received", car, fields: { train: as === "carrier" ? "2026-11-06-a" : CODE, departs: "now" } });
+	const deployment = { app, enabled: !!targets.length, auto: targets.slice(0, 1), cars: { [head]: targets.slice(1) } };
+	const kept = { url, base: "develop", heads: [head], deployment };
+	if (as === "ended") w.opens.set(`${project}/${CODE}`, { main: TRAIN, sender: INTEG, kept });
+	else w.book.noteTrain({ project, app, code: CODE, session: TRAIN, integrator: INTEG, pane: "wA:p2", ...kept });
+	if (as !== "train") w.gone(TRAIN);
+	git(w.work, "commit", "--allow-empty", "-m", "merge");
+	const commit = git(w.work, "rev-parse", "HEAD");
+	git(w.work, "commit", "--allow-empty", "-m", "next");
+	git(w.work, "push", "origin", "HEAD:develop");
+	const land = (fields: Json = { version }) => (as === "train" ? w.train : w.integ).set({ state: "landed", car, fields: { commit, ...(as === "carrier" ? { carrier: CODE } : {}), ...fields } });
+	const untouched = () => {
+		assert.deepEqual(w.book.viewOf(project, app, head)?.file.states.map(s => s.state), ["received"]);
+		assert.deepEqual(w.book.pending().map(p => p.entry.state), ["received"]);
+	};
+	return { w, base, head, commit, land, untouched };
+}
+
+function verify(id: number, target: string, v = version, over: Json = {}): Row {
+	const spec = { holds: { target }, on: { target, version: v }, check: runCheck({ verify: `read-version ${target}`, expect: v }) };
+	return { id, status: "completed", metadata: { sb: sb({ kind: "deploy-verify", name: target, result: result(), ...over }, spec) } };
+}
+const both = () => [verify(1, "ws01"), verify(2, "ws04")];
+function publish(w: CarWorld, rows: Row[], session = TRAIN) {
+	const writer = { session, pid: 222, started: when(w, -1000) };
+	const board = buildBoard({ project, app, code: CODE, writer, now: w.now(), rows, cars: [] });
+	writeBoard(w.stateDir, board);
+	for (const row of rows) {
+		const step = row.metadata!.sb as Json;
+		freezeStep(w.stateDir, project, CODE, row.id, frozenText(step));
+		const gate: GateFile = { v: 1, project, app, train: CODE, kind: String(step.kind), name: String(step.name), step: row.id, state: "passed", since: when(w, -100), updated: when(w), pid: 123, waits: [], message: "ok", exit: 0, spec: specHash(step) };
+		writeFileSync(join(w.stateDir, "trainboard", project, CODE, `gate-${row.id}.json`), JSON.stringify(gate));
+	}
+}
+
+test("a commit on the real remote before the received head cannot land it, even if the tip now contains both", async () => {
+	const { w, land, base, untouched } = await riding(); publish(w, both());
+	await assert.rejects(land({ version, commit: base }), /head|ancestor/); untouched();
+	await land(); assert.deepEqual(w.book.pending().map(p => p.entry.state), ["received", "landed"]);
+});
+
+for (const as of ["train", "carrier", "ended"] as const) test(`${as}: every designated target needs its own matched version before the first notice`, async () => {
+	const { w, land, commit, untouched } = await riding(undefined, as);
+	publish(w, [verify(1, "ws01")]);
+	if (as === "ended") writeEnd(w.stateDir, project, CODE, { v: 1, outcome: "landed", commit, by: INTEG, reason: "restart", evidence: "ws04 passed", at: when(w, 1) });
+	await assert.rejects(land(), /ws04/); untouched();
+	await assert.rejects(land({ reason }), /version|target/); untouched();
+	publish(w, [verify(1, "ws01"), verify(2, "ws04", "4.2.0-beta.2")]);
+	await assert.rejects(land(), /ws04/); untouched();
+	publish(w, both()); await land();
+	assert.deepEqual(w.book.pending().map(p => p.entry.state), ["received", "landed"]);
+});
+
+test("old round, wrong writer, prose, newer failure, void, redeploy or rollback cannot stand for a current pass", async () => {
+	const { w, land, untouched } = await riding();
+	const newer = (over: Json) => [...both(), verify(3, "ws04", version, over)];
+	for (const rows of [
+		[verify(1, "ws01", version, { round: 2 }), verify(2, "ws04")],
+		[verify(1, "ws01"), verify(2, "ws04", version, { spec: { holds: { target: "ws04" }, on: { target: "ws04", version }, check: runCheck() }, result: result({ evidence: `ws04 ${version} passed` }) })],
+		newer({ result: result({ outcome: "failed" }) }), newer({ result: result({ outcome: "void", why: "superseded" }) }),
+		newer({ kind: "deploy" }), newer({ kind: "rollback" }),
+	]) {
+		publish(w, rows); await assert.rejects(land(), /ws04|deploy-verify|rollback/); untouched();
+	}
+	publish(w, both(), "another-train"); await assert.rejects(land(), /train|writer/); untouched();
+});
+
+test("a passed board row needs the matching wrapper outcome, not a stale or unrelated gate", async () => {
+	const { w, land, untouched } = await riding(); publish(w, both());
+	const file = join(w.stateDir, "trainboard", project, CODE, "gate-2.json"), good = JSON.parse(readFileSync(file, "utf8"));
+	for (const bad of [{ spec: "0".repeat(64) }, { state: "failed" }, { exit: 1 }, { train: "2026-11-06-z" }, { updated: when(w, -2000) }]) {
+		writeFileSync(file, JSON.stringify({ ...good, ...bad })); await assert.rejects(land(), /ws04/); untouched();
+	}
+});
+
+test("an unknown plan is not merge-only; an explicit no-release reason survives the journal and notice without a fake version", async () => {
+	const { w, land, head, untouched } = await riding([]), train = w.book.trainOf(project, CODE)!;
+	const plan = train.deployment!; delete train.deployment;
+	await assert.rejects(land(), /departure targets/); untouched(); train.deployment = plan;
+	await assert.rejects(land({}), /version|reason/);
+	await assert.rejects(land({ version: "none (no release)" }), /version|reason/);
+	await assert.rejects(land({ reason, version }), /version|reason/); untouched();
+	await land({ reason });
+	const file = w.book.viewOf(project, app, head)!.file, end = file.states.at(-1)!;
+	assert.deepEqual(validateCarFile(file), []); assert.equal(end.version, undefined);
+	assert.match(stateLine(file, end), /landed.*merge only: documentation/);
+});
+
+test("reject an uncheckable deploy-verify at creation and tell the train how to submit a read-back", () => {
+	for (const spec of [{ check: runCheck() }, { check: runCheck({ verify: "v", expect: "success" }), holds: { target: "ws01" }, on: { target: "ws01", version } }]) {
+		assert.match(validateStep(sb({ kind: "deploy-verify" }, spec)).join(" "), /deploy-verify.*expect/);
+	}
+	const prompt = readFileSync("prompts/train.md", "utf8");
+	for (const term of ["spec.on", "expect", "verify", "reason", "no release"]) assert.ok(prompt.includes(term), term);
+});

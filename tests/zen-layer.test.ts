@@ -94,6 +94,37 @@ function rig(o: { offline?: boolean; ripple?: Record<string, unknown>; remote?: 
 }
 const ok = { outcome: "accepted" };
 
+test("Zen's menu links to Teams at zero activity, updates quietly in place and leaves a card alone", async () => {
+	const r = rig({ remote: true, z4b: true }), n = net([unit("m", "waiting", { pending: select() })]);
+	r.feed(n);
+	r.z.show();
+	await r.settle();
+	r.z.key("talk");
+	await r.settle();
+	const menu = r.root.querySelector(".zen-menubtn")!;
+	menu.click();
+	const entry = r.root.querySelector('.zen-menu a[href="settings/teams"]');
+	assert.ok(entry, "a real Teams link even without a Link reading");
+	assert.equal(entry.getAttribute("data-route"), "settings/teams");
+	assert.match(entry.textContent, /Straw Link.*Unknown.*Teams/);
+	const leave = r.root.querySelector(".zen-leave")!;
+	leave.focus(); leave.bubble("keydown", { key: "Tab", shiftKey: true });
+	assert.equal(page.activeElement, entry);
+	const card = r.root.querySelector(".zen-card")!;
+	assert.ok(card);
+	n.linkStatus = { state: "active", teams: 0, online: 0, known: 0, pending: 0, joins: 0, notices: 0, outages: [] };
+	r.feed(n);
+	assert.match(entry.textContent, /Running/);
+	n.link = { allies: [], confirms: [], units: [], alerts: [{ kind: "unreachable", level: "warning", id: "down/t", team: "t", teamName: "Lab", data: { minutes: 17 } }] };
+	r.feed(n);
+	assert.equal(page.activeElement, entry);
+	assert.equal(r.root.querySelector(".zen-card"), card);
+	assert.doesNotMatch(entry.textContent, /Lab|17/);
+	entry.click();
+	assert.equal(menu.getAttribute("aria-expanded"), "false");
+	assert.deepEqual([r.calls.remind, r.calls.sound, r.calls.leave, r.calls.posts], [[], ["bowl"], [], []]);
+});
+
 test("an answerable select draws through the dialog's own panel: Send, Cancel where the owner takes one, and Not now; the first option takes the focus", async () => {
 	const r = rig();
 	r.feed(net([unit("a", "waiting", { name: "ops-main", since: 5, pending: select({ cancel: true }) })]));

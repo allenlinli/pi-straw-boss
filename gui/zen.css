@@ -75,6 +75,12 @@
 [data-view="zen"] .zen-menuhost { position: relative; }
 [data-view="zen"] .zen-menu { position: absolute; right: 0; top: calc(100% + 4px); max-height: calc(100dvh - 72px); overflow-y: auto; width: min(21rem, calc(100vw - 24px)); padding: 6px; border: 1px solid var(--zen-line); border-radius: 18px; background: var(--zen-soft); animation: zen-fade 0.5s var(--zen-ease) both; }
 [data-view="zen"] .zen-menu[hidden] { display: none; }
+[data-view="zen"] .zen-menu .zen-teams { margin: 10px 2px; padding: 8px 12px; border: 1px solid var(--zen-line); border-radius: 12px; background: var(--zen-sunken); color: var(--zen-paper); text-decoration: none; }
+[data-view="zen"] .zen-teams > b { display: flex; gap: 8px; align-items: center; }
+[data-view="zen"] .zen-teams > b::before { background: currentColor; }
+[data-view="zen"] .zen-teams > span { font-size: 0.9rem; color: var(--zen-ash); }
+[data-view="zen"] .zen-teams:focus-visible { outline: 2px solid var(--zen-paper); outline-offset: 2px; }
+@media (forced-colors: active) { [data-view="zen"] .zen-teams:focus-visible { outline-color: Highlight; } }
 [data-view="zen"] .zen-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; min-height: 44px; padding: 2px 8px; }
 [data-view="zen"] .zen-rowlab { color: var(--zen-ash); font-size: 0.9rem; }
 [data-view="zen"] .zen-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

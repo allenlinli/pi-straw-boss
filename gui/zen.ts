@@ -518,6 +518,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		/** A snapshot: its alerts (rank 0 are the items) and the net. */
 		net(next: Map<string, Alert>, whole: Net) {
 			[unitAlerts, net] = [next, whole];
+			menu.link(whole.linkStatus);
 			alerts = withCards();
 			term.follow(whole);
 			card?.hist?.box();

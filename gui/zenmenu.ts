@@ -1,4 +1,6 @@
 import { h } from "./dom.ts";
+import type { GuiLinkStatus } from "../src/link/guistatus.ts";
+import { usage } from "./linkusage.ts";
 import { m } from "./sentences.ts";
 import type { Switch } from "./notify.ts";
 
@@ -41,6 +43,11 @@ export function mountMenu(deps: MenuDeps, leave: () => void) {
 		strip(m.sound_effects(), sound.effects, tryBtn ? [tryBtn] : []);
 		strip(m.sound_background(), sound.background);
 	}
+	const state = h("span", null, usage());
+	const teams = h("a", { class: "zen-row zen-teams", href: "settings/teams", "data-route": "settings/teams" }, h("b", null, m.link_name()), h("span", null, state, " · ", m.link_tile_title(), h("span", { "aria-hidden": "true" }, " ›")));
+	teams.onclick = () => { close(); }; // The router suspends Zen for Settings, without changing the saved mode.
+	controls.push(teams);
+	panel.append(teams);
 	const away = h("button", { type: "button", class: "zen-leave" }, m.zen_leave_title());
 	away.onclick = () => (leave(), close());
 	controls.push(away);
@@ -71,5 +78,9 @@ export function mountMenu(deps: MenuDeps, leave: () => void) {
 		}
 	});
 	document.addEventListener("pointerdown", (e) => open && (e.target === host || !host.contains(e.target as Node | null)) && close()); // the host itself is the veil it draws (zen.css), which takes the press
-	return { el: host, button, isOpen: () => open, close };
+	function link(reading?: GuiLinkStatus) {
+		const label = usage(reading?.state);
+		if (state.textContent !== label) state.textContent = label;
+	}
+	return { el: host, button, isOpen: () => open, close, link };
 }

@@ -21,7 +21,7 @@ function panel() {
 	return { root, post, rows, text };
 }
 
-test('binding keeps one uid; live item and ticket states beat saved results only within their own project', () => {
+test('binding keeps one uid; live states beat saved results only within their own project', () => {
 	const { root, post, rows, text } = panel();
 	const dep = post(root), item = `item:${dep.id}`, ticket = 'ticket:EX-4';
 	const wait = post(root, [item, ticket]), other = post(join(root, 'other'), [ticket]);
@@ -40,7 +40,14 @@ test('binding keeps one uid; live item and ticket states beat saved results only
 	assert.ok(text().includes(`${wait.id} open`));
 	observeWaits(wait, new Map([[item, 'landed'], [ticket, 'landed']]), now);
 	store.transact(dep.id, 'sync', r => reopenOp(r, now + 1) as WorkRecord);
-	assert.deepEqual(row(wait.id).waitsOn, [item, ticket].map(link => ({ link, state: 'open', blocking: true })));
+	// The store resolves reopened items but only ended tickets. Match the claim rule's saved fallback.
+	const live = store.linkStates();
+	assert.equal(live(item), 'open'); assert.equal(live(ticket), undefined);
+	assert.deepEqual(row(wait.id).waitsOn, [
+		{ link: item, state: 'open', blocking: true }, { link: ticket, state: 'landed', blocking: false },
+	]);
+	assert.ok(text().includes(`${wait.id} blocked · 1/2 links blocking`));
+	observeWaits(wait, new Map([[ticket, 'open']]), now + 2);
 	assert.ok(text().includes(`${wait.id} blocked · 2/2 links blocking`));
 });
 

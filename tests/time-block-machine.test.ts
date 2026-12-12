@@ -158,6 +158,12 @@ for (const path of ['auto', 'direct']) test(`a long park bound through T5 cannot
 	assert.deepEqual(sent, []); assert.equal(phase(a.store.get(id)!, now), 'ttt-open'); assert.equal(a.store.get(id)!.local.holder, undefined);
 });
 
+function checkGuidance(message: string, id: string) {
+	const line = message.split('\n').find(l => l.startsWith(`${id} stays posted`));
+	assert.ok(line, message);
+	assert.match(line, /stays posted.*do not post.*promotion notice/i);
+}
+
 for (const mode of ['unbound', 'missing listener', 'refusal', 'bound']) test(`a long untargeted post explains what remains in the pool: ${mode}`, async t => {
 	const a = await rig(t, mode !== 'unbound');
 	if (mode === 'bound') a.listen();
@@ -168,7 +174,7 @@ for (const mode of ['unbound', 'missing listener', 'refusal', 'bound']) test(`a 
 	else assert.ok(message.includes(`${it.id}: no target: the tower decides`), message);
 	if (mode === 'missing listener' || mode === 'refusal') {
 		assert.equal(result.isError, true);
-		assert.match(message, /stays posted.*do not post.*promotion notice/i);
+		checkGuidance(message, it.id);
 	}
 });
 
@@ -197,7 +203,7 @@ test('a definite refusal and a missing binding do not lose the rest of the batch
 	const [refused, uncertain, success] = a.calls;
 	assert.ok(refused && uncertain && success); assert.equal(a.get(success).source?.id, 'APP-3');
 	assert.ok(text(result).includes(`${refused}, ${uncertain}: no target:`));
-	assert.match(text(result), /stays posted.*do not post.*promotion notice/i);
+	for (const id of [refused, uncertain]) checkGuidance(text(result), id);
 	assert.ok(a.calls.every(id => text(result).includes(id) && a.get(id).until === a.now + DAY));
 	await a.m.fire('agent_end'); await a.tick(); await a.tick();
 	assert.equal(a.notices.length, 1); assert.ok(a.notices[0]!.includes(refused));

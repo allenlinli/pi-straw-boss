@@ -173,15 +173,16 @@ export function openPool(stateDir: string, project: string): string {
 export interface PostInput { waitsOn?: string[]; until?:number; movedUid?: string; priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
 /** A new item, open, with a uid minted when its task has none; a standing one is due at once. */
 export function postItem(stateDir: string, o: PostInput): Item {
-	const key = openPool(stateDir, o.project), project = poolKey(o.project).project, id = newItemId();
-	const kind = o.every !== undefined ? "standing" : (o.kind ?? "once");
+	const it = preparePost(o, newItemId());
+	mutate(stateDir, openPool(stateDir, it.project), it.id, () => it); return it;
+}
+export function preparePost(o: PostInput, id: string): Item {
+	const project = poolKey(o.project).project, kind = o.every !== undefined ? "standing" : (o.kind ?? "once");
 	const carried = taskWaits(o.task), until = Math.max(o.until ?? -Infinity, carried.until ?? -Infinity);
 	const waits = [...new Set([...(carried.waitsOn ?? []), ...(o.waitsOn ?? []), ...(o.after ?? []).map(a => `item:${a}`)])];
-	const it: Item = { v: 1, id, project, kind, ...(o.movedUid && { movedUid: o.movedUid }), ...(timeBlocked(until, o.now) && { until }), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...carried.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(waits.length && waitFields(waits)), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
-	mutate(stateDir, key, id, () => it);
-	return it;
+	return { v: 1, id, project, kind, ...(o.movedUid && { movedUid: o.movedUid }), ...(timeBlocked(until, o.now) && { until }), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...carried.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(waits.length && waitFields(waits)), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
 }
-/** A dispatched item (docs/specs/2026-12-11-tower-dispatch.md §3) written under its own id only where none is (D2): the item that stands, and whether this call made it. A direct try, a run's forward and a retry name one item. */
+/** A move or dispatch (docs/specs/2026-12-11-tower-dispatch.md §3) written under its own id only where none is (D2): the item that stands, and whether this call made it. A direct try, a run's forward and a retry name one item. */
 export function postItemOnce(stateDir: string, it: Item): { item: Item; created: boolean } {
 	let was: Item | undefined;
 	const made = putItem(stateDir, it.project, it.id, (x) => ((was = x), x ? undefined : it));

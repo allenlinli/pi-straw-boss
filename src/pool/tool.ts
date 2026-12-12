@@ -13,7 +13,7 @@ import type { TurnProof } from "../todoledger.ts";
 import { type Topic, taskTargets, topicCovers } from "../topic.ts";
 import type { Ask } from "../host.ts";
 import { holdsFor, lineageHead, lineageOf } from "./lineage.ts";
-import { postMove, postTask } from "./post.ts";
+import { PendingMoves, postMove, postTask } from "./post.ts";
 import { declinedAnswer, isDispatched, mayWithdraw, newDispatch, pendingOffer, withOffer, withWithdrawn } from "./dispatch.ts";
 import { claimWork } from "./claim.ts";
 import { claimable, HISTORY, type Item, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
@@ -58,7 +58,7 @@ export interface PoolDeps {
 
 export function createPool(kit: Kit, d: PoolDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit;
-	const pending = new Set<string>(), ledger = () => ledgerList(s.branch())?.tasks ?? [];
+	const pending = new PendingMoves(), ledger = () => ledgerList(s.branch())?.tasks ?? [];
 	const responder = { missing: false }; // Listeners change on reload, when this pool instance is replaced.
 	let registered = false;
 	const who = () => (s.isTower || role() === "tower" ? "tower" : role() === "main" && !s.isTrain ? "main" : undefined);
@@ -212,20 +212,18 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		const active = pi.getActiveTools(), want = role() && poolEnabled(guiDir) ? [...new Set([...active, "pool"])] : active.filter((n) => n !== "pool");
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
-	// A move to `pool` this turn that no `pool post` took: posted with the defaults when the turn ends.
+	// Unposted moves get the defaults at turn end. A held move stays pending until this session or the server posts it.
 	pi.on("tool_result", (event) => {
 		const input = event.input as Json | undefined, details = event.details as Json | undefined;
 		if (event.toolName === "todo" && !event.isError && input?.action === "move" && input.to === "pool" && typeof details?.movePath === "string" && !refusePoster()) pending.add(details.movePath); // a poster the spec refuses records nothing (review F003)
 	});
 	const flushMoves = (cwd: string, wrapping = false) => {
-		if (!poolEnabled(guiDir)) return void pending.clear();
-		for (const file of pending) {
-			try { postMove(guiDir, file, { project: poolKey(cwd).project, by: `session:${me()}`, name: name(), now: cfg.now(), from: me(), ledger }); }
-			catch (error) { if (wrapping) throw error; /* the server's sweep tries again */ }
-			pending.delete(file);
-		}
+		if (!poolEnabled(guiDir)) { pending.clear(); return ""; }
+		return pending.flush(wrapping, file => postMove(guiDir, file, {
+			project: poolKey(cwd).project, by: `session:${me()}`, name: name(), now: cfg.now(), from: me(), ledger, automatic: true,
+		}));
 	};
-	pi.on("agent_end", (_event, ctx) => flushMoves(ctx?.cwd ?? cfg.cwd()));
+	pi.on("agent_end", (_event, ctx) => { flushMoves(ctx?.cwd ?? cfg.cwd()); });
 	return { flushMoves,
 		/** Why this session may not post now, or none: the guard sb-pool refuses its move to `pool` on it (fence.ts). */
 		refusal: refusePoster,

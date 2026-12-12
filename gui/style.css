@@ -1137,7 +1137,11 @@ html.paused *, html.paused *::before, html.paused *::after { animation-play-stat
 .ally-asks-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .base.ally[data-asks] :is(.ally-unit, .ally-tab)[data-state="blocked"] { cursor: pointer; }
 .link-pop { width: min(460px, calc(100vw - 16px)); }
-.link-pop ul { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow: auto; display: grid; gap: 8px; }
+.link-pop ul { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.link-pop .link-alert { overflow-wrap: anywhere; min-width: 0; } .link-alert > * { min-width: 0; }
+.link-host-note { color: var(--amber); font-weight: 600; }
+.link-alert > a.later { justify-self: start; display: inline-flex; align-items: center; }
+.link-alert .devices-acts .pair-btn { flex: 1; min-height: 44px; }
 .link-alert { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
 .link-alert[data-level="error"] { background: color-mix(in srgb, var(--err) 10%, transparent); }
 .link-alert[data-level="warning"] { background: color-mix(in srgb, var(--amber) 9%, transparent); }
@@ -1148,7 +1152,16 @@ html.paused *, html.paused *::before, html.paused *::after { animation-play-stat
 .link-alert .ask-acts { position: sticky; bottom: -8px; padding: 6px 0 8px; background: var(--card); } /* Send answer stays in view while a long list scrolls, on the card's own opaque colour */
 .link-alert[data-kind="dialog"] { --card: color-mix(in srgb, var(--amber) 9%, var(--raised)); background: var(--card); } .link-alert[data-kind="dialog"][data-level="info"] { --card: var(--raised); }
 .link-alert[data-kind="dialog"]:not([data-state="open"]) .link-note { color: var(--text); font-size: 13px; } .link-alert[data-kind="dialog"][data-state="done-here"] .link-note { color: var(--ok); } .link-alert[data-kind="dialog"][data-state="expired"] .link-note { color: var(--gold); } /* how it ended, in words you can read: an ended card is no less legible than an open one */
-.teams-tile { display: grid; gap: 14px; padding: 4px 2px 12px; font-size: 13px; }
+.settings.view:has(#set-teams[open]) { max-width: 1110px; }
+.teams-tile { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 4px 2px 12px; font-size: 14px; overflow-wrap: anywhere; container-type: inline-size; }
+.teams-tile :is(input, select, button, textarea) { min-width: 0; max-width: 100%; }
+.teams-tile :is(button, select, summary):focus-visible, .link-alert :is(button, a):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (forced-colors: active) { .teams-tile :is(button, select, summary):focus-visible, .link-pop .link-alert :focus-visible { outline-color: Highlight; } }
+.link-head { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.link-head p { margin: 0; } .link-head .go { margin-top: 10px; }
+.link-mode { display: block; color: var(--dim); margin-top: 6px; }
+.teams-tile :is(.link-head, .link-status, .link-requests, .link-invites):empty { display: none; }
+.link-teams, .link-requests { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .teams-tile .go { --c: var(--accent); border: 0; } /* Create team and Join: a Go button fills with --c, which only a state or a tile that sets it has */
 .teams-tile h3 { font-size: 15px; } .teams-tile h4 { font-size: 13px; margin: 0 0 4px; }
 .link-status { min-height: 1.2em; color: var(--amber); margin: 0; }
@@ -1159,14 +1172,18 @@ html.paused *, html.paused *::before, html.paused *::after { animation-play-stat
 .link-team[data-status="stopped"] { background: color-mix(in srgb, var(--err) 10%, transparent); }
 .link-warn { margin: 6px 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--amber) 10%, transparent); }
 .link-roster { width: 100%; border-collapse: collapse; margin: 6px 0 10px; }
-.link-roster th { text-align: left; color: var(--dim); font-weight: 500; font-size: 11px; padding: 2px 6px; }
+.link-roster th { text-align: left; color: var(--dim); background: color-mix(in srgb, var(--bg) 50%, transparent); font-weight: 600; font-size: 12px; padding: 10px 6px; }
+.link-roster .link-name { width: 32%; } .link-roster .link-short { display: block; margin-top: 4px; }
+.link-roster .link-trust-label { display: none; } .link-roster tr[data-online="true"] .link-seen { color: var(--ok); }
 .link-roster .nw { white-space: nowrap; }
 .link-roster select { max-width: 100%; }
-.link-roster td { padding: 5px 6px; vertical-align: middle; overflow-wrap: anywhere; }
+.link-roster td { padding: 12px 6px; vertical-align: middle; overflow-wrap: anywhere; }
 .link-roster tr[data-online="false"] td { color: var(--dim); }
 .link-roster em { margin-left: 6px; font-style: normal; font-size: 11px; color: var(--dim); }
 .link-roster .link-dup { color: var(--amber); }
-.link-acts { display: flex; gap: 6px; flex-wrap: wrap; } .link-acts button { white-space: nowrap; }
+.link-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: end; } .link-acts button { white-space: normal; }
+.link-team > .devices-acts button:last-child, .link-acts button:last-child { color: var(--err); }
+.link-team > .devices-acts button:last-child { margin-inline-start: auto; }
 .link-inline { display: flex; gap: 8px; margin-top: 8px; } .link-inline input { flex: 1; min-width: 0; }
 .link-words { display: grid; gap: 8px; margin: 8px 0; }
 .link-set { padding: 10px 12px; font-size: 15px; letter-spacing: 0.02em; text-align: left; }
@@ -1178,10 +1195,28 @@ html.paused *, html.paused *::before, html.paused *::after { animation-play-stat
 .link-count { font-variant-numeric: tabular-nums; }
 .link-form { display: grid; gap: 8px; } .link-form summary { cursor: pointer; font-weight: 600; }
 .link-form label { display: grid; gap: 3px; color: var(--dim); }
+.link-form, .link-form .picker, .link-form label { grid-template-columns: minmax(0, 1fr); }
+.link-form .picker { margin-block: 8px; } .link-form .spawn-at { grid-row: 1; }
+.link-form .picker-bar { flex-wrap: wrap; } .link-form .picker-crumbs { flex-basis: 9em; }
+.link-pick-actions { justify-content: space-between; margin-block: 8px; }
+.link-project { display: grid; gap: 8px; margin-block: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--amber) 9%, transparent); }
+.link-project span { color: var(--dim); } .link-project b { color: var(--amber); }
+.link-project[data-selected="true"] { background: color-mix(in srgb, var(--ok) 10%, transparent); } .link-project[data-selected="true"] b { color: var(--ok); }
+.link-form :is(.go, .later):disabled { cursor: default; opacity: .55; }
+.link-form .picker-cols:focus-visible .pcol[data-focus="true"] .pitem[aria-selected="true"] { outline: 2px solid var(--gold); outline-offset: -2px; }
+@media (forced-colors: active) { .link-form .picker-cols:focus-visible .pcol[data-focus="true"] .pitem[aria-selected="true"] { outline-color: Highlight; } }
 .link-scan video { width: min(320px, 100%); border-radius: 10px; }
 .link-open-invite { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .teams-tile [data-armed="true"] { color: var(--amber); }
-@media (max-width: 640px) { .link-roster thead { display: none; } .link-roster tr { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; padding: 6px 0; border-bottom: 1px solid var(--line); } }
+@container (max-width: 760px) {
+	.link-roster, .link-roster tbody { display: block; } .link-roster thead { display: none; }
+	.link-roster tr { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+	.link-roster td { min-width: 0; padding: 0; } .link-roster td:empty { display: none; }
+	.link-roster .link-name { width: 100%; } .link-roster .link-short { display: inline; }
+	.link-roster .link-trust-label { display: inline; } .link-roster .link-seen { flex: 1 1 auto; }
+	.link-roster .link-trust { flex-basis: 100%; } .link-roster .link-acts { justify-content: start; }
+	.teams-tile :is(button, select, summary) { min-height: 44px; }
+}
 
 /* The tower's memory in its comms: the boss's standing instructions and decisions, and the tower's waits (gui/towermemory.ts). */
 .tower-memory .tmem > summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; font-size: 0.85em; } .tower-memory .tmem-counts { opacity: 0.7; }

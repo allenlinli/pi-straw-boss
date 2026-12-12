@@ -817,7 +817,7 @@ test("Straw Link's team settings: this computer's page asks the holder by name (
 	assert.equal((await phone.post("link/dialog-answer", { device: "d1", dialogId: "D1", digest: "good", answer: { choice: 0 } })).status, 200, "a paired phone answers a forwarded dialog like a forwarded confirm");
 	const wrong = await phone.post("link/dialog-answer", { device: "d1", dialogId: "D1", digest: "stale", answer: { choice: 0 } });
 	assert.deepEqual([wrong.status, wrong.body.error, wrong.body.reason], [409, "link_failed", "The question changed; look at it again"], "the holder's refusal of another digest reaches the page");
-	for (const name of ["create", "invite", "decide", "join-start", "trust", "remove", "role", "rotate", "leave", "enable", "invite-text"]) {
+	for (const name of ["create", "invite", "decide", "join-start", "join-project", "join-cancel", "prefill-clear", "trust", "remove", "role", "rotate", "leave", "enable", "invite-text", "invite-cancel"]) {
 		const r = await phone.post(`link/${name}`, {});
 		assert.deepEqual([name, r.status, r.body.error], [name, 403, "local_only"], `${name} is this computer's own page's`);
 	}

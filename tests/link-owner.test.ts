@@ -12,6 +12,7 @@ import { LinkHolder } from "../src/link/holder.ts";
 import { decodePlaintext, encodePlaintext, type TowerMessage } from "../src/link/kinds.ts";
 import { LinkStore } from "../src/link/store.ts";
 import { ownerLines, type OwnerAnswer } from "../src/owner.ts";
+import { claimItem, poolDir, poolKey, postItem } from "../src/pool/store.ts";
 import * as ops from "../src/server/ownerops.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { FakeRelay } from "./link/fake-relay.ts";
@@ -94,6 +95,24 @@ test("two holders: proof before disclosure; only yes, a scrubbed live name and r
 	for (const t of ["WEB-2", "WEB-9"]) assert.deepEqual(await a.query(t), { ok: true, peers: [{ device: LABELS.bob, hit: false }] });
 	assert.deepEqual(await a.query(["WEB-0", "WEB-1"]), { ok: false, error: `Not a ticket id: a ticket id is 1 to 40 letters, digits and _ # . / - (such as ABC-123 or acme/web#42).` });
 	assert.equal(b.calls.length, 4);
+});
+test("an active team main's ticket claims and claimed items count only in the team's pools", async () => {
+	const { a, b } = await pair(), { stateDir } = b.o, session = b.fact.session, now = clock.now();
+	for (const [project, ticket, itemTicket] of [[join(stateDir, "other"), "EXT-4", "EXT-5"], [b.project, "WEB-4", "WEB-5"]] as const) {
+		mkdirSync(project, { recursive: true });
+		const { key } = poolKey(project), item = postItem(stateDir, { project, task: { subject: "fix the page", metadata: { ticket: itemTicket } }, by: "boss", now });
+		assert.ok(!("refusal" in claimItem(stateDir, key, item.id, { by: session, now })));
+		const dir = join(poolDir(stateDir, key), "tickets");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, `${ticket.toLowerCase()}.json`), JSON.stringify({ v: 1, ticket, session, at: now }));
+		for (const id of [ticket, itemTicket]) {
+			const local = await ops.ownerAnswer(b.o, id) as unknown as OwnerAnswer;
+			assert.deepEqual(local.owners.map(o => [o.kind, o.relation, o.session]), [["pool", "claimed", session]], id);
+			const expected = project === b.project ? { ...hit, relation: "waiting" } : { device: LABELS.bob, hit: false };
+			assert.deepEqual(await a.query(id), { ok: true, peers: [expected] }, id);
+		}
+	}
+	assert.doesNotMatch(JSON.stringify(wire()), /CANARY|private|session|evidence|workspace|ticket-claim/);
 });
 test("a local answer never waits; another read collects the late reply, and dropping trust hides it", async () => {
 	const { a, b } = await pair();

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { registerLinkGuard } from '../src/pool/linkguard.ts';
 import { waitIndexer } from '../src/pool/waitindex.ts';
 import { snapshotOfBranch } from '../src/todo.ts';
 import { World, type Agent } from './fakes.ts';
@@ -38,6 +39,18 @@ test('a child with the pool tool validates waits even without a pane; a plain pi
 	assert.ok(child.tools.has('pool'));
 	assert.ok(registrations(child)[0]?.validate('car:zz'));
 	assert.deepEqual(registrations(w.agent({ id: 'plain', pane: '', outsideHerdr: true })), []);
+});
+
+test('no ledger or an older event bus needs no fallback writer', () => {
+	registerLinkGuard(undefined);
+	registerLinkGuard({ on: (_channel, handler) => { handler({ v: 1 }); return () => {}; } });
+	const sent: string[] = [];
+	registerLinkGuard({ emit: channel => sent.push(channel) });
+	assert.deepEqual(sent, ['todo:namespace']);
+	const a = new World().agent({ id: 'main', pane: 'p1' });
+	const since = a.emitted.length;
+	for (const data of [null, {}, { v: 2 }]) a.emit('todo:ready', data);
+	assert.deepEqual(registrations(a, since), []);
 });
 
 test('old waits stay readable: infer whole heads and train codes in prose, never part of a broken list', () => {

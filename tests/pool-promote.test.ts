@@ -127,11 +127,12 @@ test("before T5: no early write, standing, reach without dispatch, ticket hint, 
 	a.bind(bound);
 	a.store.transactSteps(ended, "pool", [r => releaseOp(r, { outcome: "done", now: a.now, why: "finished locally" })]);
 	a.listen(); await a.tick();
-	for (const id of [early, standing, reached, hint, bound, ended]) {
-		assert.equal((await promote(a.m, id)).isError, true); assert.deepEqual(a.notices(id), []);
+	for (const [id, reason] of [[early, /notice/], [standing, /standing/], [reached, /No promotable pool item/], [hint, /already has a ticket/], [bound, /already has a ticket/], [ended, /ended done/]] as const) {
+		const refused = await promote(a.m, id);
+		assert.equal(refused.isError, true); assert.match(text(refused), reason); assert.deepEqual(a.notices(id), []);
 	}
-	assert.equal((await promote(a.m, other, { project: a.r.ttt })).isError, true);
-	assert.equal((await promote(a.m, early, { why: "boss" })).isError, true);
+	assert.match(text(await promote(a.m, other, { project: a.r.ttt })), /own project's pool/);
+	assert.match(text(await promote(a.m, early, { why: "boss" })), /only an item id and project/);
 	assert.deepEqual(a.calls, []);
 });
 
@@ -201,6 +202,70 @@ test("no listener or unsupported version: no fake success and a later supported 
 	const off = a.listen(() => ({ refusal: "ttt 4.1.0 does not support the shared pool. It needs both work-store and create-item (ttt 4.2.0)." }));
 	assert.match(text(await promote(a.m, id)), /ttt 4.1.0/); off();
 	a.listen(); assert.equal((await promote(a.m, id)).isError, false); assert.equal(a.get(id).source?.id, "APP-1");
+});
+
+test("R-F001: a ticket added only to the holder's todo suppresses both the notice and creation, including on a prior notice", async t => {
+	const a = await rig(t), ids = [a.post({ by: "session:poster" }), a.post({ by: "session:poster", now: a.now - DAY })];
+	for (const id of ids) {
+		const { file } = a.take(id, a.m.id, false);
+		await a.m.tool("todo", { action: "import", path: file, append: true });
+	}
+	await a.tick();
+	for (const id of [1, 2]) assert.equal((await a.m.call("todo", { action: "update", id, metadata: { ticket: `APP-${id}` } })).isError, false);
+	a.clock.advance(DAY); await a.tick(); a.listen();
+	for (const id of ids) assert.match(text(await promote(a.m, id)), /already has a ticket/);
+	assert.deepEqual(a.calls, []); assert.deepEqual(a.notices(ids[0]!), []); assert.equal(a.notices(ids[1]!).length, 1);
+	assert.equal(a.get(ids[0]!).task.metadata?.ticket, undefined, "a private todo edit does not publish a ticket id to the board");
+});
+
+test("R-F002: only definite pre-write replies permit a second request, never an arbitrary create failure", async t => {
+	const a = await rig(t);
+	const safe = ["ttt was not found (ttt). Install it with npm.", "ttt create (exit 3): Issue not created: User not found", "Cannot verify ttt config show (exit 1). Check the tracker before retrying.",
+		"ttt (version unknown) has no `ttt capabilities --toon`; team_work needs ttt >= 3.18.0.", "The workspace's source foo is not one ttt 4.2.1 supports (linear).", "The pool request needs an absolute cwd.",
+		"Pool create needs an item uid and a priority from 1 to 4.", "ttt capabilities did not finish within 180 s.", "ttt config did not finish within 180 s.", "ttt config show (exit 1): failure"];
+	const unknown = ["Cannot verify ttt create (exit 3). Check the tracker before retrying.", "ttt create returned no ticket id. Check the tracker before retrying.",
+		"ttt did not complete. Check the tracker before retrying.", "ttt create did not finish within 180 s.", "ttt create (exit 3): network error", "ttt create (exit 3): ttt was not found (ttt)."];
+	for (const [index, refusal] of [...safe, ...unknown].entries()) {
+		const id = a.post({ now: a.now - DAY }); await a.tick();
+		const stop = a.listen(() => ({ refusal }));
+		const first = await promote(a.m, id); stop();
+		assert.equal(first.isError, true); assert.ok(text(first).includes(refusal));
+		const next = a.listen(item => a.bind(item, `APP-${index + 1}`));
+		const second = await promote(a.m, id); next();
+		assert.equal(second.isError, unknown.includes(refusal), refusal);
+		assert.equal(a.calls.filter(r => r.item === id).length, unknown.includes(refusal) ? 1 : 2);
+	}
+});
+
+test("R-F003: the proven urgent holder gets a read before the update; the priority guard still requires its proof", async t => {
+	const a = await rig(t), id = a.post({ by: "session:poster", now: a.now - DAY, task: { subject: "Hot fix", metadata: { priority: "urgent" } }, priorityProof: "boss-turn" });
+	const { file } = a.take(id, a.m.id, false);
+	assert.equal((await a.m.call("todo", { action: "import", path: file, append: true })).isError, false);
+	await a.tick(); a.listen();
+	const res = await promote(a.m, id), pickup = { action: "pickup", ticket: "APP-1" }, update = { action: "update", id: 1, metadata: { ticket: "APP-1" } };
+	assert.equal(res.isError, false, text(res));
+	assert.equal((await a.m.call("todo", update)).isError, true);
+	const hint = text(res).split(`team_work ${JSON.stringify(pickup)}`)[1];
+	assert.ok(hint?.includes(`todo ${JSON.stringify(update)}`) && /urgent/i.test(hint), text(res));
+	a.m.transcript.push({ type: "message", message: { role: "toolResult", toolName: "team_work", isError: false, details: { ...pickup, priority: 1 } } });
+	assert.equal((await a.m.call("todo", update)).isError, false);
+});
+
+test("R-F004: a later boss request reports the earlier notice without promising a second one", async t => {
+	const a = await rig(t), id = a.post({ now: a.now - DAY }); await a.tick();
+	assert.match(bossPool(`promote ${id}`, a.dir, a.r.wt, a.now), /already sent/i);
+	await a.tick(); assert.equal(a.notices(id).length, 1);
+});
+
+test("R-F005: a reported ticket with a missing bind is named for verification and a holder update, never another create", async t => {
+	const a = await rig(t), id = a.post({ by: "session:poster", now: a.now - DAY });
+	const { file } = a.take(id, a.m.id, false);
+	await a.m.tool("todo", { action: "import", path: file, append: true });
+	await a.tick(); a.listen(() => ({ ticket: "APP-7" }));
+	const res = await promote(a.m, id);
+	assert.equal(res.isError, true); assert.match(text(res), /APP-7.*check the tracker/i);
+	assert.ok(text(res).includes('todo {"action":"update","id":1,"metadata":{"ticket":"APP-7"}}'));
+	assert.equal((await promote(a.m, id)).isError, true); assert.equal(a.calls.length, 1);
 });
 
 test("one durable attempt even across overlapping calls and lost, malformed, contradictory or unbound replies", async t => {

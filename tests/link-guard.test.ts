@@ -30,7 +30,7 @@ for (const first of ['ledger', 'sb']) test(`todo waitsOn with ${first} first: on
 	for (const value of [
 		' car:817D7EBF1\ttrain:2026-12-09-a item:p_abcdefghij todo:01a253b4#38 todo:t_abcdefghij ticket:org/repo#2 release:web/prod@1.2 ',
 		'Wei Hung', 'CI', 'review: car:zz', 'after 817d7ebf1 2026-12-09-a', undefined, // cleared, completed or deleted
-	]) assert.equal(validate(value), undefined, value);
+	]) assert.equal(validate(value), undefined, value ?? 'clearing a wait');
 });
 
 test('a child with the pool tool validates waits even without a pane; a plain pi outside Herdr stays inactive', () => {

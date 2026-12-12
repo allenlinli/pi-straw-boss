@@ -53,7 +53,7 @@ function publish(w: CarWorld, rows: Row[], session = TRAIN) {
 	for (const row of rows) {
 		const step = row.metadata!.sb as Json;
 		freezeStep(w.stateDir, project, CODE, row.id, frozenText(step));
-		const gate: GateFile = { v: 1, project, app, train: CODE, kind: String(step.kind), name: String(step.name), step: row.id, state: "passed", since: when(w, -100), updated: when(w), pid: 123, waits: [], message: "ok", exit: 0, spec: specHash(step) };
+		const gate: GateFile = { v: 1, project, app, train: CODE, kind: String(step.kind), name: String(step.name), step: row.id, state: "passed", since: when(w, row.id - 100), updated: when(w, row.id - 100), pid: 123, waits: [], message: "ok", exit: 0, spec: specHash(step) };
 		writeFileSync(join(w.stateDir, "trainboard", project, CODE, `gate-${row.id}.json`), JSON.stringify(gate));
 	}
 }
@@ -112,6 +112,29 @@ test("old round, wrong writer, prose, newer failure, void, redeploy or rollback 
 		publish(w, rows); await assert.rejects(land(), /ws04|deploy-verify|rollback/); untouched();
 	}
 	publish(w, both(), "another-train"); await assert.rejects(land(), /train|writer/); untouched();
+});
+
+test("a rollback read-back cannot land a car; deploying again and then verifying can", async () => {
+	const { w, land, untouched } = await riding(["ws01"]), old = "4.1.0";
+	const rolled = [verify(1, "ws01", version, { kind: "deploy" }), verify(2, "ws01"), verify(3, "ws01", old, { kind: "rollback" }), verify(4, "ws01", old)];
+	publish(w, rolled);
+	await assert.rejects(land({ version: old }), /rollback/); untouched();
+	publish(w, [...rolled, verify(5, "ws01", version, { kind: "deploy", result: result({ outcome: "failed" }) }), verify(6, "ws01")]);
+	await assert.rejects(land(), /rollback|deploy/); untouched();
+	publish(w, [...rolled, verify(5, "ws01", version, { kind: "deploy" }), verify(6, "ws01")]); await land();
+});
+
+test("a lower-id step run later supersedes a higher-id pass, including a rollback run after a redeploy", async () => {
+	const { w, land, untouched } = await riding(["ws01"]);
+	for (const kind of ["deploy", "deploy-verify", "rollback"]) {
+		const rows = [verify(1, "ws01", version, { kind }), verify(2, "ws01", version, { kind: "deploy" }), verify(3, "ws01")];
+		publish(w, rows);
+		const file = join(w.stateDir, "trainboard", project, CODE, "gate-1.json");
+		writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), updated: when(w, 1) }));
+		w.tick(2);
+		writeBoard(w.stateDir, buildBoard({ project, app, code: CODE, writer: { session: TRAIN, pid: 222, started: when(w, -1000) }, now: w.now(), rows, cars: [] }));
+		await assert.rejects(land(), /ws01/); untouched();
+	}
 });
 
 test("a passed board row needs the matching wrapper outcome, not a stale or unrelated gate", async () => {

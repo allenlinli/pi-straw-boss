@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { type Agent, World } from "./fakes.ts";
+import { type Agent, until, World } from "./fakes.ts";
+import { AUTO_FILE, seal } from "../src/autostate.ts";
 import { attachLedger, type Ledger } from "./ledger-fake.ts";
 import { repos } from "./topic-fixture.ts";
 import { sweepMoves } from "../src/pool/post.ts";
-import { claimItem, poolKey, postItem, readItem, readItems, storeOf } from "../src/pool/store.ts";
+import { claimItem, poolKey, poolsDir, postItem, readItem, readItems, storeOf } from "../src/pool/store.ts";
 import { recordPath, rolesDir } from "../src/roles.ts";
 import { createPoolWatch } from "../src/server/poolwatch.ts";
 
@@ -156,13 +157,26 @@ async function timedMove(bound = true) {
 	return { r, m, ledger, moves, move, original, rows, sweep, pending, posted, post, moveAgain, clock };
 }
 
+async function enableAutoWrap() {
+	await world.tower("tower-wposter", "wposter:t9", "wposter:p9").start();
+	writeFileSync(join(world.stateDir, AUTO_FILE), JSON.stringify(seal({ v: 1, rev: 1, on: true, since: new Date(start).toISOString(), by: { via: "pi", name: "test" } })));
+}
+
 for (const recovery of ["agent_end", "boss_wrap", "startup sweep", "retry without until"]) test(`a refused post keeps its absolute deadline through ${recovery} and restart`, async () => {
+	if (recovery === "boss_wrap") await enableAutoWrap();
 	const w = await timedMove();
 	assert.match(text(await w.post("25h")), /24 hours.*ttt/); w.pending();
 	if (recovery === "agent_end") await w.m.fire("agent_end");
 	if (recovery === "boss_wrap") {
+		const open = postItem(world.stateDir, { project: w.r.sb, now: start, by: `session:${w.m.id}`, task: { subject: "Unclaimed" } });
 		const result = await w.m.call("boss_wrap", { summary: "Handoff." });
-		w.pending(); assert.match(text(result), /24 hours.*ttt/);
+		assert.equal(result.isError, false, text(result)); assert.deepEqual(result.result.details, { wrapped: false });
+		const question = world.broker.delivered.find(d => d.message.includes("why=blocked"))?.message ?? "";
+		assert.ok(question.includes(open.id) && question.includes(new Date(start + 25 * hour).toISOString()), question);
+		assert.deepEqual(w.rows().map(i => i.id), [open.id]); assert.equal(readFileSync(w.move, "utf8"), w.original);
+		assert.equal(w.sweep(start + hour), 0); assert.equal(w.sweep(start + hour + 1), 2);
+		assert.deepEqual(w.rows().filter(i => i.id !== open.id).map(i => i.until), [start + 25 * hour, start + 25 * hour]);
+		return;
 	}
 	if (recovery === "startup sweep") assert.equal(w.sweep(start), 0);
 	if (recovery === "retry without until") assert.match(text(await w.post()), /24 hours.*ttt/);
@@ -174,15 +188,45 @@ for (const recovery of ["agent_end", "boss_wrap", "startup sweep", "retry withou
 	assert.equal(w.rows().length, 2);
 });
 
-test("a held move explains recovery, survives the first turn end and still counts at wrap", async () => {
-	const w = await timedMove(), refusal = text(await w.post("25h"));
-	await w.m.fire("agent_end");
-	const wrap = text(await w.m.call("boss_wrap", { summary: "Done." }));
-	for (const message of [refusal, wrap]) {
-		assert.match(message, /held/i); assert.ok(message.includes(new Date(start + 25 * hour).toISOString()));
-		assert.match(message, /no ticket/i); assert.match(message, /retry.*until/i);
-	}
-	w.pending();
+test("a held move appears in the wrap summary but does not prevent auto wrap or later recovery", async () => {
+	await enableAutoWrap();
+	const w = await timedMove(), refusal = text(await w.post("3d")), deadline = start + 72 * hour;
+	assert.match(refusal, /held/i); assert.ok(refusal.includes(new Date(deadline).toISOString()));
+	assert.match(refusal, /no ticket/i); assert.match(refusal, /retry.*until/i);
+	await w.m.fire("agent_end"); w.clock.now += 47 * hour;
+	const wrap = await w.m.call("boss_wrap", { summary: "Handoff." });
+	assert.equal(wrap.isError, false, text(wrap)); assert.deepEqual(wrap.result.details, { wrapped: true, auto: true });
+	assert.equal(world.broker.delivered.some(d => d.message.includes("why=blocked")), false);
+	const summary = world.broker.delivered.find(d => d.message.includes("why=milestone"))?.message ?? "";
+	assert.match(summary, /Handoff\..*held.*#1.*#2/is); assert.ok(summary.includes(new Date(deadline).toISOString()));
+	await until(() => world.gone.has(w.m.id), "wrapped session closed"); w.pending();
+	assert.equal(w.sweep(deadline - 24 * hour), 0); assert.equal(w.sweep(deadline - 24 * hour + 1), 2); w.posted(deadline);
+});
+
+for (const retry of [undefined, "26h", "25h"]) test(`a verified retry adds a link without shortening the hold (until: ${retry})`, async () => {
+	const w = await timedMove(), link = "car:abcdef1";
+	assert.match(text(await w.post("26h")), /24 hours.*ttt/);
+	const add = await w.m.call("pool", { action: "post", move: w.move, waitsOn: [link], until: retry });
+	assert.match(text(add), /held/i); assert.equal(w.sweep(start + 2 * hour), 0); w.pending();
+	assert.equal(w.sweep(start + 2 * hour + 1), 2);
+	assert.ok(w.rows().every(i => i.waitsOn?.includes(link) && i.until === start + 26 * hour));
+});
+
+test("a named-device move stays local on recovery, as on an explicit post while blocked", async () => {
+	const w = await timedMove();
+	const result = await w.m.call("pool", { action: "post", move: w.move, until: "25h", device: "box" });
+	assert.match(text(result), /24 hours.*ttt/); await w.m.fire("agent_end");
+	w.clock.now += 2 * hour; await w.m.fire("agent_end");
+	assert.deepEqual(w.rows().map(i => i.device), [undefined, undefined]); w.posted(start + 25 * hour);
+});
+
+test("a restart after writing the posted mark clears the outstanding receipt without another post", async () => {
+	const w = await timedMove(), pending = join(poolsDir(world.stateDir), "move-posts", "pending");
+	assert.match(text(await w.post("25h")), /24 hours.*ttt/);
+	const receipt = join(pending, readdirSync(pending)[0]!), saved = readFileSync(receipt);
+	assert.equal(w.sweep(start + 2 * hour), 2); w.posted(start + 25 * hour);
+	writeFileSync(receipt, saved); writeFileSync(w.move, w.original);
+	assert.equal(w.sweep(start + 2 * hour), 0); assert.equal(w.rows().length, 2); assert.equal(existsSync(receipt), false);
 });
 
 test("another turn can recover without a restart once the wait is under 24 hours", async () => {

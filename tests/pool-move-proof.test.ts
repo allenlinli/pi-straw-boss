@@ -14,7 +14,7 @@ import { attachLedger } from './ledger-fake.ts';
 const poster = '01a253b4', other = '01a245c4', waiter = '01a20000';
 async function call(agent: Agent, tool: string, args: Record<string, unknown>) {
 	const result = await agent.call(tool, args);
-	assert.equal(result.isError, false, result.result.content[0]?.text);
+	assert.equal(result.isError, false, result.result.content[0]?.text ?? `${tool} failed`);
 	return result.result.details as Record<string, unknown>;
 }
 

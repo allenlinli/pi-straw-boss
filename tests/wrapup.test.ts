@@ -24,8 +24,8 @@ import { bob, TEAM_HEX } from "./link/holder-world.ts";
 
 let world = new World();
 async function reset() {
-	await world.stopAll();
-	world = new World();
+	try { await world.stopAll(); }
+	finally { world = new World(); }
 }
 afterEach(reset);
 const textOf = (r: { content: { type: string; text?: string }[] }) => r.content.map((c) => c.text).join("");

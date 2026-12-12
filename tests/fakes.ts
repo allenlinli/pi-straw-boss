@@ -572,7 +572,8 @@ export class Agent {
 	/** Footer statuses set through ctx.ui.setStatus. */
 	statuses = new Map<string, string | undefined>();
 	tui: FakeTui = { renders: 0, requestRender: () => void this.tui.renders++ };
-	stopped = false;
+	private shutdown?: Promise<void>;
+	get stopped(): boolean { return this.shutdown !== undefined; }
 	env?: Record<string, string | undefined>;
 	private handlers = new Map<string, ((event: unknown, ctx: unknown) => unknown)[]>();
 	readonly bus = new Map<string, ((data: unknown) => void)[]>();
@@ -765,14 +766,17 @@ export class Agent {
 		await settle();
 	}
 	/** Ends the session as pi does: a `quit` closes a tower's tab, any other reason (reload, new, resume, fork) keeps it. */
-	async stop(reason = "quit"): Promise<void> {
-		if (this.stopped) return;
-		this.stopped = true;
+	stop(reason = "quit"): Promise<void> {
+		// ctx.shutdown and a pane close start this without awaiting it. stopAll must join the same quit, including its async wrap marker.
+		if (this.shutdown) return this.shutdown;
 		// pi-intercom loads before Straw Boss, and its own session_shutdown has put back the session id it found at start (none) by now.
 		delete this.env?.PI_INTERCOM_SESSION_ID;
-		await this.fire("session_shutdown", { reason });
-		if (reason === "quit") this.world.gone.add(this.id); // the process ends with the session; a reload, /new, or resume keeps it
-		this.world.broker.disconnect(this);
+		this.shutdown = Promise.resolve().then(async () => {
+			await this.fire("session_shutdown", { reason });
+			if (reason === "quit") this.world.gone.add(this.id); // the process ends with the session; a reload, /new, or resume keeps it
+			this.world.broker.disconnect(this);
+		});
+		return this.shutdown;
 	}
 }
 

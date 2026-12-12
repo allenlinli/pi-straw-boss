@@ -1,6 +1,7 @@
 import {timeBlocked} from './timeblock.ts';
 import { tierOf } from '../priority.ts';
-import { devicePool, projectLinks } from './store.ts';
+import { devicePool } from './store.ts';
+import { projectLinks } from './waitstore.ts';
 import { itemWaits, waitStates } from './waits.ts';
 import { urgentProven } from './rule.ts';
 import { mayRead } from './dispatch.ts';

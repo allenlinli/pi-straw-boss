@@ -2,8 +2,8 @@ import type { Kit } from "../state.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "../todoledger.ts";
 import { holdsFor } from "./lineage.ts";
 import { type Item, nextDue, staleText } from "./rule.ts";
-import { finishItem, handItem, mirrorWaits, readItem, returnItem, updateItem } from "./store.ts";
-
+import { finishItem, handItem, readItem, returnItem } from "./store.ts";
+import { mirrorCopy } from './waitstore.ts';
 // The fence and done (docs/specs/2026-12-02-todo-pool.md §4): the change guard `sb-pool` judges each task of a call that carries `metadata.pool`. An import or an update counts only in the session that holds the
 // claim, or the head of its holder's lineage; a delete always passes and, when this session holds the claim, returns the item with this copy; a move (a fork) passes, and once committed hands the claim to the move's
 // destination. Completing the task writes the item `done` (a standing one open at its next due). The guard reads one small item file per pool task in the call; a call with none costs nothing.
@@ -64,10 +64,7 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 					handItem(guiDir, m.key, m.item, m.claim, to, now); // the record's holder moves with the claim (handOp, RV2-F001)
 				} else if (t.status === "deleted") returnItem(guiDir, m.key, m.item, { n: m.claim, now, why: "its holder deleted its copy", copy: t, ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
 				else if (t.status === "completed") finishItem(guiDir, m.key, m.item, { n: m.claim, now, ...((sha) => (sha ? { sha } : {}))(shaOf(t)), evidence: t.evidence });
-				else {
-					if (it.claim.imported === undefined) updateItem(guiDir, m.key, m.item, m.claim, (x) => ({ ...x, claim: { ...x.claim!, imported: now } }));
-					mirrorWaits(guiDir, m.key, it, { subject: it.task.subject, metadata: isObject(t.metadata) ? t.metadata : undefined });
-				}
+				else mirrorCopy(guiDir, m.key, it, { subject: it.task.subject, metadata: isObject(t.metadata) ? t.metadata : undefined }, now);
 			} catch { /* the server's lease look reads the journal */ }
 		}
 	});

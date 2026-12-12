@@ -1,7 +1,8 @@
 import {timeBlocked} from './timeblock.ts';
 import { dirname, join } from 'node:path';
 import { capDir, readCaps, readSent } from '../capacity.ts';
-import { devicePool, projectLinks } from './store.ts';
+import { devicePool } from './store.ts';
+import { projectLinks } from './waitstore.ts';
 import { itemWaits, waitStates } from './waits.ts';
 import { waitResolver } from '../server/waitresolve.ts';
 

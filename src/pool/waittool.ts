@@ -59,6 +59,12 @@ export function postWaits(dir: string, key: string, p: Params, now: number) {
 	return { waitsOn, until: timeBlocked(until, now) ? until : undefined };
 }
 
+/** Fresh work directed off-device must be ready before posting. A move, already tombstoned, stays here when blocked. */
+export function checkPushWaits(dir: string, key: string, waits: ReturnType<typeof postWaits>, now: number) {
+	const link = waits.waitsOn?.length ? poolLinks(dir, key) : undefined;
+	if (timeBlocked(waits.until, now) || waits.waitsOn?.some(l => link?.(l) !== 'landed')) throw new Error('blocked: post without device, or post when due');
+}
+
 export function poolWait(dir: string, key: string, session: string, tasks: readonly Task[], p: Params, now = Date.now()) {
 	const until = untilInput(p.until, now), item = String(p.item ?? ''), links = linkInput(p);
 	if (links === undefined && until === undefined) throw new Error('wait needs waitsOn or until');

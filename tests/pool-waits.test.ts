@@ -88,6 +88,15 @@ test('a move combines its own links and time with the batch and explicit blocker
 	assert.ok('refusal' in w.claim(second.id));
 });
 
+test('a cyclic move fails before posting even its independent task', () => {
+	const w = rig(), file = join(w.dir, 'cycle.json');
+	writeFileSync(file, JSON.stringify({ kind: 'todo/move-v1', to: 'pool', from: poster, moveId: 'cycle', tasks: [
+		{ id: 1, subject: 'independent' }, { id: 2, subject: 'two', blockedBy: [3] }, { id: 3, subject: 'three', blockedBy: [2] },
+	] }));
+	assert.throws(() => postMove(w.dir, file, { project: w.project, by: `session:${poster}`, now: start }), /cycle/);
+	assert.deepEqual(readItems(w.dir, w.key), []);
+});
+
 test('the minute look gates offers, pushes and claims by all links plus time; each waiter gets progress, never a ticket close from a car', async () => {
 	const w = rig(), dep = w.post('source'), it = w.post('wait'), all = [...links, `item:${dep.id}`];
 	w.store.setBinding({ source: 'linear', targets: ['EX'] });

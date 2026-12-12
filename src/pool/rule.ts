@@ -1,8 +1,8 @@
 // The work pool's rules (docs/specs/2026-12-02-todo-pool.md §2, §4, §6): an item's shape, which item may be claimed and by whom, which main is idle and so offered work, and what the state of a claim's
 // holder makes of the claim. Pure: no IO, so the session, the server and the CLI share it (tests/pure-imports.test.ts).
 
-import { blocks, type Holder, type LinkState, type Local, type WorkRecord } from "@weihung1017/work-store/rules";
-import { itemWaits } from './waits.ts';
+import { blocks, type Holder, type LinkState, type WorkRecord } from "@weihung1017/work-store/rules";
+import { itemWaits, type ItemWaits } from './waits.ts';
 import type { Dispatch } from './dispatch.ts';
 const MIN = 60_000, HOUR = 60 * MIN;
 /** A claim not imported is reminded after 10 minutes and returned after 30 (§4, the lease). */
@@ -39,13 +39,13 @@ export interface Away { autoPull?:true; team: string; device: string; label: str
 export interface From { team: string; device: string; label: string; pushId: string; at: number; confirmed?: number; reported?: number; worker?: PoolWorker; ask?: string }
 /** A ticket record's facts at its source (docs/specs/2026-12-11-work-store.md §13.2): its id and what ttt's last read cached (`remote.cache`), and when the ticket was made (`remote.created`). */
 export interface ItemSource { id: string; type?: string; mine?: boolean; assignee?: string; priority?: number; created?: number }
-export interface Item {
+export interface Item extends ItemWaits {
 	v: 1; id: string; project: string; kind: "once" | "standing"; task: PoolTask;
 	/** A record bound to a remote ticket (`remote`, which only ttt's sync writes): taken through pi-team-work, never offered, raised or claimed as a pool item (pool/bound.ts). */ source?: ItemSource;
 	/** Written by the pool at post, never taken from a task. No mark on an older item means its claimant needs independent proof. */
 	priorityProof?: "ledger" | "boss-turn" | "ticket";
 	posted: { by: string; name?: string; at: number };
-	for?: { session: string; until: number }; after?: string[]; until?:number;
+	for?: { session: string; until: number };
 	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;
 	runs: number; last?: { at: number; outcome: "done" | "returned" | "dropped"; by?: string; sha?: string };
 	/** Returns in a row of a standing item (three hold it), and when it was held and its poster and tower told (§6). */ returns?: number; held?: { at: number; told?: number };
@@ -53,8 +53,6 @@ export interface Item {
 	/** Where the post sends it (Phase C): a teammate's device id or `auto`, and a worker for it there. */ device?: { to: string; worker?: PoolWorker };
 	away?: Away; from?: From;
 	/** A record assigned to a person through ttt (`for {user}`): never offered or claimable (B1). */ forUser?: string;
-	/** All links in record order, and the watch writer's durable observations. `after` and `links` are the legacy CLI projections. */
-	waitsOn?: string[]; reached?: Local['reached']; links?: string[];
 	/** When the holder or the poster of an item someone else ended was told: dropped (B2, docs/specs/2026-12-11-work-store.md §6, Order) or closed at its ticket's source (§13.3); the sidecar claim or push goes after the notice. */ dropTold?: number;
 	/** Claimed through another sb state folder (its record's `ext.sb.home` is not this one's, RV-F005): left alone like a person's claim. */ foreign?: true;
 	/** The holder of a claimed record sb does not act for: a person, a device with no push from here, or a session claim its sidecar lost (docs/specs/2026-12-11-work-store.md §6). */ holder?: Holder;

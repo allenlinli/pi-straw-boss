@@ -9,7 +9,8 @@ import { type Dispatched, withGiveBack, withRelease } from "./dispatch.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
 import { timeBlocked } from "./timeblock.ts";
 import { boundRefusal } from "./bound.ts";
-import { claimMetadata, copyWaits, itemWaits, taskWaits, waitFields } from './waits.ts';
+import { backTask, claimMetadata, returnedCopy, taskWaits, waitFields } from './waits.ts';
+export { backTask } from './waits.ts';
 
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2; docs/specs/2026-12-11-work-store.md §5, §6): each item is a record of the work store shared with ttt, keyed by the project's main checkout, and a
 // sidecar of this computer's process facts under `<state dir>/pool/<key>/side/`, written inside the record's `transact`, under its lock, before the record. The claim files stay under `moves/`: `todo/move-v1`
@@ -44,7 +45,7 @@ export const lockWait = { ms: LOCK_WAIT_MS };
 interface Pool { store: Store; project: string; folder: string }
 const stores = new Map<string, Store>(), dirs = new Map<string, string>();
 /** The store of a project, opened once per folder and wait (its tombs are cached by mtime). */
-function storeOf(project: string, waitMs = lockWait.ms): Pool["store"] {
+export function storeOf(project: string, waitMs = lockWait.ms): Pool["store"] {
 	const dir = dirs.get(project) ?? ((d) => (dirs.set(project, d), d))(storeDirFor(project).dir), at = `${dir}\0${waitMs}`;
 	return stores.get(at) ?? ((s) => (stores.set(at, s), s))(openStore(dir, { waitMs }));
 }
@@ -148,55 +149,6 @@ export function poolLinks(stateDir: string, key?: string): (token: string) => Li
 	const each = (key ? [key] : readPools(stateDir).map((x) => x.key)).flatMap((k) => ((p) => (p ? [p.store.linkStates()] : []))(poolAt(stateDir, k)));
 	return (token) => { for (const f of each) { const got = f(token); if (got !== undefined) return got; } return undefined; };
 }
-/** One store snapshot per project per look. A ticket id may name different work in another checkout. */
-export function projectLinks() {
-	const snapshots = new Map<string, ReturnType<Store['linkStates']>>();
-	return (project: string) => {
-		let links = snapshots.get(project);
-		if (!links) snapshots.set(project, links = storeOf(project, 0).linkStates());
-		return links;
-	};
-}
-
-/** Only the watch writer records proofs. Skip a busy or changed waiter rather than publishing a stale notice. */
-export function observeWaits(it: Item, states: ReadonlyMap<string, LinkState>, now: number): Item['reached'] {
-	const store = storeOf(it.project, 0), links = itemWaits(it);
-	const current = ({ local }: WorkRecord) => local.state === it.state && (local.state !== 'claimed' ||
-		(local.holder?.kind === 'session' && local.holder.session === it.claim?.by)) &&
-		JSON.stringify(local.waits ?? []) === JSON.stringify(links) && (local.until === undefined ? undefined : Date.parse(local.until)) === it.until;
-	// The car kick can use an older snapshot. Read back proofs, and take no lock at all on an unchanged look.
-	const was = store.get(it.id, REACH);
-	if (!was || !current(was)) return;
-	if (links.every(link => {
-		const prior = was.local.reached?.[link];
-		return prior && (!states.has(link) || prior.state === states.get(link));
-	})) return was.local.reached ?? {};
-	try {
-		return store.transact(it.id, 'watch', r => {
-			if (!current(r)) return;
-			const reached = r.local.reached ??= {};
-			for (const link of links) {
-				const previous = reached[link], state = states.get(link) ?? previous?.state ?? 'open';
-				if (previous?.state !== state) reached[link] = { ...previous, state, at: new Date(now).toISOString() };
-			}
-			return r;
-		})?.local.reached;
-	} catch (e) { if (!(e instanceof StoreBusy)) throw e; }
-}
-
-/** The ledger owns a held item's waits. Mirror only a committed copy of this claim, not a prior holder's copy. */
-export function mirrorWaits(stateDir: string, key: string, it: Item, task: PoolTask): void {
-	const copy = copyWaits(it, task);
-	if (copy.until === it.until && JSON.stringify(copy.waitsOn) === JSON.stringify(itemWaits(it))) return;
-	const p = poolAt(stateDir, key);
-	p?.store.transact(it.id, 'mirror', r => {
-		const holder = r.local.holder, claim = readSide(p.folder, it.id)?.claim;
-		if (holder?.kind !== 'session' || !holder.todo || !claim || claim.n !== it.claim?.n || claim.by !== it.claim.by || holder.session !== claim.by || r.ext?.sb?.home !== homeOf(stateDir)) return;
-		if (copy.waitsOn.length) r.local.waits = copy.waitsOn; else delete r.local.waits;
-		if (copy.until !== undefined) r.local.until = new Date(copy.until).toISOString(); else delete r.local.until;
-		return r;
-	});
-}
 
 /** Whether item `id` ended in the project's pool here and was swept to the archive (RV-F009). */
 export const archivedHere = (project: string, id: string) => isItemId(id) && !storeOf(poolKey(project).project).get(id, REACH) && Boolean(storeOf(poolKey(project).project).get(id, { archived: true, reach: true }));
@@ -294,24 +246,12 @@ export function handItem(stateDir: string, key: string, id: string, n: number, t
 	} catch (error) { if (error instanceof StepRefused) return undefined; throw busy(id, error); }
 	return out;
 }
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-/** The task as it goes back to the pool: the holder's latest copy (`copy`), status pending and owner cleared, its runs, binding and evidence kept; `metadata.pool` dropped. */
-export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
-	if (!copy) return it.task;
-	const { id: _id, status: _s, blockedBy: _b, origin: _o, moved: _m, owner: _w, ...rest } = copy;
-	const metadata = isObject(rest.metadata) ? (({ pool: _p, ...m }) => m)(rest.metadata as Record<string, unknown>) : undefined;
-	return { ...(rest as PoolTask), uid: it.task.uid ?? (rest.uid as string | undefined), ...(metadata ? { metadata } : {}) } as PoolTask;
-}
 /** A claim given back (`pool return`, the lease, a delete of the holder's copy): open again with the latest copy; a standing item due as `nextDue` says. `drop` drops it instead. */
 export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
 		const ticket = it.task.metadata?.ticket;
-		if (o.copy && !o.drop) {
-			const { task, ...waits } = copyWaits(it, backTask(it, o.copy));
-			// The ledger clears wait marks on a tombstone. The last mirrored copy, not the deletion, carries its waits.
-			it = { ...it, ...(o.copy.status === 'deleted' ? {} : waits), ...(it.dispatch ? {} : { task }) };
-		}
+		if (o.copy && !o.drop) it = returnedCopy(it, o.copy);
 		if (it.dispatch && !o.drop) { // a give-back of a dispatched item (M8): round + 1, or held for the boss after round 3; the holder's copy kept apart (RV-F004)
 			const { claim: _c, priorityProof: _p, ...r } = o.release ? withRelease(it as Dispatched, o.now, o.why.slice(0, 200)) : withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined);
 			return { ...r, state: "open", last: { at: o.now, outcome: "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };

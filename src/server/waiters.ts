@@ -1,7 +1,7 @@
 import type { LinkState } from '@weihung1017/work-store/rules';
 import type { MainCap } from '../capacity.ts';
 import type { Item } from '../pool/rule.ts';
-import { observeWaits } from '../pool/store.ts';
+import { observeWaits } from '../pool/waitstore.ts';
 import { timeBlocked } from '../pool/timeblock.ts';
 import { itemWaits } from '../pool/waits.ts';
 import type { CarFile } from '../train/cars.ts';

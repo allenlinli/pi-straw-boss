@@ -1,6 +1,6 @@
 import { poolList } from './list.ts';
 import { ticketField } from '../boardticket.ts';
-import { postWaits, poolWait, postWhat } from './waittool.ts';
+import { checkPushWaits, postWaits, poolWait, postWhat } from './waittool.ts';
 import { done } from './done.ts';
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -136,10 +136,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			const device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, ...waits, ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))) };
 			if ((p.task === undefined) === (p.move === undefined)) throw new Error("post takes what (fresh work) or move (a movePath from todo move to \"pool\"), one of them");
 			const named=device && device.to!=='auto';
-			if (named && p.task !== undefined) {
-				const link = o.waitsOn?.length ? poolLinks(guiDir, at) : undefined;
-				if (timeBlocked(o.until, now) || o.waitsOn?.some(l => link?.(l) !== 'landed')) throw new Error('blocked: post without device, or post when due');
-			}
+			if (named && p.task !== undefined) checkPushWaits(guiDir, at, waits, now);
 			const items = p.task !== undefined ? [postTask(guiDir, p.task, o, d.priorityProof)] : postMove(guiDir, resolve(cwd, p.move as string), { ...o, from: me(), ledger });
 			if (typeof p.move === "string") pending.delete(resolve(cwd, p.move));
 			const away: string[] = [];

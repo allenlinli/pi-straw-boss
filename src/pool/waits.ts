@@ -1,10 +1,19 @@
-import type { LinkState } from '@weihung1017/work-store/rules';
+import type { LinkState, Local } from '@weihung1017/work-store/rules';
 import type { Item, Links, PoolTask } from './rule.ts';
 import { parseLinks } from './links.ts';
 import { untilOf } from './timeblock.ts';
 
+/** All links in record order, and the watch writer's observations. `after` and `links` are the CLI projections. */
+export interface ItemWaits {
+	waitsOn?: string[];
+	reached?: Local['reached'];
+	after?: string[];
+	links?: string[];
+	until?: number;
+}
+
 /** The record's ordered list, including reached links. Legacy pool files kept only `after`. */
-export function itemWaits(it: Pick<Item, 'waitsOn' | 'after' | 'links'>): string[] {
+export function itemWaits(it: ItemWaits): string[] {
 	return it.waitsOn ?? [...(it.after ?? []).map(id => `item:${id}`), ...(it.links ?? [])];
 }
 
@@ -42,4 +51,19 @@ export function copyWaits(it: Item, task: PoolTask) {
 	const copy = taskWaits(task);
 	const links = copy.waitsOn ?? (task.metadata?.waitsOn && task.metadata.waitsOn === it.task.metadata?.waitsOn ? itemWaits(it) : []);
 	return { ...waitFields(links, it.reached), until: copy.until, task: copy.task };
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** The holder's latest task on return: keep runs, binding and evidence, not the owner or the pool mark. */
+export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
+	if (!copy) return it.task;
+	const { id: _id, status: _s, blockedBy: _b, origin: _o, moved: _m, owner: _w, ...rest } = copy;
+	const metadata = isObject(rest.metadata) ? (({ pool: _p, ...m }) => m)(rest.metadata) : undefined;
+	return { ...(rest as PoolTask), uid: it.task.uid ?? (rest.uid as string | undefined), ...(metadata ? { metadata } : {}) };
+}
+
+/** A ledger tombstone clears wait marks. Keep the last mirror instead; dispatched tasks keep their original text. */
+export function returnedCopy(it: Item, copy: Record<string, unknown>): Item {
+	const { task, ...waits } = copyWaits(it, backTask(it, copy));
+	return { ...it, ...(copy.status === 'deleted' ? {} : waits), ...(it.dispatch ? {} : { task }) };
 }

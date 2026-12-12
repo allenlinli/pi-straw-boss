@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { everyOf, FOR_MS, type Item, type PoolTask } from "./rule.ts";
 import { checkTask, withoutProof } from "./task.ts";
+import { postBatch } from './movewaits.ts';
 import { isItemId, poolDir, poolKey, postItem, storeBound } from "./store.ts";
 import { isRefusal, step } from "@weihung1017/work-store/rules";
 import { timeBlocked, untilOf } from "./timeblock.ts";
@@ -46,7 +47,7 @@ const markOf = (stateDir: string, key: string, moveId: string) => join(poolDir(s
 /** A ledger task as a pool task: without `id`, `status`, `blockedBy`, `origin` and `moved`; every other field kept, the branch binding with its start too (the ledger judged the move). */
 export const poolTaskOf = (t: Json): PoolTask => (({ id: _i, status: _s, blockedBy: _b, origin: _o, moved: _m, ...rest }) => rest as PoolTask)(t);
 
-/** Posts a move to `pool`: each task one item, in id order, its `blockedBy` inside the batch its `after`. `from` must be the poster's session when given. A move posted before posts nothing again. */
+/** A move to `pool` posts once. `from` must be the poster's session when given. */
 export function postMove(stateDir: string, file: string, o: PostOpts & { from?: string; ledger?: () => Json[] }): Item[] {
 	const m = readPoolMove(file);
 	if (o.from !== undefined && m.from !== o.from) throw new Error("that move is another session's: post your own moves");
@@ -66,24 +67,10 @@ export function postMove(stateDir: string, file: string, o: PostOpts & { from?: 
 			if (typeof t.uid !== "string" || !t.uid || was?.id !== t.id || !isObject(was?.metadata) || was.metadata.priority !== "urgent" || was.metadata.ticket !== (t.metadata as Json).ticket) throw new Error("sb: an urgent move to the pool needs the matching urgent todo in the source ledger");
 		}
 	}
-	// A later update can add a higher-numbered blocker. Validate the whole graph before posting any item.
-	const batch = [...m.tasks].sort((a, b) => Number(a.id) - Number(b.id)), remaining = new Map(batch.map(t => [t.id, t])), order: Json[] = [];
-	while (remaining.size) {
-		const before = remaining.size;
-		for (const [id, t] of remaining) {
-			if (Array.isArray(t.blockedBy) && t.blockedBy.some(d => remaining.has(d))) continue;
-			order.push(t); remaining.delete(id);
-		}
-		if (before === remaining.size) throw new Error('a move cannot contain an item dependency cycle');
-	}
-	const ids = new Map<number, string>(), out = new Map<unknown, Item>();
-	for (const t of order) {
-		const after = (Array.isArray(t.blockedBy) ? t.blockedBy : []).flatMap((d) => (ids.has(d as number) ? [ids.get(d as number)!] : []));
-		const it = postItem(stateDir, { ...common(o), ...(isObject(t.metadata) && t.metadata.priority === "urgent" ? { priorityProof: "ledger" } : {}), task: aimed(withoutProof(poolTaskOf(t)), o), ...((after.length || o.after?.length) ? { after:[...new Set([...after,...(o.after??[])])] } : {}) });
-		ids.set(Number(t.id), it.id);
-		out.set(t.id, it);
-	}
-	const items = batch.map(t => out.get(t.id)!);
+	const items = postBatch(m.tasks, (t, after) => postItem(stateDir, {
+		...common(o), ...(isObject(t.metadata) && t.metadata.priority === 'urgent' ? { priorityProof: 'ledger' } : {}),
+		task: aimed(withoutProof(poolTaskOf(t)), o), after: [...after, ...(o.after ?? [])],
+	}));
 	mkdirSync(join(mark, ".."), { recursive: true, mode: 0o700 });
 	writeFileSync(mark, `${JSON.stringify({ at: o.now, items: items.map((i) => i.id) })}\n`, { mode: 0o600 });
 	rmSync(file, { force: true });

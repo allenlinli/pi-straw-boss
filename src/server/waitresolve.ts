@@ -5,13 +5,15 @@ import { join } from 'node:path';
 import type { MainCap } from '../capacity.ts';
 import type { Item } from '../pool/rule.ts';
 import { poolLinks } from '../pool/store.ts';
+import { projectLinks } from '../pool/waitstore.ts';
+import { parseLinks } from '../pool/links.ts';
 import type { LinkState } from '@weihung1017/work-store/rules';
-import { endOf as trainEnd, MAX_BOARD_BYTES, MAX_END_BYTES, trainboardDir, validateBoard, validateEnd, type Board, type BoardEnd } from '../train/board.ts';
+import { endOf as trainEnd, MAX_BOARD_BYTES, MAX_END_BYTES, trainboardDir, validateBoard, validateEnd, validateYard, type Board, type BoardEnd, type Yard } from '../train/board.ts';
 import { endOf, type CarFile } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
 
 type State = 'open' | 'landed' | 'dropped' | 'returned' | 'ambiguous';
-interface Fact { state: State; detail?: string; unknown?: true }
+export interface Fact { state: State; detail?: string; unknown?: true; owners?: string[] }
 const OPEN: Fact = { state: 'open' }, LANDED: Fact = { state: 'landed' };
 /** Read only regular bounded files, without holding the car setter or the server event loop on a filesystem read. */
 async function json(file: string, limit: number) {
@@ -26,32 +28,73 @@ async function json(file: string, limit: number) {
 }
 const ambiguous = (fix: string): Fact => ({ state: 'ambiguous', detail: `: ambiguous; ${fix}` });
 const clean = (v: unknown) => String(v ?? '').replace(/[\p{C}\p{Z}]+/gu, ' ').trim().slice(0, 120);
+/** Car progress is deliberately separate from ticket resolution. Only the store can close a ticket. */
+export function ticketProgress(cars: readonly CarFile[]) {
+	const byTicket = new Map<string, Map<string, { at: number; project: string; detail: string }>>();
+	for (const c of cars) {
+		const end = endOf(c);
+		if (end?.state !== 'landed') continue;
+		for (const ticket of c.car.tickets) {
+			const link = `ticket:${ticket}`;
+			if (!byTicket.has(link)) byTicket.set(link, new Map());
+			byTicket.get(link)!.set(`${c.project}/${c.app}/${c.car.head}`, {
+				project: c.project, at: Date.parse(end.at),
+				detail: `car:${c.car.head.slice(0, 12)} (${clean(c.app)}) landed in ${clean(end.version)}; the ticket is still open.`,
+			});
+		}
+	}
+	return byTicket;
+}
+
 export function waitResolver(stateDir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[]) {
 	const root = trainboardDir(stateDir); let projects: Promise<string[]> | undefined;
+	const yards = new Map<string, Promise<Yard | undefined>>();
 	const train = async (code: string): Promise<Fact> => {
-		const found = new Map<string, boolean>();
-		for (const c of cars) { const e = endOf(c); if ((e?.carrier ?? c.states.find(s => s.state === 'received')?.train) === code) found.set(c.project, !!found.get(c.project) || e?.state === 'landed'); }
+		const found = new Map<string, boolean>(), owners = new Set<string>();
+		for (const c of cars) {
+			const e = endOf(c), receipt = c.states.find(s => s.state === 'received');
+			if ((e?.carrier ?? receipt?.train) !== code) continue;
+			found.set(c.project, !!found.get(c.project) || e?.state === 'landed');
+			if (receipt?.train === code && receipt.by.role === 'main') owners.add(receipt.by.session);
+		}
 		const dirs = await (projects ??= readdir(root, { withFileTypes: true }).then(all => all.filter(d => d.isDirectory() && isName(d.name)).map(d => d.name), () => []));
 		for (const project of dirs) {
+			// board.writer is the train, not its integrator. A forming train may only have a yard.
+			if (!yards.has(project)) yards.set(project, json(join(root, project, 'yard.json'), MAX_BOARD_BYTES).then(v => v && !validateYard(v).length ? v as Yard : undefined));
+			const yard = await yards.get(project);
+			if (yard?.project === project && yard.trains.some(t => t.code === code && t.status !== 'refused')) {
+				owners.add(yard.writer.session);
+				if (!found.has(project)) found.set(project, false);
+			}
 			const dir = join(root, project, code), raw = await json(join(dir, 'board.json'), MAX_BOARD_BYTES), end = await json(join(dir, 'end.json'), MAX_END_BYTES);
 			const b = raw && !validateBoard(raw).length ? raw as Board : undefined, e = end && !validateEnd(end).length ? end as BoardEnd : undefined;
 			if (raw && (!b || b.project !== project || b.code !== code)) continue;
 			if (b || e) found.set(project, !!found.get(project) || !!(b ? trainEnd(b, e) : e));
 		}
 		if (found.size > 1) return ambiguous('more than one project uses this train code; use car:<sha> for the car you need');
-		return !found.size ? { state: 'open', unknown: true } : [...found.values()][0] ? LANDED : OPEN;
+		return !found.size ? { state: 'open', unknown: true } : [...found.values()][0] ? LANDED : { state: 'open', owners: [...owners] };
 	};
 	let store: ((token: string) => LinkState | undefined) | undefined;
 	const fromStore = (link: string): Fact => { const s = (store ??= poolLinks(stateDir))(link); return s === 'landed' ? LANDED : s === 'dropped' ? { state: 'dropped' } : OPEN; };
-	return async (link: string): Promise<Fact> => {
-		const i = link.indexOf(':'), ref = link.slice(i + 1);
+	const scoped = projectLinks();
+	return async (link: string, project?: string): Promise<Fact> => {
+		// A store record can predate the tool's validator. Never interpret an invalid token as a path.
+		const parsed = parseLinks(link);
+		if (!parsed || parsed === 'invalid' || /\s/.test(link)) return OPEN;
+		const i = link.indexOf(':'), ref = parsed.links[0]!.slice(i + 1);
+		if (project && (link.startsWith('item:') || link.startsWith('ticket:'))) {
+			const state = scoped(project)(link);
+			if (state) return { state };
+			if (link.startsWith('ticket:') && items.some(it => it.project === project && it.source?.id === ref)) return OPEN;
+			return { state: 'open', unknown: true };
+		}
 		switch (link.slice(0, i)) {
 			case 'car': {
 				const matches = cars.filter(c => c.car.head.startsWith(ref));
 				if (matches.length > 1) return ambiguous(new Set(matches.map(c => c.car.head)).size === matches.length ? 'use a longer unique car SHA' : 'the same head names more than one car; use a unique train:<code> or todo:<uid>');
 				const c = matches[0], e = c && endOf(c);
 				if (!c) return { state: 'open', unknown: true };
-				if (!e || e.state === 'received') return OPEN;
+				if (!e || e.state === 'received') return { state: 'open', owners: [c.coordinator] };
 				return { state: e.state, detail: ` (${clean(c.app)}, ${clean(c.car.tickets.join(', '))}): ${e.state}${e.state === 'landed' ? ` ${e.version ? `in ${clean(e.version)}` : `without a new release (${clean(e.reason)})`} at ${clean(e.commit).slice(0, 12)}` : `: ${clean(e.reason)}`}` };
 			}
 			case 'train': return train(ref);
@@ -65,7 +108,7 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 			case 'release': return await releaseReached(stateDir,link) ? LANDED : OPEN;
 			// Only a record bound to the ticket (its `remote`, phase 4) or its tomb reaches it; an item that merely carries the ticket does not (RV-F010). Otherwise the tracker seam's.
 			case 'ticket': return fromStore(link);
-			default: return OPEN; // ticket closure is supplied by the tracker seam
+			default: return OPEN;
 		}
 	};
 }

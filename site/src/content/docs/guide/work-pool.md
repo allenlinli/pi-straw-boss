@@ -18,14 +18,14 @@ pool {"action": "post", "move": "<the movePath it answered>"}
 
 Each todo becomes one item; a `blockedBy` between them becomes an order between the items.
 If the main forgets the second call, sb posts the move when its turn ends.
-Fresh work goes in with `pool {"action": "post", "task": {"subject": "…", "anchor": "…", "points": 2}}`.
+Fresh work goes in with `pool {"action": "post", "what": "…", "check": "…", "points": 2}`.
 
 You post as yourself with `/boss pool post <subject> [--points N] [--project DIR]`, and a script with `cli.mjs pool post`.
 
 ## Claiming
 
-Once a minute the sb server offers each waiting item to one idle main: its pane is not working, it has no ready todo and nothing running, and its topic covers the item's own targets (`metadata.cwd` and the paths its anchor names).
-Each main is offered an item once; one that is not its own declines it with `pool {"action": "decline", "item": "p_k3f9qa2bcd", "why": "…"}`, and the item goes to the next.
+Once a minute the sb server offers each eligible item to one idle main: its pane is not working, it has no ready todo and nothing running, and its topic covers the item's own targets (`metadata.cwd` and the paths its anchor names).
+Each main is offered an item once; one that is not its own declines it with `pool {"action": "return", "item": "p_k3f9qa2bcd", "why": "…"}`, and the item goes to the next.
 The main claims it and imports the file the claim names:
 
 ```text
@@ -42,7 +42,26 @@ When no main of its workspace can take it, the tower marks it unplaceable and th
 
 Set `waitsOn` on the todo that needs the result, for example `todo {"action":"update","id":38,"waitsOn":"car:817d7ebf1 car:a2e6a6c1e"}`.
 The sb server tells you about each landing, whoever sent the car slip. When both cars have landed, clear the wait and take the todo. A returned or dropped car still needs your decision.
-For a pool item use `item:<id>`. The server also recognizes `train:<code>`, `todo:<session8>#<id>`, and `todo:<uid>`; ticket and release links do not wake you yet.
+You can also wait on `item:<id>`, `train:<code>`, `todo:<session8>#<id>`, `todo:<uid>`, `ticket:<id>` or `release:<app>/<env>@<version>`.
+A car landing for a ticket tells you about progress; the ticket itself must close.
+
+If a todo or pool item has waited 15 minutes for a car, sb reminds the car's coordinator.
+For a train, sb reminds the integrator; for a ticket, its owner.
+For a pool item or todo, sb reminds the session that holds it.
+After a handover, the successor gets the reminder.
+If the session is offline, sb tells its tower.
+Reminders for the same wait are at least 24 hours apart, three at most, even if the server restarts.
+While `until` is still in the future, sb sends no reminder.
+
+To keep a pool item off the offer list until a release and a ticket are both ready, pass an array:
+
+```text
+pool {"action":"post","what":"Check the release","waitsOn":["release:api/prod@1.65","ticket:EX-4"],"until":"2h"}
+```
+
+Nobody can claim or push the item until both links are reached and two hours have passed.
+Use `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}` to clear just the links, or supply a new array to replace them.
+Once you claim the item, import it first, then use the `todo update` call that `pool wait` gives you.
 
 ## Standing work
 

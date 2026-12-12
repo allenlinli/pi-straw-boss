@@ -9,6 +9,7 @@ import { OWED_MS, owedDir } from "./owed.ts";
 import { type Hit, type Live, type OwnerAnswer, ownersOf, type Relation, sameTicket, tokenIn } from "./owner.ts";
 import { lineageOf } from "./pool/lineage.ts";
 import { readItems, readPools } from "./pool/store.ts";
+import { ticketOwner } from "./pool/tickets.ts";
 import { roleFiles } from "./roles.ts";
 import { readTickets } from "./ticketindex.ts";
 import { trainboardDir } from "./train/board.ts";
@@ -16,7 +17,6 @@ import { compareCodes, isCode } from "./train/spec.ts";
 
 // Who owns ticket X now (docs/specs/2026-12-09-owner-lookup.md §1, §6): the sources this computer holds, read on request only, with fs/promises, at most 64 capacity files and 64 train boards, and cut off at 2 s (`partial`).
 // The sb server answers with its car book and its latest look of the net (server/ownerops.ts); a session whose server is down reads the files alone and says the cars are unknown (boardowner.ts).
-
 export type Source = "capacity" | "owed" | "closeouts" | "pool" | "trainboard" | "jobs" | "cars";
 export const DEADLINE_MS = 2000, FILES = 64;
 interface CarFileLike { app: string; coordinator: string; car: { tickets: string[]; head: string }; states: { state: string; at: string; train?: unknown }[] }
@@ -35,7 +35,6 @@ export interface OwnerDeps {
 	/** Replaces a source (tests). */
 	sources?: Partial<Record<Source, (key: string) => Promise<Hit[]>>>;
 }
-
 const json = async (file: string): Promise<Record<string, unknown> | undefined> => { try { const v = JSON.parse(await readFile(file, "utf8")) as unknown; return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined; } catch { return undefined; } };
 const list = async (dir: string, keep: (name: string) => boolean = (n) => n.endsWith(".json")) => { try { return (await readdir(dir)).filter(keep).sort(); } catch { return []; } };
 const arr = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null) : []);
@@ -43,21 +42,23 @@ const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const todoRelation = (status: unknown): Relation => (status === "in_progress" ? "doing" : status === "completed" ? "done" : "next");
 const at = (iso: unknown) => ((t) => (Number.isFinite(t) ? t : undefined))(Date.parse(String(iso)));
-
 /** A main's capacity file: its ticket index (an older file's plan nodes), and its open todos whose subject names the id. The ledger's and the opener's files there are no mains; past 64 mains, the 64 newest, the cut named (review R-F004). */
 async function capacity(dir: string, key: string, cut: (source: Source) => void): Promise<Hit[]> {
 	const all = await list(dir, (n) => n.endsWith(".json") && !n.startsWith("_") && !/^(?:ledger|workspace-open)-/.test(n) && safeSession(n.slice(0, -5)));
 	const names = all.length <= FILES ? all : (cut("capacity"), (await Promise.all(all.map(async (n) => [n, (await stat(join(dir, n)).catch(() => undefined))?.mtimeMs ?? 0] as const))).sort((a, b) => b[1] - a[1]).slice(0, FILES).map(([n]) => n));
 	return (await Promise.all(names.map(async (n) => {
 		const session = n.slice(0, -5), c = await json(join(dir, n));
-		if (!c || c.session !== session || !safeSession(session)) return [];
-		const line = (c.line ?? {}) as { who?: unknown; plan?: { nodes?: unknown } }, name = clean(line.who, 40), nodes = arr(line.plan?.nodes), base = { kind: "main" as const, session, ...(name ? { name } : {}) };
-		const indexed = Array.isArray(c.tickets) ? readTickets(c.tickets).map((t) => ({ todo: t.todo, status: t.status, id: t.id, since: t.since, owner: t.owner })) : nodes.map((x) => ({ todo: num(x.id), status: x.status, id: x.ticket, since: undefined, owner: str(x.owner) }));
-		const hits: Hit[] = indexed.filter((t) => sameTicket(t.id, key)).map((t) => ({ ...base, relation: todoRelation(t.status), match: "ticket", ...(t.since !== undefined ? { at: t.since } : {}), ...(t.owner ? { child: { name: clean(t.owner, 64) } } : {}), evidence: [{ source: "todo", todo: t.todo, status: String(t.status) }] }));
-		const had = new Set(hits.map((h) => h.evidence[0]!.todo));
-		for (const t of arr(c.todos)) if (!had.has(num(t.id)) && tokenIn(t.subject, key)) hits.push({ ...base, relation: todoRelation(nodes.find((x) => x.id === t.id)?.status), match: "subject", evidence: [{ source: "todo", todo: num(t.id) }] });
-		return hits;
+		return c?.session === session && safeSession(session) ? capacityHits(session, c, key) : [];
 	}))).flat();
+}
+/** Also used on the minute look's own local snapshot, without a second directory scan. */
+export function capacityHits(session: string, c: { line?: unknown; tickets?: unknown; todos?: unknown }, key: string): Hit[] {
+	const line = (c.line ?? {}) as { who?: unknown; plan?: { nodes?: unknown } }, name = clean(line.who, 40), nodes = arr(line.plan?.nodes), base = { kind: "main" as const, session, ...(name ? { name } : {}) };
+	const indexed = Array.isArray(c.tickets) ? readTickets(c.tickets) : nodes.map((x) => ({ todo: num(x.id), status: x.status, id: x.ticket, since: undefined, owner: str(x.owner) }));
+	const hits: Hit[] = indexed.filter((t) => sameTicket(t.id, key)).map((t) => ({ ...base, relation: todoRelation(t.status), match: "ticket", ...(t.since !== undefined ? { at: t.since } : {}), ...(t.owner ? { child: { name: clean(t.owner, 64) } } : {}), evidence: [{ source: "todo", todo: t.todo, status: String(t.status) }] }));
+	const had = new Set(hits.map((h) => h.evidence[0]!.todo));
+	for (const t of arr(c.todos)) if (!had.has(num(t.id)) && tokenIn(t.subject, key)) hits.push({ ...base, relation: todoRelation(nodes.find((x) => x.id === t.id)?.status), match: "subject", evidence: [{ source: "todo", todo: num(t.id) }] });
+	return hits;
 }
 /** The replies a main owes whose first words name the id. */
 async function owed(dir: string, key: string, now: number): Promise<Hit[]> {
@@ -77,9 +78,9 @@ async function closeouts(dir: string, key: string): Promise<Hit[]> {
 	}))).flat();
 }
 const POOL: Record<string, Relation> = { open: "open", claimed: "claimed", sending: "sent", sent: "sent", done: "done", dropped: "dropped" };
-/** The work pool's items whose task carries the ticket (or names it in its subject): open, claimed and by whom, sent to a device and what it said, or ended. Read through the pool's store (the work store's records and sb's sidecars). */
 async function pool(stateDir: string, key: string): Promise<Hit[]> {
-	return readPools(stateDir).flatMap((p) => readItems(stateDir, p.key)).flatMap((it): Hit[] => {
+	const pools = readPools(stateDir), claims = await Promise.all(pools.map(p => ticketOwner(stateDir, p.key, key)));
+	const hits = pools.flatMap((p) => readItems(stateDir, p.key)).flatMap((it): Hit[] => {
 		const relation = POOL[it.state], match = sameTicket(it.task.metadata?.ticket, key) ? "ticket" : tokenIn(it.task.subject, key) ? "subject" : undefined;
 		if (!relation || !match || it.dispatch) return []; // a dispatched item is seen only by towers and its lineages (the boss, A1: 「維持現在的範圍」; TD-F008)
 		const { claim, away, from } = it;
@@ -87,6 +88,8 @@ async function pool(stateDir: string, key: string): Promise<Hit[]> {
 		return [{ kind: "pool", relation, match, ...(holder ? { session: holder } : {}), ...(relation === "sent" && away ? { device: clean(away.label, 40) } : {}), item: it.id, ...(when !== undefined ? { at: when } : {}),
 			evidence: [{ source: "pool", state: it.state, ...(claim && !holder ? { by: clean(claim.by, 40) } : {}), ...(away?.remote ? { remote: clean(away.remote.state, 20), ...(away.remote.holder ? { holder: clean(away.remote.holder, 40) } : {}) } : {}), ...(from ? { from: clean(from.label, 40) } : {}) }] } satisfies Hit];
 	});
+	for (const c of claims) if (c) hits.push({ kind: "pool", relation: "claimed", match: "ticket", session: c.session, at: c.at, ...(c.uid ? { item: c.uid } : {}), evidence: [{ source: "ticket-claim" }] });
+	return hits;
 }
 /** The train boards: the cars a train rides (or dropped), and the integrator's forming trains; the 64 newest boards in departure order, the cut named (review R-F001: boards are kept 30 days). */
 async function trainboard(dir: string, key: string, cut: (source: Source) => void): Promise<Hit[]> {

@@ -819,7 +819,18 @@ The board activity and the main's watch notification show the queue position and
 
 A project's work pool holds todos nobody has claimed and todos that come back on a schedule, so an idle main of the same project takes work without a tower routing it (`src/pool/`, `server/poolwatch.ts`; the design is `docs/specs/2026-12-02-todo-pool.md`). A project is a repository with all its worktrees (a submodule and its worktrees count as the superproject). Its items are records of the work store it shares with ttt (`@weihung1017/work-store`, in ttt's config folder: `$TTT_CONFIG_HOME`, else `~/.config/ttt`, then `projects/<sha256>/work/`, keyed by the sha256 of the main checkout's path; the design is `docs/specs/2026-12-11-work-store.md`), and each device keeps its own facts of them (claims, pushes, offers, priority proof, standing-run counts) beside the claim files, in `<state dir>/pool/<key>/`. The sb server moves a pool kept the old way (`items/`) into the store at its first look and leaves a file named `items` in its place, so a session still running an older sb fails at its next pool write until its `/reload`.
 
-**Posting.** A main posts to its own project's pool with `pool {action: "post", what, check?, points?, ticket?}`, or moves todos it holds with `todo {action: "move", ids, to: "pool"}` and posts the move with `pool {action: "post", move}`: each moved todo becomes one item, and its `blockedBy` inside the batch becomes `after`. A move nobody posted is posted when the main's turn ends, and the sb server posts any left over from a main at its start. `every` (`5m` to `7d`) makes a standing item, claimable again each time it comes due; `for` directs an item to one main for 15 minutes. A pi tower posts by path to the projects its own workspace's panes are in; the boss posts with `/boss pool post <subject>` and a script with `cli.mjs pool post`. A fresh task may not carry a branch binding's `start`; local agents may post and set waits. A child posts fresh work with `what`, not a todo move; only a tab main claims. A teammate's turn takes no pool action. `after` names items of the same pool; an unknown id is refused. A task with no target (no `metadata.cwd`, no path in its anchor) is posted, and the answer says the tower decides who takes it.
+**Posting.** A main posts to its own project's pool with `pool {action: "post", what, check?, points?, ticket?}`, or moves todos it holds with `todo {action: "move", ids, to: "pool"}` and posts the move with `pool {action: "post", move}`: each moved todo becomes one item, and each `blockedBy` in the batch becomes an `item:` link. A move nobody posted is posted when the main's turn ends, and the sb server posts any left over from a main at its start. `every` (`5m` to `7d`) makes a standing item, claimable again each time it comes due; `for` directs an item to one main for 15 minutes. A pi tower posts by path to the projects its own workspace's panes are in; the boss posts with `/boss pool post <subject>` and a script with `cli.mjs pool post`. A fresh task may not carry a branch binding's `start`; local agents may post and set waits. A child posts fresh work with `what`, not a todo move; only a tab main claims. A teammate's turn takes no pool action. An `item:` link names an item of the same pool; sb refuses unknown ids and cycles. A task with no target (no `metadata.cwd`, no path in its anchor) is posted, and the answer says the tower decides who takes it.
+
+**Waiting.** A main or child can post an item with `waitsOn: ["car:817d7ebf1", "ticket:EX-4"]` and `until: "2h"`.
+The pool offers the item, lets a main claim it or pushes it to another device only after both links have landed and two hours have passed.
+In a project bound to a tracker through ttt, sb refuses the whole `todo move` to the pool if any selected todo's `until` is 24 hours or more away.
+The todos stay pending in the original list; sb does not create a ticket.
+Without a tracker binding, the pool accepts longer waits.
+A moved todo keeps its links and deadline as well as the conditions on the post; the later deadline applies.
+`pool wait` replaces the links on an open item with `waitsOn`, clears them with `[]` and leaves them alone if only `until` changes.
+Use `until: "0s"` to lift the time block without changing the links.
+The claim file carries the waits into the todo; after import, `pool wait` gives the holder the `todo update` call, and a return carries the latest waits back to the pool.
+Links already reached at claim send the holder no notice, but sb notifies the holder once when a link added after import lands, even if the holder cleared that link and added it back.
 
 **Claiming.** `pool list` shows open items from every local project; `all: true` adds claimed items. The default `board_read` shows up to twelve open items and the reader's waits. `only:"capacity"` includes device holds; use `link_job status` for jobs, `thread:"T1"` for a thread, and the tower's `only:"logbook"` for the log. `pool {action: "claim", item?}` takes the item named, or the oldest this main may claim (an item directed at it first), under the item's lock, so two claimants never both win. It answers with the claim file, a `todo/move-v1` file, and the main imports it with `todo {action: "import", path, append: true}`: the task comes over whole, with its uid, anchor, evidence, branch binding and run history. A coordinator claims any item its topic covers; a standing main only standing items and items directed at it; an integrator, a train and a worker main claim none. An item directed at a main that handed over is its successor's. A teammate's turn takes no pool action at all, `boss_open_main {pool}` included. A record a person holds or is assigned through ttt is never offered or claimed here; one a person made there with no assignee is offered like any item. A record `ttt sync` made for a tracker ticket is a ticket record: the minute look never offers it to a main or raises it to a tower, `pool claim` skips it and refuses one named with `team_work start <id>`, a teammate's pull of it is refused, and `pool list` leaves out one taken at the source (started or later, assigned to someone else, or assigned while ttt has not said whether to this user) unless `all: true`.
 
@@ -863,20 +874,53 @@ A main on an attended device can hold a teammate's unattended box: while the hol
 
 Set a todo's `waitsOn` to space-separated links, for example `car:817d7ebf1 car:a2e6a6c1e`. The sb server tells the waiter when either car lands, even if someone else sent the slip. The first notice says `1 of 2`; only `2 of 2` asks the waiter to clear `waitsOn`. A dropped or returned car gets a notice but does not count as landed.
 
-A `car:` link takes 7–40 hex digits. A `train:` link is reached at its first landing or its recorded end (including `none`); `item:` when the pool item is done; `todo:<session8>#<id>` or `todo:<uid>` when the capacity file records completion or deletion. Dropping an item does not satisfy its link. `ticket:` stays open. A main records `release:<app>/<env>@<version>` with `pool done`; the tower logbook names the reporter, and the release reaches waits on that version or earlier ones in that environment. In prose, a whole token counts only if it matches a known car head (at least seven hex digits) or a known train code. A ticket number alone does not count.
+sb checks `waitsOn` only when a `todo create` (including a batch) or `todo update` sets it, either directly or through `metadata.waitsOn`.
+If the first word starts with `car:`, `train:`, `item:`, `todo:`, `ticket:` or `release:`, every word must be a link.
+For `car:817d7ebf1 later`, pi-todo-ledger rejects the whole change, identifies `later` as the first bad link and lists the accepted formats.
+Without one of those prefixes on the first word, `waitsOn` is free text, such as `Wei Hung` or `CI`.
+A malformed list on an old todo does not prevent imports, moves, edits to other fields, or completion.
+
+A `car:` link takes 7–40 hex digits. A `train:` link is reached at its first landing or its recorded end (including `none`); `item:` when the pool item is done; `todo:<session8>#<id>` or `todo:<uid>` when the capacity file records completion or deletion. Dropping an item does not satisfy its link. A car landing for a `ticket:` sends a progress notice; only a completed record bound to that ticket or its tomb satisfies the wait. A main records `release:<app>/<env>@<version>` with `pool done`; the tower logbook names the reporter, and the release reaches waits on that version or earlier ones in that environment. In prose, a whole token counts only if it matches a known car head (at least seven hex digits) or a known train code. A ticket number alone does not count.
 
 If a car prefix matches two heads, a train code occurs in two projects, or two sessions share the first eight digits of their UUID, sb sends one `ambiguous` notice for the link instead of counting it as reached. Use a longer unique car SHA, the `car:<sha>` of the car you need on the train, or the task's `todo:<uid>` rather than its session prefix. If even the full car head is shared, use a unique train or todo link.
 
-The server checks once a minute and again when its car book changes. Each notice goes to the waiter's current successor, or to the tower if that session is offline. A local capacity file lists its open link waits and its 64 most recent closures. Neither index travels over Straw Link; `pool/_sent.json` keeps already delivered notices from repeating after restart. Moving a todo to a successor keeps its UID and does not repeat the notice. An older todo without a UID is keyed by its local `#id`; if the move renumbers it, it can receive the notice again. A minute check removes wake records at least seven days old only when the todo no longer has a link wait anywhere in its lineage. The server does not edit the todo.
+The server checks once a minute and again when its car book changes.
+Each wake goes to the waiter's current successor, or to the tower if that session is offline.
+Moving a todo to a successor keeps its UID and does not repeat the notice.
+An older todo without a UID is keyed by its local `#id`; if the move renumbers it, it can receive the notice again.
+The server does not edit the todo.
+
+When a todo or pool item has waited 15 minutes on an open link, sb reminds the owner of the work it needs.
+For `car:` that is the coordinator; for `train:` it is the integrator named by the receipt or the yard.
+For `ticket:` sb takes the first `doing` result of the local owner lookup, then falls back to a local claim.
+For `item:` it reminds the holder, and for `todo:` the session with that open todo.
+The reminder follows the owner's handovers and goes to the tower if the current session is offline.
+It names the link, not the waiting task, and sb checks only this computer.
+There is no reminder while `until` is in the future, for `release:`, or for an unknown, ambiguous or ended link.
+
+If several reminders for one owner and link are due in the same check, sb sends one line.
+Each wait gets at most three reminders, at least 24 hours apart from the last successful delivery.
+A handover or restart keeps the count, and a claimed item and its imported todo count as one wait.
+The local capacity file lists open todo keys, the start of each link wait and the 64 most recent closures; these indexes never travel over Straw Link.
+The minute check removes inactive wake and reminder records from `pool/_sent.json` after seven days, keeping todo records while the session or its successor can still be recovered.
 
 #### Who owns a ticket
 
 `cli.mjs owner <id> [--json]`, `board_read({ ticket })` and `/boss owner <id>` answer who holds a ticket on this computer now, from one sb server op, `owner` (`src/owner.ts`, `src/ownersources.ts`, `src/server/ownerops.ts`, `src/boardowner.ts`; the design is `docs/specs/2026-12-09-owner-lookup.md`). It lists every hit and picks none.
 
+**Who started the ticket?** With the pool enabled, pi-team-work 0.7 and ttt 4.2, `team_work start` reserves the ticket on this computer before ttt claims it at the source.
+The reservation names the pi session, even before it imports a todo, and follows it through a handover.
+A second session in the same project gets the holder's id instead of starting the same ticket.
+
+The sb server checks the work store once a minute and removes the reservation on release, closure or cancellation, or after 10 minutes if the claim never took.
+On closure or cancellation it tells the holder once unless the ticket's todos are already complete.
+If the holder stays offline for more than 30 minutes, sb removes the local reservation and tells the project's tower once how to resume with `team_work pickup <id>`.
+The ticket stays In Progress at the source.
+
 <details>
 <summary>Details</summary>
 
-**Sources.** Each main's capacity file: its ticket index (every open todo with a ticket, then the done ones, 64 at most, each with `since`, when its ticket was first seen on that todo, kept across a `/reload`), and its open todos whose subject names the id. The replies a main owes, the close-out records (the open todos with a ticket at the close, and who took them), the work pool's items, the train boards and the yard, the link jobs this device runs for a teammate, and the car book in the server's memory (a forward, a car riding a train or waiting for one, its end, and after a restart its history as `unconfirmed (restart)`). The index never leaves the computer: the capacity readers leave it out, so no board, device row or ally wire carries it.
+**Sources.** Each main's capacity file: its ticket index (every open todo with a ticket, then the done ones, 64 at most, each with `since`, when its ticket was first seen on that todo, kept across a `/reload`), and its open todos whose subject names the id. The replies a main owes, the close-out records (the open todos with a ticket at the close, and who took them), the work pool's items and local ticket reservations, the train boards and the yard, the link jobs this device runs for a teammate, and the car book in the server's memory (a forward, a car riding a train or waiting for one, its end, and after a restart its history as `unconfirmed (restart)`). The index never leaves the computer: the capacity readers leave it out, so no board, device row or ally wire carries it.
 
 **Matching.** The query and each recorded id pass the board's ticket check (`ticketField`), then fold case: `abc-42` is `ABC-42`, and `#92` is not `acme#92`. An id the check empties is refused with the allowed form. A hit is `ticket` (the recorded id) or `subject` (the id as a whole token of a todo subject, a plan node, a pool task or an owed reply's first words: `ABC-12` is in `fix ABC-12:` and not in `ABC-123`).
 

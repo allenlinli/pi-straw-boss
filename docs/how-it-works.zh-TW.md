@@ -819,7 +819,18 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 一個專案的工作池放著沒人認領的 todo，以及會按時再來的 todo，讓同一個專案裡閒著的 main 不必等塔台派工，自己就能接下工作（`src/pool/`、`server/poolwatch.ts`；設計見 `docs/specs/2026-12-02-todo-pool.md`）。專案指一個 repository 連同它所有的 worktree（submodule 和它的 worktree 都算在上層專案裡）。項目是它和 ttt 共用的工作庫裡的紀錄（`@weihung1017/work-store`，放在 ttt 的設定資料夾：`$TTT_CONFIG_HOME`，否則是 `~/.config/ttt`，底下的 `projects/<sha256>/work/`，以主 checkout 路徑的 sha256 為鍵；設計見 `docs/specs/2026-12-11-work-store.md`），每台裝置則在 `<state dir>/pool/<key>/` 保存自己對這些項目的事實（認領、推送、提供、優先度證明、常駐型的執行次數），和認領檔放在一起。sb 伺服器在第一次查看時，把舊式（`items/`）的池子搬進工作庫，並在原處留下一個名為 `items` 的檔案，所以還跑著舊版 sb 的 session 在下一次寫入工作池時會失敗，直到它 `/reload`。
 
-**放工作。** main 用 `pool {action: "post", what, check?, points?, ticket?}` 把工作放進自己專案的池子，或先用 `todo {action: "move", ids, to: "pool"}` 移出手上的 todo，再用 `pool {action: "post", move}` 放進去：每個移出的 todo 成為一個項目，同一批裡的 `blockedBy` 變成 `after`。移出後沒人放進池子的，在 main 這一輪結束時自動放進去，sb 伺服器啟動時也會把 main 剩下的放進去。`every`（`5m` 到 `7d`）讓項目變成常駐型，每到期一次就能再被認領；`for` 讓項目在 15 分鐘內只給某一個 main。pi 塔台可以依路徑放到自己工作區窗格所在的專案；老闆用 `/boss pool post <subject>`，腳本用 `cli.mjs pool post`。新放的工作不能帶分支綁定的 `start`；本機代理都可以放工作、設定等待。子代理用 `what` 張貼新工作，不移出 todo；只有分頁的主智慧體能認領。隊友的回合不能操作本機工作池。`after` 指名同一個池子的項目；不存在的 id 會被拒絕。沒有目標的 task（沒有 `metadata.cwd`，anchor 裡也沒有路徑）照樣放進去，回覆會說明由塔台決定誰接。
+**放工作。** main 用 `pool {action: "post", what, check?, points?, ticket?}` 把工作放進自己專案的池子，或先用 `todo {action: "move", ids, to: "pool"}` 移出手上的 todo，再用 `pool {action: "post", move}` 放進去：每個移出的 todo 成為一個項目，同一批裡的 `blockedBy` 逐一轉成 `item:` 連結。移出後沒人放進池子的，在 main 這一輪結束時自動放進去，sb 伺服器啟動時也會把 main 剩下的放進去。`every`（`5m` 到 `7d`）讓項目變成常駐型，每到期一次就能再被認領；`for` 讓項目在 15 分鐘內只給某一個 main。pi 塔台可以依路徑放到自己工作區窗格所在的專案；老闆用 `/boss pool post <subject>`，腳本用 `cli.mjs pool post`。新放的工作不能帶分支綁定的 `start`；本機代理都可以放工作、設定等待。子代理用 `what` 張貼新工作，不移出 todo；只有分頁的主智慧體能認領。隊友的回合不能操作本機工作池。`item:` 指名同一個池子的項目；編號不存在或項目互相等待時，sb 會拒絕。沒有目標的 task（沒有 `metadata.cwd`，anchor 裡也沒有路徑）照樣放進去，回覆會說明由塔台決定誰接。
+
+**設定等待。** 主智慧體和子代理放工作時都可以加上 `waitsOn: ["car:817d7ebf1", "ticket:EX-4"]` 和 `until: "2h"`。
+這台車落地、這張票結案，而且過了兩小時，工作池才會邀人接手、開放認領或把項目推到另一台裝置。
+專案若已透過 ttt 綁定追蹤系統，用 `todo move` 移入工作池時，只要選取的 todo 有一筆離 `until` 還有 24 小時以上，sb 就會拒絕整批移入。
+這批 todo 仍在原清單裡待處理，sb 不會自動開票。
+未綁定追蹤系統的專案可以把等待更久的 todo 移入工作池。
+移入工作池的 todo 會保留原有的連結和時間限制，放工作時另加的條件也要滿足，時間以較晚的為準。
+對未認領的項目，用 `pool wait` 的 `waitsOn` 替換連結，填 `[]` 就清除連結，只改 `until` 則保留連結。
+要提早解除時間限制、保留連結，填 `until: "0s"`。
+認領檔會把等待條件帶進 todo；匯入後，`pool wait` 會告訴認領者該怎麼呼叫 `todo update`，交還項目時則把最新的等待條件帶回工作池。
+認領時已達成的連結不會觸發通知；匯入後才加上的連結達成時，sb 會通知認領者一次，清除後再加回的連結也一樣。
 
 **認領。** `pool list` 列出本機各專案的開放項目；加 `all: true` 才會列出已認領的項目。`board_read` 預設列出最多十二件開放項目和讀者自己的等待；`only:"capacity"` 包含裝置持有狀態。工作執行查 `link_job status`，討論串查 `thread:"T1"`，塔台日誌查 `only:"logbook"`。`pool {action: "claim", item?}` 在項目的鎖底下拿走指名的項目，或這個 main 可以認領的最舊一件（指名給它的優先），所以兩個認領者不會同時成功。回覆會給出認領檔，一個 `todo/move-v1` 檔，main 再用 `todo {action: "import", path, append: true}` 匯入：整個 todo 原樣帶過來，uid、anchor、evidence、分支綁定與執行紀錄都在。coordinator 可以認領主題涵蓋的任何項目；值守 main 只認領常駐型項目和指名給它的項目；integrator、train 和 worker main 都不認領。指名給已交棒 main 的項目歸它的接班者。隊友的回合完全不能操作工作池，`boss_open_main {pool}` 也一樣。透過 ttt 由某個人持有或指派給某個人的紀錄，這裡永遠不提供也不能認領；有人在那裡建立、沒有指派對象的紀錄，則和一般項目一樣會被提供。`ttt sync` 為追蹤器 ticket 建立的紀錄是 ticket 紀錄：每分鐘的巡視不會把它提供給 main，也不會通報塔台；`pool claim` 會略過它，指名認領時則拒絕並指向 `team_work start <id>`；隊友要求拉走它也會被拒絕；`pool list` 不列出已在來源端被接走的 ticket（已開始或更後面、指派給別人，或已有指派但 ttt 還沒說是不是這位使用者），加 `all: true` 才列出。
 
@@ -863,20 +874,53 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 把連結用空格隔開，填進 todo 的 `waitsOn`，例如 `car:817d7ebf1 car:a2e6a6c1e`。即使是別人送的車單，每台車落地時，sb server 都會通知等待的主智慧體。第一則通知寫 `1 of 2`；直到 `2 of 2`，才會提醒它清除 `waitsOn`。車被撤下或退回也會通知，但不算落地。
 
-`car:` 後接 7 到 40 個十六進位數字。`train:` 等到第一台車落地，或等到列車留下結束紀錄（包括 `none`）；`item:` 等到工作池項目完成；`todo:<session8>#<id>` 或 `todo:<uid>` 等到容量檔記下該 todo 已完成或刪除。工作池項目被撤下不算完成。`ticket:` 會維持等待。主智慧體用 `pool done` 回報 `release:<app>/<env>@<version>`；塔台日誌會記下回報者，同一環境等待該版本或更早版本的工作就會收到通知。一般文字裡，只有用空白隔開的已知車頭 SHA 前綴（至少七碼）或已知列車代碼算連結；光寫票號不算。
+只有用 `todo create`（含批次建立）或 `todo update` 設定 `waitsOn` 時，sb 才會檢查新填的值，直接填寫或透過 `metadata.waitsOn` 設定都一樣。
+如果第一個詞以 `car:`、`train:`、`item:`、`todo:`、`ticket:` 或 `release:` 開頭，每個詞都必須是連結。
+例如填入 `car:817d7ebf1 later`，pi-todo-ledger 會拒絕整次變更，指出第一個不合格式的詞是 `later`，並列出可用的格式。
+第一個詞沒有上述前綴時，`waitsOn` 就算一般文字，例如 `Wei Hung` 或 `CI`。
+即使舊 todo 的連結清單格式有誤，仍可匯入、移動、修改別的欄位或標成完成。
+
+`car:` 後接 7 到 40 個十六進位數字。`train:` 等到第一台車落地，或等到列車留下結束紀錄（包括 `none`）；`item:` 等到工作池項目完成；`todo:<session8>#<id>` 或 `todo:<uid>` 等到容量檔記下該 todo 已完成或刪除。工作池項目被撤下不算完成。等 `ticket:` 時，相關的車落地只會收到進度通知，必須等綁定這張票的工作庫紀錄顯示已完成才算達成；歸檔後留下的結案紀錄也算。主智慧體用 `pool done` 回報 `release:<app>/<env>@<version>`；塔台日誌會記下回報者，同一環境等待該版本或更早版本的工作就會收到通知。一般文字裡，只有用空白隔開的已知車頭 SHA 前綴（至少七碼）或已知列車代碼算連結；光寫票號不算。
 
 如果車的 SHA 前綴對應兩個提交、兩個專案用了同一列車代碼，或兩個 session 的 UUID 前八碼相同，sb 只會為該連結送一次 `ambiguous` 通知，不會把它算成已達成。車的 SHA 可多填幾碼，直到只對應一台車；列車代碼重複時，改填你要等的那台車的 `car:<sha>`；session 前綴重複時，改用該筆 todo 的 `todo:<uid>`。若連完整的車頭 SHA 都相同，改用能辨別的列車或 todo 連結。
 
-sb server 每分鐘檢查一次，車籍狀態改變時也會檢查。已經交接的主智慧體由接班者收通知；如果該 session 不在線，就改通知塔台。本機容量檔列出尚未結束的連結等待，以及最近 64 筆完成或刪除的 todo。兩份索引都不經 Straw Link 傳送；`pool/_sent.json` 記下已送達的通知，重啟後不重送。把 todo 移給接班者會保留 UID，不會重送通知。沒有 UID 的舊 todo 則以本機 `#id` 辨識；如果移交後換了編號，就可能再收到一次通知。每分鐘檢查時，只有當 todo 所在的 session 和接班者都不再保有這筆連結等待，才會清掉至少七天前的通知紀錄。sb server 不會代改 todo。
+sb server 每分鐘檢查一次，車籍狀態改變時也會檢查。
+等待的主智慧體交接後，由接班者收通知；如果該 session 不在線，就改通知塔台。
+把 todo 移給接班者會保留 UID，不會重送通知。
+沒有 UID 的舊 todo 則以本機 `#id` 辨識；如果移交後換了編號，就可能再收到一次通知。
+sb server 不會代改 todo。
+
+todo 或工作池項目等一個連結滿 15 分鐘還沒等到結果，sb 就會提醒該連結指向的工作負責人。
+等 `car:` 時，sb 提醒協調者；等 `train:` 時，提醒收車紀錄或調車場記載的整合員。
+等 `ticket:` 時，sb 先找本機票單持有人查詢結果中第一筆 `doing` 的負責人，找不到才查本機認領紀錄。
+等 `item:` 時，sb 提醒認領者；等 `todo:` 時，提醒持有該筆未結 todo 的 session。
+負責人交接後，提醒會送給接手的 session；若它不在線上，就改通知塔台。
+提醒只列連結，不列等待中的工作內容，sb 也只查本機。
+`until` 還沒到、等待 `release:`、查不到連結、連結指向不明或工作已結束時，都不提醒。
+
+同一輪檢查中，若有多筆工作等同一個連結，sb 只提醒同一位負責人一次。
+每筆等待最多提醒三次，從上次成功送達算起，至少相隔 24 小時。
+交接或重啟都不重新計次，認領的項目和匯入的 todo 也只算一筆等待。
+本機容量檔列出未結 todo 的識別碼、各連結開始等待的時間，以及最近 64 筆完成或刪除的 todo，三份索引都不經 Straw Link 傳送。
+每分鐘檢查時，sb 會從 `pool/_sent.json` 清掉等待已結束且至少七天前的通知與提醒紀錄；只要原 session 或接班者還能復原，就保留該筆 todo 的紀錄。
 
 #### 誰持有這張票
 
 `cli.mjs owner <id> [--json]`、`board_read({ ticket })` 與 `/boss owner <id>` 回答這台電腦上現在誰持有一張票，答案來自 sb server 的同一個操作 `owner`（`src/owner.ts`、`src/ownersources.ts`、`src/server/ownerops.ts`、`src/boardowner.ts`；設計是 `docs/specs/2026-12-09-owner-lookup.md`）。它列出每一筆命中，不替你挑一筆。
 
+**誰領了這張票？** 開啟工作池、搭配 pi-team-work 0.7 與 ttt 4.2 時，`team_work start` 會先在本機保留這張票，再由 ttt 向來源系統領票。
+即使還沒匯入 todo，也能查到領票的 pi session；交接後則顯示接手的 session。
+同專案別的 session 再領同一張票，會收到持有者的 id，不能重複領票。
+
+sb server 每分鐘查一次工作紀錄，看到票已釋出、結案或取消，就清除本機的領票紀錄；過了 10 分鐘仍未領到，也會清除。
+票結案或取消時，sb 會通知持有者一次，除非這張票的 todo 都已完成。
+持有者連續離線超過 30 分鐘，sb 會清除本機的領票紀錄，並通知專案塔台一次，說明如何用 `team_work pickup <id>` 接手。
+票在來源系統仍是 In Progress。
+
 <details>
 <summary>細節</summary>
 
-**來源。** 每個主智慧體的容量檔：它的票號索引（每個帶票號的未完成 todo，接著是已完成的，最多 64 筆，各帶 `since`，即那張票第一次出現在那個 todo 上的時間，`/reload` 後保留），以及主旨提到這個 id 的未完成 todo。另有主智慧體欠的回覆、收尾紀錄（收尾時帶票號的未完成 todo，以及誰接手）、工作池的項目、列車看板與調車場、這台裝置替隊友跑的 link job，以及 server 記憶體裡的車簿（轉交、正在列車上或等列車的車、它的結局，重啟後則以 `unconfirmed (restart)` 顯示的歷史）。索引不離開這台電腦：容量讀取端不讀它，所以看板、裝置列與送給盟友的線路都不帶它。
+**來源。** 每個主智慧體的容量檔：它的票號索引（每個帶票號的未完成 todo，接著是已完成的，最多 64 筆，各帶 `since`，即那張票第一次出現在那個 todo 上的時間，`/reload` 後保留），以及主旨提到這個 id 的未完成 todo。另有主智慧體欠的回覆、收尾紀錄（收尾時帶票號的未完成 todo，以及誰接手）、工作池的項目與本機領票紀錄、列車看板與調車場、這台裝置替隊友跑的 link job，以及 server 記憶體裡的車簿（轉交、正在列車上或等列車的車、它的結局，重啟後則以 `unconfirmed (restart)` 顯示的歷史）。索引不離開這台電腦：容量讀取端不讀它，所以看板、裝置列與送給盟友的線路都不帶它。
 
 **比對。** 查詢與每個記錄的 id 都先過看板的票號檢查（`ticketField`），再不分大小寫：`abc-42` 就是 `ABC-42`，而 `#92` 不是 `acme#92`。檢查後變空的 id 會被拒絕，並說明允許的格式。命中分 `ticket`（記錄的 id）與 `subject`（id 以完整詞出現在 todo 主旨、計畫節點、工作池任務或欠的回覆開頭：`fix ABC-12:` 裡有 `ABC-12`，`ABC-123` 裡沒有）。
 

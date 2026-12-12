@@ -2,6 +2,7 @@
 // holder makes of the claim. Pure: no IO, so the session, the server and the CLI share it (tests/pure-imports.test.ts).
 
 import { blocks, type Holder, type LinkState, type WorkRecord } from "@weihung1017/work-store/rules";
+import { itemWaits, type ItemWaits } from './waits.ts';
 import type { Dispatch } from './dispatch.ts';
 const MIN = 60_000, HOUR = 60 * MIN;
 /** A claim not imported is reminded after 10 minutes and returned after 30 (§4, the lease). */
@@ -26,7 +27,7 @@ type Json = Record<string, unknown>;
 export interface Evidence { command: string; sha?: string; result: "pass" | "fail"; at: string; ref?: string }
 /** A pi-todo-ledger task without `id`, `status`, `blockedBy`, `origin` and `moved`: every other field passes through as it is (§2). */
 export interface PoolTask { uid?: string; subject: string; description?: string; activeForm?: string; anchor?: string; points?: number; owner?: string; graph?: string; metadata?: Json; evidence?: Evidence[]; [key: string]: unknown }
-export interface Claim { n: number; by: string; at: number; /** The uid of the claim file's task. */ uid?: string; imported?: number; pid?: number; /** A script's lease end. */ lease?: number; /** When the server first saw the holder dead. */ deadSince?: number; /** When the import reminder went. */ reminded?: number; /** A main opened for the claim (`boss_open_main {pool}`): held until then while its pi starts (review F007). */ opening?: number }
+export interface Claim { n: number; by: string; at: number; /** Satisfied at claim and still on the copy. Absent on older claims. */ inherited?: string[]; /** The uid of the claim file's task. */ uid?: string; imported?: number; pid?: number; /** A script's lease end. */ lease?: number; /** When the server first saw the holder dead. */ deadSince?: number; /** When the import reminder went. */ reminded?: number; /** A main opened for the claim (`boss_open_main {pool}`): held until then while its pi starts (review F007). */ opening?: number }
 /** Phase C (§8): `sending` while a teammate's device has not acked the push, `sent` once it did; both on the item's home only. */
 export type ItemState = "open" | "claimed" | "done" | "dropped" | "sending" | "sent";
 export const ITEM_STATES: readonly ItemState[] = ["open", "claimed", "done", "dropped", "sending", "sent"];
@@ -38,13 +39,13 @@ export interface Away { autoPull?:true; team: string; device: string; label: str
 export interface From { team: string; device: string; label: string; pushId: string; at: number; confirmed?: number; reported?: number; worker?: PoolWorker; ask?: string }
 /** A ticket record's facts at its source (docs/specs/2026-12-11-work-store.md §13.2): its id and what ttt's last read cached (`remote.cache`), and when the ticket was made (`remote.created`). */
 export interface ItemSource { id: string; type?: string; mine?: boolean; assignee?: string; priority?: number; created?: number }
-export interface Item {
+export interface Item extends ItemWaits {
 	v: 1; id: string; project: string; kind: "once" | "standing"; task: PoolTask;
 	/** A record bound to a remote ticket (`remote`, which only ttt's sync writes): taken through pi-team-work, never offered, raised or claimed as a pool item (pool/bound.ts). */ source?: ItemSource;
 	/** Written by the pool at post, never taken from a task. No mark on an older item means its claimant needs independent proof. */
 	priorityProof?: "ledger" | "boss-turn" | "ticket";
 	posted: { by: string; name?: string; at: number };
-	for?: { session: string; until: number }; after?: string[]; until?:number;
+	for?: { session: string; until: number };
 	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;
 	runs: number; last?: { at: number; outcome: "done" | "returned" | "dropped"; by?: string; sha?: string };
 	/** Returns in a row of a standing item (three hold it), and when it was held and its poster and tower told (§6). */ returns?: number; held?: { at: number; told?: number };
@@ -52,7 +53,6 @@ export interface Item {
 	/** Where the post sends it (Phase C): a teammate's device id or `auto`, and a worker for it there. */ device?: { to: string; worker?: PoolWorker };
 	away?: Away; from?: From;
 	/** A record assigned to a person through ttt (`for {user}`): never offered or claimable (B1). */ forUser?: string;
-	/** Waits other than `item:` that have not landed (a ttt-made record's links): each blocks the claim. */ links?: string[];
 	/** When the holder or the poster of an item someone else ended was told: dropped (B2, docs/specs/2026-12-11-work-store.md §6, Order) or closed at its ticket's source (§13.3); the sidecar claim or push goes after the notice. */ dropTold?: number;
 	/** Claimed through another sb state folder (its record's `ext.sb.home` is not this one's, RV-F005): left alone like a person's claim. */ foreign?: true;
 	/** The holder of a claimed record sb does not act for: a person, a device with no push from here, or a session claim its sidecar lost (docs/specs/2026-12-11-work-store.md §6). */ holder?: Holder;
@@ -85,7 +85,7 @@ const itemLink = (s: ItemState | undefined): LinkState | undefined => (s === und
 const iso = (ms: number) => new Date(ms).toISOString();
 /** The part of a record the blocks read, from the item. */
 const blockRecord = (it: Item): WorkRecord => ({ v: 1, uid: it.id, alias: "L-1", aliases: [], created: iso(it.posted.at), updated: iso(it.posted.at), local: { state: "open", title: it.task.subject,
-	waits: [...(it.after ?? []).map((id) => `item:${id}`), ...(it.links ?? [])], ...(it.until !== undefined ? { until: iso(it.until) } : {}), ...(it.every !== undefined ? { every: it.every, due: iso(it.due ?? 0) } : {}),
+	waits: itemWaits(it), reached: it.reached, ...(it.until !== undefined ? { until: iso(it.until) } : {}), ...(it.every !== undefined ? { every: it.every, due: iso(it.due ?? 0) } : {}),
 	...(it.forUser !== undefined ? { for: { user: it.forUser } } : it.for ? { for: { session: it.for.session, until: iso(it.for.until) } } : {}), ...(it.dispatch ? { reach: "offered" as const } : {}) } });
 /** `ctx.offered` of a dispatched record (docs/specs/2026-12-11-tower-dispatch.md §8): the lineages offered it this round, the opened main, and an opener's reserved session; the boss, A1: 「維持現在的範圍」. */
 const offeredTo1 = (d: Dispatch, who: string | undefined, opening: boolean): string[] => [...d.offers.filter((o) => o.round === d.round && o.outcome !== "failed").map((o) => o.to), ...(d.opened && d.opened.round === d.round ? [d.opened.main] : []), ...(opening && who !== undefined ? [who] : [])];

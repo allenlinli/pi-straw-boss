@@ -240,6 +240,78 @@ test("legacy rows need no new fields, standing without due stays standing; only 
 	assert.deepEqual(posts, [["pool/drop", { item: open.id }]]);
 });
 
+const waitsOn = [
+	{ link: "item:p_vc7amej333", state: "landed", blocking: false },
+	{ link: "car:817d7ebf1", state: "open", blocking: true },
+	{ link: "ticket:WEB-146", state: "unknown", blocking: true },
+];
+
+test("wait details replace rather than add to the legacy count and outlast the clock; an older snapshot restores the count", () => {
+	const legacy = { ...open, after: 1 }, richer = { ...legacy, waitsOn, until: END };
+	const { rows, clock, draw } = board([richer]);
+	const row = rows()[0]!;
+	const waits = () => row.querySelectorAll(".board-pool-waits li").map(li => li.children.map(el => el.textContent));
+	assert.deepEqual(waits(), [["item:p_vc7amej333", "Landed", "Not blocking"], ["car:817d7ebf1", "Waiting", "Blocking"], ["ticket:WEB-146", "Unknown", "Blocking"]]);
+	assert.doesNotMatch(row.textContent, /prerequisite|claimable|ready/i);
+	assert.match(row.textContent, /Blocked until/);
+	const before = waits();
+	clock.advance(1000);
+	assert.deepEqual(waits(), before);
+	assert.equal(row.querySelector(".board-pool-limit"), null);
+	assert.equal(row.querySelector(".board-pool-state")!.textContent, "Open");
+	for (const previous of [legacy, { ...legacy, waitsOn: [] }]) {
+		draw([previous]);
+		assert.equal(row.querySelector(".board-pool-waits"), null);
+		assert.match(row.textContent, /1 prerequisite/);
+		assert.doesNotMatch(row.textContent, /blocking|landed|claimable|ready/i);
+	}
+});
+
+test("claimed work keeps its holder, due and each wait's independent state and blocking flag in Traditional Chinese", () => {
+	overwriteGetLocale(() => "zh-TW");
+	const claimed = { ...open, kind: "standing" as const, state: "claimed" as const, holder: "01c9a2b3", due: END, until: END, waitsOn: [
+		...waitsOn, { link: "car:a2e6a6c1e", state: "returned", blocking: true }, { link: "item:p_yeabcd3z4x", state: "dropped", blocking: true },
+		{ link: "ticket:<img>", state: "unrecognized", blocking: false },
+	] };
+	const row = board([claimed]).rows()[0]!;
+	assert.match(row.textContent, /01c9a2b3 已認領 · 常駐/);
+	assert.match(row.textContent, /到期/);
+	assert.doesNotMatch(row.textContent, /時間限制至/);
+	assert.match(row.textContent, /等待條件/);
+	assert.deepEqual(row.querySelectorAll(".board-pool-waits li").map(li => li.children.map(el => el.textContent)), [
+		["item:p_vc7amej333", "已達成", "不阻擋"], ["car:817d7ebf1", "等待中", "阻擋中"], ["ticket:WEB-146", "未知", "阻擋中"],
+		["car:a2e6a6c1e", "已退回", "阻擋中"], ["item:p_yeabcd3z4x", "已撤下", "阻擋中"], ["ticket:<img>", "未知", "不阻擋"],
+	]);
+	assert.equal(row.querySelector("img, a"), null);
+});
+
+test("binding adds a ticket to the focused row without renaming its references or changing the Drop target", async () => {
+	const waiting = { ...open, id: "p_yeabcd3z4x", waitsOn: [{ link: `item:${open.id}`, state: "open", blocking: true }] };
+	const { rows, draw } = board([open, waiting]);
+	const first = rows()[0]!, drop = first.querySelector("button")!;
+	drop.focus();
+	const bound = { ...open, ticket: "API-284" };
+	draw([bound, waiting]);
+	assert.equal(rows().length, 2);
+	assert.ok(rows()[0] === first && page.activeElement === drop);
+	assert.equal(first.querySelector("code")!.textContent, open.id);
+	assert.match(first.querySelector(".board-pool-ticket")?.textContent ?? "", /Ticket\s*API-284/);
+	assert.match(rows()[1]!.textContent, new RegExp(`item:${open.id}`));
+	assert.deepEqual(first.querySelectorAll("button").map(b => b.textContent), ["Drop"]);
+	const posts: unknown[] = [];
+	io.choose = async (q, choices) => { assert.ok(q.includes(open.id)); return choices[0]?.value; };
+	io.post = async (path, body) => { posts.push([path, body]); return { ok: true, status: 200, body: {} }; };
+	drop.click();
+	await new Promise<void>(resolve => setImmediate(resolve));
+	assert.deepEqual(posts, [["pool/drop", { item: open.id }]]);
+	const literal = { ...bound, ticket: "<a>" };
+	draw([literal]);
+	assert.match(first.textContent, /<a>/);
+	assert.equal(first.querySelector("a"), null);
+	draw([open]);
+	assert.equal(first.querySelector(".board-pool-ticket"), null);
+});
+
 test("completed prerequisites still count; binding a ticket keeps one row and Drop uses the original uid", async t => {
 	const dir = mkdtempSync(join(tmpdir(), "sb-gui-pool-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));

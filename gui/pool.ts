@@ -26,7 +26,31 @@ async function drop(r: PoolRow, button: HTMLButtonElement, io: Io, done: (text: 
 	} finally { dropping.delete(r.id); button.disabled = false; }
 }
 
-function rowContent(r: PoolRow, now: number) {
+// Older snapshots have only the prerequisite count. The server resolves each link and its effect separately.
+interface DisplayRow extends PoolRow {
+	ticket?: string;
+	waitsOn?: Array<{ link: string; state: string; blocking: boolean }>;
+}
+
+function waitState(state: string) {
+	switch (state) {
+		case "landed": return m.board_pool_landed();
+		case "open": return m.stat_waiting();
+		case "returned": return m.board_pool_returned();
+		case "dropped": return m.board_pool_wait_dropped();
+		default: return m.board_pool_unknown();
+	}
+}
+
+function waitList(waits: NonNullable<DisplayRow["waitsOn"]>) {
+	const label = m.board_pool_waits();
+	return h("div", { class: "board-pool-waits" }, h("b", { "aria-hidden": "true" }, label),
+		h("ul", { "aria-label": label }, ...waits.map(({ link, state, blocking }) => h("li", null,
+			h("code", null, link), h("span", { "data-resolution": state }, waitState(state)),
+			h("span", { "data-blocking": String(blocking) }, blocking ? m.board_pool_blocking() : m.board_pool_not_blocking())))));
+}
+
+function rowContent(r: DisplayRow, now: number) {
 	const facts = h("div", { class: "board-pool-facts" }), claimed = r.state === "claimed";
 	const phone = claimed && h("span", { class: "board-pool-claim-phone" }, r.holder ? m.board_pool_claim_phone({ holder: r.holder }) : m.board_pool_claimed(),
 		r.kind === "standing" && m.board_cap_sep(), r.kind === "standing" && m.board_pool_standing());
@@ -34,13 +58,15 @@ function rowContent(r: PoolRow, now: number) {
 	if (r.state === "open" && r.until !== undefined && timeBlocked(r.until, now)) {
 		facts.append(h("div", { class: "board-pool-limit", "data-until": String(r.until) }, poolStamp(r.until, now, "limit")));
 	}
-	// All prerequisites count, even finished ones. This projection says nothing about their resolution.
-	if (r.after && r.after > 0) facts.append(h("span", null, m.board_pool_after({ count: r.after })));
+	if (!r.waitsOn?.length && r.after && r.after > 0) facts.append(h("span", null, m.board_pool_after({ count: r.after })));
 	if (r.kind === "standing") facts.append(r.due === undefined ? h("span", { class: "board-pool-standing" }, m.board_pool_standing())
 		: poolStamp(r.due, now, claimed ? "claimed-due" : "due"));
-	return [h("b", null, r.subject), h("code", null, r.id), ...(phone ? [phone] : []),
+	const identity = h("div", { class: "board-pool-identity" }, h("code", null, r.id), r.ticket &&
+		h("span", { class: "board-pool-ticket" }, h("span", null, m.board_pool_ticket(), " "), r.ticket));
+	return [h("b", null, r.subject), identity, ...(phone ? [phone] : []),
 		h("span", { class: "board-pool-state" }, r.state === "claimed" ? m.board_pool_claimed() : m.board_pool_open()),
-		h("span", { class: "board-pool-project" }, r.project, m.board_cap_sep(), m.board_cap_points({ points: String(r.points) })), facts];
+		h("span", { class: "board-pool-project" }, r.project, m.board_cap_sep(), m.board_cap_points({ points: String(r.points) })), facts,
+		...(r.waitsOn?.length ? [waitList(r.waitsOn)] : [])];
 }
 
 // Reorder around the focused row. Even moving that same node with append would blur its button.

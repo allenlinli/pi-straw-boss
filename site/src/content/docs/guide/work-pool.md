@@ -99,15 +99,20 @@ A box hands no work back to its controller: it asks with `link_wait`.
 
 Expand **Pool** on the head tower's work board to see each item's ID, project, points and state.
 **Open** means nobody currently holds the item.
-An open item can still have a time limit: **Blocked until** disappears at the time shown.
-A count such as **2 prerequisites** includes finished items, so it tells you neither how many remain nor whether you can claim the item.
+At the time shown, **Blocked until** disappears, but the item may still be waiting on other work.
+
+When the server lists what the item is waiting on, the board shows each link, its state and whether it blocks the item.
+For example, if you’re waiting on two cars, one may have **Landed** while the other was **Returned** and is still **Blocking**.
+**Unknown** means the board has no result for that link.
+If the server supplies only a count, **2 prerequisites** includes finished items and tells you nothing about how many still block the item.
 
 A **Claimed** row names the holder when known.
 Standing items show their due time when available.
 The page uses your browser's time zone and shows the date unless it's today.
 Expand a time to see the full date, time and UTC offset.
 
-To end an item, choose **Drop** and confirm its ID and subject.
+When the server supplies a ticket number, it appears on the same row as the original item ID.
+To end the item, choose **Drop** and confirm the original ID and subject.
 In pi, use `/boss pool` or `/boss board` to see the pool; agents can use `board_read {only:"pool"}`.
 
 The full rules are in [The work pool](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#the-work-pool).

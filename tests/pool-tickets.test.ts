@@ -39,7 +39,7 @@ function rig(t: TestContext) {
 		tellTower: async (workspace, text, key) => (towers.push({ workspace, text, key }), true), waitDelivery: async () => ({ live, tell, tower: async () => false }) };
 	const near: MainFacts = { session: second.id, name: second.id, role: "main", workspace: "near", state: "idle", workers: [], paneStatus: "idle" };
 	const tick = (caps: MainCap[] = []) => createPoolWatch(deps).tick([near], caps); // restart each minute: no process-local marks
-	const owners = async (ticket: string) => ((await ownerReply(deps, { cmd: "owner", ticket })) as unknown as OwnerAnswer).owners;
+	const owners = async (ticket: string) => ((await ownerReply({ stateDir, now: clock.now }, { cmd: "owner", ticket })) as unknown as OwnerAnswer).owners;
 	return { stateDir, r, key, folder, file, clock, first, second, start, store, record, claim, release, told, towers, tick, live, owners, deps };
 }
 
@@ -169,7 +169,7 @@ test("only continuous absence of the lineage head counts, across restarts; the t
 	w.clock.advance(2 * DEAD_HOLD_MS); w.live.delete(w.first.id); await w.tick();
 	w.clock.advance(DEAD_HOLD_MS - 1); await w.tick(); assert.ok(existsSync(w.file));
 	w.live.add(w.first.id); await w.tick(); w.live.delete(w.first.id); await w.tick();
-	w.clock.advance(2); await w.tick(); assert.deepEqual(w.towers, []);
+	w.clock.advance(2); await w.tick(); assert.equal(w.towers.length, 0);
 	w.clock.advance(DEAD_HOLD_MS); await w.tick(); await w.tick();
 	assert.equal(existsSync(w.file), false); assert.deepEqual(w.store.get(uid), held);
 	assert.equal(w.towers.length, 1); assert.equal(w.towers[0]!.workspace, "near");

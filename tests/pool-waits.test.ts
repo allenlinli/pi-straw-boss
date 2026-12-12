@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -14,6 +14,7 @@ import { readerWaits } from '../src/pool/readerwaits.ts';
 import { recordRelease } from '../src/pool/releases.ts';
 import { claimItem, devicePool, poolKey, postItem, postItemOnce, readItem, readItems, returnItem, updateItem } from '../src/pool/store.ts';
 import { poolWait } from '../src/pool/waittool.ts';
+import { readWaitIndex, waitIndexer } from '../src/pool/waitindex.ts';
 import { createPoolWatch, type PoolWatchDeps } from '../src/server/poolwatch.ts';
 import { writeEnd } from '../src/train/board.ts';
 import { emptyCar } from '../src/train/cars.ts';
@@ -59,6 +60,8 @@ for (const child of [false, true]) test(`${child ? 'child' : 'main'} post and wa
 
 function rig() {
 	const dir = mkdtempSync(join(tmpdir(), 'pool-waits-')), { project, key } = poolKey(dir), store = openStore(storeDirFor(project).dir);
+	mkdirSync(join(project, '.straw-boss'));
+	writeFileSync(join(project, '.straw-boss', 'apps.json'), JSON.stringify({ integration: { project: 'demo' } }));
 	let now = start;
 	const post = (subject: string, after?: string[]) => postItem(dir, { project, by: `session:${poster}`, task: { subject, metadata: { cwd: project } }, now, after });
 	const cars = [emptyCar({ project: 'demo', app: 'api', tickets: ['EX-4'], branch: 'feature', head: CAR.slice(4).padEnd(40, '0'), coordinator: worker })];
@@ -74,6 +77,36 @@ function rig() {
 	const claim = (id: string) => claimItem(dir, key, id, { by: worker, now });
 	return { dir, project, key, store, post, cars, end, told, offers, deps, cap, wait, tick, claim, live, advance: (ms: number) => now += ms };
 }
+
+test('R-F001: a selected long wait in a bound project is refused before any todo is tombstoned', async t => {
+	const { a, dir, ledger } = await session(t);
+	postItem(dir, { project: dir, by: 'boss', task: { subject: 'existing' }, now: start });
+	openStore(storeDirFor(dir).dir).setBinding({ source: 'linear', targets: ['EX'] });
+	await a.call('todo', { action: 'create', tasks: [{ subject: 'ready' }, { subject: 'later', metadata: { until: '2099-01-01T00:00:00Z' } }] });
+	const got = await a.call('todo', { action: 'move', ids: [1, 2], to: 'pool' });
+	assert.equal(got.isError, true); assert.match(got.result.content[0]!.text!, /24 hours.*ttt/);
+	assert.deepEqual(ledger.state.tasks.map(t => t.status), ['pending', 'pending']);
+	assert.equal((await a.call('todo', { action: 'move', ids: [1], to: 'pool' })).isError, false, 'unselected deadline does not matter');
+});
+
+test('R-F004: reject missing moved dependencies and cyclic edits of a held copy before the ledger commits', async t => {
+	const { a, dir, key, ledger } = await session(t);
+	const it = postItem(dir, { project: dir, by: 'boss', task: { subject: 'held' }, now: start });
+	const child = postItem(dir, { project: dir, by: 'boss', task: { subject: 'dependent' }, now: start, after: [it.id] });
+	const got = await a.call('pool', { action: 'claim', item: it.id });
+	await a.call('todo', { action: 'import', path: (got.result.details as {path:string}).path, append: true });
+	for (const target of [it.id, child.id, 'p_aaaaaaaaaa']) {
+		const update = await a.call('todo', { action: 'update', id: 1, metadata: { waitsOn: `item:${target}` } });
+		assert.equal(update.isError, true, target);
+	}
+	assert.equal(readItem(dir, key, it.id)!.waitsOn, undefined);
+	await a.call('todo', { action: 'create', subject: 'moved', metadata: { waitsOn: 'item:p_aaaaaaaaaa' } });
+	assert.equal((await a.call('todo', { action: 'move', ids: [2], to: 'pool' })).isError, true);
+	assert.equal(ledger.state.tasks[1]!.status, 'pending');
+	const file = join(dir, 'bad-move.json');
+	writeFileSync(file, JSON.stringify({ kind: 'todo/move-v1', to: 'pool', from: poster, moveId: 'missing', tasks: ledger.state.tasks.slice(1) }));
+	assert.throws(() => postMove(dir, file, { project: dir, by: `session:${poster}`, now: start }), /no item/);
+});
 
 test('a move combines its own links and time with the batch and explicit blockers, even for a higher-numbered prerequisite', () => {
 	const w = rig(), file = join(w.dir, 'move.json'), dep = w.post('older'), until = new Date(start + 10_000).toISOString();
@@ -136,6 +169,46 @@ for (const state of ['dropped', 'returned'] as const) test(`${state} survives a 
 	assert.equal(w.told.length, 1); assert.equal(w.told[0]!.to, 'tower'); assert.match(w.told[0]!.text, new RegExp(`${it.id}.*${state}.*0 of 1`));
 	assert.equal(w.store.get(it.id)!.local.reached?.[CAR]?.state, state); assert.equal(w.offers.length, 0); assert.ok('refusal' in w.claim(it.id));
 	w.wait(it.id, []); assert.ok(!('refusal' in w.claim(it.id)));
+});
+
+test('R-F002: neither a reserved claim nor its later todo replays earlier landings or the passed deadline', async () => {
+	const w = rig(), it = w.post('wait'); w.wait(it.id, [CAR], '1s'); w.end('landed'); await w.tick();
+	w.advance(1000); await w.tick(); const got = w.claim(it.id); assert.ok(!('refusal' in got));
+	w.told.length = 0; w.live.delete(worker);
+	updateItem(w.dir, w.key, it.id, got.n, i => ({ ...i, claim: { ...i.claim!, opening: start + 2000 } }));
+	await w.tick(); assert.deepEqual(w.told, []);
+	w.live.add(worker);
+	updateItem(w.dir, w.key, it.id, got.n, i => ({ ...i, claim: { ...i.claim!, imported: start + 1000 } }));
+	await w.tick([{ ...w.cap, waits: [{ id: 1, uid: got.item.claim!.uid, links: [CAR] }] }]);
+	assert.deepEqual(w.told, []);
+});
+
+test('R-F003: a landed link on an open item never calls a tower for an absent poster; its deadline still does', async () => {
+	const w = rig(), it = w.post('wait'); w.wait(it.id, [CAR], '1s'); w.live.delete(poster); w.end('landed');
+	await w.tick(); assert.equal(w.told.length, 0);
+	w.advance(1000); await w.tick(); await w.tick();
+	assert.equal(w.told.length, 1); assert.equal(w.told[0]!.to, 'tower'); assert.match(w.told[0]!.text, /time reached/);
+});
+
+test('R-F005: ticket progress belongs to the waiting project and starts when the ticket link was added', async () => {
+	const w = rig(), it = w.post('wait'); w.end('landed'); w.advance(1000); w.wait(it.id, [TICKET]);
+	const old = w.cars[0]!, landed = { ...old.states[0]!, at: new Date(start + 1000).toISOString() };
+	w.cars.push({ ...old, project: 'other', states: [landed] });
+	await w.tick(); assert.equal(w.told.length, 0);
+	w.cars.push({ ...old, car: { ...old.car, head: 'b'.repeat(40) }, states: [landed] });
+	await w.tick(); await w.tick(); assert.equal(w.told.length, 1); assert.match(w.told[0]!.text, /progress: car:bbbbbbbbbbbb/);
+});
+
+test('R-F005: a todo remembers when it started waiting for a ticket across index refreshes and reloads', async () => {
+	const w = rig(); w.end('landed'); w.advance(1000);
+	const tasks = [{ id: 1, status: 'pending', metadata: { waitsOn: TICKET } }];
+	const index = readWaitIndex({ ...waitIndexer()({ tasks }, start + 1000) });
+	const refresh = waitIndexer([], index.waits);
+	const cap = () => ({ ...w.cap, updated: start + 2000, ...refresh({ tasks }, start + 2000) });
+	await w.tick([cap()]); assert.equal(w.told.length, 0);
+	const old = w.cars[0]!;
+	w.cars.push({ ...old, car: { ...old.car, head: 'c'.repeat(40) }, states: [{ ...old.states[0]!, at: new Date(start + 1500).toISOString() }] });
+	await w.tick([cap()]); assert.equal(w.told.length, 1); assert.match(w.told[0]!.text, /progress: car:cccccccccccc/);
 });
 
 test('a car kick records the proof, retries a missed wake, then permits an offer or push without sending local waits', async () => {

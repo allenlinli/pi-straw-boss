@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
@@ -103,13 +103,39 @@ test("only suggest whole movable groups, preserving both directions of dependenc
 	assert.deepEqual(moveOf(await w.result()), { action: "move", ids: [1, 2], to: "pool" });
 	writeFileSync(join(w.state, "config.json"), JSON.stringify({ pool: { enabled: false } }));
 	assert.equal(moveOf(await w.result()), null);
-	await assert.rejects(w.wrap(), (e: Error) => /blocked until/.test(e.message) && !/delete/i.test(e.message) && !moveOf(e.message));
+	await assert.rejects(w.wrap(), (e: Error) => /blocked until/.test(e.message) && /complete or delete #10 only/.test(e.message) && !moveOf(e.message));
 });
 
 test("a far wait after the 200-row display limit still needs a move before wrap", async () => {
 	const w = await rig(); w.auto();
 	w.list([...Array.from({ length: 200 }, (_, i) => task(i + 1, { status: "deleted" })), task(201)]);
 	await assert.rejects(w.wrap(), (e: Error) => moveOf(e.message)?.ids[0] === 201);
+});
+
+test("wrap still sees near waits and ordinary work beyond the board preview", async () => {
+	const w = await rig(); w.auto();
+	const near = iso(start + 20 * minute);
+	w.list([...Array.from({ length: 200 }, (_, i) => task(i + 1, { status: "deleted" })), task(201, { metadata: { until: near } }), task(202, { metadata: {} })]);
+	await assert.rejects(w.wrap(), (e: Error) => e.message.includes(`#201 (blocked until ${near}), #202`) && !moveOf(e.message));
+	assert.equal(w.sent("milestone"), "");
+});
+
+test("mixed open todos: keep timed waits, and scope the old deletion advice to untimed rows", async () => {
+	const w = await rig();
+	w.list([task(1), task(2, { metadata: { waitsOn: "owner" } }), task(3, { metadata: { until: iso(start) } })]);
+	await assert.rejects(w.wrap(), (e: Error) => {
+		assert.match(e.message, /complete or delete #2, #3 only \(a task you reported blocked to its owner: delete it\)/);
+		assert.match(e.message, /keep each timed wait until it moves or its time arrives/);
+		assert.deepEqual(moveOf(e.message), { action: "move", ids: [1], to: "pool" });
+		return true;
+	});
+});
+
+test("both guides limit the wrap rule to the main's own and inherited posts", () => {
+	for (const [lang, scope] of [["", /your posts and your predecessors’ posts/i], ["zh-tw/", /你和前任放進工作池的項目/]] as const) {
+		const guide = readFileSync(new URL(`../site/src/content/docs/${lang}guide/work-pool.md`, import.meta.url), "utf8");
+		assert.match(guide, scope);
+	}
 });
 
 test("a subagent cannot move a timed todo to the pool", async () => {

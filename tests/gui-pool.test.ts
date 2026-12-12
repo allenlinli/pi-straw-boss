@@ -27,17 +27,72 @@ afterEach(() => {
 function board(pool: PoolRow[], start = NOW) {
 	const clock = fakeClock(start), box = new El("details"), body = new El("div");
 	io.now = clock.now;
-	io.later = (fn, ms) => clock.at(clock.elapsed() + ms, fn);
+	const alarms = new Set<() => void>();
+	io.later = (fn, ms) => {
+		alarms.add(fn);
+		clock.at(clock.elapsed() + ms, () => { if (alarms.delete(fn)) fn(); });
+		return () => { alarms.delete(fn); };
+	};
 	body.className = "board-rows";
 	box.append(body);
 	page.body.append(box);
-	const draw = (rows: PoolRow[]) => fillBoard(box as never, { bases: [], board: [{ session: "s", workspace: "a", tab: "b", main: "c", state: "idle", items: [] }], pool: rows });
+	const draw = (rows: PoolRow[], main = "c") => fillBoard(box as never, { bases: [], board: [{ session: "s", workspace: "a", tab: "b", main, state: "idle", items: [] }], pool: rows });
 	draw(pool);
 	const fold = box.querySelector(".board-pool")!;
 	const toggle = (on: boolean) => { fold.toggleAttribute("open", on); fold.dispatchEvent({ type: "toggle" }); };
 	if (fold) toggle(true);
-	return { box, clock, toggle, draw, rows: () => box.querySelectorAll(".board-pool-row") };
+	return { box, clock, alarms, toggle, draw, rows: () => box.querySelectorAll(".board-pool-row") };
 }
+
+test("unrelated board changes keep the open fold, keyed rows, focus and live clock; updates use current data, in current order", async () => {
+	const next = { ...open, id: "p_yeabcd3z4x", subject: "Second" };
+	const { draw, box, rows, clock, alarms } = board([open, next]);
+	const fold = box.querySelector(".board-pool")!, [first, second] = rows(), drop = first!.querySelector("button")!;
+	drop.focus();
+	draw([open, next], "changed");
+	assert.ok(box.querySelector(".board-pool[open]") === fold, "a different main changed");
+	assert.ok(page.activeElement === drop);
+	const changed = { ...open, subject: "Revised", points: 5, after: 2, until: NOW + 50 };
+	draw([next, changed]);
+	assert.ok(rows()[0] === second && rows()[1] === first);
+	assert.ok(page.activeElement === drop && first!.querySelector("button") === drop);
+	assert.match(first!.textContent, /Revised/);
+	assert.match(first!.textContent, /5 pts/);
+	assert.match(first!.textContent, /Blocked until/);
+	assert.equal(alarms.size, 1);
+	clock.advance(50);
+	assert.doesNotMatch(first!.textContent, /Blocked until/);
+	assert.match(first!.textContent, /2 prerequisites/);
+	let question = "";
+	io.choose = async q => { question = q; return undefined; };
+	drop.click();
+	await Promise.resolve();
+	assert.ok(question.includes(changed.subject) && question.includes(open.id));
+	assert.ok(drop.getAttribute("aria-label")?.includes(changed.subject));
+	draw([{ ...changed, state: "claimed", holder: "new-main" }]);
+	assert.equal(rows().length, 1);
+	assert.ok(rows()[0] === first && !second!.isConnected && page.activeElement === drop);
+	assert.match(first!.textContent, /new-main/);
+	assert.match(fold.querySelector("summary")!.textContent, /0 open \/ 1 claimed/);
+	draw([]);
+	assert.equal(box.querySelector(".board-pool"), null);
+	assert.equal(alarms.size, 0);
+});
+
+test("closing, hiding and reopening the board never leave duplicate or stale work pool timers", () => {
+	const { box, alarms, toggle, draw, clock } = board([{ ...open, until: END }]);
+	assert.equal(alarms.size, 1);
+	toggle(false);
+	assert.equal(alarms.size, 0);
+	toggle(true);
+	draw([{ ...open, until: END + 2000 }]);
+	clock.advance(1000);
+	assert.match(box.textContent, /Blocked until/);
+	assert.equal(alarms.size, 1);
+	fillBoard(box as never, undefined);
+	assert.equal(alarms.size, 0);
+	assert.equal(box.querySelector(".board-pool"), null);
+});
 
 test("only future open rows say Blocked until; every positive count is neutral, including at equality and on claimed rows", () => {
 	for (const state of ["open", "claimed"] as const) for (const until of [END + 1, END, END - 1, undefined]) for (const after of [2, 1, 0, undefined]) {

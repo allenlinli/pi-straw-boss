@@ -4,18 +4,27 @@ import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
 
-// The Pool fold of the head page's work board (docs/specs/2026-12-02-todo-pool.md, A9): this computer's open and claimed pool items, each with its state, holder, due and points, and Drop, which asks first in the
-// page's sheet and posts `pool/drop {item}`. Every field is model- or script-written text, drawn as text only.
-
+// The Pool fold of the head page's work board. All row fields are drawn as text, and only the item's id names a Drop.
 interface Io {
 	choose(question: string, options: { label: string; value: string; tone?: "danger" }[]): Promise<string | undefined>;
 	post(path: string, body: Record<string, unknown>): Promise<Answer>;
 	now(): number;
-	later(fn: () => void, ms: number): void;
+	later(fn: () => void, ms: number): void | (() => void);
 }
 const dropping = new Set<string>();
+const pools = new WeakMap<HTMLElement, ReturnType<typeof mountPool>>();
 
-// Show the local date even today, so a standing due time stays unambiguous across midnight.
+async function drop(r: PoolRow, button: HTMLButtonElement, io: Io, done: (text: string) => void) {
+	if (dropping.has(r.id)) return;
+	dropping.add(r.id);
+	try {
+		if (!(await io.choose(m.board_pool_drop_ask({ id: r.id, subject: r.subject }), [{ label: m.board_pool_drop(), value: "drop", tone: "danger" }]))) return;
+		button.disabled = true;
+		const a = await io.post("pool/drop", { item: r.id }).catch((): Answer => ({ ok: false, status: 0, body: {} }));
+		done(a.ok ? m.board_pool_dropped() : (a.body.reason ?? m.no_answer()));
+	} finally { dropping.delete(r.id); button.disabled = false; }
+}
+
 function stamp(at: number, label: (input: { time: string }) => string) {
 	const date = new Date(at);
 	const time = date.toLocaleString(undefined, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "shortOffset",
@@ -23,61 +32,102 @@ function stamp(at: number, label: (input: { time: string }) => string) {
 	return h("time", { datetime: date.toISOString() }, label({ time }));
 }
 
-// The board can keep the same snapshot past a deadline. Update the open fold without replacing a focused button.
-function watchClock(fold: HTMLElement, clock: HTMLElement, limits: Map<HTMLElement, number>, io: Io) {
-	let scheduled = false;
-	const tick = () => {
-		if (!fold.isConnected || !fold.hasAttribute("open")) return;
-		const now = io.now();
-		clock.textContent = new Date(now).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
-		let delay = 60_000 - now % 60_000;
-		for (const [limit, until] of limits) {
-			if (timeBlocked(until, now)) delay = Math.min(delay, until - now);
-			else { limit.remove(); limits.delete(limit); }
-		}
-		if (!scheduled) {
-			scheduled = true;
-			io.later(() => { scheduled = false; tick(); }, delay);
-		}
-	};
-	fold.addEventListener("toggle", tick);
+function rowContent(r: PoolRow, now: number) {
+	const facts = h("div", { class: "board-pool-facts" });
+	if (r.state === "claimed" && r.holder) facts.append(h("span", { class: "board-pool-holder" }, m.board_pool_holder({ holder: r.holder })));
+	if (r.state === "open" && r.until !== undefined && timeBlocked(r.until, now)) {
+		facts.append(h("span", { class: "board-pool-limit", "data-until": String(r.until) }, stamp(r.until, m.board_pool_until)));
+	}
+	// All prerequisites count, even finished ones. This projection says nothing about their resolution.
+	if (r.after && r.after > 0) facts.append(h("span", null, m.board_pool_after({ count: r.after })));
+	if (r.kind === "standing") facts.append(h("span", null, m.board_pool_standing(), r.due !== undefined && m.board_cap_sep(), r.due !== undefined && stamp(r.due, m.board_pool_due)));
+	return [h("b", null, r.subject), h("code", null, r.id),
+		h("span", { class: "board-pool-state" }, r.state === "claimed" ? m.board_pool_claimed() : m.board_pool_open()),
+		h("span", { class: "board-pool-project" }, r.project, m.board_cap_sep(), m.board_cap_points({ points: String(r.points) })), facts];
 }
 
-/** The fold, or none without items. `done(text)` writes the board's note and redraws. */
-export function poolFold(rows: PoolRow[] | undefined, io: Io, done: (text: string) => void): HTMLElement | undefined {
-	if (!rows?.length) return undefined;
-	const drop = async (r: PoolRow) => {
-		if (dropping.has(r.id)) return;
-		dropping.add(r.id);
-		try {
-			if (!(await io.choose(m.board_pool_drop_ask({ id: r.id, subject: r.subject }), [{ label: m.board_pool_drop(), value: "drop", tone: "danger" }]))) return;
-			const a = await io.post("pool/drop", { item: r.id }).catch((): Answer => ({ ok: false, status: 0, body: {} }));
-			done(a.ok ? m.board_pool_dropped() : (a.body.reason ?? m.no_answer()));
-		} finally { dropping.delete(r.id); }
-	};
-	const now = io.now(), limits = new Map<HTMLElement, number>(), clock = h("span", { class: "board-pool-clock" });
-	const claimed = rows.filter(r => r.state === "claimed").length;
-	const summary = h("summary", null, h("b", null, m.board_pool_title({ count: rows.length })),
-		h("span", { class: "board-pool-counts" }, m.board_pool_counts({ open: rows.length - claimed, claimed })), clock);
-	const items = rows.map(r => {
-		const b = h("button", { type: "button", class: "pair-btn board-pool-drop", "aria-label": m.board_pool_drop_label({ id: r.id, subject: r.subject }), ...(dropping.has(r.id) ? { disabled: "" } : {}) }, m.board_pool_drop());
-		b.onclick = () => void drop(r);
-		const facts = h("div", { class: "board-pool-facts" });
-		if (r.state === "claimed" && r.holder) facts.append(h("span", { class: "board-pool-holder" }, m.board_pool_holder({ holder: r.holder })));
-		if (r.state === "open" && r.until !== undefined && timeBlocked(r.until, now)) {
-			const limit = h("span", { class: "board-pool-limit" }, stamp(r.until, m.board_pool_until));
-			limits.set(limit, r.until);
-			facts.append(limit);
+// Reorder around the focused row. Even moving that same node with append would blur its button.
+function order(list: HTMLElement, rows: HTMLElement[]) {
+	const current = Array.from(list.children);
+	if (current.length === rows.length && rows.every((row, i) => row === current[i])) return;
+	const at = rows.findIndex(row => row.contains(document.activeElement));
+	if (at < 0) list.replaceChildren(...rows);
+	else {
+		rows[at]!.before(...rows.slice(0, at));
+		list.append(...rows.slice(at + 1));
+	}
+}
+
+function mountPool(body: HTMLElement, io: Io, done: (text: string) => void) {
+	const title = h("b", null), counts = h("span", { class: "board-pool-counts" }), clock = h("span", { class: "board-pool-clock" });
+	const list = h("ul", null), fold = h("details", { class: "board-pool" }, h("summary", null, title, counts, clock), list);
+	const keyed = new Map<string, { row: HTMLElement; button: HTMLButtonElement; signature: string }>();
+	let cancel: void | (() => void);
+	const tick = (now = io.now()) => {
+		cancel?.();
+		cancel = undefined;
+		if (!fold.isConnected || !fold.hasAttribute("open")) return;
+		clock.textContent = new Date(now).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
+		let delay = 60_000 - now % 60_000;
+		for (const limit of list.querySelectorAll<HTMLElement>(".board-pool-limit")) {
+			const until = Number(limit.dataset.until);
+			if (timeBlocked(until, now)) delay = Math.min(delay, until - now);
+			else limit.remove();
 		}
-		// All prerequisites count, even finished ones. This projection says nothing about their resolution.
-		if (r.after && r.after > 0) facts.append(h("span", null, m.board_pool_after({ count: r.after })));
-		if (r.kind === "standing") facts.append(h("span", null, m.board_pool_standing(), r.due !== undefined && m.board_cap_sep(), r.due !== undefined && stamp(r.due, m.board_pool_due)));
-		return h("li", { class: "board-pool-row", "data-state": r.state, "data-item": r.id },
-			h("b", null, r.subject), h("code", null, r.id),
-			h("span", { class: "board-pool-state" }, r.state === "claimed" ? m.board_pool_claimed() : m.board_pool_open()),
-			h("span", { class: "board-pool-project" }, r.project, m.board_cap_sep(), m.board_cap_points({ points: String(r.points) })), facts, b);
-	});
-	const fold = h("details", { class: "board-pool" }, summary, h("ul", null, ...items));
-	watchClock(fold, clock, limits, io);
-	return fold;
+		cancel = io.later(() => tick(), delay);
+	};
+	fold.addEventListener("toggle", () => tick());
+	body.append(fold);
+	return {
+		remove() {
+			cancel?.();
+			for (const cell of keyed.values()) cell.button.onclick = null;
+			keyed.clear();
+			fold.remove();
+		},
+		update(rows: PoolRow[], now: number) {
+			const claimed = rows.filter(r => r.state === "claimed").length;
+			title.textContent = m.board_pool_title({ count: rows.length });
+			counts.textContent = m.board_pool_counts({ open: rows.length - claimed, claimed });
+			const ids = new Set(rows.map(r => r.id));
+			for (const [id, cell] of keyed) if (!ids.has(id)) {
+				cell.button.onclick = null;
+				cell.row.remove();
+				keyed.delete(id);
+			}
+			order(list, rows.map(r => {
+				let cell = keyed.get(r.id);
+				if (!cell) {
+					const button = h("button", { type: "button", class: "pair-btn board-pool-drop" });
+					cell = { button, row: h("li", { class: "board-pool-row", "data-item": r.id }, button), signature: "" };
+					keyed.set(r.id, cell);
+				}
+				const signature = JSON.stringify([r, m.board_pool_open()]);
+				if (cell.signature !== signature) {
+					const { row, button } = cell;
+					cell.signature = signature;
+					row.dataset.state = r.state;
+					for (const child of Array.from(row.children)) if (child !== button) child.remove();
+					button.before(...rowContent(r, now));
+					button.textContent = m.board_pool_drop();
+					button.setAttribute("aria-label", m.board_pool_drop_label({ id: r.id, subject: r.subject }));
+					button.onclick = () => void drop(r, button, io, done);
+				}
+				return cell.row;
+			}));
+			tick(now);
+		},
+	};
+}
+
+export function clearPool(body: HTMLElement) {
+	pools.get(body)?.remove();
+	pools.delete(body);
+}
+
+export function fillPool(body: HTMLElement, rows: PoolRow[] | undefined, io: Io, done: (text: string) => void, now: number) {
+	if (!rows?.length) return clearPool(body);
+	const pool = pools.get(body) ?? mountPool(body, io, done);
+	pools.set(body, pool);
+	pool.update(rows, now);
 }

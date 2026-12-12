@@ -97,6 +97,17 @@ test("a teammate's pull of a free ticket record is refused: a device never takes
 	assert.equal(readItem(dir, poolKey(dir).key, rec.uid)?.state, "open");
 });
 
+test("a peer listing omits a person’s open work even without a ticket, but keeps a directed session", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-peer-person-"));
+	const directed = postItem(dir, { project: dir, by: "session:poster", now: 1, for: { session: "main", until: 60 }, task: { subject: "ask first" } });
+	const store = openStore(storeDirFor(dir).dir);
+	const personal = store.create("ttt", { local: { state: "open", title: "private", cwd: dir, for: { user: "alice" } } });
+	const local = readItem(dir, poolKey(dir).key, personal.uid)!;
+	assert.deepEqual([local.state, local.source, local.forUser], ["open", undefined, "alice"]);
+	const sink = createPoolLink({ stateDir: dir, project: () => dir, now: () => 2, log: () => {}, tell: () => {} });
+	assert.deepEqual((await sink.listing!("t")).map(i => i.id), [directed.id]);
+});
+
 // Review P4S-F001 (the boss, 12/12: 「拿掉，隊友只看得到能拉的項目」): a teammate sees only items it could pull, so a ticket record is in neither its headlines nor its count.
 test("a teammate's pool listing leaves a ticket record out of both the headlines and the count", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "sb-peer-ticket-"));

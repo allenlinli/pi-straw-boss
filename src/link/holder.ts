@@ -2,6 +2,8 @@ import { HolderSend } from "./holdsend.ts";
 import { HolderDialogs } from "./holddialogs.ts";
 import { HolderAdjust } from "./holdadjust.ts";
 import { HolderJob } from "./holdjob.ts";
+import { HolderOwner } from "./holdowner.ts";
+import type { OwnerWire } from "./ownerwire.ts";
 import type { JobWire } from "./jobwire.ts";
 import type { AdjustWire } from "./capwire.ts";
 import { TowerInbox } from "./holdinbox.ts";
@@ -35,6 +37,7 @@ export class LinkHolder {
 	private readonly dialogs: HolderDialogs;
 	private readonly adjust: HolderAdjust;
 	private readonly job: HolderJob;
+	private readonly owners: HolderOwner;
 	private readonly inbox: TowerInbox;
 	private readonly board: HolderBoard;
 	private readonly views: HolderView;
@@ -94,6 +97,7 @@ export class LinkHolder {
 		this.dialogs = new HolderDialogs(this.core, this.sender);
 		this.adjust = new HolderAdjust(this.core, this.sender);
 		this.job = new HolderJob(this.core, this.sender);
+		this.owners = new HolderOwner(this.core, this.sender);
 		this.inbox = new TowerInbox(this.core, this.dialogs);
 		this.board = new HolderBoard(this.core, this.sender);
 		this.views = new HolderView(this.core, this.sender, this.dialogs, this.inbox, this.board);
@@ -426,6 +430,7 @@ export class LinkHolder {
 
 	private async receive(run: TeamRun, event: EnvelopeEvent, retried: boolean): Promise<Disposition> {
 		const { store } = this.o, replies: PoolWire[] = [], adjusts: AdjustWire[] = [], jobs: JobWire[] = [];
+		let point: OwnerWire | undefined;
 		const outcome = await store.withLock((): { d: Disposition } | { ahead: true } => {
 			// A displaced holder must not act: the record is read again under the lock.
 			if (!this.o.isHolder()) return (this.displaced(), { d: "keep" });
@@ -438,7 +443,9 @@ export class LinkHolder {
 				return { d: "ack" };
 			}
 			const pool = header.kind === "tower" ? (opened.message as TowerMessage).pool : undefined, adjust = header.kind === "tower" ? (opened.message as TowerMessage).adjust : undefined, job = header.kind === "tower" ? (opened.message as TowerMessage).job : undefined;
-			if (job) jobs.push(...this.job.take(run, roster, header, job)); // a link job message (jobwire.ts) never enters the inbox
+			point = header.kind === "tower" ? (opened.message as TowerMessage).owner : undefined;
+			if (point) { /* handled below, never staged as a tower message */ }
+			else if (job) jobs.push(...this.job.take(run, roster, header, job)); // a link job message (jobwire.ts) never enters the inbox
 			else if (adjust) adjusts.push(...this.adjust.take(run, roster, header, adjust)); // a capacity adjustment (capwire.ts) never enters the inbox either
 			else if (pool) replies.push(...this.takePool(run, roster, header, pool)); // a work pool message (Phase C) never enters the inbox
 			else if ((header.kind === "tower" || header.kind === "tower-reply") && this.inboxFull(run.team, header.from)) {
@@ -466,7 +473,8 @@ export class LinkHolder {
 			await this.syncRoster(run);
 			return this.receive(run, event, true);
 		}
-		if (outcome.d === "ack") void this.drain();
+		if (point) void this.owners.take(run, event.envelope.header, point).catch(() => undefined);
+		else if (outcome.d === "ack") void this.drain();
 		for (const reply of replies) void this.sendPool(run.team, event.envelope.header.from, reply).catch((error: Error) => store.log({ event: "pool-reply-failed", team: run.team, op: reply.op, error: error.message.slice(0, 200) }));
 		for (const reply of jobs) void this.sendJob(run.team, event.envelope.header.from, reply).catch((error: Error) => store.log({ event: "job-reply-failed", team: run.team, op: reply.op, error: error.message.slice(0, 200) }));
 		for (const reply of adjusts) void this.sendAdjust(run.team, event.envelope.header.from, reply).catch((error: Error) => store.log({ event: "cap-adjust-reply-failed", team: run.team, op: reply.op, error: error.message.slice(0, 200) }));
@@ -599,6 +607,7 @@ export class LinkHolder {
 	private takeConfirmAnswer(run: TeamRun, roster: RosterState, header: Header, p: ConfirmAnswer): void { return this.dialogs.takeConfirmAnswer(run, roster, header, p); }
 	confirmRequests(): ConfirmView[] { return this.dialogs.confirmRequests(); }
 	answerConfirm(dialogId: string, allow: boolean, digest?: string): Promise<{ ok: true } | { ok: false; error: string }> { return this.dialogs.answerConfirm(dialogId, allow, digest); }
+	ownerPoint(ticket: string, fresh = false) { return this.owners.lookup(ticket, fresh); }
 	dispatchPeer(id:string) { return this.o.config().trust.get(id)==='dispatch'; }
 	policyOf(team: string): { project: string; share: Share } | undefined { return this.dialogs.policyOf(team); }
 	dialogControllers(): { team: string; device: string }[] { return this.dialogs.dialogControllers(); }

@@ -11,22 +11,21 @@ import { foldName } from "../namefold.ts";
 import type { Kit } from "../state.ts";
 import type { TurnProof } from "../todoledger.ts";
 import { type Topic, taskTargets, topicCovers } from "../topic.ts";
-import { claimReservation, deviceRoom } from "../workercap.ts";
+import type { Ask } from "../host.ts";
 import { holdsFor, lineageHead, lineageOf } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
 import { declinedAnswer, isDispatched, mayWithdraw, newDispatch, pendingOffer, withOffer, withWithdrawn } from "./dispatch.ts";
-import { claimable, claimedText, HISTORY, type Item, mayClaim, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
-import { claimItem, findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
+import { claimWork } from "./claim.ts";
+import { claimable, HISTORY, type Item, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
+import { findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
 import { timeBlocked } from './timeblock.ts';
 import { branchProblem } from "../workerslip.ts";
-import { boundRefusal } from "./bound.ts";
 
-// The `pool` tool (docs/specs/2026-12-02-todo-pool.md §3, §4): post fresh work or a move to `pool`, claim (the claim file to import), return, drop, list. A main posts to its own project's pool; a tower to any
-// project by path. A move to `pool` that no `pool post` took is posted with the defaults at the end of the session's turn.
+// The pool tool (docs/specs/2026-12-11-shared-pool.md §1): only a local claim imports the move into the caller's ledger.
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post what or move; claim then import. claim {item,device}: pull; post {item,device}: approve. post/wait: waitsOn links (all), until ISO/2h; wait on item/#todo. done: item/release. return: release/decline. list: open; all adds claimed.";
+export const POOL_DESCRIPTION = "post what/move; claim top item/ticket to todos. {item,device}: claim pulls, post approves. post/wait: waitsOn (all), until ISO/2h. wait item/#todo. done item/release. return: release/decline. list open; all adds taken.";
 export const poolParameters = () => Type.Object({
 	action: Type.Union([Type.Literal("post"), Type.Literal("wait"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
@@ -47,6 +46,7 @@ function dispatchMine(it: Item, session: string, lineage: (s: string) => readonl
 	return [it.for?.session, it.claim?.by, offer].find((s): s is string => s !== undefined && ours(s));
 }
 export interface PoolDeps {
+	ask?: Ask | undefined;
 	pull?(item:string,device:string,approve:boolean):Promise<string>;
 	priorityProof?: TurnProof;
 	/** This main's kind (mainduty.ts), none for a tower. */ duty(): string | undefined;
@@ -59,6 +59,7 @@ export interface PoolDeps {
 export function createPool(kit: Kit, d: PoolDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit;
 	const pending = new Set<string>(), ledger = () => ledgerList(s.branch())?.tasks ?? [];
+	const responder = { missing: false }; // Listeners change on reload, when this pool instance is replaced.
 	let registered = false;
 	const who = () => (s.isTower || role() === "tower" ? "tower" : role() === "main" && !s.isTrain ? "main" : undefined);
 	const mine = (holder: string) => holdsFor(guiDir, holder, me());
@@ -107,7 +108,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			fits: () => true, // the room is the claim's reservation, taken below
 		};
 	};
-	async function body(p: Json, cwd: string): Promise<{ text: string; details?: unknown }> {
+	async function body(p: Json, cwd: string): Promise<{ text: string; details?: unknown; isError?: boolean }> {
 		const now = cfg.now();
 		if ((p.action==='claim' && p.device!==undefined) || (p.action==='post' && p.item!==undefined)) {
 			if(d.remote()||!(who()==='main' || p.action==='post' && who()==='tower')||!d.pull||typeof p.item!=='string'||typeof p.device!=='string'||Object.keys(p).some(k=>!['action','device','item'].includes(k)))throw new Error('use only item and device: a local main requests a pull; the posting main or tower approves');
@@ -156,24 +157,13 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		// A dispatched item named explicitly is found across pools when it is the caller's lineage's offer or claim (docs/specs/2026-12-11-tower-dispatch.md §5, RV-F001, RV-F022), or its requester's to withdraw (A2).
 		const named = typeof p.item === "string" && ["claim", "return", "drop"].includes(String(p.action)) ? findItem(guiDir, p.item) : undefined;
 		const across = named && named.item.dispatch && (dispatchMine(named.item, me(), lineage) || (p.action === "drop" && (named.item.dispatch.requester.id === me() || lineage(named.item.dispatch.requester.id).includes(me())))) ? named : undefined;
-		const { key, project } = across ? { key: across.key, project: across.item.project } : projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined), items = readItems(guiDir, key);
+		const { key, project } = across ? { key: across.key, project: across.item.project } : projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined);
 		if (p.action === 'wait') return poolWait(guiDir,key,me(),ledger(),p,now);
 		if (p.action === 'list') { const {items:rows} = poolList(guiDir,now,p.all===true,Infinity,{ id: me(), tower: who() === 'tower' }); return {text:rows.map(r=>JSON.stringify(r)).join('\n') || 'No open pool items.',details:{items:rows}}; }
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {
-			const m = self(cwd), as = (x: Item) => (x.dispatch ? (dispatchMine(x, me(), lineage, true) ?? me()) : x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item, and a dispatched item's offer, follow its main's lineage
-			const links = poolLinks(guiDir, key), it = id ? items.find((x) => x.id === id) : [...items].filter((x) => !x.source && claimable(x, items, now, as(x), links) && !mayClaim(m, x)).sort((a, b) => Number(as(b) !== me()) - Number(as(a) !== me()) || Number(b.for?.session === me()) - Number(a.for?.session === me()) || a.posted.at - b.posted.at)[0];
-			if (!it) throw new Error(id ? `No pool item ${id} in the pool of ${project}` : `Nothing in the pool of ${project} is yours to claim now`);
-			if (it.source) throw new Error(`Not claimed: ${boundRefusal({ ...it, source: it.source })}`); // a ticket record only through pi-team-work's T4, which this pool has not yet (docs/specs/2026-12-11-work-store.md §13.2)
-			const refusal = mayClaim(m, it);
-			if (refusal) throw new Error(`Not claimed: ${refusal}`);
-			const uids = new Set((ledgerList(s.branch())?.tasks ?? []).flatMap((t) => (typeof t.uid === "string" ? [t.uid] : [])));
-			const got = claimItem(guiDir, key, it.id, { by: me(), now, uids, who: as(it) });
-			if ("refusal" in got) throw new Error(`Not claimed: ${got.refusal}`);
-			// On an unattended device with a budget the claim holds its points under its task's uid, which the launch takes over; no room gives it back.
-			const room = claimReservation(deviceRoom(guiDir, me, d.attended), it.task.points ?? 1, got.item.claim!.uid!);
-			if (room) throw (returnItem(guiDir, key, it.id, { n: got.n, now, why: "no room on the device", uncounted: true, release: true }), new Error(`Not claimed: ${room}`));
-			return { text: claimedText(got.item, got.n, got.file), details: { item: it.id, claim: got.n, path: got.file } };
+			const as = (x: Item) => (x.dispatch ? (dispatchMine(x, me(), lineage, true) ?? me()) : x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item, and a dispatched item's offer, follow its main's lineage
+			return claimWork(kit, { key, project, cwd, id, responder, main: () => self(cwd), as, attended: d.attended, remote: d.remote, ask: d.ask ?? cfg.ask });
 		}
 		if (!id) throw new Error(`${String(p.action)} needs item`);
 		if (p.action === 'done') return done(kit, key, id, who() === 'main', mine);
@@ -246,8 +236,8 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				name: "pool", label: "pool", description: POOL_DESCRIPTION, parameters: poolParameters(), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
 					if (!poolEnabled(guiDir)) throw new Error("The work pool is off on this computer (config.json pool.enabled: false)");
-					const { text, details } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());
-					return { content: [{ type: "text" as const, text }], details };
+					const { text, details, isError } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());
+					return { content: [{ type: "text" as const, text }], details, ...(isError && { isError }) };
 				},
 			});
 		},

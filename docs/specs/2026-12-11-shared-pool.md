@@ -102,8 +102,8 @@ An idle main gets the offer line it gets today, now naming the one call: `sb: th
 
 1. It ranks the candidates (§6): open pool items whose waits are reached, which this main may claim (`mayClaim`), and, when pi-team-work answers, the ttt Todo issues of the main's workspace that nobody holds.
 2. It takes the first one under its lock (an item's `<id>.lock`; a ticket's device-wide claim record, §6).
-3. It writes the claim file, as today, and asks the ledger to import it through the `todo:import` reply slot (§4, L3). On a ledger without that slot it answers with the import call, as today (two calls).
-4. It answers `Claimed p_k3f9qa2bcd «Port the parser» as todo #12.`
+3. sb writes the claim file and releases the item lock. Once the capacity check passes, sb asks the ledger to import the file through `todo:import` (§4, L3) without holding any lock the ledger needs.
+4. A new import answers `Claimed p_k3f9qa2bcd «Port the parser» as todo #12.` A verified receipt adds no todo. If no ledger answers, sb gives the manual import call. If the import fails or the reply is invalid, sb reports the error and keeps the claim: the ledger may already have committed. Retry only the import on the original session branch with the same file, never the claim.
 
 `pool {action:"claim", item}` takes one named item or ticket instead.
 
@@ -247,7 +247,7 @@ For a malformed link list it refuses the call, names the first bad token and sho
 |---|---|---|
 | L1 | CONTRACT §3, Wait marks: document the link form (the grammar of §1 Links, all-of, unknown first token = free text), saying the shape stays a string and the version stays 1. | S2 (docs only) |
 | L2 | The `todo` tool's `waitsOn` parameter description: one clause, `or links: car:<sha> train:<code> ticket:<id> release:<app>/<env>@<v> todo:<s8>#<id> item:<p_id>`. | S2 |
-| L3 | A reply slot `todo:import`, like `todo:check`: `pi.events.emit("todo:import", req)` with `req = { v: 1, sessionId, path, append: true, out }`; the handler imports synchronously exactly as the tool's `import` does (validators, guards, the `sb-pool` fence, one `todo/v1` entry, `todo:changed`), only when `sessionId` is the session it runs in, and sets `out` to `{ ok: true, ids: number[] }` or `{ ok: false, refusal: string }`. | S6 |
+| L3 | sb emits `pi.events.emit("todo:import", req)` with `req = { v: 1, sessionId, path, append: true }`. Only the ledger in that exact active session sets `req.out` to a promise before `emit` returns. sb awaits it. The ledger runs the tool's import checks, including asynchronous guards and the `sb-pool` fence. A new import writes one `todo/v1` entry and emits `todo:changed` before resolving to `{ ok: true, ids: number[] }` (new local ids). A verified receipt returns `ids: []` without either side effect. Failure returns `{ ok: false, refusal: string }`. | S6 |
 | L4 | Confirm in CONTRACT §1, Move selected tasks, that the moved task in the move file keeps `metadata.waitsOn` and `metadata.until` (only the tombstone loses them). | S3 |
 | L5 (optional) | A display event `todo:wait` from sb, `{ v: 1, sessionId, id, link, state, at }`, that the ledger shows on the task's `list` and `get` line (`waits on car:817d7ebf1 — landed`) without storing anything. | S11 |
 

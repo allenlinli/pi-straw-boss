@@ -24,17 +24,39 @@ You post as yourself with `/boss pool post <subject> [--points N] [--project DIR
 
 ## Claiming
 
-Once a minute the sb server offers each eligible item to one idle main: its pane is not working, it has no ready todo and nothing running, and its topic covers the item's own targets (`metadata.cwd` and the paths its anchor names).
-Each main is offered an item once; one that is not its own declines it with `pool {"action": "return", "item": "p_k3f9qa2bcd", "why": "…"}`, and the item goes to the next.
-The main claims it and imports the file the claim names:
+To take the highest-priority work in your project, call `pool {"action":"claim"}`.
+The pool compares its own items with unstarted tickets from `ttt sync` that are unassigned or assigned to you.
+For example, a High ticket comes before a normal item even if the item waited longer.
+At the same priority, the older post or ticket wins. If the times match, work directed to this main wins.
+To take only one ticket, name its ticket id or pool id, for example `pool {"action":"claim","item":"APP-42"}`.
+
+The server never offers tickets on its own.
+It skips tickets reserved here or on a main's open todo list, and asks only devices with mutual `dispatch` trust about the selected ticket.
+A positive reply rules the ticket out. A missing reply after five seconds is reported as `unknown` and does not block the claim.
+If pi-team-work cannot answer, use `team_work start APP-42`.
+If the tracker refuses, an unnamed claim tries the next candidate. If the outcome is unclear, check the tracker instead of claiming again.
+
+Once a minute the sb server offers each eligible pool item to one idle main: its pane is not working, it has no ready todo and nothing running, and its topic covers the item's own targets (`metadata.cwd` and the paths its anchor names).
+Each main gets one offer per item and can decline with `pool {"action": "return", "item": "p_k3f9qa2bcd", "why": "…"}` so the item goes to the next main.
+To accept, the main calls:
 
 ```text
 pool {"action": "claim", "item": "p_k3f9qa2bcd"}
+```
+
+The reply names the new todo, for example `todo #12`.
+The todo keeps its subject, description, anchor, evidence, branch binding and run history.
+If the ledger is missing or too old to answer, the reply gives the manual call to run with the ledger available:
+
+```text
 todo {"action": "import", "path": "<the claim file>", "append": true}
 ```
 
-The todo arrives whole: its subject, description, anchor, evidence, branch binding and run history.
-Two mains that claim at once cannot both win.
+If the import reports an error, the ledger may already have written the todo.
+Resolve the error and retry only the import on the original session branch with the same file, not `pool claim`.
+The ledger checks the receipt so the same file adds the todo only once.
+
+Two mains on this computer cannot both claim the same item at once.
 An item with no target, or one no covering main took, is a `pool_waits` notice to the project's tower, which decides who takes it or opens a main for it.
 When no main of its workspace can take it, the tower marks it unplaceable and the head tower routes it, or, as its last resort, opens a new workspace with its own tower for it.
 

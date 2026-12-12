@@ -32,9 +32,15 @@ export function waitIndexer(prior: TodoKey[] = [], priorWaits:WaitIndex['waits']
 	return (snapshot: unknown,now=Date.now()): WaitIndex => {
 		const raw = (snapshot as { tasks?: unknown } | undefined)?.tasks;
 		const ended = new Map<string, TodoKey>(), waits: NonNullable<WaitIndex['waits']> = [];
+		const recent = new Map(prior.map(t => [ident(t), t]));
 		for (const x of Array.isArray(raw) ? raw : []) {
 			const key = keyOf(x); if (!key) continue;
-			if (x.status === 'completed' || x.status === 'deleted') ended.set(ident(key), key);
+			if (x.status === 'deleted' && x.moved) {
+				// A move closes the source number only. Keep its place in an older cap that also recorded the UID.
+				const local = { id: key.id };
+				ended.set(ident(local), local);
+				if (recent.has(ident(key))) recent.set(ident(key), local);
+			} else if (x.status === 'completed' || x.status === 'deleted') ended.set(ident(key), key);
 			else if (x.status === 'pending' || x.status === 'in_progress') {
 				const list = waitLinks(x.metadata?.waitsOn), at = untilOf(x.metadata?.until), old = times.get(ident(key));
 				const timed = at !== undefined && (timeBlocked(at, now) || old?.until === at);
@@ -42,7 +48,7 @@ export function waitIndexer(prior: TodoKey[] = [], priorWaits:WaitIndex['waits']
 			}
 		}
 		const newest = [...ended.values()].reverse(), order = new Map<string, TodoKey>();
-		for (const x of [...newest.filter(t => seen && !seen.has(ident(t))), ...prior, ...newest]) if (ended.has(ident(x))) order.set(ident(x), x);
+		for (const x of [...newest.filter(t => seen && !seen.has(ident(t))), ...recent.values(), ...newest]) if (ended.has(ident(x))) order.set(ident(x), x);
 		times = new Map(waits.map(w => [ident(w), w])); seen = new Set(ended.keys()); prior = [...order.values()].slice(0, 64);
 		return { ...(waits.length && { waits }), ...(prior.length && { closed: prior }) };
 	};

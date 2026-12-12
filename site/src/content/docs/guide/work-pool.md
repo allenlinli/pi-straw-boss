@@ -22,6 +22,16 @@ Fresh work goes in with `pool {"action": "post", "what": "…", "check": "…", 
 
 You post as yourself with `/boss pool post <subject> [--points N] [--project DIR]`, and a script with `cli.mjs pool post`.
 
+## Wrapping up before a wait ends
+
+If a todo has 45 minutes left before its `until`, look for the `todo move` call in the `todo` result.
+It appears only when more than 30 minutes remain and the work can move without dropping dependencies.
+Run the call and use its `movePath` in `pool post` as above.
+The item keeps its deadline. Leaving the todo open instead prevents `boss_wrap` from closing the session.
+
+For each unclaimed post with a future `until`, the wrap summary lists the item ID and deadline without asking for a separate decision.
+The boss still decides on unclaimed posts that are due, have no deadline or wait only on links, even in auto mode.
+
 ## Claiming
 
 Once a minute the sb server offers each eligible item to one idle main: its pane is not working, it has no ready todo and nothing running, and its topic covers the item's own targets (`metadata.cwd` and the paths its anchor names).

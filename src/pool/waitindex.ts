@@ -36,8 +36,9 @@ export function waitIndexer(prior: TodoKey[] = [], priorWaits:WaitIndex['waits']
 		const recent = new Map(prior.map(t => [ident(t), t]));
 		for (const x of Array.isArray(raw) ? raw : []) {
 			const key = keyOf(x); if (!key) continue;
-			if (x.status === 'deleted' && (x.moved || poolMark(x))) {
-				// A move or a returned copy closes only its local number. Preserve its place in an older cap.
+			// Deleting a pool copy returns it unless we already recorded completion. A move always closes only the number.
+			if (x.status === 'deleted' && (x.moved || (poolMark(x) && !recent.has(ident(key))))) {
+				// Preserve the local closure's place when repairing an old move proof.
 				const local = { id: key.id };
 				ended.set(ident(local), local);
 				if (recent.has(ident(key))) recent.set(ident(key), local);

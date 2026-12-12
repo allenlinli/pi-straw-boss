@@ -205,7 +205,7 @@ test('a truncated transfer cannot consume the receipt of a genuine long batch', 
 test('every registered phase and clock edge: exclusive location, unique claim, no blocked claims and exact arrival', async t => {
 	const { store, now, project } = await rig(t), info = store.info()!;
 	const remote = { source: 'linear' as const, target: 'APP', id: 'APP-1' };
-	const session = { kind: 'session' as const, session: 'here' }, holders: Holder[] = [session, { ...session, todo: true }, { kind: 'user', user: 'me' }, { kind: 'device', device: 'box' }];
+	const session = { kind: 'session' as const, session: 'here' }, holders: Holder[] = [session, { ...session, todo: true }, { kind: 'user', user: 'me' }, { kind: 'device', device: 'box', label: 'Box' }];
 	const offsets = [undefined, -1, 0, 1, 10 * MIN, 30 * MIN, 45 * MIN, DAY - 1, DAY, DAY + 1];
 	const states = new Set<string>(), rows = new Set<string>();
 	const walk = (r: WorkRecord, at: number) => {

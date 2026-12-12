@@ -122,6 +122,39 @@ for (const local of [true, false]) test(`Effective host policy, not the roster, 
 	readonly();
 });
 
+test("Teams identifies only an authorized local admin and puts the roster before request forms", async (t) => {
+	const view = snapshot();
+	const { root, tick } = await open(t, view);
+	assert.match(root.querySelector(".link-mode")!.textContent, /Local admin/);
+	view.teams[0]!.self.role = "member";
+	await tick();
+	assert.doesNotMatch(root.textContent, /Local admin/);
+});
+
+test("holder timeouts and typed refusals show translated categories with the host's original diagnostic folded away", async (t) => {
+	const timeout = "The link holder did not answer within 60 s";
+	const responses = new Map([["link/state", reply({ error: "link_failed", reason: timeout }, 409)]]);
+	const { root, tick } = await open(t, snapshot(), responses);
+	const line = root.querySelector(".link-read")!;
+	assert.match(line.textContent, /Waiting for update.*timed out.*60/);
+	assert.doesNotMatch(line.textContent, /did not answer/);
+	assert.match(root.querySelector("details.link-diagnostic")!.textContent, /did not answer within 60 s/);
+	responses.set("link/state", reply({ error: "no_holder", reason: "Host policy detail", linkStatus: { state: "refused" } }, 409));
+	await tick();
+	assert.equal(line.textContent, "");
+	assert.match(root.querySelector("details.link-diagnostic")!.textContent, /Host policy detail/);
+	responses.clear(); await tick();
+	assert.doesNotMatch(root.textContent, /Host policy detail/);
+});
+
+test("paired no_link keeps its existing server detail in a disclosure, not in the live warning", async (t) => {
+	const reason = "Straw Link runs in the sb server of the default Herdr only";
+	const { root } = await open(t, snapshot(), new Map([["link/state", reply({ error: "no_link", reason }, 409)]]), false);
+	assert.match(root.textContent, /Unavailable/);
+	assert.equal(root.querySelector(".link-read")!.textContent, "");
+	assert.match(root.querySelector("details.link-diagnostic")!.textContent, /default Herdr only/);
+});
+
 test("a paired no_holder policy refusal never displays a host path or diagnostic", async (t) => {
 	const rejection = { error: "no_holder", reason: "invalid policy at /Users/example/.pi/host-policy.json", linkStatus: { state: "refused" } };
 	const { root, calls } = await open(t, snapshot(), new Map([["link/state", reply(rejection, 409)]]), false);
@@ -297,7 +330,7 @@ test("paired Link keeps the same confirm across status repaints and sends the di
 test("Teams polls once per two seconds until detached; a same-minute poll keeps the invite draft and focus, a new notice redraws with the draft", async (t) => {
 	const view = snapshot(), { root, calls, tick } = await open(t, view);
 	assert.deepEqual(calls.map(([name]) => name), ["link/state", "dirs/places", "dirs", "dirs/places", "dirs"]);
-	assert.deepEqual(root.children.map((el) => el.className), ["link-head", "link-status", "link-status link-read", "link-requests", "link-teams", "link-invite", "link-invites", "link-form", "link-form"]);
+	assert.deepEqual(root.children.map((el) => el.className), ["link-head", "link-status", "link-status link-read", "link-teams", "link-requests", "link-invite", "link-invites", "link-form", "link-form"]);
 	button(root, "Invite an unattended device").click();
 	const input = root.querySelector(".link-inline input")!;
 	assert.equal(page.activeElement, input);

@@ -72,6 +72,20 @@ function page(preopen = true) {
 }
 const of = (state: Status["state"], attempt = 0): Status => ({ state, attempt });
 
+test("retry keeps focus inside the guard and restores the original control if native dialog restoration fails", () => {
+	const p = page();
+	const doc = { activeElement: p.app, body: new Part() };
+	Object.assign(p.dialog, { ownerDocument: doc });
+	for (const element of [p.app, p.text, p.retry]) Object.assign(element, { focus() { doc.activeElement = element; } });
+	p.status(of("offline", 9));
+	doc.activeElement = p.retry;
+	p.status(of("reconnecting", 0));
+	assert.ok(doc.activeElement === p.text);
+	doc.activeElement = doc.body;
+	p.status(of("live"));
+	assert.ok(doc.activeElement === p.app);
+});
+
 test("before the first state the overlay is modal over an inert page, with the connecting line", () => {
 	const p = page();
 	assert.equal(connectOf(of("connecting")), "connecting");

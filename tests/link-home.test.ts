@@ -8,17 +8,34 @@ import { createStream, type Source } from "../gui/stream.ts";
 const active = { state: "active", teams: 1, known: 3, online: 2, pending: 2, joins: 1, notices: 3, outages: [] } as const;
 const empty = { allies: [], alerts: [], confirms: [], units: [] };
 const live = { state: "live" as const, attempt: 0 };
-async function home() {
+async function home(local = false) {
 	const html = readFileSync(new URL("../gui/index.html", import.meta.url), "utf8");
 	assert.ok(html.indexOf('id="link-home"') > html.indexOf("</header>") && html.indexOf('id="link-home"') < html.indexOf('id="map"'), "Home needs a permanent Link slot before the map");
 	assert.match(html.slice(html.indexOf('<dialog class="connect"')), /id="link-wait"/, "the offline page needs the same entry inside its modal");
 	const slot = new El("div"), overlay = new El("div");
-	page.body.replaceChildren(slot, overlay);
+	const dialog = new El("dialog"), line = new El("p"), retry = new El("button");
+	line.setAttribute("id", "connect-text");
+	dialog.append(overlay, line, retry);
+	page.body.replaceChildren(slot, dialog);
 	const { mountLinkHome } = await import("../gui/linkhome.ts");
 	let visits = 0;
-	const home = mountLinkHome(slot as unknown as HTMLElement, overlay as unknown as HTMLElement, () => { visits++; });
-	return { home, slot, overlay, visits: () => visits };
+	const home = mountLinkHome(slot as unknown as HTMLElement, overlay as unknown as HTMLElement, () => { visits++; }, local);
+	return { home, slot, overlay, line, retry, visits: () => visits };
 }
+
+test("stale Home keeps the recorded map readable below the opaque guard controls; Teams has its own page above the fold", () => {
+	const css = readFileSync(new URL("../gui/style.css", import.meta.url), "utf8");
+	const html = readFileSync(new URL("../gui/index.html", import.meta.url), "utf8");
+	assert.match(html, /id="map-last"/);
+	assert.match(html, /id="map-paused"/);
+	assert.match(css, /\[data-recorded\][^{}]*\.connect\[open\] \{[^}]*background: transparent/);
+	assert.match(css, /#link-wait \.link-summary \{[^}]*background: [^;]*var\(--bg\)/);
+	assert.doesNotMatch(css, /data-stale[^{}]+\.map[^{}]+opacity: 0.4/);
+	assert.match(css, /\[data-teams\][^{]*#set-device[^{}]*\{[^}]*display: none/);
+	const zh = JSON.parse(readFileSync(new URL("../gui/messages/zh-TW.json", import.meta.url), "utf8"));
+	assert.deepEqual([zh.link_home_online, zh.link_home_empty, zh.link_unknown_reason, zh.link_home_stale], ["{online} / {known} 位隊友上線", "目前沒有隊友上線", "還沒收到 Straw Link 狀態", "資料已過期"]);
+	assert.match(zh.map_paused, /暫停操作/);
+});
 
 test("Home always links to Teams on an empty map, distinguishes every reading and never treats a legacy summary as counts", async () => {
 	const { home: h, slot } = await home();
@@ -40,9 +57,12 @@ test("Home always links to Teams on an empty map, distinguishes every reading an
 	h.net({ bases: [], linkStatus: { ...zero, teams: 0 } });
 	assert.match(slot.textContent, /Running.*No teams/);
 	h.net({ bases: [], linkStatus: zero });
-	assert.match(slot.textContent, /No listed teammates online/);
+	assert.match(slot.textContent, /No teammates online/);
+	h.net({ bases: [], linkStatus: { ...zero, known: 2 } });
+	assert.match(slot.textContent, /No teammates online/);
+	assert.doesNotMatch(slot.textContent, /0 of|No pending/);
 	h.net({ bases: [], linkStatus: { ...zero, online: 2, known: 3 } });
-	assert.match(slot.textContent, /2 of 3 listed.*No pending/);
+	assert.match(slot.textContent, /2 of 3 online.*No pending/);
 	assert.equal(page.activeElement, link);
 	assert.equal(slot.querySelector("button"), null);
 });
@@ -52,10 +72,32 @@ test("Home uses listed counts, separates host reviews and names only the team ma
 	h.status(live);
 	const link: Net["link"] = { ...empty, alerts: [{ id: "down/b", kind: "unreachable", team: "b", teamName: "<Harbor>", level: "warning", data: { minutes: 17, reason: "private" } }] };
 	h.net({ bases: [], link, linkStatus: { ...active, outages: [{ team: "a" }, { team: "b", minutes: 17 }] } });
-	assert.match(slot.textContent, /2 of 3 listed.*2 decisions.*1 join request.*host.*3 notices/);
+	assert.match(slot.textContent, /2 of 3 online.*2 decisions.*1 join request.*host.*3 notices/);
 	assert.match(slot.textContent, /<Harbor>.*17 minutes/);
 	assert.doesNotMatch(slot.textContent, /private|undefined|NaN|team a\b/);
 	assert.equal(slot.querySelector('[role="status"]')!.textContent, "Running", "no count in the live region");
+});
+
+test("Home setup points to this Teams page only on the host and never adds a setup action", async () => {
+	for (const local of [true, false]) {
+		const { home: h, slot } = await home(local);
+		h.status(live);
+		h.net({ bases: [], linkStatus: { state: "not_configured" } });
+		assert.match(slot.textContent, local ? /Open Teams to set up/ : /Open Teams on the host computer/);
+		assert.equal(slot.querySelector("button"), null);
+	}
+});
+
+test("the offline Teams route moves focus to the guard; a retry falling back to body returns to the map entry", async () => {
+	const { home: h, slot, overlay, line, retry } = await home();
+	h.status({ state: "offline", attempt: 9 });
+	const entry = overlay.querySelector("a")!;
+	entry.focus();
+	entry.bubble("click", { button: 0, preventDefault() {} });
+	assert.ok(page.activeElement === line);
+	retry.focus();
+	h.status(live, () => retry.blur());
+	assert.ok(page.activeElement === entry && slot.contains(entry));
 });
 
 test("a focused Teams entry follows both modal transitions, without stealing focus from another control", async () => {
@@ -116,7 +158,8 @@ test("the live stream moves the same Home entry into the connection guard; pings
 	assert.match(overlay.textContent, /Waiting for update.*14:32.*2 of 3/);
 	assert.doesNotMatch(overlay.textContent, /Running|decisions/);
 	h.status({ state: "offline", attempt: 9 });
-	assert.match(overlay.textContent, /offline.*14:32/i);
+	assert.match(overlay.textContent, /Out of date.*14:32/i);
+	assert.equal(h.lastReport(), "Last report 14:32", "all retained map and header counts use the snapshot timestamp, not a ping");
 	stream.resume();
 	listeners.get("ping")!("");
 	assert.doesNotMatch(slot.textContent, /Running/);

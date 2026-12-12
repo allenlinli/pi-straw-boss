@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { mountSettings, type Panel, type Part, type Tab } from "../gui/settings.ts";
+import { El } from "./fake-dom.ts";
 
 // The settings page's sections (gui/settings.ts): Phone & devices, Teams, and Server are `<details>` that fill with their panel when they open and drop it when they close or the page is left.
 // Who may have which is decided by main.ts (a paired device has neither Phone nor Server, a desk window no Phone) and told to mountSettings; the page's own markup is read from index.html here.
@@ -9,7 +10,7 @@ import { mountSettings, type Panel, type Part, type Tab } from "../gui/settings.
 class Box {
 	hidden = false;
 	open = false;
-	body = { kids: 0 as number, replaceChildren(...k: unknown[]) { this.kids = k.length; } };
+	body = new El("div");
 	listeners: (() => void)[] = [];
 	scrolled = 0;
 	focused = 0;
@@ -25,7 +26,7 @@ function page(allowed = { phone: true, server: true }) {
 	const boxes = new Map(["phone", "teams", "server"].map((n) => [n, new Box(`set-${n}`)]));
 	const root = { querySelector: (selector: string) => boxes.get(selector.replace("#set-", "")) ?? null } as unknown as HTMLElement;
 	const made: string[] = [], closed: string[] = [], selected: string[] = [], gate = new Map<string, () => void>();
-	const panel = (name: string, tab: Tab): Panel => ({ id: name, title: name, body: () => ({}) as HTMLElement, closed: () => void closed.push(name), ...(name === "phone" ? { select: (t: Tab) => void selected.push(t) } : {}), ...(made.push(`${name}:${tab}`) && {}) });
+	const panel = (name: string, tab: Tab): Panel => ({ id: name, title: name, body: () => new El("div") as unknown as HTMLElement, closed: () => void closed.push(name), ...(name === "phone" ? { select: (t: Tab) => void selected.push(t) } : {}), ...(made.push(`${name}:${tab}`) && {}) });
 	const failures = new Map<string, () => void>();
 	const make = Object.fromEntries((["phone", "teams", "server"] as Part[]).map((n) => [n, (tab: () => Tab, local: boolean) => new Promise<Panel>((done, reject) => {
 		failures.set(n, () => reject(new Error("chunk offline")));
@@ -81,16 +82,47 @@ test("reconnect refills an open Teams section after a nested chunk failure witho
 	p.settings.show("teams");
 	await p.fail("teams");
 	const box = p.boxes.get("teams")!;
-	assert.deepEqual([box.open, box.body.kids], [true, 0]);
+	assert.deepEqual([box.open, box.body.kids.length], [true, 1]);
+	assert.match(box.body.textContent, /could not load Teams/i);
 	p.settings.resume();
 	assert.deepEqual([...p.gate.keys()], ["teams"]);
 	await p.arrive("teams");
 	p.settings.resume();
-	assert.deepEqual([p.made, p.closed, p.selected, box.body.kids, box.focused], [["phone:tailscale", "teams:tailscale"], [], [], 1, 1]);
+	assert.deepEqual([p.made, p.closed, p.selected, box.body.kids.length, box.focused], [["phone:tailscale", "teams:tailscale"], [], [], 1, 1]);
 	box.press();
 	p.settings.resume();
 	assert.equal(p.gate.size, 0);
 	assert.equal(box.open, false);
+});
+
+test("either missing chunk gives a local retry on the same Teams route without repeating successful effects", async () => {
+	const { settingsRoute } = await import("../gui/settingsroute.ts");
+	const p = page(), notice = new El("div"), box = p.boxes.get("teams")!;
+	let loads = 0;
+	const route = settingsRoute(async () => {
+		if (++loads === 1) throw new Error("private asset path");
+		return p.settings;
+	}, notice as unknown as HTMLElement);
+	route.live(true);
+	route.show("teams");
+	await settle();
+	assert.match(notice.textContent, /could not load Settings.*Try again/i);
+	assert.doesNotMatch(notice.textContent, /private/);
+	const retry = notice.querySelector("button")!;
+	retry.click(); retry.click();
+	await settle();
+	assert.equal(notice.textContent, "");
+	assert.equal(loads, 2);
+	await p.fail("teams");
+	assert.match(box.body.textContent, /could not load Teams.*Try again/i);
+	const again = box.body.querySelector("button")!;
+	again.click(); again.click();
+	await p.arrive("teams");
+	assert.deepEqual([loads, p.made, p.closed], [2, ["teams:tailscale"], []]);
+	assert.equal(box.body.textContent, "");
+	route.show();
+	assert.equal(box.open, false, "returning to general settings stops the dedicated Teams panel");
+	assert.deepEqual(p.closed, ["teams"]);
 });
 
 test("a failure arriving after reconnect retries once at either lazy boundary, without replaying the visit", async () => {
@@ -138,12 +170,12 @@ test("a section builds when it opens (by a route or by hand), only once, and is 
 	p.boxes.get("teams")!.press(); // the browser's toggle for the open the route made (the box is already open: the press shuts it)
 	assert.equal(p.boxes.get("teams")!.open, false);
 	await p.arrive("teams");
-	assert.deepEqual([p.made.length, p.boxes.get("teams")!.body.kids, p.closed], [1, 0, []], "closed again while it loaded: what arrived is not drawn");
+	assert.deepEqual([p.made.length, p.boxes.get("teams")!.body.kids.length, p.closed], [1, 0, []], "closed again while it loaded: what arrived is not drawn");
 	p.boxes.get("teams")!.press(); // open by hand
 	await p.arrive("teams");
-	assert.deepEqual([p.made, p.boxes.get("teams")!.body.kids], [["teams:tailscale", "teams:tailscale"], 1]);
+	assert.deepEqual([p.made, p.boxes.get("teams")!.body.kids.length], [["teams:tailscale", "teams:tailscale"], 1]);
 	p.boxes.get("teams")!.press();
-	assert.deepEqual([p.closed, p.boxes.get("teams")!.body.kids], [["teams"], 0], "closing runs the panel's end (its poll stops) and empties the section");
+	assert.deepEqual([p.closed, p.boxes.get("teams")!.body.kids.length], [["teams"], 0], "closing runs the panel's end (its poll stops) and empties the section");
 	p.settings.show("server");
 	await p.arrive("server");
 	p.boxes.get("teams")!.press();
@@ -151,7 +183,7 @@ test("a section builds when it opens (by a route or by hand), only once, and is 
 	p.settings.hide();
 	assert.deepEqual([...p.boxes.values()].map((b) => b.open), [false, false, false]);
 	assert.deepEqual(p.closed.sort(), ["server", "teams", "teams"], "leaving the page ends every open panel");
-	assert.deepEqual([...p.boxes.values()].map((b) => b.body.kids), [0, 0, 0]);
+	assert.deepEqual([...p.boxes.values()].map((b) => b.body.kids.length), [0, 0, 0]);
 });
 
 test("Wi-Fi is Phone on its Same Wi-Fi tab: it opens Phone there, and moves a Phone that is already built", async () => {
@@ -179,6 +211,10 @@ test("the page's markup: This device is always there with its words, the three d
 	const html = readFileSync(new URL("../gui/index.html", import.meta.url), "utf8");
 	for (const id of ["set-device", "set-phone", "set-teams", "set-server", "settings-view", "view-pick", "remind", "effects", "effects-vol", "effects-try", "background", "background-vol", "lang"]) assert.ok(html.includes(`id="${id}"`), id);
 	for (const name of ["phone", "teams", "server"]) assert.match(html, new RegExp(`<details class="set-group" id="set-${name}"(?: hidden)?><summary><h3 data-m="set_${name}">`), name);
+	assert.match(html, /<a[^>]+id="teams-route"[^>]+data-route="settings\/teams"/);
+	assert.match(html, /id="settings-title"[^>]+tabindex="-1"/);
+	assert.match(html, /id="settings-load"/);
+	assert.match(html, /class="head-back"[^>]+data-back/);
 	assert.match(html, /<a class="pair-btn prefs-btn" id="prefs" href="settings" data-route="settings"/);
 	assert.doesNotMatch(html, /prefs-pop|sound-pop|id="sound"|id="sound-vol"|id="pair"|id="server"|id="teams"|popovertarget="prefs-pop"/);
 	for (const id of ["remind", "effects", "background"]) assert.match(html, new RegExp(`<button class="pair-btn tog" id="${id}" type="button" aria-pressed="\\w+" aria-labelledby="${id}-label"`), `${id} is a labelled switch`);

@@ -33,9 +33,9 @@ async function session(t: TestContext, child = false) {
 for (const child of [false, true]) test(`${child ? 'child' : 'main'} post and wait use typed all-of links, not after; malformed input and item cycles write nothing`, async t => {
 	const { a, dir, key } = await session(t, child);
 	const post = await a.call('pool', { action: 'post', what: 'check', waitsOn: [...links, CAR.toUpperCase().replace('CAR', 'car')] });
-	assert.equal(post.isError, false, post.result.content[0]!.text);
+	assert.equal(post.isError, false, post.result.content[0]!.text ?? 'post failed');
 	assert.doesNotMatch(JSON.stringify(a.tools.get('pool')!.parameters), /"after"/);
-	const item = readItems(dir, key)[0]!.id, store = openStore(storeDirFor(a.cwd).dir);
+	const item = readItems(dir, key)[0]!.id, store = openStore(storeDirFor(dir).dir);
 	assert.deepEqual(store.get(item)!.local.waits, links);
 	const second = await a.call('pool', { action: 'post', what: 'next', waitsOn: [`item:${item}`] });
 	const next = (second.result.details as {items:string[]}).items[0]!;
@@ -104,7 +104,7 @@ test('the minute look gates offers, pushes and claims by all links plus time; ea
 	w.cars.length = 0; // lose the car book and the recent-closure index; _sent is not the work store
 	updateItem(w.dir, w.key, it.id, undefined, i => ({ ...i, runs: 3 }));
 	assert.deepEqual(w.store.get(it.id)!.local.waits, all); assert.deepEqual(w.store.get(it.id)!.local.reached, before.reached);
-	w.store.transact(dep.id, 'sync', r => releaseOp(r, { now: start + 1000, outcome: 'done' }) as WorkRecord);
+	w.store.transact(dep.id, 'sync', r => releaseOp(r, { now: start + 1000, why: 'closed at source', outcome: 'done' }) as WorkRecord);
 	w.advance(1000); await w.tick([{ ...w.cap, waits: caps[0]!.waits }]);
 	assert.equal(w.offers.length, 0); assert.ok('refusal' in w.claim(it.id));
 	await assert.rejects(pushItem({ stateDir: w.dir, key: w.key, id: it.id, target: { team: 't', device: 'd', label: 'box' }, now: start + 1000, send: async () => assert.fail('early push') }));

@@ -74,7 +74,7 @@ function changeIf(dir: string, ticket: string, matches: (claim: TicketClaim) => 
 		return true;
 	});
 }
-interface Reservation { key: string; release(): boolean }
+interface Reservation { key: string; pending(): boolean; release(beforeStart?: boolean): boolean }
 /** A pool claim must win a new file. Only the synchronous pre-claim event may reenter via the current lineage head. */
 export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string; session: string; now: number }, head?: (session: string) => string): Reservation | { refusal: string } {
 	try {
@@ -93,11 +93,14 @@ export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string
 					const poolStart = held.poolStart && !held.poolStart.entered ? { ...held.poolStart, entered: true as const } : undefined;
 					put(dir, { ...held, at, poolStart }, false);
 				}
-				return { key, release: () => false };
+				return { key, pending: () => false, release: () => false };
 			}
 			const poolStart = head ? undefined : { token: randomUUID() };
 			put(dir, { v: 1, ticket, session, at, poolStart }, true);
-			return { key, release: () => !!poolStart && changeIf(dir, ticket, c => !c.uid && c.session === session && c.poolStart?.token === poolStart.token) };
+			const mine = (c: TicketClaim) => !!poolStart && !c.uid && c.session === session && c.poolStart?.token === poolStart.token;
+			// A direct start by this same session during the point query owns the file now, not the pool.
+			const pending = (c: TicketClaim) => mine(c) && !c.poolStart?.entered;
+			return { key, pending: () => existsSync(file) && pending(current(dir, file)), release: beforeStart => !!poolStart && changeIf(dir, ticket, beforeStart ? pending : mine) };
 		}, 2000);
 	} catch { return { refusal: "Could not reserve this ticket on this computer. Check the local pool and retry." }; }
 }

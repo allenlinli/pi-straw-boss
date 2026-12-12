@@ -6,6 +6,8 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { forksDir, readForks } from "../src/fork.ts";
 import { opener } from "../src/opener.ts";
+import { type Dispatched, newDispatch, returnedNotice, withGiveBack } from "../src/pool/dispatch.ts";
+import { findItem, newUid, poolKey, postItemOnce } from "../src/pool/store.ts";
 import { runTool, type ToolHost } from "../src/server/runtools.ts";
 import { bare, World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
@@ -88,6 +90,25 @@ test("no model leaves the fork and pi's default launch unchanged", async () => {
 	assert.ok(!("model" in request()));
 	await tower.tool("boss_open_main", request());
 	assert.ok(!starts().at(-1)!.includes("--model"));
+});
+
+test("RV-F001: a failed dispatch without handover pins every retry in the same round", async () => {
+	const { m, tower } = await setup(), { project } = poolKey(world.stateDir);
+	const { id } = postItemOnce(world.stateDir, newDispatch({ event: "review", requester: { id: m.id }, tower: tower.id, body: "review", cwd: project, project, now: Date.now(), uid: newUid() })).item;
+	const input = { pool: id, sender: m.id, request: "review" }, start = world.herdr.onAgentStart;
+	world.herdr.onAgentStart = () => { throw new Error("forced launch failure"); };
+	await assert.rejects(tower.tool("boss_open_main", { ...input, model: astra }), /forced launch failure/);
+	world.herdr.onAgentStart = start;
+	const returned = findItem(world.stateDir, id)!.item as Dispatched;
+	assert.equal(returned.dispatch.handed, undefined);
+	assert.equal(returned.dispatch.returned?.why, "the open failed");
+	for (const pi of [false, true]) assert.ok(returnedNotice(returned, pi).includes(`"model":"${astra}"`), returnedNotice(returned, pi));
+	assert.ok(!returnedNotice(withGiveBack(returned, Date.now(), "new round")).includes(astra));
+	await assert.rejects(tower.tool("boss_open_main", input), /openai-codex\/gpt-6.3-astra/);
+	await assert.rejects(tower.tool("boss_open_main", { ...input, model: "faux/faux-1" }), /openai-codex\/gpt-6.3-astra/);
+	assert.equal(starts().length, 1, "neither mismatch reached Herdr");
+	const opened = await tower.tool("boss_open_main", { ...input, model: astra });
+	assert.deepEqual(starts().at(-1)!.slice(-4), ["--model", astra, "--session-id", (opened.details as { main: string }).main]);
 });
 
 test("a real pi tower run refuses an unknown model before dispatch and carries a fork's pin through run-tool to Herdr", async () => {

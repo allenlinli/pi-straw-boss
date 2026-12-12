@@ -31,7 +31,7 @@ export interface Dispatch {
 	round: number;
 	held?: { at: number };
 	offers: Offer[];
-	opened?: { main: string; at: number; round: number; failed?: number };
+	opened?: { main: string; at: number; round: number; model?: string; failed?: number };
 	/** `giveBack`: a holder gave it back and this round starts fresh (TD-F002); a decline, timeout or failed open leaves it out. */ returned?: { at: number; round: number; why: string; told?: number; giveBack?: true };
 	handed?: { to: string; from: string; at: number; round: number; told?: number; model?: string };
 	/** `told`: when the pending offer's main heard the void line and the logbook got it (D7). */ withdrawn?: { by: string; at: number; told?: number };
@@ -154,7 +154,7 @@ export function withOutcome(it: Dispatched, outcome: Exclude<OfferOutcome, "fail
 	return { ...rest, dispatch: { ...d, offers, ...(outcome === "accepted" ? {} : { returned: { at: now, round: d.round, why: why ?? outcome } }) } };
 }
 /** An opener's claim for its reserved id (§4): opened in this round. */
-export const withOpened = (it: Dispatched, main: string, now: number): Dispatched => ({ ...it, dispatch: { ...it.dispatch, opened: { main, at: now, round: it.dispatch.round } } });
+export const withOpened = (it: Dispatched, main: string, now: number, model?: string): Dispatched => ({ ...it, dispatch: { ...it.dispatch, opened: { main, at: now, round: it.dispatch.round, ...(model ? { model } : {}) } } });
 /** The open failed (`poolOpenFailed`): returned, not a new round; the run may open again. */
 export const withOpenFailed = (it: Dispatched, now: number): Dispatched => ((d) => ({ ...it, dispatch: { ...d, ...(d.opened ? { opened: { ...d.opened, failed: now } } : {}), returned: { at: now, round: d.round, why: "the open failed" } } }))(it.dispatch);
 /** Handed to another workspace's tower (M11): that tower places it from here on, with one offer of its own this round. */
@@ -263,8 +263,8 @@ export function takenLine(it: Dispatched, taker: { id: string; name: string }): 
 	const before = last.outcome === "timeout" ? `${id8(last.to)} did not answer in 15 min` : `${id8(last.to)} declined pool item ${it.id} «${it.task.subject}»${last.why ? ` (${last.why})` : ""}`;
 	return `sb: ${before}; ${opened}, which took it as a todo and sends you the result.`;
 }
-export const handedModel = (d: Dispatch) => d.handed?.round === d.round ? d.handed.model : undefined;
-const openCall = (it: Dispatched, pi = false) => `boss_open_main ${JSON.stringify({ ...(pi ? { request: `Take pool item ${it.id}` } : {}), pool: it.id, sender: it.dispatch.requester.id, model: handedModel(it.dispatch), topic: { name: "…", scope: "…", repos: [cwdOf(it)] } })}`;
+export const dispatchModel = (d: Dispatch) => (d.opened?.round === d.round ? d.opened.model : undefined) ?? (d.handed?.round === d.round ? d.handed.model : undefined);
+const openCall = (it: Dispatched, pi = false) => `boss_open_main ${JSON.stringify({ ...(pi ? { request: `Take pool item ${it.id}` } : {}), pool: it.id, sender: it.dispatch.requester.id, model: dispatchModel(it.dispatch), topic: { name: "…", scope: "…", repos: [cwdOf(it)] } })}`;
 /** `dispatch_returned` to the placing tower (§7): why it came back, and the ready calls. */
 export function returnedNotice(it: Dispatched, pi = false): string {
 	const d = it.dispatch, last = [...d.offers].reverse().find((o) => o.round === (d.returned?.round ?? d.round) && o.outcome !== undefined && o.outcome !== "failed" && o.outcome !== "accepted");
@@ -280,7 +280,7 @@ export function returnedNotice(it: Dispatched, pi = false): string {
 }
 /** `dispatch_handed` to the tower that holds the item's repository (M11): one offer of its own this round, or an open. */
 export const handedNotice = (it: Dispatched, fromLabel: string, pi = false) =>
-	`dispatch_handed: ${it.id} «${it.task.subject}» for ${who(it.dispatch.requester)} came from the tower of ${fromLabel}: its work is in ${cwdOf(it)}, which your workspace holds. ${pi || handedModel(it.dispatch) ? `Open a main for it: ${openCall(it, pi)}.` : `Offer it once to a main of yours whose scope fits: tower_reply {to: <session id>, forward: "<this notice's event id>"}; none fits: ${openCall(it)}.`}`;
+	`dispatch_handed: ${it.id} «${it.task.subject}» for ${who(it.dispatch.requester)} came from the tower of ${fromLabel}: its work is in ${cwdOf(it)}, which your workspace holds. ${pi || dispatchModel(it.dispatch) ? `Open a main for it: ${openCall(it, pi)}.` : `Offer it once to a main of yours whose scope fits: tower_reply {to: <session id>, forward: "<this notice's event id>"}; none fits: ${openCall(it)}.`}`;
 /** The answer to a main's decline of a dispatched item (RV-F015). */
 export const declinedAnswer = (id: string) => `Declined ${id}; it goes back to the tower, which opens a main for it.`;
 /** The intake's line to a main that answers an offer in text (RV-F009). */

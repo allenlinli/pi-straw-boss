@@ -113,9 +113,10 @@ interface Caller {
 
 /** A post or wait serves the poster its long-park notice in the same call. Persist the whole batch first:
  * a refused or uncertain write for one item must not lose its siblings, or send any of them through post again. */
-export async function promoteParks(kit: Kit, caller: Omit<Caller, 'id'>, items: readonly Item[], reply: { text: string; details: object }) {
+export async function promoteParks(kit: Kit, caller: Omit<Caller, 'id'>, items: readonly Item[], reply: { text: string; details: object }, hint?: (local: Item[]) => string) {
 	const parked = items.filter(it => longPark(it, kit.cfg.now()) && !excluded(it));
-	if (!parked.length || !storeOf(caller.project).info()?.binding) return reply;
+	const text = (bound: Set<string>) => reply.text + (hint?.(items.filter(it => !it.source && !bound.has(it.id))) ?? '');
+	if (!parked.length || !storeOf(caller.project).info()?.binding) return { ...reply, text: text(new Set()) };
 	const tickets: { item: string; ticket: string }[] = [], messages: string[] = [];
 	for (const it of parked) {
 		try {
@@ -126,7 +127,8 @@ export async function promoteParks(kit: Kit, caller: Omit<Caller, 'id'>, items: 
 			messages.push(`${it.id} was parked until ${new Date(it.until!).toISOString()}. ${(error as Error).message}`);
 		}
 	}
-	return { text: [reply.text, ...messages].join('\n'), details: { ...reply.details, tickets }, isError: tickets.length !== parked.length };
+	const posted = text(new Set(tickets.map(t => t.item)));
+	return { text: [posted, ...messages].join('\n'), details: { ...reply.details, tickets }, isError: tickets.length !== parked.length };
 }
 
 /** D8. Save one attempt on the shared record, not a session or process lock. A crash after this point cannot license another issue. */

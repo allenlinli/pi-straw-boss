@@ -19,7 +19,7 @@ import { claimWork } from "./claim.ts";
 import { promote, promoteParks, recordPoolSlips } from "./promote.ts";
 import { claimable, HISTORY, type Item, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
 import { findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
-import { longPark, timeBlocked } from './timeblock.ts';
+import { timeBlocked } from './timeblock.ts';
 import { branchProblem } from "../workerslip.ts";
 
 // The pool tool (docs/specs/2026-12-11-shared-pool.md §1): only a local claim imports the move into the caller's ledger.
@@ -149,11 +149,11 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				away.push(await d.push!(i.id).catch((error: Error) => { if (p.task !== undefined) throw (removeItem(guiDir, at, i.id), new Error(`Nothing was posted: ${error.message}`)); return `${i.id} stays in this pool: ${error.message}`; }));
 			}
 			const auto = device?.to === "auto" ? " Only unticketed items can be pushed automatically, once ready and unclaimed for 5 minutes." : "";
-			// An item with no target of its own is offered to no main: the project's tower decides who takes it (§4).
-			const loose = o.for || (device && device.to !== "auto") ? [] : items.filter(i => !longPark(i, now) && !taskTargets(i.task as Json, i.project).length).map(i => i.id);
-			const hint = loose.length ? ` ${loose.join(", ")}: no target: the tower decides who takes it; add metadata.cwd or an anchor path to have it offered to the main whose topic covers it.` : "";
-			const text = items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.${auto}${hint}${away.length ? ` ${away.join(" ")}` : ""}` : "That move was posted already.";
-			return promoteParks(kit, caller(at, project), items, { text, details: { items: items.map(i => i.id) } });
+			const text = items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.${auto}${away.length ? ` ${away.join(" ")}` : ""}` : "That move was posted already.";
+			return promoteParks(kit, caller(at, project), items, { text, details: { items: items.map(i => i.id) } }, local => {
+				const loose = o.for || named ? [] : local.filter(i => !taskTargets(i.task as Json, i.project).length).map(i => i.id);
+				return loose.length ? ` ${loose.join(", ")}: no target: the tower decides who takes it; add metadata.cwd or an anchor path to have it offered to the main whose topic covers it.` : "";
+			});
 		}
 		if (d.remote()) throw new Error("a teammate's turn takes no pool action here: this computer's pool is its own"); // review F017
 		if (!who() && p.action !== 'wait') throw new Error('this agent may only post or wait; only a tab main claims');

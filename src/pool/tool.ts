@@ -16,10 +16,10 @@ import { holdsFor, lineageHead, lineageOf } from "./lineage.ts";
 import { PendingMoves, postMove, postTask } from "./post.ts";
 import { declinedAnswer, isDispatched, mayWithdraw, newDispatch, pendingOffer, withOffer, withWithdrawn } from "./dispatch.ts";
 import { claimWork } from "./claim.ts";
-import { promote, recordPoolSlips } from "./promote.ts";
+import { promote, promoteParks, recordPoolSlips } from "./promote.ts";
 import { claimable, HISTORY, type Item, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
 import { findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
-import { timeBlocked } from './timeblock.ts';
+import { longPark, timeBlocked } from './timeblock.ts';
 import { branchProblem } from "../workerslip.ts";
 
 // The pool tool (docs/specs/2026-12-11-shared-pool.md §1): only a local claim imports the move into the caller's ledger.
@@ -111,6 +111,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	};
 	async function body(p: Json, cwd: string): Promise<{ text: string; details?: unknown; isError?: boolean }> {
 		const now = cfg.now();
+		const caller = (key: string, project: string) => ({ key, project, cwd: who() === 'tower' ? project : cwd, role: who, remote: d.remote, towerMay, bossTurn: () => d.priorityProof?.(undefined) === 'boss-turn' });
 		if ((p.action==='claim' && p.device!==undefined) || (p.action==='post' && p.item!==undefined)) {
 			if(d.remote()||!(who()==='main' || p.action==='post' && who()==='tower')||!d.pull||typeof p.item!=='string'||typeof p.device!=='string'||Object.keys(p).some(k=>!['action','device','item'].includes(k)))throw new Error('use only item and device: a local main requests a pull; the posting main or tower approves');
 			return {text:await d.pull(p.item,p.device,p.action==='post'),details:{item:p.item,requested:p.action==='claim'}};
@@ -147,11 +148,12 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				if(!claimable(i,readItems(guiDir,at),now,i.for?.session,poolLinks(guiDir,at))){updateItem(guiDir,at,i.id,undefined,x=>({...x,device:undefined}));away.push(`${i.id} stays here: blocked until ${timeBlocked(i.until,now)?new Date(i.until!).toISOString():'its dependencies finish'}.`);continue;}
 				away.push(await d.push!(i.id).catch((error: Error) => { if (p.task !== undefined) throw (removeItem(guiDir, at, i.id), new Error(`Nothing was posted: ${error.message}`)); return `${i.id} stays in this pool: ${error.message}`; }));
 			}
-			const auto = device?.to === "auto" ? " If no main here claims it in 5 minutes, the sb server pushes it to a teammate box with room." : "";
+			const auto = device?.to === "auto" ? " Only unticketed items can be pushed automatically, once ready and unclaimed for 5 minutes." : "";
 			// An item with no target of its own is offered to no main: the project's tower decides who takes it (§4).
-			const loose = o.for || (device && device.to !== "auto") ? [] : items.filter((i) => !taskTargets(i.task as Json, i.project).length).map((i) => i.id);
+			const loose = o.for || (device && device.to !== "auto") ? [] : items.filter(i => !longPark(i, now) && !taskTargets(i.task as Json, i.project).length).map(i => i.id);
 			const hint = loose.length ? ` ${loose.join(", ")}: no target: the tower decides who takes it; add metadata.cwd or an anchor path to have it offered to the main whose topic covers it.` : "";
-			return { text: items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.${auto}${hint}${away.length ? ` ${away.join(" ")}` : ""}` : "That move was posted already.", details: { items: items.map((i) => i.id) } };
+			const text = items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.${auto}${hint}${away.length ? ` ${away.join(" ")}` : ""}` : "That move was posted already.";
+			return promoteParks(kit, caller(at, project), items, { text, details: { items: items.map(i => i.id) } });
 		}
 		if (d.remote()) throw new Error("a teammate's turn takes no pool action here: this computer's pool is its own"); // review F017
 		if (!who() && p.action !== 'wait') throw new Error('this agent may only post or wait; only a tab main claims');
@@ -159,7 +161,11 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		const named = typeof p.item === "string" && ["claim", "return", "drop"].includes(String(p.action)) ? findItem(guiDir, p.item) : undefined;
 		const across = named && named.item.dispatch && (dispatchMine(named.item, me(), lineage) || (p.action === "drop" && (named.item.dispatch.requester.id === me() || lineage(named.item.dispatch.requester.id).includes(me())))) ? named : undefined;
 		const { key, project } = across ? { key: across.key, project: across.item.project } : projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined);
-		if (p.action === 'wait') return poolWait(guiDir,key,me(),ledger(),p,now);
+		if (p.action === 'wait') {
+			const reply = poolWait(guiDir, key, me(), ledger(), p, now);
+			const it = p.until !== undefined && 'links' in reply.details && !reply.details.item.startsWith('#') && readItem(guiDir, key, reply.details.item);
+			return it ? promoteParks(kit, caller(key, project), [it], reply) : reply;
+		}
 		if (p.action === 'list') { const {items:rows} = poolList(guiDir,now,p.all===true,Infinity,{ id: me(), tower: who() === 'tower' }); return {text:rows.map(r=>JSON.stringify(r)).join('\n') || 'No open pool items.',details:{items:rows}}; }
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {
@@ -171,7 +177,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (p.action === "promote") {
 			if (Object.keys(p).some(k => !["action", "item", "project"].includes(k))) throw new Error("promote takes only an item id and project");
 			const target = projectOf(cwd, p.project as string | undefined);
-			return promote(kit, { ...target, cwd: who() === "tower" ? target.project : cwd, id, role: who, remote: d.remote, towerMay, bossTurn: () => d.priorityProof?.(undefined) === "boss-turn" });
+			return promote(kit, { ...caller(target.key, target.project), id });
 		}
 		const it = readItem(guiDir, key, id);
 		if (!it) throw new Error(`No pool item ${id} in the pool of ${project}`);

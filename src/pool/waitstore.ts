@@ -4,6 +4,7 @@ import type { Item, Links, PoolTask } from './rule.ts';
 import { readSide, writeSide } from './side.ts';
 import { homeOf, poolDir, storeOf, updateItem } from './store.ts';
 import { copyWaits, itemWaits, waitStarts } from './waits.ts';
+import { queueStamp } from './timeblock.ts';
 
 /** One store snapshot per project per look. A ticket id may name different work in another checkout. */
 export function projectLinks() {
@@ -62,11 +63,13 @@ export function mirrorCopy(stateDir: string, key: string, it: Item, task: PoolTa
 		const since = waitStarts(copy.waitsOn, r.ext.sb.waitSince, { before: r.local.waits ?? [], now });
 		if (since) r.ext.sb.waitSince = since; else delete r.ext.sb.waitSince;
 		if (copy.waitsOn.length) r.local.waits = copy.waitsOn; else delete r.local.waits;
-		if (copy.until !== undefined) r.local.until = new Date(copy.until).toISOString();
-		else if (r.local.until !== undefined) {
-			r.ext.sb.available = Math.min(Date.parse(r.local.until), now);
-			delete r.local.until;
+		if (r.local.until !== undefined) {
+			const until = Date.parse(r.local.until);
+			// A new park on the copy has its own clock. The claim already stamped any inherited deadline.
+			if (until > claim.at && until !== copy.until) Object.assign(r.ext.sb, queueStamp({ ...it, until }, now));
 		}
+		if (copy.until !== undefined) r.local.until = new Date(copy.until).toISOString();
+		else delete r.local.until;
 		return r;
 	});
 }

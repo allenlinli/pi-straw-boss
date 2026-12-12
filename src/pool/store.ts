@@ -9,7 +9,6 @@ import { type Dispatched, dispatchModel, isDispatched, withGiveBack, withOpened,
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
 import { queueStamp, timeBlocked } from "./timeblock.ts";
 import { boundRefusal } from "./bound.ts";
-import { unpark } from "./promotion-facts.ts";
 import { backTask, claimMetadata, itemWaits, returnedCopy, taskWaits, waitFields } from './waits.ts';
 export { backTask } from './waits.ts';
 
@@ -227,8 +226,7 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 	});
 	return next?.state === "claimed" && file ? { item: next, file, n } : { refusal };
 }
-
-/** Changes the item under its lock when its claim is still `n` (or `n` is left out); the change returns the item to write, or none. */
+/** Under the item lock, only for the given claim number if supplied. */
 export function updateItem(stateDir: string, key: string, id: string, n: number | undefined, change: (it: Item) => Item | undefined, patch?: Partial<Side>): Item | undefined {
 	return mutate(stateDir, key, id, (it) => (!it || (n !== undefined && (it.state !== "claimed" || it.claim?.n !== n)) ? undefined : change(it)), patch);
 }
@@ -252,7 +250,8 @@ export function returnItem(stateDir: string, key: string, id: string, o: { n: nu
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
 		const ticket = it.task.metadata?.ticket;
-		if (o.copy && !o.drop) it = returnedCopy({ ...it, ...unpark(it, o.now) }, o.copy);
+		if (!o.drop) it = { ...it, ...queueStamp(it, o.now) };
+		if (o.copy && !o.drop) it = returnedCopy(it, o.copy);
 		if (!o.drop && it.kind === "once" && (o.closeout || it.claim?.imported !== undefined)) it = { ...it, promotion: { ...it.promotion, returned: true } };
 		if (it.dispatch && !o.drop) { // a give-back of a dispatched item (M8): round + 1, or held for the boss after round 3; the holder's copy kept apart (RV-F004)
 			const { claim: _c, priorityProof: _p, ...r } = o.release ? withRelease(it as Dispatched, o.now, o.why.slice(0, 200)) : withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined);

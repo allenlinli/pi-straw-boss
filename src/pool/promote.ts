@@ -13,6 +13,7 @@ import type { Item } from "./rule.ts";
 import { itemOf, readSide } from "./side.ts";
 import { findItem, homeOf, isItemId, poolDir, poolEnabled, poolKey, poolsDir, readItem, storeOf } from "./store.ts";
 import { poolMark } from "./waits.ts";
+import { longPark } from './timeblock.ts';
 
 const localFacts = (r: WorkRecord) => ((r.ext ??= {}).sb ??= {});
 const view = (dir: string, key: string, project: string, r: WorkRecord) => itemOf(r, readSide(poolDir(dir, key), r.uid), project, homeOf(dir));
@@ -110,8 +111,26 @@ interface Caller {
 	bossTurn(): boolean;
 }
 
+/** A post or wait serves the poster its long-park notice in the same call. Persist the whole batch first:
+ * a refused or uncertain write for one item must not lose its siblings, or send any of them through post again. */
+export async function promoteParks(kit: Kit, caller: Omit<Caller, 'id'>, items: readonly Item[], reply: { text: string; details: object }) {
+	const parked = items.filter(it => longPark(it, kit.cfg.now()) && !excluded(it));
+	if (!parked.length || !storeOf(caller.project).info()?.binding) return reply;
+	const tickets: { item: string; ticket: string }[] = [], messages: string[] = [];
+	for (const it of parked) {
+		try {
+			const result = await promote(kit, { ...caller, id: it.id }, it);
+			tickets.push(result.details);
+			messages.push(result.text);
+		} catch (error) {
+			messages.push(`${it.id} was parked until ${new Date(it.until!).toISOString()}. ${(error as Error).message}`);
+		}
+	}
+	return { text: [reply.text, ...messages].join('\n'), details: { ...reply.details, tickets }, isError: tickets.length !== parked.length };
+}
+
 /** D8. Save one attempt on the shared record, not a session or process lock. A crash after this point cannot license another issue. */
-export async function promote(kit: Kit, caller: Caller) {
+export async function promote(kit: Kit, caller: Caller, parked?: Item) {
 	const { guiDir: dir, cfg, pi, s, me } = kit, { key, project, cwd, id } = caller, session = me(), role = caller.role();
 	const invalid = () => new Error(`No promotable pool item ${id} in ${project}`);
 	if (!isItemId(id) || !session || !role || !readItem(dir, key, id)) throw invalid();
@@ -131,7 +150,9 @@ export async function promote(kit: Kit, caller: Caller) {
 		const refusal = object(metadata) && metadata.ticket !== undefined ? "the item already has a ticket" : excluded(it);
 		if (refusal) throw new Error(`Not promoted: ${refusal}.${it.source ? todoHint(kit, key, it, it.source.id) : ""}`);
 		if (!store.info()?.binding) throw new Error(`No tracker binding for ${project}. ${id} stays in the pool.`);
-		if (!boss && (!noticed || !promotionDue(it, cfg.now(), true))) throw new Error("Promote only on the pool's notice or the boss's request.");
+		if (parked) {
+			if (it.posted.by !== `session:${session}` || it.until !== parked.until || !longPark(it, cfg.now())) throw invalid();
+		} else if (!boss && (!noticed || !promotionDue(it, cfg.now(), true))) throw new Error("Promote only on the pool's notice or the boss's request.");
 		priority = claimPriority(it);
 		localFacts(r).promoting = attempt;
 		return r;
@@ -139,8 +160,8 @@ export async function promote(kit: Kit, caller: Caller) {
 	if (!reserved || !priority) throw invalid();
 	// ttt needs this very record's lock to bind it as sync. No pool lock spans emit or the response.
 	const result = await create(pi.events, { v: 1, cwd, item: id, priority });
-	const remote = store.get(id)?.remote, binding = store.info()?.binding;
-	const verified = result && "ticket" in result && remote?.id === result.ticket && binding?.source === remote.source && binding.targets.includes(remote.target);
+	const record = store.get(id), remote = record?.remote, binding = store.info()?.binding;
+	const verified = result && "ticket" in result && record?.uid === id && remote?.id === result.ticket && binding?.source === remote.source && binding.targets.includes(remote.target);
 	if (verified || (result && "refusal" in result && result.noWrite && !remote)) {
 		store.transact(id, "pool", r => {
 			if (r.ext?.sb?.promoting !== attempt) return;

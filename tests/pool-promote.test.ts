@@ -61,7 +61,7 @@ async function rig(t: TestContext, bound = true) {
 
 test("D7/D8: age starts at availability, holder and poster follow lineage, tower is last; one ready call even after restart", async t => {
 	const a = await rig(t), held = a.post({ by: "session:poster" }), open = a.post({ by: "session:old" }), loose = a.post({ by: "boss" });
-	const timed = a.post({ until: a.now + 2 * DAY });
+	const timed = a.post({ until: a.now + DAY - 1 }), long = a.post({ until: a.now + 2 * DAY });
 	a.take(held, "former");
 	writeHeir(a.dir, "former", a.m.id, a.now); writeHeir(a.dir, "old", "poster", a.now);
 	a.clock.advance(DAY - 1); await a.tick();
@@ -71,8 +71,10 @@ test("D7/D8: age starts at availability, holder and poster follow lineage, tower
 	assert.ok(a.notices(held)[0]!.text.includes(`pool {"action":"promote","item":"${held}"}`));
 	assert.deepEqual(a.notices(open).map(x => x.to), ["poster"]);
 	assert.deepEqual(a.notices(loose).map(x => x.to), ["tower:wA"]);
-	a.clock.advance(2 * DAY - 1); await a.tick(); assert.deepEqual(a.notices(timed), []);
+	assert.equal(a.notices(long).length, 1, 'a long park itself qualifies');
+	a.clock.advance(DAY - 2); await a.tick(); assert.deepEqual(a.notices(timed), []);
 	a.clock.advance(1); await a.tick(); await a.tick(); assert.equal(a.notices(timed).length, 1);
+	a.clock.advance(DAY + 1); await a.tick(); assert.equal(a.notices(long).length, 1);
 });
 
 test("D10: no binding means only the poster, only at 24 h, no automatic drop or T5; a failed delivery is not a receipt", async t => {

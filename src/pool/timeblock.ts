@@ -1,4 +1,18 @@
+import { step } from '@weihung1017/work-store/rules';
 import type { Item } from './rule.ts';
+
+/** The ledger guard, move journal and pool's long-park notice use the same threshold (rows 2, 2b, 3). */
+export function movePhase(until: number | undefined, now: number, binding: boolean) {
+	return step(timeBlocked(until, now) ? 'todo-blocked' : 'todo-ready', 'move', { now, until, binding, byHand: true });
+}
+
+/** Measure the park at entry, not when the server happens to look. A later short park on an old item is still short. */
+export function longPark(it: Item, now: number) {
+	if (it.state !== 'open' || !timeBlocked(it.until, now) || it.promotion?.unverifiedUntil === it.until) return false;
+	const change = it.history.findLast(h => h.what.startsWith('until ') || h.what === 'returned' || h.what === 'reopened' || h.what === 'unshelved');
+	const start = change?.at ?? Math.max(it.promotion?.parkedAt ?? it.posted.at, it.last?.at ?? -Infinity);
+	return movePhase(it.until, start, true) === 'ttt-blocked';
+}
 
 /** A deadline must have blocked this open round. A return can carry an expired todo wait;
  * the store's untilOp also records a past edit (an unpark) without clearing the field. */

@@ -4,7 +4,8 @@ import { everyOf, FOR_MS, type Item, type PoolTask } from "./rule.ts";
 import { checkTask, withoutProof } from "./task.ts";
 import { ingestMove } from './movejournal.ts';
 export { dueMoves, PendingMoves } from './movejournal.ts';
-import { isItemId, postItem, preparePost } from "./store.ts";
+import { isItemId, postItem, preparePost, storeBound } from "./store.ts";
+import { movePhase, untilOf } from './timeblock.ts';
 import { taskTargets } from "../topic.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
@@ -62,6 +63,12 @@ export function postMove(stateDir: string, file: string, o: PostOpts & { from?: 
 	}
 	const verified = o.from === m.from && m.tasks.length === tombs.size && m.tasks.every(movedUid)
 		&& new Set(m.tasks.map(t => t.uid)).size === tombs.size;
+	// Rebuild the transferable batch as the ledger does. A file cannot change the title, waits or ticket sent to the tracker.
+	if (verified) m.tasks = m.tasks.map(t => tombs.get(t.uid)!);
+	else if (tombs.size && (m.tasks.some(movedUid) || (storeBound(o.project) && [...tombs.values()].some(t =>
+		movePhase(untilOf((t.metadata as Json | undefined)?.until), o.now, true) === 'ttt-blocked')))) {
+		throw new Error('Retry the original pool move with the whole batch.');
+	}
 	const items = ingestMove(stateDir, m, { ...o, file, verified }, (t, after, id, post) => preparePost({
 		...common(post), movedUid: movedUid(t), ...(isObject(t.metadata) && t.metadata.priority === 'urgent' ? { priorityProof: 'ledger' } : {}),
 		task: aimed(withoutProof(poolTaskOf(t)), post), after: [...after, ...(post.after ?? [])],

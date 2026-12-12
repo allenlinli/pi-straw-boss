@@ -4,8 +4,9 @@ import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {untilInput} from '../src/pool/timeblock.ts';
+import {promotionDue} from '../src/pool/promotion-facts.ts';
 import {poolWait} from '../src/pool/waittool.ts';
-import {claimable, offerText, pickOffer, type PoolMain, waitsWhy, waitsText} from '../src/pool/rule.ts';
+import {claimable, type Item, offerText, pickOffer, type PoolMain, waitsWhy, waitsText} from '../src/pool/rule.ts';
 import {rank} from '../src/pool/rank.ts';
 import {writeSide} from '../src/pool/side.ts';
 import {mirrorCopy} from '../src/pool/waitstore.ts';
@@ -17,6 +18,15 @@ import {poolHeadlines} from '../src/link/poolheadlines.ts';
 import {pushItem} from '../src/pool/away.ts';
 /** No link reached: the store's links of an empty pool. */
 const none = () => undefined;
+function checkAge(item: Item, entry: number) {
+	const day = 86_400_000;
+	assert.equal(promotionDue(item, entry + day - 1, false), undefined);
+	assert.equal(promotionDue(item, entry + day, false), 'unbound');
+	if (!item.promotion?.returned) {
+		assert.equal(promotionDue(item, entry + day - 1, true), undefined);
+		assert.equal(promotionDue(item, entry + day, true), '24 hours');
+	}
+}
 test('post and wait accept duration and ISO time; a time-only update preserves after',()=>{
  const dir=mkdtempSync(join(tmpdir(),'deadline-')),key=poolKey(dir).key,post=(after?:string[])=>postItem(dir,{project:dir,by:'session:boss',task:{subject:'timed'},now:10,after}),dep=post(),it=post([dep.id]);
  assert.equal(untilInput('2h',100),7200100);assert.equal(untilInput('1970-01-01T00:00:10Z',100),10000);assert.throws(()=>untilInput('later',100),/ISO/);
@@ -35,6 +45,7 @@ test('pool list keeps the latest arrival time across repeated clears after expir
 	assert.deepEqual(rows(8 * min), [[queued.id, '6m', false], [parked.id, '0m', false]]);
 	assert.deepEqual(rows(10 * min), [[queued.id, '8m', false], [parked.id, '2m', false]]);
 	wait('0s', 10 * min); wait('0s', 11 * min);
+	checkAge(readItem(dir, key, parked.id)!, 8 * min);
 	assert.deepEqual(rows(11 * min), [[queued.id, '9m', false], [parked.id, '3m', false]]);
 });
 
@@ -56,7 +67,7 @@ for (const path of ['early lift', 'no room', 'lease', 'lost sidecar', 'holder cl
 		}
 	}
 	const now = entry + 3 * min, item = readItem(dir, key, id)!;
-	assert.equal(item.state, 'open');
+	assert.equal(item.state, 'open'); checkAge(item, entry);
 	assert.deepEqual(poolList(dir, now).items.map(r => [r.id, r.age]), [[older.id, '4m'], [id, '3m']]);
 	assert.equal(rank([item, older], () => false)[0]?.id, older.id);
 	assert.match(offerText(item, dir, now), /queued 3 min ago/);
@@ -88,7 +99,7 @@ for (const path of ['ack timeout', 'device return']) test(`the home keeps queue 
 		updateItem(dir, key, id, undefined, it => homeTake(it, { ...msg, op: 'refuse', why: 'returned' }, target.device, back).item);
 	}
 	const item = readItem(dir, key, id)!;
-	assert.equal(item.state, 'open');
+	assert.equal(item.state, 'open'); checkAge(item, entry);
 	assert.deepEqual(poolList(dir, back + min).items.map(r => [r.id, r.age]), [[older.id, '13m'], [id, '12m']]);
 	assert.equal(rank([item, older], () => false)[0]?.id, older.id);
 	assert.deepEqual(pickOffer([item], [poster], back + min, {}, none), []);
@@ -104,7 +115,31 @@ for (const writer of ['return', 'ttt']) test(`a past until supplied by ${writer}
 	} else storeOf(dir).transact(post.id, 'ttt', r => untilOp(r, until, now) as WorkRecord);
 	const item = readItem(dir, key, post.id)!;
 	assert.deepEqual(pickOffer([item], [poster], now, {}, none), []);
-	assert.equal(poolList(dir, now).items[0]?.age, '3m');
+	assert.equal(poolList(dir, now).items[0]?.age, '3m'); checkAge(item, min);
+});
+
+for (const path of ['holder lifts early', 'holder returns after arrival']) test(`a new park on a claimed copy also starts a new clock: ${path}`, () => {
+	const dir = mkdtempSync(join(tmpdir(), 'queue-copy-')), key = poolKey(dir).key, min = 60_000;
+	const { id } = postItem(dir, { project: dir, by: 'session:boss', task: { subject: 'work' }, now: 0, until: min });
+	const held = claimItem(dir, key, id, { by: 'other', now: 2 * min }); assert.ok('n' in held);
+	mirrorCopy(dir, key, held.item, { subject: 'work', metadata: { until: new Date(8 * min).toISOString() } }, 3 * min);
+	const lift = path === 'holder lifts early';
+	if (lift) mirrorCopy(dir, key, readItem(dir, key, id)!, { subject: 'work' }, 5 * min);
+	returnItem(dir, key, id, { n: held.n, now: 10 * min, why: 'done waiting', copy: { subject: 'work' } });
+	checkAge(readItem(dir, key, id)!, (lift ? 5 : 8) * min);
+});
+
+test('a later short park stays short even after the history rolls over; a legacy available stamp carries no poster offer', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'queue-legacy-')), key = poolKey(dir).key, day = 86_400_000;
+	const { id } = postItem(dir, { project: dir, by: 'session:boss', task: { subject: 'older' }, now: 0 });
+	storeOf(dir).transact(id, 'pool', r => { r.ext!.sb!.available = day; return r; });
+	const old = readItem(dir, key, id)!;
+	checkAge(old, day); assert.deepEqual(pickOffer([old], [poster], 2 * day, {}, none), []);
+	poolWait(dir, key, 'boss', [], { item: id, until: '1h' }, 2 * day);
+	for (let n = 1; n <= 21; n++) poolWait(dir, key, 'boss', [], { item: id, waitsOn: [`ticket:EX-${n}`] }, 2 * day + n);
+	const it = readItem(dir, key, id)!;
+	assert.equal(promotionDue(it, 2 * day + 22, true), undefined);
+	checkAge(it, it.until!);
 });
 
 test('a time-blocked item stays home until the precise deadline; only dispatch sees the time wait kind',async()=>{

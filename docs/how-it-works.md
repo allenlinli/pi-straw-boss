@@ -823,14 +823,14 @@ A project's work pool holds todos nobody has claimed and todos that come back on
 
 **Waiting.** A main or child can post an item with `waitsOn: ["car:817d7ebf1", "ticket:EX-4"]` and `until: "2h"`.
 The pool offers the item, lets a main claim it or pushes it to another device only after both links have landed and two hours have passed.
-In a project bound to a tracker through ttt, sb refuses the whole `todo move` to the pool if any selected todo's `until` is 24 hours or more away.
-The todos stay pending in the original list; sb does not create a ticket.
-If the poster first sets `until: "25h"` on `pool post` after the move, sb refuses the post but keeps the move file and remembers the exact time.
-At turn end, wrap-up or server startup, sb retries in the original project with the saved deadline and links. A blocked move stays on this computer even if the post named a device; `device: "auto"` still applies when the work is ready.
-The wrap summary lists the held todos and their deadline. They don’t require extra approval to wrap up.
-Once less than 24 hours remain, the server’s minute check can post the batch if it can still identify the posting main and its project. Urgent work still requires proof from the original ledger.
-The poster can also retry with the same `move` path to correct `until` or update the links.
-Without a tracker binding, the pool accepts longer waits.
+If the project has a tracker binding and `until` is at least 24 hours away, the posting main or tower asks pi-team-work to create a ticket during `pool post` or `pool wait`.
+For a move, sb checks the original ledger and applies the rule to each todo separately.
+Shorter waits and work in projects without a binding stay in the pool.
+The reply lists each ticket only after sb verifies its binding to the original item.
+If creation fails, the item stays parked under the same id. Do not post it again.
+For work posted at turn end, wrap-up or server startup, the server sends a promotion notice instead of creating a ticket.
+A blocked move stays on this computer even if the post named a device.
+For an older hold without an item id, the poster can retry the original `move` path or let sb post it when less than 24 hours remain.
 A moved todo keeps its links and deadline as well as the conditions on the post; the later deadline applies.
 `pool wait` replaces the links on an open item with `waitsOn`, clears them with `[]` and leaves them alone if only `until` changes.
 Use `until: "0s"` to lift the time block without changing the links.

@@ -89,7 +89,13 @@ Once you claim the item, import it first, then use the `todo update` call that `
 ## Creating a ticket for an item
 
 You can ask for a ticket with `/boss pool promote p_k3f9qa2bcd`.
-Otherwise sb asks once after 24 hours, counting from the end of any time block.
+If your project has a tracker binding, try `pool {"action":"post","what":"Review the release","until":"25h"}`.
+With at least 24 hours to wait, the posting main or tower asks pi-team-work for a ticket in that same call.
+This also applies to `pool wait` on an open item and to each eligible todo in a move.
+The reply names the ticket once it is bound to the original item. You still have to wait for the deadline and all the links.
+If the post succeeded but ticket creation failed, keep the item id and follow the promotion notice. Do not post again.
+
+For shorter waits, sb normally asks once after 24 hours in the queue, counting from the deadline or from when you lifted the wait early.
 It asks sooner if the item comes back after import or close-out, goes on a car slip or is pushed to another device with a worker.
 If the project has no tracker binding, sb only reminds the poster at 24 hours to finish, drop or keep the item.
 

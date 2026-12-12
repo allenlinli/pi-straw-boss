@@ -1,7 +1,7 @@
-import { isRefusal, step } from '@weihung1017/work-store/rules';
+import { isRefusal } from '@weihung1017/work-store/rules';
 import { parseLinks } from './links.ts';
 import { poolKey, poolLinks, readItems, storeBound } from './store.ts';
-import { timeBlocked, untilOf } from './timeblock.ts';
+import { movePhase, untilOf } from './timeblock.ts';
 import { itemWaits } from './waits.ts';
 
 type Task = Record<string, unknown>;
@@ -36,18 +36,14 @@ export function changedWaitRefusal(dir: string, mark: { key: string; item: strin
 	if (parsed && parsed !== 'invalid') return edgeRefusal(dir, mark.key, parsed.links, mark.item);
 }
 
-export const longMoveRefusal = 'sb: a block 24 hours or more away moves to ttt in a project bound to it, not to the pool';
 /** Check before the ledger tombstones the batch, and again when ingesting a move file. */
 export function moveWaitRefusal(dir: string, project: string, tasks: readonly Task[], now: number, until?: number) {
-	const links: string[] = [];
+	const links: string[] = [], binding = storeBound(project);
 	for (const task of tasks) {
 		const m = metadata(task), parsed = parseLinks(m?.waitsOn), at = untilOf(m?.until);
 		if (parsed && parsed !== 'invalid') links.push(...parsed.links);
-		if (at !== undefined && (until === undefined || at > until)) until = at;
-	}
-	if (timeBlocked(until, now)) {
-		const to = step('todo-blocked', 'move', { now, until, binding: storeBound(project), byHand: true });
-		if (to !== 'pool-blocked') return isRefusal(to) ? `sb: ${to.reason}` : longMoveRefusal;
+		const to = movePhase(at !== undefined && (until === undefined || at > until) ? at : until, now, binding);
+		if (isRefusal(to)) return `sb: ${to.reason}`;
 	}
 	if (links.length) return edgeRefusal(dir, poolKey(project).key, links);
 }

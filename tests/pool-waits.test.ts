@@ -119,15 +119,19 @@ function rig() {
 	return { dir, project, key, store, post, cars, end, told, offers, deps, cap, wait, tick, claim, live, advance: (ms: number) => now += ms };
 }
 
-test('R-F001: a selected long wait in a bound project is refused before any todo is tombstoned', async t => {
-	const { a, dir, ledger } = await session(t);
+test('R-F001: a mixed move in a bound project retains every tombstoned todo even without a responder', async t => {
+	const { a, dir, key, ledger } = await session(t);
 	postItem(dir, { project: dir, by: 'boss', task: { subject: 'existing' }, now: start });
 	openStore(storeDirFor(dir).dir).setBinding({ source: 'linear', targets: ['EX'] });
 	await a.call('todo', { action: 'create', tasks: [{ subject: 'ready' }, { subject: 'later', metadata: { until: '2099-01-01T00:00:00Z' } }] });
 	const got = await a.call('todo', { action: 'move', ids: [1, 2], to: 'pool' });
-	assert.equal(got.isError, true); assert.match(got.result.content[0]!.text!, /24 hours.*ttt/);
-	assert.deepEqual(ledger.state.tasks.map(t => t.status), ['pending', 'pending']);
-	assert.equal((await a.call('todo', { action: 'move', ids: [1], to: 'pool' })).isError, false, 'unselected deadline does not matter');
+	assert.equal(got.isError, false); assert.deepEqual(ledger.state.tasks.map(t => t.status), ['deleted', 'deleted']);
+	const post = await a.call('pool', { action: 'post', move: (got.result.details as {movePath:string}).movePath });
+	assert.equal(post.isError, true); assert.match(post.result.content[0]!.text!, /listener/);
+	await a.fire('agent_end');
+	const items = readItems(dir, key).filter(it => it.movedUid).sort((a,b) => a.until ? 1 : b.until ? -1 : 0);
+	assert.deepEqual(items.map(it => it.movedUid), ledger.state.tasks.map(t => t.uid));
+	assert.deepEqual(items.map(it => it.until), [undefined, Date.parse('2099-01-01T00:00:00Z')]);
 });
 
 test('R-F004: reject missing moved dependencies and cyclic edits of a held copy before the ledger commits', async t => {

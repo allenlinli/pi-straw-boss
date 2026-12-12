@@ -1,5 +1,6 @@
 import type { WorkRecord } from "@weihung1017/work-store/rules";
 import { isScript, type Item } from "./rule.ts";
+import { longPark, queueAt } from './timeblock.ts';
 
 /** Store facts, not fields of a task. A move, a wait on a car or the free text of a return cannot request a tracker write. */
 export interface PromotionFacts {
@@ -8,7 +9,9 @@ export interface PromotionFacts {
 	boss?: true;
 	car?: true;
 	returned?: true;
-	available?: number;
+	parkedAt?: number;
+	/** A raw move in an unbound project cannot request a write if a tracker is added later. */
+	unverifiedUntil?: number;
 }
 
 export function promotionView(r: WorkRecord): Pick<Item, "promotion"> {
@@ -19,17 +22,14 @@ export function promotionView(r: WorkRecord): Pick<Item, "promotion"> {
 	if (sb?.promoteRequested === true) promotion.boss = true;
 	if (r.local.cars?.length) promotion.car = true;
 	if (sb?.returnedWork === true) promotion.returned = true;
-	if (typeof sb?.available === "number") promotion.available = sb.available;
+	if (typeof sb?.parkedAt === 'number') promotion.parkedAt = sb.parkedAt;
+	if (typeof sb?.unverifiedUntil === 'number') promotion.unverifiedUntil = sb.unverifiedUntil;
 	return Object.keys(promotion).length ? { promotion } : {};
 }
 
-/** Clearing the deadline must not turn time parked into age. An early clear makes the item available now. */
-export function unpark(it: Item, now: number) {
-	return it.until === undefined ? {} : { promotion: { ...it.promotion, available: Math.min(it.until, now) } };
-}
-
 export function promotionFields(it: Item) {
-	return { ...(it.promotion?.returned && { returnedWork: true }), ...(it.promotion?.available !== undefined && { available: it.promotion.available }) };
+	const { returned, parkedAt, unverifiedUntil } = it.promotion ?? {};
+	return { ...(returned && { returnedWork: true }), ...(parkedAt !== undefined && { parkedAt }), ...(unverifiedUntil !== undefined && { unverifiedUntil }) };
 }
 
 export function excluded(it: Item): string | undefined {
@@ -43,12 +43,13 @@ export function excluded(it: Item): string | undefined {
 }
 
 const DAY = 24 * 60 * 60_000;
-/** The time-block move rule is separate. D7 ages open and held work only from the end of the block. */
+/** D7 uses the queue clock. A long park itself qualifies before that clock starts, only with a binding. */
 export function promotionDue(it: Item, now: number, bound: boolean) {
 	if (excluded(it)) return;
-	const aged = now - Math.max(it.posted.at, it.until ?? 0, it.promotion?.available ?? 0) >= DAY;
+	const aged = now - queueAt(it) >= DAY;
 	if (!bound) return aged ? "unbound" : undefined;
 	if (it.promotion?.boss) return "the boss requested it";
+	if (longPark(it, now)) return 'parked for at least 24 hours';
 	if (it.promotion?.returned) return "work returned after import or close-out";
 	if (it.promotion?.car) return "car slip";
 	if (it.away && it.device?.worker) return "pushed with a worker";

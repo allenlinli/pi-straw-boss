@@ -2,15 +2,14 @@ import { createHash } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
-import { step } from '@weihung1017/work-store/rules';
 import { writeJson } from '../capacity.ts';
 import { planBatch } from './movewaits.ts';
 import type { PostOpts } from './post.ts';
 import { everyOf, type Item } from './rule.ts';
 import { sideLock } from './side.ts';
-import { isItemId, lockWait, newItemId, poolDir, poolKey, poolsDir, postItemOnce } from './store.ts';
-import { untilOf } from './timeblock.ts';
-import { edgeRefusal, longMoveRefusal, moveWaitRefusal } from './waitguard.ts';
+import { isItemId, lockWait, newItemId, poolDir, poolKey, poolsDir, postItemOnce, storeBound } from './store.ts';
+import { movePhase, untilOf } from './timeblock.ts';
+import { edgeRefusal, moveWaitRefusal } from './waitguard.ts';
 
 type Task = Record<string, unknown>;
 interface Move { from: string; moveId: string; tasks: Task[] }
@@ -30,9 +29,9 @@ function read(file: string) {
 class HeldMove extends Error {
 	readonly posted: () => boolean;
 	readonly summary: string;
-	constructor(hold: Pending, tasks: Task[], posted: () => boolean, named: boolean) {
+	constructor(hold: Pending, tasks: Task[], posted: () => boolean) {
 		const time = new Date(latest(hold)).toISOString();
-		super(`sb: move held with deadline ${time}. With 24 hours or more left, this project's ttt binding prevents posting. No ticket was created. sb retries automatically when less than 24 hours remain.${named ? ' The blocked move stays on this computer.' : ''} To correct the deadline, retry pool post with the same move and a shorter until.`);
+		super(`sb: earlier move held until ${time}. Retry pool post with the original move or wait until less than 24 hours remain.`);
 		this.posted = posted;
 		this.summary = `Held pool move ${tasks.map(t => `#${t.id}`).join(', ')} until ${time} (no ticket).`;
 	}
@@ -71,7 +70,7 @@ export async function dueMoves(state: string, now: number) {
 		if (!/^[0-9a-f]{64}$/.test(name)) continue;
 		try {
 			const p: Pending = JSON.parse(await readFile(join(dir, name), 'utf8')), until = latest(p);
-			if (until > now && step('todo-blocked', 'move', { now, until, binding: true, byHand: true }) === 'ttt-blocked') continue;
+			if (!p.ids && movePhase(until, now, true) === 'ttt-blocked') continue;
 			if (p.file.endsWith('.json') && basename(p.file) === p.file) files.set(p.file, name);
 		} catch { /* posted meanwhile, or unreadable: no automatic post */ }
 	}
@@ -129,20 +128,25 @@ export function ingestMove(state: string, m: Move, o: Attempt, prepare: (task: T
 		});
 		const attempt = { key, project, file: previous?.file ?? basename(o.file), batch, post, carried };
 		const no = moveWaitRefusal(state, project, tasks, o.now, post.until) ?? edgeRefusal(state, key, post.waitsOn ?? []);
-		if (no === longMoveRefusal && (previous || (o.verified && o.until !== undefined))) {
-			if (previous && (o.automatic || previous.ids)) throw new HeldMove(previous, tasks, posted, false);
-			// Keep edits to links or placement even when the corrected deadline still needs ttt.
-			post.until = Math.max(previous?.post.until ?? -Infinity, post.until!);
-			// A named push is a one-shot operation by the poster. Only auto placement can run later.
-			const named = !!post.device && post.device.to !== 'auto';
-			if (named) post.device = undefined;
-			writeJson(holds, name, attempt);
-			throw new HeldMove(attempt, tasks, posted, named);
-		}
 		if (no) throw new Error(no);
+		const long = movePhase(latest(attempt), o.now, storeBound(project)) === 'ttt-blocked';
+		// A legacy hold has no reserved ids. Preserve its automatic recovery window and corrections.
+		if (long && previous && !previous.ids) {
+			if (o.automatic) throw new HeldMove(previous, tasks, posted);
+			post.until = Math.max(previous.post.until!, post.until!);
+		}
+		if (long && !o.verified) throw new Error('A long move needs the original batch in the posting session ledger. No ticket was created.');
 		const ids = previous?.ids ?? tasks.map(() => newItemId());
 		const options = { ...o, ...post, project, aim: o.aim && previous ? project : o.aim };
-		const items = tasks.map((task, i) => prepare(task, after[i].map(j => ids[j]), ids[i], options));
+		const items = tasks.map((task, i) => {
+			const it = prepare(task, after[i].map(j => ids[j]), ids[i], options);
+			// A named push is one-shot. Even after a crash a blocked move stays on this computer.
+			if (it.device && it.device.to !== 'auto' && it.until !== undefined) delete it.device;
+			const moved = task.moved as Task | undefined, at = untilOf(moved?.at);
+			if (!o.verified && it.until !== undefined) it.promotion = { unverifiedUntil: it.until };
+			else if (at !== undefined && at < o.now && it.until === carried[i]) it.promotion = { parkedAt: at };
+			return it;
+		});
 		writeJson(holds, name, { ...attempt, ids });
 		for (const i of order) items[i] = postItemOnce(state, items[i]).item;
 		writeJson(done, name, { at: o.now, key, items: ids });

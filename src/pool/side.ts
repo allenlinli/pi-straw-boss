@@ -104,7 +104,7 @@ function postedOf(r: WorkRecord): Item["posted"] {
 export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home?: string): Item | undefined {
 	const l = r.local, side = s ?? { v: 1 };
 	if (l.state === "backlog" || side.removed) return undefined;
-	const sb = r.ext?.sb ?? {}, xt = isObject(sb.task) ? sb.task : {}, ticket = r.remote?.id ?? (typeof sb.ticket === "string" ? sb.ticket : undefined);
+	const sb = r.ext?.sb ?? {}, queueSince = sb.queueSince ?? sb.available, xt = isObject(sb.task) ? sb.task : {}, ticket = r.remote?.id ?? (typeof sb.ticket === "string" ? sb.ticket : undefined);
 	const mapped = { ...(l.priority !== undefined ? { priority: l.priority } : {}), ...(l.cwd !== undefined ? { cwd: l.cwd } : {}), ...(ticket !== undefined ? { ticket } : {}) };
 	const metadata = isObject(xt.metadata) || Object.keys(mapped).length ? { ...(isObject(xt.metadata) ? xt.metadata : {}), ...mapped } : undefined;
 	const dispatch = isObject(sb.dispatch) ? ({ ...sb.dispatch, ...(side.dispatch ?? {}), offers: side.dispatch?.offers ?? [] } as Dispatch) : undefined;
@@ -123,7 +123,7 @@ export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home
 		v: 1, id: r.uid, project, ...promotionView(r), kind: l.every !== undefined ? "standing" : "once", task, ...(r.remote ? { source: sourceOf(r.remote) } : {}), ...(side.movedUid && side.movedUid === task.uid && { movedUid: side.movedUid }), ...(side.priorityProof ? { priorityProof: side.priorityProof } : {}), posted: postedOf(r),
 		...(fo?.session !== undefined ? { for: { session: fo.session, until: Date.parse(fo.until ?? "") } } : {}), ...(fo?.user !== undefined ? { forUser: fo.user } : {}),
 		...(l.waits && waitFields(l.waits, l.reached)), ...(waitSince && { waitSince }), ...(l.reached && { reached: l.reached }), ...(l.until !== undefined ? { until: Date.parse(l.until) } : {}), ...(l.every !== undefined ? { every: l.every } : {}), ...(l.due !== undefined ? { due: Date.parse(l.due) } : {}),
-		state, ...(typeof sb.queueSince === "number" && Number.isSafeInteger(sb.queueSince) && { queueSince: sb.queueSince }), ...(claim ? { claim } : {}), ...(holder ? { holder } : {}), ...(foreign ? { foreign: true as const } : {}), ...(side.claims !== undefined ? { claims: side.claims } : {}), runs: side.runs ?? 0, ...(isObject(sb.last) ? { last: sb.last as Item["last"] } : {}),
+		state, ...(typeof queueSince === 'number' && Number.isSafeInteger(queueSince) && { queueSince }), ...(claim ? { claim } : {}), ...(holder ? { holder } : {}), ...(foreign ? { foreign: true as const } : {}), ...(side.claims !== undefined ? { claims: side.claims } : {}), runs: side.runs ?? 0, ...(isObject(sb.last) ? { last: sb.last as Item["last"] } : {}),
 		...(side.returns !== undefined ? { returns: side.returns } : {}), ...(side.held ? { held: side.held } : {}), history: (l.log ?? []).map((e) => ({ ...e, at: Date.parse(e.at) })),
 		...(side.device ? { device: side.device } : {}), ...(side.away ? { away: side.away } : {}), ...(side.from ? { from: side.from } : {}), ...(side.declines ? { declines: side.declines } : {}), ...(side.unplaceable ? { unplaceable: side.unplaceable } : {}), ...(side.dropTold !== undefined ? { dropTold: side.dropTold } : {}), ...(dispatch ? { dispatch } : {}),
 	};

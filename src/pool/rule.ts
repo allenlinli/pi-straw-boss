@@ -5,10 +5,8 @@ import { itemWaits, type ItemWaits } from './waits.ts';
 import type { Dispatch } from './dispatch.ts';
 import type { PromotionFacts } from './promotion-facts.ts';
 const MIN = 60_000, HOUR = 60 * MIN;
-/** A claim not imported is reminded after 10 minutes and returned after 30 (§4, the lease). */
-export const CLAIM_REMIND_MS = 10 * MIN, CLAIM_IMPORT_MS = 30 * MIN;
-/** A dead holder's claim waits this long for the tower's revive (§4), then returns. */
-export const DEAD_HOLD_MS = 30 * MIN;
+/** Unimported claims and dead holders (§4): remind after 10 minutes, return after 30. */
+export const CLAIM_REMIND_MS = 10 * MIN, CLAIM_IMPORT_MS = 30 * MIN, DEAD_HOLD_MS = 30 * MIN;
 /** A closed-out holder's claim waits this long for a reopen or an adopt (the straggler spec's 24 h). */
 export const CLOSEOUT_HOLD_MS = 24 * HOUR;
 /** Default windows: exclusive direction, reply to an offer, first notice of a targeted item with no offer, and repeat notices to the tower. */

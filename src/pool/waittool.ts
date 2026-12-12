@@ -6,7 +6,6 @@ import { postTask } from './post.ts';
 import { holdsFor } from './lineage.ts';
 import { isItemId, poolEnabled, poolKey, poolLinks, readItem, updateItem } from './store.ts';
 import { edgeRefusal } from './waitguard.ts';
-import { unpark } from './promotion-facts.ts';
 import { withHistory } from './rule.ts';
 import { queueStamp, untilInput, timeBlocked } from './timeblock.ts';
 import { itemWaits, waitFields, waitStarts, waitStates } from './waits.ts';
@@ -84,7 +83,10 @@ export function poolWait(dir: string, key: string, session: string, tasks: reado
 		const waitSince = links ? waitStarts(links, it.waitSince, { before: itemWaits(it), now }) : it.waitSince;
 		const next = { ...it, history, waitSince, ...(links && waitFields(links, it.reached)) };
 		if (until === undefined) return next;
-		return timeBlocked(until, now) ? { ...next, until } : { ...next, until: undefined, ...queueStamp(it, now), ...unpark(it, now) };
+		if (!timeBlocked(until, now)) return { ...next, until: undefined, ...queueStamp(it, now) };
+		if (it.until === until) return next;
+		return { ...next, until, promotion: { ...it.promotion, parkedAt: now },
+			history: withHistory(next, { at: now, what: `until ${new Date(until).toISOString()}`, by: session }) };
 	});
 	if (!saved) throw new Error('no such pool item');
 	return { text: `Set the wait on ${item}.`, details: { item, links: waitStates(saved, poolLinks(dir, key)) } };

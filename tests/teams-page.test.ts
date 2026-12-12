@@ -288,13 +288,23 @@ for (const onlyAdmin of [false, true]) test(`Teams confirms leave and sends forc
 	assert.deepEqual(calls.slice(-2), [["link/leave", { team: "team-id", force: onlyAdmin }], ["link/state", {}]]);
 });
 
-test("Teams shows the current two-minute outage warning only for a team whose relay is down", async (t) => {
-	const view = snapshot();
+test("Teams matches outages by team ID, updates a minute without losing focus and never invents a duration", async (t) => {
+	const view = snapshot(), replies = new Map<string, Reply>();
 	view.teams[0]!.relayDown = true;
-	view.teams.push({ ...team(), team: "other-id", name: "Other" });
+	view.teams.push({ ...team(), team: "other-id", relayDown: true }, { ...team(), team: "healthy" });
 	view.alerts = [{ kind: "unreachable", id: "outage", level: "warning", team: "team-id", teamName: "Lab", data: { minutes: 8 } }];
-	const { root } = await open(t, view);
-	assert.deepEqual(root.querySelectorAll(".link-team .link-warn").map((el) => el.textContent), ["The relay of team Lab has been unreachable for 2 minutes"], "the roster currently uses a constant, not the alert duration");
+	const { root, tick } = await open(t, view, replies);
+	const warnings = () => root.querySelectorAll(".link-team .link-warn").map((el) => el.textContent);
+	assert.deepEqual(warnings(), ["The relay of team Lab has been unreachable for 8 minutes", "The relay of team Lab is unreachable"]);
+	button(root, "Invite an unattended device").click();
+	const input = root.querySelector(".link-inline input")!;
+	view.alerts[0]!.data.minutes = 9;
+	await tick();
+	assert.match(warnings()[0]!, /9 minutes/);
+	assert.equal(page.activeElement, input);
+	replies.set("link/state", reply({ view, linkStatus: { ...active, policy: "attended", outages: [{ team: "other-id", minutes: 17 }, { team: "team-id" }] } }));
+	await tick();
+	assert.deepEqual(warnings(), ["The relay of team Lab is unreachable", "The relay of team Lab has been unreachable for 17 minutes"]);
 });
 
 test("Teams shows the stopped reason instead of a roster and always forces leave from a stopped team", async (t) => {

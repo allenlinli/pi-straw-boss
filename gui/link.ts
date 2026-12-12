@@ -37,16 +37,18 @@ function mount(local: boolean) {
 		const roster = teamRoster(invites && { act: actions.act, invite: invites.invite });
 		const forms = editable ? teamForms(actions.act, status) : undefined;
 		if (invites && forms) root.append(invites.shown, invites.list, forms.createBox, forms.joinBox);
-		const paint = (v: LinkView) => {
+		const paint = (v: LinkView, reading?: GuiLinkStatus) => {
 			const { redraw, prefill } = read(v);
 			invites?.update(v.invites, redraw);
 			forms?.drawJoin(v.join);
 			if (forms && prefill) { forms.prefill(prefill); actions.clearPrefill(); }
 			forms?.defaults(v.label, v.relay);
-			if (!redraw) return;
+			const cards = redraw && roster.cards(v.teams);
+			roster.updateRelays(v, reading);
+			if (!cards) return;
 			info.replaceChildren(h("p", null, h("b", null, v.label), " ", h("small", { class: "link-short", title: v.deviceId }, v.short), " · ", m.link_device_id_is(), " ", h("code", null, v.deviceId)));
 			requests.replaceChildren(...v.joinRequests.map(roster.requestCard));
-			teams.replaceChildren(...(v.teams.length ? v.teams.map(roster.teamCard) : [h("p", { class: "chat-empty" }, editable ? m.link_no_teams() : m.link_no_teams_readonly())]));
+			teams.replaceChildren(...(cards.length ? cards : [h("p", { class: "chat-empty" }, editable ? m.link_no_teams() : m.link_no_teams_readonly())]));
 		};
 		return { editable, paint, close() { invites?.close(); forms?.close(); } };
 	}
@@ -76,7 +78,7 @@ function mount(local: boolean) {
 		const editable = local && (state === "unknown" ? active?.editable ?? true : state === "active" && !managed);
 		if (active?.editable !== editable) reset();
 		show(state, managed);
-		(active ??= panel(editable)).paint(v);
+		(active ??= panel(editable)).paint(v, reading);
 	}
 	show("unknown");
 	root.append(...base);

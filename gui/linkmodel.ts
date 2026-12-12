@@ -12,6 +12,12 @@ const text = (v: string | number | undefined) => String(v ?? "");
 /** A whole number of minutes as the shortest unit it fills: `3m`, `2h`, `4d` (「3 分」「2 小時」「4 天」). */
 const ageWord = (minutes: number) => (minutes < 60 ? m.age_m({ n: String(Math.max(1, minutes)) }) : minutes < 1440 ? m.age_h({ n: String(Math.floor(minutes / 60)) }) : m.age_d({ n: String(Math.floor(minutes / 1440)) }));
 
+/** The relay flag alone says nothing about how long it has been down. */
+export function outageLine(team: string, minutes: unknown) {
+	return typeof minutes === "number" && Number.isSafeInteger(minutes) && minutes >= 0
+		? m.link_a_unreachable({ team, minutes: String(minutes) }) : m.link_relay_down({ team });
+}
+
 /** A notice in words. `data` is the holder's: label, short id, tool, reason are a teammate's or the relay's text, so they only ever become text nodes. */
 export function alertLine(a: LinkAlert): string {
 	const d = a.data, team = a.teamName;
@@ -21,7 +27,7 @@ export function alertLine(a: LinkAlert): string {
 		case "dialog": return m.link_a_dialog({ label: text(d.label), short: text(d.short), team, owner: text(d.owner) });
 		case "fork": return m.link_a_fork({ team, reason: text(d.reason) });
 		case "mismatch": return m.link_a_mismatch({ label: text(d.label), short: text(d.short), team });
-		case "unreachable": return m.link_a_unreachable({ team, minutes: text(d.minutes) });
+		case "unreachable": return outageLine(team, d.minutes);
 		case "inbox": {
 			const others = Number(d.others) || 0, from = text(d.from);
 			const line = m.link_a_inbox({

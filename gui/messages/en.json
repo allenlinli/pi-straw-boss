@@ -603,6 +603,7 @@
 	"link_a_fork": "Team {team} stopped: {reason}",
 	"link_a_mismatch": "{label} ({short}) shows another roster than this computer in team {team}; the relay may be showing different rosters",
 	"link_a_unreachable": "The relay of team {team} has been unreachable for {minutes} minutes",
+	"link_relay_down": "The relay of team {team} is unreachable",
 	"link_a_inbox": [
 		{
 			"declarations": [

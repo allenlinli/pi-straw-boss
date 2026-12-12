@@ -4,7 +4,7 @@ Status: implemented on `feat/todo-ledger-reader` (base `feat/capacity-prompts` 1
 
 ## Why
 
-Until now, sb read rpiv-todo's private storage: its `rpiv-todo-state` entries and the `details` of its `todo` results. The ledger publishes the same list as a contract: a `todo/v1` entry for every change, a `todo:changed` event, and change guards that see a call before it commits. Reading the contract keeps sb independent of either package's internals, and the train's rules become one of the ledger's guards instead of a `tool_call` hook placed in front of another extension's tool.
+Until now, sb read rpiv-todo's private storage: its `rpiv-todo-state` entries and the `details` of its `todo` results. The ledger publishes the same list as a contract: `todo/v1` checkpoints and `todo/delta-v1` changes, a `todo:changed` event, and change guards that see a call before it commits. Reading the contract keeps sb independent of either package's internals, and the train's rules become one of the ledger's guards instead of a `tool_call` hook placed in front of another extension's tool.
 
 ## Reading the list
 
@@ -12,7 +12,7 @@ Until now, sb read rpiv-todo's private storage: its `rpiv-todo-state` entries an
 
 A branch's list (`snapshotOfBranch` and `snapshotScan` in `src/todo.ts`, and `todos()` in `src/history.ts` for the chat's todo panel) is:
 
-1. the newest `todo/v1` custom entry on the branch whose data passes `isSnapshotV1`; an invalid one is skipped for the next older one. It wins over every rpiv record, before it or after it, as the ledger's own migration rule says;
+1. the newest `todo/v1` checkpoint on the branch whose data passes `isSnapshotV1`, followed by up to 31 valid `todo/delta-v1` changes in branch order. Each change names the preceding accepted ledger entry as its base and replaces the tasks it lists by id. An invalid entry leaves the base unchanged. This list wins over every rpiv record, before it or after it. Peer lookups and the pool’s latest-copy lookup follow the active branch’s parent chain so an abandoned branch cannot supply a task;
 2. else rpiv-todo's newest `rpiv-todo-state` entry;
 3. else the `details` of the newest `todo` tool result.
 

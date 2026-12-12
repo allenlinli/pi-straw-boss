@@ -28,13 +28,50 @@ import { attachLedger } from './ledger-fake.ts';
 const CAR = 'car:817d7ebf1', TRAIN = 'train:2026-12-09-a', TICKET = 'ticket:EX-4', RELEASE = 'release:api/prod@1.65';
 const links = [CAR, TRAIN, TICKET, RELEASE, 'todo:01a245c4#12', 'todo:t_abcdefghij'];
 const poster = '01a253b4', worker = '01a245c4', start = Date.parse('2026-12-10T12:00:00Z');
-async function session(t: TestContext, child = false) {
+async function session(t: TestContext, child = false, now = Date.now) {
 	const w = new World(); t.after(() => w.stopAll());
-	const a = w.agent({ id: poster, pane: 'wA:p1', tab: 'wA:t1', ...(child && { env: { PI_SUBAGENT_ID: 'kid' } }) });
+	const a = w.agent({ id: poster, pane: 'wA:p1', tab: 'wA:t1', deps: { now }, ...(child && { env: { PI_SUBAGENT_ID: 'kid' } }) });
 	a.cwd = w.stateDir; const ledger = attachLedger(a, w.stateDir);
 	await a.start(); if (!child) await a.promote(); await a.run();
-	return { a, dir: w.stateDir, key: poolKey(a.cwd).key, ledger };
+	return { a, dir: w.stateDir, key: poolKey(a.cwd).key, ledger, w };
 }
+
+for (const last of ['time', 'item']) test(`a bound ticket starts once, only after both prerequisites and the deadline (${last} last)`, async t => {
+	let now = Date.now();
+	const { a, dir, key, w } = await session(t, false, () => now);
+	const deps = ['build', 'verify'].map(subject => postItem(dir, { project: dir, by: 'boss', task: { subject }, now }));
+	const store = openStore(storeDirFor(dir).dir), ticket = 'EX-9';
+	store.setBinding({ source: 'linear', targets: ['EX'] });
+	store.create('sync', {
+		local: { title: ticket, state: 'open', waits: deps.map(it => `item:${it.id}`), until: new Date(now + 1000).toISOString() },
+		remote: { source: 'linear', target: 'EX', id: ticket, created: new Date(now).toISOString(), cache: { type: 'unstarted' } },
+	});
+	const events: string[] = [];
+	w.ask = async req => {
+		if (req.cmd !== 'owner-point') return { ok: false, error: 'no server' };
+		events.push(`point ${req.ticket}`); return { ok: true };
+	};
+	a.on('teamwork:start', req => {
+		events.push(`start ${(req as { ticket: string }).ticket}`);
+		const seed = { subject: ticket, description: 'Verify', anchor: 'npm test', next: 'Run', metadata: { ticket, ticketSource: 'linear' } };
+		Object.assign(req as object, { out: Promise.resolve({ ok: true, seed }) });
+	});
+	const claim = () => a.call('pool', { action: 'claim', item: ticket });
+	const finish = (index: number) => {
+		const id = deps[index]!.id, got = claimItem(dir, key, id, { by: worker, now });
+		assert.ok(!('refusal' in got)); finishItem(dir, key, id, { n: got.n, now });
+	};
+	assert.equal((await claim()).isError, true);
+	finish(0);
+	assert.equal((await claim()).isError, true);
+	if (last === 'time') finish(1); else now += 1000;
+	assert.equal((await claim()).isError, true); assert.deepEqual(events, []);
+	if (last === 'time') now += 1000; else finish(1);
+	const ready = await claim();
+	assert.equal(ready.isError, false, ready.result.content[0]!.text);
+	assert.equal((await claim()).isError, true);
+	assert.deepEqual(events, ['point EX-9', 'start EX-9']);
+});
 for (const child of [false, true]) test(`${child ? 'child' : 'main'} post and wait use typed all-of links, not after; malformed input and item cycles write nothing`, async t => {
 	const { a, dir, key } = await session(t, child);
 	const post = await a.call('pool', { action: 'post', what: 'check', waitsOn: [...links, CAR.toUpperCase().replace('CAR', 'car')] });

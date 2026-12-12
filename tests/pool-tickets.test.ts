@@ -116,11 +116,25 @@ for (const outcome of ["done", "dropped"] as const) for (const completed of [tru
 		const row = (todo: number, status: string) => ({ todo, id: "mp-1", status, since: w.clock.now() });
 		writeFileSync(join(dir, "second.json"), JSON.stringify({ session: "second", tickets: [...(completed ? [] : [row(2, "in_progress")]), row(1, "completed")] }));
 		w.release(uid, outcome); assert.ok(existsSync(w.file));
-		await w.tick(); await w.tick();
+		await Promise.all([w.tick(), w.tick()]); await w.tick();
 		assert.equal(existsSync(w.file), false); assert.deepEqual(w.told.map(x => x.to), completed ? [] : ["second"]);
 		if (!completed) assert.match(w.told[0]!.text, outcome === "done" ? /pool_closed.*MP-1/ : /pool_dropped.*MP-1/);
 	});
 }
+
+test("a pool refusal frees its own reservation but cannot free a newer start", async t => {
+	const w = rig(t), { reserveTicket, ticketTaken } = await import("../src/pool/tickets.ts");
+	const options = { session: w.first.id, cwd: w.r.sb, ticket: "MP-1", now: w.clock.now() };
+	const held = reserveTicket(w.stateDir, options);
+	assert.ok("release" in held);
+	assert.ok(ticketTaken(w.stateDir, w.key, "mp-1"));
+	assert.ok("refusal" in reserveTicket(w.stateDir, options));
+	assert.equal(w.start(w.first), undefined, "T2 may re-enter, unlike another pool claim");
+	assert.equal(held.release(), true);
+	assert.equal(w.start(w.second), undefined);
+	assert.equal(held.release(), false);
+	assert.match(w.start(w.first) ?? "", /second/);
+});
 
 test("an explicit return is immediate, even between looks; an older return does not cancel a later attempt", async t => {
 	const w = rig(t), uid = w.record(); w.start(w.first); w.claim(uid);

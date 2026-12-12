@@ -94,6 +94,99 @@ test("Teams preserves role, attendance and self controls, two presses for remova
 	assert.ok(!root.textContent.includes("Rotate key"));
 });
 
+for (const onlyAdmin of [false, true]) test(`Teams confirms leave and sends force=${onlyAdmin} when onlyAdmin=${onlyAdmin}`, async (t) => {
+	const view = snapshot();
+	view.teams[0]!.onlyAdmin = onlyAdmin;
+	if (!onlyAdmin) view.teams[0]!.members[1]!.role = "admin";
+	const { root, calls } = await open(t, view);
+	const leave = button(root, "Leave");
+	leave.click();
+	assert.match(leave.textContent, onlyAdmin ? /You are the only admin/ : /^Leave\? Press again$/);
+	assert.ok(!calls.some(([name]) => name === "link/leave"));
+	leave.click();
+	await settle();
+	assert.deepEqual(calls.slice(-2), [["link/leave", { team: "team-id", force: onlyAdmin }], ["link/state", {}]]);
+});
+
+test("Teams shows the current two-minute outage warning only for a team whose relay is down", async (t) => {
+	const view = snapshot();
+	view.teams[0]!.relayDown = true;
+	view.teams.push({ ...team(), team: "other-id", name: "Other" });
+	view.alerts = [{ kind: "unreachable", id: "outage", level: "warning", team: "team-id", teamName: "Lab", data: { minutes: 8 } }];
+	const { root } = await open(t, view);
+	assert.deepEqual(root.querySelectorAll(".link-team .link-warn").map((el) => el.textContent), ["The relay of team Lab has been unreachable for 2 minutes"], "the roster currently uses a constant, not the alert duration");
+});
+
+test("Teams shows the stopped reason instead of a roster and always forces leave from a stopped team", async (t) => {
+	const view = snapshot();
+	view.teams = [{ ...team(), status: "stopped", stoppedWhy: "divergent entries", onlyAdmin: false }];
+	const { root, calls } = await open(t, view);
+	const card = root.querySelector('.link-team[data-status="stopped"]')!;
+	assert.equal(card.querySelector(".link-warn")?.textContent, "Team Lab stopped: divergent entries");
+	assert.equal(card.querySelector(".link-roster"), null);
+	assert.deepEqual(card.querySelectorAll("button").map((b) => b.textContent), ["Leave"]);
+	const leave = button(card, "Leave");
+	leave.click();
+	assert.equal(leave.textContent, "Leave? Press again");
+	leave.click();
+	await settle();
+	assert.deepEqual(calls.slice(-2), [["link/leave", { team: "team-id", force: true }], ["link/state", {}]]);
+});
+
+test("Teams posts changed trust by device, not by team or display label", async (t) => {
+	const view = snapshot();
+	view.teams[0]!.members[1]!.label = "Laptop";
+	const { root, calls } = await open(t, view);
+	const trust = root.querySelector(".link-roster select") as El & { onchange?: () => void };
+	assert.equal(trust.getAttribute("aria-label"), "Trust for Laptop");
+	assert.deepEqual(trust.children.map((opt) => opt.value), ["reply", "forward", "dispatch"]);
+	trust.value = "forward";
+	trust.onchange?.();
+	await settle();
+	assert.deepEqual(calls.slice(-2), [["link/trust", { device: "peer", level: "forward" }], ["link/state", {}]]);
+});
+
+test("Teams offers each second admin by label and promotes the selected device on this team", async (t) => {
+	const view = snapshot(), lab = view.teams[0]!;
+	lab.members.push({ ...member("other"), label: "Another laptop" });
+	lab.secondAdmin = ["peer", "other"];
+	const { root, calls } = await open(t, view);
+	const warning = root.querySelector(".link-team .link-warn")!;
+	assert.match(warning.textContent, /only attended admin/);
+	assert.deepEqual(warning.querySelectorAll("button").map((b) => b.textContent), ["Make peer an admin", "Make Another laptop an admin"]);
+	button(warning, "Make Another laptop an admin").click();
+	await settle();
+	assert.deepEqual(calls.slice(-2), [["link/role", { team: "team-id", device: "other", role: "admin" }], ["link/state", {}]]);
+});
+
+for (const via of ["button", "submit"]) test(`Teams sends a pinned invite via ${via} and cancels the shown invitation by hash`, async (t) => {
+	const view = snapshot(), device = via === "button" ? "abcdef234567abcdef234567ab" : "abcdef23";
+	const answer = { hash: "pinned", text: "sample", rows: ["1"], expires: 112_000 };
+	const { root, calls } = await open(t, view, new Map([["link/invite", reply(answer)]]));
+	button(root, "Invite an unattended device").click();
+	const form = root.querySelector(".link-inline") as El & { onsubmit?: (event: { preventDefault(): void }) => void };
+	form.querySelector("input")!.type(via === "button" ? device : ` ${device} `);
+	// The action's refresh sees the new invite. Keep listing it after cancel to distinguish local clearing from a later poll.
+	view.invites = [{ hash: answer.hash, team: "team-id", teamName: "Lab", forDevice: device, created: 100_000, expires: answer.expires }];
+	if (via === "button") button(form, "Invite").click();
+	else {
+		let prevented = false;
+		form.onsubmit?.({ preventDefault() { prevented = true; } });
+		assert.ok(prevented, "submitting the form does not navigate away");
+	}
+	await settle();
+	assert.deepEqual(calls.slice(-2), [["link/invite", { team: "team-id", forDevice: device }], ["link/state", {}]]);
+	const shown = root.querySelector(".link-invite")!;
+	assert.equal(shown.hidden, false);
+	assert.equal(shown.querySelector("h4")!.textContent, "Invite for unattended device abcdef");
+	assert.equal(shown.querySelector("textarea")!.value, answer.text);
+	button(shown, "Cancel invite").click();
+	await settle();
+	assert.deepEqual(calls.slice(-2), [["link/invite-cancel", { hash: answer.hash }], ["link/state", {}]]);
+	assert.equal(shown.hidden, true);
+	assert.equal(shown.children.length, 0);
+});
+
 test("Teams sends the word set index for an attended request and the approval bit for an unattended one", async (t) => {
 	const view = snapshot();
 	const common = { team: "team-id", teamName: "Lab", expires: 110_000 };

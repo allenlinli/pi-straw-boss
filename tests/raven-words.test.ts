@@ -33,6 +33,7 @@ const standard = () => (usePack(undefined), useSentences(undefined, getLocale));
 const ZEN_ONLY = "the Zen view's own head strip (gui/zenhead.ts, mounted only in Zen)";
 const NEVER: Record<string, string> = {
 	zen_head_label: ZEN_ONLY, zen_head_hint: ZEN_ONLY, zen_head_hint_click: ZEN_ONLY, zen_head_placeholder: ZEN_ONLY, zen_head_working: ZEN_ONLY, zen_head_refused: ZEN_ONLY, zen_head_off: ZEN_ONLY, zen_head_sent: ZEN_ONLY, zen_run_who: ZEN_ONLY, zen_no_tower_yet: ZEN_ONLY, zen_target_placeholder: ZEN_ONLY,
+	zen_link_confirm: "Zen's own Link confirmation (gui/zen.ts)", zen_link_plain: "Zen's own Link confirmation without a tower name (gui/zen.ts)",
 	palette_head_talk: "Zen's command palette (gui/paletteentries.ts, opened only in Zen)", palette_head_history: "Zen's command palette", palette_head_page: "Zen's command palette",
 };
 
@@ -175,6 +176,9 @@ test("every page file reads its messages through the sentence chokepoint, so a t
 	const walk = (dir: string): string[] => readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => e.isDirectory() ? (dir === "gui" && e.name === "paraglide" ? [] : walk(`${dir}/${e.name}`)) : e.name.endsWith(".ts") ? [`${dir}/${e.name}`] : []);
 	const files = walk("gui");
 	assert.ok(files.some((f) => f.startsWith("gui/themes/")), "the scan reaches the theme folders");
+	for (const id of ["zen_link_confirm", "zen_link_plain"]) {
+		assert.deepEqual(files.filter((f) => readFileSync(join(root, f), "utf8").includes(id)), ["gui/zen.ts"], `${id} must never appear on the Raven page`);
+	}
 	const offenders = files.filter((f) => f !== "gui/sentences.ts" && f !== "gui/sentencepack.ts").filter((f) => /paraglide\/messages\.js/.test(readFileSync(join(root, f), "utf8")));
 	assert.deepEqual(offenders, [], "import { m } from the sentences chokepoint instead");
 });

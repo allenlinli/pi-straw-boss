@@ -109,6 +109,11 @@ pool {"action": "post", "task": {"subject": "Port the parser", "anchor": "npm te
 ## 在頁面上
 
 總塔台頁面的工作看板有一個 **工作池** 摺疊區：每個項目的狀態、認領者、點數與到期時間，以及結束它的 **撤下** 按鈕。
-pi 裡的 `/boss pool` 和 `/boss board` 顯示一樣的內容，智慧體則用 `board_read {only:"pool"}` 讀取工作池項目。
+在 pi 裡，`/boss pool` 列出單一專案的項目，`/boss board` 則從這台電腦的各專案中列出最多 50 筆尚待認領或已認領的項目。
+項目綁定工單後，兩個指令都會顯示工單編號。
+`2/3 links blocking` 表示三個前置條件中，還有兩個未滿足。
+`until` 標示最早能開工的時間，即使前置條件提早滿足，也得等到這時候。
+只要前置條件還沒滿足或時間還沒到，尚待認領的項目就會顯示 `blocked`，已認領的項目則仍顯示 `claimed`。
+智慧體用 `board_read {only:"pool"}` 讀取工作池項目。
 
 完整規則見[工作池](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#工作池)。

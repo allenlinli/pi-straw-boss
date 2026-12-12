@@ -356,7 +356,8 @@ html:not([data-view="zen"]) body[data-route="map"][data-recorded] .connect-card 
 @media (max-width: 640px) {
 	html:not([data-view="zen"]) body[data-route="map"][data-recorded] .connect[open] { padding: calc(max(8px, env(safe-area-inset-top)) + var(--hud, 110px) + 14px) max(8px, env(safe-area-inset-right)) 12px max(8px, env(safe-area-inset-left)); }
 	body[data-route="map"][data-recorded] .hud { position: sticky; top: max(8px, env(safe-area-inset-top)); }
-	body[data-route="map"][data-recorded] #map-last { order: 4; }
+	body[data-route="map"][data-recorded] .link { order: 3; flex: 1 0 48%; }
+	body[data-route="map"][data-recorded] #map-last { order: 4; font-size: 13px; }
 }
 .connect-card { display: grid; justify-items: center; gap: 16px; max-width: min(420px, 100%); padding: 24px 28px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); text-align: center; }
 .connect-card p { margin: 0; font-size: 15px; line-height: 1.5; }

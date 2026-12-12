@@ -56,7 +56,8 @@ export function mountConnect(retry: () => void, parts: Parts = pageParts()) {
 	const hide = () => {
 		for (const root of guarded) root.inert = false;
 		if (dialog.open) close();
-		if (previous && doc.activeElement === doc.body) previous.focus({ preventScroll: true });
+		// Chrome can still report the closed dialog's text here and drop focus to BODY on the next layout.
+		if (previous && (doc.activeElement === doc.body || dialog.contains(doc.activeElement))) previous.focus({ preventScroll: true });
 		previous = undefined;
 		modal = false;
 	};
@@ -76,6 +77,7 @@ export function mountConnect(retry: () => void, parts: Parts = pageParts()) {
 		}, true);
 		dialog.addEventListener(type, (event) => event.stopPropagation()); // what happens in the overlay stays there; its button has already run
 	}
+	delete text.dataset.m; // after boot the stream, not a late theme translation, owns this line
 	parts.reload?.remove();
 	parts.retry.addEventListener("click", retry);
 	return (status: Status) => {

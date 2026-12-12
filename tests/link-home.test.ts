@@ -88,6 +88,25 @@ test("Home setup points to this Teams page only on the host and never adds a set
 	}
 });
 
+test("first connection doesn't autofocus Teams; Retry restores the entry when Chrome still reports the closed dialog's text", async () => {
+	const { home: h, slot, overlay, line, retry } = await home();
+	const connecting = { state: "connecting" as const, attempt: 0 };
+	h.status(connecting, () => line.focus());
+	h.net({ bases: [] });
+	h.status(live, () => line.blur());
+	assert.equal(page.activeElement, page.body, "the connecting line wasn't a request to open Teams");
+	const entry = slot.querySelector("a")!;
+	entry.focus();
+	h.status({ state: "reconnecting", attempt: 1 }, () => line.focus());
+	assert.ok(overlay.contains(entry) && page.activeElement === entry);
+	h.status({ state: "offline", attempt: 9 });
+	retry.focus();
+	h.status({ state: "reconnecting", attempt: 0 }, () => line.focus());
+	h.net({ bases: [] });
+	h.status(live); // Chrome drops focus to BODY a frame later if nothing takes it now.
+	assert.ok(slot.contains(entry) && page.activeElement === entry);
+});
+
 test("the offline Teams route moves focus to the guard; a retry falling back to body returns to the map entry", async () => {
 	const { home: h, slot, overlay, line, retry } = await home();
 	h.status({ state: "offline", attempt: 9 });
@@ -100,6 +119,20 @@ test("the offline Teams route moves focus to the guard; a retry falling back to 
 	assert.ok(page.activeElement === entry && slot.contains(entry));
 });
 
+test("on the offline Teams route the hidden Home entry cannot take focus, so the heading does", async () => {
+	const { home: h, slot, overlay, line, retry } = await home();
+	const title = new El("h2");
+	title.id = "settings-title";
+	page.body.append(title);
+	h.status({ state: "offline", attempt: 9 });
+	const entry = overlay.querySelector("a")!;
+	entry.focus = () => {}; // the real Home region is display:none outside the map
+	retry.focus();
+	h.status({ state: "reconnecting", attempt: 0 }, () => line.focus());
+	h.status(live);
+	assert.ok(slot.contains(entry) && page.activeElement === title);
+});
+
 test("a focused Teams entry follows both modal transitions, without stealing focus from another control", async () => {
 	const { home: h, slot, overlay } = await home();
 	const offline = { state: "offline" as const, attempt: 9 }, other = new El("button"), retry = new El("button");
@@ -110,9 +143,8 @@ test("a focused Teams entry follows both modal transitions, without stealing foc
 	entry.focus();
 	h.status(offline, () => retry.focus()); // showModal moves focus before the summary moves
 	assert.ok(page.activeElement === entry && overlay.contains(entry));
-	h.status(live, () => other.focus()); // close restores the old page focus
-	assert.ok(page.activeElement === entry && slot.contains(entry));
-	other.focus();
+	h.status(live, () => other.focus()); // closing moved focus to another valid control
+	assert.ok(page.activeElement === other && slot.contains(entry), "a valid restoration wins even when Teams was focused in the overlay");
 	h.status(offline, () => retry.focus());
 	assert.ok(page.activeElement === retry);
 	h.status(live, () => other.focus());

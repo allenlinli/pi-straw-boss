@@ -227,6 +227,7 @@ test("the page's markup: This device is always there with its words, the three d
 	for (const name of ["phone", "teams", "server"]) assert.match(html, new RegExp(`<details class="set-group" id="set-${name}"(?: hidden)?><summary><h3 data-m="set_${name}">`), name);
 	assert.match(html, /<a[^>]+id="teams-route"[^>]+data-route="settings\/teams"/);
 	assert.match(html, /id="settings-title"[^>]+tabindex="-1"/);
+	assert.doesNotMatch(html, /id="settings-title"[^>]*data-m=/, "a late theme retranslation must not overwrite Settings / Teams with the static Settings label");
 	assert.match(html, /id="settings-load"/);
 	assert.match(html, /class="head-back"[^>]+data-back/);
 	assert.match(html, /<a class="pair-btn prefs-btn" id="prefs" href="settings" data-route="settings"/);

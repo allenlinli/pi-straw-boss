@@ -83,6 +83,28 @@ test("Home heading counts the same bases and sessions as the reading, not allied
 	assert.ok(el("map-counts") && !el("map-counts").hasAttribute("aria-live"));
 });
 
+test("late theme translation keeps the route heading and connection state", async () => {
+	const { retranslate } = await import("../gui/i18n.ts");
+	const { mountConnect } = await import("../gui/connect.ts");
+	const title = markup.match(/<h2 id="settings-title"[^>]*>.*?<\/h2>/)![0], status = markup.match(/<p id="connect-text"[^>]*>.*?<\/p>/)![0];
+	const dom = new DOMParser().parseFromString(`<div>${title}${status}<span data-m="settings"></span></div>`, "text/html");
+	page.body.replaceChildren(dom.body.firstElementChild as unknown as El);
+	const heading = page.getElementById("settings-title")!, line = page.getElementById("connect-text")!;
+	heading.textContent = "Settings / Teams";
+	mountConnect(() => {}, { win: new El("window"), dialog: new El("dialog"), retry: new El("button"), guarded: [], text: line } as never);
+	line.textContent = "Reconnecting…";
+	retranslate();
+	assert.equal(page.body.querySelector("span")!.textContent, "Settings");
+	assert.equal(heading.textContent, "Settings / Teams");
+	assert.equal(line.textContent, "Reconnecting…");
+});
+
+test("on a recorded phone map the connection state and time share the row after More, not the main navigation row", () => {
+	const css = readFileSync(new URL("../gui/style.css", import.meta.url), "utf8");
+	assert.ok(css.includes('body[data-route="map"][data-recorded] .link { order: 3;'), "connection moves after More and before the timestamp");
+	assert.ok(css.includes('body[data-route="map"][data-recorded] #map-last { order: 4;'));
+});
+
 test("only an empty reading gets the decorative lighthouse; one real New base control serves both states", () => {
 	const el = frame();
 	assert.equal(el("map-empty")?.querySelector("img")?.getAttribute("alt"), "");

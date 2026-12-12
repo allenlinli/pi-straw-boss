@@ -87,6 +87,20 @@ test("retry keeps focus inside the guard and restores the original control if na
 	assert.ok(doc.activeElement === p.app);
 });
 
+test("a closing dialog can still own the focus until layout; restore the previous control without overriding another one", () => {
+	const p = page();
+	p.status(of("offline", 9));
+	p.doc.activeElement = p.retry;
+	p.status(of("reconnecting"));
+	assert.equal(p.doc.activeElement, p.text);
+	p.status(of("live"));
+	assert.equal(p.doc.activeElement, p.app);
+	p.status(of("offline", 9));
+	const other = p.doc.activeElement = new Part();
+	p.status(of("live"));
+	assert.equal(p.doc.activeElement, other);
+});
+
 test("before the first state the overlay is modal over an inert page, with the connecting line", () => {
 	const p = page();
 	assert.equal(connectOf(of("connecting")), "connecting");

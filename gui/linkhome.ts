@@ -72,12 +72,17 @@ export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement, openTeams
 			paint();
 		},
 		status(next: Status, guard?: (status: Status) => void) {
-			const focused = document.activeElement === entry;
-			const returning = target === overlay && next.state === "live" && overlay.closest("dialog")?.contains(document.activeElement);
+			const focused = document.activeElement === entry, dialog = overlay.closest("dialog");
+			const returning = target === overlay && next.state === "live" && (focused || connection.state !== "connecting") && dialog?.contains(document.activeElement);
 			guard?.(next); // showModal and close can both move focus before the region changes parents
 			if (next.problem || (connection.state === "live" && next.state !== "live")) stale = true;
 			connection = next;
-			paint(focused || (returning && document.activeElement === document.body));
+			paint(focused && next.state !== "live");
+			// The previous entry was inside the closed guard until paint moved it. Never replace a valid restoration.
+			if (returning) for (const control of [entry, document.getElementById("settings-title"), document.querySelector<HTMLElement>(".brand"), document.querySelector<HTMLElement>(".zen-menubtn")]) {
+				if (document.activeElement !== document.body && !dialog.contains(document.activeElement)) break;
+				control?.focus({ preventScroll: true });
+			}
 		},
 	};
 }

@@ -823,6 +823,9 @@ A project's work pool holds todos nobody has claimed and todos that come back on
 
 **Waiting.** A main or child can post an item with `waitsOn: ["car:817d7ebf1", "ticket:EX-4"]` and `until: "2h"`.
 The pool offers the item, lets a main claim it or pushes it to another device only after both links have landed and two hours have passed.
+In a project bound to a tracker through ttt, sb refuses the whole `todo move` to the pool if any selected todo's `until` is 24 hours or more away.
+The todos stay pending in the original list; sb does not create a ticket.
+Without a tracker binding, the pool accepts longer waits.
 A moved todo keeps its links and deadline as well as the conditions on the post; the later deadline applies.
 `pool wait` replaces the links on an open item with `waitsOn`, clears them with `[]` and leaves them alone if only `until` changes.
 Use `until: "0s"` to lift the time block without changing the links.

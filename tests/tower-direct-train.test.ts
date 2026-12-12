@@ -201,21 +201,26 @@ async function board(code: string, ended: boolean) {
 }
 const closeAsks = () => tower().frames.filter((f) => f.namespace === "straw-boss/control" && (f.payload as { type?: string }).type === "close-main");
 
-test("a train's done milestone closes its pane by code once its board says it ended: recorded in the logbook, no run", async () => {
+const landed = "train 1212o landed\nCar: MP-7134 403471e3 landed (train_car)";
+for (const [code, name, report] of [
+	[CODE, "train 1202q", "train 1202q landed nothing: merged nothing"],
+	["2026-12-12-o", "train 1212o", landed],
+] as const) test(`${name}'s done milestone closes its pane once its board says it ended: recorded in the logbook, no run`, async () => {
 	await trainServer();
-	sendManifest(manifest());
+	sendManifest(manifest(code));
 	await until(() => sentTo(INTEG.id).length === 1, "the train opened");
-	await board(CODE, true);
-	const TRAIN = { id: "train-1", name: "train 1202q" };
-	tower().incoming(TRAIN, { id: "d1", content: { text: callTower(TRAIN, "train 1202q landed nothing: merged nothing", "milestone").replace("reply=expected", "reply=none") } } as never);
-	await until(() => closeAsks().length === 1, "the close ask");
+	await board(code, true);
+	const TRAIN = { id: "train-1", name };
+	tower().incoming(TRAIN, { id: "d1", content: { text: callTower(TRAIN, report, "milestone").replace("reply=expected", "reply=none") } } as never);
+	await until(() => closeAsks().length > 0 || readQueue(world.slot, "wA").length > 0, "close or queue");
+	assert.equal(closeAsks().length, 1, "a car result is not a slip");
 	const frame = closeAsks()[0]!;
 	assert.equal((frame.payload as { to: string }).to, "train-1");
 	tower().broker({ type: "extension_message", namespace: "straw-boss/control", fromSessionId: "train-1", payload: { version: 1, type: "close-main-result", to: "sb-tower-wa", reqId: (frame.payload as { reqId: string }).reqId, accepted: true } });
 	world.sessions = world.sessions.filter((x) => x.id !== "train-1");
 	await until(() => logLines("tower-direct").some((l) => /kind=train from=train-1 outcome=delivered why=closed/.test(l)), "the close line");
 	const { readBook } = await import("../src/server/logbook.ts");
-	assert.deepEqual(readBook(world.stateDir, Date.now()).entries.filter((e) => e.from.id === "train-1").map((e) => [e.kind, e.woke ?? false]), [["milestone", false]]);
+	assert.deepEqual(readBook(world.stateDir, Date.now()).entries.filter((e) => e.from.id === "train-1").map((e) => [e.kind, e.woke ?? false, e.text]), [["milestone", false, report.replace("\n", " ")]]);
 	assert.deepEqual(readQueue(world.slot, "wA"), []);
 	assert.deepEqual(runs(), []);
 });
@@ -307,6 +312,19 @@ async function endedTrain(status = "idle") {
 const done = (t: { id: string; name: string }, id: string) => tower().incoming(t, { id, content: { text: callTower(t, "train 1202q landed nothing: merged nothing", "milestone").replace("reply=expected", "reply=none") } } as never);
 const answerClose = (frame: { payload?: unknown }, accepted: boolean, reason?: string) => tower().broker({ type: "extension_message", namespace: "straw-boss/control", fromSessionId: "train-1", payload: { version: 1, type: "close-main-result", to: "sb-tower-wa", reqId: (frame.payload as { reqId: string }).reqId, accepted, ...(reason ? { reason } : {}) } });
 const closeNotices = () => readQueue(world.slot, "wA").filter((e) => e.kind === "notice" && /sb could not close train 1202q/.test(e.text));
+
+test("a car result never hides a slip or manifest, or changes a non-train's routing", async () => {
+	const t = await endedTrain();
+	for (const [id, sender, body] of [
+		["slip", t, `${landed}\n${carSlip("T-15", "a".repeat(40))}`],
+		["manifest", t, `${landed}\n${manifest()}`],
+		["main", COORD, landed],
+	] as const) {
+		tower().incoming(sender, { id, content: { text: callTower(sender, body, "milestone").replace("reply=expected", "reply=none") } } as never);
+		await until(() => readQueue(world.slot, "wA").some((e) => bodyOf(e.text) === body), `queued ${id}`);
+	}
+	assert.equal(closeAsks().length, 0);
+});
 
 test("RV-F003: a close the train refuses sends one train-close notice, and the tower wakes once", async () => {
 	const t = await endedTrain();

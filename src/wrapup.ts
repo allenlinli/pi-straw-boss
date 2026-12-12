@@ -1,5 +1,5 @@
 import { asBoss } from "./autoscope.ts";
-import { poolAtWrap } from "./pool/wrap.ts";
+import { poolAtWrap, wrapReport } from "./pool/wrap.ts";
 import { mainName } from "./closeoutrule.ts";
 import type { NormalEnd } from "./closing.ts";
 import { Type } from "typebox";
@@ -32,7 +32,6 @@ export const idleClock = (now: () => number, idleMs = IDLE_MS) => clockOf(now, i
 
 export interface WrapDeps extends ProbeDeps {
 	reach: Pick<Reach, "callTower" | "send">;
-	/** Only moves still held for automatic retry. They have not been posted. */
 	flushMoves(cwd: string): string;
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	duty(): string;
@@ -115,11 +114,8 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 					if (refused) throw new Error(refused);
 					const why = await notReady(c), cleanup = await cleanupReport(pi.events, sessionOf(c)); // listed, never run (wrapledger.ts)
 					if (why.length) throw new Error(`Not ready to wrap up: ${why.join("; ")}.${cleanup ? `\n${cleanup}` : ""}`);
-					const pending = () => {
-						const held = d.flushMoves(c.cwd ?? cfg.cwd()), pool = poolAtWrap(guiDir, me(), s.file, s.branch());
-						return { pool, summary: held ? `${text}\n${held}` : text, notes: [held, cleanup].filter(Boolean).join("\n") };
-					};
-					const { pool, summary: report, notes } = pending(), title = `Wrap up ${name()}?`, question = `${report}\n\n${pool}`;
+					const pending = () => ({ ...wrapReport(text, d.flushMoves(c.cwd ?? cfg.cwd()), cleanup), pool: poolAtWrap(guiDir, me(), s.file, s.branch()) });
+					const { pool, report, notes } = pending(), title = `Wrap up ${name()}?`, question = `${report}\n\n${pool}`;
 					if (!pool && s.autoOn()) return finish(report, true, false, notes);
 					if (!pool && d.attended?.() === false) return finish(report, true, true, notes);
 					if (!c.hasUI) {
@@ -133,7 +129,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 					const since = await notReady(c), latest = pending();
 					if (latest.pool && latest.pool !== pool) since.push("unclaimed pool work or its worktrees changed");
 					if (since.length) return reply(`${auto ? "Auto mode approved" : "The boss said yes"}, but while he was asked: ${since.join("; ")}. Nothing closed and nothing was sent: handle them, then call boss_wrap again.`, { wrapped: false });
-					return finish(latest.summary, auto, false, latest.notes);
+					return finish(latest.report, auto, false, latest.notes);
 				})()),
 			});
 			if (closer || !d.control) return;

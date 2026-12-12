@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { openStore, storeDirFor } from "@weihung1017/work-store";
+import { claimOp, releaseOp } from "@weihung1017/work-store/rules";
+import { clearHeir, writeHeir } from "../src/carry.ts";
+import type { MainCap, MainFacts } from "../src/capacity.ts";
+import type { OwnerAnswer } from "../src/owner.ts";
+import { handOnClaims } from "../src/pool/lineage.ts";
+import { DEAD_HOLD_MS } from "../src/pool/rule.ts";
+import { poolDir, poolKey, readPools } from "../src/pool/store.ts";
+import { ownerReply } from "../src/server/ownerops.ts";
+import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
+import { fakeClock } from "./fake-clock.ts";
+import { type Agent, World } from "./fakes.ts";
+import { repos } from "./topic-fixture.ts";
+
+const MIN = 60_000;
+function rig(t: TestContext) {
+	const world = new World(), stateDir = world.stateDir, r = repos(), clock = fakeClock();
+	t.after(async () => { await world.stopAll(); rmSync(r.root, { recursive: true, force: true }); });
+	const key = poolKey(r.sb).key, folder = join(poolDir(stateDir, key), "tickets"), file = join(folder, "mp-1.json");
+	const agent = (id: string) => world.agent({ id, tab: `w${id}:t1`, pane: `w${id}:p1`, deps: { now: clock.now } });
+	const first = agent("first"), second = agent("second"), live = new Set([first.id, second.id]);
+	function start(a: Agent, ticket = "MP-1", cwd = r.sb) {
+		const out: { refuse?: string } = {};
+		a.emit("teamwork:claiming", { v: 1, sessionId: a.id, cwd, ticket, out });
+		return out.refuse; // pi-team-work 0.7 reads this before yielding to any promise
+	}
+	const store = openStore(storeDirFor(r.sb).dir);
+	store.init({ root: r.sb }); store.setBinding({ source: "linear", targets: ["MP"] });
+	const record = (id = "MP-1") => store.create("sync", { local: { title: "Issue", state: "open" }, remote: { id, target: "MP", source: "linear", cache: { type: "unstarted" } } }).uid;
+	const claim = (uid: string) => store.transactSteps(uid, "ttt", [x => claimOp(x, { kind: "user", user: "me" }, { now: clock.now(), who: { user: "me" }, link: () => undefined })]);
+	const release = (uid: string, outcome: "returned" | "done" | "dropped") => store.transactSteps(uid, outcome === "returned" ? "ttt" : "sync", [x => releaseOp(x, { outcome, now: clock.now(), why: "handoff or sync" })]);
+	const told: { to: string; text: string }[] = [], towers: { workspace?: string; text: string; key: string }[] = [];
+	const tell = async (to: string, text: string) => (told.push({ to, text }), true);
+	const deps: PoolWatchDeps = { stateDir, now: clock.now, log: () => {}, live: () => live, cwdOf: () => r.sb, tell, tellHead: async () => false,
+		tellTower: async (workspace, text, key) => (towers.push({ workspace, text, key }), true), waitDelivery: async () => ({ live, tell, tower: async () => false }) };
+	const near: MainFacts = { session: second.id, name: second.id, role: "main", workspace: "near", state: "idle", workers: [], paneStatus: "idle" };
+	const tick = (caps: MainCap[] = []) => createPoolWatch(deps).tick([near], caps); // restart each minute: no process-local marks
+	const owners = async (ticket: string) => ((await ownerReply(deps, { cmd: "owner", ticket })) as unknown as OwnerAnswer).owners;
+	return { stateDir, r, key, folder, file, clock, first, second, start, store, record, claim, release, told, towers, tick, live, owners, deps };
+}
+
+test("T2 reserves a ticket even in a project with no pool yet; the owner op and the next start follow the handover", async t => {
+	const w = rig(t), { first, second, start, clock, stateDir, file } = w;
+	assert.equal(start(first), undefined);
+	assert.match(start(second, "mp-1", join(w.r.wt, "src")) ?? "", /first/);
+	assert.deepEqual(readPools(stateDir), [{ key: w.key, project: w.r.sb }]);
+	assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { v: 1, ticket: "MP-1", session: first.id, at: clock.now() });
+	assert.equal(start(first), undefined);
+	writeHeir(stateDir, first.id, second.id, clock.now());
+	assert.equal(start(second), undefined);
+	assert.match(start(first) ?? "", /second/);
+	const owner = (await w.owners("mP-1")).find(o => o.session === second.id);
+	assert.equal(owner?.match, "ticket");
+	handOnClaims(stateDir, first.id, second.id, clock.now()); clearHeir(stateDir, first.id);
+	assert.match(start(first) ?? "", /second/, "the old main's role can go");
+	assert.equal(start(first, "mp-1", w.r.ttt), undefined, "different projects can repeat an id");
+});
+
+test("folded ticket names keep separators inside one filename without conflating distinct ids", t => {
+	const { first, second, start, folder } = rig(t);
+	const ids = ["acme/api#9", "acme-api#9", "acme_api#9", "../api#9", "#9", "acme#9", "con", "a.b", "a/b", "a#b"];
+	for (const id of ids) {
+		assert.equal(start(first, id), undefined);
+		assert.match(start(second, id.toUpperCase()) ?? "", /first/);
+	}
+	assert.deepEqual(readdirSync(folder).map(n => JSON.parse(readFileSync(join(folder, n), "utf8")).ticket).sort(), ids.sort());
+});
+
+test("a failed local write refuses synchronously; no bad or partial reservation is treated as a free ticket", t => {
+	const { start, first, file, folder } = rig(t);
+	mkdirSync(join(folder, ".."), { recursive: true }); writeFileSync(folder, "not a directory");
+	assert.ok(start(first));
+	rmSync(folder); mkdirSync(folder); writeFileSync(file, "{");
+	assert.ok(start(first));
+	assert.equal(readFileSync(file, "utf8"), "{");
+	rmSync(file); assert.equal(start(first), undefined);
+	assert.ok(existsSync(file));
+});
+
+test("the responder leaves an earlier refusal, other protocol versions and a disabled pool alone", t => {
+	const { stateDir, first, folder, start, r } = rig(t);
+	for (const [v, out] of [[2, {}], [1, { refuse: "already refused" }]] as const) {
+		first.emit("teamwork:claiming", { v, out, ticket: "MP-1", sessionId: first.id, cwd: r.sb });
+		assert.deepEqual(out, v === 2 ? {} : { refuse: "already refused" });
+	}
+	writeFileSync(join(stateDir, "config.json"), JSON.stringify({ pool: { enabled: false } }));
+	assert.equal(start(first), undefined); assert.equal(existsSync(folder), false);
+});
+
+test("ttt holds the record as a user; sync ends the local claim and wakes the ticket waiter once with no follow-up event", async t => {
+	const w = rig(t), uid = w.record();
+	assert.equal(w.start(w.first), undefined); w.claim(uid);
+	const held = w.store.get(uid);
+	const waiter: MainCap = { session: w.second.id, v: 1, open: 1, ready: [], doing: [], updated: w.clock.now(), waits: [{ id: 9, links: ["ticket:MP-1"] }] };
+	w.clock.advance(11 * MIN); await w.tick([waiter]);
+	assert.ok(existsSync(w.file)); assert.deepEqual(w.store.get(uid), held);
+	assert.deepEqual([w.told, w.towers], [[], []]);
+	assert.ok((await w.owners("MP-1")).some(o => o.session === w.first.id));
+	w.release(uid, "done"); await w.tick([waiter]); await w.tick([waiter]);
+	assert.equal(existsSync(w.file), false);
+	assert.deepEqual(w.told.map(x => x.to).sort(), ["first", "second"]);
+	assert.match(w.told.find(x => x.to === "second")!.text, /ticket:MP-1.*clear waitsOn/);
+	assert.match(w.told.find(x => x.to === "first")!.text, /pool_closed.*MP-1/);
+	assert.ok(!(await w.owners("MP-1")).some(o => o.session === w.first.id));
+});
+
+for (const outcome of ["done", "dropped"] as const) for (const completed of [true, false]) {
+	test(`a ${outcome} before the first look tells the successor once unless its indexed todo is completed (${completed})`, async t => {
+		const w = rig(t), uid = w.record(); w.start(w.first); w.claim(uid);
+		writeHeir(w.stateDir, w.first.id, w.second.id, w.clock.now());
+		const dir = join(w.stateDir, "capacity"); mkdirSync(dir, { recursive: true });
+		const row = (todo: number, status: string) => ({ todo, id: "mp-1", status, since: w.clock.now() });
+		writeFileSync(join(dir, "second.json"), JSON.stringify({ session: "second", tickets: [...(completed ? [] : [row(2, "in_progress")]), row(1, "completed")] }));
+		w.release(uid, outcome); assert.ok(existsSync(w.file));
+		await w.tick(); await w.tick();
+		assert.equal(existsSync(w.file), false); assert.deepEqual(w.told.map(x => x.to), completed ? [] : ["second"]);
+		if (!completed) assert.match(w.told[0]!.text, outcome === "done" ? /pool_closed.*MP-1/ : /pool_dropped.*MP-1/);
+	});
+}
+
+test("an explicit return is immediate, even between looks; an older return does not cancel a later attempt", async t => {
+	const w = rig(t), uid = w.record(); w.start(w.first); w.claim(uid);
+	w.clock.advance(MIN); w.release(uid, "returned"); await w.tick(); w.clock.advance(1);
+	assert.equal(w.start(w.second), undefined); assert.ok(existsSync(w.file));
+	w.clock.advance(MIN); await w.tick(); assert.ok(existsSync(w.file));
+	w.claim(uid); await w.tick(); w.release(uid, "returned"); await w.tick();
+	assert.equal(existsSync(w.file), false); assert.deepEqual([w.told, w.towers], [[], []]);
+});
+
+test("unconfirmed starts (missing or open record) last ten minutes, never offered or raised", async t => {
+	const w = rig(t); w.record(); w.start(w.first); w.start(w.first, "MP-2");
+	w.clock.advance(10 * MIN - 1); await w.tick();
+	assert.match(w.start(w.second) ?? "", /first/); assert.match(w.start(w.second, "MP-2") ?? "", /first/);
+	w.clock.advance(1); await w.tick();
+	assert.deepEqual(readdirSync(w.folder), []); assert.deepEqual([w.told, w.towers], [[], []]);
+});
+
+test("a busy record waits for another look; a stale end never frees a new claim", async t => {
+	const w = rig(t), uid = w.record(); w.start(w.first); w.claim(uid); await w.tick(); w.release(uid, "done");
+	const lock = join(storeDirFor(w.r.sb).dir, "locks", `${uid}.lock`);
+	mkdirSync(lock, { recursive: true }); writeFileSync(join(lock, "owner"), "busy");
+	await w.tick(); assert.ok(existsSync(w.file)); assert.deepEqual(w.told, []);
+	rmSync(lock, { recursive: true });
+	w.deps.tell = async (to, text) => { w.told.push({ to, text }); w.clock.advance(1); assert.equal(w.start(w.second), undefined); return true; };
+	await w.tick(); await w.tick();
+	assert.equal(w.told.length, 1); assert.match(w.start(w.first) ?? "", /second/);
+});
+
+test("only continuous absence of the lineage head counts, across restarts; the tower hears once and the source stays claimed", async t => {
+	const w = rig(t), uid = w.record(); w.start(w.first); w.claim(uid); const held = w.store.get(uid);
+	w.clock.advance(2 * DEAD_HOLD_MS); w.live.delete(w.first.id); await w.tick();
+	w.clock.advance(DEAD_HOLD_MS - 1); await w.tick(); assert.ok(existsSync(w.file));
+	w.live.add(w.first.id); await w.tick(); w.live.delete(w.first.id); await w.tick();
+	w.clock.advance(2); await w.tick(); assert.deepEqual(w.towers, []);
+	w.clock.advance(DEAD_HOLD_MS); await w.tick(); await w.tick();
+	assert.equal(existsSync(w.file), false); assert.deepEqual(w.store.get(uid), held);
+	assert.equal(w.towers.length, 1); assert.equal(w.towers[0]!.workspace, "near");
+	assert.match(w.towers[0]!.text, /MP-1.*In Progress.*team_work pickup/);
+});

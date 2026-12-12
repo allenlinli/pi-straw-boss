@@ -1,5 +1,6 @@
 import {untilOf,timeBlocked} from './timeblock.ts';
 import { parseLinks, waitLinks } from './links.ts';
+import { poolMark } from './waits.ts';
 
 interface TodoKey { id: number; uid?: string }
 export interface WaitIndex {
@@ -38,9 +39,16 @@ export function waitIndexer(prior: TodoKey[] = [], priorWaits:WaitIndex['waits']
 	return (snapshot: unknown,now=Date.now()): WaitIndex => {
 		const raw = (snapshot as { tasks?: unknown } | undefined)?.tasks;
 		const ended = new Map<string, TodoKey>(), waits: NonNullable<WaitIndex['waits']> = [], waitTodos: TodoKey[] = [];
+		const recent = new Map(prior.map(t => [ident(t), t]));
 		for (const x of Array.isArray(raw) ? raw : []) {
 			const key = keyOf(x); if (!key) continue;
-			if (x.status === 'completed' || x.status === 'deleted') ended.set(ident(key), key);
+			// Deleting a pool copy returns it unless we already recorded completion. A move always closes only the number.
+			if (x.status === 'deleted' && (x.moved || (poolMark(x) && !recent.has(ident(key))))) {
+				// Preserve the local closure's place when repairing an old move proof.
+				const local = { id: key.id };
+				ended.set(ident(local), local);
+				if (recent.has(ident(key))) recent.set(ident(key), local);
+			} else if (x.status === 'completed' || x.status === 'deleted') ended.set(ident(key), key);
 			else if (x.status === 'pending' || x.status === 'in_progress') {
 				const list = waitLinks(x.metadata?.waitsOn), at = untilOf(x.metadata?.until), old = times.get(ident(key));
 				const timed = at !== undefined && (timeBlocked(at, now) || old?.until === at);
@@ -49,7 +57,7 @@ export function waitIndexer(prior: TodoKey[] = [], priorWaits:WaitIndex['waits']
 			}
 		}
 		const newest = [...ended.values()].reverse(), order = new Map<string, TodoKey>();
-		for (const x of [...newest.filter(t => seen && !seen.has(ident(t))), ...prior, ...newest]) if (ended.has(ident(x))) order.set(ident(x), x);
+		for (const x of [...newest.filter(t => seen && !seen.has(ident(t))), ...recent.values(), ...newest]) if (ended.has(ident(x))) order.set(ident(x), x);
 		times = new Map(waits.map(w => [ident(w), w])); seen = new Set(ended.keys()); prior = [...order.values()].slice(0, 64);
 		return { ...(waits.length && { waits }), ...(prior.length && { closed: prior }), ...(waitTodos.length && { waitTodos }) };
 	};

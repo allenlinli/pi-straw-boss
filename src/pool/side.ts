@@ -17,7 +17,7 @@ const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null 
 /** A claim as the sidecar keeps it: who holds it now (`by`, which a hand-on moves while the record's holder stays its claimant) and the process facts. `imported` is the record's `holder.todo`. */
 export type SideClaim = Omit<Claim, "imported">;
 export interface Side {
-	v: 1; claim?: SideClaim; claims?: number; away?: Item["away"]; from?: Item["from"]; declines?: Item["declines"]; unplaceable?: Item["unplaceable"]; priorityProof?: Item["priorityProof"];
+	v: 1; claim?: SideClaim; claims?: number; away?: Item["away"]; from?: Item["from"]; declines?: Item["declines"]; unplaceable?: Item["unplaceable"]; movedUid?: string; priorityProof?: Item["priorityProof"];
 	runs?: number; returns?: number; held?: Item["held"]; device?: Item["device"];
 	/** A pushed item its home has not confirmed: kept here whole, since it gets its record only at the confirm (§6). */ pending?: Item;
 	/** Taken back at once (`removeItem`): dropped in the store, gone from sb's view. */ removed?: true;
@@ -120,7 +120,7 @@ export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home
 	const foreign = l.state === "claimed" && home !== undefined && sb.home !== home && !(h?.kind === "device" && side.away);
 	const fo = l.for as { session?: string; until?: string; user?: string } | undefined;
 	return {
-		v: 1, id: r.uid, project, kind: l.every !== undefined ? "standing" : "once", task, ...(r.remote ? { source: sourceOf(r.remote) } : {}), ...(side.priorityProof ? { priorityProof: side.priorityProof } : {}), posted: postedOf(r),
+		v: 1, id: r.uid, project, kind: l.every !== undefined ? "standing" : "once", task, ...(r.remote ? { source: sourceOf(r.remote) } : {}), ...(side.movedUid && side.movedUid === task.uid && { movedUid: side.movedUid }), ...(side.priorityProof ? { priorityProof: side.priorityProof } : {}), posted: postedOf(r),
 		...(fo?.session !== undefined ? { for: { session: fo.session, until: Date.parse(fo.until ?? "") } } : {}), ...(fo?.user !== undefined ? { forUser: fo.user } : {}),
 		...(l.waits && waitFields(l.waits, l.reached)), ...(waitSince && { waitSince }), ...(l.reached && { reached: l.reached }), ...(l.until !== undefined ? { until: Date.parse(l.until) } : {}), ...(l.every !== undefined ? { every: l.every } : {}), ...(l.due !== undefined ? { due: Date.parse(l.due) } : {}),
 		state, ...(claim ? { claim } : {}), ...(holder ? { holder } : {}), ...(foreign ? { foreign: true as const } : {}), ...(side.claims !== undefined ? { claims: side.claims } : {}), runs: side.runs ?? 0, ...(isObject(sb.last) ? { last: sb.last as Item["last"] } : {}),
@@ -177,7 +177,7 @@ export function splitItem(it: Item, was?: WorkRecord, home?: string): { record: 
 	const record = { ...(was ?? { uid: it.id, created: iso(it.posted.at), by: { ...posted, ...(it.posted.name ? { name: it.posted.name } : {}) } }), local, ext: { ...(was?.ext ?? {}), sb } };
 	const { imported: _i, ...claim } = it.claim ?? ({} as Claim);
 	const side: Side = { v: 1, ...(it.claim ? { claim: claim as SideClaim } : {}), ...(it.claims !== undefined ? { claims: it.claims } : {}), ...(it.away ? { away: it.away } : {}), ...(it.from ? { from: it.from } : {}),
-		...(it.declines ? { declines: it.declines } : {}), ...(it.unplaceable ? { unplaceable: it.unplaceable } : {}), ...(it.priorityProof ? { priorityProof: it.priorityProof } : {}), ...(it.runs ? { runs: it.runs } : {}),
+		...(it.declines ? { declines: it.declines } : {}), ...(it.unplaceable ? { unplaceable: it.unplaceable } : {}), ...(it.movedUid && { movedUid: it.movedUid }), ...(it.priorityProof ? { priorityProof: it.priorityProof } : {}), ...(it.runs ? { runs: it.runs } : {}),
 		...(it.returns !== undefined ? { returns: it.returns } : {}), ...(it.held ? { held: it.held } : {}), ...(it.device ? { device: it.device } : {}), ...(it.dropTold !== undefined ? { dropTold: it.dropTold } : {}), ...(dSide ? { dispatch: dSide } : {}) };
 	return { record: record as NewRecord & { local: Local }, side };
 }

@@ -56,16 +56,16 @@ export function postMove(stateDir: string, file: string, o: PostOpts & { from?: 
 	if (no) throw new Error(no);
 	// The move file is an input, not evidence. Check the entire batch before writing its first item. An offline sweep finds the same tombstones through sb's role record.
 	const urgent = m.tasks.filter(t => isObject(t.metadata) && t.metadata.priority === "urgent");
-	if (urgent.length) {
-		const source = o.ledger ? o.ledger() : ledgerOfPoster(stateDir, m.from);
-		const tombs = new Map(source.filter(t => t.status === "deleted" && isObject(t.moved) && t.moved.to === "pool" && t.moved.from === m.from && t.moved.moveId === m.moveId).map(t => [t.uid, t]));
-		for (const t of urgent) {
-			const was = tombs.get(t.uid);
-			if (typeof t.uid !== "string" || !t.uid || was?.id !== t.id || !isObject(was?.metadata) || was.metadata.priority !== "urgent" || was.metadata.ticket !== (t.metadata as Json).ticket) throw new Error("sb: an urgent move to the pool needs the matching urgent todo in the source ledger");
-		}
+	const source = o.ledger?.() ?? (m.tasks.some(t => typeof t.uid === 'string') ? ledgerOfPoster(stateDir, m.from) : []);
+	const tombs = new Map(source.filter(t => t.status === "deleted" && isObject(t.moved) && t.moved.to === "pool" && t.moved.from === m.from && t.moved.moveId === m.moveId).map(t => [t.uid, t]));
+	const movedUid = (t: Json) => o.by === `session:${m.from}` && typeof t.uid === 'string' && typeof t.id === 'number'
+		&& tombs.get(t.uid)?.id === t.id ? t.uid : undefined;
+	for (const t of urgent) {
+		const was = tombs.get(t.uid);
+		if (typeof t.uid !== "string" || !t.uid || was?.id !== t.id || !isObject(was?.metadata) || was.metadata.priority !== "urgent" || was.metadata.ticket !== (t.metadata as Json).ticket) throw new Error("sb: an urgent move to the pool needs the matching urgent todo in the source ledger");
 	}
 	const items = postBatch(m.tasks, (t, after) => postItem(stateDir, {
-		...common(o), ...(isObject(t.metadata) && t.metadata.priority === 'urgent' ? { priorityProof: 'ledger' } : {}),
+		...common(o), movedUid: movedUid(t), ...(isObject(t.metadata) && t.metadata.priority === 'urgent' ? { priorityProof: 'ledger' } : {}),
 		task: aimed(withoutProof(poolTaskOf(t)), o), after: [...after, ...(o.after ?? [])],
 	}));
 	mkdirSync(join(mark, ".."), { recursive: true, mode: 0o700 });

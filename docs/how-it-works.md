@@ -880,7 +880,14 @@ For `car:817d7ebf1 later`, pi-todo-ledger rejects the whole change, identifies `
 Without one of those prefixes on the first word, `waitsOn` is free text, such as `Wei Hung` or `CI`.
 A malformed list on an old todo does not prevent imports, moves, edits to other fields, or completion.
 
-A `car:` link takes 7–40 hex digits. A `train:` link is reached at its first landing or its recorded end (including `none`); `item:` when the pool item is done; `todo:<session8>#<id>` or `todo:<uid>` when the capacity file records completion or deletion. Dropping an item does not satisfy its link. A car landing for a `ticket:` sends a progress notice; only a completed record bound to that ticket or its tomb satisfies the wait. A main records `release:<app>/<env>@<version>` with `pool done`; the tower logbook names the reporter, and the release reaches waits on that version or earlier ones in that environment. In prose, a whole token counts only if it matches a known car head (at least seven hex digits) or a known train code. A ticket number alone does not count.
+A `car:` link takes 7–40 hex digits. A `train:` link is reached at its first landing or its recorded end (including `none`); `item:` when the pool item is done.
+A `todo:<session8>#<id>` or `todo:<uid>` link is reached when the capacity file records completion or deletion.
+Moving a todo satisfies only the link to its original `todo:<session8>#<id>`.
+If you move it to another session, `todo:<uid>` waits for that session to complete or delete it.
+If sb matches the move to a local pool item, the original UID waits for that item to reach `done`.
+Completing the imported todo counts even if it got a new UID, as does `pool done` before import.
+Returning the claim or deleting its copy does not count.
+Dropping an item does not satisfy its link. A car landing for a `ticket:` sends a progress notice; only a completed record bound to that ticket or its tomb satisfies the wait. A main records `release:<app>/<env>@<version>` with `pool done`; the tower logbook names the reporter, and the release reaches waits on that version or earlier ones in that environment. In prose, a whole token counts only if it matches a known car head (at least seven hex digits) or a known train code. A ticket number alone does not count.
 
 If a car prefix matches two heads, a train code occurs in two projects, or two sessions share the first eight digits of their UUID, sb sends one `ambiguous` notice for the link instead of counting it as reached. Use a longer unique car SHA, the `car:<sha>` of the car you need on the train, or the task's `todo:<uid>` rather than its session prefix. If even the full car head is shared, use a unique train or todo link.
 

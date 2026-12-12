@@ -14,10 +14,10 @@ export interface Waiter {
 	held?: Item; since?: Record<string, number>; indexedAt?: number; poolCopy?: true;
 }
 
-/** A missing book entry or a closure aged out of the 64 most recent is no contrary evidence. A collision is. */
+/** A missing entry or aged-out closure is no contrary evidence. A collision or a reopened pool move is. */
 function observation(link: string, fact: Fact): LinkState | undefined {
 	if (fact.state === 'ambiguous') return 'open';
-	if (fact.state === 'open' && (fact.unknown || link.startsWith('todo:') || link.startsWith('release:'))) return;
+	if (fact.state === 'open' && !fact.knownOpen && (fact.unknown || link.startsWith('todo:') || link.startsWith('release:'))) return;
 	return fact.state;
 }
 

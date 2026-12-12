@@ -66,6 +66,13 @@ export function copyWaits(it: Item, task: PoolTask) {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** Deleting a marked copy returns a claim. Both the ledger fence and closure index must recognize the same mark. */
+export interface PoolMark { key: string; item: string; claim: number }
+export const poolMark = (t: unknown): PoolMark | undefined => {
+	const p = isObject(t) && isObject(t.metadata) ? t.metadata.pool : undefined;
+	return isObject(p) && typeof p.key === 'string' && typeof p.item === 'string' && typeof p.claim === 'number' ? { key: p.key, item: p.item, claim: p.claim } : undefined;
+};
+
 /** The holder's latest task on return: keep runs, binding and evidence, not the owner or the pool mark. */
 export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
 	if (!copy) return it.task;

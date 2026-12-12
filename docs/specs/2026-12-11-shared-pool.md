@@ -57,7 +57,7 @@ A link names one thing on the board or beyond it. The form is one token, `kind:r
 | `train:<code>` | A train by its code (`2026-12-09-a`) | Its first car lands, or `end.json` says `landed` or `none` (`train/board.ts`) |
 | `ticket:<id>` | A ttt issue, any tracker, by the id `ticketField` accepts | Its pool item ends `done`, or pi-team-work reports `close` (§6); a car of the ticket landing is a progress notice, not the end |
 | `release:<app>/<env>@<version>` | A version of an app in an environment | Someone calls `pool {action:"done", item:"release:…"}`; a later version reaches an earlier wait (`1.66` reaches `@1.65`) |
-| `todo:<session8>#<id>` or `todo:<uid>` | Another session's todo | It is no longer open in that session's capacity file (completed or deleted) |
+| `todo:<session8>#<id>` or `todo:<uid>` | A todo by session and number or by UID | The capacity file records completion or deletion. A move closes only the source number. The UID waits for completion or deletion at the destination, or for `done` on the local pool item matched to the ledger move, even if the claim gets a new UID. Returning a claim or dropping the item does not count. |
 | `item:<p_id>` | A pool item | It ends `done`, `dropped` or `promoted` (a promoted item continues as `ticket:<id>`) |
 
 A link has one of these states: `open`, `landed` (done, closed or reached), `dropped`, `returned`. `landed` satisfies it. `dropped` and `returned` do not: the waiter is told, and decides. A wait with several links is satisfied when all of them are.

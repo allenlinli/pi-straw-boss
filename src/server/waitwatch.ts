@@ -108,7 +108,11 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				return at;
 			};
 			// An item has its own proofs. A todo can outlive the car book or the closure index too.
-			const landed = (l: string) => w.facts.get(l)?.state === 'landed' || (!w.item && w.facts.get(l)?.state === 'open' && last(l, 'landed') > Math.max(last(l, 'ambiguous'), last(l, 'returned'), last(l, 'dropped')));
+			const landed = (l: string) => {
+				const fact = w.facts.get(l)!;
+				if (w.item || fact.state !== 'open' || fact.knownOpen) return fact.state === 'landed';
+				return last(l, 'landed') > Math.max(last(l, 'ambiguous'), last(l, 'returned'), last(l, 'dropped'));
+			};
 			const reached = w.links.filter(landed).length;
 			const label = w.item?.id ?? `todo #${w.id}`, all = reached === w.links.length;
 			for (const l of w.links) {

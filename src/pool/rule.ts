@@ -42,8 +42,8 @@ export interface ItemSource { id: string; type?: string; mine?: boolean; assigne
 export interface Item extends ItemWaits {
 	v: 1; id: string; project: string; kind: "once" | "standing"; task: PoolTask;
 	/** A record bound to a remote ticket (`remote`, which only ttt's sync writes): taken through pi-team-work, never offered, raised or claimed as a pool item (pool/bound.ts). */ source?: ItemSource;
-	/** Written by the pool at post, never taken from a task. No mark on an older item means its claimant needs independent proof. */
-	priorityProof?: "ledger" | "boss-turn" | "ticket";
+	/** Local proofs from the poster's ledger or turn, never from a task. The original UID can differ from the claim's. */
+	movedUid?: string; priorityProof?: "ledger" | "boss-turn" | "ticket";
 	posted: { by: string; name?: string; at: number };
 	for?: { session: string; until: number };
 	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;

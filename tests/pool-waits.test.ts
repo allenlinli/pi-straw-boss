@@ -13,6 +13,8 @@ import { newDispatch, withOffer } from '../src/pool/dispatch.ts';
 import { postMove } from '../src/pool/post.ts';
 import { readerWaits } from '../src/pool/readerwaits.ts';
 import { recordRelease } from '../src/pool/releases.ts';
+import { DEAD_HOLD_MS } from '../src/pool/rule.ts';
+import { recordPath, rolesDir } from '../src/roles.ts';
 import { claimItem, devicePool, finishItem, handItem, poolKey, postItem, postItemOnce, readItem, readItems, returnItem, updateItem } from '../src/pool/store.ts';
 import { mirrorCopy } from '../src/pool/waitstore.ts';
 import { poolWait } from '../src/pool/waittool.ts';
@@ -215,6 +217,24 @@ for (const path of ['holder', 'opening', 'imported', 'rotation', 'handed']) test
 	assert.ok(at > item.claim!.at); assert.deepEqual(w.told, []);
 	w.advance(1000); await w.tick(caps); assert.deepEqual(w.told, []);
 	assert.equal(readItem(w.dir, w.key, item.id)!.state, 'claimed');
+});
+
+for (const end of ['return', 'dead lease', 'drop', 'finish']) test(`poolwake-review-F001: a stale cap after ${end} cannot replay a quiet landing`, async () => {
+	const w = claimBeforeLook(), cap = w.copy([w.link]), { item, n } = w.got;
+	w.live.delete(poster); // Only the former holder's cap can cause a notice here.
+	w.advance(1000); await w.tick([cap]); assert.deepEqual(w.told, []);
+	const now = w.advance(1000);
+	if (end === 'dead lease') {
+		const file = join(w.dir, `${worker}.jsonl`);
+		mkdirSync(rolesDir(w.dir), { recursive: true });
+		writeFileSync(recordPath(w.dir, file), JSON.stringify({ role: 'main', pane: 'w:p', tab: 'w:t', workspace: 'w', file, at: start }));
+		w.live.delete(worker); await w.tick([cap]);
+		assert.equal(readItem(w.dir, w.key, item.id)!.claim?.deadSince, now);
+		w.advance(DEAD_HOLD_MS); await w.tick([cap]);
+	} else if (end === 'finish') finishItem(w.dir, w.key, item.id, { n, now });
+	else returnItem(w.dir, w.key, item.id, { n, now, drop: end === 'drop', why: end });
+	assert.equal(readItem(w.dir, w.key, item.id)!.claim, undefined);
+	w.advance(1000); await w.tick([cap]); await w.tick([cap]); assert.deepEqual(w.told, []);
 });
 
 test('R-F002: a new wait and deadline on the imported todo wake once; another lineage with the same uid is independent', async () => {

@@ -43,7 +43,7 @@ export const lockWait = { ms: LOCK_WAIT_MS };
 interface Pool { store: Store; project: string; folder: string }
 const stores = new Map<string, Store>(), dirs = new Map<string, string>();
 /** The store of a project, opened once per folder and wait (its tombs are cached by mtime). */
-function storeOf(project: string): Pool["store"] {
+export function storeOf(project: string): Pool["store"] {
 	const dir = dirs.get(project) ?? ((d) => (dirs.set(project, d), d))(storeDirFor(project).dir), at = `${dir}\0${lockWait.ms}`;
 	return stores.get(at) ?? ((s) => (stores.set(at, s), s))(openStore(dir, { waitMs: lockWait.ms }));
 }
@@ -159,7 +159,7 @@ export function readPools(stateDir: string): { key: string; project: string }[] 
 export const ITEMS_MARKER = "items";
 export const markerText = (what: string) => `${JSON.stringify({ v: 1, store: "@weihung1017/work-store", note: `This pool's items live in the work store (${what}); an older sb that writes here fails until its /reload.` })}\n`;
 /** A pool's folder, its project named, and the marker in place of `items/` (an `items/` still there waits for the server's migration). */
-function openPool(stateDir: string, project: string): string {
+export function openPool(stateDir: string, project: string): string {
 	const { project: at, key } = poolKey(project);
 	put(join(poolDir(stateDir, key), "project.json"), { project: at, key });
 	const items = join(poolDir(stateDir, key), ITEMS_MARKER);

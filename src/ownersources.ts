@@ -9,6 +9,7 @@ import { OWED_MS, owedDir } from "./owed.ts";
 import { type Hit, type Live, type OwnerAnswer, ownersOf, type Relation, sameTicket, tokenIn } from "./owner.ts";
 import { lineageOf } from "./pool/lineage.ts";
 import { readItems, readPools } from "./pool/store.ts";
+import { ticketOwner } from "./pool/tickets.ts";
 import { roleFiles } from "./roles.ts";
 import { readTickets } from "./ticketindex.ts";
 import { trainboardDir } from "./train/board.ts";
@@ -77,10 +78,11 @@ async function closeouts(dir: string, key: string): Promise<Hit[]> {
 	}))).flat();
 }
 const POOL: Record<string, Relation> = { open: "open", claimed: "claimed", sending: "sent", sent: "sent", done: "done", dropped: "dropped" };
-/** The work pool's items whose task carries the ticket (or names it in its subject): open, claimed and by whom, sent to a device and what it said, or ended. Read through the pool's store (the work store's records and sb's sidecars). */
+/** Scope both ticket reservations and work items by pool: a team main can hold work in another project. */
 async function pool(stateDir: string, key: string, include?: OwnerDeps["includePool"]): Promise<Hit[]> {
 	const all = readPools(stateDir), pools = include ? (await Promise.all(all.map(async p => await include(p.project) ? [p] : []))).flat() : all;
-	return pools.flatMap((p) => readItems(stateDir, p.key)).flatMap((it): Hit[] => {
+	const claims = await Promise.all(pools.map(p => ticketOwner(stateDir, p.key, key)));
+	const hits = pools.flatMap((p) => readItems(stateDir, p.key)).flatMap((it): Hit[] => {
 		const relation = POOL[it.state], match = sameTicket(it.task.metadata?.ticket, key) ? "ticket" : tokenIn(it.task.subject, key) ? "subject" : undefined;
 		if (!relation || !match || it.dispatch) return []; // a dispatched item is seen only by towers and its lineages (the boss, A1: 「維持現在的範圍」; TD-F008)
 		const { claim, away, from } = it;
@@ -88,6 +90,8 @@ async function pool(stateDir: string, key: string, include?: OwnerDeps["includeP
 		return [{ kind: "pool", relation, match, ...(holder ? { session: holder } : {}), ...(relation === "sent" && away ? { device: clean(away.label, 40) } : {}), item: it.id, ...(when !== undefined ? { at: when } : {}),
 			evidence: [{ source: "pool", state: it.state, ...(claim && !holder ? { by: clean(claim.by, 40) } : {}), ...(away?.remote ? { remote: clean(away.remote.state, 20), ...(away.remote.holder ? { holder: clean(away.remote.holder, 40) } : {}) } : {}), ...(from ? { from: clean(from.label, 40) } : {}) }] } satisfies Hit];
 	});
+	for (const c of claims) if (c) hits.push({ kind: "pool", relation: "claimed", match: "ticket", session: c.session, at: c.at, ...(c.uid ? { item: c.uid } : {}), evidence: [{ source: "ticket-claim" }] });
+	return hits;
 }
 /** The train boards: the cars a train rides (or dropped), and the integrator's forming trains; the 64 newest boards in departure order, the cut named (review R-F001: boards are kept 30 days). */
 async function trainboard(dir: string, key: string, cut: (source: Source) => void): Promise<Hit[]> {

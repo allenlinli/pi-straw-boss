@@ -255,7 +255,8 @@ test("R2-F005: a claim returned for no room on the device does not count toward 
 	const cap = capDir(join(world.stateDir, "board"));
 	mkdirSync(cap, { recursive: true });
 	writeDevice(cap, { v: 1, at: Date.now(), points: 1, budget: 1, load1: 0, cores: 8, ready: 0, open: 0, unattended: true, mains: [] });
-	const pi = { registerTool: (t: { name: string; execute: (...a: unknown[]) => Promise<unknown> }) => tools.set(t.name, t), on: () => {}, events: { on: () => {}, emit: () => {} }, getSessionName: () => "m5", getActiveTools: () => [], setActiveTools: () => {} };
+	const emitted: string[] = [];
+	const pi = { registerTool: (t: { name: string; execute: (...a: unknown[]) => Promise<unknown> }) => tools.set(t.name, t), on: () => {}, events: { on: () => {}, emit: (event: string) => emitted.push(event) }, getSessionName: () => "m5", getActiveTools: () => [], setActiveTools: () => {} };
 	const kit = { pi, cfg: { now: () => Date.now(), cwd: () => r.sb, env: {} }, s: { isTower: false, isTrain: false, branch: () => [], saved: {} }, me: () => "m5", role: () => "main", guiDir: world.stateDir } as never;
 	const pool = createPool(kit, { duty: () => "coordinator", remote: () => false, topic: () => undefined, attended: () => false });
 	pool.addTool();
@@ -264,6 +265,7 @@ test("R2-F005: a claim returned for no room on the device does not count toward 
 	const back = readItem(world.stateDir, poolKey(r.sb).key, it.id)!;
 	assert.equal(back.returns ?? 0, 0);
 	assert.equal(back.held, undefined);
+	assert.ok(!emitted.includes("todo:import"), "a claim without room never reaches the ledger");
 });
 
 test("R2-F007: a subagent child's move to pool is refused and tombstones nothing", async () => {

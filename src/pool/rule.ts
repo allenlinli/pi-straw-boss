@@ -196,7 +196,7 @@ const ago = (at: number, now: number) => `${Math.max(0, Math.floor((now - at) / 
 const pts = (it: Item) => `${it.task.points ?? 1} pt${(it.task.points ?? 1) === 1 ? "" : "s"}`;
 /** The offer to one idle main (§4, "The offer"): once per round; a decline moves the item on. */
 export const offerText = (it: Item, project: string, now: number) =>
-	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}» ${ago(it.posted.at, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}, then import the file it names; not yours: pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}.`;
+	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}» ${ago(it.posted.at, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}; import manually only if asked. Not yours: pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}.`;
 const waitsWords: Record<WaitsWhy, (it: Item, now: number) => string> = {
 	untargeted: () => "has no target (no metadata.cwd or anchor path), so sb offers it to no main",
 	unclaimed: (it) => ((d) => `was offered to the mains whose topic covers it and none took it${d?.why ? ` (last decline: ${d.why})` : ""}`)((it.declines ?? []).filter((x) => x.round === offerRound(it)).at(-1)),
@@ -216,8 +216,8 @@ export const closedText = (it: Item, project: string) => `pool_closed: pool item
 /** To the poster of a pushed item dropped while its device had it (B2): sb sends the device the take-back cancel. */
 export const takenBackText = (it: Item, project: string) => `pool_dropped: pool item ${it.id} «${it.task.subject}» in ${project}, pushed to ${it.away?.label ?? "a teammate's device"}, was dropped${it.history.at(-1)?.why ? ` (${it.history.at(-1)!.why})` : ""}; sb takes it back from that device.`;
 export const heldText = (it: Item, project: string) => `pool_held: standing item ${it.id} «${it.task.subject}» in ${project} went back to the pool ${it.returns ?? RETURNS_HELD} times in a row (last: ${it.history.at(-1)?.why ?? "returned"}); it is held until ${new Date(it.due ?? 0).toISOString()}. Find why its runs do not finish, or drop it with pool ${JSON.stringify({ action: "drop", item: it.id })}.`;
-/** The claim's answer: the import call. */
-export const claimedText = (it: Item, n: number, file: string) => `Claimed ${it.id} «${it.task.subject}» (claim ${n}). Now call todo ${JSON.stringify({ action: "import", path: file, append: true })}.`;
+export const importCall = (path: string) => `todo ${JSON.stringify({ action: "import", path, append: true })}`;
+export const claimedText = (it: Item, n: number, file: string) => `Claimed ${it.id} «${it.task.subject}» (claim ${n}). Now call ${importCall(file)}.`;
 /** The fence's refusal of a stale copy. */
 export const staleText = (it: Pick<Item, "id" | "history" | "claim">, holder?: string) => `sb: pool item ${it.id} was ${it.history.at(-1)?.what ?? "returned"}${it.claim ? ` and claimed by ${holder ?? it.claim.by.slice(0, 8)}` : ""}: this copy is stale; delete it`;
 /** A history line kept to the last 20. */

@@ -6,7 +6,7 @@ import type { Ask } from "../host.ts";
 import type { Kit } from "../state.ts";
 import { readTickets } from "../ticketindex.ts";
 import { claimReservation, deviceRoom } from "../workercap.ts";
-import { sourceFree } from "./bound.ts";
+import { boundRefusal, sourceFree } from "./bound.ts";
 import { importClaim } from "./claim-import.ts";
 import { rank } from "./rank.ts";
 import { claimable, type Item, type Links, mayClaim, type PoolMain } from "./rule.ts";
@@ -17,6 +17,7 @@ import { ticketTaken } from "./tickets.ts";
 
 interface ClaimSide {
 	cwd: string; key: string; project: string; id: string | undefined; ask: Ask | undefined;
+	responder: { missing: boolean };
 	main(): PoolMain; as(it: Item): string; attended(): boolean; remote(): boolean;
 }
 
@@ -81,7 +82,9 @@ export async function claimWork(kit: Kit, side: ClaimSide) {
 	const allowed = (it: Item) => session !== me() || side.remote() || !poolEnabled(dir) ? "the claiming session changed" : mayClaim(side.main(), it);
 	const checkTicket = (it: Item, ticket: string) => {
 		if (it.source?.id !== ticket || poolKey(cwd).key !== key || !sourceFree(it)) return `Ticket ${ticket} is not free at its source in this project.`;
-		if (indexed?.has(ticket.toLowerCase())) return `A main here has an open todo for ${ticket}.`;
+		const folded = ticket.toLowerCase();
+		if (indexed?.has(folded)) return `A main here has an open todo for ${ticket}.`;
+		if (items.some(x => x.id !== it.id && x.state === "claimed" && typeof x.task.metadata?.ticket === "string" && x.task.metadata.ticket.toLowerCase() === folded)) return `Ticket ${ticket} is already on a claimed pool item.`;
 		if (!ready(it)) return `Ticket ${ticket} is not claimable now.`;
 		// A checkout can switch trackers or teams. Never send an old record's id to the new target.
 		const store = storeOf(project), binding = store.info()?.binding, remote = store.get(it.id, { reach: true })?.remote;
@@ -106,6 +109,11 @@ export async function claimWork(kit: Kit, side: ClaimSide) {
 			const source = it.source;
 			const blocked = checkTicket(it, source.id);
 			if (blocked) { if (id !== undefined) reason = blocked; continue; }
+			if (side.responder.missing) {
+				reason ??= boundRefusal({ id: it.id, source });
+				unsupported = true;
+				continue;
+			}
 			const recheck = async () => {
 				indexed = await openTickets(kit);
 				items = readItems(dir, key);
@@ -118,6 +126,7 @@ export async function claimWork(kit: Kit, side: ClaimSide) {
 			if (!("refusal" in result)) return result;
 			reason ??= result.refusal;
 			unsupported = !!result.unsupported;
+			if (result.unsupported === "session") side.responder.missing = true;
 			indexed = undefined;
 		} else {
 			if (id === undefined && !ready(it)) continue;

@@ -18,7 +18,7 @@ interface StartSide {
 	/** Re-read local eligibility after the point query, before starting any tracker work. */
 	recheck(): Promise<string | undefined>;
 }
-interface Refusal { refusal: string; unsupported?: true }
+interface Refusal { refusal: string; unsupported?: "call" | "session" }
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const nonempty = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 
@@ -29,8 +29,9 @@ async function point(ask: Ask | undefined, ticket: string) {
 	for (const p of peers) if (object(p) && p.hit === true) return { refusal: `Ticket ${ticket} already has an owner on ${p.device}.` };
 	const missing: unknown[] = Array.isArray(reply?.unknown) ? reply.unknown : [];
 	const unknown = missing.filter(object).map(p => `${p.device} (${p.why})`);
-	if (reply?.ok !== true) unknown.push("sb server unavailable");
-	else if (peers.some(p => !object(p) || p.hit !== false) || (reply.peers !== undefined && !Array.isArray(reply.peers)) || (reply.unknown !== undefined && !Array.isArray(reply.unknown))) unknown.push("invalid owner reply");
+	if (reply?.ok !== true) unknown.push(reply?.error || "sb server unavailable");
+	else if (peers.some(p => !object(p) || p.hit !== false) || unknown.length !== missing.length || (reply.peers !== undefined && !Array.isArray(reply.peers)) || (reply.unknown !== undefined && !Array.isArray(reply.unknown))) unknown.push("invalid owner reply");
+	else if (!peers.length && !unknown.length) unknown.push("no peer reports");
 	return { note: unknown.length ? `Peer ownership of ${ticket} unknown: ${unknown.join(", ")}.\n` : "" };
 }
 
@@ -50,7 +51,7 @@ async function start(events: Kit["pi"]["events"], request: StartRequest, it: Bou
 		if (isPromise(request.out)) await request.out.catch(() => {});
 		return;
 	}
-	if (request.out === undefined) return { refusal: boundRefusal(it), unsupported: true as const };
+	if (request.out === undefined) return { refusal: boundRefusal(it), unsupported: "session" };
 	if (!isPromise(request.out)) return;
 	const reply: unknown = await request.out.catch(() => undefined);
 	if (!object(reply) || "error" in reply) return;
@@ -61,7 +62,9 @@ async function start(events: Kit["pi"]["events"], request: StartRequest, it: Bou
 	if (reply.ok !== false || "seed" in reply || !nonempty(reply.refusal)) return;
 	// The v1 responder also uses a refusal envelope for a lost write result and a killed command.
 	if (/check the tracker before retrying|did not (?:complete|finish within)/i.test(reply.refusal)) return;
-	if (/does not support the shared pool|too old for team_work|ttt was not found/i.test(reply.refusal)) return { refusal: `${reply.refusal} ${boundRefusal(it)}`, unsupported: true as const };
+	// No pool support still permits a manual start; a broken ttt or workspace does not. Both can change between calls.
+	if (/does not support the shared pool/i.test(reply.refusal)) return { refusal: `${reply.refusal} ${boundRefusal(it)}`, unsupported: "call" };
+	if (/^No ttt workspace at |^The workspace's source .+ is not one ttt |^ttt .*has no `ttt capabilities --toon`|^ttt .*too old for team_work|^ttt was not found/i.test(reply.refusal)) return { refusal: reply.refusal, unsupported: "call" };
 	return { refusal: reply.refusal };
 }
 

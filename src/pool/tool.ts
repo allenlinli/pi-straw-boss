@@ -25,7 +25,7 @@ import { branchProblem } from "../workerslip.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post what/move; claim top item/ticket into todos. claim {item,device}: pull; post {item,device}: approve. wait: item/#todo until ISO/2h. done: item/release. return/decline. list: open or all.";
+export const POOL_DESCRIPTION = "post what/move; claim top item/ticket to todos. {item,device}: claim pulls, post approves. wait item/#todo until ISO/2h. done item/release. return: release/decline. list open; all adds taken.";
 export const poolParameters = () => Type.Object({
 	action: Type.Union([Type.Literal("post"), Type.Literal("wait"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
@@ -59,6 +59,7 @@ export interface PoolDeps {
 export function createPool(kit: Kit, d: PoolDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit;
 	const pending = new Set<string>(), ledger = () => ledgerList(s.branch())?.tasks ?? [];
+	const responder = { missing: false }; // Listeners change on reload, when this pool instance is replaced.
 	let registered = false;
 	const who = () => (s.isTower || role() === "tower" ? "tower" : role() === "main" && !s.isTrain ? "main" : undefined);
 	const mine = (holder: string) => holdsFor(guiDir, holder, me());
@@ -163,7 +164,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {
 			const as = (x: Item) => (x.dispatch ? (dispatchMine(x, me(), lineage, true) ?? me()) : x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item, and a dispatched item's offer, follow its main's lineage
-			return claimWork(kit, { key, project, cwd, id, main: () => self(cwd), as, attended: d.attended, remote: d.remote, ask: d.ask ?? cfg.ask });
+			return claimWork(kit, { key, project, cwd, id, responder, main: () => self(cwd), as, attended: d.attended, remote: d.remote, ask: d.ask ?? cfg.ask });
 		}
 		if (!id) throw new Error(`${String(p.action)} needs item`);
 		if (p.action === 'done') return done(kit, key, id, who() === 'main', mine);

@@ -28,12 +28,18 @@ function activity(net: Net) {
 }
 
 /** One region, even while the connection guard makes the shell inert. Only a new snapshot can freshen it, never a ping or a theme repaint. */
-export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement) {
+export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement, openTeams: () => void) {
 	const badge = h("strong", { class: "link-usage", role: "status" }), detail = h("span", { class: "link-activity" });
 	const entry = h("a", { class: "link-entry", href: "settings/teams", "data-route": "settings/teams" }, m.link_tile_title(), h("span", { "aria-hidden": "true" }, " ›"));
 	const region = h("section", { class: "link-summary", "aria-label": m.link_name() }, h("b", null, m.link_name()), badge, detail, entry);
 	let target: HTMLElement | undefined, connection = CONNECTING, state: GuiLinkStatus | undefined;
 	let line = "", at: number | undefined, stale = false;
+	// connect.ts contains events inside the modal. Route a plain click there without reloading a disconnected page.
+	entry.addEventListener("click", (event) => {
+		if (target !== overlay || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		event.preventDefault();
+		openTeams();
+	});
 	function paint() {
 		const { state: page } = connection, live = page === "live", host = live ? slot : overlay;
 		if (host !== target) (target = host).append(region);
@@ -41,7 +47,8 @@ export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement) {
 		const title = loading ? m.loading() : !expired ? usage(state?.state)
 			: page === "offline" || page === "replaced" ? m.link_home_stale() : m.link_home_updating();
 		if (badge.textContent !== title) badge.textContent = title;
-		badge.dataset.state = expired ? "stale" : state?.state ?? "unknown";
+		const tone = expired ? "stale" : state?.state ?? "unknown";
+		if (badge.dataset.state !== tone) badge.dataset.state = tone;
 		let text = line || m.link_unknown_reason();
 		if (loading) text = m.link_home_loading();
 		else if (expired && at !== undefined) {

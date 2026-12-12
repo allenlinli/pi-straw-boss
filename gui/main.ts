@@ -221,7 +221,7 @@ let firstNet = true;
 const backCheck = (net: Net) => (firstNet ? ((firstNet = false), withBack((b) => b.check())) : back && withBack((b) => b.net(net)));
 const autoSw = mountAutoSwitch(el("auto-sw"), { after: () => (el("bar-pop").matches(":popover-open") && el("bar-pop").hidePopover(), withBack((b) => b.check(true))) });
 const linkBar = mountLinkBar(allowed.server, core.news);
-const linkHome = mountLinkHome(el("link-home"), el("link-wait"));
+const linkHome = mountLinkHome(el("link-home"), el("link-wait"), () => openSection("teams"));
 const notify = mountNotify(core.notified);
 
 function report(next: Status) {

@@ -15,8 +15,9 @@ async function home() {
 	const slot = new El("div"), overlay = new El("div");
 	page.body.replaceChildren(slot, overlay);
 	const { mountLinkHome } = await import("../gui/linkhome.ts");
-	const home = mountLinkHome(slot as unknown as HTMLElement, overlay as unknown as HTMLElement);
-	return { home, slot, overlay };
+	let visits = 0;
+	const home = mountLinkHome(slot as unknown as HTMLElement, overlay as unknown as HTMLElement, () => { visits++; });
+	return { home, slot, overlay, visits: () => visits };
 }
 
 test("Home always links to Teams on an empty map, distinguishes every reading and never treats a legacy summary as counts", async () => {
@@ -55,6 +56,21 @@ test("Home uses listed counts, separates host reviews and names only the team ma
 	assert.match(slot.textContent, /<Harbor>.*17 minutes/);
 	assert.doesNotMatch(slot.textContent, /private|undefined|NaN|team a\b/);
 	assert.equal(slot.querySelector('[role="status"]')!.textContent, "Running", "no count in the live region");
+});
+
+test("the modal stops document clicks, so an offline Teams visit navigates in place without reloading the disconnected page", async () => {
+	const { home: h, overlay, visits } = await home();
+	h.status({ state: "offline", attempt: 9 });
+	let blocked = 0;
+	const click = { button: 0, preventDefault() { blocked++; } };
+	const entry = overlay.querySelector("a")!;
+	entry.bubble("click", { ...click, metaKey: true });
+	assert.deepEqual([blocked, visits()], [0, 0]);
+	entry.bubble("click", click);
+	assert.deepEqual([blocked, visits()], [1, 1]);
+	h.status(live);
+	entry.bubble("click", click);
+	assert.deepEqual([blocked, visits()], [1, 1], "the document router handles the live link once");
 });
 
 test("the live stream moves the same Home entry into the connection guard; pings do not freshen stale figures", async (t) => {

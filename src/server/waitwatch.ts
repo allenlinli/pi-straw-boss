@@ -1,4 +1,3 @@
-import {timeBlocked} from '../pool/timeblock.ts';
 import { settleReleases } from '../pool/releases.ts';
 import { createHash } from 'node:crypto';
 import type { MainCap } from '../capacity.ts';
@@ -9,7 +8,8 @@ import type { Item } from '../pool/rule.ts';
 import { idOfFile } from '../stragglerscan.ts';
 import type { CarFile } from '../train/cars.ts';
 import type { poolSent } from './poolsent.ts';
-import { waitResolver } from './waitresolve.ts';
+import { ticketProgress } from './waitresolve.ts';
+import { resolveWaiters } from './waiters.ts';
 
 export interface WaitDelivery {
 	live: ReadonlySet<string>;
@@ -25,14 +25,15 @@ const taskKey = (w: { id: number; uid?: string }) => w.uid ?? `#${w.id}`;
 export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) {
 	let caps: readonly MainCap[] = [], items: readonly Item[] = [], again = false, minute = false, running: Promise<void> | undefined;
 	const look = async () => {
-		const snapshot = caps, waiters = [...snapshot.flatMap(c => (c.waits ?? []).map(w => ({ session: c.session, item:'', ...w }))), ...items.flatMap(i=>i.until!==undefined && ['open','claimed'].includes(i.state) && (i.claim || i.posted.by.startsWith('session:')) ? [{session:i.claim?.by??i.posted.by.slice(8), item:i.id, id:0, uid:i.id, links:[] as string[], until:i.until,inferred:undefined}] : [])];
-		const now = d.now(), cutoff = now - WEEK, expired = minute && snapshot.length ? Object.entries(sent.marks).flatMap(([k, at]) => k.startsWith('wake:') && at <= cutoff ? [k] : []) : [];
-		if (minute) await settleReleases(d.stateDir, now);
+		const snapshot = caps, pool = items, periodic = minute;
 		minute = false;
-		const resolve = waitResolver(d.stateDir, snapshot, items, waiters.length ? d.waitCars?.() ?? [] : []), states = new Map(await Promise.all([...new Set(waiters.flatMap(w => w.links))].map(async l => [l, await resolve(l)] as const)));
-		for (const w of waiters) if (w.inferred) w.links = w.links.filter(l => !states.get(l)?.unknown);
-		for(const w of waiters) if(w.until!==undefined){const l=`time:${w.until}`;w.links=[...w.links,l];states.set(l,{state:timeBlocked(w.until,now)?'open':'landed'});}
-		const due = [...states.values()].some(f => f.state !== 'open');
+		const now = d.now(), cutoff = now - WEEK, expired = periodic && snapshot.length ? Object.entries(sent.marks).flatMap(([k, at]) => k.startsWith('wake:') && at <= cutoff ? [k] : []) : [];
+		if (periodic) await settleReleases(d.stateDir, now);
+		else await Promise.resolve(); // leave the car setter before resolving the snapshot
+		const cars = snapshot.some(c => c.waits?.length) || pool.some(i => i.waitsOn?.length || i.after?.length) ? d.waitCars?.() ?? [] : [];
+		const waiters = await resolveWaiters(d.stateDir, snapshot, pool, cars, now);
+		const progress = ticketProgress(cars);
+		const due = waiters.some(w => w.links.some(l => w.facts.get(l)?.state !== 'open' || progress.has(l)));
 		if (!expired.length && (!due || !d.waitDelivery)) return;
 		const routing = await lineageFiles(d.stateDir), chains = new Map<string, string[]>();
 		const lineage = (id: string) => { let chain = chains.get(id); if (!chain) chains.set(id, chain = lineageOf(d.stateDir, id, routing)); return chain; };
@@ -57,10 +58,18 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			const aliases = [...new Set([w.session, target, ...(prior.get(task) ?? [])])].filter(s => lineage(s).at(-1) === target);
 			const key = (s: string, link: string, state: string) => `wake:${s}:${task}:${link}:${state}`;
 			const last = (link: string, state: string) => aliases.reduce((at, s) => Math.max(at, sent.marks[key(s, link, state)] ?? -Infinity), -Infinity);
-			// A delivered landing remains proof for this waiter when the book restarts or a closure ages out of its source index.
-			const reached = w.links.filter(l => states.get(l)?.state === 'landed' || (states.get(l)?.state === 'open' && last(l, 'landed') > last(l, 'ambiguous'))).length;
+			// An item has its own proofs. A todo can outlive the car book or the closure index too.
+			const reached = w.links.filter(l => w.facts.get(l)?.state === 'landed' || (!w.item && w.facts.get(l)?.state === 'open' && last(l, 'landed') > Math.max(last(l, 'ambiguous'), last(l, 'returned'), last(l, 'dropped')))).length;
+			const label = w.item?.id ?? `todo #${w.id}`, all = reached === w.links.length;
 			for (const l of w.links) {
-				const f = states.get(l)!; if (f.state === 'open') continue;
+				const f = w.facts.get(l)!;
+				if (f.state === 'open') {
+					for (const [car, detail] of progress.get(l) ?? []) {
+						const part = `progress:${l}:${car}`;
+						if (last(part, 'landed') === -Infinity && !(await send(key(target, part, 'landed'), `sb: ${label} waits on ${l}: progress: ${detail}`))) return;
+					}
+					continue;
+				}
 				const k = key(target, l, f.state), previous = last(l, f.state);
 				if (previous !== -Infinity) {
 					// A known state can become current again without a second notice. Keep the order across a restart.
@@ -68,8 +77,13 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					if (contrary >= previous && now > previous) { sent.marks[k] = now; await sent.save(); }
 					continue;
 				}
-				delivery ??= await d.waitDelivery(); if (!delivery) return;
-				const text = l.startsWith('time:') ? `sb: ${w.item || `todo #${w.id}`}: time reached (${new Date(w.until!).toISOString()}).${!w.item && w.links.length>1 && reached===w.links.length ? ` All links reached; clear the wait on #${w.id}.`:''}` : `sb: todo #${w.id} waits on ${l}${f.detail ?? `: ${f.state}`} (${reached} of ${w.links.length} links reached)${reached === w.links.length ? `: clear waitsOn and take #${w.id}.` : '.'}`;
+				const text = l.startsWith('time:')
+					? `sb: ${label}: time reached (${new Date(w.until!).toISOString()}).${!w.item && w.links.length > 1 && all ? ` All links reached; clear the wait on #${w.id}.` : ''}`
+					: `sb: ${label} waits on ${l}${f.detail ?? `: ${f.state}`} (${reached} of ${w.links.length} links reached)${!w.item && all ? `: clear waitsOn and take #${w.id}.` : '.'}`;
+				if (!(await send(k, text))) return;
+			}
+			async function send(k: string, text: string) {
+				delivery ??= await d.waitDelivery?.(); if (!delivery) return false;
 				const msg = `wait-${createHash('sha256').update(k).digest('hex').slice(0, 32)}`;
 				let ok: boolean;
 				if (delivery.live.has(target)) ok = await delivery.tell(target, text, msg);
@@ -78,6 +92,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					ok = await delivery.tower(ws, `Waiter ${target} is not live. ${text}`, msg + '-tower');
 				}
 				if (ok) { sent.marks[k] = d.now(); await sent.save(); }
+				return true;
 			}
 		}
 	};

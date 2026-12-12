@@ -4,7 +4,7 @@ import { everyOf, FOR_MS, type Item, type PoolTask } from "./rule.ts";
 import { checkTask, withoutProof } from "./task.ts";
 import { isItemId, poolDir, poolKey, postItem, storeBound } from "./store.ts";
 import { isRefusal, step } from "@weihung1017/work-store/rules";
-import { timeBlocked } from "./timeblock.ts";
+import { timeBlocked, untilOf } from "./timeblock.ts";
 import { taskTargets } from "../topic.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
@@ -17,9 +17,9 @@ import { sessionTasks, type TurnProof, urgentRefusal } from "../todoledger.ts";
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 /** `aim`: a folder the poster named (`--project`, the swept main's place) that becomes the task's `metadata.cwd` when the task names no target of its own, so it is offered to the main whose topic covers it (§4). */
-export interface PostOpts { until?:number; project: string; by: string; name?: string; now: number; every?: string; for?: string; forMs?: number; after?: string[]; device?: Item["device"]; aim?: string }
+export interface PostOpts { waitsOn?: string[]; until?:number; project: string; by: string; name?: string; now: number; every?: string; for?: string; forMs?: number; after?: string[]; device?: Item["device"]; aim?: string }
 const aimed = (task: PoolTask, o: PostOpts): PoolTask => (o.aim && !taskTargets(task as Json, o.project).length ? { ...task, metadata: { ...(task.metadata ?? {}), cwd: o.aim } } : task);
-const common = (o: PostOpts) => ({ project: o.project, until:o.until, by: o.by, ...(o.name ? { name: o.name } : {}), now: o.now, ...(o.device ? { device: o.device } : {}), ...(o.every ? { every: everyOf(o.every) } : {}), ...(o.for ? { for: { session: o.for, until: o.now + (o.forMs ?? FOR_MS) } } : {}) });
+const common = (o: PostOpts) => ({ project: o.project, waitsOn: o.waitsOn, until:o.until, by: o.by, ...(o.name ? { name: o.name } : {}), now: o.now, ...(o.device ? { device: o.device } : {}), ...(o.every ? { every: everyOf(o.every) } : {}), ...(o.for ? { for: { session: o.for, until: o.now + (o.forMs ?? FOR_MS) } } : {}) });
 /** Fresh work: one item. */
 export function postTask(stateDir: string, raw: unknown, o: PostOpts, prove?: TurnProof): Item {
 	const task = withoutProof(checkTask(raw)), urgent = task.metadata?.priority === "urgent";
@@ -53,7 +53,8 @@ export function postMove(stateDir: string, file: string, o: PostOpts & { from?: 
 	const { key } = poolKey(o.project), mark = markOf(stateDir, key, m.moveId);
 	try { readFileSync(mark); return []; } catch { /* not posted yet */ }
 	// A time-blocked move by hand (an agent's or person's `pool post`): row 2 of the time-block table allows one under 30 minutes only with `byHand` (docs/specs/2026-12-11-work-store.md §6).
-	const to = timeBlocked(o.until, o.now) ? step("todo-blocked", "move", { now: o.now, until: o.until!, binding: storeBound(o.project), byHand: true }) : "pool-blocked";
+	const until = m.tasks.reduce((at, t) => Math.max(at, (isObject(t.metadata) ? untilOf(t.metadata.until) : undefined) ?? -Infinity), o.until ?? -Infinity);
+	const to = timeBlocked(until, o.now) ? step("todo-blocked", "move", { now: o.now, until, binding: storeBound(o.project), byHand: true }) : "pool-blocked";
 	if (to !== "pool-blocked") throw new Error(isRefusal(to) ? `sb: ${to.reason}` : "sb: a block 24 hours or more away moves to ttt in a project bound to it, not to the pool");
 	// The move file is an input, not evidence. Check the entire batch before writing its first item. An offline sweep finds the same tombstones through sb's role record.
 	const urgent = m.tasks.filter(t => isObject(t.metadata) && t.metadata.priority === "urgent");
@@ -65,17 +66,28 @@ export function postMove(stateDir: string, file: string, o: PostOpts & { from?: 
 			if (typeof t.uid !== "string" || !t.uid || was?.id !== t.id || !isObject(was?.metadata) || was.metadata.priority !== "urgent" || was.metadata.ticket !== (t.metadata as Json).ticket) throw new Error("sb: an urgent move to the pool needs the matching urgent todo in the source ledger");
 		}
 	}
-	const ids = new Map<number, string>(), out: Item[] = [];
-	for (const t of [...m.tasks].sort((a, b) => Number(a.id) - Number(b.id))) {
+	// A later update can add a higher-numbered blocker. Validate the whole graph before posting any item.
+	const batch = [...m.tasks].sort((a, b) => Number(a.id) - Number(b.id)), remaining = new Map(batch.map(t => [t.id, t])), order: Json[] = [];
+	while (remaining.size) {
+		const before = remaining.size;
+		for (const [id, t] of remaining) {
+			if (Array.isArray(t.blockedBy) && t.blockedBy.some(d => remaining.has(d))) continue;
+			order.push(t); remaining.delete(id);
+		}
+		if (before === remaining.size) throw new Error('a move cannot contain an item dependency cycle');
+	}
+	const ids = new Map<number, string>(), out = new Map<unknown, Item>();
+	for (const t of order) {
 		const after = (Array.isArray(t.blockedBy) ? t.blockedBy : []).flatMap((d) => (ids.has(d as number) ? [ids.get(d as number)!] : []));
 		const it = postItem(stateDir, { ...common(o), ...(isObject(t.metadata) && t.metadata.priority === "urgent" ? { priorityProof: "ledger" } : {}), task: aimed(withoutProof(poolTaskOf(t)), o), ...((after.length || o.after?.length) ? { after:[...new Set([...after,...(o.after??[])])] } : {}) });
 		ids.set(Number(t.id), it.id);
-		out.push(it);
+		out.set(t.id, it);
 	}
+	const items = batch.map(t => out.get(t.id)!);
 	mkdirSync(join(mark, ".."), { recursive: true, mode: 0o700 });
-	writeFileSync(mark, `${JSON.stringify({ at: o.now, items: out.map((i) => i.id) })}\n`, { mode: 0o600 });
+	writeFileSync(mark, `${JSON.stringify({ at: o.now, items: items.map((i) => i.id) })}\n`, { mode: 0o600 });
 	rmSync(file, { force: true });
-	return out;
+	return items;
 }
 
 /** The server's start sweep: every move file of the ledger's folder whose destination is `pool`, posted for its source's project (`projectOf`, none: left for its session's own turn end). Returns how many items. */

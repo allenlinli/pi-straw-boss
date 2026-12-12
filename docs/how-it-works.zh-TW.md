@@ -819,7 +819,14 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 一個專案的工作池放著沒人認領的 todo，以及會按時再來的 todo，讓同一個專案裡閒著的 main 不必等塔台派工，自己就能接下工作（`src/pool/`、`server/poolwatch.ts`；設計見 `docs/specs/2026-12-02-todo-pool.md`）。專案指一個 repository 連同它所有的 worktree（submodule 和它的 worktree 都算在上層專案裡）。項目是它和 ttt 共用的工作庫裡的紀錄（`@weihung1017/work-store`，放在 ttt 的設定資料夾：`$TTT_CONFIG_HOME`，否則是 `~/.config/ttt`，底下的 `projects/<sha256>/work/`，以主 checkout 路徑的 sha256 為鍵；設計見 `docs/specs/2026-12-11-work-store.md`），每台裝置則在 `<state dir>/pool/<key>/` 保存自己對這些項目的事實（認領、推送、提供、優先度證明、常駐型的執行次數），和認領檔放在一起。sb 伺服器在第一次查看時，把舊式（`items/`）的池子搬進工作庫，並在原處留下一個名為 `items` 的檔案，所以還跑著舊版 sb 的 session 在下一次寫入工作池時會失敗，直到它 `/reload`。
 
-**放工作。** main 用 `pool {action: "post", what, check?, points?, ticket?}` 把工作放進自己專案的池子，或先用 `todo {action: "move", ids, to: "pool"}` 移出手上的 todo，再用 `pool {action: "post", move}` 放進去：每個移出的 todo 成為一個項目，同一批裡的 `blockedBy` 變成 `after`。移出後沒人放進池子的，在 main 這一輪結束時自動放進去，sb 伺服器啟動時也會把 main 剩下的放進去。`every`（`5m` 到 `7d`）讓項目變成常駐型，每到期一次就能再被認領；`for` 讓項目在 15 分鐘內只給某一個 main。pi 塔台可以依路徑放到自己工作區窗格所在的專案；老闆用 `/boss pool post <subject>`，腳本用 `cli.mjs pool post`。新放的工作不能帶分支綁定的 `start`；本機代理都可以放工作、設定等待。子代理用 `what` 張貼新工作，不移出 todo；只有分頁的主智慧體能認領。隊友的回合不能操作本機工作池。`after` 指名同一個池子的項目；不存在的 id 會被拒絕。沒有目標的 task（沒有 `metadata.cwd`，anchor 裡也沒有路徑）照樣放進去，回覆會說明由塔台決定誰接。
+**放工作。** main 用 `pool {action: "post", what, check?, points?, ticket?}` 把工作放進自己專案的池子，或先用 `todo {action: "move", ids, to: "pool"}` 移出手上的 todo，再用 `pool {action: "post", move}` 放進去：每個移出的 todo 成為一個項目，同一批裡的 `blockedBy` 逐一轉成 `item:` 連結。移出後沒人放進池子的，在 main 這一輪結束時自動放進去，sb 伺服器啟動時也會把 main 剩下的放進去。`every`（`5m` 到 `7d`）讓項目變成常駐型，每到期一次就能再被認領；`for` 讓項目在 15 分鐘內只給某一個 main。pi 塔台可以依路徑放到自己工作區窗格所在的專案；老闆用 `/boss pool post <subject>`，腳本用 `cli.mjs pool post`。新放的工作不能帶分支綁定的 `start`；本機代理都可以放工作、設定等待。子代理用 `what` 張貼新工作，不移出 todo；只有分頁的主智慧體能認領。隊友的回合不能操作本機工作池。`item:` 指名同一個池子的項目；編號不存在或項目互相等待時，sb 會拒絕。沒有目標的 task（沒有 `metadata.cwd`，anchor 裡也沒有路徑）照樣放進去，回覆會說明由塔台決定誰接。
+
+**設定等待。** 主智慧體和子代理放工作時都可以加上 `waitsOn: ["car:817d7ebf1", "ticket:EX-4"]` 和 `until: "2h"`。
+這台車落地、這張票結案，而且過了兩小時，工作池才會邀人接手、開放認領或把項目推到另一台裝置。
+移入工作池的 todo 會保留原有的連結和時間限制，放工作時另加的條件也要滿足，時間以較晚的為準。
+對未認領的項目，用 `pool wait` 的 `waitsOn` 替換連結，填 `[]` 就清除連結，只改 `until` 則保留連結。
+要提早解除時間限制、保留連結，填 `until: "0s"`。
+認領檔會把等待條件帶進 todo；匯入後，`pool wait` 會告訴認領者該怎麼呼叫 `todo update`，交還項目時則把最新的等待條件帶回工作池。
 
 **認領。** `pool list` 列出本機各專案的開放項目；加 `all: true` 才會列出已認領的項目。`board_read` 預設列出最多十二件開放項目和讀者自己的等待；`only:"capacity"` 包含裝置持有狀態。工作執行查 `link_job status`，討論串查 `thread:"T1"`，塔台日誌查 `only:"logbook"`。`pool {action: "claim", item?}` 在項目的鎖底下拿走指名的項目，或這個 main 可以認領的最舊一件（指名給它的優先），所以兩個認領者不會同時成功。回覆會給出認領檔，一個 `todo/move-v1` 檔，main 再用 `todo {action: "import", path, append: true}` 匯入：整個 todo 原樣帶過來，uid、anchor、evidence、分支綁定與執行紀錄都在。coordinator 可以認領主題涵蓋的任何項目；值守 main 只認領常駐型項目和指名給它的項目；integrator、train 和 worker main 都不認領。指名給已交棒 main 的項目歸它的接班者。隊友的回合完全不能操作工作池，`boss_open_main {pool}` 也一樣。透過 ttt 由某個人持有或指派給某個人的紀錄，這裡永遠不提供也不能認領；有人在那裡建立、沒有指派對象的紀錄，則和一般項目一樣會被提供。`ttt sync` 為追蹤器 ticket 建立的紀錄是 ticket 紀錄：每分鐘的巡視不會把它提供給 main，也不會通報塔台；`pool claim` 會略過它，指名認領時則拒絕並指向 `team_work start <id>`；隊友要求拉走它也會被拒絕；`pool list` 不列出已在來源端被接走的 ticket（已開始或更後面、指派給別人，或已有指派但 ttt 還沒說是不是這位使用者），加 `all: true` 才列出。
 
@@ -869,7 +876,7 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 第一個詞沒有上述前綴時，`waitsOn` 就算一般文字，例如 `Wei Hung` 或 `CI`。
 即使舊 todo 的連結清單格式有誤，仍可匯入、移動、修改別的欄位或標成完成。
 
-`car:` 後接 7 到 40 個十六進位數字。`train:` 等到第一台車落地，或等到列車留下結束紀錄（包括 `none`）；`item:` 等到工作池項目完成；`todo:<session8>#<id>` 或 `todo:<uid>` 等到容量檔記下該 todo 已完成或刪除。工作池項目被撤下不算完成。`ticket:` 會維持等待。主智慧體用 `pool done` 回報 `release:<app>/<env>@<version>`；塔台日誌會記下回報者，同一環境等待該版本或更早版本的工作就會收到通知。一般文字裡，只有用空白隔開的已知車頭 SHA 前綴（至少七碼）或已知列車代碼算連結；光寫票號不算。
+`car:` 後接 7 到 40 個十六進位數字。`train:` 等到第一台車落地，或等到列車留下結束紀錄（包括 `none`）；`item:` 等到工作池項目完成；`todo:<session8>#<id>` 或 `todo:<uid>` 等到容量檔記下該 todo 已完成或刪除。工作池項目被撤下不算完成。等 `ticket:` 時，相關的車落地只會收到進度通知，必須等綁定這張票的工作庫紀錄顯示已完成才算達成；歸檔後留下的結案紀錄也算。主智慧體用 `pool done` 回報 `release:<app>/<env>@<version>`；塔台日誌會記下回報者，同一環境等待該版本或更早版本的工作就會收到通知。一般文字裡，只有用空白隔開的已知車頭 SHA 前綴（至少七碼）或已知列車代碼算連結；光寫票號不算。
 
 如果車的 SHA 前綴對應兩個提交、兩個專案用了同一列車代碼，或兩個 session 的 UUID 前八碼相同，sb 只會為該連結送一次 `ambiguous` 通知，不會把它算成已達成。車的 SHA 可多填幾碼，直到只對應一台車；列車代碼重複時，改填你要等的那台車的 `car:<sha>`；session 前綴重複時，改用該筆 todo 的 `todo:<uid>`。若連完整的車頭 SHA 都相同，改用能辨別的列車或 todo 連結。
 

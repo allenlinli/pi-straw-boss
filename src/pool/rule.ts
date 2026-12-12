@@ -1,7 +1,8 @@
 // The work pool's rules (docs/specs/2026-12-02-todo-pool.md §2, §4, §6): an item's shape, which item may be claimed and by whom, which main is idle and so offered work, and what the state of a claim's
 // holder makes of the claim. Pure: no IO, so the session, the server and the CLI share it (tests/pure-imports.test.ts).
 
-import { blocks, type Holder, type LinkState, type WorkRecord } from "@weihung1017/work-store/rules";
+import { blocks, type Holder, type LinkState, type Local, type WorkRecord } from "@weihung1017/work-store/rules";
+import { itemWaits } from './waits.ts';
 import type { Dispatch } from './dispatch.ts';
 const MIN = 60_000, HOUR = 60 * MIN;
 /** A claim not imported is reminded after 10 minutes and returned after 30 (§4, the lease). */
@@ -52,7 +53,8 @@ export interface Item {
 	/** Where the post sends it (Phase C): a teammate's device id or `auto`, and a worker for it there. */ device?: { to: string; worker?: PoolWorker };
 	away?: Away; from?: From;
 	/** A record assigned to a person through ttt (`for {user}`): never offered or claimable (B1). */ forUser?: string;
-	/** Waits other than `item:` that have not landed (a ttt-made record's links): each blocks the claim. */ links?: string[];
+	/** All links in record order, and the watch writer's durable observations. `after` and `links` are the legacy CLI projections. */
+	waitsOn?: string[]; reached?: Local['reached']; links?: string[];
 	/** When the holder or the poster of an item someone else ended was told: dropped (B2, docs/specs/2026-12-11-work-store.md §6, Order) or closed at its ticket's source (§13.3); the sidecar claim or push goes after the notice. */ dropTold?: number;
 	/** Claimed through another sb state folder (its record's `ext.sb.home` is not this one's, RV-F005): left alone like a person's claim. */ foreign?: true;
 	/** The holder of a claimed record sb does not act for: a person, a device with no push from here, or a session claim its sidecar lost (docs/specs/2026-12-11-work-store.md §6). */ holder?: Holder;
@@ -85,7 +87,7 @@ const itemLink = (s: ItemState | undefined): LinkState | undefined => (s === und
 const iso = (ms: number) => new Date(ms).toISOString();
 /** The part of a record the blocks read, from the item. */
 const blockRecord = (it: Item): WorkRecord => ({ v: 1, uid: it.id, alias: "L-1", aliases: [], created: iso(it.posted.at), updated: iso(it.posted.at), local: { state: "open", title: it.task.subject,
-	waits: [...(it.after ?? []).map((id) => `item:${id}`), ...(it.links ?? [])], ...(it.until !== undefined ? { until: iso(it.until) } : {}), ...(it.every !== undefined ? { every: it.every, due: iso(it.due ?? 0) } : {}),
+	waits: itemWaits(it), reached: it.reached, ...(it.until !== undefined ? { until: iso(it.until) } : {}), ...(it.every !== undefined ? { every: it.every, due: iso(it.due ?? 0) } : {}),
 	...(it.forUser !== undefined ? { for: { user: it.forUser } } : it.for ? { for: { session: it.for.session, until: iso(it.for.until) } } : {}), ...(it.dispatch ? { reach: "offered" as const } : {}) } });
 /** `ctx.offered` of a dispatched record (docs/specs/2026-12-11-tower-dispatch.md §8): the lineages offered it this round, the opened main, and an opener's reserved session; the boss, A1: 「維持現在的範圍」. */
 const offeredTo1 = (d: Dispatch, who: string | undefined, opening: boolean): string[] => [...d.offers.filter((o) => o.round === d.round && o.outcome !== "failed").map((o) => o.to), ...(d.opened && d.opened.round === d.round ? [d.opened.main] : []), ...(opening && who !== undefined ? [who] : [])];

@@ -8,10 +8,11 @@ import { bindOp, releaseOp } from '@weihung1017/work-store/rules';
 import type { MainCap, MainFacts } from '../src/capacity.ts';
 import { pushItem } from '../src/pool/away.ts';
 import { poolList } from '../src/pool/list.ts';
+import { newDispatch, withOffer } from '../src/pool/dispatch.ts';
 import { postMove } from '../src/pool/post.ts';
 import { readerWaits } from '../src/pool/readerwaits.ts';
 import { recordRelease } from '../src/pool/releases.ts';
-import { claimItem, devicePool, poolKey, postItem, readItem, readItems, returnItem, updateItem } from '../src/pool/store.ts';
+import { claimItem, devicePool, poolKey, postItem, postItemOnce, readItem, readItems, returnItem, updateItem } from '../src/pool/store.ts';
 import { poolWait } from '../src/pool/waittool.ts';
 import { createPoolWatch, type PoolWatchDeps } from '../src/server/poolwatch.ts';
 import { writeEnd } from '../src/train/board.ts';
@@ -126,6 +127,26 @@ for (const state of ['dropped', 'returned'] as const) test(`${state} survives a 
 	assert.equal(w.told.length, 1); assert.equal(w.told[0]!.to, 'tower'); assert.match(w.told[0]!.text, new RegExp(`${it.id}.*${state}.*0 of 1`));
 	assert.equal(w.store.get(it.id)!.local.reached?.[CAR]?.state, state); assert.equal(w.offers.length, 0); assert.ok('refusal' in w.claim(it.id));
 	w.wait(it.id, []); assert.ok(!('refusal' in w.claim(it.id)));
+});
+
+test('a car kick records the proof, retries a missed wake, then permits an offer or push without sending local waits', async () => {
+	const w = rig(), it = w.post('wait'), watch = createPoolWatch(w.deps);
+	w.wait(it.id, [CAR]); await watch.tick([], [w.cap]);
+	const push = () => pushItem({ stateDir: w.dir, key: w.key, id: it.id, target: { team: 't', device: 'd', label: 'box' }, now: start, send: async (_, __, m) => { assert.doesNotMatch(JSON.stringify(m), /817d7ebf1/); } });
+	await assert.rejects(push(), /not open/);
+	w.end('landed'); const delivery = w.deps.waitDelivery; delete w.deps.waitDelivery; await watch.kick();
+	assert.equal(w.store.get(it.id)!.local.reached?.[CAR]?.state, 'landed'); assert.equal(w.told.length, 0);
+	w.cars.length = 0; w.deps.waitDelivery = delivery; await watch.kick(); await watch.kick();
+	assert.equal(w.told.length, 1); assert.equal(w.told[0]!.to, poster);
+	await w.tick(); assert.equal(w.offers.length, 1); assert.equal((await push()).state, 'sending');
+});
+
+test('a queued tower offer waits on the same proofs as ordinary offers', async () => {
+	const w = rig(), it = newDispatch({ event: 'directed', requester: { id: poster, tower: true }, tower: poster, body: 'review', cwd: w.project, project: w.project, now: start, uid: 't_abcdefghij' });
+	const queued = withOffer(it, { to: worker, at: start, by: 'run', dlv: 'dlv', tower: poster });
+	queued.dispatch.offers[0]!.queued = true; postItemOnce(w.dir, queued);
+	w.wait(it.id, [CAR]); await w.tick(); assert.equal(w.offers.length, 0);
+	w.end('landed'); await w.tick(); assert.equal(w.offers.length, 1);
 });
 
 test('the store, not notification delivery, records a landing; an ambiguous car invalidates that proof', async () => {

@@ -6,6 +6,7 @@ import type { Holder, Local, NewRecord, WorkRecord } from "@weihung1017/work-sto
 import type { Claim, Item, ItemState, PoolTask } from "./rule.ts";
 import { type Dispatch, describe } from "./dispatch.ts";
 import { sourceOf } from "./bound.ts";
+import { itemWaits, waitFields } from './waits.ts';
 
 // The pool item as sb reads it: a record of the work store (docs/specs/2026-12-11-work-store.md §4) and this computer's sidecar (§6, "What stays in sb's sidecar"), `<pool>/side/<uid>.json`. `itemOf` builds the
 // `Item` view the pool's modules read, and `splitItem` takes an `Item` they wrote apart again: what the record holds goes to the record, the rest of sb's process facts to the sidecar. The same fact is never kept
@@ -93,7 +94,6 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const keepIso = (was: unknown, at: number | undefined) => (at === undefined ? undefined : typeof was === "string" && Date.parse(was) === at ? was : iso(at));
 const TIERS = ["urgent", "high", "normal", "low"];
 const put = <T extends object>(o: T, k: string, v: unknown) => { if (v === undefined) delete (o as Json)[k]; else (o as Json)[k] = v; };
-const itemWaits = (r: WorkRecord | undefined) => (r?.local.waits ?? []).filter((w) => w.startsWith("item:"));
 
 /** Who posted it: sb's own `by` (`sb`), a session, or a ttt user. */
 function postedOf(r: WorkRecord): Item["posted"] {
@@ -119,11 +119,11 @@ export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home
 		else if (h?.kind !== "session" || !side.claim || (home !== undefined && sb.home !== home)) (holder = h, claim = undefined);
 	}
 	const foreign = l.state === "claimed" && home !== undefined && sb.home !== home && !(h?.kind === "device" && side.away);
-	const fo = l.for as { session?: string; until?: string; user?: string } | undefined, after = itemWaits(r).map((w) => w.slice(5)), links = (l.waits ?? []).filter((w) => !w.startsWith("item:") && l.reached?.[w]?.state !== "landed");
+	const fo = l.for as { session?: string; until?: string; user?: string } | undefined;
 	return {
 		v: 1, id: r.uid, project, kind: l.every !== undefined ? "standing" : "once", task, ...(r.remote ? { source: sourceOf(r.remote) } : {}), ...(side.priorityProof ? { priorityProof: side.priorityProof } : {}), posted: postedOf(r),
 		...(fo?.session !== undefined ? { for: { session: fo.session, until: Date.parse(fo.until ?? "") } } : {}), ...(fo?.user !== undefined ? { forUser: fo.user } : {}),
-		...(after.length ? { after } : {}), ...(links.length ? { links } : {}), ...(l.until !== undefined ? { until: Date.parse(l.until) } : {}), ...(l.every !== undefined ? { every: l.every } : {}), ...(l.due !== undefined ? { due: Date.parse(l.due) } : {}),
+		...(l.waits && waitFields(l.waits, l.reached)), ...(l.reached && { reached: l.reached }), ...(l.until !== undefined ? { until: Date.parse(l.until) } : {}), ...(l.every !== undefined ? { every: l.every } : {}), ...(l.due !== undefined ? { due: Date.parse(l.due) } : {}),
 		state, ...(claim ? { claim } : {}), ...(holder ? { holder } : {}), ...(foreign ? { foreign: true as const } : {}), ...(side.claims !== undefined ? { claims: side.claims } : {}), runs: side.runs ?? 0, ...(isObject(sb.last) ? { last: sb.last as Item["last"] } : {}),
 		...(side.returns !== undefined ? { returns: side.returns } : {}), ...(side.held ? { held: side.held } : {}), history: (l.log ?? []).map((e) => ({ ...e, at: Date.parse(e.at) })),
 		...(side.device ? { device: side.device } : {}), ...(side.away ? { away: side.away } : {}), ...(side.from ? { from: side.from } : {}), ...(side.declines ? { declines: side.declines } : {}), ...(side.unplaceable ? { unplaceable: side.unplaceable } : {}), ...(side.dropTold !== undefined ? { dropTold: side.dropTold } : {}), ...(dispatch ? { dispatch } : {}),
@@ -159,9 +159,9 @@ export function splitItem(it: Item, was?: WorkRecord, home?: string): { record: 
 		if (!holder) throw new Error(`pool item ${it.id} is claimed with no holder`);
 	}
 	put(local, "holder", holder);
-	const wantItems = (it.after ?? []).map((id) => `item:${id}`), had = itemWaits(was);
-	const waits = had.length === wantItems.length && had.every((w, i) => w === wantItems[i]) ? l0?.waits : [...(l0?.waits ?? []).filter((w) => !w.startsWith("item:")), ...wantItems];
-	put(local, "waits", waits?.length ? waits : undefined);
+	// Missing means unchanged on an unrelated write. Only an explicit [] clears the record's waits.
+	const waits = it.waitsOn ?? l0?.waits ?? itemWaits(it);
+	put(local, "waits", waits.length || l0?.waits?.length === 0 ? waits : undefined);
 	put(local, "until", keepIso(l0?.until, it.until));
 	const f0 = l0?.for as { session?: string; until?: string } | undefined;
 	put(local, "for", it.forUser !== undefined ? f0 : it.for ? (f0?.session === it.for.session && Date.parse(f0.until ?? "") === it.for.until ? f0 : { session: it.for.session, until: iso(it.for.until) }) : undefined);

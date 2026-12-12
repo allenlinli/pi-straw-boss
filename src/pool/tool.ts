@@ -1,6 +1,6 @@
 import { poolList } from './list.ts';
 import { ticketField } from '../boardticket.ts';
-import { itemAfter, poolWait, postWhat } from './waittool.ts';
+import { postWaits, poolWait, postWhat } from './waittool.ts';
 import { done } from './done.ts';
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -17,7 +17,7 @@ import { postMove, postTask } from "./post.ts";
 import { declinedAnswer, isDispatched, mayWithdraw, newDispatch, pendingOffer, withOffer, withWithdrawn } from "./dispatch.ts";
 import { claimable, claimedText, HISTORY, type Item, mayClaim, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
 import { claimItem, findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
-import {untilInput,timeBlocked} from './timeblock.ts';
+import { timeBlocked } from './timeblock.ts';
 import { branchProblem } from "../workerslip.ts";
 import { boundRefusal } from "./bound.ts";
 
@@ -26,12 +26,12 @@ import { boundRefusal } from "./bound.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post what or move; claim then import. claim {item,device}: pull; post {item,device}: approve. wait: item/#todo, until ISO/2h. done: item/release. return: release/decline. list: open; all adds claimed.";
+export const POOL_DESCRIPTION = "post what or move; claim then import. claim {item,device}: pull; post {item,device}: approve. post/wait: waitsOn links (all), until ISO/2h; wait on item/#todo. done: item/release. return: release/decline. list: open; all adds claimed.";
 export const poolParameters = () => Type.Object({
 	action: Type.Union([Type.Literal("post"), Type.Literal("wait"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
-	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), after: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
+	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
 	device: Type.Optional(Type.String()), worker: Type.Optional(Type.Object({ branch: Type.String(), base: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
 });
 
@@ -124,20 +124,22 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				if (p.ticket !== undefined && (typeof p.ticket!=='string' || ticketField(p.ticket).ticket!==p.ticket)) throw new Error('invalid ticket');
 				p = {...p,task:{subject,anchor:p.check,points:p.points,metadata:{...(p.ticket ? {ticket:p.ticket} : {})}}};
 			}
+			const waits = postWaits(guiDir, at, p, now);
 			// A pi tower's directed post is a dispatched item (docs/specs/2026-12-11-tower-dispatch.md §4, the resident tower): the tower is its requester and places it; the server's look sends the offer.
 			if (who() === "tower" && typeof p.for === "string" && p.task !== undefined && p.every === undefined && p.device === undefined) {
 				const to = await forOf(p.for), task = p.task as Json, body = [String(task.subject), typeof task.anchor === "string" ? `check: ${task.anchor}` : ""].filter(Boolean).join("\n");
 				const made = newDispatch({ event: `post:${me()}:${now}:${String(task.subject)}`, requester: { id: me(), name: name(), tower: true, workspace: s.at.workspaceId }, tower: me(), body, cwd: resolve(cwd, typeof (task.metadata as Json | undefined)?.cwd === "string" ? String((task.metadata as Json).cwd) : project), project, now, uid: newUid() });
 				const it = withOffer(made, { to: to!, at: now, by: "run", dlv: createHash("sha256").update(`${made.dispatch.event}\ndispatch\n${to}`).digest("hex").slice(0, 16), tower: me() });
-				postItemOnce(guiDir, { ...it, dispatch: { ...it.dispatch, offers: it.dispatch.offers.map((o) => ({ ...o, queued: true as const })) } });
+				postItemOnce(guiDir, { ...it, ...waits, dispatch: { ...it.dispatch, offers: it.dispatch.offers.map((o) => ({ ...o, queued: true as const })) } });
 				return { text: `Posted ${it.id} «${it.task.subject}» as a dispatched item offered to ${to!.slice(0, 8)}: the sb server sends the offer; a decline or 15 minutes returns it to you.`, details: { items: [it.id] } };
 			}
-			const after = itemAfter(p), device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, until:untilInput(p.until,now), ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(after && { after }) };
-			const unknown = (o.after ?? []).filter((a) => !readItem(guiDir, at, a));
-			if (unknown.length) throw new Error(`after names no item of the pool of ${project}: ${unknown.join(", ")}`);
+			const device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, ...waits, ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))) };
 			if ((p.task === undefined) === (p.move === undefined)) throw new Error("post takes what (fresh work) or move (a movePath from todo move to \"pool\"), one of them");
 			const named=device && device.to!=='auto';
-			if(named && p.task!==undefined && (timeBlocked(o.until,now) || after?.some(id=>readItem(guiDir,at,id)?.state!=='done')))throw new Error('blocked: post without device, or post when due');
+			if (named && p.task !== undefined) {
+				const link = o.waitsOn?.length ? poolLinks(guiDir, at) : undefined;
+				if (timeBlocked(o.until, now) || o.waitsOn?.some(l => link?.(l) !== 'landed')) throw new Error('blocked: post without device, or post when due');
+			}
 			const items = p.task !== undefined ? [postTask(guiDir, p.task, o, d.priorityProof)] : postMove(guiDir, resolve(cwd, p.move as string), { ...o, from: me(), ledger });
 			if (typeof p.move === "string") pending.delete(resolve(cwd, p.move));
 			const away: string[] = [];

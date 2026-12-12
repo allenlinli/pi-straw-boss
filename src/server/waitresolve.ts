@@ -4,14 +4,15 @@ import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MainCap } from '../capacity.ts';
 import type { Item } from '../pool/rule.ts';
-import { poolLinks } from '../pool/store.ts';
+import { poolLinks, projectLinks } from '../pool/store.ts';
+import { parseLinks } from '../pool/links.ts';
 import type { LinkState } from '@weihung1017/work-store/rules';
 import { endOf as trainEnd, MAX_BOARD_BYTES, MAX_END_BYTES, trainboardDir, validateBoard, validateEnd, type Board, type BoardEnd } from '../train/board.ts';
 import { endOf, type CarFile } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
 
 type State = 'open' | 'landed' | 'dropped' | 'returned' | 'ambiguous';
-interface Fact { state: State; detail?: string; unknown?: true }
+export interface Fact { state: State; detail?: string; unknown?: true }
 const OPEN: Fact = { state: 'open' }, LANDED: Fact = { state: 'landed' };
 /** Read only regular bounded files, without holding the car setter or the server event loop on a filesystem read. */
 async function json(file: string, limit: number) {
@@ -26,6 +27,21 @@ async function json(file: string, limit: number) {
 }
 const ambiguous = (fix: string): Fact => ({ state: 'ambiguous', detail: `: ambiguous; ${fix}` });
 const clean = (v: unknown) => String(v ?? '').replace(/[\p{C}\p{Z}]+/gu, ' ').trim().slice(0, 120);
+/** Car progress is deliberately separate from ticket resolution. Only the store can close a ticket. */
+export function ticketProgress(cars: readonly CarFile[]) {
+	const byTicket = new Map<string, Map<string, string>>();
+	for (const c of cars) {
+		const end = endOf(c);
+		if (end?.state !== 'landed') continue;
+		for (const ticket of c.car.tickets) {
+			const link = `ticket:${ticket}`;
+			if (!byTicket.has(link)) byTicket.set(link, new Map());
+			byTicket.get(link)!.set(`${c.project}/${c.app}/${c.car.head}`, `car:${c.car.head.slice(0, 12)} (${clean(c.app)}) landed in ${clean(end.version)}; the ticket is still open.`);
+		}
+	}
+	return byTicket;
+}
+
 export function waitResolver(stateDir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[]) {
 	const root = trainboardDir(stateDir); let projects: Promise<string[]> | undefined;
 	const train = async (code: string): Promise<Fact> => {
@@ -43,8 +59,18 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 	};
 	let store: ((token: string) => LinkState | undefined) | undefined;
 	const fromStore = (link: string): Fact => { const s = (store ??= poolLinks(stateDir))(link); return s === 'landed' ? LANDED : s === 'dropped' ? { state: 'dropped' } : OPEN; };
-	return async (link: string): Promise<Fact> => {
-		const i = link.indexOf(':'), ref = link.slice(i + 1);
+	const scoped = projectLinks();
+	return async (link: string, project?: string): Promise<Fact> => {
+		// A store record can predate the tool's validator. Never interpret an invalid token as a path.
+		const parsed = parseLinks(link);
+		if (!parsed || parsed === 'invalid' || /\s/.test(link)) return OPEN;
+		const i = link.indexOf(':'), ref = parsed.links[0]!.slice(i + 1);
+		if (project && (link.startsWith('item:') || link.startsWith('ticket:'))) {
+			const state = scoped(project)(link);
+			if (state) return { state };
+			if (link.startsWith('ticket:') && items.some(it => it.project === project && it.source?.id === ref)) return OPEN;
+			return { state: 'open', unknown: true };
+		}
 		switch (link.slice(0, i)) {
 			case 'car': {
 				const matches = cars.filter(c => c.car.head.startsWith(ref));
@@ -65,7 +91,7 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 			case 'release': return await releaseReached(stateDir,link) ? LANDED : OPEN;
 			// Only a record bound to the ticket (its `remote`, phase 4) or its tomb reaches it; an item that merely carries the ticket does not (RV-F010). Otherwise the tracker seam's.
 			case 'ticket': return fromStore(link);
-			default: return OPEN; // ticket closure is supplied by the tracker seam
+			default: return OPEN;
 		}
 	};
 }

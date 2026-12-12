@@ -9,6 +9,7 @@ import { type Dispatched, withGiveBack, withRelease } from "./dispatch.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
 import { timeBlocked } from "./timeblock.ts";
 import { boundRefusal } from "./bound.ts";
+import { claimMetadata, copyWaits, itemWaits, taskWaits, waitFields } from './waits.ts';
 
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2; docs/specs/2026-12-11-work-store.md §5, §6): each item is a record of the work store shared with ttt, keyed by the project's main checkout, and a
 // sidecar of this computer's process facts under `<state dir>/pool/<key>/side/`, written inside the record's `transact`, under its lock, before the record. The claim files stay under `moves/`: `todo/move-v1`
@@ -43,9 +44,9 @@ export const lockWait = { ms: LOCK_WAIT_MS };
 interface Pool { store: Store; project: string; folder: string }
 const stores = new Map<string, Store>(), dirs = new Map<string, string>();
 /** The store of a project, opened once per folder and wait (its tombs are cached by mtime). */
-function storeOf(project: string): Pool["store"] {
-	const dir = dirs.get(project) ?? ((d) => (dirs.set(project, d), d))(storeDirFor(project).dir), at = `${dir}\0${lockWait.ms}`;
-	return stores.get(at) ?? ((s) => (stores.set(at, s), s))(openStore(dir, { waitMs: lockWait.ms }));
+function storeOf(project: string, waitMs = lockWait.ms): Pool["store"] {
+	const dir = dirs.get(project) ?? ((d) => (dirs.set(project, d), d))(storeDirFor(project).dir), at = `${dir}\0${waitMs}`;
+	return stores.get(at) ?? ((s) => (stores.set(at, s), s))(openStore(dir, { waitMs }));
 }
 /** This sb state folder's stamp on the records it makes or claims (`ext.sb.home`, RV-F005): a second state folder of the same account leaves the first one's claims alone. */
 const homes = new Map<string, string>(), real = (p: string) => { try { return realpathSync.native(p); } catch { return resolve(p); } };
@@ -147,6 +148,56 @@ export function poolLinks(stateDir: string, key?: string): (token: string) => Li
 	const each = (key ? [key] : readPools(stateDir).map((x) => x.key)).flatMap((k) => ((p) => (p ? [p.store.linkStates()] : []))(poolAt(stateDir, k)));
 	return (token) => { for (const f of each) { const got = f(token); if (got !== undefined) return got; } return undefined; };
 }
+/** One store snapshot per project per look. A ticket id may name different work in another checkout. */
+export function projectLinks() {
+	const snapshots = new Map<string, ReturnType<Store['linkStates']>>();
+	return (project: string) => {
+		let links = snapshots.get(project);
+		if (!links) snapshots.set(project, links = storeOf(project, 0).linkStates());
+		return links;
+	};
+}
+
+/** Only the watch writer records proofs. Skip a busy or changed waiter rather than publishing a stale notice. */
+export function observeWaits(it: Item, states: ReadonlyMap<string, LinkState>, now: number): Item['reached'] {
+	const store = storeOf(it.project, 0), links = itemWaits(it);
+	const current = ({ local }: WorkRecord) => local.state === it.state && (local.state !== 'claimed' ||
+		(local.holder?.kind === 'session' && local.holder.session === it.claim?.by)) &&
+		JSON.stringify(local.waits ?? []) === JSON.stringify(links) && (local.until === undefined ? undefined : Date.parse(local.until)) === it.until;
+	// The car kick can use an older snapshot. Read back proofs, and take no lock at all on an unchanged look.
+	const was = store.get(it.id, REACH);
+	if (!was || !current(was)) return;
+	if (links.every(link => {
+		const prior = was.local.reached?.[link];
+		return prior && (!states.has(link) || prior.state === states.get(link));
+	})) return was.local.reached ?? {};
+	try {
+		return store.transact(it.id, 'watch', r => {
+			if (!current(r)) return;
+			const reached = r.local.reached ??= {};
+			for (const link of links) {
+				const previous = reached[link], state = states.get(link) ?? previous?.state ?? 'open';
+				if (previous?.state !== state) reached[link] = { ...previous, state, at: new Date(now).toISOString() };
+			}
+			return r;
+		})?.local.reached;
+	} catch (e) { if (!(e instanceof StoreBusy)) throw e; }
+}
+
+/** The ledger owns a held item's waits. Mirror only a committed copy of this claim, not a prior holder's copy. */
+export function mirrorWaits(stateDir: string, key: string, it: Item, task: PoolTask): void {
+	const copy = copyWaits(it, task);
+	if (copy.until === it.until && JSON.stringify(copy.waitsOn) === JSON.stringify(itemWaits(it))) return;
+	const p = poolAt(stateDir, key);
+	p?.store.transact(it.id, 'mirror', r => {
+		const holder = r.local.holder, claim = readSide(p.folder, it.id)?.claim;
+		if (holder?.kind !== 'session' || !holder.todo || !claim || claim.n !== it.claim?.n || claim.by !== it.claim.by || holder.session !== claim.by || r.ext?.sb?.home !== homeOf(stateDir)) return;
+		if (copy.waitsOn.length) r.local.waits = copy.waitsOn; else delete r.local.waits;
+		if (copy.until !== undefined) r.local.until = new Date(copy.until).toISOString(); else delete r.local.until;
+		return r;
+	});
+}
+
 /** Whether item `id` ended in the project's pool here and was swept to the archive (RV-F009). */
 export const archivedHere = (project: string, id: string) => isItemId(id) && !storeOf(poolKey(project).project).get(id, REACH) && Boolean(storeOf(poolKey(project).project).get(id, { archived: true, reach: true }));
 /** Every pool of the state folder: its key and project. */
@@ -167,12 +218,14 @@ function openPool(stateDir: string, project: string): string {
 	return key;
 }
 
-export interface PostInput { until?:number; priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
+export interface PostInput { waitsOn?: string[]; until?:number; priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
 /** A new item, open, with a uid minted when its task has none; a standing one is due at once. */
 export function postItem(stateDir: string, o: PostInput): Item {
 	const key = openPool(stateDir, o.project), project = poolKey(o.project).project, id = newItemId();
 	const kind = o.every !== undefined ? "standing" : (o.kind ?? "once");
-	const it: Item = { v: 1, id, project, kind, ...(timeBlocked(o.until,o.now) && {until:o.until}), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...o.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(o.after?.length ? { after: o.after } : {}), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
+	const carried = taskWaits(o.task), until = Math.max(o.until ?? -Infinity, carried.until ?? -Infinity);
+	const waits = [...new Set([...(carried.waitsOn ?? []), ...(o.waitsOn ?? []), ...(o.after ?? []).map(a => `item:${a}`)])];
+	const it: Item = { v: 1, id, project, kind, ...(timeBlocked(until, o.now) && { until }), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...carried.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(waits.length && waitFields(waits)), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
 	mutate(stateDir, key, id, () => it);
 	return it;
 }
@@ -212,7 +265,7 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 		n = (it.claims ?? it.claim?.n ?? 0) + 1;
 		const uid = it.kind === "standing" || (it.task.uid && o.uids?.has(it.task.uid)) || !it.task.uid ? newUid() : it.task.uid;
 		file = claimFile(stateDir, key, id, n);
-		put(file, { kind: "todo/move-v1", moveId: randomUUID(), from: `pool:${key}`, to: o.by, tasks: [{ ...it.task, uid, id: 1, status: "pending", metadata: { ...(it.task.metadata ?? {}), pool: { key, item: id, claim: n } } }] });
+		put(file, { kind: "todo/move-v1", moveId: randomUUID(), from: `pool:${key}`, to: o.by, tasks: [{ ...it.task, uid, id: 1, status: "pending", metadata: { ...claimMetadata(it), pool: { key, item: id, claim: n } } }] });
 		const claim: Claim = { n, by: o.by, at: o.now, uid, ...(o.pid !== undefined ? { pid: o.pid } : {}), ...(o.lease !== undefined ? { lease: o.lease } : {}), ...(o.opening !== undefined ? { opening: o.opening } : {}) };
 		return { ...it, state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
 	});
@@ -253,12 +306,18 @@ export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
 export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
+		const ticket = it.task.metadata?.ticket;
+		if (o.copy && !o.drop) {
+			const { task, ...waits } = copyWaits(it, backTask(it, o.copy));
+			// The ledger clears wait marks on a tombstone. The last mirrored copy, not the deletion, carries its waits.
+			it = { ...it, ...(o.copy.status === 'deleted' ? {} : waits), ...(it.dispatch ? {} : { task }) };
+		}
 		if (it.dispatch && !o.drop) { // a give-back of a dispatched item (M8): round + 1, or held for the boss after round 3; the holder's copy kept apart (RV-F004)
 			const { claim: _c, priorityProof: _p, ...r } = o.release ? withRelease(it as Dispatched, o.now, o.why.slice(0, 200)) : withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined);
 			return { ...r, state: "open", last: { at: o.now, outcome: "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
 		}
-		const { claim: _c, priorityProof, ...rest } = it, task = backTask(it, o.copy), due = o.due ?? (it.kind === "standing" && !o.drop && !o.uncounted ? nextDue(it, o.now, "returned") : undefined); // every return path counts a standing item's returns (review F014)
-		return { ...rest, ...(priorityProof && task.metadata?.priority === "urgent" && task.metadata.ticket === it.task.metadata?.ticket ? { priorityProof } : {}), task, state: o.drop ? "dropped" : "open", ...(due ? { due: due.due, returns: due.returns, ...(due.held ? { held: { at: o.now } } : {}) } : {}), last: { at: o.now, outcome: o.drop ? "dropped" : "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: o.drop ? "dropped" : "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
+		const { claim: _c, priorityProof, ...rest } = it, task = o.drop ? backTask(it, o.copy) : it.task, due = o.due ?? (it.kind === "standing" && !o.drop && !o.uncounted ? nextDue(it, o.now, "returned") : undefined); // every return path counts a standing item's returns (review F014)
+		return { ...rest, ...(priorityProof && task.metadata?.priority === "urgent" && task.metadata.ticket === ticket ? { priorityProof } : {}), task, state: o.drop ? "dropped" : "open", ...(due ? { due: due.due, returns: due.returns, ...(due.held ? { held: { at: o.now } } : {}) } : {}), last: { at: o.now, outcome: o.drop ? "dropped" : "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: o.drop ? "dropped" : "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
 	});
 }
 /** A session-held record whose sidecar claim is gone (a hand-edited or partly restored folder): an expired lease, so it goes back to the pool (§6, Order). */

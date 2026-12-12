@@ -18,14 +18,14 @@ pool {"action": "post", "move": "<回覆裡的 movePath>"}
 
 每個 todo 成為一個項目；它們之間的 `blockedBy` 變成項目之間的先後順序。
 主智慧體忘了第二個呼叫時，sb 會在它這一輪結束時把移動放進池子。
-新的工作用 `pool {"action": "post", "task": {"subject": "…", "anchor": "…", "points": 2}}` 放進去。
+新的工作用 `pool {"action": "post", "what": "…", "check": "…", "points": 2}` 放進去。
 
 你可以用 `/boss pool post <subject> [--points N] [--project DIR]` 以自己的身分放工作，腳本則用 `cli.mjs pool post`。
 
 ## 認領
 
-sb 伺服器每分鐘把每個等著的項目提供給一個閒著的主智慧體：它的窗格不在 working、沒有可接的 todo、沒有東西在跑，而且它的主題涵蓋項目自己的目標（`metadata.cwd` 和 anchor 裡寫到的路徑）。
-同一個項目只提供給每個主智慧體一次；不屬於它的，用 `pool {"action": "decline", "item": "p_k3f9qa2bcd", "why": "…"}` 婉拒，項目就交給下一個。
+sb 伺服器每分鐘把每個可以認領的項目提供給一個閒著的主智慧體：它的窗格不在 working、沒有可接的 todo、沒有東西在跑，而且它的主題涵蓋項目自己的目標（`metadata.cwd` 和 anchor 裡寫到的路徑）。
+同一個項目只提供給每個主智慧體一次；不屬於它的，用 `pool {"action": "return", "item": "p_k3f9qa2bcd", "why": "…"}` 婉拒，項目就交給下一個。
 主智慧體認領後，匯入認領回覆裡寫的檔案：
 
 ```text
@@ -42,7 +42,18 @@ todo 會完整帶過來：標題、說明、anchor、evidence、分支綁定與�
 
 在需要結果的那筆 todo 設定 `waitsOn`，例如 `todo {"action":"update","id":38,"waitsOn":"car:817d7ebf1 car:a2e6a6c1e"}`。
 不論車單是誰送的，每台車落地時，sb server 都會通知你。兩台都落地，就能清除等待並接著做；如果車被撤下或退回，下一步仍由你決定。
-等工作池項目用 `item:<id>`。也可以等 `train:<code>`、`todo:<session8>#<id>` 或 `todo:<uid>`；票單與發版連結目前還不會通知。
+還可以等 `item:<id>`、`train:<code>`、`todo:<session8>#<id>`、`todo:<uid>`、`ticket:<id>` 或 `release:<app>/<env>@<version>`。
+等票單時，相關的車落地只會收到進度通知，要等票單結案才算達成。
+
+例如，工作要等發版和票單結案後才能交出去，就把兩個連結放進陣列：
+
+```text
+pool {"action":"post","what":"檢查發版結果","waitsOn":["release:api/prod@1.65","ticket:EX-4"],"until":"2h"}
+```
+
+兩個條件都達成，而且過了兩小時，才能認領或推送這件工作。
+只想清除連結，用 `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}`；想換連結，就填入新的陣列。
+已經認領的項目，要先匯入，再照 `pool wait` 的回覆呼叫 `todo update`。
 
 ## 常駐型工作
 

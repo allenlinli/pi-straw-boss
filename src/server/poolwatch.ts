@@ -8,7 +8,7 @@ import { lineageHead, posterLineages } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
 import { type Away, claimable, closedText, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
-import { claimFile, finishItem, lockWait, poolEnabled, poolKey, poolLinks, purgeItems, readItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
+import { claimFile, devicePool, finishItem, lockWait, poolEnabled, poolKey, poolLinks, purgeItems, readItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
 import { migratePools } from "../pool/migrate.ts";
 import { VERSION } from "./version.ts";
 import { readRecords } from "../roles.ts";
@@ -138,7 +138,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	};
 	return {
 		kick: waits.kick,
-		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap, items: readonly Item[] = []): Promise<void> {
+		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap, items: readonly Item[] = devicePool(d.stateDir) ?? []): Promise<void> {
 			await waits.update(caps, items).catch((error: Error) => d.log('wait-error', { text: error.message.slice(0, 200) }));
 			const now = d.now();
 			if (!poolEnabled(d.stateDir)) return; // pool.enabled: false: no lease, offer, notice or sweep (§8)

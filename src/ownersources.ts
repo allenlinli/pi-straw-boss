@@ -15,9 +15,7 @@ import { readTickets } from "./ticketindex.ts";
 import { trainboardDir } from "./train/board.ts";
 import { compareCodes, isCode } from "./train/spec.ts";
 
-// Who owns ticket X now (docs/specs/2026-12-09-owner-lookup.md §1, §6): the sources this computer holds, read on request only, with fs/promises, at most 64 capacity files and 64 train boards, and cut off at 2 s (`partial`).
-// The sb server answers with its car book and its latest look of the net (server/ownerops.ts); a session whose server is down reads the files alone and says the cars are unknown (boardowner.ts).
-
+// On-demand owner lookup (docs/specs/2026-12-09-owner-lookup.md §1, §6). server/ownerops.ts adds the car book and net look; boardowner.ts falls back to files alone. Cuts at FILES or DEADLINE_MS are partial.
 export type Source = "capacity" | "owed" | "closeouts" | "pool" | "trainboard" | "jobs" | "cars";
 export const DEADLINE_MS = 2000, FILES = 64;
 interface CarFileLike { app: string; coordinator: string; car: { tickets: string[]; head: string }; states: { state: string; at: string; train?: unknown }[] }

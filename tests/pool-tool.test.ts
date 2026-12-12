@@ -158,7 +158,10 @@ for (const recovery of ["agent_end", "boss_wrap", "startup sweep", "retry withou
 	const w = await timedMove();
 	assert.match(text(await w.post("25h")), /24 hours.*ttt/); w.pending();
 	if (recovery === "agent_end") await w.m.fire("agent_end");
-	if (recovery === "boss_wrap") assert.match(text(await w.m.call("boss_wrap", { summary: "Handoff." })), /24 hours.*ttt/);
+	if (recovery === "boss_wrap") {
+		const result = await w.m.call("boss_wrap", { summary: "Handoff." });
+		w.pending(); assert.match(text(result), /24 hours.*ttt/);
+	}
 	if (recovery === "startup sweep") assert.equal(w.sweep(start), 0);
 	if (recovery === "retry without until") assert.match(text(await w.post()), /24 hours.*ttt/);
 	w.pending();
@@ -191,6 +194,35 @@ test("a refused batch cannot be partially posted or gain urgent proof through an
 	writeFileSync(file, JSON.stringify(batch));
 	assert.match(text(await w.post("1h", file)), /urgent todo/); w.pending();
 	assert.equal(w.sweep(start), 0); assert.equal(w.sweep(start + 2 * hour), 2); w.posted(start + 25 * hour);
+});
+
+test("neither a foreign poster nor a mismatched source todo can impose a wait on an untouched move", async () => {
+	const w = await timedMove(), batch = JSON.parse(w.original), file = join(world.stateDir, "unrelated.json");
+	const { m: other } = await mainAt("other", w.r.sb);
+	assert.match(text(await other.call("pool", { action: "post", move: w.move, until: "25h" })), /another session/);
+	batch.tasks[0].id = 3; batch.tasks[0].movedUid = batch.tasks[0].uid;
+	writeFileSync(file, JSON.stringify(batch));
+	assert.equal((await w.post("25h", file)).isError, true); w.pending();
+	await w.m.fire("agent_end");
+	assert.deepEqual(w.rows().map(i => i.until), [undefined, start + 23.5 * hour]);
+});
+
+test("a broken second task on recovery writes no first item, and the repaired batch posts once", async () => {
+	const w = await timedMove(), batch = JSON.parse(w.original);
+	assert.match(text(await w.post("25h")), /24 hours.*ttt/);
+	delete batch.tasks[1].subject;
+	writeFileSync(w.move, JSON.stringify(batch));
+	assert.equal(w.sweep(start + 2 * hour), 0); assert.deepEqual(w.rows(), []);
+	writeFileSync(w.move, w.original); assert.equal(w.sweep(start + 2 * hour), 2); w.posted(start + 25 * hour);
+});
+
+test("a restored move file cannot erase a later carried deadline on the corrected retry", async () => {
+	const w = await timedMove(), batch = JSON.parse(w.original);
+	assert.match(text(await w.post("25h")), /24 hours.*ttt/);
+	delete batch.tasks[1].metadata.until;
+	writeFileSync(w.move, JSON.stringify(batch));
+	const retry = await w.post("23h"); assert.equal(retry.isError, false, text(retry));
+	w.posted(start + 23 * hour);
 });
 
 test("a long explicit move in an unbound store posts once with its full wait", async () => {

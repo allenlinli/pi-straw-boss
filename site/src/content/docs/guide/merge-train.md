@@ -77,6 +77,48 @@ Run `/boss cars` to see the cars and their states in the terminal. In the browse
 - **Stages.** `merge` always, then optionally `deploy`. An `auto` target takes every train on the config's standing word; a `strict` target (the default) takes a train only where every car's slip carries your authorization for it.
 - **The project skill.** Every concrete check lives there, under the headings the `integrating` skill names in its Project skill contract: `## Light checks`, `## Train assembly`, `## Full gates`, `## Merge`, `## Post-merge`, and, as needed, `## Deploy`, `## Deploy verify`, and `## Acceptance`. Straw Boss sets the flow and names no environment.
 
+## Verify a private SSH repository
+
+Straw Boss verifies `landed` against the actual integration branch.
+The default proof uses the repository's `origin` and does not read `~/.ssh/config`, so an SSH alias used by your normal Git checkout is not a proof endpoint.
+On Linux, an administrator can leave that checkout alone and configure a separate, read-only SSH route for proof in `/run/straw-boss/train-proof.json`:
+
+```json
+{
+  "v": 1,
+  "projects": [
+    {
+      "project": "acme",
+      "checkout": "/srv/work/acme",
+      "app": "web",
+      "base": "develop",
+      "url": "ssh://git@git.example.org:2222/team/acme.git",
+      "knownHosts": "acme.hosts",
+      "identity": "acme.pub"
+    }
+  ]
+}
+```
+
+- Use the canonical directory of the tower's workspace and the project, app, and branch names from its integration configuration.
+  This binds the main repository only, not a submodule.
+- Provision the policy and the two named files in `/run/straw-boss/` before the server starts.
+  Use a root-owned real directory and root-owned regular files, without symlinks or group or other write permission.
+  Keep all three files stable while the server is running.
+- Put one independently verified host-key line in `acme.hosts`, in `[git.example.org]:2222 <key-type> <public-key>` form for a nondefault port.
+  Put the public part of a repository-scoped, read-only deploy key in `acme.pub` as `<key-type> <public-key>` without a comment.
+  The corresponding private key belongs in the SSH agent available to the Straw Boss server, not in these files, project settings, or a URL.
+- Start the server with an administrator-controlled path to Git and SSH.
+  The proof does not use the normal Git remote, other SSH identities, user SSH configuration, or interactive prompts.
+  The host-key check remains strict.
+  This is not a separate OS account or sandbox for the train.
+
+A pinned receipt fails rather than accepting an unchecked car when proof is unavailable.
+Open a pinned train from a tower run of the Straw Boss server, not from a resident Pi tower.
+Use one complete `project:`, `code:`, `app:`, and `base:` line in the manifest header, followed by the car slips as received, each on its own block.
+After a merge, the coordinator gets `landed` only when the server verifies the requested commit on the pinned branch.
+If the policy is absent, normal train proof behavior is unchanged.
+
 ## The merge-train contract
 
 The train's procedure is not in Straw Boss.

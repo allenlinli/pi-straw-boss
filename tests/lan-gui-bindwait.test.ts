@@ -47,6 +47,7 @@ test("RVL6-F005: an off sent while the startup GUI start sits in its bind wait (
 	const pid = 7300, env: NodeJS.ProcessEnv = { HOME: join(scratch, "home"), PI_CODING_AGENT_DIR: join(scratch, "agent") }, slot = slotOf(world.stateDir, env);
 	const client = new FakeClient(world.broker, "");
 	const options: ServerOptions = {
+		trainProofPolicy: { kind: "off" },
 		slot, env, mode: "detached", by: "test", version: "0.45.0", pid, alive: (p) => p === pid || p === process.pid, startOf: () => undefined, started: async () => `T-${pid}`,
 		intercom: async () => ({ dir: "/fake/pi-intercom", version: "0.18.1", connect: async () => client }),
 		acl: async () => {}, prepare: (s) => secretDir(s.dir), herdrUp: async () => true, watch: world.watch, touchMs: 30, brokerMs: 1500, herdrPollMs: 30, herdrGoneMs: 200, sleep,

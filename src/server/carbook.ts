@@ -1,12 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
 import { isAbsolute, join, parse } from "node:path";
 import { carsDir, trainboardDir } from "../train/board.ts";
 import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/appsconfig.ts";
-import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, headsIn, landedWord, type NoticeRecord, type Setter, type SlipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
+import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, headsIn, landedWord, type NoticeRecord, type Setter, type SlipFacts, slipFactsAndBlocks, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { writePrivate } from "../trainboard.ts";
+import type { TrainOpenFacts } from "../opener.ts";
+import { hostOf, safeUrl } from "./carremote.ts";
+import { boundTrainProof, decodeProofUtf8, pinnedTrainManifest, proofSlipDigest, requirePinnedApp, type ProofBinding, type ProofPolicy } from "./trainproof.ts";
 
 // The server's book of cars (docs/specs/2026-11-07-train-workers.md §5.5, §24; todo #125 task 5a). Every car state is set here, and every check that rests on a state or a notice asks here. The train's shell runs as the same user as pi and this server: it can
 // open the control socket, name any session, pid and pane, and write any file under the state folder. Node gives the server no peer credentials of a socket. So no secret and no file proves who a caller is, and nothing the guard or the integrator relies on
@@ -26,39 +28,7 @@ import { writePrivate } from "../trainboard.ts";
 
 const KEEP_MS = 24 * 3600_000, MAX_FORWARDS = 512, MAX_FILES = 256;
 const BASE_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
-/**
- * What the server fetches from: an `https://host/...` or `ssh://host/...` URL, or an scp-like `user@host:path` (no slash before the colon, so git reads it as ssh and never as a path). Anything git could read on this computer (an absolute or relative path, `~`,
- * `file://`, `x:y`), any other transport (`http`, `git`, `ext::`, `fd::`), an option, a host that begins with a dash, a user or scp path that begins with a dash, and white space are no remote: a train that reaches the checkout's configuration can point it at a
- * repository on this computer that it controls (RR-F002). So is a host that is this computer (RR2-F002): `localhost`, `*.localhost`, a loopback or `0.` address in any spelling, `0.0.0.0`, this machine's own host name and its `.local` name; an ssh to
- * those reaches a repository the train can write.
- */
-const HOST = "(?<host>[A-Za-z0-9][A-Za-z0-9.-]*)", USER = "(?:[^\\s/@:-][^\\s/@:]*@)?";
-const URL_OK = [new RegExp(`^https://${USER}${HOST}(?::\\d{1,5})?(?:/[^\\s]*)?$`, "i"), new RegExp(`^ssh://${USER}${HOST}(?::\\d{1,5})?(?:/[^\\s]*)?$`, "i"), new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]*@${HOST}:[^\\s-][^\\s]*$`)];
-/** True for a host that is this computer, or spelled so that a resolver could read it as such (a number that is not a plain dotted quad, a quad that starts with 127 or 0). */
-function localHost(host: string): boolean {
-	const h = host.toLowerCase().replace(/\.+$/, "");
-	if (h === "localhost" || h.endsWith(".localhost") || h === "localhost.localdomain") return true;
-	const labels = h.split(".");
-	if (labels.every((l) => /^(?:0x[0-9a-f]+|[0-9]+)$/.test(l))) {
-		const quad = labels.length === 4 && labels.every((l) => /^(?:0|[1-9][0-9]{0,2})$/.test(l) && Number(l) <= 255);
-		return !quad || labels[0] === "127" || labels[0] === "0";
-	}
-	const mine = hostname().toLowerCase().replace(/\.+$/, ""), short = mine.split(".")[0]!;
-	return [mine, short, `${short}.local`, `${mine}.local`].includes(h);
-}
-export const safeUrl = (url: string): string | undefined => {
-	if (url.length > 500 || url.startsWith("-") || /\/\/[^/@]*@-/.test(url)) return undefined;
-	for (const re of URL_OK) {
-		const host = re.exec(url)?.groups?.host;
-		if (host !== undefined) return localHost(host) ? undefined : url;
-	}
-	return undefined;
-};
-/** The host of a remote `safeUrl` accepts, and nothing else of it: no userinfo, port, or path (the unchecked notice names it, U1). */
-export const hostOf = (url: string): string | undefined => {
-	for (const re of URL_OK) { const host = re.exec(url)?.groups?.host; if (host !== undefined) return host.toLowerCase(); }
-	return undefined;
-};
+export { hostOf, safeUrl } from "./carremote.ts";
 /** What the server reads from the manifest text the tower opens a train on: the base it names and the heads of its cars. */
 export function openingFacts(request: string): { base?: string; heads: string[] } {
 	const head = request.split(/\r?\n(?=\s*(?:car:|app:[^|\n]*\|\s*(?:car|tickets):))/i)[0] ?? request;
@@ -80,18 +50,20 @@ export interface BookDeps {
 	dir: string;
 	/** The user's known_hosts as the server read it when it started: each check writes it for ssh to use (RR2-F002). Absent, ssh knows no host and an ssh remote cannot be checked. */
 	knownHosts?: string;
+	/** Server-loaded proof policy; never supplied by a train or its checkout. */
+	proofPolicy?: ProofPolicy;
 	now(): number;
 	/** When this server started, as the refusal of a forward it does not hold tells it (todo #154); the moment the book was made when absent. */
 	startedAt?: number;
 	look(session: string): Promise<Look | undefined>;
 	/** The pane as Herdr lists it now; undefined when Herdr lists no such pane, and a rejection when the list cannot be read. */
 	paneOf(pane: string): Promise<PaneFacts | undefined>;
-	/** The checkout folder of the Herdr workspace a session runs in (where the open reads a project's remote); left out, or undefined, the session's own folder is used. */
+	/** The checkout from Herdr itself. Only legacy proof may fall back to a session's pane directory. */
 	checkoutOf?(look: Look): Promise<string | undefined>;
 	/** The start time of a process, in the form `register` is given; undefined when it cannot be told. */
 	startOf(pid: number): string | undefined;
 	/** git in a folder, with the folder's own configuration kept out of it (carops.ts `runGit`), and `env` added to the environment the server scrubbed; rejects when git exits non-zero. */
-	git(cwd: string, args: string[], env?: Record<string, string>): Promise<string>;
+	git(cwd: string, args: string[], env?: Record<string, string>, output?: "proof"): Promise<string>;
 	exists(path: string): boolean;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 	/** 32 random bytes in hex (tests give a fixed one). */
@@ -104,9 +76,10 @@ export interface BookDeps {
  * A train the tower opened: what the server read from the manifest it was handed (the base and the heads of the cars) and from the tower's checkout (the remote), both before the train's process existed, and the open's own result.
  * `url` is absent for a train the server only learns of from a repeated open after a restart: the checkout may have been changed by the train since.
  */
-export interface TrainRecord { project: string; code: string; session: string; pane: string; integrator: string; base?: string; heads: string[]; url?: string; /** The remote of each app that is a repository of its own (`appRemotesOf`), read with `url`; absent when `url` would be. */ appUrls?: Record<string, string | null>; /** The names the checkout's apps.json listed at that open (R0802D-F001). */ apps?: string[]; at: string }
+export interface TrainRecord { project: string; code: string; session: string; pane: string; integrator: string; base?: string; heads: string[]; url?: string; /** The remote of each app that is a repository of its own (`appRemotesOf`), read with `url`; absent when `url` would be. */ appUrls?: Record<string, string | null>; proof?: ProofBinding; /** The names the checkout's apps.json listed at that open (R0802D-F001). */ apps?: string[]; at: string }
 /** A forward the tower's code stamped (runtools.ts): the event it came in, the session that sent it there, the sessions it went to, and the slips it carries as the server read them. */
-export interface ForwardRecord { fwd: string; from: string; to: string[]; slips: SlipFacts[]; at: number }
+type ForwardedSlip = SlipFacts & { digest: string };
+export interface ForwardRecord { fwd: string; from: string; to: string[]; slips: ForwardedSlip[]; at: number }
 interface Registration { session: string; pid: number; started: string; pane: string; at: number }
 
 /** What a caller says of a car. For the integrator only the head (and the project) count: the rest is read from the forward, and a claim that differs from it is refused. */
@@ -114,9 +87,10 @@ export interface CarRef { project?: string; app?: string; head: string; tickets?
 export interface SetRequest { secret: unknown; state: CarState; car: CarRef; fields?: Record<string, unknown> }
 /** `notice` is the line the coordinator is sent for the state: the integrator's wait for a `returned` notice hands it to the tower when this server's book is gone before it was delivered (#13). */
 export interface SetResult { state: CarState; at: string; file: string; coordinator: string; notice?: string; /** Set on a `received` the server could not check against the base (the remote of the checkout was not read): why. */ unchecked?: string }
-interface Held { file: CarFile; notice?: NoticeRecord }
+interface Held { file: CarFile; notice?: NoticeRecord; receiptDigest?: string }
 /** The check at `received` run before the queue (`precheck`): for which car, and why it was not checked when it could not be. */
-interface Checked { head: string; app: string; unchecked?: string }
+interface ReceiptCheck { unchecked?: string; proof?: ProofBinding }
+interface Checked extends ReceiptCheck { head: string; app: string; digest: string; workspace?: string }
 
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.trim() !== "" && v.length <= max;
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -159,10 +133,11 @@ const FAIL_LIMIT = 3, FAIL_WINDOW_MS = 10 * 60_000;
  * ssh for the fetch (RR2-F002): no user configuration (`-F /dev/null`: the train writes `~/.ssh/config`), the known_hosts file the server wrote itself and no other, a host key that must match, no prompt, no proxy, and only the identity files of the user (and the agent keys that match
  * them). The agent and the key files stay reachable by the train: the identity is the user's and the check needs it.
  */
-export function sshCommand(knownHosts: string): string {
+export function sshCommand(knownHosts: string, identity?: string): string {
 	const nul = process.platform === "win32" ? "NUL" : "/dev/null";
 	const word = (v: string) => (/^[\w./:@+=,-]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`);
-	return ["ssh", "-F", nul, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", word(`UserKnownHostsFile=${knownHosts}`), "-o", `GlobalKnownHostsFile=${nul}`, "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "IdentitiesOnly=yes"].join(" ");
+	const pinned = identity ? ["-o", word(`IdentityFile=${identity}`), "-o", "CertificateFile=none", "-o", "PreferredAuthentications=publickey", "-o", "VerifyHostKeyDNS=no", "-o", "UpdateHostKeys=no"] : [];
+	return ["ssh", "-F", nul, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", word(`UserKnownHostsFile=${knownHosts}`), "-o", `GlobalKnownHostsFile=${nul}`, "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "IdentitiesOnly=yes", ...pinned].join(" ");
 }
 
 type Kind = "dir" | "file" | "link" | "other" | "none";
@@ -269,12 +244,12 @@ export class CarBook {
 
 	/** A forward the tower's code stamped. Called by the tower tools of the server, never by a session. Only a text that carries slips is kept. */
 	noteForward(f: { fwd: string; from: string; to: string[]; text: string }): void {
-		const slips = slipsInText(f.text);
+		const slips = slipFactsAndBlocks(f.text).map(({ facts, block }) => ({ ...facts, digest: proofSlipDigest(block) }));
 		if (!slips.length) return;
 		this.forwards = [...this.forwards.filter((x) => this.d.now() - x.at < KEEP_MS), { fwd: f.fwd, from: f.from, to: f.to.slice(0, 20), slips, at: this.d.now() }].slice(-MAX_FORWARDS);
 	}
 	/** The newest forward of this head to this session, with the slip it carries. */
-	forwardOf(head: string, to: string): (ForwardRecord & { slip: SlipFacts }) | undefined {
+	forwardOf(head: string, to: string): (ForwardRecord & { slip: ForwardedSlip }) | undefined {
 		for (const f of [...this.forwards].reverse()) {
 			const slip = f.slips.find((x) => x.head === head);
 			if (slip && this.d.now() - f.at < KEEP_MS && f.to.includes(to)) return { ...f, slip };
@@ -286,6 +261,32 @@ export class CarBook {
 		if (!checkout || !isAbsolute(checkout)) return undefined;
 		try { return safeUrl((await this.d.git(checkout, ["config", "--get", "remote.origin.url"])).trim()); } catch { return undefined; }
 	}
+	/** A proof policy requires workspace identity even when a particular project is unbound. */
+	get proofPolicyActive(): boolean { return this.d.proofPolicy !== undefined && this.d.proofPolicy.kind !== "off"; }
+
+	private async verifyCheckoutBinding(binding: ProofBinding): Promise<void> {
+		const apps = readApps(binding.checkout, decodeProofUtf8), matches = apps.ok ? apps.apps.filter((app) => app.name === binding.app) : [];
+		if (matches.length !== 1) throw refusal("sb: train proof requires exactly one definition of the pinned app in the checkout");
+		const app = matches[0]!;
+		if (!isObject(app.integration) || app.integration.base !== binding.base) throw refusal("sb: train proof policy integration base does not match the checkout");
+		await requirePinnedApp((cwd, args) => this.d.git(cwd, args, undefined, "proof"), binding.checkout, app.dir);
+		if (safeUrl(binding.url) !== binding.url) throw refusal("sb: train proof policy does not name a permitted SSH endpoint");
+	}
+
+	/** Before creating a train: the manifest, workspace and forwarded receipts must all agree with the pinned binding. */
+	async proofAtOpen(input: TrainOpenFacts): Promise<{ proof: ProofBinding; heads: string[] } | undefined> {
+		const { id, checkout, request, sender } = input;
+		const proof = boundTrainProof(this.d.proofPolicy, id.project, checkout);
+		if (!proof) return undefined;
+		const cars = pinnedTrainManifest(request, id, proof);
+		await this.verifyCheckoutBinding(proof);
+		for (const car of cars) {
+			const held = this.lifeFor(id.project, car.head, id.code)?.[1];
+			if (!held || held.receiptDigest !== car.digest || !held.file.states.some((s) => s.state === "received" && s.train === id.code && s.by.session === sender) || endOf(held.file)) throw refusal("sb: train proof requires the complete slip of a matching forwarded receipt for every manifest car");
+		}
+		return { proof, heads: cars.map((car) => car.head) };
+	}
+
 	/** The first remote `remoteOf` reads in the folders of an app's own repository (`appRepos`: the checkout's, then the main checkout's). */
 	private async ownRemote(repos: readonly string[]): Promise<string | undefined> {
 		for (const repo of repos) { const url = await this.remoteOf(repo); if (url) return url; }
@@ -502,7 +503,7 @@ export class CarBook {
 		if (found.setter.role !== "main" || !isName(project) || !sent || sent.slip.over) return undefined;
 		const name = carFileName(sent.slip.app, head);
 		if (!this.startsLife(project, name, sent.at)) return undefined;
-		return { head, app: sent.slip.app, ...(await this.unlanded(project, sent.slip.app, head, sent.slip.tickets[0] ?? name, found.look)) };
+		return { head, app: sent.slip.app, digest: sent.slip.digest, workspace: found.look.workspace, ...(await this.unlanded(project, sent, head, sent.slip.tickets[0] ?? name, found.look)) };
 	}
 	/** Whether a receipt now would start the car or a new life of it (no car under `name`, or one that ended before the forward). */
 	private startsLife(project: string, name: string, sentAt: number): boolean {
@@ -523,7 +524,7 @@ export class CarBook {
 		if (setter.role === "train" && car.project !== undefined && car.project !== project) throw refusal(`sb: this train works for project ${project}, not ${String(car.project)}`);
 		if (setter.role === "train" && state === "received") throw refusal("sb: only the integrator sets received");
 
-		let file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined;
+		let file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, receiptDigest: string | undefined;
 		if (setter.role === "main") {
 			// The integrator's: the slip arrived as a tower's forward to this session; the car is what that slip says, and the session that sent it to the tower is the coordinator. Nothing of the car comes from the caller.
 			const sent = this.forwardOf(head, setter.session);
@@ -560,7 +561,24 @@ export class CarBook {
 				// A returned car goes to the session that really sent it, with the word.
 				fields.reason = word;
 			}
-			if (state === "received" && !file) unchecked = checked && checked.head === head && checked.app === slip.app ? checked.unchecked : (await this.unlanded(project, slip.app, head, label, look)).unchecked;
+			if (state === "received" && !file) {
+				const prior = checked && checked.head === head && checked.app === slip.app && (!this.proofPolicyActive || checked.digest === slip.digest) ? checked : undefined;
+				const workspace = prior ? prior.workspace : look.workspace;
+				const result = prior ?? await this.unlanded(project, sent, head, label, look);
+				if (this.proofPolicyActive) {
+					const current = prior ? look : (await this.who(req.secret)).look;
+					const proof = await this.proofFor(project, current);
+					if (workspace !== current.workspace || proof !== result.proof) throw refusal("sb: the workspace binding changed during receipt verification; try again");
+					if (proof) {
+						await this.verifyCheckoutBinding(proof);
+						const latest = this.forwardOf(head, setter.session);
+						if (!latest || latest.from !== sent.from || latest.slip.digest !== slip.digest) throw refusal("sb: the forwarded slip changed during receipt verification; try again");
+						this.checkPinnedSlip(latest, head);
+					}
+				}
+				unchecked = result.unchecked;
+				receiptDigest = slip.digest;
+			}
 			file ??= emptyCar({ project, app: slip.app, tickets: slip.tickets, branch: slip.branch, head, coordinator: sent.from });
 		} else {
 			// A train's claim, limited to its own train: the car is one of the manifest the server was handed at the open, and the integrator received it.
@@ -578,12 +596,12 @@ export class CarBook {
 			if (receipt.train !== train!.code) throw refusal(`sb: car ${label} was not received for train ${train!.code} (the integrator received it for ${String(receipt.train).slice(0, 40)}), so this train does not set it`);
 			if (receipt.by.session !== record.integrator) throw refusal(`sb: car ${label} was not received by this train's integrator, so this train does not set it`);
 			if (state === "dropped" && (!isAbsolute(String(fields.evidence)) || !this.d.exists(String(fields.evidence)))) throw refusal(`sb: dropped.evidence ${String(fields.evidence).slice(0, 200)} is not a file that exists (give its absolute path)`);
-			if (state === "landed") await this.landed(project, record, head, String(fields.commit), label, file.app);
+			if (state === "landed") await this.landed(project, record, head, String(fields.commit), label, file.app, receipt);
 		}
 		let next: CarFile;
 		try { next = addState(file, { state, fields, by: setter, at: iso(this.d.now()) }); } catch (error) { throw refusal((error as Error).message); }
 		// A new life starts with a notice record of its own, written at once so the journal never shows the new file beside the old life's record.
-		const entry = next.states.at(-1)!, stored: Held = { file: next, ...(held?.notice ? { notice: held.notice } : before ? { notice: { v: 1, states: {} } } : {}) };
+		const entry = next.states.at(-1)!, stored: Held = { file: next, receiptDigest: receiptDigest ?? held?.receiptDigest, ...(held?.notice ? { notice: held.notice } : before ? { notice: { v: 1, states: {} } } : {}) };
 		const forProject = this.cars.get(project) ?? new Map<string, Held>();
 		if (before) {
 			// The new life goes last in the book, where a new car would, and the life before right after it under a key of its own: a reader that takes the first entry of a head (a client older than lives, `.find`) gets the life the car lives now (car-forward-F004).
@@ -616,7 +634,7 @@ export class CarBook {
 		if (state === "dropped" && (!isAbsolute(String(fields.evidence)) || !this.d.exists(String(fields.evidence)))) throw refusal(`sb: dropped.evidence ${String(fields.evidence).slice(0, 200)} is not a file that exists (give its absolute path)`);
 		if (state !== "landed") return;
 		if (!record) throw refusal(`sb: this server holds no open of train ${code.slice(0, 40)} (it was never opened here, or the server started again since), so the base and remote car ${label}'s commit would be checked on are unknown and it cannot be set landed`);
-		await this.landed(project, record, head, String(fields.commit), label, file.app);
+		await this.landed(project, record, head, String(fields.commit), label, file.app, receipt);
 	}
 
 	/**
@@ -654,7 +672,8 @@ export class CarBook {
 	 * no loose object, packs git wrote (RR2-F001). Not proof against a train that wins a race inside the few seconds of a check, and a refusal does not say it did not: it is the bar, and the refusals are logged. A push the train makes itself to the base counts: the train runs
 	 * the merge (§3.3). Failed checks of one car are limited (RR2-F001): three in ten minutes close it until the window passes.
 	 */
-	private async landed(project: string, record: TrainRecord, head: string, commit: string, label: string, app: string): Promise<void> {
+	private async landed(project: string, record: TrainRecord, head: string, commit: string, label: string, app: string, receipt: StateEntry): Promise<void> {
+		if (record.proof && (!record.heads.includes(head) || receipt.by.session !== record.integrator)) throw refusal("sb: pinned landing requires a car in the opened manifest and a receipt from that train's integrator");
 		const key = `${project}/${record.code}/${head}`, now = this.d.now();
 		const failed = (this.failures.get(key) ?? []).filter((t) => now - t < FAIL_WINDOW_MS);
 		this.failures.set(key, failed);
@@ -686,7 +705,9 @@ export class CarBook {
 		}
 		const first = this.remotes.get(mine ? `${project}/${app}` : project);
 		if (first !== undefined && first !== url) throw refusal(`sb: the remote of ${of} changed between two opens of this server (${blankUser(first).slice(0, 120)}, then ${blankUser(url).slice(0, 120)}); landed is not checked against a remote that moved`);
-		await this.withBase({ project, url, base, key: code, state: "landed", remote }, async (git, tip) => {
+		const proof = record.proof;
+		if (proof && (app !== proof.app || base !== proof.base || url !== proof.url)) throw refusal("sb: train proof binding does not match the car's app, base and remote");
+		await this.withBase({ project, url, base, key: code, state: "landed", remote, ...(proof ? { proof } : {}) }, async (git, tip) => {
 			try { await git("merge-base", "--is-ancestor", commit, tip); } catch { throw refusal(`sb: landed.commit ${commit.slice(0, 12)} is not on ${base} of ${remote}: a car has landed only when its commit is on the base's branch there`); }
 		});
 	}
@@ -698,8 +719,12 @@ export class CarBook {
 	 * cannot set `landed` either. When the remote is read but the app names no usable `integration.base`, `received` is refused (car-forward-F003; the boss's rule that a car is never landed twice wins), and so it is when git fails for any reason but reaching the remote. When
 	 * `ls-remote` or the fetch fails because the remote cannot be reached or authenticated (the server's git has no credential helper, RR3-F002; repository not found counts), the car is received unchecked with that class as the reason (0.77.2). A head that is not in the base's history is the usual car. A car merged by squash or rebase has no head on the base and is not found here.
 	 */
-	private async unlanded(project: string, app: string, head: string, label: string, look: Look): Promise<{ unchecked?: string }> {
-		const where = await this.baseOf(look, app), remote = remoteWord(where.own ? app : undefined);
+	private checkPinnedSlip(sent: ForwardRecord & { slip: ForwardedSlip }, head: string): void {
+		if (sent.slip.problems?.length || sent.slips.filter((slip) => slip.head === head).length !== 1) throw refusal("sb: pinned receipt requires one unambiguous forwarded slip for the car head");
+	}
+
+	private async unlanded(project: string, sent: ForwardRecord & { slip: ForwardedSlip }, head: string, label: string, look: Look): Promise<ReceiptCheck> {
+		const app = sent.slip.app, where = await this.baseOf(project, look, app), remote = remoteWord(where.own ? app : undefined);
 		if ("unread" in where) {
 			this.d.log?.("cars-received-unchecked", { project, car: label.slice(0, 40), reason: "unread" });
 			return { unchecked: `the remote of ${where.own ? `app ${app.slice(0, 64)}'s own repository in ` : ""}the integrator's workspace checkout could not be read, so whether head ${head.slice(0, 12)} is on the base already was not checked` };
@@ -709,12 +734,20 @@ export class CarBook {
 			this.d.log?.("cars-received-refused", { project, car: label.slice(0, 40), reason: word.slice(0, 200) });
 			throw refusal(word);
 		}
-		const { url, base } = where;
+		const { url, base, proof } = where;
+		if (proof) this.checkPinnedSlip(sent, head);
 		let on: boolean;
 		try {
-			on = await this.withBase({ project, url, base, key: "receipt", state: "received", remote }, async (git, tip) => {
+			on = await this.withBase({ project, url, base, key: "receipt", state: "received", remote, ...(proof ? { proof } : {}) }, async (git, tip) => {
 				if (tip === head) return true;
-				try { await git("cat-file", "-e", `${head}^{commit}`); } catch { return false; }
+				if (proof) {
+					try { await git("rev-parse", "--verify", "-q", `${head}^{commit}`); } catch (error) {
+						if ((error as { code?: unknown }).code === 1 && !String((error as { stderr?: unknown }).stderr ?? "").trim()) return false;
+						throw refusal(`sb: git could not resolve ${head.slice(0, 12)} as a commit: ${firstLine(error)}`);
+					}
+				} else {
+					try { await git("cat-file", "-e", `${head}^{commit}`); } catch { return false; }
+				}
 				try { await git("merge-base", "--is-ancestor", head, tip); return true; } catch (error) {
 					if ((error as { code?: unknown }).code === 1) return false;
 					throw refusal(`sb: git could not compare ${head.slice(0, 12)} with the tip of ${base}: ${firstLine(error)}`);
@@ -723,7 +756,7 @@ export class CarBook {
 		} catch (error) {
 			// The remote could not be reached or would not let the server in (its git has no credential helper, RR3-F002): the boss's 0.77.2 rule receives the car unchecked and says why.
 			const reach = (error as { reach?: string }).reach;
-			if (reach) {
+			if (reach && !proof) {
 				this.d.log?.("cars-received-unchecked", { project, car: label.slice(0, 40), reason: reach });
 				return { unchecked: `the server could not reach ${remote}${hostOf(url) ? ` at ${hostOf(url)}` : ""} (${reach}: ${(error as Error).message.replace(/^sb: /, "").slice(0, 200)}), so whether head ${head.slice(0, 12)} is on ${base} already was not checked` };
 			}
@@ -732,15 +765,28 @@ export class CarBook {
 			throw refusal(word);
 		}
 		if (on) throw refusal(landedWord(label, head, `is on ${base} of ${remote} already`));
-		return {};
+		return { proof };
+	}
+
+	private async observedCheckout(look: Look): Promise<string | undefined> {
+		try { return await this.d.checkoutOf?.(look); } catch { return undefined; }
+	}
+
+	private async proofFor(project: string, look: Look): Promise<ProofBinding | undefined> {
+		return boundTrainProof(this.d.proofPolicy, project, await this.observedCheckout(look));
 	}
 	/**
 	 * Where a car of `app` lands, read now and from nothing the book holds: the remote of the checkout of the session's workspace (its own folder when the workspace has none) and the app's `integration.base` in that checkout's apps.json. `own` says the app is a repository of its
 	 * own there (`appRepos`, or a submodule with no checkout: `gitlink`): the remote is then that of the app's checkout, and never the project's. `unread` when the remote cannot be read, `refused` (why) when the remote is read and the base is not there or not usable.
 	 */
-	private async baseOf(look: Look, app: string): Promise<{ own: boolean } & ({ url: string; base: string } | { unread: true } | { refused: string })> {
-		let checkout: string | undefined;
-		try { checkout = await this.d.checkoutOf?.(look); } catch { checkout = undefined; }
+	private async baseOf(project: string, look: Look, app: string): Promise<{ own: boolean } & ({ url: string; base: string; proof?: ProofBinding } | { unread: true } | { refused: string })> {
+		let checkout = await this.observedCheckout(look);
+		const proof = boundTrainProof(this.d.proofPolicy, project, checkout);
+		if (proof) {
+			if (proof.app !== app) throw refusal("sb: train proof policy app does not match the forwarded car");
+			await this.verifyCheckoutBinding(proof);
+			return { own: false, url: proof.url, base: proof.base, proof };
+		}
 		checkout ??= look.cwd;
 		// A submodule with no checkout is still a repository of its own, with no remote to read (R0802-F002).
 		const repos = checkout && isAbsolute(checkout) ? appRepos(checkout, app) : [], own = repos.length > 0 || (!!checkout && isAbsolute(checkout) && (await this.gitlink(checkout, app)));
@@ -757,21 +803,21 @@ export class CarBook {
 	 * The base's branch of a remote, fetched for one check and removed after it: the steps the comment of `landed` gives, which the check at `received` shares. `answer` gets git in the mirror and the tip `ls-remote` read; the mirror is inspected once more after it
 	 * answered. `key` names the mirror's one ref, and `state` the state the refusals speak of.
 	 */
-	private async withBase<T>(o: { project: string; url: string; base: string; key: string; state: "landed" | "received"; /** The remote in the refusals' words (`remoteWord`). */ remote: string }, answer: (git: (...args: string[]) => Promise<string>, tip: string) => Promise<T>): Promise<T> {
-		const { project, url, base, key: code, state, remote } = o;
+	private async withBase<T>(o: { project: string; url: string; base: string; key: string; state: "landed" | "received"; proof?: ProofBinding; /** The remote in the refusals' words (`remoteWord`). */ remote: string }, answer: (git: (...args: string[]) => Promise<string>, tip: string) => Promise<T>): Promise<T> {
+		const { project, url, base, key: code, state, remote, proof } = o;
 		let work: string | undefined, mirror = "", hosts = "";
 		try {
 			mkdirSync(this.d.dir, { recursive: true, mode: 0o700 });
 			work = mkdtempSync(join(this.d.dir, "cars-mirror-"));
 			mirror = join(work, "repo");
 			mkdirSync(mirror, { mode: 0o700 });
-			hosts = join(work, "known_hosts");
-			writeFileSync(hosts, this.d.knownHosts ?? "", { flag: "wx", mode: 0o600 });
+			hosts = proof?.knownHosts ?? join(work, "known_hosts");
+			if (!proof) writeFileSync(hosts, this.d.knownHosts ?? "", { flag: "wx", mode: 0o600 });
 		} catch (error) {
 			this.dropMirror(work);
 			throw refusal(`sb: the server's mirror for project ${project} cannot be made: ${firstLine(error)}`);
 		}
-		const env = { GIT_SSH_COMMAND: sshCommand(hosts), GIT_ALLOW_PROTOCOL: "https:ssh" };
+		const env = { GIT_SSH_COMMAND: sshCommand(hosts, proof?.identity), GIT_ALLOW_PROTOCOL: proof ? "ssh" : "https:ssh" };
 		const ref = `refs/heads/${base}`, mine = `refs/sb/base/${code}`;
 		const tampered = (problems: string[]) => refusal(`sb: the mirror the server made for this check was written to by something else (${problems.slice(0, 4).join(", ")}); ${state} is not accepted from it. Check again`);
 		try {

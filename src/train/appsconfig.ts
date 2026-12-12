@@ -26,10 +26,10 @@ export function appsFile(dir: string): { file: string; exists: boolean; both: st
 export type Apps = { ok: true; file: string; apps: Record<string, unknown>[]; missing?: undefined } | { ok: false; file: string; refusal: string; missing?: true };
 
 /** The `apps` list of `<dir>/.straw-boss/apps.json` (empty when the file names none). A file that is not there is `missing`; one that cannot be read or parsed, or whose `apps` is no list, is a refusal. */
-export function readApps(dir: string): Apps {
+export function readApps(dir: string, decode?: (bytes: Uint8Array) => string): Apps {
 	const { file, both } = appsFile(dir);
 	let text: string;
-	try { text = readFileSync(file, "utf8"); } catch (error) {
+	try { text = decode ? decode(readFileSync(file)) : readFileSync(file, "utf8"); } catch (error) {
 		const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
 		return { ok: false, file: missing ? both : file, refusal: `${missing ? both : file} ${missing ? "is not there" : `cannot be read (${(error as Error).message})`}, so integration.accept of the app is unknown`, ...(missing ? { missing: true as const } : {}) };
 	}

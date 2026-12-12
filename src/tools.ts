@@ -18,6 +18,7 @@ import { callTowerTool, type ToolCtx } from "./link/waitcall.ts";
 import { INTEGRATOR } from "./integrator.ts";
 import { foldName } from "./namefold.ts";
 import { openSuccessor, opener } from "./opener.ts";
+import { requireServerTrainProof } from "./server/trainproof.ts";
 import { markHandedOver } from "./roles.ts";
 import { gatherDead, ReviveRefused, revivedText, rowLine, sessionsDir } from "./revive.ts";
 import type { Reach } from "./reach.ts";
@@ -292,7 +293,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				}),
 				async (input) => {
 					if (input.role === INTEGRATOR) throw new Error("role integrator works in a tower run of the sb server (the server holds the call_tower messages a slip came in, and forwards it)");
-					const opened = await open(input);
+					const opened = await open(input.role === "train" ? { ...input, beforeTrain: (facts) => requireServerTrainProof(facts, cfg.trainProofPolicy?.()) } : input);
 					const text = opened.train
 						? opened.repeated ? `A train was already opened for this request (tab ${opened.tab}); nothing new opened.` : `Opened tab ${opened.tab} with ${trainLabel(opened.train.code)} (session ${opened.main}) and handed it the manifest. It reports to you; close it with boss_close_main after its milestone report.`
 						: opened.repeated ? `A main was already opened for this request (tab ${opened.tab}); nothing new opened.` : input.duty === "standing" ? `Opened tab ${opened.tab} with a standing main (session ${opened.main}) and handed it the request. It tells ${opened.sender} once and sends no done report; do not close it, only the boss does.` : `Opened tab ${opened.tab} with a main agent (session ${opened.main}) and handed it the request. It reports to ${opened.sender} and to you.`;

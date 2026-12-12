@@ -136,7 +136,7 @@ export interface TowersOptions {
 	/** The asks the towers made for their mains. */
 	asks?: Asks;
 	/** The car book (carbook.ts): a forward the tower stamps and a train it opens are noted there, for the checks of the server to rest on. */
-	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf">;
+	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf" | "proofPolicyActive" | "proofAtOpen">;
 	/** Auto mode (automode.ts): the head's `boss_auto` acts through it. Absent on a secondary server. */
 	auto?: Pick<AutoMode, "view" | "decided" | "bossAuto" | "onSwitch">;
 	/** Hands the service to a test as soon as it is built. */
@@ -507,7 +507,7 @@ export function createTowers(o: TowersOptions): Towers {
 					});
 					if (!isHeadL(l)) {
 						const local = openerFor();
-						l.open = noteTrains(local, { cars: o.cars, checkout: async () => (await workspaces(run)).find((w) => w.workspace_id === l.record.workspace)?.worktree?.checkout_path ?? l.record.cwd, error });
+						l.open = noteTrains(local, { cars: o.cars, checkout: async (strict) => (await workspaces(run)).find((w) => w.workspace_id === l.record.workspace)?.worktree?.checkout_path ?? (strict ? undefined : l.record.cwd), error });
 						l.revive = local.revive;
 						l.openAlly = openerFor(ALLY_LEDGER);
 					}

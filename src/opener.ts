@@ -78,7 +78,8 @@ export interface PeerSender { id: string; label: string; short: string }
 /**
  * `role`: "train" opens a train on an integrator's manifest (docs/specs/2026-11-07-train-workers.md §3.3); "integrator" finds the one integrator of `project` or opens it, on the car slip the request carries; anything else is refused.
  */
-export interface OpenRequest { request: string; sender: string; label?: string; peer?: PeerSender; role?: string; /** `role: "integrator"`: the project as the caller words it. The code reads the project from the checkout (appsconfig.ts `checkoutProject`), and another word is refused. */ project?: string; /** `role: "integrator"`, an ally run's: the folder its team binds on this computer, which the workspace's checkout must be inside. */ within?: string; /** `role: "integrator"`: only the refusals are wanted, and nothing opens. */ dry?: true; /** The new main's kind (docs/specs/2026-11-09-agent-kinds.md §6): `coordinator` or `standing`; an integrator comes only through `role: "integrator"`, and a train's kind is fixed. */ duty?: string; /** `role: "worker"`: what the server prepared (server/workeropen.ts); `request` is the brief. */ worker?: WorkerOpen; /** `role: "worker"` from an ally run: the slip the run's device sent and its ask (runtools.ts), which the server's door turns into `worker`. */ slip?: { spec: Slip; ask?: string } }
+export interface OpenRequest { request: string; sender: string; label?: string; /** Internal server proof hook. Runs after sender resolution and only for a new opening, before the tab exists. */ beforeTrain?: (facts: TrainOpenFacts) => Promise<void>; peer?: PeerSender; role?: string; /** `role: "integrator"`: the project as the caller words it. The code reads the project from the checkout (appsconfig.ts `checkoutProject`), and another word is refused. */ project?: string; /** `role: "integrator"`, an ally run's: the folder its team binds on this computer, which the workspace's checkout must be inside. */ within?: string; /** `role: "integrator"`: only the refusals are wanted, and nothing opens. */ dry?: true; /** The new main's kind (docs/specs/2026-11-09-agent-kinds.md §6): `coordinator` or `standing`; an integrator comes only through `role: "integrator"`, and a train's kind is fixed. */ duty?: string; /** `role: "worker"`: what the server prepared (server/workeropen.ts); `request` is the brief. */ worker?: WorkerOpen; /** `role: "worker"` from an ally run: the slip the run's device sent and its ask (runtools.ts), which the server's door turns into `worker`. */ slip?: { spec: Slip; ask?: string } }
+export interface TrainOpenFacts { id: TrainId; checkout?: string; sender: string; request: string }
 export interface Opened { tab: string; pane: string; main: string; sender: string; /** Nothing opened: an earlier open of the same request, or the project's integrator that already runs. */ repeated?: true; /** Set for a train: its project and code. */ train?: TrainId; /** Set for an integrator: its project. */ integrator?: string }
 
 /** The text the new main starts from: who asked, and what, with nothing summarised. A coordinator answers the sender and the tower that opened it, then waits to be closed; a standing main (`duty`) has no end, so it is told no close is coming. */
@@ -141,7 +142,7 @@ export function opener(env: OpenerEnv) {
 		const turn: { end?: () => void } = {};
 		try { return await openHeld(input, turn); } finally { turn.end?.(); }
 	};
-	const openHeld = async ({ request, sender: asked, label: asked_label, peer, role, project, within, dry, duty, worker }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
+	const openHeld = async ({ request, sender: asked, label: asked_label, peer, role, project, within, dry, duty, worker, beforeTrain }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
 		const { run, sleep } = env;
 		if (role === WORKER && (!peer || !worker || duty !== undefined)) throw new OpenLimitError("A worker is opened for a teammate's device by the sb server's ally door, with no duty");
 		if (role !== undefined && role !== TRAIN && role !== INTEGRATOR && role !== WORKER) throw new OpenLimitError(`role must be "train" or "integrator" when given, not ${JSON.stringify(role).slice(0, 40)}`);
@@ -256,6 +257,10 @@ export function opener(env: OpenerEnv) {
 		const ofSender = train || integ || worker ? 0 : marked.filter((p) => p.tokens!.sb_opened_by === sender.id).length;
 		if (ofSender) throw new OpenLimitError(`Sender ${sender.name ?? sender.id} already has ${ofSender === 1 ? "an opened main" : `${ofSender} opened mains`} running in workspace ${workspace.label}; a sender gets one at a time. Wait for it to finish, or send the request to it.`);
 		if (!train && !integ && !worker && marked.length >= MAX_OPENED_MAINS) throw new OpenLimitError(`Workspace ${workspace.label} already has ${marked.length} mains opened by its tower (the limit is ${MAX_OPENED_MAINS}); try again when one has finished.`);
+		if (train && beforeTrain) {
+			const checkout = workspace.worktree?.checkout_path;
+			try { await beforeTrain({ id: train, ...(checkout ? { checkout } : {}), sender: sender.id, request }); } catch (cause) { throw new OpenLimitError((cause as Error).message); }
+		}
 		await assertSettingsSafe([dir]); // before the tab exists: pi reads the folder's .pi/settings.json before any extension can stop it (trust/settings.ts)
 		const resumed = worker?.resume;
 		const { tabId, paneId } = await createTab(run, workspace.workspace_id, dir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label);

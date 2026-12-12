@@ -88,6 +88,7 @@ export async function startHosted(world: World, over: HostedOptions = {}): Promi
 	live.add(pid);
 	const call: HerdrCall = over.call ?? (async (method, params) => (method === "pane.get" ? { pane: world.herdr.pane(String((params as { pane_id: string }).pane_id)) } : {}) as never);
 	const options: ServerOptions = {
+		trainProofPolicy: { kind: "off" },
 		slot, env, mode: over.mode ?? "detached", by: "test", version: over.version ?? "0.45.0", pid, alive: (p) => live.has(p) || p === process.pid, startOf: () => undefined, started: async () => `T-${pid}`,
 		intercom: async () => ({ dir: "/fake/pi-intercom", version: "0.18.1", connect: async () => client }),
 		acl: async () => {}, prepare: (s) => secretDir(s.dir), herdrUp: async () => true, watch: world.watch, touchMs: 30, brokerMs: 1500, herdrPollMs: 30, herdrGoneMs: 200, sleep,

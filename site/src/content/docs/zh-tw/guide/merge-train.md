@@ -77,6 +77,48 @@ stateDiagram-v2
 - **階段。** `merge` 一定有，之後可選 `deploy`。`auto` 目標憑設定裡的長期指示接受每列火車；`strict` 目標（預設）只在每張車廂單都帶著你對它的授權時才接受火車。
 - **專案 skill。** 每項具體檢查都在那裡，放在 `integrating` skill 的 Project skill contract 列出的標題底下：`## Light checks`、`## Train assembly`、`## Full gates`、`## Merge`、`## Post-merge`，以及視需要的 `## Deploy`、`## Deploy verify` 與 `## Acceptance`。Straw Boss 設定流程，不指名任何環境。
 
+## 驗證私有 SSH 儲存庫
+
+Straw Boss 會用實際的整合分支驗證 `landed`。
+預設驗證使用儲存庫的 `origin`，不讀 `~/.ssh/config`，所以平常 Git 使用的 SSH 別名不能當作驗證端點。
+在 Linux 上，管理員可以保留原本的 Git 設定，另外在 `/run/straw-boss/train-proof.json` 設定唯讀的 SSH 驗證路徑：
+
+```json
+{
+  "v": 1,
+  "projects": [
+    {
+      "project": "acme",
+      "checkout": "/srv/work/acme",
+      "app": "web",
+      "base": "develop",
+      "url": "ssh://git@git.example.org:2222/team/acme.git",
+      "knownHosts": "acme.hosts",
+      "identity": "acme.pub"
+    }
+  ]
+}
+```
+
+- 填入塔台工作區的實際 checkout 路徑，以及整合設定中的專案、app 與分支名稱。
+  這項設定只適用於主儲存庫，不適用於子模組。
+- 在啟動伺服器之前，把設定檔和指定的兩個檔案放在 `/run/straw-boss/`。
+  目錄和一般檔案都由 root 擁有，不得使用符號連結，也不得允許群組或其他使用者寫入。
+  伺服器執行期間不要更動這三個檔案。
+- 在 `acme.hosts` 放一行經獨立確認的主機公鑰；非預設連接埠的格式為 `[git.example.org]:2222 <key-type> <public-key>`。
+  在 `acme.pub` 放該儲存庫專用的唯讀部署公鑰，格式是 `<key-type> <public-key>`，不加註解。
+  對應的私鑰應由 Straw Boss 伺服器可使用的 SSH agent 持有，不得放進這些檔案、專案設定或網址。
+- 啟動伺服器時，讓 Git 與 SSH 從管理員控制的路徑執行。
+  驗證不使用平常的 Git remote、其他 SSH 身分、使用者的 SSH 設定或互動式提示。
+  主機公鑰的檢查仍然是嚴格的。
+  這個機制不會另開作業系統帳號，也不會把火車放進沙箱。
+
+用這個設定驗證時，如果無法完成檢查，就不會收下未經驗證的車廂。
+請由 Straw Boss 伺服器的塔台執行階段開出這類火車，不要由常駐 Pi 塔台開出。
+在清單開頭分別以完整的一行填寫 `project:`、`code:`、`app:` 和 `base:`，接著逐區塊附上原樣收到的各張車廂單。
+合併後，只有在伺服器確認指定的 commit 已在指定分支上時，協調者才會收到 `landed`。
+沒有設定檔時，火車的驗證方式維持不變。
+
 ## 合併火車契約
 
 火車的程序不在 Straw Boss 裡。

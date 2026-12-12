@@ -12,6 +12,7 @@ import { type Slot, towerId } from "./record.ts";
 import { trainyardSeam } from "./trainyard.ts";
 import type { CarFact } from "../train/carfacts.ts";
 import type { Reply, Request } from "./socket.ts";
+import { decodeProofUtf8, loadTrainProofPolicy } from "./trainproof.ts";
 
 // The server's side of the car book (carbook.ts) and the notice sender (carnotices.ts): the control-socket commands `cars-register`, `cars-check`, `cars-set`, `cars-read`, and the wiring of both to the broker, Herdr and a timer.
 // Kept out of main.ts, which carries a line budget.
@@ -30,13 +31,17 @@ const KEEP_ENV = /^(?:PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TEMP|TMP|LANG|LC_[A-Z_
 /** A fetch of a base brings the whole branch into a fresh mirror (a large project's took 117 s for 135 MB, and 60 s refused its `landed` four times): it gets 10 minutes; every other git command, 60 s. */
 export const GIT_DEADLINE_MS = 60_000, GIT_FETCH_DEADLINE_MS = 10 * 60_000;
 export const gitDeadline = (args: readonly string[]): number => (args.includes("fetch") ? GIT_FETCH_DEADLINE_MS : GIT_DEADLINE_MS);
-export function runGit(cwd: string, args: string[], extra: Record<string, string> = {}): Promise<string> {
+export function runGit(cwd: string, args: string[], extra: Record<string, string> = {}, output?: "proof"): Promise<string> {
 	const env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(process.env)) if (value !== undefined && KEEP_ENV.test(key)) env[key] = value;
 	// git looks for no repository above the root of the file system: the `ls-remote` of `landed` runs at that root with none to find, so no repository configuration is read.
 	Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CEILING_DIRECTORIES: parse(resolve(cwd)).root, ...extra });
 	const isolation = ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never", "-c", "submodule.recurse=false", "--no-replace-objects"];
-	return new Promise((resolvePromise, reject) => execFileExe("git", [...isolation, "-C", cwd, ...args], { encoding: "utf8", deadline: gitDeadline(args), env, windowsHide: true }, (error, stdout, stderr) => (error ? reject(Object.assign(error, { stderr })) : resolvePromise(String(stdout).trim()))));
+	return new Promise((resolvePromise, reject) => execFileExe("git", [...isolation, "-C", cwd, ...args], { encoding: output === "proof" ? "latin1" : "utf8", deadline: gitDeadline(args), env, windowsHide: true }, (error, stdout, stderr) => {
+		if (error) { reject(Object.assign(error, { stderr })); return; }
+		try { resolvePromise(output === "proof" ? decodeProofUtf8(Buffer.from(stdout, "latin1")) : stdout.trim()); }
+		catch (cause) { reject(cause); }
+	}));
 }
 
 const reply = (error: unknown): Reply => ({ ok: false, error: (error as Error).message });
@@ -113,10 +118,12 @@ function knownHostsOfUser(): string {
 /** The book and the sender of this server; the sender runs on a 5 s timer until the server leaves. */
 export function startCars(o: StartCars): Cars {
 	let notices: CarNotices | undefined;
+	const proofPolicy = o.over?.proofPolicy ?? loadTrainProofPolicy();
+	if (proofPolicy.kind === "invalid") o.log("train-proof-policy-refused", { reason: proofPolicy.reason });
 	const book = new CarBook({
 		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), git: runGit, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
 		// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base.
-		checkoutOf: async (seen) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd,
+		proofPolicy, checkoutOf: async (seen) => seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined,
 		startOf: o.startOf, onChange: () => notices?.kick(), ...o.over,
 	});
 	notices = new CarNotices({ book, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log });

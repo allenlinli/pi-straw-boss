@@ -121,6 +121,8 @@ export interface ServerOptions {
 	ledgerSweep?: Pick<LedgerSweepOptions, "every" | "exec">;
 	watch?: HerdrWatch;
 	herdr?: HeadlessDeps;
+	/** Replaces the host policy in isolated server tests. */
+	trainProofPolicy?: import("./trainproof.ts").ProofPolicy;
 	/** Replaces the tower service's timers and the like, for tests. */
 	towers?: Partial<TowersOptions>;
 	/** Replaces the owner registry's seams (the process table, the kill sequence, the tick), for tests. */
@@ -680,7 +682,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	threads = startThreads({ slot, env, now, log: (event, facts) => log.line(event, facts), stops, ...(o.threads ? { over: o.threads } : {}) }); // the review threads (threadsops.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2)
 	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), log: (event, facts) => log.line(event, facts) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
 	stops.push(() => bossAsks?.stop());
-	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf, log: (event, facts) => log.line(event, facts), stops });
+	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf, log: (event, facts) => log.line(event, facts), stops, ...(o.trainProofPolicy ? { over: { proofPolicy: o.trainProofPolicy } } : {}) });
 	waitsHub = startLinkWaits({ slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });
 	towers = createTowers({
 		ally: allyPort(() => link), allows, asks, cars: cars.book, waits: waitsHub.router,

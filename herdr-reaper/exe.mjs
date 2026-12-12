@@ -83,7 +83,7 @@ const signalGroup = (pid, signal) => {
  * callback for as long as it lives (todo #155: a `herdr agent start` given 35 s called back 61 minutes later). Here `done` is called at the deadline at the latest. A program that had ended by then, with a copy
  * of its stdout or stderr still open somewhere, is told by its own exit status, as execFile tells it. One still running is cut off: the error is marked as execFile marks a timeout (`killed`, `signal: "SIGTERM"`,
  * no exit code; an overflow of `maxBuffer` is marked as execFile marks that: its code, `killed: false`, no signal), with what was read so far, and the program is ended behind the call by SIGTERM, then SIGKILL after `options.grace` (2 s). Where there are process groups it starts as the leader of its own
- * (`detached`) and both signals go to the group, so what it started ends with it; on Windows they end the program alone. Output is read as UTF-8 text, and more than `maxBuffer` of it cuts the program off too.
+ * (`detached`) and both signals go to the group, so what it started ends with it; on Windows they end the program alone. Output is read as UTF-8 text unless the caller asks for byte-preserving Latin-1 stdout. More than `maxBuffer` of it cuts the program off too.
  * `options.group: false` is for a program whose children are meant to stay (an opener and the file manager it started): it runs in the caller's group, and the signals end it alone.
  * @param {string} file
  * @param {string[]} args
@@ -125,7 +125,7 @@ function execFileByDeadline(file, args, options, done) {
 	const timer = setTimeout(() => (ended ? byStatus(ended) : cutOff(`Command timed out after ${options.deadline} ms`, null, true)), options.deadline);
 	options.signal?.addEventListener("abort", abort, { once: true });
 	if (options.signal?.aborted) abort();
-	child.stdout?.setEncoding("utf8").on("data", (chunk) => (stdout += chunk).length > limit && cutOff("stdout maxBuffer length exceeded", "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", false));
+	child.stdout?.setEncoding(options.encoding === "latin1" ? "latin1" : "utf8").on("data", (chunk) => (stdout += chunk).length > limit && cutOff("stdout maxBuffer length exceeded", "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", false));
 	child.stderr?.setEncoding("utf8").on("data", (chunk) => (stderr += chunk).length > limit && cutOff("stderr maxBuffer length exceeded", "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", false));
 	child.on("error", settle); // the program could not be started; after the call has ended, a signal that could not be sent
 	child.once("exit", (code, signal) => (ended = { code, signal }));

@@ -85,6 +85,7 @@ export class ServerWorld {
 		const pid = over.pid ?? this.pids++, client = over.client ?? new StubClient();
 		this.live.add(pid);
 		const options: ServerOptions = {
+			trainProofPolicy: { kind: "off" },
 			slot: this.slot, env: this.env, mode: "detached", by: "test", version: "0.44.0", pid, alive: (p) => this.live.has(p), startOf: () => undefined, started: async () => `T-${pid}`,
 			intercom: async () => { if (this.intercomError) throw this.intercomError; return this.intercom(client); },
 			acl: async (dir) => { this.acls.push(dir); if (this.aclError) throw this.aclError; },

@@ -21,6 +21,7 @@ function fields() {
 }
 
 export function teamForms(act: Act, status: HTMLElement) {
+	let closed = false;
 	const relayIn = h("input", { type: "url", "aria-label": m.link_relay() }), tokenIn = h("input", { type: "password", autocomplete: "off", "aria-label": m.link_token() });
 	const submit = (text: string, send: () => ReturnType<Act>, success?: (body: Record<string, unknown>) => void, required?: ReturnType<typeof teamProject>) => {
 		const go = h("button", { type: "button", class: "go" }, text);
@@ -29,12 +30,12 @@ export function teamForms(act: Act, status: HTMLElement) {
 		required?.onChange(update);
 		update();
 		const run = async () => {
-			if (busy || (required && !required.value)) return;
+			if (closed || busy || (required && !required.value)) return;
 			busy = true;
 			update();
 			try {
 				const r = await send();
-				if (r.ok) success?.(r.body);
+				if (!closed && status.isConnected && r.ok) success?.(r.body);
 			} finally { busy = false; update(); }
 		};
 		go.onclick = run;
@@ -60,31 +61,48 @@ export function teamForms(act: Act, status: HTMLElement) {
 	let stopScan: (() => void) | undefined;
 	const scan = button(m.link_scan(), async () => {
 		const Detector = detectorClass();
-		if (!Detector || !navigator.mediaDevices?.getUserMedia) return;
+		if (closed || !Detector || !navigator.mediaDevices?.getUserMedia) return;
 		if (stopScan) return stopScan();
 		const video = h("video", { playsinline: "", muted: "", "aria-label": m.link_scan() });
+		let stream: MediaStream | undefined, timer: ReturnType<typeof setInterval> | undefined;
+		const release = (s: MediaStream) => s.getTracks().forEach((track) => track.stop());
+		const stop = () => {
+			if (stopScan !== stop) return;
+			stopScan = undefined;
+			clearInterval(timer);
+			if (stream) release(stream);
+			video.srcObject = null;
+			scanBox.hidden = true;
+			scanBox.replaceChildren();
+		};
+		stopScan = stop; // A close can race permission, playback or an outstanding detector result.
 		try {
-			const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+			stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+			if (stopScan !== stop) return release(stream);
+			if (!scanBox.isConnected) return stop();
 			const detector = new Detector({ formats: ["qr_code"] });
 			video.srcObject = stream;
 			await video.play();
+			if (stopScan !== stop || !scanBox.isConnected) return stop();
 			scanBox.hidden = false;
 			scanBox.replaceChildren(video);
-			const timer = setInterval(() => void detector.detect(video).then((found) => {
-				const text = found.map((f) => f.rawValue).find((v) => v.trim().startsWith("strawlink1:"));
-				if (text) (stopScan?.(), (pasteIn.value = text.trim()));
-			}, () => {}), 300);
-			stopScan = () => {
-				clearInterval(timer);
-				for (const track of stream.getTracks()) track.stop();
-				scanBox.hidden = true;
-				scanBox.replaceChildren();
-				stopScan = undefined;
-			};
-		} catch (error) { status.textContent = m.link_camera_failed({ reason: (error as Error).message }); }
+			timer = setInterval(() => {
+				if (!scanBox.isConnected) return stop();
+				void detector.detect(video).then((found) => {
+					if (stopScan !== stop || !scanBox.isConnected) return stop();
+					const text = found.map((f) => f.rawValue).find((v) => v.trim().startsWith("strawlink1:"));
+					if (text) (stop(), (pasteIn.value = text.trim()));
+				}, () => {});
+			}, 300);
+		} catch (error) {
+			if (stopScan !== stop) return;
+			stop();
+			status.textContent = m.link_camera_failed({ reason: (error as Error).message });
+		}
 	});
 	scan.hidden = !detectorClass();
 	const joinBox = h("details", { class: "link-form" }, h("summary", null, m.link_join_title()), h("p", null, m.link_join_help()), pasteIn, scan, scanBox, ...join.controls, joinGo, joinProgress);
+	joinBox.addEventListener("toggle", () => { if (!joinBox.open) stopScan?.(); });
 	const drawJoin = (j: JoinView | undefined) => {
 		if (!j) return void joinProgress.replaceChildren();
 		const rows = [];
@@ -112,5 +130,5 @@ export function teamForms(act: Act, status: HTMLElement) {
 		if (!relayIn.value && relay) relayIn.value = relay;
 		join.label.placeholder = create.label.placeholder = label;
 	};
-	return { createBox, joinBox, drawJoin, prefill, defaults };
+	return { createBox, joinBox, drawJoin, prefill, defaults, close() { closed = true; stopScan?.(); } };
 }

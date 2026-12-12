@@ -8,11 +8,11 @@ export type Act = (name: string, body?: Record<string, unknown>) => Promise<Answ
 
 /** Ordinary actions refresh at once. Setup waits for the next poll; acknowledging a prefill is silent. */
 export function teamActions(root: HTMLElement, status: HTMLElement, draw: (view: LinkView) => void, unavailable: (setup: boolean) => void) {
-	let sent = 0, applied = 0;
+	let sent = 0, applied = 0, closed = false;
 	async function refresh() {
 		const turn = ++sent;
 		const r = await post("link/state", {}).catch(() => undefined);
-		if (!r || !root.isConnected || turn < applied) return;
+		if (!r || closed || !root.isConnected || turn < applied) return;
 		applied = turn;
 		// SAFETY: control.ts passes through the holder's LinkView; the page has no schema to check it against.
 		if (r.ok) return draw(r.body.view as unknown as LinkView);
@@ -23,6 +23,7 @@ export function teamActions(root: HTMLElement, status: HTMLElement, draw: (view:
 	}
 	const act: Act = async (name, body = {}) => {
 		const r = await post(`link/${name}`, body).catch(() => ({ ok: false, status: 0, body: { reason: m.no_answer() } }));
+		if (closed || !root.isConnected) return r;
 		status.textContent = r.ok ? "" : reason(r);
 		void refresh();
 		return r;
@@ -32,9 +33,16 @@ export function teamActions(root: HTMLElement, status: HTMLElement, draw: (view:
 		status.textContent = r?.ok ? m.link_setup_wait() : (r ? reason(r) : m.no_answer());
 	};
 	const clearPrefill = () => void post("link/prefill-clear", {}).catch(() => {});
-	const watch = () => {
-		const timer = setInterval(() => (root.isConnected ? void refresh() : clearInterval(timer)), 2000);
+	const watch = (release: () => void) => {
+		const stop = () => {
+			if (closed) return;
+			closed = true;
+			clearInterval(timer);
+			release();
+		};
+		const timer = setInterval(() => (root.isConnected ? void refresh() : stop()), 2000);
 		void refresh();
+		return stop;
 	};
 	return { act, enable, clearPrefill, watch };
 }

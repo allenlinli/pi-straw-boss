@@ -7,7 +7,7 @@ import { type Act, button } from "./teamactions.ts";
 
 export function teamInvites(act: Act, status: HTMLElement) {
 	const shown = h("div", { class: "link-invite", hidden: "" }), list = h("div", { class: "link-invites" });
-	let tick: ReturnType<typeof setInterval> | undefined, shownHash = "";
+	let tick: ReturnType<typeof setInterval> | undefined, shownHash = "", closed = false;
 	const hide = () => {
 		clearInterval(tick);
 		shown.hidden = true;
@@ -16,7 +16,7 @@ export function teamInvites(act: Act, status: HTMLElement) {
 	};
 	const show = async (request: ReturnType<Act>, team: string, device?: string) => {
 		const r = await request;
-		if (!r.ok) return;
+		if (closed || !shown.isConnected || !r.ok) return;
 		const { text, rows, expires, hash } = r.body as { text?: string; rows?: string[]; expires?: number; hash?: string };
 		if (!text || !rows || !expires) return;
 		clearInterval(tick);
@@ -29,6 +29,7 @@ export function teamInvites(act: Act, status: HTMLElement) {
 		});
 		const cancel = button(m.link_cancel_invite(), async () => { await act("invite-cancel", { hash }); hide(); });
 		const draw = () => {
+			if (!shown.isConnected) return hide();
 			const ms = expires - Date.now();
 			left.textContent = ms > 0 ? m.link_invite_left({ time: countdown(ms) }) : m.link_invite_lapsed();
 			shown.dataset.lapsed = String(ms <= 0);
@@ -48,5 +49,5 @@ export function teamInvites(act: Act, status: HTMLElement) {
 			return h("div", { class: "link-open-invite" }, h("span", null, label), button(m.link_show(), () => show(act("invite-text", { hash: i.hash }), i.teamName, i.forDevice)), button(m.link_cancel_invite(), () => act("invite-cancel", { hash: i.hash })));
 		})));
 	};
-	return { shown, list, invite, update };
+	return { shown, list, invite, update, close() { closed = true; hide(); } };
 }

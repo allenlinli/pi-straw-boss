@@ -29,7 +29,8 @@ const button = (root: El, word: string) => {
 	return b;
 };
 const reply = (body: object, status = 200) => ({ ok: status < 400, status, json: async () => body });
-async function open(t: TestContext, view: LinkView, responses = new Map<string, ReturnType<typeof reply>>(), local = true) {
+type Reply = ReturnType<typeof reply>;
+async function open(t: TestContext, view: LinkView, responses = new Map<string, Reply | Promise<Reply>>(), local = true) {
 	const panel = await MAKE.teams(() => "tailscale", local);
 	t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 100_000 });
 	const calls: [string, Record<string, unknown>][] = [];
@@ -44,9 +45,10 @@ async function open(t: TestContext, view: LinkView, responses = new Map<string, 
 	t.mock.method(globalThis, "fetch", fetch);
 	const root = panel.body() as unknown as El;
 	page.body.replaceChildren(root);
-	t.after(() => { panel.closed?.(); root.remove(); });
+	const close = () => { panel.closed?.(); root.remove(); };
+	t.after(close);
 	await settle();
-	return { root, calls, tick: async (ms = 2000) => { t.mock.timers.tick(ms); await settle(); } };
+	return { root, calls, close, tick: async (ms = 2000) => { t.mock.timers.tick(ms); await settle(); } };
 }
 
 for (const host of ["box.tail1.ts.net", "192.168.1.12"]) test(`Paired Teams via ${host} renders status, requests and trust without forms, decisions or picker work`, async (t) => {
@@ -390,6 +392,68 @@ test("Teams creates only after confirming a valid prefill, clears the token only
 	assert.equal(token.value, "");
 	assert.equal(form.open, false);
 	assert.equal(root.querySelector(".link-status")!.textContent, "Team Lab created");
+});
+
+for (const leave of ["close", "detach", "no holder", "pending"] as const) test(`Teams stops the invitation countdown and discards its text on ${leave}`, async (t) => {
+	const view = snapshot(), answer = reply({ hash: "h", text: "test only", rows: ["1"], expires: 120_000 });
+	view.invites.push({ hash: "h", created: 100_000, expires: 120_000, team: "team-id", teamName: "Lab", forDevice: "" });
+	let finish!: (value: Reply) => void;
+	const pending = new Promise<Reply>((resolve) => { finish = resolve; });
+	const responses = new Map<string, Reply | Promise<Reply>>([["link/invite-text", leave === "pending" ? pending : answer]]);
+	const { root, close, calls, tick } = await open(t, view, responses);
+	const shown = root.querySelector(".link-invite")!;
+	button(root, "Show").click();
+	await settle();
+	if (leave !== "pending") assert.equal(shown.hidden, false);
+	const count = shown.querySelector(".link-count"), before = calls.length;
+	if (leave === "no holder") responses.set("link/state", reply({ error: "no_holder" }, 409));
+	else if (leave === "detach") root.remove();
+	else close();
+	finish(answer);
+	await tick();
+	assert.equal(shown.hidden, true);
+	assert.equal(shown.children.length, 0);
+	const atStop = count?.textContent;
+	await tick();
+	assert.equal(count?.textContent, atStop, "the original timer is gone");
+	if (leave !== "no holder") assert.equal(calls.length, before, "no late refresh after leaving");
+});
+
+for (const phase of ["live", "opening", "playing", "failed", "join folded", "detach", "no holder"] as const) test(`Teams releases camera tracks and ignores late scans: ${phase}`, async (t) => {
+	let stops = 0, scans = 0, play!: () => void, permit!: () => void, found!: () => void;
+	const stream = { getTracks: () => [{ stop: () => { stops++; } }] };
+	const permission = new Promise<void>((done) => { permit = done; }), playing = new Promise<void>((done) => { play = done; });
+	const detection = new Promise<{ rawValue: string }[]>((done) => { found = () => done([{ rawValue: "strawlink1:test" }]); });
+	class Detector { detect() { scans++; return detection; } }
+	Object.assign(globalThis, { BarcodeDetector: Detector });
+	Object.assign(navigator, { mediaDevices: { async getUserMedia() { if (phase === "opening") await permission; return stream; } } });
+	t.after(() => { Reflect.deleteProperty(globalThis, "BarcodeDetector"); Reflect.deleteProperty(navigator, "mediaDevices"); });
+	t.mock.method(page, "createElement", (tag: string) => tag !== "video" ? new Element(tag) : Object.assign(new Element(tag), { async play() {
+		if (phase === "playing") await playing;
+		if (phase === "failed") throw new Error("no camera playback");
+	} }));
+	const responses = new Map<string, Reply>();
+	const { root, tick, close } = await open(t, snapshot(), responses);
+	const join = root.querySelectorAll(".link-form")[1]!, paste = join.querySelector("textarea")!, box = join.querySelector(".link-scan")!;
+	button(join, "Scan with the camera").click();
+	await settle();
+	await tick(300);
+	if (!["opening", "playing", "failed"].includes(phase)) assert.equal(scans, 1);
+	if (phase === "failed") assert.match(root.textContent, /no camera playback/);
+	else if (phase === "join folded") join.bubble("toggle");
+	else if (phase === "detach") { root.remove(); await tick(); }
+	else if (phase === "no holder") { responses.set("link/state", reply({ error: "no_holder" }, 409)); await tick(); }
+	else close();
+	if (phase !== "opening") assert.equal(stops, 1);
+	permit(); play(); found();
+	await settle();
+	const before = scans;
+	await tick();
+	assert.equal(stops, 1);
+	assert.equal(scans, before);
+	assert.equal(paste.value, "", "a result from the closed stream never fills the form");
+	assert.equal(box.hidden, true);
+	assert.equal(box.children.length, 0);
 });
 
 test("Teams setup waits for the next poll; a shown invitation counts down and clears when the holder drops it", async (t) => {

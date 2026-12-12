@@ -9,9 +9,12 @@ import { teamRead } from "./teamread.ts";
 import { teamRoster } from "./teamroster.ts";
 
 /** A paired device can read Teams; control.ts decides which requests reach the holder. */
-export const linkTile = (local: boolean): Tile => ({ id: "link", title: m.link_tile_title(), icon: "tower", body: () => mount(local) });
+export function linkTile(local: boolean): Tile {
+	let panel: ReturnType<typeof mount> | undefined;
+	return { id: "link", title: m.link_tile_title(), icon: "tower", body: () => (panel = mount(local)).root, closed: () => panel?.close() };
+}
 
-function mount(local: boolean): HTMLElement {
+function mount(local: boolean) {
 	const root = h("div", { class: "teams-tile" }), status = h("p", { class: "link-status", role: "status" });
 	const head = h("div", { class: "link-head" }), requests = h("div", { class: "link-requests" }), teams = h("div", { class: "link-teams" });
 	const actions = teamActions(root, status, draw, unavailable);
@@ -22,7 +25,7 @@ function mount(local: boolean): HTMLElement {
 		const roster = teamRoster(invites && { act: actions.act, invite: invites.invite });
 		const forms = editable ? teamForms(actions.act, status) : undefined;
 		if (invites && forms) root.append(invites.shown, invites.list, forms.createBox, forms.joinBox);
-		return (v: LinkView) => {
+		const paint = (v: LinkView) => {
 			const { redraw, prefill } = read(v);
 			invites?.update(v.invites, redraw);
 			forms?.drawJoin(v.join);
@@ -33,11 +36,13 @@ function mount(local: boolean): HTMLElement {
 			requests.replaceChildren(...v.joinRequests.map(roster.requestCard));
 			teams.replaceChildren(...(v.teams.length ? v.teams.map(roster.teamCard) : [h("p", { class: "chat-empty" }, editable ? m.link_no_teams() : m.link_no_teams_readonly())]));
 		};
+		return { paint, close() { invites?.close(); forms?.close(); } };
 	}
-	let paint: ReturnType<typeof panel> | undefined;
+	let active: ReturnType<typeof panel> | undefined;
 	function unavailable(setup: boolean) {
-		if (paint) {
-			paint = undefined;
+		if (active) {
+			active.close();
+			active = undefined;
 			root.replaceChildren(head, status, requests, teams);
 			requests.replaceChildren();
 			teams.replaceChildren();
@@ -48,13 +53,12 @@ function mount(local: boolean): HTMLElement {
 		if (local) head.append(button(m.link_setup(), actions.enable, "go"));
 	}
 	function draw(v: LinkView) {
-		if (!paint) {
+		if (!active) {
 			status.textContent = "";
-			paint = panel(local);
+			active = panel(local);
 		}
-		paint(v);
+		active.paint(v);
 	}
 	root.append(head, status, requests, teams);
-	actions.watch();
-	return root;
+	return { root, close: actions.watch(() => active?.close()) };
 }

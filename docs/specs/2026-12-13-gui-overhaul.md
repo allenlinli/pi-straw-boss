@@ -47,7 +47,7 @@ The region works even if the map has no workspaces and never adds a placeholder 
 
 | State | Home requirement |
 | --- | --- |
-| Not set up | Show that Straw Link is not set up; show no invented counts. Teams offers Set up only on an attended local page where the server positively reports this state. |
+| Not set up | Show that Straw Link is not set up; show no inferred counts. Teams offers Set up on the local page when the server explicitly reports this state, without adding an attended-only check to the existing `link/enable` path. |
 | Starting or waiting for the holder | Show the holder wait and distinguish it from setup. No Set up button. |
 | Policy refused | Show a refusal and, where already authorized, the server's reason. No Set up button. |
 | Running, no teams | Say that Straw Link is running and has no teams. Show zero activity only if the reading confirms it. |
@@ -147,7 +147,7 @@ Apply the existing view filter when the record leaves the fold, and never remove
 | --- | --- |
 | `id` | Existing stable work-store `uid`; use it for row and action identity, never substitute a ticket or alias. |
 | `until` | Existing optional epoch milliseconds. A future value supplies the time-block label on an open row; equality or a past value is not a current time block. Preserve any holder state shown on a claimed row. |
-| `after` | Existing optional count of prerequisite items; it is not a list or a count of unresolved links. Show it as the legacy prerequisite count when no richer wait list is supplied. |
+| `after` | Existing optional count of all prerequisite items, including finished ones. When no richer wait list is supplied, show a neutral count such as “2 prerequisites.” The count gives neither the list nor its resolution state; `after` alone must not mark a row blocked. |
 | `ticket` | Proposed optional display ID of the bound ticket, supplied by the owning service. Render as text; no inferred URL or tracker call. |
 | `waitsOn` | Proposed optional `[{link, state, blocking}]`. The server supplies the authorized link token, resolution state, and whether it blocks; the browser does not resolve links or infer authorization or readiness from them. |
 | `blockedUntil` | Proposed optional epoch milliseconds for a time block confirmed by the server. Confirm semantics and precedence against `until`, as well as field availability, with the shared-pool owner before implementing the new projection. |
@@ -170,7 +170,7 @@ These frames are the approval artifact, not evidence that the build works.
 | A2. Authority (G2, G13; deferred G9, G11, G12) | Red-first presentation tests: Teams forms and Review actions are absent where refused, with roster and authorized answers still present; mount no form side effects there. Pin the existing paired 403s and credential redaction, local desk section visibility, unattended refusals, existing pool access, and local-only events. Check serialized Link, remote-turn, and operate views for no new fields. |
 | A3. Routes and picker (G1, G4) | Red-first route tests: both Head paths serve the shell on all three admitted listeners; wrong tokens and unpaired devices still fail or go through existing pairing, and unknown assets/APIs are not a shell. Test home as initial folder, explicit valid selection, return to home, a refused prefill, and outside-home refusal through the desk chooser. Verify a new tab, reload, keyboard selection and Back/Forward. |
 | A4. Reminders and modes (G5, G6) | Pin existing Standard chime, notification and badge behavior and the Zen card/reminder split, including Zen with zero Link activity. Run the same confirm through list, card and answer, and verify no double announcement after repaint. Check hidden/unfocused, focused, permission denied, preferences off, join request, and an informational outage with the relevant mode. |
-| A5. Pool (G7) | Red-first row tests with a fixed clock for future, exact and past `until`, nonzero `after`, and claimed or standing rows; assert legacy fallback, no false readiness, and local time/date in at least two browser time zones. After the contract is confirmed, test unknown, landed and still-blocking waits, old payloads, and the same `id` before and after binding. Drop must still name that `id`. |
+| A5. Pool (G7) | Red-first row tests with a fixed clock for future, exact and past `until`, nonzero `after`, and claimed or standing rows; assert legacy fallback, no false readiness, and local time/date in at least two browser time zones. A positive `after` alone shows the neutral count without a blocked label, including when all prerequisites are finished. After the contract is confirmed, test unknown, landed and still-blocking waits, old payloads, and the same `id` before and after binding. Drop must still name that `id`. |
 | A6. Responsive, bilingual, accessible | Capture built-demo screenshots from `npm run gui:demo` for the approved cases, at desktop and phone sizes, in EN and zh-TW, including Standard and Zen; verify theme variants plus keyboard focus, reduced motion and forced colors. Use fixtures only, without live credentials; refresh the applicable README screenshots and both language guides. |
 
 Keep refactor and behavior changes in different commits; characterize current behavior before moving code.

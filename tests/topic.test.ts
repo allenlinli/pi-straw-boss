@@ -469,6 +469,67 @@ test("a successor can publish its topic lock between unlinking the old owner and
 	assert.deepEqual(readdirSync(dir), ["s1.json.lock"]);
 });
 
+for (const race of ["after the owner read", "at the rename"]) test(`a late taker waits for a live writer that replaced the dead topic lock ${race}`, (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-topic-takeover-")), file = join(dir, "s1.json"), lock = `${file}.lock`;
+	const next = join(dir, "next"), live = JSON.stringify({ pid: process.pid, token: "writer B" });
+	mkdirSync(next);
+	writeFileSync(join(next, "owner"), live);
+	mkdirSync(lock);
+	const dead = process.pid + 1, kill = process.kill, rename = fs.renameSync;
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: dead, token: "dead" }));
+	const replace = () => {
+		rename(lock, `${lock}.fixture`);
+		rmSync(`${lock}.fixture`, { recursive: true });
+		rename(next, lock);
+	};
+	t.mock.method(process, "kill", (pid: number, signal: number) => {
+		if (pid !== dead || signal !== 0) return kill(pid, signal);
+		if (race === "after the owner read") replace();
+		throw Object.assign(new Error("exited"), { code: "ESRCH" });
+	});
+	// A writer on the old protocol can still race the rename itself. Never delete the directory it just published.
+	let moved = false;
+	fs.renameSync = (from, to) => {
+		if (from === lock && existsSync(next)) replace();
+		if (from === lock) moved = true;
+		rename(from, to);
+	};
+	syncBuiltinESMExports();
+	t.after(() => { fs.renameSync = rename; syncBuiltinESMExports(); });
+	let released = false;
+	t.mock.method(Atomics, "wait", () => {
+		assert.equal(moved, race === "at the rename", "a stale observation alone must not even temporarily move the live lock");
+		assert.equal(readFileSync(join(lock, "owner"), "utf8"), live);
+		releaseFixtureLock(lock);
+		released = true;
+		return "ok";
+	});
+	withTopicLock(file, () => assert.ok(released, "A moved B's live lock and entered before B released it"));
+	assert.deepEqual(readdirSync(dir), []);
+});
+
+test("a taker that dies before retiring a dead topic lock does not strand it", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-topic-break-")), file = join(dir, "s1.json");
+	const writer = process.pid + 1, taker = process.pid + 2, kill = process.kill;
+	for (const [lock, pid] of [[`${file}.lock`, writer], [`${file}.break.lock`, taker]] as const) {
+		mkdirSync(lock);
+		writeFileSync(join(lock, "owner"), JSON.stringify({ pid, token: lock }));
+	}
+	let exited = false;
+	t.mock.method(process, "kill", (pid: number, signal: number) => {
+		if (pid === taker && !exited) return true;
+		if (pid !== writer && pid !== taker) return kill(pid, signal);
+		throw Object.assign(new Error("exited"), { code: "ESRCH" });
+	});
+	t.mock.method(Atomics, "wait", () => {
+		assert.ok(existsSync(`${file}.lock`), "the first taker still has the exclusive right to retire the dead writer");
+		exited = true;
+		return "ok";
+	});
+	withTopicLock(file, () => assert.ok(exited, "no second taker while the first is alive"));
+	assert.deepEqual(readdirSync(dir), []);
+});
+
 // F009 (P2): a lock is taken over only when its owner process has exited, never for its age (a live writer can be paused past any timeout), and released only while it is still the caller's.
 test("a topic lock of a live owner is never taken over however old, a dead owner's is, and a lock that changed hands is not released", async () => {
 	const dir = topicsDir(mkdtempSync(join(tmpdir(), "sb-topics-")));

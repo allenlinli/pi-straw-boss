@@ -1,4 +1,6 @@
+import type { GuiLinkStatus } from "../src/link/guistatus.ts";
 import type { LinkView } from "../src/link/holdertypes.ts";
+import { explanation, usage } from "./linkusage.ts";
 import { h } from "./dom.ts";
 import type { Tile } from "./layer.ts";
 import { m } from "./sentences.ts";
@@ -18,7 +20,15 @@ function mount(local: boolean) {
 	const root = h("div", { class: "teams-tile" }), status = h("p", { class: "link-status", role: "status" });
 	const readStatus = h("p", { class: "link-status link-read", role: "status" });
 	const head = h("div", { class: "link-head" }), requests = h("div", { class: "link-requests" }), teams = h("div", { class: "link-teams" });
+	const badge = h("strong", { class: "link-usage", role: "status" }), info = h("div"), mode = h("strong", { class: "link-mode" });
+	head.append(h("div", { class: "link-title" }, h("b", null, m.link_name()), badge), info, mode);
 	const base = [head, status, readStatus, requests, teams];
+	function show(state: GuiLinkStatus["state"], managed = false) {
+		const name = usage(state), note = !local ? m.link_paired() : managed ? m.link_policy_managed() : "";
+		if (badge.textContent !== name) badge.textContent = name;
+		badge.dataset.state = state;
+		if (mode.textContent !== note) mode.textContent = note;
+	}
 	const actions = teamActions(root, status, readStatus, draw, unavailable);
 	// The forms start folder requests, so build them only after a successful reading on the host.
 	function panel(editable: boolean) {
@@ -34,31 +44,41 @@ function mount(local: boolean) {
 			if (forms && prefill) { forms.prefill(prefill); actions.clearPrefill(); }
 			forms?.defaults(v.label, v.relay);
 			if (!redraw) return;
-			head.replaceChildren(h("p", null, h("b", null, v.label), " ", h("small", { class: "link-short", title: v.deviceId }, v.short), " · ", m.link_device_id_is(), " ", h("code", null, v.deviceId), !local && h("strong", { class: "link-mode" }, m.link_paired())));
+			info.replaceChildren(h("p", null, h("b", null, v.label), " ", h("small", { class: "link-short", title: v.deviceId }, v.short), " · ", m.link_device_id_is(), " ", h("code", null, v.deviceId)));
 			requests.replaceChildren(...v.joinRequests.map(roster.requestCard));
 			teams.replaceChildren(...(v.teams.length ? v.teams.map(roster.teamCard) : [h("p", { class: "chat-empty" }, editable ? m.link_no_teams() : m.link_no_teams_readonly())]));
 		};
-		return { paint, close() { invites?.close(); forms?.close(); } };
+		return { editable, paint, close() { invites?.close(); forms?.close(); } };
 	}
 	let active: ReturnType<typeof panel> | undefined;
-	function unavailable(setup: boolean) {
-		if (!setup || status.textContent !== m.link_setup_wait()) status.textContent = "";
-		if (active) {
-			active.close();
-			active = undefined;
-			root.replaceChildren(...base);
-			requests.replaceChildren();
-			teams.replaceChildren();
-		}
-		if (!setup) return head.replaceChildren();
-		if (head.querySelector("button")) return;
-		head.replaceChildren(h("p", null, local ? m.link_setup_help() : m.link_setup_host()));
-		if (local) head.append(button(m.link_setup(), actions.enable, "go"));
+	function reset() {
+		active?.close();
+		active = undefined;
+		status.textContent = "";
+		root.replaceChildren(...base);
+		requests.replaceChildren();
+		teams.replaceChildren();
 	}
-	function draw(v: LinkView) {
-		if (!active) status.textContent = "";
-		(active ??= panel(local)).paint(v);
+	function unavailable(state: GuiLinkStatus["state"], transient: boolean) {
+		show(state);
+		if (transient && active) return; // Leave the drafts and focus in place on a missed poll.
+		if (active) reset();
+		if (state === "not_configured" && info.querySelector("button")) return;
+		status.textContent = "";
+		if (state !== "not_configured") return info.replaceChildren(h("p", null, explanation(state)));
+		info.replaceChildren(h("p", null, local ? m.link_setup_help() : m.link_setup_host()));
+		if (local) info.append(button(m.link_setup(), actions.enable, "go"));
 	}
+	function draw(v: LinkView, reading?: GuiLinkStatus) {
+		const state = reading?.state ?? "unknown";
+		const managed = reading?.state === "active" && reading.policy === "unattended";
+		// A legacy local view has no policy. Keep its existing controls, never promote a known read-only panel on an unknown reading.
+		const editable = local && (state === "unknown" ? active?.editable ?? true : state === "active" && !managed);
+		if (active?.editable !== editable) reset();
+		show(state, managed);
+		(active ??= panel(editable)).paint(v);
+	}
+	show("unknown");
 	root.append(...base);
 	return { root, close: actions.watch(() => active?.close()) };
 }

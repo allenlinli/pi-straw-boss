@@ -1159,7 +1159,11 @@ html.paused *, html.paused *::before, html.paused *::after { animation-play-stat
 @media (forced-colors: active) { .teams-tile :is(button, select, summary):focus-visible, .link-pop .link-alert :focus-visible { outline-color: Highlight; } }
 .link-head { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .link-head p { margin: 0; } .link-head .go { margin-top: 10px; }
-.link-mode { display: block; color: var(--dim); margin-top: 6px; }
+.link-title { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 8px; font-size: 16px; }
+.link-usage { font-size: 13px; color: var(--amber); }
+.link-usage[data-state="active"] { color: var(--ok); }
+.link-usage[data-state="refused"] { color: var(--err); }
+.link-mode { display: block; color: var(--dim); margin-top: 6px; } .link-mode:empty { display: none; }
 .teams-tile :is(.link-head, .link-status, .link-requests, .link-invites):empty { display: none; }
 .link-teams, .link-requests { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .teams-tile .go { --c: var(--accent); border: 0; } /* Create team and Join: a Go button fills with --c, which only a state or a tile that sets it has */

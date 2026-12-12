@@ -1,4 +1,5 @@
 import type { LinkView } from "../src/link/holdertypes.ts";
+import type { GuiLinkStatus } from "../src/link/guistatus.ts";
 import { h } from "./dom.ts";
 import { type Answer, post } from "./post.ts";
 import { m } from "./sentences.ts";
@@ -7,19 +8,22 @@ const reason = (r: Answer) => r.body.reason ?? m.refused({ status: r.status });
 export type Act = (name: string, body?: Record<string, unknown>) => Promise<Answer>;
 
 /** Ordinary actions refresh at once. Setup waits for the next poll; acknowledging a prefill is silent. */
-export function teamActions(root: HTMLElement, status: HTMLElement, readStatus: HTMLElement, draw: (view: LinkView) => void, unavailable: (setup: boolean) => void) {
+export function teamActions(root: HTMLElement, status: HTMLElement, readStatus: HTMLElement, draw: (view: LinkView, reading?: GuiLinkStatus) => void, unavailable: (state: GuiLinkStatus["state"], transient: boolean) => void) {
 	let sent = 0, applied = 0, closed = false;
 	async function refresh() {
 		const turn = ++sent;
 		const r = await post("link/state", {}).catch(() => undefined);
 		if (closed || !root.isConnected || turn < applied) return;
 		applied = turn;
-		const code = r?.body.error, setup = code === "no_holder";
-		const warning = r?.ok || setup ? "" : r ? reason(r) : m.no_answer();
+		// control.ts returns a LinkView on success and a separate status even on refusal. Older servers omit the status.
+		const code = r?.body.error, reading = r?.body.linkStatus as GuiLinkStatus | undefined;
+		const unsupported = code === "no_link" || code === "unavailable";
+		const state = reading?.state ?? (unsupported ? "unavailable" : "unknown");
+		const warning = r?.ok || (code === "no_holder" && state !== "refused") ? "" : r ? reason(r) : m.no_answer();
 		if (readStatus.textContent !== warning) readStatus.textContent = warning;
-		// SAFETY: control.ts passes through the holder's LinkView. A failed poll alone cannot tell us the holder is gone.
-		if (r?.ok) return draw(r.body.view as unknown as LinkView);
-		if (setup || code === "no_link" || code === "unavailable" || r?.status === 401 || r?.status === 403) unavailable(setup);
+		if (r?.ok && r.body.view) return draw(r.body.view as LinkView, reading);
+		const transient = state === "unknown" && code !== "no_holder" && !unsupported && r?.status !== 401 && r?.status !== 403;
+		unavailable(state, transient);
 	}
 	const act: Act = async (name, body = {}) => {
 		const r = await post(`link/${name}`, body).catch(() => ({ ok: false, status: 0, body: { reason: m.no_answer() } }));

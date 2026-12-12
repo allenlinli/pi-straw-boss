@@ -71,11 +71,55 @@ for (const host of ["box.tail1.ts.net", "192.168.1.12"]) test(`Paired Teams via 
 	assert.doesNotMatch(root.dump(), /private-words|not-for-review|private-label|draft reason/);
 });
 
-for (const local of [true, false]) test(`Teams with no holder: only a local page offers setup; no forms start (local=${local})`, async (t) => {
-	const { root, calls } = await open(t, snapshot(), new Map([["link/state", reply({ error: "no_holder" }, 409)]]), local);
+for (const local of [true, false]) test(`Teams explicitly not configured: only a local page offers setup; no forms start (local=${local})`, async (t) => {
+	const { root, calls } = await open(t, snapshot(), new Map([["link/state", reply({ error: "no_holder", linkStatus: { state: "not_configured" } }, 409)]]), local);
 	assert.deepEqual(calls.map(([name]) => name), ["link/state"]);
 	assert.deepEqual(root.querySelectorAll("button").map((b) => b.textContent), local ? ["Set up Straw Link"] : []);
 	assert.match(root.textContent, local ? /primary sb server/ : /host computer/);
+});
+
+test("Teams distinguishes legacy no_holder, startup, refusal and unavailable; none offers setup or leaves an earlier setup button", async (t) => {
+	const responses = new Map([["link/state", reply({ error: "no_holder", linkStatus: { state: "not_configured" } }, 409)]]);
+	const { root, calls, tick } = await open(t, snapshot(), responses);
+	button(root, "Set up Straw Link");
+	for (const [state, text] of [[undefined, /Unknown/], ["waiting", /Waiting for the primary sb server/], ["refused", /Policy refused/], ["unavailable", /Unavailable/], ["unknown", /Unknown/]] as const) {
+		responses.set("link/state", reply({ error: "no_holder", reason: "Server explanation", ...(state && { linkStatus: { state } }) }, 409));
+		await tick();
+		assert.match(root.textContent, text);
+		assert.equal(root.querySelector("button, form"), null);
+		if (state === "refused") assert.match(root.textContent, /Server explanation/);
+	}
+	assert.ok(calls.every(([name]) => name === "link/state"));
+});
+
+const active = { state: "active", teams: 1, online: 0, known: 0, pending: 0, joins: 0, notices: 0, outages: [] };
+for (const local of [true, false]) test(`Effective host policy, not the roster, determines Teams controls and side effects (local=${local})`, async (t) => {
+	const view = snapshot();
+	view.prefill = { kind: "join", session: "s", text: "hidden invite", reason: "private draft" };
+	const responses = new Map([["link/state", reply({ view, linkStatus: local ? { ...active, policy: "unattended" } : active })]]);
+	const { root, tick, calls } = await open(t, view, responses, local);
+	const readonly = () => {
+		assert.ok(root.querySelector(".link-roster"));
+		assert.equal(root.querySelector("button, form, input, textarea, select, .picker"), null);
+		assert.doesNotMatch(root.dump(), /hidden invite|private draft/);
+	};
+	readonly();
+	assert.match(root.textContent, local ? /infrastructure policy/ : /Paired · Read only/);
+	responses.set("link/state", reply({ view, linkStatus: { state: "refused" } }));
+	await tick();
+	readonly();
+	assert.match(root.textContent, /Policy refused/);
+	assert.deepEqual(calls.map(([name]) => name), ["link/state", "link/state"]);
+	view.teams[0]!.self.attended = false;
+	responses.set("link/state", reply({ view, linkStatus: { ...active, policy: "attended" } }));
+	await tick();
+	if (local) {
+		assert.ok(root.querySelector(".link-form"));
+		assert.equal(calls.filter(([name]) => name === "link/prefill-clear").length, 1);
+	} else readonly();
+	responses.set("link/state", reply({ view, linkStatus: { ...active, policy: "unattended" } }));
+	await tick();
+	readonly();
 });
 
 test("A temporary Teams read failure keeps both drafts, selection and focus through recovery without reapplying a prefill", async (t) => {
@@ -520,7 +564,7 @@ for (const phase of ["live", "opening", "playing", "failed", "join folded", "det
 });
 
 test("Teams setup waits for the next poll; a shown invitation counts down and clears when the holder drops it", async (t) => {
-	const view = snapshot(), responses = new Map([["link/state", reply({ error: "no_holder" }, 409)]]);
+	const view = snapshot(), responses = new Map([["link/state", reply({ error: "no_holder", linkStatus: { state: "not_configured" } }, 409)]]);
 	const { root, calls, tick } = await open(t, view, responses);
 	button(root, "Set up Straw Link").click();
 	await settle();

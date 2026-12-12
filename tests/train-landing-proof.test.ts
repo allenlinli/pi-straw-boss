@@ -2,17 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { type GateFile } from "../src/server/traingate.ts";
+import { gateDeps, type GateFile, runGate } from "../src/server/traingate.ts";
 import { writeBoard, writeEnd } from "../src/train/board.ts";
 import { stateLine, validateCarFile } from "../src/train/cars.ts";
 import { validateStep } from "../src/train/spec.ts";
 import { buildBoard, freezeStep, type Row } from "../src/trainboard.ts";
 import { frozenText, specHash } from "../src/trainguard.ts";
 import { carWorld, type CarWorld, COORD, git, INTEG, repo, TRAIN } from "./train-car-rig.ts";
+import { cleanup, rig } from "./train-guard-rig.ts";
 import { CODE, type Json, result, runCheck, sb, slip } from "./train-fixtures.ts";
 
 const worlds: CarWorld[] = [];
-afterEach(() => worlds.splice(0).forEach(w => w.done()));
+afterEach(() => { worlds.splice(0).forEach(w => w.done()); cleanup(); });
 const version = "4.2.0-beta.3", project = "acme", app = "web";
 const reason = "merge only: documentation, no release cut";
 const when = (w: CarWorld, delta = 0) => new Date(w.now() + delta).toISOString();
@@ -56,6 +57,30 @@ function publish(w: CarWorld, rows: Row[], session = TRAIN) {
 		writeFileSync(join(w.stateDir, "trainboard", project, CODE, `gate-${row.id}.json`), JSON.stringify(gate));
 	}
 }
+
+test("a real wrapper reading the target version supplies the proof; a later wrong read invalidates it", async () => {
+	const { w, land, untouched } = await riding(["ws01"]);
+	const row = verify(1, "ws01"), step = row.metadata!.sb as Json;
+	const source = join(w.root, "version");
+	(step.spec as Json).check = runCheck({ cwd: w.work, run: "true", log: join(w.root, "verify.log"), verify: `head -1 '${source}'`, expect: version });
+	publish(w, [row]);
+	const file = freezeStep(w.stateDir, project, CODE, 1, frozenText(step));
+	const gate = () => runGate(file, gateDeps(process.env, { clock: { now: w.now, sleep: gateDeps().clock.sleep }, out: () => {}, signals: () => {}, heavy: () => undefined }));
+	writeFileSync(source, version); assert.equal(await gate(), 0);
+	writeFileSync(source, "4.2.0-beta.2"); assert.equal(await gate(), 1);
+	await assert.rejects(land(), /ws01/); untouched();
+	writeFileSync(source, version); assert.equal(await gate(), 0); await land();
+});
+
+test("a failed rerun of the same step defeats its earlier pass and result details cannot replace the branch", async () => {
+	const r = rig({ todo: "ledger" });
+	const step = verify(1, "ws01").metadata!.sb as Json; delete step.result;
+	const id = await r.begin(step);
+	await r.runStep(id); await r.runStep(id, "failed");
+	assert.match((await r.complete(id, result())).reason ?? "", /last: failed/);
+	await r.fire("tool_result", { toolName: "todo", details: { tasks: both() } });
+	assert.deepEqual(JSON.parse(readFileSync(r.boardFile, "utf8")).steps.map((s: Json) => s.status), ["in_progress"]);
+});
 
 test("a commit on the real remote before the received head cannot land it, even if the tip now contains both", async () => {
 	const { w, land, base, untouched } = await riding(); publish(w, both());

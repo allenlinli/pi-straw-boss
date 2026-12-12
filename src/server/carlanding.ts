@@ -248,13 +248,13 @@ export class CarLanding {
 			log(word, true);
 			throw refusal(word);
 		}
-		try { await this.checkLanded(project, record, commit, label, app); } catch (error) {
+		try { await this.checkLanded(project, record, head, commit, label, app); } catch (error) {
 			failed.push(now);
 			log((error as Error).message, false);
 			throw error;
 		}
 	}
-	private async checkLanded(project: string, record: TrainRecord, commit: string, label: string, app: string): Promise<void> {
+	private async checkLanded(project: string, record: TrainRecord, head: string, commit: string, label: string, app: string): Promise<void> {
 		const code = record.code, base = record.base;
 		if (!base || !BASE_RE.test(base) || base.includes("..")) throw refusal(`sb: the manifest of train ${code} names no usable base (base: <branch>)`);
 		// The app was a repository of its own when the train opened: its remote is the one read then, and the project's remote is never asked in its place.
@@ -269,9 +269,11 @@ export class CarLanding {
 		}
 		const first = this.remotes.get(mine ? `${project}/${app}` : project);
 		if (first !== undefined && first !== url) throw refusal(`sb: the remote of ${of} changed between two opens of this server (${blankUser(first).slice(0, 120)}, then ${blankUser(url).slice(0, 120)}); landed is not checked against a remote that moved`);
-		await withBase(this.d, { project, url, base, key: code, state: "landed", remote }, async (git, tip) => {
+		const contains = await withBase(this.d, { project, url, base, key: code, state: "landed", remote }, async (git, tip) => {
 			try { await git("merge-base", "--is-ancestor", commit, tip); } catch { throw refusal(`sb: landed.commit ${commit.slice(0, 12)} is not on ${base} of ${remote}: a car has landed only when its commit is on the base's branch there`); }
+			try { await git("merge-base", "--is-ancestor", head, commit); return true; } catch { return false; }
 		});
+		if (!contains) throw refusal(`sb: ${label}'s received head ${head.slice(0, 12)} is not an ancestor of landed.commit ${commit.slice(0, 12)} on ${base}`);
 	}
 	/**
 	 * A car lands once (#15): `received` is refused for a head that git, run here, finds on the base's branch of the project's remote already. Nothing the book remembers is asked, so it holds after a restart, when the book no longer knows that the car landed, and

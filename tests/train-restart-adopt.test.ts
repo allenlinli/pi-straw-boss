@@ -101,6 +101,7 @@ test("after an sb server restart the integrator's reopen on the same manifest ta
 	// The coordinator sends its slip again, the integrator receives the car from the tower's new forward, and the train sets its fate.
 	w.forwarded();
 	await trainCar(integratorDeps(w), received, integratorCtx(forwardEntry(COORD)));
+	w.merged(pushed);
 	const land = await w.call({ cmd: "cars-set", secret, state: "landed", car: { project: "acme", app: "web", head: SHA_A }, fields: { version: "4.2.0", commit: pushed } });
 	assert.deepEqual([land?.ok, land?.error], [true, undefined]);
 	assert.deepEqual(w.book.pending().filter((p) => p.entry.state === "landed").map((p) => p.file.car.tickets[0]), ["T-15"], "its coordinator is told");
@@ -126,6 +127,7 @@ test("a car that joined the train before its first assemble stays the train's: i
 	// The coordinator sends T-16's slip again, the integrator receives it again from the new forward, and the train lands it.
 	w.book.noteForward({ fwd: "f".repeat(16), from: COORD, to: [INTEG], text: joined });
 	await trainCar(integratorDeps(w), { ...received, car: "T-16" }, integratorCtx(forwardEntry(COORD, joined)));
+	w.merged(pushed, SHA_B);
 	const land = await w.call({ cmd: "cars-set", secret: await register(w, opened.pane), state: "landed", car: { project: "acme", app: "web", head: SHA_B }, fields: { version: "4.2.0", commit: pushed } });
 	assert.deepEqual([land?.ok, land?.error], [true, undefined]);
 });

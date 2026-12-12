@@ -337,7 +337,7 @@ test("train workers: train.md names every kind of the closed set, the checks bef
 	const train = read("train.md");
 	for (const kind of KINDS) assert.ok(train.includes(`\`${kind}\``) || new RegExp(`\\b${kind}\\b`).test(train), `train.md names ${kind}`);
 	assert.doesNotMatch(train, /\b(e2e|uat)\b[^.]*\bkind\b/i);
-	assert.ok(train.includes(`Kinds only classify: ${KINDS.map((kind) => `\`${kind}\``).join(", ")}.`), "train.md lists exactly the closed set of kinds");
+	assert.ok(train.includes(`Step kinds: ${KINDS.map((kind) => `\`${kind}\``).join(", ")}.`), "train.md lists exactly the closed set of kinds");
 	for (const term of ["metadata.sb", "`integrating`", "`deploying`", "`MonitorCreate`", "train <code> #<id> <kind>", "round", "void", "rollback", "`land`", "`blocked`", "`shared`", "`milestone`", "never renamed"]) assert.ok(train.includes(term), `train.md names ${term}`);
 	assert.match(train, /declares `holds` \(`lane: <app>` from `assemble` to `full-check`; `target: <name>` from `deploy` to `deploy-verify`\) and, on a `run` check, `load` and `lock` as `## Load` says/, "a step declares holds, load and lock");
 	for (const key of ["`v`: 1", "`project`", "`app`", "`train`", "`round`", "`kind`", "`name`", "`spec`"]) assert.ok(train.includes(key), `train.md lists the metadata.sb key ${key}`);

@@ -327,7 +327,15 @@ function resultRefusals(sb: Json, result: unknown, check: Json | undefined): str
 	return out;
 }
 
-/** What a step's `metadata.sb` is refused for, in the guard's words; an empty list means it is well formed. The kind decides nothing but its own membership of the set (D7). */
+/** A deploy-verify is also a receipt: the wrapper must compare the version read from the target, not just exit successfully. */
+export function readbackVersion(spec: Json): string | undefined {
+	const { on, holds, check } = spec;
+	if (isObject(on) && isName(on.target) && isText(on.version, 128) && isObject(holds) && holds.target === on.target &&
+		isObject(check) && check.type === "run" && isText(check.verify, MAX_RUN) && check.expect === on.version) return on.version;
+	return undefined;
+}
+
+/** What a step's `metadata.sb` is refused for, in the guard's words; an empty list means it is well formed. */
 export function validateStep(value: unknown, opts: StepOptions = {}): string[] {
 	if (!isObject(value)) return ["sb: metadata.sb must be an object"];
 	const spec = isObject(value.spec) ? value.spec : undefined, check = spec && isObject(spec.check) ? spec.check : undefined;
@@ -352,6 +360,8 @@ export function validateStep(value: unknown, opts: StepOptions = {}): string[] {
 		if (!present(spec.check)) out.push("sb: metadata.sb.spec needs check");
 		else if (!check) out.push("sb: metadata.sb.spec.check must be an object");
 		else out.push(...checkRefusals(check));
+		if (value.kind === "deploy-verify" && !readbackVersion(spec) && !(isObject(value.result) && ["void", "failed"].includes(String(value.result.outcome))))
+			out.push("sb: deploy-verify needs spec.on {target, version}, holds.target, and a run check with verify and expect equal to that version");
 		const type = check?.type;
 		if (present(spec.on)) out.push(...onRefusals(spec.on));
 		else if (type !== "notice") out.push("sb: metadata.sb.spec.on is required for every check but notice");

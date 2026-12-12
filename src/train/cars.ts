@@ -31,8 +31,9 @@ const FIELDS: Record<CarState, { name: string; optional?: boolean; ok: (v: unkno
 		{ name: "evidence", ok: (v) => text(v, 1024), help: "must be a path of 1 to 1024 characters" },
 	],
 	landed: [carrier,
-		{ name: "version", ok: (v) => text(v, 128), help: "must be a non-empty string" },
-		{ name: "commit", ok: (v) => SHA_RE.test(String(v)), help: "must be 40 hex" },
+		{ name: "version", optional: true, ok: (v) => text(v, 128), help: "must be a non-empty string" },
+		{ name: "reason", optional: true, ok: (v) => text(v, MAX_REASON), help: `must be 1 to ${MAX_REASON} characters` },
+		{ name: "commit", ok: (v) => typeof v === "string" && SHA_RE.test(v), help: "must be 40 hex" },
 	],
 };
 
@@ -40,6 +41,7 @@ const FIELDS: Record<CarState, { name: string; optional?: boolean; ok: (v: unkno
 export function validateStateFields(state: CarState, fields: Record<string, unknown>): string[] {
 	if (!(CAR_STATES as readonly string[]).includes(state)) return [`sb: state "${String(state)}" is not one of ${CAR_STATES.join(", ")}`];
 	const spec = FIELDS[state], out: string[] = [];
+	if (state === "landed" && present(fields.version) === present(fields.reason)) out.push(present(fields.version) ? "sb: landed takes version or a no-release reason, never both" : "sb: landed needs version");
 	for (const { name, optional, ok, help } of spec) {
 		if (optional && !present(fields[name])) continue;
 		if (!present(fields[name]) || fields[name] === "") out.push(`sb: ${state} needs ${name}`);
@@ -148,7 +150,7 @@ export function noticeText(state: CarState, c: NoticeContext): string {
 		case "received": return `received: your car ${c.ticket} (${head}) rides train ${train()}; it departs ${need("departs")}`;
 		case "returned": return `returned: your car ${c.ticket} (${head}): ${need("reason")}`;
 		case "dropped": return `dropped from train ${train()} round ${need("round")}: ${need("reason")}; evidence ${need("evidence")}`;
-		case "landed": return `landed in ${need("version")}, your commit is ${need("commit")}`;
+		case "landed": return c.reason === undefined ? `landed in ${need("version")}, your commit is ${need("commit")}` : `landed without a new release (${need("reason")}), your commit is ${need("commit")}`;
 	}
 }
 

@@ -23,7 +23,7 @@ import { readStack, roundFacts, stackOf, stackPassRefusals, stackStartRefusals, 
 import { baseBreak, isCurrent } from "./train/stackfile.ts";
 import { AFTER_GATES, type OnBase, phaseRefusals, recutRefusals } from "./train/recut.ts";
 import { type FactStep, stepWaits, type TrainFacts, type Wait, waitMessage } from "./train/waits.ts";
-import { type Acceptor, buildBoard, buildYard, freezeStep, type Row } from "./trainboard.ts";
+import { type Acceptor, buildBoard, buildYard, freezeStep, frozenText, type Row, specHash } from "./trainboard.ts";
 import type { MainDuty } from "./mainduty.ts";
 import { forwardedSlip, manifestWithSlips } from "./manifestslips.ts";
 import type { Roles } from "./roles.ts";
@@ -50,13 +50,7 @@ const GENERIC = (code: string) => `sb: a train's monitor runs one step: describe
 
 // ---- the frozen spec
 
-const sorted = (value: unknown): unknown => (Array.isArray(value) ? value.map(sorted) : isObject(value) ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, sorted(value[k])])) : value);
-/** The bytes the wrapper reads: the step's `metadata.sb` without its result, keys in order, so the same step is the same bytes whatever order the model wrote it in. Only for a value `validateStep` passed (it is nested at most 32 levels). */
-export function frozenText(sb: Json): string {
-	const { result: _result, ...step } = sb;
-	return `${JSON.stringify(sorted(step))}\n`;
-}
-export const specHash = (sb: Json): string => createHash("sha256").update(frozenText(sb)).digest("hex");
+export { frozenText, specHash };
 const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 /** The command a run step's monitor runs: the wrapper on the frozen file, each part quoted for the shell (a `'` in a folder name included). */
 export const gateCommand = (node: string, cli: string, file: string) => `${quote(node)} ${quote(cli)} train gate --spec ${quote(file)}`;
@@ -332,7 +326,10 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const told = (tickets: string[], state: TerminalState | TerminalState[]) => noticeSatisfied(views ?? [], tickets, state, { app: String(sb.app) }).map((r) => r.replace(/^sb: /, `sb: step #${id}: `));
 		const own = ((): string[] => {
 			switch (check.type) {
-				case "run": return book.passed(id, specHash(sb)) ? [] : [`sb: step #${id} has no passed run of its spec (last: ${book.last(id, specHash(sb))})`];
+				case "run": {
+					const hash = specHash(sb), last = book.last(id, hash);
+					return (sb.kind === "deploy-verify" ? last === "passed" : book.passed(id, hash)) ? [] : [`sb: step #${id} has no passed run of its spec (last: ${last})`];
+				}
 				case "git": return gitRefusals(check, sb.result as Json, ctx).map((r) => `sb: step #${id}: ${r}`);
 				case "report": return reportRefusals(id, check, ctx).map((r) => `sb: step #${id}: ${r}`);
 				default: return told(check.cars as string[], check.state as TerminalState);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {points, type Sizing} from "./train/risk.ts";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,6 +14,14 @@ import type { Acceptance } from "./train/accept.ts";
 export interface Row { id: number; status: string; metadata?: Record<string, unknown> }
 const STATUSES = new Set(["pending", "in_progress", "completed"]);
 const sbOf = (row: Row): Json | undefined => (isObject(row.metadata?.sb) ? (row.metadata!.sb as Json) : undefined);
+
+const sorted = (value: unknown): unknown => (Array.isArray(value) ? value.map(sorted) : isObject(value) ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, sorted(value[k])])) : value);
+/** Freeze the spec only: recording a result must not change the digest checked against the gate. */
+export function frozenText(sb: Json): string {
+	const { result: _result, ...step } = sb;
+	return `${JSON.stringify(sorted(step))}\n`;
+}
+export const specHash = (sb: Json): string => createHash("sha256").update(frozenText(sb)).digest("hex");
 
 let counter = 0;
 /** Writes `file` whole or not at all: a private temp file in its folder, renamed over it; the folders are 700 and the file 600. */
@@ -60,6 +69,7 @@ function stepOf(row: Row): BoardStep | undefined {
 	const load = isObject(spec.load) ? (Object.fromEntries(Object.entries(spec.load).filter(([k, v]) => ["max", "perCore", "weight"].includes(k) && typeof v === "number")) as BoardStep["load"]) : undefined;
 	return {
 		id: row.id, kind: sb.kind as Kind, name: sb.name.slice(0, 64), status: row.status as StepStatus, round: sb.round as number,
+		...(sb.kind === "deploy-verify" && row.status === "completed" && result?.outcome === "passed" ? { proof: specHash(sb) } : {}),
 		...(holds && Object.keys(holds).length ? { holds } : {}), ...(load && Object.keys(load).length ? { load } : {}),
 		...(typeof spec.lock === "string" && /^[a-z0-9-]{1,32}$/.test(spec.lock) ? { lock: spec.lock } : {}),
 		...(row.status === "completed" && result && ["passed", "failed", "void"].includes(result.outcome as string) ? { outcome: result.outcome as "passed" | "failed" | "void" } : {}),

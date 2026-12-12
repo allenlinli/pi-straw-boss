@@ -39,6 +39,7 @@ test("a slip forwarded, then received for train T, then landed shows forwarded, 
 	await trainCar(integratorDeps(w), { car: "T-15", state: "received", train: CODE, departs: "next train", project: "acme" }, ctx(forwardEntry(COORD)));
 	assert.deepEqual(cars(await ask(ops(w), "T-15")), [`riding:${COORD}:received:${CODE}`]);
 	const secret = (await w.call({ cmd: "cars-register", session: TRAIN, pid: 222, pane: "wA:p2", started: startOf(222) }))?.secret;
+	w.merged(pushed);
 	assert.equal((await w.call({ cmd: "cars-set", secret, state: "landed", car: { app: "web", head: SHA_A }, fields: { version: "1", commit: pushed } }))?.ok, true);
 	const landed = await ask(ops(w), "T-15");
 	assert.deepEqual(cars(landed), [`landed:${COORD}:landed:${CODE}`]);

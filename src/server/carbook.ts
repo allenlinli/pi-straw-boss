@@ -3,6 +3,7 @@ import { projectAppsDir, enclosingAppsDir } from "../train/appsconfig.ts";
 import { iso } from "./phrase.ts";
 import { CarRegistration } from "./carregistration.ts";
 import { CarLanding } from "./carlanding.ts";
+import { checkDeployment } from "./carproof.ts";
 import { join as joinTrain, type Joined, joining, tellJoined } from "./carjoin.ts";
 import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontext.ts";
 import { isAbsolute, join } from "node:path";
@@ -248,10 +249,10 @@ export class CarBook {
 		});
 	}
 	/** The proof owed for a landing, including an ended train after restart. Never substitute today's checkout or a trainboard for an unknown plan. */
-	deploymentFor(project: string, code: string, app: string): { targets: string[] } | { refusal: string } {
+	deploymentFor(project: string, code: string, app: string, head?: string): { targets: string[] } | { refusal: string } {
 		const record = this.trainOf(project, code), kept = record ? undefined : this.d.openOf?.(project, code)?.kept;
 		const plan = record?.deployment ?? kept?.deployment, heads = record?.heads ?? (kept && openHeads(kept));
-		if (!plan || !heads || plan.app !== app || !Array.isArray(plan.auto) || !isObject(plan.cars) || heads.some(h => !Object.hasOwn(plan.cars, h)) ||
+		if (!plan || !heads || (head !== undefined && (!heads.includes(head) || !Array.isArray(plan.cars?.[head]))) || plan.app !== app || !Array.isArray(plan.auto) || !isObject(plan.cars) || heads.some(h => !Object.hasOwn(plan.cars, h)) ||
 			!plan.auto.every(isName) || Object.values(plan.cars).some(row => row !== null && !(Array.isArray(row) && row.every(isName)))) {
 			return { refusal: `sb: train ${code} has no complete departure targets for ${app}` };
 		}
@@ -426,7 +427,7 @@ export class CarBook {
 			// Only a state at receipt starts a life: a car is dropped or landed in the life it was received in.
 			if (state === "received" && [...(this.cars.get(project)?.entries() ?? [])].some(([key, h]) => key.startsWith(`${name}${PAST}`) && h.file.states.some(s => s.state === "received" && s.train === fields.train))) throw refusal(`sb: car ${label} rode train ${String(fields.train)} in an earlier life and left it; received names the train it rides now`);
 			if (ended && sent.at > Date.parse(ended.at) && (state === "received" || state === "returned")) {
-				if (ended.state === "landed" && state === "received") throw refusal(landedWord(label, head, `landed in ${String(ended.version).slice(0, 60)}`));
+				if (ended.state === "landed" && state === "received") throw refusal(landedWord(label, head, ended.version ? `landed in ${String(ended.version).slice(0, 60)}` : "landed without a new release"));
 				// A train reads the life received for its own code (`lifeFor`), so a new life does not ride a train an earlier life of the car left.
 				if (state === "received" && file!.states.some(s => s.state === "received" && s.train === fields.train)) throw refusal(`sb: car ${label} rode train ${String(fields.train)} in an earlier life and left it; received names the train it rides now`);
 				before = held;
@@ -486,7 +487,16 @@ export class CarBook {
 				if (live) throw refusal(live);
 			}
 			if (state === "dropped" && (!isAbsolute(String(fields.evidence)) || !this.d.exists(String(fields.evidence)))) throw refusal(`sb: dropped.evidence ${String(fields.evidence).slice(0, 200)} is not a file that exists (give its absolute path)`);
-			if (state === "landed") await this.landing.landed(project, record, head, String(fields.commit), label, file.app);
+			const ended = endOf(file);
+			if (state === "landed" && ended && ended.state !== "landed") throw refusal(`sb: car ${label} is already ${ended.state}`);
+			if (state === "landed") await this.landing.landed(project, record, file.car.head, String(fields.commit), label, file.app);
+		}
+		if (state === "landed") {
+			const code = setter.role === "train" ? train!.code : String(fields.carrier ?? file.states.find(s => s.state === "received")?.train);
+			const plan = this.deploymentFor(project, code, file.app, file.car.head);
+			if ("refusal" in plan) throw refusal(plan.refusal);
+			const session = this.trainOf(project, code)?.session ?? this.d.openOf?.(project, code)?.main;
+			checkDeployment(this.d.stateDir, project, code, file.app, session, plan.targets, fields.version);
 		}
 		let next: CarFile;
 		if (state === 'received' && checked?.app === file.app && checked.clash) file = {...file, clash:checked.clash};

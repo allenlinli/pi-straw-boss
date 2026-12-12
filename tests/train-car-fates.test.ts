@@ -84,6 +84,7 @@ test("integrator landed checks the commit on the base's remote branch the open r
 	const { pushed, local } = repo(w);
 	w.gone(TRAIN);
 	await refused(trainCar(integratorDeps(w), { car: "T-15", state: "landed", version: "1.2.0", commit: local, project: "acme" }, ctx), `sb: landed.commit ${local.slice(0, 12)} is not on develop of the project's remote`);
+	w.merged(pushed);
 	assert.match((await trainCar(integratorDeps(w), { car: "T-15", state: "landed", version: "1.2.0", commit: pushed, project: "acme" }, ctx)).text, /^Car T-15 is landed\./);
 	const back = await rode();
 	await refused(trainCar(integratorDeps(back.w), { car: "T-15", state: "returned", reason: "late", project: "acme" }, back.ctx), `sb: train ${CODE} is live`);
@@ -119,6 +120,7 @@ for (const state of ["landed", "dropped"] as const) test(`the integrator sets ${
 	await refused(trainCar(deps, { ...end, carrier }, ctx), `train ${carrier} is live`);
 	w.gone(TRAIN);
 	if (state === "landed") await refused(trainCar(deps, { ...end, carrier, commit: local }, ctx), /is not on develop/);
+	if (state === "landed") w.merged(pushed, SHA_A, carrier);
 	const answer = await trainCar(deps, { ...end, carrier }, ctx);
 	assert.match(answer.text, new RegExp(`Car T-15 is ${state}`));
 	assert.deepEqual(w.book.read("acme")[0]!.file.states.map((s) => [s.state, s.carrier ?? s.train]), [["received", retired], [state, carrier]]);
@@ -133,6 +135,7 @@ test("the carrier train sets its own manifested car with explicit carrier, not a
 	const r = rig({ manifest: `${MANIFEST_HEADER}  base: develop\n${slipBlock({ head: SHA_A })}\n` }), deps = trainDeps(w, r);
 	await refused(trainCar(deps, params, r.ctx as never), /not received for train/);
 	await refused(trainCar(deps, { ...params, carrier: "2026-11-06-u" }, r.ctx as never), /carrier must be/);
+	w.merged(pushed);
 	await trainCar(deps, { ...params, carrier: CODE }, r.ctx as never);
 	assert.equal(w.book.read("acme")[0]?.file.states.at(-1)?.carrier, CODE);
 });

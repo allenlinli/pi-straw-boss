@@ -5,7 +5,7 @@ import { CarBook } from "../src/server/carbook.ts";
 import { CarNotices, type Intercom } from "../src/server/carnotices.ts";
 import { noticeStatus } from "../src/train/cars.ts";
 import { type CarCtx, type CarToolDeps, trainCar } from "../src/traincar.ts";
-import { appBase, carWorld, type CarWorld, COORD, git, INTEG, repo } from "./train-car-rig.ts";
+import { appBase, carWorld, type CarWorld, COORD, git, INTEG, noTargets, repo } from "./train-car-rig.ts";
 import { CODE, SHA_A } from "./train-fixtures.ts";
 import { cleanup, forwardEntry, MANIFEST_HEADER, rig, slipBlock } from "./train-guard-rig.ts";
 
@@ -107,6 +107,7 @@ test("car model, LandedToldOnce: the coordinator of a car is told landed once, w
 	assert.equal(broker.told("received").length, 1);
 	// 6. the tower opens a train with the car
 	await w.opened("develop", [head]);
+	w.book.trainOf("acme", CODE)!.deployment = noTargets([head]);
 	// 7. the train merges the car to the base: it pushes the head to develop of the remote
 	git(w.work, "push", "-q", "origin", `${head}:develop`);
 	// 8. the train sets the car landed

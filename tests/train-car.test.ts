@@ -145,6 +145,7 @@ test("landed: the commit is on the remote branch of the manifest's base, read by
 	const { pushed, local } = repo(w);
 	await refused(trainCar(deps, { car: "T-15", state: "landed", version: "1.2.0", commit: local }, ctx), `sb: landed.commit ${local.slice(0, 12)} is not on develop of the project's remote`);
 	assert.deepEqual(w.book.read("acme")[0]!.file.states.map((s) => s.state), ["received"]);
+	w.merged(pushed);
 	const out = await trainCar(deps, { car: "T-15", state: "landed", version: "1.2.0", commit: pushed }, ctx);
 	assert.match(out.text, /^Car T-15 is landed\. sb tells its coordinator \(sess-coord-1\) by session id and confirms the delivery; the land step waits for that\./);
 	const file = w.book.read("acme")[0]!.file;
@@ -194,6 +195,7 @@ test("a car not in the train's manifest, one the integrator never received, and 
 test("a second terminal state is refused: landed, then dropped or returned or landed again", async () => {
 	const { w, r, deps, ctx } = await ridden();
 	const { pushed } = repo(w);
+	w.merged(pushed);
 	await trainCar(deps, { car: "T-15", state: "landed", version: "1", commit: pushed }, ctx);
 	const evidence = join(w.root, "unit.log");
 	w.freeze(evidence);
@@ -305,6 +307,7 @@ test("#14: a dropped car that is sent again rides another train in a new life; t
 	w.book.noteTrain({ project: "acme", code: CODE2, session: TRAIN2, pane: "wA:p3", integrator: INTEG, base: "develop", heads: [SHA_A], ...(url ? { url } : {}) });
 	const next = w.client(TRAIN2, 333, "wA:p3");
 	assert.deepEqual((await next.read("acme")).map((v) => v.file.states.map((s) => [s.state, s.train])), [[["received", CODE2]]]);
+	w.merged(pushed, SHA_A, CODE2);
 	await next.set({ state: "landed", car, fields: { version: "1.3.0", commit: pushed } });
 	assert.deepEqual(states(w), [["received", "dropped"], ["received", "landed"]]);
 });
@@ -312,6 +315,7 @@ test("#14: a dropped car that is sent again rides another train in a new life; t
 test("#15: a car the book holds as landed is not received again when its slip comes back: the refusal is the word the integrator returns it with, and the coordinator is told that", async () => {
 	const { w, deps, ctx } = await ridden();
 	const { pushed } = repo(w);
+	w.merged(pushed);
 	await trainCar(deps, { car: "T-15", state: "landed", version: "1.2.0", commit: pushed }, ctx);
 	const mine = integratorCtx(forwardEntry(COORD));
 	await refused(trainCar(integratorDeps(w), { car: "T-15", state: "returned", reason: "x", project: "acme" }, mine), "sb: car T-15 is already landed");

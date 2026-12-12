@@ -50,6 +50,7 @@ test("the integrator lands a car of a train that train end ended, with or withou
 	await assert.rejects(trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD))), /this server holds no open of train 2026-11-06-m[^]*train end/);
 	writeEnd(w.stateDir, "acme", CODE, ending(pushed));
 	await assert.rejects(trainCar(integratorDeps(w), landed(local), integratorCtx(forwardEntry(COORD))), /is not on develop/, "a commit that is not on the base's remote branch has not landed");
+	w.merged(pushed);
 	const out = await trainCar(integratorDeps(w), landed(pushed, { carrier: CODE }), integratorCtx(forwardEntry(COORD)));
 	assert.match(out.text, /^Car T-15 is landed/);
 	assert.deepEqual(states(w), ["received,landed"]);
@@ -65,12 +66,14 @@ test("trainrestart-F002: an ended train's landed is checked only on the base and
 	await assert.rejects(trainCar(integratorDeps(w), landed(local), integratorCtx(forwardEntry(COORD))), /is not on develop/);
 	// The checkout's remote moved too: the ledger's remote is the one fetched.
 	git(w.checkout, "remote", "set-url", "origin", "https://evil.example.test/acme.git");
+	w.merged(pushed);
 	assert.match((await trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD)))).text, /^Car T-15 is landed/);
 });
 
 test("a car that joined the ended train before its first assemble lands from the open's ledger row as a car of its manifest does (boss 2026-12-05)", async () => {
 	const { w, pushed } = await lost();
 	w.opens.set(`acme/${CODE}`, { main: TRAIN, sender: INTEG, pane: "wA:p2", train: { project: "acme", code: CODE }, kept: { base: "develop", heads: [SHA_B], url: PUBLIC_URL, joined: [SHA_A] } });
+	w.merged(pushed);
 	writeEnd(w.stateDir, "acme", CODE, ending(pushed));
 	assert.match((await trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD)))).text, /^Car T-15 is landed/);
 });

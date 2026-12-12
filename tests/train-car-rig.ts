@@ -8,7 +8,8 @@ import { type Cars, carsReply, runGit } from "../src/server/carops.ts";
 import { carStore } from "../src/server/carstore.ts";
 import { createCarClient } from "../src/traincar.ts";
 import { slipBlock } from "./train-guard-rig.ts";
-import { CODE, SHA_A } from "./train-fixtures.ts";
+import type { TrainDeployment } from "../src/train/targets.ts";
+import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
 
 // A world for the car book and the `train_car` tool: a book on real folders and real git, the sessions the broker and Herdr would show (`looks`), and clients that reach the book through the same command handler the control socket uses.
 
@@ -29,14 +30,15 @@ export function carWorld(o: { store?: boolean; checkEvidence?: boolean } = {}) {
 	const panes = new Map<string, PaneFacts>();
 	const herdr = { down: false };
 	const logs: string[] = [];
-	const opens = new Map<string, { main: string; sender: string; pane?: string; train?: { project: string; code: string }; kept?: { base?: string; heads: string[]; url?: string; appUrls?: Record<string, string | null>; apps?: string[]; joined?: string[] } }>();
+	const opens = new Map<string, { main: string; sender: string; pane?: string; train?: { project: string; code: string }; kept?: { base?: string; heads: string[]; url?: string; appUrls?: Record<string, string | null>; apps?: string[]; joined?: string[]; deployment?: TrainDeployment } }>();
 	const existing = new Set<string>();
 	let counter = 0;
 	// The server fetches only from an https, ssh or scp-like remote (never a path on this computer), so the world's remote is `PUBLIC_URL` and git, in this world only, reads it from the bare repository `repo()` made (and is let to use the file transport, which the server's
 	// own environment forbids: `GIT_ALLOW_PROTOCOL` is the server's to give, and this world's override is what lets the tests play a train that redirects the fetch to a local repository).
 	const rewrites: [string, string][] = [];
+	const aliases = new Map<string, string>();
 	const deps = {
-		stateDir, dir, now: () => clock, look: async (id: string) => looks.get(id), paneOf: async (pane: string) => { if (herdr.down) throw new Error("herdr: connection closed"); return panes.get(pane); }, git: (cwd: string, args: string[], env?: Record<string, string>) => runGit(cwd, [...rewrites.flatMap(([from, to]) => ["-c", `url.${to}.insteadOf=${from}`]), ...args], { ...env, GIT_ALLOW_PROTOCOL: "https:ssh:file" }), knownHosts: "git.example.test ssh-ed25519 not-a-real-key\n", exists: (p: string) => existing.has(p),
+		stateDir, dir, now: () => clock, look: async (id: string) => looks.get(id), paneOf: async (pane: string) => { if (herdr.down) throw new Error("herdr: connection closed"); return panes.get(pane); }, git: (cwd: string, args: string[], env?: Record<string, string>) => runGit(cwd, [...rewrites.flatMap(([from, to]) => ["-c", `url.${to}.insteadOf=${from}`]), ...args.map((arg, i) => args[i - 1] === "--is-ancestor" ? aliases.get(arg) ?? arg : arg)], { ...env, GIT_ALLOW_PROTOCOL: "https:ssh:file" }), knownHosts: "git.example.test ssh-ed25519 not-a-real-key\n", exists: (p: string) => existing.has(p),
 		startOf, secret: () => `secret-${++counter}`, log: (event: string, facts: Record<string, unknown>) => void logs.push(`${event} ${JSON.stringify(facts)}`),
 		// The integrator's workspace is the tower's: its checkout is where the check at `received` reads the remote and the app's base (nothing is read while `repo()` and `appBase()` have not made them).
 		checkoutOf: async () => checkout,
@@ -63,6 +65,14 @@ export function carWorld(o: { store?: boolean; checkEvidence?: boolean } = {}) {
 		tick: (ms: number) => void (clock += ms), now: () => clock,
 		/** The server (the book it holds now) opened train CODE for the train session, with its base, on a manifest that lists `heads`; the tower's checkout is read at the open. */
 		opened: async (base: string | null = "develop", heads: string[] = [SHA_A]) => { const url = await cars.book.remoteOf(checkout); cars.book.noteTrain({ project: "acme", code: CODE, session: TRAIN, pane: "wA:p2", integrator: INTEG, ...(base ? { base } : {}), heads, ...(url ? { url } : {}) }); },
+		/** Older notice and mirror fixtures use repeated letters as car ids. After receipt only, name the real pushed commit by that id in this world's git. Landing-proof tests use actual hashes throughout. */
+		merged: (pushed: string, head = SHA_A, code = CODE) => {
+			if (head !== SHA_A && head !== SHA_B) throw new Error("only synthetic heads need a git alias");
+			const record = cars.book.trainOf("acme", code) ?? opens.get(`acme/${code}`)?.kept;
+			if (!record) throw new Error("missing fixture open");
+			record.deployment ??= noTargets([...record.heads, ...("joined" in record ? record.joined ?? [] : [])]);
+			aliases.set(head, pushed);
+		},
 		/** The tower forwarded this head to the integrator on behalf of `from`. */
 		forwarded: (from = COORD, head = SHA_A) => cars.book.noteForward({ fwd: "e".repeat(16), from, to: [INTEG], text: slipBlock({ head }) }),
 		/** The session's pi ended: the broker no longer lists it and Herdr no longer lists its pane. */
@@ -73,6 +83,7 @@ export function carWorld(o: { store?: boolean; checkEvidence?: boolean } = {}) {
 }
 export type CarWorld = ReturnType<typeof carWorld>;
 
+export const noTargets = (heads: string[], app = "web"): TrainDeployment => ({ app, enabled: false, auto: [], cars: Object.fromEntries(heads.map(h => [h, []])) });
 /** The remote the tower's checkout names in this world. */
 export const PUBLIC_URL = "https://git.example.test/acme.git";
 const made = new WeakMap<object, { remote: string; url: string; pushed: string; local: string }>();

@@ -21,18 +21,22 @@ test("a well-formed step has no refusal", () => {
 	assert.deepEqual(validateStep(sb()), []);
 });
 
-test("a kind decides nothing: one check passes the same under every kind, and a bad one is refused the same way", () => {
+test("only deploy-verify requires a version read-back in addition to the common checks", () => {
 	const checks: Json[] = [
 		runCheck(), { type: "git", cwd: "/w", contains: [SHA_B] }, { type: "report", path: "/r/review.md", expect: "P0=0 P1=0" }, { type: "notice", cars: ["T-1"], state: "landed" },
 	];
 	for (const c of checks) {
 		const spec = { check: c, ...(c.type === "notice" ? {} : { on: { head: SHA_A } }) };
-		for (const kind of KINDS) assert.deepEqual(validateStep({ ...sb({ kind }), spec }), [], `${kind} with ${c.type}`);
+		for (const kind of KINDS) {
+			const refusals = validateStep({ ...sb({ kind }), spec });
+			if (kind === "deploy-verify") assert.match(refusals.join(" "), /deploy-verify needs/);
+			else assert.deepEqual(refusals, [], `${kind} with ${c.type}`);
+		}
 	}
 	const bad = { ...sb(), spec: { check: { type: "run", cwd: "/w" }, on: { head: SHA_A } } };
 	const first = validateStep({ ...bad, kind: KINDS[0] });
 	assert.ok(first.length > 0);
-	for (const kind of KINDS) assert.deepEqual(validateStep({ ...bad, kind }), first, `${kind}`);
+	for (const kind of KINDS) assert.deepEqual(validateStep({ ...bad, kind }).filter(r => !r.includes("deploy-verify needs")), first, `${kind}`);
 });
 
 test("kinds that are not a step's are refused with the list; an answer, e2e and uat are no train's", () => {

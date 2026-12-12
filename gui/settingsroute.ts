@@ -14,6 +14,7 @@ export function showLoadFailure(body: HTMLElement, section: string, retry: () =>
 export function settingsRoute(load: () => Promise<ReturnType<typeof mountSettings>>, notice: HTMLElement) {
 	let page: ReturnType<typeof mountSettings> | undefined, visit: { section: Section | undefined } | undefined;
 	let live = false, loading = false, connection = 0, teams = false;
+	const focusTitle = () => notice.closest("section")?.querySelector<HTMLElement>("#settings-title")?.focus({ preventScroll: true });
 	function show() {
 		if (!visit || !live || loading) return;
 		if (page) {
@@ -26,7 +27,7 @@ export function settingsRoute(load: () => Promise<ReturnType<typeof mountSetting
 		void load().then((mounted) => {
 			loading = false;
 			page = mounted;
-			if (notice.contains(document.activeElement)) notice.closest("section")?.querySelector<HTMLElement>("#settings-title")?.focus();
+			if (notice.contains(document.activeElement)) focusTitle();
 			notice.replaceChildren();
 			show();
 		}, () => {
@@ -48,6 +49,7 @@ export function settingsRoute(load: () => Promise<ReturnType<typeof mountSetting
 			live = next;
 			if (!live) return;
 			connection++;
+			if (visit?.section === "teams") focusTitle(); // the route changed while its heading was inert
 			page?.resume();
 			show();
 		},

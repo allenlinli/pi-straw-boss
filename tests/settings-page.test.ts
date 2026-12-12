@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { mountSettings, type Panel, type Part, type Tab } from "../gui/settings.ts";
-import { El } from "./fake-dom.ts";
+import { El, page as dom } from "./fake-dom.ts";
 
 // The settings page's sections (gui/settings.ts): Phone & devices, Teams, and Server are `<details>` that fill with their panel when they open and drop it when they close or the page is left.
 // Who may have which is decided by main.ts (a paired device has neither Phone nor Server, a desk window no Phone) and told to mountSettings; the page's own markup is read from index.html here.
@@ -93,6 +93,20 @@ test("reconnect refills an open Teams section after a nested chunk failure witho
 	p.settings.resume();
 	assert.equal(p.gate.size, 0);
 	assert.equal(box.open, false);
+});
+
+test("an offline Teams visit focuses the page heading on reconnect even if its chunk then fails", async () => {
+	const { settingsRoute } = await import("../gui/settingsroute.ts");
+	const root = new El("section"), title = new El("h2"), notice = new El("div");
+	title.setAttribute("id", "settings-title");
+	root.append(title, notice);
+	dom.body.replaceChildren(root);
+	const route = settingsRoute(async () => { throw new Error("offline"); }, notice as unknown as HTMLElement);
+	route.show("teams");
+	route.live(true);
+	await settle();
+	assert.ok(dom.activeElement === title, "after the guard closes, the page has a target before the chunk can load");
+	assert.match(notice.textContent, /Try again/);
 });
 
 test("either missing chunk gives a local retry on the same Teams route without repeating successful effects", async () => {

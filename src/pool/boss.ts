@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { postTask } from "./post.ts";
 import { withHistory } from "./rule.ts";
 import { findItem, poolKey, readItems, updateItem } from "./store.ts";
-
+import { poolStatus, statusText } from "./viewstatus.ts";
 // `/boss pool` (docs/specs/2026-12-02-todo-pool.md §3): the boss posts work to any project's pool, lists it, and drops an item. No pi imports: the words in, the line out.
 
 export const POOL_USAGE = "Usage: /boss pool [list] [--project DIR] | /boss pool post <subject> [--points N] [--every 1d] [--project DIR] | /boss pool drop <item>";
@@ -18,8 +18,8 @@ export function bossPool(args: string, stateDir: string, cwd: string, now: numbe
 	const project = poolKey(resolve(cwd, flags.project ?? "."));
 	try {
 		if (op === "list") {
-			const items = readItems(stateDir, project.key);
-			return items.length ? [`The pool of ${project.project}:`, ...items.map((i) => `${i.id} ${i.state}${i.claim ? ` (claim ${i.claim.n} by ${i.claim.by.slice(0, 12)})` : ""}${i.kind === "standing" ? " standing" : ""} «${i.task.subject}» ${i.task.points ?? 1} pt`)].join("\n") : `The pool of ${project.project} is empty.`;
+			const items = readItems(stateDir, project.key), status = poolStatus();
+			return items.length ? [`The pool of ${project.project}:`, ...items.map((i) => `${i.id} ${statusText(status(i), now, i.claim ? ` (claim ${i.claim.n} by ${i.claim.by.slice(0, 12)})` : "")}${i.kind === "standing" ? " standing" : ""} «${i.task.subject}» ${i.task.points ?? 1} pt`)].join("\n") : `The pool of ${project.project} is empty.`;
 		}
 		if (op === "post") {
 			if (!rest.length) return POOL_USAGE;

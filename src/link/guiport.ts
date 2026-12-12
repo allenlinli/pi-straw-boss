@@ -5,6 +5,7 @@ import { type Channel, REGISTER } from "../state.ts";
 import { type PolicyDeps, readEffectiveConfig, readPolicy } from "./policy.ts";
 import { holderAlive } from "./election.ts";
 import type { LinkSummary } from "./holdertypes.ts";
+import type { GuiLinkStatus } from "./guistatus.ts";
 import { type HolderRecord, LinkStore } from "./store.ts";
 import { chunks, NAMESPACE, Reassembler } from "./wire.ts";
 
@@ -42,7 +43,7 @@ export interface GuiLinkOptions {
 	/** Told when the channel cannot be joined (pi-intercom is not there) or a look fails. */
 	log?: (text: string) => void;
 }
-export type GuiAnswer = { ok: boolean; error?: string; code?: string; [key: string]: unknown };
+export type GuiAnswer = { ok: boolean; error?: string; code?: string; linkStatus?: GuiLinkStatus; hostPolicy?: "attended" | "unattended" | "refused"; [key: string]: unknown };
 type ChannelEvent = { type: string; fromSessionId?: string; payload?: unknown };
 
 export function createGuiLink(o: GuiLinkOptions) {
@@ -113,33 +114,63 @@ export function createGuiLink(o: GuiLinkOptions) {
 		},
 	};
 }
-export type GuiLink = ReturnType<typeof createGuiLink>;
+interface HomeReading { linkStatus: GuiLinkStatus; summary?: LinkSummary }
+export type GuiLink = ReturnType<typeof createGuiLink> & { readHome?(): Promise<HomeReading> };
+
+/** A channel answer can be cached or come from another build. Only the local service
+ * can supply browser metadata, never arbitrary extra fields of an old summary. */
+async function legacyHome(link: GuiLink): Promise<HomeReading> {
+	const read = await link.summary();
+	if (!read) return { linkStatus: { state: "unknown" } };
+	const { allies, alerts, confirms, units } = read;
+	return { linkStatus: { state: "unknown" }, summary: { allies, alerts, confirms, units } };
+}
+
+/** The map keeps its activity-dependent field, even for a legacy channel. A failed Link read
+ * does not fail the rest of the net, or send the reader's raw error over the browser stream. */
+export async function homeLink(link: GuiLink): Promise<{ linkStatus: GuiLinkStatus; link?: LinkSummary }> {
+	try {
+		const { linkStatus, summary } = await (link.readHome?.() ?? legacyHome(link));
+		return summary && (summary.allies.length || summary.alerts.length || summary.confirms.length) ? { linkStatus, link: summary } : { linkStatus };
+	} catch {
+		return { linkStatus: { state: "unknown" } };
+	}
+}
 
 /** The link holder that runs in this process (link/service.ts), as far as the GUI needs it. */
-export interface LocalHolder { request(body: unknown, from: string): Promise<unknown> }
+export interface LocalHolder {
+	request(body: unknown, from: string): Promise<unknown>;
+	readGui(name: "summary" | "state", from: string): Promise<GuiAnswer>;
+}
 /** The GUI's link once the holder runs in the same process (the primary sb server): requests go to it directly as this server (`id`), not over the channel to a session; with no holder here the channel's way stands. */
 export function inProcessLink(channel: GuiLink, holder: () => LocalHolder | undefined, id: () => string): GuiLink {
+	const readHome = async (): Promise<HomeReading> => {
+		const here = holder();
+		if (!here) return legacyHome(channel);
+		const answer = await here.readGui("summary", id());
+		return { linkStatus: answer.linkStatus ?? { state: "unknown" }, ...(answer.ok ? { summary: answer.summary as LinkSummary } : {}) };
+	};
 	return {
-		...channel,
+		...channel, readHome,
 		async call(name, args = {}) {
 			const here = holder();
-			return here ? ((await here.request({ op: "gui", name, args }, id())) as GuiAnswer) : channel.call(name, args);
+			if (here) return name === "state" ? here.readGui(name, id()) : ((await here.request({ op: "gui", name, args }, id())) as GuiAnswer);
+			const done = await channel.call(name, args);
+			if (name !== "state") return done;
+			const { hostPolicy: _policy, ...old } = done;
+			return { ...old, linkStatus: { state: "unknown" } };
 		},
-		async summary() {
-			const here = holder();
-			if (!here) return channel.summary();
-			const answer = (await here.request({ op: "gui", name: "summary", args: {} }, id())) as GuiAnswer;
-			return answer.ok ? (answer.summary as LinkSummary) : undefined;
-		},
+		summary: async () => (await readHome()).summary,
 	};
 }
 
 /** The GUI's link on a server that holds none (a secondary one): every call answers `no_link`, and nothing is asked of a holder session or written to the link folder. */
 export function elsewhereLink(): GuiLink {
 	return {
-		call: async () => ({ ok: false, code: "no_link", error: NO_LINK }),
+		call: async (name) => ({ ok: false, code: "no_link", error: NO_LINK, ...(name === "state" ? { linkStatus: { state: "unavailable" as const } } : {}) }),
 		enable: async () => { throw new Error(NO_LINK); },
 		summary: async () => undefined,
+		readHome: async () => ({ linkStatus: { state: "unavailable" } }),
 		close() {},
 	};
 }

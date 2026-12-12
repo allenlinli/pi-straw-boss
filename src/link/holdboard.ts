@@ -69,8 +69,7 @@ export class HolderBoard {
 	}
 
 	/** The devices of every team this holder runs, with what their last presence said. */
-	list(only?: readonly string[]): AllyTeam[] {
-		const policies = this.c.o.config().teams;
+	list(only?: readonly string[], policies = this.c.o.config().teams): AllyTeam[] {
 		return [...this.c.runs().values()].flatMap((run): AllyTeam[] => {
 			if (run.dead || (only && !only.includes(run.team))) return [];
 			let roster: RosterState;

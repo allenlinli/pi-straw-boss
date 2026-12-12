@@ -1,4 +1,5 @@
 import type { HolderCore } from "./holdertypes.ts";
+import type { LinkConfig } from "./config.ts";
 import { restrictLabel } from "./text.ts";
 import { shortId } from "./device.ts";
 
@@ -19,13 +20,13 @@ export class HolderView {
 	private get device() { return this.c.device(); }
 
 
-	private alerts(): LinkAlert[] {
+	private alerts(teamIds: string[]): LinkAlert[] {
 		const now = this.c.now(), name = (team: string) => this.c.o.config().teams.get(team)?.name ?? team.slice(0, 6), out: LinkAlert[] = [];
 		for (const r of this.c.admin.joinRequests()) out.push({ id: `join/${r.id}`, kind: "join-request", level: "warning", team: r.team, teamName: r.teamName, data: { label: r.label, short: r.short, unattended: r.unattended ? 1 : 0 } });
 		for (const c of this.dialogs.confirmRequests()) out.push({ id: `confirm/${c.dialogId}`, kind: "confirm", level: "warning", team: c.team, teamName: name(c.team), data: { label: c.fromLabel, short: c.fromShort, tool: restrictLabel(c.tool) } });
 		for (const v of this.dialogs.dialogRequests(true)) out.push({ id: `dialog/${v.device}/${v.dialogId}`, kind: "dialog", level: v.closed ? "info" : "warning", team: v.team, teamName: name(v.team), data: { device: v.device, dialogId: v.dialogId, digest: v.digest, owner: v.owner, dialog: v.dialog, label: this.dialogs.memberLabel(v.team, v.device), short: shortId(v.device), answered: v.answered ? 1 : 0, ...(v.closed ? { closed: v.closed.by } : {}) } });
 		for (const n of this.dialogs.activeNotices(now)) out.push({ id: `notice/${n.id}`, kind: "notice", level: "warning", team: n.team, teamName: name(n.team), data: { device: n.device, label: this.dialogs.memberLabel(n.team, n.device), short: shortId(n.device), what: n.kind, unit: n.unit, text: n.text, at: n.at } });
-		for (const team of this.c.o.store.teamIds()) {
+		for (const team of teamIds) {
 			const why = this.c.stopped.has(team) ? (this.c.o.store.readStopped(team)?.reason ?? "stopped") : this.c.o.store.readStopped(team)?.reason;
 			const run = this.c.runs().get(team);
 			const reason = run?.dead ?? why;
@@ -86,21 +87,23 @@ export class HolderView {
 	unitsSeen(): (DeviceUnits & { label: string })[] {
 		return this.deviceUnits().map((u) => ({ ...u, label: this.dialogs.memberLabel(u.team, u.device) }));
 	}
-	/** The compact reading for the net snapshot: ally bases from presence, the notices, and the confirms waiting. */
-	summary(): LinkSummary {
-		const allies = this.board.list().flatMap((t) => t.devices.flatMap((d): AllyBase[] => {
+	/** Count the teams the full view would list, including stopped and single-member teams,
+	 * from the same directory and roster reads the alerts and bases already use. */
+	reading(config?: LinkConfig, unreadable?: () => void) {
+		const listed = this.board.list(undefined, config?.teams), files = this.c.o.store.teamIds(unreadable);
+		const allies = listed.flatMap((t) => t.devices.flatMap((d): AllyBase[] => {
 			const base = { team: t.team, teamName: t.name, device: d.id, short: d.short, label: d.label, online: d.online, ...(d.unattended ? { unattended: true as const } : {}) };
 			if (d.workspaces.length === 0) return [{ ...base, id: `${t.team}/${d.id}`, workspace: null, tower: "unknown", tabs: [] }];
 			return d.workspaces.map((w) => ({ ...base, id: `${t.team}/${d.id}/${w.label}`, workspace: w.label, tower: w.tower, tabs: w.tabs.map((x) => ({ label: x.label, state: x.state })) }));
 		}));
-		return { allies, alerts: this.alerts(), confirms: this.dialogs.confirmRequests(), units: this.deviceUnits() };
+		const summary: LinkSummary = { allies, alerts: this.alerts(files), confirms: this.dialogs.confirmRequests(), units: this.deviceUnits() };
+		return { summary, teams: new Set([...files, ...listed.map((t) => t.team)]).size };
 	}
 
 	/** Everything the team settings page draws. */
-	view(): LinkView {
-		const d = this.device!, config = this.c.o.config();
-		const teams = this.c.admin.teamViews();
-		for (const team of this.c.o.store.teamIds()) {
+	view(config = this.c.o.config(), unreadable?: () => void): LinkView {
+		const d = this.device!, teams = this.c.admin.teamViews();
+		for (const team of this.c.o.store.teamIds(unreadable)) {
 			if (teams.some((t) => t.team === team)) continue;
 			const reason = this.c.o.store.readStopped(team)?.reason ?? this.c.runs().get(team)?.dead ?? "not running";
 			const policy = config.teams.get(team);
@@ -108,6 +111,6 @@ export class HolderView {
 		}
 		const del = config.delegate, mate = del && this.c.resolveTeammate(del.device);
 		const delegate = del && { device: del.device, short: shortId(del.device), label: mate?.ok ? mate.label : shortId(del.device), ...(del.owner ? { owner: del.owner } : {}), level: config.trust.get(del.device) ?? "reply", approval: !!mate?.ok && this.sender.capsFor(mate.team, del.device).includes("tower.approval") };
-		return { ...this.summary(), deviceId: d.keys.id, short: d.keys.shortId, label: d.label, relay: config.relay, teams, invites: this.c.admin.invites(), joinRequests: this.c.admin.joinRequests(), join: this.c.admin.joinView(), prefill: this.c.admin.prefill && { ...this.c.admin.prefill }, ...(delegate ? { delegate } : {}) };
+		return { ...this.reading(config, unreadable).summary, deviceId: d.keys.id, short: d.keys.shortId, label: d.label, relay: config.relay, teams, invites: this.c.admin.invites(), joinRequests: this.c.admin.joinRequests(), join: this.c.admin.joinView(), prefill: this.c.admin.prefill && { ...this.c.admin.prefill }, ...(delegate ? { delegate } : {}) };
 	}
 }

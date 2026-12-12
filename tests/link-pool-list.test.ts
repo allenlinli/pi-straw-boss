@@ -13,6 +13,19 @@ import {newDispatch} from '../src/pool/dispatch.ts';
 test('dispatch headlines keep Chinese titles without terminal escapes or directional marks on send and receive',()=>{
  const dir=mkdtempSync(join(tmpdir(),'headline-')), what='修正\u001b[31m報價單\u202e\n篩選';const it=postItem(dir,{project:dir,by:'boss',now:1,task:{subject:what}}), report=poolHeadlines([it],'dispatch');for(const title of [report.items![0]!.what, readPoolReport(JSON.stringify({count:1,items:[{...report.items![0],what}]})).items![0]!.what]) {assert.match(title,/修正.*報價單.*篩選/);assert.doesNotMatch(title,/[\u001b\u202e\n]|\[31m/);}
 });
+test('personal work takes neither a count nor a headline slot; waiting and session-directed work still show',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'headline-person-'));
+ const visible=Array.from({length:13},(_,n)=>postItem(dir,{project:dir,by:'session:poster',now:1,task:{subject:`work ${n}`}}));
+ const first=visible[0]!, second=visible[1]!;
+ const personal=postItem(dir,{project:dir,by:'boss',now:1,task:{subject:'private'}});
+ const items=[{...personal,forUser:'alice'},{...first,for:{session:'main',until:60}},
+  {...second,after:[first.id],until:50},...visible.slice(2)];
+ for(const trust of ['none','status'])assert.deepEqual(poolHeadlines(items,trust,2),{count:13});
+ const report=poolHeadlines(items,'dispatch',2);
+ assert.equal(report.count,13);
+ assert.deepEqual(report.items?.map(i=>i.what),visible.slice(0,12).map(i=>i.task.subject));
+ assert.deepEqual(report.items?.[1]?.waits,['item','time']);
+});
 test('unaddressed eligible pulls start a push, tell the poster only after ack, and blocked pulls stay home',()=>{
  const dir=mkdtempSync(join(tmpdir(),'auto-pull-')), post=(after?:string[])=>postItem(dir,{project:dir,by:'session:poster',now:1,after,task:{subject:'Port parser'}}),it=post(),blocked=post([it.id]),told:string[]=[];
  const sink=createPoolLink({stateDir:dir,project:()=>dir,now:()=>2,log:()=>{},pullRefusal:()=>undefined,tell:(s,msg)=>told.push(`${s} ${msg}`)});

@@ -493,10 +493,11 @@ export class LinkStore {
 
 	// ---- Team files ----------------------------------------------------------------------------------------------------------------
 
-	teamIds(): string[] {
+	teamIds(unreadable?: () => void): string[] {
 		try {
 			return readdirSync(this.path("teams")).flatMap((n) => (/^[0-9a-f]{32}\.json$/.test(n) ? [n.slice(0, 32)] : [])).sort();
-		} catch {
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable?.();
 			return [];
 		}
 	}

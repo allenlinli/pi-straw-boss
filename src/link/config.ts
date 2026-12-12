@@ -31,15 +31,18 @@ export function delegateOf(raw: unknown, report: (reason: string) => void): Dele
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-export function readLinkConfig(stateDir: string, { home, agentDir }: { home: string; agentDir: string }): LinkConfig {
+export function readLinkConfig(stateDir: string, { home, agentDir, unreadable }: { home: string; agentDir: string; unreadable?: () => void }): LinkConfig {
 	const out: LinkConfig = { teams: new Map(), trust: new Map(), problems: [] };
 	let link: unknown;
 	try {
-		link = (JSON.parse(readFileSync(join(stateDir, "config.json"), "utf8")) as { link?: unknown }).link;
-	} catch {
+		const file: unknown = JSON.parse(readFileSync(join(stateDir, "config.json"), "utf8"));
+		if (!isObject(file)) { unreadable?.(); return out; }
+		link = file.link;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable?.();
 		return out;
 	}
-	if (!isObject(link)) return out;
+	if (!isObject(link)) { if (link !== undefined) unreadable?.(); return out; }
 	if (typeof link.relay === "string") out.relay = link.relay;
 	const delegate = delegateOf(link.delegate, (reason) => out.problems.push(reason));
 	if (delegate) out.delegate = delegate;
@@ -50,7 +53,7 @@ export function readLinkConfig(stateDir: string, { home, agentDir }: { home: str
 			else out.trust.set(device, level as Level);
 		}
 	}
-	if (!isObject(link.teams)) return out;
+	if (!isObject(link.teams)) { if (link.teams !== undefined) unreadable?.(); return out; }
 	for (const [team, policy] of parseTeams(link.teams, { home, agentDir }, (reason) => out.problems.push(reason), true)) out.teams.set(team, policy);
 	return out;
 }

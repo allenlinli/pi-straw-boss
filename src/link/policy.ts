@@ -232,7 +232,7 @@ export function unattendedNow(d: PolicyDeps = {}): boolean | undefined {
  * The teams and trust every reader of `link.teams` sees under `policy`: config.json's `link` section on an attended device; the policy file's trust and teams on an
  * unattended one, which ignores config.json's `link` section entirely (a file its own user can write cannot grant a team); nothing on a refused one, whose holder does not run.
  */
-export function readEffectiveConfig(policy: Policy, stateDir: string, dirs: { home: string; agentDir: string }): LinkConfig {
+export function readEffectiveConfig(policy: Policy, stateDir: string, dirs: { home: string; agentDir: string; unreadable?: () => void }): LinkConfig {
 	if (policy.mode === "unattended") return { teams: new Map(policy.teams), trust: new Map(policy.trust), problems: [], ...(policy.delegate ? { delegate: policy.delegate } : {}) };
 	if (policy.mode === "refused") return { teams: new Map(), trust: new Map(), problems: [] };
 	return readLinkConfig(stateDir, dirs);

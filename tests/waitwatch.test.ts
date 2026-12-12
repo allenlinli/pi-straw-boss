@@ -67,7 +67,6 @@ test('minute prune: after seven days keep only tasks still waiting in the same l
 
 test('a purged cap does not forget the wakes of a recoverable session or its successor', async () => {
 	const w = rig(), day = 86_400_000, start = w.deps.now(), watch = createPoolWatch(w.deps), file = (s: string) => join(w.dir, `${s}.jsonl`);
-	w.cap.waits[0]!.links.splice(1); // isolate the landing receipts: a second, still-open car now gets owner reminders
 	w.end(0, 'landed'); await watch.tick([], [w.cap, { ...w.cap, session: other }]);
 	mkdirSync(rolesDir(w.dir)); writeFileSync(recordPath(w.dir, file(waiter)), JSON.stringify({ role: 'main', workspace: 'ws', pane: 'p', tab: 't', file: file(waiter), at: start }));
 	writeHeir(w.dir, other, successor, start); w.live.add(successor);
@@ -76,9 +75,13 @@ test('a purged cap does not forget the wakes of a recoverable session or its suc
 	const unrelated = { ...w.cap, session: 'other-main', waits: [] };
 	w.deps.now = () => closed + day; await watch.tick([], [unrelated]);
 	const revived = createPoolWatch(w.deps); await revived.tick([], [w.cap, { ...w.cap, session: successor }]);
-	assert.equal(w.told.length, 2, 'the role and the close-out at the reopen deadline both retain the receipts');
+	assert.equal(w.told.filter(m => m.text.includes('landed')).length, 2, 'the role and the close-out at the reopen deadline both retain the receipts');
+	assert.equal(w.told.length, 3, 'one shared reminder for the other car');
+	const marks = (kind: string) => Object.keys(JSON.parse(readFileSync(join(w.dir, 'pool', '_sent.json'), 'utf8'))).filter(k => k.startsWith(kind)).map(k => k.split(':')[1]);
 	w.deps.now = () => closed + day + 1; await revived.tick([], [unrelated]);
-	const marks = JSON.parse(readFileSync(join(w.dir, 'pool', '_sent.json'), 'utf8')); assert.deepEqual(Object.keys(marks).map(k => k.split(':')[1]), [waiter]);
+	assert.deepEqual(marks('wake:'), [waiter]); assert.deepEqual(marks('nudge:'), [waiter, successor], 'the reminder is only a millisecond old');
+	w.deps.now = () => closed + 8 * day; await revived.tick([], [unrelated]);
+	assert.deepEqual(marks('nudge:'), [waiter], 'only the role is still recoverable');
 });
 
 test('a snapshot import or appended move keeps the ledger UID: a renumbered wait gets no second landing', async () => {

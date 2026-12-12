@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -50,6 +50,23 @@ test('an open item nudges the coordinator at 15 min, then daily three times tota
 	assert.equal(new Set(w.notices.map(n => n.key)).size, 3);
 	w.cars[0]!.states.push({ state: 'landed', at: new Date(start).toISOString(), by: { role: 'train', session: other, name: 'train' } });
 	await w.tick(); await w.tick(); assert.equal(w.notices.length, 4); assert.equal(w.notices.at(-1)!.to, poster);
+});
+
+test('one owner reminder covers the same link on two todos and an item; retries and the cap apply to each wait', async () => {
+	const w = rig(), c = waits(car); c.waits!.push({ id: 8, uid: 't_zyxwvutsrq', links: [car] }); w.post([car]);
+	w.at(first); w.accept(false); await w.tick(c); assert.equal(w.notices.length, 1);
+	w.accept(true); await w.tick(c); assert.equal(w.notices[0]!.key, w.notices[1]!.key);
+	for (let i = 1; i <= 3; i++) { w.at(first + i * day); await w.tick(c); }
+	assert.deepEqual(w.notices.map(n => n.to), [owner, owner, owner, owner], 'one failed attempt and three delivered reminders');
+	assert.equal(Object.keys(journal(w.dir)).filter(k => k.startsWith('nudge:') && k.endsWith(':3')).length, 3);
+});
+
+const journal = (dir: string) => JSON.parse(readFileSync(join(dir, 'pool', '_sent.json'), 'utf8')) as Record<string, number>;
+test('an ended lineage leaves no reminder rows behind once the seven-day retention expires', async () => {
+	const w = rig(); w.at(first); await w.tick(waits(car)); assert.equal(w.notices.length, 1);
+	const rows = () => Object.keys(journal(w.dir)).filter(k => k.startsWith('nudge:'));
+	w.at(first + 7 * day - 1); await w.tick(cap(owner)); assert.equal(rows().length, 1);
+	w.at(first + 7 * day); await w.tick(cap(owner)); assert.deepEqual(rows(), []);
 });
 
 test('a failed delivery retries the same id; handover of both ends, renumbering and a tower fallback preserve spacing', async () => {

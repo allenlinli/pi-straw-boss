@@ -152,9 +152,7 @@ export const revOf = (t: Topic | undefined) => (t ? (t.rev ?? 0) : -1);
 export class TopicConflict extends Error {}
 const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 /** Whether the process `pid` still runs (a signal 0 reaches it, or exists but is not ours to signal). */
-const alive = (pid: number) => {
-	try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
-};
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
 interface LockOwner { pid: number; token: string }
 const ownerOf = (lock: string): LockOwner | undefined => {
 	try {
@@ -162,14 +160,17 @@ const ownerOf = (lock: string): LockOwner | undefined => {
 		return Number.isSafeInteger(o.pid) && o.pid > 0 && typeof o.token === "string" ? o : undefined;
 	} catch { return undefined; }
 };
-/**
- * `fn` under the file's lock: a folder beside it, made whole with its owner (pid and a token of this call) in one rename, so a lock is never seen without its owner. Writers of one topic go one at a time. A lock is
- * taken over only when its owner process has exited (review F009), never for its age, since a live writer can be paused for longer than any timeout; and it is released only while it is still this call's.
- */
+const sameOwner = (a: LockOwner | undefined, b: LockOwner) => a?.pid === b.pid && a.token === b.token;
+/** Publish the folder and owner in one rename. Only take over from an exited process, never for age (F009); a live writer may pause indefinitely. */
 export function withTopicLock<T>(file: string, fn: () => T): T {
 	const lock = `${file}.lock`, token = randomUUID(), owner = JSON.stringify({ pid: process.pid, token } satisfies LockOwner);
-	// Once removal unlinks `owner`, a waiting writer can rename over the empty folder. Move it off the shared path first.
-	const retire = (gone: string) => { renameSync(lock, gone); rmSync(gone, { recursive: true, force: true }); };
+	// Move before unlinking `owner`: a writer can rename over an empty folder. Restore a replacement raced in by an older taker.
+	const retire = (held?: LockOwner) => {
+		const gone = `${lock}.${token}.${held ? "gone" : "old"}`;
+		renameSync(lock, gone);
+		if (held && !sameOwner(ownerOf(gone), held)) renameSync(gone, lock);
+		else rmSync(gone, { recursive: true, force: true });
+	};
 	for (let i = 0; ; i++) {
 		const made = `${lock}.${token}.new`;
 		mkdirSync(made, { mode: 0o700 });
@@ -181,15 +182,14 @@ export function withTopicLock<T>(file: string, fn: () => T): T {
 		}
 		const held = ownerOf(lock);
 		if (held && !alive(held.pid)) {
-			try { retire(`${lock}.${token}.gone`); } catch { /* another taker moved it first */ }
+			// Serialize the recheck and rename so no taker opens a gap under a live successor. A crashed taker's lock recovers the same way.
+			withTopicLock(`${file}.break`, () => { if (sameOwner(ownerOf(lock), held)) retire(held); });
 			continue;
 		}
 		if (i >= 300) throw new Error(`The topic file ${basename(file)} stays locked by process ${held?.pid ?? "unknown"}; try again`);
 		pause(10);
 	}
-	try { return fn(); } finally {
-		if (ownerOf(lock)?.token === token) retire(`${lock}.${token}.old`);
-	}
+	try { return fn(); } finally { if (ownerOf(lock)?.token === token) retire(); }
 }
 const locked = withTopicLock;
 /**

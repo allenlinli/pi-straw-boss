@@ -40,7 +40,7 @@
     "data-view": ["boot.js", "view.ts", "main.ts"], "data-phase": ["boot.js", "view.ts", "phaseclock.ts"], "data-calm": ["calm.ts"], "data-stale": ["main.ts", "board.ts"],
     "data-mark": ["render.ts", "chat.ts", "minimap.ts", "headpage.ts", "timeline.ts", "layer.ts"], "data-activity": ["composer.ts"], "data-kind": ["composer.ts"],
     "data-sender": ["chat.ts"], "data-role": ["session.ts"], "data-state": ["auto.ts", "main.ts", "connect.ts", "board.ts", "notify.ts", "linkbar.ts", "yard.ts", "layer.ts", "session.ts", "render.ts", "termcard.ts", "deploy.ts", "copy.ts", "headpage.ts", "allyunits.ts", "linkdialogs.ts", "zenmusicbar.ts"],
-    "data-key": ["render.ts", "drawer.ts"], "data-vary": ["render.ts"], "data-train-wait": ["render.ts"], "data-status": ["link.ts", "yard.ts"], "data-level": ["linkbar.ts", "linkdialogs.ts"],
+    "data-key": ["render.ts", "drawer.ts"], "data-vary": ["render.ts"], "data-train-wait": ["render.ts"], "data-status": ["teamroster.ts", "yard.ts"], "data-level": ["linkbar.ts", "linkdialogs.ts"],
     "data-under": ["supply.ts"], "data-supply": ["board.ts"], "data-on": ["render.ts"], "data-news": ["drawer.ts", "main.ts"], "data-head": ["session.ts"], "data-focus": ["picker.ts"],
     "data-docs": ["render.ts"], "data-current": ["yard.ts"], "data-box": ["render.ts"], "aria-selected": ["picker.ts"], "aria-pressed": ["view.ts"], "aria-checked": ["askview.ts"],
     "aria-current": ["drawer.ts", "picker.ts", "headpage.ts"], "open": ["index.html"], "hidden": ["index.html"], "type": ["index.html"]

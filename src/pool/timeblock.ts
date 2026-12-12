@@ -1,3 +1,17 @@
+import type { Item } from './rule.ts';
+
+/** A deadline must have blocked this open round. A return can carry an expired todo wait;
+ * the store's untilOp also records a past edit (an unpark) without clearing the field. */
+export function parkedUntil(it: Item): number | undefined {
+	const { until } = it;
+	if (until === undefined || until <= it.posted.at || (it.last && until <= it.last.at)) return;
+	if (it.history.some(h => h.at >= until && (h.what === 'returned' || h.what === 'reopened' || h.what === 'unshelved' || h.what.startsWith('until ')))) return;
+	return until;
+}
+
+/** Queue age starts at arrival, not at the post or ticket creation that preceded the block. */
+export const queueAt = (it: Item) => parkedUntil(it) ?? it.source?.created ?? it.posted.at;
+
 /** All eligibility checks use the caller's clock. At the deadline the block is already over. */
 export const timeBlocked = (until: number | undefined, now: number): boolean => until !== undefined && until > now;
 /** Ledger date (UTC midnight) or ISO timestamp. Reject rolled-over calendar days. */

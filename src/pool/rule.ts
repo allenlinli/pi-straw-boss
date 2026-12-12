@@ -1,6 +1,5 @@
-// The work pool's rules (docs/specs/2026-12-02-todo-pool.md §2, §4, §6): an item's shape, which item may be claimed and by whom, which main is idle and so offered work, and what the state of a claim's
-// holder makes of the claim. Pure: no IO, so the session, the server and the CLI share it (tests/pure-imports.test.ts).
-
+// Pure rules shared by sessions, the server and CLI (docs/specs/2026-12-02-todo-pool.md §2, §4, §6).
+import { parkedUntil, queueAt } from './timeblock.ts';
 import { blocks, type Holder, type LinkState, type WorkRecord } from "@weihung1017/work-store/rules";
 import { itemWaits, type ItemWaits } from './waits.ts';
 import type { Dispatch } from './dispatch.ts';
@@ -145,32 +144,31 @@ export const declinedBy = (it: Pick<Item, "claims" | "declines">) => new Set((it
 const pending = (it: Item, sent: Readonly<Record<string, number>>, now: number) => ((no) => offeredTo(it, sent).some((o) => !no.has(o.session) && now - o.at < OFFER_WAIT_MS))(declinedBy(it));
 const directed = (it: Item, now: number) => Boolean(it.for && now < it.for.until);
 /** An item whose urgent tier the pool verified at post: the only kind an attended device at full load is offered (docs/specs/2026-12-05-load-gate.md §2.1). */ export const urgentProven = (it: Item) => it.priorityProof !== undefined && it.task.metadata?.priority === "urgent";
-/**
- * The offers of one look (§4, "The offer"): for each claimable item, oldest first (a directed item first), one idle main that may claim it, longest idle first: a directed item's own main, any other item a main whose
- * topic covers the item's own targets (`offers`), so an item with no target is offered to nobody. Each main is offered an item once per round: an item waits 30 minutes for the main offered it, then goes to the next,
- * and a decline moves it on at once. One offer per main per look. `red`: an attended device at full load is offered only an `urgentProven` item.
- */
+/** One offer per idle main per look, longest idle first. Directed work precedes queue age.
+ * Only a time-parked item can be offered back to its poster's lineage (§1). */
 export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>, link: Links, pool: readonly Item[] = items, red = false, posters?: ReadonlyMap<string, readonly string[]>): { item: Item; main: PoolMain }[] {
 	const out: { item: Item; main: PoolMain }[] = [], taken = new Set<string>();
 	const idle = mains.filter(idleFor).sort((a, b) => (a.idleSince ?? now) - (b.idleSince ?? now));
-	// A dispatched item is the tower's to place (M9).
-	const order = items.filter((it) => !it.dispatch && (!red || urgentProven(it))).sort((a, b) => Number(directed(b, now)) - Number(directed(a, now)) || a.posted.at - b.posted.at);
+	const order = items.filter(it => !it.dispatch && !it.source && (!red || urgentProven(it))).sort((a, b) => Number(directed(b, now)) - Number(directed(a, now)) || queueAt(a) - queueAt(b));
 	for (const it of order) {
 		if (pending(it, sent, now)) continue;
 		const asked = new Set(offeredTo(it, sent).map((o) => o.session)), no = declinedBy(it);
-		const m = idle.find((x) => it.posted.by !== `session:${x.session}` && !posters?.get(it.posted.by)?.includes(x.session) && !taken.has(x.session) && !asked.has(x.session) && !no.has(x.session) && claimable(it, pool, now, x.session, link) && !mayClaim(x, it) && (directed(it, now) || x.offers?.(it) === true));
+		const until = parkedUntil(it), arrived = until !== undefined && until <= now;
+		const m = idle.find(x => (arrived || (it.posted.by !== `session:${x.session}` && !posters?.get(it.posted.by)?.includes(x.session)))
+			&& !taken.has(x.session) && !asked.has(x.session) && !no.has(x.session)
+			&& claimable(it, pool, now, x.session, link) && !mayClaim(x, it) && (directed(it, now) || x.offers?.(it) === true));
 		if (m) (taken.add(m.session), out.push({ item: it, main: m }));
 	}
 	return out;
 }
-/** Why the project's tower hears of an open item now (§4, "When nobody claims"): it has no target, so code offers it to nobody; the mains offered it declined it or let 30 minutes pass; or it waited 15 minutes with none offered. */
+const waited = (it: Item, now: number) => now - Math.max(queueAt(it), it.due ?? 0);
 export type WaitsWhy = "untargeted" | "unclaimed" | "waited";
 /** `offered`: a main was offered it in this look. `targeted`: the item has targets of its own (or a teammate's push named its project). None while an offer waits, or once a tower marked it unplaceable this round. */
 export function waitsWhy(it: Item, now: number, sent: Readonly<Record<string, number>>, o: { offered: boolean; targeted: boolean }): WaitsWhy | undefined {
 	if (it.dispatch || o.offered || pending(it, sent, now) || (it.unplaceable && it.unplaceable.round === offerRound(it))) return undefined;
 	if (!directed(it, now) && !o.targeted) return "untargeted";
 	if (offeredTo(it, sent).length || declinedBy(it).size) return "unclaimed";
-	return now - Math.max(it.posted.at, it.due ?? 0) >= WAITS_AFTER_MS ? "waited" : undefined;
+	return waited(it, now) >= WAITS_AFTER_MS ? "waited" : undefined;
 }
 
 /** A claim's holder as the server reads it (§4, the lease table). `completed`: its journal shows the claimed task completed. */
@@ -196,11 +194,11 @@ const ago = (at: number, now: number) => `${Math.max(0, Math.floor((now - at) / 
 const pts = (it: Item) => `${it.task.points ?? 1} pt${(it.task.points ?? 1) === 1 ? "" : "s"}`;
 /** The offer to one idle main (§4, "The offer"): once per round; a decline moves the item on. */
 export const offerText = (it: Item, project: string, now: number) =>
-	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}» ${ago(it.posted.at, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}; import manually only if asked. Not yours: pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}.`;
+	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}»${parkedUntil(it) === undefined ? "" : ", queued"} ${ago(queueAt(it), now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}; import manually only if asked. Not yours: pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}.`;
 const waitsWords: Record<WaitsWhy, (it: Item, now: number) => string> = {
 	untargeted: () => "has no target (no metadata.cwd or anchor path), so sb offers it to no main",
 	unclaimed: (it) => ((d) => `was offered to the mains whose topic covers it and none took it${d?.why ? ` (last decline: ${d.why})` : ""}`)((it.declines ?? []).filter((x) => x.round === offerRound(it)).at(-1)),
-	waited: (it, now) => `has waited ${Math.floor((now - Math.max(it.posted.at, it.due ?? 0)) / MIN)} min and no main whose topic covers it is idle`,
+	waited: (it, now) => `has waited ${Math.floor(waited(it, now) / MIN)} min and no main whose topic covers it is idle`,
 };
 /** The notice to the project's tower (§4, "When nobody claims"): the tower decides who takes it, or marks it unplaceable for the head tower. */
 export const waitsText = (it: Item, project: string, now: number, why: WaitsWhy) =>

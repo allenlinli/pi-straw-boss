@@ -1,4 +1,4 @@
-import {timeBlocked} from './timeblock.ts';
+import { queueAt, timeBlocked } from './timeblock.ts';
 import { tierOf } from '../priority.ts';
 import { devicePool } from './store.ts';
 import { projectLinks } from './waitstore.ts';
@@ -14,6 +14,14 @@ export function poolList(dir: string, now: number, all = false, limit = Infinity
 	const memo = {}, lineage = (s: string) => lineageOf(dir, s, memo);
 	const items = (devicePool(dir) ?? []).filter((i) => !reader || mayRead(i, reader, lineage)), links = projectLinks();
 	const open = items.filter(i=>i.state==='open' && (all || sourceFree(i))), claimed = items.filter(i=>i.state==='claimed');
-	const rows = [...open,...(all ? claimed : [])].sort((a,b)=>Number(urgentProven(b))-Number(urgentProven(a)) || a.posted.at-b.posted.at).slice(0,limit).map(i=>({ id:i.id, ...(timeBlocked(i.until,now) && {blocked:true,until:new Date(i.until!).toISOString()}), what:i.task.subject.slice(0,120), by:i.posted.name ?? i.posted.by, points:i.task.points ?? 1, priority:tierOf(i.task.metadata?.priority), age:`${Math.max(0,Math.floor((now-i.posted.at)/60_000))}m`, ...(i.claim && {holder:i.claim.by}), ...(typeof i.task.metadata?.ticket==='string' && {ticket:i.task.metadata.ticket}), ...(itemWaits(i).length && { waitsOn: waitStates(i, links(i.project)).map(({link, state}) => `${link} ${state}`) }) }));
+	const rows = [...open, ...(all ? claimed : [])].map(i => ({ i, at: queueAt(i) }))
+		.sort((a, b) => Number(urgentProven(b.i)) - Number(urgentProven(a.i)) || a.at - b.at)
+		.slice(0, limit).map(({ i, at }) => ({
+			id: i.id, ...(timeBlocked(i.until, now) && { blocked: true, until: new Date(i.until!).toISOString() }),
+			what: i.task.subject.slice(0, 120), by: i.posted.name ?? i.posted.by, points: i.task.points ?? 1,
+			priority: tierOf(i.task.metadata?.priority), age: `${Math.max(0, Math.floor((now - at) / 60_000))}m`,
+			...(i.claim && { holder: i.claim.by }), ...(typeof i.task.metadata?.ticket === 'string' && { ticket: i.task.metadata.ticket }),
+			...(itemWaits(i).length && { waitsOn: waitStates(i, links(i.project)).map(({ link, state }) => `${link} ${state}`) }),
+		}));
 	return {items:rows,counts:{pool:open.length,claimed:claimed.length}};
 }

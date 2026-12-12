@@ -14,6 +14,7 @@ import { claimItem, openPool, PoolBusy, poolEnabled, poolKey, poolLinks, readIte
 import { receivedRefusal } from "./target.ts";
 import { startTicket } from "./ticket-start.ts";
 import { ticketTaken } from "./tickets.ts";
+import { timeBlocked } from "./timeblock.ts";
 
 interface ClaimSide {
 	cwd: string; key: string; project: string; id: string | undefined; ask: Ask | undefined;
@@ -57,9 +58,9 @@ function plainClaim({ guiDir, pi, cfg, s, me }: Kit, side: ClaimSide, it: Item) 
 }
 
 /** A named request has exactly one choice. Ticket ids are local to this checkout; only an actual dispatch can cross pools. */
-function choices(items: Item[], side: ClaimSide) {
+function choices(items: Item[], side: ClaimSide, now: number) {
 	const { id, project } = side;
-	if (id === undefined) return rank(items.filter(it => it.state === "open" && sourceFree(it)), it => !!it.for && it.for.session === side.as(it));
+	if (id === undefined) return rank(items.filter(it => it.state === "open" && !timeBlocked(it.until, now) && sourceFree(it)), it => !!it.for && it.for.session === side.as(it));
 	const named = items.find(it => it.id === id);
 	if (named) return [named];
 	const byTicket = items.filter(it => it.source?.id.toLowerCase() === id.toLowerCase());
@@ -91,7 +92,7 @@ export async function claimWork(kit: Kit, side: ClaimSide) {
 		if (remote?.id !== ticket || (binding && (remote.source !== binding.source || !binding.targets.includes(remote.target)))) return `Ticket ${ticket} is outside this workspace.`;
 		return it.from && receivedRefusal(dir, it.from, cfg.now());
 	};
-	for (const candidate of choices(items, side)) {
+	for (const candidate of choices(items, side, cfg.now())) {
 		if (candidate.source) {
 			if (unsupported) continue;
 			indexed ??= await openTickets(kit);

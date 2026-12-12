@@ -133,7 +133,7 @@ test('an imported todo and its mirror nudge once; a stale copy cannot nudge afte
 
 test('no nudge during a time block or on unknown, ambiguous, returned, dropped or resolved waits', async () => {
 	const w = rig(), c = waits(car, 'release:api/prod@1.2', 'car:7654321');
-	w.post([car], start + day); w.at(first); await w.tick({ ...c, waits: [{ ...c.waits![0]!, until: start + day }] }); assert.deepEqual(w.notices, []);
+	w.post([car], start + day); w.at(first); await w.tick({ ...c, waits: [{ ...c.waits![0]!, until: start + day }] }); assert.equal(w.notices.length, 0);
 	const one = w.cars[0]!; w.cars.push({ ...one, car: { ...one.car, head: car.slice(4).padEnd(40, 'f') } });
 	await w.tick(c); w.cars.pop();
 	for (const state of ['returned', 'dropped', 'landed'] as const) {

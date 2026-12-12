@@ -3,37 +3,58 @@ import { boardPath, readBoard, readJsonFile, type Board, type BoardStep } from "
 import { isObject, isoTime, readbackVersion, validateStep } from "../train/spec.ts";
 import { specHash, stepFile } from "../trainboard.ts";
 import { refusal } from "./carcontext.ts";
-import { MAX_SPEC_BYTES, readGate } from "./traingate.ts";
+import { type GateFile, MAX_SPEC_BYTES, readGate } from "./traingate.ts";
+
+interface Action { step: BoardStep; gate?: GateFile }
 
 /** The current todo, the command frozen for MonitorCreate and the wrapper's last outcome must agree. No version is inferred from a name, message or log. */
-function verified(stateDir: string, board: Board, step: BoardStep, version: string): boolean {
-	if (step.kind !== "deploy-verify" || step.status !== "completed" || step.outcome !== "passed" || !step.proof) return false;
+function passed(stateDir: string, board: Board, step: BoardStep, gate: GateFile, target: string, version: string): boolean {
+	if (step.outcome !== "passed" || step.holds?.target !== target) return false;
 	const { project, code: train, app, round } = board;
 	const file = stepFile(stateDir, project, train, step.id), read = readJsonFile(file, MAX_SPEC_BYTES);
 	if (!read.ok || !isObject(read.value) || validateStep(read.value, { status: "in_progress", expect: { project, train, app, round } }).length) return false;
 	const sb = read.value, spec = sb.spec;
-	if (sb.kind !== step.kind || !isObject(spec) || !isObject(spec.holds) || spec.holds.target !== step.holds?.target || readbackVersion(spec) !== version || specHash(sb) !== step.proof) return false;
-	const gate = readGate(join(dirname(file), `gate-${step.id}.json`));
-	return !!gate && gate.project === project && gate.app === app && gate.train === train && gate.kind === step.kind && gate.step === step.id && gate.spec === step.proof &&
+	if (sb.kind !== step.kind || !isObject(spec) || !isObject(spec.holds) || spec.holds.target !== target || specHash(sb) !== gate.spec) return false;
+	if (step.kind === "deploy-verify" && (readbackVersion(spec) !== version || step.proof !== gate.spec)) return false;
+	if (isObject(spec.on) && spec.on.target !== undefined && (spec.on.target !== target || spec.on.version !== version)) return false;
+	return gate.project === project && gate.app === app && gate.train === train && gate.kind === step.kind && gate.step === step.id &&
 		gate.state === "passed" && gate.exit === 0 && isoTime(gate.updated) && isoTime(gate.since) && Date.parse(board.writer.started) <= Date.parse(gate.since) &&
 		Date.parse(gate.since) <= Date.parse(gate.updated) && Date.parse(gate.updated) <= Date.parse(board.updated);
 }
 
+/** A pre-created or reopened lower-id step may actually run later. Its outcome must not supersede the read-back (or a redeploy after rollback). */
+function current(stateDir: string, board: Board, actions: Action[], target: string, version: string): boolean {
+	const latest = actions[0];
+	if (!latest?.gate || latest.step.kind !== "deploy-verify" || !passed(stateDir, board, latest.step, latest.gate, target, version)) return false;
+	const verifiedAt = Date.parse(latest.gate.since);
+	let redeployedAt: number | undefined;
+	for (const { step, gate } of actions.slice(1)) {
+		if (gate && (!isoTime(gate.updated) || Date.parse(gate.updated) > verifiedAt)) return false;
+		if (step.kind === "rollback") {
+			if (redeployedAt === undefined || !gate || Date.parse(gate.updated) > redeployedAt) return false;
+		} else if (step.kind === "deploy" && redeployedAt === undefined) {
+			if (!gate || !passed(stateDir, board, step, gate, target, version)) return false;
+			redeployedAt = Date.parse(gate.since);
+		}
+	}
+	return true;
+}
+
 /** Last synchronous check before addState. The open supplies the targets and writer, not the caller or the board. */
 export function checkDeployment(stateDir: string, project: string, code: string, app: string, session: string | undefined, targets: string[], version: unknown): void {
-	if (version !== undefined && (typeof version !== "string" || !/^[a-z0-9][a-z0-9._+-]*$/i.test(version) || /^(none|null|unknown|n-a|na|no-release|merge-only|skipped|pending|latest)$/i.test(version)))
+	if (version !== undefined && (typeof version !== "string" || version.trim() !== version || (!targets.length && !/^[a-z0-9][a-z0-9._+@/-]*$/i.test(version)) || /[\r\n]|^(none|null|unknown|n[\/-]?a|no[- ]release|merge[- ]only|skipped|pending|latest)\b/i.test(version)))
 		throw refusal("sb: landed.version must be the shipped version; for no release and no required targets omit version and give reason");
 	if (!targets.length) return;
 	if (typeof version !== "string") throw refusal(`sb: landed needs version: train ${code} has required targets ${targets.join(", ")}`);
-	const read = readBoard(boardPath(stateDir, project, code));
+	const file = boardPath(stateDir, project, code), read = readBoard(file);
 	if (!read.ok || read.board.app !== app || read.board.writer.session !== session || read.board.steps.some(s => s.round > read.board.round))
 		throw refusal(`sb: missing current deploy-verify board for train ${code} (${app}): ${targets.join(", ")}`);
 	const board = read.board;
-	const actions = board.steps.filter(s => s.round === board.round && ["deploy", "deploy-verify", "rollback"].includes(s.kind)).sort((a, b) => b.id - a.id);
+	const actions = board.steps.filter(s => s.round === board.round && ["deploy", "deploy-verify", "rollback"].includes(s.kind)).sort((a, b) => b.id - a.id)
+		.map(step => ({ step, gate: readGate(join(dirname(file), `gate-${step.id}.json`)) }));
 	for (const target of targets) {
-		const relevant = actions.filter(s => !s.holds?.target || s.holds.target === target);
-		const latest = relevant[0];
-		if (!latest || relevant.some(s => s.status !== "completed") || !verified(stateDir, board, latest, version))
-			throw refusal(`sb: train ${code} round ${board.round} needs a passed deploy-verify for ${target} at ${version} after its last deploy or rollback; use holds.target, spec.on {target, version}, run with verify and expect`);
+		const relevant = actions.filter(({ step, gate }) => (!step.holds?.target || step.holds.target === target) && !(step.kind === "rollback" && step.why === "skipped" && step.outcome === "void" && !gate));
+		if (relevant.some(({ step }) => step.status !== "completed") || !current(stateDir, board, relevant, target, version))
+			throw refusal(`sb: train ${code} round ${board.round} needs a current deploy-verify for ${target} at ${version}. After rollback, deploy again first or return the car. After restart, rerun deploy-verify. Use holds.target, spec.on {target, version}, run with verify and expect`);
 	}
 }

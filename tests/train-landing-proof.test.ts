@@ -145,6 +145,15 @@ test("a passed board row needs the matching wrapper outcome, not a stale or unre
 	}
 });
 
+test("a revived train reruns its checks; a verified build label is compared literally", async () => {
+	const { w, land, untouched } = await riding(["ws01"]), version = "app/web@4.2.0 build 3";
+	const rows = [verify(1, "ws01", version)]; publish(w, rows);
+	const writer = { session: TRAIN, pid: 333, started: when(w) };
+	writeBoard(w.stateDir, buildBoard({ project, app, code: CODE, writer, now: w.now(), rows, cars: [] }));
+	await assert.rejects(land({ version }), /restart.*rerun/); untouched();
+	w.tick(1000); publish(w, rows); await land({ version });
+});
+
 test("an unknown plan is not merge-only; an explicit no-release reason survives the journal and notice without a fake version", async () => {
 	const { w, land, head, untouched } = await riding([]), train = w.book.trainOf(project, CODE)!;
 	const plan = train.deployment!; delete train.deployment;
@@ -163,5 +172,5 @@ test("reject an uncheckable deploy-verify at creation and tell the train how to 
 		assert.match(validateStep(sb({ kind: "deploy-verify" }, spec)).join(" "), /deploy-verify.*expect/);
 	}
 	const prompt = readFileSync("prompts/train.md", "utf8");
-	for (const term of ["spec.on", "expect", "verify", "reason", "no release"]) assert.ok(prompt.includes(term), term);
+	for (const term of ["spec.on", "expect", "verify", "reason", "no release", "rerun after restart", "Rollback verification never lands"]) assert.ok(prompt.includes(term), term);
 });

@@ -7,16 +7,19 @@ const reason = (r: Answer) => r.body.reason ?? m.refused({ status: r.status });
 export type Act = (name: string, body?: Record<string, unknown>) => Promise<Answer>;
 
 /** Ordinary actions refresh at once. Setup waits for the next poll; acknowledging a prefill is silent. */
-export function teamActions(root: HTMLElement, status: HTMLElement, draw: (view: LinkView) => void, setup: () => void) {
-	let seen = false;
+export function teamActions(root: HTMLElement, status: HTMLElement, draw: (view: LinkView) => void, unavailable: (setup: boolean) => void) {
+	let sent = 0, applied = 0;
 	async function refresh() {
-		if (!root.isConnected && seen) return;
+		const turn = ++sent;
 		const r = await post("link/state", {}).catch(() => undefined);
-		if (!r) return;
+		if (!r || !root.isConnected || turn < applied) return;
+		applied = turn;
 		// SAFETY: control.ts passes through the holder's LinkView; the page has no schema to check it against.
-		if (r.ok) { seen = true; return draw(r.body.view as unknown as LinkView); }
-		if (r.body.error === "no_holder") return setup();
-		status.textContent = reason(r);
+		if (r.ok) return draw(r.body.view as unknown as LinkView);
+		const setup = r.body.error === "no_holder";
+		unavailable(setup);
+		if (!setup) status.textContent = reason(r);
+		else if (status.textContent !== m.link_setup_wait()) status.textContent = "";
 	}
 	const act: Act = async (name, body = {}) => {
 		const r = await post(`link/${name}`, body).catch(() => ({ ok: false, status: 0, body: { reason: m.no_answer() } }));

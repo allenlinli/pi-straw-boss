@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { El, page } from "./fake-dom.ts";
 import { MAKE } from "../gui/settings.ts";
+import { settingsAllowed } from "../gui/desk.ts";
+import { mountLinkBar } from "../gui/linkbar.ts";
 import type { LinkView } from "../src/link/holdertypes.ts";
 import type { MemberView, TeamView } from "../src/link/admin.ts";
 
@@ -27,8 +29,8 @@ const button = (root: El, word: string) => {
 	return b;
 };
 const reply = (body: object, status = 200) => ({ ok: status < 400, status, json: async () => body });
-async function open(t: TestContext, view: LinkView, responses = new Map<string, ReturnType<typeof reply>>()) {
-	const panel = await MAKE.teams(() => "tailscale");
+async function open(t: TestContext, view: LinkView, responses = new Map<string, ReturnType<typeof reply>>(), local = true) {
+	const panel = await MAKE.teams(() => "tailscale", local);
 	t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 100_000 });
 	const calls: [string, Record<string, unknown>][] = [];
 	const fetch = async (url: string, init: { body: string }) => {
@@ -47,9 +49,69 @@ async function open(t: TestContext, view: LinkView, responses = new Map<string, 
 	return { root, calls, tick: async (ms = 2000) => { t.mock.timers.tick(ms); await settle(); } };
 }
 
+for (const host of ["box.tail1.ts.net", "192.168.1.12"]) test(`Paired Teams via ${host} renders status, requests and trust without forms, decisions or picker work`, async (t) => {
+	const view = snapshot();
+	view.teams[0]!.secondAdmin = ["peer"];
+	view.teams[0]!.members[1]!.trust = "dispatch";
+	view.teams.push({ ...team(), team: "other", status: "stopped", stoppedWhy: "stopped here" });
+	view.joinRequests.push({ id: "j", team: "team-id", teamName: "Lab", label: "<Laptop>", short: "laptop", sets: [["not-for-review"]], unattended: false, expires: 150_000 });
+	view.join = { id: "j", state: "waiting", words: ["private-words"], label: "box", pinned: false, expires: 120_000, needsProject: true };
+	view.prefill = { session: "s", kind: "join", reason: "draft reason", project: "/h/app", label: "private-label" };
+	view.invites = [{ hash: "h", team: "team-id", teamName: "Lab", forDevice: "", created: 100_000, expires: 150_000 }];
+	const { root, calls, tick } = await open(t, view, undefined, settingsAllowed(host).server);
+	await tick();
+	assert.deepEqual(calls.map(([name]) => name), ["link/state", "link/state"]);
+	assert.equal(root.querySelector("form, details, input, button, select, textarea, .picker, .link-invite"), null);
+	assert.match(root.textContent, /Paired · Read only/);
+	assert.match(root.querySelector(".link-roster")!.textContent, /dispatch/);
+	assert.match(root.querySelector(".link-request")!.textContent, /<Laptop>.*Review on the host computer/);
+	assert.match(root.textContent, /stopped here/);
+	assert.doesNotMatch(root.dump(), /private-words|not-for-review|private-label|draft reason/);
+});
+
+for (const local of [true, false]) test(`Teams with no holder: only a local page offers setup; no forms start (local=${local})`, async (t) => {
+	const { root, calls } = await open(t, snapshot(), new Map([["link/state", reply({ error: "no_holder" }, 409)]]), local);
+	assert.deepEqual(calls.map(([name]) => name), ["link/state"]);
+	assert.deepEqual(root.querySelectorAll("button").map((b) => b.textContent), local ? ["Set up Straw Link"] : []);
+	assert.match(root.textContent, local ? /primary sb server/ : /host computer/);
+});
+
+test("A local desk keeps Teams controls; an unavailable reading drops them, and a later identical roster comes back", async (t) => {
+	const responses = new Map<string, ReturnType<typeof reply>>();
+	const { root, tick } = await open(t, snapshot(), responses, settingsAllowed("127.0.0.1", true).server);
+	assert.ok(root.querySelector(".link-roster select"));
+	responses.set("link/state", reply({ error: "no_link", reason: "Not supported" }, 409));
+	await tick();
+	assert.equal(root.querySelector("button, select, .link-form"), null);
+	assert.match(root.textContent, /Not supported/);
+	responses.clear();
+	await tick();
+	assert.ok(root.querySelector(".link-roster select"));
+	assert.doesNotMatch(root.textContent, /Not supported/);
+});
+
+for (const local of [false, true]) test(`Join notice keeps confirms and chimes but offers Review only on the local page (local=${local})`, () => {
+	Object.assign(globalThis, { HTMLButtonElement: El });
+	const btn = new El("button"), pop = new El("div"), list = new El("ul");
+	[btn.id, pop.id, list.id] = ["link-alerts", "link-alerts-pop", "link-alerts-list"];
+	pop.append(list);
+	page.body.replaceChildren(btn, pop);
+	const news: number[] = [], bar = mountLinkBar(local, (n) => news.push(n)), view = snapshot();
+	view.confirms.push({ from: "peer", fromLabel: "Peer", fromShort: "abcdef", team: "t", args: "display only", tool: "read", dialogId: "D1", digest: "a".repeat(64), tower: "Lab", at: 1 });
+	bar.net(view);
+	view.alerts.push({ kind: "join-request", id: "join/01", team: "t", teamName: "Lab", level: "warning", data: { label: "Laptop", short: "abc" } });
+	bar.net(view);
+	bar.net(view);
+	assert.deepEqual(news, [1]);
+	assert.deepEqual(list.querySelectorAll("button").map((b) => b.textContent), ["Allow", "Deny"]);
+	const join = list.querySelector('[data-kind="join-request"]')!;
+	assert.match(join.textContent, local ? /Review$/ : /Review on the host computer\./);
+	assert.equal(join.querySelector("a")?.getAttribute("href"), local ? "settings/teams" : undefined);
+});
+
 test("Teams polls once per two seconds until detached; a same-minute poll keeps the invite draft and focus, a new notice redraws with the draft", async (t) => {
 	const view = snapshot(), { root, calls, tick } = await open(t, view);
-	assert.deepEqual(calls.map(([name]) => name), ["dirs/places", "dirs", "dirs/places", "dirs", "link/state"]);
+	assert.deepEqual(calls.map(([name]) => name), ["link/state", "dirs/places", "dirs", "dirs/places", "dirs"]);
 	assert.deepEqual(root.children.map((el) => el.className), ["link-head", "link-status", "link-requests", "link-teams", "link-invite", "link-invites", "link-form", "link-form"]);
 	button(root, "Invite an unattended device").click();
 	const input = root.querySelector(".link-inline input")!;
@@ -72,6 +134,15 @@ test("Teams polls once per two seconds until detached; a same-minute poll keeps 
 	page.body.append(root);
 	await tick();
 	assert.equal(calls.length, 7, "detaching stopped the poll, even if the old tree is attached again");
+});
+
+test("Teams presents invitations only to an attended member of that team", async (t) => {
+	const view = snapshot();
+	view.teams[0]!.self = { role: "member", attended: false };
+	view.teams[0]!.members[0] = { ...member("me", false), role: "member" };
+	const { root } = await open(t, view);
+	assert.doesNotMatch(root.querySelector(".link-team")!.textContent, /Invite/);
+	assert.equal(root.querySelector(".link-inline"), null);
 });
 
 test("Teams preserves role, attendance and self controls, two presses for removal, and the holder's refusal after refresh", async (t) => {
@@ -248,7 +319,7 @@ test("Teams setup waits for the next poll; a shown invitation counts down and cl
 	const { root, calls, tick } = await open(t, view, responses);
 	button(root, "Set up Straw Link").click();
 	await settle();
-	assert.deepEqual(calls.slice(5), [["link/enable", {}]]);
+	assert.deepEqual(calls.slice(1), [["link/enable", {}]]);
 	assert.ok(root.querySelector(".link-status")!.textContent);
 	responses.delete("link/state");
 	view.invites.push({ hash: "h", created: 100_000, expires: 112_000, team: "team-id", teamName: "Lab", forDevice: "" });

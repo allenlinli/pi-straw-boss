@@ -219,7 +219,7 @@ const withBack = (call: (b: ReturnType<typeof import("./autoback.ts").mountBack>
 let firstNet = true;
 const backCheck = (net: Net) => (firstNet ? ((firstNet = false), withBack((b) => b.check())) : back && withBack((b) => b.net(net)));
 const autoSw = mountAutoSwitch(el("auto-sw"), { after: () => (el("bar-pop").matches(":popover-open") && el("bar-pop").hidePopover(), withBack((b) => b.check(true))) });
-const linkBar = mountLinkBar(() => openSection("teams"), core.news);
+const linkBar = mountLinkBar(allowed.server, core.news);
 const notify = mountNotify(core.notified);
 
 function report(next: Status) {

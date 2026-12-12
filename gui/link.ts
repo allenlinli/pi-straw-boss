@@ -9,31 +9,52 @@ import { teamRead } from "./teamread.ts";
 import { teamRoster } from "./teamroster.ts";
 
 /** A paired device can read Teams; control.ts decides which requests reach the holder. */
-export const linkTile = (): Tile => ({ id: "link", title: m.link_tile_title(), icon: "tower", body: mount });
+export const linkTile = (local: boolean): Tile => ({ id: "link", title: m.link_tile_title(), icon: "tower", body: () => mount(local) });
 
-function mount(): HTMLElement {
+function mount(local: boolean): HTMLElement {
 	const root = h("div", { class: "teams-tile" }), status = h("p", { class: "link-status", role: "status" });
 	const head = h("div", { class: "link-head" }), requests = h("div", { class: "link-requests" }), teams = h("div", { class: "link-teams" });
-	const read = teamRead(), actions = teamActions(root, status, draw, setup);
-	const invites = teamInvites(actions.act, status), roster = teamRoster(actions.act, invites.invite), forms = teamForms(actions.act, status);
-	function setup() {
-		head.replaceChildren(h("p", null, m.link_setup_help()), button(m.link_setup(), actions.enable, "go"));
-		requests.replaceChildren();
-		teams.replaceChildren();
+	const actions = teamActions(root, status, draw, unavailable);
+	// The forms start folder requests, so build them only after a successful reading on the host.
+	function panel(editable: boolean) {
+		const read = teamRead(editable);
+		const invites = editable ? teamInvites(actions.act, status) : undefined;
+		const roster = teamRoster(invites && { act: actions.act, invite: invites.invite });
+		const forms = editable ? teamForms(actions.act, status) : undefined;
+		if (invites && forms) root.append(invites.shown, invites.list, forms.createBox, forms.joinBox);
+		return (v: LinkView) => {
+			const { redraw, prefill } = read(v);
+			invites?.update(v.invites, redraw);
+			forms?.drawJoin(v.join);
+			if (forms && prefill) { forms.prefill(prefill); actions.clearPrefill(); }
+			forms?.defaults(v.label, v.relay);
+			if (!redraw) return;
+			head.replaceChildren(h("p", null, h("b", null, v.label), " ", h("small", { class: "link-short", title: v.deviceId }, v.short), " · ", m.link_device_id_is(), " ", h("code", null, v.deviceId), !local && h("strong", { class: "link-mode" }, m.link_paired())));
+			requests.replaceChildren(...v.joinRequests.map(roster.requestCard));
+			teams.replaceChildren(...(v.teams.length ? v.teams.map(roster.teamCard) : [h("p", { class: "chat-empty" }, editable ? m.link_no_teams() : m.link_no_teams_readonly())]));
+		};
+	}
+	let paint: ReturnType<typeof panel> | undefined;
+	function unavailable(setup: boolean) {
+		if (paint) {
+			paint = undefined;
+			root.replaceChildren(head, status, requests, teams);
+			requests.replaceChildren();
+			teams.replaceChildren();
+		}
+		if (!setup) return head.replaceChildren();
+		if (head.querySelector("button")) return;
+		head.replaceChildren(h("p", null, local ? m.link_setup_help() : m.link_setup_host()));
+		if (local) head.append(button(m.link_setup(), actions.enable, "go"));
 	}
 	function draw(v: LinkView) {
-		const { redraw, prefill } = read(v);
-		if (status.textContent === m.link_setup_wait()) status.textContent = "";
-		invites.update(v.invites, redraw);
-		forms.drawJoin(v.join);
-		if (prefill) { forms.prefill(prefill); actions.clearPrefill(); }
-		forms.defaults(v.label, v.relay);
-		if (!redraw) return;
-		head.replaceChildren(h("p", null, h("b", null, v.label), " ", h("small", { class: "link-short", title: v.deviceId }, v.short), " · ", m.link_device_id_is(), " ", h("code", null, v.deviceId)));
-		requests.replaceChildren(...v.joinRequests.map(roster.requestCard));
-		teams.replaceChildren(...(v.teams.length ? v.teams.map(roster.teamCard) : [h("p", { class: "chat-empty" }, m.link_no_teams())]));
+		if (!paint) {
+			status.textContent = "";
+			paint = panel(local);
+		}
+		paint(v);
 	}
-	root.append(head, status, requests, teams, invites.shown, invites.list, forms.createBox, forms.joinBox);
+	root.append(head, status, requests, teams);
 	actions.watch();
 	return root;
 }

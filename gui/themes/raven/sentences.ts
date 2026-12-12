@@ -22,7 +22,6 @@ export const SENTENCES: SentencePack = {
 		link_a_held: "團隊 {team} 有 {count} 則訊息已等了超過 10 分鐘，管家一直不閒",
 		link_share_status_long: "分享我的管家與分頁狀態",
 		link_project_pick: "專案資料夾（訊息會送到開在這個資料夾上的管家）：",
-		link_setup_help: "Straw Link 尚未在這台電腦啟動。設定後會在其中一個 pi 工作階段（管家或已加入的工作階段）啟動連線持有者。",
 		placeholder_wake: "喚醒管家",
 		placeholder_conversation: "接續與管家的對話",
 		tower_action_failed: "管家拒絕了：{reason}",

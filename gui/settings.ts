@@ -11,9 +11,9 @@ export type Tab = "tailscale" | "lan";
 export type Panel = Tile & { select?(tab: Tab): void };
 const PARTS: Part[] = ["phone", "teams", "server"];
 /** Each part's panel; Phone opens on the tab asked for when it has loaded. */
-export const MAKE: Record<Part, (tab: () => Tab) => Promise<Panel>> = {
+export const MAKE: Record<Part, (tab: () => Tab, local: boolean) => Promise<Panel>> = {
 	phone: (tab) => import("./pair.ts").then((x) => x.pairTile(tab())),
-	teams: () => import("./link.ts").then((x) => x.linkTile()),
+	teams: (_, local) => import("./link.ts").then((x) => x.linkTile(local)),
 	server: () => import("./server.ts").then((x) => x.serverTile()),
 };
 /** The part a section opens, and the tab of Phone it shows. */
@@ -34,7 +34,8 @@ export function mountSettings(root: HTMLElement, allowed: { phone: boolean; serv
 		if (s.loading) return;
 		const turn = ++s.turn;
 		s.loading = true;
-		void make[name](() => s.tab).then((panel) => {
+		// Server marks this computer's own page, including desk windows where Phone is hidden.
+		void make[name](() => s.tab, allowed.server).then((panel) => {
 			s.loading = false;
 			if (turn !== s.turn) return; // closed while it loaded
 			s.panel = panel;
@@ -59,6 +60,7 @@ export function mountSettings(root: HTMLElement, allowed: { phone: boolean; serv
 			if (s.box.hidden) return;
 			s.box.open = true;
 			fill(name, tab);
+			s.box.querySelector("summary")?.focus({ preventScroll: true });
 			s.box.scrollIntoView({ block: "start" });
 		},
 		/** The page is left: every section closes, which stops what it was polling. */

@@ -12,9 +12,10 @@ class Box {
 	body = { kids: 0 as number, replaceChildren(...k: unknown[]) { this.kids = k.length; } };
 	listeners: (() => void)[] = [];
 	scrolled = 0;
+	focused = 0;
 	id: string;
 	constructor(id: string) { this.id = id; }
-	querySelector(selector: string) { return selector === ".set-body" ? this.body : null; }
+	querySelector(selector: string) { return selector === ".set-body" ? this.body : selector === "summary" ? { focus: () => this.focused++ } : null; }
 	addEventListener(type: string, fn: () => void) { if (type === "toggle") this.listeners.push(fn); }
 	scrollIntoView() { this.scrolled++; }
 	/** A person's press on the summary: the open state flips and the browser says so. */
@@ -25,7 +26,10 @@ function page(allowed = { phone: true, server: true }) {
 	const root = { querySelector: (selector: string) => boxes.get(selector.replace("#set-", "")) ?? null } as unknown as HTMLElement;
 	const made: string[] = [], closed: string[] = [], selected: string[] = [], gate = new Map<string, () => void>();
 	const panel = (name: string, tab: Tab): Panel => ({ id: name, title: name, body: () => ({}) as HTMLElement, closed: () => void closed.push(name), ...(name === "phone" ? { select: (t: Tab) => void selected.push(t) } : {}), ...(made.push(`${name}:${tab}`) && {}) });
-	const make = Object.fromEntries((["phone", "teams", "server"] as Part[]).map((n) => [n, (tab: () => Tab) => new Promise<Panel>((done) => gate.set(n, () => done(panel(n, tab()))))])) as Parameters<typeof mountSettings>[2];
+	const make = Object.fromEntries((["phone", "teams", "server"] as Part[]).map((n) => [n, (tab: () => Tab, local: boolean) => new Promise<Panel>((done) => gate.set(n, () => {
+		if (n === "teams") assert.equal(local, allowed.server, "Teams uses the host page, even in a desk window");
+		done(panel(n, tab()));
+	}))])) as Parameters<typeof mountSettings>[2];
 	const settings = mountSettings(root, allowed, make);
 	/** Lets a panel's chunk arrive. */
 	const arrive = async (name: string) => { gate.get(name)?.(); gate.delete(name); await new Promise<void>((r) => setImmediate(r)); };
@@ -37,6 +41,9 @@ test("a section this page may not have stays hidden, and a route to it opens not
 		const p = page(allowed);
 		assert.deepEqual([...p.boxes].filter(([, b]) => b.hidden).map(([n]) => n), hidden);
 		assert.equal(p.boxes.get("teams")!.hidden, false, "Teams is every page's: a paired device reads it");
+		p.settings.show("teams");
+		await p.arrive("teams");
+		assert.equal(p.boxes.get("teams")!.focused, 1);
 		for (const section of ["phone", "wifi", "server"] as const) {
 			p.settings.show(section);
 			await p.arrive(section === "wifi" ? "phone" : section);

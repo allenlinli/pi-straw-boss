@@ -147,11 +147,16 @@ test("a passed board row needs the matching wrapper outcome, not a stale or unre
 
 test("a revived train reruns its checks; a verified build label is compared literally", async () => {
 	const { w, land, untouched } = await riding(["ws01"]), version = "app/web@4.2.0 build 3";
-	const rows = [verify(1, "ws01", version)]; publish(w, rows);
+	const rows = [verify(1, "ws01", version, { kind: "deploy" }), verify(2, "ws01", version)]; publish(w, rows);
 	const writer = { session: TRAIN, pid: 333, started: when(w) };
 	writeBoard(w.stateDir, buildBoard({ project, app, code: CODE, writer, now: w.now(), rows, cars: [] }));
 	await assert.rejects(land({ version }), /restart.*rerun/); untouched();
-	w.tick(1000); publish(w, rows); await land({ version });
+	// Rerun the read-back alone; never repeat an external deployment for a new writer pid.
+	w.tick(1000);
+	const file = join(w.stateDir, "trainboard", project, CODE, "gate-2.json");
+	writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), since: when(w), updated: when(w) }));
+	writeBoard(w.stateDir, buildBoard({ project, app, code: CODE, writer, now: w.now(), rows, cars: [] }));
+	await land({ version });
 });
 
 test("an unknown plan is not merge-only; an explicit no-release reason survives the journal and notice without a fake version", async () => {

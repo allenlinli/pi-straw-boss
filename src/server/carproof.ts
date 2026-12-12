@@ -18,7 +18,7 @@ function passed(stateDir: string, board: Board, step: BoardStep, gate: GateFile,
 	if (step.kind === "deploy-verify" && (readbackVersion(spec) !== version || step.proof !== gate.spec)) return false;
 	if (isObject(spec.on) && spec.on.target !== undefined && (spec.on.target !== target || spec.on.version !== version)) return false;
 	return gate.project === project && gate.app === app && gate.train === train && gate.kind === step.kind && gate.step === step.id &&
-		gate.state === "passed" && gate.exit === 0 && isoTime(gate.updated) && isoTime(gate.since) && Date.parse(board.writer.started) <= Date.parse(gate.since) &&
+		gate.state === "passed" && gate.exit === 0 && isoTime(gate.updated) && isoTime(gate.since) && (step.kind !== "deploy-verify" || Date.parse(board.writer.started) <= Date.parse(gate.since)) &&
 		Date.parse(gate.since) <= Date.parse(gate.updated) && Date.parse(gate.updated) <= Date.parse(board.updated);
 }
 

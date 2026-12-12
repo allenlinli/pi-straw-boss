@@ -80,7 +80,7 @@ export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement, openTeams
 			paint(focused && next.state !== "live");
 			// The previous entry was inside the closed guard until paint moved it. Never replace a valid restoration.
 			if (returning) for (const control of [entry, document.getElementById("settings-title"), document.querySelector<HTMLElement>(".brand"), document.querySelector<HTMLElement>(".zen-menubtn")]) {
-				if (document.activeElement !== document.body && !dialog.contains(document.activeElement)) break;
+				if (document.activeElement !== document.body && !dialog?.contains(document.activeElement)) break;
 				control?.focus({ preventScroll: true });
 			}
 		},

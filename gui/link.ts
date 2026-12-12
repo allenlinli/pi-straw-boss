@@ -20,7 +20,7 @@ function mount(local: boolean) {
 	const root = h("div", { class: "teams-tile" }), status = h("p", { class: "link-status", role: "status" });
 	const readStatus = h("p", { class: "link-status link-read", role: "status" });
 	const head = h("div", { class: "link-head" }), requests = h("div", { class: "link-requests" }), teams = h("div", { class: "link-teams" });
-	const badge = h("strong", { class: "link-usage", role: "status" }), info = h("div"), mode = h("strong", { class: "link-mode" });
+	const badge = h("strong", { class: "link-usage", role: "status" }), info = h("div", null), mode = h("strong", { class: "link-mode" });
 	head.append(h("div", { class: "link-title" }, h("b", null, m.link_name()), badge), info, mode);
 	const base = [head, status, readStatus, requests, teams];
 	function show(state: GuiLinkStatus["state"], managed = false) {

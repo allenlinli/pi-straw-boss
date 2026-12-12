@@ -51,7 +51,7 @@ export function teamRoster(edit?: TeamControls) {
 			if (edit) card.append(sure(m.link_leave(), m.link_leave_sure(), () => edit.act("leave", { team: t.team, force: true })));
 			return card;
 		}
-		const line = h("p");
+		const line = h("p", null);
 		relays.set(t.team, { name: t.name, line, down: t.relayDown });
 		card.append(line);
 		if (edit && t.self.role === "admin" && t.secondAdmin.length) {

@@ -218,6 +218,35 @@ for (const local of [false, true]) test(`Join notice keeps confirms and chimes b
 	assert.equal(join.querySelector("a")?.getAttribute("href"), local ? "settings/teams" : undefined);
 });
 
+test("paired Link keeps the same confirm across status repaints and sends the digest shown on the Zen card", async (t) => {
+	const { cardAlerts } = await import("../gui/cardalerts.ts"), { alertsOf } = await import("../gui/alerts.ts");
+	Object.assign(globalThis, { HTMLButtonElement: El });
+	const btn = new El("button"), pop = new El("div"), list = new El("ul");
+	[btn.id, pop.id, list.id] = ["link-alerts", "link-alerts-pop", "link-alerts-list"];
+	pop.append(list);
+	page.body.replaceChildren(btn, pop);
+	const news: number[] = [], bar = mountLinkBar(false, (n) => news.push(n)), link = snapshot();
+	link.alerts.push({ kind: "unreachable", id: "down/t", team: "t", teamName: "Lab", level: "warning", data: { minutes: 17 } });
+	bar.net(link);
+	const confirm = { from: "peer", fromLabel: "Peer", fromShort: "abcdef", team: "t", args: "display only", tool: "read", dialogId: "D1", digest: "a".repeat(64), tower: "Lab", at: 1 };
+	link.confirms.push(confirm);
+	bar.net(link);
+	const allow = button(list, "Allow");
+	for (const state of ["waiting", "unknown", "refused"] as const) {
+		const net = { bases: [], link: structuredClone(link), linkStatus: { state } };
+		bar.net(net.link);
+		assert.equal(alertsOf(net, 2).size, 0);
+		assert.deepEqual(cardAlerts(net, 2, {}).map((a) => a.card), [{ kind: "confirm", confirm }]);
+		assert.equal(button(list, "Allow"), allow);
+	}
+	assert.deepEqual(news, [1]);
+	const sent = Promise.withResolvers<[string, object]>();
+	t.mock.method(globalThis, "fetch", async (url: string, init: { body: string }) => { sent.resolve([url, JSON.parse(init.body)]); return reply({}); });
+	allow.click();
+	assert.deepEqual(await sent.promise, ["api/link/confirm-answer", { dialogId: confirm.dialogId, digest: confirm.digest, allow: true }]);
+	await settle();
+});
+
 test("Teams polls once per two seconds until detached; a same-minute poll keeps the invite draft and focus, a new notice redraws with the draft", async (t) => {
 	const view = snapshot(), { root, calls, tick } = await open(t, view);
 	assert.deepEqual(calls.map(([name]) => name), ["link/state", "dirs/places", "dirs", "dirs/places", "dirs"]);

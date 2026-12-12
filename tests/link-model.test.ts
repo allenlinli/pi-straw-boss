@@ -15,7 +15,8 @@ const INBOX = { count: 4, from: "box n2knna", others: 0, since: noon(6), drop: n
 const alert = (kind: LinkAlert["kind"], data: LinkAlert["data"], level: LinkAlert["level"] = "warning"): LinkAlert => ({ id: kind, kind, level, team: "t", teamName: "moldplan", data });
 
 test("an outage notice without a measurement gives no duration", () => {
-	for (const data of [{}, { minutes: "unknown" }, { minutes: -1 }]) assert.equal(alertLine(alert("unreachable", data)), "The relay of team moldplan is unreachable");
+	const invalid: LinkAlert["data"][] = [{}, { minutes: "unknown" }, { minutes: -1 }];
+	for (const data of invalid) assert.equal(alertLine(alert("unreachable", data)), "The relay of team moldplan is unreachable");
 	assert.match(alertLine(alert("unreachable", { minutes: 0 })), /for 0 minutes/);
 });
 

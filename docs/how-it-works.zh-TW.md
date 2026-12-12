@@ -871,7 +871,7 @@ sb server 每分鐘檢查一次，車籍狀態改變時也會檢查。已經交�
 
 #### 誰持有這張票
 
-`cli.mjs owner <id> [--json]`、`board_read({ ticket })` 與 `/boss owner <id>` 回答這台電腦上現在誰持有一張票，答案來自 sb server 的同一個操作 `owner`（`src/owner.ts`、`src/ownersources.ts`、`src/server/ownerops.ts`、`src/boardowner.ts`；設計是 `docs/specs/2026-12-09-owner-lookup.md`）。它列出每一筆命中，不替你挑一筆。
+`cli.mjs owner <id> [--json]`、`board_read({ ticket })` 與 `/boss owner <id>` 都能查詢現在誰持有這張票，用的是 sb server 的同一個操作 `owner`（`src/owner.ts`、`src/ownersources.ts`、`src/server/ownerops.ts`、`src/boardowner.ts`；設計是 `docs/specs/2026-12-09-owner-lookup.md`）。它先列出本機所有符合的紀錄，不等其他裝置回覆。
 
 <details>
 <summary>細節</summary>
@@ -882,7 +882,14 @@ sb server 每分鐘檢查一次，車籍狀態改變時也會檢查。已經交�
 
 **答案。** JSON，含 `ticket`、`at`、`conflict` 與 `owners`；每一筆有 `kind`（`main`、`train`、`integrator`、`car`、`pool`、`job`、`closeout`）、`relation`（`doing`、`next`、`done`、`forwarded`、`waiting`、`riding`、`landed`、`returned`、`dropped`、`open`、`claimed`、`sent`、`owes`）、`match`、session 與它的名稱、工作區與分頁、狀態、`since`、綁定的子代理與它是否在跑，以及 `evidence`。順序是進行中、等待中、已結束。來源提到的 session（車的協調者、工作池認領者、已死的主智慧體）會沿著它的傳承（交接、輪替、收養）對到最新的那一個，舊 id 放在 `via`。server 最近一次看網路時沒看到的主智慧體標為 `dead`，收尾紀錄標為 `closed`。兩個活著的主智慧體都以票號把它標成進行中時，`conflict: true`，並附一行說明。CLI 每個持有者印一行，用本地時間。
 
-**界限。** 這個操作只在被請求時跑：用 `fs/promises` 讀檔（最新的 64 個主智慧體容量檔與最新的 64 個列車看板；傳承要追的角色紀錄與收尾紀錄每次請求只讀一次），用容量監看最近一次看到的網路（不呼叫 Herdr 或 git，不開行程），2 秒後停下。沒及時回應、或在上限處被截掉的來源列在 `partial`。其他連結的裝置列在 `unknown`，因為它們的看板不帶票號。
+**界限。** 這個操作只在被請求時跑：用 `fs/promises` 讀檔（最新的 64 個主智慧體容量檔與最新的 64 個列車看板；傳承要追的角色紀錄與收尾紀錄每次請求只讀一次），用容量監看最近一次看到的網路（不呼叫 Herdr 或 git，不開行程），2 秒後停下。沒及時回應、或在上限處被截掉的來源列在 `partial`。
+
+**其他裝置。** 兩台裝置都確認彼此的信任層級是 `dispatch`，且都對同一團隊分享 `status` 後，server 才送出票號。
+每台裝置每分鐘向同一台裝置發出與接受的查詢各限 12 次。
+`peers` 列出對方的回覆：團隊專案裡是否有仍在線的主智慧體持有這張票，票號須完全相符；有的話，只附上遮蔽敏感資訊後的名稱和關係（`doing`、`waiting` 或 `car`）。
+看板仍不帶票號，收到查詢的裝置也不會轉問其他裝置。
+若 `unknown` 顯示 `pending`，請在第一次查詢後 5 到 15 秒內再查同一張票，就能看到稍晚送達的回覆。
+舊版裝置或 5 秒內沒回覆的裝置仍列在 `unknown`（`no answer`），不代表沒人持有。
 
 **沒有 server 時。** `board_read({ ticket })` 與 `/boss owner` 用 session 自己看到的網路自行讀檔，並說 `cars: unknown (sb server not running)`；`cli.mjs owner` 會拒絕，並說明如何啟動 server。遠端回合裡 `board_read` 不給 `owners`，就像不給 `pool`。塔台回合的 `board_read({ ticket })` 直接問 server 的操作。
 

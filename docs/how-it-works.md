@@ -871,7 +871,7 @@ The server checks once a minute and again when its car book changes. Each notice
 
 #### Who owns a ticket
 
-`cli.mjs owner <id> [--json]`, `board_read({ ticket })` and `/boss owner <id>` answer who holds a ticket on this computer now, from one sb server op, `owner` (`src/owner.ts`, `src/ownersources.ts`, `src/server/ownerops.ts`, `src/boardowner.ts`; the design is `docs/specs/2026-12-09-owner-lookup.md`). It lists every hit and picks none.
+`cli.mjs owner <id> [--json]`, `board_read({ ticket })` and `/boss owner <id>` ask who holds one ticket, through the same sb server op, `owner` (`src/owner.ts`, `src/ownersources.ts`, `src/server/ownerops.ts`, `src/boardowner.ts`; the design is `docs/specs/2026-12-09-owner-lookup.md`). It lists every local hit without waiting for other devices.
 
 <details>
 <summary>Details</summary>
@@ -882,7 +882,14 @@ The server checks once a minute and again when its car book changes. Each notice
 
 **The answer.** JSON with `ticket`, `at`, `conflict` and `owners`, each with `kind` (`main`, `train`, `integrator`, `car`, `pool`, `job`, `closeout`), `relation` (`doing`, `next`, `done`, `forwarded`, `waiting`, `riding`, `landed`, `returned`, `dropped`, `open`, `claimed`, `sent`, `owes`), `match`, the session, its name, workspace and tab, its state, `since`, the bound child and whether it runs, and `evidence`. Doing comes first, then waiting, then ended. A session a source names (a car's coordinator, a pool claim's holder, a dead main) is mapped to the head of its lineage (handover, rotation, adopt), with the old ids as `via`. A main the server's latest look of the net does not show is `dead`, and a close-out is `closed`. Two live mains holding the ticket in progress by its id set `conflict: true` and a line that says so. The CLI prints one line per owner in local time.
 
-**Bounds.** The op runs on a request only: it reads with `fs/promises` (the 64 newest mains' capacity files and the 64 newest train boards; the role records and close-outs the lineage follows once per request), uses the capacity watch's last look of the net (no Herdr or git call, no process), and stops at 2 s. `partial` names each source that did not answer in time or was cut at its cap. Other linked devices are listed under `unknown`, since their boards carry no tickets.
+**Bounds.** The op runs on a request only: it reads with `fs/promises` (the 64 newest mains' capacity files and the 64 newest train boards; the role records and close-outs the lineage follows once per request), uses the capacity watch's last look of the net (no Herdr or git call, no process), and stops at 2 s. `partial` names each source that did not answer in time or was cut at its cap.
+
+**Other devices.** The server sends the ticket only after both devices confirm `dispatch` trust and `status` sharing for the team.
+Each device accepts and sends at most 12 queries per peer per minute.
+A reply in `peers` says whether a live main in the team's project holds that exact ticket and, if so, gives only its scrubbed name and relation (`doing`, `waiting` or `car`).
+The board still carries no ticket ids, and the other device never forwards the query.
+If `unknown` says `pending`, repeat the lookup after five seconds and within 15 seconds of the first call to see late replies.
+An older device or one that does not answer within five seconds stays `unknown` (`no answer`), not a negative reply.
 
 **Without the server.** `board_read({ ticket })` and `/boss owner` read the files themselves with the session's own look of the net and say `cars: unknown (sb server not running)`; `cli.mjs owner` refuses and says how to start the server. In a remote turn `board_read` leaves `owners` out, as it does `pool`. A tower run's `board_read({ ticket })` asks the server's op directly.
 

@@ -28,8 +28,8 @@ export interface OwnerDeps {
 	cars?: CarRead; carsWhy?: string;
 	/** The live mains of the net's look; none: nothing is said live or dead (`net` says why). */
 	live?: ReadonlyMap<string, Live>; netWhy?: string;
-	/** Linked devices this lookup cannot see into (§5). */
-	unknown?: { device: string; why: string }[];
+	/** A peer may only learn about pools inside its team's project. */
+	includePool?(project: string): Promise<boolean>;
 	/** The deadline's wait (a test's clock); default a real timer. */
 	sleep?(ms: number): Promise<void>;
 	/** Replaces a source (tests). */
@@ -78,8 +78,9 @@ async function closeouts(dir: string, key: string): Promise<Hit[]> {
 }
 const POOL: Record<string, Relation> = { open: "open", claimed: "claimed", sending: "sent", sent: "sent", done: "done", dropped: "dropped" };
 /** The work pool's items whose task carries the ticket (or names it in its subject): open, claimed and by whom, sent to a device and what it said, or ended. Read through the pool's store (the work store's records and sb's sidecars). */
-async function pool(stateDir: string, key: string): Promise<Hit[]> {
-	return readPools(stateDir).flatMap((p) => readItems(stateDir, p.key)).flatMap((it): Hit[] => {
+async function pool(stateDir: string, key: string, include?: OwnerDeps["includePool"]): Promise<Hit[]> {
+	const all = readPools(stateDir), pools = include ? (await Promise.all(all.map(async p => await include(p.project) ? [p] : []))).flat() : all;
+	return pools.flatMap((p) => readItems(stateDir, p.key)).flatMap((it): Hit[] => {
 		const relation = POOL[it.state], match = sameTicket(it.task.metadata?.ticket, key) ? "ticket" : tokenIn(it.task.subject, key) ? "subject" : undefined;
 		if (!relation || !match || it.dispatch) return []; // a dispatched item is seen only by towers and its lineages (the boss, A1: 「維持現在的範圍」; TD-F008)
 		const { claim, away, from } = it;
@@ -147,12 +148,12 @@ export function carHits(c: CarRead, key: string): Hit[] {
 /** The answer for one query: every source started at once, each cut off at the deadline (`partial`), the hits joined by the core. */
 export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerDeps): Promise<OwnerAnswer> {
 	const s = d.stateDir, cuts = new Set<Source>(), cut = (source: Source) => void cuts.add(source), read: Record<Source, (key: string) => Promise<Hit[]>> = {
-		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => pool(s, k),
+		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => pool(s, k, d.includePool),
 		trainboard: (k) => trainboard(trainboardDir(s), k, cut), jobs: (k) => jobs(join(s, "jobs", "run"), k), cars: async (k) => (d.cars ? carHits(d.cars, k) : []), ...d.sources,
 	};
 	const files = lineageFiles(s).catch(() => ({ records: [], closeouts: [], heirs: new Map<string, string>() })), late = (d.sleep ?? ((ms) => new Promise<void>((r) => void setTimeout(r, ms).unref())))(DEADLINE_MS).then(() => undefined);
 	const got = await Promise.all((Object.keys(read) as Source[]).map(async (name) => [name, await Promise.race([read[name](q.key).catch((): Hit[] => []), late])] as const));
 	const memo = await Promise.race([files, late]), lineage = new Map<string, string[]>(), partial = [...got.filter(([name, h]) => h === undefined || cuts.has(name)).map(([name]) => name), ...(memo ? [] : ["lineage"])]; // late, or cut at its cap
 	const answer = ownersOf({ ticket: q.ticket, at: d.now, hits: got.flatMap(([, h]) => h ?? []), lineage: (x) => lineage.get(x) ?? (lineage.set(x, lineageOf(s, x, memo ?? { records: [], closeouts: [], heirs: new Map() })), lineage.get(x)!), ...(d.live ? { live: d.live } : {}) });
-	return { ...answer, ...(d.unknown?.length ? { unknown: d.unknown } : {}), ...(partial.length ? { partial } : {}), ...(d.cars ? {} : { cars: `unknown (${d.carsWhy ?? "sb server not running"})` }), ...(d.live ? {} : { net: `unknown (${d.netWhy ?? "no recent look of the net"}): no main is said live or dead` }) };
+	return { ...answer, ...(partial.length ? { partial } : {}), ...(d.cars ? {} : { cars: `unknown (${d.carsWhy ?? "sb server not running"})` }), ...(d.live ? {} : { net: `unknown (${d.netWhy ?? "no recent look of the net"}): no main is said live or dead` }) };
 }

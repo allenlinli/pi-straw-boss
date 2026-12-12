@@ -158,6 +158,8 @@ async function timedMove(bound = true) {
 }
 
 async function enableAutoWrap() {
+	world.herdr.workspaces.push({ workspace_id: "wposter", label: "Poster", tokens: {} });
+	world.herdr.addTab("wposter:t1", "main");
 	await world.tower("tower-wposter", "wposter:t9", "wposter:p9").start();
 	writeFileSync(join(world.stateDir, AUTO_FILE), JSON.stringify(seal({ v: 1, rev: 1, on: true, since: new Date(start).toISOString(), by: { via: "pi", name: "test" } })));
 }
@@ -195,7 +197,7 @@ test("a held move appears in the wrap summary but does not prevent auto wrap or 
 	assert.match(refusal, /no ticket/i); assert.match(refusal, /retry.*until/i);
 	await w.m.fire("agent_end"); w.clock.now += 47 * hour;
 	const wrap = await w.m.call("boss_wrap", { summary: "Handoff." });
-	assert.equal(wrap.isError, false, text(wrap)); assert.deepEqual(wrap.result.details, { wrapped: true, auto: true });
+	assert.equal(wrap.isError, false, text(wrap)); assert.deepEqual(wrap.result.details, { wrapped: true, auto: true }, text(wrap));
 	assert.equal(world.broker.delivered.some(d => d.message.includes("why=blocked")), false);
 	const summary = world.broker.delivered.find(d => d.message.includes("why=milestone"))?.message ?? "";
 	assert.match(summary, /Handoff\..*held.*#1.*#2/is); assert.ok(summary.includes(new Date(deadline).toISOString()));

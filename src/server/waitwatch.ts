@@ -28,7 +28,9 @@ function beforeClaim(w: Waiter, link: string) {
 	const item = w.item ?? w.held;
 	if (!item?.claim) return false;
 	if (link.startsWith('time:')) return w.until !== undefined && w.until <= item.claim.at;
-	const proof = item.reached?.[link];
+	// A live item or ticket can satisfy the claim before the first watch records its proof.
+	if (item.claim.inherited) return item.claim.inherited.includes(link);
+	const proof = item.reached?.[link]; // Older claims have no snapshot.
 	return proof?.state === 'landed' && proof.at !== undefined && Date.parse(proof.at) <= item.claim.at;
 }
 function ticketStart(w: Waiter, link: string) {
@@ -47,7 +49,12 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		if (periodic) await settleReleases(d.stateDir, now);
 		else await Promise.resolve(); // leave the car setter before resolving the snapshot
 		const cars = snapshot.some(c => c.waits?.length) || pool.some(i => i.waitsOn?.length || i.after?.length) ? d.waitCars?.() ?? [] : [];
-		const waiters = await resolveWaiters(d.stateDir, snapshot, pool, cars, now);
+		let files: ReturnType<typeof lineageFiles> | undefined;
+		const routes = () => files ??= lineageFiles(d.stateDir);
+		const waiters = await resolveWaiters(d.stateDir, snapshot, pool, cars, now, async (a, b) => {
+			const memo = await routes();
+			return lineageOf(d.stateDir, a, memo).at(-1) === lineageOf(d.stateDir, b, memo).at(-1);
+		});
 		const progress = ticketProgress(cars);
 		// Train books use the checkout's configured project name, not its path. Never read apps.json on a car kick.
 		if (periodic) {
@@ -59,7 +66,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		}
 		const due = waiters.some(w => w.links.some(l => w.facts.get(l)?.state !== 'open' || progress.has(l)));
 		if (!expired.length && (!due || !d.waitDelivery)) return;
-		const routing = await lineageFiles(d.stateDir), chains = new Map<string, string[]>();
+		const routing = await routes(), chains = new Map<string, string[]>();
 		const lineage = (id: string) => { let chain = chains.get(id); if (!chain) chains.set(id, chain = lineageOf(d.stateDir, id, routing)); return chain; };
 		if (expired.length) {
 			const active = new Set(waiters.map(w => `${lineage(w.session).at(-1)}:${taskKey(w)}`));
@@ -104,9 +111,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					if (contrary >= previous && now > previous) { sent.marks[k] = now; await sent.save(); }
 					continue;
 				}
-				if (f.state === 'landed' && beforeClaim(w, l)) {
-					sent.marks[k] = now; await sent.save(); continue;
-				}
+				// No delivery receipt: the holder can clear this link and wait on it again.
+				if (f.state === 'landed' && beforeClaim(w, l)) continue;
 				const text = l.startsWith('time:')
 					? `sb: ${label}: time reached (${new Date(w.until!).toISOString()}).${!w.item && w.links.length > 1 && all ? ` All links reached; clear the wait on #${w.id}.` : ''}`
 					: `sb: ${label} waits on ${l}${f.detail ?? `: ${f.state}`} (${reached} of ${w.links.length} links reached)${!w.item && all ? `: clear waitsOn and take #${w.id}.` : '.'}`;

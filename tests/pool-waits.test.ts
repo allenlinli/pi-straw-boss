@@ -238,6 +238,18 @@ test('R-F002: clearing then adding the same link starts a real wait, even betwee
 	assert.deepEqual(w.told.map(m => m.to), [worker]); assert.match(w.told[0]!.text, /todo #7.*1 of 1.*clear waitsOn/);
 });
 
+test('R-F002: an old proof outside the claim is not inherited; an inherited proof still counts after the book expires', async () => {
+	const w = rig(), it = w.post('wait'); w.wait(it.id, [CAR, TRAIN]); w.end('landed');
+	writeEnd(w.dir, 'demo', TRAIN.slice(6), { v: 1, outcome: 'none', reason: 'none', evidence: 'yard', at: new Date(start).toISOString(), by: worker });
+	await w.tick(); w.told.length = 0; w.wait(it.id, [CAR]); w.advance(1000);
+	const got = w.claim(it.id); assert.ok(!('refusal' in got));
+	w.cars.length = 0; w.advance(1000);
+	mirrorCopy(w.dir, w.key, got.item, { subject: 'wait', metadata: { waitsOn: `${CAR} ${TRAIN}` } }, w.deps.now());
+	const cap = { ...w.cap, waits: [{ id: 7, uid: got.item.claim!.uid, links: [CAR, TRAIN] }] };
+	await w.tick([cap]); await w.tick([cap]);
+	assert.deepEqual(w.told.map(m => m.to), [worker]); assert.match(w.told[0]!.text, /todo #7.*train:.*2 of 2.*clear waitsOn/);
+});
+
 test('R-F003: a landed link on an open item never calls a tower for an absent poster; its deadline still does', async () => {
 	const w = rig(), it = w.post('wait'); w.wait(it.id, [CAR], '1s'); w.live.delete(poster); w.end('landed');
 	await w.tick(); assert.equal(w.told.length, 0);

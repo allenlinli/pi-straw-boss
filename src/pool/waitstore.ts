@@ -1,7 +1,7 @@
 import { StoreBusy, type WorkRecord } from '@weihung1017/work-store';
 import type { LinkState } from '@weihung1017/work-store/rules';
 import type { Item, Links, PoolTask } from './rule.ts';
-import { readSide } from './side.ts';
+import { readSide, writeSide } from './side.ts';
 import { homeOf, poolDir, storeOf, updateItem } from './store.ts';
 import { copyWaits, itemWaits } from './waits.ts';
 
@@ -49,8 +49,11 @@ export function mirrorCopy(stateDir: string, key: string, it: Item, task: PoolTa
 	if (copy.until === it.until && JSON.stringify(copy.waitsOn) === JSON.stringify(itemWaits(it))) return;
 	const folder = poolDir(stateDir, key);
 	storeOf(it.project).transact(it.id, 'mirror', r => {
-		const holder = r.local.holder, claim = readSide(folder, it.id)?.claim;
-		if (holder?.kind !== 'session' || !holder.todo || !claim || claim.n !== it.claim?.n || claim.by !== it.claim.by || holder.session !== claim.by || r.ext?.sb?.home !== homeOf(stateDir)) return;
+		const holder = r.local.holder, side = readSide(folder, it.id), claim = side?.claim;
+		if (holder?.kind !== 'session' || !holder.todo || !side || !claim || claim.n !== it.claim?.n || claim.by !== it.claim.by || holder.session !== claim.by || r.ext?.sb?.home !== homeOf(stateDir)) return;
+		// A later add of a removed link is a new wait, even if no watch ran while it was absent.
+		const inherited = claim.inherited?.filter(link => copy.waitsOn.includes(link));
+		if (inherited && inherited.length !== claim.inherited?.length) writeSide(folder, it.id, { ...side, claim: { ...claim, inherited } });
 		if (copy.waitsOn.length) r.local.waits = copy.waitsOn; else delete r.local.waits;
 		if (copy.until !== undefined) r.local.until = new Date(copy.until).toISOString(); else delete r.local.until;
 		return r;

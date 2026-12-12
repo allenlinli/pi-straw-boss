@@ -6,13 +6,15 @@ import { test, type TestContext } from 'node:test';
 import { openStore, storeDirFor, type WorkRecord } from '@weihung1017/work-store';
 import { bindOp, releaseOp } from '@weihung1017/work-store/rules';
 import type { MainCap, MainFacts } from '../src/capacity.ts';
+import { writeHeir } from '../src/carry.ts';
 import { pushItem } from '../src/pool/away.ts';
 import { poolList } from '../src/pool/list.ts';
 import { newDispatch, withOffer } from '../src/pool/dispatch.ts';
 import { postMove } from '../src/pool/post.ts';
 import { readerWaits } from '../src/pool/readerwaits.ts';
 import { recordRelease } from '../src/pool/releases.ts';
-import { claimItem, devicePool, poolKey, postItem, postItemOnce, readItem, readItems, returnItem, updateItem } from '../src/pool/store.ts';
+import { claimItem, devicePool, finishItem, handItem, poolKey, postItem, postItemOnce, readItem, readItems, returnItem, updateItem } from '../src/pool/store.ts';
+import { mirrorCopy } from '../src/pool/waitstore.ts';
 import { poolWait } from '../src/pool/waittool.ts';
 import { readWaitIndex, waitIndexer } from '../src/pool/waitindex.ts';
 import { createPoolWatch, type PoolWatchDeps } from '../src/server/poolwatch.ts';
@@ -181,6 +183,59 @@ test('R-F002: neither a reserved claim nor its later todo replays earlier landin
 	updateItem(w.dir, w.key, it.id, got.n, i => ({ ...i, claim: { ...i.claim!, imported: start + 1000 } }));
 	await w.tick([{ ...w.cap, waits: [{ id: 1, uid: got.item.claim!.uid, links: [CAR] }] }]);
 	assert.deepEqual(w.told, []);
+});
+
+function claimBeforeLook(opening = false) {
+	const w = rig(), source = w.post('source'), it = w.post('waiting', [source.id]), link = `item:${source.id}`;
+	const first = w.claim(source.id); assert.ok(!('refusal' in first));
+	finishItem(w.dir, w.key, source.id, { n: first.n, now: start });
+	const now = w.advance(1000), got = claimItem(w.dir, w.key, it.id, { by: worker, now, ...(opening && { opening: now + 60_000 }) });
+	assert.ok(!('refusal' in got)); assert.equal(w.store.get(it.id)!.local.reached?.[link], undefined);
+	const uid = got.item.claim!.uid!;
+	const copy = (links: string[], session = worker, until?: number) => {
+		const metadata = { ...(links.length && { waitsOn: links.join(' ') }), ...(until !== undefined && { until: new Date(until).toISOString() }) };
+		mirrorCopy(w.dir, w.key, readItem(w.dir, w.key, it.id)!, { subject: it.task.subject, metadata }, w.deps.now());
+		return { ...w.cap, session, waits: [{ id: 7, uid, links, until }] };
+	};
+	return { ...w, got, link, uid, copy };
+}
+
+for (const path of ['holder', 'opening', 'imported', 'rotation', 'handed']) test(`R-F002: a first proof written after claim never wakes the ${path} waiter, even after restart`, async () => {
+	const w = claimBeforeLook(path === 'opening'), next = '01aa0000', { item, n } = w.got;
+	if (path === 'opening') w.live.delete(worker);
+	const moved = path === 'rotation' || path === 'handed';
+	const caps = moved || path === 'imported' ? [w.copy([w.link], moved ? next : worker)] : [w.cap];
+	if (moved) {
+		w.live.add(next); w.live.delete(worker);
+		if (path === 'rotation') writeHeir(w.dir, worker, next, w.deps.now());
+		else assert.equal(handItem(w.dir, w.key, item.id, n, next, w.deps.now())?.claim?.by, next);
+	}
+	const at = w.advance(1000); await w.tick(caps);
+	assert.deepEqual(w.store.get(item.id)!.local.reached?.[w.link], { state: 'landed', at: new Date(at).toISOString() });
+	assert.ok(at > item.claim!.at); assert.deepEqual(w.told, []);
+	w.advance(1000); await w.tick(caps); assert.deepEqual(w.told, []);
+	assert.equal(readItem(w.dir, w.key, item.id)!.state, 'claimed');
+});
+
+test('R-F002: a new wait and deadline on the imported todo wake once; another lineage with the same uid is independent', async () => {
+	const w = claimBeforeLook(), source = w.post('later'), added = `item:${source.id}`, until = w.advance(1000) + 5000;
+	const copy = w.copy([w.link, added], worker, until), other = { ...w.cap, session: poster, waits: [{ id: 7, uid: w.uid, links: [w.link] }] };
+	await w.tick([copy, other]);
+	assert.deepEqual(w.told.map(m => m.to), [poster]);
+	const got = w.claim(source.id); assert.ok(!('refusal' in got));
+	finishItem(w.dir, w.key, source.id, { n: got.n, now: w.advance(1000) });
+	await w.tick([copy]); w.advance(4000); await w.tick([copy]); await w.tick([copy]);
+	assert.deepEqual(w.told.map(m => m.to), [poster, worker, worker]);
+	assert.match(w.told[1]!.text, new RegExp(`todo #7.*${added}.*2 of 3`));
+	assert.match(w.told[2]!.text, /time reached.*All links reached/);
+});
+
+test('R-F002: clearing then adding the same link starts a real wait, even between looks', async () => {
+	const w = claimBeforeLook();
+	w.advance(1000); await w.tick([w.copy([w.link])]); assert.deepEqual(w.told, []);
+	w.copy([]); const cap = w.copy([w.link]);
+	w.advance(1000); await w.tick([cap]); await w.tick([cap]);
+	assert.deepEqual(w.told.map(m => m.to), [worker]); assert.match(w.told[0]!.text, /todo #7.*1 of 1.*clear waitsOn/);
 });
 
 test('R-F003: a landed link on an open item never calls a tower for an absent poster; its deadline still does', async () => {

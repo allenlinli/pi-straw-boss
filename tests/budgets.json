@@ -25,9 +25,9 @@
   },
   "eager": {
     "ceiling": 180000,
-    "raw": 144330,
-    "gz": 52408,
-    "sha": "32ce400bbe40c92351da3ac0e265b2655435fba2"
+    "raw": 149791,
+    "gz": 54032,
+    "sha": "691d42c9a195697f45ea53da43f326a5b66052fa"
   },
   "chat": {
     "ceiling": 700000,
@@ -37,8 +37,8 @@
   },
   "stylesheet": {
     "ceiling": 200000,
-    "raw": 161443,
-    "gz": 32630,
-    "sha": "32ce400bbe40c92351da3ac0e265b2655435fba2"
+    "raw": 164950,
+    "gz": 33439,
+    "sha": "691d42c9a195697f45ea53da43f326a5b66052fa"
   }
 }

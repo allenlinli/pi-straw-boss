@@ -97,7 +97,17 @@ A box hands no work back to its controller: it asks with `link_wait`.
 
 ## On the page
 
-The head page's work board has a **Pool** fold: each item with its state, holder, points and due time, and **Drop** to end one.
-`/boss pool` and `/boss board` show the same in pi, and `board_read {only:"pool"}` gives agents the pool items.
+Expand **Pool** on the head tower's work board to see each item's ID, project, points and state.
+**Open** means nobody currently holds the item.
+An open item can still have a time limit: **Blocked until** disappears at the time shown.
+A count such as **2 prerequisites** includes finished items, so it tells you neither how many remain nor whether you can claim the item.
+
+A **Claimed** row names the holder when known.
+Standing items show their due time when available.
+The page uses your browser's time zone and shows the date unless it's today.
+Expand a time to see the full date, time and UTC offset.
+
+To end an item, choose **Drop** and confirm its ID and subject.
+In pi, use `/boss pool` or `/boss board` to see the pool; agents can use `board_read {only:"pool"}`.
 
 The full rules are in [The work pool](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#the-work-pool).

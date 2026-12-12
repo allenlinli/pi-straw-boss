@@ -5,7 +5,7 @@ import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
 import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead, posterLineages } from "../pool/lineage.ts";
-import { sweepMoves } from "../pool/post.ts";
+import { dueMoves, sweepMoves } from "../pool/post.ts";
 import { type Away, claimable, closedText, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
 import { claimFile, devicePool, finishItem, lockWait, poolEnabled, poolKey, poolLinks, purgeItems, readItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
@@ -133,11 +133,12 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			await waits.update(caps, items).catch((error: Error) => d.log('wait-error', { text: error.message.slice(0, 200) }));
 			const now = d.now();
 			if (!poolEnabled(d.stateDir)) return; // pool.enabled: false: no lease, offer, notice or sweep (§8)
-			if (!swept && d.ledgerMoves) {
+			const retry = swept && d.ledgerMoves ? await dueMoves(d.stateDir, now) : undefined;
+			if (d.ledgerMoves && (!swept || retry?.size)) {
 				swept = true;
 				// Only a main's moves: one with a topic or a main's role record; a subagent's, or a stranger's, stays (review R2-F007).
 				const mainIds = new Set(readRecords(d.stateDir).filter((r) => r.record.role === "main").map((r) => idOfFile(r.record.file)));
-				const n = sweepMoves(d.stateDir, d.ledgerMoves, now, (from) => ((t) => (t || mainIds.has(from) ? (t?.repos.find((r) => isAbsolute(r)) ?? d.cwdOf?.(from)) : undefined))(topicOf(from)));
+				const n = sweepMoves(d.stateDir, d.ledgerMoves, now, (from) => ((t) => (t || mainIds.has(from) ? (t?.repos.find((r) => isAbsolute(r)) ?? d.cwdOf?.(from)) : undefined))(topicOf(from)), retry);
 				if (n) d.log("pool-swept", { items: n });
 			}
 			// The pools move into the work store once (docs/specs/2026-12-11-work-store.md §8); a pool busy now is moved at a later look.

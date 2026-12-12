@@ -1,67 +1,137 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { basename, isAbsolute, join } from 'node:path';
+import { step } from '@weihung1017/work-store/rules';
 import { writeJson } from '../capacity.ts';
 import { planBatch } from './movewaits.ts';
-import type { Item } from './rule.ts';
+import type { PostOpts } from './post.ts';
+import { everyOf, type Item } from './rule.ts';
 import { sideLock } from './side.ts';
 import { isItemId, lockWait, newItemId, poolDir, poolKey, poolsDir, postItemOnce } from './store.ts';
 import { untilOf } from './timeblock.ts';
-import { moveWaitRefusal } from './waitguard.ts';
+import { edgeRefusal, longMoveRefusal, moveWaitRefusal } from './waitguard.ts';
 
 type Task = Record<string, unknown>;
 interface Move { from: string; moveId: string; tasks: Task[] }
-interface Attempt { project: string; now: number; until?: number; verified: boolean }
-interface Pending { key: string; batch: string; until?: number; carried: (number | null)[]; ids?: string[] }
+interface Attempt extends PostOpts { file: string; verified: boolean; automatic?: boolean; retry?: string }
+type Conditions = Pick<PostOpts, 'until' | 'waitsOn' | 'after' | 'for' | 'forMs' | 'device' | 'every'>;
+interface Pending { key: string; project: string; file: string; batch: string; post: Conditions; carried: (number | null)[]; ids?: string[] }
 const digest = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const deadline = (x: unknown) => typeof x === 'number' && Number.isSafeInteger(x) && Math.abs(x) <= 8.64e15;
+const journal = (state: string) => join(poolsDir(state), 'move-posts');
+const latest = (p: Pending) => p.carried.reduce<number>((a, t) => Math.max(a, t ?? -Infinity), p.post.until ?? -Infinity);
 function read(file: string) {
 	try { return readFileSync(file, 'utf8'); }
 	catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 }
 
+/** The original session keeps retrying until its move posts, possibly by the server in between turns. */
+class HeldMove extends Error {
+	posted: () => boolean;
+	constructor(at: number, posted: () => boolean) {
+		super(`sb: move held with deadline ${new Date(at).toISOString()}. With 24 hours or more left, this project's ttt binding prevents posting. No ticket was created. sb retries automatically when less than 24 hours remain. To correct the deadline, retry pool post with the same move and a shorter until.`);
+		this.posted = posted;
+	}
+}
+
+/** A turn-end refusal leaves only held moves in the queue. At wrap, surface any refusal to the poster. */
+export class PendingMoves {
+	private readonly files = new Map<string, (() => boolean) | undefined>();
+	add(file: string) { if (!this.files.has(file)) this.files.set(file, undefined); }
+	delete(file: string) { this.files.delete(file); }
+	clear() { this.files.clear(); }
+	flush(wrapping: boolean, post: (file: string) => void) {
+		for (const [file, posted] of this.files) {
+			try { if (!posted?.()) post(file); }
+			catch (error) {
+				if (error instanceof HeldMove) this.files.set(file, error.posted);
+				if (wrapping) throw error;
+				if (this.files.get(file)) continue;
+			}
+			this.files.delete(file);
+		}
+	}
+}
+
+/** After startup, inspect only outstanding receipts. Never scan fresh moves in the middle of a turn.
+ * Return basenames in the ledger's own directory, paired with the expected source and move hash. */
+export async function dueMoves(state: string, now: number) {
+	const dir = join(journal(state), 'pending'), files = new Map<string, string>();
+	for (const name of await readdir(dir).catch(() => [])) {
+		if (!/^[0-9a-f]{64}$/.test(name)) continue;
+		try {
+			const p: Pending = JSON.parse(await readFile(join(dir, name), 'utf8')), until = latest(p);
+			if (until > now && step('todo-blocked', 'move', { now, until, binding: true, byHand: true }) === 'ttt-blocked') continue;
+			if (p.file.endsWith('.json') && basename(p.file) === p.file) files.set(p.file, name);
+		} catch { /* posted meanwhile, or unreadable: no automatic post */ }
+	}
+	return files;
+}
+
 /** A pending move is local to its original project, even if the sweep later finds a different cwd.
- * Only the source ledger proves a move or an urgent task. This file remembers times, never proof. */
-function pending(file: string, key: string, batch: string, size: number): Pending | undefined {
+ * Only the source ledger proves a move or an urgent task. This file holds conditions, never proof. */
+function pending(file: string, batch: string, size: number): Pending | undefined {
 	const text = read(file);
 	if (text === undefined) return;
 	const p: Pending = JSON.parse(text);
-	if (p?.key !== key || p.batch !== batch) throw new Error('retry the original pool move in its project with the whole batch');
-	if (((p.until !== undefined || !p.ids) && !deadline(p.until)) || !Array.isArray(p.carried) || p.carried.length !== size || !p.carried.every(at => at === null || deadline(at))
+	if (p?.batch !== batch || !isAbsolute(p.project) || poolKey(p.project).key !== p.key) throw new Error('retry the original pool move in its project with the whole batch');
+	if (((p.post.until !== undefined || !p.ids) && !deadline(p.post.until)) || !Array.isArray(p.carried) || p.carried.length !== size || !p.carried.every(at => at === null || deadline(at))
 		|| (p.ids !== undefined && (!Array.isArray(p.ids) || p.ids.length !== size || !p.ids.every(isItemId) || new Set(p.ids).size !== size))) throw new Error('cannot read the pending pool move');
 	return p;
 }
 
-/** Serialize the session and the startup sweep. Keep the absolute time separately from each todo's
- * own wait, so a corrected post can replace the former without shortening the latter. Reserve ids
- * before writing the first item: a retry after an interrupted write reuses the same records. */
-export function ingestMove(state: string, m: Move, o: Attempt, prepare: (task: Task, after: string[], id: string, until?: number) => Item): Item[] {
-	const { key } = poolKey(o.project), dir = join(poolsDir(state), 'move-posts'), name = digest([m.from, m.moveId]);
-	const mark = join(poolDir(state, key), 'ingested'), file = join(dir, name);
-	return sideLock(dir, name, () => {
-		// Earlier versions used just moveId. New marks cannot be consumed by another poster.
-		if (read(join(mark, 'source', name)) !== undefined || read(join(mark, encodeURIComponent(m.moveId))) !== undefined) return [];
+/** A retry can correct one condition without dropping the others. A standing post and a device post
+ * are mutually exclusive. Once writing has started the entire batch keeps its original conditions. */
+function conditions(o: Attempt, previous?: Pending): Conditions {
+	if (previous?.ids || (previous && o.automatic)) return previous.post;
+	const saved = previous?.post;
+	if (o.every) everyOf(o.every);
+	return {
+		until: o.until ?? saved?.until, waitsOn: o.waitsOn ?? saved?.waitsOn, after: o.after ?? saved?.after,
+		for: o.for ?? saved?.for, forMs: o.forMs ?? saved?.forMs,
+		device: o.device ?? (o.every ? undefined : saved?.device), every: o.every ?? (o.device ? undefined : saved?.every),
+	};
+}
+
+/** Serialize the session and the server. Keep the absolute time separately from each todo's own wait,
+ * so a correction can replace the former without shortening the latter. Reserve ids before writing
+ * the first item: a retry after an interrupted write reuses the same records. */
+export function ingestMove(state: string, m: Move, o: Attempt, prepare: (task: Task, after: string[], id: string, post: PostOpts) => Item): Item[] {
+	const dir = journal(state), name = digest([m.from, m.moveId]), holds = join(dir, 'pending'), file = join(holds, name);
+	const done = join(dir, 'posted'), posted = () => read(join(done, name)) !== undefined;
+	return sideLock(holds, name, () => {
+		if (posted() || (o.retry && o.retry !== name)) return [];
 		const { batch: tasks, after, order } = planBatch(m.tasks);
-		const batch = digest(tasks.map((t, i) => [t.id, t.uid, after[i]])), previous = pending(file, key, batch, tasks.length);
-		if (previous && o.until !== undefined && !o.verified) throw new Error('only the original poster can correct a pending deadline');
-		const until = previous?.ids ? previous.until : o.until ?? previous?.until;
+		const batch = digest(tasks.map((t, i) => [t.id, t.uid, after[i]])), previous = pending(file, batch, tasks.length);
+		if (o.retry && !previous) return [];
+		const { key, project } = poolKey(o.automatic && previous ? previous.project : o.project);
+		if (previous && key !== previous.key) throw new Error('retry this pool move in its original project');
+		if (previous && !o.automatic && !o.verified) throw new Error('only the original poster can correct a pending deadline');
+		// Older releases marked a move in the pool by moveId alone.
+		if (read(join(poolDir(state, key), 'ingested', encodeURIComponent(m.moveId))) !== undefined) return [];
+		const post = conditions(o, previous);
 		const carried = tasks.map((t, i) => {
 			const metadata = t.metadata as Task | undefined, at = untilOf(metadata?.until), saved = previous?.carried[i];
 			if (saved == null || (at !== undefined && at >= saved)) return at ?? null;
 			tasks[i] = { ...t, metadata: { ...metadata, until: new Date(saved).toISOString() } };
 			return saved;
 		});
-		const attempt = { key, batch, until, carried };
-		// A rejected correction must not shorten the previous wait. Only a valid post replaces it.
-		if (o.verified && !previous?.ids && o.until !== undefined && o.until > (previous?.until ?? -Infinity)) writeJson(dir, name, attempt);
-		const no = moveWaitRefusal(state, o.project, tasks, o.now, until);
+		const attempt = { key, project, file: previous?.file ?? basename(o.file), batch, post, carried };
+		const no = moveWaitRefusal(state, project, tasks, o.now, post.until) ?? edgeRefusal(state, key, post.waitsOn ?? []);
+		if (no === longMoveRefusal && (previous || (o.verified && o.until !== undefined))) {
+			const hold = !previous || (!previous.ids && o.verified && (o.until ?? -Infinity) > (previous.post.until ?? -Infinity)) ? attempt : previous;
+			if (hold !== previous) writeJson(holds, name, hold);
+			throw new HeldMove(latest(hold), posted);
+		}
 		if (no) throw new Error(no);
 		const ids = previous?.ids ?? tasks.map(() => newItemId());
-		const posted = tasks.map((task, i) => prepare(task, after[i].map(j => ids[j]), ids[i], until));
-		writeJson(dir, name, { ...attempt, ids });
-		for (const i of order) posted[i] = postItemOnce(state, posted[i]).item;
-		writeJson(join(mark, 'source'), name, { at: o.now, items: ids });
+		const options = { ...o, ...post, project, aim: o.aim && previous ? project : o.aim };
+		const items = tasks.map((task, i) => prepare(task, after[i].map(j => ids[j]), ids[i], options));
+		writeJson(holds, name, { ...attempt, ids });
+		for (const i of order) items[i] = postItemOnce(state, items[i]).item;
+		writeJson(done, name, { at: o.now, key, items: ids });
 		rmSync(file, { force: true });
-		return posted;
-	}, o.verified ? lockWait.ms : 0);
+		return items;
+	}, o.automatic ? 0 : lockWait.ms);
 }

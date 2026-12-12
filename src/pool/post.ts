@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { everyOf, FOR_MS, type Item, type PoolTask } from "./rule.ts";
 import { checkTask, withoutProof } from "./task.ts";
 import { ingestMove } from './movejournal.ts';
+export { dueMoves, PendingMoves } from './movejournal.ts';
 import { isItemId, postItem, preparePost } from "./store.ts";
 import { taskTargets } from "../topic.ts";
 import { readRecords } from "../roles.ts";
@@ -46,7 +47,7 @@ function ledgerOfPoster(state: string, from: string): Json[] {
 export const poolTaskOf = (t: Json): PoolTask => (({ id: _i, status: _s, blockedBy: _b, origin: _o, moved: _m, ...rest }) => rest as PoolTask)(t);
 
 /** A move to `pool` posts once. `from` must be the poster's session when given. */
-export function postMove(stateDir: string, file: string, o: PostOpts & { from?: string; ledger?: () => Json[] }): Item[] {
+export function postMove(stateDir: string, file: string, o: PostOpts & { from?: string; ledger?: () => Json[]; automatic?: boolean; retry?: string }): Item[] {
 	const m = readPoolMove(file);
 	if (o.from !== undefined && m.from !== o.from) throw new Error("that move is another session's: post your own moves");
 	// The move file is an input, not evidence. Check the entire batch before writing its first item. An offline sweep finds the same tombstones through sb's role record.
@@ -61,25 +62,25 @@ export function postMove(stateDir: string, file: string, o: PostOpts & { from?: 
 	}
 	const verified = o.from === m.from && m.tasks.length === tombs.size && m.tasks.every(movedUid)
 		&& new Set(m.tasks.map(t => t.uid)).size === tombs.size;
-	const items = ingestMove(stateDir, m, { ...o, verified }, (t, after, id, until) => preparePost({
-		...common(o), until, movedUid: movedUid(t), ...(isObject(t.metadata) && t.metadata.priority === 'urgent' ? { priorityProof: 'ledger' } : {}),
-		task: aimed(withoutProof(poolTaskOf(t)), o), after: [...after, ...(o.after ?? [])],
+	const items = ingestMove(stateDir, m, { ...o, file, verified }, (t, after, id, post) => preparePost({
+		...common(post), movedUid: movedUid(t), ...(isObject(t.metadata) && t.metadata.priority === 'urgent' ? { priorityProof: 'ledger' } : {}),
+		task: aimed(withoutProof(poolTaskOf(t)), post), after: [...after, ...(post.after ?? [])],
 	}, id));
 	if (items.length) rmSync(file, { force: true });
 	return items;
 }
 
-/** The server's start sweep: every move file of the ledger's folder whose destination is `pool`, posted for its source's project (`projectOf`, none: left for its session's own turn end). Returns how many items. */
-export function sweepMoves(stateDir: string, ledgerMoves: string, now: number, projectOf: (from: string) => string | undefined): number {
+/** The server sweeps all moves on startup, then only due receipts. Both paths require the source's project lookup. */
+export function sweepMoves(stateDir: string, ledgerMoves: string, now: number, projectOf: (from: string) => string | undefined, retry?: ReadonlyMap<string, string>): number {
 	let names: string[] = [], n = 0;
-	try { names = readdirSync(ledgerMoves).filter((f) => f.endsWith(".json")); } catch { return 0; }
+	try { names = retry ? [...retry.keys()] : readdirSync(ledgerMoves).filter((f) => f.endsWith(".json")); } catch { return 0; }
 	for (const name of names) {
 		const file = join(ledgerMoves, name);
 		let m: ReturnType<typeof readPoolMove>;
 		try { m = readPoolMove(file); } catch { continue; }
 		const project = projectOf(m.from);
 		if (!project) continue;
-		try { n += postMove(stateDir, file, { project, by: `session:${m.from}`, now, aim: project, from: m.from }).length; } catch { /* the next sweep tries again */ }
+		try { n += postMove(stateDir, file, { project, by: `session:${m.from}`, now, aim: project, from: m.from, automatic: true, retry: retry?.get(name) }).length; } catch { /* the next sweep tries again */ }
 	}
 	return n;
 }

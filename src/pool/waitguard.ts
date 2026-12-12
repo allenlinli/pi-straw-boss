@@ -36,6 +36,7 @@ export function changedWaitRefusal(dir: string, mark: { key: string; item: strin
 	if (parsed && parsed !== 'invalid') return edgeRefusal(dir, mark.key, parsed.links, mark.item);
 }
 
+export const longMoveRefusal = 'sb: a block 24 hours or more away moves to ttt in a project bound to it, not to the pool';
 /** Check before the ledger tombstones the batch, and again when ingesting a move file. */
 export function moveWaitRefusal(dir: string, project: string, tasks: readonly Task[], now: number, until?: number) {
 	const links: string[] = [];
@@ -46,7 +47,7 @@ export function moveWaitRefusal(dir: string, project: string, tasks: readonly Ta
 	}
 	if (timeBlocked(until, now)) {
 		const to = step('todo-blocked', 'move', { now, until, binding: storeBound(project), byHand: true });
-		if (to !== 'pool-blocked') return isRefusal(to) ? `sb: ${to.reason}` : 'sb: a block 24 hours or more away moves to ttt in a project bound to it, not to the pool';
+		if (to !== 'pool-blocked') return isRefusal(to) ? `sb: ${to.reason}` : longMoveRefusal;
 	}
 	if (links.length) return edgeRefusal(dir, poolKey(project).key, links);
 }

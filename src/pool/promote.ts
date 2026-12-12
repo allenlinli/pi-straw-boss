@@ -124,7 +124,7 @@ export async function promoteParks(kit: Kit, caller: Omit<Caller, 'id'>, items: 
 			tickets.push(result.details);
 			messages.push(result.text);
 		} catch (error) {
-			messages.push(`${it.id} was parked until ${new Date(it.until!).toISOString()}. ${(error as Error).message}`);
+			messages.push(`${(error as Error).message} ${it.id} stays posted with its deadline of ${new Date(it.until!).toISOString()}. Do not post again. Follow the promotion notice only if no ticket was created.`);
 		}
 	}
 	const posted = text(new Set(tickets.map(t => t.item)));

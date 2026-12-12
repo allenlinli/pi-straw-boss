@@ -41,9 +41,13 @@ export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement, openTeams
 		event.preventDefault();
 		openTeams();
 	});
-	function paint() {
+	function paint(focused = false) {
 		const { state: page } = connection, live = page === "live", host = live ? slot : overlay;
-		if (host !== target) (target = host).append(region);
+		if (host !== target) {
+			const restore = focused || document.activeElement === entry;
+			(target = host).append(region);
+			if (restore) entry.focus({ preventScroll: true });
+		}
 		const loading = page === "connecting", expired = stale || !live;
 		const title = loading ? m.loading() : !expired ? usage(state?.state)
 			: page === "offline" || page === "replaced" ? m.link_home_stale() : m.link_home_updating();
@@ -66,10 +70,12 @@ export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement, openTeams
 			stale = false;
 			paint();
 		},
-		status(next: Status) {
+		status(next: Status, guard?: (status: Status) => void) {
+			const focused = document.activeElement === entry;
+			guard?.(next); // showModal and close can both move focus before the region changes parents
 			if (next.problem || (connection.state === "live" && next.state !== "live")) stale = true;
 			connection = next;
-			paint();
+			paint(focused);
 		},
 	};
 }

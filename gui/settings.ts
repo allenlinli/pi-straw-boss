@@ -20,6 +20,7 @@ export const MAKE: Record<Part, (tab: () => Tab, local: boolean) => Promise<Pane
 const PART_OF = (section: Section): [Part, Tab] => (section === "wifi" ? ["phone", "lan"] : [section, "tailscale"]);
 
 export function mountSettings(root: HTMLElement, allowed: { phone: boolean; server: boolean }, make: typeof MAKE = MAKE) {
+	let connection = 0;
 	const state = PARTS.map((name) => {
 		const box = root.querySelector<HTMLDetailsElement>(`#set-${name}`)!, body = box.querySelector<HTMLElement>(".set-body")!;
 		box.hidden = name !== "teams" && !allowed[name];
@@ -32,15 +33,20 @@ export function mountSettings(root: HTMLElement, allowed: { phone: boolean; serv
 		if (tab) s.tab = tab;
 		if (s.panel) return void (tab && s.panel.select?.(tab));
 		if (s.loading) return;
-		const turn = ++s.turn;
+		const turn = ++s.turn, started = connection;
 		s.loading = true;
 		// Server marks this computer's own page, including desk windows where Phone is hidden.
 		void make[name](() => s.tab, allowed.server).then((panel) => {
-			s.loading = false;
 			if (turn !== s.turn) return; // closed while it loaded
+			s.loading = false;
+			if (!s.box.open) return;
 			s.panel = panel;
 			s.body.replaceChildren(panel.body());
-		}, () => (s.loading = false));
+		}, () => {
+			if (turn !== s.turn) return;
+			s.loading = false;
+			if (started !== connection && s.box.open && !s.box.hidden) fill(name);
+		});
 	}
 	/** Drops a section's panel: its polls stop with `closed`, and its content goes. */
 	function drop(name: Part) {
@@ -62,6 +68,11 @@ export function mountSettings(root: HTMLElement, allowed: { phone: boolean; serv
 			fill(name, tab);
 			s.box.querySelector("summary")?.focus({ preventScroll: true });
 			s.box.scrollIntoView({ block: "start" });
+		},
+		/** Retry missing chunks in place, never replay tab selection, focus or a mounted panel's effects. */
+		resume() {
+			connection++;
+			for (const s of state) if (s.box.open && !s.box.hidden && !s.panel) fill(s.name);
 		},
 		/** The page is left: every section closes, which stops what it was polling. */
 		hide() {

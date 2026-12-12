@@ -16,7 +16,7 @@ import type { Post } from "./composer.ts";
 import type { Alert } from "./alerts.ts";
 import type { Drawer } from "./drawer.ts";
 import type { mountPanels, Tile } from "./layer.ts";
-import type { mountSettings } from "./settings.ts";
+import { settingsRoute } from "./settingsroute.ts";
 import { mountAutoSwitch } from "./auto.ts";
 import { mountConnect } from "./connect.ts";
 import { MODAL, mountHotkeys } from "./hotkeys.ts";
@@ -122,10 +122,9 @@ const withZen = (call: (z: Zen) => void) => {
 // The settings page's sections (Phone, Teams, Server) are a chunk of their own, fetched the first time the page opens; they are built when a section opens and dropped when it closes (settings.ts).
 // Phone and the server's panel are this computer's: a paired device has neither, and a desk window has no Phone (desk.ts).
 const allowed = settingsAllowed(location.hostname), phoneOk = allowed.phone; // restarting the server and reading its log are this computer's too (the server answers 403 local_only to a paired device)
-let settings: Promise<ReturnType<typeof mountSettings>> | undefined;
-const withSettings = (call: (s: ReturnType<typeof mountSettings>) => unknown) => void (settings ??= import("./settings.ts").then(({ mountSettings }) => mountSettings(el("settings-view"), allowed))).then(call);
+const settings = settingsRoute(() => import("./settings.ts").then(({ mountSettings }) => mountSettings(el("settings-view"), allowed)));
 /** Opens a section of the settings page: in place when the page is open, else by its route (which a link can also carry). */
-const openSection = (section: Section) => (core.current.view === "settings" ? withSettings((s) => s.show(section)) : router.go({ view: "settings", section }));
+const openSection = (section: Section) => (core.current.view === "settings" ? settings.show(section) : router.go({ view: "settings", section }));
 
 // The header, the alert queue, and the focus views follow every snapshot. A hidden page keeps only the newest snapshot and draws it
 // when it comes back, so a background tab does no DOM work; the timeline follows on every route, the map is drawn only while in view.
@@ -181,8 +180,8 @@ function navigate(next: Route, before: Route) {
 	el("prefs").toggleAttribute("aria-current", next.view === "settings");
 	el("stage").dataset.view = next.view === "head" || (next.view === "session" && next.ws === HEAD_KEY) ? "head" : slot; // the head page has no dossier (its facts are the page's own); the side column (the dossier) is the session view's alone
 	withFocus((f) => f.show(netOf(next), netOf(before), from));
-	if (next.view === "settings") withSettings((s) => core.current === next && s.show(next.section));
-	else if (before.view === "settings") withSettings((s) => s.hide());
+	if (next.view === "settings") settings.show(next.section);
+	else if (before.view === "settings") settings.hide();
 }
 
 const leaveSettings = () => (depthOf(window.history.state) > 0 ? window.history.back() : router.go({ view: "map" })); // `history` is the module's own reader of a session's log
@@ -225,8 +224,8 @@ const linkHome = mountLinkHome(el("link-home"), el("link-wait"), () => openSecti
 const notify = mountNotify(core.notified);
 
 function report(next: Status) {
-	connect(next); // the overlay opens or closes before Zen's card redraws under it (its controls change with the state, and the overlay notes and restores the focus)
-	linkHome.status(next);
+	linkHome.status(next, connect); // move the focused entry across the modal before Zen redraws
+	settings.live(next.state === "live");
 	core.status(next);
 	const stale = next.state === "reconnecting" || next.state === "offline" || next.state === "replaced";
 	document.body.dataset.stale = el("stage").dataset.stale = String(stale);

@@ -47,6 +47,7 @@ test("an idle manual main gets no pool wake before its first turn, then the same
 	w.a.emit(BACKGROUND_EVENT, undefined); // an empty capacity refresh is no turn either
 	await w.tick();
 	assert.deepEqual(w.sent, []);
+	assert.equal(readCaps(join(w.stateDir, "capacity"))[0]?.open, 0);
 	await w.a.fire("turn_start");
 	await w.a.fire("turn_end");
 	await w.tick(); await w.tick();
@@ -65,9 +66,13 @@ test("a pane still pointing at its previous pi does not prove a first turn; the 
 	}
 });
 
-for (const mode of ["directed", "tower-opened", "unattended", "auto"] as const) test(`first-turn protection still delivers ${mode} work`, async t => {
+for (const mode of ["directed", "tower-opened", "ongoing", "unattended", "auto"] as const) test(`first-turn protection still delivers ${mode} work`, async t => {
 	const w = await setup(t), it = w.post(mode === "directed");
 	if (mode === "tower-opened") w.pane.tokens.sb_opened_by = "requester";
+	if (mode === "ongoing") {
+		w.a.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, status: "in_progress", subject: "Prior assignment" }], nextId: 2 } });
+		w.a.emit(BACKGROUND_EVENT, undefined);
+	}
 	if (mode === "auto") w.enableAuto();
 	await w.tick(mode === "unattended");
 	assert.deepEqual(w.sent.map(m => [m.to, m.text.includes(it.id), Boolean(m.noWake)]), [[w.a.id, true, false]]);

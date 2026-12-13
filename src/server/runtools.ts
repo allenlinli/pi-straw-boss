@@ -290,7 +290,7 @@ export async function runTool(host: ToolHost, kind: Kind, name: string, args: Re
 		if (kind !== "local") throw new Error("Only a local run reads main opening facts");
 		return json(await runMainFacts(sideOf(host), args, typeof args.forward === "string" ? workOf(host, args.forward) : undefined));
 	}
-	if (name === "boss_open_main" && args.project !== undefined && args.role !== INTEGRATOR && kind !== "local") throw new Error("Only a local tower dispatch can select a main's project");
+	if (name === "boss_open_main" && args.project !== undefined && args.role !== INTEGRATOR && kind === "head") throw new Error("Only a local tower dispatch can select a main's project");
 	if (name === "boss_open_main" && args.role === "worker") throw new Error("This box opens workers only from pool items; the sender posts with `pool post {device, worker}` (sb ≥0.135).");
 	if (kind === "ally") return allyTool(host, name, args, extra);
 	return localTool(host, name, args, extra);
@@ -334,6 +334,7 @@ async function allyTool(host: ToolHost, name: string, args: Record<string, unkno
 			if (gated) await askOpener(doorOf(host), slip, true, true);
 		} else if (args.role !== undefined) throw new Error("An ally run opens no train: a train is opened by the tower of this computer on an integrator's manifest");
 		else {
+			if (args.project !== undefined) throw new Error("Only a local tower dispatch can select a main's project");
 			const sender = str(args, "sender", 300);
 			if (sender.startsWith("link:") && !peerSender(who, sender)) throw new Error("An ally run opens a main for its own sender only: that device is not the sender of this run");
 		}
@@ -666,6 +667,8 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			// another workspace holds hands the item to that workspace's tower (M11). Ally opens, standing mains, roles, forks and adopts keep the text path (RV-F018), and so does every open while the pool is off.
 			if (!ally && args.forward !== undefined && (args.role !== undefined || args.fork !== undefined || args.adopt !== undefined || args.pool !== undefined || args.duty === "standing")) throw new Error("forward opens a coordinator main for a work event: no role, fork, adopt, pool or standing duty");
 			if (!ally && args.duty === "standing" && typeof args.pool === "string" && host.stateDir && findItem(host.stateDir, args.pool)?.item.dispatch) throw new Error("Nothing opened: a standing main never takes a dispatched pool item; open a coordinator for it (TD-F010)");
+			// A slip names its integration project. Reject a mistyped role before treating that name as a checkout.
+			if (args.project !== undefined && args.role !== undefined && args.role !== TRAIN) throw new Error(`role must be "train" or "integrator" when given, not ${JSON.stringify(args.role).slice(0, 40)}`);
 			const project = args.project === undefined ? undefined : str(args, "project", 300);
 			if (!ally && host.stateDir && poolEnabled(host.stateDir) && args.role === undefined && args.fork === undefined && args.adopt === undefined && args.duty !== "standing") {
 				const ev = args.forward === undefined ? undefined : workOf(host, str(args, "forward", 200));

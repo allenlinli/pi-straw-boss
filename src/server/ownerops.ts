@@ -1,14 +1,10 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { storeKey } from "@weihung1017/work-store";
 import { allyLabel } from "../boardauto.ts";
 import { DEVICE_FRESH_MS, type MainFacts } from "../capacity.ts";
 import { OWNER_MS, type OwnerPoint, type OwnerScope, type PeerOwner, type PeerRelation, singleTicket } from "../link/ownerwire.ts";
 import { insideAsync } from "../link/routing.ts";
 import { type Live, type Owner, ownerQuery, TICKET_FORM } from "../owner.ts";
 import { lookupOwners, type OwnerDeps } from "../ownersources.ts";
-import { poolDir } from "../pool/store.ts";
-import { ticketOwner } from "../pool/tickets.ts";
+import { type PoolScope, reservedProject } from "../pool/owner.ts";
 import type { CarBook } from "./carbook.ts";
 import type { Reply, Request } from "./socket.ts";
 
@@ -27,7 +23,7 @@ export function liveOf(look: Look, now: number): Map<string, Live> | undefined {
 	if (!look || now - look.at > DEVICE_FRESH_MS) return undefined;
 	return new Map(look.facts.map((m) => [m.session, { name: m.name, state: m.state, workspace: m.workspaceLabel ?? m.workspace, ...(m.tab ? { tab: m.tab } : {}), workers: [...m.workers] }]));
 }
-function local(o: OwnerOps, q: { ticket: string; key: string }, look: Look, scope: Pick<OwnerDeps, "includePool" | "ticketPool">) {
+function local(o: OwnerOps, q: { ticket: string; key: string }, look: Look, scope: PoolScope) {
 	const now = o.now(), live = liveOf(look, now), cars = o.book?.()?.ownerRead();
 	return lookupOwners(q, { stateDir: o.stateDir, now, ...(cars ? { cars } : { carsWhy: "the sb server is still starting" }), ...(live ? { live } : { netWhy: "the sb server has no look of the net from the last 5 minutes" }),
 		...scope, ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.sources ? { sources: o.sources } : {}) });
@@ -53,19 +49,6 @@ export async function answerForPeer(o: OwnerOps, ticket: string, project: string
 	}
 	return answer.partial || answer.net || answer.cars ? undefined : { hit: false };
 }
-function checkedProject(key: string, project: unknown): string | undefined {
-	return typeof project === "string" && storeKey(project).slice(0, 16) === key ? project : undefined;
-}
-/** A pool key alone is not a ticket binding. Check the pending reservation in that pool, not a caller-supplied path. */
-async function reservedProject(dir: string, pool: unknown, ticket: string): Promise<string | undefined> {
-	if (typeof pool !== "string") return;
-	try {
-		const file = join(poolDir(dir, pool), "project.json");
-		const [marker, claim] = await Promise.all([readFile(file, "utf8"), ticketOwner(dir, pool, ticket)]);
-		if (claim?.poolStart && !claim.poolStart.entered && !claim.uid) return checkedProject(pool, JSON.parse(marker)?.project);
-	} catch { /* unavailable or invalid marker */ }
-	return;
-}
 function point(o: OwnerOps, ticket: string, scope: OwnerScope) {
 	try { return o.point?.(ticket, scope); } catch { return; } // a failed link cannot prevent the local read
 }
@@ -82,9 +65,9 @@ export function ownerReply(o: OwnerOps, request: Request): Promise<Reply> | unde
 	if ("refusal" in q || (fresh && !singleTicket(request.ticket))) return Promise.resolve({ ok: false, error: `Not a ticket id: ${TICKET_FORM}.` });
 	if (fresh) return freshReports(o, q.ticket, request.pool);
 	// A main can hold tickets from several projects. Its current pane and a subject mention prove no binding.
-	const projects = new Set<string | undefined>();
-	return local(o, q, o.look?.(), { ticketPool: p => projects.add(checkedProject(p.key, p.project)) }).then(a => {
-		const project = singleTicket(request.ticket) && !a.partial?.includes("pool") && projects.size === 1 ? [...projects][0] : undefined;
+	let confirmed: string | undefined;
+	return local(o, q, o.look?.(), { ticketProject: p => { confirmed = p; } }).then(a => {
+		const project = singleTicket(request.ticket) && !a.partial?.includes("pool") ? confirmed : undefined;
 		return { ok: true, ...a, ...point(o, q.ticket, { project })?.read() };
 	}, (error: Error) => ({ ok: false, error: error.message }));
 }

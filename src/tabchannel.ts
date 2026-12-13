@@ -42,7 +42,7 @@ export function tabChannels({ pi, cfg, s }: Kit, onEvent: (channel: Channel, eve
 		if (at.tabId === s.at.tabId && at.paneId === s.at.paneId && at.workspaceId === s.at.workspaceId) return;
 		const ws = all.find((w) => w.workspace_id === at.workspaceId);
 		if (!ws) throw new Error("Herdr could not find this session's destination workspace");
-		if (isHead(ws) || isSub(ws)) throw new Error(`This session cannot join the net in ${isHead(ws) ? "the head tower's workspace" : "a sub workspace"}`);
+		if (isHead(ws) || isSub(ws)) throw fatal(`This session cannot join the net in ${isHead(ws) ? "the head tower's workspace" : "a sub workspace"}`);
 		const channel = channelFor(at.tabId, true);
 		await ready(channel); // Switch place and channel together only once the destination can decide a claim.
 		s.at = at;

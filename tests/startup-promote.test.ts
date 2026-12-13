@@ -51,6 +51,9 @@ async function interrupted(t: TestContext, restore = false) {
 
 test("an opened main retries the failed session list after spending its token, on the tab it moved to", async t => {
 	const { a, here, broker, retry } = await interrupted(t);
+	broker.listErrors.push("List sessions timeout");
+	await retry();
+	assert.equal(a.tokens.sb_role, "member");
 	here.tab_id = destination;
 	await retry();
 	assert.equal(a.tokens.sb_role, "main");
@@ -83,6 +86,17 @@ for (const occupant of ["main", "train"] as const) test(`retry respects the ${oc
 	assert.equal(a.tokens.sb_role, "member");
 	assert.equal(broker.states.has(channel(source)), false);
 	assert.equal(broker.states.get(channel(destination))?.revision, occupant === "main" ? 1 : undefined);
+});
+
+test("a definitive workspace refusal ends the retry even if the pane moves back later", async t => {
+	const { a, here, herdr, broker, retry } = await interrupted(t);
+	herdr.workspace("wB").worktree = { is_linked_worktree: true };
+	Object.assign(here, { tab_id: "wB:t1", workspace_id: "wB" });
+	await retry();
+	assert.ok(a.notices.some(n => /a sub workspace/.test(n.text)));
+	Object.assign(here, { tab_id: source, workspace_id: "wA" });
+	await retry();
+	assert.equal(broker.states.size, 0);
 });
 
 test("shutdown cancels a pending startup promotion", async t => {

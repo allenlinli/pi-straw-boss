@@ -51,11 +51,13 @@ export function createMembership(kit: Kit, { presence, election, guard, briefing
 	const refresh = async (automatic: boolean, current: boolean) => {
 		if (!s.joined) return;
 		const warnings = s.warnings;
+		let looking = current;
 		try {
 			const sessions = await sessionList(s, s.c), location = sessions.find((x) => x.id === me())?.herdrLocation;
 			const all = await workspaces(run);
 			warnings?.recovered("herdr");
 			if (current && !s.isMain && !s.isTrain) await follow(location, all);
+			looking = false; // Only this read can be retried, not the role changes or the claim.
 			const snap = s.c.snapshot();
 			if (snap.owner?.sessionId !== me()) s.pinned = undefined;
 			const recorded = (snap.state?.payload as { main?: string } | undefined)?.main;
@@ -77,7 +79,7 @@ export function createMembership(kit: Kit, { presence, election, guard, briefing
 				else if (autoTower) void openTower(undefined, true).catch((error: Error) => error.message !== STOPPED && !warnings?.background(error) && tell(`Straw Boss: could not open the tower: ${error.message}`, "warning"));
 			}
 		} catch (error) {
-			if (current) throw error; // never act on the previous tab after a failed lookup
+			if (current) throw looking ? Object.assign(error as Error, { lookup: true }) : error;
 			if (!automatic || !warnings?.background(error)) tell(`Straw Boss: ${(error as Error).message}`, "warning");
 		}
 	};

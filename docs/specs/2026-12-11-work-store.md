@@ -448,7 +448,7 @@ The look now handles every end that sb did not write itself. It runs under the r
 
 pi-team-work answers T4 and T5, and emits T2, only when `ttt capabilities` lists the features `work-store` and `create-item` (ttt 4.2.0). Its general version floor does not change, so team_work keeps working on an older ttt, and the pool then works alone. `handoff.ts` and `close.ts` do not change, since their ttt calls write the store.
 
-Promotion (shared-pool §5) keeps its rules and D7–D10. On the store it binds `remote` on the same record and takes nothing off the board. `pool promote` is refused before T5 for a record that is bound, ended, or offered (`local.reach`), or whose store has no binding; a store with no binding gets the D10 notice instead. `ttt create --item` makes the same checks, and sb makes them first so no call is wasted. The holder's answer names the `todo update` call that sets `metadata.ticket`. Waiters are not re-pointed: `item:<uid>` still resolves, and `ticket:<id>` now resolves too.
+Promotion (shared-pool §5) keeps its rules and D7–D10. On the store it binds `remote` on the same record and takes nothing off the board. `pool promote` is refused before T5 for a record that is bound, ended, or offered (`local.reach`), or whose store has no binding; in a store with no binding, only the poster gets the [D10 reminder](2026-12-11-shared-pool.md#8-decisions-for-the-boss-decided-1211), on the next project listing for personal posts. `ttt create --item` makes the same checks, and sb makes them first so no call is wasted. The holder's answer names the `todo update` call that sets `metadata.ticket`. Waiters are not re-pointed: `item:<uid>` still resolves, and `ticket:<id>` now resolves too.
 
 ### 13.5 Decided by the boss (12/12)
 

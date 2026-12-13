@@ -867,9 +867,10 @@ sb reserves the ticket on this computer, then asks about that ticket only in tea
 **Creating a ticket for pool work.** After 24 hours, sb sends one notice to the holder, otherwise the poster, otherwise the project's tower.
 For timed work, the clock starts when the time block ends.
 A return after import or close-out, a car slip for the item, a push with a worker or `/boss pool promote <item>` can trigger the notice sooner.
-Without a tracker binding, only the poster gets a reminder at 24 hours to finish, drop or keep the item. The clock never drops it.
+Without a tracker binding, only the poster gets a reminder after 24 hours in the queue to finish, drop or keep the item. The clock never drops it.
+If you posted it with `/boss pool post`, the reminder appears once, the next time you list that project with `/boss pool` or `/boss pool list --project DIR`.
 
-On the notice or the boss's request, the recipient calls `pool {action:"promote", item}`.
+On the ticket notice or the boss's request, the recipient calls `pool {action:"promote", item}`.
 Standing work, offers limited to named sessions, ended items and items with tickets cannot be promoted.
 The session reserves the item for one creation attempt, releases the lock and asks pi-team-work 0.7 to run `ttt create --item` (ttt 4.2 or later).
 Only verified urgent work gets priority 1. If the result is uncertain, check the tracker instead of creating another ticket.

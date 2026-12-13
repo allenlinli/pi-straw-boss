@@ -112,9 +112,12 @@ If the post succeeded but ticket creation failed, keep the item id and follow th
 
 For shorter waits, sb normally asks once after 24 hours in the queue, counting from the deadline or from when you lifted the wait early.
 It asks sooner if the item comes back after import or close-out, goes on a car slip or is pushed to another device with a worker.
-If the project has no tracker binding, sb only reminds the poster at 24 hours to finish, drop or keep the item.
 
-The notice goes to the holder, then to the poster if the holder is offline, or to the project's tower if neither is online.
+If the project has no tracker binding, only the poster gets a reminder to finish, drop or keep the item after 24 hours in the queue.
+If you posted it yourself with `/boss pool post`, you see the reminder once, the next time you list that project with `/boss pool` or `/boss pool list --project DIR`.
+sb never drops it automatically.
+
+A request to create a ticket goes to the holder, then to the poster if the holder is offline, or to the project's tower if neither is online.
 Use the call in the notice, for example `pool {"action":"promote","item":"p_k3f9qa2bcd"}`.
 With pi-team-work 0.7 and ttt 4.2 or later, the reply names the ticket and gives the holder a `todo update` call to set `metadata.ticket`.
 Keep waiting on `item:p_k3f9qa2bcd` as before. Anyone waiting on the new ticket also gets notified on completion.

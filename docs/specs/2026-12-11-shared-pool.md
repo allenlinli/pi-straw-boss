@@ -286,7 +286,7 @@ Proposed rules (thresholds are D7):
 | Crossing devices | The item is pushed to a teammate's device with a `worker` | A box's worker outlives this computer's sessions. |
 | The boss | `/boss pool promote <id>`, or the boss asks in a turn | His call. |
 
-Never promoted: a standing item; an item already bound to a ticket; an item in a project with no ttt workspace (`.ttt` absent, or `ttt: declined`), whose poster instead gets one notice at the age threshold to finish, drop, or keep it (D10).
+Never promoted: a standing item; an item already bound to a ticket; an item in a project with no ttt workspace (`.ttt` absent, or `ttt: declined`), whose poster instead gets one reminder to finish, drop, or keep it (D10, §8).
 
 ### The pi-team-work seam
 
@@ -359,7 +359,13 @@ The order of one ticket claim: (1) write the record `wx`; (2) T4 runs `ttt claim
 | D7 | Promotion thresholds | **24 hours** of age; a return after import or a close-out; a car slip; a push with a worker; the boss. | Shorter floods ttt (「避免 board 爆炸到太多單丟到 ttt 上」); longer loses the handoff of work that crossed sessions. Each rule is a fact sb already records. |
 | D8 | Who writes the ttt issue | **The holder (else poster, else tower) on sb's notice, without asking the boss each time**; sb itself never runs ttt. | A tracker write is an external change; this decision authorizes it for promotion only. pi-team-work does the write (T5), with its version checks. |
 | D9 | The MP rule "work gets a Linear ticket before it starts" | **Pool items are exempt until promoted.** | A pool-only item is the deferral 12/11 asks for; a ticket per item would be the flood. The rule still applies to work that starts as a ticket. |
-| D10 | An item in a project without ttt that ages out | **One notice to its poster at 24 hours** (finish, drop, or keep); no automatic drop. | There is no ticket to promote to. Dropping by clock would lose work nobody looked at. |
+| D10 | An item in a project without ttt that ages out | **One reminder to its poster after 24 hours in the queue** (finish, drop, or keep); no automatic drop. | There is no ticket to promote to. Dropping by clock would lose work nobody looked at. |
+
+**D10 for personal posts (boss 12/13):** 「下次查看時提醒」.
+For eligible work posted with `/boss pool post` (`posted.by` is `boss`) in a project with no tracker binding, the reminder appears once on the next `/boss pool [list] [--project DIR]` for that project after 24 hours in the queue.
+The listing claims `<pool>/boss-notices/<id>` exclusively, so concurrent sessions share one receipt without writing the server's `_sent.json`.
+Session posters still get the server reminder.
+Neither path notifies a tower, drops the item or writes to a tracker.
 
 ## 9. Slices
 

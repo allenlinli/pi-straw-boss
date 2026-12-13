@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { createLoadSampler, type LoadSample, type SamplerDeps } from "../src/server/loadsampler.ts";
+import { pressureOf } from "../src/capacity.ts";
+import { redText } from "../src/redwhy.ts";
+import { loadOf } from "../src/server/capwatch.ts";
 import { busyShare, cpuTimes, meminfo, swapUsedMb } from "../src/server/load.ts";
 
 // The local load monitor (docs/specs/2026-12-03-priority-load.md §8): one sample a minute in the sb server, read per platform with no process spawned (but macOS swap every 10 minutes), every
@@ -31,6 +34,41 @@ function world(o: Partial<SamplerDeps> & { at?: number } = {}) {
 	});
 	return { w, sampler, lines: (at = w.at) => { const f = join(w.dir, `${day(at)}.jsonl`); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l) as LoadSample) : []; } };
 }
+
+test("a local Mac red trial shortens both exit clocks only for seven wall days", async () => {
+	const start = local(2026, 12, 3), end = start + 7 * 1440 * MIN, dir = tmp(), file = join(dir, "red-trial-start");
+	const read = async (at: number, platform: NodeJS.Platform = "darwin", root = dir) => {
+		const { sampler } = world({ at, platform, dir: root, readText: async () => "" });
+		await sampler.sample();
+		return loadOf(sampler.latest(), at, () => ({ load1: 1, cores: 1 }), platform);
+	};
+	for (const bad of ["", "bogus", "1e12", `${start}.5`, `${start + 1}`]) {
+		writeFileSync(file, bad);
+		assert.equal((await read(start)).redTrialStart, undefined);
+	}
+	writeFileSync(file, `${start}\n`);
+	const row = await read(start);
+	assert.equal(row.redTrialStart, start);
+	assert.equal((await read(start, "linux")).redTrialStart, undefined);
+	assert.equal((await read(start, "darwin", tmp())).redTrialStart, undefined);
+	assert.equal((await read(end - 1)).redTrialStart, start);
+	assert.equal((await read(end)).redTrialStart, undefined);
+	assert.match(redText({ ...row, swapGrowPct: 6 }, undefined, start), /in 10 min.*figure for 5 min/);
+	assert.match(redText(row, undefined, end), /figure for 10 min/);
+	for (const [since, clearFrom] of [[start, start - MIN], [start - MIN, start]]) {
+		const red = { level: "red" as const, hot: 0, since, clearFrom };
+		assert.equal(pressureOf(red, row, start + 5 * MIN - 1).level, "red");
+		assert.equal(pressureOf(red, row, start + 5 * MIN).level, "amber");
+		assert.equal(pressureOf(red, {}, start + 5 * MIN).level, "red");
+	}
+	const { w, sampler, lines } = world({ at: start, dir, os: { loadavg: () => [30, 0, 0], cores: () => 14 } });
+	for (let i = 0; i <= 3; i++, w.at += MIN) assert.equal((await sampler.sample())!.level, ["green", "amber", "amber", "red"][i]);
+	assert.equal(lines().at(-1)?.redTrialStart, start);
+	const restart = world({ at: w.at, dir, os: { loadavg: () => [1, 0, 0], cores: () => 14, availableMemory: () => 24 * GB, totalmem: () => 48 * GB } });
+	for (let i = 0; i <= 10; i++, restart.w.at += MIN) assert.equal((await restart.sampler.sample())!.level, i < 5 ? "red" : i < 10 ? "amber" : "green");
+	w.at = end;
+	assert.equal((await sampler.sample())!.redTrialStart, undefined);
+});
 
 test("allocated swap sums only swapfiles and growth drops an old minimum after eleven samples", async () => {
 	let size = 0, calls = 0;

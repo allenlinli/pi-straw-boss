@@ -2,6 +2,7 @@ import { execFileExe } from "../exe.mjs";
 import { appendFile, mkdir, readdir, readFile, unlink } from "node:fs/promises";
 import { availableParallelism, cpus, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
+import { PRESSURE, redSpan } from "../pressurefigures.ts";
 import { type Pressure, pressureOf } from "../capacity.ts";
 import { checkpointAt, restorePressure, savePressure } from "./loadstate.ts";
 import { loopLag } from "./costmeter.ts";
@@ -23,7 +24,7 @@ export const SAMPLE_MS = 60_000, SWAP_EVERY_MS = 10 * 60_000, PRESSURE_LOG_MS = 
 /** A step asleep this long is a sleep; the samples this many awake ms after it are waking. */
 export const SLEPT_MS = 60_000, WAKING_MS = 5 * 60_000;
 /** One line of a day file. Every reading but the time and the level may be missing: it was unknown. */
-export interface LoadSample { t: string; load1?: number; cores?: number; busyPct?: number; memPct?: number; swapMb?: number; swapPct?: number; swapGrowPct?: number; psiSome60?: number; psiFull60?: number; level: Pressure; serverCpuPct?: number; serverRssMb?: number; lagP99Ms?: number; lagMaxMs?: number; /** Within 5 awake minutes of a sleep: its level is the one of before. */ waking?: true; /** On the first sample after a sleep: how long the computer slept before it. */ asleepMs?: number }
+export interface LoadSample { t: string; redTrialStart?: number; load1?: number; cores?: number; busyPct?: number; memPct?: number; swapMb?: number; swapPct?: number; swapGrowPct?: number; psiSome60?: number; psiFull60?: number; level: Pressure; serverCpuPct?: number; serverRssMb?: number; lagP99Ms?: number; lagMaxMs?: number; /** Within 5 awake minutes of a sleep: its level is the one of before. */ waking?: true; /** On the first sample after a sleep: how long the computer slept before it. */ asleepMs?: number }
 type CpuInfo = { times: { user: number; nice: number; sys: number; idle: number; irq: number } };
 export interface SamplerOs { loadavg(): number[]; cores(): number; cpus(): CpuInfo[]; totalmem(): number; availableMemory(): number }
 export interface SamplerSelf { cpu(): { user: number; system: number }; rss(): number; /** The event loop's delay since the last call, in ms, and a reset; undefined when it cannot be read. */ lag(): { p99?: number; max?: number } | undefined }
@@ -136,10 +137,13 @@ export function createLoadSampler(d: SamplerDeps): LoadSampler {
 		const used = read("serverCpu", () => ((u) => u.user + u.system)(self.cpu())), rss = read("serverRss", () => self.rss()), lag = read("lag", () => self.lag(), () => true);
 		const serverCpuPct = used !== undefined && lastSelf && now > lastSelf.at ? round(((used - lastSelf.used) / 1000 / (now - lastSelf.at)) * 100) : undefined;
 		lastSelf = used !== undefined ? { at: now, used } : undefined;
-		state = pressureOf(state, { load1, cores, busyPct, memPct, ...signals, ...(waking && { waking }) }, now);
+		const raw = platform === "darwin" ? await readFile(join(d.dir, "red-trial-start"), "utf8").catch(() => "") : "";
+		const start = /^\d{13}\n?$/.test(raw) ? Number(raw) : undefined;
+		const trial = start !== undefined && redSpan(start, now) !== PRESSURE.redMs ? { redTrialStart: start } : {};
+		state = pressureOf(state, { load1, cores, busyPct, memPct, ...trial, ...signals, ...(waking && { waking }) }, now);
 		const facts = { ...signals, ...(load1 !== undefined ? { load1: round(load1, 2) } : {}), ...(cores !== undefined ? { cores } : {}), ...(busyPct !== undefined ? { busyPct } : {}), ...(memPct !== undefined ? { memPct } : {}), ...(swap !== undefined ? { swapMb: swap } : {}) };
 		const sample: LoadSample = {
-			t: new Date(now).toISOString(), ...facts, level: state.level, ...(serverCpuPct !== undefined ? { serverCpuPct } : {}), ...(rss !== undefined ? { serverRssMb: Math.round(rss / 1048576) } : {}),
+			t: new Date(now).toISOString(), ...trial, ...facts, level: state.level, ...(serverCpuPct !== undefined ? { serverCpuPct } : {}), ...(rss !== undefined ? { serverRssMb: Math.round(rss / 1048576) } : {}),
 			...(isNum(lag?.p99) ? { lagP99Ms: lag.p99 } : {}), ...(isNum(lag?.max) ? { lagMaxMs: lag.max } : {}), ...(waking ? { waking: true as const } : {}), ...(slept ? { asleepMs: asleep } : {}),
 		};
 		if (!logged || logged.level !== state.level || now - logged.at >= PRESSURE_LOG_MS) (d.log("capacity-pressure", { level: state.level, ...facts, ...(waking && { waking }) }), (logged = { level: state.level, at: now }));

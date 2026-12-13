@@ -12,7 +12,7 @@ import { readWaitIndex, type WaitIndex } from './pool/waitindex.ts';
 import type { Item, Links } from "./pool/rule.ts";
 import { readSnoozes, type Snooze, snoozeEnd, snoozeId, type WatchFact } from "./snooze.ts";
 import { adjustWho, budgetNow, type CapAdjust } from "./capadjust.ts";
-import { type MemorySignal, PRESSURE, type PressureReading } from "./pressurefigures.ts";
+import { type MemorySignal, PRESSURE, type PressureReading, redSpan } from "./pressurefigures.ts";
 import { redWhy } from "./redwhy.ts";
 
 export { PRESSURE, type PressureReading } from "./pressurefigures.ts";
@@ -208,7 +208,7 @@ export interface MainRow { session: string; name: string; workspace: string; poi
 	/** The later of its own move in its session file and its entry's write, and its open todos as one number: a stale episode's identity, which a notice records (capwatch.ts, r2-F002). */
 	basis?: number; todosKey?: number; /** Why it is not stale, local only (`StaleFacts.hold`). */ hold?: StaleFacts["hold"]; /** Its launches waiting in the launch queue (capqueue.ts), local only like `workers`. */ queued?: string[] }
 /** The device row. `under`: since when the device has had room for its smallest ready todo (held 10 minutes before it is flagged). The launch queue (capqueue.ts, docs/specs/2026-12-05-load-gate.md §2.5): since when `pressure` holds, the memory readings a refusal names, and the queued launches by tier. */
-export interface DeviceCap { v: 1; at: number; points: number; budget?: number; /** A standing main's move of the cap (capadjust.ts): `budget` is the moved figure, `base` the boss's; local only. */ adjust?: Omit<CapAdjust, "v">; load1: number; cores: number; /** The load monitor's level (server/loadsampler.ts), when a fresh sample gave one. */ pressure?: Pressure; levelSince?: number; busyPct?: number; memPct?: number; swapGrowPct?: number; psiFull60?: number; queued?: Partial<Record<Tier, number>>; ready: number; minReady?: number; open: number; unattended: boolean; under?: number; mains: MainRow[]; /** The work pool's facts (docs/specs/2026-12-02-todo-pool.md §7), and its scripts' units (local only). */ pool?: PoolFacts & { units?: { name: string; points: number }[]; /** The claims in use (local only): a launch of one takes its points over (review F002). */ claims?: { uid: string; by: string; points: number }[] } }
+export interface DeviceCap { v: 1; at: number; points: number; budget?: number; /** A standing main's move of the cap (capadjust.ts): `budget` is the moved figure, `base` the boss's; local only. */ adjust?: Omit<CapAdjust, "v">; load1: number; cores: number; /** The load monitor's level (server/loadsampler.ts), when a fresh sample gave one. */ pressure?: Pressure; /** Local only. */ redTrialStart?: number; levelSince?: number; busyPct?: number; memPct?: number; swapGrowPct?: number; psiFull60?: number; queued?: Partial<Record<Tier, number>>; ready: number; minReady?: number; open: number; unattended: boolean; under?: number; mains: MainRow[]; /** The work pool's facts (docs/specs/2026-12-02-todo-pool.md §7), and its scripts' units (local only). */ pool?: PoolFacts & { units?: { name: string; points: number }[]; /** The claims in use (local only): a launch of one takes its points over (review F002). */ claims?: { uid: string; by: string; points: number }[] } }
 
 /** A worker's or owner's name as they are matched: case- and space-folded. */ export const nameKey = (name: string) => name.trim().toLowerCase();
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -302,7 +302,7 @@ const over = (r: PressureReading, f: (typeof PRESSURE)["red" | "amber" | "redOut
 const clearOf = (level: Pressure, r: PressureReading) => level === "red" ? !over(r, PRESSURE.redOut) : level === "amber" ? !over(r, PRESSURE.amberOut) : true;
 /**
  * The next level from the last state and one sample at `now`. Amber is entered on 2 samples in a row over its figures, red when its figures have held 3 minutes (from green or amber). Red leaves to amber, never
- * to green, once under its leave figures for 10 minutes and 10 minutes after it was entered; amber leaves to green after 5 and 5. A sample between a level's leave and enter figures changes nothing and restarts its clear time.
+ * to green, once under its leave figures for 10 minutes and 10 minutes after it was entered (both 5 during the local Mac trial); amber leaves to green after 5 and 5. A sample between a level's leave and enter figures changes nothing and restarts its clear time.
  * A waking sample (taken within 5 awake minutes of a wake, docs/specs/2026-12-09-load-allocation.md §4) changes nothing: the level stays what it was before the sleep.
  */
 export function pressureOf(prev: PressureState | undefined, r: PressureReading, now: number): PressureState {
@@ -311,7 +311,7 @@ export function pressureOf(prev: PressureState | undefined, r: PressureReading, 
 	const enter = (level: Pressure): PressureState => ({ level, since: now, hot, ...(redFrom !== undefined ? { redFrom } : {}), ...(clearOf(level, r) ? { clearFrom: now } : {}) });
 	if (was.level !== "red" && redFrom !== undefined && now - redFrom >= PRESSURE.redHoldMs) return enter("red");
 	if (was.level === "green") return hot >= PRESSURE.amberSamples ? enter("amber") : { level: "green", since: was.since, hot, ...(redFrom !== undefined ? { redFrom } : {}) };
-	const clearFrom = clearOf(was.level, r) ? (was.clearFrom ?? now) : undefined, span = was.level === "red" ? PRESSURE.redMs : PRESSURE.amberMs;
+	const clearFrom = clearOf(was.level, r) ? (was.clearFrom ?? now) : undefined, span = was.level === "red" ? redSpan(r.redTrialStart, now) : PRESSURE.amberMs;
 	if (clearFrom !== undefined && now - clearFrom >= span && now - was.since >= span) return enter(was.level === "red" ? "amber" : "green");
 	return { level: was.level, since: was.since, hot, ...(redFrom !== undefined ? { redFrom } : {}), ...(clearFrom !== undefined ? { clearFrom } : {}) };
 }

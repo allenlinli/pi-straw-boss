@@ -41,7 +41,7 @@ export interface RedNoticeDeps {
 	home?: string;
 	platform?: NodeJS.Platform;
 }
-export type RedLook = Partial<Pick<DeviceCap, "pressure" | "levelSince" | "load1" | "cores" | "busyPct" | "memPct" | "swapGrowPct" | "psiFull60">>;
+export type RedLook = Partial<Pick<DeviceCap, "pressure" | "redTrialStart" | "levelSince" | "load1" | "cores" | "busyPct" | "memPct" | "swapGrowPct" | "psiFull60">>;
 
 // A `comm` column that is not the last is cut to its header's width (16 by default), so its header is a long run of `C`: that one header line marks the column, padded in bytes, so the output is read as
 // latin1 (one char per byte) and each field decoded from UTF-8 after the cut. A path longer than `COMM_WIDTH` is cut, never mixed with the arguments after it.
@@ -104,7 +104,7 @@ const size = (kb: number) => (kb >= 1024 * 1024 ? `${Math.round((kb / 1024 / 102
 /** The notice: since when (in awake minutes, with the asleep ones when there are any), what holds red, the top processes (or why they were not read), and that sb ends nothing. */
 export function redNoticeText(dev: RedLook, now: number, top: { procs: TopProc[]; at: number } | { error: string }, ramBytes?: number, awakeMs?: number): string {
 	const since = dev.levelSince ?? now, awake = awakeMs ?? now - since, asleep = Math.floor((now - since - awake) / 60_000), list = "error" in top ? [`Top memory: not read (${line(top.error).slice(0, 200)}).`] : [`Top memory now (resident size, one ps at ${clock(top.at, now)}):`, ...top.procs.map((p) => `- ${size(p.rssKb)} · pid ${p.pid} · ${p.name}${p.vm ? " · a container VM (OrbStack, Docker): the memory of the containers in it, not one program" : ""}${p.owner ? ` · ${p.owner}` : ""}`)];
-	return [`capacity red-30m · this computer has been red for ${Math.floor(awake / 60_000)} min${asleep >= 1 ? " awake" : ""} (since ${clock(since, now)}${asleep >= 1 ? `; asleep ${asleep} min of it` : ""}). ${redText(dev, ramBytes)}`, ...list, "sb stops nothing that runs: ask the main that owns a process, or the boss, before ending any of them."].join("\n");
+	return [`capacity red-30m · this computer has been red for ${Math.floor(awake / 60_000)} min${asleep >= 1 ? " awake" : ""} (since ${clock(since, now)}${asleep >= 1 ? `; asleep ${asleep} min of it` : ""}). ${redText(dev, ramBytes, now)}`, ...list, "sb stops nothing that runs: ask the main that owns a process, or the boss, before ending any of them."].join("\n");
 }
 
 export function createRedNotice(d: RedNoticeDeps) {

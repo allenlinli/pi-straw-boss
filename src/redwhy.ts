@@ -1,14 +1,14 @@
-import { PRESSURE, type PressureReading } from "./pressurefigures.ts";
+import { PRESSURE, type PressureReading, redSpan } from "./pressurefigures.ts";
 
 // Why a device is red, in words (boss 2026-12-09: the Mac stayed red 54 minutes on swap growth alone while its load read 6.7 on 14 cores, and the refusal led with the load, so the gate looked broken).
-// Red leaves only once every reading is under its clear figure (`PRESSURE.redOut`) for 10 minutes, so a reading at or over its clear figure is what holds red now: it is named first, with its red and
+// Red leaves only once every reading is under its clear figure (`PRESSURE.redOut`) for the full exit span, so a reading at or over its clear figure is what holds red now: it is named first, with its red and
 // clear figures, memory signals before the CPU; the known readings under their clear figures follow. An unknown reading is left out, as `pressureOf` counts it green.
 
 /** The readings of a device row that can hold red: the load per core, or the busy share where it is read (Windows), memory available, swap growth, and Linux PSI full. */
-export type RedReading = Pick<PressureReading, "load1" | "cores" | "busyPct" | "memPct" | "swapGrowPct" | "psiFull60">;
+export type RedReading = Pick<PressureReading, "redTrialStart" | "load1" | "cores" | "busyPct" | "memPct" | "swapGrowPct" | "psiFull60">;
 export interface RedWhy { /** At or over its clear figure, with its figures. */ holding: string[]; /** Known and under its clear figure. */ clear: string[]; /** The holding readings in short, for the device line. */ short: string[] }
-/** How red ends. */
-export const redClears = `Red leaves to amber once every reading stays under its clear figure for ${PRESSURE.redMs / 60_000} min.`;
+const clearsAfter = (ms: number) => `Red leaves to amber once every reading stays under its clear figure for ${ms / 60_000} min.`;
+export const redClears = clearsAfter(PRESSURE.redMs);
 /** Which memory figure `memPct` is: on 12-09 it read 19.2 % while macOS `memory_pressure` said "free 45%" at the same minute. */
 export const MEMORY_METRIC = "Memory available is Node's process.availableMemory() (MemAvailable on Linux) as a share of RAM; macOS memory_pressure counts its free percentage otherwise and reads higher.";
 
@@ -32,7 +32,7 @@ export function redWhy(r: RedReading, ramBytes?: number): RedWhy {
 }
 
 /** The red in sentences: what holds it, how it clears, the readings under their clear figures, and which memory figure they are. */
-export function redText(r: RedReading, ramBytes?: number): string {
+export function redText(r: RedReading, ramBytes?: number, now = Date.now()): string {
 	const why = redWhy(r, ramBytes);
-	return [why.holding.length ? `Holding it red: ${why.holding.join("; ")}.` : "No reading holds it red now.", redClears, ...(why.clear.length ? [`Under their clear figures: ${why.clear.join("; ")}.`] : []), ...(known(r.memPct) ? [MEMORY_METRIC] : [])].join(" ");
+	return [why.holding.length ? `Holding it red: ${why.holding.join("; ")}.` : "No reading holds it red now.", clearsAfter(redSpan(r.redTrialStart, now)), ...(why.clear.length ? [`Under their clear figures: ${why.clear.join("; ")}.`] : []), ...(known(r.memPct) ? [MEMORY_METRIC] : [])].join(" ");
 }

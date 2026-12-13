@@ -2,43 +2,24 @@ import { sessionList } from "./pane-warnings.ts";
 import type { Briefing } from "./briefing.ts";
 import type { Election } from "./election.ts";
 import type { Guard } from "./guard.ts";
-import { isHead, isSub, type Location, panes, type Place, place, waitFor, type Workspace, workspaces } from "./herdr.ts";
+import { place, waitFor, workspaces } from "./herdr.ts";
 import type { Presence } from "./presence.ts";
 import { nameOf, type Reach, STOPPED } from "./reach.ts";
 import type { Roles } from "./roles.ts";
 import { trainInTab, trainLabel } from "./trainrole.ts";
-import { type Channel, ENTRY, type Kit, REGISTER } from "./state.ts";
-
-const NAMESPACE = /^[a-z0-9][a-z0-9._/-]{0,63}$/;
-export const CONNECT_MS = 15_000;
-const CLAIM_MS = 5000;
+import { ENTRY, type Kit } from "./state.ts";
+import { CLAIM_MS, fatal, tabChannels } from "./tabchannel.ts";
+export { CONNECT_MS } from "./tabchannel.ts";
 /** How long a rollback waits for the owner's ack of the step-down before it claims anyway (rotate review round 4, F008). */
 export const RESIGN_ACK_MS = 3000;
-const fatal = (message: string) => Object.assign(new Error(message), { final: true }); // a join error that waiting cannot fix: session.ts does not retry it
-type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string }; payload?: { type?: string; force?: boolean; id?: unknown; for?: unknown } };
-/** What membership calls on the other modules; `register` adds the tools a joined session has. */
 interface Parts { presence: Presence; election: Election; guard: Guard; briefing: Briefing; roles: Roles; openTower: Reach["openTower"]; register(): void; onMain?(): void; control(): { register(): void } }
 
 /** Joining the tab's net: its intercom channel, the events that change the session's role, and becoming the tab's main. */
-export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, election, guard, briefing, roles, openTower, register, onMain, control }: Parts) {
-	const { run, sleep, autoTower } = cfg;
+export function createMembership(kit: Kit, { presence, election, guard, briefing, roles, openTower, register, onMain, control }: Parts) {
+	const { pi, cfg, s, me, tell } = kit, { run, sleep, autoTower } = cfg;
 	let joining: Promise<void> | undefined;
-	// A join retry or a move back to a tab reuses its channel. Intercom has no unregister; see `onEvent` for what a channel left behind still does.
-	const channels = new Map<string, Channel>();
-	const use = (channel: Channel) => ((s.pinned = channel === s.c ? s.pinned : undefined), (s.c = channel)); // what was pinned on another tab's channel is not this one's
-	const channelFor = (tab: string, eligible: boolean) => {
-		const namespace = `straw-boss/tab/${Buffer.from(tab).toString("hex")}`;
-		let mine = channels.get(namespace);
-		if (mine) return mine;
-		if (!NAMESPACE.test(namespace)) throw fatal(`Tab id ${tab} is too long for an intercom namespace (limit 24 characters)`);
-		pi.events.emit(REGISTER, { namespace, ownerEligible: eligible, onReady: (channel: Channel) => { mine = channel; channels.set(namespace, channel); }, onEvent: (event: Event) => mine && onEvent(mine, event) });
-		if (!mine) throw fatal("pi-intercom is not loaded (Straw Boss needs pi-intercom >= 0.17.1)");
-		return mine;
-	};
-	const connect = (eligible: boolean) => use(channelFor(s.at.tabId, eligible));
-	// A tab this session left stays registered, and if the session owns that channel it still decides that tab's claims (or its members could
-	// never promote); nothing else that channel says concerns the session's role.
-	const onEvent = (channel: Channel, event: Event) => {
+	// The owner still decides claims on a tab it left, but events there no longer change this session's role.
+	const { connect, connected, ready, follow } = tabChannels(kit, (channel, event) => {
 		if (event.type === "message" && event.payload?.type === "claim" && event.fromSessionId) {
 			const force = Boolean(event.payload.force), from = event.fromSessionId;
 			s.queue = s.queue.then(() => election.claim(channel, from, force, "event"));
@@ -48,19 +29,16 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 			election.resign(channel, event.fromSessionId);
 			channel.publish({ type: "resigned", id: event.payload.id, for: event.fromSessionId }, { audience: "capable" });
 		}
-		// The owner's ack of this session's own step-down.
 		if (event.type === "message" && event.payload?.type === "resigned" && event.payload.for === me() && event.fromSessionId === channel.snapshot().owner?.sessionId && ack && event.payload.id === ack.id) ack.done(true);
 		if (channel !== s.c) return;
-		// Ownership moved away: what this session pinned as owner is no longer its to defend.
 		if (event.type === "owner" && event.owner?.sessionId !== me()) s.pinned = undefined;
 		// A join that failed at start (intercom not connected yet, no owner yet) is retried when the channel changes.
 		if (!s.joined && !s.barred && !s.isTower && ["connection", "owner"].includes(event.type)) void joinNet(true).catch(() => {});
 		if (["connection", "owner", "state", "session_left"].includes(event.type)) void sync(true);
-		// The tab's owner or main may have changed hands (a main that left): the new owner checks the tab under its tower.
 		if (s.joined && ["owner", "session_left"].includes(event.type)) guard.check();
 		if (["presence_update", "session_joined", "session_left"].includes(event.type)) s.dashboard?.poke();
-	};
-	// The opener a restored main had becomes its own once it is the main, in time or when the owner confirms late: the same steps as an opened main's claim.
+	});
+	// Adopt the opener only when the restored main wins, even if the owner confirms late.
 	const adoptOpener = async () => {
 		const opener = s.restoredOpener;
 		s.restoredOpener = undefined;
@@ -69,24 +47,6 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		pi.appendEntry(ENTRY, { openedBy: opener, openedPane: s.at.paneId }); // a later /reload in this pane restores it as it does for an opened main
 		control().register();
 		await presence.publish();
-	};
-	// A chatter can move after a successful join. Herdr may even give the pane a new id: intercom follows the session, unlike the environment at launch.
-	// Switch place and channel together, on the same queue as refreshes and claims, only once the destination can decide a claim.
-	const follow = async (location: Location | undefined, all: Workspace[]) => {
-		let at: Place;
-		if (location?.status === "current" && location.paneId && location.paneId !== cfg.env.HERDR_PANE_ID) {
-			const pane = (await panes(run, location.workspace?.id)).find((p) => p.pane_id === location.paneId);
-			if (!pane?.workspace_id) throw new Error("Herdr could not place this session's moved pane");
-			at = { paneId: pane.pane_id, tabId: pane.tab_id, workspaceId: pane.workspace_id, terminalId: pane.terminal_id };
-		} else at = await place(run);
-		if (at.tabId === s.at.tabId && at.paneId === s.at.paneId && at.workspaceId === s.at.workspaceId) return;
-		const ws = all.find((w) => w.workspace_id === at.workspaceId);
-		if (!ws) throw new Error("Herdr could not find this session's destination workspace");
-		if (isHead(ws) || isSub(ws)) throw new Error(`This session cannot join the net in ${isHead(ws) ? "the head tower's workspace" : "a sub workspace"}`);
-		const channel = channelFor(at.tabId, true);
-		await ready(channel);
-		s.at = at;
-		use(channel);
 	};
 	const refresh = async (automatic: boolean, current: boolean) => {
 		if (!s.joined) return;
@@ -126,15 +86,6 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		s.queue = read.catch(() => {}); // the caller sees the error; a later attempt can still run
 		return read;
 	};
-	// A session that has just started connects to the broker a moment after session_start.
-	const connected = async (channel = s.c) => {
-		if (await waitFor(sleep, () => channel.snapshot().connected && channel.snapshot().supported, CONNECT_MS)) return;
-		throw channel.snapshot().connected ? fatal("The intercom broker lacks extension-bus-v1") : new Error("pi-intercom is not connected");
-	};
-	const ready = async (channel: Channel) => {
-		await connected(channel);
-		if (!(await waitFor(sleep, () => channel.snapshot().owner, CLAIM_MS))) throw new Error("No intercom owner was elected for this tab");
-	};
 	// Every joinable session joins at start as a member (owner-eligible, so the tab channel always has an owner). One join at a time.
 	const joinNet = (automatic = false) =>
 		(joining ??= (async () => {
@@ -142,8 +93,7 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 			await s.recheck?.(); // a session whose sub workspace check failed (or is still running) asks Herdr again, or shares the ask in flight, before it is refused
 			if (s.barred) throw new Error(s.barred);
 			if (s.isTower) throw fatal("This session is the tower of its workspace, not a session of a tab's net"); // the check may have just proven a restored tower (session.ts `towerProof`), and a caller that waited for it joins nothing
-			// A session with a sign of a train (trainguard.ts `signsOfTrain`) whose start has not settled the role yet (Herdr did not list its pane or tab) joins nothing early: /boss or a subagent call
-			// would publish it as a member, and a promotion would make a train's pane its tab's main. The start's own join comes after it has settled (session.ts `proceed`).
+			// Until startup settles a possible train's role, an early /boss or subagent call must not publish it as a chatter.
 			if (s.trainSign && !s.trainSettled) throw new Error("This session's train role is not settled yet: Herdr has not answered for its pane and tab; it is asked again");
 			s.at = await place(run);
 			await ready(connect(true));
@@ -177,8 +127,7 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		}
 		return { promoted: true, text: `You are now the main agent of tab ${s.info.tab}.` };
 	};
-	/** The main steps down before pi replaces its session (boss_rotate): its record no longer names it, so the new session's ordinary claim is judged on a tab with no main. Sync: the owner's write, or one
-	 * message to it, which the owner acks once the record is cleared. It may throw (a message that cannot be sent); `reclaim` undoes it either way. */
+	/** Step down before pi replaces the session. The owner clears the record before it acks; `reclaim` also handles a failed send. */
 	const resign = () => {
 		s.rotating = true; // its own guard does not crown it again meanwhile (guard.ts, election.ts)
 		let done: (acked: boolean) => void = () => {};
@@ -190,11 +139,8 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 	let ack: { id: string; done(acked: boolean): void; settled: Promise<boolean> } | undefined;
 	const revision = () => s.c.snapshot().state?.revision;
 	const recorded = () => (s.c.snapshot().state?.payload as { main?: string } | undefined)?.main;
-	/**
-	 * A rotation that stopped before pi's teardown, after `resign` (rotate review round 4, F008): no snapshot from before the step-down is trusted. It waits for the owner's ack (or RESIGN_ACK_MS), reads the tab
-	 * again, and makes an ordinary claim whose real result it reports. Without the ack the record may still name it from before the step-down, so it sends the claim anyway (it reaches the owner after the resign)
-	 * and reads the result only after the record has changed and names someone.
-	 */
+	// A rotation that stopped before teardown cannot trust a snapshot from before `resign` (F008).
+	// If the ack is missing or the record still names us, send the claim in order after the resign and wait for a new record.
 	const reclaim = async (): Promise<{ promoted: boolean; text: string }> => {
 		const acked = await Promise.race([ack?.settled ?? Promise.resolve(false), sleep(RESIGN_ACK_MS).then(() => false)]);
 		[ack, s.rotating] = [undefined, false];

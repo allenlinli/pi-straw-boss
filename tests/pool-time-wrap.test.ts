@@ -25,7 +25,7 @@ async function rig(ui = false, child = false) {
 	const a = world.agent({ id: "poster", pane: "wA:p1", tab: "wA:t1", ui, deps: { now: () => clock.now }, env: child ? { PI_SUBAGENT_ID: "kid" } : {} });
 	a.cwd = project;
 	a.file = join(state, `date_${a.id}.jsonl`);
-	attachLedger(a, join(state, "moves"));
+	const ledger = attachLedger(a, join(state, "moves"));
 	await a.start();
 	if (!child) await a.promote();
 	const auto = () => writeFileSync(join(state, AUTO_FILE), JSON.stringify(seal({ v: 1, rev: 1, on: true, since: iso(start), by: { via: "pi", name: "test" } })));
@@ -41,7 +41,7 @@ async function rig(ui = false, child = false) {
 		return blocks.slice(1).map(b => b.text).join("\n");
 	};
 	const sent = (why: string) => world.broker.delivered.filter(d => d.to === "tower-wA" && d.message.includes(`why=${why}`)).map(d => d.message).join("\n");
-	return { a, auto, clock, list, post, project, result, sent, state, wrap };
+	return { a, auto, clock, ledger, list, post, project, result, sent, state, wrap };
 }
 const task = (id: number, more: Partial<Task> = {}): Task => ({ id, subject: `task ${id}`, status: "pending", metadata: { until: far }, ...more });
 
@@ -105,6 +105,47 @@ test("only suggest whole movable groups, preserving both directions of dependenc
 	writeFileSync(join(w.state, "config.json"), JSON.stringify({ pool: { enabled: false } }));
 	assert.equal(moveOf(await w.result()), null);
 	await assert.rejects(w.wrap(), (e: Error) => /blocked until/.test(e.message) && /complete or delete #10 only/.test(e.message) && !moveOf(e.message));
+});
+
+test("wrap distinguishes a timed claim, train step and invalid link from a movable wait", async () => {
+	const w = await rig(), item = w.post("private work", undefined, "other");
+	const claim = await w.a.call("pool", { action: "claim", item: item.id });
+	assert.equal(claim.isError, false);
+	const path = JSON.parse(/todo (\{.*\})\.$/.exec(textOf(claim.result))![1]!).path;
+	await w.a.tool("todo", { action: "import", path, append: true });
+	await w.a.tool("todo", { action: "update", id: 1, metadata: { until: far } });
+	const first = w.ledger.state.tasks[0]!;
+	assert.ok(first.metadata?.pool);
+	w.list([first, task(2, { metadata: { until: far, sb: { kind: "lane" } } }),
+		task(3, { metadata: { until: far, waitsOn: "item:p_abcdefghij" } }), task(4)]);
+	let back: Record<string, unknown> | undefined;
+	await assert.rejects(w.wrap(), (e: Error) => {
+		const call = /pool (\{[^}]*"action":"return"[^}]*\})/.exec(e.message);
+		assert.ok(call, e.message); back = JSON.parse(call[1]!);
+		assert.equal(back?.item, item.id);
+		assert.match(e.message, /#2[^;]*train/i);
+		assert.match(e.message, /#3[^;]*item: link/i);
+		assert.deepEqual(moveOf(e.message)?.ids, [4]);
+		assert.doesNotMatch(e.message, /keep each timed wait|complete or delete/);
+		return true;
+	});
+	assert.equal((await w.a.call("pool", back)).isError, false);
+	const [returned] = readItems(w.state, poolKey(w.project).key);
+	assert.equal(returned?.state, "open"); assert.equal(returned?.until, Date.parse(far));
+});
+
+test("todo result does not list panes for owned or run-bound waits; wrap checks liveness before suggesting them", async () => {
+	const w = await rig();
+	w.list([task(1, { owner: "former" }), task(2, { metadata: { until: far, herdr: { id: "live", pane: "wA:p9" } } }), task(3)]);
+	const before = world.herdr.calls.length;
+	const hint = await w.result();
+	assert.deepEqual(world.herdr.calls.slice(before).filter(([group, cmd]) => group === "pane" && cmd === "list"), []);
+	assert.deepEqual(moveOf(hint)?.ids, [3]);
+	await assert.rejects(w.wrap(), (e: Error) => {
+		assert.deepEqual(moveOf(e.message)?.ids, [1, 3]);
+		assert.match(e.message, /#2[^;]*still runs/i);
+		return true;
+	});
 });
 
 test("a far wait after the 200-row display limit still needs a move before wrap", async () => {

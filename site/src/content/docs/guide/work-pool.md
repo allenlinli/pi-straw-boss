@@ -161,7 +161,9 @@ pool {"action": "post", "task": {"subject": "Port the parser", "anchor": "npm te
 
 The box takes it only if its policy trusts this computer at `dispatch` and no other controller holds it.
 With `worker`, the box's sb server opens a worker main on that branch by itself, with no model in between; without it, the box's own idle mains are offered the item.
-`"device": "auto"` keeps the item here, and if nobody here claims it in 5 minutes, sb pushes it to the first box with room.
+`"device": "auto"` keeps the item here for at least 5 minutes, counting from the deadline if you set `until`.
+If the item is still unclaimed and ready, sb pushes it to the first box with room.
+Items bound to tickets stay here even after the deadline.
 
 A refused push, or one the box does not acknowledge in 10 minutes, comes back to your pool with the reason.
 When the work is done there, you are told once, with its commit and evidence, and `pool list` shows where each item went and who holds it.

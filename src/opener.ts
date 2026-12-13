@@ -33,7 +33,6 @@ import { findItem, poolEnabled, poolKey } from "./pool/store.ts";
 export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest, successorPrompt } from "./reviver.ts";
 
 // Opening a main: start pi in a new, unfocused tab of this workspace. STRAW_BOSS_ROLE=main promotes it at join; never type into an existing pane.
-
 import { DispatchHandOver, MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
 export { DispatchHandOver, MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
 /** `role: "worker"` (docs/specs/2026-11-26-ally-workers.md): a main of kind worker in a worktree of its own, opened for a teammate's device. */
@@ -210,6 +209,7 @@ export function opener(env: OpenerEnv) {
 		if (plan && "refusal" in plan) throw new OpenLimitError(plan.refusal);
 		const workspace = (await workspaces(run)).find((w) => w.workspace_id === env.workspaceId);
 		if (!workspace) throw new Error(`Workspace ${env.workspaceId} is not open any more`);
+		// Limits survive tower restarts: serialised opens count and mark live panes; closing a pane removes its marker, and a dead main's marker expires with its token.
 		if (adopted && label === undefined && !isRoleLabel(adopted.record.main.name.trim())) label = adopted.record.main.name;
 		if (pool !== undefined && (role !== undefined || peer || fork !== undefined || adopt !== undefined)) throw new OpenLimitError("A pool item opens a coordinator main of this computer: no role, no teammate's device, no fork or adopt");
 		const poolAt = pool === undefined ? undefined : findItem(env.stateDir ?? "", pool);
@@ -224,7 +224,7 @@ export function opener(env: OpenerEnv) {
 		// M11 (TD-F013): of the workspaces holding the repository, the first in Herdr's order with a main whose topic covers the item's target, else the first.
 		const holders = dispatched && !hereHas ? [...new Set((await panes(run).catch(() => [] as Pane[])).filter((p) => p.workspace_id !== workspace.workspace_id && p.cwd && poolKey(p.cwd).key === poolAt!.key).flatMap((p) => (p.workspace_id ? [p.workspace_id] : [])))] : [];
 		const tcwd = poolAt?.item.task.metadata?.cwd, covers = holders.length > 1 && typeof tcwd === "string" && env.stateDir ? new Set((await env.sessions().catch(() => [] as Session[])).flatMap((x) => ((t) => (t && topicCovers(t, tcwd) && x.herdrLocation?.workspace?.id ? [x.herdrLocation.workspace.id] : []))(readTopic(topicsDir(env.stateDir!), x.id)))) : new Set<string>();
-		const holder = holders.find((w) => covers.has(w)) ?? holders[0];
+		const holder = holders.find((w) => covers.has(w)) ?? holders[0]; // RV-F002: the target's checkout determines the folder, not the workspace that holds its pool.
 		const dir = dispatched ? dispatchFolder(poolAt!.item.project, tcwd, hereHas, workspace.worktree?.checkout_path ?? env.cwd, project) : poolAt?.item.project ?? adopted?.record.main.cwd ?? plan?.fork.source.cwd ?? worker?.dir ?? workspace.worktree?.checkout_path ?? env.cwd;
 		if (plan && label === undefined && !isRoleLabel(String(plan.topic.name).trim())) label = String(plan.topic.name); // a fork's tab is named for its topic
 		const prior = plan || adopted ? readTopic(topicsDir(env.stateDir!), plan?.fork.id ?? adopted!.record.main.session) : undefined;
@@ -361,6 +361,7 @@ export function opener(env: OpenerEnv) {
 			if (adopted && main.id !== adopted.id) throw new Error(`the pi in pane ${paneId} joined as session ${main.id.slice(0, 8)}, not as the adopter's reserved id ${adopted.id.slice(0, 8)}`);
 			if (pooledAt && main.id !== pooledAt.id) throw new Error(`the pi in pane ${paneId} joined as session ${main.id.slice(0, 8)}, not as pool item ${pooledAt.item.id}'s reserved id`);
 			const cwd = dispatched ? joinedFolder(dir, main.cwd) : undefined;
+			// Record before the handoff. A main with no usable topic file derives a provisional one.
 			let recorded: ReturnType<typeof openedTopic> | undefined;
 			if (decision && env.stateDir) try { recorded = openedTopic({ dir: topicsDir(env.stateDir), session: main.id, given: topic ?? prior, label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now(), pick: decision }); } catch { recorded = undefined; }
 			const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? workerHandoff(workspace.label, peer, worker, pooledAt ? poolRequest(request, pooledAt) : request, env.tower()) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(adopted ? adoptText(adopted.record, request) : handoff(workspace.label, sender, pooledAt ? poolRequest(request, pooledAt) : request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded, line));

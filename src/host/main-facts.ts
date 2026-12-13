@@ -36,9 +36,16 @@ export function openTarget(o: { project?: string; route?: string; at?: string; r
 		return o.at;
 	}
 	const paths = (o.repos ?? []).filter(p => isAbsolute(p));
-	const roots = new Set(paths.map(p => repoAt(p)?.root));
-	if (!project && (roots.size > 1 || roots.has(undefined))) throw new OpenLimitError("The topic does not identify one Git checkout; give project explicitly");
-	const root = project ?? roots.values().next().value ?? o.checkout;
+	// A folder outside Git is its own pool project (2026-12-02-todo-pool.md, Terms). An explicit project still requires a checkout.
+	const roots = new Set(project ? [project] : paths.map(path => {
+		const at = repoAt(path);
+		if (at) return at.root;
+		const folder = physical(path);
+		if (realDisk.kind(folder) !== "dir" || poolKey(folder).project !== folder) throw new OpenLimitError(`No standalone pool project at ${path}`);
+		return folder;
+	}));
+	if (roots.size > 1) throw new OpenLimitError("The topic names several projects; give one project explicitly");
+	const root = roots.values().next().value ?? o.checkout;
 	if (o.route) {
 		const [name, ...parts] = o.route.trim().split("/");
 		const path = join(root, ...parts);

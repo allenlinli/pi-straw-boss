@@ -8,7 +8,6 @@ import { DispatchHandOver } from "../openlimits.ts";
 import type { Dispatched } from "../pool/dispatch.ts";
 import { dispatchForOpen, forwardWork, handOver, runMainFacts, type RunSide } from "./dispatch.ts";
 import { checkThinking, type PickedLaunch } from "../host/main-launch.ts";
-import { homedir } from "node:os";
 import { type DeadRow, ReviveRefused, revivedText, rowLine } from "../revive.ts";
 import { bodyOf } from "../header.ts";
 import { headsIn, slipsInText } from "../train/cars.ts";
@@ -23,7 +22,7 @@ import type { Kind, RunWho } from "./rungate.ts";
 import type { TakeResult } from "./allows.ts";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
-import { targetName, topicCovers, topicsDir, type TopicInput } from "../topic.ts";
+import { checkRepos, topicsDir, type TopicInput } from "../topic.ts";
 import { towerTopic, type TowerTopicArgs } from "../topictower.ts";
 import { findItem, markUnplaceable, poolEnabled, poolKey } from "../pool/store.ts";
 import { ASK_KEEP_MS, type AskEntry } from "./asks.ts";
@@ -291,6 +290,7 @@ export async function runTool(host: ToolHost, kind: Kind, name: string, args: Re
 		if (kind !== "local") throw new Error("Only a local run reads main opening facts");
 		return json(await runMainFacts(sideOf(host), args, typeof args.forward === "string" ? workOf(host, args.forward) : undefined));
 	}
+	if (name === "boss_open_main" && args.project !== undefined && args.role !== INTEGRATOR && kind !== "local") throw new Error("Only a local tower dispatch can select a main's project");
 	if (name === "boss_open_main" && args.role === "worker") throw new Error("This box opens workers only from pool items; the sender posts with `pool post {device, worker}` (sb ≥0.135).");
 	if (kind === "ally") return allyTool(host, name, args, extra);
 	return localTool(host, name, args, extra);
@@ -666,8 +666,15 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			// another workspace holds hands the item to that workspace's tower (M11). Ally opens, standing mains, roles, forks and adopts keep the text path (RV-F018), and so does every open while the pool is off.
 			if (!ally && args.forward !== undefined && (args.role !== undefined || args.fork !== undefined || args.adopt !== undefined || args.pool !== undefined || args.duty === "standing")) throw new Error("forward opens a coordinator main for a work event: no role, fork, adopt, pool or standing duty");
 			if (!ally && args.duty === "standing" && typeof args.pool === "string" && host.stateDir && findItem(host.stateDir, args.pool)?.item.dispatch) throw new Error("Nothing opened: a standing main never takes a dispatched pool item; open a coordinator for it (TD-F010)");
-			const dispatched = !ally && host.stateDir && poolEnabled(host.stateDir) && args.role === undefined && args.fork === undefined && args.adopt === undefined && args.duty !== "standing" ? await dispatchForOpen(sideOf(host), { ...(args.forward !== undefined ? { ev: workOf(host, str(args, "forward", 200)) ?? (() => { throw new Error(`forward ${String(args.forward).slice(0, 40)} is no work event this run took: use the ID from [event id: <id>] on a route call, the boss's message, a relay, a tower's send or a pool notice`); })() } : {}), ...(args.pool !== undefined ? { pool: str(args, "pool", 32) } : {}), ...(typeof args.request === "string" ? { request: args.request } : {}), ...(typeof args.sender === "string" ? { sender: args.sender } : {}), ...(typeof args.topic === "object" && args.topic !== null ? { repos: ((args.topic as { repos?: unknown[] }).repos ?? []).map((r) => (typeof r === "string" ? r.replace(/^~(?=\/|$)/, homedir()) : r)) } : {}) }) : undefined;
-			if (dispatched) return openDispatched(host, args, extra, dispatched, launch);
+			const project = args.project === undefined ? undefined : str(args, "project", 300);
+			if (!ally && host.stateDir && poolEnabled(host.stateDir) && args.role === undefined && args.fork === undefined && args.adopt === undefined && args.duty !== "standing") {
+				const ev = args.forward === undefined ? undefined : workOf(host, str(args, "forward", 200));
+				if (args.forward !== undefined && !ev) throw new Error(`forward ${String(args.forward).slice(0, 40)} is no work event this run took: use the ID from [event id: <id>] on a route call, the boss's message, a relay, a tower's send or a pool notice`);
+				const raw = (args.topic as TopicInput | undefined)?.repos, repos = raw === undefined ? undefined : checkRepos(raw);
+				const dispatched = await dispatchForOpen(sideOf(host), { ev, project, repos, pool: args.pool === undefined ? undefined : str(args, "pool", 32), request: opt(args, "request"), sender: opt(args, "sender") });
+				if (dispatched) return openDispatched(host, args, extra, dispatched, launch, project);
+			}
+			if (project !== undefined) throw new Error("project selects a checkout only for a local tower dispatch");
 			const sender = str(args, "sender", 300), peer = ally ? peerSender(host.who, sender) : undefined;
 			const train = !ally && args.role === TRAIN ? await trainOpenOf(host, args) : undefined, request = train?.request ?? str(args, "request");
 			const opened = await host.open({ request, ...launch, sender: peer?.id ?? train?.sender ?? sender, ...(train ? { senderId: true as const } : {}), ...(!ally && args.fork !== undefined ? { fork: str(args, "fork", 128) } : {}), ...(!ally && args.adopt !== undefined ? { adopt: str(args, "adopt", 128) } : {}), ...(!ally && args.pool !== undefined ? { pool: str(args, "pool", 32) } : {}), ...(peer ? { peer } : {}), ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "role") ? { role: opt(args, "role")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(!ally && typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
@@ -746,17 +753,14 @@ const workOf = (host: ToolHost, id: string) => (host.stateDir && poolEnabled(hos
 const sideOf = (host: ToolHost): RunSide => ({ stateDir: host.stateDir!, identity: host.identity, label: host.label, workspace: host.who.workspace, now: host.now, reach: host.reach as unknown as RunSide["reach"], peer: (id) => (host.openedAnywhere ?? host.openedFor)?.(id) !== undefined, expect: host.expect, ...(host.expectFor ? { expectFor: host.expectFor } : {}), ...(host.checkout ? { checkout: host.checkout } : {}), ...(host.towerIdOf ? { towerIdOf: host.towerIdOf } : {}), ...(host.note ? { note: host.note } : {}), ...(host.book ? { book: host.book } : {}), ...(host.log ? { log: host.log } : {}) });
 function mainResult(host: ToolHost, { modelLine, ...details }: Opened & { item?: string }, text: string, extra: CallExtra): ToolResult {
 	if (modelLine && !details.repeated) host.log?.("main-opened", { workspace: host.who.workspace, main: details.main, model: modelLine });
-	return { text: text + (modelLine ? `\n${modelLine}` : ""), details, settles: turnAct(host, extra) };
+	return { text: text + (details.cwd ? `\ncwd: ${details.cwd}` : "") + (modelLine ? `\n${modelLine}` : ""), details, settles: turnAct(host, extra) };
 }
 
 /** The open of a dispatched item (§4): the opener claims it for the reserved id; a repository another workspace holds hands it over instead (M11), with no tab opened. */
-async function openDispatched(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, it: Dispatched, launch: PickedLaunch): Promise<ToolResult> {
+async function openDispatched(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, it: Dispatched, launch: PickedLaunch, project?: string): Promise<ToolResult> {
 	const r = it.dispatch.requester, sender = r.tower ? host.identity : r.id;
-	// The topic the run records must cover the item's target, else nothing opens (spec §4, TD-F003): its main could not import the todo. A topic left out is derived from the checkout that holds the target, which covers it.
-	const given = typeof args.topic === "object" && args.topic !== null ? (args.topic as { repos?: unknown[] }).repos : undefined, target = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;
-	if (Array.isArray(given) && given.length && !topicCovers({ repos: given.filter((x): x is string => typeof x === "string").map((x) => x.replace(/^~(?=\/|$)/, homedir())) }, target)) throw new Error(`Nothing opened: the topic's repos do not cover pool item ${it.id}'s target ${targetName(target)}; record a topic whose repos cover it`);
 	try {
-		const opened = await host.open({ request: it.task.description ?? it.task.subject, sender, ...launch, ...(r.tower ? { senderId: true as const } : {}), pool: it.id, ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
+		const opened = await host.open({ request: it.task.description ?? it.task.subject, sender, project, ...launch, ...(r.tower ? { senderId: true as const } : {}), pool: it.id, ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
 		return mainResult(host, { ...opened, item: it.id }, `Opened tab ${opened.tab} with a main agent (session ${opened.main}), which claims pool item ${it.id} «${it.task.subject}» as its first todo. sb tells ${r.tower ? "nobody (relay the result when it reports)" : clean(r.name ?? r.id, 40)} who took it; it reports to ${opened.sender === host.identity ? "you" : opened.sender} and to you.`, extra);
 	} catch (error) {
 		if (!(error instanceof DispatchHandOver)) throw error;

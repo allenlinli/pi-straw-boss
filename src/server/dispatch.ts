@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
-import { mainFacts } from "../host/main-facts.ts";
+import { dispatchFolder, mainFacts, openTarget } from "../host/main-facts.ts";
 import type { MainLaunch } from "../host/main-launch.ts";
 import { clean } from "../board.ts";
 import { closeoutOf } from "../closeout.ts";
@@ -244,15 +244,14 @@ export function itemOfEvent(h: RunSide, ev: WorkEvent, cwd: string): Dispatched 
 	return newDispatch({ event: ev.dlv ?? ev.id, requester: requesterOf(h, ev), tower: h.identity, ...(ev.route ? { route: ev.route } : {}), ...(boss ? { boss } : {}), body: ev.body, cwd, project: poolKey(cwd).project, now: h.now(), uid: newUid() });
 }
 /** Where a work event's work is (§3, `metadata.cwd`): the route's path as its sender gave it; else the offered main's topic entry or folder, the topic the run records, or the workspace's checkout. */
-async function cwdOf(h: RunSide, ev: WorkEvent, net: { sessions: Session[]; ps: Pane[] }, o: { main?: string; repos?: readonly unknown[] }): Promise<string> {
-	if (ev.route) {
-		const at = routeMatch({ stateDir: h.stateDir, net, workspace: h.workspace, from: ev.from, route: ev.route }).at;
-		if (at) return at;
+async function cwdOf(h: RunSide, ev: WorkEvent, net: { sessions: Session[]; ps: Pane[] }, o: { main?: string; project?: string; repos?: readonly string[]; checkout?: string }): Promise<string> {
+	const at = ev.route ? routeMatch({ stateDir: h.stateDir, net, workspace: h.workspace, from: ev.from, route: ev.route }).at : undefined;
+	if (o.main) {
+		const own = readTopic(topicsDir(h.stateDir), o.main)?.repos.find(r => isAbsolute(r));
+		const session = net.sessions.find(s => s.id === o.main);
+		return at ?? own ?? (session?.cwd || net.ps.find(p => p.pane_id === session?.herdrLocation?.paneId)?.cwd) ?? (await h.checkout?.().catch(() => undefined)) ?? h.stateDir;
 	}
-	const own = o.main ? readTopic(topicsDir(h.stateDir), o.main)?.repos.find((r) => isAbsolute(r)) : undefined;
-	const given = (o.repos ?? []).find((r): r is string => typeof r === "string" && isAbsolute(r));
-	const folder = o.main ? ((s) => s?.cwd || net.ps.find((p) => p.pane_id === s?.herdrLocation?.paneId)?.cwd)(net.sessions.find((s) => s.id === o.main)) : undefined;
-	return own ?? given ?? folder ?? (await h.checkout?.().catch(() => undefined)) ?? h.stateDir;
+	return openTarget({ at, route: ev.route, project: o.project, repos: o.repos, checkout: o.checkout ?? await h.checkout?.() ?? h.stateDir });
 }
 
 /** A local run needs the future checkout and requester before it can check its picker. Reuse the routing lookup, never itemOfEvent (it can write). */
@@ -260,10 +259,12 @@ export async function runMainFacts(h: RunSide, args: Record<string, unknown>, ev
 	const net = await h.reach.read(), checkout = await h.checkout?.() ?? h.stateDir;
 	const str = (key: string) => typeof args[key] === "string" ? args[key] : undefined;
 	const pool = str("pool") ?? ev?.item, fork = str("fork"), adopt = str("adopt"), sender = str("sender") ?? "";
-	const source = { stateDir: h.stateDir, workspace: h.workspace, checkout, net, pool, fork, adopt, sender };
+	if (args.project !== undefined && typeof args.project !== "string") throw new Error("project must be a checkout path");
+	const project = args.project;
+	const source = { stateDir: h.stateDir, workspace: h.workspace, checkout, net, pool, fork, adopt, sender, project, converting: ev?.kind === "waits" };
 	if (pool || fork || adopt || args.duty === "standing" || !poolEnabled(h.stateDir)) return mainFacts(source);
 	const event = ev ?? { id: "", kind: "tower", from: { id: h.identity }, body: "" };
-	const cwd = await cwdOf(h, event, net, { repos: args.repos === undefined ? undefined : checkRepos(args.repos) });
+	const cwd = await cwdOf(h, event, net, { checkout, project, repos: args.repos === undefined ? undefined : checkRepos(args.repos) });
 	const session = net.sessions.find(s => s.id === sender || s.name === sender);
 	const requester = ev ? requesterOf(h, ev) : session && !towerSender(session.id) ? session : towerRequester(h);
 	return mainFacts({ ...source, dispatch: { cwd, sender: requester } });
@@ -286,7 +287,7 @@ export async function forwardWork(h: RunSide, ev: WorkEvent, target: Session): P
 }
 
 /** A topic the run gives must cover the item's target, checked before anything is posted or opened (spec §4; TD-F003, TD-F016). */
-export function topicMiss(repos: readonly unknown[] | undefined, it: Dispatched): string | undefined {
+export function topicMiss(repos: readonly unknown[] | undefined, it: Item): string | undefined {
 	const list = (repos ?? []).filter((x): x is string => typeof x === "string"), target = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;
 	return list.length && !topicCovers({ repos: list }, target) ? `Nothing opened: the topic's repos do not cover pool item ${it.id}'s target ${targetName(target)}; record a topic whose repos cover it` : undefined;
 }
@@ -294,32 +295,47 @@ export function topicMiss(repos: readonly unknown[] | undefined, it: Dispatched)
  * The item a `boss_open_main` dispatches (§4): `forward` makes it from a work event, `pool` names a dispatched item (refused while offered, after this round's open, held, or withdrawn), and a plain open posts it
  * from `request` and `sender` (the tower's own words). The opener then claims it for the reserved id (pool/open.ts); a repository another workspace holds hands it to that workspace's tower (M11).
  */
-export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: string; request?: string; sender?: string; repos?: readonly unknown[] }): Promise<Dispatched | undefined> {
+export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: string; request?: string; sender?: string; project?: string; repos?: readonly string[] }): Promise<Dispatched | undefined> {
 	if (o.pool !== undefined) {
 		const found = findItem(h.stateDir, o.pool);
 		if (!found || !isDispatched(found.item)) return undefined;
-		const refusal = mayOpen(found.item, h.identity);
-		if (refusal) throw new Error(`Nothing opened: ${refusal}`);
-		return found.item;
+		return checked(found.item);
 	}
 	const net = await h.reach.read();
-	if (o.ev) {
-		const made = itemOfEvent(h, o.ev, await cwdOf(h, o.ev, net, { ...(o.repos ? { repos: o.repos } : {}) })), miss = topicMiss(o.repos, made);
-		if (miss) throw new Error(miss);
-		const stand = postItemOnce(h.stateDir, made).item as Dispatched, refusal = mayOpen(stand, h.identity);
-		if (refusal) throw new Error(`Nothing opened: ${refusal}`);
-		return stand;
+	if (o.ev?.item) {
+		const item = findItem(h.stateDir, o.ev.item)?.item;
+		if (item) validateTarget(item); // before converting a pool_waits item
+		return checked(itemOfEvent(h, o.ev, item?.project ?? h.stateDir));
 	}
-	if (!o.request?.trim()) throw new Error("Nothing opened: request is required unless forward or pool is given (TD-F010)");
-	const cwd = await cwdOf(h, { id: "", kind: "tower", from: { id: h.identity }, body: "" }, net, { ...(o.repos ? { repos: o.repos } : {}) });
+	if (!o.ev && !o.request?.trim()) throw new Error("Nothing opened: request is required unless forward or pool is given (TD-F010)");
+	const cwd = await cwdOf(h, o.ev ?? { id: "", kind: "tower", from: { id: h.identity }, body: "" }, net, o);
+	if (o.ev) return post(itemOfEvent(h, o.ev, cwd));
 	const sender = net.sessions.find((s) => s.id === o.sender || s.name === o.sender);
 	const requester: Requester = sender && !towerSender(sender.id) ? { id: sender.id, ...(sender.name ? { name: sender.name } : {}) } : towerRequester(h);
 	const event = `open:${createHash("sha256").update(`${requester.id}\n${o.request ?? ""}`).digest("hex").slice(0, 16)}`;
-	const fresh = newDispatch({ event, requester, tower: h.identity, body: o.request, cwd, project: poolKey(cwd).project, now: h.now(), uid: newUid() }), miss = topicMiss(o.repos, fresh);
-	if (miss) throw new Error(miss);
-	const stand = postItemOnce(h.stateDir, fresh).item as Dispatched, refusal = mayOpen(stand, h.identity);
-	if (refusal) throw new Error(`Nothing opened: ${refusal}`);
-	return stand;
+	return post(newDispatch({ event, requester, tower: h.identity, body: o.request!, cwd, project: poolKey(cwd).project, now: h.now(), uid: newUid() }));
+
+	function validateTarget(item: Item) {
+		if (o.project !== undefined) dispatchFolder(item.project, item.task.metadata?.cwd ?? item.project, false, item.project, o.project);
+		const miss = topicMiss(o.repos, item);
+		if (miss) throw new Error(miss);
+	}
+	function checked(item: Dispatched) {
+		const refusal = mayOpen(item, h.identity);
+		if (refusal) throw new Error(`Nothing opened: ${refusal}`);
+		validateTarget(item);
+		return item;
+	}
+	function post(fresh: Dispatched): Dispatched {
+		validateTarget(fresh);
+		// The event id survives retries, even across pools. Never post a second copy under another project.
+		const previous = findItem(h.stateDir, fresh.id)?.item;
+		if (previous && (previous.project !== fresh.project || dispatchFolder(previous.project, previous.task.metadata?.cwd, false, previous.project) !== dispatchFolder(fresh.project, fresh.task.metadata?.cwd, false, fresh.project)))
+			throw new Error(`Pool item ${fresh.id} already targets ${previous.task.metadata?.cwd ?? previous.project}; a retry cannot change its project`);
+		const stand = postItemOnce(h.stateDir, fresh).item;
+		if (!isDispatched(stand)) throw new Error(`Pool item ${fresh.id} is not dispatched`);
+		return checked(stand);
+	}
 }
 /** The hand-over to the workspace that holds the item's repository (M11): `dispatch.tower` and `handed` set; the minute look sends that tower `dispatch_handed`. */
 export function handOver(h: RunSide, it: Dispatched, workspace: string, launch?: MainLaunch): Dispatched {

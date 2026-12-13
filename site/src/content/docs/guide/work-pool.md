@@ -184,6 +184,12 @@ Return it with why, and it goes back to the tower, which opens a main for it.
 A text reply takes nothing, and neither does starting the work.
 No answer in 15 minutes returns it too; an item is offered once per round, then a main is opened for it, and after three rounds it waits for the boss.
 
+When a topic covers several repositories, the local tower run can tell `boss_open_main` which checkout to use, for example `project: "~/projects/site"`.
+Use the root of the Git checkout, including for a submodule or linked worktree.
+If the route or pool item already identifies a checkout, `project` must match it.
+Before handing over the request, sb checks where the main started and reports that folder as `cwd`.
+If the folder differs, sb closes the new pane and returns the claim.
+
 The requester hears at most two lines, neither of which wakes it: where its work was offered, and who took it as a todo.
 It can withdraw its request with `pool {"action":"drop","item":"p_…"}` while no main holds it; a pending offer's main is told the offer is void.
 Only the towers, the offered main or its holder, the requester, and the boss's GUI see a dispatched item.

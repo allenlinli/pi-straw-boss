@@ -97,7 +97,7 @@ function resolvePick(ctx: PickContext, { model, ...effort }: MainResult, pick: P
 	return { pick: { ...pick, candidates, skipped } };
 }
 
-export interface MainInput { model?: string; role?: string; thinking?: string; duty?: string; topic?: TopicInput; label?: string; sender: string; pool?: string; fork?: string; adopt?: string; forward?: string }
+export interface MainInput { project?: string; model?: string; role?: string; thinking?: string; duty?: string; topic?: TopicInput; label?: string; sender: string; pool?: string; fork?: string; adopt?: string; forward?: string }
 export async function residentFacts(input: MainInput, stateDir: string, workspace: string, read: Reach["read"]) {
 	const net = await read(), checkout = net.all.find(w => w.workspace_id === workspace)?.worktree?.checkout_path ?? process.cwd();
 	return mainFacts({ ...input, stateDir, workspace, net, checkout });

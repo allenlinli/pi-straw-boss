@@ -273,10 +273,10 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	// A local run asks the server which checkout and sender its route resolves to, before posting anything. No request text in that lookup.
 	const prepared = new WeakMap<object, Awaited<ReturnType<typeof prepareMain>>>();
 	async function prepareOpen(input: MainInput, context: ExtensionContext, signal?: AbortSignal) {
-		const { sender, fork, adopt, pool, forward, duty, topic } = input;
+		const { sender, fork, adopt, pool, forward, duty, topic, project } = input;
 		return prepareMain(context, input, claim!.label, async () => {
 			if (claim!.kind === "ally") return { folder: context.cwd, sender: { name: claim!.peer!.label, kind: "device" } };
-			const result = await tool("main-open-facts", { sender, fork, adopt, pool, forward, duty, repos: topic?.repos });
+			const result = await tool("main-open-facts", { sender, fork, adopt, pool, forward, duty, project, repos: topic?.repos });
 			return result.details as MainFacts;
 		}, signal);
 	}

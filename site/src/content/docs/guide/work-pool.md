@@ -183,7 +183,8 @@ At the time shown, **Blocked until** disappears, but the item may still be waiti
 
 Browsers paired over Wi-Fi or Tailscale receive the same pool items as the local browser, including each item's subject, earliest start time (`until`) and count of prerequisite items (`after`).
 Only the local browser receives the bound ticket ID (`ticket`) and the list of prerequisites (`waitsOn`), both on first load and in subsequent updates.
-The local board shows the ticket ID beside the original item ID and lists each link, its state and whether it blocks the item.
+The local board shows the ticket ID on the original item without replacing its ID.
+It lists each link, its state and whether it blocks the item.
 For example, if you’re waiting on two cars, one may have **Landed** while the other was **Returned** and is still **Blocking**.
 **Unknown** means the board doesn't recognize the state the server reported for that link.
 The same line still tells you whether the link is **Blocking** or **Not blocking**.

@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ aaa8fde8c44a -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 431f10525610 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1109,7 +1109,7 @@ sb server 把它啟動的 pane 清單（每個 pane 附它的資料夾）留在�
 #### 選擇主智慧體的模型
 
 新開的主智慧體預設使用 pi 的預設模型。
-如果希望負責開發 pi 擴充套件的協調者使用 Astra，思考等級固定為 `medium`，請在 `~/.pi/agent/jev-picks.json` 加入以下設定：
+如果希望負責開發 pi 擴充套件的協調者優先使用 Astra，其次選用 Opus，思考等級固定為 `medium`，請在 `~/.pi/agent/jev-picks.json` 加入以下設定：
 
 ```json
 {
@@ -1118,7 +1118,7 @@ sb server 把它啟動的 pane 清單（每個 pane 附它的資料夾）留在�
       "agent-tooling-dev": {
         "description": "Development of pi extensions such as pi-straw-boss and pi-team-work.",
         "kinds": ["coordinator"],
-        "result": { "model": "openai-codex/gpt-6.3-astra", "thinking": "medium" }
+        "result": { "model": ["openai-codex/gpt-6.3-astra", "claude-bridge/claude-opus-5-5"], "thinking": "medium" }
       }
     }
   }
@@ -1127,7 +1127,10 @@ sb server 把它啟動的 pane 清單（每個 pane 附它的資料夾）留在�
 
 選模型時，Jev 只看主題名稱、範圍、儲存庫路徑、主智慧體的種類，以及寄件者的名稱和種類，看不到請求內文。
 在 `boss_open_main` 或 `boss_fork` 明確指定 `model`，就以指定的模型為準，不由 Jev 選擇。
-塔台在轉交請求前，會把選定的模型記在主題裡。主智慧體從啟動到結束都用同一個模型，重新啟動或交棒時，即使另有指定，也會沿用原來的紀錄。
+在類別的 `result` 或 `mainModel.fallback` 裡，`model` 可以填一個完整的 `provider/model-id`，也可以按優先順序列出一個以上的模型。
+啟動時，塔台會從工作階段的模型目錄裡，依序選出第一個已登入且支援指定思考強度的模型；如果都不符合，就沿用 pi 的預設值。
+塔台在轉交請求前，會把候選清單和選擇結果記在主題裡。
+主智慧體從啟動到結束都用同一個模型，重新啟動或交棒時，即使另有指定，也會沿用原來的紀錄。
 開啟結果和主智慧體收到的第一則訊息都會說明選擇的理由。用 `board_read` 可查看模型和思考等級；設定有誤時，`sb_doctor` 會列出要修改的檔案和欄位。
 
 #### 派工

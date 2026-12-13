@@ -3,7 +3,7 @@ title: 如何選擇主智慧體的模型
 description: 直接指定新主智慧體的模型，或讓 Jev 依主題選擇，再查看塔台記下的結果。
 ---
 
-<!-- source: site/src/content/docs/guide/main-model.md @ a1a9ac1d -->
+<!-- source: site/src/content/docs/guide/main-model.md @ 431f1052 -->
 
 要替一個新主智慧體指定模型，呼叫 `boss_open_main` 或 `boss_fork` 時，在 `model` 填入完整的 `provider/model-id`。
 請選用已登入的模型。
@@ -26,12 +26,21 @@ description: 直接指定新主智慧體的模型，或讓 Jev 依主題選擇�
       "billing": {
         "description": "Implement invoices and payment reconciliation.",
         "kinds": ["coordinator"],
-        "result": { "model": "openai-codex/gpt-6.3-astra", "thinking": "medium" }
+        "result": {
+          "model": ["openai-codex/gpt-6.3-astra", "claude-bridge/claude-opus-5-5"],
+          "thinking": "medium"
+        }
       }
     }
   }
 }
 ```
+
+在類別的 `result` 或 `mainModel.fallback` 裡，`model` 可以填一個完整的 `provider/model-id`，也可以按優先順序列出一個以上的模型。
+啟動時，塔台會依序查看工作階段可用的模型，選第一個已登入且支援指定思考強度的模型。
+如果都不符合，pi 就沿用預設值。
+`model:` 那一行會說明跳過各模型的原因，例如 `skipped openai-codex/gpt-6.3-astra: not authenticated`。
+塔台不會探測供應商的服務是否中斷，啟動後也不會切換模型。
 
 如果只有這條規則，值守主智慧體會沿用 pi 的預設模型，塔台不會呼叫 Jev。
 設定有誤時，`sb_doctor` 會指出檔案和欄位。
@@ -44,7 +53,7 @@ description: 直接指定新主智慧體的模型，或讓 Jev 依主題選擇�
 `(given)` 表示呼叫者指定了模型。
 `pi default (no categories)` 表示沒有適用的規則。
 
-塔台會把選擇記在主題裡。
+塔台會把候選清單和選擇結果記在主題裡。
 重試、重新啟動或交給接班者時，即使設定已經改了，塔台仍會沿用紀錄，並標出 `(recorded)`。
 修改規則不會更換執行中的主智慧體所用的模型。
 如果規則的結果用 `thinkingBias` 取代 `thinking`，畫面上的 `auto` 表示思考強度可以隨每則提示調整。

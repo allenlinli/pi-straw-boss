@@ -13,7 +13,7 @@ import { type Fetched, slipNeeds, type VersionSource } from "./train/needscheck.
 import { checkContract, type Contract, type SkillCommand } from "./train/contract.ts";
 import { loadRefusals, receiptRisk } from './train/risk.ts';
 import { type AppIntegration, carRepos, readAppIntegration } from "./train/appsconfig.ts";
-import { departedApp, departedBase, departedIntegration } from "./train/departure.ts";
+import { departedApp, departedBase, departedIntegration, departedWithoutOverlap } from "./train/departure.ts";
 import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validDeparts, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
 import { type CarView, currentLife, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
 import { fieldsOf } from "./headerfields.ts";
@@ -444,7 +444,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			const read = others(me.project), on = spec.stack as { on: string; round: number; head: string };
 			if ("error" in read) return [`sb: step #${effect.id} cannot stack: ${read.error}`];
 			// `overlap` from the train's own departure snapshot only (RV-F005): none is 0.
-			const departed = departedIntegration(env.stateDir, me.project, me.code, String(app)), refused = stackStartRefusals({ ...me, app: String(app) }, departed?.ok ? departed.overlap : 0, on, read.trains);
+			const departed = departedIntegration(env.stateDir, me.project, me.code, String(app)), refused = stackStartRefusals({ ...me, app: String(app) }, departed?.ok ? departed.overlap : 0, on, read.trains, (code) => departedWithoutOverlap(env.stateDir, me.project, code, String(app)));
 			if (refused.length) return refused;
 			if (passing) {
 				const kept = (info?.cars ?? []).flatMap((c) => (c.head && !(Array.isArray(spec.removed) && (spec.removed as Json[]).some((r) => r.ticket === c.ticket)) ? [{ ticket: c.ticket, head: c.head }] : []));

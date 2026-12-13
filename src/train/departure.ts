@@ -61,6 +61,15 @@ export function departedApp(stateDir: string): (project: string, code: string) =
 	};
 }
 
+/** A pre-snapshot train or one whose app had no overlap key could not stack. An unreadable snapshot is not evidence of either. */
+export function departedWithoutOverlap(stateDir: string, project: string, code: string, app: string): boolean {
+	const read = readDeparture(stateDir, project, code);
+	if (!read) return true;
+	if ("refusal" in read || read.project !== project || read.code !== code || (read.app !== undefined && read.app !== app)) return false;
+	const integration = read.apps[app];
+	return isObject(integration) && !("overlap" in integration);
+}
+
 /** The integration of `app` as train `code` of `project` departed with it, checked as the funnel's is (`appIntegrationOf`): undefined when the train kept none for that app, and the caller reads the funnel. */
 export function departedIntegration(stateDir: string, project: string, code: string, app: string): AppIntegration | undefined {
 	const read = readDeparture(stateDir, project, code);

@@ -144,10 +144,10 @@ export const readStack = (stateDir: string, project: string, code: string): Stac
 // ---- the stacked assemble (§1, slice S3)
 
 /**
- * Why train `me` may not start or pass a stacked assemble on `on` (§1), from the trains of its project as read now; empty when it may. `overlap` is the train's own, from its departure snapshot. Fails closed: a base or a train of
- * the app whose `stack.json` is unknown refuses, and so does a board that cannot be read.
+ * Why train `me` may not start or pass a stacked assemble on `on` (§1), from the trains of its project as read now; empty when it may. `overlap` is the train's own, from its departure snapshot. An unknown base always refuses;
+ * another unknown train of the app refuses unless it departed without an overlap key.
  */
-export function stackStartRefusals(me: { project: string; code: string; app: string }, overlap: 0 | 1 | undefined, on: { on: string; round: number; head: string }, trains: readonly TrainFacts[]): string[] {
+export function stackStartRefusals(me: { project: string; code: string; app: string }, overlap: 0 | 1 | undefined, on: { on: string; round: number; head: string }, trains: readonly TrainFacts[], withoutOverlap: (code: string) => boolean): string[] {
 	const word = (why: string) => [`sb: a stacked assemble on ${on.on} is refused: ${why}; assemble on the base instead`];
 	if (overlap !== 1) return word(`app ${me.app} departed with integration.overlap ${overlap ?? 0}, not 1`);
 	const base = trains.find((t) => t.project === me.project && t.code === on.on);
@@ -166,7 +166,7 @@ export function stackStartRefusals(me: { project: string; code: string; app: str
 			continue;
 		}
 		if (t.app !== me.app) continue;
-		if (t.stackUnknown) return word(`train ${t.code} of app ${me.app} has no current stack.json, so whether it is stacked is unknown`);
+		if (t.stackUnknown && (t.overlap !== undefined || !withoutOverlap(t.code))) return word(`train ${t.code} of app ${me.app} has no current stack.json, so whether it is stacked is unknown`);
 		const state = t.stack?.stack?.state;
 		if (state === "stacked" || state === "broken") return word(`train ${t.code} of app ${me.app} is ${state} already (one stacked train per app)`);
 	}

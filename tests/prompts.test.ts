@@ -194,9 +194,11 @@ test("train stages: apps-config declares stages and targets, the integrator veri
 	assert.ok(readFileSync(`${PROMPT_DIR}/planning.md`, "utf8").includes("a `human` anchor is this acceptance, not the train's"));
 });
 
-test("merge train: main hands integration cars over with why shared, planning states the principle, and the tower forwards a shared merge request to the one integrator", () => {
+test("merge train: main hands cars to sb with why shared; the tower handles delivery failures", () => {
 	const main = readFileSync(`${PROMPT_DIR}/main.md`, "utf8");
-	for (const term of ["`integration`", "only integrators claim pre-dev branches", "never merge to base", "`why: shared`", "tower forwards slip to integrator"]) assert.ok(main.includes(term), `main.md names ${term}`);
+	for (const term of ["`integration`", "only integrators claim pre-dev branches", "never merge to base"]) assert.ok(main.includes(term), `main.md names ${term}`);
+	assert.match(main, /Handoff route: `call_tower` `why: shared`; sb delivers slip to project integrator \(tower fallback; `coordinator` = sender's session ID\)/);
+	assert.doesNotMatch(main, /tower forwards slip|Only blocked always wakes/);
 	// 0.92.0 (just-in-time prompts): a slip's wait for the car notice is call_tower's result, the board's privacy and "not a report" board_set's description (tests/just-in-time.test.ts).
 	assert.match(SLIP_NOTE, /received notice/);
 	assert.match(main, /`received`.*todo.*ready.*boss_wrap.*car and head/);
@@ -327,7 +329,7 @@ test("train workers: train.md ends with its own block of the seven seams in the 
 	const main = strip(read("main.md"), false), mainLines = main.slice(main.indexOf("## Seam bindings")).split("\n").filter((line) => line.startsWith("- "));
 	assert.equal(mainLines.length, 7);
 	const at = (seam: string) => mainLines.find((line) => line.startsWith(`- ${seam}:`))!;
-	assert.ok(at("Batch owner").includes("one integrator per project schedules; tower opens each departed `train`"));
+	assert.ok(at("Batch owner").includes("one integrator per project schedules; sb opens each departed `train`"));
 	assert.ok(at("Record").includes("under `{{state}}/trains/<project>/`") && at("Record").includes("integrator owns `<app>.json`; train owns `<app>/<code>.json`"), "Record names the index and the per-train files, both under trains/");
 	assert.match(at("Handoff route"), /`received`.*car todo.*cite the notice/);
 	assert.ok(at("Approval").includes("`accept` for acceptance"), "the boss's nod on acceptance is quoted in accept");
@@ -375,14 +377,29 @@ test("train workers: planning, apps-config, main and the tower prompts say the n
 		const text = read(file);
 		for (const term of ["`role: \"train\"`", "manifest", "`train:` block", "`blocked`"]) assert.ok(text.includes(term), `${file} names ${term}`);
 	}
-	// A car slip reaches the integrator only as a stamped forward, and since 0.74.0 (todo #151) by one door: boss_open_main with role integrator, in the run that took the slip; the code finds or opens the project's one integrator and forwards.
-	// The door selects the integrator; the slip's first line supplies the event id for an explicit forward.
-	const run = read("tower-run.md");
-	assert.ok(run.includes("Send it there with `boss_open_main` and `role: \"integrator\"`: the slip as it came as the request, and its sender, in the run that took it"), "tower-run.md sends a slip through the integrator's door");
-	assert.ok(run.includes("opens it as your own main (kind integrator, outside the two opened mains and the sender's one; a project never has two)"), "the integrator is the tower's own main, and a project has one");
-	assert.ok(run.includes("nothing you send without that stamp reaches one as a slip") && !/`forward: <event id>`|boss_duty/.test(run), "tower-run.md leaves the stamp to the code");
-	assert.ok(run.includes("Where the project already runs integrators of its own") && run.includes("the door names them but opens nothing"), "tower-run.md keeps the boss's own integrators");
-	assert.ok(run.includes("use `tower_reply` in the same run (`to`: that app's integrator, `message`: the slip as it came, `forward`: the first line's `[event id: <id>]` value)") && run.includes("open no main. `tower_send` cannot reach an integrator"), "tower-run.md forwards with tower_reply and the model-visible queue id, never with tower_send");
+	// Direct delivery leaves the run only the fallback, including when the direct switch is off.
+	const run = strip(read("tower-run.md"), false);
+	assert.match(run, /`shared` car slip fallback.*teammate's device.*ally run only; never forward it locally/);
+	assert.match(run, /Otherwise, in this run use `boss_open_main \{role: "integrator", request: <verbatim slip>, sender: <session id>\}`; omit project/);
+	assert.match(run, /project's sole integrator as your main outside both main limits/);
+	assert.match(run, /names kept integrators, open nothing.*`tower_reply \{to: <named app integrator>, message: <verbatim slip>, forward: <event id>\}`/);
+	assert.match(run, /Only sb stamps the sender; `tower_send` cannot reach an integrator/);
+	assert.doesNotMatch(run, /boss_duty/);
+	assert.match(run, /sb notifies the coordinator; relay nothing back/);
+	assert.match(run, /tell the sender why with `tower_reply \{to: <sender>, slip: <event id>, message\}`/);
+	const off = strip(read("tower-run.md"), true);
+	assert.match(off, /`car:` block.*`tower_reply \{to: <sender>, slip: <event id>, message: "integration is off on this computer"\}`.*open no main/);
+	// Check every example, not just the first correct one: a refusal goes to the sender, never to the integrator.
+	for (const [reply] of `${run}\n${off}`.matchAll(/`tower_reply \{[^`]+\}`/g)) {
+		if (reply.includes("to: <named app integrator>")) {
+			assert.doesNotMatch(reply, /\b(?:slip|event):/);
+			assert.match(reply, /\bforward: <event id>/);
+		}
+		if (reply.includes("to: <sender>")) {
+			assert.doesNotMatch(reply, /\b(?:forward|event):/);
+			assert.match(reply, /\bslip: <event id>/);
+		}
+	}
 	// An ally run has the same door for a slip of a main it opened, and no other way to an integrator.
 	const ally = read("ally-run.md");
 	assert.match(ally, /`worker:`.*[Oo]pen nothing.*0\.135 or newer.*`pool post \{device, worker\}`/);
@@ -438,7 +455,12 @@ test("TB-F006, F008, F009: the prompts give the code's form, the todo order, abs
 test("box-mac waits: main.md blocks with waitsOn and names standing, tower-run.md forwards waitsOn and binds by default, ally-run.md escalates, standing.md watches with boss_watch", () => {
 	const main = read("main.md"), run = read("tower-run.md"), ally = read("ally-run.md"), standing = read("standing.md"), tower = read("tower.md");
 	assert.ok(main.includes('todo `waitsOn`') && !main.includes('waitsOn {device') && CALL_TOWER_DESCRIPTION.includes("a teammate device: waitsOn") && !main.includes("`standing`"), "main.md: call_tower's and boss_duty's descriptions since 0.92.0");
-	assert.ok(run.includes("A device's answer never enters a tower run") && run.includes("leaving `reply` out binds the one main") && run.includes("Use `reply: false` only for a pure notice") && run.includes("pass the first line's `[event id: <id>]` value to `tower_send` as `waitsOn.event`"), "tower-run.md");
+	assert.ok(run.includes("A device's answer never enters a tower run") && run.includes("leaving `reply` out binds the one main") && run.includes("Use `reply: false` only for a pure notice"), "tower-run.md");
+	for (const off of [false, true]) {
+		const role = strip(run, off);
+		assert.match(role, /`waits-on=` fallback.*before `tower_done`.*`tower_send \{message, waitsOn: \{event: <id>\}\}`.*`\[event id: <id>\]`.*`tower_reply \{to: <raiser>, event: <id>, message\}`/);
+		assert.match(role, /Never forward a wait withdrawn by `waits-cancel=yes`/);
+	}
 	assert.ok(!run.includes("A teammate's device never answers you"), "the old rule is gone");
 	assert.ok(ally.includes("call `ally_escalate` once per item") && ally.includes("\"Mains here\""), "ally-run.md");
 	assert.ok(standing.includes("Watch with `boss_watch` (`quiet`, `idle`, `until`), not by checking in your own turns") && !/watchdog|\{\{cli\}\} watch/.test(standing), "standing.md");

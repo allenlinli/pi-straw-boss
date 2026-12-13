@@ -34,6 +34,8 @@ async function setup() {
 	const states: unknown[] = [];
 	const registry = {
 		getAvailable: () => models.map(ref => ({ provider: ref.split("/")[0], id: ref.slice(ref.indexOf("/") + 1), reasoning: ref === astra })),
+		find: (provider: string, id: string) => registry.getAvailable().find(m => m.provider === provider && m.id === id),
+		hasConfiguredAuth: (_model: { provider: string }) => true,
 		findOfType: () => ({ provider: "typesafe", id: "jev-latest" }), getProviderAuthStatus: () => ({ configured: true }),
 		classify: async (_model: unknown, { state }: { state: unknown }) => {
 			states.push(state);
@@ -99,7 +101,7 @@ test("board list, query and detail show the topic model without changing the nam
 
 test("sb_doctor names the broken mainModel key and file without classifying", async () => {
 	const { m, states } = await setup();
-	configure({ model: typo });
+	configure({ model: "missing-provider" });
 	const result = await m.tool("sb_doctor", {});
 	assert.match(JSON.stringify(result.content), /jev-picks.json: mainModel.criteria.sb.result/);
 	assert.deepEqual(states, []);
@@ -108,6 +110,59 @@ test("sb_doctor names the broken mainModel key and file without classifying", as
 const pickOf = (session: string) => readTopic(topicsDir(world.stateDir), session)?.pick;
 const bias = { instructions: "Prefer medium", criteria: { medium: "Most requests" } };
 const auto = ["--model", astra, "--jev-thinking", JSON.stringify(bias)];
+
+test("Jev skips unauthenticated candidates once, and a retry keeps both choice and order", async () => {
+	const { tower, m, models, states } = await setup();
+	const candidates = [typo, astra, "other/nested/chat"];
+	configure({ model: candidates });
+	await m.tool("boss_fork", fork);
+	const args = request(), id = args.fork!;
+	checkLine(await tower.tool("boss_open_main", args), `model: sb → ${astra} (Jev 0.86; skipped ${typo}: not authenticated)`);
+	const before = pickOf(id);
+	assert.deepEqual(before?.candidates, candidates);
+	assert.equal(before?.model, astra);
+	const first = world.agents.find(a => a.id === id)!;
+	await first.stop();
+	world.herdr.panes = world.herdr.panes.filter(p => p.pane_id !== first.pane);
+	models.splice(models.indexOf(astra), 1, typo);
+	checkLine(await tower.tool("boss_open_main", args), `model: sb → ${astra} (recorded)`);
+	assert.deepEqual(starts().map(a => a.slice(-4)), Array(2).fill(["--model", astra, "--session-id", id]));
+	assert.deepEqual(pickOf(id), before);
+	assert.equal(states.length, 1);
+});
+
+test("the subagent registry auth check can rule out a model still in the snapshot", async () => {
+	const { tower, registry } = await setup();
+	registry.hasConfiguredAuth = model => model.provider !== "openai-codex";
+	configure({ model: [astra, "other/nested/chat"] });
+	checkLine(await tower.tool("boss_open_main", openSb()), `model: sb → other/nested/chat (Jev 0.86; skipped ${astra}: not authenticated)`);
+	assert.deepEqual(starts().at(-1)!.slice(-2), ["--model", "other/nested/chat"]);
+});
+
+test("a model without reasoning cannot take a pick's requested effort", async () => {
+	const { tower } = await setup();
+	configure({ model: ["faux/faux-1", astra], thinking: "medium" });
+	checkLine(await tower.tool("boss_open_main", openSb()), `model: sb → ${astra} · medium (Jev 0.86; skipped faux/faux-1: no reasoning support)`);
+	assert.deepEqual(starts().at(-1)!.slice(-6), fixed);
+});
+
+test("fallback lists choose the first usable model without classifying", async () => {
+	const { tower, states } = await setup();
+	mkdirSync(join(world.stateDir, ".pi"), { recursive: true });
+	writeFileSync(join(world.stateDir, ".pi", "jev-picks.json"), JSON.stringify({ mainModel: { fallback: { model: [typo, astra, "other/nested/chat"], thinking: "medium" } } }));
+	checkLine(await tower.tool("boss_open_main", openSb()), `model: ${astra} · medium (no categories; skipped ${typo}: not authenticated)`);
+	assert.deepEqual(starts().at(-1)!.slice(-6), fixed);
+	assert.deepEqual(states, []);
+});
+
+for (const model of [typo, [typo, "missing/b"]]) test(`no usable ${JSON.stringify(model)} leaves pi's defaults and explains why`, async () => {
+	const { tower } = await setup();
+	configure({ model, thinkingBias: bias });
+	const candidates = [model].flat();
+	checkLine(await tower.tool("boss_open_main", openSb()), `model: sb → pi default (Jev 0.86; skipped ${candidates.map(ref => `${ref}: not authenticated`).join(", ")})`);
+	assert.ok(!starts().at(-1)!.some(arg => ["--model", "--thinking", "--jev-thinking"].includes(arg)));
+	assert.deepEqual(pickOf("new-main")?.candidates, candidates);
+});
 
 test("a dead fork pane reopens with its recorded bias, even after a topic edit and a config change; a fresh topic picks again", async () => {
 	const { tower, m, states } = await setup();
@@ -142,7 +197,7 @@ test("a reserved fork retries a failed start with its original pick, without rea
 	world.herdr.onAgentStart = () => { throw new Error("forced launch failure"); };
 	await assert.rejects(tower.tool("boss_open_main", args), /forced launch failure/);
 	world.herdr.onAgentStart = start;
-	configure({ model: typo });
+	configure({ model: [] });
 	await tower.tool("boss_open_main", args);
 	assert.equal(states.length, 1);
 	assert.deepEqual(starts().at(-1)!.slice(-8), [...fixed, "--session-id", args.fork]);
@@ -224,14 +279,15 @@ test("role opens never classify, ineligible criteria fall back to pi defaults", 
 
 test("invalid config refuses before opening; explicit model wins with a one-line warning, never classifies", async () => {
 	const { tower, states } = await setup();
-	for (const result of [{ model: typo }, { model: astra, thinking: "extreme" }, { model: "faux/faux-1", thinking: "medium" }, { thinking: "high" }, { model: astra, think: "low" }, { model: astra, thinkingBias: {} }]) {
+	const invalid = [[], "astra", [astra, ""], [null], [[astra]], [astra, "a/"], ["a//b"], ["a/b c"], [`${astra},a/b`], ["a/*"]];
+	for (const result of [...invalid.map(model => ({ model })), { model: astra, thinking: "extreme" }, { thinking: "high" }, { model: astra, think: "low" }, { model: astra, thinkingBias: {} }]) {
 		configure(result);
 		await assert.rejects(tower.tool("boss_open_main", openSb()), /jev-picks.json: mainModel.criteria.sb.result/);
 	}
 	assert.equal(starts().length, 0);
-	configure({ model: typo });
+	configure({ model: [] });
 	const reply = await tower.tool("boss_open_main", { ...openSb(), model: astra, thinking: "medium" });
-	assert.match(JSON.stringify(reply.content), /Warning: .*jev-picks.json.*Closest matches:.*astra/);
+	assert.match(JSON.stringify(reply.content), /Warning: .*jev-picks.json.*provider\/model-id/);
 	assert.deepEqual(starts().at(-1)!.slice(-6), fixed);
 	assert.deepEqual(states, []);
 });
@@ -381,7 +437,7 @@ test("a real pi tower run refuses an unknown model before dispatch and carries a
 function expectedPick(call: unknown) {
 	const { configRev } = (call as { pick: { configRev: string } }).pick;
 	assert.match(configRev, /^[0-9a-f]{64}$/);
-	return { by: "jev", key: "sb", probability: 0.86, reason: "sb (Jev 0.86)", configRev };
+	return { by: "jev", key: "sb", probability: 0.86, reason: "sb (Jev 0.86)", configRev, candidates: [astra] };
 }
 
 test("a gated ally run approves the exact flags it sends, with only one pick and no local facts request", async () => {
@@ -412,7 +468,7 @@ test("a real pi tower run classifies before run-tool and refuses bad settings un
 		if (q.cmd !== "run-tool") return { ok: true };
 		if (q.tool === "main-open-facts") return { ok: true, details: { folder: world.stateDir, sender: { name: "agent", kind: "standing" } } };
 		sent.push(q.args);
-		configure({ model: typo });
+		configure({ model: [] });
 		return { ok: true, text: "opened" };
 	}, sessions, { register: pi => pi.on("session_start", (_event, ctx) => { Object.assign(ctx.modelRegistry, registry); }) });
 	const open = (args: object) => call("boss_open_main", args as never);

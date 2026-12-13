@@ -1,6 +1,6 @@
 import { sessionModelRegistry } from "@weihung1017/maestro/pi/subagents/model-registry";
 import { definePicker, type PickContext, validateThinkingBias } from "pi-jev-picks";
-import { checkThinking, type MainLaunch, type PickedLaunch, recordedLaunch } from "./main-launch.ts";
+import { checkThinking, isCandidateList, type MainLaunch, type PickedLaunch, type PickSource, recordedLaunch, type SkipReason } from "./main-launch.ts";
 import { openTopicParts } from "../topictower.ts";
 import type { TopicInput } from "../topic.ts";
 import { mainFacts, type MainFacts } from "./main-facts.ts";
@@ -31,7 +31,7 @@ export function checkMainModel(ctx: PickContext | undefined, { model, role, thin
 	const refs = available.map(m => `${m.provider}/${m.id}`);
 	const match = typeof model === "string" ? available[refs.indexOf(model)] : undefined;
 	if (match) {
-		if (!match.reasoning && (thinkingBias !== undefined || (thinking !== undefined && thinking !== "off"))) throw new Error(`${model} does not support reasoning: omit thinking or use off`);
+		if (!match.reasoning && needsReasoning(thinking, thinkingBias)) throw new Error(`${model} does not support reasoning: omit thinking or use off`);
 		return;
 	}
 	const query = String(model).slice(0, 200).toLowerCase();
@@ -41,20 +41,41 @@ export function checkMainModel(ctx: PickContext | undefined, { model, role, thin
 }
 
 interface MainState { topic: ReturnType<typeof openTopicParts>; kind: "standing" | "coordinator"; sender: MainFacts["sender"] }
-export const mainModel = definePicker<MainState, MainLaunch>({
+interface MainResult extends Omit<MainLaunch, "model"> { model?: string | string[] }
+const needsReasoning = (thinking: unknown, bias: unknown) => bias !== undefined || (thinking !== undefined && thinking !== "off");
+
+export const mainModel = definePicker<MainState, MainResult>({
 	name: "mainModel",
 	defaults: {
 		instructions: "Choose the category whose description fits the new main agent's topic. Choose none when no category clearly fits.",
 		classifier: ["typesafe/jev-latest", "openrouter/typesafe/jev-1.13"], minProbability: 0.5, timeoutMs: 6000, criteria: {}, fallback: {},
 	},
-	validate(value, ctx) {
+	validate(value) {
 		if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Give an object with model and optional thinking or thinkingBias, or {}");
 		for (const key of Object.keys(value)) if (!["model", "thinking", "thinkingBias"].includes(key)) throw new Error(`Unknown field ${key}: use model, thinking or thinkingBias`);
-		const result = value as MainLaunch;
-		checkMainModel(ctx, result);
+		const result = value as MainResult;
+		const { model, thinking, thinkingBias } = result;
+		if (model !== undefined && !isCandidateList(typeof model === "string" ? [model] : model))
+			throw new Error("Expected an exact provider/model-id or a nonempty list of exact provider/model-ids");
+		checkThinking(model, thinking, thinkingBias);
 		return result.thinkingBias === undefined ? result : { ...result, thinkingBias: validateThinkingBias(result.thinkingBias) };
 	},
 });
+
+/** Resolve once, after classification. Only the audit carries the list across run-tool. */
+function resolvePick(ctx: PickContext, { model, ...effort }: MainResult, pick: PickSource): PickedLaunch {
+	if (model === undefined) return { pick };
+	const candidates = typeof model === "string" ? [model] : model;
+	const registry = sessionModelRegistry(ctx), available = registry.available();
+	const skipped: SkipReason[] = [];
+	for (const ref of candidates) {
+		const match = available.find(m => `${m.provider}/${m.id}` === ref);
+		if (!match || !registry.hasConfiguredAuth(match)) skipped.push("not authenticated");
+		else if (!match.reasoning && needsReasoning(effort.thinking, effort.thinkingBias)) skipped.push("no reasoning support");
+		else return { model: ref, ...effort, pick: { ...pick, candidates, ...(skipped.length && { skipped }) } };
+	}
+	return { pick: { ...pick, candidates, skipped } };
+}
 
 export interface MainInput { model?: string; role?: string; thinking?: string; duty?: string; topic?: TopicInput; label?: string; sender: string; pool?: string; fork?: string; adopt?: string; forward?: string }
 export async function residentFacts(input: MainInput, stateDir: string, workspace: string, read: Reach["read"]) {
@@ -84,5 +105,5 @@ export async function prepareMain(ctx: PickContext | undefined, input: MainInput
 	const pick = await mainModel.choose(picker, { topic, kind, sender: { name: sender.name, kind: sender.kind } }, [kind], ctx, signal);
 	const { result, by, ...audit } = pick;
 	if (by !== "jev" && by !== "fallback") throw new Error(`Unexpected main picker source: ${by}`);
-	return { launch: { ...result, pick: { by, ...audit } }, warning: "" };
+	return { launch: resolvePick(ctx, result, { by, ...audit }), warning: "" };
 }

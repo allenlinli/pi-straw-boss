@@ -1109,7 +1109,7 @@ Any failure (the start, the wait, the delivery) closes the pane the tool created
 #### Choosing a main's model
 
 By default, a new main uses pi's default model.
-To use Astra with fixed `medium` thinking for coordinators working on pi extensions, put this in `~/.pi/agent/jev-picks.json`:
+To prefer Astra over Opus with fixed `medium` thinking for coordinators working on pi extensions, put this in `~/.pi/agent/jev-picks.json`:
 
 ```json
 {
@@ -1118,7 +1118,7 @@ To use Astra with fixed `medium` thinking for coordinators working on pi extensi
       "agent-tooling-dev": {
         "description": "Development of pi extensions such as pi-straw-boss and pi-team-work.",
         "kinds": ["coordinator"],
-        "result": { "model": "openai-codex/gpt-6.3-astra", "thinking": "medium" }
+        "result": { "model": ["openai-codex/gpt-6.3-astra", "claude-bridge/claude-opus-5-5"], "thinking": "medium" }
       }
     }
   }
@@ -1127,7 +1127,10 @@ To use Astra with fixed `medium` thinking for coordinators working on pi extensi
 
 For this choice Jev sees the topic's name, scope and repository paths, the main's kind, and the sender's name and kind, but no request text.
 An explicit `model` on `boss_open_main` or `boss_fork` takes precedence over Jev.
-The tower records the choice on the topic before handing over the request. The model stays fixed for the main's lifetime, and a restart or successor reuses the recorded choice even if you specify another model.
+In a category's `result` or `mainModel.fallback`, `model` takes one exact `provider/model-id` or a nonempty ordered list.
+At launch the tower chooses the first authenticated model in the session's catalog that supports the requested thinking, or leaves pi's defaults if none qualifies.
+It records the candidates and the choice on the topic before handing over the request.
+The model stays fixed for the main's lifetime, and a restart or successor reuses the recorded choice even if you specify another model.
 The open result and the main's first message explain the choice. Check `board_read` for the model and thinking level, or `sb_doctor` for a configuration error and the file and key to fix.
 
 #### Dispatch

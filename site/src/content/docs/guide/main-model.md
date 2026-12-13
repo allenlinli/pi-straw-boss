@@ -24,12 +24,21 @@ For a rule across projects, use `~/.pi/agent/jev-picks.json`.
       "billing": {
         "description": "Implement invoices and payment reconciliation.",
         "kinds": ["coordinator"],
-        "result": { "model": "openai-codex/gpt-6.3-astra", "thinking": "medium" }
+        "result": {
+          "model": ["openai-codex/gpt-6.3-astra", "claude-bridge/claude-opus-5-5"],
+          "thinking": "medium"
+        }
       }
     }
   }
 }
 ```
+
+In a category's `result` or in `mainModel.fallback`, set `model` to one exact `provider/model-id` or a nonempty list in order of preference.
+At launch, the tower picks the first model in the session's catalog that you're signed in to and that supports the requested thinking.
+If none qualifies, pi uses its defaults.
+The `model:` line explains each skip, for example `skipped openai-codex/gpt-6.3-astra: not authenticated`.
+The tower doesn't probe providers for outages or switch models after launch.
 
 With this rule alone, a standing main keeps pi's default without a classifier call.
 If the configuration is invalid, `sb_doctor` names the file and key.
@@ -42,7 +51,7 @@ Here `billing` is the category and `0.86` is Jev's confidence.
 `(given)` means the caller chose the model.
 `pi default (no categories)` means no rule applied.
 
-The tower saves the choice with the topic.
+The tower saves the candidate list and the choice with the topic.
 A retry, revival or successor uses that record, marked `(recorded)`, even after a configuration change.
 Changing a rule never switches a running main's model.
 If the result uses `thinkingBias` instead of `thinking`, `auto` means the effort can vary from prompt to prompt.

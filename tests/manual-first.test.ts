@@ -3,7 +3,7 @@ import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { BACKGROUND_EVENT } from "../src/background.ts";
-import { joinCaps, readCaps } from "../src/capacity.ts";
+import { joinCaps, readCaps, writeCap } from "../src/capacity.ts";
 import { postItem } from "../src/pool/store.ts";
 import { tellVia } from "../src/server/boardpanel.ts";
 import { mainFacts } from "../src/server/capops.ts";
@@ -11,13 +11,17 @@ import { createPoolWatch } from "../src/server/poolwatch.ts";
 import { World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, prior?: "startup" | "reload" | "resume") {
 	const world = new World(), { stateDir, herdr, broker } = world, project = repos().sb;
 	t.after(() => world.stopAll());
 	let now = Date.now(), auto = false;
 	const a = world.agent({ id: "manual", pane: "wA:p1", tab: "wA:t1", ui: true, deps: { now: () => now, cwd: () => project } });
 	a.cwd = project;
-	await a.start();
+	if (prior) {
+		a.transcript.push({ type: "message", id: "a1", message: { role: "assistant", content: [{ type: "text", text: "Done" }] } });
+		await a.fire("session_start", { reason: prior });
+		await world.quiet();
+	} else await a.start();
 	if (a.tokens.sb_role !== "main") await a.promote();
 	assert.equal(a.tokens.sb_role, "main");
 	const pane = herdr.pane(a.pane), sent: { to: string; text: string; noWake?: boolean }[] = [];
@@ -29,7 +33,7 @@ async function setup(t: TestContext) {
 		tell: async (to: string, text: string) => (await tell(to, text)) === "delivered", tellTower: async () => false, tellHead: async () => false,
 		log: (event: string) => assert.doesNotMatch(event, /error/) };
 	const tick = async (unattended = false) => {
-		const mains = mainFacts(await broker.sessionList(), herdr.panes, join(stateDir, "board"), now, file => statSync(file, { throwIfNoEntry: false })?.mtimeMs);
+		const mains = mainFacts((await broker.sessionList()).map(s => ({ ...s, pid: process.pid })), herdr.panes, join(stateDir, "board"), now, file => statSync(file, { throwIfNoEntry: false })?.mtimeMs);
 		assert.deepEqual(mains.map(m => [m.session, m.state]), [[a.id, "idle"]]);
 		const caps = readCaps(join(stateDir, "capacity"), now, true);
 		await createPoolWatch(deps).tick(mains, caps, joinCaps({ mains, caps, unattended, now, cores: 4, load1: 0 }));
@@ -55,15 +59,28 @@ test("an idle manual main gets no pool wake before its first turn, then the same
 	assert.match(w.sent[0]!.text, new RegExp(`kind=capacity_notice.*has work you can take: ${it.id}`));
 });
 
-test("a pane still pointing at its previous pi does not prove a first turn; the resumed session's own conversation does", async t => {
-	const w = await setup(t); w.post();
+test("pi -c protects the launch prompt even with its own conversation file and an old process's capacity record", async t => {
+	const w = await setup(t, "startup"); w.post();
+	writeCap(join(w.stateDir, "capacity"), { v: 1, session: w.a.id, updated: Date.now(), open: 0, doing: [], ready: [], turnPid: process.pid + 1 });
 	for (const id of ["prior", w.a.id]) {
 		const value = join(w.stateDir, `2026-12-13T00-00-00-000Z_${id}.jsonl`);
 		writeFileSync(value, JSON.stringify({ type: "message", message: { role: "user", content: "Continue" } }) + "\n");
 		w.pane.agent_session = { value };
 		await w.tick();
-		assert.equal(w.sent.length, id === w.a.id ? 1 : 0, id);
+		assert.equal(w.sent.length, 0, id);
 	}
+	w.a.emit(BACKGROUND_EVENT, undefined);
+	await w.tick();
+	assert.equal(w.sent.length, 0, "the new process did not inherit the old turn");
+	await w.a.fire("turn_start"); await w.a.fire("turn_end");
+	await w.tick();
+	assert.equal(w.sent.length, 1);
+});
+
+for (const reason of ["reload", "resume"] as const) test(`/${reason} recognizes a prior assistant turn when the main rejoins`, async t => {
+	const w = await setup(t, reason); w.post();
+	await w.tick();
+	assert.equal(w.sent.length, 1);
 });
 
 for (const mode of ["directed", "tower-opened", "ongoing", "unattended", "auto"] as const) test(`first-turn protection still delivers ${mode} work`, async t => {

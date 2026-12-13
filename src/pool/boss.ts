@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
 import { postTask } from "./post.ts";
 import { withHistory } from "./rule.ts";
-import { findItem, poolKey, readItems, updateItem } from "./store.ts";
+import { findItem, poolKey, updateItem } from "./store.ts";
 import { requestPromotion } from "./promote.ts";
-import { poolStatus, statusText } from "./viewstatus.ts";
+import { bossList } from "./bosslist.ts";
 export const POOL_USAGE = "Usage: /boss pool [list] [--project DIR] | /boss pool post <subject> [--points N] [--every 1d] [--project DIR] | /boss pool drop <item> | /boss pool promote <item>";
 export function bossPool(args: string, stateDir: string, cwd: string, now: number): string {
 	const words = args.trim().split(/\s+/).filter(Boolean), op = words[0] && !words[0].startsWith("--") ? words.shift()! : "list";
@@ -16,10 +16,7 @@ export function bossPool(args: string, stateDir: string, cwd: string, now: numbe
 	}
 	const project = poolKey(resolve(cwd, flags.project ?? "."));
 	try {
-		if (op === "list") {
-			const items = readItems(stateDir, project.key), status = poolStatus();
-			return items.length ? [`The pool of ${project.project}:`, ...items.map((i) => `${i.id} ${statusText(status(i), now, i.claim ? ` (claim ${i.claim.n} by ${i.claim.by.slice(0, 12)})` : "")}${i.kind === "standing" ? " standing" : ""} «${i.task.subject}» ${i.task.points ?? 1} pt`)].join("\n") : `The pool of ${project.project} is empty.`;
-		}
+		if (op === "list") return bossList(stateDir, project, now);
 		if (op === "post") {
 			if (!rest.length) return POOL_USAGE;
 			const it = postTask(stateDir, { subject: rest.join(" "), ...(flags.points ? { points: Number(flags.points) } : {}) }, { project: project.project, by: "boss", name: "the boss", now, ...(flags.every ? { every: flags.every } : {}), ...(flags.project ? { aim: resolve(cwd, flags.project) } : {}) });

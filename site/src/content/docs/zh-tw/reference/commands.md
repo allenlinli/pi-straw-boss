@@ -79,7 +79,7 @@ description: pi-straw-boss 給智慧體的每個工具，以及每個 /boss 指�
 | `/boss status` | 每個分頁的主智慧體與各座塔台。 |
 | `/boss asks` | 這台電腦上在等你回答的問題：`call_tower` 的 boss 問題、開著的等待卡、隊友送到你這裡的等待，以及在等 `ask_user_question` 的單位，每題顯示為 `Q3 · 7m · 發問者 · 位置 · 主旨`，並寫出它卡住的 todo；這個 session 和它的子代理排前面。todo 面板透過 `straw-boss:ask-rows:v1` 畫的是同樣的列；見[等你回答的問題](/pi-straw-boss/docs/zh-tw/reference/how-it-works/browser-view/#等你回答的問題)。 |
 | `/boss board` | 以文字顯示工作看板：每個主智慧體的那一行、完成數與更新時間、過時與已結束的條目（只限這台電腦）。 |
-| `/boss pool [list] [--project DIR]` | 這個專案的[工作池](/pi-straw-boss/docs/zh-tw/guide/work-pool/)：各項目的狀態（尚待認領但前置條件未滿足或時間未到時顯示 `blocked`）、認領者、點數、尚未滿足的前置條件數、最早開工時間 `until` 與綁定的工單編號。 |
+| `/boss pool [list] [--project DIR]` | 這個專案的[工作池](/pi-straw-boss/docs/zh-tw/guide/work-pool/)：各項目的狀態（尚待認領但前置條件未滿足或時間未到時顯示 `blocked`）、認領者、點數、尚未滿足的前置條件數、最早開工時間 `until` 與綁定的工單編號。若專案沒綁定追蹤系統，你用 `/boss pool post` 張貼的工作排隊滿 24 小時後，下次查看清單時會提醒你一次，請你決定要完成、撤下或保留。 |
 | `/boss pool post <subject> [--points N] [--every 1d] [--project DIR]`、`/boss pool drop <item>` | 以老闆身分把工作放進某個專案的池子，或撤下一個項目。 |
 | `/boss pool promote <item>` | 要求工作池提早發出開票通知，不必等滿 24 小時。 |
 | `/boss board log` | 帳本：sb 最近一天為這台電腦每個塔台記下的里程碑與報備，各附寄件者、報備的結束時間，以及它有沒有喚醒塔台。 |

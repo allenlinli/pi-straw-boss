@@ -10,8 +10,8 @@ import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, t
 import { queueStamp, timeBlocked } from "./timeblock.ts";
 import { boundRefusal } from "./bound.ts";
 import { backTask, claimMetadata, itemWaits, returnedCopy, taskWaits, waitFields } from './waits.ts';
+import { forgetBossNotice } from "./bossreceipts.ts";
 export { backTask } from './waits.ts';
-
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2; docs/specs/2026-12-11-work-store.md §5, §6): each item is a record of the work store shared with ttt, keyed by the project's main checkout, and a
 // sidecar of this computer's process facts under `<state dir>/pool/<key>/side/`, written inside the record's `transact`, under its lock, before the record. The claim files stay under `moves/`: `todo/move-v1`
 // files the claimant imports with `todo {action: "import", path, append: true}`. No pi imports: the server and the CLI write here too.
@@ -284,7 +284,7 @@ export function purgeItems(stateDir: string, now: number): void {
 		let gone: string[] = [];
 		try { const s = p.store.sweep(now); gone = [...s.archived, ...s.removed]; } catch (error) { if (!(error instanceof StoreBusy)) throw error; }
 		for (const it of readItems(stateDir, key)) if (it.from?.confirmed === undefined && it.from && (it.state === "done" || it.state === "dropped") && now - (it.history.at(-1)?.at ?? 0) >= PURGE_MS) gone.push(it.id);
-		for (const id of gone) (writeSide(p.folder, id, undefined), dropMoves(stateDir, key, id));
+		for (const id of gone) (writeSide(p.folder, id, undefined), dropMoves(stateDir, key, id), isItemId(id) && forgetBossNotice(p.folder, id));
 	}
 }
 /** The claim's task completed (§4, "Done"): `done`, or for a standing item open again at its next due; `last` names who and the newest passing sha. Nothing when the claim is no longer `n`. */

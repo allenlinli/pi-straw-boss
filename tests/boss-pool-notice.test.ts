@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readdirSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
+import { storeDirFor } from "@weihung1017/work-store";
 import { bossPool } from "../src/pool/boss.ts";
 import { claimItem, poolDir, poolKey, postItem, postItemOnce, preparePost, purgeItems, readItems, returnItem, storeOf, type PostInput } from "../src/pool/store.ts";
 import { poolSent } from "../src/server/poolsent.ts";
@@ -85,6 +86,17 @@ test("concurrent sessions share the receipt across restarts, even if the server 
 	assert.deepEqual(poolSent(dir).marks, journal.marks);
 	await journal.save();
 	assert.deepEqual(reminders(run()), []);
+});
+
+test("an unreadable binding neither hides the list nor consumes the reminder", t => {
+	const { r, post, run } = rig(t), id = post(), file = join(storeDirFor(r.sb).dir, "store.json");
+	const info = readFileSync(file);
+	writeFileSync(file, "{");
+	const listed = run();
+	assert.ok(listed.includes(`${id} open`), listed);
+	assert.deepEqual(reminders(listed), []);
+	writeFileSync(file, info);
+	assert.equal(reminders(run()).length, 1);
 });
 
 test("a receipt write error leaves the list readable and the next attempt eligible; the sweep retires the receipt", t => {

@@ -165,6 +165,8 @@ The box takes it only if its policy trusts this computer at `dispatch` and no ot
 With `worker`, the box's sb server opens a worker main on that branch by itself, with no model in between; without it, the box's own idle mains are offered the item.
 `"device": "auto"` keeps the item here for at least 5 minutes, counting from the deadline if you set `until`.
 If the item is still unclaimed and ready, sb pushes it to the first box with room.
+Until sb knows whether a ticket was created, it pauses automatic pushes for that item and refuses pulls, even if the poster approves.
+If sb confirms that no ticket was created, the usual transfer rules apply again.
 Items bound to tickets stay here even after the deadline.
 
 A refused push, or one the box does not acknowledge in 10 minutes, comes back to your pool with the reason.

@@ -864,6 +864,10 @@ On the notice or the boss's request, the recipient calls `pool {action:"promote"
 Standing work, offers limited to named sessions, ended items and items with tickets cannot be promoted.
 The session reserves the item for one creation attempt, releases the lock and asks pi-team-work 0.7 to run `ttt create --item` (ttt 4.2 or later).
 Only verified urgent work gets priority 1. If the result is uncertain, check the tracker instead of creating another ticket.
+While ticket creation is in progress or unconfirmed, sb skips the item for `auto` and refuses to send it in response to a pull, even with the poster's approval.
+Neither a timeout nor a server restart clears the reservation.
+If sb confirms that no ticket was created, the usual transfer rules apply again.
+An item bound to a ticket stays on this computer.
 The ticket binds to the original record, with its claim and waits intact. The holder runs the `todo update` in the reply to set `metadata.ticket`.
 Both `item:<id>` and `ticket:<id>` still wait for completion. Creating a ticket wakes neither waiter.
 

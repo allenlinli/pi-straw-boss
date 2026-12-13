@@ -10,12 +10,15 @@ export interface PushRequest {
 	ask?: string; allow?: (it: Item) => boolean;
 }
 
+/** A missing binding does not rule out a tracker write while creation is still unconfirmed. */
+export const ticketBlocksTransfer = (it: Item): boolean => !!it.source || !!it.promotion?.pending;
+
 /** Check the same open item we reserve. A refused body must leave neither a device holder nor a pending push. */
 export function reservePush(o: PushRequest, pull?: { refuse(it: Item): string | undefined }) {
 	const { stateDir, key, now } = o, pushId = randomBytes(16).toString("hex");
 	let body: PushBody | undefined;
 	const next = updateItem(stateDir, key, o.id, undefined, it => {
-		if (it.dispatch || it.source) return;
+		if (it.dispatch || ticketBlocksTransfer(it)) return;
 		if (pull ? it.for || it.from || it.device || it.kind !== "once" : it.claim) return;
 		try {
 			body = pushBody(it, o.ask, { pool: readItems(stateDir, key), now, who: it.for?.session, link: poolLinks(stateDir, key) });

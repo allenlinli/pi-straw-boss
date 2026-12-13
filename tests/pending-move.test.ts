@@ -82,8 +82,7 @@ test('a fresh link after a create timeout refuses the pull without changing visi
 	const a = await rig(t), pending = await a.park(false, 'timeout'), bound = await a.park(false, 'bound'), free = await a.park(false, 'no write');
 	for (let i = 0; i < 2; i++) {
 		a.clock.advance(DAY);
-		const [reply] = a.pull(pending);
-		assert.deepEqual(reply, { op: 'refuse', item: pending, pushId: '1'.repeat(32), why: 'item is not available for transfer' });
+		assert.deepEqual(a.pull(pending), [{ op: 'refuse', item: pending, pushId: '1'.repeat(32), why: 'item is not available for transfer' }]);
 		assert.equal(a.pull(bound)[0]?.op, 'refuse');
 		a.stays(pending); a.stays(bound);
 		assert.equal(a.get(pending).promotion?.pending, true);
@@ -110,8 +109,8 @@ test('a prior directed request cannot be approved mid-create; the poster can app
 		assert.equal(await Promise.race([start.promise, wait]), id);
 		a.clock.advance(DAY);
 		assert.equal(a.get(id).promotion?.pending, true);
-		await assert.rejects(approve());
-		assert.deepEqual(a.sent, []); a.stays(id);
+		await assert.rejects(approve(), /ticket creation is unconfirmed/);
+		assert.equal(a.sent.length, 0); a.stays(id);
 	} finally { reply.resolve(noWrite); await wait; }
 	assert.equal(a.get(id).promotion?.pending, undefined);
 	assert.equal((await approve()).ok, true);

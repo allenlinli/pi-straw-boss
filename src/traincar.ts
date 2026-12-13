@@ -315,7 +315,7 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 		};
 		pi.registerTool({
 			name: "train_car", label: "train_car",
-			description: "Set what became of a car: the sb server tells the car's coordinator by session id and confirms the delivery, and the step that depends on it waits for that. For a train (returned with reason, dropped with round, reason and evidence, landed with version and commit) and the integrator (at receipt: received with train and departs, or returned with reason; and of a car it received, once the train it was received for is gone: returned, dropped or landed; while that train runs, the train sets its cars' fates). A car whose ticket is on two cars is named with app or head. Never send a coordinator a notice yourself.",
+			description: "Set a car's fate. sb notifies its coordinator; never send it yourself. Integrator: received with train and departs, or returned with reason. Train (or receiving integrator once gone): returned, dropped with round, reason and evidence, or landed after every required target's deploy-verify passes this round. Disambiguate a ticket with app or head.",
 			parameters: Type.Object({
 				car: Type.Optional(Type.String({ description: "The car's first ticket: the first of the slip's tickets:, not the slip's car: (which names the car's app). Every state needs it; restart does not." })),
 				state: Type.Union([...CAR_STATES.map((x) => Type.Literal(x)), Type.Literal("restart")], { description: "A car's state to set, or restart: list the car slips the sb server held before its last restart that name you (a private resend list, not facts)." }),
@@ -325,11 +325,11 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 				train: Type.Optional(Type.String({ description: "received: the train's code, YYYY-MM-DD-<letters>." })),
 				carrier: Type.Optional(Type.String({ description: "landed, dropped: the code of the train that actually carried this head when it differs from the receipt." })),
 				departs: Type.Optional(Type.String({ description: "received: the departure conditions in words." })),
-				reason: Type.Optional(Type.String({ description: "returned, dropped: why, the refusal's word verbatim when sb gave one (at most 600 characters)." })),
+				reason: Type.Optional(Type.String({ description: "Why (≤600 characters; quote refusals). For landed without a release or targets, replaces version." })),
 				round: Type.Optional(Type.Number({ description: "dropped: the round the car is dropped from." })),
 				evidence: Type.Optional(Type.String({ description: "dropped: the path of the failing log or review finding." })),
-				version: Type.Optional(Type.String({ description: "landed: the version it landed in." })),
-				commit: Type.Optional(Type.String({ description: "landed: the 40-hex commit on the base's remote branch." })),
+				version: Type.Optional(Type.String({ description: "landed: exact shipped version read on every target." })),
+				commit: Type.Optional(Type.String({ description: "landed: 40-hex commit containing the car head on the remote base." })),
 			}),
 			execute: async (_id, params, _signal, _update, ctx) => {
 				const out = await trainCar(deps, params as CarParams, ctx as unknown as CarCtx);

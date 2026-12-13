@@ -127,6 +127,19 @@ test("a request without the LAN cookie is never let in on the strength of a Tail
 	assert.equal(no.error, "local_only");
 });
 
+test("Head and Head/ on Wi-Fi need admission and return the same token-rooted shell, not a fallback for other paths", async () => {
+	const w = await world(), base = `/${w.token}/`, { jar: headers } = await w.pair();
+	const page = await w.send(base, { headers });
+	assert.ok(page.body.includes(`<base href="${base}">`));
+	assert.equal((await w.send("/wrong/head", { headers })).status, 403);
+	for (const path of ["head/missing", "assets/head", "api/unknown"]) assert.equal((await w.send(base + path, { headers })).status, 404, path);
+	for (const path of ["head", "head/"]) {
+		assert.equal((await w.send(base + path)).status, 401);
+		const deep = await w.send(base + path, { headers });
+		assert.deepEqual([deep.status, deep.body], [200, page.body], path);
+	}
+});
+
 test("a use that renews the pairing sets the LAN cookie for both paths, never sb_remote", async () => {
 	const clock = fakeClock(Date.now());
 	mock.method(Date, "now", clock.now);

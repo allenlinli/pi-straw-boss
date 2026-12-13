@@ -40,6 +40,13 @@ The `/boss` commands and tools that move between these roles are in [Commands](/
 - A tab has one main. Nobody takes it over except you, with `/boss`.
 - A main never demotes. When its session ends, the tab has no main until a chatter promotes.
 
+### Choosing a model for a new main
+
+To have a new main review your work on a particular model, give `boss_fork` the full ID, for example `model: "openai-codex/gpt-6.3-astra"`.
+The tower passes that same ID to `boss_open_main`, even on a retry.
+Both tools check the authenticated models available to them and suggest close matches if the ID is unknown.
+Only an open without a model uses pi’s default.
+
 ### Rotating a main's session
 
 A main that wants a fresh context rotates its session in its own pane with `boss_rotate`: the pane, tab, name, kind and topic stay, and the new session starts from the handoff file and the todo list the old one wrote.

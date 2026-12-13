@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 63e87a3abfbe -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ f447100d3a1c -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -275,7 +275,7 @@ ask 也帶有 `group`，即它那次廣播的第一個 ask 的 id，GUI 頁面�
 
 #### 主塔台頁面
 
-GUI 頁面就是對話和它的輸入區：結束、新對話和關閉在輸入區上方，ask 是每次廣播一張卡片（先列它的各個部分，再列 `2h ago · 1/4 handled`；每座塔台的狀態和最新的回答可以展開，被後來的一筆更正的指示折在它底下；安靜一天的群組折進「更早」；[規格](specs/2026-11-07-head-log-cards.md)），替老闆等待的事項只顯示到它的 `due` 為止（沒有的話顯示一天；伺服器對主塔台的摘要把它排除在列和頁尾的計數之外，檔案保留 7 天，主塔台的簡報要它解決或重新詢問），記憶頁尾只在有長期指示、決定或待處理的提案時才顯示，主塔台的工具呼叫和 sb server 的通知不畫在這個頁面上（禪裡的主塔台歷史仍會畫出它們）。設計：[docs/specs/2026-11-06-head-page-minimal.md](specs/2026-11-06-head-page-minimal.md)。
+GUI 頁面就是對話和它的輸入區：結束、新對話和關閉在輸入區上方，ask 是每次廣播一張卡片（先列它的各個部分，再列 `2h ago · 1/4 handled`；每座塔台的狀態和最新的回答可以展開，被後來的一筆更正的指示折在它底下；安靜一天的群組折進「更早」；[規格](specs/2026-11-07-head-log-cards.md)），等老闆回答的事項最多顯示 24 小時，`due` 較早就以它為準（到期後，主塔台和工作區塔台都不再列出這一行，也不計入頁尾。伺服器在記憶裡最多保留 7 天，並請塔台結案，不要再問），記憶頁尾只在有長期指示、決定或待處理的提案時才顯示，主塔台的工具呼叫和 sb server 的通知不畫在這個頁面上（禪裡的主塔台歷史仍會畫出它們）。設計：[docs/specs/2026-11-06-head-page-minimal.md](specs/2026-11-06-head-page-minimal.md)。
 
 <details>
 <summary>細節</summary>
@@ -486,9 +486,18 @@ flowchart TD
 
 **GUI 裡的團隊設定**（`gui/link.ts`、`gui/linkbar.ts`、`gui/linkmodel.ts`；持有者這一側是 `src/link/admin.ts`，經由 `runtime.ts` 的 `gui` 埠和 `control.ts` 的 `link/<name>` 路由到達）。設定頁的團隊區（路由 `settings/teams`，標頭的 Link 通知也會開啟它）涵蓋這些。尚未設定 Straw Link 的電腦只顯示一個按鈕，它會啟動選舉；之後建立第一個團隊或加入，就照上面的方式執行。頁面絕不持有金鑰、團隊密鑰或邀請密鑰：它詢問持有者，持有者回傳一個檢視（名冊，附上每個裝置的標籤、短 id、角色、有沒有人看管、最後的 presence 和信任層級；未結的邀請；進行中的加入；通知）。
 
-- **建立**接受 relay 的 origin（預設 `link.relay`）、營運者的一次性團隊 token、標籤、專案資料夾（資料夾選擇器，會打開在目前開著的基地所工作的資料夾上），以及要分享什麼。預設 relay 之外的隊友要自己寫 relay。
+在配對瀏覽器上，「團隊」會顯示名冊、信任等級和加入申請，不提供管理按鈕。
+請在主機上審查加入申請。
+轉送來的確認和對話框仍可在配對瀏覽器上回答。
+
+- **建立**時要填入 relay 的 origin（預設 `link.relay`）、營運者的一次性團隊 token、標籤、專案資料夾，並選擇分享內容。
+  「建立」和「加入」都從家目錄開始瀏覽，除非請求已指定資料夾。
+  「位置」列出家目錄、可用的桌面和文件資料夾，還會從目前開啟的基地和窗格中列出最多十個工作資料夾。
+  開啟家目錄下未隱藏的子資料夾，按「選取目前資料夾」或在清單中按 Enter，預填的資料夾也要這樣確認。
+  家目錄本身不能當專案，改到別處瀏覽會清除原先的選擇。
+  如果專案路徑有效，但選擇器無法瀏覽，請在 pi 裡輸入絕對路徑。
 - **邀請**把邀請顯示成 QR（由持有者產生的文字畫出）和它的文字，附有 10 分鐘的倒數和取消。**邀請無人值守裝置**接受裝置 26 個字元的 id，並做出綁定在它身上的邀請。
-- **加入**一開始是貼上欄位；只有瀏覽器有 `BarcodeDetector` 的地方才會出現相機按鈕（Windows 上的 Electron 沒有，而且相機權限由主機決定）。加入者挑選專案資料夾，頁面顯示要念出來的四個安全詞。邀請者在三組誘餌裡點選符合的那一組；點錯、取消或倒數結束，都會結束邀請。無人值守裝置改以按鈕核准，因為邀請裡的 id 取代了那些詞。
+- **加入**一開始是貼上欄位；只有瀏覽器有 `BarcodeDetector` 的地方才會出現相機按鈕（Windows 上的 Electron 沒有，而且相機權限由主機決定）。加入者可以先送出加入申請，念出畫面上的四個安全詞，再選取專案並按「使用這個資料夾」。邀請者在三組誘餌裡點選符合的那一組；點錯、取消或倒數結束，都會結束邀請。無人值守裝置改以按鈕核准，因為邀請裡的 id 取代了那些詞。
 - **名冊**。兩個裝置共用的標籤，旁邊會顯示短 id。管理員可以移除裝置、變更角色和輪替金鑰（各問兩次）；任何人都可以離開（持有者拒絕唯一有人看管的管理員離開，除非頁面說 `force`，而它的按鈕只在第二次按下後才這樣做：沒有有人看管的管理員的團隊，不能移除裝置或輪替金鑰）。有兩個有人看管的裝置、而創辦者是唯一有人看管的管理員時，頁面會提議把另一個變成管理員。每個裝置的信任（`reply`、`forward`、`dispatch`）寫進 `config.json` 的 `link.trust`。
 - **隊友的基地**（`net.link.allies`）依最新的 presence，畫在本機基地旁邊：裝置的標籤和短 id、團隊、塔台的狀態，以及每個分頁的狀態。它們不能開啟，也沒有任何東西連到它們。
 - **通知**（標頭的 Link 按鈕，只在有通知時顯示）：等待中的加入請求、名冊不一致或分岔、relay 超過 2 分鐘無法連上、等待塔台的訊息、保留超過 10 分鐘的訊息，以及轉發來的確認。轉發來的確認在清單裡用允許或拒絕回答，工具的參數完整顯示，經由持有者的 `confirmRequests()` 和 `answerConfirm()`，帶著請求的摘要；在 pi 裡，同樣兩個按鈕是 `/boss link confirms`（清單，參數完整）和 `/boss link confirm <id> allow|deny`（見下面的**在 pi 裡**）。
@@ -687,7 +696,7 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 #### 自動填入
 
-自動填入（`src/boardauto.ts`、`src/capfill.ts`）。看板在主智慧體自己的 session 裡自己填入；伺服器不參與。在一個輪次結束時、工具呼叫之後，以及 session 樹移動或 compaction 之後，主智慧體會讀它的 todo 清單（它分支上的 todo 快照，和卡片的 todo 摘要同一種讀法：pi-todo-ledger 最新且有效的 `todo/v1` 項目，沒有時讀 rpiv-todo 的紀錄；見[Todo](#todo)）和它的名稱（`boss_rename` 或 `/name`；pi 的預設名稱，也就是 session id，不算名稱），然後把這一行和它其他的產能資訊一起寫進產能檔。
+自動填入（`src/boardauto.ts`、`src/capfill.ts`）。看板在主智慧體自己的 session 裡自己填入；伺服器不參與。在一個輪次結束時、工具呼叫之後，以及 session 樹移動或 compaction 之後，主智慧體會讀它的 todo 清單（它分支上的 todo 快照，和卡片的 todo 摘要同一種讀法：從 pi-todo-ledger 最近一份有效的 `todo/v1` 快照開始，依序套用後續 `todo/delta-v1` 變更；沒有快照時讀 rpiv-todo 的紀錄；見[Todo](#todo)）和它的名稱（`boss_rename` 或 `/name`；pi 的預設名稱，也就是 session id，不算名稱），然後把這一行和它其他的產能資訊一起寫進產能檔。
 
 <details>
 <summary>細節</summary>
@@ -892,7 +901,7 @@ sb server 每分鐘檢查一次，車籍狀態改變時也會檢查。已經交�
 
 指示器可以定期讀取 `<state dir>/attention.json` 或執行 `cli.mjs attention`，兩者都不需要擁有者的控制 socket。
 主要 sb 伺服器會一次換上整份檔案，權限為 `0600`，每分鐘至少更新一次。
-檔案只有五個欄位：`v`（1）、`state`、`computedAt`（ISO 時間戳記）、`scope`（`boss-waits,owner-dialogs,link-dialogs`）和 `freshForMs`（60000）。
+檔案只有五個欄位：`v`（1）、`state`、`computedAt`（ISO 時間戳記）、`scope`（`boss-waits,owner-dialogs,run-dialogs,link-dialogs`）和 `freshForMs`（60000）。
 `active` 表示塔台卡片、本機對話框（含編輯器與 `secret_drop`），或轉送來的提問或核准請求仍在等老闆回答。按過的卡片不再計入，除非下一步還要輸入機密值。橋接程式只回報機密輸入框是否開啟。閒置窗格和排隊等候的建置都不算。
 `clear` 表示已讀完範圍內的所有來源。Link 未設定或政策遭拒時，不會有來自 Link 的待答事項；已停止或本機沒有團隊檔案的團隊也不計入。若沒看到待答事項，但應該回報的來源無法回報（例如 Link 持有者尚未啟動），結果就是 `unknown`。
 伺服器停止時會寫入 `unknown`，但當機可能留下舊檔。請比照 CLI：檔案不存在、讀不到、時間戳記在未來，或檔案所記時間距今已超過 `freshForMs`，都視為 `unknown`。
@@ -954,7 +963,7 @@ sb server 把它啟動的 pane 清單（每個 pane 附它的資料夾）留在�
 
 #### 回來的清單
 
-不論以什麼方式結束自動模式，伺服器都會先把仍在等待的擱置卡片（開著、從未按下）照原樣拿給老闆看（`server/autotower.ts` 的 `showParked`；老闆在 2026-12-06 的決定，取代 2026-11-21 退回提出者的做法：那一夜有六個問題經過擱置、關閉、再問一次，還有一台 box 等了 9.5 小時）。卡片移除擱置標記、保持開著，並保留 `listed`：回來清單就是它唯一的通知，所以它自己不會再發提醒；老闆可以在頁面的回來面板、任何 pi 裡的 `/boss wait`，或在主塔台窗格一起回答這些卡片，主塔台以不指名的 `boss_wait_ask` 把它們拿給他看；任何地方第一個回答算數，並像其他卡片一樣送到提出者。不會送任何東西給提出者，也不會叫塔台再問一次，提出者已離開時也一樣。次要 Herdr slot 的伺服器看到主要 slot 關掉自動模式時，也會把自己擱置的卡片再拿出來；回來清單只屬於主要 slot，所以這些卡片不保留 `listed`，會像其他開著的卡片一樣提醒。老闆離開期間已回答的擱置卡片只會移除擱置標記，未擱置的卡片則不變。接著伺服器會為這段期間寫入 `<state>/auto-report.json`，並送一個事件給主塔台，請它告訴老闆一次這些卡片在哪裡等，不要一張一張轉告。報告列出每座塔台和主塔台擱置的等待、各 session 的取消與拒絕、塔台決定的回覆、無法取消的等待，以及外來的寫入。報告也記下監看的讀取次數、其中無事發生的次數、叫醒次數、主塔台沒開時的讀取次數、主塔台自行送出的訊息、至少 2 小時沒有產出的工作區，並將所有發現依去向分類：已告知且最後一次讀取時仍未解決、還沒告知任何人（沒有主塔台的 run 取走；若最後一次讀取時已消失，會加註）、只出現在因兩輪主塔台當掉而擱置的通知裡，或出現在最後一則通知裡且還由一輪主塔台持有。每份清單最多列 20 項，其餘只計數；已告知且已消失的發現不列。`/boss auto off` 會印出報告，`board_read` 在 `towers` 區段顯示摘要，GUI 的回來面板則把擱置卡片畫成可按的卡片，其間已回答的只計數；2026-11-21 到 2026-12-06 之間寫的清單仍會說明當時每張卡片的去向。`/boss memory done|choose|decline W<n>` 可處理任何卡片。
+不論以什麼方式結束自動模式，伺服器都會先把仍在等待的擱置卡片（開著、從未按下且尚未到期）照原樣拿給老闆看（`server/autotower.ts` 的 `showParked`；老闆在 2026-12-06 的決定，取代 2026-11-21 退回提出者的做法：那一夜有六個問題經過擱置、關閉、再問一次，還有一台 box 等了 9.5 小時）。卡片移除擱置標記、保持開著，並保留 `listed`：回來清單取代每張卡片的首次通知；老闆可以在頁面的回來面板、任何 pi 裡的 `/boss wait`，或在主塔台窗格一起回答這些卡片，主塔台以不指名的 `boss_wait_ask` 把它們拿給他看；任何地方第一個回答算數，並像其他卡片一樣送到提出者。不會送任何東西給提出者，也不會叫塔台再問一次，提出者已離開時也一樣。次要 Herdr slot 的伺服器看到主要 slot 關掉自動模式時，也會把自己擱置的卡片再拿出來；回來清單只屬於主要 slot，所以這些卡片不保留 `listed`，會像其他開著的卡片一樣提醒。老闆離開期間已回答的擱置卡片只會移除擱置標記，未擱置的卡片則不變。接著伺服器會為這段期間寫入 `<state>/auto-report.json`，並送一個事件給主塔台，請它告訴老闆一次這些卡片在哪裡等，不要一張一張轉告。報告列出每座塔台和主塔台擱置的等待、各 session 的取消與拒絕、塔台決定的回覆、無法取消的等待，以及外來的寫入。報告也記下監看的讀取次數、其中無事發生的次數、叫醒次數、主塔台沒開時的讀取次數、主塔台自行送出的訊息、至少 2 小時沒有產出的工作區，並將所有發現依去向分類：已告知且最後一次讀取時仍未解決、還沒告知任何人（沒有主塔台的 run 取走；若最後一次讀取時已消失，會加註）、只出現在因兩輪主塔台當掉而擱置的通知裡，或出現在最後一則通知裡且還由一輪主塔台持有。每份清單最多列 20 項，其餘只計數；已告知且已消失的發現不列。如果 Mac 睡過，報告、主塔台通知和回來面板都會列出估計的睡眠時間，並註明這段期間沒有巡查。伺服器比較實際經過的時間和每個核心累計的 CPU 時間（含閒置），差距至少一分鐘、也至少占經過時間的 1% 才算睡眠，免得伺服器停機很久後，把累積的時鐘誤差算進去。讀不到計數或計數歸零就不算。喚醒後，伺服器會等 30 秒才補做一次巡查。`/boss auto off` 會印出報告，`board_read` 在 `towers` 區段顯示摘要，GUI 的回來面板則把擱置卡片畫成可按的卡片，其間已回答的只計數；2026-11-21 到 2026-12-06 之間寫的清單仍會說明當時每張卡片的去向。`/boss memory done|choose|decline W<n>` 可處理任何卡片。
 
 #### 仍然可能的事
 
@@ -1411,7 +1420,7 @@ e2e 和 UAT 在送出車廂單之前，在協調者自己的分支上進行，�
 
 ##### 疊車
 
-在 `apps.json` 設 `integration.overlap: 1` 的 app，會把火車疊一層（docs/specs/2026-12-11-stacked-trains.md）。火車 N 一旦可以合併（它這一輪有 assemble 通過，而且每個 `full-check` 與 `review` 名稱最新完成的步驟都在那個 head 上通過），下一列火車可以在 N 的 head 上組裝，不必在 base 上：它的第一個 assemble 帶 `spec.stack`（`on`、`round`、`head`），防護會拒絕它，除非 N 同一個 app 且較早、仍在運作、可以合併、尚未合併、它的 `stack.json` 是當前的，而且這個 app 沒有別的火車是疊著的、失效的或未知的；通過時也拒絕已在 N 的 head 裡的車廂。每列火車的防護在同一次發布時，把 `stack.json` 寫在看板旁（`board.json` 保持原本的格式）：它的輪次、head、`ready`、`merged`、`red`、它移除的車廂 head，以及疊著的這一輪。檔案不在、讀不到，或 `updated` 與輪次不是看板的，火車就是未知的：沒有火車能疊在它上面或旁邊；若它出發時設了 `overlap: 1`，它就持有它 app 的車道。
+在 `apps.json` 設 `integration.overlap: 1` 的 app，會把火車疊一層（docs/specs/2026-12-11-stacked-trains.md）。火車 N 一旦可以合併（它這一輪有 assemble 通過，而且每個 `full-check` 與 `review` 名稱最新完成的步驟都在那個 head 上通過），下一列火車可以在 N 的 head 上組裝，不必在 base 上：它的第一個 assemble 帶 `spec.stack`（`on`、`round`、`head`），防護會拒絕它，除非 N 同一個 app 且較早、仍在運作、可以合併、尚未合併、它的 `stack.json` 是當前的，而且這個 app 沒有別的火車疊著、失效或因狀態未知而擋住堆疊；通過時也拒絕已在 N 的 head 裡的車廂。每列火車的防護在同一次發布時，把 `stack.json` 寫在看板旁（`board.json` 保持原本的格式）：它的輪次、head、`ready`、`merged`、`red`、它移除的車廂 head，以及疊著的這一輪。檔案不在、讀不到，或 `updated` 與輪次不是看板的，火車就是未知的：沒有火車能疊在它上面；若它出發時設了 `overlap: 1`，它就持有它 app 的車道。除非它沒有出發快照，或快照裡的 app 沒有 `overlap` 這個欄位，否則其他火車也不能在它旁邊堆疊。快照存在卻讀不到時，仍會擋住堆疊。
 
 疊著的火車持有它 app 的車道，直到重切通過。重切是這一輪的第二個 assemble，帶 `spec.recut.from`（疊著的 head S），以及在 S 上的 `run` 檢查：閘門包裝會等待（`waiting: base 1211a merging`），直到 N 的 `stack.json` 顯示它的 head 已通過合併，或 N 以落地結束，才執行火車對 base 的 fetch，以及對其尖端 D 的 `--no-ff` 合併。它通過需要 `result.head`（R）、`result.onto`（D）與 `result.tree`，防護會在關掉 replace ref、沒有 graft 檔的情況下檢查：N 的 head 在 D 裡；sb server 在遠端 N 的 base 上找到 D（`cars-onbase`，它從 N 的開車紀錄解出 base 與遠端，並回答它檢查的 base；那必須是火車出發時的 base）；R 含有 D 與每個留下的車廂；沒有留下的車廂含有 N 移除的車廂；以及樹的判定：S 與 R 只在 `integration.recutIgnore` 列出的路徑（`path`，或 JSON 檔的 `path#key`）上不同時為 `same`，否則為 `differs`。重切通過前，這一輪的 `merge`、`ci`、`deploy`、`deploy-verify`、`land` 步驟都不能開始或通過；合併在 R 上開始，每個 `full-check` 與 `review` 在 R 上成立，或在樹為 `same` 時在 S 上成立，否則重跑。底車換到別的 head 或輪次、沒落地就結束，或任何一次讀到它是紅的，這一輪就失效：重切與合併被拒絕，火車開始新的一輪。疊車不增加車廂通知，也不增加車廂狀態。`sb config` 依誰能變更來分類設定鍵之後，`overlap` 與 `recutIgnore` 就是權限鍵；在那之前，每次變更都在 commit 訊息寫明理由。
 
@@ -1422,7 +1431,21 @@ e2e 和 UAT 在送出車廂單之前，在協調者自己的分支上進行，�
 <details>
 <summary>細節</summary>
 
-車廂若改搭別班火車，設定 `landed` 或 `dropped` 時，在 `carrier` 填實際載走它的班次代碼。sb 必須有那班火車的開車紀錄，而且清單上的 head 要與車廂的完整 head 相符。設定 `landed` 時，sb 會到那班火車的遠端基底分支查核 commit。車廂落地或卸下後，重啟時的重送清單不再列出它，協調者也不會收到尚未收車的提醒。
+車廂若改搭別班火車，設定 `landed` 或 `dropped` 時，在 `carrier` 填實際載走它的班次代碼。sb 必須有那班火車的開車紀錄，而且清單上的 head 要與車廂的完整 head 相符。車廂落地或卸下後，重啟時的重送清單不再列出它，協調者也不會收到尚未收車的提醒。
+
+請等上一班火車結束、下一班還沒開出時再升級 sb。舊版若沒留下部署計畫，sb 就無法確認那班火車是否真的不必部署。
+在車廂單的 `deploy:` 欄用逗號隔開各個目標名稱，或單寫 `none`。
+目標清單後可加括號附註，例如 `deploy: ws01 (auto, per apps.json)`。
+`train check` 和發車檢查都只會讀到一個目標 `ws01`，部署模式由 app 的設定決定。
+開車時，在清單表頭的 `targets:` 列出這個 app 的所有 `auto` 目標和各車廂單 `deploy:` 指定的目標，不能多列或漏列。
+例如，app 自動部署到 `ws01`，車廂單另指定 `ws04`，火車就得部署到這兩處，不能在備註裡把 `ws04` 交給協調者處理。
+
+送出 `landed` 通知前，sb 會查核該班火車的遠端基底分支，確認分支上有回報的 `commit`，而且這筆 commit 已包含收件時的 head。
+每個必須部署的目標都要在這一輪各跑一次 `deploy-verify`，填好 `spec.holds.target` 和 `spec.on: {target, version}`。
+把 `expect` 設成發布的 `version`，讓 `verify` 在最後一行印出從該目標讀回的版本。
+重驗失敗，先前通過的結果就失效。火車重啟後也要重新驗證。
+回滾後驗證通過，只能確認舊版已恢復。要讓車廂落地，請重新部署新版再驗證，否則就退回車廂。
+只有在沒有指定部署目標、也沒有發布新版本時，才用 `reason` 取代 `version`。
 
 車廂也可以加入已經開出的火車（老闆 2026-12-05 決定）。整合員收車（`received`）時，若 `train` 指名的是 server 為這位整合員開出、與車廂同一個 app、而且還在編組（還沒跑第一輪 assemble）的火車，車廂的 head 就會加進 server 對那班火車的紀錄，以及塔台開啟器帳本裡那次開啟的那一列（`kept.joined`）：火車的 `cars-read` 會列出這節車廂，火車可以設定它，整合員可以用 `carrier` 讓它落地，重啟後的重新開啟也會連同它把火車收回來，清單可以是當初開車的那份，或那份加上後來加入的車廂。server 會送火車一則 `car_notice`，寫明車廂的票、app 和 head，以及它必須在第一輪組裝；整合員的 `train_car` 回覆會說車廂已加入，以及火車有沒有收到通知（沒收到就由整合員自己告訴它）。這節車廂要過的檢查和清單上的車廂一樣：車廂單的檢查、它的 head 還不在基底上的檢查，而且那次開啟必須讀到檢查它 `landed` 所用的基底與遠端。檢查不過，或火車屬於別的 app，收車就會被拒絕並附上原因。只要火車已經把它任何一節車廂設為 `dropped` 或 `landed`（第一輪 assemble 還沒跑時，被它排除的車廂會先設為 `returned`，這不算），或它的看板顯示已結束、輪次超過 1，或有 `hold` 以外的步驟已經開始，火車就算已過編組，這時的收車會被拒絕：`train <code> already assembled; receive this car for the next train`。看板讀不出來，或火車已向 server 註冊卻還沒有看板，都無從判斷，收車會被拒絕並要求 `try again`。sb server 重新啟動後、整合員重新開啟之前，若塔台開啟器帳本為這位整合員保留著那班火車的開啟，收下那次開啟以外的車廂會被拒絕：`sb server restarted; reopen train <code> first, then receive this car`；光憑帳本那一列不會加入任何車廂。火車從不自己加車廂。收車指名的火車是為別的整合員開的，或 `train` 指名的是 server 沒有開車紀錄的火車，都照舊收下，也不加入任何火車。每次加入都會記一行 `train-car-joined` 日誌。沒有任何指令能把未記錄就已合併的車廂補記為落地。
 
@@ -1555,7 +1578,7 @@ pi-straw-boss 自己當子代理的宿主，跑在 Maestro 引擎上（`@weihung
 - **工具。** `subagent`（`name`、`task`、`agent`、`model`：精確 id、備援清單或 `task:<category>`、`thinking`、`cwd`、`item`、`solutionSpace`、`systemPrompt`、`skills`、`tools`、`fork`、`interactive`）、`subagent_cancel`、`subagent_resume`、`subagents_list` 與 `/subagent`；子代理有 `caller_ping`，不會自己結束的子代理還有 `subagent_done`。名稱和參數都沿用 pi-herdr-agents，所以 prompt 和 skill 不必改。不註冊的有：常駐專員（`subagent_send`、`subagent_stop`）、`subagent_interrupt`、受管 worktree（`worktree_list`、`worktree_remove`、`/worktree`）、任務模型寫入器（`subagents_write_task_models`、`/subagents-init`）、Herdr Core 與 Herdr 側欄外掛。帶了 `persistent`、`notify`、`worktree` 或 `accept` 的呼叫，或指名一個定義成常駐的角色，會被拒絕，並說明改用什麼做法。
 - **補充指示給執行中的子代理。** 對 agy 子代理，`subagent_steer` 會把訊息輸入它的 Herdr 窗格。`delivered` 只表示已輸入，不表示 agy 已讀。若 agy 正等人回答自己的提示，或無法判斷窗格狀態，工具不會輸入任何文字。用 `intercom` 對 agy 子代理執行 send 或 ask 時，呼叫會被攔下，並提示改用 `subagent_steer`。Codex 子代理不收訊息：`subagent_steer` 和 intercom 都會拒絕傳送；要補充指示，先取消，再帶著訊息恢復執行。傳給 Pi 子代理才需要 pi-intercom 0.19.0 以上版本；sb server 仍可使用 0.18.1。`subagent_steer({ name, message })` 或 `subagent_steer({ id, message })` 只能傳給這個 session 派出或恢復的子代理。同時有兩個同名子代理時，用完整的 run id 指定。忙碌的子代理會在下一步讀到訊息，閒置的則開始新回合。子代理的 pi 收到指示後，會透過 pi-intercom 回報並記入活動紀錄。這份回執能證明指示已進入子代理的 pi，前提是信任同一作業系統帳號下的程序：這些程序本來就能寫入 session 檔案，也能在子代理的窗格輸入文字。十秒內沒有確認就回傳 `unconfirmed`，不要逕自重送。如果訊息已失效或子代理已結束，拒絕訊息會附上 `subagent_resume` 的參數。火車也能補充指示給自己的子代理，包括它派出的審查員。聊天者、塔台、盟友執行及遠端回合不能使用這項工具。
 - **誰可以派工。** 任何 pi session：main、chatter、train，或從沒加入網的 session，有沒有 todo 都可以。沒帶 `item` 就派出去的 worker（臨時的 scout、計畫外的檢查）是一般的 worker：沒有任何地方會對它發出警告，它的顯示也和綁了 todo 的一樣。
-- **派工前檢查。** 帶 `item` 的 `subagent` 或 `boss_pair` 呼叫，會先看那一個 todo（[規格](specs/2026-11-28-todo-preflight.md)；老闆 2026-11-28），讀派工者分支上原始的 `todo/v1` 快照。那個 todo 所等待的 `blockedBy` 有循環時，呼叫被拒絕並寫出循環的路徑，因為那個 todo 永遠不會就緒。沒有 anchor、anchor 沒有指出可以執行的檢查（沒有指令，也沒有看得到的具體結果，例如 `tests pass`）、blocker 已刪除或不存在，以及 item 指不到清單裡的 todo 或指到已刪除的 todo，都只在呼叫結果上加一行警告。別的 session 的 `<session8>#<id>` 由那個 session 自己檢查。帶有 `check` 的 todo 不受這些 anchor 警告：帶 `item` 的 `subagent` 或 `subagent_resume` 改在開任何窗格、佔任何容量名額之前，於子代理的目錄向 pi-todo-ledger 詢問（`todo:check`，同步的回覆欄位），檢查裡的指令子代理的 repository 沒有時，呼叫被拒絕並轉述 ledger 的原話（ledger 2026-12-10 todo-anchor 規格的老闆決定 6）；沒有 check 或只有 verdict 的 todo 一律照常派工，沒有 ledger 回答時派工照樣進行並附上警告。在 5,000 列、每個 todo 最多 12 個 blocker 的清單上，每次派工的 CPU 時間中位數不超過 5 毫秒；最慢的幾次會更久（每一列都未完成時，p95 接近 20 毫秒）。
+- **派工前檢查。** 帶 `item` 的 `subagent` 或 `boss_pair` 呼叫，會先看那一個 todo（[規格](specs/2026-11-28-todo-preflight.md)；老闆 2026-11-28），讀取派工者分支上從 `todo/v1` 快照和後續 `todo/delta-v1` 變更還原的完整清單。那個 todo 所等待的 `blockedBy` 有循環時，呼叫被拒絕並寫出循環的路徑，因為那個 todo 永遠不會就緒。沒有 anchor、anchor 沒有指出可以執行的檢查（沒有指令，也沒有看得到的具體結果，例如 `tests pass`）、blocker 已刪除或不存在，以及 item 指不到清單裡的 todo 或指到已刪除的 todo，都只在呼叫結果上加一行警告。別的 session 的 `<session8>#<id>` 由那個 session 自己檢查。帶有 `check` 的 todo 不受這些 anchor 警告：帶 `item` 的 `subagent` 或 `subagent_resume` 改在開任何窗格、佔任何容量名額之前，於子代理的目錄向 pi-todo-ledger 詢問（`todo:check`，同步的回覆欄位），檢查裡的指令子代理的 repository 沒有時，呼叫被拒絕並轉述 ledger 的原話（ledger 2026-12-10 todo-anchor 規格的老闆決定 6）；沒有 check 或只有 verdict 的 todo 一律照常派工，沒有 ledger 回答時派工照樣進行並附上警告。在 5,000 列、每個 todo 最多 12 個 blocker 的清單上，每次派工的 CPU 時間中位數不超過 5 毫秒；最慢的幾次會更久（每一列都未完成時，p95 接近 20 毫秒）。
 - **誰負責哪項檢查。** 呼叫 `subagent` 或 `subagent_resume` 時帶上 `item`，子代理的第一則訊息會以唯讀的上層項目開頭：待辦的主旨、pi-todo-ledger 渲染的檢查（就是 `todo get` 顯示的文字）、連結 `parent: {session, item}`，以及一行說明子代理自己的待辦只能細分這一項；它的環境同時得到 `PI_SUBAGENT_PARENT_ITEM`（待辦的 uid）與 `PI_SUBAGENT_PARENT_SESSION`（上層的 session 檔），兩個都給或都不給，子代理的 ledger 據此寫下 `parent`（`src/host/parentlink.ts`）。沒有 ledger 回答時，改在任務後面附上該項待辦的 `anchor`（舊版待辦用 `metadata.anchor`）。凡是 `blockedBy` 列有這項待辦的，檢查都由派工者負責。訊息會列出這些待辦的名稱和檢查內容；列不下時會註明還有幾項。沒帶 item，或待辦沒有 anchor 也沒有其他待辦依賴它，訊息就維持原樣。
 - **worker 顯示在哪裡。** 在 pi 裡，透過 `pi.events` 上的 `pi-herdr-agents:run-rows:v1`，事件名稱、內容與認領方式都照 pi-herdr-agents 的定義：pi-todo-ledger 把 run 畫在它的 todo 底下，沒有 todo 的畫在「其他 worker」群組。沒有被任何呈現者認領的列，顯示在編輯器上方的 Subagents 方框，一個 worker 一列：名稱 · 模型 · 狀態 · 時間；派在有 uid 的待辦上的子代理，再加上它在那一項上自己的待辦進度，例如 `child 3/5, armed`，讀自 ledger 的 rollup 檔（`<agent dir>/todo-ledger/rollup/<parent uid>/`，依資料夾時間快取，最多每 2 秒看一次），從不打開子代理的 session；這些都不會經過 Straw Link。worker 顯示在派工的 session 底下，分頁以外的 session 也一樣。另一個 main 呼叫 `subagent_resume` 時，子代理沿用原本的逐字稿，但 Herdr、看板和待辦清單都把這次執行列在接手的 main 底下。結果和停滯通知也送給它。原本 main 的待辦不會跟過來。恢復時可用 `item` 帶入自己待辦清單裡的檢查；只有當自己的清單裡恰有一項未刪除的待辦已經記下該 session 路徑，這次執行才會綁到那一項。
 - **todo 的 run 花了多少。** 綁定到 todo 的 run 結束時，pi-todo-ledger（0.10.0）把它的 tokens、費用、實際耗時、執行次數與模型記在那個 todo 上（`metadata.herdr.spend`），加總這個 todo 的所有 run 與每次備援嘗試；session 頁面在 todo 的細節那一行顯示總數，不顯示 session 路徑。Maestro 在每個結束上標明 run id，所以 sb 的 host 會為模型可能沒讀到的結束送出 `subagent:run-end`，ledger 只算一次。這些數字是從子代理的逐字稿估算的，不是帳單（[規格](specs/2026-11-28-todo-preflight.md#b-run-spend-on-the-todo)）。
@@ -2212,7 +2235,7 @@ session 來自 [pi-loop-monitor](https://www.npmjs.com/package/pi-loop-monitor) 
 
 #### Todo
 
-用 [pi-todo-ledger](https://github.com/wayne930242/pi-todo-ledger) 或 [@juicesharp/rpiv-todo](https://www.npmjs.com/package/@juicesharp/rpiv-todo) 維護 todo 清單的 session，會把它顯示在輸入框上方：收合時是 `Todos done/total` 和進行中的任務，展開時是每個任務（○ 等待、◐ 進行中、✓ 完成；已刪除的不列出）。伺服器從 session 檔讀取它，和讀取歷史一樣：目前分支上符合 pi-todo-ledger schema 的最新 `todo/v1` 項目（它勝過任何 rpiv-todo 紀錄，無效的會被略過），否則是最新的 `rpiv-todo-state` 項目，再否則是最新 `todo` 結果的 details（這些項目出現之前的 session），隨歷史的第一頁、每次重設，以及每個加入 snapshot 的變更一起送出。終端機模式把它隱藏，因為 pi 自己的小工具在那裡顯示它。
+用 [pi-todo-ledger](https://github.com/wayne930242/pi-todo-ledger) 或 [@juicesharp/rpiv-todo](https://www.npmjs.com/package/@juicesharp/rpiv-todo) 維護 todo 清單的 session，會把它顯示在輸入框上方：收合時是 `Todos done/total` 和進行中的任務，展開時是每個任務（○ 等待、◐ 進行中、✓ 完成；已刪除的不列出）。伺服器從 session 檔讀取它，和讀取歷史一樣：從目前分支上最近一份有效的 `todo/v1` 快照開始，依序套用後續最多 31 筆 `todo/delta-v1` 變更（它勝過任何 rpiv-todo 紀錄，無效的會被略過），否則是最新的 `rpiv-todo-state` 項目，再否則是最新 `todo` 結果的 details（這些項目出現之前的 session），隨歷史的第一頁、每次重設，以及每個加入 snapshot 的變更一起送出。終端機模式把它隱藏，因為 pi 自己的小工具在那裡顯示它。
 
 ### 關閉、開啟與信任
 
@@ -4233,7 +4256,7 @@ stateDiagram-v2
 
 **等待事項**是塔台自己的備註，絕不是指示。對 `for: "boss"` 的等待事項是一張**卡片**，欄位由塔台填寫（`type`、`happened`、`do`、`url` 或 `command`、`after`、`options`、`secret.name`，以及 `from`，即引起它的訊息的 session id，會對照執行收到的內容檢查），以 sb 自己的語系寫成；sb 檢查格式、長度、URL 與命令，以及沒有任何東西長得像機密，會連同每一個要修正的欄位把卡片退回，而且從不判斷語言（[規格](specs/2026-11-07-wait-cards.md)）。
 
-在它存在不到一天時，它以警示的形式到達老闆：dock 的對話框與禪的卡片完整畫出它（發生了什麼、要做什麼、在哪裡、之後會怎樣、誰提出的、多久以前），而塔台卡片、它的通訊畫面與主塔台頁面把它收成一行（種類標籤、要做什麼、誰提出的；點一下展開面板，收起來的一列自己沒有按鈕）；頁面隱藏時，系統通知會說一次。伺服器收到選擇後，卡片會收回一行，顯示你選了什麼，等塔台確認。這時仍可展開卡片，改選略過或回覆；塔台結案後，這一行才會消失。按下「開始輸入」機密時，卡片會保持展開，讓你接著做第二步。
+尚未到期、也未擱置的卡片可以提醒老闆：dock 的對話框與禪的卡片完整畫出它（發生了什麼、要做什麼、在哪裡、之後會怎樣、誰提出的、多久以前），而塔台卡片、它的通訊畫面與主塔台頁面把它收成一行（種類標籤、要做什麼、誰提出的；點一下展開面板，收起來的一列自己沒有按鈕）；頁面隱藏時，系統通知會說一次。伺服器收到選擇後，卡片會收回一行，顯示你選了什麼，等塔台確認。這時仍可展開卡片，改選略過或回覆；塔台結案後，這一行才會消失。按下「開始輸入」機密時，卡片會保持展開，讓你接著做第二步。
 
 卡片就是警示確認卡片那個提問面板（`gui/askview.ts`，與 `gui/ask.ts` 共用），在標準、極客、鴉閣與禪都一樣：它的頂部放種類標籤、誰提出的與多久以前，以及自動模式的「已暫放，等你回來」標記；要做什麼是它的問題；它的動作是單選群組的列，而且**每一次按下都是先選，再送出**（點一列只是標記它，沒有任何預選，所以不會有誤觸按下去；手機上每一列、送出與連結都是 44 px）。
 
@@ -4247,9 +4270,9 @@ URL 是點擊才開啟的文字（不會自己開啟或擷取任何東西），�
 
 訊息指名它回答的等待事項（文字旁邊帶 `answers: "W3"`），而一旦塔台取走，server 就把那個等待事項標記為*已回答*（記憶路由的 `answer`）：它留在塔台的記憶裡等執行去解決（執行 prompt，包含主塔台的，說明遇到寫著 `answered by the boss` 的一列該怎麼做；它不占記憶保留的 12 個開啟中等待事項的名額，並像開啟中的一樣 7 天後過期），但它不是警示，所以塔台處理它期間，沒有任何檢視會再次提起它，而卡片與通訊畫面那一行說明按了什麼、誰被告知了，或「Answered, waiting for the tower」（`/boss memory` 說「you answered it; the tower has not resolved it yet」）。
 
-只有等待事項自己的框會標記它：在塔台通訊畫面的輸入框裡打的答案是一則一般訊息，會讓等待事項維持開啟，而帶 `answers` 送出的指令（`/quit`、`/new`）會以 `not_an_answer` 被拒絕。塔台新寫的等待事項會再問一次。等待事項也會作為塔台卡片與它通訊畫面裡的一行留著，直到它被解決、捨棄或過期，所以沒有人能回答的等待事項絕不會卡在那裡；一天前的等待事項不發警示，所以打開的頁面不會對它嗡嗡作響。
+只有等待事項自己的框會標記它：在塔台通訊畫面的輸入框裡打的答案是一則一般訊息，會讓等待事項維持開啟，而帶 `answers` 送出的指令（`/quit`、`/new`）會以 `not_an_answer` 被拒絕。老闆尚未回答時，塔台用 `restates` 改寫卡片，仍從第一次提出時起算，期限只能提前，通知紀錄也會保留。老闆回答後，塔台再提出的問題從提出當下重新計算 24 小時，若另訂較早的期限則以新期限為準。這張卡片會另行通知或列入回來清單，也有自己的到期前提醒。自動模式關閉時，主要伺服器會在到期前的最後一小時，請開著的主塔台提醒老闆一次，用 `/boss wait` 查看。期限較短時，至少等到期限過半才提醒。回來清單上的卡片也會提醒；改寫尚未回答的卡片或重新啟動伺服器都不會重複提醒。
 
-brief 以 `(open 2d 3h)` 顯示一天前的開啟中等待事項，執行會檢查它並解決、捨棄或重新陳述；`for: "agent"` 的等待事項指名一個存活的 session，而來自它的訊息會把等待事項標記為*已回答*（由執行判斷它是不是答案）。開啟中的等待事項 7 天後過期（在下一份 brief 裡顯示一次為已過期）；已解決或已過期的再留 24 小時，在面板裡畫上刪除線。常駐 pane 的「waits for you」那行隨塔台 prompt 而來。示範的 `?waits=cards` 顯示每種種類與狀態各一張卡片，而 `?waits=cards&head=waiting` 在主塔台頁面加上主塔台自己的卡片。
+簡報會標出已到期、原本等老闆回答的事項，請塔台結案，不要展延；`for: "agent"` 的等待事項指名一個存活的 session，而來自它的訊息會把等待事項標記為*已回答*（由執行判斷它是不是答案）。開啟中的等待事項 7 天後過期（在下一份 brief 裡顯示一次為已過期）；已解決或已過期的再留 24 小時，在面板裡畫上刪除線。常駐 pane 的「waits for you」那行隨塔台 prompt 而來。示範的 `?waits=cards` 顯示每種種類與狀態各一張卡片，而 `?waits=cards&head=waiting` 在主塔台頁面加上主塔台自己的卡片。
 
 **在終端機裡按卡片**（todo #144，[規格](specs/2026-11-10-wait-cards-tui.md)）。頁面能按的每一個動作也都能用打字的方式按：任何已加入的 pi 裡的 `/boss wait [-w workspace | label | head]` 列出每座塔台與 head 開著的卡片（這座塔台的排第一；`-w` 只列一座），並列出每張卡片可選的動作。有裝 rpiv 的 `ask_user_question` 時，終端機直接開第一張卡片。按 Tab 或 Shift+Tab 換張，不會送出答案；用 ↑↓ 選動作，按 Enter 執行。每個選項下方都寫明接下來會怎樣。沒裝 rpiv，pi 就沿用原本的清單和動作選單。按下、略過或回覆之後，開的是下一張還在等的卡片的對話框，不是清單；有其他卡片時，卡片還提供**下一張**與**全部卡片**，而返回、被拒絕的按下、沒有完成的略過或回覆才回到清單。
 

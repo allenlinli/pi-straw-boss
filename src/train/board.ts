@@ -19,7 +19,7 @@ export interface Writer { session: string; pane?: string; pid: number; started: 
 export interface CarRow { risk?: Risk; tickets: string[]; branch: string; head: string; coordinator: string; departs: string; accept: string; arrived?: string; /** The kinds the car's checked evidence shows; set by the code that checked it, never by a model (TB-F003). */ accepted?: string[]; /** The evidence could not be checked, so nothing is claimed of the car's acceptance. */ unverified?: true }
 export interface BoardStep {
 	id: number; kind: Kind; name: string; status: StepStatus; round: number;
-	holds?: Holds; load?: LoadSpec; lock?: string; waits?: Wait[]; outcome?: "passed" | "failed" | "void"; why?: "superseded" | "skipped";
+	proof?: string; holds?: Holds; load?: LoadSpec; lock?: string; waits?: Wait[]; outcome?: "passed" | "failed" | "void"; why?: "superseded" | "skipped";
 }
 /** A car the current round's assemble step left out (§3.5): its ticket and why, as the page tells it. The evidence path stays in the train's own todo. */
 export interface BoardRemoved { ticket: string; why: string; /** The car's head, so the yard can show whether sb has told its coordinator and the sweep can find its car file (TB-F004). */ head?: string }
@@ -84,7 +84,8 @@ function waitRefusals(wait: unknown, path: string): string[] {
 
 function stepRefusals(step: unknown, path: string): string[] {
 	if (!isObject(step)) return [`sb: ${path} must be an object`];
-	const out = unknown(step, ["id", "kind", "name", "status", "round", "holds", "load", "lock", "waits", "outcome", "why"], path);
+	const out = unknown(step, ["id", "kind", "name", "status", "round", "holds", "load", "lock", "waits", "outcome", "why", "proof"], path);
+	if (present(step.proof) && !(step.kind === "deploy-verify" && step.status === "completed" && step.outcome === "passed" && typeof step.proof === "string" && /^[0-9a-f]{64}$/.test(step.proof))) out.push(`sb: ${path}.proof must be a passed deploy-verify's spec digest`);
 	if (!whole(step.id, 1)) out.push(`sb: ${path}.id must be a whole number from 1`);
 	if (!(KINDS as readonly string[]).includes(step.kind as string)) out.push(`sb: ${path}.kind must be one of ${KINDS.join(", ")}`);
 	if (!text(step.name, CAP.name)) out.push(`sb: ${path}.name must be 1 to ${CAP.name} characters`);

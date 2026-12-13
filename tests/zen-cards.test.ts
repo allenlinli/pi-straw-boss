@@ -34,7 +34,7 @@ test("a forwarded dialog that asks is an item with its question as a panel takes
 	assert.equal(a.key, `link-dialog\u001fdlg-1`);
 	assert.deepEqual(a.pending?.answer?.select?.title, "Deploy where?");
 	assert.deepEqual([a.pending?.answer?.dialog, a.pending?.answer?.digest], ["dd1", "f".repeat(64)]);
-	assert.deepEqual(a.card, { kind: "dialog", device: "dev-b", dialogId: "dd1", digest: "f".repeat(64), line: "Mei's Mac (b1c2) in team Harbor team asks a question (ops-main)." });
+	assert.deepEqual(a.card, { kind: "dialog", device: "dev-b", dialogId: "dd1", digest: "f".repeat(64), line: "Harbor team / b1c2 / ops-main" });
 	assert.deepEqual(cardAlerts(net({ alerts: [dialog({ answered: 1 })] }), NOW, {}), [], "sent from here: waiting for the device to close it");
 	assert.deepEqual(cardAlerts(net({ alerts: [dialog({ closed: "local" })] }), NOW, {}), [], "closed at the device");
 	assert.deepEqual(cardAlerts(net({ alerts: [dialog({ closed: "remote" })] }), NOW, {}), [], "closed by a controller");

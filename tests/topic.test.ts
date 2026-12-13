@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, test } from "node:test";
@@ -408,6 +409,12 @@ test("a handover whose topic cannot be written for the successor stops, closes t
 	assert.ok(world.herdr.commands("pane", "close").some((c) => c.includes("wA:p101")), "its pane was closed");
 });
 
+function releaseFixtureLock(lock: string) {
+	const retired = `${lock}.fixture`;
+	renameSync(lock, retired);
+	rmSync(retired, { recursive: true });
+}
+
 // F009 (P2): the first record takes the same lock as an update. A tower that holds the lock (it read "no record" and is about to write) is never overtaken by a derivation: the derivation waits, then finds the
 // tower's record and stands down.
 test("a derivation that comes while a tower writes waits for its lock, then finds the tower's record and leaves it", async () => {
@@ -418,22 +425,109 @@ test("a derivation that comes while a tower writes waits for its lock, then find
 	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "the tower's write" }));
 	const derived: Topic = { v: 1, session: "s1", name: "derived", scope: "derived", repos: ["/w/sb"], by: "derived", at: 1 };
 	const src = new URL("../src/topic.ts", import.meta.url).href;
-	// The child says when it calls writeTopic (on stderr), then calls it at once: no sleep; with the lock held it cannot publish.
-	const child = spawn(process.execPath, ["--input-type=module", "-e", `import { writeTopic } from ${JSON.stringify(src)}; process.stderr.write("calling\\n"); const t = writeTopic(${JSON.stringify(dir)}, ${JSON.stringify(derived)}, { exclusive: true }); process.stdout.write(JSON.stringify(t));`], { stdio: ["ignore", "pipe", "pipe"] });
-	let out = "";
+	// Release only once the child actually contends for the lock, not after guessing how long it needs to start.
+	const child = spawn(process.execPath, ["--input-type=module", "-e", `
+		import { writeTopic } from ${JSON.stringify(src)};
+		const wait = Atomics.wait;
+		Atomics.wait = (...args) => { Atomics.wait = wait; process.stderr.write("waiting\\n"); return wait(...args); };
+		const t = writeTopic(${JSON.stringify(dir)}, ${JSON.stringify(derived)}, { exclusive: true });
+		process.stdout.write(JSON.stringify(t));
+	`], { stdio: ["ignore", "pipe", "pipe"] });
+	let out = "", err = "";
 	child.stdout.on("data", (b) => (out += b));
-	const done = new Promise<number | null>((resolve) => child.on("exit", resolve));
-	await new Promise<void>((resolve) => child.stderr.on("data", (b) => String(b).includes("calling") && resolve()));
-	// A child that ends while the lock is held published without it. Only that failure needs the wait: the outcome below holds whenever the child runs, so a slow machine can miss the failure, never fake one.
-	const ended = await Promise.race([done.then(() => true), new Promise<false>((resolve) => setTimeout(() => resolve(false), 1000).unref())]);
-	assert.equal(ended, false, "the derivation waits for the lock the tower holds");
+	const done = new Promise<number | null>((resolve, reject) => child.on("error", reject).on("close", resolve));
+	const waiting = new Promise<true>((resolve) => child.stderr.on("data", (b) => { err += b; if (err.includes("waiting\n")) resolve(true); }));
+	assert.ok(await Promise.race([waiting, done.then(() => false)]), err || "the derivation waits for the lock the tower holds");
 	assert.equal(readTopic(dir, "s1"), undefined, "nothing published while the tower holds the lock");
 	const tower: Topic = { ...derived, name: "sb", scope: "sb", by: "tower", tower: "sb-tower-wa" };
 	writeFileSync(join(dir, "s1.json"), `${JSON.stringify(tower)}\n`); // the tower's rename, in its lock
-	rmSync(lock, { recursive: true });
-	assert.equal(await done, 0);
+	releaseFixtureLock(lock);
+	assert.equal(await done, 0, err);
 	assert.equal((JSON.parse(out) as Topic).by, "tower", "the derivation returned the record that stands");
 	assert.deepEqual(readTopic(dir, "s1"), tower, "and left it");
+});
+
+test("a successor can publish its topic lock between unlinking the old owner and removing the old directory", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-topic-release-")), file = join(dir, "s1.json"), lock = `${file}.lock`;
+	const next = join(dir, "next"), owner = JSON.stringify({ pid: process.pid, token: "successor" });
+	mkdirSync(next);
+	writeFileSync(join(next, "owner"), owner);
+	const remove = fs.rmSync;
+	try {
+		withTopicLock(file, () => {
+			// Split recursive removal into its two filesystem operations. A waiting writer can rename over an empty directory.
+			fs.rmSync = (path, options) => {
+				if (typeof path !== "string" || !path.startsWith(lock) || !options?.recursive) return remove(path, options);
+				unlinkSync(join(path, "owner"));
+				renameSync(next, lock);
+				rmdirSync(path);
+			};
+			syncBuiltinESMExports();
+		});
+	} finally { fs.rmSync = remove; syncBuiltinESMExports(); }
+	assert.equal(readFileSync(join(lock, "owner"), "utf8"), owner);
+	assert.deepEqual(readdirSync(dir), ["s1.json.lock"]);
+});
+
+for (const race of ["after the owner read", "at the rename"]) test(`a late taker waits for a live writer that replaced the dead topic lock ${race}`, (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-topic-takeover-")), file = join(dir, "s1.json"), lock = `${file}.lock`;
+	const next = join(dir, "next"), live = JSON.stringify({ pid: process.pid, token: "writer B" });
+	mkdirSync(next);
+	writeFileSync(join(next, "owner"), live);
+	mkdirSync(lock);
+	const dead = process.pid + 1, kill = process.kill, rename = fs.renameSync;
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: dead, token: "dead" }));
+	const replace = () => {
+		rename(lock, `${lock}.fixture`);
+		rmSync(`${lock}.fixture`, { recursive: true });
+		rename(next, lock);
+	};
+	t.mock.method(process, "kill", (pid: number, signal: number) => {
+		if (pid !== dead || signal !== 0) return kill(pid, signal);
+		if (race === "after the owner read") replace();
+		throw Object.assign(new Error("exited"), { code: "ESRCH" });
+	});
+	// A writer on the old protocol can still race the rename itself. Never delete the directory it just published.
+	let moved = false;
+	fs.renameSync = (from, to) => {
+		if (from === lock && existsSync(next)) replace();
+		if (from === lock) moved = true;
+		rename(from, to);
+	};
+	syncBuiltinESMExports();
+	t.after(() => { fs.renameSync = rename; syncBuiltinESMExports(); });
+	let released = false;
+	t.mock.method(Atomics, "wait", () => {
+		assert.equal(moved, race === "at the rename", "a stale observation alone must not even temporarily move the live lock");
+		assert.equal(readFileSync(join(lock, "owner"), "utf8"), live);
+		releaseFixtureLock(lock);
+		released = true;
+		return "ok";
+	});
+	withTopicLock(file, () => assert.ok(released, "A moved B's live lock and entered before B released it"));
+	assert.deepEqual(readdirSync(dir), []);
+});
+
+test("a taker that dies before retiring a dead topic lock does not strand it", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-topic-break-")), file = join(dir, "s1.json");
+	const writer = process.pid + 1, taker = process.pid + 2, kill = process.kill;
+	for (const [lock, pid] of [[`${file}.lock`, writer], [`${file}.break.lock`, taker]] as const) {
+		mkdirSync(lock);
+		writeFileSync(join(lock, "owner"), JSON.stringify({ pid, token: lock }));
+	}
+	let exited = false;
+	t.mock.method(process, "kill", (pid: number, signal: number) => {
+		if (pid === taker && !exited) return true;
+		if (pid !== writer && pid !== taker) return kill(pid, signal);
+		throw Object.assign(new Error("exited"), { code: "ESRCH" });
+	});
+	t.mock.method(Atomics, "wait", () => {
+		assert.ok(existsSync(`${file}.lock`), "the first taker still has the exclusive right to retire the dead writer");
+		exited = true;
+		return "ok";
+	});
+	withTopicLock(file, () => assert.ok(exited, "no second taker while the first is alive"));
+	assert.deepEqual(readdirSync(dir), []);
 });
 
 // F009 (P2): a lock is taken over only when its owner process has exited, never for its age (a live writer can be paused past any timeout), and released only while it is still the caller's.
@@ -447,7 +541,7 @@ test("a topic lock of a live owner is never taken over however old, a dead owner
 	utimesSync(lock, new Date(0), new Date(0)); // an hour-old lock, far past any timeout
 	assert.throws(() => withTopicLock(file, () => "taken"), /stays locked by process \d+/);
 	assert.equal(ownerOf(lock), "a live writer", "the live owner's lock stands");
-	rmSync(lock, { recursive: true });
+	releaseFixtureLock(lock);
 	const dead = spawn(process.execPath, ["-e", ""]);
 	await new Promise((resolve) => dead.on("exit", resolve));
 	own(dead.pid!, "a writer that died");

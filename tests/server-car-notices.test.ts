@@ -64,6 +64,7 @@ for (const state of ["returned", "dropped", "landed"] as const) test(`after wrap
 	ic.sent = [];
 	const evidence = `${w.root}/red`;
 	w.freeze(evidence);
+	if (state === "landed") w.merged(repo(w).pushed);
 	await w.train.set({ car: { head: SHA_A }, state, fields: state === "landed" ? { version: "1", commit: repo(w).pushed } : state === "returned" ? { reason: "rework" } : { reason: "rework", round: 1, evidence } });
 	await sender.tick();
 	await sender.tick();
@@ -306,6 +307,7 @@ test("each state of a car is told on its own: landed after received is a second 
 	await sender.tick();
 	assert.equal(ic.sent.length, 1);
 	const { pushed } = repo(w);
+	w.merged(pushed);
 	const { rig, MANIFEST_HEADER, slipBlock } = await import("./train-guard-rig.ts").then((m) => ({ rig: m.rig, MANIFEST_HEADER: m.MANIFEST_HEADER, slipBlock: m.slipBlock }));
 	const r = rig({ manifest: `${MANIFEST_HEADER}  base: develop\n${slipBlock()}\n` });
 	await trainCar({ role: () => "train", train: () => ({ project: "acme", code: "2026-11-06-m" }), manifest: (c) => r.guard.manifestOf(c as never), client: w.train, home: w.root }, { car: "T-15", state: "landed", version: "1.2.0", commit: pushed }, r.ctx as never);

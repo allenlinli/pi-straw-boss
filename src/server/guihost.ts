@@ -13,7 +13,7 @@ import { BUNDLE, type Gui, type GuiOptions, startGui } from "../gui.ts";
 import { alive } from "../remote.ts";
 import { answers, boundedWait, type GuiRecord, listening, postServer, readRecord as readGuiJson, writeRecordFile } from "../handover.ts";
 import type { Session } from "../herdr.ts";
-import { type GuiLink } from "../link/guiport.ts";
+import { type GuiLink, homeLink } from "../link/guiport.ts";
 import type { OperateHost } from "./operatehost.ts";
 import type { AskOps } from "./askops.ts";
 import { type Found, type Net, netSource, type Ref, type TowerView } from "../net.ts";
@@ -263,8 +263,8 @@ export function createGuiHost(o: GuiHostOptions) {
 		const host = createLanHost({ dir, primary: slot.primary, log, ...(o.lan ? { seams: o.lan } : {}), notice: (waiting) => void updateRecord(slot, (r) => (r.pid === pid ? (({ lanNotice: _gone, ...rest }) => ({ ...rest, ...(waiting.length ? { lanNotice: waiting } : {}) }))(r) : undefined)) });
 		running = await startGui({
 			read: async (): Promise<Net> => {
-				const read = told(await net.read()), summary = await o.link.summary(), asks = o.asks?.()?.view(read), next = asks?.length ? { ...read, asks } : read; // the watchers kept the Asks in step with this reading
-				return summary && (summary.allies.length || summary.alerts.length || summary.confirms.length) ? { ...next, link: summary } : next;
+				const read = told(await net.read()), link = await homeLink(o.link), asks = o.asks?.()?.view(read); // the watchers kept the Asks in step with this reading
+				return { ...read, ...(asks?.length ? { asks } : {}), ...link };
 			},
 			...(o.auto ? { auto: o.auto } : {}), asks: { answer: (id, json, remote) => o.asks?.()?.answer(id, json, remote) ?? { status: 503, body: { error: "unavailable", reason: "The questions are not kept yet; try again in a moment." } } },
 			board: createBoardPanel({ dir: boardDir, read: () => net.read(), tell: o.tell ?? (async () => false) }),

@@ -10,6 +10,7 @@ import { slotOf } from "../src/server/record.ts";
 import { trainStatus } from "../src/server/traincmds.ts";
 import { cleanTail, fit, gateDeps, GRACE_MS, KILL_WAIT_MS, lastBytes, lastLine, type GateDeps, readGate, readSpec, runGate, startMs, writerAlive } from "../src/server/traingate.ts";
 import { heldLocks, holderAlive, holderOf, lockDirOf, takeLock } from "../src/server/trainlock.ts";
+import { CAP_VARS } from "../src/heavycaps.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { startOf } from "../src/startof.ts";
 import { type Board, boardPath, readBoard, readTrainboards, writeBoard } from "../src/train/board.ts";
@@ -53,11 +54,19 @@ function step(w: World, id: number, check: Record<string, unknown> = {}, spec: R
 	return file;
 }
 
+// The test runner may hold a heavy slot. The fixture gate starts without that slot or its caps.
+function gateEnv(): NodeJS.ProcessEnv {
+	const env = { ...process.env };
+	delete env.SB_HEAVY_HELD;
+	for (const name of CAP_VARS) delete env[name];
+	return env;
+}
+
 interface Gate { done: Promise<number>; lines: Record<string, any>[]; raw: string[]; leave: (signal: string) => void }
 function start(w: World, file: string, over: Partial<GateDeps> = {}): Gate {
 	const g: Gate = { done: undefined as never, lines: [], raw: [], leave: () => {} };
 	const deps: GateDeps = {
-		env: process.env, out: (line) => (g.raw.push(line), g.lines.push(JSON.parse(line))), clock: w.clock, load: () => w.load, startOf, alive: () => true,
+		env: gateEnv(), out: (line) => (g.raw.push(line), g.lines.push(JSON.parse(line))), clock: w.clock, load: () => w.load, startOf, alive: () => true,
 		signals: (leave) => (g.leave = leave), platform: process.platform, home: w.base, pid: process.pid, lockDir: () => w.lockDir, ...over,
 	};
 	g.done = runGate(file, deps);
@@ -606,7 +615,7 @@ test("heavy slots: a train step gets the caps of the level its slot was taken at
 	// Red for the gate's first look (is the table on?) and its take; green after them, so a cap read after the take would show it (review RV-F002).
 	let reads = 0;
 	const red = () => openTable({ dir: h.heavyDir, slots: () => ({ total: 1, inForce: 1, level: reads++ < 2 ? "red" : "green" }) });
-	const env = { ...process.env, VITEST_MAX_WORKERS: "8", GOMAXPROCS: undefined, SB_JOB_THREADS: undefined, VITEST_MIN_THREADS: undefined, VITEST_MIN_FORKS: undefined }; // an sb pi shell exports the two minimums, which capsOf then leaves alone
+	const env = { ...gateEnv(), VITEST_MAX_WORKERS: "8" };
 	const g = start(w, step(w, 1, { run: `: heavy; echo "$VITEST_MAX_WORKERS $GOMAXPROCS $SB_JOB_THREADS" > '${ran}'` }), { heavy: red, threads: () => 4, env });
 	assert.equal(await g.done, 0);
 	assert.equal(readFileSync(ran, "utf8"), "1 1 1\n");

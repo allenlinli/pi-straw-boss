@@ -3,8 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type Board, writeBoard } from "../src/train/board.ts";
-import { writeStack } from "../src/train/stack.ts";
-import { writeDeparture } from "../src/train/departure.ts";
+import { stackPath, writeStack } from "../src/train/stack.ts";
+import { departureFile, writeDeparture } from "../src/train/departure.ts";
 import type { StackFile } from "../src/train/stackfile.ts";
 import { validateStep } from "../src/train/spec.ts";
 import { CODE, type Json, result, SHA_A, SHA_B, sb, slip } from "./train-fixtures.ts";
@@ -71,15 +71,37 @@ test("RV-F005: overlap comes from the departure snapshot only: a train with none
 	await refusedWith(start(r, stacked()), /departed with integration\.overlap 0, not 1/);
 });
 
-test("a second stacked train, or an unknown train of the app, refuses a stacked assemble; a train of another app does not", async () => {
+test("a train from before overlap, with no stack.json, does not block stacking beside it", async () => {
+	const r = rig({ apps: APPS() });
+	const old = "2026-11-01-a";
+	assert.ok(writeDeparture(r.stateDir, { project: "acme", code: old }, r.cwd, "web"));
+	train(r, old, { stack: false, updated: "2026-11-01T07:00:00.000Z" });
+	train(r, "2026-11-01-b", { stack: false }); // Predates departure snapshots too.
+	writeFileSync(join(r.cwd, ".straw-boss", "apps.json"), APPS(1));
+	writeDeparture(r.stateDir, { project: "acme", code: CODE }, r.cwd, "web");
+	train(r, N);
+	const reply = await start(r, stacked());
+	assert.equal(reply.ok, true, reply.reason ?? "");
+});
+
+test("a second stacked train, or an unknown overlap-1 train of the app, refuses a stacked assemble; a train of another app does not", async () => {
 	const second = departed(APPS(1));
 	train(second, N);
 	train(second, "2026-11-06-b", { stack: { head: "c".repeat(40), stack: { on: N, round: 1, head: SHA_B, state: "stacked" } } });
 	await refusedWith(start(second, stacked()), /train 2026-11-06-b of app web is stacked already/);
-	const unknown = departed(APPS(1));
-	train(unknown, N);
-	train(unknown, "2026-11-06-c", { stack: false });
-	await refusedWith(start(unknown, stacked()), /train 2026-11-06-c of app web has no current stack\.json/);
+	for (const file of ["missing", "unreadable", "behind"]) {
+		const unknown = departed(APPS(1)), code = "2026-11-06-c";
+		train(unknown, N);
+		writeDeparture(unknown.stateDir, { project: "acme", code }, unknown.cwd, "web");
+		train(unknown, code, { stack: file === "behind" ? { updated: "2026-11-01T07:00:00.000Z" } : false });
+		if (file === "unreadable") writeFileSync(stackPath(unknown.stateDir, "acme", code), "{");
+		await refusedWith(start(unknown, stacked()), /train 2026-11-06-c of app web has no current stack\.json/);
+	}
+	const corrupt = departed(APPS(1));
+	train(corrupt, N);
+	train(corrupt, "2026-11-06-c", { stack: false });
+	writeFileSync(departureFile(corrupt.stateDir, "acme", "2026-11-06-c"), "{");
+	await refusedWith(start(corrupt, stacked()), /train 2026-11-06-c of app web has no current stack\.json/);
 	const other = departed(APPS(1));
 	train(other, N);
 	train(other, "2026-11-06-c", { app: "api", stack: false });

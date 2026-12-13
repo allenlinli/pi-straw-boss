@@ -52,7 +52,7 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 				const c = matches[0], e = c && endOf(c);
 				if (!c) return { state: 'open', unknown: true };
 				if (!e || e.state === 'received') return OPEN;
-				return { state: e.state, detail: ` (${clean(c.app)}, ${clean(c.car.tickets.join(', '))}): ${e.state}${e.state === 'landed' ? ` in ${clean(e.version)} at ${clean(e.commit).slice(0, 12)}` : `: ${clean(e.reason)}`}` };
+				return { state: e.state, detail: ` (${clean(c.app)}, ${clean(c.car.tickets.join(', '))}): ${e.state}${e.state === 'landed' ? ` ${e.version ? `in ${clean(e.version)}` : `without a new release (${clean(e.reason)})`} at ${clean(e.commit).slice(0, 12)}` : `: ${clean(e.reason)}`}` };
 			}
 			case 'train': return train(ref);
 			case 'item': { const it = items.find(t => t.id === ref); return it?.state === 'done' ? LANDED : it?.state === 'dropped' ? { state: 'dropped' } : it ? OPEN : fromStore(link); } // a swept item by its tomb (RV-F002)

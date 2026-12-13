@@ -5,9 +5,9 @@ description: The whole net in your browser, live, and the questions agents wait 
 
 `/boss gui`, from any pi session, opens the whole net in your browser.
 The sb server serves it, one per computer, so it does not depend on which session runs.
-[Try the demo](https://wayne930242.github.io/pi-straw-boss/): it runs with made-up agents and needs nothing installed.
+[Try the demo](https://wayne930242.github.io/pi-straw-boss/?link=live): it runs with made-up agents and needs nothing installed.
 
-![The straw net in the Standard view: bases with their towers, agents, and subagents in live states, with the counts and the waiting units in the header](/pi-straw-boss/docs/img/straw-net-gui.png)
+![Standard view: above the work map, Straw Link shows two of three teammates online, one decision and a join request for the host to review.](/pi-straw-boss/docs/img/gui-home.png)
 
 ## The map
 
@@ -89,6 +89,12 @@ A unit that fails or finishes, and a monitor that fails or goes quiet, raises a 
 Switches in the settings page (the gear) raise a system notification when a unit waits on you, fails, or finishes; a sound plays only for what waits on you.
 Finished subagents on the map are dismissed one by one or all at once (Dismiss finished).
 
+**Straw Link** above the map opens **Teams**, even when the map is empty.
+The separate **Link alerts** button in the header appears only when there are notices.
+In Standard, Geek, Raven Keep and Storybook, a new request to confirm a tool call, answer a forwarded dialog or review a join can chime if **Sound effects** is on.
+These requests do not raise system notifications or add to the count on the tab icon.
+The status line stays silent, including when the page reconnects.
+
 The page reads in English or Traditional Chinese, following your browser, with a language menu in the settings.
 
 ## Situation board
@@ -165,7 +171,13 @@ A companion session shows its live log and composer.
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-zen-history.png" width="49%" alt="The Zen view with an item's Context open: the unit's session log inside the card, above the question's choices"> <img src="/pi-straw-boss/docs/img/gui-zen-palette.png" width="49%" alt="The Zen view's command palette open over the companion session"></p>
 
 ### Cards of their own
-Besides questions, Zen shows as cards a tower's wait on you, a confirm a teammate's tower asks of this computer, a dialog a Straw Link box forwarded, a phone's pair request, and a tower's memory proposal.
+Zen has cards for a tower waiting on you, a phone pairing request on the host, and a tower’s memory proposal.
+The Straw Link cards are requests to confirm a tool call and forwarded dialogs you can still answer.
+If the page is hidden or out of focus, **Remind** can send one system notification per waiting card while it stays listed, with browser permission.
+
+Open **⋯ → Straw Link** to check the status and visit **Teams**.
+Back returns to Zen.
+For the full **Link** list, leave Zen: join requests, relay outages and other notices stay on that list and never interrupt a card.
 
 ### Headless runs
 With headless tower runs on, a dialog a run waits on is a card on this computer's page only, queued for Enter like any other: Allow or Deny, an option and Send, or a field and Send. An approval card holds off a fast or held Enter for 400 ms.
@@ -176,7 +188,7 @@ See [Headless runs in Zen](/pi-straw-boss/docs/reference/how-it-works/browser-vi
 Sound effects follow the settings page's Sound effects switch (off by default): a singing bowl when an item takes the screen, a wooden fish when one is done.
 Put audio files in `~/.pi/agent/straw-boss-music/` and Zen shows a ♪ in the corner that plays them on a loop, while the Background sound switch is on.
 
-<p align="center"><img src="/pi-straw-boss/docs/img/gui-zen-menu.png" width="49%" alt="The Zen view's corner menu: language, sound controls and Exit Zen"> <img src="/pi-straw-boss/docs/img/gui-zen-music.png" width="49%" alt="The Zen view with a music folder: the ♪ switch and the open track list"></p>
+<p align="center"><img src="/pi-straw-boss/docs/img/gui-zen-menu.png" width="49%" alt="The Zen menu shows the Straw Link status and a link to Teams above Leave Zen"> <img src="/pi-straw-boss/docs/img/gui-zen-music.png" width="49%" alt="The Zen view with a music folder: the ♪ switch and the open track list"></p>
 
 The head tower lives under Zen's breathing circle; see [The head tower](/pi-straw-boss/docs/guide/head-tower/).
 

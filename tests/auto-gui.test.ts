@@ -291,6 +291,17 @@ const pressFirst = (host: El) => {
 };
 const cardOf = (type: string) => ({ type, lang: "en", happened: "h", do: "Re-authorize it", after: "a" });
 
+test("the return panel's time line names sleep and the watch gap in both languages; older reports have no sleep line", async () => {
+	for (const locale of ["en", "zh-TW"] as const) {
+		const { host, back } = panelWith(towerNet([]), { locale });
+		await back.open({ ...REPORT, sleptMs: 125 * 60_000 });
+		const line = () => host.querySelector(".auto-back-when")!.textContent;
+		assert.match(line(), locale === "en" ? /slept.*2 h 5 min.*no (auto )?watch ran/i : /睡眠.*2 小時 5 分鐘.*沒有巡查/);
+		back.close(); await back.open(REPORT);
+		assert.doesNotMatch(line(), /sleep|slept|睡眠/);
+	}
+});
+
 test("the panel lists the parked cards first as pressable cards; one that was answered meanwhile is counted, not drawn; the rest is folded", async () => {
 	const { host, back } = panelWith(towerNet([w("W1", { card: cardOf("action") }), w("W2", { card: cardOf("action") })]));
 	await back.open(REPORT);
@@ -404,7 +415,7 @@ test("the server says whether it can switch: the primary's attended panel does, 
 	assert.ok(!("autoable" in (await netSource({ run: herdr, sessions: async () => [], sessionDir: "/s" }).read())), "no panel (a secondary slot): none");
 });
 
-test("nothing parked says so; check() reads the report once, opens it when this device has not seen it, and not again after it was closed or while auto mode is on", async () => {
+test("no parked wait outstanding says so; check() reads the report once, opens it when this device has not seen it, and not again after it was closed or while auto mode is on", async () => {
 	const posts: string[] = [];
 	let report: unknown = REPORT;
 	const post = async (path: string) => (posts.push(path), { ok: true, status: 200, body: { report } });
@@ -422,6 +433,8 @@ test("nothing parked says so; check() reads the report once, opens it when this 
 	const empty = panelWith(towerNet([]), { post: post as never });
 	await empty.back.check();
 	assert.equal(empty.host.querySelector(".auto-back-none")!.textContent, m.back_none());
+	assert.match(m.back_none({}, { locale: "en" }), /no parked wait still needs/i);
+	assert.match(m.back_none({}, { locale: "zh-TW" }), /還需要你回答/);
 	report = null;
 	const none = panelWith(towerNet([]), { post: post as never });
 	await none.back.check();

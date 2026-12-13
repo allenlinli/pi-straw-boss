@@ -125,6 +125,7 @@ for (const state of ["landed", "dropped"] as const) test(`a ${state} car outlive
 		const ref = { head: SHA_A, project: "acme" };
 		await car.integ.set({ state: "received", car: ref, fields: { train: "2026-11-06-x", departs: "next" } });
 		car.gone(TRAIN);
+		if (state === "landed") car.merged(pushed);
 		await car.integ.set({ state, car: ref, fields: state === "landed" ? { carrier: CODE, version: "1", commit: pushed } : { carrier: CODE, evidence, round: 1, reason: "red" } });
 		for (let i = 0; i < 2; i++) { car.cars.book.flush(); car.cars.book = new CarBook(car.deps); await car.cars.book.restored; }
 		car.cars.ended = (session, slip) => endedSlip(car.stateDir, car.cars.book, session, slip);

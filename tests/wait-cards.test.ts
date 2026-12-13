@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Slot } from "../src/server/record.ts";
-import { addCardWait, addWait, emptyMemory, loadMemory, type Memory, memorySection, memorySummary, memoryTool, updateMemory } from "../src/server/towermemory.ts";
+import { addCardWait, addWait, answerBossWait, emptyMemory, loadMemory, type Memory, memorySection, memorySummary, memoryTool, resolveWait, updateMemory } from "../src/server/towermemory.ts";
 import { buildNet, type MemorySummary, type TowerView } from "../src/net.ts";
 import { CARD_TEXTS, cardTexts, cutCards } from "../src/waitbudget.ts";
 import { checkCard, CARD, type Raiser } from "../src/server/waitcard.ts";
@@ -189,6 +189,50 @@ test("restates drops the old wait (legacy or card) in the same write and carries
 	assert.equal(live(slot).length, 1);
 });
 
+for (const answered of [false, true]) test(`restating a ${answered ? "previously answered" : "still open"} card past its deadline ${answered ? "starts a new" : "keeps the old"} clock and notification history`, async () => {
+	const minute = 60_000, now = NOW + 25 * 60 * minute, env = { now: () => now };
+	for (const due of [undefined, 20, 2880]) {
+		const slot = slotIn();
+		await tool(slot, { ...FONSTAR_EN, due: 30 });
+		updateMemory(slot, "wA", NOW + 20 * minute, m => {
+			Object.assign(m.entries[0]!, { listed: true, reminded: true });
+			if (answered) answerBossWait(m, "W1", NOW + 20 * minute);
+		});
+		const next = { ...FONSTAR_EN, restates: "W1", from: undefined, due };
+		assert.match(await refusal(slot, { ...next, from: OTHER }, env), /sent you nothing in this run/);
+		const result = await tool(slot, next, env);
+		const m = loadMemory(slot, "wA").memory, [w] = m.entries;
+		assert.deepEqual(m.entries.map(e => [e.id, e.card?.from?.id, e.state]), [["W2", SENDER, "open"]]);
+		assert.deepEqual([w!.at, w!.listed, w!.reminded], answered ? [new Date(now).toISOString(), undefined, undefined] : [new Date(NOW).toISOString(), true, true]);
+		assert.equal(/lapsed/.test(result.text), !answered);
+		const end = answered ? now + Math.min(1440, due ?? 1440) * minute : NOW + 30 * minute;
+		assert.equal(memorySummary(m, end - 1).waits, 1);
+		assert.equal(memorySummary(m, end).waits, 0);
+		updateMemory(slot, "wA", now, mem => resolveWait(mem, "W2", "settled", now));
+		assert.match(await refusal(slot, { ...next, restates: "W2" }, env), /No such wait W2 to restate/);
+	}
+});
+
+test("repeated new ids for an open wait, even past lapse, can shorten but never reset the original clock (seed 731)", async () => {
+	let seed = 731;
+	const next = (max: number) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % max;
+	for (const due of [undefined, 30, 2880]) {
+		const slot = slotIn();
+		await tool(slot, { ...FONSTAR_EN, due });
+		let end = NOW + Math.min(1440, due ?? 1440) * 60_000;
+		for (let i = 1; i <= 12; i++) {
+			const now = NOW + (i === 1 ? 15 : i * 180) * 60_000;
+			const shorter = i % 3 ? undefined : 5 + next(2880);
+			if (shorter) end = Math.min(end, now + shorter * 60_000);
+			await tool(slot, { ...FONSTAR_EN, restates: `W${i}`, due: shorter }, { now: () => now });
+			const m = loadMemory(slot, "wA").memory;
+			assert.equal(m.entries[0]!.id, `W${i + 1}`);
+			assert.equal(memorySummary(m, end - 1).waits, 1);
+			assert.equal(memorySummary(m, end).waits, 0, `first due ${due}, restatement ${i}, end ${end}`);
+		}
+	}
+});
+
 test("a wait for an agent keeps text, on, and due; the cap of 12 open waits is unchanged", async () => {
 	const slot = slotIn();
 	await tool(slot, { op: "add", kind: "wait", for: "agent", text: "docs to answer", on: "docs-main", due: 30 });
@@ -263,7 +307,7 @@ test("memorySummary: a card wait carries its card and, after a press, the press;
 	m.entries[0]!.press = { act: "done", at: new Date(NOW).toISOString(), main: { status: "delivered", at: new Date(NOW).toISOString() } };
 	m.entries[0]!.state = "answered";
 	m.entries[0]!.answered = new Date(NOW).toISOString();
-	const [card, legacy] = memorySummary(m).bossWaits;
+	const [card, legacy] = memorySummary(m, NOW).bossWaits;
 	assert.equal(card!.card!.type, "action");
 	assert.deepEqual(card!.card!.from, { id: SENDER, name: "mp3946-print", role: "main", workspace: "MP Center", tab: "MP-3946" });
 	assert.equal(card!.press!.act, "done");
@@ -271,7 +315,7 @@ test("memorySummary: a card wait carries its card and, after a press, the press;
 });
 
 test("a card the budget cuts keeps the auto mode flags: a parked or listed wait stays silent (AG-F003)", () => {
-	const sums: MemorySummary[] = Array.from({ length: 4 }, (_, t) => memorySummary(memWith(12, FULL, NOW + t * 100_000)));
+	const sums: MemorySummary[] = Array.from({ length: 4 }, (_, t) => memorySummary(memWith(12, FULL, NOW + t * 100_000), NOW + t * 100_000));
 	sums.flatMap((s) => s.bossWaits).forEach((w, i) => void Object.assign(w, i % 2 ? { parked: true } : { listed: true }));
 	const cutOnes = cutCards(sums).flatMap((s) => s.bossWaits).filter((w) => w.cut);
 	assert.ok(cutOnes.length > 0);
@@ -279,7 +323,7 @@ test("a card the budget cuts keeps the auto mode flags: a parked or listed wait 
 });
 
 test("AR-F006: a returned card the budget cuts keeps `returned`, so the page still says auto mode's end closed it", () => {
-	const sums: MemorySummary[] = Array.from({ length: 4 }, (_, t) => memorySummary(memWith(12, FULL, NOW + t * 100_000)));
+	const sums: MemorySummary[] = Array.from({ length: 4 }, (_, t) => memorySummary(memWith(12, FULL, NOW + t * 100_000), NOW + t * 100_000));
 	sums.flatMap((s) => s.bossWaits).forEach((w) => void Object.assign(w, { state: "resolved", outcome: "returned to docs-main to ask the boss again (auto mode ended)", ended: w.at, returned: "raiser" }));
 	const cutOnes = cutCards(sums).flatMap((s) => s.bossWaits).filter((w) => w.cut);
 	assert.ok(cutOnes.length > 0);
@@ -287,7 +331,7 @@ test("AR-F006: a returned card the budget cuts keeps `returned`, so the page sti
 });
 
 test("the budget: whole cards newest first across towers while their text sum is at most CARD_TEXTS; the rest go as { id, text, at, cut } and a cut card has its text; measured on 12 waits x 10 towers at every cap", () => {
-	const sums: MemorySummary[] = Array.from({ length: 10 }, (_, t) => memorySummary(memWith(12, FULL, NOW + t * 100_000)));
+	const sums: MemorySummary[] = Array.from({ length: 10 }, (_, t) => memorySummary(memWith(12, FULL, NOW + t * 100_000), NOW + t * 100_000));
 	const raw = JSON.stringify(sums).length;
 	const cutSums = cutCards(sums);
 	const all = cutSums.flatMap((s) => s.bossWaits);
@@ -305,7 +349,7 @@ test("the budget: whole cards newest first across towers while their text sum is
 });
 
 test("a card that fits is not cut, and a legacy wait is never counted against the budget", () => {
-	const small = memorySummary(memWith(3, () => base));
+	const small = memorySummary(memWith(3, () => base), NOW);
 	addWait(emptyMemory(), NOW, "r", { text: "x", for: "boss" });
 	const out = cutCards([small])[0]!.bossWaits;
 	assert.deepEqual(out.map((w) => w.cut), [undefined, undefined, undefined]);
@@ -316,7 +360,7 @@ test("buildNet: the raiser's unit key is set on a card whose raiser is a unit of
 		{ id: "sb-tower-wa", name: "tower · Alpha", herdrLocation: { status: "ok", paneId: "wA:p1", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "T" } } },
 		{ id: SENDER, name: "mp3946-print", herdrLocation: { status: "ok", paneId: "wA:p2", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t2", label: "MP-3946" } } },
 	];
-	const view = (): TowerView => ({ state: "standing", queued: 0, allyRuns: [], notices: [], parked: [], queue: [], memory: memorySummary(memWith(2, (i) => ({ ...base, from: i ? "self" : SENDER }))) });
+	const view = (): TowerView => ({ state: "standing", queued: 0, allyRuns: [], notices: [], parked: [], queue: [], memory: memorySummary(memWith(2, (i) => ({ ...base, from: i ? "self" : SENDER })), NOW) });
 	const net = buildNet({
 		sessions: SESSIONS as never,
 		panes: [{ pane_id: "wA:p1", tab_id: "wA:t1", workspace_id: "wA", tokens: { sb_role: "tower" } }, { pane_id: "wA:p2", tab_id: "wA:t2", workspace_id: "wA", tokens: { sb_role: "main" } }] as never,

@@ -7,6 +7,7 @@ import { allyDemo } from "./demo-ally.ts";
 import { boxDemo } from "./demo-box.ts";
 import { isLinkState, linkDemo } from "./demo-link.ts";
 import { demoOpen } from "./demo-open.ts";
+import { demoTeams } from "./demo-teams.ts";
 import { DEMO_BLOCKS_DOC, demoImage } from "./demo-blocks.ts";
 import { DEMO_DOC, DEMO_PAGE, demoHistory, demoScreen, WHOLE } from "./demo-chat.ts";
 import { boardFromUrl, demoTodos } from "./demo-board.ts";
@@ -50,9 +51,9 @@ const demo = (): Net => ({
 	],
 	// An unattended device of a team: its ally base with the unit-status it sent, and a notice it raised (src/link/unitstatus.ts).
 	link: {
-		allies: [{ id: "t/d1/Harbor API", team: "t", teamName: "moldplan", device: "d1", short: "9f3a1c", label: "ci-box", online: true, unattended: true, workspace: "Harbor API", tower: "working", tabs: [{ label: "tower", state: "working" }, { label: "billing", state: "idle" }] }],
-		alerts: [{ id: "notice/1", kind: "notice", level: "warning", team: "t", teamName: "moldplan", data: { device: "d1", label: "ci-box", short: "9f3a1c", what: "run-crashed", unit: "Harbor API", text: "An ally run crashed: pi exited without tower_done" } },
-			{ id: "dialog/d1/D1", kind: "dialog", level: "info", team: "t", teamName: "moldplan", data: { device: "d1", dialogId: "D1", digest: "0".repeat(64), owner: "rpiv", dialog: JSON.stringify({ select: { title: "Deploy to staging?", choices: [{ label: "Yes" }, { label: "No" }] } }), label: "ci-box", short: "9f3a1c", answered: 1, closed: "remote" } }],
+		allies: [{ id: "t/d1/Harbor API", team: "t", teamName: "Harbor", device: "d1", short: "9f3a1c", label: "ci-box", online: true, unattended: true, workspace: "Harbor API", tower: "working", tabs: [{ label: "tower", state: "working" }, { label: "billing", state: "idle" }] }],
+		alerts: [{ id: "notice/1", kind: "notice", level: "warning", team: "t", teamName: "Harbor", data: { device: "d1", label: "ci-box", short: "9f3a1c", what: "run-crashed", unit: "Harbor API", text: "An ally run crashed: pi exited without tower_done" } },
+			{ id: "dialog/d1/D1", kind: "dialog", level: "info", team: "t", teamName: "Harbor", data: { device: "d1", dialogId: "D1", digest: "0".repeat(64), owner: "rpiv", dialog: JSON.stringify({ select: { title: "Deploy to staging?", choices: [{ label: "Yes" }, { label: "No" }] } }), label: "ci-box", short: "9f3a1c", answered: 1, closed: "remote" } }],
 		confirms: [],
 		units: [{ team: "t", device: "d1", at: 0, units: [{ unit: "Harbor API", state: "running", monitors: ["tail -f deploy.log", "npm run watch"], report: "Deployed v1.2 to staging.\nMigration 0042 applied; smoke tests green.\nNext: waiting for the review of the ledger fix." }] }],
 	},
@@ -199,8 +200,8 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 			this.listeners.set(type, [...(this.listeners.get(type) ?? []), handler]);
 		}
 		send(type: string, payload: unknown) {
-			if (silent) return;
-			for (const l of this.listeners.get(type) ?? []) l(JSON.stringify(payload));
+			if (silent || dropped) return; // A tick during a failed connection attempt must not report a live stream.
+			for (const l of this.listeners.get(type) ?? []) l(JSON.stringify(type === "message" ? snapshot() : payload));
 		}
 		close() {
 			this.timers.forEach((t) => (clearTimeout(t), clearInterval(t)));
@@ -227,9 +228,10 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	for (let i = 41; i > 0; i--) ((clock = Date.now() - i * 40_000), i === 41 ? (net = track(net)) : advance());
 	net = track(zenState(net, zen));
 	const linkIo = { net: () => net, change: (mut: (n: Net) => void) => (mut(net), (net = structuredClone(net)), current?.send("message", net)), service: () => towerService("standing").service! };
+	const params = new URLSearchParams(location.search), snapshot = demoTeams(linkIo, params);
 	if (isLinkState(zen)) linkDemo(zen, linkIo, new URLSearchParams(location.search).has("refuse")); // the link cards (demo-link.ts); `&refuse`: the server refuses every answer
 	runsFromUrl(zen, { ...linkIo, send: (type, payload) => current?.send(type, payload) }); // headless runs: run cards, the target picker, an addressed tower (demo-runs.ts)
-	if (allyScenes.includes("report")) setTimeout(() => linkIo.change((n) => (n.link!.units[0]!.units.push({ unit: "billing", state: "waiting", monitors: [], report: "Needs a decision on the invoice export." } as never), n.link!.alerts.push({ id: "notice/2", kind: "notice", level: "warning", team: "t", teamName: "moldplan", data: { device: "d1", label: "ci-box", short: "9f3a1c", what: "run-crashed", unit: "billing", text: "An ally run crashed: out of memory" } } as never))), 4000); // `?ally=report`: an ally base's report and a notice arrive four seconds on: Zen takes no notice of them (#93)
+	if (allyScenes.includes("report")) setTimeout(() => linkIo.change((n) => (n.link!.units[0]!.units.push({ unit: "billing", state: "waiting", monitors: [], report: "Needs a decision on the invoice export." } as never), n.link!.alerts.push({ id: "notice/2", kind: "notice", level: "warning", team: "t", teamName: n.link!.allies[0]!.teamName, data: { device: "d1", label: "ci-box", short: "9f3a1c", what: "run-crashed", unit: "billing", text: "An ally run crashed: out of memory" } } as never))), 4000); // `?ally=report`: an ally base's report and a notice arrive four seconds on: Zen takes no notice of them (#93)
 	// A box's question arrives `&box=<ms>` on, in any state (6000 for `blocking`, where a tower's wait is the card): a card never takes the screen by itself, so it queues behind whatever is shown (Z-D18, Z-D20).
 	const boxAt = new URLSearchParams(location.search).get("box") ?? (zen === "blocking" ? "6000" : null);
 	if (boxAt !== null) setTimeout(() => linkDemo("link-dialog", linkIo, false), Number(boxAt));
@@ -247,7 +249,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	setInterval(() => ((clock = Date.now()), advance() && current?.send("message", net)), tick);
 	const control: Control = {
 		// The overlay a drop or silence brings up is modal over this toolbar too, so the demo restores itself: a drop a few seconds on, a silence a few seconds after the watchdog has noticed it.
-		drop: () => ((dropped = true), current?.fail(), setTimeout(control.restore, HEAL_MS)),
+		drop: () => ((dropped = true), current?.fail(), setTimeout(control.restore, params.get("link") === "offline" ? 180_000 : HEAL_MS)), // ?link=offline outlasts all eight retries
 		silence: () => ((silent = true), setTimeout(control.restore, WATCHDOG_MS + HEAL_MS)),
 		restore: () => ((dropped = false), (silent = false), resume()),
 		// billing-main shows a new document: on its comms it opens as a tile without focus; elsewhere its token gets the scroll badge.

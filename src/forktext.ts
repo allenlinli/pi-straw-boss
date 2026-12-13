@@ -3,7 +3,8 @@ import { join, resolve } from "node:path";
 import { clean } from "./board.ts";
 import { checkoutOf, physical } from "./procs/worktree.ts";
 import { advanceFork, type Fork, forksDir, forkTargets, readFork } from "./fork.ts";
-import { sessionTasks, v1Of } from "./todoledger.ts";
+import { sessionTasks } from "./todoledger.ts";
+import { ledgerOfBranch } from "./todo/replay.ts";
 import { readRecords } from "./roles.ts";
 import { idOfFile } from "./stragglerscan.ts";
 import { entryName, topicLine, type Topic } from "./topic.ts";
@@ -22,17 +23,13 @@ export const importCall = (f: Pick<Fork, "movePath">) => `todo {"action":"import
 export function rememberForkPriority(state: string, session: { getSessionId(): string; getBranch(): readonly unknown[] }, to: string): void {
 	const dir = forksDir(state), f = readFork(dir, to), from = session.getSessionId();
 	if (!f || (f.origin ?? f.source.id) !== from || f.step === "imported") return;
-	const branch = session.getBranch();
-	for (let i = branch.length - 1; i >= 0; i--) {
-		const snap = v1Of(branch[i]) as { tasks: Json[] } | undefined;
-		if (!snap) continue;
-		const moved = snap.tasks.filter(t => t.status === "deleted" && isObject(t.moved) && t.moved.from === from && t.moved.to === to && isObject(t.metadata) && t.metadata.priority === "urgent");
-		if (moved.length) advanceFork(dir, to, f.step, { tasks: f.tasks.map(s => {
-			const t = moved.find(t => t.id === s.id && s.uid && t.uid === s.uid);
-			return t ? { ...s, metadata: { priority: "urgent", ticket: (t.metadata as Json).ticket } } : s;
-		}) });
-		return;
-	}
+	const snap = ledgerOfBranch(session.getBranch());
+	if (!snap) return;
+	const moved = snap.tasks.filter(t => t.status === "deleted" && isObject(t.moved) && t.moved.from === from && t.moved.to === to && isObject(t.metadata) && t.metadata.priority === "urgent");
+	if (moved.length) advanceFork(dir, to, f.step, { tasks: f.tasks.map(s => {
+		const t = moved.find(t => t.id === s.id && s.uid && t.uid === s.uid);
+		return t ? { ...s, metadata: { priority: "urgent", ticket: (t.metadata as Json).ticket } } : s;
+	}) });
 }
 /** The original uid and priority of this session's fork, only for its issued move file. A pool claim is checked separately. */
 export function forkPrioritySource(state: string, file: string, to: string): unknown[] | undefined {
@@ -97,11 +94,11 @@ export function forkHandoff(f: Fork, tasks: readonly Json[], topic: Pick<Topic, 
 /** The request to the tower (`why=fork fork=<id>` in its header): what moved, the proposal, and the call that opens the main. */
 export function forkRequest(f: Fork, own?: Topic): string {
 	const moved = f.tasks.map((t) => `#${t.id} «${clean(t.subject, 60)}»`).join(", "), repos = f.topic.repos.map((r) => entryName(r)).join(", ");
-	const args = JSON.stringify({ fork: f.id, sender: f.source.id, request: "<this message, verbatim>", topic: f.topic });
+	const args = JSON.stringify({ fork: f.id, sender: f.source.id, request: "<this message, verbatim>", topic: f.topic, model: f.model });
 	return [
 		`sb fork: ${who(f)} splits work off ${own ? `its topic ${topicLine(own)}` : "its work"} into a new main, and moved todos ${moved} into fork ${f.id} for it. Why: ${clean(f.why, 200)}.`,
 		`Proposed topic: «${f.topic.name}»: ${f.topic.scope} (repos ${repos}). You decide the topic; it must cover the repos the moved todos work in.`,
-		`Open its main: boss_open_main ${args}. Then tell «${clean(f.source.name, 40)}» with tower_reply which main took the work.`,
+		`Open its main: boss_open_main ${args}.${f.model ? " Pass model unchanged, including on retries." : ""} Then tell «${clean(f.source.name, 40)}» with tower_reply which main took the work.`,
 		`Until its main opens, the todos stay held in its move file ${f.movePath ?? ""}, off «${clean(f.source.name, 40)}»'s list: never tell «${clean(f.source.name, 40)}» to keep or work them. A refused open is opened again once its cause is fixed.`,
 	].join("\n");
 }
@@ -132,7 +129,7 @@ export const forkMilestone = (f: Fork, ids: readonly { from: number; to: number 
 	`sb fork: imported ${ids.length} todo${ids.length === 1 ? "" : "s"} of fork ${short(f.id)} from ${who(f)}: ${ids.map((m) => `#${m.from}→#${m.to}`).join(", ")}; topic «${f.topic.name}». No done report: this main works on them now.`;
 
 /** The call that picks up fork `f` (its record's own topic and why, which a pickup keeps). */
-export const pickCall = (f: Fork) => `boss_fork ${JSON.stringify({ ids: f.ids, topic: f.topic, why: f.why })}`;
+export const pickCall = (f: Fork) => `boss_fork ${JSON.stringify({ ids: f.ids, topic: f.topic, why: f.why, model: f.model })}`;
 /** A fork a successor took over: its id, its todos with their ids in the list they moved from, and the call that picks it up. */
 const taken = (f: Fork) => `fork ${f.id} (todos ${f.tasks.map((t) => `#${t.id} «${clean(t.subject, 60)}»`).join(", ")} of session ${f.origin ?? f.source.id})${f.step === "asked" ? ", which the tower was asked to open" : ""}: ${pickCall(f)}`;
 /** The notice the old main sends its successor once it took the handoff: the forks that are its own now, and how to pick each up. */

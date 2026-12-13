@@ -19,6 +19,7 @@ export function pick(stored: string | null, languages: readonly string[]): Local
 
 // Static text of index.html, by its data-m (text), data-m-label (aria-label), data-m-title (title), and data-m-empty (what CSS shows while it is empty) attributes.
 const PAGE: Record<string, () => string> = {
+	map_tab: m.map_tab, map_heading: m.map_heading, map_empty: m.map_empty, map_empty_hint: m.map_empty_hint, zen_enter_wide: m.zen_enter_wide,
 	brand_label: m.brand_label, head_tower: () => noun("head_tower"), menu_more: m.menu_more, tagline: m.tagline, totals_label: m.totals_label, stat_bases: m.stat_bases, stat_agents: m.stat_agents, stat_working: m.stat_working,
 	stat_waiting: m.stat_waiting, stat_commanding: m.stat_commanding, mark_commanding: m.mark_commanding, alerts: m.alerts, no_alerts: m.no_alerts, link_connecting: m.link_connecting, connect_connecting: m.connect_connecting, connect_retry: m.connect_retry,
 	location: m.location, all_bases: m.all_bases, documents: () => noun("documents"), comms: () => noun("comms"), outposts: () => noun("outposts"), outside_net: () => noun("outside_net"), timeline: m.timeline, states: m.states, mark_working: m.mark_working,

@@ -41,10 +41,26 @@ test("main.ts hands the keymap the core's face reader, so Zen reads its own rows
 	assert.match(main, /^mountHotkeys\(core\.hotkey, core\.modal, window, core\.keys\);/m);
 });
 
-test("report() opens or closes the connect overlay before the core tells Zen the state (the overlay notes and restores the focus Zen's card moves)", () => {
+test("report() opens or closes the connect overlay before the core tells Zen the state (the overlay notes and restores the focus Zen's card moves)", async () => {
 	const report = body("report");
-	const connect = report.indexOf("connect(next)"), status = report.indexOf("core.status(next)");
-	assert.ok(connect >= 0 && status > connect, "connect(next) comes first");
+	assert.match(report, /^function report\(next: Status\) \{\s*linkHome\.status\(next, connect\);[^\n]*\s*settings\.live\(next.state === "live"\);\s*core\.status\(next\);/);
+	// The first call must actually run the guard before returning to report, before moving the focused entry.
+	const { page, El } = await import("./fake-dom.ts");
+	const { mountLinkHome } = await import("../gui/linkhome.ts");
+	const slot = new El("div"), guard = new El("div");
+	page.body.replaceChildren(slot, guard);
+	const home = mountLinkHome(slot as unknown as HTMLElement, guard as unknown as HTMLElement, () => {});
+	const calls: string[] = [];
+	for (const state of ["live", "reconnecting", "offline", "live"] as const) {
+		const next = { state, attempt: 1 }, before = page.body.querySelector(".link-summary")?.parent;
+		home.status(next, (received) => {
+			assert.equal(received, next);
+			assert.equal(page.body.querySelector(".link-summary")?.parent, before);
+			calls.push(received.state);
+		});
+		assert.deepEqual(calls.splice(0), [state], "the guard ran once before core.status can run");
+		assert.equal(page.body.querySelector(".link-summary")?.parent, state === "live" ? slot : guard);
+	}
 });
 
 test("the overlay layer's dock holds the terminal card through the step slot, and a dialog that sent the user to a terminal gives the focus to the card it opened, not back to where the closing dialog was", () => {

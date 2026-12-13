@@ -7,7 +7,7 @@ import { landedWord } from "../src/train/cars.ts";
 import { noteTrains } from "../src/server/trainnote.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { cleanup, forwardEntry, slipBlock } from "./train-guard-rig.ts";
-import { type CarWorld, carWorld, COORD, git, INTEG, PUBLIC_URL, repo, startOf, TRAIN } from "./train-car-rig.ts";
+import { type CarWorld, carWorld, COORD, git, INTEG, noTargets, PUBLIC_URL, repo, startOf, TRAIN } from "./train-car-rig.ts";
 import { CODE } from "./train-fixtures.ts";
 
 // 0.80.2 (R0801-F004): the server's two git checks of a car, for an app that is a git submodule of its project. `received` refuses a head that is on the base already (a car lands once), and `landed` takes a commit only when it is on the base. Both fetched the base from the
@@ -62,7 +62,7 @@ const onWeb = "the remote of app web's repository";
 async function ridden(x: World, o: { app?: string; head?: string; repeated?: true } = {}) {
 	const { w } = x, errors: string[] = [], app = o.app ?? "web", head = o.head ?? x.head;
 	const manifest = `train:\n  project: acme\n  app: ${app}\n  code: ${CODE}\n  base: develop\n\ncar: ${app} | tickets: T-15 | branch: fix/t-15 | head: ${head}\n`;
-	const open = async () => ({ tab: "t", pane: "wA:p2", main: TRAIN, sender: INTEG, train: { project: "acme", code: CODE }, ...(o.repeated ? { repeated: true } : {}) });
+	const open = async () => ({ tab: "t", pane: "wA:p2", kept: { heads: [head], base: "develop", deployment: noTargets([head], app) }, main: TRAIN, sender: INTEG, train: { project: "acme", code: CODE }, ...(o.repeated ? { repeated: true } : {}) });
 	await noteTrains(open as never, { cars: w.book, checkout: async () => w.checkout, error: (what, message) => void errors.push(`${what}: ${message}`) })({ request: manifest, sender: INTEG, role: "train" });
 	assert.deepEqual(errors, []);
 	const receipt = (await x.receive("T-15", head, app)).text;
@@ -193,7 +193,8 @@ test("landed uses the matching .gitmodules URL recorded at open when the app has
 	const { landed } = await ridden(x);
 	x.calls.length = 0; // Count only the fetch for landed, not the receipt's check.
 	writeFileSync(file, ""); // Landing uses the snapshot, not this file or the project's remote.
-	const reply = await landed(x.onBase);
+	git(x.webWork, "push", "-q", "origin", `${x.head}:develop`);
+	const reply = await landed(x.head);
 	assert.equal(reply?.ok, true, String(reply?.error));
 	assert.deepEqual(x.asked("fetch"), [WEB_URL]);
 });

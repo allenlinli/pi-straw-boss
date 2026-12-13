@@ -75,7 +75,7 @@ export interface LanPanel {
 	file(name: string): { type: string; bytes: Buffer } | undefined;
 }
 /** The page's way to Straw Link's holder (runtime.ts `gui`): a named request with arguments, and the setup marker that starts the election before any team exists. */
-export interface LinkPort { call(name: string, args: Record<string, unknown>): Promise<{ ok: boolean; error?: string; code?: string; [key: string]: unknown }>; enable(): Promise<void> }
+export interface LinkPort { call(name: string, args: Record<string, unknown>): Promise<import("./link/guiport.ts").GuiAnswer>; enable(): Promise<void> }
 /** The sb server's panel on the page (server.ts of the page): its state, a restart with a reason, and the last lines of its log. */
 export interface ServerPanel { status(): unknown; restart(reason: string): Promise<Reply>; log(lines: number): string[] }
 /** Auto mode's panel (server/autoops.ts): the switch, the head's pending `on` and its confirm, all the server's own state. A write here is the boss's own act (the page's token and CSRF, a paired phone too); an operate session never reaches it. */
@@ -249,14 +249,14 @@ export function createControl({ stateDir, auto, asks, board, bridge, lan, overla
 		if (scope === "doc") return docs && action === "answer" ? docs.answer(key, json) : no(docs ? 404 : 503, docs ? "not_found" : "unavailable", docs ? "No such action." : "This server shows no documents.");
 		if (scope === "trust") return trust && key === "answer" && !action ? trust(json) : no(trust ? 404 : 503, trust ? "not_found" : "unavailable", trust ? "No such action." : "This server takes no trust answers.");
 		if (scope === "link") {
-			if (!link) return no(503, "unavailable", "This server has no Straw Link.");
+			if (!link) return no(503, "unavailable", "This server has no Straw Link.", key === "state" ? { linkStatus: { state: "unavailable" } } : {});
 			if (!LINK_NAMES.includes(key) || action) return no(404, "not_found", "No such action.");
 			if (remote && !REMOTE_LINK.includes(key)) return no(403, "local_only", "Straw Link's team settings are changed on this computer's own page.");
 			if (key === "enable") return link.enable().then(() => ({ status: 200, body: {} }), (error: Error) => no(502, "link_failed", error.message));
 			const done = await link.call(key, json);
-			if (!done.ok) return no(409, done.code ?? "link_failed", done.error ?? "Straw Link refused it.");
-			const { ok: _ok, ...body } = done;
-			// An invite is drawn as a QR on the page: the rows come from the text the holder made, which never travels any other way.
+			if (!done.ok) return no(409, done.code ?? "link_failed", done.error ?? "Straw Link refused it.", key === "state" ? { linkStatus: done.linkStatus ?? { state: "unknown" } } : {});
+			const { ok: _ok, hostPolicy, ...body } = done;
+			if (key === "state" && !remote && body.linkStatus?.state === "active" && (hostPolicy === "attended" || hostPolicy === "unattended")) body.linkStatus = { ...body.linkStatus, policy: hostPolicy };
 			if (typeof body.text === "string" && (key === "invite" || key === "invite-text")) body.rows = qr(body.text).map((row) => row.map(Number).join(""));
 			// A paired device reads the state without what an agent's request put in the join or create screen (an invite text is a credential).
 			const view = body.view as { prefill?: { text?: string } } | undefined;

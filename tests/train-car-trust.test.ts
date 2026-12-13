@@ -125,6 +125,7 @@ test("CR-F002: landed is checked against the remote the server read at the open,
 	const { url, pushed, local } = repo(w);
 	await w.opened();
 	await receive(w);
+	w.merged(pushed);
 	// The train rewrites its own clone's origin (and the checkout's) to a repository that holds its commit on `develop`.
 	const fake = join(w.root, "fake.git");
 	execFileSync("git", ["init", "--bare", "-b", "develop", fake]);
@@ -145,6 +146,7 @@ test("CR-F002: the check runs no code the train's clone configures: an uploadpac
 	const { pushed } = repo(w);
 	await w.opened();
 	await receive(w);
+	w.merged(pushed);
 	const marker = join(w.root, "ran.txt"), script = join(w.root, "uploadpack.sh");
 	writeFileSync(script, `#!/bin/sh\necho ran > '${marker}'\nexec git-upload-pack "$@"\n`);
 	chmodSync(script, 0o755);
@@ -209,6 +211,7 @@ for (const graph of [false, true]) {
 		await w.opened();
 		await receive(w);
 		const shell = (await register(w, TRAIN, 222, "wA:p2", startOf(222)))?.secret;
+		w.merged(pushed);
 		const forged = await rawSet(w, shell, "landed", { app: "web", head: SHA_A }, { version: "1", commit: local });
 		assert.equal(forged?.ok, false, "the orphan commit is not on the base");
 		assert.match(String(forged?.error), new RegExp(`landed\\.commit ${local.slice(0, 12)} is not on develop`));
@@ -221,6 +224,7 @@ test("RR-F001/RR-F004: each landed check fetches into a mirror made then, mode 7
 	const { pushed, local } = repo(w);
 	await w.opened();
 	await receive(w);
+	w.merged(pushed);
 	const victim = join(w.root, "victim");
 	mkdirSync(victim);
 	writeFileSync(join(victim, "keep.txt"), "keep");
@@ -351,6 +355,7 @@ test("CR-F003: a restart starts with an empty book: planted car files, notice re
 	const { pushed } = repo(w);
 	await w.opened();
 	await receive(w);
+	w.merged(pushed);
 	const shell = (await register(w, TRAIN, 222, "wA:p2", startOf(222)))?.secret;
 	assert.equal((await rawSet(w, shell, "landed", { app: "web", head: SHA_A }, { version: "1", commit: pushed }))?.ok, true);
 	// The state is told (the sender's record), then the train plants more of the same kind by hand.

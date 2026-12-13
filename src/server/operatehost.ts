@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Reply } from "../control.ts";
+import { activityCounts } from "../link/guistatus.ts";
 import type { OperateMessage } from "../link/kinds.ts";
 import { type OperateEnd, type OperateInner, OPERATE_LIMITS, OperateSession } from "../link/operate.ts";
 import type { AllyTeam, OperateIn } from "../link/holdertypes.ts";
@@ -681,11 +682,18 @@ export function createOperateHost(deps: OperateHostDeps) {
 		},
 		/** The net with the boxes' bases after the local ones, and the dialogs a box's own base answers no longer shown as forwarded cards (§6.4). */
 		merge(net: Net): Net {
-			const m = merged(), hidden = net.link?.alerts.filter((a) => a.kind === "dialog" && m.dialogs.get(String(a.data.device))?.has(String(a.data.dialogId)));
-			if (!m.bases.length && !m.events.length && !hidden?.length) return net;
-			const link = hidden?.length ? { ...net.link!, alerts: net.link!.alerts.filter((a) => !hidden.includes(a)) } : net.link;
+			const m = merged();
+			if (!m.bases.length && !m.events.length && !m.dialogs.size) return net;
 			const events = [...(net.events ?? []), ...m.events];
-			return { ...net, bases: [...net.bases, ...m.bases], ...(events.length ? { events } : {}), ...(link ? { link } : {}) };
+			const result: Net = { ...net, bases: [...net.bases, ...m.bases], ...(events.length ? { events } : {}) };
+			if (net.link && m.dialogs.size) {
+				const alerts = net.link.alerts.filter((a) => a.kind !== "dialog" || !m.dialogs.get(String(a.data.device))?.has(String(a.data.dialogId)));
+				if (alerts.length !== net.link.alerts.length) {
+					result.link = { ...net.link, alerts };
+					if (net.linkStatus?.state === "active") result.linkStatus = { ...net.linkStatus, ...activityCounts(result.link) };
+				}
+			}
+			return result;
 		},
 		onChange(fn: () => void): () => void { listeners.add(fn); return () => void listeners.delete(fn); },
 		/** The sessions open now (not one that has not opened yet, or that has been closed and waits for a page), for `/boss link operate`. */

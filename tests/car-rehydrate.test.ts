@@ -83,6 +83,7 @@ test("an open train keeps its missing coordinator's receipt held until a fresh r
 	assert.equal(w.logs.filter(l => l.includes('"outcome":"held"') && l.includes("open train")).length, 1);
 	w.forwarded();
 	await trainCar(integratorDeps(w), received("T-15"), ctx(forwardEntry(COORD)));
+	w.merged(repo(w).pushed);
 	await w.train.set({ state: "landed", car: { head: SHA_A }, fields: { version: "1", commit: repo(w).pushed } });
 	assert.ok(book.pending().some(p => p.file.car.head === SHA_A && p.entry.state === "landed"));
 });

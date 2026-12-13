@@ -23,7 +23,11 @@ export function departureFile(stateDir: string, project: string, code: string): 
 
 /** Writes the settings train `t` departs with, from the apps.json of its checkout `dir` (`app`: the manifest's, else every app with an integration), whole or not at all. Returns the file, or undefined when the project has no apps.json to keep. */
 export function writeDeparture(stateDir: string, t: { project: string; code: string }, dir: string, app: string | undefined): string | undefined {
-	const snapshot = appsSnapshot(dir, app);
+	return saveDeparture(stateDir, t, app, appsSnapshot(dir, app));
+}
+
+/** The opener checks targets against the very same snapshot it saves, before the train's tab exists. */
+export function saveDeparture(stateDir: string, t: { project: string; code: string }, app: string | undefined, snapshot: ReturnType<typeof appsSnapshot>): string | undefined {
 	if (!snapshot) return undefined;
 	const file = departureFile(stateDir, t.project, t.code), root = trainboardDir(stateDir), departure: Departure = { v: 1, project: t.project, code: t.code, ...(app ? { app } : {}), ...snapshot };
 	writePrivate(file, `${JSON.stringify(departure)}\n`, [root, join(root, t.project), dirname(file)]);
@@ -55,6 +59,15 @@ export function departedApp(stateDir: string): (project: string, code: string) =
 		if (!isObject(integration) || !isObject(targets)) return undefined;
 		return { app: read.app, targets: Object.keys(targets).filter(isName).sort(), ...(integration.overlap === 1 || integration.overlap === 0 ? { overlap: integration.overlap } : {}) };
 	};
+}
+
+/** A pre-snapshot train or one whose app had no overlap key could not stack. An unreadable snapshot is not evidence of either. */
+export function departedWithoutOverlap(stateDir: string, project: string, code: string, app: string): boolean {
+	const read = readDeparture(stateDir, project, code);
+	if (!read) return true;
+	if ("refusal" in read || read.project !== project || read.code !== code || (read.app !== undefined && read.app !== app)) return false;
+	const integration = read.apps[app];
+	return isObject(integration) && !("overlap" in integration);
 }
 
 /** The integration of `app` as train `code` of `project` departed with it, checked as the funnel's is (`appIntegrationOf`): undefined when the train kept none for that app, and the caller reads the funnel. */

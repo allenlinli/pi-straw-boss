@@ -104,7 +104,9 @@ test("a train's run starts with the train's own prompt, not the main's", async (
 	await world.quiet();
 	const sections = await train.run();
 	const text = Object.values(sections).join("\n");
-	assert.match(text, /You are a train, opened by the tower for one set of cars/);
+	assert.match(text, /^You are a train\b/m);
+	assert.match(text, /not a tab main/);
+	assert.match(text, /`train:` manifest/);
 	assert.doesNotMatch(text, /You are (?:a|the) main agent|dispatch/i);
 });
 

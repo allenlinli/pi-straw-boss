@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { type LedgerRow, opener } from "../src/opener.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import type { Slot } from "../src/server/record.ts";
@@ -7,6 +9,7 @@ import { joinTrainOpen, putLedger, readLedger, trainOpenOf } from "../src/server
 import { noteTrains } from "../src/server/trainnote.ts";
 import { writeBoard } from "../src/train/board.ts";
 import { takeBack } from "../src/train/takeback.ts";
+import type { TrainDeployment } from "../src/train/targets.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { World } from "./fakes.ts";
 import { carWorld, type CarWorld, COORD, INTEG, PUBLIC_URL, repo, startOf, TRAIN } from "./train-car-rig.ts";
@@ -98,6 +101,7 @@ test("after an sb server restart the integrator's reopen on the same manifest ta
 	// The coordinator sends its slip again, the integrator receives the car from the tower's new forward, and the train sets its fate.
 	w.forwarded();
 	await trainCar(integratorDeps(w), received, integratorCtx(forwardEntry(COORD)));
+	w.merged(pushed);
 	const land = await w.call({ cmd: "cars-set", secret, state: "landed", car: { project: "acme", app: "web", head: SHA_A }, fields: { version: "4.2.0", commit: pushed } });
 	assert.deepEqual([land?.ok, land?.error], [true, undefined]);
 	assert.deepEqual(w.book.pending().filter((p) => p.entry.state === "landed").map((p) => p.file.car.tickets[0]), ["T-15"], "its coordinator is told");
@@ -123,8 +127,51 @@ test("a car that joined the train before its first assemble stays the train's: i
 	// The coordinator sends T-16's slip again, the integrator receives it again from the new forward, and the train lands it.
 	w.book.noteForward({ fwd: "f".repeat(16), from: COORD, to: [INTEG], text: joined });
 	await trainCar(integratorDeps(w), { ...received, car: "T-16" }, integratorCtx(forwardEntry(COORD, joined)));
+	w.merged(pushed, SHA_B);
 	const land = await w.call({ cmd: "cars-set", secret: await register(w, opened.pane), state: "landed", car: { project: "acme", app: "web", head: SHA_B }, fields: { version: "4.2.0", commit: pushed } });
 	assert.deepEqual([land?.ok, land?.error], [true, undefined]);
+});
+
+test("departure uses the receipt, keeps auto and all active slip targets through a late join, return and server restart", async () => {
+	const w = carWorld({ store: true });
+	cars.push(w);
+	repo(w);
+	world.herdr.addTab("wA:t7", "tower", "wA:p7");
+	world.herdr.workspace("wA").worktree = { checkout_path: w.checkout };
+	await world.agent({ id: INTEG, name: "integ acme", pane: "wA:p1", tab: "wA:t1" }).start();
+	world.autoMains({}, () => TRAIN);
+	const slot: Slot = { stateDir: w.stateDir, dir: w.dir, herdr: "/nowhere", primary: true, hash: "h", slot8: "h" };
+	const ledger = { entries: () => readLedger(slot, "wA", Date.now()), put: (row: LedgerRow) => putLedger(slot, "wA", row, Date.now()) };
+	Object.assign(w.deps, { openOf: (p: string, c: string) => trainOpenOf(slot, p, c, Date.now()), joinOpen: (p: string, c: string, h: string, plan?: TrainDeployment) => joinTrainOpen(slot, p, c, h, Date.now(), plan) });
+	const config = (target: string) => writeFileSync(join(w.checkout, ".straw-boss", "apps.json"), JSON.stringify({ apps: [{ name: "web", dir: ".", integration: { base: "develop", stages: ["merge", "deploy"], targets: { [target]: "auto", ws04: "strict" } } }] }));
+	config("ws01");
+	const receive = async (text: string, car: string) => {
+		w.book.noteForward({ fwd: "f".repeat(16), from: COORD, to: [INTEG], text });
+		return trainCar(integratorDeps(w), { ...received, car }, integratorCtx(forwardEntry(COORD, text)));
+	};
+	const auth = '"merge and deploy ws04 and blue"', first = slipBlock({ deploy: "ws04", auth });
+	await receive(first, "T-15");
+	const open = server(w, [], ledger), send = (targets: string, slip: string) => open({ request: `${manifest([])}  targets: ${targets}\n\n${slip}`, sender: INTEG, senderId: true, role: "train" });
+	await assert.rejects(send("ws01", slipBlock({ deploy: "none", auth })), /receipt.*ws04/);
+	assert.equal(tabs(), 0);
+	const opened = await send("[ws01,ws04]", first);
+	const targets = () => w.book.deploymentFor("acme", CODE, "web");
+	assert.deepEqual(targets(), { targets: ["ws01", "ws04"] });
+	const second = { tickets: "T-16", branch: "fix/t-16", head: SHA_B, deploy: "blue" };
+	await assert.rejects(receive(slipBlock(second), "T-16"), /auth.*ws04/);
+	const joined = await receive(slipBlock({ ...second, auth }), "T-16");
+	assert.match(joined.text, /blue/);
+	assert.deepEqual(targets(), { targets: ["blue", "ws01", "ws04"] });
+	w.looks.set(TRAIN, { ...w.looks.get(TRAIN)!, pane: opened.pane });
+	w.panes.set(opened.pane, { role: "train", train: { project: "acme", code: CODE } });
+	assert.equal((await returned(w, await register(w, opened.pane)))?.ok, true);
+	assert.deepEqual(targets(), { targets: ["blue", "ws01"] });
+	config("changed");
+	const reopen = await restart(w, [], ledger);
+	assert.deepEqual(targets(), { targets: ["blue", "ws01"] }, "ended train: use the opener ledger without a live record");
+	await assert.rejects(receive(slipBlock({ ...second, deploy: "none", auth }), "T-16"), /deploy differs from the receipt/, "a resend before take-back cannot drop the joined target");
+	await reopen({ request: manifest(), sender: INTEG, senderId: true, role: "train" });
+	assert.deepEqual(targets(), { targets: ["blue", "ws01"] }, "take-back cannot rewrite the original targets");
 });
 
 test("a reopen on another manifest, or from another integrator, is refused and takes nothing back", async () => {

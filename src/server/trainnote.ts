@@ -9,7 +9,7 @@ import { appFromRequest } from "../trainrole.ts";
 
 type Open = (input: OpenRequest) => Promise<Opened>;
 export interface TrainNoteDeps {
-	cars: Pick<CarBook, "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> | undefined;
+	cars: (Pick<CarBook, "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "deploymentReceipts">>) | undefined;
 	/** The tower workspace's checkout folder, or undefined when it has none. */
 	checkout(): Promise<string | undefined>;
 	error(what: string, message: string): void;
@@ -26,13 +26,14 @@ export function noteTrains(open: Open, d: TrainNoteDeps): Open {
 			try { const checkout = await d.checkout(); before = { facts: openingFacts(input.request), url: await d.cars.remoteOf(checkout), appUrls: await d.cars.appRemotesOf(checkout), apps: await d.cars.appNamesOf(checkout) }; } catch (cause) { d.error("cars", (cause as Error).message); }
 		}
 		// The remotes read before the open go into its ledger row (opener.ts `Opened.kept`): what a train taken back or ended after a restart is checked against (trainrestart-F002). No caller sees them.
-		const { kept, ...opened } = await open(before ? { ...input, remote: { ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps } } : input);
+		const remote = before ? { ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps } : undefined;
+		const { kept, ...opened } = await open(input.role === "train" ? { ...input, receipts: d.cars?.deploymentReceipts?.bind(d.cars), remote } : input);
 		if (opened.train && before) {
 			const fresh = { ...before.facts, ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps };
 			const went = !opened.repeated ? fresh : kept && Array.isArray(kept.heads) ? kept : before.facts as typeof fresh, { base, url, appUrls, apps } = went, app = appFromRequest(input.request);
 			// A repeated open is noted with the cars that joined the train after its first open (carjoin.ts), which its ledger row keeps beside the manifest's.
-			const heads = openHeads(went);
-			try { d.cars?.noteTrain({ project: opened.train.project, code: opened.train.code, session: opened.main, pane: opened.pane, integrator: opened.sender, ...(app ? { app } : {}), ...(base ? { base } : {}), heads, ...(url ? { url } : {}), ...(appUrls ? { appUrls } : {}), ...(apps ? { apps } : {}) }); } catch (cause) { d.error("cars", (cause as Error).message); }
+			const heads = openHeads(went), deployment = kept?.deployment;
+			try { d.cars?.noteTrain({ project: opened.train.project, code: opened.train.code, session: opened.main, pane: opened.pane, integrator: opened.sender, ...(deployment ? { deployment, app: deployment.app } : app ? { app } : {}), ...(base ? { base } : {}), heads, ...(url ? { url } : {}), ...(appUrls ? { appUrls } : {}), ...(apps ? { apps } : {}) }); } catch (cause) { d.error("cars", (cause as Error).message); }
 		}
 		return opened;
 	};

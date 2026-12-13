@@ -15,14 +15,14 @@ const STEPS: readonly ForkStep[] = ["reserved", "moved", "asked", "opened", "imp
 export interface ForkReply { id: string; from: { id: string; name?: string }; at: number; text: string; tower: boolean }
 export interface Fork {
 	v: 1;
-	/** The reserved session id of the new main, which names the record. */
-	id: string;
+	id: string; // The new main's reserved session id names the record.
 	source: { id: string; name: string; workspace: string; cwd: string };
 	/** The session the todos moved from (the ledger's `origin.session`), once `source` names a successor that took the fork over (boss_handover). */
 	origin?: string;
 	ids: number[];
 	tasks: { id: number; uid?: string; subject: string }[];
 	topic: Pick<Topic, "name" | "scope" | "repos">;
+	model?: string;
 	why: string;
 	replies: ForkReply[];
 	step: ForkStep;
@@ -47,7 +47,7 @@ export function readFork(dir: string, id: string): Fork | undefined {
 	if (!safeSession(id)) return undefined;
 	try {
 		const raw = JSON.parse(readFileSync(fileOf(dir, id), "utf8")) as Fork;
-		const ok = raw?.v === 1 && raw.id === id && STEPS.includes(raw.step) && Array.isArray(raw.ids) && raw.ids.every((n) => Number.isSafeInteger(n)) && isObject(raw.source) && typeof raw.source.id === "string" && typeof raw.source.cwd === "string" && isObject(raw.topic) && Array.isArray(raw.replies);
+		const ok = raw?.v === 1 && raw.id === id && STEPS.includes(raw.step) && Array.isArray(raw.ids) && raw.ids.every((n) => Number.isSafeInteger(n)) && isObject(raw.source) && typeof raw.source.id === "string" && typeof raw.source.cwd === "string" && isObject(raw.topic) && (raw.model === undefined || typeof raw.model === "string") && Array.isArray(raw.replies);
 		return ok ? raw : undefined;
 	} catch {
 		return undefined;

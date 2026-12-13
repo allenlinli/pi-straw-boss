@@ -300,9 +300,9 @@ export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: st
 	return stand;
 }
 /** The hand-over to the workspace that holds the item's repository (M11): `dispatch.tower` and `handed` set; the minute look sends that tower `dispatch_handed`. */
-export function handOver(h: RunSide, it: Dispatched, workspace: string): Dispatched {
+export function handOver(h: RunSide, it: Dispatched, workspace: string, model?: string): Dispatched {
 	const to = h.towerIdOf?.(workspace) ?? workspace, key = poolKey(it.project).key;
-	const next = updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...withHanded(x, to, h.now()), history: withHistory(x, { at: h.now(), what: "handed", by: to }) } : undefined)) as Dispatched | undefined;
+	const next = updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...withHanded(x, to, h.now(), model), history: withHistory(x, { at: h.now(), what: "handed", by: to }) } : undefined)) as Dispatched | undefined;
 	if (!next) throw new Error(`pool item ${it.id} is busy; try again`);
 	h.log?.("dispatch", { item: it.id, outcome: "handed", to });
 	return next;

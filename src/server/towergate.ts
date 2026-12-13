@@ -38,6 +38,8 @@ const ROUTED = ["waits-on", "ask", "relay", "in-reply-to", "fwd", "origin", "rem
  */
 const TRAIN_LINE = /^[ \t>*-]*["']?train["']?[ \t]*:/im, TRAIN_BLOCK = /^[ \t>*-]*["']?train["']?[ \t]*:[ \t]*(?:\{.*)?$/im, MANIFEST_KEY = /^[ \t>*-]*["']?(?:project|code)["']?[ \t]*[:=]/im;
 export const isManifest = (body: string) => TRAIN_BLOCK.test(body) || (TRAIN_LINE.test(body) && MANIFEST_KEY.test(body));
+/** Match only a landed result's prefix so a slip later on the same line remains visible. */
+const LANDED_CAR = /^[ \t]*Car:(?=[ \t]+[\w.-]+[ \t]+[a-f0-9]{7,40}[ \t]+landed[ \t]+\(train_car\))/gim;
 /**
  * The handover notice of a Straw Boss before `handed-to` (closemain.ts `handedNotice`, the same words since 0.99.0, which box 2 runs): a plain milestone to the code that reads only its header. Its words name the
  * session that steps down, which must be the sender's own.
@@ -279,12 +281,16 @@ export function createGate(d: GateDeps) {
 				inflight.set(key, { hash, job });
 				return job;
 			}
-			const sort = sortCall(message.content.text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects: (id) => readExpects(d.slot, ws, now).some((x) => x.to === id), fork: (id) => readFork(forksDir(d.slot.stateDir), id) }, head?.["waits-cancel"] === "yes" && direct("wait") && !waitQueued(ws, from.id, head["waits-on"]));
+			const expects = (id: string) => readExpects(d.slot, ws, now).some((x) => x.to === id);
+			const train = head?.kind === "call_tower" && head.why === "milestone" && !ROUTED.some((k) => head[k] !== undefined) && i.train && direct("train") && !expects(from.id) ? openedTrain(readLedger(d.slot, ws, now), from.id) : undefined;
+			const ended = train && trainEnded(d.slot.stateDir, train, now);
+			// Ignore the result prefix only for an ended train that wants no answer. The logbook and queue keep the original message.
+			const text = ended && head?.reply === "none" ? message.content.text.replace(LANDED_CAR, "") : message.content.text;
+			const sort = sortCall(text, from.id, { opened: (id) => readLedger(d.slot, ws, now).some((r) => r.outcome === "opened" && r.opened?.main === id), expects, fork: (id) => readFork(forksDir(d.slot.stateDir), id) }, head?.["waits-cancel"] === "yes" && direct("wait") && !waitQueued(ws, from.id, head["waits-on"]));
 			if (!sort.book) return false;
 			// A train's done milestone: recorded, and its pane closed by code once its board says it ended; else the run judges it, with sb's note (towertrain.ts).
-			const train = sort.book === "milestone" && !sort.quiet && i.train && direct("train") && !readExpects(d.slot, ws, now).some((x) => x.to === from.id) ? openedTrain(readLedger(d.slot, ws, now), from.id) : undefined;
-			if (train) {
-				const deps = i.train!, ended = trainEnded(d.slot.stateDir, train, now), label = trainLabel(train.code);
+			if (train && sort.book === "milestone" && !sort.quiet) {
+				const deps = i.train!, label = trainLabel(train.code);
 				const job = settle(i, from, message, sort, hash, ended ? { verdict: { wake: false } } : { verdict: { wake: true, why: "a train's milestone whose board has not ended" }, note: "sb did not close this train: its board does not say it ended (no completed land step, no train end). Judge its milestone as before: close it with boss_close_main after its done report, and tell its integrator what it asks." })
 					.then((ok) => {
 						if (ok && !ended) directLine(call(), "train", "fallback", "board");

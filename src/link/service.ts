@@ -6,6 +6,7 @@ import type { Session } from "../herdr.ts";
 import { startOf } from "../startof.ts";
 import { type Channel, type Kit, REGISTER } from "../state.ts";
 import type { DeviceKeys } from "./device.ts";
+import { activeStatus, type GuiLinkStatus } from "./guistatus.ts";
 import { holderAlive, LinkElection } from "./election.ts";
 import { LinkHolder } from "./holder.ts";
 import type { HolderOptions, RelayPort, SendResult } from "./holdertypes.ts";
@@ -128,9 +129,15 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 	const policyDeps: PolicyDeps = { home, agentDir, ...opts.policy };
 	const policy = () => readPolicy(policyDeps);
 	/** The teams and trust every reader sees: the policy file's on an unattended device, config.json's otherwise (policy.ts `readEffectiveConfig`). */
-	const config = () => readEffectiveConfig(policy(), stateDir, { home, agentDir });
+	const effective = (found: Policy, unreadable?: () => void) => readEffectiveConfig(found, stateDir, { home, agentDir, unreadable });
+	const config = () => effective(policy());
 	/** An unattended device is in use before it has a team, so its first look makes `device.json` and `device.id` for the infra to read. */
-	const inUse = () => policy().mode === "unattended" || config().teams.size > 0 || store.teamIds().length > 0 || store.enabled;
+	const inUse = (found = policy(), unreadable?: () => void) => {
+		if (found.mode === "unattended") return true;
+		const current = effective(found, unreadable);
+		if (current.problems.length) unreadable?.();
+		return current.teams.size > 0 || store.teamIds(unreadable).length > 0 || store.enabled;
+	};
 	/** Whether this computer's policy leaves it attended: the GUI's team changes and `link_request` are for an attended computer only. */
 	const attended = () => policy().mode === "attended";
 	/** The session that hosts the GUI server (gui.json): the only one whose GUI requests the holder takes, besides this server itself once it hosts the GUI. */
@@ -143,6 +150,7 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 	};
 	let channel: Channel | undefined, election: LinkElection | undefined, holder: LinkHolder | undefined;
 	let stopped = false, told = false, startedAt: string | undefined;
+	let starting = false; // LinkHolder.active is already true while it loads the first rosters.
 	let ticker: ReturnType<typeof setInterval> | undefined, looking: Promise<void> | undefined;
 	const holderUp = opts.alive ?? holderAlive();
 	const notices: Notice[] = [];
@@ -163,10 +171,14 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 		lookError = error.message;
 		note(`Straw Link: the link holder could not start: ${error.message}`, "error");
 	};
-	/** Why no holder runs, when the policy is refused. */
-	const refusal = (): string | undefined => {
+	/** The old error contract stays intact. Only the in-process browser read gets the category. */
+	const noHolder = (page: boolean) => {
 		const found = policy();
-		return found.mode === "refused" ? `Straw Link: unattended mode is refused (${found.reason}); no link holder runs on this computer` : undefined;
+		let failed = false;
+		const waiting = found.mode !== "refused" && inUse(found, () => { failed = true; });
+		const error = found.mode === "refused" ? `Straw Link: unattended mode is refused (${found.reason}); no link holder runs on this computer` : waiting ? "The link holder is not running in the sb server yet; ask again in a moment" : NOT_SET_UP;
+		const linkStatus: GuiLinkStatus = { state: found.mode === "refused" ? "refused" : waiting || starting ? "waiting" : failed ? "unknown" : "not_configured" };
+		return { ok: false, code: "no_holder", error, ...(page ? { linkStatus } : {}) };
 	};
 	const failed = (what: string) => (error: Error) => store.log({ event: `${what}-failed`, error: error.message });
 
@@ -210,7 +222,8 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 			...(tower?.asks ? { asks: tower.asks } : {}), ...(tower?.served ? { served: tower.served } : {}), ...(dialogAnswer ? { dialogAnswer } : {}), ...(unitStop ? { unitStop } : {}), ...operateSink(attended(), { operate, controller }), ...(operate && !attended() ? { operateOn: () => operateGranted(policy()), ...(operateWatch ? { operateChanged: operateWatch } : {}) } : {}), ...(onRoster ? { onRoster } : {}), ...(tower?.openTower ? { openTower: tower.openTower } : {}), ...(tower?.waits ? { waits: tower.waits } : {}), ...(pool ? { pool } : {}), ...(capAdjust ? { capAdjust } : {}), ...(jobs ? { jobs } : {}),
 		});
 		holder = fresh;
-		await fresh.start();
+		starting = true;
+		try { await fresh.start(); } finally { starting = false; }
 		hooked(onHolder);
 	};
 	const lost = async () => {
@@ -261,9 +274,9 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 		}
 	};
 	/** What the holder does for a request; the holder itself checks that the sender is the tower of a bound workspace. */
-	const handle = async (body: unknown, from: string, served = false): Promise<unknown> => {
+	const handle = async (body: unknown, from: string, served = false, page = false): Promise<unknown> => {
 		const op = (typeof body === "object" && body !== null ? body : {}) as { op?: unknown; device?: unknown; workspace?: unknown; text?: unknown; reply?: unknown; allow?: unknown; team?: unknown; dialogId?: unknown; digest?: unknown; tool?: unknown; args?: unknown; tower?: unknown; id?: unknown };
-		if (!holder?.active || !election?.isHolder()) return { ok: false, code: "no_holder", error: refusal() ?? (inUse() ? "The link holder is not running in the sb server yet; ask again in a moment" : NOT_SET_UP) };
+		if (!holder?.active || !election?.isHolder() || (page && starting)) return noHolder(page);
 		const only = Array.isArray((body as { teams?: unknown }).teams) ? ((body as { teams: unknown[] }).teams.filter((t) => typeof t === "string") as string[]) : undefined;
 		if (op.op === "list") return { ok: true, teams: holder.list(only) };
 		if (op.op === "board-read") return holder.boards({ ...(only ? { only } : {}), ...(typeof op.device === "string" ? { device: op.device } : {}) });
@@ -278,7 +291,7 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 			return holder.requestConfirm({ fromSession: from, ...(served ? { served } : {}), team: op.team as string, device: op.device as string, dialogId: op.dialogId as string, digest: op.digest as string, tool: op.tool as string, args: op.args as string, tower: op.tower as string });
 		}
 		if (op.op === "confirms") return { ok: true, confirms: holder.confirmRequests() };
-		if (op.op === "gui") return gui(holder, (body as { name?: unknown }).name, (body as { args?: unknown }).args, from);
+		if (op.op === "gui") return gui(holder, (body as { name?: unknown }).name, (body as { args?: unknown }).args, from, page);
 		if (op.op === "request-open") return holder.requests.open(from, (body as { action?: unknown }).action, (body as { args?: unknown }).args ?? {}, String((body as { reason?: unknown }).reason ?? ""));
 		if (op.op === "request-run" && typeof (body as { id?: unknown }).id === "string") return holder.requests.run((body as { id: string }).id, from);
 		if (op.op === "request-drop" && typeof (body as { id?: unknown }).id === "string") return (holder.requests.drop((body as { id: string }).id, from), { ok: true });
@@ -291,8 +304,17 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 	 * on the control socket and in pi-intercom are self-reported, so this is the same trust the dialog bridges place in gui.json's owner. Reads work on any computer; every
 	 * change needs an attended one.
 	 */
-	const gui = async (h: LinkHolder, name: unknown, raw: unknown, from: string): Promise<unknown> => {
+	const gui = async (h: LinkHolder, name: unknown, raw: unknown, from: string, page: boolean): Promise<unknown> => {
 		if (!from || (from !== sid() && from !== guiOwner())) return { ok: false, error: "Only the session that hosts the GUI may change Straw Link teams" };
+		if (page && (name === "state" || name === "summary")) {
+			// Reuse the view's first config read, including its policy. Neither the roster nor a prior tick establishes the host mode.
+			let failed = false;
+			const unreadable = () => { failed = true; }, found = policy(), current = effective(found, unreadable);
+			const view = name === "state" ? h.view(current, unreadable) : undefined;
+			const { summary, teams } = view ? { summary: view, teams: view.teams.length } : h.guiSummary(current, unreadable);
+			const linkStatus: GuiLinkStatus = found.mode === "refused" ? { state: "refused" } : failed ? { state: "unknown" } : activeStatus(summary, teams, view?.teams);
+			return { ok: true, ...(view ? { view, hostPolicy: found.mode } : { summary }), linkStatus };
+		}
 		const a = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
 		const text = (k: string) => (typeof a[k] === "string" ? (a[k] as string) : "");
 		const maybe = (k: string) => (typeof a[k] === "string" && a[k] ? { [k]: a[k] as string } : {});
@@ -334,7 +356,7 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 	 * A request from a session (the control socket) or from the server itself; a failure is an answer, never a rejection. `served`: the server makes it as one of its own runs (main.ts), whose tower
 	 * identity it registered itself; only the server's own code passes it.
 	 */
-	const request = (body: unknown, from: string, served = false): Promise<Answer> => handle(body, from, served).then((answer) => answer as Answer, (error: Error): SendResult => ({ ok: false, error: error.message }));
+	const request = (body: unknown, from: string, served = false, page = false): Promise<Answer> => handle(body, from, served, page).then((answer) => answer as Answer, (error: Error): SendResult => ({ ok: false, error: error.message }));
 
 	const onEvent = (event: ChannelEvent) => {
 		const p = event.payload as Record<string, unknown> | undefined, from = event.fromSessionId;
@@ -357,7 +379,9 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 			return look().catch(lookFailed);
 		},
 		look,
-		request,
+		request: (body: unknown, from: string, served = false) => request(body, from, served),
+		/** Only this in-process path requests browser metadata. Neither the socket nor a channel payload can opt in. */
+		readGui: (name: "summary" | "state", from: string) => request({ op: "gui", name }, from, false, true),
 		/** The server ends: its record goes, so the next candidate takes over at its next look, and the streams stop. */
 		async stop(): Promise<void> {
 			stopped = true;

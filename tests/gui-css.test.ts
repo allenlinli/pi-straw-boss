@@ -102,6 +102,29 @@ test("the settings column keeps one width: auto side margins never shrink it to 
 
 const zen = readFileSync(new URL("../gui/zen.css", import.meta.url), "utf8");
 
+test("Map, Settings and Teams share the selected tab style and the desktop Link label; other layouts use the compact name", () => {
+	assert.match(rule("#link-alerts .link-wide {"), /display: none/);
+	const desktop = css.slice(css.lastIndexOf("@media (min-width: 641px)"), css.lastIndexOf("@media (min-width: 1100px)"));
+	const routes = 'body:is([data-route="map"], [data-route="settings"])';
+	assert.ok(desktop.includes(`${routes} #map-nav { display: flex;`));
+	assert.ok(desktop.includes(`${routes} #link-alerts .link-compact`) && desktop.includes(`${routes} #link-alerts .link-wide`));
+	assert.match(desktop, /\.link-compact[^{}]*\{ display: none; \}/);
+	assert.match(desktop, /\.link-wide[^{}]*\{ display: inline; \}/);
+	assert.match(css, /#map-nav \[aria-current\], #prefs\[aria-current\] \{ background:/);
+});
+
+test("the Zen corner menu has its own framed surface, distinct pressed choices, and a visible keyboard ring", () => {
+	assert.ok(/\.zen-menu \{[^}]*width: min\(390px,[^}]*border: 1px solid var\(--zen-[^)]+\);[^}]*background: var\(--zen-[^)]+\)/.test(zen));
+	assert.ok(/\.zen-menu \.zen-opt\[aria-pressed="true"\] \{[^}]*background: var\(--zen-/.test(zen));
+	assert.ok(/\.zen-menu[^{}]*:focus-visible \{[^}]*outline: 2px solid/.test(zen));
+});
+
+test("Link cards alone frame the command and selected answer; long commands wrap intact", () => {
+	assert.ok(/\[data-link="confirm"\] \.zen-args \{[^}]*border: 1px solid[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere/.test(zen));
+	assert.ok(/\[data-link="dialog"\] \.ask-opt\[aria-checked="true"\] \{[^}]*background: var\(--zen-/.test(zen));
+	assert.ok(/\[data-link\][^{}]*:focus-visible \{[^}]*outline: 2px solid/.test(zen));
+});
+
 test("Zen's first frame in style.css is scoped to the Zen view, so Standard and Geek keep their rules: the breathing ring, its calm still, and its keyframes are the only additions", () => {
 	for (const line of css.split("\n").filter((l) => /zen-breath|#zen:empty/.test(l))) assert.match(line, /data-view="zen"|@keyframes zen-breath/, line.slice(0, 80));
 	assert.match(css, /#zen:empty:not\(\[hidden\]\)::after \{[^}]*animation: zen-breath 10s infinite/);
@@ -131,7 +154,7 @@ test("zen.css: the visual language (Z-D15): no boxes, selection is light with a 
 	assert.match(v, /\.zen-term-host :is\(\.pad-no, \.tcard-mask\) \{ border-color: transparent; background: transparent; color: var\(--zen-ash\); \}/, "and its no is the quieter word");
 	assert.match(v, /\.zen-term-host :is\(\.pad-yes, \.tcard-go\):hover:not\(:disabled\) \{ background: var\(--zen-glow\); \}/, "its hover is the glow, not the warm pill");
 	assert.doesNotMatch(zen, /\.zen-term-host[^{]*\{[^}]*background: var\(--zen-warm\)/, "no older term-host rule fills a pair button with the warm ground (a mask[aria-pressed] in its :is outranked the block)");
-	assert.match(v, /:is\(\.zen-menu, \.zen-musicpanel\) \{ border-color: transparent; background: transparent;/);
+	assert.match(v, /\.zen-musicpanel \{ border-color: transparent; background: transparent;/, "only the music list keeps the unframed treatment");
 	assert.match(zen.slice(zen.indexOf("@media (forced-colors: active) {\n")), /^\t\[data-view="zen"\] \.zen-card \.ask-opt\[aria-checked="true"\]::before \{ forced-color-adjust: none; border-color: Highlight; background: Highlight; \}/m, "forced colours keeps the chosen dot (ZVL-F003)");
 	assert.doesNotMatch(zen, /\.zen-company \.composer textarea \{ border: 0/, "the companion's box is a transparent border with a line under it, not border 0 (ZVL-F004)");
 	assert.doesNotMatch(v, /border: 0[;\s]|border: none/, "borders turn transparent, never go: forced colours draws them");
@@ -372,7 +395,7 @@ test("the head page's crown plate is gold like the head's node and avatar: its c
 	assert.match(css, /\.comms-head\[data-head\] \.logo svg \{[^}]*filter: drop-shadow\([^;]*var\(--gold\)/, "the glow around the crown");
 });
 
-test("Zen's link cards (zendecide.ts) are drawn in ink: a centred wait panel, the arguments as dim code without a box, the number as the strip's hairline field at 44 px, and only inside the Zen scope", () => {
+test("Zen's shared decision panel keeps its centred actions, plain code default for runs and hairline number field; only Link confirms add a command frame", () => {
 	const zen = readFileSync(new URL("../gui/zen.css", import.meta.url), "utf8"), block = zen.slice(zen.indexOf("/* Link cards (gui/zendecide.ts)"));
 	assert.match(block, /\.zen-decide-acts \{ display: flex; justify-content: center; flex-wrap: wrap;/);
 	assert.match(block, /\.zen-decide \.zen-args \{[^}]*border: 0;[^}]*background: none;[^}]*color: var\(--zen-ash\);[^}]*monospace/, "type only: dimmer monospace, no box");

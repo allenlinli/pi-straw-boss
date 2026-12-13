@@ -94,6 +94,37 @@ function rig(o: { offline?: boolean; ripple?: Record<string, unknown>; remote?: 
 }
 const ok = { outcome: "accepted" };
 
+test("Zen's menu links to Teams at zero activity, updates quietly in place and leaves a card alone", async () => {
+	const r = rig({ remote: true, z4b: true }), n = net([unit("m", "waiting", { pending: select() })]);
+	r.feed(n);
+	r.z.show();
+	await r.settle();
+	r.z.key("talk");
+	await r.settle();
+	const menu = r.root.querySelector(".zen-menubtn")!;
+	menu.click();
+	const entry = r.root.querySelector('.zen-menu a[href="settings/teams"]');
+	assert.ok(entry, "a real Teams link even without a Link reading");
+	assert.equal(entry.getAttribute("data-route"), "settings/teams");
+	assert.match(entry.textContent, /Straw Link.*Unknown.*Teams/);
+	const leave = r.root.querySelector(".zen-leave")!;
+	leave.focus(); leave.bubble("keydown", { key: "Tab", shiftKey: true });
+	assert.equal(page.activeElement, entry);
+	const card = r.root.querySelector(".zen-card")!;
+	assert.ok(card);
+	n.linkStatus = { state: "active", teams: 0, online: 0, known: 0, pending: 0, joins: 0, notices: 0, outages: [] };
+	r.feed(n);
+	assert.match(entry.textContent, /Running/);
+	n.link = { allies: [], confirms: [], units: [], alerts: [{ kind: "unreachable", level: "warning", id: "down/t", team: "t", teamName: "Lab", data: { minutes: 17 } }] };
+	r.feed(n);
+	assert.equal(page.activeElement, entry);
+	assert.equal(r.root.querySelector(".zen-card"), card);
+	assert.doesNotMatch(entry.textContent, /Lab|17/);
+	entry.click();
+	assert.equal(menu.getAttribute("aria-expanded"), "false");
+	assert.deepEqual([r.calls.remind, r.calls.sound, r.calls.leave, r.calls.posts], [[], ["bowl"], [], []]);
+});
+
 test("an answerable select draws through the dialog's own panel: Send, Cancel where the owner takes one, and Not now; the first option takes the focus", async () => {
 	const r = rig();
 	r.feed(net([unit("a", "waiting", { name: "ops-main", since: 5, pending: select({ cancel: true }) })]));
@@ -1764,7 +1795,9 @@ test("a confirm a teammate's tower asked is a card: who, the sentence, the tool'
 	await r.settle();
 	const card = r.by((el) => el.classes.has("zen-card"))[0]!;
 	assert.equal(r.by((el) => el.classes.has("zen-who"))[0]!.textContent, "Mei's Mac asks you");
-	assert.ok(card.textContent.includes("confirm a bash call") && card.textContent.includes("sb-tower-w"), "the sentence of the Link notice");
+	assert.equal(card.dataset.link, "confirm");
+	assert.equal(card.querySelector(".zen-meta")?.textContent, "Straw Link / b1c2");
+	assert.ok(card.textContent.includes("confirm a bash call") && card.textContent.includes("sb-tower-w"), "the tower and tool belong to the question");
 	assert.ok(card.textContent.includes("rm -rf build"), "the full arguments");
 	for (const label of ["Allow", "Deny", "Maybe later"]) assert.ok(r.button(label), label);
 	assert.equal(r.by((el) => el.getAttribute("aria-live") === "polite")[0]!.textContent, "Mei's Mac wants to ask you");
@@ -1863,7 +1896,7 @@ test("a dialog an unattended device forwarded is the shared question panel; its 
 	r.z.key("talk"); // the boss takes the card: none takes the screen by itself (Z-D20)
 	await r.settle();
 	assert.equal(r.by((el) => el.classes.has("zen-who"))[0]!.textContent, "Mei's Mac asks you");
-	assert.ok(r.text().includes("asks a question (ops-main)"));
+	assert.equal(r.root.querySelector('.zen-card[data-link="dialog"] .zen-meta')?.textContent, "Harbor team / b1c2 / ops-main");
 	for (const label of ["Send answer", "Maybe later"]) assert.ok(r.button(label), label);
 	r.by((el) => el.getAttribute("role") === "radio")[1]!.click();
 	r.button("Send answer")!.click();
@@ -1893,7 +1926,7 @@ test("a question an unattended box forwarded is the whole page at rest, with no 
 	await r.settle();
 	assert.equal(r.by((el) => el.classes.has("zen-who"))[0]!.textContent, "waydosoft asks you");
 	const card = r.by((el) => el.classes.has("zen-card"))[0]!;
-	assert.ok(card.textContent.includes("waydosoft (n2knna)") && card.textContent.includes("asks a question (subagent - scout)"), card.textContent);
+	assert.equal(card.querySelector(".zen-meta")?.textContent, "Harbor team / n2knna / subagent - scout");
 	assert.ok(card.textContent.includes("Which env?") && card.textContent.includes("staging") && card.textContent.includes("production"));
 	for (const label of ["Send answer", "Cancel", "Maybe later"]) assert.ok(r.button(label), label);
 	assert.equal(r.by((el) => el.classes.has("zen-circle")).length, 0, "the circle is not what is shown");

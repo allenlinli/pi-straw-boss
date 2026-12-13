@@ -31,6 +31,7 @@ async function ready(w: CarWorld) {
 	const r = repo(w);
 	await w.opened();
 	await receive(w);
+	w.merged(r.pushed);
 	return { ...r, shell: (await register(w, TRAIN, 222, "wA:p2", startOf(222)))?.secret };
 }
 /** A repository the train controls, with a commit on `develop` that is on no real remote. */

@@ -1,6 +1,7 @@
 import { boardPath, endOf as boardEnd, readBoard, readEnd } from "../train/board.ts";
 import type { CarFile } from "../train/cars.ts";
 import { openHeads } from "../train/takeback.ts";
+import { requiredTargets, type TrainDeployment } from "../train/targets.ts";
 import { type BookDeps, type TrainRecord, refusal } from "./carcontext.ts";
 
 // A car that joins a train already open (boss 2026-12-05, 「允許在合併前加入」; the receipt for train 2026-12-04-zj, taken silently while the server's record of that train kept only its manifest's heads, so the train's train_car, its set
@@ -12,7 +13,7 @@ import { type BookDeps, type TrainRecord, refusal } from "./carcontext.ts";
 const MAX_HEADS = 64;
 
 /** A car a receipt joined to a train: the train's record and what the train is told of the car. */
-export interface Joined { record: TrainRecord; car: { ticket: string; app: string; head: string } }
+export interface Joined { deployment?: TrainDeployment; record: TrainRecord; car: { ticket: string; app: string; head: string } }
 
 /**
  * Whether train `at` is past forming (`past`: it ran its round-1 assemble, or ended), cannot be told (`unsure`), or neither (undefined). The server learns it from two places: a state the train set on one of its cars in the book, other than
@@ -63,18 +64,24 @@ export function joining(d: Pick<BookDeps, "stateDir" | "openOf">, at: { project:
 }
 
 /** The car joins the train: its head goes into the train's record and its open's ledger row, and the log says so. Called once the receipt is set. */
-export function join(d: Pick<BookDeps, "joinOpen" | "log">, record: TrainRecord, head: string): void {
+export function join(d: Pick<BookDeps, "joinOpen" | "log">, record: TrainRecord, head: string, deployment?: TrainDeployment): void {
+	try { d.joinOpen?.(record.project, record.code, head, deployment); } catch (error) {
+		d.log?.("train-car-join-ledger", { project: record.project, code: record.code, error: (error as Error).message.slice(0, 200) });
+		if (deployment) throw refusal(`sb: train ${record.code} could not keep the joined car's deployment requirements; try again`);
+	}
+	if (deployment) record.deployment = deployment;
 	if (!record.heads.includes(head)) record.heads.push(head);
-	try { d.joinOpen?.(record.project, record.code, head); } catch (error) { d.log?.("train-car-join-ledger", { project: record.project, code: record.code, error: (error as Error).message.slice(0, 200) }); }
 	d.log?.("train-car-joined", { project: record.project, code: record.code, head });
 }
 
 /** Tells the train, once, that a car joined it and must be assembled in round 1 (RV-F002), and words for the integrator whether it was told. A send that fails is the integrator's to repeat: nothing tries it again. */
 export async function tellJoined(d: Pick<BookDeps, "tellTrain" | "log">, { record, car }: Joined): Promise<string> {
-	const text = `sb: car ${car.ticket} (app ${car.app}, head ${car.head}) joined train ${record.code}: your integrator received it for this train after its open, so your manifest does not name it. Assemble it in round 1 with the manifest's cars and set its fate with train_car as theirs; train_car finds it among the cars the sb server holds for this train.`;
+	const targets = record.deployment ? requiredTargets(record.deployment) : [];
+	const owed = targets.length ? ` The train must deploy and verify ${targets.join(", ")} before landing any car.` : "";
+	const text = `sb: car ${car.ticket} (app ${car.app}, head ${car.head}) joined train ${record.code}: your integrator received it for this train after its open, so your manifest does not name it. Assemble it in round 1 with the manifest's cars and set its fate with train_car as theirs; train_car finds it among the cars the sb server holds for this train.${owed}`;
 	let told: string | false = false;
 	try { told = (await d.tellTrain?.(record.session, text)) ?? false; } catch { told = false; }
 	d.log?.("train-car-join-told", { project: record.project, code: record.code, head: car.head, told: told || "no" });
 	const word = told ? "was told to assemble it in round 1" : `could not be told: tell it yourself to assemble car ${car.ticket} in round 1`;
-	return `It joined train ${record.code}, which had not run its round-1 assemble; the train (session ${record.session}) ${word}.`;
+	return `It joined train ${record.code}, which had not run its round-1 assemble; the train (session ${record.session}) ${word}.${owed}`;
 }

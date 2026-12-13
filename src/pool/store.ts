@@ -5,7 +5,7 @@ import { openStore, OwnershipError, projectRoot, StepRefused, StoreBusy, storeDi
 import { allowed, changedFields, handOp, isRefusal, type LinkState, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
 import { receivedRefusal, type ReceivedCheck, refuseClaim } from "./target.ts";
 import { itemOf, keepSide, readSide, type Side, sideLock, splitItem, writeSide } from "./side.ts";
-import { type Dispatched, withGiveBack, withRelease } from "./dispatch.ts";
+import { type Dispatched, dispatchModel, isDispatched, withGiveBack, withOpened, withRelease } from "./dispatch.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
 import { timeBlocked } from "./timeblock.ts";
 import { boundRefusal } from "./bound.ts";
@@ -197,7 +197,7 @@ export function claimSource(state: string, file: string, recipient: string): Poo
 	return [{ ...it.task, uid: claim.uid }];
 }
 const holderName = (it: Item) => it.claim?.by ?? (it.holder ? (it.holder.kind === "session" ? it.holder.session : it.holder.kind === "user" ? `user ${it.holder.user}` : `device ${it.holder.label}`) : "another");
-export interface ClaimInput { checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
+export interface ClaimInput { checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; model?: string; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
 /** The claim (§4, "The call"): under the item's lock it must be claimable; the claim file is written first, then the sidecar, then the record `claimed`. */
 export function claimItem(stateDir: string, key: string, id: string, o: ClaimInput): { item: Item; file: string; n: number } | { refusal: string } {
 	let refusal = `no pool item ${id}`, file = "", n = 0;
@@ -209,12 +209,14 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 		let rejected: Item | undefined;
 		const why = refuseClaim(stateDir, it, o.now, o.checkReceived ?? receivedRefusal, (x) => (rejected = x));
 		if (why) return ((refusal = why), rejected);
+		const required = o.opening !== undefined && it.dispatch ? dispatchModel(it.dispatch) : undefined;
+		if (required !== undefined && o.model !== required) return void (refusal = `Open this main with model ${JSON.stringify(required)} as requested`);
 		n = (it.claims ?? it.claim?.n ?? 0) + 1;
 		const uid = it.kind === "standing" || (it.task.uid && o.uids?.has(it.task.uid)) || !it.task.uid ? newUid() : it.task.uid;
 		file = claimFile(stateDir, key, id, n);
 		put(file, { kind: "todo/move-v1", moveId: randomUUID(), from: `pool:${key}`, to: o.by, tasks: [{ ...it.task, uid, id: 1, status: "pending", metadata: { ...(it.task.metadata ?? {}), pool: { key, item: id, claim: n } } }] });
 		const claim: Claim = { n, by: o.by, at: o.now, uid, ...(o.pid !== undefined ? { pid: o.pid } : {}), ...(o.lease !== undefined ? { lease: o.lease } : {}), ...(o.opening !== undefined ? { opening: o.opening } : {}) };
-		return { ...it, state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
+		return { ...(o.opening !== undefined && isDispatched(it) ? withOpened(it, o.by, o.now, o.model) : it), state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
 	});
 	return next?.state === "claimed" && file ? { item: next, file, n } : { refusal };
 }
@@ -224,10 +226,8 @@ export function updateItem(stateDir: string, key: string, id: string, n: number 
 	return mutate(stateDir, key, id, (it) => (!it || (n !== undefined && (it.state !== "claimed" || it.claim?.n !== n)) ? undefined : change(it)), patch);
 }
 
-/**
- * Claim `n` handed on to session `to` (a closing main's successor): `handOp` moves the record's session holder (row 22), then the sidecar claim follows, as one chain under the record's lock (`transactSteps`).
- * Nothing when the claim is no longer `n`, is not this state folder's, or `to` holds it already.
- */
+// Hand claim n to a closing main's successor: transactSteps moves the record holder (row 22) then its sidecar under one lock.
+// Nothing changes if the claim number or state folder differs or the successor already holds it.
 export function handItem(stateDir: string, key: string, id: string, n: number, to: string, now: number): Item | undefined {
 	const p = poolAt(stateDir, key), mine = (r: WorkRecord) => ((it) => (it?.state === "claimed" && it.claim?.n === n && it.claim.by !== to && r.local.holder?.kind === "session" ? it : undefined))(p && itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir)));
 	const was = p && isItemId(id) ? p.store.get(id, REACH) : undefined;

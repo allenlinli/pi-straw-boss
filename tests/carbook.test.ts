@@ -72,6 +72,7 @@ test("a car received for an open train that has not assembled joins it: the trai
 	assert.ok(w.logs.some((l) => l.startsWith("train-car-joined ") && l.includes(CODE) && l.includes(SHA_B)), w.logs.join("\n"));
 	// cars-read of the train lists it, and the train's own train_car finds it there although its manifest names it nowhere.
 	assert.ok((await w.train.read("acme")).some((v) => v.file.car.head === SHA_B));
+	w.merged(pushed, SHA_B);
 	const landed = await trainCar(trainDeps(w), { car: "T-16", state: "landed", version: "4.2.0", commit: pushed }, ctx());
 	assert.match(landed.text, /^Car T-16 is landed\./);
 	assert.deepEqual(w.book.read("acme").find((v) => v.file.car.head === SHA_B)?.file.states.map((s) => s.state), ["received", "landed"]);
@@ -81,6 +82,7 @@ test("once the train is gone, the integrator lands a joined car with carrier nam
 	const { w, pushed } = await world();
 	await receive(w);
 	w.gone(TRAIN);
+	w.merged(pushed, SHA_B);
 	const out = await trainCar(integratorDeps(w), { car: "T-16", state: "landed", carrier: CODE, version: "4.2.0", commit: pushed, project: "acme" }, joinedCtx());
 	assert.match(out.text, /^Car T-16 is landed\./);
 });

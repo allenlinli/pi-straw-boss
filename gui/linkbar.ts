@@ -12,8 +12,8 @@ import { byId, hang } from "./render.ts";
 /** The chime for new link notices: not while `quiet` (the view's `chime` rule is off, as in Zen, which makes no sound of its own accord). */
 export const linkChime = (quiet: () => boolean, chime: () => void) => (count: number) => count && !quiet() && chime();
 
-/** `open` shows the team settings tile; `news` hears how many notices that need the boss (a confirm or a join request) are new since the last snapshot. */
-export function mountLinkBar(open: () => void, news: (count: number) => void) {
+/** Only this computer's page can review joins. `news` hears the same decisions on every page. */
+export function mountLinkBar(local: boolean, news: (count: number) => void) {
 	const btn = byId("link-alerts", HTMLButtonElement), pop = byId("link-alerts-pop", HTMLElement), list = byId("link-alerts-list", HTMLElement);
 	let sig = "", known = new Set<string>(), first = true;
 	pop.addEventListener("toggle", (event) => (event as ToggleEvent).newState === "open" && hang(pop, btn));
@@ -58,15 +58,16 @@ export function mountLinkBar(open: () => void, news: (count: number) => void) {
 			[known, first] = [need, false];
 			const count = alerts.length + confirms.length;
 			btn.hidden = count === 0;
-			btn.textContent = m.link_alerts_button({ count: String(count) });
+			btn.replaceChildren(h("span", { class: "link-wide" }, m.link_alerts_wide({ count: String(count) })), h("span", { class: "link-compact" }, m.link_alerts_button({ count: String(count) })));
 			btn.dataset.state = confirms.length || alerts.some((a) => a.level === "error") ? "error" : alerts.some((a) => a.level === "warning") ? "waiting" : "done";
 			if (!count && pop.matches(":popover-open")) pop.hidePopover();
 			list.replaceChildren(...nodes(...confirms.map(confirmRow), ...alerts.map((a) => {
 				if (a.kind === "dialog" && cards) return cards.row(a);
 				const row = h("li", { class: "link-alert", "data-level": a.level, "data-kind": a.kind }, h("span", null, alertLine(a)));
-				if (a.kind === "join-request" || a.kind === "fork" || a.kind === "mismatch") {
-					const go = h("button", { type: "button", class: "later" }, a.kind === "join-request" ? m.link_review() : m.link_open_teams());
-					go.onclick = () => (pop.hidePopover(), open());
+				if (a.kind === "join-request" && !local) row.append(h("strong", { class: "link-host-note" }, m.link_review_host()));
+				else if (a.kind === "join-request" || a.kind === "fork" || a.kind === "mismatch") {
+					const go = h("a", { class: "later", href: "settings/teams", "data-route": "settings/teams" }, a.kind === "join-request" ? m.link_review() : m.link_open_teams());
+					go.onclick = () => pop.hidePopover();
 					row.append(go);
 				}
 				if (a.kind === "notice") {

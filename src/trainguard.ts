@@ -6,14 +6,14 @@ import { execFileSyncExe } from "./exe.mjs";
 import { startMs, writerAlive } from "./server/traingate.ts";
 import { serverCli } from "./server/version.ts";
 import { startOf } from "./startof.ts";
-import { snapshotOfBranch } from "./todo.ts";
+import { legacyDetails, snapshotScan } from "./todo.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import { type Acceptance, acceptanceOf, checkAcceptRef, checkCar, checkEvidence, type EvidenceOptions, manifestBlocks, parseSlip, slipBlocks } from "./train/accept.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "./train/needscheck.ts";
 import { checkContract, type Contract, type SkillCommand } from "./train/contract.ts";
 import { loadRefusals, receiptRisk } from './train/risk.ts';
 import { type AppIntegration, carRepos, readAppIntegration } from "./train/appsconfig.ts";
-import { departedApp, departedBase, departedIntegration } from "./train/departure.ts";
+import { departedApp, departedBase, departedIntegration, departedWithoutOverlap } from "./train/departure.ts";
 import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validDeparts, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
 import { type CarView, currentLife, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
 import { fieldsOf } from "./headerfields.ts";
@@ -23,7 +23,7 @@ import { readStack, roundFacts, stackOf, stackPassRefusals, stackStartRefusals, 
 import { baseBreak, isCurrent } from "./train/stackfile.ts";
 import { AFTER_GATES, type OnBase, phaseRefusals, recutRefusals } from "./train/recut.ts";
 import { type FactStep, stepWaits, type TrainFacts, type Wait, waitMessage } from "./train/waits.ts";
-import { type Acceptor, buildBoard, buildYard, freezeStep, type Row } from "./trainboard.ts";
+import { type Acceptor, buildBoard, buildYard, freezeStep, frozenText, type Row, specHash } from "./trainboard.ts";
 import type { MainDuty } from "./mainduty.ts";
 import { forwardedSlip, manifestWithSlips } from "./manifestslips.ts";
 import type { Roles } from "./roles.ts";
@@ -50,13 +50,7 @@ const GENERIC = (code: string) => `sb: a train's monitor runs one step: describe
 
 // ---- the frozen spec
 
-const sorted = (value: unknown): unknown => (Array.isArray(value) ? value.map(sorted) : isObject(value) ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, sorted(value[k])])) : value);
-/** The bytes the wrapper reads: the step's `metadata.sb` without its result, keys in order, so the same step is the same bytes whatever order the model wrote it in. Only for a value `validateStep` passed (it is nested at most 32 levels). */
-export function frozenText(sb: Json): string {
-	const { result: _result, ...step } = sb;
-	return `${JSON.stringify(sorted(step))}\n`;
-}
-export const specHash = (sb: Json): string => createHash("sha256").update(frozenText(sb)).digest("hex");
+export { frozenText, specHash };
 const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 /** The command a run step's monitor runs: the wrapper on the frozen file, each part quoted for the shell (a `'` in a folder name included). */
 export const gateCommand = (node: string, cli: string, file: string) => `${quote(node)} ${quote(cli)} train gate --spec ${quote(file)}`;
@@ -258,6 +252,7 @@ export function rowsOfSnapshot(snapshot: unknown): { rows: Row[]; nextId: number
 
 export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	const book = new RunBook(env.now), git = env.git ?? realGit;
+	const snapshotOfBranch = snapshotScan();
 	const starts = new Map<number, number>(); // the time this guard saw each step go in_progress
 	let manifest: Manifest | undefined;
 	const toldBoard = new Set<string>();
@@ -331,7 +326,10 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const told = (tickets: string[], state: TerminalState | TerminalState[]) => noticeSatisfied(views ?? [], tickets, state, { app: String(sb.app) }).map((r) => r.replace(/^sb: /, `sb: step #${id}: `));
 		const own = ((): string[] => {
 			switch (check.type) {
-				case "run": return book.passed(id, specHash(sb)) ? [] : [`sb: step #${id} has no passed run of its spec (last: ${book.last(id, specHash(sb))})`];
+				case "run": {
+					const hash = specHash(sb), last = book.last(id, hash);
+					return (sb.kind === "deploy-verify" ? last === "passed" : book.passed(id, hash)) ? [] : [`sb: step #${id} has no passed run of its spec (last: ${last})`];
+				}
 				case "git": return gitRefusals(check, sb.result as Json, ctx).map((r) => `sb: step #${id}: ${r}`);
 				case "report": return reportRefusals(id, check, ctx).map((r) => `sb: step #${id}: ${r}`);
 				default: return told(check.cars as string[], check.state as TerminalState);
@@ -446,7 +444,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			const read = others(me.project), on = spec.stack as { on: string; round: number; head: string };
 			if ("error" in read) return [`sb: step #${effect.id} cannot stack: ${read.error}`];
 			// `overlap` from the train's own departure snapshot only (RV-F005): none is 0.
-			const departed = departedIntegration(env.stateDir, me.project, me.code, String(app)), refused = stackStartRefusals({ ...me, app: String(app) }, departed?.ok ? departed.overlap : 0, on, read.trains);
+			const departed = departedIntegration(env.stateDir, me.project, me.code, String(app)), refused = stackStartRefusals({ ...me, app: String(app) }, departed?.ok ? departed.overlap : 0, on, read.trains, (code) => departedWithoutOverlap(env.stateDir, me.project, code, String(app)));
 			if (refused.length) return refused;
 			if (passing) {
 				const kept = (info?.cars ?? []).flatMap((c) => (c.head && !(Array.isArray(spec.removed) && (spec.removed as Json[]).some((r) => r.ticket === c.ticket)) ? [{ ticket: c.ticket, head: c.head }] : []));
@@ -765,7 +763,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const views = await fetchViews(id.project, "which cars of the manifest ended, so the manifest is not sent");
 		if (typeof views === "string") return { block: true, reason: views };
 		try {
-			const entries = ctx.sessionManager.getBranch(), out = manifestWithSlips(input.message, rowsOfSnapshot(snapshotOfBranch(entries)).rows, entries, views, app => budgetOf(ctx,app));
+			const entries = ctx.sessionManager.getBranch(), out = manifestWithSlips(input.message, rowsOfSnapshot(snapshotOfBranch(entries)).rows, entries, views, app => budgetOf(ctx, app), appsDir(ctx));
 			if (out && "refusal" in out) return { block: true, reason: out.refusal };
 			// A car whose `needs:` the needed app's auto target does not run yet, or cannot say now, holds the departure (todo #254); it stays received.
 			const needs = out ? await slipNeeds(manifestBlocks(out.message).blocks, appsDir(ctx), env.versions) : { refusals: [], held: [] }, word = [...needs.refusals, ...needs.held];
@@ -790,8 +788,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	pi.on("tool_result", (event, ctx) => {
 		if (event.toolName === "MonitorCreate" && event.isError === true && typeof event.toolCallId === "string") book.failedToStart(event.toolCallId);
 		if (event.toolName !== "todo" || event.isError === true || (!env.train() && !env.isMain())) return;
-		const fromDetails = isObject(event.details) ? rowsOfSnapshot(event.details) : undefined;
-		publish((fromDetails && Array.isArray((event.details as Json).tasks) ? fromDetails : rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch()))).rows, ctx);
+		publish(rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch()) ?? (!ledger ? legacyDetails(event.details) : undefined)).rows, ctx);
 	});
 	pi.on("turn_end", (_event, ctx) => {
 		if (!env.train() && !env.isMain()) return;

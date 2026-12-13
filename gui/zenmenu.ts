@@ -1,4 +1,6 @@
 import { h } from "./dom.ts";
+import type { GuiLinkStatus } from "../src/link/guistatus.ts";
+import { usage } from "./linkusage.ts";
 import { m } from "./sentences.ts";
 import type { Switch } from "./notify.ts";
 
@@ -17,14 +19,14 @@ export function mountMenu(deps: MenuDeps, leave: () => void) {
 	const panel = h("div", { class: "zen-menu", role: "group", "aria-label": m.zen_menu(), hidden: "" }), host = h("div", { class: "zen-menuhost" }, button, panel);
 	const redraw: (() => void)[] = [], controls: HTMLElement[] = [];
 	const row = (label: string, ...ctl: HTMLElement[]) => (controls.push(...ctl), h("div", { class: "zen-row" }, h("span", { class: "zen-rowlab" }, label), h("span", { class: "zen-ctl" }, ...ctl)));
-	const pick = (text: string, pressed: () => boolean, run: () => void) => {
-		const b = h("button", { type: "button", class: "zen-opt" }, text);
+	const pick = (text: string, lang: string, pressed: () => boolean, run: () => void) => {
+		const b = h("button", { type: "button", class: "zen-opt", lang }, text);
 		b.onclick = () => (run(), close()); // a choice is made: the menu has done its work
 		redraw.push(() => b.setAttribute("aria-pressed", String(pressed())));
 		return b;
 	};
 	const { language, sound } = deps;
-	if (language) panel.append(row(m.language(), ...language.names().map((l) => pick(l.name, () => language.get() === l.id, () => language.set(l.id)))));
+	if (language) panel.append(row(m.language(), ...language.names().map((l) => pick(l.name, l.id, () => language.get() === l.id, () => language.set(l.id)))));
 	if (sound) {
 		// One class: its switch, then its volume. A volume's release plays the class's sample (the effects' bowl; Background has none), the switch of another tab redraws an open panel.
 		const strip = (label: string, cls: Switch, extra: HTMLElement[] = []) => {
@@ -34,13 +36,18 @@ export function mountMenu(deps: MenuDeps, leave: () => void) {
 			vol.oninput = () => cls.setVolume(Number(vol.value));
 			vol.onchange = () => cls.try();
 			redraw.push(draw), cls.onChange(() => open && draw());
-			panel.append(row(label, on, ...extra), row(m.sound_volume(), vol));
+			panel.append(row(label, ...extra, on), row(m.sound_volume(), vol));
 		};
 		const eff = sound.effects.all, tryBtn = eff && h("button", { type: "button", class: "zen-opt" }, m.zen_try());
 		if (tryBtn) tryBtn.onclick = () => eff();
 		strip(m.sound_effects(), sound.effects, tryBtn ? [tryBtn] : []);
 		strip(m.sound_background(), sound.background);
 	}
+	const state = h("span", null, usage());
+	const teams = h("a", { class: "zen-row zen-teams", href: "settings/teams", "data-route": "settings/teams" }, h("b", null, m.link_name()), h("span", null, state, " · ", m.link_tile_title(), h("span", { "aria-hidden": "true" }, " ›")));
+	teams.onclick = () => { close(); }; // The router suspends Zen for Settings, without changing the saved mode.
+	controls.push(teams);
+	panel.append(teams);
 	const away = h("button", { type: "button", class: "zen-leave" }, m.zen_leave_title());
 	away.onclick = () => (leave(), close());
 	controls.push(away);
@@ -71,5 +78,9 @@ export function mountMenu(deps: MenuDeps, leave: () => void) {
 		}
 	});
 	document.addEventListener("pointerdown", (e) => open && (e.target === host || !host.contains(e.target as Node | null)) && close()); // the host itself is the veil it draws (zen.css), which takes the press
-	return { el: host, button, isOpen: () => open, close };
+	function link(reading?: GuiLinkStatus) {
+		const label = usage(reading?.state);
+		if (state.textContent !== label) state.textContent = label;
+	}
+	return { el: host, button, isOpen: () => open, close, link };
 }

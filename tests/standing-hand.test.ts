@@ -338,6 +338,16 @@ test("gate facts: a held Windows service is not typed into, whatever else proves
 	assert.equal(d.typed.length, 1, "macOS: the groups say the shell is idle");
 });
 
+test("yield waits for the latest poll's pid when the new prompt never sends prompt-gone", async () => {
+	const r = rig("darwin");
+	r.standing.poll("wA", 6100);
+	r.standing.gone("wA", 6100);
+	r.live.add(6100); // The old pid has been reused.
+	r.live.add(6200);
+	r.standing.poll("wA", 6200);
+	await assert.rejects(r.standing.yieldPane("wA"), /prompt \(pid 6200\) did not exit/);
+});
+
 test("gate facts: a run holds the pane (its state, or the order to leave) and nothing is typed until it has ended", async () => {
 	const r = rig("darwin");
 	r.state = "running" as never;

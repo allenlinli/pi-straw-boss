@@ -1,4 +1,3 @@
-// The pressure figures and readings, a leaf both capacity.ts (the levels) and redwhy.ts (the words) import, so neither imports the other.
 const MIN = 60_000;
 /** Recheck wall time even on a cached device row. */
 export const redSpan = (start: number | undefined, now: number): number => start !== undefined && Number.isSafeInteger(start) && start > 0 && start <= now && now - start < 7 * 1440 * MIN ? 5 * MIN : PRESSURE.redMs;

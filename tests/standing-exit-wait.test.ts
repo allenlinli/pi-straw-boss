@@ -123,6 +123,18 @@ test("a prompt that does not exit within the bound is named in the log, and the 
 	}
 });
 
+function assertCleanYield(log: string) {
+	assert.doesNotMatch(log, /6100/, "the earlier prompt's pid is not waited on");
+}
+
+test("a GUI port that starts with the stale pid is not a yield failure", () => {
+	const ports = "gui-start port=61000 remotePort=61001 moved=false";
+	const failure = 'error code=run-yield text="abc: the tower prompt (pid 6100) did not exit within 150 ms of leaving"';
+	assert.throws(() => assertCleanYield(failure), assert.AssertionError);
+	assertCleanYield(ports);
+	assert.throws(() => assertCleanYield(`${ports}\n${failure}`), assert.AssertionError);
+});
+
 test("a prompt that polled after an earlier one left is the one waited for, not the earlier pid (a stale leaver)", async () => {
 	const clock = heldClock();
 	world.standingWait = clock;
@@ -138,7 +150,7 @@ test("a prompt that polled after an earlier one left is the one waited for, not 
 		await until(() => clock.sleeps.includes(10), "the exit wait");
 		world.live.delete(PID);
 		await until(() => (clock.advance(10), agentStarts().length === 1), "the start, though 6100 is still alive");
-		assert.doesNotMatch(logText(), /6100/, "the earlier prompt's pid is not waited on");
+		assertCleanYield(logText());
 	} finally {
 		stop();
 	}

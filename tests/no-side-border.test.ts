@@ -70,12 +70,11 @@ function sided(prop: string, value: string): string | undefined {
 	return undefined;
 }
 
-function offenders() {
+function offenders(files = sheets.map((file) => ({ sheet: relative(gui, file).split("\\").join("/"), css: readFileSync(file, "utf8") }))) {
 	const out: string[] = [];
 	const used = new Set<string>();
-	for (const file of sheets) {
-		const sheet = relative(gui, file).split("\\").join("/");
-		for (const rule of scopedRulesOf(readFileSync(file, "utf8"))) {
+	for (const { sheet, css } of files) {
+		for (const rule of scopedRulesOf(css)) {
 			for (const [prop, value] of declarations(rule.body)) {
 				const why = sided(prop, value);
 				if (!why) continue;
@@ -99,6 +98,20 @@ test("no card or panel in any sheet of the GUI draws a border on one side: a uni
 test("each allowed selector still draws its one side: a divider that went away leaves the list", () => {
 	const { used } = offenders();
 	assert.deepEqual([...Object.keys(ALLOWED), ...ZEN_FIELDS.map((f) => `zen ${f}`)].filter((k) => !used.has(k)), []);
+});
+
+test("only the two internal pool dividers may draw the standard top hairline", () => {
+	const hairline = "border-top: 1px solid var(--line)";
+	const scan = (selector: string, body: string, sheet = "style.css") => offenders([{ sheet, css: `${selector} { ${body} }` }]).out;
+	for (const selector of [".board-pool-waits", ".board-pool-waits li + li"]) {
+		for (const stripe of ["border-left: 1px solid var(--line)", "border-top: 2px solid var(--line)", "border-top: 1px solid red", "box-shadow: inset 2px 0 red"]) {
+			assert.equal(scan(selector, stripe).length, 1, `${selector}: ${stripe}`);
+		}
+		assert.equal(scan(selector, hairline, "theme.css").length, 1);
+		assert.deepEqual(scan(selector, hairline), []);
+		assert.equal(scan(`${selector}, .board-pool-row`, hairline).length, 1);
+		assert.equal(scan(selector, `${hairline}; border-top-color: red`).length, 1);
+	}
 });
 
 test("the reader catches a stripe in each of its forms, and passes a uniform border, a reset, and a ring", () => {

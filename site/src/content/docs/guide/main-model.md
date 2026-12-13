@@ -34,10 +34,11 @@ For a rule across projects, use `~/.pi/agent/jev-picks.json`.
 }
 ```
 
-In a category's `result` or in `mainModel.fallback`, set `model` to one exact `provider/model-id` or a nonempty list in order of preference.
+In a category's `result` or in `mainModel.fallback`, set `model` to one exact `provider/model-id` or a nonempty list of distinct models in order of preference.
 At launch, the tower picks the first model in the session's catalog that you're signed in to and that supports the requested thinking.
 If none qualifies, pi uses its defaults.
-The `model:` line explains each skip, for example `skipped openai-codex/gpt-6.3-astra: not authenticated`.
+The `model:` line explains each skip, for example `skipped openai-codex/gpt-6.3-astra has no configured authentication`.
+If you mistype a model name, `sb_doctor` warns you without blocking the other candidates.
 The tower doesn't probe providers for outages or switch models after launch.
 
 With this rule alone, a standing main keeps pi's default without a classifier call.

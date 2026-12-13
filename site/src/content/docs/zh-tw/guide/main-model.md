@@ -36,10 +36,11 @@ description: 直接指定新主智慧體的模型，或讓 Jev 依主題選擇�
 }
 ```
 
-在類別的 `result` 或 `mainModel.fallback` 裡，`model` 可以填一個完整的 `provider/model-id`，也可以按優先順序列出一個以上的模型。
+在類別的 `result` 或 `mainModel.fallback` 裡，`model` 可以填一個完整的 `provider/model-id`，也可以按優先順序列出一個以上的模型，不能重複。
 啟動時，塔台會依序查看工作階段可用的模型，選第一個已登入且支援指定思考強度的模型。
 如果都不符合，pi 就沿用預設值。
-`model:` 那一行會說明跳過各模型的原因，例如 `skipped openai-codex/gpt-6.3-astra: not authenticated`。
+`model:` 那一行會說明跳過各模型的原因，例如 `skipped openai-codex/gpt-6.3-astra has no configured authentication`。
+如果模型名稱拼錯，`sb_doctor` 會提出警告，其他候選模型仍可使用。
 塔台不會探測供應商的服務是否中斷，啟動後也不會切換模型。
 
 如果只有這條規則，值守主智慧體會沿用 pi 的預設模型，塔台不會呼叫 Jev。

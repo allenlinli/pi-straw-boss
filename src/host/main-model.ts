@@ -1,3 +1,4 @@
+import { parseExactModelRef } from "@weihung1017/maestro/core/routing";
 import { sessionModelRegistry } from "@weihung1017/maestro/pi/subagents/model-registry";
 import { definePicker, type PickContext, validateThinkingBias } from "pi-jev-picks";
 import { checkThinking, isCandidateList, type MainLaunch, type PickedLaunch, type PickSource, recordedLaunch, type SkipReason } from "./main-launch.ts";
@@ -56,22 +57,41 @@ export const mainModel = definePicker<MainState, MainResult>({
 		const result = value as MainResult;
 		const { model, thinking, thinkingBias } = result;
 		if (model !== undefined && !isCandidateList(typeof model === "string" ? [model] : model))
-			throw new Error("Expected an exact provider/model-id or a nonempty list of exact provider/model-ids");
+			throw new Error("Expected an exact provider/model-id or a nonempty list of distinct exact provider/model-ids");
 		checkThinking(model, thinking, thinkingBias);
 		return result.thinkingBias === undefined ? result : { ...result, thinkingBias: validateThinkingBias(result.thinkingBias) };
 	},
 });
 
+// Check spelling against the full catalog, not the session's scope or credentials.
+export function mainModelWarning(ctx: PickContext, folder: string): string | undefined {
+	const { criteria, fallback } = mainModel.load(ctx, folder);
+	const warnings: string[] = [];
+	function inspect(path: string, { model }: MainResult) {
+		if (model === undefined) return;
+		for (const ref of typeof model === "string" ? [model] : model) {
+			const { provider, modelId } = parseExactModelRef(ref)!;
+			if (!ctx.modelRegistry.find(provider, modelId)) warnings.push(`Warning: jev-picks.json: mainModel.${path}: ${ref} is not in the model registry`);
+		}
+	}
+	for (const [key, criterion] of Object.entries(criteria)) inspect(`criteria.${key}.result`, criterion.result);
+	inspect("fallback", fallback);
+	return warnings.join("\n") || undefined;
+}
+
 /** Resolve once, after classification. Only the audit carries the list across run-tool. */
 function resolvePick(ctx: PickContext, { model, ...effort }: MainResult, pick: PickSource): PickedLaunch {
 	if (model === undefined) return { pick };
 	const candidates = typeof model === "string" ? [model] : model;
-	const registry = sessionModelRegistry(ctx), available = registry.available();
+	const registry = sessionModelRegistry(ctx);
 	const skipped: SkipReason[] = [];
 	for (const ref of candidates) {
-		const match = available.find(m => `${m.provider}/${m.id}` === ref);
-		if (!match || !registry.hasConfiguredAuth(match)) skipped.push("not authenticated");
-		else if (!match.reasoning && needsReasoning(effort.thinking, effort.thinkingBias)) skipped.push("no reasoning support");
+		const { provider, modelId } = parseExactModelRef(ref)!;
+		const match = registry.find(provider, modelId);
+		if (registry.scope && !registry.scope.includes(ref)) skipped.push("is not in this session's enabledModels / --models");
+		else if (!match) skipped.push("is not in the model registry");
+		else if (!registry.hasConfiguredAuth(match)) skipped.push("has no configured authentication");
+		else if (!match.reasoning && needsReasoning(effort.thinking, effort.thinkingBias)) skipped.push("does not support reasoning");
 		else return { model: ref, ...effort, pick: { ...pick, candidates, ...(skipped.length && { skipped }) } };
 	}
 	return { pick: { ...pick, candidates, skipped } };

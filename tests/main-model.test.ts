@@ -107,17 +107,30 @@ test("sb_doctor names the broken mainModel key and file without classifying", as
 	assert.deepEqual(states, []);
 });
 
+test("sb_doctor warns about unknown refs without treating unauthenticated or out-of-scope models as typos", async () => {
+	const { m, registry, states } = await setup();
+	registry.hasConfiguredAuth = () => false;
+	Object.assign(m["ctx"] as object, { scopedModels: [{ model: registry.find("faux", "faux-1") }] });
+	configure({ model: [astra, "faux/faux-1"] });
+	assert.doesNotMatch(JSON.stringify((await m.tool("sb_doctor", {})).content), /mainModel:/);
+	configure({ model: [astra, typo] });
+	assert.match(JSON.stringify((await m.tool("sb_doctor", {})).content), /Warning: .*jev-picks.json: mainModel.criteria.sb.result.*asrta is not in the model registry/);
+	writeFileSync(join(world.stateDir, ".pi", "jev-picks.json"), JSON.stringify({ mainModel: { fallback: { model: typo } } }));
+	assert.match(JSON.stringify((await m.tool("sb_doctor", {})).content), /Warning: .*mainModel.fallback.*asrta is not in the model registry/);
+	assert.deepEqual(states, []);
+});
+
 const pickOf = (session: string) => readTopic(topicsDir(world.stateDir), session)?.pick;
 const bias = { instructions: "Prefer medium", criteria: { medium: "Most requests" } };
 const auto = ["--model", astra, "--jev-thinking", JSON.stringify(bias)];
 
-test("Jev skips unauthenticated candidates once, and a retry keeps both choice and order", async () => {
+test("Jev skips unknown candidates once, and a retry keeps both choice and order", async () => {
 	const { tower, m, models, states } = await setup();
 	const candidates = [typo, astra, "other/nested/chat"];
 	configure({ model: candidates });
 	await m.tool("boss_fork", fork);
 	const args = request(), id = args.fork!;
-	checkLine(await tower.tool("boss_open_main", args), `model: sb → ${astra} (Jev 0.86; skipped ${typo}: not authenticated)`);
+	checkLine(await tower.tool("boss_open_main", args), `model: sb → ${astra} (Jev 0.86; skipped ${typo} is not in the model registry)`);
 	const before = pickOf(id);
 	assert.deepEqual(before?.candidates, candidates);
 	assert.equal(before?.model, astra);
@@ -135,14 +148,21 @@ test("the subagent registry auth check can rule out a model still in the snapsho
 	const { tower, registry } = await setup();
 	registry.hasConfiguredAuth = model => model.provider !== "openai-codex";
 	configure({ model: [astra, "other/nested/chat"] });
-	checkLine(await tower.tool("boss_open_main", openSb()), `model: sb → other/nested/chat (Jev 0.86; skipped ${astra}: not authenticated)`);
+	checkLine(await tower.tool("boss_open_main", openSb()), `model: sb → other/nested/chat (Jev 0.86; skipped ${astra} has no configured authentication)`);
 	assert.deepEqual(starts().at(-1)!.slice(-2), ["--model", "other/nested/chat"]);
+});
+
+test("an out-of-scope model is distinguished from a missing credential", async () => {
+	const { tower, registry } = await setup();
+	Object.assign(tower["ctx"] as object, { scopedModels: [{ model: registry.find("other", "nested/chat") }] });
+	configure({ model: [astra, "other/nested/chat"] });
+	checkLine(await tower.tool("boss_open_main", openSb()), `model: sb → other/nested/chat (Jev 0.86; skipped ${astra} is not in this session's enabledModels / --models)`);
 });
 
 test("a model without reasoning cannot take a pick's requested effort", async () => {
 	const { tower } = await setup();
 	configure({ model: ["faux/faux-1", astra], thinking: "medium" });
-	checkLine(await tower.tool("boss_open_main", openSb()), `model: sb → ${astra} · medium (Jev 0.86; skipped faux/faux-1: no reasoning support)`);
+	checkLine(await tower.tool("boss_open_main", openSb()), `model: sb → ${astra} · medium (Jev 0.86; skipped faux/faux-1 does not support reasoning)`);
 	assert.deepEqual(starts().at(-1)!.slice(-6), fixed);
 });
 
@@ -150,7 +170,7 @@ test("fallback lists choose the first usable model without classifying", async (
 	const { tower, states } = await setup();
 	mkdirSync(join(world.stateDir, ".pi"), { recursive: true });
 	writeFileSync(join(world.stateDir, ".pi", "jev-picks.json"), JSON.stringify({ mainModel: { fallback: { model: [typo, astra, "other/nested/chat"], thinking: "medium" } } }));
-	checkLine(await tower.tool("boss_open_main", openSb()), `model: ${astra} · medium (no categories; skipped ${typo}: not authenticated)`);
+	checkLine(await tower.tool("boss_open_main", openSb()), `model: ${astra} · medium (no categories; skipped ${typo} is not in the model registry)`);
 	assert.deepEqual(starts().at(-1)!.slice(-6), fixed);
 	assert.deepEqual(states, []);
 });
@@ -159,7 +179,7 @@ for (const model of [typo, [typo, "missing/b"]]) test(`no usable ${JSON.stringif
 	const { tower } = await setup();
 	configure({ model, thinkingBias: bias });
 	const candidates = [model].flat();
-	checkLine(await tower.tool("boss_open_main", openSb()), `model: sb → pi default (Jev 0.86; skipped ${candidates.map(ref => `${ref}: not authenticated`).join(", ")})`);
+	checkLine(await tower.tool("boss_open_main", openSb()), `model: sb → pi default (Jev 0.86; skipped ${candidates.map(ref => `${ref} is not in the model registry`).join(", ")})`);
 	assert.ok(!starts().at(-1)!.some(arg => ["--model", "--thinking", "--jev-thinking"].includes(arg)));
 	assert.deepEqual(pickOf("new-main")?.candidates, candidates);
 });
@@ -279,7 +299,7 @@ test("role opens never classify, ineligible criteria fall back to pi defaults", 
 
 test("invalid config refuses before opening; explicit model wins with a one-line warning, never classifies", async () => {
 	const { tower, states } = await setup();
-	const invalid = [[], "astra", [astra, ""], [null], [[astra]], [astra, "a/"], ["a//b"], ["a/b c"], [`${astra},a/b`], ["a/*"]];
+	const invalid = [[], [astra, "other/nested/chat", astra], "astra", [astra, ""], [null], [[astra]], [astra, "a/"], ["a//b"], ["a/b c"], [`${astra},a/b`], ["a/*"]];
 	for (const result of [...invalid.map(model => ({ model })), { model: astra, thinking: "extreme" }, { thinking: "high" }, { model: astra, think: "low" }, { model: astra, thinkingBias: {} }]) {
 		configure(result);
 		await assert.rejects(tower.tool("boss_open_main", openSb()), /jev-picks.json: mainModel.criteria.sb.result/);

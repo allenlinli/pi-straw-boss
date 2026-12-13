@@ -5,14 +5,15 @@ export interface MainLaunch { model?: string; thinking?: string; thinkingBias?: 
 const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** A topic keeps the original decision, including a fallback with no flags. Only a subsequent start says recorded. */
-export type SkipReason = "not authenticated" | "no reasoning support";
+const skipReasons = ["is not in the model registry", "is not in this session's enabledModels / --models", "has no configured authentication", "does not support reasoning"] as const;
+export type SkipReason = typeof skipReasons[number];
 export interface PickSource {
 	by: "jev" | "given" | "fallback"; key?: string; reason?: string; probability?: number; configRev?: string;
 	candidates?: string[]; skipped?: SkipReason[];
 }
 
 export function isCandidateList(value: unknown): value is string[] {
-	return Array.isArray(value) && value.length > 0 && value.every(ref =>
+	return Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every(ref =>
 		typeof ref === "string" && /^[^\s/,*?\x00-\x1f\x7f]+(?:\/[^\s/,*?\x00-\x1f\x7f]+)+$/.test(ref));
 }
 export interface MainPick extends MainLaunch, PickSource {}
@@ -30,7 +31,7 @@ export function modelLine(p: MainPick, recorded = false, given?: string): string
 	if (p.by === "given") return `model: ${ref} (given)`;
 	const source = p.by === "jev" ? `Jev${p.probability === undefined ? "" : ` ${p.probability.toFixed(2)}`}`
 		: !p.reason || p.reason === "No eligible criteria" ? "no categories" : p.reason;
-	const skipped = p.skipped?.map((why, i) => `${p.candidates?.[i]}: ${why}`).join(", ");
+	const skipped = p.skipped?.map((why, i) => `${p.candidates?.[i]} ${why}`).join(", ");
 	return oneLine(`model: ${choice} (${source}${skipped ? `; skipped ${skipped}` : ""})`);
 }
 
@@ -50,7 +51,7 @@ export function readMainPick(raw: unknown): MainPick | undefined {
 		checkThinking(model, thinking, thinkingBias);
 		const list = isCandidateList(candidates) ? candidates : undefined;
 		const reasons = list && Array.isArray(skipped) && skipped.length === (model ? list.indexOf(model) : list.length)
-			&& skipped.every(why => why === "not authenticated" || why === "no reasoning support") ? skipped : undefined;
+			&& skipped.every(why => skipReasons.includes(why)) ? skipped : undefined;
 		return { by, ...(list && { candidates: list }), ...(reasons && { skipped: reasons }), ...(model && { model }), ...(thinking && { thinking }), ...(thinkingBias !== undefined && { thinkingBias: validateThinkingBias(thinkingBias) }),
 			...(typeof key === "string" && { key }), ...(typeof reason === "string" && { reason }), ...(typeof probability === "number" && { probability }), ...(typeof configRev === "string" && { configRev }) };
 	} catch { return; }

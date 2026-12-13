@@ -4,7 +4,7 @@ import { type ExtensionAPI, type ExtensionContext, getPackageDir, VERSION as PI_
 import { Type } from "typebox";
 import { execFileSyncExe } from "./exe.mjs";
 import { maestroPin, pinText } from "./host/pin.ts";
-import { mainModel } from "./host/main-model.ts";
+import { mainModelWarning } from "./host/main-model.ts";
 import { hostState } from "./host/state.ts";
 import { agentDirOf, diagnose, type DoctorFacts, type DoctorReport, type DoctorRole, gitInstallDir, LOAD_STAMP_KEY, type LoadStamp, packageName, pinOf, renderDoctor, selfCheckText, settingsPackages } from "./doctor.ts";
 
@@ -89,7 +89,7 @@ export function registerDoctor(pi: ExtensionAPI, d: DoctorDeps): Doctor {
 			execute: async (_id, _params, _signal, _update, ctx) => {
 				const r = report(ctx);
 				let issue: string | undefined;
-				if (ctx?.modelRegistry) try { mainModel.load(ctx, ctx.cwd); } catch (error) { issue = (error as Error).message; }
+				if (ctx?.modelRegistry) try { issue = mainModelWarning(ctx, ctx.cwd); } catch (error) { issue = (error as Error).message; }
 				return { content: [{ type: "text", text: renderDoctor(r) + (issue ? `\nmainModel: ${issue}` : "") }], details: issue ? { ...r, mainModel: issue } : r };
 			},
 		});

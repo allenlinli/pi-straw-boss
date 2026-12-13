@@ -29,8 +29,8 @@ export interface Seen {
 /** Who started a pass: the boss (`/boss reload`, a shell's `cli.mjs reload`), the command main (a session; C1 will hold it to the session the server opened), or the server's own pass after an install. */
 export type Starter = { kind: "boss"; session?: string } | { kind: "command"; session: string } | { kind: "server" };
 export type TargetState = "waiting" | "requested" | "typed" | "reloaded" | "skipped" | "failed";
-export interface Target { session: string; unarmed?: true; pendingVersion?: string; name: string; pane?: string; state: TargetState; why?: string; from?: string; to?: string; how?: "process" | "typed"; bridge?: string; asked?: number; looks?: number; idleSince?: number; unanswered?: number; said?: string }
-export interface Pass { id: string; discover?: boolean; starter: Starter; why?: string; started: number; deadline: number; armed: boolean; stale: boolean; targets: Target[]; unmatched?: string[]; ended?: number; outcome?: "done" | "cancelled" }
+export interface Target { session: string; install?: true; unarmed?: true; pendingVersion?: string; name: string; pane?: string; state: TargetState; why?: string; from?: string; to?: string; how?: "process" | "typed"; bridge?: string; asked?: number; looks?: number; idleSince?: number; unanswered?: number; said?: string }
+export interface Pass { id: string; discover?: string; starter: Starter; why?: string; started: number; deadline: number; armed: boolean; stale: boolean; targets: Target[]; unmatched?: string[]; ended?: number; outcome?: "done" | "cancelled" }
 export interface StartAsk { starter: Starter; sessions?: string[]; stale?: boolean; armed?: boolean; deadlineMs?: number; why?: string }
 
 export interface PassDeps {
@@ -128,10 +128,10 @@ export function createReloadPasses(d: PassDeps) {
 		return { pass, added: targets.length, joined: false };
 	}
 
-	function begin(ask: StartAsk, now: number, targets: Target[], unmatched: string[], discover = false) {
+	function begin(ask: StartAsk, now: number, targets: Target[], unmatched: string[], discover?: string) {
 		const last = files().at(-1), id = `r${last ? Number(last.slice(1, -5)) + 1 : 1}`;
 		const pass: Pass = { id, starter: ask.starter, ...(ask.why ? { why: ask.why } : {}), started: now, deadline: now + (ask.deadlineMs ?? DEADLINE_MS), armed: ask.armed === true, stale: ask.stale === true, targets, ...(unmatched.length ? { unmatched } : {}) };
-		if (discover) pass.discover = true;
+		if (discover) pass.discover = discover;
 		d.log("reload-start", { pass: id, by: ask.starter.kind, targets: targets.length, armed: pass.armed, stale: pass.stale });
 		for (const f of files().slice(0, -KEEP)) try { rmSync(join(d.dir, f), { force: true }); } catch { /* an old pass's file stays */ }
 		active = pass;
@@ -146,12 +146,14 @@ export function createReloadPasses(d: PassDeps) {
 		const ask: StartAsk = { starter: { kind: "server" }, deadlineMs, why: `sb ${from} → ${to}` };
 		// Join a pass that survived the restart. Completed targets may need the new version too.
 		if (active) {
-			active.discover = true;
-			active.targets = active.targets.filter((t) => !terminal(t.state));
-			for (const t of active.targets) if (inFlight(t.state)) t.pendingVersion = to;
+			active.discover = to;
+			for (const t of active.targets) {
+				if (!terminal(t.state)) t.install = true;
+				if (inFlight(t.state)) t.pendingVersion = to;
+			}
 			active.deadline = Math.max(active.deadline, now + deadlineMs);
 			save(active);
-		} else begin(ask, now, [], [], true);
+		} else begin(ask, now, [], [], to);
 		d.log("reload-install", { pass: active!.id, from, to });
 	}
 
@@ -169,7 +171,10 @@ export function createReloadPasses(d: PassDeps) {
 		const cut = (t?: Target) => Boolean(p.ended) || (t !== undefined && t.state !== "waiting");
 		if (cut()) return;
 		if (p.discover) {
-			const { targets } = pick({ starter: p.starter }, seen, new Set(p.targets.map((t) => t.session)));
+			// Keep earlier results in the totals. Only a pending request or a success on this version covers the install.
+			const covered = p.targets.filter((t) => !terminal(t.state) || t.to === p.discover);
+			const { targets } = pick({ starter: p.starter }, seen, new Set(covered.map((t) => t.session)));
+			for (const t of targets) t.install = true;
 			// An earlier --include-armed applied only to that request, not to sessions added by the server.
 			if (p.armed) for (const t of targets) t.unarmed = true;
 			p.targets.push(...targets);
@@ -189,9 +194,15 @@ export function createReloadPasses(d: PassDeps) {
 			d.log("reload-skip", { pass: p.id, session: t.session.slice(0, 8), state, why });
 		};
 		// What reloaded since the last look, and what is gone.
+		const disk = p.targets.some((t) => t.install && t.state === "waiting") ? d.version() : undefined;
 		for (const t of p.targets.filter((x) => !terminal(x.state))) {
 			const s = by.get(t.session);
 			if (!s) { end(t, inFlight(t.state) ? "failed" : "skipped", "gone"); continue; }
+			if (t.install && t.state === "waiting" && disk && s.bridge?.version === disk) {
+				Object.assign(t, { state: "reloaded", to: disk, why: `already on ${disk}` });
+				d.log("reload-done", { pass: p.id, session: t.session.slice(0, 8), how: "already", to: disk });
+				continue;
+			}
 			if (inFlight(t.state) && s.bridge && s.bridge.id !== t.bridge && s.bridge.start === "reload") {
 				// A request sent before the install may have loaded the old version. Retry once, through the same guards.
 				if (t.pendingVersion && s.bridge.version !== t.pendingVersion) {

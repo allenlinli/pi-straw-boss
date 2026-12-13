@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Pending } from "../src/ask.ts";
 import { El, page } from "./fake-dom.ts";
-import { rulesOf } from "./css-rules.ts";
+import { declarations, scopedRulesOf } from "./css-rules.ts";
 
 // Several questions in Zen (gui/zenquestions.ts): the real answer panel (gui/ask.ts, with its keys from gui/askkeys.ts) on a fake document, enhanced the way the Zen card does, and the stylesheet's rules read as text.
 // The layout is a browser's, so the geometry is a test's: blocks are 200 tall with nothing to scroll unless a test says otherwise, and the wheel and the touches are events with the times the test gives them.
@@ -363,7 +363,9 @@ test("a question taller than the space arrives at its top, however it was left",
 });
 
 const css = readFileSync(new URL("../gui/zen.css", import.meta.url), "utf8");
-const rule = (part: string) => rulesOf(css).find((x) => x.parts.includes(part));
+const rules = scopedRulesOf(css);
+const rule = (part: string, media?: string) => rules.find((x) => x.parts.includes(part) &&
+	(media === undefined || x.conditions.filter((c) => c !== "@media all").join(" ") === media));
 const decl = (body: string, prop: string) => new RegExp(`(?:^|;|\\s)${prop}:\\s*([^;]+)`).exec(body)?.[1]?.trim();
 
 test("the stylesheet: a column of a fixed height with a soft edge that holds the focused question and the lines, faded lines that show nothing but their summary, and no motion under reduced motion", () => {
@@ -389,10 +391,10 @@ test("the stylesheet: a column of a fixed height with a soft edge that holds the
 	assert.equal(decl(rule('[data-view="zen"] .zen-sum-q')!.body, "text-overflow"), "ellipsis", "one line, however long the question");
 	assert.match(css, /\.zen-qs > \.ask-one:not\(\[data-dim\]\)\[data-more\][^}]*var\(--zen-edge-more\)/, "the foot fades deeper while more lies below");
 	assert.match(css, /--zen-edge-more: linear-gradient\(to bottom, transparent, #000 10px, #000 calc\(100% - 40px\), transparent\)/);
-	const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
-	assert.match(forced, /\.zen-qs > \.ask-one\[data-dim\] \{ opacity: 0\.[4-9][^}]*border: 1px dashed GrayText/, "forced colours: a border says which is the other question");
-	const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"), css.indexOf("@media (forced-colors: active)"));
-	assert.match(reduced, /\.zen-qs > \.ask-one \{ transition: none; animation: none; \}/, "the fade is instant");
+	const forced = rule('[data-view="zen"] .zen-qs > .ask-one[data-dim]', "@media (forced-colors: active)");
+	assert.match(forced?.body ?? "", /opacity: 0\.[4-9][^}]*border: 1px dashed GrayText/, "forced colours: a border says which is the other question");
+	const reduced = rule('[data-view="zen"] .zen-qs > .ask-one', "@media (prefers-reduced-motion: reduce)");
+	assert.deepEqual(declarations(reduced?.body ?? ""), [["transition", "none"], ["animation", "none"]], "the fade is instant");
 	assert.doesNotMatch(rule('[data-view="zen"] .zen-card')!.body, /transition/, "the card takes its size at once, with no easing");
 });
 

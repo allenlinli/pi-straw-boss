@@ -384,10 +384,22 @@ test("train workers: planning, apps-config, main and the tower prompts say the n
 	assert.match(run, /project's sole integrator as your main outside both main limits/);
 	assert.match(run, /names kept integrators, open nothing.*`tower_reply \{to: <named app integrator>, message: <verbatim slip>, forward: <event id>\}`/);
 	assert.match(run, /Only sb stamps the sender; `tower_send` cannot reach an integrator/);
-	assert.doesNotMatch(run, /`forward: <event id>`|boss_duty/);
+	assert.doesNotMatch(run, /boss_duty/);
 	assert.match(run, /sb notifies the coordinator; relay nothing back/);
 	assert.match(run, /tell the sender why with `tower_reply \{to: <sender>, slip: <event id>, message\}`/);
-	assert.match(strip(read("tower-run.md"), true), /`car:` block.*`tower_reply \{to: <sender>, slip: <event id>, message: "integration is off on this computer"\}`.*open no main/);
+	const off = strip(read("tower-run.md"), true);
+	assert.match(off, /`car:` block.*`tower_reply \{to: <sender>, slip: <event id>, message: "integration is off on this computer"\}`.*open no main/);
+	// Check every example, not just the first correct one: a refusal goes to the sender, never to the integrator.
+	for (const [reply] of `${run}\n${off}`.matchAll(/`tower_reply \{[^`]+\}`/g)) {
+		if (reply.includes("to: <named app integrator>")) {
+			assert.doesNotMatch(reply, /\b(?:slip|event):/);
+			assert.match(reply, /\bforward: <event id>/);
+		}
+		if (reply.includes("to: <sender>")) {
+			assert.doesNotMatch(reply, /\b(?:forward|event):/);
+			assert.match(reply, /\bslip: <event id>/);
+		}
+	}
 	// An ally run has the same door for a slip of a main it opened, and no other way to an integrator.
 	const ally = read("ally-run.md");
 	assert.match(ally, /`worker:`.*[Oo]pen nothing.*0\.135 or newer.*`pool post \{device, worker\}`/);
@@ -446,7 +458,7 @@ test("box-mac waits: main.md blocks with waitsOn and names standing, tower-run.m
 	assert.ok(run.includes("A device's answer never enters a tower run") && run.includes("leaving `reply` out binds the one main") && run.includes("Use `reply: false` only for a pure notice"), "tower-run.md");
 	for (const off of [false, true]) {
 		const role = strip(run, off);
-		assert.match(role, /`waits-on=` fallback.*before `tower_done`.*`tower_send \{device, message, waitsOn: \{event: <id>\}\}`.*`\[event id: <id>\]`.*`tower_reply \{to: <raiser>, event: <id>, message\}`/);
+		assert.match(role, /`waits-on=` fallback.*before `tower_done`.*`tower_send \{message, waitsOn: \{event: <id>\}\}`.*`\[event id: <id>\]`.*`tower_reply \{to: <raiser>, event: <id>, message\}`/);
 		assert.match(role, /Never forward a wait withdrawn by `waits-cancel=yes`/);
 	}
 	assert.ok(!run.includes("A teammate's device never answers you"), "the old rule is gone");

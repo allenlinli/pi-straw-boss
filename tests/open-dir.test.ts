@@ -96,10 +96,22 @@ test("no arbitrary cwd, conflicting topic, or silent first of several checkouts"
 		await assert.rejects(r.launch({ project }), /project/);
 	}
 	await assert.rejects(r.launch({ project: r.sb, topic: { repos: [r.elves] } }), /topic/);
-	await assert.rejects(r.launch({ topic: { repos: [r.plain] } }), /project|checkout/);
+	await assert.rejects(r.launch({ topic: { repos: [join(r.plain, "missing")] } }), /project|checkout/);
+	await assert.rejects(r.launch({ topic: { repos: [r.plain, r.sb] } }), /project/);
 	await assert.rejects(r.launch({ topic: { repos: [r.elves, r.sb] } }), /project/);
 	assert.equal(r.items().length, 0);
 	assert.equal(r.herdr.commands("tab", "create").length, 0);
+});
+
+test("a single existing non-Git project still dispatches through its own pool, but cannot override a selected checkout", async () => {
+	const r = rig(), repos = [r.plain];
+	assert.equal((await r.facts({ repos })).folder, r.plain);
+	await assert.rejects(r.launch({ topic: { repos }, project: r.sb }), /topic/);
+	assert.equal(r.items().length, 0);
+	const done = await r.launch({ topic: { repos } });
+	const [item] = r.items();
+	assert.deepEqual([item?.project, item?.task.metadata?.cwd, r.herdr.panes.at(-1)?.cwd], [r.plain, r.plain, r.plain]);
+	assert.ok(done.text.includes(r.plain));
 });
 
 test("a stored dispatch and a retry cannot be retargeted to another checkout", async () => {

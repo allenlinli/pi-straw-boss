@@ -54,6 +54,7 @@ test("MIDRUN4-F001, MIDRUN5 (I5): what a teammate's message says reaches the ser
  * message under a delivery id; `send` writes to a session and carries a delivery id; `link` goes over Straw Link to a device, whose holder reads no delivery id (docs/how-it-works.md, Limits: left open). A new tool fails until it is named.
  */
 const KINDS: Record<string, readonly ("read" | "act" | "send" | "link")[]> = {
+	"main-open-facts": ["read"], // the run's internal preflight, not a tool registered with pi
 	boss_status: ["read"], tower_list: ["read"], board_read: ["read"], boss_server: ["read", "act"], tower_memory: ["read", "act"], boss_close_main: ["read", "act"], boss_revive_main: ["read", "act"], link_request: ["act"], ally_escalate: ["act"],
 	call_tower: ["send"], tower_reply: ["send"], tower_send: ["send", "link"], boss_open_main: ["act", "send"],
 	tower_done: ["act"], boss_wait_ask: ["act"], boss_auto: ["act"], ledger_sweep: ["act"],

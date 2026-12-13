@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
+import { mainFacts } from "../host/main-facts.ts";
+import type { MainLaunch } from "../host/main-launch.ts";
 import { clean } from "../board.ts";
 import { closeoutOf } from "../closeout.ts";
 import type { Pane, Session } from "../herdr.ts";
@@ -9,10 +11,10 @@ import { routeMatch, towerSender } from "./topicroute.ts";
 import { lineageHead, lineageOf } from "../pool/lineage.ts";
 import { clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
 import { type Item, WAITS_EVERY_MS, withHistory } from "../pool/rule.ts";
-import { findItem, newUid, poolKey, postItemOnce, readItem, readItems, readPools, updateItem } from "../pool/store.ts";
+import { findItem, newUid, poolEnabled, poolKey, postItemOnce, readItem, readItems, readPools, updateItem } from "../pool/store.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
-import { readTopic, type Topic, topicCovers, topicsDir, targetName } from "../topic.ts";
+import { checkRepos, readTopic, type Topic, topicCovers, topicsDir, targetName } from "../topic.ts";
 import { DELIVERY_UNKNOWN } from "./confirmsend.ts";
 import { cutText } from "./logbook.ts";
 import { deliveryId } from "./towerseen.ts";
@@ -247,6 +249,20 @@ async function cwdOf(h: RunSide, ev: WorkEvent, net: { sessions: Session[]; ps: 
 	return own ?? given ?? folder ?? (await h.checkout?.().catch(() => undefined)) ?? h.stateDir;
 }
 
+/** A local run needs the future checkout and requester before it can check its picker. Reuse the routing lookup, never itemOfEvent (it can write). */
+export async function runMainFacts(h: RunSide, args: Record<string, unknown>, ev?: WorkEvent) {
+	const net = await h.reach.read(), checkout = await h.checkout?.() ?? h.stateDir;
+	const str = (key: string) => typeof args[key] === "string" ? args[key] : undefined;
+	const pool = str("pool") ?? ev?.item, fork = str("fork"), adopt = str("adopt"), sender = str("sender") ?? "";
+	const source = { stateDir: h.stateDir, workspace: h.workspace, checkout, net, pool, fork, adopt, sender };
+	if (pool || fork || adopt || args.duty === "standing" || !poolEnabled(h.stateDir)) return mainFacts(source);
+	const event = ev ?? { id: "", kind: "tower", from: { id: h.identity }, body: "" };
+	const cwd = await cwdOf(h, event, net, { repos: args.repos === undefined ? undefined : checkRepos(args.repos) });
+	const session = net.sessions.find(s => s.id === sender || s.name === sender);
+	const requester = ev ? requesterOf(h, ev) : session && !towerSender(session.id) ? session : towerRequester(h);
+	return mainFacts({ ...source, dispatch: { cwd, sender: requester } });
+}
+
 /** `tower_reply {to, forward}` on a work event (§4): the refusals of step 1, the offer (step 2), the requester's line (step 3) and the run's answer (step 4). */
 export async function forwardWork(h: RunSide, ev: WorkEvent, target: Session): Promise<{ text: string; details: Record<string, unknown>; settles: string[] }> {
 	const net = await h.reach.read(), name = clean(target.name ?? target.id, 40);
@@ -300,9 +316,9 @@ export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: st
 	return stand;
 }
 /** The hand-over to the workspace that holds the item's repository (M11): `dispatch.tower` and `handed` set; the minute look sends that tower `dispatch_handed`. */
-export function handOver(h: RunSide, it: Dispatched, workspace: string, model?: string): Dispatched {
+export function handOver(h: RunSide, it: Dispatched, workspace: string, launch?: MainLaunch): Dispatched {
 	const to = h.towerIdOf?.(workspace) ?? workspace, key = poolKey(it.project).key;
-	const next = updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...withHanded(x, to, h.now(), model), history: withHistory(x, { at: h.now(), what: "handed", by: to }) } : undefined)) as Dispatched | undefined;
+	const next = updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...withHanded(x, to, h.now(), launch), history: withHistory(x, { at: h.now(), what: "handed", by: to }) } : undefined)) as Dispatched | undefined;
 	if (!next) throw new Error(`pool item ${it.id} is busy; try again`);
 	h.log?.("dispatch", { item: it.id, outcome: "handed", to });
 	return next;

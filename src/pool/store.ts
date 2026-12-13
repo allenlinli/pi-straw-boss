@@ -5,7 +5,8 @@ import { openStore, OwnershipError, projectRoot, StepRefused, StoreBusy, storeDi
 import { allowed, changedFields, handOp, isRefusal, type LinkState, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
 import { receivedRefusal, type ReceivedCheck, refuseClaim } from "./target.ts";
 import { itemOf, keepSide, readSide, type Side, sideLock, splitItem, writeSide } from "./side.ts";
-import { type Dispatched, dispatchModel, isDispatched, withGiveBack, withOpened, withRelease } from "./dispatch.ts";
+import type { MainLaunch } from "../host/main-launch.ts";
+import { type Dispatched, dispatchLaunch, isDispatched, withGiveBack, withOpened, withRelease } from "./dispatch.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
 import { timeBlocked } from "./timeblock.ts";
 import { boundRefusal } from "./bound.ts";
@@ -13,8 +14,7 @@ import { boundRefusal } from "./bound.ts";
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2; docs/specs/2026-12-11-work-store.md §5, §6): each item is a record of the work store shared with ttt, keyed by the project's main checkout, and a
 // sidecar of this computer's process facts under `<state dir>/pool/<key>/side/`, written inside the record's `transact`, under its lock, before the record. The claim files stay under `moves/`: `todo/move-v1`
 // files the claimant imports with `todo {action: "import", path, append: true}`. No pi imports: the server and the CLI write here too.
-const LOCK_WAIT_MS = 2000;
-const B32 = "abcdefghijklmnopqrstuvwxyz234567";
+const LOCK_WAIT_MS = 2000, B32 = "abcdefghijklmnopqrstuvwxyz234567";
 /** sb reads every record of its pool, those offered to named sessions only (`local.reach`, work-store 0.2.1) included: who may claim one is the rules' `reach` block, not the read. */
 const REACH = { reach: true } as const;
 const mint = (prefix: string) => `${prefix}${[...randomBytes(10)].map((b) => B32[b % 32]).join("")}`;
@@ -197,7 +197,7 @@ export function claimSource(state: string, file: string, recipient: string): Poo
 	return [{ ...it.task, uid: claim.uid }];
 }
 const holderName = (it: Item) => it.claim?.by ?? (it.holder ? (it.holder.kind === "session" ? it.holder.session : it.holder.kind === "user" ? `user ${it.holder.user}` : `device ${it.holder.label}`) : "another");
-export interface ClaimInput { checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; model?: string; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
+export interface ClaimInput { checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; launch?: MainLaunch; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
 /** The claim (§4, "The call"): under the item's lock it must be claimable; the claim file is written first, then the sidecar, then the record `claimed`. */
 export function claimItem(stateDir: string, key: string, id: string, o: ClaimInput): { item: Item; file: string; n: number } | { refusal: string } {
 	let refusal = `no pool item ${id}`, file = "", n = 0;
@@ -209,14 +209,14 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 		let rejected: Item | undefined;
 		const why = refuseClaim(stateDir, it, o.now, o.checkReceived ?? receivedRefusal, (x) => (rejected = x));
 		if (why) return ((refusal = why), rejected);
-		const required = o.opening !== undefined && it.dispatch ? dispatchModel(it.dispatch) : undefined;
-		if (required !== undefined && o.model !== required) return void (refusal = `Open this main with model ${JSON.stringify(required)} as requested`);
+		const required = o.opening !== undefined && it.dispatch ? dispatchLaunch(it.dispatch) : undefined;
+		if (required && (o.launch?.model !== required.model || o.launch?.thinking !== required.thinking)) return void (refusal = `Open this main with model ${JSON.stringify(required.model)} and ${required.thinking ?? "no fixed"} thinking as requested`);
 		n = (it.claims ?? it.claim?.n ?? 0) + 1;
 		const uid = it.kind === "standing" || (it.task.uid && o.uids?.has(it.task.uid)) || !it.task.uid ? newUid() : it.task.uid;
 		file = claimFile(stateDir, key, id, n);
 		put(file, { kind: "todo/move-v1", moveId: randomUUID(), from: `pool:${key}`, to: o.by, tasks: [{ ...it.task, uid, id: 1, status: "pending", metadata: { ...(it.task.metadata ?? {}), pool: { key, item: id, claim: n } } }] });
 		const claim: Claim = { n, by: o.by, at: o.now, uid, ...(o.pid !== undefined ? { pid: o.pid } : {}), ...(o.lease !== undefined ? { lease: o.lease } : {}), ...(o.opening !== undefined ? { opening: o.opening } : {}) };
-		return { ...(o.opening !== undefined && isDispatched(it) ? withOpened(it, o.by, o.now, o.model) : it), state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
+		return { ...(o.opening !== undefined && isDispatched(it) ? withOpened(it, o.by, o.now, required?.thinkingBias ? { ...o.launch, thinkingBias: required.thinkingBias } : o.launch) : it), state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
 	});
 	return next?.state === "claimed" && file ? { item: next, file, n } : { refusal };
 }

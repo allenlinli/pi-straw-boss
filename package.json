@@ -81,6 +81,7 @@
   "dependencies": {
     "@weihung1017/maestro": "0.5.7",
     "@weihung1017/work-store": "0.2.1",
+    "pi-jev-picks": "0.1.0",
     "tsx": "^4.23.15",
     "unbash": "6.0.6"
   }

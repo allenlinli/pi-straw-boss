@@ -30,7 +30,8 @@ import { ALLY_ENTRY, ENTRY, type Kit } from "./state.ts";
 import { MEMORY_DESCRIPTION, memoryParameters } from "./memorytool.ts";
 import { createTools, FORWARD_DESCRIPTION, LINK_REQUEST_DESCRIPTION, linkRequestParameters } from "./tools.ts";
 import { steerKept } from "./host/result-delivery.ts";
-import { checkMainModel } from "./host/main-model.ts";
+import { prepareMain, type MainInput } from "./host/main-model.ts";
+import type { MainFacts } from "./host/main-facts.ts";
 
 // A pi the sb server started for a tower run (docs/specs/2026-10-26-sb-backend.md, Local runs): it is a short life of its own and no part of a tab's net. At its start it claims its run over the
 // control socket (`--sb-run <run id>`; a pi without the flag in a standing pane asks `pane-role`), gets the brief and a run token, registers the tower tools as clients of the server, and lives off
@@ -269,19 +270,35 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 			ctx.ui.setWidget("straw-waits", lines.length ? () => ({ render: () => lines, invalidate() {} }) : undefined);
 		} catch { /* the session is already gone (a stale ctx after a reload or dispose) */ }
 	}
+	// A local run asks the server which checkout and sender its route resolves to, before posting anything. No request text in that lookup.
+	const prepared = new WeakMap<object, Awaited<ReturnType<typeof prepareMain>>>();
+	async function prepareOpen(input: MainInput, context: ExtensionContext, signal?: AbortSignal) {
+		const { sender, fork, adopt, pool, forward, duty, topic } = input;
+		return prepareMain(context, input, claim!.label, async () => {
+			if (claim!.kind === "ally") return { folder: context.cwd, sender: { name: claim!.peer!.label, kind: "device" } };
+			const result = await tool("main-open-facts", { sender, fork, adopt, pool, forward, duty, repos: topic?.repos });
+			return result.details as MainFacts;
+		}, signal);
+	}
 	function registerTools() {
 		if (registered) return;
 		registered = true;
+		// The server verifies the exact arguments the remote gate showed. Approve the picked flags too, not just the raw call.
+		if (claim!.kind === "ally") link!.prepareOpen(async (args, context) => {
+			const pick = await prepareOpen(args as unknown as MainInput, context, context.signal);
+			prepared.set(args, pick);
+			return { ...args, ...pick.launch };
+		});
 		// The tools a tower has keep their descriptions and schemas (tools.ts): the same registrations are made through a pi whose registerTool swaps the body for a request to the server.
 		const proxy = new Proxy(pi, {
 			get(target, key) {
 				if (key === "registerTool") {
 					return (def: Parameters<ExtensionAPI["registerTool"]>[0]) => {
 						if (!(claim!.kind === "ally" ? ALLY_REGISTERED : claim!.kind === "head" ? HEAD_REGISTERED : REGISTERED).has(def.name)) return;
-						target.registerTool({ ...def, execute: async (id, params, _signal, _update, context) => {
-							if (def.name === "boss_open_main") checkMainModel(context, params as { model?: unknown; role?: unknown });
-							const done = await tool(def.name, params, id);
-							return { content: [{ type: "text" as const, text: done.text }], details: done.details };
+						target.registerTool({ ...def, execute: async (id, params, signal, _update, context) => {
+							const pick = def.name === "boss_open_main" ? prepared.get(params as object) ?? await prepareOpen(params as MainInput, context, signal) : undefined;
+							const done = await tool(def.name, pick ? { ...params as object, ...pick.launch } : params, id);
+							return { content: [{ type: "text" as const, text: done.text + (pick?.warning ?? "") }], details: done.details };
 						} });
 					};
 				}

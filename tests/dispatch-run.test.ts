@@ -138,10 +138,13 @@ test("boss_open_main {forward} opens a main whose first todo is the item, outsid
 	await until(() => tower().receipts.filter((x) => ["r1", "r2", "r3"].includes(x.messageId)).length === 3, "three receipts");
 	const run = await takeRun(s), ev = run.events.find((e) => e.text.includes("Port the parser"))!;
 	const model = "openai-codex/gpt-6.3-astra";
-	const opened = await run.tool("boss_open_main", { forward: ev.id, sender: api.id, model, topic: { name: "web", scope: "web app", repos: [web] } });
+	const facts = await run.tool("main-open-facts", { forward: ev.id, sender: api.id });
+	assert.deepEqual(facts.details, { folder: r.sb, sender: { name: api.name, kind: "coordinator" } });
+	assert.deepEqual(readItems(world.stateDir, poolKey(r.sb).key), [], "reading the pick facts posts no item");
+	const opened = await run.tool("boss_open_main", { forward: ev.id, sender: api.id, model, thinking: "medium", topic: { name: "web", scope: "web app", repos: [web] } });
 	assert.equal(opened.ok, true, JSON.stringify(opened));
 	const d = opened.details as { main: string; item: string };
-	assert.deepEqual(world.herdr.commands("agent", "start").find(args => args.includes(d.main))?.slice(-4), ["--model", model, "--session-id", d.main]);
+	assert.deepEqual(world.herdr.commands("agent", "start").find(args => args.includes(d.main))?.slice(-8), ["--model", model, "--thinking", "medium", "--jev-thinking", "off", "--session-id", d.main]);
 	assert.match(String(sentTo(d.main).at(-1)?.text), new RegExp(`sb opened you for pool item ${d.item}`));
 	const it = findItem(world.stateDir, d.item)!.item as Dispatched;
 	assert.deepEqual([it.state, it.claim?.by, it.dispatch.opened?.main], ["claimed", d.main, d.main]);
@@ -152,11 +155,12 @@ test("boss_open_main {forward} opens a main whose first todo is the item, outsid
 	// A repository only workspace B holds: handed over, no tab.
 	const ev3 = run.events.find((e) => e.text.includes("work in ttt"))!;
 	const tabs = world.herdr.tabs.length;
-	const handed = await run.tool("boss_open_main", { forward: ev3.id, sender: api.id, model, topic: { name: "ttt", scope: "ttt", repos: [r.ttt] } });
+	const handed = await run.tool("boss_open_main", { forward: ev3.id, sender: api.id, model, thinking: "medium", topic: { name: "ttt", scope: "ttt", repos: [r.ttt] } });
 	assert.equal(handed.ok, true, JSON.stringify(handed));
 	assert.match(String(handed.text), /^Nothing opened here: pool item p_[a-z2-7]{10} .* went to that workspace's tower \(sb-tower-wb\)/);
 	const moved = findItem(world.stateDir, String((handed.details as { item: string }).item))!.item as Dispatched;
 	assert.ok(handedNotice(moved, "Alpha").includes(`"model":"${model}"`), "the receiving tower gets the same model");
+	assert.ok(handedNotice(moved, "Alpha").includes('"thinking":"medium"'));
 	assert.deepEqual([moved.state, moved.dispatch.tower, moved.dispatch.round, moved.dispatch.handed?.from], ["open", "sb-tower-wb", 1, "sb-tower-wa"], "released with no new round");
 	assert.equal(world.herdr.tabs.length, tabs, "no tab opened");
 });

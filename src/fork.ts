@@ -22,7 +22,7 @@ export interface Fork {
 	ids: number[];
 	tasks: { id: number; uid?: string; subject: string }[];
 	topic: Pick<Topic, "name" | "scope" | "repos">;
-	model?: string;
+	model?: string; thinking?: string;
 	why: string;
 	replies: ForkReply[];
 	step: ForkStep;
@@ -47,7 +47,7 @@ export function readFork(dir: string, id: string): Fork | undefined {
 	if (!safeSession(id)) return undefined;
 	try {
 		const raw = JSON.parse(readFileSync(fileOf(dir, id), "utf8")) as Fork;
-		const ok = raw?.v === 1 && raw.id === id && STEPS.includes(raw.step) && Array.isArray(raw.ids) && raw.ids.every((n) => Number.isSafeInteger(n)) && isObject(raw.source) && typeof raw.source.id === "string" && typeof raw.source.cwd === "string" && isObject(raw.topic) && (raw.model === undefined || typeof raw.model === "string") && Array.isArray(raw.replies);
+		const ok = raw?.v === 1 && raw.id === id && STEPS.includes(raw.step) && Array.isArray(raw.ids) && raw.ids.every((n) => Number.isSafeInteger(n)) && isObject(raw.source) && typeof raw.source.id === "string" && typeof raw.source.cwd === "string" && isObject(raw.topic) && (raw.model === undefined || typeof raw.model === "string") && (raw.thinking === undefined || typeof raw.thinking === "string") && Array.isArray(raw.replies);
 		return ok ? raw : undefined;
 	} catch {
 		return undefined;

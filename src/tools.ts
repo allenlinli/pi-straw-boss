@@ -15,7 +15,7 @@ import { deadList } from "./deadpane.ts";
 import type { Link } from "./link/runtime.ts";
 import { callTowerTool, prepareTowerCall } from "./link/waitcall.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { checkMainModel } from "./host/main-model.ts";
+import { prepareMain, residentFacts } from "./host/main-model.ts";
 import { INTEGRATOR } from "./integrator.ts";
 import { foldName } from "./namefold.ts";
 import { openSuccessor, opener } from "./opener.ts";
@@ -287,9 +287,9 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		// Tower only. The tower runs no commands: this is its one way to start work, in a new tab of its own workspace.
 		addOpenMain() {
 			const open = towerOpener();
-			tool("boss_open_main", "Open a new main for an unowned request in a new tab here. Optional model: exact authenticated provider/model-id, without role. Pass a fork's model unchanged. Does not ask the boss and does not take focus. Opens at most one main per request; when it fails, tell the sender. The main reports its outcome to the sender and to you; close it with boss_close_main after its done report. With duty standing it tells the sender once, sends no done report, and is closed only by the boss: do not close it.",
+			tool("boss_open_main", "Open a new main for an unowned request in a new tab here. Optional model: exact authenticated provider/model-id, without role. Pass a fork's model and thinking unchanged. Does not ask the boss and does not take focus. Opens at most one main per request; when it fails, tell the sender. The main reports its outcome to the sender and to you; close it with boss_close_main after its done report. With duty standing it tells the sender once, sends no done report, and is closed only by the boss: do not close it.",
 				Type.Object({
-					model: Type.Optional(Type.String()),
+					model: Type.Optional(Type.String()), thinking: arg("Fixed level with model only."),
 					request: Type.Optional(Type.String({ description: "The sender's request exactly as it reached you, with every boss decision it quotes kept verbatim. Not needed with forward or pool." })),
 					forward: Type.Optional(Type.String({ description: "Tower run: the [event id: <id>] of a work event (as tower_reply forward). The code posts its text as a pool item and the new main takes it first; request is then not needed." })),
 					sender: Type.String({ description: "The intercom name or session id of the session that made the request; the new main reports back to it. For a request from a teammate's device (an ally run): the message header's id= value as it stands (it reads link:<device id>)." }),
@@ -302,16 +302,16 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					pool: Type.Optional(Type.String({ description: "For a pool_waits or a dispatch_returned notice: the pool item id. The new main opens in the item's project under a session id the item is claimed for, and imports it first." })),
 					adopt: Type.Optional(Type.String({ description: "For a main_closed notice: the closed main's session id. The new main opens in that main's folder with its topic (unless topic is given), copies its todos first, and is offered its stopped subagent runs; sender is that main's session id, request the notice verbatim. Refused once the work was reopened or adopted, or after 24 h." })),
 				}),
-				async (input, _signal, ctx) => {
-					checkMainModel(ctx, input);
+				async (input, signal, ctx) => {
 					if (input.pool !== undefined && (s.remoteOrigin || link.remoteScope())) throw new Error("A teammate's turn takes no pool action here: this computer's pool is its own"); // review R2-F008
 					if (input.request === undefined || input.forward !== undefined) throw new Error("A pi tower opens with request (and pool for a pool item); forward works in a tower run of the sb server");
 					if (input.role === INTEGRATOR) throw new Error("role integrator works in a tower run of the sb server (the server holds the call_tower messages a slip came in, and forwards it)");
-					const { kept: _kept, ...opened } = await open({ ...input, request: input.request }); // what a train went on stays in the opener (its ledger)
+					const { launch, warning } = await prepareMain(ctx, input, s.info.workspace ?? s.at.workspaceId, () => residentFacts(input, guiDir, s.at.workspaceId, read), signal);
+					const { kept: _kept, ...opened } = await open({ ...input, ...launch, request: input.request }); // what a train went on stays in the opener (its ledger)
 					const text = opened.train
 						? opened.repeated ? `A train was already opened for this request (tab ${opened.tab}); nothing new opened.` : `Opened tab ${opened.tab} with ${trainLabel(opened.train.code)} (session ${opened.main}) and handed it the manifest. It reports to you; close it with boss_close_main after its milestone report.`
 						: opened.repeated ? `A main was already opened for this request (tab ${opened.tab}); nothing new opened.` : input.duty === "standing" ? `Opened tab ${opened.tab} with a standing main (session ${opened.main}) and handed it the request. It tells ${opened.sender} once and sends no done report; do not close it, only the boss does.` : `Opened tab ${opened.tab} with a main agent (session ${opened.main}) and handed it the request. It reports to ${opened.sender} and to you.`;
-					return { text, details: opened };
+					return { text: text + warning, details: opened };
 				});
 		},
 		// Tower only (and a local tower run, through the server): bring a dead main of this workspace back as itself.

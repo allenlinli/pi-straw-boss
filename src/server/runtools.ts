@@ -6,7 +6,8 @@ import { INTEGRATOR } from "../integrator.ts";
 import { type Opened, type OpenRequest, type PeerSender, type Revived, type ReviveRequest } from "../opener.ts";
 import { DispatchHandOver } from "../openlimits.ts";
 import type { Dispatched } from "../pool/dispatch.ts";
-import { dispatchForOpen, forwardWork, handOver, type RunSide } from "./dispatch.ts";
+import { dispatchForOpen, forwardWork, handOver, runMainFacts, type RunSide } from "./dispatch.ts";
+import { checkThinking, type MainLaunch } from "../host/main-launch.ts";
 import { homedir } from "node:os";
 import { type DeadRow, ReviveRefused, revivedText, rowLine } from "../revive.ts";
 import { bodyOf } from "../header.ts";
@@ -197,7 +198,7 @@ async function refuseClose(host: ToolHost, query: string): Promise<string> {
 
 /** The tools an ally run may call at all; `call_tower`, `boss_server`, and `link_request` are refused by its kind. */
 const ALLY = new Set(["boss_status", "tower_list", "board_read", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "ally_escalate"]);
-export const TOOLS = ["boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate", "tower_topic", "pool_unplaceable"] as const;
+export const TOOLS = ["main-open-facts", "boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate", "tower_topic", "pool_unplaceable"] as const;
 /** The tools an ally run's gate lets through without a confirm below `dispatch`: reading, writing to its sender (checked below), and `ally_escalate`, which writes no peer text into any session. */
 const FREE = new Set(["boss_status", "tower_list", "board_read", "ally_escalate"]);
 
@@ -285,6 +286,11 @@ export interface CallExtra { toolCallId?: string; /** The id of the taken event 
 
 export async function runTool(host: ToolHost, kind: Kind, name: string, args: Record<string, unknown>, extra: CallExtra = {}): Promise<ToolResult> {
 	if (!(TOOLS as readonly string[]).includes(name)) throw new Error(`No such tool: ${name}`);
+	// Internal lookup for the local tower's pi, never registered as a model tool. An ally or head has no such read.
+	if (name === "main-open-facts") {
+		if (kind !== "local") throw new Error("Only a local run reads main opening facts");
+		return json(await runMainFacts(sideOf(host), args, typeof args.forward === "string" ? workOf(host, args.forward) : undefined));
+	}
 	if (name === "boss_open_main" && args.role === "worker") throw new Error("This box opens workers only from pool items; the sender posts with `pool post {device, worker}` (sb ≥0.135).");
 	if (kind === "ally") return allyTool(host, name, args, extra);
 	return localTool(host, name, args, extra);
@@ -652,6 +658,8 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 		case "boss_open_main": {
 			const model = args.model === undefined ? undefined : str(args, "model"); // the run checked its pi registry before this call
 			if (model !== undefined && args.role !== undefined) throw new Error("model is for a new main only: omit role");
+			checkThinking(model, args.thinking, args.thinkingBias);
+			const launch: MainLaunch = { ...(model && { model }), ...(args.thinking !== undefined && { thinking: str(args, "thinking") }), ...(args.thinkingBias !== undefined && { thinkingBias: args.thinkingBias as MainLaunch["thinkingBias"] }) };
 			if (args.role === INTEGRATOR) return openIntegrator(host, args, extra, ally);
 			if (ally && args.fork !== undefined) throw new Error("A fork opens a main for a main of this computer: an ally run does not open one");
 			// Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §4): `forward` and a dispatched `pool` item open a main that claims the item, and a plain open posts one, so the new main starts from a todo; a repository
@@ -659,10 +667,10 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			if (!ally && args.forward !== undefined && (args.role !== undefined || args.fork !== undefined || args.adopt !== undefined || args.pool !== undefined || args.duty === "standing")) throw new Error("forward opens a coordinator main for a work event: no role, fork, adopt, pool or standing duty");
 			if (!ally && args.duty === "standing" && typeof args.pool === "string" && host.stateDir && findItem(host.stateDir, args.pool)?.item.dispatch) throw new Error("Nothing opened: a standing main never takes a dispatched pool item; open a coordinator for it (TD-F010)");
 			const dispatched = !ally && host.stateDir && poolEnabled(host.stateDir) && args.role === undefined && args.fork === undefined && args.adopt === undefined && args.duty !== "standing" ? await dispatchForOpen(sideOf(host), { ...(args.forward !== undefined ? { ev: workOf(host, str(args, "forward", 200)) ?? (() => { throw new Error(`forward ${String(args.forward).slice(0, 40)} is no work event this run took: use the ID from [event id: <id>] on a route call, the boss's message, a relay, a tower's send or a pool notice`); })() } : {}), ...(args.pool !== undefined ? { pool: str(args, "pool", 32) } : {}), ...(typeof args.request === "string" ? { request: args.request } : {}), ...(typeof args.sender === "string" ? { sender: args.sender } : {}), ...(typeof args.topic === "object" && args.topic !== null ? { repos: ((args.topic as { repos?: unknown[] }).repos ?? []).map((r) => (typeof r === "string" ? r.replace(/^~(?=\/|$)/, homedir()) : r)) } : {}) }) : undefined;
-			if (dispatched) return openDispatched(host, args, extra, dispatched, model);
+			if (dispatched) return openDispatched(host, args, extra, dispatched, launch);
 			const sender = str(args, "sender", 300), peer = ally ? peerSender(host.who, sender) : undefined;
 			const train = !ally && args.role === TRAIN ? await trainOpenOf(host, args) : undefined, request = train?.request ?? str(args, "request");
-			const opened = await host.open({ request, ...(model ? { model } : {}), sender: peer?.id ?? train?.sender ?? sender, ...(train ? { senderId: true as const } : {}), ...(!ally && args.fork !== undefined ? { fork: str(args, "fork", 128) } : {}), ...(!ally && args.adopt !== undefined ? { adopt: str(args, "adopt", 128) } : {}), ...(!ally && args.pool !== undefined ? { pool: str(args, "pool", 32) } : {}), ...(peer ? { peer } : {}), ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "role") ? { role: opt(args, "role")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(!ally && typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
+			const opened = await host.open({ request, ...launch, sender: peer?.id ?? train?.sender ?? sender, ...(train ? { senderId: true as const } : {}), ...(!ally && args.fork !== undefined ? { fork: str(args, "fork", 128) } : {}), ...(!ally && args.adopt !== undefined ? { adopt: str(args, "adopt", 128) } : {}), ...(!ally && args.pool !== undefined ? { pool: str(args, "pool", 32) } : {}), ...(peer ? { peer } : {}), ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "role") ? { role: opt(args, "role")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(!ally && typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
 			if (opened.train) {
 				train?.keep?.();
 				return { text: opened.repeated ? `A train was already opened for this request (tab ${opened.tab}); nothing new opened.` : `Opened tab ${opened.tab} with ${trainLabel(opened.train.code)} (session ${opened.main}) and handed it the manifest. It reports to you; close it with boss_close_main after its milestone report.`, details: opened, settles: turnAct(host, extra) };
@@ -737,18 +745,18 @@ const workOf = (host: ToolHost, id: string) => (host.stateDir && poolEnabled(hos
 /** What the dispatch calls read of a run's host (dispatch.ts `RunSide`). */
 const sideOf = (host: ToolHost): RunSide => ({ stateDir: host.stateDir!, identity: host.identity, label: host.label, workspace: host.who.workspace, now: host.now, reach: host.reach as unknown as RunSide["reach"], peer: (id) => (host.openedAnywhere ?? host.openedFor)?.(id) !== undefined, expect: host.expect, ...(host.expectFor ? { expectFor: host.expectFor } : {}), ...(host.checkout ? { checkout: host.checkout } : {}), ...(host.towerIdOf ? { towerIdOf: host.towerIdOf } : {}), ...(host.note ? { note: host.note } : {}), ...(host.book ? { book: host.book } : {}), ...(host.log ? { log: host.log } : {}) });
 /** The open of a dispatched item (§4): the opener claims it for the reserved id; a repository another workspace holds hands it over instead (M11), with no tab opened. */
-async function openDispatched(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, it: Dispatched, model?: string): Promise<ToolResult> {
+async function openDispatched(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, it: Dispatched, launch: MainLaunch): Promise<ToolResult> {
 	const r = it.dispatch.requester, sender = r.tower ? host.identity : r.id;
 	// The topic the run records must cover the item's target, else nothing opens (spec §4, TD-F003): its main could not import the todo. A topic left out is derived from the checkout that holds the target, which covers it.
 	const given = typeof args.topic === "object" && args.topic !== null ? (args.topic as { repos?: unknown[] }).repos : undefined, target = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;
 	if (Array.isArray(given) && given.length && !topicCovers({ repos: given.filter((x): x is string => typeof x === "string").map((x) => x.replace(/^~(?=\/|$)/, homedir())) }, target)) throw new Error(`Nothing opened: the topic's repos do not cover pool item ${it.id}'s target ${targetName(target)}; record a topic whose repos cover it`);
 	try {
-		const opened = await host.open({ request: it.task.description ?? it.task.subject, sender, ...(model ? { model } : {}), ...(r.tower ? { senderId: true as const } : {}), pool: it.id, ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
+		const opened = await host.open({ request: it.task.description ?? it.task.subject, sender, ...launch, ...(r.tower ? { senderId: true as const } : {}), pool: it.id, ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
 		return { text: `Opened tab ${opened.tab} with a main agent (session ${opened.main}), which claims pool item ${it.id} «${it.task.subject}» as its first todo. sb tells ${r.tower ? "nobody (relay the result when it reports)" : clean(r.name ?? r.id, 40)} who took it; it reports to ${opened.sender === host.identity ? "you" : opened.sender} and to you.`, details: { ...opened, item: it.id }, settles: turnAct(host, extra) };
 	} catch (error) {
 		if (!(error instanceof DispatchHandOver)) throw error;
-		const moved = handOver(sideOf(host), it, error.workspace, model);
-		return { text: `Nothing opened here: pool item ${it.id} «${it.task.subject}» is of a repository workspace ${error.workspace} holds and this one does not, so it went to that workspace's tower (${moved.dispatch.tower}), which ${model ? `opens a main on ${model}` : "offers it once or opens a main for it"}.`, details: { item: it.id, handed: moved.dispatch.tower }, settles: turnAct(host, extra) };
+		const moved = handOver(sideOf(host), it, error.workspace, launch);
+		return { text: `Nothing opened here: pool item ${it.id} «${it.task.subject}» is of a repository workspace ${error.workspace} holds and this one does not, so it went to that workspace's tower (${moved.dispatch.tower}), which ${launch.model ? `opens a main on ${launch.model}` : "offers it once or opens a main for it"}.`, details: { item: it.id, handed: moved.dispatch.tower }, settles: turnAct(host, extra) };
 	}
 }
 

@@ -1,6 +1,6 @@
 import type { Pane, Session } from "./herdr.ts";
 import { nameOf, netMembers } from "./reach.ts";
-import { checkEntry, checkRepos, checkTopic, deriveTopic, holdsTopic, readTopic, revOf, type Topic, topicLine, type TopicInput, writeTopic } from "./topic.ts";
+import { checkEntry, checkTopic, deriveTopic, holdsTopic, readTopic, revOf, type Topic, topicLine, type TopicInput, writeTopic } from "./topic.ts";
 import { checkText } from "./board.ts";
 import { replacement } from "./topicreplacement.ts";
 // The tower's records of topics (docs/specs/2026-11-30-topic-mains.md; the boss, relayed 2026-11-29: "the tower decides topics … only the tower may widen one"): `tower_topic` sets, confirms or widens the topic of a main
@@ -43,11 +43,12 @@ export function towerTopic(env: TowerTopicEnv, args: TowerTopicArgs): { text: st
  * The topic `boss_open_main` records for the main it opened: the one the call gives, else the tab label (or the workspace's) as the name and the folder the main opens in as its one repo. The handoff names it.
  * Never for a train, an integrator, or a worker of a teammate's device: those keep their own rules.
  */
+export function openTopicParts({ given = {}, label, cwd }: { given?: TopicInput; label: string; cwd: string }) {
+	const derived = deriveTopic({ session: "", name: label, cwd, now: 0 });
+	return checkTopic({ name: given.name ?? derived.name, scope: given.scope ?? `the request ${label} was opened for`, repos: given.repos ?? derived.repos });
+}
 export function openedTopic(o: { dir: string; session: string; given?: TopicInput; label: string; cwd: string; tower: string; now: number }): Topic {
-	const derived = deriveTopic({ session: o.session, name: o.label, cwd: o.cwd, now: o.now });
-	const given = o.given ?? {};
-	const parts = checkTopic({ name: given.name ?? derived.name, scope: given.scope ?? `the request ${o.label} was opened for`, repos: given.repos === undefined ? derived.repos : checkRepos(given.repos) });
-	return writeTopic(o.dir, { v: 1, session: o.session, ...parts, by: "tower", at: o.now, tower: o.tower, why: "opened by the tower" });
+	return writeTopic(o.dir, { v: 1, session: o.session, ...openTopicParts(o), by: "tower", at: o.now, tower: o.tower, why: "opened by the tower" });
 }
 /** The handoff's topic line. */
 export const topicHandoff = (t: Topic) => `Topic (recorded by the tower; sb refuses workers, worktrees and todos outside it, and boss_topic narrows it): ${topicLine(t)}: ${t.scope}`;
@@ -61,7 +62,6 @@ export function topicProblem(topic: TopicInput, role: string | undefined): strin
 		if (topic.scope !== undefined) checkText("topic scope", topic.scope, 160);
 		if (topic.repos !== undefined && (!Array.isArray(topic.repos) || !topic.repos.length || topic.repos.length > 8)) throw new Error("topic repos has to be a list of 1 to 8 entries");
 		if (Array.isArray(topic.repos)) topic.repos.forEach((r, i) => checkEntry(r, i + 1));
-		return undefined;
 	} catch (error) {
 		return (error as Error).message;
 	}

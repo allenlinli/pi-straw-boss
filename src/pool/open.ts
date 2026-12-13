@@ -10,11 +10,11 @@ import { type ClaimInput, claimItem, findItem, returnItem, updateItem } from "./
 export const OPENING_MS = 15 * 60_000;
 export interface PoolOpen { key: string; item: Item; id: string; n: number; file: string }
 /** The claim for a main not started yet, under its reserved session id; a refusal when the item is no one's to take. */
-export function poolOpenPlan(stateDir: string | undefined, itemId: string, now: number, checkReceived?: ClaimInput["checkReceived"], model?: string): PoolOpen | { refusal: string } {
+export function poolOpenPlan(stateDir: string | undefined, itemId: string, now: number, checkReceived?: ClaimInput["checkReceived"], launch?: ClaimInput["launch"]): PoolOpen | { refusal: string } {
 	if (!stateDir) return { refusal: "this opener keeps no state folder, so it holds no pool" };
 	const found = findItem(stateDir, itemId);
 	if (!found) return { refusal: `no pool item ${itemId}` };
-	const id = randomUUID(), got = claimItem(stateDir, found.key, itemId, { ...(checkReceived ? { checkReceived } : {}), by: id, now, opening: now + OPENING_MS, model }); // no `who`: a directed item is its main's to claim, not a new one's (review F009)
+	const id = randomUUID(), got = claimItem(stateDir, found.key, itemId, { ...(checkReceived ? { checkReceived } : {}), by: id, now, opening: now + OPENING_MS, launch }); // no `who`: a directed item is its main's to claim, not a new one's (review F009)
 	if ("refusal" in got) return { refusal: got.refusal };
 	// The claim and this round's open (including its model) are one write under the item lock.
 	return { key: found.key, item: got.item, id, n: got.n, file: got.file };

@@ -306,7 +306,7 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 			if (confirm) remote.useConfirm(confirm);
 		},
 		/** The sender's device answered the `forward` confirm of a dialog (the server hands it to the run at its poll). */
-		answerForward,
+		answerForward, prepareOpen: remote.prepareOpen,
 		/** Sets Straw Link up on this computer without a team yet (the GUI's Team settings): the server's holder starts within a few seconds. */
 		async enable(): Promise<void> {
 			await store.withLock(() => store.enable());

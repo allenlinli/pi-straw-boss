@@ -18,12 +18,12 @@ import { checkTopic, readTopic, topicsDir } from "./topic.ts";
 // boss_fork (docs/specs/2026-11-30-boss-fork.md; the boss, 2026-11-30: 「fork ，可以把自己的一部分工作從現在的 topic 拉出，交給一個獨立的 main agent 處理 … 伴隨移動自己部分 todos 過去（已經派工的 todo 必須等結束）」), the source's side:
 // the tool (reserve, move, ask the tower; the same call picks up a fork that stopped) and the ledger guard `sb-fork` that refuses a move of a todo whose child still runs, whoever moves it. The new main's side is forkimport.ts.
 
-export const BOSS_FORK_DESCRIPTION = "Main only: move todos to a new main the tower opens on its own topic. Optional model: exact authenticated provider/model-id. Refused while a todo's subagent runs. Retry with the same ids.";
+export const BOSS_FORK_DESCRIPTION = "Main only: fork todos with no running subagent to a new main. Retry same ids. Exact authenticated provider/id; thinking needs model.";
 const parameters = () => Type.Object({
 	ids: Type.Array(Type.Number()),
 	topic: Type.Object({ name: Type.String(), scope: Type.String(), repos: Type.Optional(Type.Array(Type.String())) }, { description: "Your proposal; the tower decides." }),
 	why: Type.String(),
-	model: Type.Optional(Type.String()),
+	model: Type.Optional(Type.String()), thinking: Type.Optional(Type.String()),
 	replies: Type.Optional(Type.Array(Type.String(), { description: "Ids of owed replies this work answers." })),
 });
 
@@ -117,7 +117,8 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		}
 		return { fork: f, lost, reminder: writeHandoff(f) }; // again from the move file, whatever an earlier stop left
 	}
-	async function resume(ctx: Nested, given: Fork, ids: number[], tombs: Json[], model?: string) {
+	async function resume(ctx: Nested, given: Fork, ids: number[], tombs: Json[], { model, thinking }: Pick<Fork, "model" | "thinking">) {
+		if (thinking !== undefined && given.thinking !== thinking) throw new Error(`Retry fork ${short(given.id)} with its original thinking: ${given.thinking ?? "omit thinking"}`);
 		if (model !== undefined && given.model !== model) throw new Error(`Retry fork ${short(given.id)} with its original model: ${given.model ?? "omit model"}`);
 		const to = given.id;
 		if (given.step === "imported") return { text: `Fork ${short(to)} is done: main ${to} holds the todos as ${(given.imported?.ids ?? []).map((m) => `#${m.to}`).join(", ")}.`, details: given };
@@ -196,7 +197,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 					// A fork this main took over from the main it succeeded: its list holds none of the todos (a handover exports no deleted task), so the record is the proof.
 					const taken = readForks(dir, now).find((f) => f.source.id === me() && f.origin !== undefined && f.ids.join() === [...ids].sort((a, b) => a - b).join() && stepAt(f.step) >= stepAt("moved"));
 					if (taken && !list?.tasks.some((t) => ids.includes(t.id as number))) {
-						const { text, details } = await resume(nested, taken, ids, [], params.model);
+						const { text, details } = await resume(nested, taken, ids, [], params);
 						return { content: [{ type: "text" as const, text }], details };
 					}
 					if (!list) throw new Error("boss_fork moves todos with pi-todo-ledger (0.12.0 or later), and this session's list is not one (rpiv-todo, or no list yet)");
@@ -208,7 +209,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 					if (tombs.length) {
 						const to = [...targets][0]!, f = readFork(dir, to), refusal = proofOf(f, to, ids, tombs);
 						if (refusal) throw new Error(refusal);
-						const { text, details } = await resume(nested, f!, ids, tombs, params.model);
+						const { text, details } = await resume(nested, f!, ids, tombs, params);
 						return { content: [{ type: "text" as const, text }], details };
 					}
 					const gone = batch.filter((t) => t!.status === "deleted");
@@ -230,7 +231,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 					const id = randomUUID();
 					busy.add(id);
 					try {
-						let f = createFork(dir, { v: 1, id, source: { id: me(), name: nameOf(), workspace: s.at?.workspaceId ?? "", cwd }, ids: [...ids].sort((a, b) => a - b), tasks: moved.map((t) => ({ id: t.id as number, ...(typeof t.uid === "string" ? { uid: t.uid } : {}), subject: String(t.subject) })).sort((a, b) => a.id - b.id), topic, ...(params.model !== undefined ? { model: params.model } : {}), why, replies, step: "reserved", at: now, asks: 0 });
+						let f = createFork(dir, { v: 1, id, source: { id: me(), name: nameOf(), workspace: s.at?.workspaceId ?? "", cwd }, ids: [...ids].sort((a, b) => a - b), tasks: moved.map((t) => ({ id: t.id as number, ...(typeof t.uid === "string" ? { uid: t.uid } : {}), subject: String(t.subject) })).sort((a, b) => a.id - b.id), topic, ...(params.model !== undefined ? { model: params.model, thinking: params.thinking } : {}), why, replies, step: "reserved", at: now, asks: 0 });
 						let out = await move(nested, ids, id, cut.settled > 0);
 						// A move that committed but answered no file is the ledger's to rebuild: the same ids and destination again.
 						const committed = () => ledgerList(s.branch())?.tasks.some((t) => ids.includes(t.id as number) && isObject(t.moved) && t.moved.to === id);

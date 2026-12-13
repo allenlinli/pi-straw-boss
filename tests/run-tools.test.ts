@@ -36,6 +36,7 @@ const server = (claim: Record<string, unknown> = {}) => {
 		ask: async (request: Request): Promise<Answer> => {
 			requests.push(request);
 			if (request.cmd === "claim") return { ok: true, token: "TOKEN", kind: "local", run: "RUN", workspace: "wA", identity: "sb-tower-wa", label: "Alpha", brief: BRIEF, ...claim };
+			if (request.cmd === "run-tool" && request.tool === "main-open-facts") return { ok: true, details: { folder: join(root, "project"), sender: { name: "main-1", kind: "coordinator" } } };
 			if (request.cmd === "run-tool") return { ok: true, text: "tool answer" };
 			return { ok: true };
 		},
@@ -182,7 +183,7 @@ test("a run still has every tower tool, with the allowlist given to pi and witho
 		], tools ? { tools } : {}, srv);
 		assert.equal(out.length, 9);
 		for (const o of out) assert.doesNotMatch(o, NOT_IN_RUN, `${tools ? "with" : "without"} the allowlist: ${o}`);
-		assert.deepEqual(srv.requests.filter((q) => q.cmd === "run-tool").map((q) => q.tool), ["tower_list", "board_read", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "tower_memory", "boss_server", "call_tower"]);
+		assert.deepEqual(srv.requests.filter((q) => q.cmd === "run-tool").map((q) => q.tool), ["tower_list", "board_read", "tower_send", "tower_reply", "main-open-facts", "boss_open_main", "boss_close_main", "tower_memory", "boss_server", "call_tower"]);
 		sessions.splice(0).forEach((s) => s.dispose());
 	}
 });

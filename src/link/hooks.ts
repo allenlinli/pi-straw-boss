@@ -74,6 +74,7 @@ export function createRemoteTurns({ pi, now, config, policy: policyDeps, home, a
 	/** A headless run's confirm (runmode.ts): the server raises the gate's dialog itself, bound to the call, since RPC mode has no terminal and no bridge to the hub. Unset, the terminal's confirm. */
 	let confirmVia: ((call: { toolCallId: string; tool: string; input: Record<string, unknown> }) => UiConfirm) | undefined;
 	const gate = createGate({ bus: pi.events, forward, timeoutMs: gateMs, onError: (what, error) => (log({ event: "gate-failed", what, error: error.message }), what === "forward" && tell(`Straw Link: the sender's device could not be asked to confirm (${error.message}); answer here`, "warning")) });
+	let prepareOpen: ((args: Record<string, unknown>, ctx: ExtensionContext) => Promise<Record<string, unknown>>) | undefined;
 	/** Calls the gate let through: their output is the boss's to see whole. */
 	const approved = new Set<string>();
 
@@ -101,7 +102,8 @@ export function createRemoteTurns({ pi, now, config, policy: policyDeps, home, a
 		}
 	});
 	const held = async (e: ToolCallEvent, ctx: ExtensionContext) => {
-		const input = e.input as Record<string, unknown>, level = turns.level!;
+		let input = e.input as Record<string, unknown>;
+		const level = turns.level!;
 		if (e.toolName === "link_request") return { block: true, reason: "a remote turn cannot ask for a link action, whatever its sender's level; a trust change (for example to dispatch) is asked from a local turn" };
 		if (e.toolName === "link_job") return { block: true, reason: "a remote turn cannot send, cancel or approve a link job, whatever its sender's level" };
 		// A peer could otherwise restart this computer's server: no level, dispatch included, may.
@@ -117,6 +119,10 @@ export function createRemoteTurns({ pi, now, config, policy: policyDeps, home, a
 		if (verdict.kind === "allow") return;
 		if (verdict.kind === "refuse") return { block: true, reason: verdict.reason };
 		if (autoOn?.()) return { block: true, reason: NO_CONFIRM };
+		if (e.toolName === "boss_open_main" && prepareOpen) {
+			try { input = await prepareOpen(input, ctx); }
+			catch (error) { return { block: true, reason: String(error) }; }
+		}
 		const lowest = turns.lowest;
 		const outcome = await gate.ask({
 			toolCallId: e.toolCallId, tool: e.toolName, input, senders: turns.list, tower: tower(),
@@ -147,5 +153,5 @@ export function createRemoteTurns({ pi, now, config, policy: policyDeps, home, a
 		const policies = config().teams, teams = [...new Set(turns.list.map((s) => s.team))];
 		return { teams, project: commonProject(policies), shareTickets: teams.every((team) => policies.get(team)?.share === "status"), devices: [...new Set(turns.list.map((s) => s.id))] };
 	};
-	return { turns, answerForward, scope, useConfirm: (via: typeof confirmVia) => void (confirmVia = via) };
+	return { turns, answerForward, scope, prepareOpen: (fn: typeof prepareOpen) => void (prepareOpen = fn), useConfirm: (via: typeof confirmVia) => void (confirmVia = via) };
 }

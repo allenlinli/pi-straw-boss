@@ -66,6 +66,18 @@ test("automatic promotion checks the train in the destination and claims only a 
 	assert.deepEqual([main("wA:t3"), chatter.tokens.sb_role], [chatter.id, "main"]);
 });
 
+test("a first todo after a move checks the new tab even if the first lookup failed", async () => {
+	const lead = await start("lead", "wA:p1", "wA:t2");
+	await lead.promote();
+	const chatter = await start("helper", "wA:p2");
+	move(chatter, "wA:t2", "wA:p3");
+	const todo = () => chatter.fireChained("tool_result", { toolName: "todo", input: { action: "create" }, content: [], isError: false });
+	world.broker.listErrors.push("List sessions timeout");
+	assert.deepEqual((await todo()).content, []);
+	assert.match(JSON.stringify((await todo()).content), /tab docs already has a main agent, lead/);
+	assert.deepEqual([main("wA:t1"), main("wA:t2"), chatter.tokens.sb_role], [undefined, lead.id, "member"]);
+});
+
 test("a moved chatter cannot join a sub workspace or the head workspace, but can join another base", async () => {
 	const chatter = await start("helper", "wA:p1"), destination = world.herdr.workspace("wB");
 	move(chatter, "wB:t1", "wB:p3");

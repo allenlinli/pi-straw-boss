@@ -8,7 +8,7 @@ import type { Guard } from "./guard.ts";
 import { isHead, isSub, type Place, panes, place, report, tabs, TOWER_LABEL, waitFor, workspaces } from "./herdr.ts";
 import type { createHost } from "./host.ts";
 import type { IntegrationWatch } from "./integration.ts";
-import { CONNECT_MS, type Membership } from "./membership.ts";
+import type { Membership } from "./membership.ts";
 import { dutyOfAgent, isMainKind, type MainKind } from "./duty.ts";
 import type { MainDuty } from "./mainduty.ts";
 import { orphans } from "./orphan.ts";
@@ -195,15 +195,12 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		let keepRestored = false, failed = false, retries = 0, decided: { resumed: boolean; opener: string | undefined; duty: MainKind | undefined } | undefined, proceeding: Promise<void> | undefined, asking: Promise<boolean> | undefined;
 		// This start is the one in progress: a newer start or a shutdown ends it, and what it still has in flight must neither tell, retry, nor join.
 		const live = () => start === started && !s.stopped;
-		// A step that failed for want of Herdr or intercom is asked again after 1 s, 2 s, 5 s, then every 15 s; no timer outlives a shutdown or a newer start.
-		// `retryTimer` is shared by the starts, so only a live start calls this: an ended start's late failure would clear the newer start's timer.
+		// Only a live start can arm this shared timer: a late failure must not clear its successor's retry.
 		const retryLater = (again: () => unknown) => {
 			clearTimeout(retryTimer);
 			retryTimer = setTimeout(() => void (live() && again()), cfg.joinRetryMs[Math.min(retries++, cfg.joinRetryMs.length - 1)]).unref();
 		};
-		// What a joinable session does once it is placed: join, and the opener and restore bookkeeping that goes with it. Once per start, whoever got the answer first.
-		// How this pi came to be a train: the tower's one-time claim (the pane's `sb_open_main` with a valid `sb_train`), the same pi in the same pane after a /reload (its saved entry), or a Herdr restore (its record). It is known before the join: the
-		// join publishes the role, and the guard looks at the tab as soon as the join ends, so neither may ever see a train as a member that can be crowned.
+		// Settle a train's identity before joining: neither the first role publication nor the guard may treat it as a chatter.
 		let trainHow: "claim" | "reload" | "restore" | undefined, trainRevived = false;
 		const trainIdentity = async () => {
 			if (s.isTrain || !placed) return;
@@ -230,6 +227,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			} else if (label !== trainLabel(named.code)) once("train-claim", `Straw Boss: this session's ${entry ? "saved entry" : "role record"} names ${trainLabel(named.code)}, but Herdr lists its pane in ${shown(label)}, not in that train's tab, so it is no train: a file alone gives no role`, "warning");
 			else if (other) once("train-claim", `Straw Boss: this session's saved entry names ${trainToken(entry!)}, but its pane carries ${kept ?? "no train's mark"}, so it is no train: a file alone gives no role`, "warning");
 		};
+		interface StartError extends Error { joining?: boolean; lookup?: boolean; final?: boolean }
+		let promotion: (() => Promise<void>) | undefined;
 		const proceed = async () => {
 			if (!s.stopped && !unwatch) unwatch = cfg.watch(presence.restore); // a shutdown that came while Herdr was asked about the workspace has stopped nothing yet
 			await trainIdentity();
@@ -250,9 +249,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			const { resumed } = decided;
 			s.restoredOpener = decided.opener;
 			s.restored = resumed; // consumed by the promotion that makes this session the tab's main (membership.ts), also when the guard makes it; each attempt sets it again, the one that failed having reset it
-			await membership.joinNet(true).catch((error) => {
-				throw Object.assign(error as Error, { joining: true });
-			});
+			await membership.joinNet(true).catch((error) => { throw Object.assign(error as Error, { joining: true }); });
 			note(`${who()} joined tab ${s.info.tab}`);
 			if (failed) tell(`Straw Boss: joined the net (tab ${s.info.tab}) after ${retries} ${retries === 1 ? "retry" : "retries"}`, "info");
 			if (s.isTrain) {
@@ -278,35 +275,40 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			}
 			const rotated = rotationOf(s.saved, event as { reason?: string; previousSessionFile?: string }, s.at, cfg.now()); // boss_rotate's new session in its predecessor's pane (rotatestart.ts)
 			if (!claimed && !resumed && !rotated) return;
-			const taken = await membership.promote(false, true).catch((error) => {
-				if (resumed) keepRestored = true; // the owner may still confirm after the claim timed out, and that refresh must not open a tower
-				if (rotated) deliverRotation(pi, s, rotated, (error as Error).message);
-				throw error;
-			});
-			if (!taken.promoted) {
-				tell(taken.text, claimed ? "warning" : "info");
-				if (resumed) roles.forget(); // another main holds the tab, and this session stays a member: its record would claim the next restore
-			} else if (!claimed) await membership.adoptOpener(); // a no-op when the refresh that made it the main did so already (membership.ts)
-			mainDuty.migrate(pi.getSessionName()); // a restored or opened main with the signs of an integrator
-			if (rotated) deliverRotation(pi, s, rotated, taken.promoted ? undefined : taken.text); // its first message once it is the tab's main
-			// A standing main a Herdr restart resumed hears what its revive and successor hear: the restart retired its watches, monitors, and loops (T4 review F001).
-			if (resumed && taken.promoted && event.reason === "startup" && mainDuty.now() === "standing") pi.sendMessage({ customType: ARM_MESSAGE, content: `Straw Boss: a Herdr restart resumed this standing main. ${REARM_TEXT}`, display: true }, { triggerTurn: true });
+			// A retry needs a fresh tab lookup, not another join: the opener's one-time token is already spent.
+			promotion = async () => {
+				const taken = await membership.promote(false, true).catch((error: StartError) => {
+					keepRestored = resumed && !error.final; // retain the opener for a retry or a late confirmation
+					if (error.lookup && !error.final) throw error; // no claim yet, so keep the rotation message for the retry
+					if (rotated && live()) deliverRotation(pi, s, rotated, error.message);
+					throw error;
+				});
+				if (!live()) return;
+				keepRestored = false;
+				if (!taken.promoted) {
+					tell(taken.text, claimed ? "warning" : "info");
+					if (resumed) roles.forget(); // another main holds the tab
+				} else if (!claimed) await membership.adoptOpener();
+				mainDuty.migrate(pi.getSessionName());
+				if (rotated) deliverRotation(pi, s, rotated, taken.promoted ? undefined : taken.text);
+				if (resumed && taken.promoted && event.reason === "startup" && mainDuty.now() === "standing") pi.sendMessage({ customType: ARM_MESSAGE, content: `Straw Boss: a Herdr restart resumed this standing main. ${REARM_TEXT}`, display: true }, { triggerTurn: true });
+			};
+			return promotion();
 		};
 		const proceedOnce = () =>
-			(proceeding ??= proceed()
-				.catch((error: Error & { joining?: boolean; final?: boolean }) => {
+			(proceeding ??= (promotion ?? proceed)()
+				.catch((error: StartError) => {
 					if (!live()) return; // an ended start tells nothing to the session that replaced it, and arms nothing
 					const transport = s.warnings?.background(error);
-					if (!error.joining) { if (!transport) tell(`Straw Boss: ${error.message}`, "error"); return; }
-					// A join that failed is told once and asked again by timer: the channel's connection and owner events (membership.ts) may never come, and a failed look at the pane has no channel to report one.
-					if (!transport) once("join", `Straw Boss: ${error.message}`, "error");
-					if (error.final) return; // what waiting cannot fix (membership.ts `fatal`) is told and left; /boss tries once more when the boss asks
+					if (!error.joining && !error.lookup) { if (!transport) tell(`Straw Boss: ${error.message}`, "error"); return; }
+					if (!transport) once(promotion ? "promote" : "join", `Straw Boss: ${error.message}`, "error");
+					if (error.final) return; // A definitive refusal ends startup retries. An explicit /boss can still try again.
 					proceeding = undefined;
 					failed ||= !transport; // a transport episode reports its own recovery
 					retryLater(proceedOnce);
 				})
 				.finally(() => {
-					if (start === started && !keepRestored) [s.restored, s.restoredOpener] = [false, undefined]; // the promotion consumes it when it makes this session the main; one found main already, or a join that failed, does not
+					if (start === started && !keepRestored) [s.restored, s.restoredOpener] = [false, undefined];
 				}));
 		// Only a definitive answer settles `barred`; whoever asks while an ask is in flight shares it, so each ask is handled once.
 		const answer = () =>

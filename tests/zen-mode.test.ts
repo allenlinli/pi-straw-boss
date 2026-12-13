@@ -157,6 +157,7 @@ test("the Zen button's look: the word beside the gear, the ensō alone on a 44 p
 	assert.ok(!/zen-back|data-zen-away/.test(css), "the old way back and its mark are gone");
 	assert.match(geek, /\[data-view="geek"\] \.zen-enter span::before \{ content: "\["; \} \[data-view="geek"\] \.zen-enter span::after \{ content: "\]"; \}/);
 	assert.match(geek, /\[data-view="geek"\] \.zen-enter svg \{ display: none; \}/, "Geek keeps the word on a phone");
+	assert.match(geek, /\[data-view="geek"\] \.zen-enter b \{ display: none; \}/, "Geek hides the wide label so only [Zen] appears on Home and Settings");
 });
 
 let world = new World();

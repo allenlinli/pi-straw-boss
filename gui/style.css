@@ -1748,7 +1748,7 @@ html:not([data-view="standard"]) :is(.map-title, #map-empty) { padding: 4px 10px
 @media (min-width: 641px) {
 	body:is([data-route="map"], [data-route="settings"]) #map-nav { display: flex; gap: 10px; margin-left: clamp(4px, 3vw, 46px); }
 	#map-nav svg, body:is([data-route="map"], [data-route="settings"]) #link-alerts .link-compact, body:is([data-route="map"], [data-route="settings"]) .zen-enter span { display: none; }
-	body:is([data-route="map"], [data-route="settings"]) #link-alerts .link-wide, html:not([data-view="geek"]) body:is([data-route="map"], [data-route="settings"]) .zen-enter b { display: inline; }
+	body:is([data-route="map"], [data-route="settings"]) #link-alerts .link-wide, body:is([data-route="map"], [data-route="settings"]) .zen-enter b { display: inline; }
 	body[data-route="map"] .bar-acts { flex-wrap: wrap; }
 }
 @media (min-width: 1100px) {

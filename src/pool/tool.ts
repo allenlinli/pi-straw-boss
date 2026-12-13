@@ -20,6 +20,7 @@ import { promote, promoteParks, recordPoolSlips } from "./promote.ts";
 import { claimable, HISTORY, type Item, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
 import { findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
 import { timeBlocked } from './timeblock.ts';
+import { timedTodoResult } from './timehint.ts';
 import { branchProblem } from "../workerslip.ts";
 
 // The pool tool (docs/specs/2026-12-11-shared-pool.md §1): only a local claim imports the move into the caller's ledger.
@@ -228,7 +229,9 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	pi.on("tool_result", (event, ctx) => {
 		const input = event.input as Json | undefined, details = event.details as Json | undefined;
 		if (event.toolName === "call_tower" && !event.isError && input?.why === "shared" && typeof input.message === "string" && who() === "main" && !d.remote() && poolEnabled(guiDir)) recordPoolSlips(guiDir, ctx.cwd, me(), input.message);
-		if (event.toolName === "todo" && !event.isError && input?.action === "move" && input.to === "pool" && typeof details?.movePath === "string" && !refusePoster()) pending.add(details.movePath); // a poster the spec refuses records nothing (review F003)
+		if (event.toolName !== "todo" || event.isError || refusePoster()) return;
+		if (input?.action === "move" && input.to === "pool" && typeof details?.movePath === "string") pending.add(details.movePath);
+		if (!details?.error) return timedTodoResult(kit, ctx.cwd ?? cfg.cwd(), event);
 	});
 	const flushMoves = (cwd: string, wrapping = false) => {
 		if (!poolEnabled(guiDir)) { pending.clear(); return ""; }

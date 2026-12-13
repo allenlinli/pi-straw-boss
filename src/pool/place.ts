@@ -4,11 +4,9 @@ import { pushItem } from "./away.ts";
 import {claimable, type Item, type Links} from "./rule.ts";
 import { poolLinks, readItems, readPools, updateItem } from "./store.ts";
 import { checkTask } from "./task.ts";
+import { ticketBlocksTransfer } from "./transfer.ts";
 
-// Posting to a teammate's device (docs/specs/2026-12-02-todo-pool.md §3 "Who may post, and where", §7 `device: "auto"`), under today's trust rules unchanged: the target's policy must trust this computer at
-// `dispatch` and a box held by another controller refuses, both judged on the target by code (`targetRefusal`, the checks a worker slip and a hold pass); the home refuses before anything goes what it can see
-// itself (`homeRefusal`). An unattended computer posts to its own pool only (boss decision 3). `auto` keeps the item here and pushes it, once nobody here claimed it in 5 minutes, to the first unattended,
-// unheld teammate whose fresh capacity row has room for its points.
+// The home checks placement here. The target checks dispatch trust and holds again (targetRefusal; docs/specs/2026-12-02-todo-pool.md §3, §7).
 
 const MIN = 60_000;
 /** An `auto` item waits this long for a claimant here; a box that refused it is not asked again for an hour; a capacity row older than 30 minutes says nothing of room. */
@@ -20,6 +18,7 @@ const LOAD_MAX = 0.7;
 export function homeRefusal(o: { attended: boolean; self: string; target: PoolTarget; item: Item; teamProject: string | undefined }): string | undefined {
 	if (!o.attended) return "an unattended computer posts work to its own pool only: ask its controller with link_wait";
 	if (o.item.kind === "standing") return "a standing item stays on the computer it was posted to";
+	if (o.item.promotion?.pending) return "ticket creation is unconfirmed; check the tracker before transferring this item";
 	if (o.target.heldBy && o.target.heldBy !== o.self) return `${o.target.label} (${o.target.short}) is held by another controller: its capacity is that device's`;
 	if (!o.target.poolOk) return `not every device of the team takes pool items yet (${POOL_CAP}): an older pi-straw-boss, or one not heard from for 2 hours`;
 	if (!o.teamProject || !inside(o.item.project, o.teamProject)) return "the item's project is not in the folder the team binds on this computer";
@@ -35,7 +34,9 @@ export function pickAuto(it: Item, targets: readonly PoolTarget[], self: string,
 	return targets.find((t) => !t.attended && t.poolOk && (!t.heldBy || t.heldBy === self) && !refused.has(t.label) && roomFor(t, it.task.points ?? 1, now));
 }
 /** An `auto` item nobody here took in 5 minutes since it was posted or came back. */
-const autoDue = (it: Item, pool:Item[], now: number, link: Links) => it.device?.to === "auto" && !it.source && claimable(it,pool,now,undefined,link) && it.kind === "once" && !it.claim && !it.from && now - Math.max(it.posted.at,it.until??0, ...it.history.filter((h) => h.what === "returned").map((h) => h.at)) >= AUTO_AFTER_MS;
+const autoDue = (it: Item, pool: Item[], now: number, link: Links) => it.device?.to === "auto" && !ticketBlocksTransfer(it)
+	&& claimable(it, pool, now, undefined, link) && it.kind === "once" && !it.claim && !it.from
+	&& now - Math.max(it.posted.at, it.until ?? 0, ...it.history.filter((h) => h.what === "returned").map((h) => h.at)) >= AUTO_AFTER_MS;
 
 export interface PlaceDeps {
 	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;

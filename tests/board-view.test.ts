@@ -11,6 +11,7 @@ import { sliceNet } from "../src/operateslice.ts";
 import { writeLine } from "./lines.ts";
 import { lineEntries } from "../src/boardline.ts";
 import { capDir } from "../src/capacity.ts";
+import { topicsDir, writeTopic } from "../src/topic.ts";
 
 // The work board on the boss's own page (docs/specs/2026-11-09-board-view.md, Data): the rows the server builds for the net snapshot and for `/boss board`. Ended entries stay while their file exists, the stale flag
 // come from the server's reading, a live main with no line is a row, and no ally row is ever made.
@@ -47,6 +48,14 @@ test("the net snapshot carries the local board: a row per live main in tab order
 	assert.deepEqual([rows[0]!.now, rows[0]!.items, rows[0]!.src, rows[0]!.updated, rows[0]!.state], ["MP-1 export", [{ t: "a", done: true }, { t: "b", done: false }], "todo", NOW - 12 * MIN, "idle"]);
 	assert.deepEqual(rows[1], { session: "main-2", workspace: "Alpha", tab: "tab wA:t2", main: "reports", state: "idle", items: [] }, "a live main with no line: name and tab only");
 	assert.equal(rows[2]!.role, "train");
+});
+
+test("the board carries just the topic pick's display fields, never on an operated box or a train", async () => {
+	const root = state(), pick = { by: "jev" as const, key: "billing", model: "p/m", thinking: "medium" };
+	for (const session of ["main-1", "train-1"]) writeTopic(topicsDir(root), { v: 1, session, name: "billing", scope: "fix invoices", repos: [root], by: "tower", at: NOW, pick: { ...pick, reason: "private", probability: 0.9 } });
+	const net = await read(join(root, "board"));
+	assert.deepEqual(net.board!.map(r => r.pick), [pick, undefined, undefined, undefined]);
+	assert.ok(!JSON.stringify(sliceNet(net, { box: true, has: () => true })).includes("p/m"));
 });
 
 test("an ended entry stays listed while its file exists, however old: that is the point of the view (a tower's board_read hides it after 30 minutes)", async () => {

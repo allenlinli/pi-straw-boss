@@ -16,10 +16,10 @@ export function recordedLaunch({ model, thinking, thinkingBias }: MainPick, give
 const oneLine = (text: string) => text.replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, " ");
 export function modelLine(p: MainPick, recorded = false, given?: string): string {
 	const ref = p.model ?? "pi default";
-	if (recorded) return oneLine(`model: ${ref} (recorded${given && given !== p.model ? `; given ${given} ignored` : ""})`);
+	const choice = (p.key ? `${p.key} → ` : "") + ref + (p.thinking ? ` · ${p.thinking}` : p.thinkingBias ? " · auto" : "");
+	if (recorded) return oneLine(`model: ${choice} (recorded${given && given !== p.model ? `; given ${given} ignored` : ""})`);
 	if (p.by === "given") return `model: ${ref} (given)`;
-	const choice = ref + (p.thinking ? ` · ${p.thinking}` : p.thinkingBias ? " · auto" : "");
-	if (p.by === "jev") return oneLine(`model: ${p.key} → ${choice} (Jev${p.probability === undefined ? "" : ` ${p.probability.toFixed(2)}`})`);
+	if (p.by === "jev") return oneLine(`model: ${choice} (Jev${p.probability === undefined ? "" : ` ${p.probability.toFixed(2)}`})`);
 	return oneLine(`model: ${choice} (${!p.reason || p.reason === "No eligible criteria" ? "no categories" : p.reason})`);
 }
 

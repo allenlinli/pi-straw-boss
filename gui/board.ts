@@ -87,6 +87,12 @@ async function ask(box: HTMLElement, row: BoardViewRow) {
 	else say(box, failure(r));
 	redraw(box);
 }
+function modelChip(p: NonNullable<BoardViewRow["pick"]>) {
+	const source = p.by === "jev" ? m.board_model_jev() : p.by === "given" ? m.board_model_given() : m.board_model_recorded();
+	const title = [p.key, source].filter(Boolean).join(m.board_cap_sep());
+	return h("span", { class: "board-model plan-badge", title }, [p.model ?? m.board_model_default(), p.thinking].filter(Boolean).join(m.board_cap_sep()));
+}
+
 function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: number, keep: Set<string>): HTMLElement {
 	const hit = live(r) ? locate(net, r.session) : undefined, name = nameOf(r);
 	const route = hit ? formatRoute({ view: "session", ws: hit.base.id, key: r.session }) : undefined, count = r.count ?? (r.items.length ? { done: r.items.filter((i) => i.done).length, total: r.items.length } : undefined);
@@ -105,6 +111,7 @@ function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: num
 		h("div", { class: "board-line" },
 			...(live(r) ? [icon(r.role === "train" ? "train" : unitIcon("main", (hit?.u as { duty?: string } | undefined)?.duty), "board-mark")] : []),
 			route ? h("a", { class: "board-name", href: route, "data-route": route }, name) : h("b", { class: "board-name" }, name),
+			...(r.pick ? [modelChip(r.pick)] : []),
 			...(r.role === "train" ? [h("span", { class: "board-tag" }, noun("role_train"))] : []),
 			h("span", { class: "board-state" }, ...(r.stale && live(r) ? [icon("stale")] : []), stateWord(r)),
 			...(r.paused ? [h("span", { class: "board-pause" }, icon("paused"), pauseText(r))] : []),

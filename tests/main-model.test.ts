@@ -120,7 +120,7 @@ test("a dead fork pane reopens with its recorded bias, even after a topic edit a
 	await first.stop();
 	world.herdr.panes = world.herdr.panes.filter(p => p.pane_id !== first.pane);
 	configure({ model: "faux/faux-1" });
-	checkLine(await tower.tool("boss_open_main", args), `model: ${astra} (recorded)`);
+	checkLine(await tower.tool("boss_open_main", args), `model: sb → ${astra} · auto (recorded)`);
 	assert.deepEqual(starts().map(a => a.slice(-6)), [[...auto, "--session-id", id], [...auto, "--session-id", id]]);
 	assert.equal(states.length, 1);
 	assert.equal(before?.by, "jev");
@@ -187,7 +187,7 @@ test("an adopter inherits the closed main's pick without classifying the new top
 	writeTopic(topicsDir(world.stateDir), { v: 1, session: id, ...sbTopic(), by: "tower", at: Date.now(), pick });
 	configure({ model: "faux/faux-1" });
 	const opened = await tower.tool("boss_open_main", { ...openSb(), sender: id, adopt: id, model: "faux/faux-1" });
-	checkLine(opened, `model: ${astra} (recorded; given faux/faux-1 ignored)`);
+	checkLine(opened, `model: ${astra} · auto (recorded; given faux/faux-1 ignored)`);
 	const main = (opened.details as { main: string }).main;
 	assert.deepEqual(starts().at(-1)!.slice(-6), [...auto, "--session-id", main]);
 	assert.deepEqual(pickOf(main), pick);
@@ -349,7 +349,7 @@ test("a tower run records the Jev result through run-tool, then reports recorded
 	assert.equal(starts().length, 2, JSON.stringify(results(r.session)));
 	assert.equal(states.length, 1);
 	assert.deepEqual((sent[1] as { pick: unknown }).pick, { by: "recorded" });
-	for (const expected of [line, `model: ${astra} (recorded)`]) {
+	for (const expected of [line, `model: sb → ${astra} · medium (recorded)`]) {
 		assert.ok(JSON.stringify(logs).includes(expected), JSON.stringify(logs));
 		assert.ok(results(r.session).some(text => text.split("\n").includes(expected)));
 	}

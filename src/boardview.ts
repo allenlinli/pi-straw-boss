@@ -12,6 +12,8 @@ import { isCoordinatorDuty } from "./duty.ts";
 import { readHold, readHolding } from "./hold.ts";
 import type { Net } from "./net.ts";
 import type { Snooze } from "./snooze.ts";
+import { holdsTopic, readTopic, topicsDir } from "./topic.ts";
+import type { MainPick } from "./host/main-launch.ts";
 
 type Keyed = { key: string; subs: Keyed[] };
 
@@ -23,6 +25,7 @@ type Keyed = { key: string; subs: Keyed[] };
  * (as `board_read`); `open`: see below. A live main with no line is a row with its name and tab only.
  */
 export interface BoardViewRow {
+	pick?: Pick<MainPick, "by" | "key" | "model" | "thinking">;
 	activity?: string; background?: Background;
 	steers?: LiveMain["steers"];
 	session: string;
@@ -117,7 +120,13 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 			try {
 				const open = openSessions(net);
 				for (const id of live) open.add(id);
-				const rows = boardRows(entries(o.dir), mainsOfNet(net), o.now(), open, readDevice(capDir(o.dir), o.now()));
+				const mains = mainsOfNet(net), dir = topicsDir(dirname(o.dir));
+				const rows = boardRows(entries(o.dir), mains, o.now(), open, readDevice(capDir(o.dir), o.now()));
+				const owners = new Set(mains.filter(m => holdsTopic({ role: m.role ?? "main", duty: m.duty })).map(m => m.session));
+				for (const row of rows) {
+					const p = owners.has(row.session) && readTopic(dir, row.session)?.pick;
+					if (p) row.pick = { by: p.by, key: p.key, model: p.model, thinking: p.thinking ?? (p.thinkingBias ? "auto" : undefined) };
+				}
 				return rows.length ? rows : undefined;
 			} catch {
 				return undefined;

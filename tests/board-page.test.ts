@@ -45,6 +45,18 @@ const box = () => {
 const rowEl = (b: El, session: string) => b.querySelector(`.board-row[data-session="${session}"]`) as El;
 const reset = () => { io.now = () => NOW; io.later = () => {}; io.post = async () => ({ ok: true, status: 200, body: {} }); page.body.replaceChildren(); };
 
+test("a local topic pick shows its model and thinking beside the main, with category and source on hover", () => {
+	const b = box();
+	fillBoard(b as never, net([row({ session: "s-1", pick: { model: "p/m", thinking: "medium", key: "<billing>", by: "jev" } }), row({ session: "s-2", pick: { model: "p/n", by: "given" } }), row({ session: "s-3" })]));
+	const chips = b.querySelectorAll(".board-line .board-model");
+	assert.deepEqual(chips.map(c => c.textContent), ["p/m · medium", "p/n"]);
+	assert.equal(chips[0]!.getAttribute("title"), "<billing> · Jev");
+	assert.equal(chips[1]!.getAttribute("title"), "Given");
+	fillBoard(b as never, net([row({ session: "s-1", pick: { by: "fallback" } })]));
+	assert.equal(b.querySelector(".board-model")?.textContent, "pi default");
+	assert.equal(b.querySelector(".board-model")?.getAttribute("title"), "Recorded fallback");
+});
+
 test("the checklist and the plan show a ticket chip only beside the bound item", () => {
 	const b = box(), items = [{ t: "fix", done: false, ticket: "MP-123" }, { t: "check", done: false }];
 	for (const plan of [undefined, { graph: "single-loop" as const, nodes: items.map((i, id) => ({ id, ...i, status: "pending" as const })) }]) {

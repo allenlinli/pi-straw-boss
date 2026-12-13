@@ -1477,6 +1477,7 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .board-row > .board-activity, .board-row > .board-now, .board-row > .board-none, .board-row > .board-items { grid-column: 1 / -1; }
 .board-row[data-state="ended"] { border-style: dashed; opacity: 0.85; } .board-row[data-stale] { border-color: color-mix(in srgb, var(--gold) 60%, var(--line)); }
 .board-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-height: 44px; }
+.board-model { overflow-wrap: anywhere; }
 .board-name { font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; } a.board-name { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); text-decoration: none; } a.board-name:hover, a.board-name:focus-visible { text-decoration: underline; }
 .board-tag, .board-state, .board-age, .board-cap, .board-snooze { font-size: 12px; color: var(--dim); } .board-row[data-stale] .board-state, .board-cap[data-paused] { color: var(--gold); }
 .board-activity, .board-now, .board-none { margin: 0 0 2px; overflow-wrap: anywhere; white-space: pre-wrap; } .board-activity, .board-none { color: var(--dim); }

@@ -45,7 +45,9 @@ To take only one ticket, name its ticket id or pool id, for example `pool {"acti
 Even a named ticket must wait until its `until` time and every link in `waitsOn` have been reached.
 
 The server never offers tickets on its own.
-It skips tickets reserved here or on a main's open todo list, and asks only devices with mutual `dispatch` trust about the selected ticket.
+It skips tickets reserved here or on a main's open todo list.
+It asks about the selected ticket only within teams for that project, and only when both devices share `status` and trust each other at `dispatch`.
+If the server cannot confirm the project from the reservation, it sends nothing and reports `not asked`.
 A positive reply rules the ticket out. A missing reply after five seconds is reported as `unknown` and does not block the claim.
 If pi-team-work cannot answer, use `team_work start APP-42`.
 If the tracker refuses, an unnamed claim tries the next candidate. If the outcome is unclear, check the tracker instead of claiming again.

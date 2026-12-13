@@ -8,8 +8,7 @@ import type { CloseoutRecord } from "./closeoutrule.ts";
 import { OWED_MS, owedDir } from "./owed.ts";
 import { type Hit, type Live, type OwnerAnswer, ownersOf, type Relation, sameTicket, tokenIn } from "./owner.ts";
 import { lineageOf } from "./pool/lineage.ts";
-import { readItems, readPools } from "./pool/store.ts";
-import { ticketOwner } from "./pool/tickets.ts";
+import { poolHits, type PoolHits } from "./pool/owner.ts";
 import { roleFiles } from "./roles.ts";
 import { readTickets } from "./ticketindex.ts";
 import { trainboardDir } from "./train/board.ts";
@@ -21,14 +20,18 @@ export const DEADLINE_MS = 2000, FILES = 64;
 interface CarFileLike { app: string; coordinator: string; car: { tickets: string[]; head: string }; states: { state: string; at: string; train?: unknown }[] }
 /** What the owner lookup reads of the car book (server/carbook.ts `ownerRead`): its forwards, each car life with whether its train holds its head, and the history a start took back. */
 export interface CarRead { forwards: readonly { from: string; to: string[]; at: number; slips: readonly { app: string; tickets: string[]; head: string }[] }[]; lives: readonly { project: string; file: CarFileLike; riding: boolean }[]; unconfirmed: readonly { project: string; file: CarFileLike }[] }
-export interface OwnerDeps {
+export interface PoolScope {
+	/** A peer may only learn about pools inside its team's project. */
+	includePool?(project: string): Promise<boolean>;
+	/** Local routing evidence from the same read, never a field of an owner or its JSON. */
+	ticketProject?(project: string | undefined): void;
+}
+export interface OwnerDeps extends PoolScope {
 	stateDir: string; now: number;
 	/** The car book, or why there is none (`cars` in the answer). */
 	cars?: CarRead; carsWhy?: string;
 	/** The live mains of the net's look; none: nothing is said live or dead (`net` says why). */
 	live?: ReadonlyMap<string, Live>; netWhy?: string;
-	/** A peer may only learn about pools inside its team's project. */
-	includePool?(project: string): Promise<boolean>;
 	/** The deadline's wait (a test's clock); default a real timer. */
 	sleep?(ms: number): Promise<void>;
 	sources?: Partial<Record<Source, (key: string) => Promise<Hit[]>>>; // Test overrides.
@@ -74,22 +77,6 @@ async function closeouts(dir: string, key: string): Promise<Hit[]> {
 		return arr(r.tickets).filter((t) => sameTicket(t.id, key)).map((t): Hit => ({ kind: "closeout", relation: todoRelation(t.status), match: "ticket", session, name: clean(main.name, 40), ...(str(main.workspaceLabel) ? { workspace: clean(main.workspaceLabel, 40) } : {}), state: "closed", ...(num(r.at) !== undefined ? { at: num(r.at)! } : {}),
 			...(taken && typeof taken.by === "string" ? { taken: { how: String(taken.how), by: taken.by, at: new Date(num(taken.at) ?? 0).toISOString() } } : {}), evidence: [{ source: "closeout", todo: num(t.id), ...(r.expired !== undefined ? { expired: true } : {}) }] }));
 	}))).flat();
-}
-const POOL: Record<string, Relation> = { open: "open", claimed: "claimed", sending: "sent", sent: "sent", done: "done", dropped: "dropped" };
-/** Scope both ticket reservations and work items by pool: a team main can hold work in another project. */
-async function pool(stateDir: string, key: string, include?: OwnerDeps["includePool"]): Promise<Hit[]> {
-	const all = readPools(stateDir), pools = include ? (await Promise.all(all.map(async p => await include(p.project) ? [p] : []))).flat() : all;
-	const claims = await Promise.all(pools.map(p => ticketOwner(stateDir, p.key, key)));
-	const hits = pools.flatMap((p) => readItems(stateDir, p.key)).flatMap((it): Hit[] => {
-		const relation = POOL[it.state], match = sameTicket(it.task.metadata?.ticket, key) ? "ticket" : tokenIn(it.task.subject, key) ? "subject" : undefined;
-		if (!relation || !match || it.dispatch) return []; // a dispatched item is seen only by towers and its lineages (the boss, A1: 「維持現在的範圍」; TD-F008)
-		const { claim, away, from } = it;
-		const holder = relation === "claimed" && claim && !claim.by.startsWith("script:") ? claim.by : undefined, when = relation === "claimed" ? claim?.at : relation === "sent" ? away?.at : it.posted.at;
-		return [{ kind: "pool", relation, match, ...(holder ? { session: holder } : {}), ...(relation === "sent" && away ? { device: clean(away.label, 40) } : {}), item: it.id, ...(when !== undefined ? { at: when } : {}),
-			evidence: [{ source: "pool", state: it.state, ...(claim && !holder ? { by: clean(claim.by, 40) } : {}), ...(away?.remote ? { remote: clean(away.remote.state, 20), ...(away.remote.holder ? { holder: clean(away.remote.holder, 40) } : {}) } : {}), ...(from ? { from: clean(from.label, 40) } : {}) }] } satisfies Hit];
-	});
-	for (const c of claims) if (c) hits.push({ kind: "pool", relation: "claimed", match: "ticket", session: c.session, at: c.at, ...(c.uid ? { item: c.uid } : {}), evidence: [{ source: "ticket-claim" }] });
-	return hits;
 }
 /** The train boards: the cars a train rides (or dropped), and the integrator's forming trains; the 64 newest boards in departure order, the cut named (review R-F001: boards are kept 30 days). */
 async function trainboard(dir: string, key: string, cut: (source: Source) => void): Promise<Hit[]> {
@@ -149,12 +136,17 @@ export function carHits(c: CarRead, key: string): Hit[] {
 
 /** The answer for one query: every source started at once, each cut off at the deadline (`partial`), the hits joined by the core. */
 export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerDeps): Promise<OwnerAnswer> {
-	const s = d.stateDir, cuts = new Set<Source>(), cut = (source: Source) => void cuts.add(source), read: Record<Source, (key: string) => Promise<Hit[]>> = {
-		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => pool(s, k, d.includePool),
+	const s = d.stateDir, cuts = new Set<Source>(), cut = (source: Source) => void cuts.add(source), read: Record<Source, (key: string) => Promise<Hit[] | PoolHits>> = {
+		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => poolHits(s, k, d.includePool),
 		trainboard: (k) => trainboard(trainboardDir(s), k, cut), jobs: (k) => jobs(join(s, "jobs", "run"), k), cars: async (k) => (d.cars ? carHits(d.cars, k) : []), ...d.sources,
 	};
 	const files = lineageFiles(s).catch(() => ({ records: [], closeouts: [], heirs: new Map<string, string>() })), late = (d.sleep ?? ((ms) => new Promise<void>((r) => void setTimeout(r, ms).unref())))(DEADLINE_MS).then(() => undefined);
-	const got = await Promise.all((Object.keys(read) as Source[]).map(async (name) => [name, await Promise.race([read[name](q.key).catch((): Hit[] => []), late])] as const));
+	const got = await Promise.all((Object.keys(read) as Source[]).map(async name => {
+		const result = await Promise.race([read[name](q.key).catch((): Hit[] => []), late]);
+		// Only the race winner can start a point lookup. Other sources keep their own deadlines.
+		if (name === "pool") d.ticketProject?.(!Array.isArray(result) && !cuts.has(name) ? result?.project : undefined);
+		return [name, Array.isArray(result) ? result : result?.hits] as const;
+	}));
 	const memo = await Promise.race([files, late]), lineage = new Map<string, string[]>(), partial = [...got.filter(([name, h]) => h === undefined || cuts.has(name)).map(([name]) => name), ...(memo ? [] : ["lineage"])]; // late, or cut at its cap
 	const answer = ownersOf({ ticket: q.ticket, at: d.now, hits: got.flatMap(([, h]) => h ?? []), lineage: (x) => lineage.get(x) ?? (lineage.set(x, lineageOf(s, x, memo ?? { records: [], closeouts: [], heirs: new Map() })), lineage.get(x)!), ...(d.live ? { live: d.live } : {}) });
 	return { ...answer, ...(partial.length ? { partial } : {}), ...(d.cars ? {} : { cars: `unknown (${d.carsWhy ?? "sb server not running"})` }), ...(d.live ? {} : { net: `unknown (${d.netWhy ?? "no recent look of the net"}): no main is said live or dead` }) };

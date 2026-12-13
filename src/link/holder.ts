@@ -3,7 +3,7 @@ import { HolderDialogs } from "./holddialogs.ts";
 import { HolderAdjust } from "./holdadjust.ts";
 import { HolderJob } from "./holdjob.ts";
 import { HolderOwner } from "./holdowner.ts";
-import type { OwnerWire } from "./ownerwire.ts";
+import type { OwnerScope, OwnerWire } from "./ownerwire.ts";
 import type { JobWire } from "./jobwire.ts";
 import type { AdjustWire } from "./capwire.ts";
 import { TowerInbox } from "./holdinbox.ts";
@@ -607,7 +607,7 @@ export class LinkHolder {
 	private takeConfirmAnswer(run: TeamRun, roster: RosterState, header: Header, p: ConfirmAnswer): void { return this.dialogs.takeConfirmAnswer(run, roster, header, p); }
 	confirmRequests(): ConfirmView[] { return this.dialogs.confirmRequests(); }
 	answerConfirm(dialogId: string, allow: boolean, digest?: string): Promise<{ ok: true } | { ok: false; error: string }> { return this.dialogs.answerConfirm(dialogId, allow, digest); }
-	ownerPoint(ticket: string, fresh = false) { return this.owners.lookup(ticket, fresh); }
+	ownerPoint(ticket: string, scope: OwnerScope) { return this.owners.lookup(ticket, scope); }
 	dispatchPeer(id:string) { return this.o.config().trust.get(id)==='dispatch'; }
 	policyOf(team: string): { project: string; share: Share } | undefined { return this.dialogs.policyOf(team); }
 	dialogControllers(): { team: string; device: string }[] { return this.dialogs.dialogControllers(); }

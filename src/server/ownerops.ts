@@ -1,9 +1,10 @@
 import { allyLabel } from "../boardauto.ts";
 import { DEVICE_FRESH_MS, type MainFacts } from "../capacity.ts";
-import { type OwnerPoint, type PeerOwner, type PeerRelation, singleTicket } from "../link/ownerwire.ts";
+import { OWNER_MS, type OwnerPoint, type OwnerScope, type PeerOwner, type PeerRelation, singleTicket } from "../link/ownerwire.ts";
 import { insideAsync } from "../link/routing.ts";
 import { type Live, type Owner, ownerQuery, TICKET_FORM } from "../owner.ts";
-import { lookupOwners, type OwnerDeps } from "../ownersources.ts";
+import { DEADLINE_MS, lookupOwners, type OwnerDeps, type PoolScope } from "../ownersources.ts";
+import { reservedProject } from "../pool/owner.ts";
 import type { CarBook } from "./carbook.ts";
 import type { Reply, Request } from "./socket.ts";
 
@@ -13,7 +14,7 @@ export interface OwnerOps {
 	book?(): Pick<CarBook, "ownerRead"> | undefined;
 	/** The capacity watch's latest live mains, and the panes eligible for the ally board (never on the wire). */
 	look?(): { at: number; facts: readonly Pick<MainFacts, "session" | "name" | "workspace" | "workspaceLabel" | "tab" | "state" | "workers">[]; scope?: ReadonlyMap<string, { cwd: string; name: string }> } | undefined;
-	point?(ticket: string, fresh: boolean): OwnerPoint | undefined;
+	point?(ticket: string, scope: OwnerScope): OwnerPoint | undefined;
 	sleep?: OwnerDeps["sleep"]; sources?: OwnerDeps["sources"];
 }
 type Look = ReturnType<NonNullable<OwnerOps["look"]>>;
@@ -22,10 +23,10 @@ export function liveOf(look: Look, now: number): Map<string, Live> | undefined {
 	if (!look || now - look.at > DEVICE_FRESH_MS) return undefined;
 	return new Map(look.facts.map((m) => [m.session, { name: m.name, state: m.state, workspace: m.workspaceLabel ?? m.workspace, ...(m.tab ? { tab: m.tab } : {}), workers: [...m.workers] }]));
 }
-function local(o: OwnerOps, q: { ticket: string; key: string }, look: Look, project?: string) {
+function local(o: OwnerOps, q: { ticket: string; key: string }, look: Look, scope: PoolScope) {
 	const now = o.now(), live = liveOf(look, now), cars = o.book?.()?.ownerRead();
 	return lookupOwners(q, { stateDir: o.stateDir, now, ...(cars ? { cars } : { carsWhy: "the sb server is still starting" }), ...(live ? { live } : { netWhy: "the sb server has no look of the net from the last 5 minutes" }),
-		...(project ? { includePool: (dir: string) => insideAsync(dir, project) } : {}), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.sources ? { sources: o.sources } : {}) });
+		...scope, ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.sources ? { sources: o.sources } : {}) });
 }
 function relationOf(h: Owner): PeerRelation | undefined {
 	if (h.match !== "ticket" || h.device || h.state === "unconfirmed (restart)") return;
@@ -38,7 +39,7 @@ function relationOf(h: Owner): PeerRelation | undefined {
 export async function answerForPeer(o: OwnerOps, ticket: string, project: string): Promise<PeerOwner | undefined> {
 	const q = ownerQuery(ticket), look = o.look?.();
 	if ("refusal" in q || !singleTicket(ticket) || !look?.scope || !liveOf(look, o.now())) return;
-	const answer = await local(o, q, look, project);
+	const answer = await local(o, q, look, { includePool: dir => insideAsync(dir, project) });
 	for (const hit of answer.owners) {
 		const relation = relationOf(hit), pane = hit.session && look.scope.get(hit.session);
 		if (!relation || !pane || !await insideAsync(pane.cwd, project)) continue;
@@ -48,15 +49,27 @@ export async function answerForPeer(o: OwnerOps, ticket: string, project: string
 	}
 	return answer.partial || answer.net || answer.cars ? undefined : { hit: false };
 }
+function point(o: OwnerOps, ticket: string, scope: OwnerScope) {
+	try { return o.point?.(ticket, scope); } catch { return; } // a failed link cannot prevent the local read
+}
+async function freshReports(o: OwnerOps, ticket: string, pool: unknown): Promise<Reply> {
+	const freshUntil = o.now() + OWNER_MS;
+	const late = o.sleep?.(OWNER_MS) ?? new Promise<void>(resolve => setTimeout(resolve, OWNER_MS).unref());
+	const project = await Promise.race([reservedProject(o.stateDir, pool, ticket), late.then(() => undefined)]);
+	return { ok: true, ...await point(o, ticket, { project, freshUntil })?.done };
+}
 /** The ordinary owner answer never waits for the network. A proactive claim asks `owner-point` for just the fresh peer reports. */
 export function ownerReply(o: OwnerOps, request: Request): Promise<Reply> | undefined {
 	if (request.cmd !== "owner" && request.cmd !== "owner-point") return undefined;
 	const q = ownerQuery(request.ticket), fresh = request.cmd === "owner-point";
 	if ("refusal" in q || (fresh && !singleTicket(request.ticket))) return Promise.resolve({ ok: false, error: `Not a ticket id: ${TICKET_FORM}.` });
-	let point: OwnerPoint | undefined;
-	try { point = o.point?.(q.ticket, fresh); } catch { /* a failed link cannot prevent the local read */ }
-	if (fresh) return point ? point.done.then(r => ({ ok: true, ...r })) : Promise.resolve({ ok: true });
-	return local(o, q, o.look?.()).then(a => ({ ok: true, ...a, ...point?.read() }), (error: Error) => ({ ok: false, error: error.message }));
+	if (fresh) return freshReports(o, q.ticket, request.pool);
+	// A main can hold tickets from several projects. Its current pane and a subject mention prove no binding.
+	const valid = singleTicket(request.ticket), until = o.now() + DEADLINE_MS;
+	let reports: OwnerPoint | undefined;
+	return local(o, q, o.look?.(), { ticketProject: project => {
+		reports = point(o, q.ticket, { project: valid && o.now() < until ? project : undefined });
+	} }).then(a => ({ ok: true, ...a, ...reports?.read() }), (error: Error) => ({ ok: false, error: error.message }));
 }
 /** The answer for a tower run's `board_read {ticket}` (runtools.ts): the op's, a refusal thrown. */
 export const ownerAnswer = async (o: OwnerOps, ticket: unknown): Promise<Record<string, unknown>> => (({ ok, error, ...a }) => { if (!ok) throw new Error(String(error)); return a; })(await ownerReply(o, { cmd: "owner", ticket })!);

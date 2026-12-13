@@ -13,6 +13,7 @@ import { decodePlaintext, encodePlaintext, type TowerMessage } from "../src/link
 import { LinkStore } from "../src/link/store.ts";
 import { ownerLines, type OwnerAnswer } from "../src/owner.ts";
 import { claimItem, poolDir, poolKey, postItem } from "../src/pool/store.ts";
+import { reserveTicket, ticketTaken } from "../src/pool/tickets.ts";
 import * as ops from "../src/server/ownerops.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { FakeRelay } from "./link/fake-relay.ts";
@@ -62,8 +63,15 @@ function rig(who: "alice" | "bob", old = false) {
 	const sink = { answer: async (ticket: string, bound: string) => { calls.push(ticket); return ops.answerForPeer(o, ticket, bound); }, sleep: (ms: number) => new Promise<void>(resolve => clock.at(clock.elapsed() + ms, resolve)) };
 	const holder = new LinkHolder({ store, isHolder: () => true, now: clock.now, config: () => policy, runsOn: () => true, net: async () => netOf([]), relay: clientFor(relay), offer: () => {}, notify: () => {}, drainMs: 20, capsMinMs: 1, ...(old ? {} : { owner: sink }) });
 	holders.push(holder);
-	const options = { ...o, point: (ticket: string, fresh: boolean) => holder.ownerPoint(ticket, fresh) };
-	return { holder, o, sink, scope, fact, calls, policy, project, query: (ticket: unknown, cmd = "owner-point") => ops.ownerReply(options, { cmd, ticket }) };
+	const options: ops.OwnerOps = { ...o, point: (ticket, scope) => holder.ownerPoint(ticket, scope) };
+	const pool = poolKey(project);
+	function query(ticket: unknown, cmd = "owner-point") {
+		if (typeof ticket === "string" && !ticketTaken(stateDir, pool.key, ticket)) {
+			assert.ok(!("refusal" in reserveTicket(stateDir, { cwd: project, ticket, session: fact.session, now: clock.now() })));
+		}
+		return ops.ownerReply(options, { cmd, ticket, pool: pool.key });
+	}
+	return { holder, o, sink, scope, fact, calls, policy, project, query };
 }
 async function pair(old = false) {
 	const a = rig("alice"), b = rig("bob", old);
@@ -119,10 +127,10 @@ test("a local answer never waits; another read collects the late reply, and drop
 	const gate = Promise.withResolvers<void>(), answer = b.sink.answer;
 	b.sink.answer = async (...args) => { await gate.promise; return answer(...args); };
 	const now = await a.query("WEB-0", "owner");
-	assert.equal((now?.owners as unknown[]).length, 1);
+	assert.deepEqual((now?.owners as OwnerAnswer["owners"]).map(o => o.kind), ["main", "pool"]);
 	assert.deepEqual(now?.unknown, [{ device: LABELS.bob, why: "pending" }]);
 	gate.resolve();
-	const found = await a.holder.ownerPoint("web-0").done;
+	const found = await a.holder.ownerPoint("web-0", poolKey(a.project)).done;
 	assert.deepEqual(found, { peers: [hit] });
 	const later = await a.query("WEB-0", "owner");
 	assert.deepEqual(later?.peers, [hit]);
@@ -181,7 +189,7 @@ test("F002/F003: one result per device; a different member, team or stale reply 
 	policy.trust.set(bob.id, "dispatch");
 	const c = { now: clock.now, runs: () => runs, running: () => true, device: () => ({ keys: alice }), loadTeam: () => ({ state: roster }),
 		o: { isHolder: () => true, config: () => policy, owner: { sleep: (ms: number) => new Promise<void>(r => clock.at(ms, r)) } } } as unknown as HolderCore;
-	const link = new HolderOwner(c, new HolderSend(c)), point = link.lookup("WEB-0");
+	const link = new HolderOwner(c, new HolderSend(c)), point = link.lookup("WEB-0", poolKey(root));
 	assert.equal(sent.length, 1);
 	const probe = openEnvelope(sent[0]!, { team: TEAM, self: bob.id, roster, keys: roster.keys, lastSeq: new Map(), lastEphemeral: new Map(), now: clock.now() });
 	assert.ok(probe.ok);
@@ -197,7 +205,7 @@ test("F002/F003: one result per device; a different member, team or stale reply 
 	clock.advance(5000);
 	assert.deepEqual(await point.done, { unknown: [...unknown, { device: LABELS.carol, why: "not asked" }] });
 	policy.trust.delete(carol.id); policy.teams.get(other.team)!.share = "presence";
-	const fresh = link.lookup("WEB-1"), next = openEnvelope(sent[2]!, { team: TEAM, self: bob.id, roster, keys: roster.keys, lastSeq: new Map(), lastEphemeral: new Map(), now: clock.now() });
+	const fresh = link.lookup("WEB-1", poolKey(root)), next = openEnvelope(sent[2]!, { team: TEAM, self: bob.id, roster, keys: roster.keys, lastSeq: new Map(), lastEphemeral: new Map(), now: clock.now() });
 	assert.ok(next.ok);
 	const again = (next.message as TowerMessage).owner!.id, reply = { ...header, ts: clock.now() };
 	await link.take(first, reply, { op: "ready", id: again });

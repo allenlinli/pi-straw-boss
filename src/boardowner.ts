@@ -14,7 +14,7 @@ export interface OwnerSide { ask?: Ask | undefined; stateDir: string; now: numbe
 export async function ownersFor(ticket: unknown, d: OwnerSide): Promise<OwnerAnswer> {
 	const q = ownerQuery(ticket);
 	if ("refusal" in q) throw new Error(q.refusal);
-	const r = await d.ask?.({ cmd: "owner", ticket: q.ticket }, { start: "never" }).catch(() => undefined);
+	const r = await d.ask?.({ cmd: "owner", ticket }, { start: "never" }).catch(() => undefined); // A clipped id is not proof for an outbound query.
 	if (r?.ok) return (({ ok: _ok, ...a }) => a as unknown as OwnerAnswer)(r);
 	// A server of an older build answers `unknown command owner`: the files are read here, as when none runs.
 	const why = r && /unknown command/.test(String(r.error)) ? "the sb server runs an older pi-straw-boss" : "sb server not running", net = await d.net().catch(() => undefined);

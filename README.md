@@ -4,9 +4,16 @@ English | [繁體中文](https://github.com/wayne930242/pi-straw-boss/blob/main/
 
 **Many pi agents, one project, no collisions.** pi-straw-boss gives the agents you run across the tabs of [Herdr](https://herdr.dev), a terminal workspace manager for agents, a light chain of command: a main agent per tab, a tower per workspace, and a live view of who is doing what.
 
-**[Documentation](https://wayne930242.github.io/pi-straw-boss/docs/)** · **[Try the browser view live](https://wayne930242.github.io/pi-straw-boss/)** (a demo with made-up agents, nothing to install)
+**[Documentation](https://wayne930242.github.io/pi-straw-boss/docs/)** · **[Try the browser view live](https://wayne930242.github.io/pi-straw-boss/?link=live)** (a demo with made-up agents, nothing to install)
 
-![The straw net in the browser in the Standard view: its bases with their towers, agents, and subagents in live states, with the counts and the waiting units in the header](docs/straw-net-gui.png)
+![The work map in Standard view. Straw Link shows two of three teammates online, one decision and one join request.](docs/gui-home.png)
+
+Open **Teams** above the map or from the **Zen** menu.
+On a paired device you can read the roster, but you review join requests on the host computer.
+
+<p align="center"><img src="docs/gui-teams.png" width="49%" alt="The read-only team roster and a request to join from an unattended device"> <img src="docs/gui-zen-menu.png" width="49%" alt="The Zen menu shows that Straw Link is running and links to Teams"></p>
+
+<p align="center"><img src="docs/gui-phone-map.png" width="27%" alt="Teams above the map on a phone"> <img src="docs/gui-phone-teams.png" width="27%" alt="The paired phone shows each device’s role, presence and trust level"> <img src="docs/gui-phone-zen-menu.png" width="27%" alt="The phone’s Zen menu with the Teams link above Leave Zen"></p>
 
 ![An expanded chat todo list shows points beside the task](docs/gui-todo.png)
 
@@ -16,7 +23,7 @@ English | [繁體中文](https://github.com/wayne930242/pi-straw-boss/blob/main/
 
 <p align="center"><img src="docs/gui-storybook-day.png" width="80%" alt="The Storybook map by day, with animal icons on paper cards"></p>
 
-<p align="center"><img src="docs/gui-comms.png" width="49%" alt="A unit's comms: its chat as a live log, the messages queued for its next turn, its todo list, its background monitors, and its dossier"> <img src="docs/gui-zen-item.png" width="49%" alt="The Zen view with one item: a robot_hand question on an ink-dark page, its choices as lines of text"></p>
+<p align="center"><img src="docs/gui-comms.png" width="49%" alt="A unit's comms: its chat as a live log, the messages queued for its next turn, its todo list, its background monitors, and its dossier"> <img src="docs/gui-zen-confirm.png" width="49%" alt="Zen shows the command a teammate’s tower wants to run on a Mac. You can allow it, deny it or decide later."></p>
 
 <p align="center"><img src="docs/gui-car-card.png" width="34%" alt="A main's unit card with its cars: one riding at its second full check on a ladder of the app's stages, one waiting for the load another train holds, one landed with its version, each with See this train"> <img src="docs/gui-car-yard.png" width="64%" alt="The yard opened from a car card, scrolled to that car's train and marked: its steps as pills, the load it needs, and each car's acceptance and notice"></p>
 

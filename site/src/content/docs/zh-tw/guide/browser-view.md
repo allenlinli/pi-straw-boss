@@ -5,9 +5,9 @@ description: 整張網即時顯示在瀏覽器裡，智慧體等待的問題就�
 
 在任何 pi session 執行 `/boss gui`，就會在瀏覽器裡開啟整張網。
 它由 sb server 提供，每台電腦一個，所以不依賴哪個 session 在跑。
-[試試展示](https://wayne930242.github.io/pi-straw-boss/)：它用虛構的智慧體執行，什麼都不用裝。
+[試試展示](https://wayne930242.github.io/pi-straw-boss/?link=live)：它用虛構的智慧體執行，什麼都不用裝。
 
-![標準檢視裡的稻草網：各個基地與其塔台、智慧體、子智慧體的即時狀態，標題列顯示數量與等待中的單位](/pi-straw-boss/docs/img/straw-net-gui.png)
+![標準檢視的工作地圖。上方的 Straw Link 顯示 3 位隊友有 2 位上線，另有 1 件事待決定、1 件加入申請待主機審查。](/pi-straw-boss/docs/img/gui-home-zh-TW.png)
 
 ## 地圖
 
@@ -90,7 +90,7 @@ run 若因自身以外的原因失敗（pi 沒來得及認領、機器負載太�
 地圖上已完成的子智慧體可以一個個移除，或一次全部移除（移除已完成）。
 
 即使地圖上沒有基地，你也可以從地圖上方的 **Straw Link** 開啟「團隊」。
-有通知時，頁首才會另外顯示「連線」按鈕。
+有通知時，頁首才會另外顯示「Link 通知」按鈕。
 標準、極客、鴉閣和繪本都遵循「音效」設定。
 開啟音效後，收到新的工具呼叫確認、轉送來的對話框或加入申請時，會聽到提示音。
 這些請求不會觸發系統通知，瀏覽器分頁圖示上的數字也不會增加。
@@ -130,7 +130,7 @@ Straw Link 狀態更新或頁面重新連線時，都不會另外發出提示音
 - **鴉閣**是標準檢視的哥德風外觀：版面相同，但有自己的圖示、角色名稱與音效。每種單位都有鴉閣專用的圖示。
 - **繪本**是標準檢視可愛、舒心的繪本外觀，用詞不變（見下文）。
 
-<p align="center"><img src="/pi-straw-boss/docs/img/gui-geek.png" width="70%" alt="地圖的極客檢視：黑底、等寬字型、高對比，每個單位的狀態以標籤顯示"></p>
+<p align="center"><img src="/pi-straw-boss/docs/img/gui-geek-zh-TW.png" width="70%" alt="地圖的極客檢視：黑底、等寬字型、高對比，每個單位的狀態以標籤顯示"></p>
 
 ### 繪本
 
@@ -139,7 +139,7 @@ Straw Link 狀態更新或頁面重新連線時，都不會另外發出提示音
 到了分界，頁面會自己換過去，不需重新載入；夜裡開啟的頁面也不會先閃一下白天。
 看動物圖示旁的記號就知道單位的狀態：鉛筆表示工作中，信封表示等待，小旗表示出錯，月牙表示閒置。即使關掉動態，也能靠形狀辨認。白天有蝴蝶飛過地圖，夜裡則有螢火蟲。打開「背景音」，白天會聽到鳥鳴，夜裡是蟋蟀聲。想在有人提問時聽到一聲拇指琴，另行打開「音效」即可。
 
-<p align="center"><img src="/pi-straw-boss/docs/img/gui-storybook-day.png" width="49%" alt="白天的繪本檢視：紙膠帶貼住的奶油色紙卡、手繪外框、梅紫色文字"> <img src="/pi-straw-boss/docs/img/gui-storybook-night.png" width="49%" alt="夜晚的繪本檢視：灰綠紙膠帶貼住的灰紫紙卡，底色是夜藍"></p>
+<p align="center"><img src="/pi-straw-boss/docs/img/gui-storybook-day-zh-TW.png" width="49%" alt="白天的繪本檢視：紙膠帶貼住的奶油色紙卡、手繪外框、梅紫色文字"> <img src="/pi-straw-boss/docs/img/gui-storybook-night-zh-TW.png" width="49%" alt="夜晚的繪本檢視：灰綠紙膠帶貼住的灰紫紙卡，底色是夜藍"></p>
 
 ## 禪
 
@@ -190,7 +190,7 @@ Straw Link 的卡片有兩種：工具呼叫確認，以及轉送來、還能回
 音效依設定頁的音效開關（預設關閉）：項目登上螢幕時是一聲頌缽，完成一項時是木魚。
 把音訊檔放進 `~/.pi/agent/straw-boss-music/`，禪就會在角落顯示 ♪，在背景音開關開著時循環播放它們。
 
-<p align="center"><img src="/pi-straw-boss/docs/img/gui-zen-menu.png" width="49%" alt="禪檢視的角落選單：語言、聲音設定與「離開禪」"> <img src="/pi-straw-boss/docs/img/gui-zen-music.png" width="49%" alt="有音樂資料夾的禪檢視：♪ 開關與展開的曲目清單"></p>
+<p align="center"><img src="/pi-straw-boss/docs/img/gui-zen-menu-zh-TW.png" width="49%" alt="禪模式選單在「離開禪」上方顯示 Straw Link 狀態與「團隊」入口"> <img src="/pi-straw-boss/docs/img/gui-zen-music.png" width="49%" alt="有音樂資料夾的禪檢視：♪ 開關與展開的曲目清單"></p>
 
 主塔台就在禪的呼吸圓圈底下；見[主塔台](/pi-straw-boss/docs/zh-tw/guide/head-tower/)。
 

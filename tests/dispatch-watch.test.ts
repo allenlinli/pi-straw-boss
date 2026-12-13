@@ -126,17 +126,23 @@ test("an accept sends the requester one line and wakes no run; an opened main's 
 	assert.deepEqual(w.expects, ["sb-tower-wb>m1"]);
 });
 
-test("opening a handed dispatch records the requested model and inherits its satisfied waits in the same claim", () => {
+for (const mode of ["model", "fixed", "bias"]) test(`opening a handed dispatch records the requested model and inherits its satisfied waits in the same claim (${mode})`, () => {
 	const w = world(), dep = w.post({ event: "prior" }), it = w.post(), link = `item:${dep.id}`, model = "provider/exact";
-	updateItem(w.dir, w.key, it.id, undefined, x => ({ ...withHanded(x as Dispatched, "sb-tower-wb", w.now(), model), waitsOn: [link] }));
-	assert.ok("refusal" in poolOpenPlan(w.dir, it.id, w.now(), undefined, model));
+	const thinking = mode === "fixed" ? "medium" : undefined;
+	const thinkingBias = mode === "bias" ? { instructions: "Prefer medium", criteria: { medium: "Most requests" } } : undefined;
+	const launch = { model, thinking };
+	updateItem(w.dir, w.key, it.id, undefined, x => ({ ...withHanded(x as Dispatched, "sb-tower-wb", w.now(), { ...launch, thinkingBias }), waitsOn: [link] }));
+	assert.ok("refusal" in poolOpenPlan(w.dir, it.id, w.now(), undefined, launch));
 	updateItem(w.dir, w.key, dep.id, undefined, x => ({ ...x, state: "done" }));
-	assert.ok("refusal" in poolOpenPlan(w.dir, it.id, w.now(), undefined, "provider/other"));
-	const plan = poolOpenPlan(w.dir, it.id, w.now(), undefined, model);
+	assert.ok("refusal" in poolOpenPlan(w.dir, it.id, w.now(), undefined, { ...launch, model: "provider/other" }));
+	assert.ok("refusal" in poolOpenPlan(w.dir, it.id, w.now(), undefined, { model, thinking: "low" }));
+	const plan = poolOpenPlan(w.dir, it.id, w.now(), undefined, launch);
 	assert.ok(!("refusal" in plan), JSON.stringify(plan));
 	const saved = w.item(it.id);
 	assert.equal(saved.dispatch.opened?.main, plan.id);
 	assert.equal(saved.dispatch.opened?.model, model);
+	assert.equal(saved.dispatch.opened?.thinking, thinking);
+	assert.deepEqual(saved.dispatch.opened?.thinkingBias, thinkingBias);
 	assert.deepEqual(saved.claim?.inherited, [link]);
 	assert.equal(JSON.parse(readFileSync(plan.file, "utf8")).tasks[0].metadata.waitsOn, link);
 });

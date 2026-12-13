@@ -9,7 +9,7 @@ import type { WatchFact } from "../snooze.ts";
 import { type HerdrRun, panes as herdrPanes, type Session, workspaces as herdrWorkspaces } from "../herdr.ts";
 import { readHolds } from "../link/holds.ts";
 import { HELD_CAP_HINT, HELD_STANDING_HINT, MAIN_CAP_HINT, SNOOZE_HINT } from "../moments.ts";
-import { commanding, ownFile, sessionMark, subagentsOfAll } from "../netdata.ts";
+import { commanding, sessionMark, subagentsOfAll } from "../netdata.ts";
 import { nameOf, netMembers } from "../reach.ts";
 import { type AllySeen, type CapDeps, type CapEvent, createCapWatch, loadOf } from "./capwatch.ts";
 import { startLoadSampler } from "./loadsampler.ts";
@@ -43,10 +43,9 @@ export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof her
 	return netMembers(sessions, ps).filter((m) => m.role === "main" || m.role === "train").map((m): MainFacts => {
 		const pane = ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), subs = m.role === "main" ? kids(pane).filter((r) => !r.ended) : [], mark = sessionMark(m.s, pane), file = pane?.agent_session?.value;
 		const moved = file ? mtime(file) : undefined, own = file && moved !== undefined && m.role === "main" ? worked?.(file, moved) : undefined, written = entries.get(m.s.id);
-		// pi persists a fresh session only at its first user or assistant message. Herdr can still name the previous pi's file.
-		const awaitingPrompt = m.role === "main" && (m.duty ?? "coordinator") === "coordinator" && !pane?.tokens?.sb_opened_by && (moved === undefined || !ownFile(file, m.s.id));
+		const manual = m.role === "main" && (m.duty ?? "coordinator") === "coordinator" && !pane?.tokens?.sb_opened_by;
 		return {
-			...(awaitingPrompt && { awaitingPrompt: true }), session: m.s.id, name: nameOf(m.s), workspace: m.workspace.id, ...(m.workspace.label ? { workspaceLabel: m.workspace.label } : {}), ...(m.tab.label ? { tab: m.tab.label } : {}), role: m.role === "train" ? "train" : "main", state: mark, ...(pane?.agent_status ? { paneStatus: pane.agent_status } : {}), commanding: commanding(mark, subs.map((r) => r.mark)) === "commanding",
+			...(manual && { manual: { pid: m.s.pid } }), session: m.s.id, name: nameOf(m.s), workspace: m.workspace.id, ...(m.workspace.label ? { workspaceLabel: m.workspace.label } : {}), ...(m.tab.label ? { tab: m.tab.label } : {}), role: m.role === "train" ? "train" : "main", state: mark, ...(pane?.agent_status ? { paneStatus: pane.agent_status } : {}), commanding: commanding(mark, subs.map((r) => r.mark)) === "commanding",
 			...(m.role === "main" && background?.(m.s.id, pane?.pane_id) ? { background: true } : {}), ...(m.duty ? { duty: m.duty } : {}), ...(m.duty === "worker" && selfPoints?.has(m.s.id) ? { selfPoints: selfPoints.get(m.s.id)! } : {}), workers: subs.map((r) => r.text), writers: subs.filter(r => r.agent === "writer").map(r => r.text), ...(moved !== undefined ? { fileMtime: moved } : {}), ...(typeof own === "number" ? { worked: own } : own === null ? { movedUnknown: true as const } : {}), ...(written !== undefined ? { entryUpdated: written } : {}), ...(m.role === "main" && watches ? { watches: watches(m.s.id) } : {}),
 		};
 	});

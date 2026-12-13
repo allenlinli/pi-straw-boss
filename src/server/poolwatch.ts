@@ -125,7 +125,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	const mainOf = (f: MainFacts, caps: ReadonlyMap<string, MainCap>, dev: DeviceCap | undefined, now: number, held: boolean): PoolMain => {
 		const c = caps.get(f.session), budget = d.budget?.();
 		// Only unsolicited offers wait for a manual first turn. Directed items bypass `offers`; dispatch and existing work keep their own wakes.
-		const wait = f.awaitingPrompt && !c?.hadTurn && !c?.open && !dev?.unattended && !d.autoOn?.();
+		const wait = f.manual && (!c?.turnPid || c.turnPid !== f.manual.pid) && !c?.open && !dev?.unattended && !d.autoOn?.();
 		return {
 			session: f.session, name: f.name, kind: f.duty ?? "coordinator", tabMain: f.role === "main", paused: Boolean(c?.pause), held, paneStatus: f.paneStatus, brokerIdle: f.state === "idle",
 			doing: c?.doing.length ?? 0, ready: (c?.ready ?? []).filter((j) => j.until === undefined || j.until <= now).length, runs: f.workers.length + (f.background ? 1 : 0) + (f.commanding ? 1 : 0),

@@ -20,6 +20,7 @@ import { ownTickets, ticketIndex, type TicketRow } from "./ticketindex.ts";
 export const NOT_MAIN = "Only the main agent of a tab has a line on the work board; a chatter, a demoted main, a tower, or a subagent does not";
 
 export interface CapFill {
+	onMain(): void;
 	refresh(): void;
 	/** `boss_snooze`, checked against the open todos and, for a watch, this session's own watches (the sb server's `watch-list`), kept, and written; throws with what to fix. */
 	snooze(input: { watch?: string }, ask: Ask | undefined): Promise<{ text: string; details: { snooze: Snooze } }>;
@@ -52,7 +53,6 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		if (!snoozes.length) snoozes = mine?.snoozes ?? [];
 		line ??= mine?.line; // a /reload keeps the line's own age
 		if (!tickets.length) tickets = ownTickets(dir, id); // and each ticket's first sight (docs/specs/2026-12-09-owner-lookup.md, S2)
-		hadTurn ||= mine?.hadTurn === true;
 	};
 	/** Writes the file when its facts changed; a failed write is tried again at the next change, unless `strict` (boss_snooze, review F004), which throws it. */
 	const refresh = (strict = false) => {
@@ -72,7 +72,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 			line = lineFor(id, snapshot);
 			const facts = at.facts, key = `${at.key}${JSON.stringify([hadTurn, background, pause ?? null, snoozes, line ?? null])}`;
 			if (key === last && wrote === id) return;
-			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(hadTurn && { hadTurn: true }), ...(background && { background }), ...(pause ? { pause } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
+			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(hadTurn && { turnPid: process.pid }), ...(background && { background }), ...(pause ? { pause } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
 			writeCap(dir, cap);
 			[last, wrote] = [key, id];
 		} catch (error) {
@@ -88,7 +88,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		pause = said.state === "paused" ? said.pause : undefined;
 		refresh();
 	});
-	pi.on("session_start", (_e, c) => ((hadTurn = false), (background = undefined), (last = undefined), (restored = false), (line = undefined), (pause = undefined), (snoozes = []), (tickets = []), again(c)));
+	pi.on("session_start", (e, c) => ((hadTurn = (e.reason === "reload" || e.reason === "resume") && c.sessionManager.getBranch().some(x => x.type === "message" && x.message.role === "assistant")), (background = undefined), (last = undefined), (restored = false), (line = undefined), (pause = undefined), (snoozes = []), (tickets = []), again(c)));
 	pi.on("turn_start", (_e, c) => ((hadTurn = true), (pause = undefined), (snoozes = snoozes.filter((s) => s.until > cfg.now())), again(c)));
 	pi.on("turn_end", (_e, c) => again(c));
 	pi.on("tool_execution_end", (_e, c) => again(c)); // the todo tool ends here
@@ -98,7 +98,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		if ((event as { reason?: string }).reason !== "reload" && wrote) removeCap(dir, wrote);
 	});
 	return {
-		refresh,
+		onMain: () => { if (hadTurn) refresh(); }, refresh, // a resumed session can rejoin after session_start and then sit idle
 		async snooze(input, ask) {
 			const id = me();
 			if (!id || !ownsBoard(role())) throw new Error(NOT_MAIN);

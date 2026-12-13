@@ -324,7 +324,7 @@ test("boss_open_main records the tower's topic for the main it opens, before the
 	const id = (opened.details as { main: string }).main, t = readTopic(topicsDir(world.stateDir), id)!;
 	assert.deepEqual([t.by, t.name, t.scope, t.repos, t.tower], ["tower", "ttt fixes", "ttt and pi-team-work", [r.ttt, "pi-team-work"], "tower-wA"]);
 	const handoff = world.broker.delivered.find((d) => d.to === id)!.message;
-	assert.match(handoff, /Topic \(recorded by the tower; sb refuses workers, worktrees and todos outside it, and boss_topic narrows it\): «ttt fixes» \(ttt, pi-team-work\): ttt and pi-team-work\nRequest, verbatim:\nfix ttt$/);
+	assert.match(handoff, /Topic \(recorded by the tower; sb refuses workers, worktrees and todos outside it, and boss_topic narrows it\): «ttt fixes» \(ttt, pi-team-work\): ttt and pi-team-work\nmodel: pi default \(no categories\)\nRequest, verbatim:\nfix ttt$/);
 	const other = world.agent({ id: "sender-2", name: "other", pane: "wA:p2", tab: "wA:t2" });
 	await other.start();
 	await other.promote();

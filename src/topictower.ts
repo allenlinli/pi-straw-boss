@@ -53,7 +53,7 @@ export function openedTopic(o: { dir: string; session: string; given?: TopicInpu
 /** The handoff's topic line. */
 export const topicHandoff = (t: Topic) => `Topic (recorded by the tower; sb refuses workers, worktrees and todos outside it, and boss_topic narrows it): ${topicLine(t)}: ${t.scope}`;
 /** A handoff with its topic line before the verbatim request, so the request stays last. */
-export const withTopic = (text: string, topic: Topic | undefined) => (topic ? text.replace("\nRequest, verbatim:\n", `\n${topicHandoff(topic)}\nRequest, verbatim:\n`) : text);
+export const withTopic = (text: string, topic: Topic | undefined, model?: string) => text.replace("\nRequest, verbatim:\n", marker => [topic && topicHandoff(topic), model].filter(Boolean).map(line => `\n${line}`).join("") + marker);
 /** What is wrong with the topic a caller gives the opener (opener.ts), checked before anything opens: a main's only, each part it names within its limits. */
 export function topicProblem(topic: TopicInput, role: string | undefined): string | undefined {
 	try {

@@ -71,6 +71,40 @@ test("a resident tower picks from the new checkout, sends only topic, kind and s
 	assert.deepEqual(starts().at(-1)!.slice(-6), fixed);
 });
 
+const line = `model: sb → ${astra} · medium (Jev 0.86)`;
+function checkLine(reply: { content: readonly unknown[]; details?: unknown }, expected: string) {
+	const text = (reply.content[0] as { text: string }).text;
+	assert.ok(text.split("\n").includes(expected), text);
+	const message = world.broker.delivered.findLast(x => x.to === (reply.details as { main: string }).main && x.message.includes("Request, verbatim:"))!.message;
+	assert.ok(message.includes(`\n${expected}\nRequest, verbatim:\n`), message);
+}
+for (const [name, expected] of [["jev", line], ["given", `model: ${astra} (given)`], ["empty", "model: pi default (no categories)"], ["unsure", "model: pi default (Jev unsure: sb 0.48 < 0.5)"]] as const) {
+	test(`open result and first prompt explain the ${name} choice`, async () => {
+		const { tower, registry } = await setup();
+		if (name !== "empty") configure({ model: astra, thinking: "medium" });
+		if (name === "unsure") registry.classify = async () => ({ stopReason: "stop", answers: { pick: { type: "choice", choice: "c0", probabilities: { c0: 0.48, none: 0.32 } } } });
+		checkLine(await tower.tool("boss_open_main", { ...openSb(), ...(name === "given" && { model: astra }) }), expected);
+	});
+}
+
+test("board list, query and detail show the topic model without changing the name", async () => {
+	const { tower, m } = await setup();
+	writeTopic(topicsDir(world.stateDir), { v: 1, session: m.id, ...sbTopic(), by: "tower", at: Date.now(), pick: { by: "jev", model: astra, thinking: "medium", key: "sb" } });
+	for (const level of ["list", "query", "detail"]) {
+		const r = await tower.tool("board_read", { scope: "local", level, ...(level !== "list" && { name: m.id }) });
+		const row = JSON.parse((r.content[0] as { text: string }).text).local.find((x: { session: string }) => x.session === m.id);
+		assert.equal(row.model, `${astra}·medium (sb)`);
+	}
+});
+
+test("sb_doctor names the broken mainModel key and file without classifying", async () => {
+	const { m, states } = await setup();
+	configure({ model: typo });
+	const result = await m.tool("sb_doctor", {});
+	assert.match(JSON.stringify(result.content), /jev-picks.json: mainModel.criteria.sb.result/);
+	assert.deepEqual(states, []);
+});
+
 const pickOf = (session: string) => readTopic(topicsDir(world.stateDir), session)?.pick;
 const bias = { instructions: "Prefer medium", criteria: { medium: "Most requests" } };
 const auto = ["--model", astra, "--jev-thinking", JSON.stringify(bias)];
@@ -86,7 +120,7 @@ test("a dead fork pane reopens with its recorded bias, even after a topic edit a
 	await first.stop();
 	world.herdr.panes = world.herdr.panes.filter(p => p.pane_id !== first.pane);
 	configure({ model: "faux/faux-1" });
-	await tower.tool("boss_open_main", args);
+	checkLine(await tower.tool("boss_open_main", args), `model: ${astra} (recorded)`);
 	assert.deepEqual(starts().map(a => a.slice(-6)), [[...auto, "--session-id", id], [...auto, "--session-id", id]]);
 	assert.equal(states.length, 1);
 	assert.equal(before?.by, "jev");
@@ -152,7 +186,8 @@ test("an adopter inherits the closed main's pick without classifying the new top
 	const pick = { by: "jev" as const, model: astra, thinkingBias: bias, probability: 0.9, reason: "sb (Jev 0.90)" };
 	writeTopic(topicsDir(world.stateDir), { v: 1, session: id, ...sbTopic(), by: "tower", at: Date.now(), pick });
 	configure({ model: "faux/faux-1" });
-	const opened = await tower.tool("boss_open_main", { ...openSb(), sender: id, adopt: id });
+	const opened = await tower.tool("boss_open_main", { ...openSb(), sender: id, adopt: id, model: "faux/faux-1" });
+	checkLine(opened, `model: ${astra} (recorded; given faux/faux-1 ignored)`);
 	const main = (opened.details as { main: string }).main;
 	assert.deepEqual(starts().at(-1)!.slice(-6), [...auto, "--session-id", main]);
 	assert.deepEqual(pickOf(main), pick);
@@ -219,7 +254,9 @@ test("explicit thinking needs a suitable explicit model, and a fork keeps it on 
 
 test("boss_fork pins the model in the tower call, survives pickup and starts pi with the exact model and reserved id", async () => {
 	const { m, tower } = await setup();
-	const { id } = (await m.tool("boss_fork", { ...fork, model: astra })).details as { id: string };
+	const answer = await m.tool("boss_fork", { ...fork, model: astra });
+	const { id } = answer.details as { id: string };
+	assert.ok(JSON.stringify(answer.content).includes(`model: ${astra} (given)`));
 	assert.equal(request().model, astra);
 	await m.tool("boss_fork", fork);
 	const args = request();
@@ -290,10 +327,10 @@ test("a tower run records the Jev result through run-tool, then reports recorded
 	world.stoppers.push(async () => rmSync(root, { recursive: true, force: true }));
 	configure({ model: astra, thinking: "medium" });
 	await m.tool("boss_fork", fork);
-	const args = request(), sent: unknown[] = [];
+	const args = request(), sent: unknown[] = [], logs: unknown[] = [];
 	const open = opener({ run: world.herdr.runFor("wA:p7"), sleep: async () => new Promise<void>(resolve => setImmediate(resolve)), workspaceId: "wA", cwd: world.stateDir, sessions: () => world.broker.sessionList() as never,
 		send: async () => ({ status: "sent" }), tower: () => ({ id: "tower-wA", name: "tower" }), stateDir: world.stateDir });
-	const host = { open, stateDir: world.stateDir, boardDir: join(world.stateDir, "board"), who: { workspace: "wA" }, reach: { read: async () => ({ sessions: await world.broker.sessionList(), ps: world.herdr.panes }) } } as unknown as ToolHost;
+	const host = { open, log: (_event: string, facts: unknown) => logs.push(facts), stateDir: world.stateDir, boardDir: join(world.stateDir, "board"), who: { workspace: "wA" }, reach: { read: async () => ({ sessions: await world.broker.sessionList(), ps: world.herdr.panes }) } } as unknown as ToolHost;
 	const r = await rig(root, async q => {
 		if (q.cmd === "claim") return { ok: true, token: "TOKEN", kind: "local", run: "RUN", workspace: "wA", identity: "sb-tower-wa", label: "Alpha", brief: "test" };
 		if (q.cmd !== "run-tool") return { ok: true };
@@ -312,6 +349,10 @@ test("a tower run records the Jev result through run-tool, then reports recorded
 	assert.equal(starts().length, 2, JSON.stringify(results(r.session)));
 	assert.equal(states.length, 1);
 	assert.deepEqual((sent[1] as { pick: unknown }).pick, { by: "recorded" });
+	for (const expected of [line, `model: ${astra} (recorded)`]) {
+		assert.ok(JSON.stringify(logs).includes(expected), JSON.stringify(logs));
+		assert.ok(results(r.session).some(text => text.split("\n").includes(expected)));
+	}
 	assert.deepEqual(pickOf(args.fork!), { ...expectedPick(sent[0]), model: astra, thinking: "medium" });
 	assert.deepEqual(starts().at(-1)!.slice(-8), [...fixed, "--session-id", args.fork]);
 });

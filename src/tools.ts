@@ -307,11 +307,11 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					if (input.request === undefined || input.forward !== undefined) throw new Error("A pi tower opens with request (and pool for a pool item); forward works in a tower run of the sb server");
 					if (input.role === INTEGRATOR) throw new Error("role integrator works in a tower run of the sb server (the server holds the call_tower messages a slip came in, and forwards it)");
 					const { launch, warning } = await prepareMain(ctx, input, s.info.workspace ?? s.at.workspaceId, () => residentFacts(input, guiDir, s.at.workspaceId, read), signal);
-					const { kept: _kept, ...opened } = await open({ ...input, ...launch, request: input.request }); // what a train went on stays in the opener (its ledger)
+					const { kept: _kept, modelLine, ...opened } = await open({ ...input, ...launch, request: input.request }); // what a train went on stays in the opener (its ledger)
 					const text = opened.train
 						? opened.repeated ? `A train was already opened for this request (tab ${opened.tab}); nothing new opened.` : `Opened tab ${opened.tab} with ${trainLabel(opened.train.code)} (session ${opened.main}) and handed it the manifest. It reports to you; close it with boss_close_main after its milestone report.`
 						: opened.repeated ? `A main was already opened for this request (tab ${opened.tab}); nothing new opened.` : input.duty === "standing" ? `Opened tab ${opened.tab} with a standing main (session ${opened.main}) and handed it the request. It tells ${opened.sender} once and sends no done report; do not close it, only the boss does.` : `Opened tab ${opened.tab} with a main agent (session ${opened.main}) and handed it the request. It reports to ${opened.sender} and to you.`;
-					return { text: text + warning, details: opened };
+					return { text: text + (modelLine ? `\n${modelLine}` : "") + warning, details: opened };
 				});
 		},
 		// Tower only (and a local tower run, through the server): bring a dead main of this workspace back as itself.

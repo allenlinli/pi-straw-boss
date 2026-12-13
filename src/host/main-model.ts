@@ -70,7 +70,7 @@ export async function prepareMain(ctx: PickContext | undefined, input: MainInput
 	const given = { launch: {}, warning: "" };
 	if (input.role !== undefined || !ctx?.modelRegistry) return given;
 	const { folder, sender, proposed, pick: saved } = await facts();
-	if (saved) return { launch: recordedLaunch(saved), warning: "" };
+	if (saved) return { launch: recordedLaunch(saved, input.model), warning: "" };
 	let picker;
 	try { picker = mainModel.load(ctx, folder); }
 	catch (error) {

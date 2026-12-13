@@ -15,6 +15,7 @@ import { inside } from "./link/routing.ts";
 import type { Link } from "./link/runtime.ts";
 import { netMembers, nameOf } from "./reach.ts";
 import { bookSection } from "./server/logbook.ts";
+import { boardModel } from "./host/main-launch.ts";
 import { holdsTopic, purgeTopics, readTopics, repoAt, topicsDir, topicView } from "./topic.ts";
 import { owedDir, readOwed } from "./owed.ts";
 import { poolList } from './pool/list.ts';
@@ -65,7 +66,7 @@ export async function readBoard(o: BoardReadInput): Promise<BoardData> {
 		const dev = readDevice(capDir(o.dir), o.now), cap = (s: string) => (({ snoozes, queued, ...c }) => ({ ...c, ...(queued && !scope ? { queued } : {}), ...(snoozes && !scope ? { snoozed: snoozes.map((x) => ({ ...(x.todo !== undefined ? { todo: x.todo } : {}), until: new Date(x.until).toISOString(), ...(x.watch !== undefined ? { watch: x.watch } : {}), why: x.why })) } : {}) }))(rowCap(dev, s, o.now));
 		// A main's topic (docs/specs/2026-11-30-topic-mains.md), `provisional` until a tower records it: this computer's own, never in a remote turn.
 		const live = new Set(o.net.sessions.map((s) => s.id)), topics = scope ? new Map() : (purgeTopics(topicsDir(dirname(o.dir)), live, o.now), readTopics(topicsDir(dirname(o.dir))));
-		const topicOf = (r: { session: string; role?: string }) => ((t) => (t && holdsTopic({ role: r.role ?? "main", duty: kinds.get(r.session) ?? null }) ? { topic: topicView(t) } : {}))(topics.get(r.session));
+		const topicOf = (r: { session: string; role?: string }) => ((t) => (t && holdsTopic({ role: r.role ?? "main", duty: kinds.get(r.session) ?? null }) ? { topic: topicView(t), ...(t.pick && { model: boardModel(t.pick) }) } : {}))(topics.get(r.session));
 		// The replies a main owes (owed.ts): who asked, when, and the first words; this computer's own, never in a remote turn.
 		const owed = scope ? new Map() : readOwed(owedDir(dirname(o.dir)), o.now), owedOf = (r: { session: string }) => ((list) => (list?.length ? { owed: list.map((i: { from: string; at: number; text: string }) => ({ from: i.from, at: new Date(i.at).toISOString(), text: i.text })) } : {}))(owed.get(r.session));
 		out.local = rows.map((r) => ({ ...(r.role ? { role: r.role } : {}), workspace: r.workspace, tab: r.tab, main: r.main || (o.selectors ? r.who || (!scope ? r.session : "") : ""), ...(o.selectors ? { ...(r.count ? { count: r.count } : {}), ...(!scope ? { session: r.session, ...(o.selectors === "repos" && r.cwd ? { repo: basename(repoAt(r.cwd)?.repo ?? r.cwd) } : {}) } : {}) } : {}), kind: kinds.get(r.session) ?? null, ...topicOf(r), ...owedOf(r), state: r.state, ...(!scope && r.activity && { activity: r.activity }), ...(r.now ? { now: r.now } : {}), items: r.items, ...(r.lineChangedSecondsAgo !== undefined ? { lineChangedSecondsAgo: r.lineChangedSecondsAgo } : {}), ...((c) => ({ ...c, stale: !r.activity && (c.stale ?? r.stale) }))(cap(r.session)) })).map(({ stale, ...r }) => (stale ? { ...r, stale: true } : r));

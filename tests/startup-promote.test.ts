@@ -26,12 +26,11 @@ async function interrupted(t: TestContext, restore = false) {
 	}
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const run = herdr.runFor(pane);
-	let armed = false, failed = false;
+	let armed = false, down = true;
 	const a = world.agent({ id: "next", pane, env: restore ? {} : opened, ui: true, deps: {
 		couple: false, joinRetryMs: [7001], sleep: () => new Promise<void>(resolve => setImmediate(resolve)),
 		run: async args => {
-			if (armed && !failed && args[0] === "workspace" && args[1] === "list") {
-				failed = true;
+			if (armed && down && args[0] === "workspace" && args[1] === "list") {
 				throw new Error("herdr workspace.list failed: timeout");
 			}
 			const answer = await run(args);
@@ -46,7 +45,7 @@ async function interrupted(t: TestContext, restore = false) {
 	assert.equal(a.tokens.sb_role, "member");
 	assert.equal(a.tokens.sb_open_main, undefined);
 	assert.ok(a.notices.some(n => (restore ? /Herdr did not answer/ : /session list is slow/).test(n.text)), JSON.stringify(a.notices));
-	const retry = async () => { t.mock.timers.tick(7001); await settle(); };
+	const retry = async () => { down = false; t.mock.timers.tick(7001); await settle(); };
 	return { a, here, world, herdr, broker, retry };
 }
 

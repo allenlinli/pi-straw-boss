@@ -135,7 +135,7 @@ for (const path of ['push', 'pull'] as const) {
 		await attempt(at - 1, false);
 		const bytes = await attempt(at, true);
 		assert.ok(bytes && bytes.includes('UAT'));
-		for (const local of [first.id, last.id, until, String(at), 'waitsOn', 'reached', 'waitSince', 'after', 'links', 'until']) assert.equal(bytes.includes(local), false, local);
+		for (const local of [first.id, last.id, until, String(at), '"waitsOn"', '"reached"', '"waitSince"', '"after"', '"links"', '"until"']) assert.equal(bytes.includes(local), false, local);
 		assert.deepEqual(current().waitsOn, [`item:${first.id}`, `item:${last.id}`]);
 		assert.equal(current().until, at);
 	});

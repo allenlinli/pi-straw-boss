@@ -1,6 +1,7 @@
 import { CanonError, cutBytes, dec, enc, readStr, str } from "./canon.ts";
-import { type Evidence, type Item, type PoolTask, type PoolWorker, withHistory } from "../pool/rule.ts";
-import { queueStamp } from "../pool/timeblock.ts";
+import { claimable, type Evidence, type Item, type Links, type PoolTask, type PoolWorker, withHistory } from "../pool/rule.ts";
+import { queueStamp, untilOf } from "../pool/timeblock.ts";
+import { itemWaits } from "../pool/waits.ts";
 import { parseLinks } from '../pool/links.ts';
 import { checkTask } from "../pool/task.ts";
 
@@ -83,8 +84,20 @@ export function decodePool(b: Uint8Array): PoolWire {
 
 /** The repository's folder name a push names: the last part of the item's project. */
 export const repoName = (project: string) => project.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) ?? "";
-/** What a push of `it` carries. */
-export const pushBody = (it: Item, ask?: string): PushBody => ({ repo: repoName(it.project), task: wireTask(it.task), posted: { at: it.posted.at, ...(it.posted.name ? { name: it.posted.name } : {}) }, ...(it.device?.worker ? { worker: it.device.worker } : {}), ...(ask ? { ask } : {}) });
+interface PushFacts { pool: readonly Item[]; now: number; who?: string; link: Links }
+/** Only the home under the item lock can verify waits. A saved landing alone cannot rule out a reopened dependency. */
+export function pushBody(it: Item, ask?: string): PushBody;
+export function pushBody(it: Item, ask: string | undefined, facts: PushFacts): PushBody | undefined;
+export function pushBody(it: Item, ask?: string, facts?: PushFacts): PushBody | undefined {
+	if (facts) {
+		if (!claimable(it, facts.pool, facts.now, facts.who, facts.link)) return;
+	} else if (itemWaits(it).length || it.until !== undefined) {
+		throw new CanonError("a push with local board links or a deadline needs the home's check");
+	}
+	// Legacy task waits were never part of the record checked above. Never strip them to make the transfer possible.
+	if (untilOf(it.task.metadata?.until) !== undefined) throw new CanonError("a task with a local deadline stays here");
+	return { repo: repoName(it.project), task: wireTask(it.task), posted: { at: it.posted.at, ...(it.posted.name ? { name: it.posted.name } : {}) }, ...(it.device?.worker ? { worker: it.device.worker } : {}), ...(ask ? { ask } : {}) };
+}
 
 /** Keep queue entry at home in case of a timeout or return. The push body still carries only the original post time. */
 export function pushed(it: Item, o: { team: string; device: string; label: string; pushId: string; now: number; ask?: string }): Item {

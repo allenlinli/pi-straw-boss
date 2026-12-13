@@ -1,12 +1,12 @@
-import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { PoolIn, PoolSink } from "../link/holdertypes.ts";
 import { inside } from "../link/routing.ts";
-import { doneText, homeTake, pushBody, pushed, type PoolWire, receivedItem, reverted, targetTake } from "../link/pool.ts";
+import { doneText, homeTake, type PoolWire, receivedItem, reverted, targetTake } from "../link/pool.ts";
 import { physical } from "../procs/worktree.ts";
 import type { Item } from "./rule.ts";
 import { archivedHere, findItem, poolEnabled, poolKey, poolLinks, putItem, readItems, readPools, updateItem } from "./store.ts";
+import { reservePush, type PushRequest } from "./transfer.ts";
 
 const BOARD_POOL = 24;
 
@@ -73,12 +73,10 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 			if(msg.op==='pull') {
 				const bound=d.project(m.team); if(m.level!=='dispatch'||!bound||!found||!d.tell||!poolEnabled(d.stateDir)||!inside(found.item.project,physical(bound)))return [];
 				if(!found.item.for){
-					const pushId=randomBytes(16).toString('hex');
-					const next=updateItem(d.stateDir,found.key,msg.item,undefined,it=>{
-						if(it.dispatch||it.source||it.for||it.from||it.device||it.kind!=='once'||!claimable(it,readItems(d.stateDir,found.key),now,undefined,poolLinks(d.stateDir,found.key))||!d.pullRefusal||d.pullRefusal(m,it))return;
-						const out=pushed(it,{team:m.team,device:m.from,label:m.fromLabel,pushId,now}); return {...out,away:{...out.away!,autoPull:true}};
-					});
-					return next?[{op:'push',pushId,item:next.id,push:pushBody(next),approvedPull:true}]:reply(msg,'refuse','item is not available for transfer');
+					const target = { team: m.team, device: m.from, label: m.fromLabel };
+					const refuse = d.pullRefusal?.bind(d, m);
+					const reserved = refuse && reservePush({ stateDir: d.stateDir, key: found.key, id: msg.item, target, now }, { refuse });
+					return reserved ? [{ op: 'push', pushId: reserved.pushId, item: reserved.next.id, push: reserved.body, approvedPull: true }] : reply(msg, 'refuse', 'item is not available for transfer');
 				}
 				const noted=updateItem(d.stateDir,found.key,msg.item,undefined,it=>{ if(it.dispatch||it.source||!it.posted.by.startsWith('session:')||it.from||it.device||it.kind!=='once'||!claimable(it,readItems(d.stateDir,found.key),now,it.for?.session,poolLinks(d.stateDir,found.key))||it.history.some(h=>h.what==='pull'&&h.by===m.from&&h.why===m.team&&h.n===offerRound(it)))return; return {...it,history:addHistory(it,{what:'pull',by:m.from,why:m.team,n:offerRound(it),at:now})}; });
 				if(noted)d.tell(lineageHead(d.stateDir,noted.posted.by.slice(8)),`Pool pull requested, not claimed. Approve with pool ${JSON.stringify({action:'post',item:msg.item,device:m.from})}.`); return [];
@@ -112,12 +110,12 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 }
 
 /** The home pushes an open item to a teammate: `sending` first, then the message; a message that cannot go takes it back at once with the reason. */
-export async function pushItem(o: { stateDir: string; key: string; id: string; target: { team: string; device: string; label: string }; now: number; ask?: string; allow?:(it:Item)=>boolean; send(team: string, device: string, m: PoolWire): Promise<void> }): Promise<Item> {
-	const pushId = randomBytes(16).toString("hex");
-	const next = updateItem(o.stateDir, o.key, o.id, undefined, (it) => (!it.dispatch && !it.source /* dispatch and ticket claims stay local (§8, §13.2) */ && claimable(it,readItems(o.stateDir,o.key),o.now,it.for?.session,poolLinks(o.stateDir,o.key)) && !it.claim && (!o.allow || o.allow(it)) ? pushed(it, { ...o.target, pushId, now: o.now, ...(o.ask ? { ask: o.ask } : {}) }) : undefined));
-	if (!next) throw new Error(`Pool item ${o.id} is not open here, so it was not pushed`);
+export async function pushItem(o: PushRequest & { send(team: string, device: string, m: PoolWire): Promise<void> }): Promise<Item> {
+	const reserved = reservePush(o);
+	if (!reserved) throw new Error(`Pool item ${o.id} is not open here, so it was not pushed`);
+	const { next, pushId, body } = reserved;
 	try {
-		await o.send(o.target.team, o.target.device, { op: "push", pushId, item: o.id, push: pushBody(next, o.ask), ...(o.allow && {approvedPull:true}) });
+		await o.send(o.target.team, o.target.device, { op: "push", pushId, item: o.id, push: body, ...(o.allow && {approvedPull:true}) });
 	} catch (error) {
 		updateItem(o.stateDir, o.key, o.id, undefined, (it) => (it.state === "sending" && it.away?.pushId === pushId ? reverted(it, o.now, `not sent: ${(error as Error).message.slice(0, 160)}`) : undefined));
 		throw error;

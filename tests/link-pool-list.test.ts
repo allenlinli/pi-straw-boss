@@ -10,8 +10,47 @@ import {capsList} from '../src/link/holdertypes.ts';
 import {createPoolLink} from '../src/pool/away.ts';
 import {postItem,readItem,poolKey,postItemOnce} from '../src/pool/store.ts';
 import {newDispatch} from '../src/pool/dispatch.ts';
+import type {Item} from '../src/pool/rule.ts';
 test('dispatch headlines keep Chinese titles without terminal escapes or directional marks on send and receive',()=>{
  const dir=mkdtempSync(join(tmpdir(),'headline-')), what='修正\u001b[31m報價單\u202e\n篩選';const it=postItem(dir,{project:dir,by:'boss',now:1,task:{subject:what}}), report=poolHeadlines([it],'dispatch');for(const title of [report.items![0]!.what, readPoolReport(JSON.stringify({count:1,items:[{...report.items![0],what}]})).items![0]!.what]) {assert.match(title,/修正.*報價單.*篩選/);assert.doesNotMatch(title,/[\u001b\u202e\n]|\[31m/);}
+});
+test('personal work takes neither a count nor a headline slot; waiting and session-directed work still show',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'headline-person-'));
+ const visible=Array.from({length:13},(_,n)=>postItem(dir,{project:dir,by:'session:poster',now:1,task:{subject:`work ${n}`}}));
+ const first=visible[0]!, second=visible[1]!;
+ const personal=postItem(dir,{project:dir,by:'boss',now:1,task:{subject:'private'}});
+ const items=[{...personal,forUser:'alice'},{...first,for:{session:'main',until:60}},
+  {...second,after:[first.id],until:50},...visible.slice(2)];
+ for(const trust of ['none','status'])assert.deepEqual(poolHeadlines(items,trust,2),{count:13});
+ const report=poolHeadlines(items,'dispatch',2);
+ assert.equal(report.count,13);
+ assert.deepEqual(report.items?.map(i=>i.what),visible.slice(0,12).map(i=>i.task.subject));
+ assert.deepEqual(report.items?.[1]?.waits,['item','time']);
+});
+test('neither trust tier counts work permanently excluded by the pull rules',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'headline-pull-'));
+ const plain=postItem(dir,{project:dir,by:'boss',now:1,task:{subject:'plain'}});
+ const excluded:Record<string,Partial<Item>>={
+  standing:{kind:'standing',every:300000}, received:{from:{team:'t',device:'box',label:'box',pushId:'1'.repeat(32),at:1,confirmed:2}},
+  auto:{device:{to:'auto'}}, named:{device:{to:'box'}}, 'no session poster':{for:{session:'main',until:60}},
+  closed:{state:'done'}, personal:{forUser:'alice'}, ticket:{source:{id:'T-1'}},
+ };
+ const leaked=Object.entries(excluded).filter(([,fields])=>{
+  const items=[{...plain,...fields}], report=poolHeadlines(items,'dispatch',2);
+  return poolHeadlines(items,'status',2).count || report.count || report.items?.length;
+ });
+ assert.deepEqual(leaked.map(([reason])=>reason),[]);
+});
+test('unresolved links use one existing dependency hint and never send references',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'headline-link-'));
+ const plain=postItem(dir,{project:dir,by:'session:poster',now:1,task:{subject:'plain'}});
+ const linked={...plain,links:['train:private-train','todo:private-id']};
+ for(const item of [linked,{...linked,after:['private-item'],until:60}]){
+  const wire=JSON.stringify(poolHeadlines([item],'dispatch',2));
+  assert.doesNotMatch(wire,/private|train:|todo:/);
+  assert.deepEqual(readPoolReport(wire).items?.[0]?.waits,item.until?['item','time']:['item']);
+  assert.deepEqual(poolHeadlines([item],'status',2),{count:1});
+ }
 });
 test('unaddressed eligible pulls start a push, tell the poster only after ack, and blocked pulls stay home',()=>{
  const dir=mkdtempSync(join(tmpdir(),'auto-pull-')), post=(after?:string[])=>postItem(dir,{project:dir,by:'session:poster',now:1,after,task:{subject:'Port parser'}}),it=post(),blocked=post([it.id]),told:string[]=[];

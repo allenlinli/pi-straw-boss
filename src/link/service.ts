@@ -84,6 +84,7 @@ export interface ServiceOptions {
 	capAdjust?: HolderOptions["capAdjust"];
 	/** The job wire (server/jobops.ts): its presence puts `job.v1` in the caps. */
 	jobs?: HolderOptions["jobs"];
+	owner?: HolderOptions["owner"];
 	/** Told after a holder runs and after it is gone (the operate host's clock follows the holder: one that comes after a page is connected must start it). */
 	onHolder?: () => void;
 	/** The tower service of the same server (towers.ts), when it runs: the asks local towers made for their mains, and what to tell when messages wait for a tower identity it runs. */
@@ -121,7 +122,7 @@ export interface Notice { at: number; level: "info" | "warning" | "error"; text:
 type Answer = { ok: boolean; error?: string; [key: string]: unknown };
 type ChannelEvent = { type: string; fromSessionId?: string; payload?: unknown };
 
-export function createLinkService({ kit, stateDir, runsOn, version, started, pid = process.pid, notify, deps: opts = {}, tower, dialogAnswer, unitStop, operate, operateWatch, controller, onRoster, onHolder, pool, capAdjust, jobs }: ServiceOptions) {
+export function createLinkService({ kit, stateDir, runsOn, version, started, pid = process.pid, notify, deps: opts = {}, tower, dialogAnswer, unitStop, operate, operateWatch, controller, onRoster, onHolder, pool, capAdjust, jobs, owner }: ServiceOptions) {
 	const { pi, cfg } = kit;
 	const store = new LinkStore(join(stateDir, "link"), { unattended: () => unattendedNow(policyDeps), unattendedStamp: () => policyStamp(policyDeps.path ?? POLICY_PATH) }); // an unattended box keeps its operate audit in link.log longer (decision 16)
 	const home = opts.home ?? homedir(), agentDir = cfg.env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent");
@@ -219,7 +220,7 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 				if (!tower?.confirmed?.(to, dialogId, allow)) void publish({ version: 1, type: "confirmed", to, id: dialogId, allow });
 			},
 			drainMs: opts.drainMs, presenceMs: opts.presenceMs, boardMinMs: opts.boardMs, offerAgainMs: opts.offerAgainMs, capsMs: opts.capsMs, capsMinMs: opts.capsMinMs,
-			...(tower?.asks ? { asks: tower.asks } : {}), ...(tower?.served ? { served: tower.served } : {}), ...(dialogAnswer ? { dialogAnswer } : {}), ...(unitStop ? { unitStop } : {}), ...operateSink(attended(), { operate, controller }), ...(operate && !attended() ? { operateOn: () => operateGranted(policy()), ...(operateWatch ? { operateChanged: operateWatch } : {}) } : {}), ...(onRoster ? { onRoster } : {}), ...(tower?.openTower ? { openTower: tower.openTower } : {}), ...(tower?.waits ? { waits: tower.waits } : {}), ...(pool ? { pool } : {}), ...(capAdjust ? { capAdjust } : {}), ...(jobs ? { jobs } : {}),
+			...(tower?.asks ? { asks: tower.asks } : {}), ...(tower?.served ? { served: tower.served } : {}), ...(dialogAnswer ? { dialogAnswer } : {}), ...(unitStop ? { unitStop } : {}), ...operateSink(attended(), { operate, controller }), ...(operate && !attended() ? { operateOn: () => operateGranted(policy()), ...(operateWatch ? { operateChanged: operateWatch } : {}) } : {}), ...(onRoster ? { onRoster } : {}), ...(tower?.openTower ? { openTower: tower.openTower } : {}), ...(tower?.waits ? { waits: tower.waits } : {}), ...(pool ? { pool } : {}), ...(capAdjust ? { capAdjust } : {}), ...(jobs ? { jobs } : {}), ...(owner ? { owner } : {}),
 		});
 		holder = fresh;
 		starting = true;

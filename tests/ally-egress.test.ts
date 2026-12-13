@@ -6,7 +6,8 @@ import { afterEach, beforeEach, test } from "node:test";
 import { encodePlaintext, decodePlaintext } from '../src/link/kinds.ts';
 import * as poolWire from '../src/link/pool.ts';
 import { pushBody } from '../src/link/pool.ts';
-import { postItem } from '../src/pool/store.ts';
+import { createPoolLink, pushItem } from '../src/pool/away.ts';
+import { claimItem, finishItem, poolKey, postItem, readItem, updateItem } from '../src/pool/store.ts';
 import { deriveBoard } from "../src/boardauto.ts";
 import { writeLine } from "./lines.ts";
 import { workspaces } from "../src/herdr.ts";
@@ -73,8 +74,79 @@ test('a lower-trust peer’s encoded board carries only the count; dispatch sees
 });
 test('a pool task carrying a local board wait is not pushed or silently unblocked', () => {
 	const it = postItem(root, { project: root, now: 1, by: 'boss', task: { subject: 'UAT', metadata: { waitsOn: WAIT } } });
+	assert.deepEqual(it.waitsOn, [WAIT]);
+	assert.equal(it.task.metadata?.waitsOn, undefined);
 	assert.throws(() => pushBody(it), /local board links/);
 });
+
+test('a serializer alone cannot verify a saved landing, a legacy dependency or a deadline', () => {
+	const it = postItem(root, { project: root, now: 1, by: 'boss', task: { subject: 'UAT' } });
+	const reached = { [WAIT]: { state: 'landed' as const, at: new Date(2).toISOString() } };
+	for (const fields of [{ waitsOn: [WAIT], reached }, { after: ['p_abcdefghij'] }, { links: [WAIT] }, { until: 3 }]) {
+		assert.throws(() => pushBody({ ...it, ...fields }), /local board links|deadline/, JSON.stringify(fields));
+	}
+	for (const metadata of [{ waitsOn: WAIT }, { until: new Date(3).toISOString() }]) {
+		assert.throws(() => pushBody({ ...it, task: { ...it.task, metadata } }), /local board links|deadline/);
+	}
+	const reminder = { waitsOn: 'call the team' };
+	assert.deepEqual(pushBody({ ...it, task: { ...it.task, metadata: reminder } }).task.metadata, reminder);
+});
+
+function transfer(path: 'push' | 'pull', id: string) {
+	const { key } = poolKey(root), target = { team: 'team', device: 'peer', label: 'box' };
+	const current = () => readItem(root, key, id)!;
+	const attempt = async (now: number, ready: boolean) => {
+		let message: poolWire.PoolWire | undefined;
+		if (path === 'pull') {
+			const sink = createPoolLink({ stateDir: root, now: () => now, project: () => root, log: () => {}, tell: () => {}, pullRefusal: () => undefined });
+			[message] = sink.take({ team: target.team, from: target.device, fromLabel: target.label, fromAttended: false, level: 'dispatch', message: { op: 'pull', pushId: '1'.repeat(32), item: id } });
+			if (!ready) assert.equal(message?.op, 'refuse');
+		} else {
+			const send = pushItem({ stateDir: root, key, id, target, now, send: async (_, __, m) => { message = m; } });
+			if (ready) await send;
+			else { await assert.rejects(send, /not open|local board links|deadline/); assert.equal(message, undefined); }
+		}
+		const home = current();
+		if (!ready) {
+			assert.deepEqual([home.state, home.away, home.holder, home.claim], ['open', undefined, undefined, undefined]);
+			return;
+		}
+		assert.ok(message?.op === 'push');
+		assert.deepEqual([home.state, home.away?.pushId], ['sending', message.pushId]);
+		return poolWire.encodePool(message);
+	};
+	return { key, current, attempt };
+}
+
+for (const path of ['push', 'pull'] as const) {
+	test(`${path} verifies live dependencies and the deadline, keeping all wait details at home`, async () => {
+		const post = { project: root, now: 1, by: 'session:poster' };
+		const first = postItem(root, { ...post, task: { subject: 'first' } }), last = postItem(root, { ...post, task: { subject: 'last' } });
+		const until = '2031-05-13T08:00:00.000Z', at = Date.parse(until);
+		const it = postItem(root, { ...post, after: [last.id], task: { subject: 'UAT', metadata: { waitsOn: `item:${first.id}`, until } } });
+		const { key, current, attempt } = transfer(path, it.id);
+		const finish = (id: string) => {
+			const claim = claimItem(root, key, id, { by: 'tester', now: 2 });
+			assert.ok('n' in claim); finishItem(root, key, id, { n: claim.n, now: 3 });
+		};
+		finish(first.id);
+		await attempt(at, false); // The last item is still open.
+		finish(last.id);
+		await attempt(at - 1, false);
+		const bytes = await attempt(at, true);
+		assert.ok(bytes && bytes.includes('UAT'));
+		for (const local of [first.id, last.id, until, String(at), '"waitsOn"', '"reached"', '"waitSince"', '"after"', '"links"', '"until"']) assert.equal(bytes.includes(local), false, local);
+		assert.deepEqual(current().waitsOn, [`item:${first.id}`, `item:${last.id}`]);
+		assert.equal(current().until, at);
+	});
+	test(`${path} refuses a legacy task wait without reserving a device`, async () => {
+		const it = postItem(root, { project: root, now: 1, by: 'session:poster', task: { subject: 'UAT' } });
+		const { key, current, attempt } = transfer(path, it.id);
+		updateItem(root, key, it.id, undefined, i => ({ ...i, task: { ...i.task, metadata: { waitsOn: WAIT } } }));
+		await attempt(2, false);
+		assert.equal(current().task.metadata?.waitsOn, WAIT);
+	});
+}
 
 const text = (r: { content: { type: string; text?: string }[] }) => r.content.map((x) => x.text).join("");
 

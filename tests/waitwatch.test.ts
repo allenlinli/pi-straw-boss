@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { readCaps, writeCap } from '../src/capacity.ts';
+import { waitIndexer } from '../src/pool/waitindex.ts';
 import { writeEnd } from '../src/train/board.ts';
 import { devicePool, postItem, updateItem, poolKey } from '../src/pool/store.ts';
 import { closeoutPath, writeCloseout } from '../src/closeout.ts';
@@ -53,6 +55,29 @@ test('train end, pool state, closed todo by id and uid are proofs; ticket, relea
 	await watch.tick([], caps, undefined, devicePool(w.dir));
 	assert.equal(w.told.length, 4); for (const m of w.told) assert.match(m.text, /3 of 7/); assert.match(w.told[1]!.text, /dropped/);
 });
+test('two moves close the source numbers, but the UID wakes its waiter only on actual completion', async () => {
+	const w = rig(), dir = join(w.dir, 'capacity'), final = '01ab0000', uid = 't_zyxwvutsrq';
+	const links = [`todo:${other}#1`, `todo:${successor}#7`, `todo:${uid}`];
+	const wait = { ...w.cap, waits: [{ id: 38, links }] };
+	const save = (session: string, id: number, status: string, moved?: { moveId: string; from: string; to: string; status: string }) => {
+		const prior = readCaps(dir, w.deps.now(), true).find(c => c.session === session);
+		const index = waitIndexer(prior?.closed)({ tasks: [{ id, uid, status, moved }] });
+		writeCap(dir, { ...w.cap, waits: [], session, ...index });
+	};
+	const tick = () => createPoolWatch(w.deps).tick([], [wait, ...readCaps(dir, w.deps.now(), true)]);
+	save(other, 1, 'pending'); await tick(); assert.equal(w.told.length, 0);
+	save(other, 1, 'deleted', { moveId: 'm1', from: other, to: successor, status: 'pending' }); await tick();
+	assert.equal(w.told.length, 1, 'the UID is still open before import');
+	assert.match(w.told[0]!.text, /todo:01a245c4#1: landed .*1 of 3/);
+	save(successor, 7, 'pending'); await tick();
+	save(successor, 7, 'in_progress'); await tick(); assert.equal(w.told.length, 1);
+	save(successor, 7, 'deleted', { moveId: 'm2', from: successor, to: final, status: 'in_progress' }); await tick();
+	save(final, 9, 'in_progress'); await tick();
+	assert.equal(w.told.length, 2); assert.match(w.told[1]!.text, /todo:01aa0000#7: landed .*2 of 3/);
+	save(final, 9, 'completed'); await tick(); await tick();
+	assert.equal(w.told.length, 3); assert.match(w.told[2]!.text, /todo:t_zyxwvutsrq: landed .*3 of 3.*clear waitsOn/);
+});
+
 test('minute prune: after seven days keep only tasks still waiting in the same lineage, even across renumbering', async () => {
 	const w = rig(), start = w.deps.now(), week = 7 * 86_400_000, sent = () => Object.keys(JSON.parse(readFileSync(join(w.dir, 'pool', '_sent.json'), 'utf8'))).filter(k => k.startsWith('wake:'));
 	const watch = createPoolWatch(w.deps); w.end(0, 'landed');
@@ -75,9 +100,13 @@ test('a purged cap does not forget the wakes of a recoverable session or its suc
 	const unrelated = { ...w.cap, session: 'other-main', waits: [] };
 	w.deps.now = () => closed + day; await watch.tick([], [unrelated]);
 	const revived = createPoolWatch(w.deps); await revived.tick([], [w.cap, { ...w.cap, session: successor }]);
-	assert.equal(w.told.length, 2, 'the role and the close-out at the reopen deadline both retain the receipts');
+	assert.equal(w.told.filter(m => m.text.includes('landed')).length, 2, 'the role and the close-out at the reopen deadline both retain the receipts');
+	assert.equal(w.told.length, 3, 'one shared reminder for the other car');
+	const marks = (kind: string) => Object.keys(JSON.parse(readFileSync(join(w.dir, 'pool', '_sent.json'), 'utf8'))).filter(k => k.startsWith(kind)).map(k => k.split(':')[1]);
 	w.deps.now = () => closed + day + 1; await revived.tick([], [unrelated]);
-	const marks = JSON.parse(readFileSync(join(w.dir, 'pool', '_sent.json'), 'utf8')); assert.deepEqual(Object.keys(marks).map(k => k.split(':')[1]), [waiter]);
+	assert.deepEqual(marks('wake:'), [waiter]); assert.deepEqual(marks('nudge:'), [waiter, successor], 'the reminder is only a millisecond old');
+	w.deps.now = () => closed + 8 * day; await revived.tick([], [unrelated]);
+	assert.deepEqual(marks('nudge:'), [waiter], 'only the role is still recoverable');
 });
 
 test('a snapshot import or appended move keeps the ledger UID: a renumbered wait gets no second landing', async () => {

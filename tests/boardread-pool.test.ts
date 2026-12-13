@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { boardCommand } from '../src/boardcmd.ts';
+import { boardSeam } from '../src/boardview.ts';
+import { poolList } from '../src/pool/list.ts';
 import { World } from './fakes.ts';
 import { postItem, poolKey, claimItem, postItemOnce } from '../src/pool/store.ts';
 import { newDispatch, withOffer } from '../src/pool/dispatch.ts';
@@ -12,6 +16,23 @@ test('list and the default board show open work across projects; only all includ
  const board=(await a.tool('board_read')).details as {pool:{what:string}[],counts:unknown}; assert.deepEqual(board.pool.map(i=>i.what),['available']); assert.deepEqual(board.counts,{pool:1,claimed:1,waits:0});
  const posted=await a.call('pool',{action:'post',what:'a short task',check:'npm test',points:3,ticket:'MP-1'}); assert.equal(posted.isError,false);
  for(const [only,to] of [['jobs','link_job'],['threads','thread'],['held','capacity'],['holds','capacity'],['logbook','tower']]) assert.match(JSON.stringify((await a.tool('board_read',{only})).details),new RegExp(to!));
+});
+
+test('the local board shows wait links and /boss board counts them; neither treats a metadata hint as a binding', t => {
+	const w = new World(); t.after(() => w.stopAll());
+	const dir = join(w.stateDir, 'board'), now = Date.now();
+	const item = postItem(w.stateDir, { project: w.stateDir, by: 'boss', now,
+		task: { subject: 'follow up', metadata: { ticket: 'EX-71' } }, waitsOn: ['ticket:EX-72', 'car:817d7ebf1'] });
+	const listed = poolList(w.stateDir, now).items[0]!;
+	assert.equal(listed.ticket, 'EX-71');
+	assert.deepEqual(listed.waitsOn, ['ticket:EX-72 open', 'car:817d7ebf1 open']);
+	const rows = boardSeam({ dir, now: () => now }).pool();
+	const text = boardCommand({ dir, now, net: { sessions: [], ps: [] } });
+	assert.equal(rows?.[0]?.id, item.id);
+	assert.deepEqual(rows?.[0]?.waitsOn, ['ticket:EX-72', 'car:817d7ebf1'].map(link => ({ link, state: 'open', blocking: true })));
+	assert.doesNotMatch(JSON.stringify(rows), /EX-71/);
+	assert.ok(text.includes(`${item.id} blocked · 2/2 links blocking`));
+	assert.doesNotMatch(text, /EX-71|EX-72|817d7ebf1/);
 });
 
 // Tower dispatch A1 (「維持現在的範圍」): a dispatched item is listed to the towers, the offered main or holder and the requester, not to another main.

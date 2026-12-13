@@ -5,10 +5,10 @@ import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
 import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead, posterLineages } from "../pool/lineage.ts";
-import { sweepMoves } from "../pool/post.ts";
+import { dueMoves, sweepMoves } from "../pool/post.ts";
 import { type Away, claimable, closedText, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
-import { claimFile, finishItem, lockWait, poolEnabled, poolKey, poolLinks, purgeItems, readItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
+import { claimFile, devicePool, finishItem, lockWait, poolEnabled, poolKey, poolLinks, purgeItems, readItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
 import { migratePools } from "../pool/migrate.ts";
 import { VERSION } from "./version.ts";
 import { readRecords } from "../roles.ts";
@@ -20,10 +20,10 @@ import { createWaitWatch, type WaitDeps } from './waitwatch.ts';
 import { revertDue, reverted } from "../link/pool.ts";
 import { dispatchLook, type LookHost } from "./dispatch.ts";
 import { endedElsewhere } from "../pool/bound.ts";
+import { ticketLook } from "./ticketwatch.ts";
+import { promotionWatch } from "./promotewatch.ts";
 
-// The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4), once a minute with the capacity watch (capwatch.ts): the lease of each claim from its holder's state (no heartbeat), one offer of an item to
-// each idle main whose topic covers the item's own targets, one main at a time, and a `pool_waits` notice to the project's tower for an item with no target (at once) or that no covering main took; an item that tower
-// marked unplaceable goes to the head tower once. The first look also posts the moves to `pool` no session posted (§3).
+// The capacity watch checks leases and ticket claims once a minute. Only ordinary pool items get offers or pool_waits (§4).
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -55,8 +55,9 @@ const pidAlive = (pid: number | undefined) => { if (!pid) return false; try { pr
 export function createPoolWatch(d: PoolWatchDeps) {
 	lockWait.ms = 0; // the server's event loop never spins on a busy item: the look skips it until the next minute (review R2-F004)
 	const journal = poolSent(d.stateDir), sent = journal.marks, waits = createWaitWatch(d, journal);
+	const promotions = promotionWatch(d, journal);
 	let swept = false, migrated = false, purged = -Infinity;
-	const busyLogged = new Set<string>();
+	const busyLogged = new Set<string>(), unreadableTickets = new Map<string, Set<string>>();
 	const topicOf = (session: string): Topic | undefined => readTopic(topicsDir(d.stateDir), session);
 	/** The item's own targets: its task's `metadata.cwd` and anchor paths; a teammate's push names its project, so that is its target. */
 	const ownTargets = (it: Item) => ((t) => (t.length || !it.from ? t : [it.project]))(taskTargets(it.task as Json, it.project));
@@ -102,7 +103,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			return;
 		}
 		const why = facts.kind === "live" ? "not imported in 30 min" : facts.kind === "script" ? "its script ended or its lease ran out" : facts.kind === "dead" ? "its holder died and was not revived in 30 min" : facts.kind === "closedout" ? "its holder was closed for good and nobody took its work" : "its holder closed";
-		if (!returnItem(d.stateDir, key, it.id, { n, now, why: file && !copy && facts.kind !== "live" && facts.kind !== "script" ? `${why} (copy unreadable)` : why, ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}), ...(facts.kind === "live" ? { unlessImported: true as const } : {}), ...(facts.kind === "closed" && releasesOnClose(it) ? { release: true as const } : {}) })) return;
+		if (!returnItem(d.stateDir, key, it.id, { n, now, ...(facts.kind === "closedout" && { closeout: true }), why: file && !copy && facts.kind !== "live" && facts.kind !== "script" ? `${why} (copy unreadable)` : why, ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}), ...(facts.kind === "live" ? { unlessImported: true as const } : {}), ...(facts.kind === "closed" && releasesOnClose(it) ? { release: true as const } : {}) })) return;
 		d.log("pool-returned", { item: it.id, why });
 	}
 	/** Whether the holder's latest copy of its claim is completed (the lease's read): that holder closed the ticket itself (§13.3). */
@@ -130,15 +131,16 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	};
 	return {
 		kick: waits.kick,
-		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap, items: readonly Item[] = []): Promise<void> {
+		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap, items: readonly Item[] = devicePool(d.stateDir) ?? []): Promise<void> {
 			await waits.update(caps, items).catch((error: Error) => d.log('wait-error', { text: error.message.slice(0, 200) }));
 			const now = d.now();
 			if (!poolEnabled(d.stateDir)) return; // pool.enabled: false: no lease, offer, notice or sweep (§8)
-			if (!swept && d.ledgerMoves) {
+			const retry = swept && d.ledgerMoves ? await dueMoves(d.stateDir, now) : undefined;
+			if (d.ledgerMoves && (!swept || retry?.size)) {
 				swept = true;
 				// Only a main's moves: one with a topic or a main's role record; a subagent's, or a stranger's, stays (review R2-F007).
 				const mainIds = new Set(readRecords(d.stateDir).filter((r) => r.record.role === "main").map((r) => idOfFile(r.record.file)));
-				const n = sweepMoves(d.stateDir, d.ledgerMoves, now, (from) => ((t) => (t || mainIds.has(from) ? (t?.repos.find((r) => isAbsolute(r)) ?? d.cwdOf?.(from)) : undefined))(topicOf(from)));
+				const n = sweepMoves(d.stateDir, d.ledgerMoves, now, (from) => ((t) => (t || mainIds.has(from) ? (t?.repos.find((r) => isAbsolute(r)) ?? d.cwdOf?.(from)) : undefined))(topicOf(from)), retry);
 				if (n) d.log("pool-swept", { items: n });
 			}
 			// The pools move into the work store once (docs/specs/2026-12-11-work-store.md §8); a pool busy now is moved at a later look.
@@ -149,7 +151,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			// Dispatched items (M9): their offers, timeouts and returns are the tower's, decided here from the item files and the holder facts, never by the generic offer below.
 			await dispatchLook({ stateDir: d.stateDir, now: d.now, live: d.live, note: d.note ?? d.tell, tell: d.tell, tellTower: d.tellTower, log: d.log, ...(d.offer ? { offer: d.offer } : {}), ...(d.towerWorkspace ? { towerWorkspace: d.towerWorkspace } : {}), ...(d.nameOf ? { nameOf: d.nameOf } : {}), ...(d.expect ? { expect: d.expect } : {}), ...(d.book ? { book: d.book } : {}) }).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			const offered = new Set<string>(), rounds = new Set<string>();
-			for (const { key } of readPools(d.stateDir)) {
+			for (const { key, project } of readPools(d.stateDir)) {
 				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
 				for (const it of readItems(d.stateDir, key)) if (revertDue(it, now)) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (revertDue(x, now) ? reverted(x, now) : undefined)); } catch { /* busy: the next look */ } // a push its device did not ack in 10 min (Phase C)
 				// The record and its sidecar agree (§6, Order), each repair under the record's lock with no wait: a busy record, a claim in flight among them, is left for the next look.
@@ -166,6 +168,9 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					if (told) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.held ? { ...x, held: { ...x.held, told: now } } : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				}
 				const items = readItems(d.stateDir, key), links = poolLinks(d.stateDir, key), open = items.filter((it) => !it.source && claimable(it, items, now, it.for?.session, links) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts); a ticket record is taken only at a main's claim, never offered or raised (docs/specs/2026-12-11-work-store.md §13.5, Q2)
+				const workspace = () => facts.find(f => f.role === "main" && coversAll(f.session, [project]))?.workspace;
+				await ticketLook(d, key, project, items, now, unreadableTickets, workspace).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
+				await promotions(key, project, items, now, workspace).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 				for (const it of items) if (it.state === "open") rounds.add(`${it.id}#${offerRound(it)}:`);
 				const offeredNow = new Set<string>();
 				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, links, items, red, posterLineages(d.stateDir, open))) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item, main.session)] = now, offered.add(main.session), offeredNow.add(item.id)); // one offer per main per look, over every pool; at an attended device's red only urgent items (docs/specs/2026-12-05-load-gate.md §2.1)
@@ -185,7 +190,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			}
 			await d.auto?.().catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			// An offer is kept while its item is open in that round, so a main is never offered it twice; a `waits:` mark for 4 hours.
-			for (const [k, at] of Object.entries(sent)) if (!k.startsWith('wake:') && !(k.startsWith('waits:') ? now - at < 2 * WAITS_EVERY_MS : rounds.has(k.slice(0, k.indexOf(':') + 1)))) delete sent[k];
+			for (const [k, at] of Object.entries(sent)) if (!/^(wake|nudge|promote|unbound):/.test(k) && !(k.startsWith('waits:') ? now - at < 2 * WAITS_EVERY_MS : rounds.has(k.slice(0, k.indexOf(':') + 1)))) delete sent[k];
 			try { await journal.save(); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
 		},
 	};

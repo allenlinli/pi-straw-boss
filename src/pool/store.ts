@@ -8,8 +8,10 @@ import { itemOf, keepSide, readSide, type Side, sideLock, splitItem, writeSide }
 import type { MainLaunch } from "../host/main-launch.ts";
 import { type Dispatched, dispatchLaunch, isDispatched, withGiveBack, withOpened, withRelease } from "./dispatch.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
-import { timeBlocked } from "./timeblock.ts";
+import { queueStamp, timeBlocked } from "./timeblock.ts";
 import { boundRefusal } from "./bound.ts";
+import { backTask, claimMetadata, itemWaits, returnedCopy, taskWaits, waitFields } from './waits.ts';
+export { backTask } from './waits.ts';
 
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2; docs/specs/2026-12-11-work-store.md §5, §6): each item is a record of the work store shared with ttt, keyed by the project's main checkout, and a
 // sidecar of this computer's process facts under `<state dir>/pool/<key>/side/`, written inside the record's `transact`, under its lock, before the record. The claim files stay under `moves/`: `todo/move-v1`
@@ -43,9 +45,9 @@ export const lockWait = { ms: LOCK_WAIT_MS };
 interface Pool { store: Store; project: string; folder: string }
 const stores = new Map<string, Store>(), dirs = new Map<string, string>();
 /** The store of a project, opened once per folder and wait (its tombs are cached by mtime). */
-function storeOf(project: string): Pool["store"] {
-	const dir = dirs.get(project) ?? ((d) => (dirs.set(project, d), d))(storeDirFor(project).dir), at = `${dir}\0${lockWait.ms}`;
-	return stores.get(at) ?? ((s) => (stores.set(at, s), s))(openStore(dir, { waitMs: lockWait.ms }));
+export function storeOf(project: string, waitMs = lockWait.ms): Pool["store"] {
+	const dir = dirs.get(project) ?? ((d) => (dirs.set(project, d), d))(storeDirFor(project).dir), at = `${dir}\0${waitMs}`;
+	return stores.get(at) ?? ((s) => (stores.set(at, s), s))(openStore(dir, { waitMs }));
 }
 /** This sb state folder's stamp on the records it makes or claims (`ext.sb.home`, RV-F005): a second state folder of the same account leaves the first one's claims alone. */
 const homes = new Map<string, string>(), real = (p: string) => { try { return realpathSync.native(p); } catch { return resolve(p); } };
@@ -147,6 +149,7 @@ export function poolLinks(stateDir: string, key?: string): (token: string) => Li
 	const each = (key ? [key] : readPools(stateDir).map((x) => x.key)).flatMap((k) => ((p) => (p ? [p.store.linkStates()] : []))(poolAt(stateDir, k)));
 	return (token) => { for (const f of each) { const got = f(token); if (got !== undefined) return got; } return undefined; };
 }
+
 /** Whether item `id` ended in the project's pool here and was swept to the archive (RV-F009). */
 export const archivedHere = (project: string, id: string) => isItemId(id) && !storeOf(poolKey(project).project).get(id, REACH) && Boolean(storeOf(poolKey(project).project).get(id, { archived: true, reach: true }));
 /** Every pool of the state folder: its key and project. */
@@ -159,7 +162,7 @@ export function readPools(stateDir: string): { key: string; project: string }[] 
 export const ITEMS_MARKER = "items";
 export const markerText = (what: string) => `${JSON.stringify({ v: 1, store: "@weihung1017/work-store", note: `This pool's items live in the work store (${what}); an older sb that writes here fails until its /reload.` })}\n`;
 /** A pool's folder, its project named, and the marker in place of `items/` (an `items/` still there waits for the server's migration). */
-function openPool(stateDir: string, project: string): string {
+export function openPool(stateDir: string, project: string): string {
 	const { project: at, key } = poolKey(project);
 	put(join(poolDir(stateDir, key), "project.json"), { project: at, key });
 	const items = join(poolDir(stateDir, key), ITEMS_MARKER);
@@ -167,16 +170,19 @@ function openPool(stateDir: string, project: string): string {
 	return key;
 }
 
-export interface PostInput { until?:number; priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
+export interface PostInput { waitsOn?: string[]; until?:number; movedUid?: string; priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
 /** A new item, open, with a uid minted when its task has none; a standing one is due at once. */
 export function postItem(stateDir: string, o: PostInput): Item {
-	const key = openPool(stateDir, o.project), project = poolKey(o.project).project, id = newItemId();
-	const kind = o.every !== undefined ? "standing" : (o.kind ?? "once");
-	const it: Item = { v: 1, id, project, kind, ...(timeBlocked(o.until,o.now) && {until:o.until}), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...o.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(o.after?.length ? { after: o.after } : {}), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
-	mutate(stateDir, key, id, () => it);
-	return it;
+	const it = preparePost(o, newItemId());
+	mutate(stateDir, openPool(stateDir, it.project), it.id, () => it); return it;
 }
-/** A dispatched item (docs/specs/2026-12-11-tower-dispatch.md §3) written under its own id only where none is (D2): the item that stands, and whether this call made it. A direct try, a run's forward and a retry name one item. */
+export function preparePost(o: PostInput, id: string): Item {
+	const project = poolKey(o.project).project, kind = o.every !== undefined ? "standing" : (o.kind ?? "once");
+	const carried = taskWaits(o.task), until = Math.max(o.until ?? -Infinity, carried.until ?? -Infinity);
+	const waits = [...new Set([...(carried.waitsOn ?? []), ...(o.waitsOn ?? []), ...(o.after ?? []).map(a => `item:${a}`)])];
+	return { v: 1, id, project, kind, ...(o.movedUid && { movedUid: o.movedUid }), ...(timeBlocked(until, o.now) && { until }), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...carried.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(waits.length && waitFields(waits)), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
+}
+/** A move or dispatch (docs/specs/2026-12-11-tower-dispatch.md §3) written under its own id only where none is (D2): the item that stands, and whether this call made it. A direct try, a run's forward and a retry name one item. */
 export function postItemOnce(stateDir: string, it: Item): { item: Item; created: boolean } {
 	let was: Item | undefined;
 	const made = putItem(stateDir, it.project, it.id, (x) => ((was = x), x ? undefined : it));
@@ -214,18 +220,16 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 		n = (it.claims ?? it.claim?.n ?? 0) + 1;
 		const uid = it.kind === "standing" || (it.task.uid && o.uids?.has(it.task.uid)) || !it.task.uid ? newUid() : it.task.uid;
 		file = claimFile(stateDir, key, id, n);
-		put(file, { kind: "todo/move-v1", moveId: randomUUID(), from: `pool:${key}`, to: o.by, tasks: [{ ...it.task, uid, id: 1, status: "pending", metadata: { ...(it.task.metadata ?? {}), pool: { key, item: id, claim: n } } }] });
-		const claim: Claim = { n, by: o.by, at: o.now, uid, ...(o.pid !== undefined ? { pid: o.pid } : {}), ...(o.lease !== undefined ? { lease: o.lease } : {}), ...(o.opening !== undefined ? { opening: o.opening } : {}) };
-		return { ...(o.opening !== undefined && isDispatched(it) ? withOpened(it, o.by, o.now, required?.thinkingBias ? { ...o.launch, thinkingBias: required.thinkingBias } : o.launch) : it), state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
+		put(file, { kind: "todo/move-v1", moveId: randomUUID(), from: `pool:${key}`, to: o.by, tasks: [{ ...it.task, uid, id: 1, status: "pending", metadata: { ...claimMetadata(it), pool: { key, item: id, claim: n } } }] });
+		const claim: Claim = { n, by: o.by, at: o.now, uid, inherited: itemWaits(it), ...(o.pid !== undefined ? { pid: o.pid } : {}), ...(o.lease !== undefined ? { lease: o.lease } : {}), ...(o.opening !== undefined ? { opening: o.opening } : {}) };
+		return { ...(o.opening !== undefined && isDispatched(it) ? withOpened(it, o.by, o.now, required?.thinkingBias ? { ...o.launch, thinkingBias: required.thinkingBias } : o.launch) : it), ...queueStamp(it, o.now), state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
 	});
 	return next?.state === "claimed" && file ? { item: next, file, n } : { refusal };
 }
-
-/** Changes the item under its lock when its claim is still `n` (or `n` is left out); the change returns the item to write, or none. */
+/** Under the item lock, only for the given claim number if supplied. */
 export function updateItem(stateDir: string, key: string, id: string, n: number | undefined, change: (it: Item) => Item | undefined, patch?: Partial<Side>): Item | undefined {
 	return mutate(stateDir, key, id, (it) => (!it || (n !== undefined && (it.state !== "claimed" || it.claim?.n !== n)) ? undefined : change(it)), patch);
 }
-
 // Hand claim n to a closing main's successor: transactSteps moves the record holder (row 22) then its sidecar under one lock.
 // Nothing changes if the claim number or state folder differs or the successor already holds it.
 export function handItem(stateDir: string, key: string, id: string, n: number, to: string, now: number): Item | undefined {
@@ -241,24 +245,20 @@ export function handItem(stateDir: string, key: string, id: string, n: number, t
 	} catch (error) { if (error instanceof StepRefused) return undefined; throw busy(id, error); }
 	return out;
 }
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-/** The task as it goes back to the pool: the holder's latest copy (`copy`), status pending and owner cleared, its runs, binding and evidence kept; `metadata.pool` dropped. */
-export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
-	if (!copy) return it.task;
-	const { id: _id, status: _s, blockedBy: _b, origin: _o, moved: _m, owner: _w, ...rest } = copy;
-	const metadata = isObject(rest.metadata) ? (({ pool: _p, ...m }) => m)(rest.metadata as Record<string, unknown>) : undefined;
-	return { ...(rest as PoolTask), uid: it.task.uid ?? (rest.uid as string | undefined), ...(metadata ? { metadata } : {}) } as PoolTask;
-}
 /** A claim given back (`pool return`, the lease, a delete of the holder's copy): open again with the latest copy; a standing item due as `nextDue` says. `drop` drops it instead. */
-export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
+export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; closeout?: true; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
+		const ticket = it.task.metadata?.ticket;
+		if (!o.drop) it = { ...it, ...queueStamp(it, o.now) };
+		if (o.copy && !o.drop) it = returnedCopy(it, o.copy);
+		if (!o.drop && it.kind === "once" && (o.closeout || it.claim?.imported !== undefined)) it = { ...it, promotion: { ...it.promotion, returned: true } };
 		if (it.dispatch && !o.drop) { // a give-back of a dispatched item (M8): round + 1, or held for the boss after round 3; the holder's copy kept apart (RV-F004)
 			const { claim: _c, priorityProof: _p, ...r } = o.release ? withRelease(it as Dispatched, o.now, o.why.slice(0, 200)) : withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined);
 			return { ...r, state: "open", last: { at: o.now, outcome: "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
 		}
-		const { claim: _c, priorityProof, ...rest } = it, task = backTask(it, o.copy), due = o.due ?? (it.kind === "standing" && !o.drop && !o.uncounted ? nextDue(it, o.now, "returned") : undefined); // every return path counts a standing item's returns (review F014)
-		return { ...rest, ...(priorityProof && task.metadata?.priority === "urgent" && task.metadata.ticket === it.task.metadata?.ticket ? { priorityProof } : {}), task, state: o.drop ? "dropped" : "open", ...(due ? { due: due.due, returns: due.returns, ...(due.held ? { held: { at: o.now } } : {}) } : {}), last: { at: o.now, outcome: o.drop ? "dropped" : "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: o.drop ? "dropped" : "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
+		const { claim: _c, priorityProof, ...rest } = it, task = o.drop ? backTask(it, o.copy) : it.task, due = o.due ?? (it.kind === "standing" && !o.drop && !o.uncounted ? nextDue(it, o.now, "returned") : undefined); // every return path counts a standing item's returns (review F014)
+		return { ...rest, ...(priorityProof && task.metadata?.priority === "urgent" && task.metadata.ticket === ticket ? { priorityProof } : {}), task, state: o.drop ? "dropped" : "open", ...(due ? { due: due.due, returns: due.returns, ...(due.held ? { held: { at: o.now } } : {}) } : {}), last: { at: o.now, outcome: o.drop ? "dropped" : "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: o.drop ? "dropped" : "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
 	});
 }
 /** A session-held record whose sidecar claim is gone (a hand-edited or partly restored folder): an expired lease, so it goes back to the pool (§6, Order). */

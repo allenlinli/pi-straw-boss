@@ -1,4 +1,3 @@
-import {timeBlocked} from '../pool/timeblock.ts';
 import { settleReleases } from '../pool/releases.ts';
 import { createHash } from 'node:crypto';
 import type { MainCap } from '../capacity.ts';
@@ -8,8 +7,12 @@ import { lineageOf } from '../pool/lineage.ts';
 import type { Item } from '../pool/rule.ts';
 import { idOfFile } from '../stragglerscan.ts';
 import type { CarFile } from '../train/cars.ts';
+import { checkoutProject } from '../train/appsconfig.ts';
 import type { poolSent } from './poolsent.ts';
-import { waitResolver } from './waitresolve.ts';
+import { ticketProgress } from './waitresolve.ts';
+import { resolveWaiters, type Waiter } from './waiters.ts';
+import { canNudge, nudgeBook } from './waitnudge.ts';
+import { blockerOwners } from './waitowner.ts';
 
 export interface WaitDelivery {
 	live: ReadonlySet<string>;
@@ -22,28 +25,60 @@ export interface WaitDeps {
 }
 const WEEK = 7 * 24 * 3_600_000;
 const taskKey = (w: { id: number; uid?: string }) => w.uid ?? `#${w.id}`;
+/** Claim files deliberately carry satisfied prerequisites. They are not new wakes for the holder or its tower. */
+function beforeClaim(w: Waiter, link: string) {
+	const item = w.item ?? w.held;
+	if (!item?.claim) return false;
+	if (link.startsWith('time:')) return w.until !== undefined && w.until <= item.claim.at;
+	// A live item or ticket can satisfy the claim before the first watch records its proof.
+	if (item.claim.inherited) return item.claim.inherited.includes(link);
+	const proof = item.reached?.[link]; // Older claims have no snapshot.
+	return proof?.state === 'landed' && proof.at !== undefined && Date.parse(proof.at) <= item.claim.at;
+}
+function ticketStart(w: Waiter, link: string) {
+	const item = w.item ?? w.held;
+	if (w.since?.[link] !== undefined) return w.since[link];
+	if (!item) return w.indexedAt ?? 0;
+	return item.claim?.at ?? item.history.findLast(h => h.what === 'ticket wait' && h.why?.split(' ').includes(link))?.at ?? item.posted.at;
+}
 export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) {
+	const projects = new Map<string, string | undefined>();
 	let caps: readonly MainCap[] = [], items: readonly Item[] = [], again = false, minute = false, running: Promise<void> | undefined;
 	const look = async () => {
-		const snapshot = caps, waiters = [...snapshot.flatMap(c => (c.waits ?? []).map(w => ({ session: c.session, item:'', ...w }))), ...items.flatMap(i=>i.until!==undefined && ['open','claimed'].includes(i.state) && (i.claim || i.posted.by.startsWith('session:')) ? [{session:i.claim?.by??i.posted.by.slice(8), item:i.id, id:0, uid:i.id, links:[] as string[], until:i.until,inferred:undefined}] : [])];
-		const now = d.now(), cutoff = now - WEEK, expired = minute && snapshot.length ? Object.entries(sent.marks).flatMap(([k, at]) => k.startsWith('wake:') && at <= cutoff ? [k] : []) : [];
-		if (minute) await settleReleases(d.stateDir, now);
+		const snapshot = caps, pool = items, periodic = minute;
 		minute = false;
-		const resolve = waitResolver(d.stateDir, snapshot, items, waiters.length ? d.waitCars?.() ?? [] : []), states = new Map(await Promise.all([...new Set(waiters.flatMap(w => w.links))].map(async l => [l, await resolve(l)] as const)));
-		for (const w of waiters) if (w.inferred) w.links = w.links.filter(l => !states.get(l)?.unknown);
-		for(const w of waiters) if(w.until!==undefined){const l=`time:${w.until}`;w.links=[...w.links,l];states.set(l,{state:timeBlocked(w.until,now)?'open':'landed'});}
-		const due = [...states.values()].some(f => f.state !== 'open');
+		const now = d.now(), cutoff = now - WEEK, expired = periodic && snapshot.length ? Object.entries(sent.marks).flatMap(([k, at]) => k.startsWith('wake:') && at <= cutoff ? [k] : []) : [];
+		if (periodic) await settleReleases(d.stateDir, now);
+		else await Promise.resolve(); // leave the car setter before resolving the snapshot
+		const cars = snapshot.some(c => c.waits?.length) || pool.some(i => i.waitsOn?.length || i.after?.length) ? d.waitCars?.() ?? [] : [];
+		let files: ReturnType<typeof lineageFiles> | undefined;
+		const routes = () => files ??= lineageFiles(d.stateDir);
+		const waiters = await resolveWaiters(d.stateDir, snapshot, pool, cars, now, async (a, b) => {
+			const memo = await routes();
+			return lineageOf(d.stateDir, a, memo).at(-1) === lineageOf(d.stateDir, b, memo).at(-1);
+		});
+		const progress = ticketProgress(cars);
+		// Train books use the checkout's configured project name, not its path. Never read apps.json on a car kick.
+		if (periodic) {
+			projects.clear();
+			for (const w of waiters) if (w.item && !projects.has(w.item.project) && w.links.some(l => l.startsWith('ticket:'))) {
+				const name = checkoutProject(w.item.project);
+				projects.set(w.item.project, name.ok ? name.project : undefined);
+			}
+		}
+		const due = waiters.some(w => canNudge(w) || w.links.some(l => w.facts.get(l)?.state !== 'open' || progress.has(l))) || (periodic && Object.entries(sent.marks).some(([k, at]) => k.startsWith('nudge:') && at <= cutoff));
 		if (!expired.length && (!due || !d.waitDelivery)) return;
-		const routing = await lineageFiles(d.stateDir), chains = new Map<string, string[]>();
+		const routing = await routes(), chains = new Map<string, string[]>();
 		const lineage = (id: string) => { let chain = chains.get(id); if (!chain) chains.set(id, chain = lineageOf(d.stateDir, id, routing)); return chain; };
+		const headOf = (session: string) => lineage(session).at(-1)!;
+		const recoverable = new Set(routing.records.map(r => idOfFile(r.record.file)));
+		for (const { record } of routing.closeouts) if (now - record.at <= CLOSEOUT_MS) recoverable.add(record.main.session);
+		const mayForget = (session: string) => snapshot.length > 0 && !recoverable.has(session) && !recoverable.has(headOf(session));
 		if (expired.length) {
-			const active = new Set(waiters.map(w => `${lineage(w.session).at(-1)}:${taskKey(w)}`));
-			const recoverable = new Set(routing.records.map(r => idOfFile(r.record.file)));
-			for (const { record } of routing.closeouts) if (now - record.at <= CLOSEOUT_MS) recoverable.add(record.main.session);
+			const active = new Set(waiters.map(w => `${headOf(w.session)}:${taskKey(w)}`));
 			const stale = expired.filter(k => {
 				const [, session, task] = k.split(':'); if (!session) return false;
-				const head = lineage(session).at(-1)!;
-				return !recoverable.has(session) && !recoverable.has(head) && !active.has(`${head}:${task}`);
+				return mayForget(session) && !active.has(`${headOf(session)}:${task}`);
 			});
 			for (const k of stale) delete sent.marks[k];
 			if (stale.length) await sent.save(); // persists even when pool offers are disabled
@@ -51,35 +86,86 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		if (!due || !d.waitDelivery) return;
 		const prior = new Map<string, Set<string>>();
 		for (const mark of Object.keys(sent.marks)) if (mark.startsWith('wake:')) { const [, session, task] = mark.split(':'); if (session && task) { if (!prior.has(task)) prior.set(task, new Set()); prior.get(task)!.add(session); } }
+		const nudges = nudgeBook(sent, now, snapshot, headOf, mayForget);
+		const owner = blockerOwners(d.stateDir, snapshot, pool, now, lineage);
 		let delivery: WaitDelivery | undefined;
+		async function deliver(chain: string[], text: string, k: string, posterOnly = false, role = 'Waiter') {
+			const target = chain.at(-1)!, msg = `wait-${createHash('sha256').update(k).digest('hex').slice(0, 32)}`;
+			if (delivery!.live.has(target)) return delivery!.tell(target, text, msg);
+			if (posterOnly) return false;
+			const ws = [...chain].reverse().map(id => routing.records.find(r => idOfFile(r.record.file) === id)?.record.workspace ?? routing.closeouts.find(r => r.record.main.session === id)?.record.main.workspace).find(Boolean);
+			return delivery!.tower(ws, `${role} ${target} is not live. ${text}`, msg + '-tower');
+		}
 		for (const w of waiters) {
 			const chain = lineage(w.session), target = chain.at(-1)!, task = taskKey(w);
 			const aliases = [...new Set([w.session, target, ...(prior.get(task) ?? [])])].filter(s => lineage(s).at(-1) === target);
 			const key = (s: string, link: string, state: string) => `wake:${s}:${task}:${link}:${state}`;
-			const last = (link: string, state: string) => aliases.reduce((at, s) => Math.max(at, sent.marks[key(s, link, state)] ?? -Infinity), -Infinity);
-			// A delivered landing remains proof for this waiter when the book restarts or a closure ages out of its source index.
-			const reached = w.links.filter(l => states.get(l)?.state === 'landed' || (states.get(l)?.state === 'open' && last(l, 'landed') > last(l, 'ambiguous'))).length;
+			const held = w.item ?? w.held, claim = held?.claim;
+			const last = (link: string, state: string) => {
+				const at = aliases.reduce((at, s) => Math.max(at, sent.marks[key(s, link, state)] ?? -Infinity), -Infinity);
+				// Only a new wait on the current copy can supersede a claim-time receipt.
+				if (state === 'landed' && claim?.inherited && at === claim.at && held?.waitsOn?.includes(link) && !claim.inherited.includes(link)) return -Infinity;
+				return at;
+			};
+			// An item has its own proofs. A todo can outlive the car book or the closure index too.
+			const landed = (l: string) => {
+				const fact = w.facts.get(l)!;
+				if (w.item || fact.state !== 'open' || fact.knownOpen) return fact.state === 'landed';
+				return last(l, 'landed') > Math.max(last(l, 'ambiguous'), last(l, 'returned'), last(l, 'dropped'));
+			};
+			const reached = w.links.filter(landed).length;
+			const label = w.item?.id ?? `todo #${w.id}`, all = reached === w.links.length;
 			for (const l of w.links) {
-				const f = states.get(l)!; if (f.state === 'open') continue;
+				const f = w.facts.get(l)!;
+				if (f.state === 'open') {
+					const nudge = !landed(l) && nudges.due(w, l);
+					if (nudge) {
+						delivery ??= await d.waitDelivery();
+						if (!delivery) return nudges.finish(false);
+						const to = await owner(w, l, delivery.live);
+						if (to) nudge(to);
+					}
+					if (!w.session) continue;
+					for (const [car, event] of progress.get(l) ?? []) {
+						const item = w.item ?? w.held;
+						if (item && event.project !== projects.get(item.project)) continue;
+						if (!(event.at >= ticketStart(w, l))) continue;
+						const part = `progress:${l}:${car}`;
+						if (last(part, 'landed') === -Infinity && !(await send(key(target, part, 'landed'), `sb: ${label} waits on ${l}: progress: ${event.detail}`, w.item?.state === 'open'))) return;
+					}
+					continue;
+				}
+				if (!w.session) continue;
 				const k = key(target, l, f.state), previous = last(l, f.state);
+				// The cap may outlive the claim. Remember the landing at claim time, not at the first look.
+				if (claim && f.state === 'landed' && beforeClaim(w, l)) {
+					if (previous < claim.at) { sent.marks[k] = claim.at; await sent.save(); }
+					continue;
+				}
 				if (previous !== -Infinity) {
 					// A known state can become current again without a second notice. Keep the order across a restart.
 					const contrary = f.state === 'landed' ? last(l, 'ambiguous') : f.state === 'ambiguous' ? last(l, 'landed') : -Infinity;
 					if (contrary >= previous && now > previous) { sent.marks[k] = now; await sent.save(); }
 					continue;
 				}
-				delivery ??= await d.waitDelivery(); if (!delivery) return;
-				const text = l.startsWith('time:') ? `sb: ${w.item || `todo #${w.id}`}: time reached (${new Date(w.until!).toISOString()}).${!w.item && w.links.length>1 && reached===w.links.length ? ` All links reached; clear the wait on #${w.id}.`:''}` : `sb: todo #${w.id} waits on ${l}${f.detail ?? `: ${f.state}`} (${reached} of ${w.links.length} links reached)${reached === w.links.length ? `: clear waitsOn and take #${w.id}.` : '.'}`;
-				const msg = `wait-${createHash('sha256').update(k).digest('hex').slice(0, 32)}`;
-				let ok: boolean;
-				if (delivery.live.has(target)) ok = await delivery.tell(target, text, msg);
-				else {
-					const ws = [...chain].reverse().map(id => routing.records.find(r => idOfFile(r.record.file) === id)?.record.workspace ?? routing.closeouts.find(r => r.record.main.session === id)?.record.main.workspace).find(Boolean);
-					ok = await delivery.tower(ws, `Waiter ${target} is not live. ${text}`, msg + '-tower');
-				}
-				if (ok) { sent.marks[k] = d.now(); await sent.save(); }
+				const text = l.startsWith('time:')
+					? `sb: ${label}: time reached (${new Date(w.until!).toISOString()}).${!w.item && w.links.length > 1 && all ? ` All links reached; clear the wait on #${w.id}.` : ''}`
+					: `sb: ${label} waits on ${l}${f.detail ?? `: ${f.state}`} (${reached} of ${w.links.length} links reached)${!w.item && all ? `: clear waitsOn and take #${w.id}.` : '.'}`;
+				const posterOnly = w.item?.state === 'open' && f.state === 'landed' && !l.startsWith('time:');
+				if (!(await send(k, text, posterOnly))) return;
+			}
+			async function send(k: string, text: string, posterOnly: boolean) {
+				delivery ??= await d.waitDelivery?.(); if (!delivery) return false;
+				const ok = await deliver(chain, text, k, posterOnly);
+				// A real delivery follows the claim even when both share a clock tick.
+				if (ok) { sent.marks[k] = claim ? Math.max(d.now(), claim.at + 1) : d.now(); await sent.save(); }
+				return true;
 			}
 		}
+		await nudges.finish(periodic, async (to, link, key) => {
+			const ok = await deliver(lineage(to), `sb: work is waiting on ${link}. Please check its progress.`, key, false, 'Owner').catch(() => false);
+			return ok ? d.now() : undefined;
+		});
 	};
 	const kick = (): Promise<void> => {
 		again = true;

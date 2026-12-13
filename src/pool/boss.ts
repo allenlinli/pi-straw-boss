@@ -2,10 +2,9 @@ import { resolve } from "node:path";
 import { postTask } from "./post.ts";
 import { withHistory } from "./rule.ts";
 import { findItem, poolKey, readItems, updateItem } from "./store.ts";
-
-// `/boss pool` (docs/specs/2026-12-02-todo-pool.md §3): the boss posts work to any project's pool, lists it, and drops an item. No pi imports: the words in, the line out.
-
-export const POOL_USAGE = "Usage: /boss pool [list] [--project DIR] | /boss pool post <subject> [--points N] [--every 1d] [--project DIR] | /boss pool drop <item>";
+import { requestPromotion } from "./promote.ts";
+import { poolStatus, statusText } from "./viewstatus.ts";
+export const POOL_USAGE = "Usage: /boss pool [list] [--project DIR] | /boss pool post <subject> [--points N] [--every 1d] [--project DIR] | /boss pool drop <item> | /boss pool promote <item>";
 export function bossPool(args: string, stateDir: string, cwd: string, now: number): string {
 	const words = args.trim().split(/\s+/).filter(Boolean), op = words[0] && !words[0].startsWith("--") ? words.shift()! : "list";
 	const flags: Record<string, string> = {}, rest: string[] = [];
@@ -18,14 +17,15 @@ export function bossPool(args: string, stateDir: string, cwd: string, now: numbe
 	const project = poolKey(resolve(cwd, flags.project ?? "."));
 	try {
 		if (op === "list") {
-			const items = readItems(stateDir, project.key);
-			return items.length ? [`The pool of ${project.project}:`, ...items.map((i) => `${i.id} ${i.state}${i.claim ? ` (claim ${i.claim.n} by ${i.claim.by.slice(0, 12)})` : ""}${i.kind === "standing" ? " standing" : ""} «${i.task.subject}» ${i.task.points ?? 1} pt`)].join("\n") : `The pool of ${project.project} is empty.`;
+			const items = readItems(stateDir, project.key), status = poolStatus();
+			return items.length ? [`The pool of ${project.project}:`, ...items.map((i) => `${i.id} ${statusText(status(i), now, i.claim ? ` (claim ${i.claim.n} by ${i.claim.by.slice(0, 12)})` : "")}${i.kind === "standing" ? " standing" : ""} «${i.task.subject}» ${i.task.points ?? 1} pt`)].join("\n") : `The pool of ${project.project} is empty.`;
 		}
 		if (op === "post") {
 			if (!rest.length) return POOL_USAGE;
 			const it = postTask(stateDir, { subject: rest.join(" "), ...(flags.points ? { points: Number(flags.points) } : {}) }, { project: project.project, by: "boss", name: "the boss", now, ...(flags.every ? { every: flags.every } : {}), ...(flags.project ? { aim: resolve(cwd, flags.project) } : {}) });
 			return `Posted ${it.id} «${it.task.subject}» to the pool of ${it.project}.${flags.project ? "" : " It has no target: the tower decides who takes it; add --project DIR to have it offered to the main whose topic covers that folder."}`;
 		}
+		if (op === "promote" && rest.length === 1 && !Object.keys(flags).length) return requestPromotion(stateDir, rest[0]!);
 		if (op === "drop" && rest.length === 1) {
 			const found = findItem(stateDir, rest[0]!);
 			if (!found) return `No pool item ${rest[0]}.`;

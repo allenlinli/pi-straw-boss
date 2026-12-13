@@ -57,7 +57,7 @@ A link names one thing on the board or beyond it. The form is one token, `kind:r
 | `train:<code>` | A train by its code (`2026-12-09-a`) | Its first car lands, or `end.json` says `landed` or `none` (`train/board.ts`) |
 | `ticket:<id>` | A ttt issue, any tracker, by the id `ticketField` accepts | Its pool item ends `done`, or pi-team-work reports `close` (§6); a car of the ticket landing is a progress notice, not the end |
 | `release:<app>/<env>@<version>` | A version of an app in an environment | Someone calls `pool {action:"done", item:"release:…"}`; a later version reaches an earlier wait (`1.66` reaches `@1.65`) |
-| `todo:<session8>#<id>` or `todo:<uid>` | Another session's todo | It is no longer open in that session's capacity file (completed or deleted) |
+| `todo:<session8>#<id>` or `todo:<uid>` | A todo by session and number or by UID | The capacity file records completion or deletion. A move closes only the source number. The UID waits for completion or deletion at the destination, or for `done` on the local pool item matched to the ledger move, even if the claim gets a new UID. Returning a claim or dropping the item does not count. |
 | `item:<p_id>` | A pool item | It ends `done`, `dropped` or `promoted` (a promoted item continues as `ticket:<id>`) |
 
 A link has one of these states: `open`, `landed` (done, closed or reached), `dropped`, `returned`. `landed` satisfies it. `dropped` and `returned` do not: the waiter is told, and decides. A wait with several links is satisfied when all of them are.
@@ -102,8 +102,8 @@ An idle main gets the offer line it gets today, now naming the one call: `sb: th
 
 1. It ranks the candidates (§6): open pool items whose waits are reached, which this main may claim (`mayClaim`), and, when pi-team-work answers, the ttt Todo issues of the main's workspace that nobody holds.
 2. It takes the first one under its lock (an item's `<id>.lock`; a ticket's device-wide claim record, §6).
-3. It writes the claim file, as today, and asks the ledger to import it through the `todo:import` reply slot (§4, L3). On a ledger without that slot it answers with the import call, as today (two calls).
-4. It answers `Claimed p_k3f9qa2bcd «Port the parser» as todo #12.`
+3. sb writes the claim file and releases the item lock. Once the capacity check passes, sb asks the ledger to import the file through `todo:import` (§4, L3) without holding any lock the ledger needs.
+4. A new import answers `Claimed p_k3f9qa2bcd «Port the parser» as todo #12.` A verified receipt adds no todo. If no ledger answers, sb gives the manual import call. If the import fails or the reply is invalid, sb reports the error and keeps the claim: the ledger may already have committed. Retry only the import on the original session branch with the same file, never the claim.
 
 `pool {action:"claim", item}` takes one named item or ticket instead.
 
@@ -226,9 +226,18 @@ A moved `only` value answers for one release with a line that names the new plac
 
 ## 4. The ledger contract (pi-todo-ledger, owned by the anchorloop main 01a25f44)
 
-The ledger stays the only writer of todos. sb reads snapshots (as capfill does), registers namespace validators, and asks through reply slots; it never writes a `todo/v1` entry.
+The ledger stays the only writer of todos. sb reads snapshots (as capfill does), registers namespace validators and change guards, and asks through reply slots; it never writes a `todo/v1` entry.
 
-**Structured `waitsOn`, with no shape change.** `metadata.waitsOn` stays a non-empty string (CONTRACT §3, Wait marks), so every reader and every ledger version keeps working. A string whose first token is `kind:` with a known kind is a **link list**: whitespace-separated link tokens, satisfied when all are reached. Any other string is free text, as today (a person's name, "CI"). sb validates the link form itself by registering a `todo:namespace` validator for `waitsOn` (allowed today: "A validator for a wait key follows the general rule"): a string that starts as a link list and has a token that is not a link is refused with the grammar. A free-text string passes.
+**Structured `waitsOn`, with no shape change.** `metadata.waitsOn` stays a non-empty string (CONTRACT §3, Wait marks), so every reader and every ledger version keeps working.
+A string whose first token starts with a known `kind:` is a **link list**: whitespace-separated link tokens, satisfied when all are reached.
+Any other string is free text, as today (a person's name, "CI").
+
+**Check only newly written waits (boss, 2026-12-13: 「只檢查新寫入的等待條件」).** A `todo:namespace` validator sees imports as creates and checks the old wait even when only the task's status changes (CONTRACT §3).
+One old wait such as `train:2026-12-11-b ready` could therefore prevent a successor from importing the entire list.
+The `sb-wait-links` change guard (`todo:guard`, CONTRACT §4) checks `waitsOn` or `metadata.waitsOn` only when a direct create, a member of a create batch, or an update supplies it.
+The top-level field takes precedence; clearing a wait, completing or deleting a task, and editing unrelated fields leave old waits unchecked.
+The guard opts into imports and moves and lets both pass, including snapshot and append imports.
+For a malformed link list it refuses the call, names the first bad token and shows the grammar; free text passes.
 
 **How a todo links to a pool item.** Unchanged: a claimed task carries `metadata.pool {key, item, claim}`, sb's namespace guarded by `sb-pool`. A todo that waits on an item says `waitsOn: "item:p_…"`. A todo bound to a ticket keeps `metadata.ticket`, optional as now.
 
@@ -238,7 +247,7 @@ The ledger stays the only writer of todos. sb reads snapshots (as capfill does),
 |---|---|---|
 | L1 | CONTRACT §3, Wait marks: document the link form (the grammar of §1 Links, all-of, unknown first token = free text), saying the shape stays a string and the version stays 1. | S2 (docs only) |
 | L2 | The `todo` tool's `waitsOn` parameter description: one clause, `or links: car:<sha> train:<code> ticket:<id> release:<app>/<env>@<v> todo:<s8>#<id> item:<p_id>`. | S2 |
-| L3 | A reply slot `todo:import`, like `todo:check`: `pi.events.emit("todo:import", req)` with `req = { v: 1, sessionId, path, append: true, out }`; the handler imports synchronously exactly as the tool's `import` does (validators, guards, the `sb-pool` fence, one `todo/v1` entry, `todo:changed`), only when `sessionId` is the session it runs in, and sets `out` to `{ ok: true, ids: number[] }` or `{ ok: false, refusal: string }`. | S6 |
+| L3 | sb emits `pi.events.emit("todo:import", req)` with `req = { v: 1, sessionId, path, append: true }`. Only the ledger in that exact active session sets `req.out` to a promise before `emit` returns. sb awaits it. The ledger runs the tool's import checks, including asynchronous guards and the `sb-pool` fence. A new import writes one `todo/v1` entry and emits `todo:changed` before resolving to `{ ok: true, ids: number[] }` (new local ids). A verified receipt returns `ids: []` without either side effect. Failure returns `{ ok: false, refusal: string }`. | S6 |
 | L4 | Confirm in CONTRACT §1, Move selected tasks, that the moved task in the move file keeps `metadata.waitsOn` and `metadata.until` (only the tombstone loses them). | S3 |
 | L5 (optional) | A display event `todo:wait` from sb, `{ v: 1, sessionId, id, link, state, at }`, that the ledger shows on the task's `list` and `get` line (`waits on car:817d7ebf1 — landed`) without storing anything. | S11 |
 
@@ -360,7 +369,7 @@ Each slice is red-test-first, ships its docs (`docs/how-it-works.md` and its zh-
 |---|---|---|---|---|
 | S1 | **Waits on board things wake their waiters.** Link grammar (pure); capfill writes a `waits` index (open todos whose `waitsOn` is a link list) and a `closed` index (the 64 newest completed or deleted todo ids and uids) into the capacity file, local only; `server/waitwatch.ts` resolves `car:` (book), `train:` (trainboard), `item:` (pool store), `todo:` (capacity files) once a minute and on a car book kick, and sends wake notices with the carnotices fallback; `main.md` gets the link-wait clause. | none | `src/pool/links.ts`, `src/capfill.ts`, `src/capacity.ts`, `src/server/waitwatch.ts`, `src/server/capwatch.ts`, `src/server/carbook.ts` (kick), `prompts/main.md` | `npm run test:one -- tests/links.test.ts tests/waitwatch.test.ts && npm run check:fast`: the 12/10 case (two cars, one notice each to the waiter, not only the coordinator; the second says 2 of 2); `returned` tells and does not satisfy; a restart resends nothing; a waiter that rotated gets it at its successor; never on the Straw Link wire (`tests/ally-egress.test.ts` extended). |
 | S1b | Free-text car heads and train codes count as links. | D5 | `src/pool/links.ts` | `tests/links.test.ts`: `817d7ebf1` in prose matches a known car; `MP-1` in prose does not. |
-| S2 | sb validates the link form through a `waitsOn` namespace validator. | L1, L2 docs only | `src/pool/linkguard.ts`, `src/index.ts` | `tests/link-guard.test.ts`: `car:zz` refused with the grammar; "Wei Hung" passes. |
+| S2 | Check only newly written `waitsOn` values with `todo:guard` (§4, 2026-12-13): a namespace validator would block imports of old waits. | L1, L2 docs only | `src/pool/linkguard.ts`, `src/index.ts` | `tests/link-guard.test.ts`: name the first bad token and give the grammar; accept "Wei Hung", imports, moves and unrelated edits. |
 | S3 | **Pool items wait.** `pool post {waitsOn}`, `pool wait`, `after` read as `item:` links, items with open waits neither claimable nor offered nor pushed; blockers' owners nudged. | D4, L4 | `src/pool/tool.ts`, `rule.ts`, `store.ts`, `post.ts`, `src/server/poolwatch.ts`, `waitwatch.ts` | `tests/pool-waits.test.ts`: an item waiting on a car is offered only after it lands; the car's coordinator is nudged at 15 min, then daily, three times. |
 | S4 | `pool done` for items without a todo and for `release:` links, with version order; the logbook records it. | none | `src/pool/tool.ts`, `src/pool/links.ts`, `src/server/waitwatch.ts` | `tests/pool-done.test.ts`: `release:v3/yuchiun-prod@1.66` reaches a wait on `@1.65`, not one on `@1.70`. |
 | S5 | **Lean tools.** The new `pool` schema and description, `return` as decline, `board_read`'s default view with pool and waits, moved `only` values answering where they went, prompts updated, budget cap lowered. | D3 | `src/pool/tool.ts`, `src/tools.ts`, `src/boardread.ts`, `src/boardlevels.ts`, `prompts/*.md`, `tests/tools-budget.test.ts` | `tests/tools-budget.test.ts` at the measured cap; `tests/boardread-pool.test.ts`: claimed items hidden unless `all`. |

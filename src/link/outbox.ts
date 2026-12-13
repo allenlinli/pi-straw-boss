@@ -6,7 +6,7 @@ import { exponentialBackoff, isTransient, retryAfterMs, sleep as realSleep, type
 // The send side of the relay client: the per-sender outbox that keeps queued envelopes in `seq` order, and the queue of acknowledgements.
 
 /** A built envelope waiting to land: its `seq`, its id (the relay's dedupe key), and the encoded bytes that are posted. */
-export interface QueuedEnvelope { seq: number; id: Buffer; bytes: Buffer }
+export interface QueuedEnvelope { seq: number; id: Buffer; bytes: Buffer; once?: () => AbortSignal | undefined }
 
 export interface OutboxOptions {
 	/** Posts one encoded envelope; it resolves when the relay holds it (a 200 duplicate counts), and throws the client's typed error otherwise. */
@@ -51,13 +51,15 @@ export class Outbox {
 	}
 
 	/** Reserves the next `seq`, builds the envelope with it, and queues it. Calls are served in order, so `seq` order is submit order. */
-	submit(build: (seq: number) => Envelope): Promise<QueuedEnvelope> {
+	submit(build: (seq: number) => Envelope, once?: () => AbortSignal | undefined): Promise<QueuedEnvelope> {
 		const run = this.reserving.then(async () => {
 			const step = async (): Promise<QueuedEnvelope> => {
 				const seq = await this.o.reserveSeq();
 				const envelope = build(seq);
 				if (envelope.header.seq !== seq) throw new RangeError(`built with seq ${envelope.header.seq}, reserved ${seq}`);
 				const item = { seq, id: envelope.header.id, bytes: encodeEnvelope(envelope) };
+				// A short-lived point query needs the same sequence order, but never a durable retry after expiry or a policy change.
+				if (once) return { ...item, once };
 				await this.o.save?.(item);
 				return item;
 			};
@@ -130,6 +132,14 @@ export class Outbox {
 		const { signal } = this.controller, backoff = this.o.backoff ?? exponentialBackoff(), sleep = this.o.sleep ?? realSleep;
 		while (this.queue.length > 0 && !this.halted && !signal.aborted) {
 			const item = this.queue[0]!;
+			if (item.once) {
+				try {
+					const deadline = item.once(); // recheck authority at the head of the queue
+					if (deadline && !deadline.aborted) await this.o.post(item.bytes, AbortSignal.any([signal, deadline]));
+				} catch { /* lost point messages give an unknown, not a retry or a notice */ }
+				this.queue.shift();
+				continue;
+			}
 			for (let attempt = 1; ; attempt++) {
 				try {
 					await this.o.post(item.bytes, signal);

@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isSub, type HerdrTab, type Pane, type Session, type Workspace } from "../herdrmodel.ts";
 import { shortId } from "./device.ts";
@@ -42,6 +43,11 @@ export function inside(dir: string, project: string): boolean {
 	if (!isAbsolute(dir) || !isAbsolute(project)) return false;
 	const [d, p] = [real(dir), real(project)];
 	return d !== undefined && p !== undefined && within(d, p) !== undefined;
+}
+/** The same real-path boundary for async, on-demand reads. */
+export async function insideAsync(dir: string, project: string): Promise<boolean> {
+	if (!isAbsolute(dir) || !isAbsolute(project)) return false;
+	try { return within(await realpath(dir), await realpath(project)) !== undefined; } catch { return false; }
 }
 /** How many directories below the project root `dir` is (0 for the root itself); undefined when it is not inside. */
 function depth(dir: string, project: string): number | undefined {

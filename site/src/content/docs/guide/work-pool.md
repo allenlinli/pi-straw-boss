@@ -18,23 +18,59 @@ pool {"action": "post", "move": "<the movePath it answered>"}
 
 Each todo becomes one item; a `blockedBy` between them becomes an order between the items.
 If the main forgets the second call, sb posts the move when its turn ends.
-Fresh work goes in with `pool {"action": "post", "task": {"subject": "…", "anchor": "…", "points": 2}}`.
+Fresh work goes in with `pool {"action": "post", "what": "…", "check": "…", "points": 2}`.
 
 You post as yourself with `/boss pool post <subject> [--points N] [--project DIR]`, and a script with `cli.mjs pool post`.
 
+## Wrapping up before a wait ends
+
+If a todo has 45 minutes left before its `until`, look for the `todo move` call in the `todo` result.
+It appears only when more than 30 minutes remain and the work can move without dropping dependencies.
+Run the call and use its `movePath` in `pool post` as above.
+The item keeps its deadline. Leaving the todo open instead prevents `boss_wrap` from closing the session.
+If the todo has an owner or a subagent run, look for the move call in the `boss_wrap` reply once the child has finished.
+If you claimed the work from this pool, use the `pool return` call in that reply to give it back.
+
+At wrap-up, sb checks only your posts and your predecessors’ posts that nobody has claimed.
+For each post with a future `until`, the summary lists the item ID and deadline without asking for a separate decision.
+The boss still decides on posts that are due, have no deadline or wait only on links, even in auto mode.
+
 ## Claiming
 
-Once a minute the sb server offers each waiting item to one idle main: its pane is not working, it has no ready todo and nothing running, and its topic covers the item's own targets (`metadata.cwd` and the paths its anchor names).
-Each main is offered an item once; one that is not its own declines it with `pool {"action": "decline", "item": "p_k3f9qa2bcd", "why": "…"}`, and the item goes to the next.
-The main claims it and imports the file the claim names:
+To take the highest-priority work in your project, call `pool {"action":"claim"}`.
+The pool compares its own items with unstarted tickets from `ttt sync` that are unassigned or assigned to you.
+For example, a High ticket comes before a normal item even if the item waited longer.
+At the same priority, the older post or ticket wins. If the times match, work directed to this main wins.
+To take only one ticket, name its ticket id or pool id, for example `pool {"action":"claim","item":"APP-42"}`.
+Even a named ticket must wait until its `until` time and every link in `waitsOn` have been reached.
+
+The server never offers tickets on its own.
+It skips tickets reserved here or on a main's open todo list, and asks only devices with mutual `dispatch` trust about the selected ticket.
+A positive reply rules the ticket out. A missing reply after five seconds is reported as `unknown` and does not block the claim.
+If pi-team-work cannot answer, use `team_work start APP-42`.
+If the tracker refuses, an unnamed claim tries the next candidate. If the outcome is unclear, check the tracker instead of claiming again.
+
+Once a minute the sb server offers each eligible pool item to one idle main: its pane is not working, it has no ready todo and nothing running, and its topic covers the item's own targets (`metadata.cwd` and the paths its anchor names).
+Each main gets one offer per item and can decline with `pool {"action": "return", "item": "p_k3f9qa2bcd", "why": "…"}` so the item goes to the next main.
+To accept, the main calls:
 
 ```text
 pool {"action": "claim", "item": "p_k3f9qa2bcd"}
+```
+
+The reply names the new todo, for example `todo #12`.
+The todo keeps its subject, description, anchor, evidence, branch binding and run history.
+If the ledger is missing or too old to answer, the reply gives the manual call to run with the ledger available:
+
+```text
 todo {"action": "import", "path": "<the claim file>", "append": true}
 ```
 
-The todo arrives whole: its subject, description, anchor, evidence, branch binding and run history.
-Two mains that claim at once cannot both win.
+If the import reports an error, the ledger may already have written the todo.
+Resolve the error and retry only the import on the original session branch with the same file, not `pool claim`.
+The ledger checks the receipt so the same file adds the todo only once.
+
+Two mains on this computer cannot both claim the same item at once.
 An item with no target, or one no covering main took, is a `pool_waits` notice to the project's tower, which decides who takes it or opens a main for it.
 When no main of its workspace can take it, the tower marks it unplaceable and the head tower routes it, or, as its last resort, opens a new workspace with its own tower for it.
 
@@ -42,7 +78,45 @@ When no main of its workspace can take it, the tower marks it unplaceable and th
 
 Set `waitsOn` on the todo that needs the result, for example `todo {"action":"update","id":38,"waitsOn":"car:817d7ebf1 car:a2e6a6c1e"}`.
 The sb server tells you about each landing, whoever sent the car slip. When both cars have landed, clear the wait and take the todo. A returned or dropped car still needs your decision.
-For a pool item use `item:<id>`. The server also recognizes `train:<code>`, `todo:<session8>#<id>`, and `todo:<uid>`; ticket and release links do not wake you yet.
+You can also wait on `item:<id>`, `train:<code>`, `todo:<session8>#<id>`, `todo:<uid>`, `ticket:<id>` or `release:<app>/<env>@<version>`.
+A car landing for a ticket tells you about progress; the ticket itself must close.
+
+If a todo or pool item has waited 15 minutes for a car, sb reminds the car's coordinator.
+For a train, sb reminds the integrator; for a ticket, its owner.
+For a pool item or todo, sb reminds the session that holds it.
+After a handover, the successor gets the reminder.
+If the session is offline, sb tells its tower.
+Reminders for the same wait are at least 24 hours apart, three at most, even if the server restarts.
+While `until` is still in the future, sb sends no reminder.
+
+To keep a pool item off the offer list until a release and a ticket are both ready, pass an array:
+
+```text
+pool {"action":"post","what":"Check the release","waitsOn":["release:api/prod@1.65","ticket:EX-4"],"until":"2h"}
+```
+
+Nobody can claim or push the item until both links are reached and two hours have passed.
+Use `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}` to clear just the links, or supply a new array to replace them.
+Once you claim the item, import it first, then use the `todo update` call that `pool wait` gives you.
+
+## Creating a ticket for an item
+
+You can ask for a ticket with `/boss pool promote p_k3f9qa2bcd`.
+If your project has a tracker binding, try `pool {"action":"post","what":"Review the release","until":"25h"}`.
+With at least 24 hours to wait, the posting main or tower asks pi-team-work for a ticket in that same call.
+This also applies to `pool wait` on an open item and to each eligible todo in a move.
+The reply names the ticket once it is bound to the original item. You still have to wait for the deadline and all the links.
+If the post succeeded but ticket creation failed, keep the item id and follow the promotion notice. Do not post again.
+
+For shorter waits, sb normally asks once after 24 hours in the queue, counting from the deadline or from when you lifted the wait early.
+It asks sooner if the item comes back after import or close-out, goes on a car slip or is pushed to another device with a worker.
+If the project has no tracker binding, sb only reminds the poster at 24 hours to finish, drop or keep the item.
+
+The notice goes to the holder, then to the poster if the holder is offline, or to the project's tower if neither is online.
+Use the call in the notice, for example `pool {"action":"promote","item":"p_k3f9qa2bcd"}`.
+With pi-team-work 0.7 and ttt 4.2 or later, the reply names the ticket and gives the holder a `todo update` call to set `metadata.ticket`.
+Keep waiting on `item:p_k3f9qa2bcd` as before. Anyone waiting on the new ticket also gets notified on completion.
+If the result is uncertain, check the tracker. Do not create a second ticket.
 
 ## Standing work
 
@@ -89,7 +163,9 @@ pool {"action": "post", "task": {"subject": "Port the parser", "anchor": "npm te
 
 The box takes it only if its policy trusts this computer at `dispatch` and no other controller holds it.
 With `worker`, the box's sb server opens a worker main on that branch by itself, with no model in between; without it, the box's own idle mains are offered the item.
-`"device": "auto"` keeps the item here, and if nobody here claims it in 5 minutes, sb pushes it to the first box with room.
+`"device": "auto"` keeps the item here for at least 5 minutes, counting from the deadline if you set `until`.
+If the item is still unclaimed and ready, sb pushes it to the first box with room.
+Items bound to tickets stay here even after the deadline.
 
 A refused push, or one the box does not acknowledge in 10 minutes, comes back to your pool with the reason.
 When the work is done there, you are told once, with its commit and evidence, and `pool list` shows where each item went and who holds it.
@@ -98,6 +174,14 @@ A box hands no work back to its controller: it asks with `link_wait`.
 ## On the page
 
 The head page's work board has a **Pool** fold: each item with its state, holder, points and due time, and **Drop** to end one.
-`/boss pool` and `/boss board` show the same in pi, and `board_read {only:"pool"}` gives agents the pool items.
+Browsers paired over Wi-Fi or Tailscale receive the same pool rows as the local browser, including each item's subject, earliest start time (`until`) and count of prerequisite items (`after`).
+Only the local browser receives the bound ticket ID and the list of prerequisites with their status (`waitsOn`).
+
+In pi, `/boss pool` lists one project's items, while `/boss board` shows up to 50 open or claimed items across projects on this computer.
+Both show the ticket ID if the item is bound to a ticket.
+`2/3 links blocking` means two of the three prerequisites still hold up the work.
+`until` gives the earliest start time, even if all the prerequisites finish sooner.
+An open item shows `blocked` while either condition holds; a claimed item still shows `claimed`.
+Agents read the pool with `board_read {only:"pool"}`.
 
 The full rules are in [The work pool](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#the-work-pool).

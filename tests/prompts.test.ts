@@ -203,7 +203,7 @@ test("merge train: main hands cars to sb with why shared; the tower handles deli
 	assert.match(SLIP_NOTE, /received notice/);
 	assert.match(main, /`received`.*todo.*ready.*boss_wrap.*car and head/);
 	assert.match(main, /only landing remains/);
-	assert.match(main, /Never pool unfinished work to wrap/);
+	assert.match(main, /To wrap, pool only `todo`-suggested waits/);
 	const plan = readFileSync(`${PROMPT_DIR}/planning.md`, "utf8");
 	for (const term of ["project skill's `## Acceptance`", "`accept:`", "`train check`"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
 	for (const file of ["tower.md", "tower-run.md"]) {

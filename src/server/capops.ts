@@ -68,7 +68,7 @@ export interface StartCap {
 	/** The points of the workers opened for teammates' devices, by session (their routes). */
 	workerPoints?(): Map<string, number>;
 	/** Latest capacity reading for the Link reporter; no second scan. */
-	activity?(facts: MainFacts[]): void;
+	activity?(facts: MainFacts[], scope: ReadonlyMap<string, { cwd: string; name: string }>): void;
 	/** One intercom message from the server to a live session (boardpanel.ts `tellVia`), under its own kind or `kind`. */
 	tellSession(session: string, text: string, kind?: "capacity_grant" | "dispatch", o?: { noWake?: boolean; item?: string }): Promise<unknown>;
 	/** Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §4 step 4, §7): the requester tower (by identity) expects a main's milestone; a dispatch outcome goes into the placing tower's logbook. */
@@ -137,7 +137,9 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			known = sessions.map((x) => ({ id: x.id, name: nameOf(x), cwd: cwds.get(x.id) || x.cwd || "" }));
 			const facts = mainFacts(sessions, panes, boardDir, now, (file) => { try { return statSync(file).mtimeMs; } catch { return undefined; } },
 				(id, pane) => (pane !== undefined && monitors.has(pane)) || armedLoop(join(homedir(), ".pi", "loops"), id, now), o.workerPoints?.(), o.watches, worked);
-			o.activity?.(facts);
+			// The same pane facts as the ally board, kept in memory only. Never substitute a session id for a missing name.
+			const mains = new Set(panes.filter(p => p.tokens?.sb_role === "main").map(p => p.pane_id));
+			o.activity?.(facts, new Map(sessions.flatMap(x => mains.has(x.herdrLocation?.paneId ?? "") && cwds.get(x.id) ? [[x.id, { cwd: cwds.get(x.id)!, name: x.name ?? "" }] as const] : [])));
 			return facts;
 		},
 		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: (facts, caps, dev, items) => pool.tick(facts, caps, dev, items), poolItems: () => ((items) => items && { items, link: poolLinks(o.stateDir) })(devicePool(o.stateDir)),

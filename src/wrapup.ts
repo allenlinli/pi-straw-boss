@@ -5,23 +5,20 @@ import type { NormalEnd } from "./closing.ts";
 import { Type } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { armWake, idleClock as clockOf, idleWake, idleWakes } from "./idlewake.ts";
-import {timeBlocked,untilOf} from './pool/timeblock.ts';
+import { openAtWrap } from "./pool/wraptodos.ts";
 import { engaged, watchEngaged } from "./engaged.ts";
-import { todosOf } from "./items.ts";
 import { heldHere } from "./hold.ts";
 import { HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "./moments.ts";
 import type { Reach } from "./reach.ts";
 import { noteLedger } from "./server/ledger.ts";
 import type { Control } from "./closemain.ts";
 import { dropWrapped, markWrapped } from "./roles.ts";
-import { ENTRY } from "./state.ts";
-import type { Kit } from "./state.ts";
+import { ENTRY, type Kit } from "./state.ts";
 import { createProbe, type ProbeDeps } from "./stillruns.ts";
-import { snapshotOfBranch } from "./todo.ts";
-import { cleanupReport, openTodoReport } from "./wrapledger.ts";
+import { cleanupReport } from "./wrapledger.ts";
 
 // Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md, part 1; boss 2026-11-25): a coordinator or integrator main that entered sb's workflow (engaged.ts; boss 2026-12-05) idle 30 minutes is asked once whether its work is done (the nudge, an idle wake of idlewake.ts),
-// and `boss_wrap` asks the boss in this pane before it reports and closes the session as /boss close does. Auto mode and unattended devices approve without a dialog unless the main posted pool work nobody has taken.
+// and `boss_wrap` asks the boss in this pane before it reports and closes the session as /boss close does. Auto mode and unattended devices approve without a dialog unless the main has unclaimed pool posts without a future deadline.
 // A standing main has no end, so no nudge and no boss_wrap: its own wake (idlewake.ts `armWake`) tells it to re-arm what it minds. Each call is a `wrap` event of the ledger (server/ledger.ts).
 
 export const CLOSE_WRAPPED = "boss_close_wrapped", CLOSE_WRAPPED_DESCRIPTION = "Close a main of this device, of any workspace, that sent its wrap milestone (boss_wrap) but is still open: asks it to quit as /boss close would. Refused for a main that sent none, and while it has a running turn, a queued message, an open dialog, a monitor, or a subagent.";
@@ -32,7 +29,7 @@ export const idleClock = (now: () => number, idleMs = IDLE_MS) => clockOf(now, i
 
 export interface WrapDeps extends ProbeDeps {
 	reach: Pick<Reach, "callTower" | "send">;
-	flushMoves(cwd: string): void;
+	flushMoves(cwd: string): string;
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	duty(): string;
 	remote(): boolean;
@@ -54,7 +51,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	watchEngaged(kit); // the nudge waits for the session to enter sb's workflow (engaged.ts; boss 2026-12-05)
 	const look = idleWakes(kit, [nudge, armWake(cfg.now, d.duty, probe, held), worker], d.first);
 
-	type Ctx = Pick<ExtensionContext, "hasUI" | "hasPendingMessages"> & { sessionManager?: { getSessionId(): string } };
+	type Ctx = Pick<ExtensionContext, "hasUI" | "hasPendingMessages" | "cwd"> & { sessionManager?: { getSessionId(): string } };
 	const sessionOf = (c: Ctx) => { try { return c.sessionManager?.getSessionId() ?? me(); } catch { return me(); } };
 	/** Why this call may not wrap up at all, in the order the checks run; `text` is the summary as one line. */
 	const refusal = (text: string): string | undefined => {
@@ -69,8 +66,8 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	};
 	/** What would be lost by closing: asked before the boss is, and again after his yes, since the dialog may stand for hours (a message queued, a monitor a parallel call started; RV-F001). */
 	const notReady = async (c: Ctx) => {
-		const open = (todosOf(snapshotOfBranch(s.branch())) ?? []).filter((t) => t.status !== "completed"), ledger = open.length ? await openTodoReport(pi.events, sessionOf(c), open) : undefined; // per todo, what its completion lacks (wrapledger.ts)
-		return [...(open.length ? [`open todos ${open.map((t) => `#${t.id}${timeBlocked(untilOf(t.until),cfg.now())?` (blocked until ${t.until})`:''}`).join(", ")}: complete or delete each (a task you reported blocked to its owner: delete it)${ledger ? `; ${ledger}` : ""}`] : []), ...(c.hasPendingMessages() ? ["messages wait in your queue: read them first"] : []), ...(await probe.wrap())];
+		const open = await openAtWrap(kit, sessionOf(c), c.cwd ?? cfg.cwd());
+		return [...open, ...(c.hasPendingMessages() ? ["messages wait in your queue: read them first"] : []), ...(await probe.wrap())];
 	};
 	/** Approved and nothing runs: the milestone, the opener, the board, the close. */
 	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string) => {
@@ -114,22 +111,25 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 					if (refused) throw new Error(refused);
 					const why = await notReady(c), cleanup = await cleanupReport(pi.events, sessionOf(c)); // listed, never run (wrapledger.ts)
 					if (why.length) throw new Error(`Not ready to wrap up: ${why.join("; ")}.${cleanup ? `\n${cleanup}` : ""}`);
-					const pending = () => (d.flushMoves(c.cwd ?? cfg.cwd()), poolAtWrap(guiDir, me(), s.file, s.branch()));
-					const pool = pending(), title = `Wrap up ${name()}?`, question = `${text}\n\n${pool}`;
-					if (!pool && s.autoOn()) return finish(text, true, false, cleanup);
-					if (!pool && d.attended?.() === false) return finish(text, true, true, cleanup);
+					const pending = () => {
+						const held = d.flushMoves(c.cwd ?? cfg.cwd()), { pool, timed } = poolAtWrap(guiDir, me(), s.file, s.branch(), cfg.now());
+						return { pool, report: [text, held, timed].filter(Boolean).join("\n"), notes: [held, timed, cleanup].filter(Boolean).join("\n") };
+					};
+					const { pool, report, notes } = pending(), title = `Wrap up ${name()}?`, question = `${report}\n\n${pool}`;
+					if (!pool && s.autoOn()) return finish(report, true, false, notes);
+					if (!pool && d.attended?.() === false) return finish(report, true, true, notes);
 					if (!c.hasUI) {
 						if (!pool) throw new Error("This session has no terminal to ask the boss in");
 						nudge.clock.hold();
 						if (s.saved.poolWrapAsked !== me()) await (askingPool ??= d.reach.callTower(`For the boss: ${title}\n${question}`, undefined, true, "blocked").then(() => { pi.appendEntry(ENTRY, { poolWrapAsked: (s.saved.poolWrapAsked = me()) }); }).finally(() => { askingPool = undefined; }));
 						return reply("The tower has your wrap question. The boss's answer arrives as a message. Claim, drop or reassign the posts as directed, then call boss_wrap again. Nothing closed.", { wrapped: false });
 					}
-					const yes = pool ? await asBoss(() => c.ui.confirm(title, question)) : await c.ui.confirm(title, text), auto = !pool && s.autoOn();
+					const yes = pool ? await asBoss(() => c.ui.confirm(title, question)) : await c.ui.confirm(title, report), auto = !pool && s.autoOn();
 					if (!yes && !auto) return (nudge.clock.hold(), reply("The boss said not now: nothing closed. Keep this session open and do nothing more about wrapping up; sb does not ask again until you have worked again.", { wrapped: false }));
 					const since = await notReady(c), latest = pending();
-					if (latest && latest !== pool) since.push("unclaimed pool work or its worktrees changed");
+					if (latest.pool && latest.pool !== pool) since.push("unclaimed pool work or its worktrees changed");
 					if (since.length) return reply(`${auto ? "Auto mode approved" : "The boss said yes"}, but while he was asked: ${since.join("; ")}. Nothing closed and nothing was sent: handle them, then call boss_wrap again.`, { wrapped: false });
-					return finish(text, auto, false, cleanup);
+					return finish(latest.report, auto, false, latest.notes);
 				})()),
 			});
 			if (closer || !d.control) return;

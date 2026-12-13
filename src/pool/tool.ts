@@ -1,6 +1,6 @@
 import { poolList } from './list.ts';
 import { ticketField } from '../boardticket.ts';
-import { itemAfter, poolWait, postWhat } from './waittool.ts';
+import { checkPushWaits, postWaits, poolWait, postWhat } from './waittool.ts';
 import { done } from './done.ts';
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -11,27 +11,28 @@ import { foldName } from "../namefold.ts";
 import type { Kit } from "../state.ts";
 import type { TurnProof } from "../todoledger.ts";
 import { type Topic, taskTargets, topicCovers } from "../topic.ts";
-import { claimReservation, deviceRoom } from "../workercap.ts";
+import type { Ask } from "../host.ts";
 import { holdsFor, lineageHead, lineageOf } from "./lineage.ts";
-import { postMove, postTask } from "./post.ts";
+import { PendingMoves, postMove, postTask } from "./post.ts";
 import { declinedAnswer, isDispatched, mayWithdraw, newDispatch, pendingOffer, withOffer, withWithdrawn } from "./dispatch.ts";
-import { claimable, claimedText, HISTORY, type Item, mayClaim, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
-import { claimItem, findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
-import {untilInput,timeBlocked} from './timeblock.ts';
+import { claimWork } from "./claim.ts";
+import { promote, promoteParks, recordPoolSlips } from "./promote.ts";
+import { claimable, HISTORY, type Item, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
+import { findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
+import { timeBlocked } from './timeblock.ts';
+import { poolTodoResult } from './timehint.ts';
 import { branchProblem } from "../workerslip.ts";
-import { boundRefusal } from "./bound.ts";
 
-// The `pool` tool (docs/specs/2026-12-02-todo-pool.md §3, §4): post fresh work or a move to `pool`, claim (the claim file to import), return, drop, list. A main posts to its own project's pool; a tower to any
-// project by path. A move to `pool` that no `pool post` took is posted with the defaults at the end of the session's turn.
+// The pool tool (docs/specs/2026-12-11-shared-pool.md §1): only a local claim imports the move into the caller's ledger.
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post what or move; claim then import. claim {item,device}: pull; post {item,device}: approve. wait: item/#todo, until ISO/2h. done: item/release. return: release/decline. list: open; all adds claimed.";
+export const POOL_DESCRIPTION = "post what/move; claim top item/ticket to todos. {item,device}: claim pulls, post approves. post/wait: waitsOn (all), until ISO/2h. wait item/#todo. done item/release. return: release/decline. list open; all adds taken. promote item: create its ticket on notice or boss request.";
 export const poolParameters = () => Type.Object({
-	action: Type.Union([Type.Literal("post"), Type.Literal("wait"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
+	action: Type.String({ enum: ["post", "wait", "claim", "done", "return", "drop", "unplaceable", "list", "promote"] }),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
-	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), after: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
+	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
 	device: Type.Optional(Type.String()), worker: Type.Optional(Type.Object({ branch: Type.String(), base: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
 });
 
@@ -47,6 +48,7 @@ function dispatchMine(it: Item, session: string, lineage: (s: string) => readonl
 	return [it.for?.session, it.claim?.by, offer].find((s): s is string => s !== undefined && ours(s));
 }
 export interface PoolDeps {
+	ask?: Ask | undefined;
 	pull?(item:string,device:string,approve:boolean):Promise<string>;
 	priorityProof?: TurnProof;
 	/** This main's kind (mainduty.ts), none for a tower. */ duty(): string | undefined;
@@ -58,7 +60,8 @@ export interface PoolDeps {
 
 export function createPool(kit: Kit, d: PoolDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit;
-	const pending = new Set<string>(), ledger = () => ledgerList(s.branch())?.tasks ?? [];
+	const pending = new PendingMoves(), ledger = () => ledgerList(s.branch())?.tasks ?? [];
+	const responder = { missing: false }; // Listeners change on reload, when this pool instance is replaced.
 	let registered = false;
 	const who = () => (s.isTower || role() === "tower" ? "tower" : role() === "main" && !s.isTrain ? "main" : undefined);
 	const mine = (holder: string) => holdsFor(guiDir, holder, me());
@@ -107,8 +110,9 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			fits: () => true, // the room is the claim's reservation, taken below
 		};
 	};
-	async function body(p: Json, cwd: string): Promise<{ text: string; details?: unknown }> {
+	async function body(p: Json, cwd: string): Promise<{ text: string; details?: unknown; isError?: boolean }> {
 		const now = cfg.now();
+		const caller = (key: string, project: string) => ({ key, project, cwd: who() === 'tower' ? project : cwd, role: who, remote: d.remote, towerMay, bossTurn: () => d.priorityProof?.(undefined) === 'boss-turn' });
 		if ((p.action==='claim' && p.device!==undefined) || (p.action==='post' && p.item!==undefined)) {
 			if(d.remote()||!(who()==='main' || p.action==='post' && who()==='tower')||!d.pull||typeof p.item!=='string'||typeof p.device!=='string'||Object.keys(p).some(k=>!['action','device','item'].includes(k)))throw new Error('use only item and device: a local main requests a pull; the posting main or tower approves');
 			return {text:await d.pull(p.item,p.device,p.action==='post'),details:{item:p.item,requested:p.action==='claim'}};
@@ -124,20 +128,19 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				if (p.ticket !== undefined && (typeof p.ticket!=='string' || ticketField(p.ticket).ticket!==p.ticket)) throw new Error('invalid ticket');
 				p = {...p,task:{subject,anchor:p.check,points:p.points,metadata:{...(p.ticket ? {ticket:p.ticket} : {})}}};
 			}
+			const waits = postWaits(guiDir, at, p, now);
 			// A pi tower's directed post is a dispatched item (docs/specs/2026-12-11-tower-dispatch.md §4, the resident tower): the tower is its requester and places it; the server's look sends the offer.
 			if (who() === "tower" && typeof p.for === "string" && p.task !== undefined && p.every === undefined && p.device === undefined) {
 				const to = await forOf(p.for), task = p.task as Json, body = [String(task.subject), typeof task.anchor === "string" ? `check: ${task.anchor}` : ""].filter(Boolean).join("\n");
 				const made = newDispatch({ event: `post:${me()}:${now}:${String(task.subject)}`, requester: { id: me(), name: name(), tower: true, workspace: s.at.workspaceId }, tower: me(), body, cwd: resolve(cwd, typeof (task.metadata as Json | undefined)?.cwd === "string" ? String((task.metadata as Json).cwd) : project), project, now, uid: newUid() });
 				const it = withOffer(made, { to: to!, at: now, by: "run", dlv: createHash("sha256").update(`${made.dispatch.event}\ndispatch\n${to}`).digest("hex").slice(0, 16), tower: me() });
-				postItemOnce(guiDir, { ...it, dispatch: { ...it.dispatch, offers: it.dispatch.offers.map((o) => ({ ...o, queued: true as const })) } });
+				postItemOnce(guiDir, { ...it, ...waits, dispatch: { ...it.dispatch, offers: it.dispatch.offers.map((o) => ({ ...o, queued: true as const })) } });
 				return { text: `Posted ${it.id} «${it.task.subject}» as a dispatched item offered to ${to!.slice(0, 8)}: the sb server sends the offer; a decline or 15 minutes returns it to you.`, details: { items: [it.id] } };
 			}
-			const after = itemAfter(p), device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, until:untilInput(p.until,now), ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(after && { after }) };
-			const unknown = (o.after ?? []).filter((a) => !readItem(guiDir, at, a));
-			if (unknown.length) throw new Error(`after names no item of the pool of ${project}: ${unknown.join(", ")}`);
+			const device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, ...waits, ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))) };
 			if ((p.task === undefined) === (p.move === undefined)) throw new Error("post takes what (fresh work) or move (a movePath from todo move to \"pool\"), one of them");
 			const named=device && device.to!=='auto';
-			if(named && p.task!==undefined && (timeBlocked(o.until,now) || after?.some(id=>readItem(guiDir,at,id)?.state!=='done')))throw new Error('blocked: post without device, or post when due');
+			if (named && p.task !== undefined) checkPushWaits(guiDir, at, waits, now);
 			const items = p.task !== undefined ? [postTask(guiDir, p.task, o, d.priorityProof)] : postMove(guiDir, resolve(cwd, p.move as string), { ...o, from: me(), ledger });
 			if (typeof p.move === "string") pending.delete(resolve(cwd, p.move));
 			const away: string[] = [];
@@ -146,38 +149,37 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				if(!claimable(i,readItems(guiDir,at),now,i.for?.session,poolLinks(guiDir,at))){updateItem(guiDir,at,i.id,undefined,x=>({...x,device:undefined}));away.push(`${i.id} stays here: blocked until ${timeBlocked(i.until,now)?new Date(i.until!).toISOString():'its dependencies finish'}.`);continue;}
 				away.push(await d.push!(i.id).catch((error: Error) => { if (p.task !== undefined) throw (removeItem(guiDir, at, i.id), new Error(`Nothing was posted: ${error.message}`)); return `${i.id} stays in this pool: ${error.message}`; }));
 			}
-			const auto = device?.to === "auto" ? " If no main here claims it in 5 minutes, the sb server pushes it to a teammate box with room." : "";
-			// An item with no target of its own is offered to no main: the project's tower decides who takes it (§4).
-			const loose = o.for || (device && device.to !== "auto") ? [] : items.filter((i) => !taskTargets(i.task as Json, i.project).length).map((i) => i.id);
-			const hint = loose.length ? ` ${loose.join(", ")}: no target: the tower decides who takes it; add metadata.cwd or an anchor path to have it offered to the main whose topic covers it.` : "";
-			return { text: items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.${auto}${hint}${away.length ? ` ${away.join(" ")}` : ""}` : "That move was posted already.", details: { items: items.map((i) => i.id) } };
+			const auto = device?.to === "auto" ? " Only unticketed items can be pushed automatically, once ready and unclaimed for 5 minutes." : "";
+			const text = items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.${auto}${away.length ? ` ${away.join(" ")}` : ""}` : "That move was posted already.";
+			return promoteParks(kit, caller(at, project), items, { text, details: { items: items.map(i => i.id) } }, local => {
+				const loose = o.for || named ? [] : local.filter(i => !taskTargets(i.task as Json, i.project).length).map(i => i.id);
+				return loose.length ? ` ${loose.join(", ")}: no target: the tower decides who takes it; add metadata.cwd or an anchor path to have it offered to the main whose topic covers it.` : "";
+			});
 		}
 		if (d.remote()) throw new Error("a teammate's turn takes no pool action here: this computer's pool is its own"); // review F017
 		if (!who() && p.action !== 'wait') throw new Error('this agent may only post or wait; only a tab main claims');
 		// A dispatched item named explicitly is found across pools when it is the caller's lineage's offer or claim (docs/specs/2026-12-11-tower-dispatch.md §5, RV-F001, RV-F022), or its requester's to withdraw (A2).
 		const named = typeof p.item === "string" && ["claim", "return", "drop"].includes(String(p.action)) ? findItem(guiDir, p.item) : undefined;
 		const across = named && named.item.dispatch && (dispatchMine(named.item, me(), lineage) || (p.action === "drop" && (named.item.dispatch.requester.id === me() || lineage(named.item.dispatch.requester.id).includes(me())))) ? named : undefined;
-		const { key, project } = across ? { key: across.key, project: across.item.project } : projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined), items = readItems(guiDir, key);
-		if (p.action === 'wait') return poolWait(guiDir,key,me(),ledger(),p,now);
+		const { key, project } = across ? { key: across.key, project: across.item.project } : projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined);
+		if (p.action === 'wait') {
+			const reply = poolWait(guiDir, key, me(), ledger(), p, now);
+			const it = p.until !== undefined && 'links' in reply.details && !reply.details.item.startsWith('#') && readItem(guiDir, key, reply.details.item);
+			return it ? promoteParks(kit, caller(key, project), [it], reply) : reply;
+		}
 		if (p.action === 'list') { const {items:rows} = poolList(guiDir,now,p.all===true,Infinity,{ id: me(), tower: who() === 'tower' }); return {text:rows.map(r=>JSON.stringify(r)).join('\n') || 'No open pool items.',details:{items:rows}}; }
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {
-			const m = self(cwd), as = (x: Item) => (x.dispatch ? (dispatchMine(x, me(), lineage, true) ?? me()) : x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item, and a dispatched item's offer, follow its main's lineage
-			const links = poolLinks(guiDir, key), it = id ? items.find((x) => x.id === id) : [...items].filter((x) => !x.source && claimable(x, items, now, as(x), links) && !mayClaim(m, x)).sort((a, b) => Number(as(b) !== me()) - Number(as(a) !== me()) || Number(b.for?.session === me()) - Number(a.for?.session === me()) || a.posted.at - b.posted.at)[0];
-			if (!it) throw new Error(id ? `No pool item ${id} in the pool of ${project}` : `Nothing in the pool of ${project} is yours to claim now`);
-			if (it.source) throw new Error(`Not claimed: ${boundRefusal({ ...it, source: it.source })}`); // a ticket record only through pi-team-work's T4, which this pool has not yet (docs/specs/2026-12-11-work-store.md §13.2)
-			const refusal = mayClaim(m, it);
-			if (refusal) throw new Error(`Not claimed: ${refusal}`);
-			const uids = new Set((ledgerList(s.branch())?.tasks ?? []).flatMap((t) => (typeof t.uid === "string" ? [t.uid] : [])));
-			const got = claimItem(guiDir, key, it.id, { by: me(), now, uids, who: as(it) });
-			if ("refusal" in got) throw new Error(`Not claimed: ${got.refusal}`);
-			// On an unattended device with a budget the claim holds its points under its task's uid, which the launch takes over; no room gives it back.
-			const room = claimReservation(deviceRoom(guiDir, me, d.attended), it.task.points ?? 1, got.item.claim!.uid!);
-			if (room) throw (returnItem(guiDir, key, it.id, { n: got.n, now, why: "no room on the device", uncounted: true, release: true }), new Error(`Not claimed: ${room}`));
-			return { text: claimedText(got.item, got.n, got.file), details: { item: it.id, claim: got.n, path: got.file } };
+			const as = (x: Item) => (x.dispatch ? (dispatchMine(x, me(), lineage, true) ?? me()) : x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item, and a dispatched item's offer, follow its main's lineage
+			return claimWork(kit, { key, project, cwd, id, responder, main: () => self(cwd), as, attended: d.attended, remote: d.remote, ask: d.ask ?? cfg.ask });
 		}
 		if (!id) throw new Error(`${String(p.action)} needs item`);
 		if (p.action === 'done') return done(kit, key, id, who() === 'main', mine);
+		if (p.action === "promote") {
+			if (Object.keys(p).some(k => !["action", "item", "project"].includes(k))) throw new Error("promote takes only an item id and project");
+			const target = projectOf(cwd, p.project as string | undefined);
+			return promote(kit, { ...caller(target.key, target.project), id });
+		}
 		const it = readItem(guiDir, key, id);
 		if (!it) throw new Error(`No pool item ${id} in the pool of ${project}`);
 		if (p.action === 'decline') throw new Error('use return to decline an offer');
@@ -217,26 +219,24 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		}
 		throw new Error(`unknown action ${String(p.action)}`);
 	}
-	// Registered inactive with the net tools, and active only while the session is a tab's main or a tower (a chatter promotes first), as boss_topic is.
 	pi.on("before_agent_start", () => {
 		if (!registered) return;
 		const active = pi.getActiveTools(), want = role() && poolEnabled(guiDir) ? [...new Set([...active, "pool"])] : active.filter((n) => n !== "pool");
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
-	// A move to `pool` this turn that no `pool post` took: posted with the defaults when the turn ends.
-	pi.on("tool_result", (event) => {
-		const input = event.input as Json | undefined, details = event.details as Json | undefined;
-		if (event.toolName === "todo" && !event.isError && input?.action === "move" && input.to === "pool" && typeof details?.movePath === "string" && !refusePoster()) pending.add(details.movePath); // a poster the spec refuses records nothing (review F003)
+	// Unposted moves get the defaults at turn end. A held move stays pending until this session or the server posts it.
+	pi.on("tool_result", (event, ctx) => {
+		const input = event.input as Json | undefined;
+		if (event.toolName === "call_tower" && !event.isError && input?.why === "shared" && typeof input.message === "string" && who() === "main" && !d.remote() && poolEnabled(guiDir)) recordPoolSlips(guiDir, ctx.cwd, me(), input.message);
+		if (event.toolName === "todo" && !event.isError && !refusePoster()) return poolTodoResult(kit, ctx.cwd ?? cfg.cwd(), event, pending);
 	});
 	const flushMoves = (cwd: string, wrapping = false) => {
-		if (!poolEnabled(guiDir)) return void pending.clear();
-		for (const file of pending) {
-			try { postMove(guiDir, file, { project: poolKey(cwd).project, by: `session:${me()}`, name: name(), now: cfg.now(), from: me(), ledger }); }
-			catch (error) { if (wrapping) throw error; /* the server's sweep tries again */ }
-			pending.delete(file);
-		}
+		if (!poolEnabled(guiDir)) { pending.clear(); return ""; }
+		return pending.flush(wrapping, file => postMove(guiDir, file, {
+			project: poolKey(cwd).project, by: `session:${me()}`, name: name(), now: cfg.now(), from: me(), ledger, automatic: true,
+		}));
 	};
-	pi.on("agent_end", (_event, ctx) => flushMoves(ctx?.cwd ?? cfg.cwd()));
+	pi.on("agent_end", (_event, ctx) => { flushMoves(ctx?.cwd ?? cfg.cwd()); });
 	return { flushMoves,
 		/** Why this session may not post now, or none: the guard sb-pool refuses its move to `pool` on it (fence.ts). */
 		refusal: refusePoster,
@@ -247,8 +247,8 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				name: "pool", label: "pool", description: POOL_DESCRIPTION, parameters: poolParameters(), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
 					if (!poolEnabled(guiDir)) throw new Error("The work pool is off on this computer (config.json pool.enabled: false)");
-					const { text, details } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());
-					return { content: [{ type: "text" as const, text }], details };
+					const { text, details, isError } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());
+					return { content: [{ type: "text" as const, text }], details, ...(isError && { isError }) };
 				},
 			});
 		},

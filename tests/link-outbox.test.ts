@@ -50,6 +50,28 @@ test("seq is reserved, saved, and only then used to build: a reservation that is
 	assert.deepEqual(order, ["reserve", "saved", "build 7"]);
 });
 
+test("a point query behind a durable message rechecks at post time, never persists or retries, and preserves sequence order", async () => {
+	const gate = Promise.withResolvers<void>(), saved: number[] = [], attempts: number[] = [];
+	let n = 0, allowed = true;
+	const o = new Outbox({ reserveSeq: () => ++n, save: item => void saved.push(item.seq), post: async bytes => {
+		const seq = seqOf(bytes);
+		attempts.push(seq);
+		if (seq === 1) await gate.promise;
+		if (seq === 3) throw new NetworkError("lost");
+	} });
+	const signal = new AbortController().signal;
+	await o.submit(build);
+	await o.submit(build, () => allowed ? signal : undefined);
+	await o.submit(build, () => signal);
+	await o.submit(build);
+	allowed = false;
+	gate.resolve();
+	await o.idle();
+	assert.deepEqual(saved, [1, 4]);
+	assert.deepEqual(attempts, [1, 3, 4]);
+	await o.stop();
+});
+
 test("concurrent submits get seqs in submit order, whatever the saves' latency", async () => {
 	const delays = [30, 1, 10], seqs: number[] = [];
 	let n = 0, k = 0;

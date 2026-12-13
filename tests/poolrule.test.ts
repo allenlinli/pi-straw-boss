@@ -71,6 +71,52 @@ test("offers skip the poster, including after expiry and after return; explicit 
 	}
 });
 
+test("only an elapsed time block lifts the offer exclusion, never a stale deadline or an expired reservation", () => {
+	const posted = item().posted, poster = main({ session: "s0" }), successor = main({ session: "s1" });
+	const posters = new Map([[posted.by, [poster.session, successor.session]]]);
+	for (const until of [undefined, posted.at - 1, posted.at, posted.at + 1, NOW - 1, NOW, NOW + 1]) {
+		for (const recipient of [poster, successor, main()]) {
+			const it = item({ until, for: { session: "gone", until: NOW - 1 } });
+			const allowed = until === undefined || until <= NOW;
+			const parked = until !== undefined && until > posted.at;
+			const offered = pickOffer([it], [recipient], NOW, {}, none, [it], false, posters);
+			assert.equal(offered.length, Number(allowed && (parked || recipient.session === "m1")), `${until} ${recipient.session}`);
+		}
+	}
+});
+
+test("re-entry changes no other offer checks or receipts", () => {
+	const it = item({ until: NOW }), poster = main({ session: "s0" });
+	assert.equal(pickOffer([it], [poster], NOW, {}, none).length, 1);
+	for (const change of [
+		{ forUser: "person" }, { for: { session: "someone", until: NOW + 1 } }, { waitsOn: ["ticket:APP-1"] },
+		{ after: ["p_bbbbbbbbbb"] }, { kind: "standing", every: 5 * MIN, due: NOW + 1 },
+		{ declines: [{ by: poster.session, at: NOW, round: 0 }] },
+	] satisfies Partial<Item>[]) assert.deepEqual(pickOffer([{ ...it, ...change }], [poster], NOW, {}, none), []);
+	for (const change of [{ kind: "standing" }, { kind: "worker" }, { covers: () => false }, { fits: () => false }, { offers: () => false }, { ready: 1 }]) {
+		assert.deepEqual(pickOffer([it], [{ ...poster, ...change }], NOW, {}, none), []);
+	}
+	assert.deepEqual(pickOffer([it], [poster], NOW, {}, none, [it], true), []);
+	assert.deepEqual(pickOffer([it], [poster], NOW, { [offerKey(it, poster.session)]: NOW - 60 * MIN }, none), []);
+});
+
+test("offers use queue age without describing the deadline as the post time", () => {
+	const timed = item({ until: NOW - MIN }), older = item({ id: "p_bbbbbbbbbb", posted: { by: "boss", at: NOW - 2 * MIN } });
+	assert.equal(pickOffer([timed, older], [main()], NOW, {}, none)[0]?.item.id, older.id);
+	const text = offerText(timed, "app", NOW);
+	assert.match(text, /queued 1 min ago/); assert.doesNotMatch(text, /12 min ago/);
+});
+
+test("the 15-minute tower clock and text start at arrival, or a later standing due time", () => {
+	for (const due of [NOW - MIN, NOW, NOW + MIN]) {
+		const it = item({ until: NOW, kind: "standing", every: 5 * MIN, due });
+		const at = Math.max(due, NOW) + 15 * MIN, options = { targeted: true, offered: false };
+		assert.equal(waitsWhy(it, at - 1, {}, options), undefined);
+		assert.equal(waitsWhy(it, at, {}, options), "waited");
+		assert.match(waitsText(it, "app", at, "waited"), /has waited 15 min /);
+	}
+});
+
 test("an item with no target of its own is offered to no main, and goes to the tower at once", () => {
 	const it = item(), mains = [main({ session: "m1", offers: () => false }), main({ session: "m2", offers: undefined })];
 	assert.deepEqual(pickOffer([it], mains, NOW, {}, none), [], "a main whose topic covers the project is not offered an untargeted item");

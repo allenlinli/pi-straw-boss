@@ -60,12 +60,12 @@ test("a main's Stop and its row in the Mains fold are 44 px each way on a phone,
 // The cascade at phone width (USC-F001): the phone block's `.au-stop { min-height: 44px }` lost to a later top-level `.au-stop { min-height: 32px }` of the same specificity, and the declarations test above read only the block.
 // This reads every rule in source order (the top level and the phone query; other queries are skipped), keeps the declarations of rules whose selector ends in the class, and applies specificity, then order.
 /** The style rules that apply at a phone's width, in source order: [selector list, declarations]. */
-function phoneRules(): [string, string][] {
+function phoneRules(extraQuery?: string): [string, string][] {
 	const out: [string, string][] = [];
 	const walk = (text: string) => {
 		for (const { prelude, body } of sheetRules(text)) {
 			if (body === undefined) continue;
-			if ([MEDIA.slice(0, -2), "@layer standard", "@media all"].includes(prelude)) walk(body);
+			if ([MEDIA.slice(0, -2), "@layer standard", "@media all", extraQuery].includes(prelude)) walk(body);
 			else if (!prelude.startsWith("@")) out.push([prelude, body]);
 		}
 	};
@@ -101,6 +101,33 @@ test("USC-F001: at phone width a main's Stop is 44 px tall and wide after the ca
 	assert.equal(phoneValue("au-main", "min-height"), "44px");
 	assert.equal(phoneValue("sheet-yes", "min-height"), "44px", "the check reads the sheet's buttons the same way");
 	assert.equal(phoneValue("quit-btn", "min-height"), "44px");
+});
+
+test("pool clocks switch in one named board query, even when a scrollbar narrows only the pool", () => {
+	const board = bodyIn(phoneRules(), ".head-board");
+	assert.match(board, /container:\s*pool-board\s*\/\s*inline-size/);
+	const desktop = phoneRules("@container pool-board (width > 704px)"); // 680 plus the header's two 12 px insets
+	const header = ".head-board[open]:has(.board-pool[open]) > summary .board-pool-clock";
+	const phone = ".board-pool[open] .board-pool-clock-phone";
+	assert.match(bodyIn(phoneRules(), phone), /display:\s*block/);
+	assert.match(bodyIn(desktop, header), /display:\s*block/);
+	assert.match(bodyIn(desktop, phone), /display:\s*none/);
+	const pool = phoneRules("@container (max-width: 680px)");
+	assert.equal(bodyIn(pool, phone), bodyIn(phoneRules(), phone), "the nested fold cannot independently turn the phone clock back on");
+});
+
+test("the desktop ticket occupies the subject and status line, not the ID line", () => {
+	const layout = bodyIn(phoneRules("@container (width > 680px)"), ".board-pool-row:has(.board-pool-ticket)");
+	assert.match(layout, /grid-template-areas:\s*"subject state facts ticket drop"\s*"id project facts \. drop"/);
+});
+
+test("pool time disclosures keep both phone minima after the base and container rules cascade", () => {
+	const rules = phoneRules("@container (max-width: 680px)");
+	const styles = bodyIn(rules, ".board-pool-stamp > summary");
+	for (const name of ["min-height", "min-width"]) {
+		const value = [...styles.matchAll(new RegExp(`${name}:\\s*(\\d+)px`, "g"))].at(-1)?.[1];
+		assert.ok(Number(value) >= 44, `${name}: ${value}px`);
+	}
 });
 
 test("the map's head band is 44 px tall, so a tap on a phone lands (the whole band is the link)", () => {

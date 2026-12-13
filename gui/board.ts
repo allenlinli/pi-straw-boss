@@ -12,7 +12,7 @@ import { iconRef, unitIcon } from "./icons.ts";
 import { alliesOf, colsHead, fillMini, fillTray, icon, rowSupply } from "./supply.ts";
 import { graphed, planLine, planView, ticketText } from "./plangraph.ts";
 import { ownerOf } from "../src/planowner.ts";
-import { poolFold } from "./pool.ts";
+import { clearPool, fillPool } from "./pool.ts";
 
 // The work board on the head page (docs/specs/2026-11-09-board-view.md): this computer's board as the net snapshot carries it (`net.board`), folded to one line by default, opened to the rows grouped by workspace in tab order. Every field of a row is
 // model-written text, so it is drawn as text only (`h` makes text nodes; a value goes into an attribute only as a title) and nothing a row says becomes a link or a route: the one link is a live main's name, whose route is made from the net's own unit key.
@@ -23,7 +23,7 @@ export const ASK_PROMPT = "The boss asks from the work board: how far has this w
 /** How long the button reads "Asked" and cannot be pressed again. */
 export const ASKED_MS = 60_000;
 /** The seam a test replaces: the page's sheet, its post, and the clock. */
-export const io = { choose, post: (path: string, body: Record<string, unknown>): Promise<Answer> => post(path, body), now: () => Date.now(), later: (fn: () => void, ms: number): void => void setTimeout(fn, ms) };
+export const io = { choose, post: (path: string, body: Record<string, unknown>): Promise<Answer> => post(path, body), now: () => Date.now(), later: (fn: () => void, ms: number): void | (() => void) => { const id = setTimeout(fn, ms); return () => clearTimeout(id); } };
 
 const asked = new Map<string, number>(), sending = new Set<string>(), latest = new WeakMap<HTMLElement, Net | undefined>(), notes = new WeakMap<HTMLElement, string>(), unfolded = new WeakMap<HTMLElement, Set<string>>(), trays = new WeakMap<HTMLElement, HTMLElement>();
 type Opts = { locale?: "en" | "zh-TW" };
@@ -125,9 +125,12 @@ function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: num
  */
 export function fillBoard(box: HTMLElement, net: Net | undefined, force = false, now = io.now()) {
 	latest.set(box, net);
-	const rows = net?.board ?? [];
+	const rows = net?.board ?? [], body = box.querySelector<HTMLElement>(".board-rows");
 	box.hidden = !rows.length;
-	if (!rows.length) return void delete box.dataset.sig;
+	if (!rows.length) {
+		if (body) clearPool(body);
+		return void delete box.dataset.sig;
+	}
 	const counts = boardCounts(rows), set = (sel: string, text: string) => { const el = box.querySelector(sel); if (el && el.textContent !== text) el.textContent = text; };
 	set("summary b", m.board_title());
 	set("summary span", net?.capacity ? `${counts.text}${m.board_cap_sep()}${capText(net.capacity)}` : counts.text);
@@ -142,9 +145,16 @@ export function fillBoard(box: HTMLElement, net: Net | undefined, force = false,
 	const sig = JSON.stringify([rows, owners, [...asked].filter(([, until]) => until > now).map(([s]) => s), [...sending], net?.bases.map((b) => b.id), net?.capacity ? 1 : 0, net?.pool, net?.link?.allies.map((a) => [a.device, a.label, a.online]), voice]);
 	if (force || box.dataset.sig !== sig) {
 		box.dataset.sig = sig;
-		const keep = unfolded.get(box) ?? unfolded.set(box, new Set()).get(box)!, body = box.querySelector<HTMLElement>(".board-rows");
-		body?.setAttribute("aria-label", m.board_label());
-		body?.replaceChildren(h("p", { class: "board-note", role: "status" }, notes.get(box) ?? ""), tray, ...(net?.capacity ? [colsHead()] : []), ...boardGroups(rows).map((g) => h("section", { class: "board-group", "data-ended": String(g.ended) }, h("h4", null, g.label), h("ul", null, ...g.rows.map((r) => rowOf(box, net, r, now, keep))))), ...[poolFold(net?.pool, io, (text) => (say(box, text), redraw(box))), alliesOf(net)].filter((x) => x !== undefined));
+		if (!body) return;
+		const keep = unfolded.get(box) ?? unfolded.set(box, new Set()).get(box)!;
+		body.setAttribute("aria-label", m.board_label());
+		// Rebuild the neighbouring sections, never detach the pool and its focused controls.
+		const lines = body.querySelector<HTMLElement>(".board-lines") ?? body.appendChild(h("div", { class: "board-lines" }));
+		lines.replaceChildren(h("p", { class: "board-note", role: "status" }, notes.get(box) ?? ""), tray, ...(net?.capacity ? [colsHead()] : []), ...boardGroups(rows).map((g) => h("section", { class: "board-group", "data-ended": String(g.ended) }, h("h4", null, g.label), h("ul", null, ...g.rows.map((r) => rowOf(box, net, r, now, keep))))));
+		body.querySelector(".board-allies")?.remove();
+		fillPool(body, net?.pool, io, (text) => (say(box, text), redraw(box)), now);
+		const allies = alliesOf(net);
+		if (allies) body.append(allies);
 	}
 	for (const el of box.querySelectorAll<HTMLElement>(".board-activity")) {
 		const b = activityFacts.get(el)!, words = b.kind === "monitor" ? m.board_monitor_wait : b.target === "loop" ? m.board_loop_wake : b.target === "monitor" ? m.board_monitor_wake : m.board_pending_wake;

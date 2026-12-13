@@ -177,9 +177,24 @@ A box hands no work back to its controller: it asks with `link_wait`.
 
 ## On the page
 
-The head page's work board has a **Pool** fold: each item with its state, holder, points and due time, and **Drop** to end one.
-Browsers paired over Wi-Fi or Tailscale receive the same pool rows as the local browser, including each item's subject, earliest start time (`until`) and count of prerequisite items (`after`).
-Only the local browser receives the bound ticket ID and the list of prerequisites with their status (`waitsOn`).
+Expand **Pool** on the head tower's work board to see each item's ID, project, points and state.
+**Open** means nobody currently holds the item.
+At the time shown, **Blocked until** disappears, but the item may still be waiting on other work.
+
+Browsers paired over Wi-Fi or Tailscale receive the same pool items as the local browser, including each item's subject, earliest start time (`until`) and count of prerequisite items (`after`).
+Only the local browser receives the bound ticket ID (`ticket`) and the list of prerequisites (`waitsOn`), both on first load and in subsequent updates.
+The local board shows the ticket ID beside the original item ID and lists each link, its state and whether it blocks the item.
+For example, if you’re waiting on two cars, one may have **Landed** while the other was **Returned** and is still **Blocking**.
+**Unknown** means the board doesn't recognize the state the server reported for that link.
+The same line still tells you whether the link is **Blocking** or **Not blocking**.
+If the server supplies only a count, **2 prerequisites** includes finished items and tells you nothing about how many still block the item.
+
+A **Claimed** row names the holder when known.
+Standing items show their due time when available.
+The page uses your browser's time zone and shows the date unless it's today.
+Expand a time to see the full date, time and UTC offset.
+
+To end the item, choose **Drop** and confirm the original ID and subject.
 
 In pi, `/boss pool` lists one project's items, while `/boss board` shows up to 50 open or claimed items across projects on this computer.
 Both show the ticket ID if the item is bound to a ticket.

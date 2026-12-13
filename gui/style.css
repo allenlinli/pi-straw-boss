@@ -1463,7 +1463,7 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .head-log > summary b { flex: none; } .head-log > summary span { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dim); }
 .head-log[open] > .head-asks { margin: 0; padding: 0 8px 8px; max-height: calc((var(--vvh, 100vh) - var(--hud, 64px) - 64px) * 0.3); overflow-y: auto; overscroll-behavior: contain; }
 /* The head page's work board (docs/specs/2026-11-09-board-view.md): folded to one line like the log; open, a section per workspace and a row per main. Words carry every state (idle over 2 hours, ended, not written), colour only helps. Buttons and the name link are 44 px tall. */
-.head-board { min-width: 0; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 12px; }
+.head-board { container: pool-board / inline-size; min-width: 0; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 12px; }
 .head-board > summary { display: flex; align-items: center; gap: 4px 12px; box-sizing: border-box; min-height: 44px; padding: 6px 12px; font-size: 13px; cursor: pointer; list-style: none; }
 .head-board > summary::-webkit-details-marker { display: none; }
 .head-board > summary::after { content: "▾"; flex: none; margin-left: auto; font-size: 18px; line-height: 1; color: var(--text); transition: rotate 0.15s; } .head-board[open] > summary::after { rotate: 180deg; }
@@ -1483,6 +1483,61 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .board-items > summary { display: flex; align-items: center; min-height: 44px; font-size: 12px; color: var(--dim); cursor: pointer; }
 .board-items ul { margin: 0 0 4px; padding: 0 0 0 4px; } .board-items li { padding: 2px 0; overflow-wrap: anywhere; } .board-items li[data-done="true"] { color: var(--dim); text-decoration: line-through; }
 .board-acts { grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; } .board-acts .pair-btn { min-height: 44px; }
+/* The work pool: an open item can still have a time limit. Only that limit carries the clock, not the count of prerequisites. */
+.board-pool { container-type: inline-size; margin: 4px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.board-pool > summary { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; min-height: 48px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-1); cursor: pointer; list-style: none; }
+.board-pool > summary::-webkit-details-marker { display: none; }
+.board-pool > summary::before { content: "▸"; } .board-pool[open] > summary::before { content: "▾"; }
+.board-pool > summary b { font-size: 16px; } .board-pool > summary span { margin-left: auto; font-size: 13px; color: var(--dim); }
+.board-pool-clock, .board-pool-clock-phone, .board-pool-claim-phone, .board-pool-due-phone { display: none; }
+/* Both clocks use the header's 680px plus its two 12px insets. A scrollbar can narrow the rows alone. */
+.board-pool[open] .board-pool-clock-phone { display: block; }
+@container pool-board (width > 704px) {
+	.board-pool[open] .board-pool-clock-phone { display: none; }
+	.head-board[open]:has(.board-pool[open]) > summary .board-pool-clock { display: block; flex: none; font-variant-numeric: tabular-nums; }
+}
+.board-pool-stamp > summary { width: fit-content; min-height: 24px; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; list-style: none; }
+.board-pool-stamp > summary::-webkit-details-marker { display: none; }
+.board-pool-full { display: block; font-size: 13px; color: var(--dim); font-weight: normal; }
+.board-pool > ul { display: grid; gap: 10px; list-style: none; padding: 0; margin-top: 12px; }
+.board-pool-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 2fr) auto; grid-template-areas: "subject state facts drop" "id project facts drop"; align-items: center; gap: 8px 16px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-0); }
+.board-pool-row > b { grid-area: subject; font-size: 16px; }
+.board-pool-identity { display: contents; } .board-pool-identity code { grid-area: id; font: 13px var(--mono); color: var(--dim); }
+.board-pool-ticket { grid-area: ticket; justify-self: start; padding: 3px 10px; border-radius: 20px; font-size: 13px; font-weight: 600; color: var(--violet); background: color-mix(in srgb, currentColor 12%, transparent); }
+@container (width > 680px) {
+	.board-pool-row:has(.board-pool-ticket) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 2fr) fit-content(9rem) auto; grid-template-areas: "subject state facts ticket drop" "id project facts . drop"; }
+}
+.board-pool-waits { grid-column: 1 / -1; grid-row: -1; display: grid; grid-template-columns: 16% 1fr; align-items: baseline; margin-top: 6px; border-top: 1px solid var(--line); font-size: 15px; }
+.board-pool-waits > b, .board-pool-waits [data-resolution] { color: var(--dim); }
+.board-pool-waits ul { margin: 0; padding: 0; list-style: none; }
+.board-pool-waits li { display: grid; grid-template-columns: 2fr 1.2fr 3fr; gap: 8px; align-items: baseline; padding-block: 11px; font-weight: 600; }
+.board-pool-waits li + li { border-top: 1px solid var(--line); }
+.board-pool-waits code { font: 1em var(--mono); }
+.board-pool-waits :is([data-resolution="landed"], [data-blocking="false"]) { color: var(--ok); }
+.board-pool-waits :is([data-resolution="open"], [data-resolution="returned"], [data-resolution="dropped"], [data-blocking="true"]) { color: var(--gold); }
+.board-pool-state { grid-area: state; justify-self: start; padding: 3px 12px; border-radius: 20px; color: var(--dim); background: color-mix(in srgb, currentColor 10%, transparent); font-size: 13px; font-weight: 600; }
+.board-pool-row[data-state="claimed"] .board-pool-state, .board-pool-holder { color: var(--ok); } .board-pool-project { grid-area: project; }
+.board-pool-facts { grid-area: facts; display: grid; gap: 8px; } .board-pool-facts:empty { display: none; }
+.board-pool-limit { display: flex; gap: 8px; color: var(--gold); font-weight: 600; }
+.board-pool-limit::before { content: ""; flex: none; width: 1em; height: 1em; margin-top: .18em; border: 1.5px solid; border-radius: 50%; background: linear-gradient(currentColor, currentColor) center 25% / 1.5px 35% no-repeat, linear-gradient(currentColor, currentColor) 70% center / 30% 1.5px no-repeat; }
+.board-pool-drop { grid-area: drop; min-height: 44px; min-width: 5em; color: var(--err-soft); border-color: color-mix(in srgb, var(--err) 35%, var(--line)); background: color-mix(in srgb, var(--err) 10%, transparent); font-size: 14px; text-transform: none; letter-spacing: normal; }
+.board-pool :is(summary, button, .board-pool-row):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@container (max-width: 680px) {
+	.board-pool-counts { display: none; }
+	.board-pool-identity { grid-area: id; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+	.board-pool-ticket > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	.board-pool-waits { display: block; font-size: 13px; } .board-pool-waits > b { display: none; }
+	.board-pool-waits li { grid-template-columns: minmax(0, 1fr) 5em 5em; padding-block: 10px; }
+	.board-pool-waits [data-blocking] { text-align: end; }
+	.board-pool-stamp > summary { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
+	.board-pool-limit::before { margin-top: calc(22px - .5em); }
+	.board-pool-row[data-state="claimed"] { grid-template-areas: "subject subject drop" "id id drop" "state state state" "project project project" "facts facts facts"; }
+	.board-pool-row[data-state="claimed"] :is(.board-pool-holder, .board-pool-state, .board-pool-standing, .board-pool-due) { display: none; }
+	.board-pool-claim-phone { display: block; grid-area: state; color: var(--ok); font-weight: 600; }
+	.board-pool-due-phone { display: inline; color: var(--dim); }
+	.board-pool-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "subject subject drop" "id id drop" "state project project" "facts facts facts"; padding: 12px; gap: 6px 10px; }
+	.board-pool-drop { align-self: start; min-width: 4em; } .board-pool-state { padding: 2px 8px; }
+}
 /* The supply board (docs/specs/2026-11-24-capacity-supply/spec.md): the budget as 1-point slots (10 a row, 4 on a phone), each deployed unit a chip over its slots, the free slots with a "+" that pulse only while the device is
    flagged under capacity, and the barracks with the ready work beside them; the fold carries mini slots, each main its chips and ready count (one line on a phone). Raven draws the same DOM as graves (raven.css); Geek hides it (geek.css). */
 .head-board > summary .board-mini { display: flex; flex: none; gap: 2px; } .board-mini:empty { display: none; }

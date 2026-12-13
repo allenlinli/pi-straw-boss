@@ -18,7 +18,7 @@ test('list and the default board show open work across projects; only all includ
  for(const [only,to] of [['jobs','link_job'],['threads','thread'],['held','capacity'],['holds','capacity'],['logbook','tower']]) assert.match(JSON.stringify((await a.tool('board_read',{only})).details),new RegExp(to!));
 });
 
-test('the board fold and /boss board omit the ticket and wait references in the local pool list', t => {
+test('the local board shows wait links and /boss board counts them; neither treats a metadata hint as a binding', t => {
 	const w = new World(); t.after(() => w.stopAll());
 	const dir = join(w.stateDir, 'board'), now = Date.now();
 	const item = postItem(w.stateDir, { project: w.stateDir, by: 'boss', now,
@@ -29,8 +29,10 @@ test('the board fold and /boss board omit the ticket and wait references in the 
 	const rows = boardSeam({ dir, now: () => now }).pool();
 	const text = boardCommand({ dir, now, net: { sessions: [], ps: [] } });
 	assert.equal(rows?.[0]?.id, item.id);
-	assert.ok(text.includes(item.id));
-	assert.doesNotMatch(JSON.stringify({ rows, text }), /EX-71|EX-72|817d7ebf1/);
+	assert.deepEqual(rows?.[0]?.waitsOn, ['ticket:EX-72', 'car:817d7ebf1'].map(link => ({ link, state: 'open', blocking: true })));
+	assert.doesNotMatch(JSON.stringify(rows), /EX-71/);
+	assert.ok(text.includes(`${item.id} blocked · 2/2 links blocking`));
+	assert.doesNotMatch(text, /EX-71|EX-72|817d7ebf1/);
 });
 
 // Tower dispatch A1 (「維持現在的範圍」): a dispatched item is listed to the towers, the offered main or holder and the requester, not to another main.

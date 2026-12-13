@@ -111,6 +111,8 @@ for (const cold of ['wifi', 'tailscale', 'local'] as const) test(`pool details s
 		if (route !== cold) pages.push(await open(route, true));
 		pages.push(await open(route, false));
 	}
+	let notifications = 0;
+	gui.operate.changed(() => notifications++);
 	const tick = async (mode: 'change' | 'private' | 'problem' | 'reset', mergeOnly = false) => {
 		if (mergeOnly) changed();
 		else assert.deepEqual(await gui.operate.snapshot({ box: true, has: () => true }, true), { bases: [] });
@@ -120,12 +122,16 @@ for (const cold of ['wifi', 'tailscale', 'local'] as const) test(`pool details s
 	};
 	detail++;
 	await tick('private');
+	assert.equal(notifications, 0, 'a change to private fields alone does not notify an operator');
 	revision++; detail++;
 	await tick('change');
+	assert.equal(notifications, 1);
 	box = true;
 	await tick('change', true);
 	for (const page of pages) page.close();
 	pages.length = 0;
+	revision++; detail++;
+	await tick('change'); // refresh both baselines between connections
 	for (const route of ['tailscale', 'wifi', 'local'] as const) pages.push(await open(route, true));
 	broken = true;
 	await tick('problem');

@@ -279,7 +279,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			promotion = async () => {
 				const taken = await membership.promote(false, true).catch((error: StartError) => {
 					keepRestored = resumed && !error.final; // retain the opener for a retry or a late confirmation
-					if (error.lookup && !error.final) throw error; // no claim yet, so keep the rotation message for the retry
+					// A reload before the retry cannot prove a new rotation. Deliver now; the spent entry prevents a second message.
 					if (rotated && live()) deliverRotation(pi, s, rotated, error.message);
 					throw error;
 				});

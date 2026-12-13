@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { ARM_MESSAGE } from "../src/idlewake.ts";
+import { ROTATE_MESSAGE } from "../src/rotatestart.ts";
+import { ENTRY } from "../src/state.ts";
 import { settle, World } from "./fakes.ts";
 
 const pane = "wA:p1", source = "wA:t1", destination = "wA:t2";
@@ -9,12 +11,13 @@ const channel = (tab: string) => `straw-boss/tab/${Buffer.from(tab).toString("he
 const opened = { STRAW_BOSS_ROLE: "main" };
 
 /** Fail the promotion read, not the join. No tower or guard can promote the chatter on the side. */
-async function interrupted(t: TestContext, restore = false) {
+async function interrupted(t: TestContext, mode: "opened" | "restore" | "rotation" = "opened") {
+	const restore = mode === "restore", rotation = mode === "rotation";
 	const world = new World(), { herdr, broker } = world;
 	t.after(() => world.stopAll());
 	const file = join(world.stateDir, "main.jsonl");
 	const here = herdr.addPane(pane, source);
-	here.tokens.sb_open_main = "1";
+	if (!rotation) here.tokens.sb_open_main = "1";
 	if (restore) {
 		Object.assign(here.tokens, { sb_opened_by: "tower", sb_open_duty: "standing" });
 		const old = world.agent({ id: "old", pane, env: opened });
@@ -27,24 +30,25 @@ async function interrupted(t: TestContext, restore = false) {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const run = herdr.runFor(pane);
 	let armed = false, down = true;
-	const a = world.agent({ id: "next", pane, env: restore ? {} : opened, ui: true, deps: {
+	const a = world.agent({ id: "next", pane, env: mode === "opened" ? opened : {}, ui: true, deps: {
 		couple: false, joinRetryMs: [7001], sleep: () => new Promise<void>(resolve => setImmediate(resolve)),
 		run: async args => {
 			if (armed && down && args[0] === "workspace" && args[1] === "list") {
 				throw new Error("herdr workspace.list failed: timeout");
 			}
 			const answer = await run(args);
-			if (restore && args.includes("sb_role=member")) armed = true;
-			if (!restore && args.includes("sb_open_main")) broker.listErrors.push("List sessions timeout");
+			if ((restore || rotation) && args.includes("sb_role=member")) armed = true;
+			if (mode === "opened" && args.includes("sb_open_main")) broker.listErrors.push("List sessions timeout");
 			return answer;
 		},
 	} });
 	a.file = file;
-	await a.fire("session_start", { reason: "startup" });
+	if (rotation) a.entries.push({ customType: ENTRY, data: { rotation: { from: "old", name: "old", file: "/old", pane, tab: source, at: Date.now(), prompt: "import the handoff" } } });
+	await a.fire("session_start", rotation ? { reason: "new", previousSessionFile: "/old" } : { reason: "startup" });
 	await settle();
 	assert.equal(a.tokens.sb_role, "member");
 	assert.equal(a.tokens.sb_open_main, undefined);
-	assert.ok(a.notices.some(n => (restore ? /Herdr did not answer/ : /session list is slow/).test(n.text)), JSON.stringify(a.notices));
+	assert.ok(a.notices.some(n => (restore || rotation ? /Herdr did not answer/ : /session list is slow/).test(n.text)), JSON.stringify(a.notices));
 	const retry = async () => { down = false; t.mock.timers.tick(7001); await settle(); };
 	return { a, here, world, herdr, broker, retry };
 }
@@ -62,8 +66,30 @@ test("an opened main retries the failed session list after spending its token, o
 	assert.equal(a.entries.filter(e => (e.data as { openedPane?: string }).openedPane === pane).length, 1);
 });
 
+for (const reload of [false, true]) test(`rotation delivers once before ${reload ? "reload during an outage" : "retry on a different tab"}`, async t => {
+	const { a, here, world, broker, retry } = await interrupted(t, "rotation");
+	const messages = () => world.agents.flatMap(agent => agent.sent.filter(m => m.customType === ROTATE_MESSAGE));
+	assert.equal(messages().length, 1);
+	assert.match(messages()[0]!.content, /import the handoff.*boss_promote/s);
+	assert.equal(messages()[0]!.triggerTurn, true);
+	if (reload) {
+		await a.stop("reload");
+		const next = world.agent({ id: a.id, pane, entries: a.entries });
+		next.file = a.file;
+		await next.fire("session_start", { reason: "reload" });
+		await settle();
+	} else {
+		here.tab_id = destination;
+		await retry();
+		assert.equal(broker.states.get(channel(destination))?.revision, 1);
+	}
+	assert.equal(broker.states.has(channel(source)), false);
+	assert.equal(messages().length, 1);
+	assert.equal(a.entries.filter(e => e.customType === ENTRY && (e.data as { rotation?: unknown }).rotation === null).length, 1);
+});
+
 test("a restored standing main retries the workspace list, keeps its opener and rearms once", async t => {
-	const { a, retry } = await interrupted(t, true);
+	const { a, retry } = await interrupted(t, "restore");
 	await retry();
 	await retry();
 	assert.deepEqual([a.tokens.sb_role, a.tokens.sb_opened_by], ["main", "tower"]);

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, request, type IncomingMessage } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer, IncomingMessage, request, ServerResponse } from 'node:http';
+import { type AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { startGui, type Gui } from '../src/gui.ts';
 import type { Net } from '../src/net.ts';
 import type { PoolRow } from '../src/pool/view.ts';
+import { createGuiReadings } from '../src/server/guireadings.ts';
 import { createOperateHost } from '../src/server/operatehost.ts';
 
 const at = { address: '192.168.1.5', iface: 'en0', port: 8445, name: 'desk', host: 'desk.local', origin: 'https://desk.local:8445', peer: '192.168.1.23' };
@@ -73,6 +74,27 @@ function reading(revision: number, detail: number, local: boolean, box: boolean)
 	};
 }
 
+test('idle publications replace both audiences’ replay and next splice baseline before any page attaches', () => {
+	const pages = [false, true].map(remote => ({
+		remote, res: new ServerResponse(new IncomingMessage(new Socket())), frames: [] as { data: string; event?: string }[],
+	}));
+	const readings = createGuiReadings((to, data, event) => pages.find(page => page.res === to)!.frames.push({ data, event }));
+	readings.publish(reading(0, 0, true, false));
+	readings.publish(reading(101, 101, true, false));
+	for (const page of pages) {
+		assert.equal(page.frames.length, 0);
+		readings.attach(page.res, page.remote, true);
+		assert.deepEqual(page.frames.map(f => f.event), [undefined]);
+		assert.deepEqual(JSON.parse(page.frames[0]!.data), reading(101, 101, !page.remote, false));
+	}
+	readings.publish(reading(102, 102, true, false));
+	for (const { frames, remote } of pages) {
+		assert.deepEqual(frames.map(f => f.event), [undefined, 'delta']);
+		const before = frames[0]!.data, [start, end, text] = JSON.parse(frames[1]!.data);
+		assert.deepEqual(JSON.parse(before.slice(0, start) + text + before.slice(end)), reading(102, 102, !remote, false));
+	}
+});
+
 for (const cold of ['wifi', 'tailscale', 'local'] as const) test(`pool details stay local on raw snapshots and splices, ${cold} connects first`, { timeout: 30_000 }, async t => {
 	const dir = mkdtempSync(join(tmpdir(), 'sb-local-rows-'));
 	writeFileSync(join(dir, 'index.html'), '<html><head></head></html>');
@@ -131,7 +153,7 @@ for (const cold of ['wifi', 'tailscale', 'local'] as const) test(`pool details s
 	for (const page of pages) page.close();
 	pages.length = 0;
 	revision++; detail++;
-	await tick('change'); // refresh both baselines between connections
+	await tick('change'); // reconnect while the server may still be handling the old connections' close events
 	for (const route of ['tailscale', 'wifi', 'local'] as const) pages.push(await open(route, true));
 	broken = true;
 	await tick('problem');

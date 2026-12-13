@@ -3,7 +3,7 @@ title: 如何選擇主智慧體的模型
 description: 直接指定新主智慧體的模型，或讓 Jev 依主題選擇，再查看塔台記下的結果。
 ---
 
-<!-- source: site/src/content/docs/guide/main-model.md @ 6f459abb -->
+<!-- source: site/src/content/docs/guide/main-model.md @ a1a9ac1d -->
 
 要替一個新主智慧體指定模型，呼叫 `boss_open_main` 或 `boss_fork` 時，在 `model` 填入完整的 `provider/model-id`。
 請選用已登入的模型。

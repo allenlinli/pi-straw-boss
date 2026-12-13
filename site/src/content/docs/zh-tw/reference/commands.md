@@ -3,7 +3,7 @@ title: 指令
 description: pi-straw-boss 給智慧體的每個工具，以及每個 /boss 指令。
 ---
 
-<!-- source: site/src/content/docs/reference/commands.md @ 6f459abb -->
+<!-- source: site/src/content/docs/reference/commands.md @ a1a9ac1d -->
 
 智慧體呼叫**工具**；你在 Herdr 裡任何 pi session 輸入 **`/boss` 指令**。
 `/boss` 指令只屬於老闆親自輸入：塔台 run、隊友 run 或已配對裝置的輸入框都不能輸入，除非某一列另有說明。

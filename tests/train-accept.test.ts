@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { runTrain } from "../src/server/traincmds.ts";
 import { checkAcceptRef, checkCar, checkEvidence, checkSlip, checkStages, MAX_EVIDENCE_BYTES, parseAppAccept, parseDeparts, parseSlip, slipBlocks } from "../src/train/accept.ts";
 import { slipsInText } from "../src/train/cars.ts";
+import { departureTargets, withReceipt } from "../src/train/targets.ts";
 import { appFromRequest } from "../src/trainrole.ts";
 import { MAX_CAR_TICKETS, MAX_TICKET_CHARS } from "../src/train/spec.ts";
 import { evidence, type Json, SHA_A, SHA_B, SHA_C, slip } from "./train-fixtures.ts";
@@ -46,6 +47,47 @@ test("train check refuses each missing slip field and accepts both field layouts
 		const got = await check(skip, "\n");
 		assert.equal(got.code, 2, skip.join(", "));
 		for (const key of skip) assert.ok(got.refusals.includes(`sb: the slip has no ${key}: field`), JSON.stringify(got));
+	}
+});
+
+const staging = "waydosoft01-staging";
+const integration = { base: "main", stages: ["merge", "deploy"], targets: { [staging]: "auto" } };
+
+test("train check and departure agree on deploy, including a comma inside the coordinator's note", async t => {
+	const cwd = mkdtempSync(join(tmpdir(), "slip-deploy-")), file = join(cwd, "slip.txt");
+	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	mkdirSync(join(cwd, ".straw-boss"));
+	writeFileSync(join(cwd, ".straw-boss/apps.json"), JSON.stringify({ apps: [{ name: "web", dir: ".", integration }] }));
+	for (const deploy of ["waydosoft01-staging (auto, per apps.json)", "none", "none,prod", "target-a, after deploy window", "[]", "", "prod | deploy: none", "prod (note) extra", "prod (note", "prod,,blue", "../prod (auto, per apps.json)"]) {
+		const text = slip({ deploy, accept: "none" });
+		writeFileSync(file, text);
+		let output = "";
+		const code = await runTrain({ sub: "check", accept: "none", "app-accept": "", slip: file }, { cwd, stateDir: cwd, env: {}, out: s => output += s, err: () => {}, hasCommit: () => true, remoteTip: () => ({ sha: SHA_A }) });
+		const result = departureTargets(`targets: [${staging}]\n${text}`, "web", integration, [{ head: SHA_A, slip: text }]);
+		const refusals = "refusal" in result ? [result.refusal] : [];
+		assert.deepEqual(JSON.parse(output).refusals, refusals, deploy);
+		const valid = deploy.startsWith(staging) || deploy === "none";
+		assert.equal(code, valid ? 0 : 2, deploy);
+		if (valid) {
+			assert.ok("deployment" in result && result.deployment);
+			assert.deepEqual(result.deployment.cars[SHA_A], deploy === "none" ? [] : [staging]);
+		}
+	}
+});
+
+test("a trailing deploy note never adds, drops, or authorizes targets, including on a late receipt", () => {
+	for (const list of ["blue,prod", "prod，blue", '["prod", "blue"]', "blue (strict),prod (auto)", "{blue:strict,prod:strict}"]) {
+		for (const suffix of ["", " (auto, per apps.json)", " (說明，其他目標 | not a field)", " (see config (default), today)"]) {
+			const deploy = list + suffix, header = `targets: [${staging},blue,prod]\n`;
+			const text = slip({ deploy, auth: "blue prod" });
+			assert.deepEqual(checkSlip(text, { appAccept: [] }), [], deploy);
+			const result = departureTargets(header + text, "web", integration);
+			assert.ok("deployment" in result && result.deployment, deploy);
+			assert.deepEqual(result.deployment.cars[SHA_A], ["blue", "prod"]);
+			assert.deepEqual(withReceipt({ ...result.deployment, cars: {} }, SHA_A, text, () => undefined), result.deployment);
+			const denied = departureTargets(header + slip({ deploy }), "web", integration);
+			assert.ok("refusal" in denied && denied.refusal.includes("auth must name every strict target"), deploy);
+		}
 	}
 });
 

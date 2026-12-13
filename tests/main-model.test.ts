@@ -5,6 +5,8 @@ import { afterEach, test } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { forksDir, readForks } from "../src/fork.ts";
+import { closeoutPath, writeCloseout } from "../src/closeout.ts";
+import { readTopic, topicsDir, writeTopic } from "../src/topic.ts";
 import { opener } from "../src/opener.ts";
 import { type Dispatched, newDispatch, returnedNotice, withGiveBack } from "../src/pool/dispatch.ts";
 import { findItem, newUid, poolKey, postItemOnce } from "../src/pool/store.ts";
@@ -67,6 +69,94 @@ test("a resident tower picks from the new checkout, sends only topic, kind and s
 	await tower.tool("boss_open_main", openSb());
 	assert.deepEqual(states, [{ topic: sbTopic(), kind: "coordinator", sender: { name: m.name, kind: "coordinator" } }]);
 	assert.deepEqual(starts().at(-1)!.slice(-6), fixed);
+});
+
+const pickOf = (session: string) => readTopic(topicsDir(world.stateDir), session)?.pick;
+const bias = { instructions: "Prefer medium", criteria: { medium: "Most requests" } };
+const auto = ["--model", astra, "--jev-thinking", JSON.stringify(bias)];
+
+test("a dead fork pane reopens with its recorded bias, even after a topic edit and a config change; a fresh topic picks again", async () => {
+	const { tower, m, states } = await setup();
+	configure({ model: astra, thinkingBias: bias });
+	await m.tool("boss_fork", fork);
+	const args = request(), id = args.fork!;
+	await tower.tool("boss_open_main", args);
+	await tower.tool("tower_topic", { main: id, scope: "revised scope", why: "clarify" });
+	const before = pickOf(id), first = world.agents.find(a => a.id === id)!;
+	await first.stop();
+	world.herdr.panes = world.herdr.panes.filter(p => p.pane_id !== first.pane);
+	configure({ model: "faux/faux-1" });
+	await tower.tool("boss_open_main", args);
+	assert.deepEqual(starts().map(a => a.slice(-6)), [[...auto, "--session-id", id], [...auto, "--session-id", id]]);
+	assert.equal(states.length, 1);
+	assert.equal(before?.by, "jev");
+	assert.equal(before?.key, "sb");
+	assert.equal(before?.probability, 0.86);
+	assert.match(before!.reason!, /sb .*0\.86/);
+	assert.match(before!.configRev!, /^[0-9a-f]{64}$/);
+	assert.deepEqual(pickOf(id), before);
+	await tower.tool("boss_open_main", openSb());
+	assert.equal(states.length, 2);
+	assert.deepEqual(starts().at(-1)!.slice(-2), ["--model", "faux/faux-1"]);
+});
+
+test("a reserved fork retries a failed start with its original pick, without reading the now broken config", async () => {
+	const { tower, m, states } = await setup();
+	configure({ model: astra, thinking: "medium" });
+	await m.tool("boss_fork", fork);
+	const args = request(), start = world.herdr.onAgentStart;
+	world.herdr.onAgentStart = () => { throw new Error("forced launch failure"); };
+	await assert.rejects(tower.tool("boss_open_main", args), /forced launch failure/);
+	world.herdr.onAgentStart = start;
+	configure({ model: typo });
+	await tower.tool("boss_open_main", args);
+	assert.equal(states.length, 1);
+	assert.deepEqual(starts().at(-1)!.slice(-8), [...fixed, "--session-id", args.fork]);
+	assert.equal(pickOf(args.fork!)?.by, "jev");
+});
+
+test("the no-flags fallback survives a failed handoff and a retry", async () => {
+	const { tower, m, states } = await setup();
+	await m.tool("boss_fork", fork);
+	const args = request();
+	world.broker.failing.add(args.fork!);
+	await assert.rejects(tower.tool("boss_open_main", args), /did not take the handoff/);
+	await world.agents.find(a => a.id === args.fork)!.stop();
+	world.broker.failing.clear();
+	configure({ model: astra });
+	await tower.tool("boss_open_main", args);
+	assert.equal(states.length, 0);
+	assert.equal(starts().length, 2);
+	assert.ok(!starts().flat().includes("--model"));
+	assert.equal(pickOf(args.fork!)?.by, "fallback");
+});
+
+test("boss_handover launches the successor on the given model before inheriting the same record", async () => {
+	const { tower, states } = await setup();
+	await tower.tool("boss_open_main", { ...openSb(), model: astra, thinking: "medium" });
+	const old = world.agents.find(a => a.id === "new-main")!, handoff = join(world.stateDir, "handoff.md");
+	configure({ model: "faux/faux-1" });
+	writeFileSync(handoff, "take over");
+	world.autoMains({}, () => "successor");
+	await old.tool("boss_handover", { handoff, reason: "rotate" });
+	assert.deepEqual(starts().at(-1)!.slice(-6), fixed);
+	assert.equal(pickOf(old.id)?.by, "given");
+	assert.deepEqual(pickOf("successor"), pickOf(old.id));
+	assert.deepEqual(states, []);
+});
+
+test("an adopter inherits the closed main's pick without classifying the new topic", async () => {
+	const { tower, states } = await setup(), id = "c1053d00-0000-4000-8000-000000000001";
+	const file = join(world.stateDir, `2026-12-01T00-00-00-000Z_${id}.jsonl`);
+	writeCloseout(closeoutPath(world.stateDir, file), { v: 1, at: Date.now(), step: "closed", main: { session: id, file, name: "api work", workspace: "wA", cwd: world.stateDir }, role: { role: "main", pane: "wA:p40", tab: "wA:t40", workspace: "wA", file, at: 1 }, lineage: [file], runs: [{ id: "r1", name: "worker", session: "/x.jsonl", state: "tracked", outcome: "cancelled" }] });
+	const pick = { by: "jev" as const, model: astra, thinkingBias: bias, probability: 0.9, reason: "sb (Jev 0.90)" };
+	writeTopic(topicsDir(world.stateDir), { v: 1, session: id, ...sbTopic(), by: "tower", at: Date.now(), pick });
+	configure({ model: "faux/faux-1" });
+	const opened = await tower.tool("boss_open_main", { ...openSb(), sender: id, adopt: id });
+	const main = (opened.details as { main: string }).main;
+	assert.deepEqual(starts().at(-1)!.slice(-6), [...auto, "--session-id", main]);
+	assert.deepEqual(pickOf(main), pick);
+	assert.deepEqual(states, []);
 });
 
 test("an unavailable classifier leaves the new main on pi defaults", async () => {
@@ -195,6 +285,37 @@ test("RV-F001: a failed dispatch without handover pins every retry in the same r
 	assert.deepEqual(starts().at(-1)!.slice(-4), ["--model", astra, "--session-id", (opened.details as { main: string }).main]);
 });
 
+test("a tower run records the Jev result through run-tool, then reports recorded on a dead fork retry", async () => {
+	const { m, registry, states } = await setup(), root = scratchRoot();
+	world.stoppers.push(async () => rmSync(root, { recursive: true, force: true }));
+	configure({ model: astra, thinking: "medium" });
+	await m.tool("boss_fork", fork);
+	const args = request(), sent: unknown[] = [];
+	const open = opener({ run: world.herdr.runFor("wA:p7"), sleep: async () => new Promise<void>(resolve => setImmediate(resolve)), workspaceId: "wA", cwd: world.stateDir, sessions: () => world.broker.sessionList() as never,
+		send: async () => ({ status: "sent" }), tower: () => ({ id: "tower-wA", name: "tower" }), stateDir: world.stateDir });
+	const host = { open, stateDir: world.stateDir, boardDir: join(world.stateDir, "board"), who: { workspace: "wA" }, reach: { read: async () => ({ sessions: await world.broker.sessionList(), ps: world.herdr.panes }) } } as unknown as ToolHost;
+	const r = await rig(root, async q => {
+		if (q.cmd === "claim") return { ok: true, token: "TOKEN", kind: "local", run: "RUN", workspace: "wA", identity: "sb-tower-wa", label: "Alpha", brief: "test" };
+		if (q.cmd !== "run-tool") return { ok: true };
+		if (q.tool === "boss_open_main") sent.push(q.args);
+		const answer = await runTool(host, "local", String(q.tool), q.args as Record<string, unknown>);
+		if (q.tool === "boss_open_main" && sent.length === 1) {
+			const first = world.agents.find(a => a.id === args.fork)!;
+			await first.stop();
+			world.herdr.panes = world.herdr.panes.filter(p => p.pane_id !== first.pane);
+			configure({ model: "faux/faux-1" });
+		}
+		return { ok: true, ...answer };
+	}, sessions, { register: pi => pi.on("session_start", (_event, ctx) => { Object.assign(ctx.modelRegistry, registry); }) });
+	r.faux.setResponses([call("boss_open_main", args), call("boss_open_main", args), fauxAssistantMessage("done")]);
+	await r.session.prompt("open, then retry");
+	assert.equal(starts().length, 2, JSON.stringify(results(r.session)));
+	assert.equal(states.length, 1);
+	assert.deepEqual((sent[1] as { pick: unknown }).pick, { by: "recorded" });
+	assert.deepEqual(pickOf(args.fork!), { ...expectedPick(sent[0]), model: astra, thinking: "medium" });
+	assert.deepEqual(starts().at(-1)!.slice(-8), [...fixed, "--session-id", args.fork]);
+});
+
 test("a real pi tower run refuses an unknown model before dispatch and carries a fork's pin through run-tool to Herdr", async () => {
 	const { m } = await setup();
 	await m.tool("boss_fork", { ...fork, model: "faux/faux-1" });
@@ -216,6 +337,12 @@ test("a real pi tower run refuses an unknown model before dispatch and carries a
 	assert.deepEqual(starts().at(-1)!.slice(-4), ["--model", "faux/faux-1", "--session-id", args.fork]);
 });
 
+function expectedPick(call: unknown) {
+	const { configRev } = (call as { pick: { configRev: string } }).pick;
+	assert.match(configRev, /^[0-9a-f]{64}$/);
+	return { by: "jev", key: "sb", probability: 0.86, reason: "sb (Jev 0.86)", configRev };
+}
+
 test("a gated ally run approves the exact flags it sends, with only one pick and no local facts request", async () => {
 	const { states, registry } = await setup(), root = scratchRoot(), approved: unknown[] = [], sent: unknown[] = [];
 	world.stoppers.push(async () => rmSync(root, { recursive: true, force: true }));
@@ -230,7 +357,7 @@ test("a gated ally run approves the exact flags it sends, with only one pick and
 	const args = { request: "PRIVATE", sender: `link:${peer.device}` };
 	r.faux.setResponses([call("boss_open_main", args), fauxAssistantMessage("done")]);
 	await r.session.prompt("open");
-	assert.deepEqual(approved, [{ ...args, model: astra, thinking: "medium" }], JSON.stringify(results(r.session)));
+	assert.deepEqual(approved, [{ ...args, model: astra, thinking: "medium", pick: expectedPick(approved[0]) }], JSON.stringify(results(r.session)));
 	assert.deepEqual(sent, approved);
 	assert.equal(states.length, 1);
 });
@@ -251,7 +378,7 @@ test("a real pi tower run classifies before run-tool and refuses bad settings un
 	r.faux.setResponses([open(openSb()), open(openSb()), open({ ...openSb(), model: astra }), fauxAssistantMessage("done")]);
 	await r.session.prompt("open");
 	assert.deepEqual(states, [{ topic: sbTopic(), kind: "coordinator", sender: { name: "agent", kind: "standing" } }]);
-	assert.deepEqual(sent, [{ ...openSb(), model: astra, thinking: "medium" }, { ...openSb(), model: astra }]);
+	assert.deepEqual(sent, [{ ...openSb(), model: astra, thinking: "medium", pick: expectedPick(sent[0]) }, { ...openSb(), model: astra }]);
 	assert.match(results(r.session)[1]!, /jev-picks.json/);
 	assert.match(results(r.session)[2]!, /^opened\nWarning: [^\n]+jev-picks.json[^\n]+$/);
 });

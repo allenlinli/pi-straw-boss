@@ -3,18 +3,17 @@ import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { checkText, clean, safeSession } from "./board.ts";
+import { type MainPick, readMainPick } from "./host/main-launch.ts";
 import { locateRepo, namedRepo } from "./procs/repo-location.ts";
 import { lex } from "./procs/guard.ts";
 import { historyOf, recordWrite, type TopicWrite, type WriteSource } from "./topichistory.ts";
 import { type Disk, physical, realDisk, under } from "./procs/worktree.ts";
 
-// A main's topic (docs/specs/2026-11-30-topic-mains.md): a short name, a one-line scope, and the repositories or app folders it owns. The tower records it (`by: "tower"`); a promotion proposes one, and sb derives
-// one once for a main that has none. One file per main in `<state>/topics/`. Pure work on the disk: no pi imports, so the server reads the same files.
-
+// One topic per main in `<state>/topics/` (docs/specs/2026-11-30-topic-mains.md). No pi registry: the server reads the same files.
 export const TOPIC = { name: 40, scope: 160, repos: 8, entry: 300 } as const;
 /** Who wrote the topic: a tower (settled), a session's own proposal at its promotion, or sb's derivation for a main that had none. */
 export type TopicBy = "tower" | "proposed" | "derived";
-export interface Topic { v: 1; session: string; name: string; scope: string; repos: string[]; by: TopicBy; at: number; /** The tower identity that recorded it. */ tower?: string; why?: string; /** When the main last narrowed or reworded it itself (boss_topic). */ narrowed?: number; /** How many times the file was written over (0 the first record): an update names the one it read (F009). */ rev?: number }
+export interface Topic { v: 1; session: string; name: string; scope: string; repos: string[]; by: TopicBy; at: number; pick?: MainPick; /** The tower identity that recorded it. */ tower?: string; why?: string; /** When the main last narrowed or reworded it itself (boss_topic). */ narrowed?: number; /** How many times the file was written over (0 the first record): an update names the one it read (F009). */ rev?: number }
 /** What a caller gives: the three parts, each checked by `checkTopic`. */
 export interface TopicInput { name?: unknown; scope?: unknown; repos?: unknown }
 
@@ -132,8 +131,8 @@ export function readTopic(dir: string, session: string, history?: (rows: TopicWr
 	try {
 		const raw = JSON.parse(readFileSync(fileOf(dir, session), "utf8")) as Record<string, unknown>;
 		if (raw?.v !== 1 || raw.session !== session || typeof raw.at !== "number" || (raw.by !== "tower" && raw.by !== "proposed" && raw.by !== "derived")) return undefined;
-		const parts = checkTopic(raw);
-		const topic: Topic = { v: 1, session, ...parts, by: raw.by, at: raw.at, ...(typeof raw.tower === "string" ? { tower: clean(raw.tower, 128) } : {}), ...(typeof raw.why === "string" ? { why: clean(raw.why, 200) } : {}), ...(typeof raw.narrowed === "number" ? { narrowed: raw.narrowed } : {}), ...(Number.isSafeInteger(raw.rev) && (raw.rev as number) > 0 ? { rev: raw.rev as number } : {}) };
+		const parts = checkTopic(raw), pick = readMainPick(raw.pick);
+		const topic: Topic = { v: 1, session, ...parts, by: raw.by, at: raw.at, ...(pick && { pick }), ...(typeof raw.tower === "string" ? { tower: clean(raw.tower, 128) } : {}), ...(typeof raw.why === "string" ? { why: clean(raw.why, 200) } : {}), ...(typeof raw.narrowed === "number" ? { narrowed: raw.narrowed } : {}), ...(Number.isSafeInteger(raw.rev) && (raw.rev as number) > 0 ? { rev: raw.rev as number } : {}) };
 		history?.(historyOf(raw.writes, topic));
 		return topic;
 	} catch {
@@ -224,7 +223,7 @@ export function writeTopic(dir: string, topic: Topic, o: { exclusive?: boolean; 
 		let writes: TopicWrite[] = [];
 		const now = readTopic(dir, topic.session, (rows) => { writes = rows; });
 		if (o.expect !== undefined && revOf(now) !== o.expect) throw new TopicConflict(`The topic of ${topic.session.slice(0, 8)} changed meanwhile${now ? ` (now ${now.by === "tower" ? "the tower's record" : now.by}, «${now.name}»)` : ""}: read it again and retry`);
-		const whole: Topic = { ...rest, ...parts, ...(now ? { rev: revOf(now) + 1 } : {}) };
+		const whole: Topic = { ...rest, ...parts, ...(now ? { rev: revOf(now) + 1 } : {}), ...(now?.pick && { pick: now.pick }) };
 		try {
 			if (o.source) writes = recordWrite(writes, now, whole, o.source);
 			put({ ...whole, writes });

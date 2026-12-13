@@ -1,6 +1,6 @@
 import { sessionModelRegistry } from "@weihung1017/maestro/pi/subagents/model-registry";
 import { definePicker, type PickContext, validateThinkingBias } from "pi-jev-picks";
-import { checkThinking, type MainLaunch } from "./main-launch.ts";
+import { checkThinking, type MainLaunch, type PickedLaunch, recordedLaunch } from "./main-launch.ts";
 import { openTopicParts } from "../topictower.ts";
 import type { TopicInput } from "../topic.ts";
 import { mainFacts, type MainFacts } from "./main-facts.ts";
@@ -63,12 +63,14 @@ export async function residentFacts(input: MainInput, stateDir: string, workspac
 }
 
 /** Project and sender are resolved by the tower, not inferred from the request. No registry in older hosts: keep pi's default. */
-export async function prepareMain(ctx: PickContext | undefined, input: MainInput, label: string, facts: () => Promise<MainFacts>, signal?: AbortSignal): Promise<{ launch: MainLaunch; warning: string }> {
+export async function prepareMain(ctx: PickContext | undefined, input: MainInput, label: string, facts: () => Promise<MainFacts>, signal?: AbortSignal): Promise<{ launch: PickedLaunch; warning: string }> {
+	if ("pick" in input) throw new Error("The tower records the main pick, not the tool caller");
 	if ("thinkingBias" in input) throw new Error("thinkingBias belongs in a mainModel picker result, not the tool call");
 	checkMainModel(ctx, input);
 	const given = { launch: {}, warning: "" };
 	if (input.role !== undefined || !ctx?.modelRegistry) return given;
-	const { folder, sender, proposed } = await facts();
+	const { folder, sender, proposed, pick: saved } = await facts();
+	if (saved) return { launch: recordedLaunch(saved), warning: "" };
 	let picker;
 	try { picker = mainModel.load(ctx, folder); }
 	catch (error) {
@@ -80,5 +82,7 @@ export async function prepareMain(ctx: PickContext | undefined, input: MainInput
 	const proposal = input.fork ? { ...proposed, ...input.topic } : input.topic ?? proposed;
 	const topic = openTopicParts({ given: proposal, cwd: folder, label: input.label ?? label });
 	const pick = await mainModel.choose(picker, { topic, kind, sender: { name: sender.name, kind: sender.kind } }, [kind], ctx, signal);
-	return { launch: pick.result, warning: "" };
+	const { result, by, ...audit } = pick;
+	if (by !== "jev" && by !== "fallback") throw new Error(`Unexpected main picker source: ${by}`);
+	return { launch: { ...result, pick: { by, ...audit } }, warning: "" };
 }

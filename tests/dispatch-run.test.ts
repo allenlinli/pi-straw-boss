@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { openStore, storeDirFor } from "@weihung1017/work-store";
 import { join } from "node:path";
+import { homedir } from "node:os";
 import { afterEach, beforeEach, test } from "node:test";
 import { bodyOf, fieldsOf, stamp } from "../src/header.ts";
 import type { Session } from "../src/herdr.ts";
@@ -10,7 +11,7 @@ import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
 import { readBook } from "../src/server/logbook.ts";
 import { readTopic, topicCovers, topicsDir, writeTopic } from "../src/topic.ts";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { type Running, until } from "./server-world.ts";
 import { repos } from "./topic-fixture.ts";
 import { TowerWorld } from "./tower-world.ts";
@@ -111,6 +112,19 @@ test("a run forwards a route: the main gets kind=dispatch with the body verbatim
 	assert.match(String(again.error), /topic does not cover|offered to fe until/);
 	topic(other.id, [r.sb]);
 	assert.match(String((await run.tool("tower_reply", { to: other.id, message: "x", forward: ev.id })).error), /offered to fe until/);
+});
+
+test("main-open-facts and the actual dispatch resolve a ~/ topic repo to the same checkout", async () => {
+	const s = await setup(), api = main("api", "p1", r.ttt), repo = join(realpathSync(homedir()), "sb-pick-project");
+	mkdirSync(join(repo, ".git"), { recursive: true });
+	await ask(s, { cmd: "tower-event", workspace: "wA", text: "port the parser" });
+	const run = await takeRun(s), repos = ["~/sb-pick-project"], sender = api.id;
+	const facts = await run.tool("main-open-facts", { sender, repos });
+	assert.equal((facts.details as { folder: string }).folder, repo);
+	const opened = await run.tool("boss_open_main", { sender, request: WORK, topic: { repos } });
+	assert.equal(opened.ok, true, JSON.stringify(opened));
+	const create = world.herdr.commands("tab", "create").at(-1)!;
+	assert.equal(create[create.indexOf("--cwd") + 1], repo);
 });
 
 test("a forward of the boss's message has the tower as requester and the boss's provenance line", async () => {

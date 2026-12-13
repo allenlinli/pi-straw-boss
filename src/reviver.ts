@@ -3,6 +3,8 @@ import { alive } from "./remote.ts";
 import { boardState, readTrainboards } from "./train/board.ts";
 import { createTab, type Pane, panes, report, type HerdrRun, type Session, type Sleep, startPi, workspaces } from "./herdr.ts";
 import { integratorOf } from "./integrator.ts";
+import { mainFlags, recordedLaunch } from "./host/main-launch.ts";
+import { readTopic, topicsDir } from "./topic.ts";
 import type { MainKind } from "./duty.ts";
 import { assertSettingsSafe } from "./trust/settings.ts";
 import { isRoleLabel, TRAIN, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
@@ -28,6 +30,13 @@ export const livePanes = (ps: Pane[], sessions: Session[], own?: string): Pane[]
 
 /** The tab label of a revived session: its train's, or its own name's. */
 const reviveLabel = (r: DeadRow) => (r.train ? trainLabel(r.train.code) : r.name ? tabLabel(r.name) : undefined);
+
+/** Revives and successors start from disk, never from today's picker or a live session's current thinking level. */
+function restartFlags(stateDir: string, session: string, kind?: MainKind): string[] {
+	if (kind === "integrator" || kind === "worker") return [];
+	const saved = readTopic(topicsDir(stateDir), session)?.pick;
+	return saved ? mainFlags(recordedLaunch(saved)) : [];
+}
 
 /**
  * The revive of a dead main or train (docs/specs/2026-11-23-tower-revive.md §4): the same session file in a new tab of this workspace, as the same sb identity. It shares the open's queue, so an open and a revive never count the
@@ -112,7 +121,8 @@ async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest
 		try {
 			await report(run, "pane", paneId, { sb_open_main: "1", [REVIVE_TOKEN]: keyOf(row.file), ...(row.openedBy ? { sb_opened_by: row.openedBy } : {}), ...(train ? { sb_train: trainToken(train) } : {}), ...(!train && row.record.duty && !sessionNotes(row.file).duty ? { sb_open_duty: row.record.duty } : {}) });
 			// pi restores the session's own name under --session, so no --name is given.
-			await startPi(run, sleep, `revive-${randomUUID().slice(0, 8)}`, paneId, ["--session", row.file]);
+			const flags = train ? [] : restartFlags(env.stateDir, row.session, row.kind);
+			await startPi(run, sleep, `revive-${randomUUID().slice(0, 8)}`, paneId, [...flags, "--session", row.file]);
 			const wanted = train ? TRAIN : "main";
 			const main = await waitPastTrust(sleep, async () => {
 				const tokens = (await panes(run, workspace.workspace_id)).find((p) => p.pane_id === paneId)?.tokens;
@@ -157,6 +167,7 @@ async function closeOldTab(env: OpenerEnv, row: DeadRow, newPane: string): Promi
 }
 /** What a main's own handover needs (docs/specs/2026-11-23-tower-revive.md §8): the same safe start as an open, in the main's own workspace. */
 export interface SuccessorEnv {
+	stateDir: string;
 	run: HerdrRun;
 	sleep: Sleep;
 	workspaceId: string;
@@ -192,7 +203,7 @@ export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Pro
 	const { tabId, paneId } = await createTab(run, env.workspaceId, env.cwd, ["STRAW_BOSS_ROLE=main"], tabLabel(r.from.name));
 	try {
 		await report(run, "pane", paneId, { sb_open_main: "1", sb_handover_from: r.from.id, ...(r.openedBy ? { sb_opened_by: r.openedBy } : {}), ...(r.duty ? { sb_open_duty: r.duty } : {}) });
-		await startPi(run, sleep, `next-${randomUUID().slice(0, 8)}`, paneId, ["--name", r.from.name]);
+		await startPi(run, sleep, `next-${randomUUID().slice(0, 8)}`, paneId, ["--name", r.from.name, ...restartFlags(env.stateDir, r.from.id, r.duty)]);
 		const main = await waitPastTrust(sleep, async () => {
 			const tokens = (await panes(run, env.workspaceId)).find((p) => p.pane_id === paneId)?.tokens;
 			return tokens?.sb_role === "main" ? (await env.sessions()).find((s) => s.herdrLocation?.paneId === paneId && s.id !== r.from.id) : undefined;

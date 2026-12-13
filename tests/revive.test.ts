@@ -6,6 +6,7 @@ import { afterEach, test } from "node:test";
 import { World } from "./fakes.ts";
 import { readLedger, updateLedger } from "../src/revive.ts";
 import { recordPath } from "../src/roles.ts";
+import { topicsDir, writeTopic } from "../src/topic.ts";
 import { adoption, closeoutPath, readCloseout, reopenClosed, writeCloseout } from "../src/closeout.ts";
 import { adoptRefusal, reopenRefusal } from "../src/closeoutrule.ts";
 import { ENTRY } from "../src/state.ts";
@@ -70,6 +71,17 @@ function revives(w: Setup, entries: Record<string, unknown>[] = [], name = "dnd 
 	};
 	return started;
 }
+test("boss_revive_main resumes the session file with its recorded model and thinking bias", async () => {
+	const w = await setup(), file = crashed(w), started = revives(w);
+	const model = "openai-codex/gpt-6.3-astra", thinkingBias = { instructions: "Prefer medium" };
+	writeTopic(topicsDir(world.stateDir), { v: 1, session: DEAD, by: "tower", name: "sb", scope: "develop sb", repos: [w.checkout], at: Date.now(), pick: { by: "jev", model, thinkingBias } });
+	let calls = 0;
+	Object.assign(w.tower["ctx"] as object, { modelRegistry: { classify: () => { calls++; } } });
+	await w.tower.tool("boss_revive_main", { action: "revive", session: DEAD, reason: "finish the job" });
+	assert.equal(calls, 0);
+	assert.deepEqual(started[0]!.slice(-6), ["--model", model, "--jev-thinking", JSON.stringify(thinkingBias), "--session", file]);
+});
+
 const NEW = { tab: "wA:t100", pane: "wA:p101" };
 /** A pane a live pi runs: Herdr lists pi in it and the broker has a session there. */
 function livePane(pane: string, tab: string, tokens: Record<string, string>, id = `live-${pane}`) {

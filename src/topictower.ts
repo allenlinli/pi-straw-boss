@@ -47,8 +47,8 @@ export function openTopicParts({ given = {}, label, cwd }: { given?: TopicInput;
 	const derived = deriveTopic({ session: "", name: label, cwd, now: 0 });
 	return checkTopic({ name: given.name ?? derived.name, scope: given.scope ?? `the request ${label} was opened for`, repos: given.repos ?? derived.repos });
 }
-export function openedTopic(o: { dir: string; session: string; given?: TopicInput; label: string; cwd: string; tower: string; now: number }): Topic {
-	return writeTopic(o.dir, { v: 1, session: o.session, ...openTopicParts(o), by: "tower", at: o.now, tower: o.tower, why: "opened by the tower" });
+export function openedTopic(o: { dir: string; session: string; given?: TopicInput; label: string; cwd: string; tower: string; now: number; pick: NonNullable<Topic["pick"]> }): Topic {
+	return writeTopic(o.dir, { v: 1, session: o.session, ...openTopicParts(o), by: "tower", at: o.now, tower: o.tower, why: "opened by the tower", pick: o.pick });
 }
 /** The handoff's topic line. */
 export const topicHandoff = (t: Topic) => `Topic (recorded by the tower; sb refuses workers, worktrees and todos outside it, and boss_topic narrows it): ${topicLine(t)}: ${t.scope}`;

@@ -3,9 +3,9 @@ import { forksDir, readFork } from "../fork.ts";
 import type { Pane, Session } from "../herdr.ts";
 import { findItem, poolKey } from "../pool/store.ts";
 import { netMembers } from "../reach.ts";
-import { readTopic, repoAt, topicsDir, type TopicInput } from "../topic.ts";
+import { readTopic, repoAt, topicsDir, type Topic, type TopicInput } from "../topic.ts";
 
-export interface MainFacts { folder: string; sender: { name: string; kind: string }; proposed?: TopicInput }
+export interface MainFacts { folder: string; sender: { name: string; kind: string }; proposed?: TopicInput; pick?: Topic["pick"] }
 interface Source {
 	stateDir: string; checkout: string; workspace: string; net: { sessions: Session[]; ps: Pane[] };
 	sender: string; fork?: string; adopt?: string; pool?: string;
@@ -22,7 +22,7 @@ export function dispatchFolder(project: string, cwd: unknown, hereHas: boolean, 
 /** Read only the opening facts; neither a pool conversion nor a reservation may precede config validation. */
 export function mainFacts(o: Source): MainFacts {
 	const fork = o.fork ? readFork(forksDir(o.stateDir), o.fork) : undefined;
-	const adopted = o.adopt ? closeoutOf(o.stateDir, o.adopt)?.record.main : undefined;
+	const adopted = o.adopt ? closeoutOf(o.stateDir, o.adopt.trim())?.record.main : undefined;
 	const found = o.pool ? findItem(o.stateDir, o.pool) : undefined, item = found?.item;
 	const requester = item?.dispatch?.requester ?? o.dispatch?.sender;
 	const asked = requester?.id ?? o.sender;
@@ -36,6 +36,7 @@ export function mainFacts(o: Source): MainFacts {
 		const here = o.net.ps.some(p => p.workspace_id === o.workspace && p.cwd && poolKey(p.cwd).key === at.key);
 		folder = dispatchFolder(at.project, item?.task.metadata?.cwd ?? o.dispatch?.cwd, here, o.checkout);
 	}
-	const proposed = fork?.topic ?? (adopted ? readTopic(topicsDir(o.stateDir), adopted.session) : undefined);
-	return { folder, sender: { name, kind }, ...(proposed ? { proposed: { name: proposed.name, scope: proposed.scope, repos: proposed.repos } } : {}) };
+	const session = fork?.id ?? adopted?.session, prior = session ? readTopic(topicsDir(o.stateDir), session) : undefined;
+	const proposed = fork?.topic ?? prior;
+	return { folder, sender: { name, kind }, ...(prior?.pick && { pick: prior.pick }), ...(proposed ? { proposed: { name: proposed.name, scope: proposed.scope, repos: proposed.repos } } : {}) };
 }

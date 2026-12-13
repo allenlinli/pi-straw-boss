@@ -7,7 +7,7 @@ import { type Opened, type OpenRequest, type PeerSender, type Revived, type Revi
 import { DispatchHandOver } from "../openlimits.ts";
 import type { Dispatched } from "../pool/dispatch.ts";
 import { dispatchForOpen, forwardWork, handOver, runMainFacts, type RunSide } from "./dispatch.ts";
-import { checkThinking, type MainLaunch } from "../host/main-launch.ts";
+import { checkThinking, type PickedLaunch } from "../host/main-launch.ts";
 import { homedir } from "node:os";
 import { type DeadRow, ReviveRefused, revivedText, rowLine } from "../revive.ts";
 import { bodyOf } from "../header.ts";
@@ -659,7 +659,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const model = args.model === undefined ? undefined : str(args, "model"); // the run checked its pi registry before this call
 			if (model !== undefined && args.role !== undefined) throw new Error("model is for a new main only: omit role");
 			checkThinking(model, args.thinking, args.thinkingBias);
-			const launch: MainLaunch = { ...(model && { model }), ...(args.thinking !== undefined && { thinking: str(args, "thinking") }), ...(args.thinkingBias !== undefined && { thinkingBias: args.thinkingBias as MainLaunch["thinkingBias"] }) };
+			const launch: PickedLaunch = { ...(model && { model }), ...(args.thinking !== undefined && { thinking: str(args, "thinking") }), ...(args.thinkingBias !== undefined && { thinkingBias: args.thinkingBias as PickedLaunch["thinkingBias"] }), ...(args.pick !== undefined && { pick: args.pick as PickedLaunch["pick"] }) };
 			if (args.role === INTEGRATOR) return openIntegrator(host, args, extra, ally);
 			if (ally && args.fork !== undefined) throw new Error("A fork opens a main for a main of this computer: an ally run does not open one");
 			// Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §4): `forward` and a dispatched `pool` item open a main that claims the item, and a plain open posts one, so the new main starts from a todo; a repository
@@ -745,7 +745,7 @@ const workOf = (host: ToolHost, id: string) => (host.stateDir && poolEnabled(hos
 /** What the dispatch calls read of a run's host (dispatch.ts `RunSide`). */
 const sideOf = (host: ToolHost): RunSide => ({ stateDir: host.stateDir!, identity: host.identity, label: host.label, workspace: host.who.workspace, now: host.now, reach: host.reach as unknown as RunSide["reach"], peer: (id) => (host.openedAnywhere ?? host.openedFor)?.(id) !== undefined, expect: host.expect, ...(host.expectFor ? { expectFor: host.expectFor } : {}), ...(host.checkout ? { checkout: host.checkout } : {}), ...(host.towerIdOf ? { towerIdOf: host.towerIdOf } : {}), ...(host.note ? { note: host.note } : {}), ...(host.book ? { book: host.book } : {}), ...(host.log ? { log: host.log } : {}) });
 /** The open of a dispatched item (§4): the opener claims it for the reserved id; a repository another workspace holds hands it over instead (M11), with no tab opened. */
-async function openDispatched(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, it: Dispatched, launch: MainLaunch): Promise<ToolResult> {
+async function openDispatched(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, it: Dispatched, launch: PickedLaunch): Promise<ToolResult> {
 	const r = it.dispatch.requester, sender = r.tower ? host.identity : r.id;
 	// The topic the run records must cover the item's target, else nothing opens (spec §4, TD-F003): its main could not import the todo. A topic left out is derived from the checkout that holds the target, which covers it.
 	const given = typeof args.topic === "object" && args.topic !== null ? (args.topic as { repos?: unknown[] }).repos : undefined, target = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;

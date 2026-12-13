@@ -6,10 +6,7 @@ import { poolLinks, readItems, readPools, updateItem } from "./store.ts";
 import { checkTask } from "./task.ts";
 import { ticketBlocksTransfer } from "./transfer.ts";
 
-// Posting to a teammate's device (docs/specs/2026-12-02-todo-pool.md §3 "Who may post, and where", §7 `device: "auto"`), under today's trust rules unchanged: the target's policy must trust this computer at
-// `dispatch` and a box held by another controller refuses, both judged on the target by code (`targetRefusal`, the checks a worker slip and a hold pass); the home refuses before anything goes what it can see
-// itself (`homeRefusal`). An unattended computer posts to its own pool only (boss decision 3). `auto` keeps the item here and pushes it, once nobody here claimed it in 5 minutes, to the first unattended,
-// unheld teammate whose fresh capacity row has room for its points.
+// The home checks placement here. The target checks dispatch trust and holds again (targetRefusal; docs/specs/2026-12-02-todo-pool.md §3, §7).
 
 const MIN = 60_000;
 /** An `auto` item waits this long for a claimant here; a box that refused it is not asked again for an hour; a capacity row older than 30 minutes says nothing of room. */

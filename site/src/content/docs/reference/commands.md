@@ -79,7 +79,7 @@ On an attended computer at full load (`red`), a `worker` launch that is not urge
 | `/boss status` | Each tab's main agent and the towers. |
 | `/boss asks` | The questions waiting on you on this computer: `call_tower`'s boss questions, the open wait cards, a teammate's waits raised to you, and units that wait on `ask_user_question`, each as `Q3 · 7m · asker · where · subject` with the todo it blocks, this session's and its subagents' first. The todo panel draws the same rows through `straw-boss:ask-rows:v1`; see [Questions waiting on you](/pi-straw-boss/docs/reference/how-it-works/browser-view/#questions-waiting-on-you). |
 | `/boss board` | The work board as text: each main's line, its done count and age, the stale and the ended ones (this computer only). |
-| `/boss pool [list] [--project DIR]` | This project's [work pool](/pi-straw-boss/docs/guide/work-pool/): each item's state, holder and points. |
+| `/boss pool [list] [--project DIR]` | This project's [work pool](/pi-straw-boss/docs/guide/work-pool/): each item's state (`blocked` if an open item is waiting on a link or a time), holder, points, number of links still blocking, `until` time and bound ticket ID. |
 | `/boss pool post <subject> [--points N] [--every 1d] [--project DIR]`, `/boss pool drop <item>` | Post work to a project's pool as the boss, or drop an item. |
 | `/boss pool promote <item>` | Ask the pool to send the notice to create a ticket now instead of waiting 24 hours. |
 | `/boss board log` | The logbook: the milestones and heads-ups sb recorded for every tower of this computer in the last day, each with its sender, its end for a heads-up, and whether it woke the tower. |

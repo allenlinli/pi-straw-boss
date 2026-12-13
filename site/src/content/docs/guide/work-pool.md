@@ -174,6 +174,11 @@ A box hands no work back to its controller: it asks with `link_wait`.
 ## On the page
 
 The head page's work board has a **Pool** fold: each item with its state, holder, points and due time, and **Drop** to end one.
-`/boss pool` and `/boss board` show the same in pi, and `board_read {only:"pool"}` gives agents the pool items.
+In pi, `/boss pool` lists one project's items, while `/boss board` shows up to 50 open or claimed items across projects on this computer.
+Both show the ticket ID if the item is bound to a ticket.
+`2/3 links blocking` means two of the three prerequisites still hold up the work.
+`until` gives the earliest start time, even if all the prerequisites finish sooner.
+An open item shows `blocked` while either condition holds; a claimed item still shows `claimed`.
+Agents read the pool with `board_read {only:"pool"}`.
 
 The full rules are in [The work pool](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#the-work-pool).

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
+import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { createBossPair } from "../src/bosspair.ts";
 import { createStrawBoss } from "../src/index.ts";
 import { THREAD_TOOLS } from "../src/threadtools.ts";
@@ -61,6 +62,7 @@ function launch(c: Computer, parent: string, o: { id: string; name: string; agen
 		state.active = o.allow ? [...registry.keys()] : [...new Set([...state.active, ...(tool.defaultActive === false ? [] : [tool.name])])];
 	};
 	const pi = {
+		events: createEventBus(),
 		on: (type: string, handler: (event: unknown, ctx: unknown) => unknown) => void handlers.set(type, [...(handlers.get(type) ?? []), handler]),
 		registerTool: register,
 		getAllTools: () => [...registry.values()].map((tool) => ({ name: tool.name })),

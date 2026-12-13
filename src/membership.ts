@@ -2,7 +2,7 @@ import { sessionList } from "./pane-warnings.ts";
 import type { Briefing } from "./briefing.ts";
 import type { Election } from "./election.ts";
 import type { Guard } from "./guard.ts";
-import { place, waitFor, workspaces } from "./herdr.ts";
+import { isHead, isSub, type Location, panes, type Place, place, waitFor, type Workspace, workspaces } from "./herdr.ts";
 import type { Presence } from "./presence.ts";
 import { nameOf, type Reach, STOPPED } from "./reach.ts";
 import type { Roles } from "./roles.ts";
@@ -23,18 +23,19 @@ interface Parts { presence: Presence; election: Election; guard: Guard; briefing
 export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, election, guard, briefing, roles, openTower, register, onMain, control }: Parts) {
 	const { run, sleep, autoTower } = cfg;
 	let joining: Promise<void> | undefined;
-	// A join that failed after registering retries on the tab the session is in now: its channel when it has registered there already, else a new
-	// one. Intercom has no unregister, so a tab left behind stays registered; see `onEvent` for what that channel still does.
+	// A join retry or a move back to a tab reuses its channel. Intercom has no unregister; see `onEvent` for what a channel left behind still does.
 	const channels = new Map<string, Channel>();
 	const use = (channel: Channel) => ((s.pinned = channel === s.c ? s.pinned : undefined), (s.c = channel)); // what was pinned on another tab's channel is not this one's
-	const connect = (eligible: boolean) => {
-		const namespace = `straw-boss/tab/${Buffer.from(s.at.tabId).toString("hex")}`;
-		if (channels.has(namespace)) return void use(channels.get(namespace)!);
-		if (!NAMESPACE.test(namespace)) throw fatal(`Tab id ${s.at.tabId} is too long for an intercom namespace (limit 24 characters)`);
-		let mine: Channel | undefined;
-		pi.events.emit(REGISTER, { namespace, ownerEligible: eligible, onReady: (channel: Channel) => { mine = channel; channels.set(namespace, channel); use(channel); }, onEvent: (event: Event) => mine && onEvent(mine, event) });
+	const channelFor = (tab: string, eligible: boolean) => {
+		const namespace = `straw-boss/tab/${Buffer.from(tab).toString("hex")}`;
+		let mine = channels.get(namespace);
+		if (mine) return mine;
+		if (!NAMESPACE.test(namespace)) throw fatal(`Tab id ${tab} is too long for an intercom namespace (limit 24 characters)`);
+		pi.events.emit(REGISTER, { namespace, ownerEligible: eligible, onReady: (channel: Channel) => { mine = channel; channels.set(namespace, channel); }, onEvent: (event: Event) => mine && onEvent(mine, event) });
 		if (!mine) throw fatal("pi-intercom is not loaded (Straw Boss needs pi-intercom >= 0.17.1)");
+		return mine;
 	};
+	const connect = (eligible: boolean) => use(channelFor(s.at.tabId, eligible));
 	// A tab this session left stays registered, and if the session owns that channel it still decides that tab's claims (or its members could
 	// never promote); nothing else that channel says concerns the session's role.
 	const onEvent = (channel: Channel, event: Event) => {
@@ -69,20 +70,40 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 		control().register();
 		await presence.publish();
 	};
-	const refresh = async (automatic: boolean) => {
+	// A chatter can move after a successful join. Herdr may even give the pane a new id: intercom follows the session, unlike the environment at launch.
+	// Switch place and channel together, on the same queue as refreshes and claims, only once the destination can decide a claim.
+	const follow = async (location: Location | undefined, all: Workspace[]) => {
+		let at: Place;
+		if (location?.status === "current" && location.paneId && location.paneId !== cfg.env.HERDR_PANE_ID) {
+			const pane = (await panes(run, location.workspace?.id)).find((p) => p.pane_id === location.paneId);
+			if (!pane?.workspace_id) throw new Error("Herdr could not place this session's moved pane");
+			at = { paneId: pane.pane_id, tabId: pane.tab_id, workspaceId: pane.workspace_id, terminalId: pane.terminal_id };
+		} else at = await place(run);
+		if (at.tabId === s.at.tabId && at.paneId === s.at.paneId && at.workspaceId === s.at.workspaceId) return;
+		const ws = all.find((w) => w.workspace_id === at.workspaceId);
+		if (!ws) throw new Error("Herdr could not find this session's destination workspace");
+		if (isHead(ws) || isSub(ws)) throw new Error(`This session cannot join the net in ${isHead(ws) ? "the head tower's workspace" : "a sub workspace"}`);
+		const channel = channelFor(at.tabId, true);
+		await ready(channel);
+		s.at = at;
+		use(channel);
+	};
+	const refresh = async (automatic: boolean, current: boolean) => {
 		if (!s.joined) return;
 		const warnings = s.warnings;
 		try {
+			const sessions = await sessionList(s, s.c), location = sessions.find((x) => x.id === me())?.herdrLocation;
+			const all = await workspaces(run);
+			warnings?.recovered("herdr");
+			if (current && !s.isMain && !s.isTrain) await follow(location, all);
 			const snap = s.c.snapshot();
 			if (snap.owner?.sessionId !== me()) s.pinned = undefined;
-			const sessions = await sessionList(s, s.c);
 			const recorded = (snap.state?.payload as { main?: string } | undefined)?.main;
 			if (s.pinned === recorded) s.pinned = undefined; // the broker has echoed it
 			const hadMain = Boolean(s.mainId), wasMain = s.isMain;
 			s.mainId = sessions.find((x) => x.id === (s.pinned ?? recorded))?.id;
-			const ws = (await workspaces(run)).find((w) => w.workspace_id === s.at.workspaceId);
-			warnings?.recovered("herdr");
-			const tab = sessions.find((x) => x.id === me())?.herdrLocation?.tab?.label ?? s.at.tabId;
+			const ws = all.find((w) => w.workspace_id === s.at.workspaceId);
+			const tab = location?.tab?.id === s.at.tabId ? location.tab.label : s.at.tabId;
 			s.info = { tab, workspace: ws?.label ?? s.at.workspaceId, main: nameOf(sessions.find((x) => x.id === s.mainId)) }; // `main` is for boss_promote's answer only: the role prompt names no other session (briefing.ts)
 			s.isMain = s.mainId === me();
 			if (s.isMain !== wasMain) (tell(`This session is ${s.isMain ? "now" : "no longer"} the main agent of ${s.info.tab}`), briefing.rebrief());
@@ -96,14 +117,23 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 				else if (autoTower) void openTower(undefined, true).catch((error: Error) => error.message !== STOPPED && !warnings?.background(error) && tell(`Straw Boss: could not open the tower: ${error.message}`, "warning"));
 			}
 		} catch (error) {
+			if (current) throw error; // never act on the previous tab after a failed lookup
 			if (!automatic || !warnings?.background(error)) tell(`Straw Boss: ${(error as Error).message}`, "warning");
 		}
 	};
-	const sync = (automatic = false) => (s.queue = s.queue.then(() => refresh(automatic)));
+	const sync = (automatic = false, current = false) => {
+		const read = s.queue.then(() => refresh(automatic, current));
+		s.queue = read.catch(() => {}); // the caller sees the error; a later attempt can still run
+		return read;
+	};
 	// A session that has just started connects to the broker a moment after session_start.
 	const connected = async (channel = s.c) => {
 		if (await waitFor(sleep, () => channel.snapshot().connected && channel.snapshot().supported, CONNECT_MS)) return;
 		throw channel.snapshot().connected ? fatal("The intercom broker lacks extension-bus-v1") : new Error("pi-intercom is not connected");
+	};
+	const ready = async (channel: Channel) => {
+		await connected(channel);
+		if (!(await waitFor(sleep, () => channel.snapshot().owner, CLAIM_MS))) throw new Error("No intercom owner was elected for this tab");
 	};
 	// Every joinable session joins at start as a member (owner-eligible, so the tab channel always has an owner). One join at a time.
 	const joinNet = (automatic = false) =>
@@ -116,9 +146,7 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 			// would publish it as a member, and a promotion would make a train's pane its tab's main. The start's own join comes after it has settled (session.ts `proceed`).
 			if (s.trainSign && !s.trainSettled) throw new Error("This session's train role is not settled yet: Herdr has not answered for its pane and tab; it is asked again");
 			s.at = await place(run);
-			connect(true);
-			await connected();
-			if (!(await waitFor(sleep, () => s.c.snapshot().owner, CLAIM_MS))) throw new Error("No intercom owner was elected for this tab");
+			await ready(connect(true));
 			s.joined = true;
 			register();
 			presence.keepFresh();
@@ -131,7 +159,7 @@ export function createMembership({ pi, cfg, s, me, tell }: Kit, { presence, elec
 	// Becoming the tab's main agent. Without `force` a tab that already has a live main refuses; /boss forces.
 	const promote = async (force: boolean, automatic = false): Promise<{ promoted: boolean; text: string }> => {
 		await joinNet(automatic);
-		await sync(automatic);
+		await sync(automatic, true);
 		// A train is never a tab's main, and no one is crowned beside it (docs/specs/2026-11-07-train-workers.md §3.3), the boss's /boss included.
 		if (s.isTrain) return { promoted: false, text: `A train runs in this tab: ${trainLabel(s.train!.code)} is a worker of its own and is never the tab's main agent.` };
 		const trained = await trainInTab(run, s.at.workspaceId, s.at.tabId).catch(() => undefined);

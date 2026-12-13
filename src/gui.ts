@@ -2,7 +2,7 @@ import { execFileExe } from "./exe.mjs";
 import { system32, system32Path } from "./winpath.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { staticAssets } from "./guiassets.ts";
-import { netSplice } from "./guidelta.ts";
+import { createGuiReadings } from "./server/guireadings.ts";
 import { statSync } from "node:fs";
 import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -159,16 +159,11 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 		return n;
 	};
 	const control = createControl({ stateDir, ...(auto ? { auto } : {}), ...(asks ? { asks: { answer: async (id, json, remote) => { const done = await asks.answer(id, json, remote); await tick(); return done; } } } : {}), ...(board?.drop ? { board: { drop: async (json) => { const done = await board.drop!(json); await tick(); return done; } } } : {}), bridge: host?.bridge, grants, ...(lan ? { lan: lan.panel, overlay: lan.overlay } : {}), link, server: panel, tower: tower?.memory ? { ...tower, memory: async (ws, json) => { const done = await tower.memory!(ws, json); await tick(); return done; } } : tower, lookup: (key) => net?.lookup(key), call, csrf, canonical, pair, remoteOn: onRemote, remoteOff: onRemoteOff, paired: { on: () => Boolean(access.remote), ...access.devices, unsaved: access.unsaved }, saveFailed: onSaveFailed, spawn, close: close && (async (kind, json) => (await tick(), close(kind, json, tick))), dismiss: async (key) => typeof key === "string" && Boolean(net?.dismiss?.(key)) && (await tick(), true), dismissAll, mirrors, stop, secret: waitsForSecret, linkRequest: waitsForLinkRequest, trust: trust?.answer, answers: hub && { has: hub.has, replay: hub.replay, ended: hub.ended, send: hub.send, probe: hub.probe, commands: hub.commands, pull: hub.pull, target: async (key) => (await tick(), hub.target(key)) }, docs, answered });
-	let last: string | undefined, problem: string | undefined, inflight: Promise<void> | undefined, local: Net | undefined;
+	let problem: string | undefined, inflight: Promise<void> | undefined, local: Net | undefined;
 	let poll: ReturnType<typeof setInterval> | undefined, beat: ReturnType<typeof setInterval> | undefined;
 	const send = (to: ServerResponse, data: string, event?: string) => to.writableEnded || to.write(`${event ? `event: ${event}\n` : ""}data: ${data}\n\n`); // a reading in flight at stop ends after the streams
 	const push = (data: string, event?: string) => clients.forEach((_, c) => send(c, data, event));
-	const splices = new Set<ServerResponse>();
-	const publish = (json: string, reset = false) => {
-		const patch = !reset && last && splices.size ? netSplice(last, json) : undefined;
-		last = json;
-		clients.forEach((_, c) => patch && splices.has(c) ? send(c, patch, "delta") : send(c, json));
-	};
+	const readings = createGuiReadings(send);
 	// Every headless run's dialogs (docs/specs/2026-11-24-zen-f.md §7.3): a `run-dialogs` event to this computer's own pages only, whatever they watch, sent when they changed. A paired device's stream never gets one (`NO_RELAY`).
 	const runSeen = new Map<ServerResponse, string>();
 	const runDialogs = () => {
@@ -179,9 +174,8 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 	// One reading at a time; a caller that arrives meanwhile waits for the one in flight.
 	const tick = () => (inflight ??= (async () => {
 		try {
-			const net = (local = await read()), json = JSON.stringify(host ? host.merge(net) : net);
-			const moved = json !== last;
-			if (moved || problem) publish(json, problem !== undefined);
+			const net = (local = await read());
+			const moved = readings.publish(host ? host.merge(net) : net, problem !== undefined);
 			problem = undefined;
 			if (moved) operate.notify();
 			runDialogs();
@@ -204,9 +198,9 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 	const operate = createOperate({
 		control, files, mirrors, call, active: () => pulse(),
 		net: async (fresh) => {
-			if (fresh || last === undefined) await tick();
-			if (last === undefined) throw new Error(problem ?? "The net cannot be read yet.");
-			return JSON.parse(last) as Net;
+			if (fresh || readings.paired === undefined) await tick();
+			if (readings.paired === undefined) throw new Error(problem ?? "The net cannot be read yet.");
+			return JSON.parse(readings.paired) as Net;
 		},
 	});
 	const events = (req: IncomingMessage, res: ServerResponse, target: string | null, delta: boolean, remote?: { device: string; net: Network }) => {
@@ -217,19 +211,18 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 		mirrors.open(stream, to);
 		host?.bridge.mirrorOpen(stream, to);
 		const left = host?.page();
-		if (last) hello();
+		if (readings.paired !== undefined) hello();
 		// A box's unit or base (a key of the operate host's) is watched through its session; any other target is a local one.
 		const watch = (target && host?.bridge.watch(target, to)) || (target?.startsWith("w:") ? watchWorkspace(files, target.slice(2), to) : target ? watchSession(files, target, to, { local: !remote }) : undefined);
 		clients.set(res, watch);
-		if (delta) splices.add(res);
-		if (last) res.write(`data: ${last}\n\n`);
+		const detach = readings.attach(res, !!remote, delta);
 		pulse();
 		// The registry is filled by reading the net, so a watched page starts once a reading exists, and an attach finds its session then.
-		const first = !last;
+		const first = readings.paired === undefined;
 		void (clients.size === 1 || first ? tick() : watch?.refresh())?.catch(() => {}).finally(() => first && hello());
 		req.on("close", () => {
 			clients.delete(res);
-			splices.delete(res);
+			detach();
 			remotes.delete(res);
 			runSeen.delete(res);
 			mirrors.close(stream);
@@ -338,8 +331,7 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 	// A box's snapshot, a state change or a session's end moves the net the pages read, though Herdr has not: the last reading is merged again, without reading Herdr.
 	const unhost = host?.onChange(() => {
 		if (!local) return;
-		const json = JSON.stringify(host.merge(local));
-		if (json !== last) publish(json);
+		readings.publish(host.merge(local));
 	});
 	hub?.start(() => void (clients.size && tick())); // a relayed dialog shows at once, not at the next poll
 	const unwatch = trust?.watch(() => void (clients.size && tick())); // and so does a trust question

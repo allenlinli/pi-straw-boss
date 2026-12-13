@@ -174,6 +174,9 @@ A box hands no work back to its controller: it asks with `link_wait`.
 ## On the page
 
 The head page's work board has a **Pool** fold: each item with its state, holder, points and due time, and **Drop** to end one.
+Only the browser on the computer running sb receives each pool item's bound ticket ID and the list of prerequisites with their status.
+Browsers paired over Wi-Fi or Tailscale still receive the pool totals and the `after` count of prerequisite items.
+
 In pi, `/boss pool` lists one project's items, while `/boss board` shows up to 50 open or claimed items across projects on this computer.
 Both show the ticket ID if the item is bound to a ticket.
 `2/3 links blocking` means two of the three prerequisites still hold up the work.

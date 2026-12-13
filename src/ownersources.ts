@@ -8,7 +8,7 @@ import type { CloseoutRecord } from "./closeoutrule.ts";
 import { OWED_MS, owedDir } from "./owed.ts";
 import { type Hit, type Live, type OwnerAnswer, ownersOf, type Relation, sameTicket, tokenIn } from "./owner.ts";
 import { lineageOf } from "./pool/lineage.ts";
-import { poolHits, type PoolScope } from "./pool/owner.ts";
+import { poolHits, type PoolHits } from "./pool/owner.ts";
 import { roleFiles } from "./roles.ts";
 import { readTickets } from "./ticketindex.ts";
 import { trainboardDir } from "./train/board.ts";
@@ -20,6 +20,12 @@ export const DEADLINE_MS = 2000, FILES = 64;
 interface CarFileLike { app: string; coordinator: string; car: { tickets: string[]; head: string }; states: { state: string; at: string; train?: unknown }[] }
 /** What the owner lookup reads of the car book (server/carbook.ts `ownerRead`): its forwards, each car life with whether its train holds its head, and the history a start took back. */
 export interface CarRead { forwards: readonly { from: string; to: string[]; at: number; slips: readonly { app: string; tickets: string[]; head: string }[] }[]; lives: readonly { project: string; file: CarFileLike; riding: boolean }[]; unconfirmed: readonly { project: string; file: CarFileLike }[] }
+export interface PoolScope {
+	/** A peer may only learn about pools inside its team's project. */
+	includePool?(project: string): Promise<boolean>;
+	/** Local routing evidence from the same read, never a field of an owner or its JSON. */
+	ticketProject?(project: string | undefined): void;
+}
 export interface OwnerDeps extends PoolScope {
 	stateDir: string; now: number;
 	/** The car book, or why there is none (`cars` in the answer). */
@@ -130,12 +136,17 @@ export function carHits(c: CarRead, key: string): Hit[] {
 
 /** The answer for one query: every source started at once, each cut off at the deadline (`partial`), the hits joined by the core. */
 export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerDeps): Promise<OwnerAnswer> {
-	const s = d.stateDir, cuts = new Set<Source>(), cut = (source: Source) => void cuts.add(source), read: Record<Source, (key: string) => Promise<Hit[]>> = {
-		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => poolHits(s, k, d),
+	const s = d.stateDir, cuts = new Set<Source>(), cut = (source: Source) => void cuts.add(source), read: Record<Source, (key: string) => Promise<Hit[] | PoolHits>> = {
+		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => poolHits(s, k, d.includePool),
 		trainboard: (k) => trainboard(trainboardDir(s), k, cut), jobs: (k) => jobs(join(s, "jobs", "run"), k), cars: async (k) => (d.cars ? carHits(d.cars, k) : []), ...d.sources,
 	};
 	const files = lineageFiles(s).catch(() => ({ records: [], closeouts: [], heirs: new Map<string, string>() })), late = (d.sleep ?? ((ms) => new Promise<void>((r) => void setTimeout(r, ms).unref())))(DEADLINE_MS).then(() => undefined);
-	const got = await Promise.all((Object.keys(read) as Source[]).map(async (name) => [name, await Promise.race([read[name](q.key).catch((): Hit[] => []), late])] as const));
+	const got = await Promise.all((Object.keys(read) as Source[]).map(async name => {
+		const result = await Promise.race([read[name](q.key).catch((): Hit[] => []), late]);
+		// Only the race winner can start a point lookup. Other sources keep their own deadlines.
+		if (name === "pool") d.ticketProject?.(!Array.isArray(result) && !cuts.has(name) ? result?.project : undefined);
+		return [name, Array.isArray(result) ? result : result?.hits] as const;
+	}));
 	const memo = await Promise.race([files, late]), lineage = new Map<string, string[]>(), partial = [...got.filter(([name, h]) => h === undefined || cuts.has(name)).map(([name]) => name), ...(memo ? [] : ["lineage"])]; // late, or cut at its cap
 	const answer = ownersOf({ ticket: q.ticket, at: d.now, hits: got.flatMap(([, h]) => h ?? []), lineage: (x) => lineage.get(x) ?? (lineage.set(x, lineageOf(s, x, memo ?? { records: [], closeouts: [], heirs: new Map() })), lineage.get(x)!), ...(d.live ? { live: d.live } : {}) });
 	return { ...answer, ...(partial.length ? { partial } : {}), ...(d.cars ? {} : { cars: `unknown (${d.carsWhy ?? "sb server not running"})` }), ...(d.live ? {} : { net: `unknown (${d.netWhy ?? "no recent look of the net"}): no main is said live or dead` }) };

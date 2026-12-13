@@ -7,12 +7,7 @@ import type { Item } from "./rule.ts";
 import { poolDir, readItems, readPools } from "./store.ts";
 import { ticketOwner } from "./tickets.ts";
 
-export interface PoolScope {
-	/** A peer may only learn about pools inside its team's project. */
-	includePool?(project: string): Promise<boolean>;
-	/** Local routing evidence from the same read, never a field of an owner or its JSON. */
-	ticketProject?(project: string): void;
-}
+export interface PoolHits { hits: Hit[]; project: string | undefined }
 function checkedProject(key: string, project: unknown): string | undefined {
 	return typeof project === "string" && storeKey(project).slice(0, 16) === key ? project : undefined;
 }
@@ -37,7 +32,7 @@ function itemHit(it: Item, key: string): Hit | undefined {
 		evidence: [{ source: "pool", state: it.state, ...(claim && !holder ? { by: clean(claim.by, 40) } : {}), ...(away?.remote ? { remote: clean(away.remote.state, 20), ...(away.remote.holder ? { holder: clean(away.remote.holder, 40) } : {}) } : {}), ...(from ? { from: clean(from.label, 40) } : {}) }] };
 }
 /** Scope both ticket reservations and work items by pool: a team main can hold work in another project. */
-export async function poolHits(stateDir: string, key: string, { includePool, ticketProject }: PoolScope): Promise<Hit[]> {
+export async function poolHits(stateDir: string, key: string, includePool?: (project: string) => Promise<boolean>): Promise<PoolHits> {
 	const all = readPools(stateDir), pools = includePool ? (await Promise.all(all.map(async p => await includePool(p.project) ? [p] : []))).flat() : all;
 	const claims = await Promise.all(pools.map(p => ticketOwner(stateDir, p.key, key)));
 	const hits: Hit[] = [], matches = new Set<(typeof pools)[number]>();
@@ -52,10 +47,7 @@ export async function poolHits(stateDir: string, key: string, { includePool, tic
 		matches.add(pools[i]!);
 		hits.push({ kind: "pool", relation: "claimed", match: "ticket", session: c.session, at: c.at, ...(c.uid ? { item: c.uid } : {}), evidence: [{ source: "ticket-claim" }] });
 	}
-	// Publish only after the full scan: a failed later read could hide a second project.
-	if (ticketProject && matches.size === 1) {
-		const [p] = matches, project = checkedProject(p!.key, p!.project);
-		if (project) ticketProject(project);
-	}
-	return hits;
+	// Return the proof with the hits: a failed or timed-out scan must never start a query.
+	const [only] = matches;
+	return { hits, project: only && matches.size === 1 ? checkedProject(only.key, only.project) : undefined };
 }

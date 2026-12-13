@@ -3,8 +3,8 @@ import { DEVICE_FRESH_MS, type MainFacts } from "../capacity.ts";
 import { OWNER_MS, type OwnerPoint, type OwnerScope, type PeerOwner, type PeerRelation, singleTicket } from "../link/ownerwire.ts";
 import { insideAsync } from "../link/routing.ts";
 import { type Live, type Owner, ownerQuery, TICKET_FORM } from "../owner.ts";
-import { lookupOwners, type OwnerDeps } from "../ownersources.ts";
-import { type PoolScope, reservedProject } from "../pool/owner.ts";
+import { DEADLINE_MS, lookupOwners, type OwnerDeps, type PoolScope } from "../ownersources.ts";
+import { reservedProject } from "../pool/owner.ts";
 import type { CarBook } from "./carbook.ts";
 import type { Reply, Request } from "./socket.ts";
 
@@ -65,11 +65,11 @@ export function ownerReply(o: OwnerOps, request: Request): Promise<Reply> | unde
 	if ("refusal" in q || (fresh && !singleTicket(request.ticket))) return Promise.resolve({ ok: false, error: `Not a ticket id: ${TICKET_FORM}.` });
 	if (fresh) return freshReports(o, q.ticket, request.pool);
 	// A main can hold tickets from several projects. Its current pane and a subject mention prove no binding.
-	let confirmed: string | undefined;
-	return local(o, q, o.look?.(), { ticketProject: p => { confirmed = p; } }).then(a => {
-		const project = singleTicket(request.ticket) && !a.partial?.includes("pool") ? confirmed : undefined;
-		return { ok: true, ...a, ...point(o, q.ticket, { project })?.read() };
-	}, (error: Error) => ({ ok: false, error: error.message }));
+	const valid = singleTicket(request.ticket), until = o.now() + DEADLINE_MS;
+	let reports: OwnerPoint | undefined;
+	return local(o, q, o.look?.(), { ticketProject: project => {
+		reports = point(o, q.ticket, { project: valid && o.now() < until ? project : undefined });
+	} }).then(a => ({ ok: true, ...a, ...reports?.read() }), (error: Error) => ({ ok: false, error: error.message }));
 }
 /** The answer for a tower run's `board_read {ticket}` (runtools.ts): the op's, a refusal thrown. */
 export const ownerAnswer = async (o: OwnerOps, ticket: unknown): Promise<Record<string, unknown>> => (({ ok, error, ...a }) => { if (!ok) throw new Error(String(error)); return a; })(await ownerReply(o, { cmd: "owner", ticket })!);

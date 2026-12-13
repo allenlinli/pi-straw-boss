@@ -35,6 +35,36 @@ At wrap-up, sb checks only your posts and your predecessors’ posts that nobody
 For each post with a future `until`, the summary lists the item ID and deadline without asking for a separate decision.
 The boss still decides on posts that are due, have no deadline or wait only on links, even in auto mode.
 
+## Pause work without offering it to anyone
+
+Suppose you’re waiting for a customer to confirm a quote and want to close the session without handing the job to another main.
+Ask the main to pause the remaining todos in this project’s local `ttt` backlog.
+They stay there even after a deadline passes.
+No one can claim them from the pool, and sb creates no remote ticket.
+
+```text
+boss_wrap {"summary":"Sent the quote.","backlog":"preview"}
+boss_wrap {"summary":"Sent the quote.","backlog":"<token from the preview>"}
+```
+
+The first call lists the destination of each todo and anything that prevents the move, without writing or closing anything.
+Every open todo must have a `waitsOn` reason or link, a future `until`, or a dependency on another waiting todo.
+Finish ready work first.
+Pool claims, restricted offers, train work and todos with a running child cannot move this way.
+If a dependency crosses the move, even to a completed task, record the settled prerequisite in the description before removing that edge.
+Never remove an unresolved dependency just to close the session.
+
+Use the same summary and the returned token in the second call.
+Normal wrap approval still applies.
+The local board shows the reason and next step; each record keeps the original task, checks and evidence, and links to the other records it depends on.
+After reading every record back, sb asks `pi-todo-ledger` to move the originals as one batch.
+If the ledger lacks `todo:move`, update it and reload before trying again.
+
+If a write or transfer fails, the session stays open.
+Retry the same call in the same session and project, even after a restart.
+An exact match reuses the record; sb never overwrites a changed or reopened one.
+If the preview is stale, check the list and preview again.
+
 ## Claiming
 
 To take the highest-priority work in your project, call `pool {"action":"claim"}`.

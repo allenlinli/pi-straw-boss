@@ -34,15 +34,19 @@ export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement, openTeams
 	const entry = h("a", { class: "link-entry", href: "settings/teams", "data-route": "settings/teams" },
 		h("span", { class: "link-wide" }, m.link_open_teams()), h("span", { class: "link-compact" }, m.link_tile_title()), h("span", { "aria-hidden": "true" }, " ›"));
 	const region = h("section", { class: "link-summary", "aria-label": m.link_name() }, h("b", null, m.link_name()), badge, detail, entry);
+	const dialog = overlay.closest("dialog"), retry = dialog?.querySelector("#connect-retry");
 	let target: HTMLElement | undefined, connection = CONNECTING, state: GuiLinkStatus | undefined;
-	let line = "", at: number | undefined, stale = false;
+	let line = "", at: number | undefined, stale = false, restoreOnReturn = false;
 	const lastReport = () => at === undefined ? "" : m.link_home_last({ time: new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) });
+	// An automatic first reconnect only focused the guard. Remember explicit Retry even if a tap didn't focus it.
+	retry?.addEventListener("click", () => { restoreOnReturn = true; }, true);
 	// connect.ts contains events inside the modal. Route a plain click there without reloading a disconnected page.
 	entry.addEventListener("click", (event) => {
 		if (target !== overlay || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 		event.preventDefault();
+		restoreOnReturn = true;
 		openTeams();
-		overlay.closest("dialog")?.querySelector<HTMLElement>("#connect-text")?.focus({ preventScroll: true });
+		dialog?.querySelector<HTMLElement>("#connect-text")?.focus({ preventScroll: true });
 	});
 	function paint(focused = false) {
 		const { state: page } = connection, live = page === "live", host = live ? slot : overlay;
@@ -72,8 +76,9 @@ export function mountLinkHome(slot: HTMLElement, overlay: HTMLElement, openTeams
 			paint();
 		},
 		status(next: Status, guard?: (status: Status) => void) {
-			const focused = document.activeElement === entry, dialog = overlay.closest("dialog");
-			const returning = target === overlay && next.state === "live" && (focused || connection.state !== "connecting") && dialog?.contains(document.activeElement);
+			const focused = document.activeElement === entry;
+			restoreOnReturn ||= focused || document.activeElement === retry || connection.state === "live";
+			const returning = target === overlay && next.state === "live" && restoreOnReturn && dialog?.contains(document.activeElement);
 			guard?.(next); // showModal and close can both move focus before the region changes parents
 			if (next.problem || (connection.state === "live" && next.state !== "live")) stale = true;
 			connection = next;

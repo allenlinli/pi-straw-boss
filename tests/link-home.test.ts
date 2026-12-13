@@ -15,6 +15,7 @@ async function home(local = false) {
 	const slot = new El("div"), overlay = new El("div");
 	const dialog = new El("dialog"), line = new El("p"), retry = new El("button");
 	line.setAttribute("id", "connect-text");
+	retry.setAttribute("id", "connect-retry");
 	dialog.append(overlay, line, retry);
 	page.body.replaceChildren(slot, dialog);
 	const { mountLinkHome } = await import("../gui/linkhome.ts");
@@ -86,6 +87,27 @@ test("Home setup points to this Teams page only on the host and never adds a set
 		assert.match(slot.textContent, local ? /Open Teams to set up/ : /Open Teams on the host computer/);
 		assert.equal(slot.querySelector("button"), null);
 	}
+});
+
+for (const action of ["automatic", "automatic resume", "keyboard Retry", "pointer Retry", "keyboard Teams", "later recovery"] as const) test(`first failed stream: ${action} keeps the expected focus after recovery`, async () => {
+	const { home: h, slot, overlay, line, retry } = await home();
+	const reconnect = { state: "reconnecting" as const, attempt: 1 };
+	h.status({ state: "connecting", attempt: 0 }, () => line.focus());
+	if (action === "later recovery") h.status(live, () => line.blur());
+	h.status(reconnect, () => line.focus());
+	const entry = overlay.querySelector("a")!;
+	if (action === "keyboard Teams") entry.focus();
+	if (action.endsWith("Retry") || action === "automatic resume") {
+		h.status({ state: "offline", attempt: 9 });
+		if (action === "keyboard Retry") retry.focus();
+		if (action.endsWith("Retry")) retry.bubble("click");
+		h.status({ ...reconnect, attempt: 0 }, () => line.focus());
+	}
+	h.net({ bases: [] }); // createStream delivers the snapshot and clears the problem before reporting live
+	h.status(reconnect);
+	h.status(live, () => page.activeElement?.blur());
+	assert.ok(slot.contains(entry));
+	assert.equal(page.activeElement, action.startsWith("automatic") ? page.body : entry);
 });
 
 test("first connection doesn't autofocus Teams; Retry restores the entry when Chrome still reports the closed dialog's text", async () => {

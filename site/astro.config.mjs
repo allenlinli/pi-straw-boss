@@ -61,6 +61,7 @@ export default defineConfig({
 						"guide/browser-view",
 						"guide/phone",
 						"guide/head-tower",
+						"guide/main-model",
 						"guide/auto-mode",
 						"guide/work-pool",
 						"guide/merge-train",

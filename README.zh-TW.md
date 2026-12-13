@@ -4,9 +4,16 @@
 
 **很多個 pi 做同一個專案，也不會互相踩到。** [Herdr](https://herdr.dev) 是給智慧體用的終端機工作區管理器；pi-straw-boss 讓你在 Herdr 各個分頁（tab）裡跑的智慧體（agent）有一條輕量的指揮鏈：每個分頁一個主智慧體（main agent），每個工作區（workspace）一座塔台（tower），還有一張即時的畫面，看得到誰在做什麼。
 
-**[說明文件](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/)** · **[直接在瀏覽器試用](https://wayne930242.github.io/pi-straw-boss/)**（用假資料跑的展示頁，不用安裝任何東西）
+**[說明文件](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/)** · **[直接在瀏覽器試用](https://wayne930242.github.io/pi-straw-boss/?link=live)**（用假資料跑的展示頁，不用安裝任何東西）
 
-![標準檢視下瀏覽器裡的稻草網：各座基地的塔台、智慧體和子智慧體，狀態即時更新，頂端有各項計數和等待中的單位](docs/straw-net-gui.png)
+![標準檢視的工作地圖。上方的 Straw Link 顯示 3 位隊友有 2 位上線，另有 1 件事待決定、1 件加入申請待審查。](docs/gui-home-zh-TW.png)
+
+從工作地圖上方或「禪模式」選單都能開啟「團隊」。
+已配對的裝置可以查看名冊，加入申請則要在主機上審查。
+
+<p align="center"><img src="docs/gui-teams-zh-TW.png" width="49%" alt="唯讀的團隊名冊，下方有一台無人值守裝置的加入申請"> <img src="docs/gui-zen-menu-zh-TW.png" width="49%" alt="禪模式選單顯示 Straw Link 運作中，點這一列就能開啟團隊"></p>
+
+<p align="center"><img src="docs/gui-phone-map-zh-TW.png" width="27%" alt="手機上的「團隊」在工作地圖上方"> <img src="docs/gui-phone-teams-zh-TW.png" width="27%" alt="配對手機上的名冊列出各裝置的角色、上線狀態與信任等級"> <img src="docs/gui-phone-zen-menu-zh-TW.png" width="27%" alt="手機的禪模式選單，「團隊」在「離開禪」上方"></p>
 
 ![展開對話中的待辦清單，任務旁會顯示點數](docs/gui-todo.png)
 
@@ -14,9 +21,9 @@
 
 <p align="center"><img src="docs/gui-board-capacity.png" width="49%" alt="標準檢視的戰況板：裝置預算畫成每格 1 點的補給格，每個已部署的單位橫跨它的點數，旁邊是空格、放待命工作的兵營，以及每位指揮官的單位與可接件數"> <img src="docs/gui-board-raven.png" width="49%" alt="鴉閣檢視的同一張板：已部署的蝙蝠點亮燭火墓位，空墓泛霧，閣門前有待命的蝙蝠，額度停機是合上的棺木，停滯的主智慧體上方群鴉盤旋"></p>
 
-<p align="center"><img src="docs/gui-storybook-day.png" width="80%" alt="白天的繪本地圖，每張紙卡上都有代表角色的動物圖示"></p>
+<p align="center"><img src="docs/gui-storybook-day-zh-TW.png" width="80%" alt="白天的繪本地圖，每張紙卡上都有代表角色的動物圖示"></p>
 
-<p align="center"><img src="docs/gui-comms.png" width="49%" alt="單位的通訊畫面：即時的對話紀錄、排隊等下一輪的訊息、待辦清單、背景 Monitor，以及單位檔案"> <img src="docs/gui-zen-item.png" width="49%" alt="禪檢視裡的一件待辦：墨色畫面上是一個 robot_hand 問題，選項是一行行的字"></p>
+<p align="center"><img src="docs/gui-comms.png" width="49%" alt="單位的通訊畫面：即時的對話紀錄、排隊等下一輪的訊息、待辦清單、背景 Monitor，以及單位檔案"> <img src="docs/gui-zen-confirm-zh-TW.png" width="49%" alt="禪模式顯示隊友的塔台要在 Mac 上執行的指令，可以允許、拒絕或晚點再說。"></p>
 
 <p align="center"><img src="docs/gui-car-card.png" width="34%" alt="主代理單位卡上的車廂：一節在第二次全檢查、畫在 app 關卡的梯子上，一節在等另一班火車占用的負載，一節已落地並附版本號，每張都有「看這班火車」"> <img src="docs/gui-car-yard.png" width="64%" alt="從車廂小卡打開的調車場，捲到那節車廂的火車並加上標示：步驟畫成膠囊、需要的負載，以及每節車廂的驗收與通知"></p>
 

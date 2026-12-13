@@ -46,10 +46,10 @@ export function allyDemo(link: LinkSummary, name: string | null, now = Date.now(
 	if (scene("gone")) link.units = [];
 	if (scene("mate")) {
 		link.units = [];
-		link.allies.push({ id: "t/d3", team: "t", teamName: "moldplan", device: "d3", short: "c40d9e", label: "Mei's Mac", online: true, workspace: null, tower: "working", tabs: [{ label: "main \u00b7 docs", state: "working" }, { label: "worker \u00b7 scout", state: "idle" }] });
+		link.allies.push({ id: "t/d3", team: "t", teamName: link.allies[0]!.teamName, device: "d3", short: "c40d9e", label: "Mei's Mac", online: true, workspace: null, tower: "working", tabs: [{ label: "main \u00b7 docs", state: "working" }, { label: "worker \u00b7 scout", state: "idle" }] });
 	}
 	if (scene("units")) {
-		link.allies.push({ id: "t/d2", team: "t", teamName: "moldplan", device: "d2", short: "b71e04", label: "build-mac", online: true, unattended: true, workspace: null, tower: "unknown", tabs: [{ label: "tower", state: "idle" }] });
+		link.allies.push({ id: "t/d2", team: "t", teamName: link.allies[0]!.teamName, device: "d2", short: "b71e04", label: "build-mac", online: true, unattended: true, workspace: null, tower: "unknown", tabs: [{ label: "tower", state: "idle" }] });
 		link.units.push({ team: "t", device: "d2", at: now - 15_000, units: [
 			{ unit: "Quarry Tools", state: "running", monitors: ["cargo watch -x test"], report: "Running the nightly suite: 212 of 480 done." },
 			{ unit: "Lighthouse Web", state: "standing", monitors: [], report: "Idle since the 14:10 build; nothing queued." },

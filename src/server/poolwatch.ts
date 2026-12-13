@@ -37,6 +37,7 @@ export interface PoolWatchDeps extends WaitDeps {
 	/** A session's folder when it has no topic (the project it is in). */ cwdOf?(session: string): string | undefined;
 	/** pi-todo-ledger's move folder, swept at the first look. */ ledgerMoves?: string;
 	budget?(): number | undefined; checkReceived?: ReceivedCheck;
+	autoOn?(): boolean;
 	/** Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §7): a noWake line to a requester (default `tell`), a tower identity's workspace, a session's name, the requester tower's expect, and the logbook. */
 	note?(session: string, text: string): Promise<boolean>; offer?(session: string, text: string, item: string): Promise<boolean>; towerWorkspace?(identity: string): string | undefined; nameOf?(session: string): string | undefined; expect?(requesterTower: string, main: string): void; book?: LookHost["book"];
 	/** Phase C (§7): the push of `auto` items nobody here took in 5 minutes to a teammate box with room (place.ts `autoLook`). */ auto?(): Promise<number>;
@@ -123,10 +124,12 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	}
 	const mainOf = (f: MainFacts, caps: ReadonlyMap<string, MainCap>, dev: DeviceCap | undefined, now: number, held: boolean): PoolMain => {
 		const c = caps.get(f.session), budget = d.budget?.();
+		// Only unsolicited offers wait for a manual first turn. Directed items bypass `offers`; dispatch and existing work keep their own wakes.
+		const wait = f.manual && (!c?.turnPid || c.turnPid !== f.manual.pid) && !c?.open && !dev?.unattended && !d.autoOn?.();
 		return {
 			session: f.session, name: f.name, kind: f.duty ?? "coordinator", tabMain: f.role === "main", paused: Boolean(c?.pause), held, paneStatus: f.paneStatus, brokerIdle: f.state === "idle",
 			doing: c?.doing.length ?? 0, ready: (c?.ready ?? []).filter((j) => j.until === undefined || j.until <= now).length, runs: f.workers.length + (f.background ? 1 : 0) + (f.commanding ? 1 : 0),
-			covers: (it) => covers(f.session, it), offers: (it) => offers(f.session, it), fits: (it) => !(dev?.unattended && budget !== undefined) || dev.points + (it.task.points ?? 1) <= budget, idleSince: f.worked ?? f.fileMtime,
+			covers: (it) => covers(f.session, it), offers: (it) => !wait && offers(f.session, it), fits: (it) => !(dev?.unattended && budget !== undefined) || dev.points + (it.task.points ?? 1) <= budget, idleSince: f.worked ?? f.fileMtime,
 		};
 	};
 	return {

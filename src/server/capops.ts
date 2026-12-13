@@ -43,8 +43,9 @@ export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof her
 	return netMembers(sessions, ps).filter((m) => m.role === "main" || m.role === "train").map((m): MainFacts => {
 		const pane = ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), subs = m.role === "main" ? kids(pane).filter((r) => !r.ended) : [], mark = sessionMark(m.s, pane), file = pane?.agent_session?.value;
 		const moved = file ? mtime(file) : undefined, own = file && moved !== undefined && m.role === "main" ? worked?.(file, moved) : undefined, written = entries.get(m.s.id);
+		const manual = m.role === "main" && (m.duty ?? "coordinator") === "coordinator" && !pane?.tokens?.sb_opened_by;
 		return {
-			session: m.s.id, name: nameOf(m.s), workspace: m.workspace.id, ...(m.workspace.label ? { workspaceLabel: m.workspace.label } : {}), ...(m.tab.label ? { tab: m.tab.label } : {}), role: m.role === "train" ? "train" : "main", state: mark, ...(pane?.agent_status ? { paneStatus: pane.agent_status } : {}), commanding: commanding(mark, subs.map((r) => r.mark)) === "commanding",
+			...(manual && { manual: { pid: m.s.pid } }), session: m.s.id, name: nameOf(m.s), workspace: m.workspace.id, ...(m.workspace.label ? { workspaceLabel: m.workspace.label } : {}), ...(m.tab.label ? { tab: m.tab.label } : {}), role: m.role === "train" ? "train" : "main", state: mark, ...(pane?.agent_status ? { paneStatus: pane.agent_status } : {}), commanding: commanding(mark, subs.map((r) => r.mark)) === "commanding",
 			...(m.role === "main" && background?.(m.s.id, pane?.pane_id) ? { background: true } : {}), ...(m.duty ? { duty: m.duty } : {}), ...(m.duty === "worker" && selfPoints?.has(m.s.id) ? { selfPoints: selfPoints.get(m.s.id)! } : {}), workers: subs.map((r) => r.text), writers: subs.filter(r => r.agent === "writer").map(r => r.text), ...(moved !== undefined ? { fileMtime: moved } : {}), ...(typeof own === "number" ? { worked: own } : own === null ? { movedUnknown: true as const } : {}), ...(written !== undefined ? { entryUpdated: written } : {}), ...(m.role === "main" && watches ? { watches: watches(m.s.id) } : {}),
 		};
 	});
@@ -60,6 +61,7 @@ export interface StartCap {
 	sessions(): Promise<Session[]>;
 	towers(): Pick<Towers, "status" | "head" | "runs"> | undefined;
 	unattended(): boolean;
+	autoOn?(): boolean;
 	monitorPanes(): Set<string>;
 	/** The session's `boss_watch` watches (server/watches.ts `facts`), which hold its stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */
 	watches(session: string): WatchFact[];
@@ -117,7 +119,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	let known: (KnownSession & { id: string })[] = []; // the sessions of the last reading with their folders, the red notice's owners
 	const tellHead = async (text: string, key: string) => { const t = o.towers(), to = t?.head.status()?.workspace; return to !== undefined && t!.runs.notice(to, text, key); };
 	// The work pool's look rides on the same minute (poolwatch.ts): the sessions alive and their folders come from the reading the mains were made of.
-	const pool = createPoolWatch({ ...(o.cars?.waitDelivery && { waitCars: () => o.cars!.book.waitCars(), waitDelivery: o.cars.waitDelivery }), stateDir: o.stateDir, now: o.now, log: o.log, tell: (to, text) => o.tellSession(to, text).then((r) => r === "delivered" || r === "queued", () => false), budget: () => readBudget(o.stateDir), live: () => new Set(cwds.keys()), cwdOf: (id) => cwds.get(id) || undefined,
+	const pool = createPoolWatch({ ...(o.cars?.waitDelivery && { waitCars: () => o.cars!.book.waitCars(), waitDelivery: o.cars.waitDelivery }), stateDir: o.stateDir, now: o.now, log: o.log, autoOn: o.autoOn, tell: (to, text) => o.tellSession(to, text).then((r) => r === "delivered" || r === "queued", () => false), budget: () => readBudget(o.stateDir), live: () => new Set(cwds.keys()), cwdOf: (id) => cwds.get(id) || undefined,
 		tellTower: async (workspace, text, key) => { const t = o.towers(), to = t ? stallTarget(workspace, await herdrWorkspaces(o.run).catch(() => []), t.status().map((r) => r.workspace), t.head.status()?.workspace) : undefined; return to !== undefined && t!.runs.notice(to, text, key); },
 		offer: (to, text, item) => o.tellSession(to, text, "dispatch", { item }).then((r) => r === "delivered" || r === "queued", () => false),
 		tellHead, note: (to, text) => o.tellSession(to, text, undefined, { noWake: true }).then((r) => r === "delivered" || r === "queued", () => false),

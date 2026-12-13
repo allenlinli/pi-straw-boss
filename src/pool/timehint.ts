@@ -3,6 +3,7 @@ import { boundRuns, childLine } from "../fork.ts";
 import { liveFacts } from "../forkmain.ts";
 import type { Kit } from "../state.ts";
 import { ledgerOfBranch, type Snapshot } from "../todo/replay.ts";
+import type { PendingMoves } from "./movejournal.ts";
 import { poolEnabled } from "./store.ts";
 import { untilOf } from "./timeblock.ts";
 import { moveWaitRefusal } from "./waitguard.ts";
@@ -44,7 +45,11 @@ export async function timedMoveHint(kit: Kit, cwd: string, branch: readonly unkn
 	} catch { /* A failed eligibility read must not turn a successful todo into an error. */ }
 }
 
-export async function timedTodoResult(kit: Kit, cwd: string, event: ToolResultEvent) {
+/** Remember the transfer before looking up advice for waits still on the list. */
+export async function poolTodoResult(kit: Kit, cwd: string, event: ToolResultEvent, pending: PendingMoves) {
+	const details = event.details as { movePath?: unknown; error?: unknown } | undefined;
+	if (event.input?.action === "move" && event.input.to === "pool" && typeof details?.movePath === "string") pending.add(details.movePath);
+	if (details?.error) return;
 	const hint = await timedMoveHint(kit, cwd, kit.s.branch(), kit.cfg.now());
 	if (hint) return { content: [...event.content, { type: "text" as const, text: hint }], structuredContent: event.structuredContent };
 }

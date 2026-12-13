@@ -37,14 +37,14 @@ export function checkContract(commands: readonly SkillCommand[] | undefined, nee
 	if (!commands) return refuse("this pi does not list its skills (pi.getCommands); update pi");
 	for (const name of CONTRACT_SKILLS) {
 		const file = commands.find((c) => c.source === "skill" && c.name === `skill:${name}` && c.sourceInfo?.path)?.sourceInfo?.path;
-		if (!file) return refuse(`pi loaded no skill named \`${name}\`; install a package that provides it and /reload`);
+		if (!file) return refuse(`pi loaded no skill named \`${name}\`; install a package that provides it and ask the standing main for a reload pass`);
 		let text: string;
-		try { text = readFileSync(file, "utf8"); } catch (error) { return refuse(`${file} cannot be read (${(error as Error).message}); fix it and /reload`); }
+		try { text = readFileSync(file, "utf8"); } catch (error) { return refuse(`${file} cannot be read (${(error as Error).message}); fix it and ask the standing main for a reload pass`); }
 		const said = declaredContract(text);
-		if (said === undefined) return refuse(`${file} declares none (its frontmatter needs \`metadata:\` with \`merge-train-contract: "${need}"\` under it); update the package that ships it and /reload`);
+		if (said === undefined) return refuse(`${file} declares none (its frontmatter needs \`metadata:\` with \`merge-train-contract: "${need}"\` under it); update the package that ships it and ask the standing main for a reload pass`);
 		const versions = said.split(/[\s,]+/).filter(Boolean);
 		if (!versions.length || versions.some((v) => !/^\d+$/.test(v))) return refuse(`${file} declares ${JSON.stringify(said)}; its value lists the contract versions the skill implements, such as "${need}"`);
-		if (!versions.includes(String(need))) return refuse(`${file} declares ${JSON.stringify(said)}; update ${versions.every((v) => Number(v) > need) ? "pi-straw-boss" : "the package that ships it"} and /reload`);
+		if (!versions.includes(String(need))) return refuse(`${file} declares ${JSON.stringify(said)}; update ${versions.every((v) => Number(v) > need) ? "pi-straw-boss" : "the package that ships it"} and ask the standing main for a reload pass`);
 	}
 	return { ok: true, contract: need };
 }

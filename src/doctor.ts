@@ -166,8 +166,8 @@ export function diagnose(f: DoctorFacts): DoctorReport {
 		const why = stamp?.failed ? `its load threw: ${stamp.failed}` : silent.length ? `${silent.join(", ")} registered nothing in this process` : "its package registered other tools but not these";
 		return { ...base, verdict: "H1", finding: `${list(unregistered) || owner} not registered: ${why}${errors.length ? `; pi names ${errors.length} load error${errors.length > 1 ? "s" : ""}` : ""}.`, next: "Hand this work over to a fresh session (a /reload does not cure state a process keeps); do not route around it with plain panes." };
 	}
-	if (inactive.length) return { ...base, verdict: "H2", finding: `${list(inactive)} registered but not active: an extension's setActiveTools left ${inactive.length > 1 ? "them" : "it"} out.`, next: "Run /boss doctor fix to make them active again, or /reload." };
-	if (stale) return { ...base, verdict: "stale", finding: `Stale load: ${stale}.`, next: "Finish the turn, then /reload, or hand over to a fresh session if a reload already failed." };
+	if (inactive.length) return { ...base, verdict: "H2", finding: `${list(inactive)} registered but not active: an extension's setActiveTools left ${inactive.length > 1 ? "them" : "it"} out.`, next: "Run /boss doctor fix to make them active again, or ask the standing main for a reload pass." };
+	if (stale) return { ...base, verdict: "stale", finding: `Stale load: ${stale}.`, next: "Finish the turn so the server can reload this session after an sb install. Otherwise ask the standing main for a reload pass, or hand over to a fresh session if a reload already failed." };
 	const note = f.provider === "claude-bridge" ? "Every expected tool is active in pi. If the model still says one is missing (H3 possible through claude-bridge), call it directly, e.g. subagents_list, before concluding anything." : undefined;
 	return { ...base, verdict: "healthy", finding: expected.length ? `All ${expected.length} expected tools are active.` : "No expected tool: none of their packages is in the settings.", next: "Nothing to do.", ...(note ? { note } : {}) };
 }

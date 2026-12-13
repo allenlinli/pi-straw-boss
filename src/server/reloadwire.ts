@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { writeJson } from "../capacity.ts";
 import type { Hub } from "../dialogs.ts";
 import type { HerdrRun, World } from "../herdr.ts";
 import type { Found, Net, Unit } from "../net.ts";
@@ -70,7 +71,7 @@ export function diskVersion(root: string, fallback: string): string {
 }
 
 export interface StartReloads {
-	dir: string; stateDir: string; root: string; version: string; now(): number;
+	dir: string; stateDir: string; root: string; version: string; priorVersion?: string; now(): number;
 	/** pi-loop-monitor's folder (`~/.pi/loops` by default). */ loopsDir?: string;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** A fresh reading of the net, with the hub's bridges bound to it. */
@@ -82,7 +83,7 @@ export interface StartReloads {
 }
 /** The server's passes, wired to the net, the hub, Herdr, and the files. */
 export function startReloads(o: StartReloads): ReloadPasses {
-	return createReloadPasses({
+	const passes = createReloadPasses({
 		dir: o.dir, now: o.now, log: o.log, version: () => diskVersion(o.root, o.version), red: () => redNow(o.stateDir, o.now()), trainsRun: () => trainsRun(o.stateDir, o.now),
 		may: starterGate, // until C1: the boss and this computer's standing main
 		hold: () => false, // C4 (the maintenance hold) is not built: a train step holds trains and integrators until it ends
@@ -94,6 +95,16 @@ export function startReloads(o: StartReloads): ReloadPasses {
 		editor: async (session) => ((e) => (e === "empty" ? "empty" : e === "text" || e === "command" ? "text" : "unknown"))((await o.hub().probe(session))?.editor),
 		type: typeInto(o.run),
 	});
+	// The prior server record covers the first upgrade from a release without this marker.
+	let previous = o.priorVersion;
+	try {
+		const saved: unknown = JSON.parse(readFileSync(join(o.dir, "version.json"), "utf8"));
+		if (typeof saved === "string" && saved) previous = saved;
+	} catch { /* first start or unreadable marker */ }
+	if (previous && previous !== o.version) passes.installed(previous, o.version);
+	try { writeJson(o.dir, "version.json", o.version); }
+	catch (error) { o.log("reload-version-failed", { error: String(error).slice(0, 200) }); }
+	return passes;
 }
 
 const text = (v: unknown, max: number) => (typeof v === "string" && v.length > 0 && v.length <= max && !/[\r\n]/.test(v) ? v : undefined);

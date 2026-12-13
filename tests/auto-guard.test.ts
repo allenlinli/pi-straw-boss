@@ -71,6 +71,18 @@ test("each source row is refused at tool_call in a member, a main, and a child, 
 	}
 });
 
+test("auto refuses a reload without parking it for the boss", async () => {
+	switchOn();
+	const agent = await member();
+	for (const command of ["/reload", " /boss reload "]) {
+		const out = await call(agent, "robot_hand", { kind: "pi", command });
+		assert.equal(out?.block, true);
+		assert.match(out!.reason!, /server.*idle mains.*standing main/);
+		assert.doesNotMatch(out!.reason!, /boss|park|call_tower/);
+	}
+	for (const command of ["/reloadable", "/boss reload status", "echo /reload"]) assert.match((await call(agent, "robot_hand", { command }))!.reason!, /waits for the boss/);
+});
+
 test("the tail per kind: it opens and ends alike, a train and a tower run get theirs, and a secret_drop names the secret, never its value", () => {
 	for (const kind of ["main", "subagent", "train", "run"] as const) {
 		const tail = tailOf(kind, "robot_hand");

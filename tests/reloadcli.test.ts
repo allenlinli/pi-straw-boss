@@ -24,6 +24,48 @@ import { ServerWorld } from "./server-world.ts";
 const unit = (key: string, over: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name: key, role: "main", mark: "idle", subs: [], ...over });
 const seen = (session: string, over: Partial<Seen> = {}): Seen => ({ session, name: session, role: "main", pane: `p-${session}`, remote: false, status: "idle", focused: false, subagents: 0, monitors: 0, loops: false, bridge: { id: `b-${session}`, reload: true, version: "1.0.0", start: "startup" }, ...over });
 
+test("a changed server version starts one local pass, even if intercom connects late", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-install-")), requested: string[] = [], events: string[] = [];
+	let online = false, busy = true;
+	const boot = (version: string) => startReloads({
+		dir: join(dir, "reload"), stateDir: dir, root: dir, version, now: () => 12345, log: (event) => events.push(event), lookup: () => undefined, world: async () => ({ panes: [], workspaces: [] }),
+		read: async () => {
+			if (!online) throw new Error("not connected");
+			return { bases: [{ id: "w", label: "w", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units: [unit("api"), unit("chat", { role: "member" }), unit("train", { role: "train", mark: busy ? "working" : "idle" }), unit("child", { role: "subagent" })] }] }] };
+		},
+		hub: () => ({ bridgeOf: (s) => ({ id: `b${s}`, reload: true, running: 0 }), reload: async (s) => (requested.push(s), { accepted: true }), probe: async () => ({ editor: "empty" }) }),
+		run: async () => assert.fail("no typing"),
+	});
+	for (const version of ["1", "1"]) {
+		const first = boot(version);
+		await first.step();
+		assert.equal(first.status(), undefined);
+		first.stop();
+	}
+	const changed = boot("2");
+	await changed.step();
+	online = true;
+	await changed.step();
+	const pass = changed.status()!;
+	assert.deepEqual(requested, ["api", "chat"]);
+	assert.equal(pass.starter.kind, "server");
+	assert.equal(pass.deadline - pass.started, 6 * 3_600_000);
+	assert.equal(pass.armed, false);
+	assert.match(String((await reloadReply(changed, { cmd: "reload-status" }))!.line), /train: busy/);
+	changed.stop();
+	const resumed = boot("2");
+	busy = false;
+	await resumed.step();
+	assert.deepEqual(requested, ["api", "chat", "train"]);
+	assert.equal(events.filter((e) => e === "reload-start").length, 1);
+	resumed.cancel(pass.id);
+	resumed.stop();
+	const same = boot("2");
+	await same.step();
+	assert.equal(same.status()?.outcome, "cancelled");
+	same.stop();
+});
+
 function passes(world: Seen[] = [seen("api"), seen("web", { status: "working", duty: "standing" }), seen("co", { duty: "coordinator", status: "working" })]) {
 	return createReloadPasses({
 		dir: mkdtempSync(join(tmpdir(), "sb-reloadcli-")), now: () => 1_000_000_000, log: () => {}, look: async () => world, request: async () => ({ accepted: true }), editor: async () => "empty", type: async () => {},
@@ -42,7 +84,7 @@ test("the control requests: a start names who asks; status and cancel name a pas
 	assert.deepEqual(await reloadReply(p, { cmd: "reload-status" }), { ok: false, error: "no reload pass has run" });
 	assert.deepEqual(await reloadReply(p, { cmd: "reload-start" }), { ok: false, error: "reload-start needs by: boss or command" });
 	assert.deepEqual(await reloadReply(p, { cmd: "reload-start", by: "command" }), { ok: false, error: "a command main names its session" });
-	assert.match(String((await reloadReply(p, { cmd: "reload-start", by: "command", session: "co" }))!.error), /ask the boss \(\/boss reload\) or the head tower/, "a coordinator main is refused");
+	assert.match(String((await reloadReply(p, { cmd: "reload-start", by: "command", session: "co" }))!.error), /ask the standing main on this computer/, "a coordinator main is refused");
 	const started = await reloadReply(p, { cmd: "reload-start", by: "command", session: "web", sessions: ["api", "web", 7, "x\ny"], armed: true, deadlineMs: 5 });
 	assert.equal(started!.ok, true);
 	const pass = started!.pass as { id: string; starter: unknown; armed: boolean; deadline: number; started: number; targets: { name: string }[] };
@@ -81,7 +123,7 @@ test("cli.mjs reload asks the running server and never starts one; a main's shel
 	writeRecord(world.slot, { pid, socket, secret, version: "0.156.0", herdr: world.slot.herdr, mode: "detached", desk: false, intercom: { transport: "default" }, log: "/l", intercomId: "sb-server-test" });
 	const refused = await cli({ PI_INTERCOM_SESSION_ID: "co" });
 	assert.equal(refused.code, 1);
-	assert.match(refused.stderr, /ask the boss \(\/boss reload\) or the head tower/);
+	assert.match(refused.stderr, /ask the standing main on this computer/);
 	const started = await cli(plain, "--session", "api,web", "--stale", "--deadline", "10m", "--why", "after the install");
 	assert.equal(started.code, 0, started.stderr);
 	assert.match(started.stdout, /^started: reload r1 · 0\/2 done/);

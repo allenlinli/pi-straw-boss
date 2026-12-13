@@ -1011,6 +1011,6 @@ test("R13-F001: a session of an older package (the old hello, the secret in it) 
 		conn.on("data", (c: string) => resolve(JSON.parse(c.split("\n")[0]!).error));
 		conn.on("error", () => {});
 	});
-	assert.match(text, /protocol mismatch.*Reload pi/);
+	assert.match(text, /protocol mismatch.*standing main for a reload pass/);
 	assert.equal((await probe(world.ctx())).live, true, "the new client still reaches it");
 });

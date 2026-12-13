@@ -44,7 +44,7 @@ for (const order of ["before sb", "after sb"] as const) {
 		assert.equal(w.notices.length, 1, "told once");
 		assert.equal(w.notices[0]!.level, "warning");
 		assert.ok(w.notices[0]!.text.includes(`pi remove ${state!.others![0]}`));
-		assert.match(w.notices[0]!.text, /\/reload$/);
+		assert.match(w.notices[0]!.text, /standing main for a reload pass$/);
 	});
 }
 
@@ -66,7 +66,7 @@ for (const [lang, scope, source] of [["en", "user", "npm:pi-herdr-agents@1.2.3"]
 		assert.equal(w.notices.length, 0);
 		const text = String(stderr.mock.calls[0]!.arguments[0]);
 		assert.ok(text.includes(`pi remove ${scope === "project" ? `'${source}' --local` : source}`));
-		assert.match(text, lang === "en" ? /now hosts subagents.*then \/reload$/ : /現在負責執行子代理.*再執行 \/reload$/);
+		assert.match(text, lang === "en" ? /now hosts subagents.*then ask the standing main for a reload pass$/ : /現在負責執行子代理.*再請常駐主智慧體啟動一輪重載$/);
 		t.diagnostic(text);
 	});
 }

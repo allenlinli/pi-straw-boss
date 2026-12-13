@@ -74,10 +74,10 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 		try {
 			if (!on() || !waits(event.toolName, event.input)) return;
 			note({ tool: event.toolName, kind: "refused", gist: gistOf(event.toolName, event.input) });
-			return { block: true, reason: refusedText(current?.since, event.toolName, kind()) };
+			return { block: true, reason: refusedText(current?.since, event.toolName, kind(), event.input) };
 		} catch {
 			// A guard that throws refuses the call while auto mode is on, and lets it be while it is off (pi blocks a call whose hook throws).
-			return current?.on ? { block: true, reason: refusedText(current.since, event.toolName, kind()) } : undefined;
+			return current?.on ? { block: true, reason: refusedText(current.since, event.toolName, kind(), event.input) } : undefined;
 		}
 	});
 	pi.on("tool_result", (event) => {

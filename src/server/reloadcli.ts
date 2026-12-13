@@ -43,7 +43,7 @@ export async function runReload(argv: string[], io: ReloadIo): Promise<number> {
 		if (flags.why !== undefined && (!String(flags.why).trim() || String(flags.why).length > 200)) return usage("--why is one line of 1 to 200 characters");
 		// A main's shell carries its intercom id: it asks as that main, which the server lets start a pass only when it is this computer's standing main, and it goes last. A plain shell is the boss's
 		// (a slip guard, as for `park --all`). A subagent's shell is refused here.
-		if (io.env.PI_SUBAGENT_ID?.trim()) return fail("a subagent does not start a reload pass: ask the boss (/boss reload) or the head tower");
+		if (io.env.PI_SUBAGENT_ID?.trim()) return fail("a subagent does not start a reload pass: ask the standing main on this computer");
 		const me = io.env.PI_INTERCOM_SESSION_ID?.trim();
 		const sessions = typeof flags.session === "string" ? flags.session.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
 		const r = await io.ask({ cmd: "reload-start", ...(me ? { by: "command", session: me } : { by: "boss" }), ...(sessions?.length ? { sessions } : {}), ...(flags.stale ? { stale: true } : {}), ...(flags["include-armed"] ? { armed: true } : {}), ...(deadline ? { deadlineMs: deadline } : {}), ...(flags.why ? { why: String(flags.why).trim() } : {}) });

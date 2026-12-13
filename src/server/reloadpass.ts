@@ -29,8 +29,8 @@ export interface Seen {
 /** Who started a pass: the boss (`/boss reload`, a shell's `cli.mjs reload`), the command main (a session; C1 will hold it to the session the server opened), or the server's own pass after an install. */
 export type Starter = { kind: "boss"; session?: string } | { kind: "command"; session: string } | { kind: "server" };
 export type TargetState = "waiting" | "requested" | "typed" | "reloaded" | "skipped" | "failed";
-export interface Target { session: string; name: string; pane?: string; state: TargetState; why?: string; from?: string; to?: string; how?: "process" | "typed"; bridge?: string; asked?: number; looks?: number; idleSince?: number; unanswered?: number; said?: string }
-export interface Pass { id: string; starter: Starter; why?: string; started: number; deadline: number; armed: boolean; stale: boolean; targets: Target[]; unmatched?: string[]; ended?: number; outcome?: "done" | "cancelled" }
+export interface Target { session: string; unarmed?: true; pendingVersion?: string; name: string; pane?: string; state: TargetState; why?: string; from?: string; to?: string; how?: "process" | "typed"; bridge?: string; asked?: number; looks?: number; idleSince?: number; unanswered?: number; said?: string }
+export interface Pass { id: string; discover?: boolean; starter: Starter; why?: string; started: number; deadline: number; armed: boolean; stale: boolean; targets: Target[]; unmatched?: string[]; ended?: number; outcome?: "done" | "cancelled" }
 export interface StartAsk { starter: Starter; sessions?: string[]; stale?: boolean; armed?: boolean; deadlineMs?: number; why?: string }
 
 export interface PassDeps {
@@ -122,16 +122,37 @@ export function createReloadPasses(d: PassDeps) {
 			save(active);
 			return { pass: active, added: targets.length, joined: true };
 		}
-		const last = files().at(-1), id = `r${last ? Number(last.slice(1, -5)) + 1 : 1}`;
 		const { targets, unmatched } = pick(ask, seen, new Set());
+		const pass = begin(ask, now, targets, unmatched);
+		void step();
+		return { pass, added: targets.length, joined: false };
+	}
+
+	function begin(ask: StartAsk, now: number, targets: Target[], unmatched: string[], discover = false) {
+		const last = files().at(-1), id = `r${last ? Number(last.slice(1, -5)) + 1 : 1}`;
 		const pass: Pass = { id, starter: ask.starter, ...(ask.why ? { why: ask.why } : {}), started: now, deadline: now + (ask.deadlineMs ?? DEADLINE_MS), armed: ask.armed === true, stale: ask.stale === true, targets, ...(unmatched.length ? { unmatched } : {}) };
+		if (discover) pass.discover = true;
 		d.log("reload-start", { pass: id, by: ask.starter.kind, targets: targets.length, armed: pass.armed, stale: pass.stale });
 		for (const f of files().slice(0, -KEEP)) try { rmSync(join(d.dir, f), { force: true }); } catch { /* an old pass's file stays */ }
 		active = pass;
 		save(pass);
 		arm();
-		void step();
-		return { pass, added: targets.length, joined: false };
+		return pass;
+	}
+
+	// Intercom connects after server startup. Persist the pass first; its timer retries discovery until the net answers.
+	function installed(from: string, to: string) {
+		const now = d.now(), deadlineMs = 6 * 3_600_000;
+		const ask: StartAsk = { starter: { kind: "server" }, deadlineMs, why: `sb ${from} → ${to}` };
+		// Join a pass that survived the restart. Completed targets may need the new version too.
+		if (active) {
+			active.discover = true;
+			active.targets = active.targets.filter((t) => !terminal(t.state));
+			for (const t of active.targets) if (inFlight(t.state)) t.pendingVersion = to;
+			active.deadline = Math.max(active.deadline, now + deadlineMs);
+			save(active);
+		} else begin(ask, now, [], [], true);
+		d.log("reload-install", { pass: active!.id, from, to });
 	}
 
 	/** One look of the running pass; at most one runs at a time. */
@@ -147,6 +168,15 @@ export function createReloadPasses(d: PassDeps) {
 		// A cancel may land during any await of a look: from then on the look acts on nothing and writes nothing (the cancel wrote the pass).
 		const cut = (t?: Target) => Boolean(p.ended) || (t !== undefined && t.state !== "waiting");
 		if (cut()) return;
+		if (p.discover) {
+			const { targets } = pick({ starter: p.starter }, seen, new Set(p.targets.map((t) => t.session)));
+			// An earlier --include-armed applied only to that request, not to sessions added by the server.
+			if (p.armed) for (const t of targets) t.unarmed = true;
+			p.targets.push(...targets);
+			delete p.discover;
+			d.log("reload-discovered", { pass: p.id, targets: p.targets.length });
+			save(p);
+		}
 		/** A session that took the ask, or got the keys, before a cancel landed will reload: the cancelled pass's record says so (it was written as skipped). */
 		const late = (t: Target, state: "requested" | "typed", s: Seen) => {
 			if (t.state !== "skipped" || t.why !== "cancelled") return;
@@ -163,6 +193,12 @@ export function createReloadPasses(d: PassDeps) {
 			const s = by.get(t.session);
 			if (!s) { end(t, inFlight(t.state) ? "failed" : "skipped", "gone"); continue; }
 			if (inFlight(t.state) && s.bridge && s.bridge.id !== t.bridge && s.bridge.start === "reload") {
+				// A request sent before the install may have loaded the old version. Retry once, through the same guards.
+				if (t.pendingVersion && s.bridge.version !== t.pendingVersion) {
+					delete t.pendingVersion;
+					Object.assign(t, { state: "waiting", unarmed: true, from: s.bridge.version, unanswered: 0 });
+					continue;
+				}
 				const from = s.bridge.reloaded?.pass === p.id ? s.bridge.reloaded.from : t.from;
 				Object.assign(t, { state: "reloaded", how: t.state === "typed" ? "typed" : "process", ...(from ? { from } : {}), ...(s.bridge.version ? { to: s.bridge.version } : {}) });
 				d.log("reload-done", { pass: p.id, session: t.session.slice(0, 8), how: t.how!, from: t.from ?? "?", to: t.to ?? "?" });
@@ -181,7 +217,7 @@ export function createReloadPasses(d: PassDeps) {
 			const s = by.get(t.session)!, others = p.targets.some((x) => x.session !== t.session && !terminal(x.state));
 			if (past && t.said) { end(t, "skipped", t.said); continue; }
 			const facts = {
-				status: s.status, idleMs: t.idleSince === undefined ? 0 : now - t.idleSince, focused: s.focused, bridge: s.bridge ? (s.bridge.reload ? "reload" as const : "older" as const) : "none" as const, subagents: s.subagents, monitors: s.monitors, loops: s.loops, armed: p.armed,
+				status: s.status, idleMs: t.idleSince === undefined ? 0 : now - t.idleSince, focused: s.focused, bridge: s.bridge ? (s.bridge.reload ? "reload" as const : "older" as const) : "none" as const, subagents: s.subagents, monitors: s.monitors, loops: s.loops, armed: p.armed && !t.unarmed,
 				editor: "empty" as "empty" | "text" | "unknown", train: s.role === "train" || s.duty === "integrator", trainsRun: trains, hold, red, inFlight: flying, starterLast: t.session === starter && others, unanswered: t.unanswered ?? 0, pastDeadline: past,
 			};
 			let verdict = reloadGate(facts);
@@ -192,7 +228,7 @@ export function createReloadPasses(d: PassDeps) {
 			if (verdict.do === "wait") { t.why = verdict.why satisfies WaitReason; continue; }
 			if (verdict.do === "request") {
 				const note = t.session === starter ? endLine({ ...p, targets: p.targets.filter((x) => x !== t), ended: now, outcome: "done" }) : undefined;
-				const r = await d.request(t.session, { pass: p.id, armed: p.armed, ...(note ? { note } : {}) });
+				const r = await d.request(t.session, { pass: p.id, armed: facts.armed, ...(note ? { note } : {}) });
 				if (cut(t)) return void (r?.accepted && late(t, "requested", s));
 				if (!r) { t.unanswered = (t.unanswered ?? 0) + 1; t.why = "no answer"; continue; }
 				if (!r.accepted) { t.why = t.said = (r.reason ?? "refused").slice(0, 120); continue; }
@@ -228,7 +264,7 @@ export function createReloadPasses(d: PassDeps) {
 	}
 
 	return {
-		start,
+		start, installed,
 		step,
 		/** The running pass, or the one named, or the last. */
 		status(id?: string): Pass | undefined {

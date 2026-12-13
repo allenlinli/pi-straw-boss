@@ -51,6 +51,36 @@ test("a working pane, a session with live subagents, and one with a running moni
 	assert.deepEqual(w.typed, [], "nothing typed");
 });
 
+test("an install joins a running pass without giving new targets its monitor exemption or losing the new deadline", async () => {
+	const { passes, make, w, asked, reloaded } = world([unit("old"), unit("busy", { status: "working" }), unit("monitor", { monitors: 1 })]);
+	const { pass } = await passes.start({ starter: boss, sessions: ["old", "busy"], armed: true });
+	await settle(passes);
+	reloaded("old", pass.id);
+	await settle(passes);
+	passes.stop();
+	const again = make();
+	again.installed("2.0.0", "3.0.0");
+	await settle(again);
+	assert.equal(again.status()!.id, pass.id);
+	assert.equal(again.status()!.deadline, w.t + 6 * 3_600_000);
+	assert.deepEqual(asked(), ["old", "old"], "the previous success needs the new version, but the monitor is held");
+	assert.equal(again.status()!.targets.find((t) => t.session === "monitor")?.why, "monitor");
+});
+
+test("a reload already in flight at install is not duplicated but a return on the old version needs another reload", async () => {
+	const { passes, make, asked, reloaded } = world([unit("old")]);
+	await passes.start({ starter: boss });
+	await settle(passes);
+	passes.stop();
+	const again = make();
+	again.installed("2.0.0", "3.0.0");
+	await settle(again);
+	assert.deepEqual(asked(), ["old"]);
+	reloaded("old");
+	await settle(again);
+	assert.deepEqual(asked(), ["old", "old"]);
+});
+
 test("--include-armed reloads a session whose monitor runs", async () => {
 	const { passes, asked } = world([unit("armed", { monitors: 1 })]);
 	await passes.start({ starter: boss, armed: true });
@@ -92,7 +122,7 @@ test("the session that started the pass goes last, told the others' result first
 
 test("a coordinator, a chatter or an unknown session that asks is refused and nothing starts; a standing main starts it", async () => {
 	const { passes, w } = world([unit("co", { duty: "coordinator" }), unit("chat", { role: "member" }), unit("std", { duty: "standing" })]);
-	for (const session of ["co", "chat", "gone"]) await assert.rejects(passes.start({ starter: { kind: "command", session } }), /ask the boss \(\/boss reload\) or the head tower/, session);
+	for (const session of ["co", "chat", "gone"]) await assert.rejects(passes.start({ starter: { kind: "command", session } }), /ask the standing main on this computer/, session);
 	assert.equal(passes.status(), undefined, "no pass was written");
 	assert.deepEqual(w.requests, []);
 	assert.equal((await passes.start({ starter: { kind: "command", session: "std" } })).pass.id, "r1");

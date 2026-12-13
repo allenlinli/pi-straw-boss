@@ -22,7 +22,7 @@ const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 export const heavyRunCommand = (node: string, cli: string, r: HeavyRequest, command: string) =>
 	[quote(node), quote(cli), "heavy", "run", "--class", r.class, "--tier", r.tier, "--session", quote(r.session), "--name", quote(r.name), "--label", quote(r.label), ...(r.bypass ? ["--bypass", r.bypass] : []), "--", "sh", "-c", quote(command)].join(" ");
 /** The warning of a ledger that loaded after sb: sb's handler would rewrite a check before the ledger's reads it, and no wrapped check would be witnessed. */
-export const LEDGER_ORDER = "sb: pi-todo-ledger loaded after pi-straw-boss, so sb's heavy-slot wrapper rewrites a command before the ledger reads it, and the ledger witnesses no wrapped check. List pi-todo-ledger before pi-straw-boss in settings.json packages, then /reload.";
+export const LEDGER_ORDER = "sb: pi-todo-ledger loaded after pi-straw-boss, so sb's heavy-slot wrapper rewrites a command before the ledger reads it, and the ledger witnesses no wrapped check. List pi-todo-ledger before pi-straw-boss in settings.json packages, then ask the standing main for a reload pass.";
 
 /** `45 s`, `3 min 12 s`, `1 h 4 min`. */
 export const span = (ms: number) => { const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${m} min` : m ? `${m} min ${s % 60} s` : `${s} s`; };

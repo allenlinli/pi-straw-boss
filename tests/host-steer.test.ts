@@ -94,7 +94,7 @@ test("a missing unregister latches steering off before a second registration", a
 	const w = await world(), a = w.add(), b = w.add(), child = await connected(w, a, { legacy: true }); let registrations = 0;
 	w.f.pi.events.on("intercom:extension-register", () => registrations++);
 	child.pi.sendMessage = m => { child.sent.push(m); void child.emit("message_start", { message: { ...m, role: "custom" } }); };
-	for (const run of [a, b]) { const r = await w.call({ id: run.id }); assert.equal(r.details.status, "refused"); assert.match(r.content[0]!.text, /0\.19\.0.*\/reload/); }
+	for (const run of [a, b]) { const r = await w.call({ id: run.id }); assert.equal(r.details.status, "refused"); assert.match(r.content[0]!.text, /0\.19\.0.*standing main for a reload pass/); }
 	assert.equal(registrations, 1); assert.deepEqual(child.sent, []); await child.emit("session_shutdown");
 });
 test("three distinct children leave zero parent namespaces after each delivery", async () => {

@@ -38,7 +38,7 @@ const digest = (text: string) => createHash("sha256").update(text).digest();
  */
 export const proofOf = (secret: string, side: "server" | "client", clientNonce: string, serverNonce: string) => createHmac("sha256", secret).update(`sb-control ${side}|${clientNonce}|${serverNonce}`).digest("hex");
 const nonceOf = (value: unknown) => (typeof value === "string" && /^[0-9a-f]{1,128}$/.test(value) ? value : undefined);
-const mismatch = (theirs: unknown) => `control protocol mismatch: this side speaks protocol ${PROTOCOL}, the other speaks ${typeof theirs === "number" ? theirs : 1}; they come from different pi-straw-boss versions. Reload pi (/reload) in the session that runs the older package; a session of the newer package restarts an older sb server on its own`;
+const mismatch = (theirs: unknown) => `control protocol mismatch: this side speaks protocol ${PROTOCOL}, the other speaks ${typeof theirs === "number" ? theirs : 1}; they come from different pi-straw-boss versions. Ask the standing main for a reload pass for the older session; a session of the newer package restarts an older sb server on its own`;
 /** Whether `given` is the secret, compared in constant time (both are hashed first, so the length leaks nothing either). */
 export const secretMatches = (given: unknown, secret: string) => typeof given === "string" && secret.length > 0 && timingSafeEqual(digest(given), digest(secret));
 

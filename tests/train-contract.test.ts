@@ -34,7 +34,7 @@ test("the two skills pi loaded pass when each declares the contract Straw Boss f
 
 test("a skill pi did not load is refused by name, before anything is read", () => {
 	const pkg = scratch();
-	assert.match(refusal([]), /^sb: the merge train needs the skills `integrating` and `deploying` to declare merge-train contract 1, and pi loaded no skill named `integrating`; install a package that provides it and \/reload, then try again$/);
+	assert.match(refusal([]), /^sb: the merge train needs the skills `integrating` and `deploying` to declare merge-train contract 1, and pi loaded no skill named `integrating`; install a package that provides it and ask the standing main for a reload pass, then try again$/);
 	assert.match(refusal([skill(pkg, "integrating")]), /pi loaded no skill named `deploying`/);
 	assert.match(refusal([skill(pkg, "integrating"), { ...skill(pkg, "deploying"), source: "prompt" }]), /no skill named `deploying`/, "a prompt or an extension command of that name is no skill");
 	assert.match(refusal([skill(pkg, "integrating"), { name: "skill:deploying", source: "skill" }]), /no skill named `deploying`/, "a skill with no file is none");
@@ -44,7 +44,7 @@ test("a skill pi did not load is refused by name, before anything is read", () =
 test("a skill that declares no contract, or declares it anywhere but under `metadata:` in its frontmatter, is refused with the lines it needs", () => {
 	const pkg = scratch();
 	const said = refusal(both(pkg, ""));
-	assert.match(said, /skills\/integrating\/SKILL\.md declares none \(its frontmatter needs `metadata:` with `merge-train-contract: "1"` under it\); update the package that ships it and \/reload, then try again$/, "the body's own words are not the frontmatter");
+	assert.match(said, /skills\/integrating\/SKILL\.md declares none \(its frontmatter needs `metadata:` with `merge-train-contract: "1"` under it\); update the package that ships it and ask the standing main for a reload pass, then try again$/, "the body's own words are not the frontmatter");
 	assert.match(refusal([skill(pkg, "integrating"), skill(pkg, "deploying", "")]), /skills\/deploying\/SKILL\.md declares none/, "each skill declares for itself");
 	assert.match(refusal(both(pkg, 'merge-train-contract: "1"\n')), /declares none/, "a top-level key");
 	assert.match(refusal(both(pkg, 'metadata:\n  note: x\nother:\n  merge-train-contract: "1"\n')), /declares none/, "under another key");
@@ -55,8 +55,8 @@ test("a skill that declares no contract, or declares it anywhere but under `meta
 
 test("an older contract is refused and so is one only newer than Straw Boss's, each naming which side to update", () => {
 	const pkg = scratch();
-	assert.match(refusal(both(pkg, 'metadata:\n  merge-train-contract: "0"\n')), /skills\/integrating\/SKILL\.md declares "0"; update the package that ships it and \/reload, then try again$/);
-	assert.match(refusal(both(pkg, 'metadata:\n  merge-train-contract: "2 3"\n')), /declares "2 3"; update pi-straw-boss and \/reload, then try again$/);
+	assert.match(refusal(both(pkg, 'metadata:\n  merge-train-contract: "0"\n')), /skills\/integrating\/SKILL\.md declares "0"; update the package that ships it and ask the standing main for a reload pass, then try again$/);
+	assert.match(refusal(both(pkg, 'metadata:\n  merge-train-contract: "2 3"\n')), /declares "2 3"; update pi-straw-boss and ask the standing main for a reload pass, then try again$/);
 	assert.match(refusal(both(pkg, "metadata:\n  merge-train-contract: yes\n")), /declares "yes"; its value lists the contract versions the skill implements, such as "1"/);
 	assert.match(refusal(both(pkg, "metadata:\n  merge-train-contract:\n")), /declares ""; its value lists/);
 });

@@ -64,7 +64,7 @@ export function createCloser({ run, sleep, me, sessions, ask, check, tower, forg
 			// An accepted close quits a moment later (closing.ts) and is answered now: the route goes once the main has left the broker's list, behind the answer; a main still listed after EXIT_MS keeps it, and the log says so.
 			const key = json.key;
 			if (r?.accepted) void exited(new Set([key])).then((left) => (left.length ? note?.("close-unit-listed", { session: key, waitedMs: EXIT_MS }) : forget?.(key))).catch((cause) => note?.("close-unit-forget-failed", { session: key, error: (cause instanceof Error ? cause.message : String(cause)).slice(0, 200) }));
-			return r?.accepted ? { status: 200, body: { closing: true } } : no(409, "refused", r?.reason ?? "The session did not answer (it may run an older pi-straw-boss, or be stuck); /reload it, or close it in its terminal.");
+			return r?.accepted ? { status: 200, body: { closing: true } } : no(409, "refused", r?.reason ?? "The session did not answer (it may run an older pi-straw-boss, or be stuck); ask the standing main for a reload pass, or close it in its terminal.");
 		}
 		if (kind === "all") {
 			if (!check) return no(404, "not_found", "No such action.");

@@ -109,7 +109,7 @@ test("an older client (its hello carries the secret and no version) is told the 
 	const told = JSON.parse(old.got[0]!) as { ok: boolean; protocol: number; error: string };
 	assert.equal(told.ok, false);
 	assert.equal(told.protocol, PROTOCOL);
-	assert.match(told.error, /protocol mismatch.*protocol 2.*speaks 1.*Reload pi/);
+	assert.match(told.error, /protocol mismatch.*protocol 2.*speaks 1.*standing main for a reload pass/);
 	assert.equal(old.closed, true);
 	assert.ok(refused.every((why) => !why.includes(SECRET)));
 	// A client of a newer protocol is told the same, with its own number.
@@ -321,7 +321,7 @@ test("mixed versions fail closed with a message that names the mismatch, in both
 		});
 		conn.on("error", () => {});
 	});
-	assert.match(oldClient, /^refused: control protocol mismatch.*Reload pi/);
+	assert.match(oldClient, /^refused: control protocol mismatch.*standing main for a reload pass/);
 });
 
 test("R13b-F002: a peer that has not proved the secret is not echoed: a protocol answer gives the local mismatch words (a number only), a refusal a fixed string", async () => {

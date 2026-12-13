@@ -980,7 +980,7 @@ A tower routes a request to the main whose topic's scope fits it (a chatter take
 
 1. Resolves the sender to one live session; no live session of that name or id fails before anything opens, because the new main could not report back.
 2. Creates one tab in the tower's own workspace, in the workspace's checkout path (the tower's cwd when it has none), with `--no-focus` and `STRAW_BOSS_ROLE=main`. It never switches the user's focus and never types into a pane that already exists. Work for another workspace goes to that workspace's tower with `call_tower`; the tool opens nowhere else.
-3. Starts pi in that tab's pane under the Herdr agent name `main-<8 hex>`, with pi's default model (the `towerModel` setting is for towers only). A pi started with `STRAW_BOSS_ROLE=main` joins like any session and then promotes itself as `boss_promote` would: a tab that has a live main refuses it and the pi stays a chatter with a warning.
+3. Starts pi in that tab's pane under the Herdr agent name `main-<8 hex>`, with the model chosen for the main (`towerModel` applies only to towers). A pi started with `STRAW_BOSS_ROLE=main` joins like any session and then promotes itself as `boss_promote` would: a tab that has a live main refuses it and the pi stays a chatter with a warning.
 4. Waits up to 60 s for that pane to publish `sb_role=main`, then sends the new main one intercom message, under the [header](#talking-between-towers) (`kind=handoff`, `reply=expected`), with the sender's name and session id, the tower's name and session id, and the request verbatim, so its first prompt is the main agent's. The message tells the main to report the outcome to the sender and to the tower that opened it, then wait: the tower closes it ([Closing an opened main](#closing-an-opened-main)). A main opened with `duty: "standing"` has no end, so its handoff says otherwise: set up the watch, tell the sender once (the tower, for a teammate's request) what it minds and its state, and expect no close, since the tower leaves the tab open until the boss closes it.
 
 The tool also opens a train (`role: "train"`, the manifest as the request, once per code; see [Merge train](#merge-train)). In a run of the sb server a train is opened for the project's one integrator on this computer, named by its session id (never by a name), and not for a main opened for a teammate's device (its pane token or a route table says so). It goes on that integrator's manifest as it came, not on the run's words: the newest `call_tower` (`why=shared`) the run took from the integrator whose manifest has the request's `project:` and `code:`, with the slips sb appended to it. The server reads the cars the train may set from that manifest's car slips alone (`car:` with tickets, branch and a 40-hex `head:`); a `head:` in the brief or in a slip's review words names no car. So a run that restates the cars (on 2026-11-30 one wrote `1. PROJ-123 branch … head 34d6f3b1…`, and its train could set none of its four cars) changes nothing. Without that message no train opens: the integrator sends its manifest again. The opener takes that sender by its session id alone: if the session is gone by then, nothing opens, and no session of that name stands in for it. The manifest's car slips are read as the train and the integrator's manifest call read them, from the start of a line, so a slip quoted inside a line of the brief is no car. A second open of the same code goes on the manifest the server kept from the first, never on the run's text. That memory has limits: it is held in the server's memory only (not restored after a restart, so a code opened before one has no kept manifest and is not opened again on a run's text), and past 500 trains it is cleared whole before the next is kept (at most 501).
@@ -994,6 +994,30 @@ The limit, counted from live Herdr panes so it survives a tower restart: the too
 Any failure (the start, the wait, the delivery) closes the pane the tool created, never its tab (a split the boss made there during the waits stays; Herdr closes the emptied tab), nothing having been handed over, and reaches the tower's model as an error that its prompt tells it to relay to the sender. The tower remembers each sender and request for the life of its session: the same request never opens a second main, whether the first attempt is still running, succeeded (the repeat answers that a main was already opened), or failed (the repeat is refused, not retried). A tower restarted in between forgets, and different wording is a different request.
 
 </details>
+
+#### Choosing a main's model
+
+By default, a new main uses pi's default model.
+To use Astra with fixed `medium` thinking for coordinators working on pi extensions, put this in `~/.pi/agent/jev-picks.json`:
+
+```json
+{
+  "mainModel": {
+    "criteria": {
+      "agent-tooling-dev": {
+        "description": "Development of pi extensions such as pi-straw-boss and pi-team-work.",
+        "kinds": ["coordinator"],
+        "result": { "model": "openai-codex/gpt-6.3-astra", "thinking": "medium" }
+      }
+    }
+  }
+}
+```
+
+For this choice Jev sees the topic's name, scope and repository paths, the main's kind, and the sender's name and kind, but no request text.
+An explicit `model` on `boss_open_main` or `boss_fork` takes precedence over Jev.
+The tower records the choice on the topic before handing over the request. The model stays fixed for the main's lifetime, and a restart or successor reuses the recorded choice even if you specify another model.
+The open result and the main's first message explain the choice. Check `board_read` for the model and thinking level, or `sb_doctor` for a configuration error and the file and key to fix.
 
 #### Dispatch
 

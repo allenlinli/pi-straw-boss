@@ -679,7 +679,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const died = !ally && !opened.repeated && host.dead ? (await host.dead().catch(() => [])).filter((r) => r.openedBy === opened.sender && r.verdict.state === "dead") : [];
 			const hint = died.map((r) => ` Note: ${clean(sender, 40)}'s main ${clean(r.name ?? r.session.slice(0, 8), 40)} (session ${r.session.slice(0, 8)}) died ${r.ageMs === undefined ? "earlier" : `${Math.round(r.ageMs / 60_000)} min ago`}; boss_revive_main revives it, once this main is closed (a sender gets one at a time).`).join("");
 			const text = (opened.repeated ? `A main was already opened for this request (tab ${opened.tab}); nothing new opened.` : opt(args, "duty") === "standing" ? `Opened tab ${opened.tab} with a standing main (session ${opened.main}) and handed it the request. It tells ${peer ? "the tower" : sender} once and sends no done report; do not close it, only the boss does.` : `Opened tab ${opened.tab} with a main agent (session ${opened.main}) and handed it the request. ${peer ? `It reports to the tower only; each report wakes a run for ${peer.label} that sends it to the sender.` : `It reports to ${opened.sender} and to you.`}`) + hint;
-			return { text, details: opened, settles: turnAct(host, extra) };
+			return mainResult(host, opened, text, extra);
 		}
 		case "boss_revive_main": {
 			const done = await reviveTool(host, args);
@@ -744,6 +744,11 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 const workOf = (host: ToolHost, id: string) => (host.stateDir && poolEnabled(host.stateDir) ? host.workEvent?.(id) : undefined);
 /** What the dispatch calls read of a run's host (dispatch.ts `RunSide`). */
 const sideOf = (host: ToolHost): RunSide => ({ stateDir: host.stateDir!, identity: host.identity, label: host.label, workspace: host.who.workspace, now: host.now, reach: host.reach as unknown as RunSide["reach"], peer: (id) => (host.openedAnywhere ?? host.openedFor)?.(id) !== undefined, expect: host.expect, ...(host.expectFor ? { expectFor: host.expectFor } : {}), ...(host.checkout ? { checkout: host.checkout } : {}), ...(host.towerIdOf ? { towerIdOf: host.towerIdOf } : {}), ...(host.note ? { note: host.note } : {}), ...(host.book ? { book: host.book } : {}), ...(host.log ? { log: host.log } : {}) });
+function mainResult(host: ToolHost, { modelLine, ...details }: Opened & { item?: string }, text: string, extra: CallExtra): ToolResult {
+	if (modelLine && !details.repeated) host.log?.("main-opened", { workspace: host.who.workspace, main: details.main, model: modelLine });
+	return { text: text + (modelLine ? `\n${modelLine}` : ""), details, settles: turnAct(host, extra) };
+}
+
 /** The open of a dispatched item (§4): the opener claims it for the reserved id; a repository another workspace holds hands it over instead (M11), with no tab opened. */
 async function openDispatched(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, it: Dispatched, launch: PickedLaunch): Promise<ToolResult> {
 	const r = it.dispatch.requester, sender = r.tower ? host.identity : r.id;
@@ -752,7 +757,7 @@ async function openDispatched(host: ToolHost, args: Record<string, unknown>, ext
 	if (Array.isArray(given) && given.length && !topicCovers({ repos: given.filter((x): x is string => typeof x === "string").map((x) => x.replace(/^~(?=\/|$)/, homedir())) }, target)) throw new Error(`Nothing opened: the topic's repos do not cover pool item ${it.id}'s target ${targetName(target)}; record a topic whose repos cover it`);
 	try {
 		const opened = await host.open({ request: it.task.description ?? it.task.subject, sender, ...launch, ...(r.tower ? { senderId: true as const } : {}), pool: it.id, ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
-		return { text: `Opened tab ${opened.tab} with a main agent (session ${opened.main}), which claims pool item ${it.id} «${it.task.subject}» as its first todo. sb tells ${r.tower ? "nobody (relay the result when it reports)" : clean(r.name ?? r.id, 40)} who took it; it reports to ${opened.sender === host.identity ? "you" : opened.sender} and to you.`, details: { ...opened, item: it.id }, settles: turnAct(host, extra) };
+		return mainResult(host, { ...opened, item: it.id }, `Opened tab ${opened.tab} with a main agent (session ${opened.main}), which claims pool item ${it.id} «${it.task.subject}» as its first todo. sb tells ${r.tower ? "nobody (relay the result when it reports)" : clean(r.name ?? r.id, 40)} who took it; it reports to ${opened.sender === host.identity ? "you" : opened.sender} and to you.`, extra);
 	} catch (error) {
 		if (!(error instanceof DispatchHandOver)) throw error;
 		const moved = handOver(sideOf(host), it, error.workspace, launch);

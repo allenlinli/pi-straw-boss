@@ -7,10 +7,25 @@ const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 /** A topic keeps the original decision, including a fallback with no flags. Only a subsequent start says recorded. */
 export interface PickSource { by: "jev" | "given" | "fallback"; key?: string; reason?: string; probability?: number; configRev?: string }
 export interface MainPick extends MainLaunch, PickSource {}
-export interface PickedLaunch extends MainLaunch { pick?: PickSource | { by: "recorded" } }
+export interface PickedLaunch extends MainLaunch { pick?: PickSource | { by: "recorded"; ignored?: string } }
 
-export function recordedLaunch({ model, thinking, thinkingBias }: MainPick): PickedLaunch {
-	return { model, thinking, thinkingBias, pick: { by: "recorded" } };
+export function recordedLaunch({ model, thinking, thinkingBias }: MainPick, given?: string): PickedLaunch {
+	return { model, thinking, thinkingBias, pick: { by: "recorded", ...(given && given !== model && { ignored: given }) } };
+}
+
+const oneLine = (text: string) => text.replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, " ");
+export function modelLine(p: MainPick, recorded = false, given?: string): string {
+	const ref = p.model ?? "pi default";
+	if (recorded) return oneLine(`model: ${ref} (recorded${given && given !== p.model ? `; given ${given} ignored` : ""})`);
+	if (p.by === "given") return `model: ${ref} (given)`;
+	const choice = ref + (p.thinking ? ` · ${p.thinking}` : p.thinkingBias ? " · auto" : "");
+	if (p.by === "jev") return oneLine(`model: ${p.key} → ${choice} (Jev${p.probability === undefined ? "" : ` ${p.probability.toFixed(2)}`})`);
+	return oneLine(`model: ${choice} (${!p.reason || p.reason === "No eligible criteria" ? "no categories" : p.reason})`);
+}
+
+export function boardModel(p: MainPick): string {
+	const level = p.thinking ?? (p.thinkingBias ? "auto" : undefined);
+	return oneLine(`${p.model ?? "pi default"}${level ? `·${level}` : ""}${p.key ? ` (${p.key.slice(0, 40)})` : ""}`);
 }
 
 /** Disk and run-tool share the same shape. Never spread an unchecked record into a launch or discard a topic because its optional pick is bad. */

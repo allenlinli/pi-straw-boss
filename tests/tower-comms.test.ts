@@ -191,7 +191,7 @@ test("the handoff carries a header, tells the main to report to the sender and t
 	const [handoff] = heard().filter((h) => h.to === NEW.main);
 	assert.match(handoff!.line, /^\[straw net from="tower · tower-wA" id=tower-wA role=tower workspace=Alpha kind=handoff scope=main to="main · wA \(main of Alpha\)" reply=expected\]/);
 	assert.match(handoff!.body, /report the outcome to the sender with call_peer \(to: caller\) and to the tower that opened this tab with call_tower \(why: milestone, reply: false\)\. Then wait; the tower closes this tab after your done report/);
-	assert.match(handoff!.body, /Sender: api-main \(session id a1\)\nTower: tower · tower-wA \(session id tower-wA\)\nRequest, verbatim:\nFix the export button\.$/);
+	assert.match(handoff!.body, /Sender: api-main \(session id a1\)\nTower: tower · tower-wA \(session id tower-wA\)\nmodel: pi default \(no categories\)\nRequest, verbatim:\nFix the export button\.$/);
 	assert.match(towerA.sent.length ? "" : "ok", /ok/);
 });
 

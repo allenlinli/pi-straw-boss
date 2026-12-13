@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { checkText, clean } from "./board.ts";
 import { advanceFork, createFork, crossings, dropFork, type Fork, FORK_IDS, forkRepos, forksDir, handoffPath, type LiveFacts, liveRefusal, readFork, readForks, runningChildren, stepAt, uncovered, handFork } from "./fork.ts";
 import { panes } from "./herdr.ts";
+import { modelLine } from "./host/main-launch.ts";
 import { checkMainModel } from "./host/main-model.ts";
 import { subagents } from "./netdata.ts";
 import { FORK_MESSAGE, forkMark, importRefusal, ledgerList } from "./forkimport.ts";
@@ -56,6 +57,11 @@ export interface ForkDeps { holds(): boolean; duty(): string | undefined; remote
 
 export function createForks(kit: Kit, d: ForkDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit, dir = forksDir(guiDir);
+	const reply = ({ text, details }: { text: string; details: Fork }) => {
+		const saved = readTopic(topicsDir(guiDir), details.id)?.pick, model = details.model;
+		const line = saved ? modelLine(saved, true, model) : model ? modelLine({ by: "given", model }) : "model: pending tower pick";
+		return { content: [{ type: "text" as const, text: `${text}\n${line}` }], details };
+	};
 	let registered = false;
 	const busy = new Set<string>(); // the forks this process is reserving or moving now: a second call meanwhile never takes one for a stale reservation
 	const nameOf = () => pi.getSessionName() || s.ownName || me().slice(0, 8);
@@ -191,26 +197,20 @@ export function createForks(kit: Kit, d: ForkDeps) {
 					checkMainModel(ctx, params);
 					const nested = ctx as unknown as Nested & { cwd?: string };
 					if (typeof nested?.executeTool !== "function") throw new Error("This pi cannot run a tool from a tool (ctx.executeTool), which boss_fork needs to move the todos");
-					const cwd = nested.cwd ?? cfg.cwd(), now = cfg.now(), entries = s.branch(), list = ledgerList(entries);
-					const ids = [...new Set(params.ids)];
+					const cwd = nested.cwd ?? cfg.cwd(), now = cfg.now(), entries = s.branch(), list = ledgerList(entries), ids = [...new Set(params.ids)];
 					if (!ids.length || ids.length > FORK_IDS || ids.length !== params.ids.length || ids.some((n) => !Number.isSafeInteger(n) || n < 1)) throw new Error(`ids is a list of 1 to ${FORK_IDS} distinct todo ids`);
 					// A fork this main took over from the main it succeeded: its list holds none of the todos (a handover exports no deleted task), so the record is the proof.
 					const taken = readForks(dir, now).find((f) => f.source.id === me() && f.origin !== undefined && f.ids.join() === [...ids].sort((a, b) => a - b).join() && stepAt(f.step) >= stepAt("moved"));
-					if (taken && !list?.tasks.some((t) => ids.includes(t.id as number))) {
-						const { text, details } = await resume(nested, taken, ids, [], params);
-						return { content: [{ type: "text" as const, text }], details };
-					}
+					if (taken && !list?.tasks.some((t) => ids.includes(t.id as number))) return reply(await resume(nested, taken, ids, [], params));
 					if (!list) throw new Error("boss_fork moves todos with pi-todo-ledger (0.12.0 or later), and this session's list is not one (rpiv-todo, or no list yet)");
-					const batch = ids.map((id) => list.tasks.find((t) => t.id === id));
-					const missing = ids.filter((_, i) => !batch[i]);
+					const batch = ids.map((id) => list.tasks.find((t) => t.id === id)), missing = ids.filter((_, i) => !batch[i]);
 					if (missing.length) throw new Error(`${missing.map((n) => `#${n}`).join(", ")} ${missing.length === 1 ? "is" : "are"} not in your list`);
 					const tombs = (batch as Json[]).filter((t) => isObject(t.moved)), targets = new Set(tombs.map((t) => String((t.moved as Json).to)));
 					if (tombs.length && (targets.size > 1 || tombs.length !== batch.length)) throw new Error(`${tombs.map((t) => `#${String(t.id)}`).join(", ")} moved already: fork the others with a call of their own; nothing changed`);
 					if (tombs.length) {
 						const to = [...targets][0]!, f = readFork(dir, to), refusal = proofOf(f, to, ids, tombs);
 						if (refusal) throw new Error(refusal);
-						const { text, details } = await resume(nested, f!, ids, tombs, params);
-						return { content: [{ type: "text" as const, text }], details };
+						return reply(await resume(nested, f!, ids, tombs, params));
 					}
 					const gone = batch.filter((t) => t!.status === "deleted");
 					if (gone.length) throw new Error(`${gone.map((t) => `#${String(t!.id)}`).join(", ")} ${gone.length === 1 ? "is" : "are"} deleted`);
@@ -247,7 +247,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 						d.refresh();
 						const asked = await ask(f);
 						const list2 = f.tasks.map((t) => `#${t.id}`).join(", ");
-						return { content: [{ type: "text" as const, text: `Moved ${list2} to fork ${short(id)} (session id ${id}, move file ${out.path}); ${askWords(asked)}. They are off your list and board now: do not work on them.${replies.length ? ` The replies ${replies.map((r) => r.id).join(", ")} went with them.` : ""}${reminder}` }], details: asked.fork };
+						return reply({ text: `Moved ${list2} to fork ${short(id)} (session id ${id}, move file ${out.path}); ${askWords(asked)}. They are off your list and board now: do not work on them.${replies.length ? ` The replies ${replies.map((r) => r.id).join(", ")} went with them.` : ""}${reminder}`, details: asked.fork });
 					} finally {
 						busy.delete(id);
 					}

@@ -4,6 +4,7 @@ import { type ExtensionAPI, type ExtensionContext, getPackageDir, VERSION as PI_
 import { Type } from "typebox";
 import { execFileSyncExe } from "./exe.mjs";
 import { maestroPin, pinText } from "./host/pin.ts";
+import { mainModel } from "./host/main-model.ts";
 import { hostState } from "./host/state.ts";
 import { agentDirOf, diagnose, type DoctorFacts, type DoctorReport, type DoctorRole, gitInstallDir, LOAD_STAMP_KEY, type LoadStamp, packageName, pinOf, renderDoctor, selfCheckText, settingsPackages } from "./doctor.ts";
 
@@ -16,7 +17,6 @@ const DESCRIPTION = "Before assuming a missing tool: check subagent, intercom, t
 export interface DoctorDeps {
 	env: NodeJS.ProcessEnv;
 	role: () => DoctorRole;
-	/** A visible line for the person at the pane. */
 	tell?: (text: string, level: "info" | "warning" | "error") => void;
 	/** HEAD of a checkout (git rev-parse), for the stale check; undefined when it cannot be read. */
 	headOf?: (dir: string) => string | undefined;
@@ -66,11 +66,9 @@ export interface Doctor {
 	fix(): string[];
 }
 
-/** Registers the self-check; `addTool` adds the sb_doctor tool. */
 export function registerDoctor(pi: ExtensionAPI, d: DoctorDeps): Doctor {
 	const report = (ctx: Pick<ExtensionContext, "model"> | undefined, deep = true) => diagnose(liveFacts(pi, ctx, d, deep));
-	// The self-check runs at the first turn after each session start (startup, reload, new, resume, fork): by then every extension has registered its tools, and the message goes in with that
-	// turn's prompt. One per session start.
+	// Check once at the first turn after each session start, when every extension has registered its tools.
 	let pending = false;
 	pi.on("session_start", () => void (pending = true));
 	pi.on("before_agent_start", (_event, ctx) => {
@@ -90,7 +88,9 @@ export function registerDoctor(pi: ExtensionAPI, d: DoctorDeps): Doctor {
 			name: "sb_doctor", label: "sb_doctor", description: DESCRIPTION, parameters: Type.Object({}),
 			execute: async (_id, _params, _signal, _update, ctx) => {
 				const r = report(ctx);
-				return { content: [{ type: "text", text: renderDoctor(r) }], details: r };
+				let issue: string | undefined;
+				if (ctx?.modelRegistry) try { mainModel.load(ctx, ctx.cwd); } catch (error) { issue = (error as Error).message; }
+				return { content: [{ type: "text", text: renderDoctor(r) + (issue ? `\nmainModel: ${issue}` : "") }], details: issue ? { ...r, mainModel: issue } : r };
 			},
 		});
 	};

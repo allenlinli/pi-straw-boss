@@ -17,7 +17,7 @@ import { LABELS, TEAM } from "./link/scenario.ts";
 
 // Two project bindings. Bob belongs to both, Carol only to the other. Decode each outgoing
 // envelope and answer it through the verified-message handler, without starting a relay.
-function rig(t: TestContext) {
+function rig(t: TestContext, answerAfter = 0) {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "sb-owner-project-"))), clock = fakeClock();
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const home = join(root, "work"), project = join(home, "repo"), other = join(root, "work-other");
@@ -38,11 +38,12 @@ function rig(t: TestContext) {
 			const m = (opened.message as TowerMessage).owner!, header = { ...opened.header, from: self, to: [alice.id] };
 			sent.push(`${team}:${self === bob.id ? "bob" : "carol"}:${m.op === "ask" ? m.ticket : m.op}`);
 			if (m.op === "probe") beforeReady();
-			await link.take(runs.get(team)!, header, { op: m.op === "probe" ? "ready" : "no", id: m.id });
+			else if (answerAfter) await new Promise<void>(resolve => clock.at(clock.elapsed() + answerAfter, resolve));
+			await link.take(runs.get(team)!, { ...header, ts: clock.now() }, { op: m.op === "probe" ? "ready" : "no", id: m.id });
 		};
 		runs.set(team, { team, teamId: TEAM, caps: new Map([bob, carol].map(d => [d.id, { at: clock.now(), features: ["owner.point"] }])), outbox: { submit } } as unknown as TeamRun);
 	}
-	const ops: OwnerOps = { stateDir: root, now: clock.now, point: (...args) => link.lookup(...args) };
+	const ops: OwnerOps = { stateDir: root, now: clock.now, point: (...args) => link.lookup(...args), sleep: ms => new Promise<void>(resolve => clock.at(clock.elapsed() + ms, resolve)) };
 	const local = (ticket: string) => ownerReply(ops, { cmd: "owner", ticket })!;
 	const fresh = (ticket: string, pool?: unknown) => ownerReply(ops, { cmd: "owner-point", ticket, pool })!;
 	const post = (project: string, ticket: string, subject = "work") => postItem(root, { project, by: "boss", now: clock.now(), task: { subject, metadata: { ticket } } });
@@ -51,10 +52,49 @@ function rig(t: TestContext) {
 		assert.ok(!("refusal" in held));
 		return held;
 	};
-	return { sent, local, fresh, post, reserve, project, other, policy, onProbe: (fn: () => void) => { beforeReady = fn; } };
+	return { sent, local, fresh, post, reserve, project, other, policy, ops, clock, onProbe: (fn: () => void) => { beforeReady = fn; } };
 }
 const skipped = [bob, carol].map(d => ({ device: d === bob ? LABELS.bob : LABELS.carol, why: "not asked" }));
 const expected = (id: string) => [`${TEAM_HEX}:bob:probe`, `${TEAM_HEX}:bob:${id}`];
+
+// Let the real file sources drain before moving the test clock (as in server-owner.test.ts).
+async function settle() {
+	for (let quiet = 0; quiet < 10; quiet = process.getActiveResourcesInfo().some(r => r.startsWith("FSReq") || r === "CloseReq") ? 0 : quiet + 1) await new Promise(r => setImmediate(r));
+}
+
+test("ownerteam-review-F001: a slow trainboard does not delay the probe or the reply collected at five seconds", async t => {
+	const r = rig(t, 4900), id = "WEB-9", probeTimes: number[] = [];
+	r.reserve(r.project, id);
+	r.onProbe(() => probeTimes.push(r.clock.elapsed()));
+	r.ops.sources = { trainboard: () => new Promise(resolve => r.clock.at(2000, () => resolve([]))) };
+	const first = r.local(id);
+	await settle();
+	r.clock.advance(2000);
+	assert.deepEqual((await first).unknown, [{ device: LABELS.bob, why: "pending" }, skipped[1]]);
+	r.clock.advance(2900);
+	await settle();
+	r.clock.advance(100);
+	delete r.ops.sources;
+	const again = await r.local(id);
+	assert.deepEqual(probeTimes, [0]);
+	assert.deepEqual(again.peers, [{ device: LABELS.bob, hit: false }]);
+	assert.deepEqual(r.sent, expected(id));
+});
+
+test("ownerteam-review-F001: the pool read finishes after its cutoff and cannot issue a late probe", async t => {
+	const r = rig(t), id = "WEB-10";
+	r.reserve(r.project, id);
+	const first = r.local(id);
+	// The reservation is on disk. Time out before the asynchronous read can complete.
+	r.clock.advance(2000);
+	const result = await first;
+	assert.ok((result.partial as string[]).includes("pool"));
+	assert.deepEqual(result.unknown, skipped);
+	await settle();
+	assert.deepEqual(r.sent, []);
+	await r.local(id);
+	assert.deepEqual(r.sent, expected(id));
+});
 
 test("a claim identifies its reserved project even with the same id in two pools; only that team's outbox gets the id", async t => {
 	const r = rig(t), id = "PRIVATE-7", a = r.reserve(r.project, id), b = r.reserve(r.other, id);

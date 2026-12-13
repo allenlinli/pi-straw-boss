@@ -43,10 +43,10 @@ async function setup(t: TestContext) {
 test("an idle manual main gets no pool wake before its first turn, then the same item once, even across server restarts", async t => {
 	const w = await setup(t), it = w.post();
 	await w.tick();
-	assert.deepEqual(w.sent, [], "joining a tab is not an assignment");
+	assert.equal(w.sent.length, 0, "joining a tab is not an assignment");
 	w.a.emit(BACKGROUND_EVENT, undefined); // an empty capacity refresh is no turn either
 	await w.tick();
-	assert.deepEqual(w.sent, []);
+	assert.equal(w.sent.length, 0);
 	assert.equal(readCaps(join(w.stateDir, "capacity"))[0]?.open, 0);
 	await w.a.fire("turn_start");
 	await w.a.fire("turn_end");

@@ -124,7 +124,7 @@ test("a prompt that does not exit within the bound is named in the log, and the 
 });
 
 function assertCleanYield(log: string) {
-	assert.doesNotMatch(log, /6100/, "the earlier prompt's pid is not waited on");
+	assert.doesNotMatch(log, /\berror code=run-yield\b/, "the prompt yielded without a wait error");
 }
 
 test("a GUI port that starts with the stale pid is not a yield failure", () => {
@@ -133,23 +133,33 @@ test("a GUI port that starts with the stale pid is not a yield failure", () => {
 	assert.throws(() => assertCleanYield(failure), assert.AssertionError);
 	assertCleanYield(ports);
 	assert.throws(() => assertCleanYield(`${ports}\n${failure}`), assert.AssertionError);
+	assert.throws(() => assertCleanYield(failure.replace("6100", String(PID))), assert.AssertionError);
 });
 
 test("a prompt that polled after an earlier one left is the one waited for, not the earlier pid (a stale leaver)", async () => {
 	const clock = heldClock();
 	world.standingWait = clock;
-	world.standingTimers = { exitMs: 150, settleMs: 10 };
+	world.standingTimers = { exitMs: 150, settleMs: 40 };
 	const { s, stop } = await setup();
 	try {
 		// The earlier prompt (pid 6100) ended by a signal with no run after; its pid is alive (reused) but the current prompt is PID.
 		world.live.add(6100);
 		await ask(s, { cmd: "prompt-gone", workspace: "wA", pid: 6100 });
 		await ask(s, { cmd: "prompt-poll", workspace: "wA", pid: PID });
+		const checked = new Set<number>();
+		world.aliveHook = (pid) => checked.add(pid);
 		world.client("sb-tower-wa")!.incoming({ id: "main-1", name: "docs-main" }, msg);
 		await until(() => /run-start/.test(logText()), "the run to begin");
 		await until(() => clock.sleeps.includes(10), "the exit wait");
+		assert.ok(checked.has(PID), "the exit wait checked the current prompt");
+		assert.deepEqual(agentStarts(), []);
 		world.live.delete(PID);
-		await until(() => (clock.advance(10), agentStarts().length === 1), "the start, though 6100 is still alive");
+		clock.advance(10);
+		await until(() => clock.sleeps.includes(40), "the settle after the current prompt exited");
+		assert.deepEqual(agentStarts(), []);
+		clock.advance(40);
+		await until(() => agentStarts().length === 1, "the start, though 6100 is still alive");
+		assert.ok(!checked.has(6100), "the earlier prompt was never checked");
 		assertCleanYield(logText());
 	} finally {
 		stop();

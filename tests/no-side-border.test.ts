@@ -46,6 +46,11 @@ const ALLOWED: Record<string, string> = {
 	"style.css .pad-key:active:not(:disabled)": "the pressed key",
 	"themes/geek/geek.css [data-view=\"geek\"] .pad-key": "Geek's flat key",
 };
+// Inside a .board-pool-row, waitList follows the item's facts and contains the dependency rows.
+const POOL_DIVIDERS: Record<string, string> = {
+	"style.css .board-pool-waits": "the hairline between an item's facts and its dependency list",
+	"style.css .board-pool-waits li + li": "the hairline between consecutive dependencies of the same item",
+};
 /** Zen's fields and buttons are a line under the words, the way Zen draws every input; the target button's inset line is the divider between it and the field beside it. */
 const ZEN_FIELDS = [".zen-company .composer textarea", ".zen-head-hint", ".zen-head-box", ".palette-box", ".target-btn", ".target-find", "#zen :is(.zen-card .ask-own, .composer textarea, .tcard-input, .palette-box):focus-visible", "#zen .zen-head-box:focus-visible", "#zen .target-btn:focus-visible", "#zen .target-find:focus-visible", ".target-find:focus-visible", ".palette-box:focus", ":is(.zen-card .ask-own, .composer textarea, .tcard-input)"];
 const zenField = (sheet: string, part: string) => (sheet === "zen.css" ? ZEN_FIELDS.find((f) => part === `[data-view="zen"] ${f}`) : undefined);
@@ -81,7 +86,8 @@ function offenders(files = sheets.map((file) => ({ sheet: relative(gui, file).sp
 				for (const part of rule.parts) {
 					const key = `${sheet} ${part}`;
 					const zen = zenField(sheet, part);
-					if (key in ALLOWED || zen) { used.add(zen ? `zen ${zen}` : key); continue; }
+					const divider = key in POOL_DIVIDERS && prop === "border-top" && value === "1px solid var(--line)";
+					if (key in ALLOWED || divider || zen) { used.add(zen ? `zen ${zen}` : key); continue; }
 					out.push(`${key} { ${prop}: ${value} } ${why}`);
 				}
 			}
@@ -97,7 +103,7 @@ test("no card or panel in any sheet of the GUI draws a border on one side: a uni
 
 test("each allowed selector still draws its one side: a divider that went away leaves the list", () => {
 	const { used } = offenders();
-	assert.deepEqual([...Object.keys(ALLOWED), ...ZEN_FIELDS.map((f) => `zen ${f}`)].filter((k) => !used.has(k)), []);
+	assert.deepEqual([...Object.keys(ALLOWED), ...Object.keys(POOL_DIVIDERS), ...ZEN_FIELDS.map((f) => `zen ${f}`)].filter((k) => !used.has(k)), []);
 });
 
 test("only the two internal pool dividers may draw the standard top hairline", () => {

@@ -853,7 +853,7 @@ An unverified `urgent` post and a ticket with priority 0 count as normal. A loca
 Even if you name the ticket, its `until` must have passed and all its `waitsOn` links must have landed.
 If only a wait prevents a named ticket claim, the reply gives the deadline or says that links are still pending, without naming them.
 
-sb reserves the ticket on this computer, then asks devices with mutual `dispatch` trust about that ticket alone. A hit rules it out. After five seconds, unanswered queries count as `unknown`, not proof that nobody holds it. If the device has room, pi-team-work claims the ticket at the source. A refusal frees the reservation and sb tries the next candidate unless you named one. Without a compatible responder, use `team_work start <id>` for a ticket. On success sb imports the ticket's todo without `metadata.pool`. If the outcome is uncertain, check the tracker before doing anything else. sb never undoes a tracker write.
+sb reserves the ticket on this computer, then asks about that ticket only in teams whose project folder contains the reserved pool's checkout. Both devices must share `status` and trust each other at `dispatch`. A hit rules it out. After five seconds, unanswered queries count as `unknown`, not proof that nobody holds it. If the device has room, pi-team-work claims the ticket at the source. A refusal frees the reservation and sb tries the next candidate unless you named one. Without a compatible responder, use `team_work start <id>` for a ticket. On success sb imports the ticket's todo without `metadata.pool`. If the outcome is uncertain, check the tracker before doing anything else. sb never undoes a tracker write.
 
 **Creating a ticket for pool work.** After 24 hours, sb sends one notice to the holder, otherwise the poster, otherwise the project's tower.
 For timed work, the clock starts when the time block ends.
@@ -971,13 +971,17 @@ The ticket stays In Progress at the source.
 
 **Bounds.** The op runs on a request only: it reads with `fs/promises` (the 64 newest mains' capacity files and the 64 newest train boards; the role records and close-outs the lineage follows once per request), uses the capacity watch's last look of the net (no Herdr or git call, no process), and stops at 2 s. `partial` names each source that did not answer in time or was cut at its cap.
 
-**Other devices.** The server sends the ticket only after both devices confirm `dispatch` trust and `status` sharing for the team.
+**Other devices.** The server asks only teams whose project folder contains the ticket's checkout, including the folder itself.
+For a lookup, the exact id must appear on a pool item or reservation in just one local project.
+For a claim, the server checks the reservation in the selected pool.
+If it cannot confirm the project, it sends nothing and lists the devices as `not asked`.
+Even in a matching team, both devices must confirm `dispatch` trust and `status` sharing before the server sends the ticket id.
 Each device accepts and sends at most 12 queries per peer per minute.
 A reply in `peers` says whether a live main in the team's project holds that exact ticket and, if so, gives only its scrubbed name and relation (`doing`, `waiting` or `car`).
 The board still carries no ticket ids, and the other device never forwards the query.
 If `unknown` says `pending`, repeat the lookup after five seconds and within 15 seconds of the first call to see late replies.
 Each device appears once, even if you share several teams.
-Under `unknown`, `not asked` means the device lacks support or local policy ruled it out, `rate limited` means this computer reached its query limit, and `no answer` means no usable reply arrived within five seconds.
+Under `unknown`, `not asked` means the project could not be matched, the device lacks support or local policy ruled it out, `rate limited` means this computer reached its query limit, and `no answer` means no usable reply arrived within five seconds.
 An unknown result does not tell you whether the ticket is free.
 
 **Without the server.** `board_read({ ticket })` and `/boss owner` read the files themselves with the session's own look of the net and say `cars: unknown (sb server not running)`; `cli.mjs owner` refuses and says how to start the server. In a remote turn `board_read` leaves `owners` out, as it does `pool`. A tower run's `board_read({ ticket })` asks the server's op directly.

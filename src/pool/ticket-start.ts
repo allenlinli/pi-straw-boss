@@ -23,8 +23,8 @@ const object = (v: unknown): v is Record<string, unknown> => typeof v === "objec
 const nonempty = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 
 /** The server owns dispatch trust, recipients and the five-second clock. Only a hit refuses; a missing answer is never a negative answer. */
-async function point(ask: Ask | undefined, ticket: string) {
-	const reply = await ask?.({ cmd: "owner-point", ticket }, { start: "never" }).catch(() => undefined);
+async function point(ask: Ask | undefined, ticket: string, pool: string) {
+	const reply = await ask?.({ cmd: "owner-point", ticket, pool }, { start: "never" }).catch(() => undefined);
 	const peers: unknown[] = Array.isArray(reply?.peers) ? reply.peers : [];
 	for (const p of peers) if (object(p) && p.hit === true) return { refusal: `Ticket ${ticket} already has an owner on ${p.device}.` };
 	const missing: unknown[] = Array.isArray(reply?.unknown) ? reply.unknown : [];
@@ -77,7 +77,7 @@ export async function startTicket(it: Bound, side: StartSide): Promise<Refusal |
 	let reservation: string | undefined, sent = false, keep = false, note = "";
 	try {
 		if (held.key !== key) return { refusal: `The project for ${ticket} changed.` };
-		const check = await point(side.ask, ticket);
+		const check = await point(side.ask, ticket, held.key);
 		if (check.refusal) return { refusal: check.refusal };
 		note = check.note ?? "";
 		const refusal = await side.recheck();

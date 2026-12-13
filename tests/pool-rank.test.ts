@@ -75,7 +75,7 @@ test("one claim ranks High above an older item, reserves before a fresh point qu
 	const got = await a.claim();
 	assert.equal(got.isError, false, text(got));
 	assert.equal(details(got).item, uid);
-	assert.deepEqual(a.asks, [[{ cmd: "owner-point", ticket: "APP-1" }, { start: "never" }]]);
+	assert.deepEqual(a.asks, [[{ cmd: "owner-point", ticket: "APP-1", pool: a.key }, { start: "never" }]]);
 	assert.deepEqual(a.starts, [{ v: 1, sessionId: a.m.id, cwd: a.r.wt, ticket: "APP-1" }]);
 	assert.deepEqual(a.events, ["point APP-1 reserved=true", "start APP-1", "import"]);
 	assert.deepEqual(a.t2, [{}]);

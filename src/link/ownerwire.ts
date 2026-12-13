@@ -7,6 +7,8 @@ export const OWNER_CAP = "owner.point", OWNER_TAG = "owner", OWNER_MS = 5000;
 export type PeerRelation = "doing" | "waiting" | "car";
 export type PeerOwner = { hit: false } | { hit: true; relation: PeerRelation; name: string };
 export interface OwnerReports { peers?: ({ device: string } & PeerOwner)[]; unknown?: { device: string; why: string }[] }
+// Local only. An unresolved project yields not asked. A claim's five seconds include project resolution.
+export interface OwnerScope { project: string | undefined; freshUntil?: number }
 export interface OwnerPoint { read(): OwnerReports; done: Promise<OwnerReports> }
 export interface OwnerSink { answer(ticket: string, project: string): Promise<PeerOwner | undefined>; sleep?(ms: number): Promise<void> }
 export type OwnerWire = { id: string } & (

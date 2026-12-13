@@ -1,16 +1,22 @@
 import { randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { shortId } from "./device.ts";
 import { buildEnvelope, type Header } from "./envelope.ts";
 import type { HolderCore, TeamRun } from "./holdertypes.ts";
 import type { HolderSend } from "./holdsend.ts";
 import { encodePlaintext } from "./kinds.ts";
-import { OWNER_CAP, OWNER_MS, singleTicket, type OwnerPoint, type OwnerReports, type OwnerWire, type PeerOwner } from "./ownerwire.ts";
+import { OWNER_CAP, OWNER_MS, singleTicket, type OwnerPoint, type OwnerReports, type OwnerScope, type OwnerWire, type PeerOwner } from "./ownerwire.ts";
+import { inside } from "./routing.ts";
 import { restrictLabel } from "./text.ts";
 
 // A call is four signed, addressed messages: probe → ready → ask(ticket) → yes(name, relation) or no.
 // No ticket before ready. Each side checks its own policy, including again before posting. No inbox or board.
-interface Route { run: TeamRun; device: string; project: string; until: number }
-interface Question extends Route { ticket: string; asked: boolean; finish(answer?: PeerOwner): void }
+interface Route { run: TeamRun; device: string; project: string; until: number; pool?: string }
+interface Question extends Route { pool: string; ticket: string; asked: boolean; finish(answer?: PeerOwner): void }
+// Pool markers name the physical checkout. Neither a replaced checkout nor a retargeted team symlink may redirect a query.
+function covers(project: string, pool: string): boolean {
+	try { return realpathSync.native(pool) === pool && inside(pool, project); } catch { return false; }
+}
 interface Row { device: string; route?: Route; why: "not asked" | "rate limited" | "pending" | "no answer"; answer?: PeerOwner }
 // One device may be in several teams. A hit settles it; do not report a negative while another answer may yet arrive.
 const priority = (row: Row) => row.answer?.hit ? 5 : row.why === "pending" ? 4 : row.answer ? 3 : row.why === "no answer" ? 2 : row.why === "rate limited" ? 1 : 0;
@@ -40,7 +46,7 @@ export class HolderOwner {
 		if (policy?.share === "status" && config.trust.get(device) === "dispatch") return policy.project;
 	}
 	private allowed(r: Route): boolean {
-		try { return this.project(r.run, r.device) === r.project && this.c.loadTeam(r.run.team).state.members.has(r.device); }
+		try { return this.project(r.run, r.device) === r.project && (r.pool === undefined || covers(r.project, r.pool)) && this.c.loadTeam(r.run.team).state.members.has(r.device); }
 		catch { return false; }
 	}
 	private async send(r: Route, owner: OwnerWire): Promise<void> {
@@ -56,11 +62,11 @@ export class HolderOwner {
 	}
 
 	/** A local lookup reads what has arrived without awaiting any peer; a claim makes a fresh call and awaits done. */
-	lookup(ticket: string, fresh = false): OwnerPoint {
+	lookup(ticket: string, { project: pool, freshUntil }: OwnerScope): OwnerPoint {
 		if (!singleTicket(ticket)) throw new Error("expected one ticket id");
-		const start = this.c.now(), key = ticket.toLowerCase();
+		const start = this.c.now(), key = `${pool}\0${ticket.toLowerCase()}`, until = freshUntil ?? start + OWNER_MS;
 		for (const [k, v] of this.recent) if (v.until <= start) this.recent.delete(k);
-		const prior = !fresh && this.recent.get(key);
+		const prior = pool && freshUntil === undefined && this.recent.get(key);
 		if (prior) return prior.point;
 		const rows = new Map<string, Row[]>(), waits: Promise<void>[] = [];
 		for (const run of this.c.runs().values()) {
@@ -72,9 +78,9 @@ export class HolderOwner {
 				const row: Row = { device: restrictLabel(member.label ?? shortId(device)), why: "not asked" };
 				rows.set(device, [...(rows.get(device) ?? []), row]);
 				const project = this.project(run, device);
-				if (!project) continue;
+				if (!project || !pool || start >= until || !covers(project, pool)) continue;
 				if (!this.outbound.take(device, start)) { row.why = "rate limited"; continue; }
-				const route = { run, device, project, until: start + OWNER_MS }, id = randomBytes(16).toString("hex");
+				const route = { run, device, project, pool, until }, id = randomBytes(16).toString("hex");
 				row.route = route;
 				row.why = "pending";
 				waits.push(new Promise<void>(resolve => {

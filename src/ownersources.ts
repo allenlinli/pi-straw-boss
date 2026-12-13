@@ -29,6 +29,8 @@ export interface OwnerDeps {
 	live?: ReadonlyMap<string, Live>; netWhy?: string;
 	/** A peer may only learn about pools inside its team's project. */
 	includePool?(project: string): Promise<boolean>;
+	/** Local routing evidence from the same read, never a field of an owner or its JSON. */
+	ticketPool?(pool: { key: string; project: string }): void;
 	/** The deadline's wait (a test's clock); default a real timer. */
 	sleep?(ms: number): Promise<void>;
 	sources?: Partial<Record<Source, (key: string) => Promise<Hit[]>>>; // Test overrides.
@@ -77,18 +79,25 @@ async function closeouts(dir: string, key: string): Promise<Hit[]> {
 }
 const POOL: Record<string, Relation> = { open: "open", claimed: "claimed", sending: "sent", sent: "sent", done: "done", dropped: "dropped" };
 /** Scope both ticket reservations and work items by pool: a team main can hold work in another project. */
-async function pool(stateDir: string, key: string, include?: OwnerDeps["includePool"]): Promise<Hit[]> {
+async function pool(stateDir: string, key: string, include?: OwnerDeps["includePool"], ticketPool?: OwnerDeps["ticketPool"]): Promise<Hit[]> {
 	const all = readPools(stateDir), pools = include ? (await Promise.all(all.map(async p => await include(p.project) ? [p] : []))).flat() : all;
-	const claims = await Promise.all(pools.map(p => ticketOwner(stateDir, p.key, key)));
-	const hits = pools.flatMap((p) => readItems(stateDir, p.key)).flatMap((it): Hit[] => {
+	const claims = await Promise.all(pools.map(p => ticketOwner(stateDir, p.key, key))), matches = new Set<(typeof pools)[number]>();
+	const hits = pools.flatMap((p) => readItems(stateDir, p.key).flatMap((it): Hit[] => {
 		const relation = POOL[it.state], match = sameTicket(it.task.metadata?.ticket, key) ? "ticket" : tokenIn(it.task.subject, key) ? "subject" : undefined;
 		if (!relation || !match || it.dispatch) return []; // a dispatched item is seen only by towers and its lineages (the boss, A1: 「維持現在的範圍」; TD-F008)
+		const recorded = it.task.metadata?.ticket;
+		if (typeof recorded === "string" && recorded.toLowerCase() === key) matches.add(p);
 		const { claim, away, from } = it;
 		const holder = relation === "claimed" && claim && !claim.by.startsWith("script:") ? claim.by : undefined, when = relation === "claimed" ? claim?.at : relation === "sent" ? away?.at : it.posted.at;
 		return [{ kind: "pool", relation, match, ...(holder ? { session: holder } : {}), ...(relation === "sent" && away ? { device: clean(away.label, 40) } : {}), item: it.id, ...(when !== undefined ? { at: when } : {}),
 			evidence: [{ source: "pool", state: it.state, ...(claim && !holder ? { by: clean(claim.by, 40) } : {}), ...(away?.remote ? { remote: clean(away.remote.state, 20), ...(away.remote.holder ? { holder: clean(away.remote.holder, 40) } : {}) } : {}), ...(from ? { from: clean(from.label, 40) } : {}) }] } satisfies Hit];
-	});
-	for (const c of claims) if (c) hits.push({ kind: "pool", relation: "claimed", match: "ticket", session: c.session, at: c.at, ...(c.uid ? { item: c.uid } : {}), evidence: [{ source: "ticket-claim" }] });
+	}));
+	for (const [i, c] of claims.entries()) if (c) {
+		matches.add(pools[i]!);
+		hits.push({ kind: "pool", relation: "claimed", match: "ticket", session: c.session, at: c.at, ...(c.uid ? { item: c.uid } : {}), evidence: [{ source: "ticket-claim" }] });
+	}
+	// Publish only after the full scan: a failed later read could hide a second project.
+	for (const p of matches) ticketPool?.(p);
 	return hits;
 }
 /** The train boards: the cars a train rides (or dropped), and the integrator's forming trains; the 64 newest boards in departure order, the cut named (review R-F001: boards are kept 30 days). */
@@ -150,7 +159,7 @@ export function carHits(c: CarRead, key: string): Hit[] {
 /** The answer for one query: every source started at once, each cut off at the deadline (`partial`), the hits joined by the core. */
 export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerDeps): Promise<OwnerAnswer> {
 	const s = d.stateDir, cuts = new Set<Source>(), cut = (source: Source) => void cuts.add(source), read: Record<Source, (key: string) => Promise<Hit[]>> = {
-		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => pool(s, k, d.includePool),
+		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => pool(s, k, d.includePool, d.ticketPool),
 		trainboard: (k) => trainboard(trainboardDir(s), k, cut), jobs: (k) => jobs(join(s, "jobs", "run"), k), cars: async (k) => (d.cars ? carHits(d.cars, k) : []), ...d.sources,
 	};
 	const files = lineageFiles(s).catch(() => ({ records: [], closeouts: [], heirs: new Map<string, string>() })), late = (d.sleep ?? ((ms) => new Promise<void>((r) => void setTimeout(r, ms).unref())))(DEADLINE_MS).then(() => undefined);

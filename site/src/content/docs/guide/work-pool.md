@@ -28,6 +28,8 @@ If a todo has 45 minutes left before its `until`, look for the `todo move` call 
 It appears only when more than 30 minutes remain and the work can move without dropping dependencies.
 Run the call and use its `movePath` in `pool post` as above.
 The item keeps its deadline. Leaving the todo open instead prevents `boss_wrap` from closing the session.
+If the todo has an owner or a subagent run, look for the move call in the `boss_wrap` reply once the child has finished.
+If you claimed the work from this pool, use the `pool return` call in that reply to give it back.
 
 At wrap-up, sb checks only your posts and your predecessors’ posts that nobody has claimed.
 For each post with a future `until`, the summary lists the item ID and deadline without asking for a separate decision.

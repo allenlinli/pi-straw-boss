@@ -99,6 +99,16 @@ test("1212o: only header targets count, never the slip itself, a path, a delegat
 	}
 });
 
+test("the slip's deploy note survives forwarding but is not a manifest mode annotation", async () => {
+	const slip = slipBlock({ deploy: "waydosoft01-staging (auto, per apps.json)" });
+	const r = await integrator([car(["T-15"], SHA_A, "fix/t-15")], [slip], undefined, deployApps({ [ws01]: "auto" }));
+	const sent = await callTower(r, departing(`[${ws01}]`));
+	assert.equal(sent.blocked, undefined);
+	assert.ok(sent.message.includes(slip));
+	assert.match(String((await callTower(r, departing(`${ws01} (auto, per apps.json)`))).blocked), /manifest targets: use target names/);
+	assert.match(String((await callTower(r, departing(`${ws01} (strict)`))).blocked), /is not strict/);
+});
+
 test("auto is per app, string or object; deploy: none cannot drop an auto target or authorize an extra one", async () => {
 	const r = await integrator(undefined, undefined, undefined, deployApps({ [ws01]: { mode: "auto" }, blue: "auto", [ws04]: "strict" }));
 	assert.match(String((await callTower(r, departing("blue"))).blocked), /targets.*waydosoft01-staging/);

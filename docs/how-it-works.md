@@ -1434,6 +1434,9 @@ The train and the integrator set each car's state with `train_car` (`received`, 
 If another train carried the car, give its code in `carrier` when setting `landed` or `dropped`. sb must hold that train's open and find the car's full head on its manifest. Neither the restart resend list nor the unreceived-slip reminder asks for the car again once it has landed or been dropped.
 
 Upgrade sb between trains. Without a saved deployment plan, sb cannot tell whether an older train had any required targets.
+On the slip's `deploy:` line, list target names separated by commas or write `none` alone.
+The list can end with a note in parentheses, as in `deploy: ws01 (auto, per apps.json)`.
+Both `train check` and the departure check read this as one target, `ws01`; only the app's settings determine its mode.
 At departure, list exactly the app's `auto` targets and the targets requested by the cars' `deploy:` lines in the manifest header's `targets:` field.
 For example, if the app deploys to `ws01` automatically and a slip requests `ws04`, the train must deploy to both. The manifest cannot delegate `ws04` to the coordinator.
 

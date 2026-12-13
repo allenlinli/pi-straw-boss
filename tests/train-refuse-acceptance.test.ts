@@ -41,6 +41,7 @@ test("free text that asks the train for UAT, e2e or acceptance after deploy is r
 		["review", "P0=0 P1=0 (/r/review.md); run UAT after deploy"],
 		["light", "pass; the train runs e2e on the train before it merges"],
 		["deploy", "target-a, then acceptance after deploy"],
+		["deploy", "target-a (auto, then acceptance after deploy)"],
 		["lane", "normal (boss to do UAT post-deploy)"],
 		["migrations", "none; 請火車在部署後跑 UAT"],
 		["tickets", "T-15 (驗收由火車做)"],
@@ -52,7 +53,7 @@ test("free text that asks the train for UAT, e2e or acceptance after deploy is r
 		assert.equal(asked(refusals).length, 1, `${field}: ${text} -> ${JSON.stringify(refusals)}`);
 		assert.match(refusals[0]!, new RegExp(`\\(slip field ${field}, matched "`));
 	}
-	for (const [field, text] of [["deploy", "uat-env"], ["light", "pass (npm run check, e2e smoke of the app, 12 passed)"], ["deploy", "staging"], ["lane", "urgent (post-deploy hotfix)"], ["deploy", "target-a, after deploy window"], ["coordinator", "sess-uat-after-deploy"], ["review", "P0=0 P1=0 (/r/review-of-evaluate.md)"], ["lane", "normal"]] as const)
+	for (const [field, text] of [["deploy", "uat-env"], ["light", "pass (npm run check, e2e smoke of the app, 12 passed)"], ["deploy", "staging"], ["lane", "urgent (post-deploy hotfix)"], ["deploy", "target-a (after deploy window)"], ["coordinator", "sess-uat-after-deploy"], ["review", "P0=0 P1=0 (/r/review-of-evaluate.md)"], ["lane", "normal"]] as const)
 		assert.deepEqual(checkSlip(slip({ [field]: text }), { appAccept: [] }), [], `${field}: ${text}`);
 });
 

@@ -117,8 +117,10 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 		if (accept.refusal) refusals.push(accept.refusal);
 		if (slip?.refusal) refusals.push(slip.refusal);
 		if (!setting.ok) refusals.push(setting.refusal);
-		const fields = slip?.text !== undefined ? parseSlip(slip.text).fields : undefined;
+		const parsed = slip?.text !== undefined ? parseSlip(slip.text) : undefined, fields = parsed?.fields;
 		if (fields) refusals.push(...missingSlipFields(fields));
+		// An open deploy note can swallow a required field and prevent checkCar from running.
+		if (refusals.length && parsed && !Array.isArray(parsed.deploy) && !refusals.includes(parsed.deploy.refusal)) refusals.unshift(parsed.deploy.refusal);
 		if (!none && fields?.accept && (fields.accept.toLowerCase() === "none" || evidenceFile(String(flags.accept)) !== evidenceFile(fields.accept))) refusals.push(`sb: --accept ${flags.accept} differs from slip accept: ${fields.accept}`);
 		// What the app requires is the file's (TB-F001): the project's apps.json, for the app `--app` names, else the slip's `car:` (or `app:`), else the evidence's `car.app`. `--app-accept` can only add to it. The file is the
 		// repository's main checkout's, from any worktree (appsconfig.ts). When there is none, a named app could not be checked, and the check says so instead of ok (0.77.3); with no app named, the flag alone is checked. The file's

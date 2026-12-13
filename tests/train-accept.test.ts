@@ -65,6 +65,7 @@ test("train check and departure agree on deploy, including a comma inside the co
 		const code = await runTrain({ sub: "check", accept: "none", "app-accept": "", slip: file }, { cwd, stateDir: cwd, env: {}, out: s => output += s, err: () => {}, hasCommit: () => true, remoteTip: () => ({ sha: SHA_A }) });
 		const result = departureTargets(`targets: [${staging}]\n${text}`, "web", integration, [{ head: SHA_A, slip: text }]);
 		const refusals = "refusal" in result ? [result.refusal] : [];
+		if (deploy === "prod (note") refusals.push("sb: the slip has no accept: field"); // folded into the unclosed note
 		assert.deepEqual(JSON.parse(output).refusals, refusals, deploy);
 		const valid = deploy.startsWith(staging) || deploy === "none";
 		assert.equal(code, valid ? 0 : 2, deploy);

@@ -1,4 +1,5 @@
 import { needsOf } from "./needs.ts";
+import { targetNames } from "./targetnames.ts";
 import { declarationRefusal } from './risk.ts';
 import { acceptanceToken, acceptanceWord, isObject, isoTime, isName, kb, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE, spokenText } from "./spec.ts";
 
@@ -25,13 +26,14 @@ const text = (value: unknown, max = 1000): value is string => typeof value === "
  */
 export const SLIP_KEYS = ["car", "app", "tickets", "branch", "head", "tested-on", "review", "risk", "light", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator", "needs", "changelog"];
 const REQUIRED_FIELDS = ["car", "tickets", "branch", "head", "tested-on", "review", "risk", "migrations", "lane", "deploy", "accept", "auth", "coordinator"];
+const missingField = (key: string) => `sb: the slip has no ${key}: field`;
 /** Only for a new slip. Manifest reads and server restarts still accept older receipts. */
-export const missingSlipFields = (fields: ParsedSlip["fields"]) => REQUIRED_FIELDS.filter(key => !fields[key]).map(key => `sb: the slip has no ${key}: field`);
+export const missingSlipFields = (fields: ParsedSlip["fields"]) => REQUIRED_FIELDS.filter(key => !fields[key]).map(missingField);
 /** One needs line per needed app, one changelog line per ticket. */
 const REPEATED = new Set(["needs", "changelog"]);
 /** One `key: value` of a slip, in the order written; a segment with no key has `key` empty. Every entry is read for a request, including a repeated key and a keyless line. */
 export interface SlipEntry { key: string; value: string; line: number }
-export interface ParsedSlip { fields: Record<string, string>; tickets: string[]; entries: SlipEntry[]; problems: string[] }
+export interface ParsedSlip { fields: Record<string, string>; tickets: string[]; entries: SlipEntry[]; problems: string[]; deploy: string[] | { refusal: string } }
 
 /** Splits at ` | ` outside double quotes and parentheses, so a quoted `auth` or a parenthesised `light` keeps its pipes; says when a quote or a parenthesis is left open at the end of the line. */
 function segments(line: string): { parts: string[]; open?: "quote" | "parenthesis" } {
@@ -56,10 +58,15 @@ const shown = (text: string) => JSON.stringify(text.length > 40 ? `${text.slice(
  */
 export function parseSlip(slip: string): ParsedSlip {
 	const fields: Record<string, string> = {}, entries: SlipEntry[] = [], problems: string[] = [];
+	let deployProblem: string | undefined;
 	slip.split(/\r?\n/).forEach((line, index) => {
 		if (line.trim() === "") return;
 		const at = `sb: slip line ${index + 1}:`, { parts, open } = /^\s*risk:/i.test(line) ? { parts: [line], open: undefined } : segments(line);
-		if (open) problems.push(`${at} unbalanced ${open === "quote" ? 'quote (")' : "parenthesis"}: the rest of the line cannot be told apart from its field`);
+		if (open) {
+			const problem = `${at} unbalanced ${open === "quote" ? 'quote (")' : "parenthesis"}: the rest of the line cannot be told apart from its field`;
+			problems.push(problem);
+			if (/^\s*deploy:/i.test(parts.at(-1)!)) deployProblem ??= problem;
+		}
 		for (const part of parts) {
 			if (part.trim() === "") continue;
 			const m = /^\s*([A-Za-z][A-Za-z0-9-]*):[ \t]*([^]*)$/.exec(part);
@@ -73,8 +80,11 @@ export function parseSlip(slip: string): ParsedSlip {
 			if (key === "changelog" && (m[2]!.length > 1000 || /\p{Cc}/u.test(m[2]!))) problems.push(`${at} changelog must be at most 1000 characters without control characters`);
 			if (/^needs-./.test(key)) problems.push(`${at} ${key} is not a slip field: write needs: <app>@<semver> (needs: ${key.slice(6)}@${value || "<semver>"})`);
 			else if (!SLIP_KEYS.includes(key)) problems.push(`${at} ${key} is not a slip field (${SLIP_KEYS.join(", ")})`);
-			if (key in fields && !REPEATED.has(key)) problems.push(`${at} ${key} twice`);
-			else fields[key] = value;
+			if (key in fields && !REPEATED.has(key)) {
+				const problem = `${at} ${key} twice`;
+				problems.push(problem);
+				if (key === "deploy") deployProblem ??= problem;
+			} else fields[key] = value;
 		}
 	});
 	// `app:` is `car:` under its plain name: one names the other's value, and two that differ are refused, since the slip would name two apps (a ticket written in `car:` is the usual cause).
@@ -90,7 +100,8 @@ export function parseSlip(slip: string): ParsedSlip {
 	}
 	const tickets = (fields.tickets ?? "").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
 	problems.push(...needsOf(entries, fields.car).problems);
-	return { fields, tickets, entries, problems };
+	const deploy = fields.deploy && !deployProblem ? targetNames(fields.deploy, `car ${tickets[0]} deploy`) : { refusal: deployProblem ?? missingField("deploy") };
+	return { fields, tickets, entries, problems, deploy };
 }
 
 /** A line that starts a slip block: one that starts with `car:`, or with `app:` and goes on to a `car:` or `tickets:` segment (a manifest's header `app: <name>` line stands alone, and starts none). */
@@ -195,9 +206,9 @@ export function ticketBound(tickets: readonly string[]): string[] {
 	return out;
 }
 
-/** The refusals of the slip itself: how it parses, its head and tickets, `departs`, `accept`, an old `uat:` line, and free text that asks the train for acceptance. */
+/** The refusals of the slip itself: how it parses, its head and tickets, `deploy`, `departs`, `accept`, an old `uat:` line, and free text that asks the train for acceptance. */
 export function checkSlip(slip: string, { appAccept }: SlipOptions): string[] {
-	const { fields, tickets, entries, problems } = parseSlip(slip), out: string[] = [...problems], car = tickets[0] ?? fields.branch ?? "unknown";
+	const { fields, tickets, entries, problems, deploy } = parseSlip(slip), out: string[] = [...problems], car = tickets[0] ?? fields.branch ?? "unknown";
 	if (!SHA_RE.test(fields.head ?? "")) out.push("sb: slip head must be 40 hex");
 	if (tickets.length === 0) out.push("sb: slip tickets is empty");
 	out.push(...ticketBound(tickets));
@@ -218,6 +229,8 @@ export function checkSlip(slip: string, { appAccept }: SlipOptions): string[] {
 		const asked = NOT_SCANNED.has(key) ? undefined : asksTrain(value);
 		if (asked !== undefined) out.push(acceptanceWord({ car, what: asked.word, where: matched(key === "" ? `slip line ${line}` : `slip field ${key}`, asked) }));
 	}
+	// New slips require the field separately; older receipts may omit it.
+	if (fields.deploy !== undefined && !Array.isArray(deploy) && !out.includes(deploy.refusal)) out.push(deploy.refusal);
 	return out;
 }
 

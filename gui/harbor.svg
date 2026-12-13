@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="324" height="166" viewBox="0 0 324 166">
+  <defs>
+    <linearGradient id="beam"><stop stop-color="#84ddff" stop-opacity=".46"/><stop offset="1" stop-color="#84ddff" stop-opacity="0"/></linearGradient>
+    <radialGradient id="haze"><stop stop-color="#69ccff" stop-opacity=".23"/><stop offset="1" stop-color="#69ccff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <circle cx="162" cy="83" r="83" fill="url(#haze)"/>
+  <g fill="none" stroke="#688aab" opacity=".5"><circle cx="162" cy="83" r="69" stroke-dasharray="2 5"/><circle cx="162" cy="83" r="56"/><path d="M14 125h294M37 132h56m12 0h77m26 0h64M68 140h62m31 0h48m-74 8h45"/></g>
+  <path d="M170 63l130-34v60L170 69Z" fill="url(#beam)"/>
+  <path d="M0 125l51-11 16-12 41 12 37-11 27 1 36 17 47-18 25 16 44 6" fill="#263956"/>
+  <path d="M55 125l52-8 22-9 48-4 45 21" fill="#385977"/>
+  <g stroke="#a4deff" stroke-width="2" stroke-linejoin="round">
+    <path d="M148 111l7-36h14l7 36Z" fill="#23415d"/><path d="M151 94h22l-3-10h-17Z" fill="#8ec5ed"/>
+    <path d="M151 75h22M154 71V60h16v11ZM150 60l12-9 12 9Z" fill="#bcedff"/>
+    <path d="M162 47v5M162 103v8M109 57l5 2 5-4m-33 12 6 3 6-5" fill="none"/>
+  </g>
+  <g fill="#c7eaff"><circle cx="125" cy="30" r="2"/><circle cx="209" cy="37" r="1.5"/><circle cx="95" cy="94" r="1.6"/></g>
+</svg>

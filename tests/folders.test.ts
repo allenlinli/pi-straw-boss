@@ -122,6 +122,26 @@ test("back and forward walk the folders chosen, and a new choice drops what was 
 	assert.equal(w.picker.state().path, "/h/play");
 });
 
+test("only a completed successful listing supplies a selection candidate, including keyboard navigation and real paths", async () => {
+	const w = world(), p = w.picker;
+	w.links.set("/h/play/shortcut", "/h");
+	await p.start();
+	assert.equal(p.state().listed, "/h");
+	const picking = p.pick(0, "play");
+	assert.equal(p.state().listed, undefined, "an optimistic column is not a listing");
+	await picking;
+	assert.equal(p.state().listed, "/h/play");
+	const refused = p.go("/outside");
+	assert.equal(p.state().listed, undefined);
+	await refused;
+	assert.equal(p.state().listed, undefined);
+	await p.pick(1, "shortcut");
+	assert.equal(p.state().listed, "/h", "the resolved destination is home");
+	await p.go("/h/play/alpha");
+	await p.key("ArrowLeft");
+	assert.equal(p.state().listed, "/h/play");
+});
+
 test("a new folder is made in the selected one and selected, an existing one is just selected, and a refusal shows its reason", async () => {
 	const w = world();
 	await w.picker.start();

@@ -861,7 +861,7 @@ test("live: every command reaches its link route with the arguments the holder t
 		{ name: "role", args: { team: "t2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", device: MEI_ID, role: "admin" } },
 		{ name: "remove", args: { team: "t1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", device: LEE_ID } },
 		{ name: "rotate", args: { team: "t2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } },
-	], "the routes and bodies the page posts (gui/link.ts act)");
+	], "the routes and bodies the page posts (gui/teamactions.ts act)");
 	calls.length = 0;
 	await paths.link(`create https://relay.example ${join(scratch, "proj")}`, scratch);
 	await paths.link(`join ${INVITE} --project proj`, scratch);

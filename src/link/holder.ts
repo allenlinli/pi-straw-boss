@@ -10,7 +10,7 @@ import { HolderView } from "./holdview.ts";
 import type { HolderCore } from "./holdertypes.ts";
 import { Buffer } from "node:buffer";
 import { createHoldOps, type HoldOps } from "./holdops.ts";
-import type { Share } from "./config.ts";
+import type { LinkConfig, Share } from "./config.ts";
 import { shortId, type DeviceKeys } from "./device.ts";
 import { openEnvelope, parseEnvelope, recordTaken, type Header, type ReceiveState } from "./envelope.ts";
 import { RelayError, UnauthorizedError } from "./errors.ts";
@@ -635,8 +635,9 @@ export class LinkHolder {
 	boards(o: { only?: readonly string[]; device?: string } = {}): { ok: true; boards: AllyBoard[] } | { ok: false; error: string } { return this.board.boards(o); }
 	private compareHead(run: TeamRun, from: string, presence: Presence, roster: RosterState): void { return this.board.compareHead(run, from, presence, roster); }
 	unitsSeen(): (DeviceUnits & { label: string })[] { return this.views.unitsSeen(); }
-	summary(): LinkSummary { return this.views.summary(); }
-	view(): LinkView { return this.views.view(); }
+	summary(): LinkSummary { return this.views.reading().summary; }
+	guiSummary(config: LinkConfig, unreadable: () => void) { return this.views.reading(config, unreadable); }
+	view(config?: LinkConfig, unreadable?: () => void): LinkView { return this.views.view(config, unreadable); }
 
 	/** This device's id, once the holder runs. */
 	get deviceId(): string | undefined {

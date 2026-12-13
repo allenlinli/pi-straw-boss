@@ -56,7 +56,10 @@ function page(preopen = true) {
 	[text.parent, retry.parent, app.parent] = [dialog, dialog, shell];
 	dialog.open = preopen; // index.html ships it open (not yet modal) so that nothing can be tapped before the script runs
 	let retries = 0;
-	const status = mountConnect(() => retries++, { win, dialog, text, retry, guarded: [shell, dock], doc: {} } as never);
+	const doc = { activeElement: app, body: new Part() };
+	Object.assign(dialog, { ownerDocument: doc });
+	for (const element of [app, text, retry]) Object.assign(element, { focus() { doc.activeElement = element; } });
+	const status = mountConnect(() => retries++, { win, dialog, text, retry, guarded: [shell, dock] } as never);
 	for (const type of ["click", "keydown", "pointerdown", "touchstart"]) win.addEventListener(type, () => reached.push(type));
 	/** One event from `target`: the window's capture phase, the target's own handlers, the overlay's bubble phase when inside it, then the window's bubble phase. */
 	const fire = (type: string, target: Part) => {
@@ -68,9 +71,35 @@ function page(preopen = true) {
 		if (!event.stopped) win.run(event, false);
 		return event;
 	};
-	return { win, dialog, text, retry, shell, dock, app, reached, status, fire, retries: () => retries };
+	return { win, dialog, doc, text, retry, shell, dock, app, reached, status, fire, retries: () => retries };
 }
 const of = (state: Status["state"], attempt = 0): Status => ({ state, attempt });
+
+test("retry keeps focus inside the guard and restores the original control if native dialog restoration fails", () => {
+	const p = page();
+	const { doc } = p;
+	p.status(of("offline", 9));
+	doc.activeElement = p.retry;
+	p.status(of("reconnecting", 0));
+	assert.ok(doc.activeElement === p.text);
+	doc.activeElement = doc.body;
+	p.status(of("live"));
+	assert.ok(doc.activeElement === p.app);
+});
+
+test("a closing dialog can still own the focus until layout; restore the previous control without overriding another one", () => {
+	const p = page();
+	p.status(of("offline", 9));
+	p.doc.activeElement = p.retry;
+	p.status(of("reconnecting"));
+	assert.equal(p.doc.activeElement, p.text);
+	p.status(of("live"));
+	assert.equal(p.doc.activeElement, p.app);
+	p.status(of("offline", 9));
+	const other = p.doc.activeElement = new Part();
+	p.status(of("live"));
+	assert.equal(p.doc.activeElement, other);
+});
 
 test("before the first state the overlay is modal over an inert page, with the connecting line", () => {
 	const p = page();

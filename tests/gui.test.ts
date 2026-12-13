@@ -43,9 +43,9 @@ async function serve(read: () => Promise<Net>, options: { view?: "auto" | "stand
 	return gui;
 }
 /** One raw request, so the Host header and method can be chosen. */
-const raw = (gui: Gui, path: string, options: { host?: string; method?: string; headers?: Record<string, string> } = {}) =>
+const raw = (gui: Gui, path: string, options: { host?: string; method?: string; headers?: Record<string, string>; port?: number } = {}) =>
 	new Promise<{ status: number; headers: IncomingMessage["headers"]; body: string }>((resolve, reject) => {
-		const req = request({ host: "127.0.0.1", port: gui.port, path, method: options.method ?? "GET", headers: { host: options.host ?? `127.0.0.1:${gui.port}`, ...options.headers }, agent: false }, (res) => {
+		const req = request({ host: "127.0.0.1", port: options.port ?? gui.port, path, method: options.method ?? "GET", headers: { host: options.host ?? `127.0.0.1:${gui.port}`, ...options.headers }, agent: false }, (res) => {
 			let body = "";
 			res.on("data", (chunk) => (body += chunk)).on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body }));
 		});
@@ -370,6 +370,27 @@ test("a route that is not a file answers the page with <base href>, so assets an
 	assert.equal((await raw(gui, `/w/wA`)).status, 403, "a route still needs the token");
 	assert.equal((await raw(gui, `/settings`)).status, 403, "the settings page too");
 	assert.equal((await raw(gui, `/${gui.token}/w/wA`, { method: "POST" })).status, 403, "and is read only");
+});
+
+for (const remote of [false, true]) test(`Head links and reloads serve only the admitted shell on ${remote ? "Tailscale" : "loopback"}`, async () => {
+	const gui = await serve(async () => net("a")), base = `/${gui.token}/`;
+	const host = "box.tail1.ts.net:8443", login = "me@example.com";
+	const options = remote ? { port: gui.remotePort, headers: { host, "tailscale-user-login": login, "x-forwarded-for": "100.87.7.97", cookie: "" } } : {};
+	if (options.headers) {
+		gui.access.enable({ host, login });
+		assert.equal((await raw(gui, base + "head", options)).status, 401);
+		const paired = await raw(gui, base + "pair/" + gui.access.pair(), options);
+		options.headers.cookie = String(paired.headers["set-cookie"]).split(";")[0]!;
+	}
+	const page = await raw(gui, base, options);
+	assert.ok(page.body.includes(`<base href="${base}">`));
+	assert.equal((await raw(gui, "/wrong/head", options)).status, 403);
+	assert.equal((await raw(gui, base + "head", { ...options, method: "POST" })).status, 403);
+	for (const path of ["head/extra", "head//", "head.js", "assets/head", "api/unknown"]) assert.equal((await raw(gui, base + path, options)).status, 404, path);
+	for (const path of ["head", "head/", "head?refresh=1", "settings/teams", "w/a/s/key?at=entry"]) {
+		const deep = await raw(gui, base + path, options);
+		assert.deepEqual([deep.status, deep.body], [200, page.body], path);
+	}
 });
 
 const jsonOf = (r: { body: string }) => JSON.parse(r.body);

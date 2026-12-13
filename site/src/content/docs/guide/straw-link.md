@@ -7,14 +7,33 @@ Straw Link connects the towers of teammates' computers that work on the same pro
 A tower writes to the tower of a teammate's computer (`tower_send` with `device`), reads the teammates' work boards, and sees their bases beside its own on the page.
 Messages go through a relay ([straw-relay](https://github.com/wayne930242/straw-relay)), signed by the sending device and encrypted with the team's keys.
 
-On each computer the sb server holds the link, so no pi session has to stay open for it.
+On each computer the primary sb server holds the link, so no pi session has to stay open for it.
+
+On the map, **Straw Link** counts each listed device once, even if it has several bases or belongs to several teams.
+The count covers the devices on the map, not every name on every roster.
+**Unknown** means the page has no current reading, not that nobody is online.
+If the page disconnects, the time next to the figures tells you when it last received them.
+A relay outage concerns the team named in the notice; the page shows a duration only when the server reports one.
 
 ## A team
 
-1. **Set it up.** On the page, Settings → Teams → **Set up Straw Link**, or `/boss link on` in pi.
+A paired browser shows the roster and trust levels, but you manage teams and review join requests on the host computer.
+You can still answer forwarded confirms and dialogs on a paired browser.
+On an unattended host the infrastructure policy sets the teams and trust levels.
+Only the host page offers **Set up Straw Link**, and only when the server reports **Not set up**.
+If the holder is starting or the policy refuses it, setting it up again is not an option.
+
+1. **Set it up.** On the host page, Settings → Teams → **Set up Straw Link**, or `/boss link on` in pi.
 2. **Create a team** for a project folder with the relay's origin and its one-time team token: Settings → Teams → Create, or `/boss link create <relay> <dir>`.
 3. **Invite** a teammate: the page shows the invite as a QR code and as text, valid for 10 minutes; in pi, `/boss link invite <team>` shows the text on a private screen.
 4. **Join** on the teammate's computer: paste the invite (or `/boss link join @file`) and pick the project folder. The page shows four safety words; the inviter picks the matching set among decoys to approve the join.
+
+Create and Join open the folder picker at Home unless a request supplied a folder.
+Places lists Home, Desktop and Documents when available, and up to ten working folders from open bases and their panes.
+Open a visible subfolder of Home, then press **Select current folder** or press Enter in the folder list.
+Even a prefilled folder needs your confirmation, and Home itself cannot be a project.
+If you already started joining, press **Use this folder** to finish the project step.
+For a valid project the picker cannot reach, enter its absolute path in pi.
 
 Admins remove a device, change a role, and rotate the team key; anyone leaves the team. They are on the same Settings → Teams page, and typed in pi each is asked on this computer first:
 

@@ -152,6 +152,33 @@ test("a finish and a failure keep their silent system notification while the pag
 	}
 });
 
+test("Zen Link reminders need permission, the browser preference and an absent reader; the Standard chime is not a notification", () => {
+	const notices: string[] = [], old = globalThis.Notification, { hidden, focus } = page;
+	class Note { static permission = "granted"; constructor(_title: string, options: { tag: string }) { notices.push(options.tag); } }
+	Object.assign(globalThis, { Notification: Note });
+	try {
+		const key = "link-confirm\u001fdc1", item = alert("waiting", { key });
+		const { n } = rig({ [KEYS.effects]: "1", [KEYS.remind]: "1" });
+		page.hidden = false; page.focus = true;
+		n.remind(item);
+		page.focus = false;
+		n.chime();
+		assert.deepEqual(notices, []);
+		assert.equal(played.length, 1);
+		n.remind(item);
+		assert.deepEqual(notices, [key]);
+		page.hidden = true;
+		Note.permission = "denied";
+		n.remind(item);
+		Note.permission = "granted";
+		rig({ [KEYS.remind]: "0" }).n.remind(item);
+		assert.deepEqual(notices, [key]);
+	} finally {
+		Object.assign(globalThis, { Notification: old });
+		Object.assign(page, { hidden, focus });
+	}
+});
+
 test("the cues are effects: Background on with Effects off is silent, and Effects on with Background off plays", () => {
 	const bgOnly = rig({ [KEYS.background]: "1" });
 	bgOnly.n.signal([alert("waiting"), alert("error")]);

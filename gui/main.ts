@@ -16,12 +16,14 @@ import type { Post } from "./composer.ts";
 import type { Alert } from "./alerts.ts";
 import type { Drawer } from "./drawer.ts";
 import type { mountPanels, Tile } from "./layer.ts";
-import type { mountSettings } from "./settings.ts";
+import { settingsRoute } from "./settingsroute.ts";
 import { mountAutoSwitch } from "./auto.ts";
 import { mountConnect } from "./connect.ts";
 import { MODAL, mountHotkeys } from "./hotkeys.ts";
 import { mountLinkBar } from "./linkbar.ts";
+import { mountLinkHome } from "./linkhome.ts";
 import { mountMenus } from "./menu.ts";
+import { mapFrame } from "./mapframe.ts";
 import { mountNotify } from "./notify.ts";
 import { mountQuit, showDismissAll } from "./quit.ts";
 import { mountPage } from "./render.ts";
@@ -121,10 +123,9 @@ const withZen = (call: (z: Zen) => void) => {
 // The settings page's sections (Phone, Teams, Server) are a chunk of their own, fetched the first time the page opens; they are built when a section opens and dropped when it closes (settings.ts).
 // Phone and the server's panel are this computer's: a paired device has neither, and a desk window has no Phone (desk.ts).
 const allowed = settingsAllowed(location.hostname), phoneOk = allowed.phone; // restarting the server and reading its log are this computer's too (the server answers 403 local_only to a paired device)
-let settings: Promise<ReturnType<typeof mountSettings>> | undefined;
-const withSettings = (call: (s: ReturnType<typeof mountSettings>) => unknown) => void (settings ??= import("./settings.ts").then(({ mountSettings }) => mountSettings(el("settings-view"), allowed))).then(call);
+const settings = settingsRoute(() => import("./settings.ts").then(({ mountSettings }) => mountSettings(el("settings-view"), allowed)), el("settings-load"));
 /** Opens a section of the settings page: in place when the page is open, else by its route (which a link can also carry). */
-const openSection = (section: Section) => (core.current.view === "settings" ? withSettings((s) => s.show(section)) : router.go({ view: "settings", section }));
+const openSection = (section: Section) => (core.current.view === "settings" && core.current.section !== "teams" && section !== "teams" ? settings.show(section) : router.go({ view: "settings", section }));
 
 // The header, the alert queue, and the focus views follow every snapshot. A hidden page keeps only the newest snapshot and draws it
 // when it comes back, so a background tab does no DOM work; the timeline follows on every route, the map is drawn only while in view.
@@ -144,12 +145,9 @@ function icon(n: number, again = false) {
 	const requested = plain;
 	void requested.then((svg) => svg && requested === plain && n === badged && (tabIcon.href = iconHref(svg, n, badgeOf(themeMap, view.face(), phaseNow()))));
 }
-/** A phone's `⋯` in the header shows only while something is behind it (Dismiss finished, head, auto mode); when all go, its panel closes. */
-function moreActs() {
-	const none = el("dismiss-all").hidden && el("head-btn").hidden && el("auto-sw").hidden;
-	el("bar-more").hidden = none;
-	if (none && el("bar-pop").matches(":popover-open")) el("bar-pop").hidePopover();
-}
+const frame = mapFrame(el), phone = matchMedia("(max-width: 640px)");
+phone.addEventListener("change", moreActs);
+function moreActs() { frame(core.current.view, phone.matches); }
 /** Standard's page for a snapshot while it is shown (pagecore.ts says when). */
 function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 	page.stats(net);
@@ -170,18 +168,26 @@ function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 function navigate(next: Route, before: Route) {
 	const from = next.view === "workspace" && before.view === "map" ? document.querySelector(`#bases [data-key="${CSS.escape(next.ws)}"]`)?.getBoundingClientRect() : undefined;
 	const slot = next.view === "head" ? "session" : next.view; // the head page is the session view, on the head's key
-	document.body.dataset.route = slot; // a phone's map has no location bar (style.css): the page is the net itself
+	document.body.dataset.route = slot;
+	moreActs();
 	drawer?.route(next);
 	if (next.view === "workspace" || next.view === "session" || next.view === "head") loadFocus();
 	el("map").hidden = next.view !== "map";
 	el("settings-view").hidden = next.view !== "settings"; // the settings page has a header of its own
 	el("crumbs").hidden = next.view === "settings";
 	el("legend").hidden = slot === "session" || next.view === "settings";
-	el("prefs").toggleAttribute("aria-current", next.view === "settings");
 	el("stage").dataset.view = next.view === "head" || (next.view === "session" && next.ws === HEAD_KEY) ? "head" : slot; // the head page has no dossier (its facts are the page's own); the side column (the dossier) is the session view's alone
 	withFocus((f) => f.show(netOf(next), netOf(before), from));
-	if (next.view === "settings") withSettings((s) => core.current === next && s.show(next.section));
-	else if (before.view === "settings") withSettings((s) => s.hide());
+	if (next.view === "settings") {
+		const teams = next.section === "teams", title = el("settings-title");
+		el("settings-view").toggleAttribute("data-teams", teams);
+		title.textContent = teams ? `${m.settings()} / ${m.set_teams()}` : m.settings();
+		if (teams || (before.view === "settings" && before.section === "teams")) {
+			window.scrollTo(0, 0);
+			title.focus({ preventScroll: true });
+		}
+		settings.show(next.section);
+	} else if (before.view === "settings") settings.hide();
 }
 
 const leaveSettings = () => (depthOf(window.history.state) > 0 ? window.history.back() : router.go({ view: "map" })); // `history` is the module's own reader of a session's log
@@ -219,14 +225,22 @@ const withBack = (call: (b: ReturnType<typeof import("./autoback.ts").mountBack>
 let firstNet = true;
 const backCheck = (net: Net) => (firstNet ? ((firstNet = false), withBack((b) => b.check())) : back && withBack((b) => b.net(net)));
 const autoSw = mountAutoSwitch(el("auto-sw"), { after: () => (el("bar-pop").matches(":popover-open") && el("bar-pop").hidePopover(), withBack((b) => b.check(true))) });
-const linkBar = mountLinkBar(() => openSection("teams"), core.news);
+const linkBar = mountLinkBar(allowed.server, core.news);
+const linkHome = mountLinkHome(el("link-home"), el("link-wait"), () => openSection("teams"), allowed.server);
 const notify = mountNotify(core.notified);
 
 function report(next: Status) {
-	connect(next); // the overlay opens or closes before Zen's card redraws under it (its controls change with the state, and the overlay notes and restores the focus)
+	linkHome.status(next, connect); // move the focused entry across the modal before Zen redraws
+	settings.live(next.state === "live");
 	core.status(next);
 	const stale = next.state === "reconnecting" || next.state === "offline" || next.state === "replaced";
 	document.body.dataset.stale = el("stage").dataset.stale = String(stale);
+	const record = stale ? linkHome.lastReport() : "";
+	document.body.toggleAttribute("data-recorded", !!record);
+	if (el("map-last").textContent !== record) {
+		el("map-last").textContent = record;
+		el("map-paused").textContent = record ? m.map_paused({ last: record }) : "";
+	}
 	el("link").dataset.state = next.state;
 	el("link-text").textContent = { connecting: m.link_connecting, live: m.link_live, reconnecting: m.link_reconnecting, offline: m.link_offline, replaced: m.link_offline }[next.state]();
 	if (focus && core.latest) focus.net(core.latest); // the composer follows the link state
@@ -323,12 +337,14 @@ const stream = createStream({
 	clearTimeout: (id) => window.clearTimeout(id),
 	random: Math.random,
 	hidden: () => document.hidden,
-	onNet: (net) => (core.snapshot(net), backCheck(net)),
+	onNet: (net) => (linkHome.net(net), core.snapshot(net), backCheck(net)),
 	onStatus: report,
 	replaced: () => fetch("./", { cache: "no-store" }).then((r) => r.status === 403),
 });
 const resume = () => stream.resume();
 const connect = mountConnect(resume); // the overlay while the page has no live state (before the first snapshot, and while the stream reconnects)
+// Reserve the guard's space in Home, even when the header or the translated warning wraps.
+new ResizeObserver(([entry]) => document.body.style.setProperty("--guard-height", `${Math.ceil(entry!.borderBoxSize[0]!.blockSize)}px`)).observe(el("connect-stack"), { box: "border-box" });
 document.addEventListener("visibilitychange", () => {
 	page.pause(document.hidden);
 	zen?.visible(!document.hidden);

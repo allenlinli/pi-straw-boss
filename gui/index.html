@@ -50,20 +50,22 @@
 <symbol id="i-fog" viewBox="0 0 512 512" fill="currentColor"><path d="M80 208h352v40H80zm-48 80h352v40H32zm96 80h352v40H128z"/></symbol>
 </defs></svg>
 <div class="shell" inert>
-  <header class="hud">
+  <header class="hud" id="hud">
     <i class="deco" data-slot="hud" aria-hidden="true"></i>
     <a class="brand" href="./" data-route="" aria-label="Straw Net: all bases" data-m-label="brand_label">
       <span class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><use data-icon="brand" href="#i-brand"/></svg></span>
       <div><h1>Straw Net</h1><p data-m="tagline">live net · comms</p></div>
     </a>
-    <dl class="stats" aria-label="Net totals" data-m-label="totals_label">
+    <nav id="map-nav" aria-label="Location" data-m-label="location"><a class="pair-btn" id="map-tab" href="./" data-route="" data-m="map_tab">Map</a></nav>
+    <dl class="stats" id="stats" aria-label="Net totals" data-m-label="totals_label">
       <div><dt data-m="stat_bases">Bases</dt><dd id="s-bases">0</dd></div>
       <div><dt data-m="stat_agents">Agents</dt><dd id="s-agents">0</dd></div>
       <div data-mark="working"><dt data-m="stat_working">Working</dt><dd id="s-working">0</dd></div>
       <div data-mark="commanding"><dt data-m="stat_commanding">Commanding</dt><dd id="s-commanding">0</dd></div>
       <div data-mark="waiting"><dt data-m="stat_waiting">Waiting</dt><dd id="s-waiting">0</dd></div>
     </dl>
-    <div class="alert-row">
+    <div class="link" id="link" data-state="connecting"><i></i><span id="link-text">connecting</span></div>
+    <div class="alert-row" id="alert-row">
       <button class="alerts" id="alerts" type="button" data-mark="unknown" aria-label="Alerts" data-m-label="alerts" disabled><span class="faces" id="alert-faces"></span><span class="count"><b id="alert-count">0</b><small id="alert-text" data-m="no_alerts">no alerts</small></span></button>
       <button class="pair-btn tog done-btn" id="done" type="button" data-state="done" popovertarget="done-pop" aria-haspopup="dialog" hidden></button>
       <button class="pair-btn tog done-btn" id="link-alerts" type="button" data-state="error" popovertarget="link-alerts-pop" aria-haspopup="dialog" hidden></button>
@@ -72,15 +74,17 @@
     </div>
     <div class="hud-pop done-pop" id="done-pop" popover><ul id="done-list"></ul><button class="pair-btn" id="done-clear" type="button"></button></div>
     <div class="hud-pop done-pop link-pop" id="link-alerts-pop" popover><ul id="link-alerts-list"></ul></div>
-    <!-- A phone: Dismiss finished, which sit under the header above 640 px, wait behind this button (style.css, "A phone's menus"). -->
+    <!-- A phone keeps map actions, Head and Settings behind More. -->
     <button class="pair-btn menu-btn bar-more" id="bar-more" type="button" popovertarget="bar-pop" aria-haspopup="true" aria-label="More" title="More" data-m-label="menu_more" data-m-title="menu_more" hidden>⋯</button>
-    <a class="pair-btn prefs-btn" id="prefs" href="settings" data-route="settings" aria-label="Settings" data-m-label="settings" data-m-title="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg></a>
-    <!-- The Zen button (main.ts; docs/specs/2026-11-26-storybook-theme/spec.md A1): Zen is a mode, entered from the header of every theme, the settings page's included. A phone shows the ensō alone. -->
-    <button class="pair-btn zen-enter" id="zen-enter" type="button" aria-label="Enter Zen (one waiting item at a time)" title="Enter Zen (one waiting item at a time)" data-m-label="zen_enter_title" data-m-title="zen_enter_title"><svg viewBox="0 0 24 24" aria-hidden="true"><use data-icon="zen" href="#i-zen"/></svg><span data-m="zen_enter">Zen</span></button>
-    <div class="link" id="link" data-state="connecting"><i></i><span id="link-text">connecting</span></div>
+    <a class="pair-btn prefs-btn" id="prefs" href="settings" data-route="settings" aria-label="Settings" data-m-label="settings" data-m-title="settings"><span data-m="settings">Settings</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg></a>
+    <!-- Zen remains available on every route, including Settings. -->
+    <button class="pair-btn zen-enter" id="zen-enter" type="button" aria-label="Enter Zen (one waiting item at a time)" title="Enter Zen (one waiting item at a time)" data-m-label="zen_enter_title" data-m-title="zen_enter_title"><svg viewBox="0 0 24 24" aria-hidden="true"><use data-icon="zen" href="#i-zen"/></svg><span data-m="zen_enter">Zen</span><b data-m="zen_enter_wide">Zen</b></button>
+    <small id="map-last"></small>
   </header>
+  <div id="link-home"></div>
   <div class="banner" id="banner" role="status" hidden></div>
-  <div class="bar">
+  <div class="bar" id="bar">
+    <div class="map-title"><h2 id="map-heading" data-m="map_heading">Work map</h2><span id="map-counts"></span></div>
     <nav class="crumbs" id="crumbs" aria-label="Location" data-m-label="location"><b>Straw Net</b><span data-m="all_bases">all bases</span></nav>
     <!-- What acts on the map's contents comes and goes with them, so it sits here rather than shift the header. -->
     <div class="menu-pop hud-pop" id="bar-pop" popover role="group" aria-label="More" data-m-label="menu_more">
@@ -108,13 +112,16 @@
         <svg class="links" id="links" aria-hidden="true"></svg>
         <div class="packets" id="packets" aria-hidden="true"></div>
         <a class="head-node" id="head-node" href="head" data-route="head" hidden><svg class="head-crown" aria-hidden="true"><use data-icon="crown" href="#i-crown"/></svg><b class="head-name" data-m="head_tower">Head tower</b><span class="head-line"></span><em class="head-waits" hidden></em><i class="deco perch" data-slot="head" aria-hidden="true"></i><i class="deco perch perch-turn" data-slot="head" aria-hidden="true"></i></a>
+        <div id="map-empty"><img src="./harbor.svg" alt="" width="324" height="166"><h3 data-m="map_empty">No bases on the map yet</h3><p data-m="map_empty_hint">Add a base to see its sessions here.</p></div>
         <div class="bases" id="bases"><button type="button" class="new-base" data-open="base" data-m="new_base">+ New base</button></div>
+        <div id="map-key"></div>
       </main>
       <section class="zoom view" id="ws-view" hidden></section>
       <section class="comms view" id="session-view" hidden></section>
       <!-- The settings page (route `settings`): what a person sets once. This device's choices are here as markup (notify.ts, view.ts, and i18n.ts mount on them); Phone, Teams, and Server are filled by settings.ts when a section opens. -->
       <section class="settings view" id="settings-view" hidden aria-labelledby="settings-title">
-        <header class="set-head"><a class="head-back" href="./" data-route="" data-back aria-label="Back" data-m-label="back">‹</a><h2 id="settings-title" data-m="settings">Settings</h2></header>
+        <header class="set-head"><a class="head-back" href="./" data-route="" data-back aria-label="Back" data-m-label="back">‹</a><h2 id="settings-title" tabindex="-1">Settings</h2></header>
+        <div id="settings-load"></div>
         <section class="set-group" id="set-device" aria-labelledby="set-device-h">
           <h3 id="set-device-h" data-m="set_device">This device</h3>
           <p class="set-note" data-m="set_device_note">These stay on this device and this browser.</p>
@@ -134,6 +141,7 @@
           <div class="set-row"><label for="lang" data-m="language">Language</label><select class="pair-btn lang" id="lang"></select></div>
         </section>
         <details class="set-group" id="set-phone" hidden><summary><h3 data-m="set_phone">Phone &amp; devices</h3></summary><div class="set-body"></div></details>
+        <a class="set-group" id="teams-route" href="settings/teams" data-route="settings/teams" data-m="set_teams">Teams</a>
         <details class="set-group" id="set-teams"><summary><h3 data-m="set_teams">Teams</h3></summary><div class="set-body"></div></details>
         <details class="set-group" id="set-server" hidden><summary><h3 data-m="set_server">Server</h3></summary><div class="set-body"></div></details>
       </section>
@@ -157,7 +165,7 @@
 <div class="dock" id="dock" aria-label="Alerts" data-m-label="alerts" role="region" inert></div>
 <!-- The Reload link is the way out of a page whose scripts never ran (a chunk that failed to load): CSS reveals it after 10 s, connect.ts removes it once the page has booted, and being a plain link to the same URL it needs no script and keeps the token path and query. Both languages, since no script has chosen one. -->
 <!-- The page has no live state yet (connect.ts): open from the first byte, with the app root above inert, until the stream's first snapshot; it comes back whenever the stream is lost. -->
-<dialog class="connect" id="connect" open aria-labelledby="connect-text" data-state="connecting"><div class="connect-card"><i class="connect-ring" aria-hidden="true"></i><p id="connect-text" role="status" data-m="connect_connecting">Connecting…</p><button class="pair-btn connect-retry" id="connect-retry" type="button" data-m="connect_retry" hidden>Try again</button><a class="pair-btn connect-reload" id="connect-reload" href="">Reload · 重新載入</a></div></dialog>
+<dialog class="connect" id="connect" open aria-labelledby="connect-text" data-state="connecting"><div id="connect-stack"><div id="link-wait"></div><div class="connect-card"><i class="connect-ring" aria-hidden="true"></i><p id="connect-text" tabindex="-1" role="status" data-m="connect_connecting">Connecting…</p><p id="map-paused"></p><button class="pair-btn connect-retry" id="connect-retry" type="button" data-m="connect_retry" hidden>Try again</button><a class="pair-btn connect-reload" id="connect-reload" href="">Reload · 重新載入</a></div></div></dialog>
 <!-- The return panel (autoback.ts): what auto mode left, when the boss is back. Opened by the page, from a chunk of its own. -->
 <dialog class="auto-back" id="auto-back" hidden></dialog>
 <script type="module" src="./main.ts"></script>

@@ -38,7 +38,7 @@ class FakeElement {
 	focus() { document.activeElement = this; }
 	contains(el: unknown): boolean { return el === this || this.kids.some((k) => k.contains(el)); }
 	closest(selector: string): FakeElement | null {
-		const ok = (el: FakeElement) => selector.split(",").some((s) => (s.trim().startsWith(".") ? el.classes.has(s.trim().slice(1)) : el.tag === s.trim()));
+		const ok = (el: FakeElement) => selector === "[hidden]" ? el.hidden : selector.split(",").some((s) => (s.trim().startsWith(".") ? el.classes.has(s.trim().slice(1)) : el.tag === s.trim()));
 		for (let el: FakeElement | undefined = this; el; el = el.parent) if (ok(el)) return el;
 		return null;
 	}
@@ -131,6 +131,19 @@ test("ArrowDown and ArrowUp move the focus between the controls; Escape closes t
 	assert.ok(e.defaultPrevented);
 	fire("keydown", button, { key: "ArrowDown" });
 	assert.equal(document.activeElement, button, "a key outside a panel is not the menu's");
+});
+
+test("a phone's More reaches Settings even when the auto switch's container is hidden", () => {
+	const { panel, controls } = menuOf(["prefs-btn"]), hidden = new FakeElement("div", "auto-sw");
+	hidden.hidden = true;
+	hidden.append(new FakeElement("button", "auto-chip"));
+	panel.kids.unshift(hidden);
+	hidden.parent = panel;
+	panel.open = true;
+	fire("toggle", panel, { newState: "open" });
+	assert.equal(document.activeElement, controls[0]);
+	fire("keydown", controls[0]!, { key: "ArrowUp" });
+	assert.equal(document.activeElement, controls[0]);
 });
 
 test("a hidden control is skipped by the arrows (a tower's + Main is hidden for a unit with no base)", () => {

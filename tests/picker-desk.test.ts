@@ -138,6 +138,20 @@ test("a folder the server refuses leaves the picker where it was and shows the s
 	gone();
 });
 
+test("a refused native choice leaves the previous folder visible but not eligible for project confirmation", async () => {
+	hook(["/h/play", "/etc"]);
+	try {
+		const { made, choose } = await open();
+		choose.onclick!();
+		await settle(() => made.picker.state().path === "/h/play");
+		assert.equal(made.picker.state().listed, "/h/play");
+		choose.onclick!();
+		await settle(() => made.picker.state().error === REFUSED);
+		assert.equal(made.picker.state().path, "/h/play");
+		assert.equal(made.picker.state().listed, undefined);
+	} finally { gone(); }
+});
+
 test("a dialog that fails says so in the note and changes nothing", async () => {
 	hook([new Error("the dialog could not open")]);
 	const { made, root, choose } = await open();

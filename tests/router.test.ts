@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { depthOf, formatRoute, netOf, parseRoute, type Route, SECTIONS, upOf, watchOf } from "../gui/router.ts";
+import { createRouter, depthOf, formatRoute, netOf, parseRoute, type Route, SECTIONS, upOf, watchOf } from "../gui/router.ts";
 
 test("routes parse below the base and format back, for the map, a workspace, and a session", () => {
 	assert.deepEqual(parseRoute(""), { view: "map" });
@@ -69,6 +69,33 @@ test("the settings page watches the net only, goes up to the map, and shows the 
 	assert.deepEqual(netOf(page), { view: "map" });
 	const session: Route = { view: "session", ws: "wA", key: "k" };
 	assert.equal(netOf(session), session, "a route of the net is passed on as it is");
+});
+
+test("Head opens in a new tab under the token; Back and Forward restore Teams and the anchored session", (t) => {
+	const base = "https://host.example/token/", initial = new URL("head/", base);
+	const entries = [initial], seen: Route[] = [];
+	let at = 0, pop!: () => void, click!: (e: object) => void;
+	const move = (step: number) => { at += step; pop(); };
+	const globals = {
+		location: initial,
+		history: { state: null, pushState(_: unknown, _title: string, path: string) { entries.push(new URL(path, base)); at++; }, back: () => move(-1), forward: () => move(1) },
+		document: { baseURI: base, addEventListener(_name: string, run: typeof click) { click = run; } },
+		addEventListener(_name: string, run: typeof pop) { pop = run; },
+	};
+	for (const [key, value] of Object.entries(globals)) {
+		const before = Object.getOwnPropertyDescriptor(globalThis, key);
+		Object.defineProperty(globalThis, key, { configurable: true, get: () => key === "location" ? entries[at] : value });
+		t.after(() => { if (before) Object.defineProperty(globalThis, key, before); else Reflect.deleteProperty(globalThis, key); });
+	}
+	const router = createRouter((route) => seen.push(route)), head = { view: "head" } as const;
+	assert.deepEqual(router.route(), head);
+	assert.equal(new URL(router.href(head), base).href, base + "head");
+	click({ target: { closest: () => ({}) }, button: 0, metaKey: true, preventDefault: () => assert.fail("modified clicks are the browser's") });
+	const teams = { view: "settings", section: "teams" } as const, session = { view: "session", ws: "base", key: "key", at: "e /1" } as const;
+	router.go(teams);
+	router.go(session);
+	history.back(); history.back(); history.forward(); history.forward();
+	assert.deepEqual(seen, [teams, session, teams, head, teams, session]);
 });
 
 test("the head page is the route `head`: it formats back, a session link to the head's stand-in workspace is the same address, going up leaves for the map, and the stream watches the key the net gives", () => {

@@ -3,7 +3,8 @@ import { HEAD_KEY } from "../src/headkey.ts";
 import type { MemoryProposal, Net, RunDialog } from "../src/net.ts";
 import type { Alert } from "./alerts.ts";
 import { remoteDialog } from "./linkdialogmodel.ts";
-import { alertLine, dialogState } from "./linkmodel.ts";
+import { dialogState } from "./linkmodel.ts";
+import { m } from "./sentences.ts";
 import { labelOf, type PairRequest } from "./pairs.ts";
 
 // The questions Zen shows as cards beyond a unit's dialog (docs/specs/2026-11-01-zen-view.md, Link cards), read from what the server holds: the snapshot's Link confirms and notices and its towers' memory proposals, and the pending list of pair requests. Nothing
@@ -37,7 +38,7 @@ export function cardAlerts(net: Net, at: number, { pairs = [], pairsAt = at }: C
 		// Only a forwarded dialog that still asks and that a panel can draw; the other notices (a join request's words are checked in Standard) stay in the Link button.
 		if (a.kind !== "dialog" || dialogState(a) !== "open") continue;
 		const pending = remoteDialog(a);
-		if (pending) out.push(card(`link-dialog\u001f${a.id}`, String(a.data.label), at, { pending, card: { kind: "dialog", device: String(a.data.device), dialogId: String(a.data.dialogId), digest: String(a.data.digest), line: alertLine(a) } }));
+		if (pending) out.push(card(`link-dialog\u001f${a.id}`, String(a.data.label), at, { pending, card: { kind: "dialog", device: String(a.data.device), dialogId: String(a.data.dialogId), digest: String(a.data.digest), line: m.zen_link_dialog({ team: a.teamName, short: String(a.data.short ?? ""), owner: String(a.data.owner ?? "") }) } }));
 	}
 	for (const p of pairs) out.push(card(`pair\u001f${p.id}`, labelOf(p), at, { ...(p.ageMs !== undefined ? { since: pairsAt - p.ageMs } : {}), card: { kind: "pair", request: p } }));
 	for (const b of net.bases) {

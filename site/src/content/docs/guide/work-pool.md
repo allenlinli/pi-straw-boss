@@ -174,8 +174,8 @@ A box hands no work back to its controller: it asks with `link_wait`.
 ## On the page
 
 The head page's work board has a **Pool** fold: each item with its state, holder, points and due time, and **Drop** to end one.
-Only the browser on the computer running sb receives each pool item's bound ticket ID and the list of prerequisites with their status.
-Browsers paired over Wi-Fi or Tailscale still receive the pool totals and the `after` count of prerequisite items.
+Browsers paired over Wi-Fi or Tailscale receive the same pool rows as the local browser, including each item's subject, earliest start time (`until`) and count of prerequisite items (`after`).
+Only the local browser receives the bound ticket ID and the list of prerequisites with their status (`waitsOn`).
 
 In pi, `/boss pool` lists one project's items, while `/boss board` shows up to 50 open or claimed items across projects on this computer.
 Both show the ticket ID if the item is bound to a ticket.

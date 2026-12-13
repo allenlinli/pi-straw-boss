@@ -4,7 +4,7 @@ import type { Item } from './rule.ts';
 import { readItems, readPools } from './store.ts';
 import { type PoolStatus, poolStatus, statusText } from './viewstatus.ts';
 
-/** Local head page and /boss board only. No task text past its subject. */
+/** The head page and /boss board. Paired browsers get the same rows without `ticket` or `waitsOn`. No task text past its subject. */
 export interface PoolRow extends PoolStatus {
 	id: string; project: string; kind: Item['kind']; subject: string; points: number; holder?: string; due?: number;
 }

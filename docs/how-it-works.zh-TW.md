@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 4911265a -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 3c7715fb -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1550,7 +1550,7 @@ app 的 `integration.stages` 列出整合員帶每列火車走過的階段：`me
 沒設定 `dir` 就沿用原本的工作目錄；若 app 名稱互相矛盾、資料夾不存在或路徑超出專案範圍，sb 就不開分頁。
 
 若已啟用直接發車，火車啟動受阻，且尚未建立步驟、執行監看程式或變更車廂狀態，就能呼叫 `call_tower`（`why: blocked`、`reply: false`），訊息只寫 `abort-before-assembly`，然後結束這一回合。
-只有原先發車的本機整合員能要求換一個 session：再次呼叫 `call_tower`（`why: shared`），在原封不動的清單前加一行 `retry-before-assembly: <舊 session 的完整 id>`。
+只有原先發車的本機整合員能要求換一個 session：再次呼叫 `call_tower`（`why: shared`），在原封不動的清單前加一行 `retry-before-assembly: <full old session id>`，填入舊 session 的完整 id。
 舊 session 必須仍在、處於閒置狀態，並確認中止後退出；sb 等到舊 session 和窗格都消失，才沿用同一筆發車紀錄開新分頁。
 如果找不到舊 session、火車已有看板目錄，或發車後又加了車廂，就不能這樣重送。
 直接重送原清單，sb 仍會回覆紀錄裡的 session。

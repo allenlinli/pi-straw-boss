@@ -6,6 +6,7 @@ import { afterEach, test } from "node:test";
 import { PEER_TOOL } from "../src/callpeer.ts";
 import { recordPath } from "../src/roles.ts";
 import { type Agent, PROMPT_DIR, World } from "./fakes.ts";
+import { writeLine } from "./lines.ts";
 
 // call_peer (src/callpeer.ts, src/peertargets.ts): a session of the sb net reaches a peer through sb, which finds it when the tool is called: the last writer (sender), its opener (caller), its tab's main or another by
 // session id, name, todo item, or tab (main, of), and its project's integrator. A target whose work went on by handover is reached at its successor.
@@ -147,7 +148,7 @@ test("main with of: another main by exact name, tab label or id, todo item key; 
 	await assert.rejects(b.tool(PEER_TOOL, { to: "sender", of: "work", message: "x" }), /of names a main: use it with to: main/);
 });
 
-const session = "8f11dc1d-24d4-40df-a4e1-a83486388525", short = session.slice(0, 8);
+const session = "8f11dc1d-24d4-40df-a4e1-a83486388525", short = session.slice(0, 8), sibling = `${short}-39ae-41e4-96ab-80832f9e99d5`;
 
 test("main with of: board_read's local session id and its unique 8+ character prefixes reach the named main", async () => {
 	const a = await mainIn("a", "wA:p1", "wA:t1"), x = await mainIn(session, "wA:p3", "wA:t2", "docs writer");
@@ -162,12 +163,45 @@ test("main with of: board_read's local session id and its unique 8+ character pr
 test("main with of: two live mains share a prefix; refuse with full ID advice until the prefix is unique", async () => {
 	const [a] = await tab("a");
 	const x = await mainIn(session, "wA:p3", "wA:t2", "one");
-	const y = await mainIn(`${short}-39ae-41e4-96ab-80832f9e99d5`, "wB:p1", "wB:t1", "two");
+	const y = await mainIn(sibling, "wB:p1", "wB:t1", "two");
 	await assert.rejects(a.tool(PEER_TOOL, { to: "main", of: short, message: "ambiguous" }), /2 mains match.*full session id/i);
 	assert.deepEqual(sentBy(a.id), []);
 	await a.tool(PEER_TOOL, { to: "main", of: x.id, message: "full" });
 	await a.tool(PEER_TOOL, { to: "main", of: y.id.slice(0, 10), message: "longer" });
 	assert.deepEqual(sentBy(a.id), [[x.id, "full"], [y.id, "longer"]]);
+});
+
+test("main with of: an ended board session sharing a prefix blocks a send unless it handed over to the same main", async () => {
+	const a = await mainIn("a", "wA:p1", "wA:t1"), x = await mainIn(session, "wA:p3", "wA:t2", "docs writer");
+	const dir = join(world.stateDir, "board");
+	writeLine(dir, sibling, { now: "ended", items: [] }, Date.now());
+	writeLine(dir, `${short}-expired`, { now: "expired", items: [] }, Date.now() - 60 * 60_000);
+	const board = (await a.tool("board_read", { scope: "local" })).details as { local: { session: string; state: string }[] };
+	assert.deepEqual(board.local.filter(r => r.state === "ended").map(r => r.session), [sibling]);
+	await assert.rejects(a.tool(PEER_TOOL, { to: "main", of: short, message: "ended?" }), /full session ID/i);
+	await assert.rejects(a.tool(PEER_TOOL, { to: "main", of: sibling, message: "gone" }), /No live main matches/);
+	assert.deepEqual(sentBy(a.id), []);
+	await a.tool(PEER_TOOL, { to: "main", of: x.id, message: "full" });
+	handed(sibling, x.id);
+	await a.tool(PEER_TOOL, { to: "main", of: short, message: "same recipient" });
+	assert.deepEqual(sentBy(a.id), [[x.id, "full"], [x.id, "same recipient"]]);
+});
+
+test("main with of: a train on the board or a live chatter can make a session prefix ambiguous, never become a recipient", async () => {
+	const a = await mainIn("a", "wA:p1", "wA:t1"), x = await mainIn(session, "wA:p3", "wA:t2", "docs writer");
+	world.herdr.addTab("wA:t9", "train 1106m", "wA:p9");
+	Object.assign(world.herdr.pane("wA:p9").tokens, { sb_open_main: "1", sb_train: "acme/2026-11-06-m", sb_opened_by: "integ-x" });
+	const train = world.agent({ id: sibling, pane: "wA:p9", tab: "wA:t9", env: { STRAW_BOSS_ROLE: "train" } });
+	await train.start();
+	const board = (await a.tool("board_read", { scope: "local" })).details as { local: { session: string; role?: string }[] };
+	assert.equal(board.local.find(r => r.role === "train")?.session, sibling);
+	await assert.rejects(a.tool(PEER_TOOL, { to: "main", of: short, message: "train?" }), /full session ID/i);
+	await assert.rejects(a.tool(PEER_TOOL, { to: "main", of: sibling, message: "train" }), /No live main matches/);
+	await live(`${short}-24ff`);
+	await assert.rejects(a.tool(PEER_TOOL, { to: "main", of: `${short}-24`, message: "chatter?" }), /full session ID/i);
+	assert.deepEqual(sentBy(a.id), []);
+	await a.tool(PEER_TOOL, { to: "main", of: x.id.slice(0, 13), message: "longer" });
+	assert.deepEqual(sentBy(a.id), [[x.id, "longer"]]);
 });
 
 test("main with of: session selectors cannot silently pick a different main by exact name or tab label", async () => {

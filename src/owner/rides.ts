@@ -76,17 +76,18 @@ export function reconcile(hits: RideHit[]): Hit[] {
 
 /** Absence from this book is not evidence that nobody resent the slip on another host or before a restart. */
 export function resendHint(ticket: string, hits: Hit[], incomplete: boolean): string | undefined {
-	const cars = new Set<string>(), current = new Set<string>();
+	const cars = new Set<string>(), resolved = new Set<string>();
 	for (const h of hits) {
+		if (h.kind !== "car" && h.kind !== "train" && h.kind !== "integrator") continue;
+		if (!h.app || !h.head) { incomplete = true; continue; }
 		if (h.state === "unconfirmed (restart)" || h.relation === "unknown") incomplete = true;
-		if (!h.app || !h.head) continue;
 		const id = `${h.app}@${h.head}`;
 		cars.add(id);
-		if (h.kind === "car" && ["forwarded", "waiting", "riding"].includes(h.relation)) current.add(id);
+		if (["forwarded", "waiting", "riding", "landed"].includes(h.relation)) resolved.add(id);
 	}
-	const missing = [...cars].filter(id => !current.has(id));
-	if (!incomplete && current.size && !missing.length) return;
+	const missing = [...cars].filter(id => !resolved.has(id));
+	if (!incomplete && !missing.length) return;
 	const target = missing.length === 1 ? missing[0] : cars.size === 1 ? [...cars][0] : "the app and full SHA";
 	const id = ticket.startsWith("#") ? `'${ticket}'` : ticket;
-	return `unknown beyond the records shown here. On the train or integrator host, run cli.mjs owner ${id} --json and check ${target}.`;
+	return `unknown beyond the records shown here. If this is not the train or integrator host, run cli.mjs owner ${id} --json there and check ${target}.`;
 }

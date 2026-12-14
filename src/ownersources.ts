@@ -112,7 +112,7 @@ export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerD
 	}));
 	const memo = await Promise.race([files, late]), lineage = new Map<string, string[]>(), partial = [...got.filter(([name, h]) => h === undefined || cuts.has(name)).map(([name]) => name), ...(memo ? [] : ["lineage"])]; // late, or cut at its cap
 	const hits = reconcile(got.flatMap(([, h]) => h ?? []));
-	const resend = resendHint(q.ticket, hits, !d.cars || partial.length > 0);
+	const resend = resendHint(q.ticket, hits, !d.cars || partial.includes("cars") || partial.includes("trainboard"));
 	const answer = ownersOf({ ticket: q.ticket, at: d.now, hits, lineage: (x) => lineage.get(x) ?? (lineage.set(x, lineageOf(s, x, memo ?? { records: [], closeouts: [], heirs: new Map() })), lineage.get(x)!), ...(d.live ? { live: d.live } : {}) });
 	return { ...answer, ...(resend ? { resend } : {}), ...(partial.length ? { partial } : {}), ...(d.cars ? {} : { cars: `unknown (${d.carsWhy ?? "sb server not running"})` }), ...(d.live ? {} : { net: `unknown (${d.netWhy ?? "no recent look of the net"}): no main is said live or dead` }) };
 }

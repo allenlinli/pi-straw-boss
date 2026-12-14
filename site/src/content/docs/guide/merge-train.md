@@ -47,13 +47,17 @@ A train does these steps, then ends:
 The train starts in the app folder named by `dir` in the project's `apps.json` so pi reads the app's instructions before creating the assembly worktree.
 For example, `"dir": "apps/web"` means `apps/web` under the project checkout, not a folder named in the manifest.
 
-If startup fails before any step, monitor or car change, use direct train handling to retry without a tower run:
+With direct train handling on, use this procedure if startup fails before any step, monitor or car change:
 
-1. The train calls `call_tower` with `why: blocked`, `reply: false` and the message `abort-before-assembly`, then ends its turn without closing its pane.
-2. Once the train is idle, the original local integrator calls `call_tower` with `why: shared`, puts `retry-before-assembly: <full old session id>` on the first line and repeats the original manifest from the next line.
-3. sb asks that train to confirm and quit, then waits for both the session and its pane to disappear before opening a new session with the same code, cars and departure settings.
+1. The train explains why startup failed in a `call_tower` message (`why: blocked`, `reply: false`).
+2. The train calls `call_tower` again with `why: blocked`, `reply: false` and only `abort-before-assembly` as the message.
+   It ends its turn without closing its pane.
+3. The original local integrator fixes the cause and waits for the train to go idle.
+   Only that integrator can retry, by calling `call_tower` once (`why: shared`) with `retry-before-assembly: <full old session id>` on the first line and the unchanged manifest starting on the next line.
+4. sb asks that train to confirm and quit, then waits for both the session and its pane to disappear before opening a new session with the same code, cars and departure settings.
 
-Without the extra line, sb returns the recorded session.
+If sb cannot confirm the handoff, use the session id in the reply to check the replacement’s status or records; do not resend.
+Resending the manifest alone does not open a replacement.
 If the old session is gone, a trainboard folder exists or another car has joined, sb refuses the replacement.
 
 A car has four states, and the sb server sends the coordinator a notice for each:

@@ -997,9 +997,19 @@ The ticket stays In Progress at the source.
 
 **Matching.** The query and each recorded id pass the board's ticket check (`ticketField`), then fold case: `abc-42` is `ABC-42`, and `#92` is not `acme#92`. An id the check empties is refused with the allowed form. A hit is `ticket` (the recorded id) or `subject` (the id as a whole token of a todo subject, a plan node, a pool task or an owed reply's first words: `ABC-12` is in `fix ABC-12:` and not in `ABC-123`).
 
-**The answer.** JSON with `ticket`, `at`, `conflict` and `owners`, each with `kind` (`main`, `train`, `integrator`, `car`, `pool`, `job`, `closeout`), `relation` (`doing`, `next`, `done`, `forwarded`, `waiting`, `riding`, `landed`, `returned`, `dropped`, `open`, `claimed`, `sent`, `owes`), `match`, the session, its name, workspace and tab, its state, `since`, the bound child and whether it runs, and `evidence`. Doing comes first, then waiting, then ended. A session a source names (a car's coordinator, a pool claim's holder, a dead main) is mapped to the head of its lineage (handover, rotation, adopt), with the old ids as `via`. A main the server's latest look of the net does not show is `dead`, and a close-out is `closed`. Two live mains holding the ticket in progress by its id set `conflict: true` and a line that says so. The CLI prints one line per owner in local time.
+**The answer.** JSON with `ticket`, `at`, `conflict` and `owners`, each with `kind` (`main`, `train`, `integrator`, `car`, `pool`, `job`, `closeout`), `relation` (`doing`, `next`, `done`, `forwarded`, `waiting`, `riding`, `landed`, `returned`, `dropped`, `open`, `claimed`, `sent`, `owes`, `unknown`), `match`, the session, its name, workspace and tab, its state, `since`, the bound child and whether it runs, and `evidence`. Doing comes first, then waiting, then ended. A session a source names (a car's coordinator, a pool claim's holder, a dead main) is mapped to the head of its lineage (handover, rotation, adopt), with the old ids as `via`. A main the server's latest look of the net does not show is `dead`, and a close-out is `closed`. Two live mains holding the ticket in progress by its id set `conflict: true` and a line that says so. The CLI prints one line per owner in local time.
 
-**Bounds.** The op runs on a request only: it reads with `fs/promises` (the 64 newest mains' capacity files and the 64 newest train boards; the role records and close-outs the lineage follows once per request), uses the capacity watch's last look of the net (no Herdr or git call, no process), and stops at 2 s. `partial` names each source that did not answer in time or was cut at its cap.
+**Was a returned car sent again?** Compare the app and full commit SHA on the `returned` and `forwarded` rows.
+A later `forwarded` row for the same ticket, app and SHA means the tower forwarded that slip again and the local car book has no new receipt yet.
+The yard's `opened` row records that the train session opened.
+Only `forming` and `departing` can still show `waiting` in the yard.
+A completed `land` ends the train even if it failed, unless the step was voided.
+The train row shows `ended`, with `landed` for a car that merged and `done` otherwise.
+A forward expires after 24 hours, and a restart can leave only unconfirmed history.
+A missing row cannot rule out a resend.
+When `resend` says `unknown`, run `cli.mjs owner <id> --json` on the train or integrator host and check the app and SHA there.
+
+**Bounds.** The op runs on a request only: it reads with `fs/promises` (the 64 newest mains' capacity files and the 64 newest train boards; the role records and close-outs the lineage follows once per request), uses the capacity watch's last look of the net (no Herdr or git call, no process), and stops at 2 s. `partial` names sources that timed out or hit a cap, and marks unreadable train records.
 
 **Other devices.** The server asks only teams whose project folder contains the ticket's checkout, including the folder itself.
 For a lookup, the exact id must appear on a pool item or reservation in just one local project.

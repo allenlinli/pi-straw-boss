@@ -997,9 +997,19 @@ sb server 每分鐘查一次工作紀錄，看到票已釋出、結案或取消�
 
 **比對。** 查詢與每個記錄的 id 都先過看板的票號檢查（`ticketField`），再不分大小寫：`abc-42` 就是 `ABC-42`，而 `#92` 不是 `acme#92`。檢查後變空的 id 會被拒絕，並說明允許的格式。命中分 `ticket`（記錄的 id）與 `subject`（id 以完整詞出現在 todo 主旨、計畫節點、工作池任務或欠的回覆開頭：`fix ABC-12:` 裡有 `ABC-12`，`ABC-123` 裡沒有）。
 
-**答案。** JSON，含 `ticket`、`at`、`conflict` 與 `owners`；每一筆有 `kind`（`main`、`train`、`integrator`、`car`、`pool`、`job`、`closeout`）、`relation`（`doing`、`next`、`done`、`forwarded`、`waiting`、`riding`、`landed`、`returned`、`dropped`、`open`、`claimed`、`sent`、`owes`）、`match`、session 與它的名稱、工作區與分頁、狀態、`since`、綁定的子代理與它是否在跑，以及 `evidence`。順序是進行中、等待中、已結束。來源提到的 session（車的協調者、工作池認領者、已死的主智慧體）會沿著它的傳承（交接、輪替、收養）對到最新的那一個，舊 id 放在 `via`。server 最近一次看網路時沒看到的主智慧體標為 `dead`，收尾紀錄標為 `closed`。兩個活著的主智慧體都以票號把它標成進行中時，`conflict: true`，並附一行說明。CLI 每個持有者印一行，用本地時間。
+**答案。** JSON，含 `ticket`、`at`、`conflict` 與 `owners`；每一筆有 `kind`（`main`、`train`、`integrator`、`car`、`pool`、`job`、`closeout`）、`relation`（`doing`、`next`、`done`、`forwarded`、`waiting`、`riding`、`landed`、`returned`、`dropped`、`open`、`claimed`、`sent`、`owes`、`unknown`）、`match`、session 與它的名稱、工作區與分頁、狀態、`since`、綁定的子代理與它是否在跑，以及 `evidence`。順序是進行中、等待中、已結束。來源提到的 session（車的協調者、工作池認領者、已死的主智慧體）會沿著它的傳承（交接、輪替、收養）對到最新的那一個，舊 id 放在 `via`。server 最近一次看網路時沒看到的主智慧體標為 `dead`，收尾紀錄標為 `closed`。兩個活著的主智慧體都以票號把它標成進行中時，`conflict: true`，並附一行說明。CLI 每個持有者印一行，用本地時間。
 
-**界限。** 這個操作只在被請求時跑：用 `fs/promises` 讀檔（最新的 64 個主智慧體容量檔與最新的 64 個列車看板；傳承要追的角色紀錄與收尾紀錄每次請求只讀一次），用容量監看最近一次看到的網路（不呼叫 Herdr 或 git，不開行程），2 秒後停下。沒及時回應、或在上限處被截掉的來源列在 `partial`。
+**車廂退回後，有人重送嗎？** 比對 `returned` 和 `forwarded` 兩列的 app 與完整 commit SHA。
+同一張票、同一個 app、同一筆 SHA 若有較晚的 `forwarded` 紀錄，表示塔台又轉送了這份車廂單，本機車簿還沒有新的接件紀錄。
+調車場的 `opened` 只記錄列車 session 已開啟。
+只有 `forming` 和 `departing` 的列車才可能在調車場顯示 `waiting`。
+只要 `land` 步驟完成且未作廢，即使失敗，列車也已結束。
+列車那一列會標記 `ended`，車廂已合併就顯示 `landed`，否則顯示 `done`。
+轉送紀錄 24 小時後就過期，server 重啟後也可能只剩未確認的歷史紀錄。
+查不到紀錄，不能斷定沒人重送。
+若 `resend` 顯示 `unknown`，請到列車或整合員所在的主機執行 `cli.mjs owner <id> --json`，核對 app 和 SHA。
+
+**界限。** 這個操作只在被請求時跑：用 `fs/promises` 讀檔（最新的 64 個主智慧體容量檔與最新的 64 個列車看板；傳承要追的角色紀錄與收尾紀錄每次請求只讀一次），用容量監看最近一次看到的網路（不呼叫 Herdr 或 git，不開行程），2 秒後停下。`partial` 列出逾時或超過上限的來源，讀不到列車紀錄時也會標記。
 
 **其他裝置。** server 只向同專案的團隊查詢：這張票所屬的專案目錄必須是團隊綁定的目錄，或位在該目錄下。
 查持有者時，本機工作池項目或保留紀錄上的完整票號必須只對應到一個專案。

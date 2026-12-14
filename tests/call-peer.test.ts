@@ -8,7 +8,7 @@ import { recordPath } from "../src/roles.ts";
 import { type Agent, PROMPT_DIR, World } from "./fakes.ts";
 
 // call_peer (src/callpeer.ts, src/peertargets.ts): a session of the sb net reaches a peer through sb, which finds it when the tool is called: the last writer (sender), its opener (caller), its tab's main or another by
-// name, todo item, or tab (main, of), and its project's integrator. A target whose work went on by handover is reached at its successor.
+// session id, name, todo item, or tab (main, of), and its project's integrator. A target whose work went on by handover is reached at its successor.
 let world = new World();
 afterEach(async () => {
 	await world.stopAll();
@@ -145,6 +145,72 @@ test("main with of: another main by exact name, tab label or id, todo item key; 
 	await mainIn("y", "wB:p1", "wB:t1", "work");
 	await assert.rejects(b.tool(PEER_TOOL, { to: "main", of: "work", message: "x" }), /2 mains match "work".*Matches: .*\(tab work, a\).*work \(tab ops, y\)|2 mains match "work".*work \(tab ops, y\).*\(tab work, a\)/);
 	await assert.rejects(b.tool(PEER_TOOL, { to: "sender", of: "work", message: "x" }), /of names a main: use it with to: main/);
+});
+
+const session = "8f11dc1d-24d4-40df-a4e1-a83486388525", short = session.slice(0, 8);
+
+test("main with of: board_read's local session id and its unique 8+ character prefixes reach the named main", async () => {
+	const a = await mainIn("a", "wA:p1", "wA:t1"), x = await mainIn(session, "wA:p3", "wA:t2", "docs writer");
+	const board = (await a.tool("board_read", { scope: "local" })).details as { local: { main: string; session: string }[] };
+	const id = board.local.find((r) => r.main === "docs writer")!.session;
+	assert.equal(id, x.id);
+	const selectors = [id.slice(0, 8), id, ` ${id.slice(0, 13).toUpperCase()} `];
+	for (const selector of selectors) await a.tool(PEER_TOOL, { to: "main", of: selector, message: "by session" });
+	assert.deepEqual(sentBy(a.id), selectors.map(() => [x.id, "by session"]));
+});
+
+test("main with of: two live mains share a prefix; refuse with full ID advice until the prefix is unique", async () => {
+	const [a] = await tab("a");
+	const x = await mainIn(session, "wA:p3", "wA:t2", "one");
+	const y = await mainIn(`${short}-39ae-41e4-96ab-80832f9e99d5`, "wB:p1", "wB:t1", "two");
+	await assert.rejects(a.tool(PEER_TOOL, { to: "main", of: short, message: "ambiguous" }), /2 mains match.*full session id/i);
+	assert.deepEqual(sentBy(a.id), []);
+	await a.tool(PEER_TOOL, { to: "main", of: x.id, message: "full" });
+	await a.tool(PEER_TOOL, { to: "main", of: y.id.slice(0, 10), message: "longer" });
+	assert.deepEqual(sentBy(a.id), [[x.id, "full"], [y.id, "longer"]]);
+});
+
+test("main with of: session selectors cannot silently pick a different main by exact name or tab label", async () => {
+	const [a] = await tab("a");
+	await mainIn(session, "wA:p3", "wA:t2", "docs writer");
+	world.herdr.addTab("wA:t5", short);
+	await mainIn("other", "wA:p5", "wA:t5", session);
+	for (const selector of [short, session]) await assert.rejects(a.tool(PEER_TOOL, { to: "main", of: selector, message: "clash" }), /2 mains match.*full session id/i);
+	assert.deepEqual(sentBy(a.id), []);
+});
+
+test("main with of: follow handovers even while the predecessor is listed; count distinct live destinations", async () => {
+	const [a] = await tab("a");
+	await mainIn(session, "wA:p3", "wA:t2", "old");
+	const x = await mainIn("successor", "wB:p1", "wB:t1", "new");
+	handed(session, `${short}-middle`);
+	handed(`${short}-middle`, x.id);
+	for (const selector of [session, short, `${short}-mid`, `${short}#2`]) await a.tool(PEER_TOOL, { to: "main", of: selector, message: "update" });
+	assert.deepEqual(sentBy(a.id), Array(4).fill([x.id, "update"]));
+	handed(`${short}-other`, "different");
+	world.herdr.addTab("wA:t5", "other");
+	await mainIn("different", "wA:p5", "wA:t5");
+	await assert.rejects(a.tool(PEER_TOOL, { to: "main", of: short, message: "clash" }), /2 mains match.*full session id/i);
+	assert.equal(sentBy(a.id).length, 4);
+});
+
+test("main with of: an empty selector never falls back to the caller's own tab", async () => {
+	const [a, b] = await tab("a", "b");
+	await a.promote();
+	await assert.rejects(b.tool(PEER_TOOL, { to: "main", of: "  ", message: "missing id" }), /No live main matches/);
+	assert.deepEqual(sentBy(b.id), []);
+});
+
+test("main with of: no delivery to self, an unknown or too short prefix, a non-main, or a missing successor", async () => {
+	const a = await mainIn(session, "wA:p1", "wA:t1", "sender");
+	await live("deadbeef-1234");
+	handed("gone1234-old", "offline");
+	handed("self1234-old", a.id);
+	for (const selector of [short, session, "self1234"]) await assert.rejects(a.tool(PEER_TOOL, { to: "main", of: selector, message: "self" }), /is you/);
+	for (const selector of [short.slice(0, 7), "12345678", "deadbeef", "deadbeef-1234", "gone1234"]) {
+		await assert.rejects(a.tool(PEER_TOOL, { to: "main", of: selector, message: "unknown" }), /No live main matches/);
+	}
+	assert.deepEqual(sentBy(a.id), []);
 });
 
 test("integrator: the one integrator of the checkout's project; none or two refused with what was found", async () => {

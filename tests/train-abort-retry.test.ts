@@ -238,6 +238,12 @@ test("no new handoff on a board race or a ledger write failure, and no reuse by 
 	}
 });
 
+function assertUnconfirmed(reply: string) {
+	assert.doesNotMatch(reply, /no train opened/i);
+	assert.match(reply, /handoff.*session train-2.*not confirmed.*ledger/i);
+	assert.match(reply, /check.*(?:status|records).*do not resend/i);
+}
+
 test("an unconfirmed replacement handoff never replays either session, even across a restart", async t => {
 	for (const failure of ["rejected", "thrown"]) {
 		const f = fixture(t);
@@ -250,14 +256,15 @@ test("an unconfirmed replacement handoff never replays either session, even acro
 			return { status: "failed" };
 		};
 		const [attempt, resend] = await Promise.all([f.send(retry()), f.send()]);
-		assert.match(attempt, /no train opened/);
-		assert.match(resend, /no train opened: .*handoff/i);
+		assertUnconfirmed(attempt);
+		assertUnconfirmed(resend);
 		assert.equal(during?.opened?.main, "train-2", "replacement identity durable before delivery");
 		assert.notEqual(during?.outcome, "opened", "a restart during delivery cannot confirm it");
 		for (const restart of [false, true]) {
 			if (restart) f.restart();
 			assert.equal(await f.send(), resend);
-			for (const request of [retry(), retry("train-2"), text + "\n"]) assert.match(await f.send(request), /no train opened/);
+			for (const request of [retry(), retry("train-2")]) assertUnconfirmed(await f.send(request));
+			assert.match(await f.send(text + "\n"), /no train opened/);
 			assert.deepEqual(f.ledger.entries()[0]?.retired?.map(r => r.session), ["train-1"]);
 			assert.equal(trainOpenOf(f.slot, train.project, CODE, Date.now()), undefined);
 			assert.equal(trainOpenOf(f.slot, train.project, CODE, Date.now(), "include-reserved")?.main, "train-2", "other towers cannot reuse the code");
@@ -281,11 +288,11 @@ test("a confirmed handoff survives a failed final ledger write without another w
 	};
 	const reply = await f.send(retry());
 	assert.match(reply, /handoff.*ledger.*request was sent/i);
-	assert.doesNotMatch(reply, /no train opened/);
-	assert.match(await f.send(), /no train opened: .*handoff/i);
+	assertUnconfirmed(await f.send());
+	assertUnconfirmed(reply);
 	f.restart();
-	assert.match(await f.send(), /no train opened: .*handoff/i);
-	assert.match(await f.send(retry("train-2")), /no train opened/);
+	assertUnconfirmed(await f.send());
+	assertUnconfirmed(await f.send(retry("train-2")));
 	assert.equal(f.h.panes.filter(p => p.tokens.sb_train).length, 1, "a train that received work must not be killed");
 	assert.equal(f.delivered.length, 2);
 	assert.deepEqual(f.queued, []);

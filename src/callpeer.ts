@@ -7,14 +7,13 @@ import type { Kit, Role } from "./state.ts";
 import { checkoutProject, repoRoot } from "./train/appsconfig.ts";
 
 // `call_peer`: a session's way to a peer of the sb net, found by sb when it is called (the boss, 2026-11-26: 「sb 包一個工具，當下找 main」, then 「agent 在同一個 sb net 找彼此，應該都可以有語法糖包好吧？intercom 直接呼叫通常是備用的」).
-// Targets (peertargets.ts reads what they need): `sender`, the session that last wrote to this one; `caller`, the session that opened it (a successor's old main until it took over, else the opener's mark); `main`, the tab's
-// main from the broker's record, or with `of` another main by exact name, todo item key, or tab; `integrator`, the one integrator of the checkout's project. A session whose work went on by handover is reached at its successor.
+// `main` uses the broker's tab record unless `of` names a main by session ID, exact name, todo item key or tab (peertargets.ts).
 // A member, a main of any kind, and a train have it in their active tools, set before each run's first model call as thread_post is (threadtools.ts); a tower and a subagent never see it, and a call from a tower is refused.
 
 export const PEER_TOOL = "call_peer";
 const TARGETS = ["sender", "caller", "main", "integrator"] as const;
 type To = (typeof TARGETS)[number];
-export const PEER_DESCRIPTION = "Message a net peer (uses live successor after handover). to: sender (last writer), caller (opened you), main (your tab; of: another name/item/tab), integrator (your project). ask expects a reply.";
+export const PEER_DESCRIPTION = "Message a peer (follows handovers). to: sender (last writer), caller (opener), main (your tab; of: name/item/tab/board_read session ID or unique 8+ prefix), integrator (project). ask for a reply.";
 export const peerParameters = () => Type.Object({
 	// An enum, not a union of literals: 89 bytes fewer on every turn (pi-ai's validator checks `enum`).
 	to: Type.Unsafe<To>(Type.String({ enum: TARGETS })),
@@ -70,14 +69,15 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 			return { id: kept[0]!.session.id, what: `the integrator of project ${project.project}` };
 		}
 		if (of === undefined) {
-			if (role() === "main") throw new Error("You are your tab's main: name another main with of (its name, a todo item key, or its tab).");
+			if (role() === "main") throw new Error("You are your tab's main: name another main with of (its session ID from board_read, name, todo item key, or tab).");
 			await sync();
 			if (s.mainId) return { id: s.mainId, what: `the main of tab ${s.info.tab}` };
 			if (role() === "train") throw new Error("A train's tab has no main: name one with of, or use call_tower.");
 			throw new Error(`Your tab ${s.info.tab ?? ""} has no main agent. When your work grows, call boss_promote to become it (dispatching a subagent promotes you); report coordination friction with call_tower.`);
 		}
 		const { sessions, ps } = await read(), mains = mainsOf(sessions, ps), hit = selectMains(of, mains, handed, me());
-		if (hit.length !== 1) throw new Error(`${hit.length ? `${hit.length} mains match` : "No live main matches"} "${of}" (exact name, todo item key t_… or <session8>#<id>, tab id or label). ${hit.length ? "Matches" : "Mains"}: ${candidates(hit.length ? hit : mains)}.`);
+		if (!hit.length) throw new Error(`No live main matches "${of}" (session ID or unique prefix of 8+ characters, exact name, todo item key t_… or <session8>#<id>, tab ID or label). Mains: ${candidates(mains)}.`);
+		if (hit.length > 1) throw new Error(`${hit.length} mains match "${of}". Use the full session ID from board_read or a unique tab ID. Matches: ${candidates(hit)}.`);
 		return { id: hit[0]!.id, what: `the main of tab ${hit[0]!.tab.label}` };
 	};
 	return () => {
@@ -90,7 +90,7 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 				if (!(TARGETS as readonly string[]).includes(to)) throw new Error(`to is ${TARGETS.join(", ")}, not ${JSON.stringify(to)}`);
 				if (!message.trim()) throw new Error("The message is empty");
 				if (of !== undefined && to !== "main") throw new Error("of names a main: use it with to: main");
-				const target = await resolve(to, of?.trim() || undefined);
+				const target = await resolve(to, of?.trim());
 				if (target.id === me()) throw new Error(`${target.what} is you: nothing to send`);
 				const name = (await read()).sessions.find((x) => x.id === target.id)?.name ?? target.id;
 				const result = await post(target.id, message, "call_peer", to === "main" && of === undefined ? "tab" : to, ask === true);

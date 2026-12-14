@@ -257,7 +257,7 @@ export function createGate(d: GateDeps) {
 				const old = readLedger(d.slot, ws, now).find(r => r.outcome === "opened" && r.opened?.main === from.id)?.opened;
 				if (old?.train && unusedBoard(d.slot.stateDir, old.train)) {
 					i.seen();
-					return reply(i, { id: old.sender }, { role: "main" }, `sb: ${trainLabel(old.train.code)} of project ${old.train.project} (session ${from.id}) declared ${ABORT}. After it goes idle, to replace it call_tower why shared, first line "${RETRY}: ${from.id}", then the unchanged original train: manifest.`, true).then(() => true);
+					return reply(i, { id: old.sender }, { role: "main" }, `sb: ${trainLabel(old.train.code)} of project ${old.train.project} (session ${from.id}) declared ${ABORT}. Confirm the startup problem is fixed and the train is idle before retrying once: call_tower why shared, first line "${RETRY}: ${from.id}", then the unchanged original train: manifest.`, true).then(() => true);
 				}
 			}
 			// A retry cannot fall through as a fresh manifest, even when direct train handling is off.

@@ -153,7 +153,7 @@ test("an accepted retirement waits for a slow session shutdown on the control ch
 		} } },
 		cfg: { run: f.h.runFor("wA:p7"), sleep: f.clock.sleep }, me: () => "tower",
 		s: { at: { workspaceId: "wA" }, c: { listSessions: async () => f.sessions } },
-	} as unknown as Kit, { closeSelf: assert.fail, check: () => undefined });
+	} as unknown as Kit, { closeSelf: () => assert.fail("the tower never closes itself"), check: () => undefined });
 	control.register();
 	f.d.close = (session, retire) => control.closeMain(session, { retire });
 	f.clock.at(62_000, () => { f.sessions.pop(); f.h.panes = f.h.panes.filter(p => p !== old); });

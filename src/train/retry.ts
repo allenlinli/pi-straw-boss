@@ -58,7 +58,7 @@ export async function recordRetry(env: OpenerEnv, dir: string, input: OpenReques
 	const { row: prior, old, proof: { key } } = original(env, opened.train!, dir, input);
 	if (!isDeepStrictEqual(old.kept, opened.kept) || opened.main === old.main || prior.retired?.some(r => r.session === opened.main)) throw new Error("The train ledger changed or the new session is not fresh");
 	const next: LedgerRow = { ...prior, opened, at: Date.now(), retired: [...(prior.retired ?? []), { session: old.main, pane: old.pane, tab: old.tab, at: prior.at }] };
-	const refusal = `The handoff to replacement train session ${opened.main} is not confirmed in the ledger. Check that session; do not resend this train.`;
+	const refusal = `The handoff to replacement train session ${opened.main} is not confirmed in the ledger. Check the session status or records; do not resend this train.`;
 	const reserved: LedgerRow = { ...next, outcome: "failed", error: refusal };
 	const ledger = env.ledger!, current = () => ledger.entries().find(r => r.key === key);
 	ledger.put(reserved);

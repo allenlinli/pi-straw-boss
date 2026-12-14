@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { RETIRE_WAIT_MS } from "../closing.ts";
 import { bodyOf } from "../header.ts";
 import { type Pane, type Session, waitFor } from "../herdr.ts";
 import { type AbortProof, retryLine, unusedBoard } from "../train/preflight.ts";
@@ -77,10 +79,10 @@ function retirement(d: TrainDeps, c: DirectCall, train: TrainId, session: string
 		if (holders.length !== 1 || owners.length !== 1 || p?.pane_id !== old.pane || p.tab_id !== old.tab || p.workspace_id !== c.ws || p.agent !== "pi" || p.tokens?.sb_role !== TRAIN || p.tokens.sb_train !== proof.train || p.tokens.sb_opened_by !== c.from.id || s?.id !== session || s.herdrLocation?.paneId !== old.pane || !["ok", "current"].includes(s.herdrLocation.status) || s.status !== "idle" || !["idle", "done"].includes(p.agent_status ?? "") || !unusedBoard(d.stateDir, train)) throw new OpenLimitError("Cannot verify one idle original train in this workspace before assembly");
 		const ack = await d.close(session, proof);
 		if (!ack || typeof ack !== "object" || !("closed" in ack) || ack.closed !== true || !("main" in ack) || ack.main !== session) throw new OpenLimitError("The original train has not confirmed its exit");
-		const gone = await waitFor(d.sleep ?? (async () => {}), async () => {
+		const gone = await waitFor(d.sleep ?? sleep, async () => {
 			const live = await read();
 			return !live.holders.length && !live.owners.length;
-		}, 5000, 250);
+		}, RETIRE_WAIT_MS, 500);
 		if (!gone) throw new OpenLimitError("The original train or its pane is still present");
 	} };
 }

@@ -1,5 +1,5 @@
 import { isStandingPane } from "./standing.ts";
-import type { NormalEnd } from "./closing.ts";
+import { type NormalEnd, RETIRE_WAIT_MS } from "./closing.ts";
 import { randomUUID } from "node:crypto";
 import { createDeadPanes } from "./deadpane.ts";
 import { subagents } from "./netdata.ts";
@@ -7,14 +7,14 @@ import { type Pane, panes, type Session, waitFor, workspaces } from "./herdr.ts"
 import { type HandedOver, readRecords } from "./roles.ts";
 import { type Kit, REGISTER } from "./state.ts";
 import { TRAIN } from "./trainrole.ts";
-
-// A tower closes the mains it opened (boss_open_main), and a main that handed over to a live successor (boss_handover), whoever opened it (docs/specs/2026-11-23-tower-close-panes.md). It asks the main's own extension to quit as /boss close does, and the main decides: it checks that the
-// request is from the tower of its workspace, that a tower opened it (its pane's `sb_opened_by` token) or it handed over (its `successor` entry), and that nothing running would be lost, as `/boss close all`
-// checks. The ask goes over one intercom extension channel that towers, the mains a tower opened, and the mains that handed over register, `straw-boss/control`, with the "capable" audience;
-// the sender id is the one the session reports to the broker (self-reported, a same-user trust boundary), and a request is for one session (`to`). It does not go through the GUI server, which may be stopped, and a bridge's close
-// (bridge.ts) answers only that server.
-// A distinct retire-train request leaves an old extension silent, never accidentally accepting an ordinary close.
 import type { AbortProof } from "./train/preflight.ts";
+
+// The main judges its own close (docs/specs/2026-11-23-tower-close-panes.md). Intercom's capable audience, not the GUI bridge; the broker's sender id is self-reported, a same-user trust boundary.
+// Each request names one `to` and `reqId`; the result goes back to the sender with the same `reqId` and `accepted`.
+//   tower → main: close-main { interrupt?: true } or retire-train { proof: AbortProof }; both answer close-main-result { reason?, busy? }.
+//   Only a train that declared the matching abort can retire; an older extension ignores this distinct request instead of accepting a normal close.
+//   tower identity → main: watch { key, state, text } → watch-result (bosswatch.ts).
+//   successor → old main: took-over → took-over-result (rotclose.ts).
 
 export const CONTROL = "straw-boss/control";
 const ASK_MS = 10_000, RETRY_MS = 15_000, RETRY_STEP_MS = 3000, QUIT_MS = 30_000;
@@ -169,7 +169,7 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 			for (let waited = 0; !opts?.retire && got?.busy && waited < RETRY_MS; waited += RETRY_STEP_MS) (await sleep(RETRY_STEP_MS), (got = await ask(main.id, interrupt)));
 			if (!got) throw new Error(`${name} did not answer the close request within ${ASK_MS / 1000} s (an older pi-straw-boss, or a stuck session); close it in its terminal`);
 			if (!got.accepted) throw new Error(`${name} will not close: ${got.reason ?? "refused"}`);
-			const gone = await waitFor(sleep, async () => !(await s.c.listSessions().catch(() => [main])).some((x) => x.id === main.id), QUIT_MS, 500);
+			const gone = await waitFor(sleep, async () => !(await s.c.listSessions().catch(() => [main])).some((x) => x.id === main.id), opts?.retire ? RETIRE_WAIT_MS : QUIT_MS, 500);
 			return { text: gone ? `${name} quit and its pane closed.` : `${name} accepted and is shutting down; its pane closes once pi has exited.`, main: main.id, name, closed: Boolean(gone) };
 		}) as CloseMain,
 		/** The main's side of a watch line (bosswatch.ts): the handler that judges the sender and hands the line to pi. */

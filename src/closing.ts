@@ -3,8 +3,8 @@ import { resolveExe } from "./exe.mjs";
 import { report } from "./herdr.ts";
 import type { Kit } from "./state.ts";
 
-const MARK_MS = 1000, CLOSEOUT_MS = 20_000;
-
+const MARK_MS = 1000, CLOSEOUT_MS = 20_000, EXIT_POLLS = 120;
+export const RETIRE_WAIT_MS = EXIT_POLLS * 500 + 15_000; // afterExit plus shutdown and Herdr overhead, for each independent exit witness
 /**
  * Closes a pane once the pi process `pid` has exited (at most 60 s), from a process of its own, so pi's shutdown runs to the end first. Windows has no sh, so there
  * the wait runs in node (pi runs on node there; a Bun-built pi would read `-e` as its own flag, so sh stays the waiter elsewhere).
@@ -12,9 +12,9 @@ const MARK_MS = 1000, CLOSEOUT_MS = 20_000;
 export const afterExit = (pid: number, args: string[]) => {
 	// Both programs are found by absolute path (a `herdr.exe` or `sh` in the project folder is never run); one that is not found throws ExeNotFound, which the caller's catch reports.
 	const herdr = resolveExe(process.env.HERDR_BIN_PATH || "herdr");
-	const sh = `i=0; while kill -0 ${pid} 2>/dev/null && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done; exec "$0" "$@"`;
+	const sh = `i=0; while kill -0 ${pid} 2>/dev/null && [ $i -lt ${EXIT_POLLS} ]; do sleep 0.5; i=$((i+1)); done; exec "$0" "$@"`;
 	const node = `const [bin, ...args] = process.argv.slice(1); let i = 0; const alive = () => { try { return process.kill(${pid}, 0); } catch (e) { return e.code === "EPERM"; } };
-	const t = setInterval(() => { if (alive() && ++i < 120) return; clearInterval(t); require("node:child_process").spawn(bin, args, { stdio: "ignore", windowsHide: true }).on("error", () => {}); }, 500);`;
+	const t = setInterval(() => { if (alive() && ++i < ${EXIT_POLLS}) return; clearInterval(t); require("node:child_process").spawn(bin, args, { stdio: "ignore", windowsHide: true }).on("error", () => {}); }, 500);`;
 	const [cmd, pre] = process.platform === "win32" ? [process.execPath, ["-e", node]] : [resolveExe("sh"), ["-c", sh]];
 	spawn(cmd, [...pre, herdr, ...args], { detached: true, stdio: "ignore", windowsHide: true }).on("error", () => {}).unref();
 };

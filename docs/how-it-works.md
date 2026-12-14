@@ -1545,6 +1545,16 @@ The coordinator (a main) runs its acceptance, then sends the car slip. The integ
 
 It runs on its own once it departs; the integrator does not supervise it. It never waits on a person, and the tower closes it after its `milestone`; since 0.135.0 sb records that milestone and closes the train itself once the train's pane is idle, when the train's board says it ended (a completed `land`, or `train end`). A run wakes, with sb's note, when the board does not say so, a manifest's sender is not the project's integrator, or the open or the close fails.
 
+The train starts pi in the app's `dir` from the project's `apps.json`, relative to the project checkout, so pi loads the app's instructions before assembly creates the train worktree.
+The project still supplies the settings, quota, departure record and car checks.
+Without a configured directory the train keeps its old working directory; conflicting app names, missing folders and paths outside the checkout stop the open before sb creates a tab.
+
+With direct train handling on, a train that cannot start can declare `abort-before-assembly` as the entire `call_tower` message (`why: blocked`, `reply: false`) before creating any step, running a monitor or changing a car, then end its turn.
+Only the original local integrator can request a replacement: send the same `call_tower` (`why: shared`) with one line prepended to the unchanged manifest, `retry-before-assembly: <full old session id>`.
+The old session must still be present and idle, confirm the declaration and quit; sb waits for both the session and its pane to disappear before opening another tab on the same departure.
+A missing session, an existing trainboard folder or a car added after departure rules out this retry.
+An ordinary resend still returns the recorded session.
+
 The manifest carries every car's slip, and the integrator never restates one: when the integrator's `call_tower` (`why=shared`) carries a manifest (its `project:` and `code:`), sb appends to the message the slip of each car of the integrator's `train` todo of that code, verbatim from the tower's forward on its branch, so the train reads its cars from the slips the coordinators wrote. A slip the message already holds stays when it matches the forward word for word; the call is refused, and nothing is sent, when no `train` todo names the code, a car of it has no forward on the branch or has ended in the sb server's book (the integrator returned or dropped it before the open: take it off the todo; a book that cannot be read refuses too), or a slip in the message names a head that is no car of the todo or differs from its forward.
 
 </details>

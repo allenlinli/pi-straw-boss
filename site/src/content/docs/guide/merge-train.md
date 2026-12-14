@@ -44,6 +44,18 @@ A train does these steps, then ends:
 5. Where its stages say so, deploys and verifies.
 6. On a failure, rolls back or reports.
 
+The train starts in the app folder named by `dir` in the project's `apps.json` so pi reads the app's instructions before creating the assembly worktree.
+For example, `"dir": "apps/web"` means `apps/web` under the project checkout, not a folder named in the manifest.
+
+If startup fails before any step, monitor or car change, use direct train handling to retry without a tower run:
+
+1. The train calls `call_tower` with `why: blocked`, `reply: false` and the message `abort-before-assembly`, then ends its turn without closing its pane.
+2. Once the train is idle, the original local integrator calls `call_tower` with `why: shared`, puts `retry-before-assembly: <full old session id>` on the first line and repeats the original manifest from the next line.
+3. sb asks that train to confirm and quit, then waits for both the session and its pane to disappear before opening a new session with the same code, cars and departure settings.
+
+Without the extra line, sb returns the recorded session.
+If the old session is gone, a trainboard folder exists or another car has joined, sb refuses the replacement.
+
 A car has four states, and the sb server sends the coordinator a notice for each:
 
 ```mermaid

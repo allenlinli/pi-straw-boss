@@ -44,6 +44,18 @@ sequenceDiagram
 5. 在它的階段有寫的地方部署並驗證。
 6. 失敗時回滾或回報。
 
+火車會在專案 `apps.json` 的 `dir` 指定的 app 資料夾裡啟動，讓 pi 在建立組裝用的 worktree 之前就能讀到 app 的指示。
+例如，`"dir": "apps/web"` 指的是專案根目錄下的 `apps/web`，清單不能指定啟動目錄。
+
+若已啟用直接發車，火車啟動受阻，且尚未建立步驟、執行監看程式或變更車廂狀態，就可以這樣重送，不必喚醒塔台：
+
+1. 火車呼叫 `call_tower`，指定 `why: blocked` 和 `reply: false`，訊息只寫 `abort-before-assembly`，然後結束這一回合，保留窗格。
+2. 等火車閒置後，原先發車的本機整合員呼叫 `call_tower`，指定 `why: shared`，訊息第一行寫 `retry-before-assembly: <舊 session 的完整 id>`，從第二行開始照原文貼上清單。
+3. sb 請舊火車確認中止並退出，等到舊 session 和窗格都消失，才以原來的代號、車廂和發車設定開新 session。
+
+沒加第一行就重送，sb 仍會回覆紀錄裡的 session。
+如果找不到舊 session、火車已有看板目錄，或發車後又加了車廂，sb 就拒絕更換 session。
+
 車廂有四個狀態，sb server 會為每一個發通知給協調者：
 
 ```mermaid

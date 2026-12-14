@@ -315,7 +315,7 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 		};
 		pi.registerTool({
 			name: "train_car", label: "train_car",
-			description: "Set a car's fate. sb notifies its coordinator; never send it yourself. Integrator: received with train and departs, or returned with reason. Train (or receiving integrator once gone): returned, dropped with round, reason and evidence, or landed after every required target's deploy-verify passes this round. Disambiguate a ticket with app or head.",
+			description: "Set a car's fate. sb notifies its coordinator; never send it yourself. Integrator: received with train and departs, or returned with reason. Train (or receiving integrator once gone): returned, dropped with round, reason and evidence, or landed after every required target's deploy-verify passes this round. Disambiguate a ticket with app or head. Startup failed before any work? Do not change cars. Train: call_tower blocked, reply false, message abort-before-assembly. Original integrator: call_tower shared, retry-before-assembly: <old session id> on its own line before the unchanged manifest.",
 			parameters: Type.Object({
 				car: Type.Optional(Type.String({ description: "The car's first ticket: the first of the slip's tickets:, not the slip's car: (which names the car's app). Every state needs it; restart does not." })),
 				state: Type.Union([...CAR_STATES.map((x) => Type.Literal(x)), Type.Literal("restart")], { description: "A car's state to set, or restart: list the car slips the sb server held before its last restart that name you (a private resend list, not facts)." }),

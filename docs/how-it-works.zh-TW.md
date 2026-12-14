@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 3c7715fb -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 2ad5259c -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1549,11 +1549,15 @@ app 的 `integration.stages` 列出整合員帶每列火車走過的階段：`me
 設定、火車數量上限、發車紀錄和車廂檢查仍以專案為準。
 沒設定 `dir` 就沿用原本的工作目錄；若 app 名稱互相矛盾、資料夾不存在或路徑超出專案範圍，sb 就不開分頁。
 
-若已啟用直接發車，火車啟動受阻，且尚未建立步驟、執行監看程式或變更車廂狀態，就能呼叫 `call_tower`（`why: blocked`、`reply: false`），訊息只寫 `abort-before-assembly`，然後結束這一回合。
-只有原先發車的本機整合員能要求換一個 session：再次呼叫 `call_tower`（`why: shared`），在原封不動的清單前加一行 `retry-before-assembly: <full old session id>`，填入舊 session 的完整 id。
+若已啟用直接發車，火車啟動受阻，且尚未建立步驟、執行監看程式或變更車廂狀態，火車就呼叫兩次 `call_tower`（兩次都指定 `why: blocked`、`reply: false`）。
+第一則訊息說明啟動失敗的原因，第二則只寫 `abort-before-assembly`。
+火車接著結束這一回合，保留窗格。
+只有原先發車的本機整合員能要求換一個 session，而且必須先排除問題，等火車閒置。
+整合員呼叫一次 `call_tower`（`why: shared`），訊息第一行寫 `retry-before-assembly: <full old session id>`，填入舊 session 的完整 id，從第二行開始照原文貼上清單。
 舊 session 必須仍在、處於閒置狀態，並確認中止後退出；sb 等到舊 session 和窗格都消失，才沿用同一筆發車紀錄開新分頁。
 如果找不到舊 session、火車已有看板目錄，或發車後又加了車廂，就不能這樣重送。
-直接重送原清單，sb 仍會回覆紀錄裡的 session。
+只重送原清單不會另開新火車。
+若 sb 無法確認交接結果，請用回覆中的 session id 查詢新火車的狀態或紀錄，不要重送。
 
 清單帶著每節車廂的車廂單，而整合員從不自己重寫車廂單：整合員的 `call_tower`（`why=shared`）帶著清單（它的 `project:` 和 `code:`）時，sb 會把整合員那個代號的 `train` todo 裡每節車廂的車廂單附加到訊息後面，原文取自它分支上塔台的轉發，所以火車從協調者寫的車廂單讀到它的車廂。訊息裡已有的車廂單，和轉發逐字相同時就保留；沒有 `train` todo 指名這個代號、其中某節車廂在分支上沒有轉發、或已在 sb server 的帳本裡結束（整合員在開啟前退回或丟下了它：把它從 todo 拿掉；帳本讀不到時也一樣拒絕），或訊息裡某張車廂單的 head 不是 todo 裡的車廂、或和它的轉發不同時，這次呼叫會被拒絕，什麼也不送出。
 

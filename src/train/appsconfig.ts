@@ -244,11 +244,22 @@ export function projectAppsDir(dir: string): string | undefined {
 	return outer ? main : dir;
 }
 
+/** A workspace alias and pi's physical cwd can name the same checkout. A nested app merely linking its own settings to the same file is not that checkout. */
+export function sameAppsFile(file: string, snapshot: string): boolean {
+	if (file === snapshot) return true;
+	const checkout = (path: string) => {
+		const settings = dirname(path), parent = dirname(settings);
+		return basename(settings) === "straw-boss" ? dirname(parent) : parent;
+	};
+	try { return realpathSync(file) === realpathSync(snapshot) && realpathSync(checkout(file)) === realpathSync(checkout(snapshot)); }
+	catch { return false; }
+}
+
 /** A train starts inside the checkout, possibly in an app with a repository and even a config of its own. Follow ancestors back to the file the opener read, never a path supplied by the train. */
 export function trainProjectDir(cwd: string, file?: string): string {
 	for (let dir = resolve(cwd); ; dir = dirname(dir)) {
 		const root = gitRoot(dir), found = appsFile(root);
-		if (file ? found.file === file : found.exists) return root;
+		if (file ? sameAppsFile(found.file, file) : found.exists) return root;
 		if (dirname(root) === root) return cwd;
 		dir = root;
 	}

@@ -107,7 +107,10 @@ test("a linked checkout keeps its own evidence root even when the main config is
 	symlinkSync(r.cwd, alias, "dir");
 	const app = trainFolder(linked, "acme", "web");
 	assert.equal(app, join(linked, entry.dir));
-	assert.equal(trainProjectDir(app, join(alias, ".straw-boss", "apps.json")), linked);
+	const snapshot = join(alias, ".straw-boss", "apps.json");
+	assert.equal(trainProjectDir(app, snapshot), linked);
+	symlinkSync(join(r.cwd, ".straw-boss"), join(app, ".straw-boss"), "dir");
+	assert.equal(trainProjectDir(app, snapshot), linked, "the app linking the project config does not own the evidence");
 	assert.equal(trainProjectDir(app, join(r.root, "unrelated", "apps.json")), app);
 });
 

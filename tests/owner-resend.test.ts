@@ -49,6 +49,10 @@ function yard(status: YardTrain["status"] = "opened") {
 }
 const ask = (over: Partial<OwnerDeps> = {}) => lookupOwners(q, { stateDir: root, now, live: new Map(), cars: book(), ...over });
 const pending = (a: OwnerAnswer) => a.owners.filter(o => o.relation === "forwarded").map(o => [o.app, o.head, o.since]);
+function noHint(a: OwnerAnswer) {
+	assert.ok(!("resend" in a), a.resend);
+	assert.doesNotMatch(ownerLines(a).join("\n"), /resend:/);
+}
 function unknown(a: OwnerAnswer, head = SHA_A) {
 	const advice = a.resend ?? "";
 	assert.match(advice, /unknown.*(?:train|integrator) host.*owner T-15/i);
@@ -81,6 +85,8 @@ for (const head of [SHA_A, SHA_B]) test(`#38: a later forward of ${head[0]} surv
 	const lines = ownerLines(a);
 	assert.ok(lines.some(s => s.includes("forwarded") && s.includes(`${app}@${head}`) && s.includes("awaiting receipt")));
 	assert.ok(lines.some(s => s.includes("returned") && s.includes(`${app}@${SHA_A}`)));
+	if (head === SHA_A) noHint(a);
+	else unknown(a);
 });
 
 test("compare every matching life, not array order, a different app or a different ticket; never resurrect expired forwards", async () => {
@@ -115,6 +121,7 @@ test("an opened or refused yard row is history even without a board; only a form
 		const a = await ask({ cars: book([], []) });
 		assert.deepEqual(a.owners.map(o => [o.state, o.relation]), [[status, relation]]);
 		if (status === "opened") unknown(a);
+		if (relation === "waiting") noHint(a);
 	}
 });
 
@@ -141,8 +148,37 @@ test("a returned or removed car no longer rides even if the rest of the train st
 	assert.ok(a.owners.some(o => o.relation === "dropped"));
 });
 
+test("a complete empty book or ordinary todo has no resend question", async () => {
+	const cars = book([], []);
+	noHint(await ask({ cars }));
+	noHint(await ask({ cars, sources: { capacity: async () => [{ kind: "main", relation: "doing", session: "coord", match: "ticket", evidence: [{ source: "todo" }] }] } }));
+});
+
+test("a capacity cut alone does not put a current receipt in doubt", async () => {
+	const dir = join(root, "capacity");
+	mkdirSync(dir);
+	for (let i = 0; i < 65; ++i) writeFileSync(join(dir, `main-${i}.json`), "{}");
+	const a = await ask({ cars: book([], [life([received()])]) });
+	assert.deepEqual(a.partial, ["capacity"]);
+	noHint(a);
+});
+
+test("a confirmed landing or a current or landed board settles the ride", async () => {
+	noHint(await ask({ cars: book([], [life([received(), { state: "landed", at: iso(now), by, version: "1.0.0", commit: SHA_B }])]) }));
+	yard();
+	publish({ steps: [] });
+	noHint(await ask({ cars: book([], []) }));
+	publish({ steps: [{ ...board.steps[2]!, outcome: "passed" }] });
+	noHint(await ask({ cars: book([], []) }));
+});
+
+test("a drop without a later forward suggests checking another host only if applicable", async () => {
+	const a = await ask({ cars: book([], [life([received(), { ...returned, state: "dropped" }])]) });
+	unknown(a);
+	assert.match(a.resend!, /if .*host/i);
+});
+
 test("unknown on a cut, bad evidence, missing book or restart; unconfirmed history cannot swallow a real forward", async () => {
-	unknown(await ask({ cars: book([], []) }), "");
 	const dir = publish();
 	unknown(await ask({ cars: undefined }));
 	const history = { ...life([received()]), key: "web-a" };

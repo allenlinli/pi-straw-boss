@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 2ad5259c -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ ac5b9f97 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -109,7 +109,7 @@ stateDiagram-v2
    移入的分頁已有主智慧體時，聊天者無法自動升任，也不能用 `boss_promote` 升任；若有列車，連 `/boss` 也不能接手。
    查詢失敗時，sb 不會向原分頁提出升任請求。
    若在啟動時查詢失敗，sb 會按加入時的重試間隔重新查詢，無須重新加入，也不會再索取開啟者的一次性憑據。
-3. 一個分頁只有一個主智慧體。智慧體絕不會接手既有的主智慧體：分頁的主智慧體還活著時，`boss_promote` 會被拒絕並附上訊息，自動升任也會跳過。聊天者仍然可以派自己的子智慧體，但它的 prompt 要它先用 `call_peer`（`to: main`）通知主智慧體：它要做什麼、會用到哪些資源。sb 在呼叫當下從 broker 的紀錄找出分頁的主智慧體，所以交接之後的訊息會送到接手的那一位。同一個工具也能送到 sb 在呼叫當下指得出的其他同伴：`sender`（呼叫者分支上最新一則 intercom 訊息的寄件 session）、`caller`（接班者在接手前是舊 main，否則是開啟者標記指名的 session；塔台開的整合員是那座塔台；隊友裝置與沒人開啟的 session 會被拒絕）、帶 `of` 的 `main`（以精確名稱、待辦項目鍵 `t_…` 或 `<session8>#<id>`、分頁 id 或標籤找另一個活著的主智慧體；零個或多個相符會被拒絕，並列出至多五個候選）、`integrator`（checkout 所屬專案唯一活著的整合員，找法與開門時相同；零個或多個都會被拒絕）。角色紀錄說已交接的對象，會送到它的接班者。聊天者、任何種類的主智慧體與列車的啟用工具裡都有它；塔台用 `tower_send` 與 `tower_reply` 回覆，子智慧體沒有 sb 工具。sb net 以外的 session 與診斷仍用原始 intercom。
+3. 一個分頁只有一個主智慧體。智慧體絕不會接手既有的主智慧體：分頁的主智慧體還活著時，`boss_promote` 會被拒絕並附上訊息，自動升任也會跳過。聊天者仍然可以派自己的子智慧體，但它的 prompt 要它先用 `call_peer`（`to: main`）通知主智慧體：它要做什麼、會用到哪些資源。sb 在呼叫當下從 broker 的紀錄找出分頁的主智慧體，所以交接之後的訊息會送到接手的那一位。同一個工具也能送到 sb 在呼叫當下指得出的其他同伴：`sender`（呼叫者分支上最新一則 intercom 訊息的寄件 session）、`caller`（接班者在接手前是舊 main，否則是開啟者標記指名的 session；塔台開的整合員是那座塔台；隊友裝置與沒人開啟的 session 會被拒絕）、帶 `of` 的 `main`（以精確名稱、`board_read` 列出的工作階段 ID 或能唯一識別對象的前綴（至少 8 碼）、待辦項目鍵 `t_…` 或 `<session8>#<id>`、分頁 id 或標籤找另一個活著的主智慧體；零個或多個相符會被拒絕，並列出至多五個候選）、`integrator`（checkout 所屬專案唯一活著的整合員，找法與開門時相同；零個或多個都會被拒絕）。角色紀錄說已交接的對象，會送到它的接班者。聊天者、任何種類的主智慧體與列車的啟用工具裡都有它；塔台用 `tower_send` 與 `tower_reply` 回覆，子智慧體沒有 sb 工具。sb net 以外的 session 與診斷仍用原始 intercom。
 4. 主智慧體不會降級。它的 session 結束後，分頁就沒有主智慧體，直到有聊天者升任為止（這時聊天者的 prompt 會提議升任）。`/boss` 是使用者手動接手：即使已經有別的主智慧體，它也會讓這個 session 成為分頁的主智慧體。
 5. 主智慧體有一種**類型**：`coordinator`（預設：規劃並派工）、`integrator`（專案的合併火車）、`standing`（負責一個系統或一台機器，沒有結束的時候）。類型就是這個主智慧體執行的 prompt：`main.md`，integrator 再加上 `integrator.md`；值守主智慧體只執行 `standing.md`，裡面是每一輪值守都需要的規則，沒有 `main.md` 的派工與收工規則（2026-11-26，[值守規格](specs/2026-11-26-standing-prompt.md)）。coordinator 與 integrator 從 `planning.md` 讀取派工設定：按負責的 app 拆分工作、每個工作者出發前先開 todo、相依的任務用 `blockedBy`、平行寫入的工作者各用一個 worktree、工作者平行出發（在無人值守的裝置上受它的產能預算限制）。計畫在待辦的 `graph` 欄位裡的協調圖（pi-todo-ledger 0.4.0；舊的 `metadata.graph` 仍算數）（`single-loop`、`fan-out/fan-in`、`orchestrator-worker`；由 `planGraph` 讀取，取最新的未完成者）是頁面上的標示，沒有 prompt 會隨它改變（0.83.0，[lite-main 規格](specs/2026-11-23-lite-main.md)）。coordinator 或值守主智慧體用 `todo` 建立待辦後，若未完成的待辦都沒有協調圖，那次結果會附上濃縮的 planning.md 第 2 節（0.101.0，[協調圖規格](specs/2026-11-26-plan-graph-jit.md)）。
 

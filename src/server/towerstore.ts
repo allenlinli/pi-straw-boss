@@ -333,18 +333,18 @@ export function readLedger(slot: Slot, workspace: string, now: number, file: str
 	return (Array.isArray(found?.entries) ? found.entries : []).filter((e) => typeof e?.key === "string" && typeof e.at === "number" && live(slot, e, now));
 }
 /** The opens of a train in every tower's opener ledger, as `readLedger` keeps rows, each with its ledger file and what that file holds. */
-function trainOpens(slot: Slot, project: string, code: string, now: number): { file: string; found: { entries: LedgerRow[] }; e: LedgerRow }[] {
+function trainOpens(slot: Slot, project: string, code: string, now: number, includeReserved = false): { file: string; found: { entries: LedgerRow[] }; e: LedgerRow }[] {
 	let names: string[] = [];
 	try { names = readdirSync(towersDir(slot)); } catch { /* none */ }
 	const rows = names.flatMap((name) => {
 		const file = join(towersDir(slot), name, OPENED), found = readJson<{ entries?: LedgerRow[] }>(file);
 		return found && Array.isArray(found.entries) ? found.entries.map((e) => ({ file, found: found as { entries: LedgerRow[] }, e })) : [];
 	});
-	return rows.filter(({ e }) => typeof e?.at === "number" && live(slot, e, now) && e.outcome === "opened" && e.opened?.train?.project === project && e.opened.train.code === code).sort((a, b) => a.e.at - b.e.at);
+	return rows.filter(({ e }) => typeof e?.at === "number" && live(slot, e, now) && (e.outcome === "opened" || includeReserved) && e.opened?.train?.project === project && e.opened.train.code === code).sort((a, b) => a.e.at - b.e.at);
 }
-/** The newest open of a train in any tower's opener ledger, with what it went on (`kept`, opener.ts): a `landed` of a train `train end` ended is checked against it (carlanding.ts `landedNow`, trainrestart-F002). */
-export function trainOpenOf(slot: Slot, project: string, code: string, now: number): LedgerRow["opened"] {
-	return trainOpens(slot, project, code, now).at(-1)?.e.opened;
+/** The newest train open with its `kept` facts (carlanding.ts `landedNow`, trainrestart-F002). Only the once-per-code check also counts an unconfirmed replacement; it permits no joins or landings. */
+export function trainOpenOf(slot: Slot, project: string, code: string, now: number, mode?: "include-reserved"): LedgerRow["opened"] {
+	return trainOpens(slot, project, code, now, mode === "include-reserved").at(-1)?.e.opened;
 }
 /** A join and its deployment requirements persist together. A return/drop changes only the plan, never the heads the train may set. */
 export function joinTrainOpen(slot: Slot, project: string, code: string, head: string, now: number, deployment?: TrainDeployment): void {

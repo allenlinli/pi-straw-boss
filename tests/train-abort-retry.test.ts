@@ -260,6 +260,7 @@ test("an unconfirmed replacement handoff never replays either session, even acro
 			for (const request of [retry(), retry("train-2"), text + "\n"]) assert.match(await f.send(request), /no train opened/);
 			assert.deepEqual(f.ledger.entries()[0]?.retired?.map(r => r.session), ["train-1"]);
 			assert.equal(trainOpenOf(f.slot, train.project, CODE, Date.now()), undefined);
+			assert.equal(trainOpenOf(f.slot, train.project, CODE, Date.now(), "include-reserved")?.main, "train-2", "other towers cannot reuse the code");
 		}
 		assert.equal(f.h.commands("tab", "create").length, 2);
 		assert.equal(f.h.panes.filter(p => p.tokens.sb_train).length, 0);
@@ -278,7 +279,9 @@ test("a confirmed handoff survives a failed final ledger write without another w
 		f.ledger.put = () => {}; // toweridentity logs a failed write rather than throwing it
 		return deliver(to, body);
 	};
-	assert.match(await f.send(retry()), /handoff.*ledger/i);
+	const reply = await f.send(retry());
+	assert.match(reply, /handoff.*ledger.*request was sent/i);
+	assert.doesNotMatch(reply, /no train opened/);
 	assert.match(await f.send(), /no train opened: .*handoff/i);
 	f.restart();
 	assert.match(await f.send(), /no train opened: .*handoff/i);

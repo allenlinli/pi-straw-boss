@@ -41,12 +41,36 @@ export async function replaceTrain(env: OpenerEnv, train: TrainId, dir: string, 
 	return after.kept;
 }
 
-/** Replace only the active pointer. Preserve prior sessions as history, not as live entries for take-back, train joins, or milestone close. */
-export async function recordRetry(env: OpenerEnv, dir: string, input: OpenRequest, opened: Opened) {
+/** The persisted refusal is also the answer to resends. An initial delivery error can add detail; a delivered request must never lose its pane. */
+export class UnconfirmedRetry extends OpenLimitError {
+	readonly refusal: string;
+	readonly sent: boolean;
+	constructor(refusal: string, sent = false, detail?: string) {
+		super(detail ? `${refusal} ${detail}` : refusal);
+		this.refusal = refusal;
+		this.sent = sent;
+	}
+}
+
+/** Reserve the code and replacement identity before sending. Until delivery is confirmed the row refuses replays, including a restart in the middle of the send. */
+export async function recordRetry(env: OpenerEnv, dir: string, input: OpenRequest, opened: Opened, send: () => Promise<void>) {
 	await input.retry!.confirm(opened);
 	const { row: prior, old, proof: { key } } = original(env, opened.train!, dir, input);
 	if (!isDeepStrictEqual(old.kept, opened.kept) || opened.main === old.main || prior.retired?.some(r => r.session === opened.main)) throw new Error("The train ledger changed or the new session is not fresh");
 	const next: LedgerRow = { ...prior, opened, at: Date.now(), retired: [...(prior.retired ?? []), { session: old.main, pane: old.pane, tab: old.tab, at: prior.at }] };
-	env.ledger!.put(next);
-	if (env.ledger!.entries().find(r => r.key === key)?.opened?.main !== opened.main) throw new Error("Could not persist the replacement train's session");
+	const refusal = `The handoff to replacement train session ${opened.main} is not confirmed in the ledger. Check that session; do not resend this train.`;
+	const reserved: LedgerRow = { ...next, outcome: "failed", error: refusal };
+	const ledger = env.ledger!, current = () => ledger.entries().find(r => r.key === key);
+	ledger.put(reserved);
+	if (!isDeepStrictEqual(current(), reserved)) throw new Error("Could not persist the replacement train's session");
+	let sent = false;
+	try {
+		await send();
+		sent = true;
+		if (!isDeepStrictEqual(current(), reserved)) throw new Error("The reservation changed during handoff");
+		ledger.put(next);
+		if (!isDeepStrictEqual(current(), next)) throw new Error("Could not record delivery");
+	} catch (cause) {
+		throw new UnconfirmedRetry(refusal, sent, `${sent ? "The request was sent. " : ""}${cause instanceof Error ? cause.message : String(cause)}`);
+	}
 }

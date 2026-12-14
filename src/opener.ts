@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { trainDoor } from "./train/door.ts";
-import { recordRetry, type Retry } from "./train/retry.ts";
+import { recordRetry, type Retry, UnconfirmedRetry } from "./train/retry.ts";
 import { requestKey } from "./train/preflight.ts";
 import { createTab, report, panes, startPi, type HerdrRun, type Pane, type Session, type Sleep, workspaces } from "./herdr.ts";
 import { ForwardAsBefore, INTEGRATOR, integMark, integratorHandoff, integratorOf, keptIntegrators, ledgerProjects, liveIntegrator, MAX_OPENED_INTEGRATORS } from "./integrator.ts";
@@ -138,7 +138,7 @@ async function projectTurn(project: string): Promise<() => void> {
 export function opener(env: OpenerEnv) {
 	const seen = new Map<string, Promise<Opened>>();
 	for (const row of env.ledger?.entries() ?? []) {
-		const prior = row.outcome === "opened" && row.opened ? Promise.resolve(row.opened) : Promise.reject(new Error(row.error ?? "the earlier attempt failed"));
+		const prior = row.outcome === "opened" && row.opened ? Promise.resolve(row.opened) : Promise.reject(row.opened?.train && row.error ? new UnconfirmedRetry(row.error) : new Error(row.error ?? "the earlier attempt failed"));
 		prior.catch(() => {});
 		seen.set(row.key, prior);
 	}
@@ -337,12 +337,15 @@ export function opener(env: OpenerEnv) {
 			let recorded: ReturnType<typeof openedTopic> | undefined;
 			if (decision && env.stateDir) try { recorded = openedTopic({ dir: topicsDir(env.stateDir), session: main.id, given: topic ?? prior, label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now(), pick: decision }); } catch { recorded = undefined; }
 			const opened: Opened = { tab: tabId, pane: paneId, main: main.id, sender: sender.id, ...(cwd && { cwd }), ...(line && { modelLine: line }), ...(train && departure ? { train, kept: door?.kept ?? { ...departure.kept, ...remote } } : {}), ...(integ ? { integrator: integ } : {}) };
-			// A replacement receives no work until its new identity is durable, including across a server restart during the handoff.
-			if (retry) await recordRetry(env, dir, manifest, opened);
-			const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? workerHandoff(workspace.label, peer, worker, pooledAt ? poolRequest(request, pooledAt) : request, env.tower()) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(adopted ? adoptText(adopted.record, request) : handoff(workspace.label, sender, pooledAt ? poolRequest(request, pooledAt) : request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded, line));
-			if (sent.status !== "sent") throw new Error(`The new ${train ? "train" : integ ? "integrator" : "main"} ${main.name ?? main.id} did not take the ${integ ? "handoff" : "request"}: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
+			const deliver = async () => {
+				const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? workerHandoff(workspace.label, peer, worker, pooledAt ? poolRequest(request, pooledAt) : request, env.tower()) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(adopted ? adoptText(adopted.record, request) : handoff(workspace.label, sender, pooledAt ? poolRequest(request, pooledAt) : request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded, line));
+				if (sent.status !== "sent") throw new Error(`The new ${train ? "train" : integ ? "integrator" : "main"} ${main.name ?? main.id} did not take the ${integ ? "handoff" : "request"}: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
+			};
+			if (retry) await recordRetry(env, dir, manifest, opened, deliver);
+			else await deliver();
 			return opened;
 		} catch (error) {
+			if (error instanceof UnconfirmedRetry && error.sent) throw error;
 			untake?.(); // an adopt that fails leaves the closed main's work for another try
 			unpool(); // a pool item whose main did not open goes back to the pool
 			dropDeparture(departed);
@@ -374,14 +377,17 @@ export function opener(env: OpenerEnv) {
 				return open(input);
 			});
 			if (prior) { // ordinary resends wait for this attempt, even during the close
-				const active = pending.catch(() => prior);
+				const active = pending.catch(error => {
+					if (error instanceof UnconfirmedRetry) throw new UnconfirmedRetry(error.refusal);
+					return prior; // refused before the replacement was recorded
+				});
 				active.catch(() => {});
 				seen.set(key, active);
 			}
 			queue = pending.catch(() => {});
 			return pending;
 		}
-		if (prior) return prior.then((opened) => ({ ...opened, repeated: true as const }), (error: Error) => Promise.reject(new Error(`A main was already tried for this request and is not opened again: ${error.message}`)));
+		if (prior) return prior.then((opened) => ({ ...opened, repeated: true as const }), (error: Error) => Promise.reject(error instanceof UnconfirmedRetry ? error : new Error(`A main was already tried for this request and is not opened again: ${error.message}`)));
 		const pending = queue.then(() => open(input), () => open(input));
 		queue = pending.catch(() => {});
 		seen.set(key, pending);

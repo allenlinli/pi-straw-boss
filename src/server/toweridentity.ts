@@ -167,7 +167,7 @@ export function createTowerIdentity(core: TowersCore) {
 						tower: () => ({ id: l.record.id, name: l.record.name }), trustDir: trustDir(slot.stateDir), integrationOff: () => integrationOff(core.o.env, slot.stateDir), stateDir: slot.stateDir,
 						sessionsRoot: sessionsDir(core.o.env), recovering: () => now() < core.n.recoverUntil, waitsOf: (session) => waitsHeld(l.record.workspace, session), workerPanes: () => workerPanes(slot, l.record.workspace, now()),
 						pendingRouteEvent: (runId, senderId) => pendingRouteEvent(slot, l.record.workspace, runId, senderId),
-						openedTrain: ({ project, code }) => trainOpenOf(slot, project, code, now()),
+						openedTrain: ({ project, code }) => trainOpenOf(slot, project, code, now(), "include-reserved"),
 						ledger: { entries: () => readLedger(slot, l.record.workspace, now(), file), put: (row) => { try { putLedger(slot, l.record.workspace, row, now(), file); } catch (cause) { error("ledger", (cause as Error).message); } } },
 					});
 					if (!isHeadL(l)) {

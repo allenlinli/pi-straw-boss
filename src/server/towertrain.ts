@@ -3,7 +3,7 @@ import { RETIRE_WAIT_MS } from "../closing.ts";
 import { bodyOf } from "../header.ts";
 import { type Pane, type Session, waitFor } from "../herdr.ts";
 import { type AbortProof, retryLine, unusedBoard } from "../train/preflight.ts";
-import type { Retry } from "../train/retry.ts";
+import { type Retry, UnconfirmedRetry } from "../train/retry.ts";
 import { liveIntegrator } from "../integrator.ts";
 import { clean } from "../board.ts";
 import type { LedgerRow, Opened, OpenRequest } from "../opener.ts";
@@ -95,10 +95,10 @@ function retirement(d: TrainDeps, c: DirectCall, train: TrainId, session: string
 export async function directTrain(d: TrainDeps, c: DirectCall, asked: TrainId): Promise<boolean> {
 	const raw = bodyOf(c.message.text), label = trainLabel(asked.code), retry = retryLine(raw);
 	const prefix = /^retry-before-assembly: ([\w.-]{1,128})\r?\n/.exec(raw), body = prefix ? raw.slice(prefix[0].length) : raw;
-	const refuse = (why: string) => {
+	const refuse = (why: string, sent = false) => {
 		c.seen();
 		directLine(c, "train", "refused", why);
-		void c.reply(`sb: no train opened: ${why} No tower run woke.`, true).catch(() => undefined);
+		void c.reply(`sb: ${sent ? "" : "no train opened: "}${why} No tower run woke.`, true).catch(() => undefined);
 		return true;
 	};
 	if (retry && (!prefix || retryLine(body))) return refuse("Expected one retry-before-assembly: <full session id> line followed by the original manifest");
@@ -114,7 +114,7 @@ export async function directTrain(d: TrainDeps, c: DirectCall, asked: TrainId): 
 	} catch (cause) {
 		const e = cause as Error;
 		// The open was tried and failed: the opener keeps the failure for this manifest (RV-F002), so another open of it only repeats it; the integrator hears it and decides.
-		if (retry || e instanceof OpenLimitError) return refuse(e.message);
+		if (retry || e instanceof OpenLimitError) return refuse(e.message, e instanceof UnconfirmedRetry && e.sent);
 		return queued(cut(e.message, 80), `sb could not open this train: the open failed: ${e.message.replace(/\.?$/, ".")} Tell the integrator (session ${integ.id}) with tower_reply, so it can send a new manifest; do not open it again, since the opener keeps this failure for this manifest.`);
 	}
 	keepManifest(manifestKey(d.stateDir, d.identity, asked.project, asked.code), integ.id, body);

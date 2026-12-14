@@ -132,9 +132,9 @@ export class CarLanding {
 		return [...new Set(apps.ok ? apps.apps.flatMap((a) => (typeof a.name === "string" ? [a.name] : [])) : [])];
 	}
 	/** A train the tower opened. The first note of a code is kept: a repeated open (the opener's ledger answers it) does not change what was read at the first. */
-	noteTrain(t: Omit<TrainRecord, "at">): void {
-		const key = `${t.project}/${t.code}`;
-		if (this.trains.has(key)) return;
+	noteTrain(t: Omit<TrainRecord, "at">, replaces?: string): void {
+		const key = `${t.project}/${t.code}`, original = this.trains.get(key);
+		if (original) { if (replaces === original.session && original.integrator === t.integrator) Object.assign(original, { session: t.session, pane: t.pane }); return; }
 		this.trains.set(key, { ...t, heads: [...new Set(t.heads)].slice(0, 64), at: iso(this.d.now()) });
 		if (t.url && !this.remotes.has(t.project)) this.remotes.set(t.project, t.url);
 		for (const app of new Set([...(t.apps ?? []), ...Object.keys(t.appUrls ?? {})])) {

@@ -238,7 +238,7 @@ export class CarBook {
 	remoteOf(checkout: string | undefined) { return this.landing.remoteOf(checkout); }
 	appRemotesOf(checkout: string | undefined) { return this.landing.appRemotesOf(checkout); }
 	appNamesOf(checkout: string | undefined) { return this.landing.appNamesOf(checkout); }
-	noteTrain(t: Omit<TrainRecord, "at">): void { this.landing.noteTrain(t); }
+	noteTrain(t: Omit<TrainRecord, "at">, replaces?: string): void { this.landing.noteTrain(t, replaces); }
 	trainOf(project: string, code: string) { return this.landing.trainOf(project, code); }
 	/** Only for the opener. A later forward of the same head cannot replace the slip the server actually received. Include transfers by head. */
 	deploymentReceipts(project: string, code: string, sender: string, heads: string[]): DeploymentReceipt[] {

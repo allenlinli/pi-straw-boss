@@ -14,6 +14,7 @@ import { checkContract, type Contract, type SkillCommand } from "./train/contrac
 import { loadRefusals, receiptRisk } from './train/risk.ts';
 import { type AppIntegration, carRepos, readAppIntegration, trainProjectDir } from "./train/appsconfig.ts";
 import { launchApp } from "./train/launch.ts";
+import { manifestText, preflight } from "./train/preflight.ts";
 import { departedApp, departedBase, departedIntegration, departedWithoutOverlap, readDeparture } from "./train/departure.ts";
 import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validDeparts, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
 import { type CarView, currentLife, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
@@ -58,26 +59,11 @@ export const gateCommand = (node: string, cli: string, file: string) => `${quote
 
 // ---- the manifest (§5.3, §5.4)
 
-const HANDOFF = /Straw Boss: the tower of workspace .*you are the train \S+ of project \S+/s, MARK = "Request, verbatim:\n";
-const textOf = (entry: unknown): string => {
-	const e = entry as { content?: unknown; message?: { content?: unknown } } | null;
-	const content = e?.content ?? e?.message?.content;
-	return typeof content === "string" ? content : Array.isArray(content) ? content.map((b) => (isObject(b) && typeof b.text === "string" ? b.text : "")).join("\n") : "";
-};
 export interface ManifestCar { ticket: string; slip: string; row?: CarRow; head?: string; evidence?: string }
 export interface LeftOut { ticket: string; head: string; word: string }
 export interface Manifest { app?: string; cars: ManifestCar[]; leftOut: LeftOut[] }
 
-/** The manifest the tower handed the train: what follows `Request, verbatim:` in the first message that is the train's handoff. A later message that looks alike is none. */
-export function manifestText(entries: readonly unknown[]): string | undefined {
-	for (const entry of entries) {
-		const text = textOf(entry), at = text.indexOf(MARK);
-		if (at >= 0 && HANDOFF.test(text.slice(0, at))) return text.slice(at + MARK.length);
-	}
-	return undefined;
-}
-
-export { slipBlocks };
+export { manifestText, slipBlocks };
 
 /** What the manifest check needs besides the text: the app's `integration` from apps.json, and the files and git of the train's own folder. */
 export interface ManifestCheck { config(app: string | undefined): AppIntegration; exists(path: string): boolean; /** `app` is the manifest's: git is asked in that app's own repository when it is one (a submodule). */ isAncestor(older: string, newer: string, app?: string): boolean }
@@ -252,6 +238,7 @@ export function rowsOfSnapshot(snapshot: unknown): { rows: Row[]; nextId: number
 }
 
 export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
+	const abort = preflight(env.stateDir, env.session, env.train);
 	const book = new RunBook(env.now), git = env.git ?? realGit;
 	const snapshotOfBranch = snapshotScan();
 	const starts = new Map<number, number>(); // the time this guard saw each step go in_progress
@@ -725,6 +712,8 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	/** The ledger's `check`: the call's `params` on the list `before` it, the same rules the tool_call path runs; a noop update (a status said again after a /reload) is judged too, so a step's start is known again. */
 	async function ledgerCheck(change: LedgerChange): Promise<string | undefined> {
 		ledger = true;
+		if (env.train() && abort.refusal()) return abort.refusal();
+		if (env.train()) abort.worked();
 		if (!isObject(change) || !isObject(change.params) || !Array.isArray(change.before) || !Array.isArray(change.after)) return "sb: the train guard got a change it cannot read; try again";
 		if (change.op === "move") return moveReasons(change).join("\n") || undefined;
 		const known = typeof change.sessionId === "string" ? seen.get(change.sessionId) : undefined;
@@ -747,7 +736,8 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 
 	pi.on("tool_call", async (event, ctx) => {
 		remember(ctx);
-		const input = event.input;
+		const input = event.input, refusal = abort.tool(String(event.toolName), input, ctx.sessionManager);
+		if (refusal) return { block: true, reason: refusal } satisfies Block;
 		if (event.toolName === "call_tower") return isObject(input) ? departure(input, ctx) : undefined;
 		if (!isObject(input)) return undefined;
 		let reasons: string[];
@@ -824,7 +814,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			run.nudged = true; return;
 		}
 	}
-	return { book, manifestOf, remind };
+	return { book, manifestOf, remind, acceptsAbort: abort.accepts };
 }
 export type TrainGuard = ReturnType<typeof createTrainGuard>;
 

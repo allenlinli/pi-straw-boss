@@ -13,11 +13,8 @@ import { TRAIN } from "./trainrole.ts";
 // checks. The ask goes over one intercom extension channel that towers, the mains a tower opened, and the mains that handed over register, `straw-boss/control`, with the "capable" audience;
 // the sender id is the one the session reports to the broker (self-reported, a same-user trust boundary), and a request is for one session (`to`). It does not go through the GUI server, which may be stopped, and a bridge's close
 // (bridge.ts) answers only that server.
-//   {type: "close-main", to: <main session id>, reqId, interrupt?: true}       tower → main
-//   {type: "close-main-result", to: <tower session id>, reqId, accepted, reason?}   main → tower
-//   {type: "watch", to: <main session id>, reqId, key, state, text}   tower identity → main: a `boss_watch` line of the sb server (bosswatch.ts judges the sender)
-//   {type: "watch-result", to: <tower session id>, reqId, accepted}   main → tower
-//   {type: "took-over", to: <old main session id>, reqId} / {type: "took-over-result", to: <successor id>, reqId, accepted}   a successor → the main that handed over to it (rotclose.ts)
+// A distinct retire-train request leaves an old extension silent, never accidentally accepting an ordinary close.
+import type { AbortProof } from "./train/preflight.ts";
 
 export const CONTROL = "straw-boss/control";
 const ASK_MS = 10_000, RETRY_MS = 15_000, RETRY_STEP_MS = 3000, QUIT_MS = 30_000;
@@ -76,12 +73,12 @@ interface Closed { text: string; main: string; name: string; closed: boolean }
  * `interrupt` (a stop's mode, docs/specs/2026-11-07-link-remote-stop.md, section 5): a main that is working aborts its turn and answers busy, so the next ask finds it idle; the tower skips its own idle pre-check for it.
  * `wrapped`: the device's standing main asks (boss_close_wrapped, wrapup.ts): a main of any workspace of this device, and only one that sent its wrap milestone (boss 2026-12-02).
  */
-export type CloseMain = (query: string, opts?: { interrupt?: boolean; wrapped?: boolean }) => Promise<Closed>;
+export type CloseMain = (query: string, opts?: { interrupt?: boolean; wrapped?: boolean; retire?: AbortProof }) => Promise<Closed>;
 /** What an `interrupt` needs of the main's session: whether a turn runs, what an abort does not end (a dialog, a monitor), and the abort itself. */
 export interface Turn { running(): boolean; blockers(): string | undefined; abort(): void }
 
 /** `closeSelf` quits this session as /boss close does; `check` says why it cannot close safely now (the bridge's check: a turn, a queue, a dialog, a monitor); `turn` lets an `interrupt` abort a turn (a tower service has none and never receives one). */
-export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, check, turn }: { closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined; check(): string | undefined; turn?: Turn }) {
+export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, check, turn, acceptsAbort }: { closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined; check(): string | undefined; turn?: Turn; acceptsAbort?(proof: unknown): boolean }) {
 	const { run, sleep } = cfg;
 	let channel: { publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void } | undefined;
 	const answers = new Map<string, Answer>();
@@ -117,8 +114,8 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		const busy = [check(), subs].filter(Boolean).join(", ");
 		return busy ? { reason: busy, busy: true } : undefined;
 	};
-	const answer = async (from: string, reqId: string, interrupt: boolean) => {
-		const refused = await judge(from, interrupt).catch((error: Error) => ({ reason: `it could not check itself: ${error.message}` }));
+	const answer = async (from: string, reqId: string, interrupt: boolean, retire?: unknown) => {
+		const refused = await judge(from, interrupt).catch((error: Error) => ({ reason: `it could not check itself: ${error.message}` })) ?? (retire !== undefined && !acceptsAbort?.(retire) ? { reason: "no matching abort-before-assembly declaration" } : undefined);
 		const quit = refused ? undefined : closeSelf(false, s.saved?.wrapped ? "wrap" : "done"); // the tower's close after a wrap, done report or handover: a normal end, no close-out (closing.ts)
 		const why = refused ?? (quit ? { reason: quit } : undefined);
 		send({ type: "close-main-result", to: from, reqId, accepted: !why, ...(why ?? {}) });
@@ -127,15 +124,16 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		const p = event.payload, from = event.fromSessionId;
 		if (event.type !== "message" || p?.version !== 1 || !from || typeof p.reqId !== "string" || p.reqId.length > 64) return;
 		if (p.type === "close-main" && p.to === me()) void answer(from, p.reqId, p.interrupt === true);
+		if (p.type === "retire-train" && p.to === me() && p.proof) void answer(from, p.reqId, false, p.proof);
 		if (p.type === "watch" && p.to === me()) void (onWatch?.(from, p) ?? Promise.resolve(false)).catch(() => false).then((accepted) => send({ type: "watch-result", to: from, reqId: p.reqId, accepted }));
 		if (p.type === "took-over" && p.to === me()) send({ type: "took-over-result", to: from, reqId: p.reqId, accepted: onTook?.(from) === true });
 		if ((p.type === "close-main-result" || p.type === "watch-result" || p.type === "took-over-result") && p.to === me() && typeof p.accepted === "boolean") answers.set(p.reqId, { from, accepted: p.accepted, ...(typeof p.reason === "string" ? { reason: p.reason.slice(0, 300) } : {}), ...(p.busy === true ? { busy: true } : {}) });
 	};
 
 	/** The ask: the answer of the session asked, or none within ASK_MS (an older pi-straw-boss never registered the channel). */
-	const ask = async (main: string, interrupt: boolean) => {
+	const ask = async (main: string, interrupt: boolean, proof?: AbortProof) => {
 		const reqId = randomUUID().slice(0, 12);
-		send({ type: "close-main", to: main, reqId, ...(interrupt ? { interrupt: true } : {}) });
+		send({ type: proof ? "retire-train" : "close-main", to: main, reqId, proof, ...(interrupt ? { interrupt: true } : {}) });
 		const got = await waitFor(sleep, () => (answers.get(reqId)?.from === main ? answers.get(reqId) : undefined), ASK_MS, 100);
 		answers.delete(reqId);
 		return got;
@@ -150,7 +148,7 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 			if (!channel) throw new Error("pi-intercom is not loaded (Straw Boss needs pi-intercom >= 0.17.1)");
 		},
 		/** The tower's side: a main this workspace's tower opened, by intercom name or session id. */
-		closeMain: (async (query: string, opts?: { interrupt?: boolean; wrapped?: boolean }) => {
+		closeMain: (async (query: string, opts?: Parameters<CloseMain>[1]) => {
 			const interrupt = opts?.interrupt === true, standing = opts?.wrapped === true;
 			if (!channel) throw new Error("This session cannot reach the mains' control channel yet");
 			const [sessions, all] = await Promise.all([s.c.listSessions(), panes(run)]);
@@ -166,8 +164,9 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 			if (handed && !liveSuccessor(handed, sessions, all)) throw new Error(`${name} handed over to session ${handed.to.slice(0, 8)}${handed.tab ? ` (tab ${handed.tab})` : ""}, which is not live (no pi runs it, or the broker does not list it); the old main stays open until its successor is live, or the boss closes it`);
 			if (!interrupt && !["idle", "done"].includes(pane.agent_status ?? "")) throw new Error(`${name} is ${pane.agent_status ?? "in an unknown state"}; try again when it is idle`);
 			// A main reports its outcome in the turn that ends right after, so a refusal for something running is asked again for a while; any other refusal is final.
-			let got = await ask(main.id, interrupt);
-			for (let waited = 0; got?.busy && waited < RETRY_MS; waited += RETRY_STEP_MS) (await sleep(RETRY_STEP_MS), (got = await ask(main.id, interrupt)));
+			if (opts?.retire && (query !== main.id || opts.retire.pane !== pane.pane_id || pane.tokens.sb_role !== TRAIN || pane.tokens.sb_train !== opts.retire.train || pane.tokens.sb_opened_by !== opts.retire.sender)) throw new Error("the original train no longer holds this pane");
+			let got = await ask(main.id, interrupt, opts?.retire);
+			for (let waited = 0; !opts?.retire && got?.busy && waited < RETRY_MS; waited += RETRY_STEP_MS) (await sleep(RETRY_STEP_MS), (got = await ask(main.id, interrupt)));
 			if (!got) throw new Error(`${name} did not answer the close request within ${ASK_MS / 1000} s (an older pi-straw-boss, or a stuck session); close it in its terminal`);
 			if (!got.accepted) throw new Error(`${name} will not close: ${got.reason ?? "refused"}`);
 			const gone = await waitFor(sleep, async () => !(await s.c.listSessions().catch(() => [main])).some((x) => x.id === main.id), QUIT_MS, 500);

@@ -7,6 +7,7 @@ import { bodyOf, fieldsOf, type Party, ROLE_WORDS, stamp } from "../header.ts";
 import type { Pane, Session } from "../herdr.ts";
 import { startOf } from "../startof.ts";
 import { trainFromRequest, trainLabel } from "../trainrole.ts";
+import { ABORT, RETRY, retryLine, unusedBoard } from "../train/preflight.ts";
 import type { Incoming, IntercomLike } from "./kit.ts";
 import { addEntry, allEntries, type BookEntry, cutText, fenced, openHeadsUps, resourcesOf, shared, untilOf } from "./logbook.ts";
 import type { Slot } from "./record.ts";
@@ -251,6 +252,19 @@ export function createGate(d: GateDeps) {
 			// A car slip, a device wait, and a route go by code (towerdirect.ts), unless `towerRuns.direct` turns its kind off; what code cannot deliver reaches a run with sb's note.
 			const call = (): DirectCall => ({ ws, from: { id: from.id, ...(from.name ? { name: from.name } : {}) }, message: { id: message.id, text: message.content.text }, reply: (text, wake) => reply(i, from, head ?? {}, text, wake), queue: (note, dlv) => i.queue(note, dlv), seen: () => i.seen(), log: d.log });
 			const direct = (kind: DirectKind) => readTowerRuns(d.slot.stateDir).direct[kind];
+			// A declaration is only a notice to the original integrator. Retirement itself requires the live train's matching control-channel answer.
+			if (head?.kind === "call_tower" && head.why === "blocked" && head.reply === "none" && !ROUTED.some(k => head[k] !== undefined) && bodyOf(message.content.text) === ABORT && i.train && direct("train")) {
+				const old = readLedger(d.slot, ws, now).find(r => r.outcome === "opened" && r.opened?.main === from.id)?.opened;
+				if (old?.train && unusedBoard(d.slot.stateDir, old.train)) {
+					i.seen();
+					return reply(i, { id: old.sender }, { role: "main" }, `sb: ${trainLabel(old.train.code)} of project ${old.train.project} (session ${from.id}) declared ${ABORT}. After it goes idle, to replace it call_tower why shared, first line "${RETRY}: ${from.id}", then the unchanged original train: manifest.`, true).then(() => true);
+				}
+			}
+			// A retry cannot fall through as a fresh manifest, even when direct train handling is off.
+			if (head?.kind === "call_tower" && retryLine(bodyOf(message.content.text)) && (!i.train || !direct("train") || head.why !== "shared" || ROUTED.some(k => head[k] !== undefined) || !isManifest(bodyOf(message.content.text)))) {
+				i.seen();
+				return reply(i, from, head, "sb: no train opened: a pre-assembly retry requires direct train handling and a shared call with the original manifest.", true).then(() => true);
+			}
 			// A route call (docs/specs/2026-11-30-topic-mains.md) goes to the one main whose topic covers it (docs/specs/2026-12-02-tower-direct.md §4); else, or with the switch off, it wakes a run as a blocked one does, with sb's
 			// guidance on the same event (topicroute.ts).
 			if (head?.kind === "call_tower" && head.why === "route") {

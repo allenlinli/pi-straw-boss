@@ -29,7 +29,7 @@ import { clearExpect, readExpects } from "./towerrunstore.ts";
 import { hasWaitOn, noteMessage } from "./towermemory.ts";
 import { openSeen } from "./towerseen.ts";
 import { noteTrains } from "./trainnote.ts";
-import { appendEvent, putLedger, readLedger } from "./towerstore.ts";
+import { appendEvent, putLedger, readLedger, trainOpenOf } from "./towerstore.ts";
 import { type TowersCore, RUN_SEND_CAP_MS, LEAVE_MS } from "./towercore.ts";
 
 export function createTowerIdentity(core: TowersCore) {
@@ -86,7 +86,7 @@ export function createTowerIdentity(core: TowersCore) {
 	/** What a train's direct path reads (towertrain.ts): the local opener, noted in the car book, and the close of a main this tower opened, which the run's `boss_close_main` does too. */
 	const trainDeps = (l: Live): TrainDeps => ({
 		stateDir: slot.stateDir, identity: l.record.id, read: () => l.reach!.read(), open: l.open!, openedAnywhere: openedAnywhere(l),
-		close: async (session) => core.hub.forgetClosed(l.record.workspace, await l.control!.closeMain(session)), ...(core.o.closeWait ? { sleep: core.o.closeWait.sleep } : {}),
+		close: async (session, retire) => core.hub.forgetClosed(l.record.workspace, await l.control!.closeMain(session, { retire })), sleep: core.o.closeWait?.sleep ?? sleep,
 	});
 	/** What a car notice an integrator hands on reads (towernotice.ts): the net, the send its target confirms, and the session a coordinator's work went on to. */
 	const noticeDeps = (l: Live): NoticeDeps => ({
@@ -167,6 +167,7 @@ export function createTowerIdentity(core: TowersCore) {
 						tower: () => ({ id: l.record.id, name: l.record.name }), trustDir: trustDir(slot.stateDir), integrationOff: () => integrationOff(core.o.env, slot.stateDir), stateDir: slot.stateDir,
 						sessionsRoot: sessionsDir(core.o.env), recovering: () => now() < core.n.recoverUntil, waitsOf: (session) => waitsHeld(l.record.workspace, session), workerPanes: () => workerPanes(slot, l.record.workspace, now()),
 						pendingRouteEvent: (runId, senderId) => pendingRouteEvent(slot, l.record.workspace, runId, senderId),
+						openedTrain: ({ project, code }) => trainOpenOf(slot, project, code, now()),
 						ledger: { entries: () => readLedger(slot, l.record.workspace, now(), file), put: (row) => { try { putLedger(slot, l.record.workspace, row, now(), file); } catch (cause) { error("ledger", (cause as Error).message); } } },
 					});
 					if (!isHeadL(l)) {

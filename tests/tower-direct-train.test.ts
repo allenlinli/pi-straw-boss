@@ -99,7 +99,7 @@ async function trainServer(noted: Noted[] = []) {
 		if (args.includes("--sb-run")) return;
 		p.tokens.sb_role = "train";
 		Object.assign(p, { agent_status: "idle" });
-		world.sessions.push({ id: `train-${++n}`, name: args[args.indexOf("--name") + 1]!, herdrLocation: loc(p.pane_id, p.tab_id) });
+		world.sessions.push({ id: `train-${++n}`, status: "idle", name: args[args.indexOf("--name") + 1]!, herdrLocation: loc(p.pane_id, p.tab_id) });
 	};
 	world.herdr.addTab("wA:t9", "integ", "wA:p9");
 	Object.assign(world.herdr.pane("wA:p9").tokens, { sb_role: "main", sb_duty: "integrator" });
@@ -202,6 +202,34 @@ async function board(code: string, ended: boolean) {
 	if (ended) writeEnd(world.stateDir, "acme", code, { v: 1, outcome: "none", reason: "merged nothing", evidence: "the board", by: "train-1", at: new Date().toISOString() });
 }
 const closeAsks = () => tower().frames.filter((f) => f.namespace === "straw-boss/control" && (f.payload as { type?: string }).type === "close-main");
+
+test("preflight notice goes to the integrator; only its direct resend asks for a distinct retirement and waits for both exits", async () => {
+	await trainServer();
+	sendManifest(manifest());
+	await until(() => sentTo(INTEG.id).length === 1, "opened");
+	const old = { id: "train-1", name: "train 1202q" };
+	const notice = callTower(old, "abort-before-assembly", "blocked").replace("reply=expected", "reply=none");
+	tower().incoming(old, { id: "abort", content: { text: notice } } as never);
+	await until(() => sentTo(INTEG.id).length === 2, "integrator notified");
+	assert.match(sentTo(INTEG.id)[1]!, /retry-before-assembly: train-1/);
+	assert.deepEqual(closeAsks(), []);
+	sendManifest(`retry-before-assembly: train-1\n${manifest()}`, "t2");
+	const frame = () => tower().frames.find(f => (f.payload as { type?: string }).type === "retire-train");
+	await until(() => !!frame() || sentTo(INTEG.id).length > 2, "retire request");
+	assert.ok(frame(), sentTo(INTEG.id).at(-1));
+	const proof = (frame()!.payload as { proof: { train: string; pane: string; sender: string } }).proof;
+	assert.equal(proof.train, `acme/${CODE}`);
+	assert.equal(proof.sender, INTEG.id);
+	assert.equal(trainTabs().length, 1);
+	answerClose(frame()!, true);
+	world.sessions = world.sessions.filter(x => x.id !== old.id);
+	world.herdr.panes = world.herdr.panes.filter(p => p.pane_id !== proof.pane);
+	await until(() => sentTo(INTEG.id).length === 3, "replacement answer");
+	assert.match(sentTo(INTEG.id).at(-1)!, /session train-2/);
+	assert.ok(sentTo("train-2").at(-1)?.endsWith(`Request, verbatim:\n${manifest()}`));
+	assert.deepEqual(readQueue(world.slot, "wA"), []);
+	assert.deepEqual(runs(), []);
+});
 
 const landed = "train 1212o landed\nCar: MP-7134 403471e3 landed (train_car); head ancestor of origin/develop. Assembly clean, fetch-gen no diff.";
 for (const [code, name, report] of [

@@ -5,6 +5,7 @@ import { afterEach, test } from "node:test";
 import { registerTrainGuard, signsOfTrain } from "../src/trainguard.ts";
 import { World, type AgentOptions } from "./fakes.ts";
 import { sb } from "./train-fixtures.ts";
+import { requestKey } from "../src/train/preflight.ts";
 
 // The guard as the extension wires it (docs/specs/2026-11-07-train-workers.md §7, task 4): a train opened by a tower is guarded and briefed as a train, a main is not touched, and with the merge train off nothing is registered.
 
@@ -45,6 +46,27 @@ test("a train opened by the tower is guarded: a todo without a step is blocked, 
 	assert.equal(await call(train, "todo", { action: "create", subject: "step", metadata: { sb: sb({}, {}) } }), undefined);
 	assert.match((await call(train, "MonitorCreate", { command: "npm test" }))?.reason ?? "", /^sb: a train's monitor runs one step: describe it "train 1106m #<id> <kind>"/);
 	assert.equal(await call(train, "bash", { command: "ls" }), undefined, "its other tools are none of the guard's");
+});
+
+test("retire-train needs the live guard's explicit declaration and the exact handed-off request", async () => {
+	const { train, tower, sender } = await withTrain();
+	await world.quiet();
+	const handoff = world.broker.delivered.find(d => d.to === train.id)!.message;
+	train.transcript.push({ type: "message", message: { role: "user", content: handoff } });
+	const reg = train.regs.get("straw-boss/control")!;
+	const ask = async (reqId: string, request: string) => {
+		const proof = { train: "acme/2026-11-06-m", pane: train.pane, sender: sender.id, key: requestKey(sender.id, request) };
+		reg.onEvent({ type: "message", fromSessionId: tower.id, payload: { version: 1, type: "retire-train", to: train.id, reqId, proof } });
+		await world.quiet();
+		const answer = world.broker.published.map(p => p.payload as { reqId: string; accepted: boolean; reason?: string }).find(p => p.reqId === reqId);
+		assert.ok(answer);
+		return answer;
+	};
+	assert.match((await ask("before", MANIFEST)).reason ?? "", /no matching abort/);
+	assert.equal(await call(train, "call_tower", { why: "blocked", reply: false, message: "abort-before-assembly" }), undefined);
+	assert.match((await ask("different", MANIFEST + " ")).reason ?? "", /no matching abort/);
+	const reply = await ask("original", MANIFEST);
+	assert.equal(reply.accepted, true, reply.reason);
 });
 
 test("an idle train with a finished check and no onDone delivery gets one turn, never a manufactured pass", async () => {

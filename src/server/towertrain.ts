@@ -1,5 +1,7 @@
 import { bodyOf } from "../header.ts";
-import type { Pane, Session } from "../herdr.ts";
+import { type Pane, type Session, waitFor } from "../herdr.ts";
+import { type AbortProof, retryLine, unusedBoard } from "../train/preflight.ts";
+import type { Retry } from "../train/retry.ts";
 import { liveIntegrator } from "../integrator.ts";
 import { clean } from "../board.ts";
 import type { LedgerRow, Opened, OpenRequest } from "../opener.ts";
@@ -53,9 +55,29 @@ export interface TrainDeps {
 	read(): Promise<Net>;
 	open(request: OpenRequest): Promise<Opened>;
 	openedAnywhere?(session: string): string | undefined;
-	close(session: string): Promise<unknown>;
+	close(session: string, proof?: AbortProof): Promise<unknown>;
 	/** The wait between looks at a train's pane before its close; the server's own sleep when not given. */
 	sleep?(ms: number): Promise<void>;
+}
+
+/** Recheck the sender at both sides of the close. Neither a successful close request nor a vanished pane alone suffices. */
+function retirement(d: TrainDeps, c: DirectCall, train: TrainId, session: string): Retry {
+	return { session, async retire(old, proof) {
+		const read = async () => {
+			const net = await d.read();
+			trainIntegrator(net, train.project, c.from.id, id => d.openedAnywhere?.(id));
+			return { holders: net.ps.filter(p => p.tokens?.sb_train === proof.train || p.pane_id === old.pane), owners: net.sessions.filter(s => s.id === session || s.herdrLocation?.paneId === old.pane) };
+		};
+		const { holders, owners } = await read(), p = holders[0], s = owners[0];
+		if (holders.length !== 1 || owners.length !== 1 || p?.pane_id !== old.pane || p.tab_id !== old.tab || p.workspace_id !== c.ws || p.agent !== "pi" || p.tokens?.sb_role !== TRAIN || p.tokens.sb_train !== proof.train || p.tokens.sb_opened_by !== c.from.id || s?.id !== session || s.herdrLocation?.paneId !== old.pane || s.status !== "idle" || !["idle", "done"].includes(p.agent_status ?? "") || !unusedBoard(d.stateDir, train)) throw new OpenLimitError("Cannot verify one idle original train in this workspace before assembly");
+		const ack = await d.close(session, proof);
+		if (!ack || typeof ack !== "object" || !("closed" in ack) || ack.closed !== true || !("main" in ack) || ack.main !== session) throw new OpenLimitError("The original train has not confirmed its exit");
+		const gone = await waitFor(d.sleep ?? (async () => {}), async () => {
+			const live = await read();
+			return !live.holders.length && !live.owners.length;
+		}, 5000, 250);
+		if (!gone) throw new OpenLimitError("The original train or its pane is still present");
+	} };
 }
 
 /**
@@ -64,24 +86,29 @@ export interface TrainDeps {
  * is not the integrator, a net that cannot be read, or an open that failed otherwise goes to the tower once with sb's note. Marked seen only after the answer or the queue.
  */
 export async function directTrain(d: TrainDeps, c: DirectCall, asked: TrainId): Promise<boolean> {
-	const body = bodyOf(c.message.text), label = trainLabel(asked.code);
+	const raw = bodyOf(c.message.text), label = trainLabel(asked.code), retry = retryLine(raw);
+	const prefix = /^retry-before-assembly: ([\w.-]{1,128})\r?\n/.exec(raw), body = prefix ? raw.slice(prefix[0].length) : raw;
+	const refuse = (why: string) => {
+		c.seen();
+		directLine(c, "train", "refused", why);
+		void c.reply(`sb: no train opened: ${why} No tower run woke.`, true).catch(() => undefined);
+		return true;
+	};
+	if (retry && (!prefix || retryLine(body))) return refuse("Expected one retry-before-assembly: <full session id> line followed by the original manifest");
 	const queued = (why: string, note: string) => (c.queue(note), directLine(c, "train", "fallback", why), true);
-	const fallback = (why: string, note: string) => queued(why, `sb did not open this train itself: ${note} Handle it as before: boss_open_main with role "train", the manifest verbatim as the request, and the integrator's session id as the sender.`);
+	const fallback = (why: string, note: string) => retry ? refuse(note) : queued(why, `sb did not open this train itself: ${note} Handle it as before: boss_open_main with role "train", the manifest verbatim as the request, and the integrator's session id as the sender.`);
 	const net = await d.read().catch((cause: Error) => cause);
 	if (net instanceof Error) return fallback("net", `the net could not be read (${cut(net.message, 80)}).`);
 	let integ: Session;
 	try { ({ integ } = trainIntegrator(net, asked.project, c.from.id, (id) => d.openedAnywhere?.(id))); } catch (cause) { return fallback("sender", (cause as Error).message); }
 	let opened: Opened;
 	try {
-		opened = await d.open({ request: body, sender: integ.id, senderId: true, role: TRAIN });
+		opened = await d.open({ request: body, sender: integ.id, senderId: true, role: TRAIN, ...(prefix ? { retry: retirement(d, c, asked, prefix[1]!) } : {}) });
 	} catch (cause) {
 		const e = cause as Error;
 		// The open was tried and failed: the opener keeps the failure for this manifest (RV-F002), so another open of it only repeats it; the integrator hears it and decides.
-		if (!(e instanceof OpenLimitError)) return queued(cut(e.message, 80), `sb could not open this train: the open failed: ${e.message.replace(/\.?$/, ".")} Tell the integrator (session ${integ.id}) with tower_reply, so it can send a new manifest; do not open it again, since the opener keeps this failure for this manifest.`);
-		c.seen();
-		directLine(c, "train", "refused", e.message);
-		void c.reply(`sb: no train opened: ${e.message} No tower run woke.`, true).catch(() => undefined);
-		return true;
+		if (retry || e instanceof OpenLimitError) return refuse(e.message);
+		return queued(cut(e.message, 80), `sb could not open this train: the open failed: ${e.message.replace(/\.?$/, ".")} Tell the integrator (session ${integ.id}) with tower_reply, so it can send a new manifest; do not open it again, since the opener keeps this failure for this manifest.`);
 	}
 	keepManifest(manifestKey(d.stateDir, d.identity, asked.project, asked.code), integ.id, body);
 	c.seen();

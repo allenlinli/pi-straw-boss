@@ -95,7 +95,7 @@ test("after a restart a received car shows unconfirmed (restart)", async () => {
 	const book = new CarBook({ ...w.deps, secret: () => "secret-restart" } as never);
 	await book.restored;
 	const got = await ask(ops(w, { book: () => book }), "T-15");
-	assert.deepEqual(cars(got), [`waiting:${COORD}:unconfirmed (restart):${CODE}`]);
+	assert.deepEqual(cars(got), [`unknown:${COORD}:unconfirmed (restart):${CODE}`]);
 });
 
 test("cli.mjs owner: the lines or --json from the server's answer; with no server it refuses and says how to start one; the id is required", async () => {
@@ -103,7 +103,7 @@ test("cli.mjs owner: the lines or --json from the server's answer; with no serve
 	w.forwarded();
 	const answer = await ask(ops(w), "T-15"), out: string[] = [], err: string[] = [];
 	assert.equal(await runOwner(async (r) => (assert.deepEqual(r, { cmd: "owner", ticket: "T-15" }), { ok: true, reply: answer as never }), "T-15", false, { out: (t) => void out.push(t), err: (t) => void err.push(t) }), 0);
-	assert.match(out.join(""), new RegExp(`^T-15  forwarded car "${COORD} name" \\(Acme/main, forwarded\\) since \\d\\d:\\d\\d\\n`));
+	assert.match(out.join(""), new RegExp(`^T-15  forwarded car "${COORD} name" \\(Acme/main, awaiting receipt\\) web@${SHA_A} since \\d\\d:\\d\\d\\n`));
 	out.length = 0;
 	assert.equal(await runOwner(async () => ({ ok: true, reply: answer as never }), "T-15", true, { out: (t) => void out.push(t), err: () => {} }), 0);
 	assert.equal(JSON.parse(out.join("")).ticket, "T-15");
@@ -119,7 +119,7 @@ test("review R-F001: past 64 train boards the newest are read (departure order, 
 	const codes = Array.from({ length: 70 }, (_, i) => `2026-10-${String(1 + Math.floor(i / 10)).padStart(2, "0")}-${"abcdefghij"[i % 10]}`);
 	for (const [i, code] of codes.entries()) {
 		mkdirSync(join(dir, code), { recursive: true });
-		writeFileSync(join(dir, code, "board.json"), JSON.stringify({ v: 1, project: "acme", app: "web", code, writer: { session: `train-${i}`, pid: 1, started: "x" }, updated: "2026-10-07T00:00:00Z", round: 1, cars: [{ tickets: [i === 69 ? "AB-9" : `OLD-${i}`], branch: "b", head: "f".repeat(40), coordinator: "c", departs: "next", accept: "/a" }], steps: [] }));
+		writeFileSync(join(dir, code, "board.json"), JSON.stringify({ v: 1, project: "acme", app: "web", code, writer: { session: `train-${i}`, pid: 1, started: "2026-10-07T00:00:00Z" }, updated: new Date(w.now()).toISOString(), round: 1, cars: [{ tickets: [i === 69 ? "AB-9" : `OLD-${i}`], branch: "b", head: "f".repeat(40), coordinator: "c", departs: "next", accept: "/a" }], steps: [] }));
 	}
 	for (const other of ["cars", "departures"]) mkdirSync(join(dir, other), { recursive: true });
 	const got = await ask(ops(w), "AB-9");

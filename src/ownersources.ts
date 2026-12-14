@@ -11,15 +11,13 @@ import { lineageOf } from "./pool/lineage.ts";
 import { poolHits, type PoolHits } from "./pool/owner.ts";
 import { roleFiles } from "./roles.ts";
 import { readTickets } from "./ticketindex.ts";
-import { trainboardDir } from "./train/board.ts";
-import { compareCodes, isCode } from "./train/spec.ts";
+import { bookHits, type CarRead, reconcile, resendHint } from "./owner/rides.ts";
+import { trainHits } from "./owner/trains.ts";
 
 // On-demand owner lookup (docs/specs/2026-12-09-owner-lookup.md §1, §6). server/ownerops.ts adds the car book and net look; boardowner.ts falls back to files alone. Cuts at FILES or DEADLINE_MS are partial.
 export type Source = "capacity" | "owed" | "closeouts" | "pool" | "trainboard" | "jobs" | "cars";
 export const DEADLINE_MS = 2000, FILES = 64;
-interface CarFileLike { app: string; coordinator: string; car: { tickets: string[]; head: string }; states: { state: string; at: string; train?: unknown }[] }
-/** What the owner lookup reads of the car book (server/carbook.ts `ownerRead`): its forwards, each car life with whether its train holds its head, and the history a start took back. */
-export interface CarRead { forwards: readonly { from: string; to: string[]; at: number; slips: readonly { app: string; tickets: string[]; head: string }[] }[]; lives: readonly { project: string; file: CarFileLike; riding: boolean }[]; unconfirmed: readonly { project: string; file: CarFileLike }[] }
+export type { CarRead } from "./owner/rides.ts";
 export interface PoolScope {
 	/** A peer may only learn about pools inside its team's project. */
 	includePool?(project: string): Promise<boolean>;
@@ -42,7 +40,6 @@ const arr = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.fil
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const todoRelation = (status: unknown): Relation => (status === "in_progress" ? "doing" : status === "completed" ? "done" : "next");
-const at = (iso: unknown) => ((t) => (Number.isFinite(t) ? t : undefined))(Date.parse(String(iso)));
 /** A main's capacity file: its ticket index (an older file's plan nodes), and its open todos whose subject names the id. The ledger's and the opener's files there are no mains; past 64 mains, the 64 newest, the cut named (review R-F004). */
 async function capacity(dir: string, key: string, cut: (source: Source) => void): Promise<Hit[]> {
 	const all = await list(dir, (n) => n.endsWith(".json") && !n.startsWith("_") && !/^(?:ledger|workspace-open)-/.test(n) && safeSession(n.slice(0, -5)));
@@ -78,27 +75,6 @@ async function closeouts(dir: string, key: string): Promise<Hit[]> {
 			...(taken && typeof taken.by === "string" ? { taken: { how: String(taken.how), by: taken.by, at: new Date(num(taken.at) ?? 0).toISOString() } } : {}), evidence: [{ source: "closeout", todo: num(t.id), ...(r.expired !== undefined ? { expired: true } : {}) }] }));
 	}))).flat();
 }
-/** The train boards: the cars a train rides (or dropped), and the integrator's forming trains; the 64 newest boards in departure order, the cut named (review R-F001: boards are kept 30 days). */
-async function trainboard(dir: string, key: string, cut: (source: Source) => void): Promise<Hit[]> {
-	const out: Hit[] = [], projects = await list(dir, (n) => !n.startsWith("."));
-	const all = (await Promise.all(projects.map(async (project) => (await list(join(dir, project), isCode)).map((code) => ({ project, code }))))).flat().sort((a, b) => compareCodes(b.code, a.code));
-	if (all.length > FILES) cut("trainboard");
-	const read = new Set(all.slice(0, FILES).map((x) => `${x.project}/${x.code}`));
-	for (const project of projects) {
-		const yard = await json(join(dir, project, "yard.json")), writer = str((yard?.writer as { session?: unknown } | undefined)?.session);
-		for (const t of arr(yard?.trains)) for (const c of arr(t.cars)) if (Array.isArray(c.tickets) && c.tickets.some((x) => sameTicket(x, key)))
-			out.push({ kind: "integrator", relation: "waiting", match: "ticket", ...(writer ? { session: writer } : {}), train: clean(t.code, 40), app: clean(t.app, 40), head: clean(c.head, 40), state: clean(t.status, 20), ...(at(yard!.updated) !== undefined ? { at: at(yard!.updated)! } : {}), evidence: [{ source: "yard", status: clean(t.status, 20) }] });
-		for (const code of await list(join(dir, project), (n) => read.has(`${project}/${n}`))) {
-			const b = await json(join(dir, project, code, "board.json")), end = await json(join(dir, project, code, "end.json")), session = str((b?.writer as { session?: unknown } | undefined)?.session);
-			if (!b) continue;
-			const base = { kind: "train" as const, match: "ticket" as const, ...(session ? { session } : {}), train: clean(b.code, 40), app: clean(b.app, 40) };
-			for (const c of arr(b.cars)) if (Array.isArray(c.tickets) && c.tickets.some((x) => sameTicket(x, key)))
-				out.push({ ...base, relation: end ? (end.outcome === "landed" ? "landed" : "dropped") : "riding", head: clean(c.head, 40), ...(at(b.updated) !== undefined ? { at: at(b.updated)! } : {}), evidence: [{ source: "trainboard", round: num(b.round), ...(end ? { ended: clean(end.outcome, 20) } : {}) }] });
-			for (const r of arr(b.removed)) if (sameTicket(r.ticket, key)) out.push({ ...base, relation: "dropped", ...(str(r.head) ? { head: clean(r.head, 40) } : {}), evidence: [{ source: "trainboard", why: clean(r.why, 120) }] });
-		}
-	}
-	return out;
-}
 /** The link jobs this device runs for a teammate that name the ticket. */
 async function jobs(dir: string, key: string): Promise<Hit[]> {
 	return (await Promise.all((await list(dir, (n) => /^[0-9a-f]{32}\.json$/.test(n))).map(async (n) => {
@@ -116,38 +92,27 @@ export async function lineageFiles(s: string): Promise<Required<Memo>> {
 	const heirs = new Map((await Promise.all((await list(heirsDir(s))).map(async (n) => ((from, to) => (from && typeof to === "string" ? [[from, to] as const] : []))((() => { try { return decodeURIComponent(n.slice(0, -5)); } catch { return ""; } })(), (await json(join(heirsDir(s), n)))?.to)))).flat());
 	return { records, closeouts, heirs };
 }
-const END: Record<string, Relation> = { landed: "landed", returned: "returned", dropped: "dropped" };
-/** The car book: each car life of the ticket (its last state, riding when its train holds its head), the history a restart took back, and the forwards no life took up yet. */
-export function carHits(c: CarRead, key: string): Hit[] {
-	const out: Hit[] = [], lived = new Set<string>();
-	const life = (file: CarFileLike, riding: boolean, unconfirmed: boolean) => {
-		lived.add(file.car.head);
-		const last = file.states.at(-1), received = file.states.find((s) => s.state === "received");
-		if (!last || !file.car.tickets.some((t) => sameTicket(t, key))) return;
-		const relation = END[last.state] ?? (riding ? "riding" : "waiting"), train = received ? clean(received.train, 40) : undefined;
-		out.push({ kind: "car", relation, match: "ticket", session: file.coordinator, ...(train ? { train } : {}), app: file.app, head: file.car.head, state: unconfirmed ? "unconfirmed (restart)" : last.state, ...(at(last.at) !== undefined ? { at: at(last.at)! } : {}), evidence: [{ source: "carbook", state: last.state, ...(train ? { train } : {}), ...(unconfirmed ? { unconfirmed: "restart" } : {}) }] });
-	};
-	for (const l of c.lives) life(l.file, l.riding, false);
-	for (const u of c.unconfirmed) if (!lived.has(u.file.car.head)) life(u.file, false, true);
-	for (const f of c.forwards) for (const s of f.slips) if (!lived.has(s.head) && s.tickets.some((t) => sameTicket(t, key)))
-		out.push({ kind: "car", relation: "forwarded", match: "ticket", session: f.from, app: s.app, head: s.head, state: "forwarded", at: f.at, evidence: [{ source: "carbook", state: "forwarded", ...(f.to[0] ? { to: f.to[0] } : {}) }] });
-	return out;
+/** The car book alone, without trainboard observations. */
+export function carHits(c: CarRead, key: string, now = Date.now()): Hit[] {
+	return reconcile(bookHits(c, key, now));
 }
 
 /** The answer for one query: every source started at once, each cut off at the deadline (`partial`), the hits joined by the core. */
 export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerDeps): Promise<OwnerAnswer> {
 	const s = d.stateDir, cuts = new Set<Source>(), cut = (source: Source) => void cuts.add(source), read: Record<Source, (key: string) => Promise<Hit[] | PoolHits>> = {
 		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => poolHits(s, k, d.includePool),
-		trainboard: (k) => trainboard(trainboardDir(s), k, cut), jobs: (k) => jobs(join(s, "jobs", "run"), k), cars: async (k) => (d.cars ? carHits(d.cars, k) : []), ...d.sources,
+		trainboard: (k) => trainHits(d, k, FILES, () => cut("trainboard")), jobs: (k) => jobs(join(s, "jobs", "run"), k), cars: async (k) => (d.cars ? bookHits(d.cars, k, d.now) : []), ...d.sources,
 	};
 	const files = lineageFiles(s).catch(() => ({ records: [], closeouts: [], heirs: new Map<string, string>() })), late = (d.sleep ?? ((ms) => new Promise<void>((r) => void setTimeout(r, ms).unref())))(DEADLINE_MS).then(() => undefined);
 	const got = await Promise.all((Object.keys(read) as Source[]).map(async name => {
-		const result = await Promise.race([read[name](q.key).catch((): Hit[] => []), late]);
+		const result = await Promise.race([read[name](q.key).catch(() => name === "trainboard" || name === "cars" ? undefined : []), late]);
 		// Only the race winner can start a point lookup. Other sources keep their own deadlines.
 		if (name === "pool") d.ticketProject?.(!Array.isArray(result) && !cuts.has(name) ? result?.project : undefined);
 		return [name, Array.isArray(result) ? result : result?.hits] as const;
 	}));
 	const memo = await Promise.race([files, late]), lineage = new Map<string, string[]>(), partial = [...got.filter(([name, h]) => h === undefined || cuts.has(name)).map(([name]) => name), ...(memo ? [] : ["lineage"])]; // late, or cut at its cap
-	const answer = ownersOf({ ticket: q.ticket, at: d.now, hits: got.flatMap(([, h]) => h ?? []), lineage: (x) => lineage.get(x) ?? (lineage.set(x, lineageOf(s, x, memo ?? { records: [], closeouts: [], heirs: new Map() })), lineage.get(x)!), ...(d.live ? { live: d.live } : {}) });
-	return { ...answer, ...(partial.length ? { partial } : {}), ...(d.cars ? {} : { cars: `unknown (${d.carsWhy ?? "sb server not running"})` }), ...(d.live ? {} : { net: `unknown (${d.netWhy ?? "no recent look of the net"}): no main is said live or dead` }) };
+	const hits = reconcile(got.flatMap(([, h]) => h ?? []));
+	const resend = resendHint(q.ticket, hits, !d.cars || partial.length > 0);
+	const answer = ownersOf({ ticket: q.ticket, at: d.now, hits, lineage: (x) => lineage.get(x) ?? (lineage.set(x, lineageOf(s, x, memo ?? { records: [], closeouts: [], heirs: new Map() })), lineage.get(x)!), ...(d.live ? { live: d.live } : {}) });
+	return { ...answer, ...(resend ? { resend } : {}), ...(partial.length ? { partial } : {}), ...(d.cars ? {} : { cars: `unknown (${d.carsWhy ?? "sb server not running"})` }), ...(d.live ? {} : { net: `unknown (${d.netWhy ?? "no recent look of the net"}): no main is said live or dead` }) };
 }

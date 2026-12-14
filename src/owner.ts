@@ -7,7 +7,7 @@ import { nameKey } from "./capacity.ts";
 // of its lineage, joins the live mains of the net's look, orders the hits doing, waiting, ended, and says when two live mains do one ticket. It reads no file and asks nothing.
 
 export type Kind = "main" | "train" | "integrator" | "car" | "pool" | "job" | "closeout";
-export type Relation = "doing" | "next" | "done" | "forwarded" | "waiting" | "riding" | "landed" | "returned" | "dropped" | "open" | "claimed" | "sent" | "owes";
+export type Relation = "doing" | "next" | "done" | "forwarded" | "waiting" | "riding" | "landed" | "returned" | "dropped" | "open" | "claimed" | "sent" | "owes" | "unknown";
 /** `ticket`: the recorded id is the ticket; `subject`: the id is a whole token of a todo's subject, a plan node, an item or an owed reply's first words (weaker, and labelled so). */
 export type Match = "ticket" | "subject";
 export type Evidence = { source: string } & Record<string, string | number | boolean | undefined>;
@@ -19,7 +19,7 @@ export interface Hit {
 export interface Owner extends Omit<Hit, "at"> { via?: string[]; since?: string }
 /** A live main of the net's look, by session: its name, workspace and tab labels, its state, and the subagents of its pane that run. */
 export interface Live { name: string; state: string; workspace?: string; tab?: string; workers?: string[] }
-export interface OwnerAnswer extends OwnerReports { ticket: string; at: string; conflict: boolean; line?: string; owners: Owner[]; partial?: string[]; cars?: string; net?: string }
+export interface OwnerAnswer extends OwnerReports { ticket: string; at: string; conflict: boolean; line?: string; owners: Owner[]; partial?: string[]; cars?: string; net?: string; resend?: string }
 export const TICKET_FORM = "a ticket id is 1 to 40 letters, digits and _ # . / - (such as ABC-123 or acme/web#42)";
 const fold = (id: string) => id.toLowerCase();
 /** A recorded id as it is compared: ticketField's form, case folded; nothing else is rewritten (`#92` and `acme#92` stay two ids). */
@@ -41,11 +41,11 @@ export function tokenIn(text: unknown, key: string): boolean {
 	return re.test(text);
 }
 
-const RANK: Record<Relation, number> = { doing: 0, riding: 1, next: 2, waiting: 3, claimed: 4, forwarded: 5, owes: 6, sent: 7, open: 8, done: 9, landed: 10, returned: 11, dropped: 12 };
+const RANK: Record<Relation, number> = { doing: 0, riding: 1, next: 2, waiting: 3, claimed: 4, forwarded: 5, owes: 6, sent: 7, open: 8, done: 9, landed: 10, returned: 11, dropped: 12, unknown: 13 };
 const ENDED = new Set<Relation>(["done", "landed", "returned", "dropped"]);
 const gone = (state: string | undefined) => state === "dead" || state === "closed";
 /** 0 doing (an in-progress todo of a main that lives, a car on a train), 1 waiting, 2 ended (a done todo, a car that ended, a close-out). */
-const group = (o: Owner) => (o.kind === "closeout" || ENDED.has(o.relation) ? 2 : (o.relation === "doing" || o.relation === "riding") && !gone(o.state) ? 0 : 1);
+const group = (o: Owner) => (o.kind === "closeout" || o.relation === "unknown" || ENDED.has(o.relation) ? 2 : (o.relation === "doing" || o.relation === "riding") && !gone(o.state) ? 0 : 1);
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /**
@@ -66,13 +66,4 @@ export function ownersOf(o: { ticket: string; at: number; hits: readonly Hit[]; 
 	return { ticket: o.ticket, at: iso(o.at), conflict, ...(conflict ? { line: `conflict: ${doing.size} live mains have ${o.ticket} in progress (${[...doing].map((s) => s!.slice(0, 8)).join(", ")}); one of them should hand it over or drop it` } : {}), owners: owners.map(({ i: _i, ...x }) => x) };
 }
 
-const hhmm = (iso: string, timeZone?: string) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, ...(timeZone ? { timeZone } : {}) }).format(new Date(iso));
-/** The CLI's and `/boss owner`'s lines: one per owner (`ABC-42  doing     main "box2 api" (api/main, working) todo #14 since 07:12, child w running`) in local time, then what the answer could not see. */
-export function ownerLines(a: OwnerAnswer, timeZone?: string): string[] {
-	const rows = a.owners.map((o) => {
-		const where = [[o.workspace, o.tab].filter(Boolean).join("/"), o.state].filter(Boolean).join(", "), e = o.evidence[0] ?? { source: "" };
-		const what = [e.todo !== undefined ? `todo #${e.todo}` : "", o.train ? `train ${o.train}` : "", o.item ? `item ${o.item}` : "", o.device ? `device ${o.device}` : "", o.via ? `via ${o.via.map((x) => x.slice(0, 8)).join(" ")}` : "", o.taken ? `${o.taken.how} by ${o.taken.by.slice(0, 8)}` : "", o.match === "subject" ? "(named in its text)" : ""].filter(Boolean).join(" ");
-		return `${a.ticket}  ${o.relation.padEnd(9)} ${o.kind} "${o.name ?? o.session?.slice(0, 8) ?? "?"}"${where ? ` (${where})` : ""}${what ? ` ${what}` : ""}${o.since ? ` since ${hhmm(o.since, timeZone)}` : ""}${o.child ? `, child ${o.child.name}${o.child.state ? ` ${o.child.state}` : ""}` : ""}`;
-	});
-	return [...(a.line ? [a.line] : []), ...(rows.length ? rows : [`${a.ticket}: no owner found on this computer`]), ...(a.partial ? [`partial: ${a.partial.join(", ")} not read whole (no answer within 2 s, or past the cap)`] : []), ...(a.cars ? [`cars: ${a.cars}`] : []), ...(a.net ? [`net: ${a.net}`] : []), ...(a.peers ?? []).map(p => `peer ${p.device}: ${p.hit ? `${p.relation} "${p.name}"` : "no owner"}`), ...(a.unknown ?? []).map((u) => `unknown: ${u.device} (${u.why})`)];
-}
+export { ownerLines } from "./owner/lines.ts";

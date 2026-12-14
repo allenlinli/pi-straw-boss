@@ -50,11 +50,11 @@ function yard(status: YardTrain["status"] = "opened") {
 const ask = (over: Partial<OwnerDeps> = {}) => lookupOwners(q, { stateDir: root, now, live: new Map(), cars: book(), ...over });
 const pending = (a: OwnerAnswer) => a.owners.filter(o => o.relation === "forwarded").map(o => [o.app, o.head, o.since]);
 function unknown(a: OwnerAnswer, head = SHA_A) {
-	const advice = (a as OwnerAnswer & { resend?: string }).resend ?? "";
+	const advice = a.resend ?? "";
 	assert.match(advice, /unknown.*(?:train|integrator) host.*owner T-15/i);
 	const text = ownerLines(a).join("\n");
 	assert.ok(text.includes(advice));
-	if (head) assert.ok(text.includes(`${app}@${head}`), text);
+	if (head) assert.ok(advice.includes(`${app}@${head}`), advice);
 }
 
 test("#38: a failed land ends the train without end.json; opening its session was not a wait or a drop", async () => {
@@ -92,6 +92,8 @@ test("compare every matching life, not array order, a different app or a differe
 	const a = await ask({ cars: book([resend, forward(now, SHA_A, "api"), forward(now - FORWARD_KEEP_MS, SHA_B)], [life(), otherTicket]) });
 	assert.deepEqual(pending(a), [[app, SHA_A, iso(resend.at)], ["api", SHA_A, iso(now)]]);
 	assert.deepEqual(pending(await ask({ cars: book([forward(now - 2000), forward(now - 2500)]) })), []);
+	const near = `${SHA_A.slice(0, 39)}b`;
+	assert.deepEqual(pending(await ask({ cars: book([forward(now - 3000, near)]) })), [[app, near, iso(now - 3000)]]);
 });
 
 test("effective end overrides the step, a newer board overrides the file, and void does not end a ride", async () => {

@@ -13,7 +13,7 @@ import { type Fetched, slipNeeds, type VersionSource } from "./train/needscheck.
 import { checkContract, type Contract, type SkillCommand } from "./train/contract.ts";
 import { loadRefusals, receiptRisk } from './train/risk.ts';
 import { type AppIntegration, carRepos, readAppIntegration, trainProjectDir } from "./train/appsconfig.ts";
-import { launchApp } from "./train/launch.ts";
+import { headerApp, launchApp } from "./train/launch.ts";
 import { manifestText, preflight } from "./train/preflight.ts";
 import { departedApp, departedBase, departedIntegration, departedWithoutOverlap, readDeparture } from "./train/departure.ts";
 import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validDeparts, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
@@ -71,8 +71,8 @@ export interface ManifestCheck { config(app: string | undefined): AppIntegration
 const OWED = /^sb: (acceptance evidence lacks |accept: none is allowed only |accept: .* names an evidence file, but it was not read)/;
 
 export function parseManifest(text: string, read: (path: string) => string | undefined, check: ManifestCheck): Manifest {
-	const { blocks } = manifestBlocks(text), cars: ManifestCar[] = [], leftOut: LeftOut[] = [];
-	const app = launchApp(text), config = check.config(app), appAccept = config.ok ? config.accept : [];
+	const { header, blocks } = manifestBlocks(text), cars: ManifestCar[] = [], leftOut: LeftOut[] = [];
+	const app = headerApp(header) ?? launchApp(text), config = check.config(app), appAccept = config.ok ? config.accept : [];
 	for (const slip of blocks) {
 		const parsed = parseSlip(slip), ticket = parsed.tickets[0] ?? parsed.fields.branch ?? "unknown", accept = parsed.fields.accept;
 		const evidence = accept && /\.json$/i.test(accept) ? read(accept) : undefined;

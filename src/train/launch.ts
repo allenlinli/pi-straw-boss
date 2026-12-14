@@ -9,12 +9,17 @@ import { departureTargets, type DeploymentReceipt } from "./targets.ts";
 import { trainLabel, type TrainId } from "../trainrole.ts";
 import { isName } from "./spec.ts";
 
-/** Header and forwarded cars must agree. Neither the header nor a slip supplies a path. */
-export function launchApp(request: string): string | undefined {
-	const { header, blocks } = manifestBlocks(request);
+/** An existing train's header identifies its app even when its cars span apps. */
+export function headerApp(header: string): string | undefined {
 	const fields = [...header.matchAll(/(?:^|[{,])[ \t>*-]*["']?app["']?[ \t]*[:=][ \t]*([^\r\n,}]*)/gim)];
 	const value = fields[0]?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
 	if (fields.length > 1 || (fields.length && !isName(value))) throw new OpenLimitError("The train manifest must name one app in its header");
+	return value;
+}
+
+/** Header and forwarded cars must agree before opening. Neither supplies a path. */
+export function launchApp(request: string): string | undefined {
+	const { header, blocks } = manifestBlocks(request), value = headerApp(header);
 	const apps = new Set(value ? [value] : []);
 	for (const block of blocks) {
 		const { entries } = parseSlip(block);

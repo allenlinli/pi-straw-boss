@@ -88,6 +88,7 @@ async function trainServer(noted: Noted[]) {
 	dir = realpathSync(mkdtempSync(join(tmpdir(), "psb-train-run-")));
 	mkdirSync(join(dir, ".straw-boss"));
 	mkdirSync(join(dir, ".git"));
+	mkdirSync(join(dir, "apps/web"), { recursive: true });
 	writeFileSync(join(dir, ".straw-boss", "apps.json"), JSON.stringify({ integration: { project: "acme" }, apps: [{ name: "web", dir: "apps/web", integration: { base: "develop", stages: ["merge"] } }] }));
 	world.herdr.workspace("wA").worktree = { checkout_path: dir };
 	const cars = { noteForward() {}, noteTrain: (t: Noted) => void noted.push(t), remoteOf: async () => undefined, appRemotesOf: async () => ({}), appNamesOf: async () => [] };
@@ -150,6 +151,7 @@ test("1130q: a train opens on the manifest the integrator sent, so the server le
 	assert.equal((opened.details as { sender: string }).sender, INTEG.id);
 	assert.deepEqual(noted.map((n) => [n.code, n.base, n.heads, n.integrator]), [[TRAIN_CODE, "develop", [SHA_A, SHA_B], INTEG.id]], "the server holds both cars of the manifest, for the integrator's session");
 	const handoff = world.client("sb-tower-wa")!.sent.find((m) => m.to === "train-1")?.text ?? "";
+	assert.ok(trainTabs()[0]!.includes(join(dir, "apps/web")));
 	assert.ok(handoff.endsWith(`Request, verbatim:\n${sentManifest()}`), `the train gets the manifest as the integrator sent it:\n${handoff.slice(-400)}`);
 });
 

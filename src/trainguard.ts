@@ -12,8 +12,9 @@ import { type Acceptance, acceptanceOf, checkAcceptRef, checkCar, checkEvidence,
 import { type Fetched, slipNeeds, type VersionSource } from "./train/needscheck.ts";
 import { checkContract, type Contract, type SkillCommand } from "./train/contract.ts";
 import { loadRefusals, receiptRisk } from './train/risk.ts';
-import { type AppIntegration, carRepos, readAppIntegration } from "./train/appsconfig.ts";
-import { departedApp, departedBase, departedIntegration, departedWithoutOverlap } from "./train/departure.ts";
+import { type AppIntegration, carRepos, readAppIntegration, trainProjectDir } from "./train/appsconfig.ts";
+import { launchApp } from "./train/launch.ts";
+import { departedApp, departedBase, departedIntegration, departedWithoutOverlap, readDeparture } from "./train/departure.ts";
 import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validDeparts, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
 import { type CarView, currentLife, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
 import { fieldsOf } from "./headerfields.ts";
@@ -84,8 +85,8 @@ export interface ManifestCheck { config(app: string | undefined): AppIntegration
 const OWED = /^sb: (acceptance evidence lacks |accept: none is allowed only |accept: .* names an evidence file, but it was not read)/;
 
 export function parseManifest(text: string, read: (path: string) => string | undefined, check: ManifestCheck): Manifest {
-	const { header, blocks } = manifestBlocks(text), cars: ManifestCar[] = [], leftOut: LeftOut[] = [];
-	const app = /^\s*app:\s*([A-Za-z0-9._-]{1,64})\s*$/m.exec(header)?.[1], config = check.config(app), appAccept = config.ok ? config.accept : [];
+	const { blocks } = manifestBlocks(text), cars: ManifestCar[] = [], leftOut: LeftOut[] = [];
+	const app = launchApp(text), config = check.config(app), appAccept = config.ok ? config.accept : [];
 	for (const slip of blocks) {
 		const parsed = parseSlip(slip), ticket = parsed.tickets[0] ?? parsed.fields.branch ?? "unknown", accept = parsed.fields.accept;
 		const evidence = accept && /\.json$/i.test(accept) ? read(accept) : undefined;
@@ -260,6 +261,12 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	const bookHeads = new Map<string, string>();
 	const created = new Date(env.now()).toISOString();
 
+	const appsDir = (ctx: Ctx) => {
+		const cwd = ctx.cwd ?? process.cwd(), train = env.train();
+		if (!train) return cwd;
+		const snapshot = readDeparture(env.stateDir, train.project, train.code);
+		return trainProjectDir(cwd, snapshot && "file" in snapshot ? snapshot.file : undefined);
+	};
 	const expand = (path: string, ctx: Ctx) => evidencePath(path, ctx.cwd ?? process.cwd(), env.home);
 	const readText = (ctx: Ctx) => (path: string): string | undefined => {
 		try {
@@ -270,9 +277,9 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	const manifestOf = (ctx: Ctx): Manifest | undefined => {
 		if (manifest) return manifest;
 		const text = manifestText(ctx.sessionManager.getBranch());
-		return text === undefined ? undefined : (manifest = parseManifest(text, readText(ctx), manifestCheck(ctx)));
+		const project = { ...ctx, cwd: appsDir(ctx) };
+		return text === undefined ? undefined : (manifest = parseManifest(text, readText(project), manifestCheck(project)));
 	};
-	const appsDir = (ctx: Ctx) => ctx.cwd ?? process.cwd();
 	const isAncestorIn = (ctx: Ctx, app: string | undefined) => (older: string, newer: string): boolean => carRepos(appsDir(ctx), app).some((dir) => { try { git(dir, ["--no-replace-objects", "-c", "core.commitGraph=false", "merge-base", "--is-ancestor", older, newer], { GIT_GRAFT_FILE: devNull }); return true; } catch { return false; } }); // replace refs off (GIT_NO_REPLACE_OBJECTS; RD0801-F002) and no graft file (R0802-F003): neither makes a commit an ancestor in the repository asked
 	/** The integration of `app` for train `t` (the train's own, or the one an integrator's `train` todo names): the settings it departed with when it kept them (train/departure.ts, B.5), else apps.json as it is now. */
 	const configOf = (ctx: Ctx, app: string, t?: { project: unknown; code: unknown }): AppIntegration => (typeof t?.project === "string" && typeof t.code === "string" ? departedIntegration(env.stateDir, t.project, t.code, app) : undefined) ?? readAppIntegration(appsDir(ctx), app);

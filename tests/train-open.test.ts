@@ -162,7 +162,7 @@ test("a train is not opened for an app whose apps.json still lists uat in stages
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "psb-trains-")));
 	try {
 		mkdirSync(join(dir, ".straw-boss"));
-		const apps = (stages: string[], name = "web") => JSON.stringify({ apps: [{ name, dir: ".", integration: { base: "develop", stages } }] });
+		const apps = (stages: string[], name = "web") => JSON.stringify({ apps: [{ name, dir: ".", integration: { base: "develop", stages } }, ...(name === "web" ? [] : [{ name: "web", dir: ".", integration: { stages: ["merge"] } }])] });
 		writeFileSync(join(dir, ".straw-boss", "apps.json"), apps(["merge", "deploy", "uat"]));
 		world.herdr.workspace("wA").worktree = { checkout_path: dir };
 		const { tower } = await net();

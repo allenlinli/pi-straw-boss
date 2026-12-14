@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { departureFile } from "../src/train/departure.ts";
 import { World } from "./fakes.ts";
-import { CODE, slip } from "./train-fixtures.ts";
+import { CODE, evidence, slip } from "./train-fixtures.ts";
 import { MANIFEST_HEADER, rig } from "./train-guard-rig.ts";
 
 let world: World;
@@ -78,11 +78,13 @@ test("the app's settings get the same pre-tab check as the project's", async () 
 });
 
 test("the guard resolves project acceptance and relative evidence above an app with its own repository", () => {
-	const r = rig({ apps: JSON.stringify({ apps: [entry] }), manifest: `${MANIFEST_HEADER}\n${slip()}` });
+	const r = rig({ apps: JSON.stringify({ apps: [{ ...entry, integration: { ...entry.integration, accept: ["e2e"] } }] }), manifest: `${MANIFEST_HEADER}\n${slip({ accept: "accept.json" })}` });
+	writeFileSync(join(r.cwd, "accept.json"), JSON.stringify(evidence({}, { evidence: "report.log" })));
+	writeFileSync(join(r.cwd, "report.log"), "passed");
 	mkdirSync(join(r.cwd, ".git"));
 	const app = join(r.cwd, entry.dir);
 	mkdirSync(join(app, ".git"), { recursive: true });
 	const parsed = r.guard.manifestOf({ ...r.ctx, cwd: app });
 	assert.deepEqual(parsed?.leftOut, []);
-	assert.equal(parsed?.cars.length, 1);
+	assert.ok(parsed?.cars[0]?.evidence?.includes("report.log"));
 });

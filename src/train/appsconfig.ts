@@ -244,6 +244,16 @@ export function projectAppsDir(dir: string): string | undefined {
 	return outer ? main : dir;
 }
 
+/** A train starts inside the checkout, possibly in an app with a repository and even a config of its own. Follow ancestors back to the file the opener read, never a path supplied by the train. */
+export function trainProjectDir(cwd: string, file?: string): string {
+	for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+		const root = gitRoot(dir), found = appsFile(root);
+		if (file ? found.file === file : found.exists) return root;
+		if (dirname(root) === root) return cwd;
+		dir = root;
+	}
+}
+
 /** The folder whose apps.json a session at `dir` goes by: `projectAppsDir`, else the nearest above it (`enclosingAppsDir`: a submodule's folder inside its project). */
 const speakerOf = (dir: string): string | undefined => projectAppsDir(dir) ?? enclosingAppsDir(dir);
 

@@ -37,7 +37,7 @@ export function saveDeparture(stateDir: string, t: { project: string; code: stri
 export const dropDeparture = (file: string | undefined): void => void (file && rmSync(file, { force: true }));
 
 /** The snapshot of train `code` of `project`: undefined when it has none; a refusal when it is there and cannot be read or is no snapshot, never the funnel instead. */
-function readDeparture(stateDir: string, project: string, code: string): Departure | { refusal: string } | undefined {
+export function readDeparture(stateDir: string, project: string, code: string): Departure | { refusal: string } | undefined {
 	let file: string;
 	try { file = departureFile(stateDir, project, code); } catch { return undefined; }
 	const read = readJsonFile(file, MAX_BYTES), unknown = `so the settings train ${code} departed with are unknown`;

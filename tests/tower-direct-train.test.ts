@@ -22,6 +22,7 @@ beforeEach(() => {
 	dir = realpathSync(mkdtempSync(join(tmpdir(), "psb-direct3-")));
 	mkdirSync(join(dir, ".straw-boss"));
 	mkdirSync(join(dir, ".git"));
+	mkdirSync(join(dir, "apps/web"), { recursive: true });
 	writeFileSync(join(dir, ".straw-boss", "apps.json"), JSON.stringify({ integration: { project: "acme" }, apps: [{ name: "web", dir: "apps/web", integration: { base: "develop", stages: ["merge"] } }] }));
 	world.herdr.workspace("wA").worktree = { checkout_path: dir };
 });
@@ -117,6 +118,7 @@ test("a manifest from the project's integrator opens its train by code: the trai
 	await until(() => logLines("tower-direct").length === 1, "the direct line");
 	assert.match(logLines("tower-direct")[0]!, /kind=train from=integ-1 outcome=delivered/);
 	assert.equal(trainTabs().length, 1);
+	assert.ok(trainTabs()[0]!.includes(join(dir, "apps/web")));
 	assert.ok(sentTo("train-1").at(-1)!.endsWith(`Request, verbatim:\n${manifest()}`), "the train is handed the manifest as the integrator sent it");
 	assert.deepEqual(noted.map((n) => [n.code, n.heads, n.integrator]), [[CODE, ["a".repeat(40)], INTEG.id]]);
 	await until(() => sentTo(INTEG.id).length === 1, "the integrator's answer");

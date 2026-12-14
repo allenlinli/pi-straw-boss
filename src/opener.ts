@@ -9,14 +9,14 @@ import { ForwardAsBefore, INTEGRATOR, integMark, integratorHandoff, integratorOf
 import { type CoordinatorDuty, isCoordinatorDuty, type MainKind } from "./duty.ts";
 import { assertSettingsSafe, SettingsRefused } from "./trust/settings.ts";
 import { inside } from "./link/routing.ts";
-import { appsSnapshot, checkoutProject, noTrainRefusal, openRefusal, repoRoot } from "./train/appsconfig.ts";
-import { dropDeparture, saveDeparture } from "./train/departure.ts";
-import { departureTargets, type DeploymentReceipt } from "./train/targets.ts";
-import { manifestBlocks, missingReceiptFields, parseSlip } from "./train/accept.ts";
+import { checkoutProject, noTrainRefusal, openRefusal, repoRoot } from "./train/appsconfig.ts";
+import { dropDeparture } from "./train/departure.ts";
+import type { DeploymentReceipt } from "./train/targets.ts";
+import { missingReceiptFields } from "./train/accept.ts";
 import { slipsInText } from "./train/cars.ts";
-import { openingFacts } from "./train/opening.ts";
+import { keepDeparture, launchApp, trainFolder } from "./train/launch.ts";
 import { takeBack, type TrainOpening } from "./train/takeback.ts";
-import { appFromRequest, isRoleLabel, readMaxTrains, TRAIN, type TrainId, trainFromRequest, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
+import { isRoleLabel, readMaxTrains, TRAIN, type TrainId, trainFromRequest, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
 import { waitPastTrust } from "./trust/wait.ts";
 import { reviveMain } from "./reviver.ts";
 import { type WorkerOpen, workerHandoff } from "./workerhandoff.ts";
@@ -135,14 +135,6 @@ async function projectTurn(project: string): Promise<() => void> {
 	return () => (done(), void (opening.get(project) === tail && opening.delete(project)));
 }
 
-/** The departure snapshot of a train about to open; a write that fails opens nothing and may be asked again. */
-function keepDeparture(stateDir: string | undefined, train: TrainId, dir: string, request: string, sender: string, receipts: OpenRequest["receipts"]) {
-	const facts = openingFacts(request), app = appFromRequest(request) ?? parseSlip(manifestBlocks(request).blocks[0] ?? "").fields.car;
-	const snapshot = appsSnapshot(dir, app), settings = app && snapshot ? snapshot.apps[app] : undefined;
-	const checked = departureTargets(request, app, settings, receipts?.(train.project, train.code, sender, facts.heads));
-	if ("refusal" in checked) throw new OpenLimitError(checked.refusal);
-	try { return { kept: { ...facts, ...checked }, file: stateDir ? saveDeparture(stateDir, train, app, snapshot) : undefined }; } catch (error) { throw new OpenLimitError(`The settings ${trainLabel(train.code)} of project ${train.project} departs with could not be kept (${(error as Error).message}); nothing opened`); }
-}
 export function opener(env: OpenerEnv) {
 	const seen = new Map<string, Promise<Opened>>();
 	for (const row of env.ledger?.entries() ?? []) {
@@ -285,7 +277,7 @@ export function opener(env: OpenerEnv) {
 			const max = (env.maxTrains ?? readMaxTrains)(dir);
 			if (typeof max !== "number") throw new OpenLimitError(max.refusal);
 			// An app whose apps.json is still the 0.64.0 one (`uat` in stages) departs nothing: acceptance moved to the coordinator, and a train would carry cars nobody accepted (TB-F002).
-			const config = (env.appsRefusal ?? openRefusal)(dir, appFromRequest(request));
+			const config = (env.appsRefusal ?? openRefusal)(dir, launchApp(request));
 			if (config) throw new OpenLimitError(config);
 			const read = env.stateDir ? readTrainboards(env.stateDir, { project: train.project }) : { trains: [], unlisted: [] };
 			// A folder that cannot be listed hides live trains: the count would be a guess, so nothing opens (RR-F004).
@@ -332,7 +324,8 @@ export function opener(env: OpenerEnv) {
 		// An open backed by a dispatched item does not count toward the sender's one (docs/specs/2026-12-11-tower-dispatch.md M7); every other open keeps the rule.
 		const workers = env.workerPanes?.() ?? new Set<string>(), ofSender = capped && !dispatched ? here.filter((p) => !workers.has(p.pane_id) && !forked.has(p.pane_id) && p.tokens?.sb_opened_by === sender.id && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train)).length : 0;
 		if (ofSender) throw new OpenLimitError(`Sender ${sender.name ?? sender.id} already has ${ofSender === 1 ? "an opened main" : `${ofSender} opened mains`} running in workspace ${workspace.label}; a sender gets one at a time. Wait for it to finish, or send the request to it.`);
-		await assertSettingsSafe([dir]); // before the tab exists: pi reads the folder's .pi/settings.json before any extension can stop it (trust/settings.ts)
+		const launchDir = train ? trainFolder(dir, train.project, launchApp(request)) : dir;
+		await assertSettingsSafe([dir, launchDir]); // keep the project check and also check the settings pi actually loads
 		if (localRun && !role && (!pool || dispatched) && !fork && !adopt && env.pendingRouteEvent?.(localRun, sender.id)) throw new OpenLimitError("Read the pending event first: a message from this route's sender comes at your next idle moment. Then open the main with the full request.");
 		const pooledAt = pool === undefined ? (worker ? poolClaim : undefined) : ((p) => { if ("refusal" in p) throw new OpenLimitError(`Nothing opened: ${p.refusal}`); return p; })(poolOpenPlan(env.stateDir, pool, Date.now(), undefined, { model, thinking, thinkingBias })), unpool = () => { try { if (pooledAt) poolOpenFailed(env.stateDir!, pooledAt, Date.now()); } catch { /* busy: its opening deadline returns it (review R2-F004) */ } }; // claimed for the reserved id last, right before the tab
 		// The claim found the repository held by another workspace (M11): released with no new round, and the caller hands the item to that workspace's tower.
@@ -340,7 +333,7 @@ export function opener(env: OpenerEnv) {
 		const untake = adopted ? takeForAdopt(adopted) : undefined; // `taken` before its pi starts: a reopen after it is refused
 		const departure = train ? keepDeparture(env.stateDir, train, dir, request, sender.id, receipts) : undefined;
 		const departed = departure?.file; // drop the snapshot again when the open fails
-		const { tabId, paneId } = await createTab(run, workspace.workspace_id, dir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label).catch((error) => (untake?.(), unpool(), dropDeparture(departed), Promise.reject(error)));
+		const { tabId, paneId } = await createTab(run, workspace.workspace_id, launchDir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label).catch((error) => (untake?.(), unpool(), dropDeparture(departed), Promise.reject(error)));
 		try {
 			// The marker counts toward the limits at once; sb_open_main authorises exactly one pi in this shell to promote itself (it consumes the token).
 			await report(run, "pane", paneId, { sb_opened_by: integ ? integMark(integ) : sender.id, sb_open_main: "1", ...(train ? { sb_train: trainToken(train) } : {}), ...(openDuty ? { sb_open_duty: openDuty } : {}) });
@@ -360,6 +353,7 @@ export function opener(env: OpenerEnv) {
 			if (plan) return await finishFork(main, tabId, paneId, reserved);
 			if (adopted && main.id !== adopted.id) throw new Error(`the pi in pane ${paneId} joined as session ${main.id.slice(0, 8)}, not as the adopter's reserved id ${adopted.id.slice(0, 8)}`);
 			if (pooledAt && main.id !== pooledAt.id) throw new Error(`the pi in pane ${paneId} joined as session ${main.id.slice(0, 8)}, not as pool item ${pooledAt.item.id}'s reserved id`);
+			if (train && launchDir !== dir) joinedFolder(launchDir, main.cwd);
 			const cwd = dispatched ? joinedFolder(dir, main.cwd) : undefined;
 			// Record before the handoff. A main with no usable topic file derives a provisional one.
 			let recorded: ReturnType<typeof openedTopic> | undefined;

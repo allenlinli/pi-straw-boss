@@ -1,4 +1,7 @@
+import { join } from "node:path";
 import { Type } from "typebox";
+import { joinLocal } from "./board.ts";
+import { lineEntries } from "./boardline.ts";
 import { integratorOf, keptIntegrators, liveIntegrator } from "./integrator.ts";
 import { inside } from "./link/routing.ts";
 import { candidates, handovers, lastWriter, mainsOf, selectMains, successorOf } from "./peertargets.ts";
@@ -7,8 +10,6 @@ import type { Kit, Role } from "./state.ts";
 import { checkoutProject, repoRoot } from "./train/appsconfig.ts";
 
 // `call_peer`: a session's way to a peer of the sb net, found by sb when it is called (the boss, 2026-11-26: 「sb 包一個工具，當下找 main」, then 「agent 在同一個 sb net 找彼此，應該都可以有語法糖包好吧？intercom 直接呼叫通常是備用的」).
-// `main` uses the broker's tab record unless `of` names a main by session ID, exact name, todo item key or tab (peertargets.ts).
-// A member, a main of any kind, and a train have it in their active tools, set before each run's first model call as thread_post is (threadtools.ts); a tower and a subagent never see it, and a call from a tower is refused.
 
 export const PEER_TOOL = "call_peer";
 const TARGETS = ["sender", "caller", "main", "integrator"] as const;
@@ -24,10 +25,7 @@ export const peerParameters = () => Type.Object({
 /** The roles that send to peers: not a tower (tower_send, tower_reply), and a subagent never registers it. */
 const HAS: ReadonlySet<Role | undefined> = new Set<Role | undefined>(["member", "main", "train"]);
 
-export interface PeerDeps {
-	post: Reach["post"];
-	read: Reach["read"];
-	openTower: Reach["openTower"];
+export interface PeerDeps extends Pick<Reach, "post" | "read" | "openTower"> {
 	/** The membership's refresh: reads the broker's record of the tab's main and the live sessions again. */
 	sync: () => Promise<void>;
 }
@@ -40,7 +38,6 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 		const active = pi.getActiveTools(), want = HAS.has(role()) ? [...new Set([...active, PEER_TOOL])] : active.filter((name) => name !== PEER_TOOL);
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
-	/** Who `to` (and `of`) names now: its id, and the words the result says it is. */
 	const resolve = async (to: To, of: string | undefined): Promise<{ id: string; what: string }> => {
 		const handed = handovers(guiDir), next = (id: string) => successorOf(id, handed, me());
 		const after = (id: string, what: string) => ((now) => ({ id: now, what: now === id ? what : `${what} (the successor of ${id.slice(0, 8)})` }))(next(id));
@@ -75,7 +72,10 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 			if (role() === "train") throw new Error("A train's tab has no main: name one with of, or use call_tower.");
 			throw new Error(`Your tab ${s.info.tab ?? ""} has no main agent. When your work grows, call boss_promote to become it (dispatching a subagent promotes you); report coordination friction with call_tower.`);
 		}
-		const { sessions, ps } = await read(), mains = mainsOf(sessions, ps), hit = selectMains(of, mains, handed, me());
+		const { sessions, ps } = await read(), mains = mainsOf(sessions, ps), at = cfg.now();
+		const knownIds = () => [...sessions.map(s => s.id), ...joinLocal(lineEntries(join(guiDir, "board"), at), [], at).map(r => r.session)];
+		const hit = selectMains(of, mains, handed, me(), knownIds);
+		if (hit === "ambiguous") throw new Error(`Ambiguous session selector "${of}". Use the full session ID from board_read or a unique tab ID.`);
 		if (!hit.length) throw new Error(`No live main matches "${of}" (session ID or unique prefix of 8+ characters, exact name, todo item key t_… or <session8>#<id>, tab ID or label). Mains: ${candidates(mains)}.`);
 		if (hit.length > 1) throw new Error(`${hit.length} mains match "${of}". Use the full session ID from board_read or a unique tab ID. Matches: ${candidates(hit)}.`);
 		return { id: hit[0]!.id, what: `the main of tab ${hit[0]!.tab.label}` };

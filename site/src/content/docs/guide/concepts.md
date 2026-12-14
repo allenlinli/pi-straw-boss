@@ -176,8 +176,9 @@ You still talk to a main in its own pane as before; the head's viewer is for zen
 ## Talking
 
 To message another main on the same computer, a main can copy the recipient’s `session` from the `local` list in `board_read` into `of`.
-For example, if the first 8 characters identify just one main, `call_peer {to:"main", of:"8f11dc1d", message:"Is port 5173 free?"}` reaches that main or its live successor after a handover.
-If the prefix matches several mains, sb sends nothing.
+For example, if the first 8 characters identify a single recipient, `call_peer {to:"main", of:"8f11dc1d", message:"Is port 5173 free?"}` reaches that main or its live successor after a handover.
+If the prefix is ambiguous, sb sends nothing.
+Even a train or an ended session still on the board can share the prefix.
 Use a longer unique prefix or the full session ID.
 
 `call_tower` is a main's only message to its tower, at three points:

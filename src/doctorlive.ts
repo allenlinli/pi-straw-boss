@@ -8,8 +8,7 @@ import { mainModelWarning } from "./host/main-model.ts";
 import { hostState } from "./host/state.ts";
 import { agentDirOf, diagnose, type DoctorFacts, type DoctorReport, type DoctorRole, gitInstallDir, LOAD_STAMP_KEY, type LoadStamp, packageName, pinOf, renderDoctor, selfCheckText, settingsPackages } from "./doctor.ts";
 
-// The doctor in this process (docs/how-it-works.md#the-doctor): the sb_doctor tool, /boss doctor (boss.ts), and the self-check at each session start. Every session in a pane gets the
-// self-check, a child too, which never warns (doctor.ts selfCheckText); the tool and the command go to the sessions that are no child. What this process has is read here; what it means is doctor.ts's.
+// The pane's first-turn self-check and manual doctor (docs/how-it-works.md#the-doctor); doctor.ts interprets the facts.
 
 export const DOCTOR_MESSAGE = "sb-doctor";
 const DESCRIPTION = "Before assuming a missing tool: check subagent, intercom, todo, MonitorCreate registration/activation, subagent host and freshness, and next steps.";
@@ -17,6 +16,7 @@ const DESCRIPTION = "Before assuming a missing tool: check subagent, intercom, t
 export interface DoctorDeps {
 	env: NodeJS.ProcessEnv;
 	role: () => DoctorRole;
+	claimedLocalRun?: () => boolean;
 	tell?: (text: string, level: "info" | "warning" | "error") => void;
 	/** HEAD of a checkout (git rev-parse), for the stale check; undefined when it cannot be read. */
 	headOf?: (dir: string) => string | undefined;
@@ -74,7 +74,7 @@ export function registerDoctor(pi: ExtensionAPI, d: DoctorDeps): Doctor {
 	pi.on("before_agent_start", (_event, ctx) => {
 		if (!pending) return;
 		pending = false;
-		const text = selfCheckText(report(ctx, false));
+		const text = d.claimedLocalRun?.() ? undefined : selfCheckText(report(ctx, false)); // Local runs intentionally omit the net tools (runallow.ts).
 		if (!text) return;
 		if (ctx?.hasUI) ctx.ui.notify(text, "warning");
 		else d.tell?.(text, "warning");

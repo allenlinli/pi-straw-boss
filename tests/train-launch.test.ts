@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { departureFile } from "../src/train/departure.ts";
+import { trainProjectDir } from "../src/train/appsconfig.ts";
+import { departureFile, writeDeparture } from "../src/train/departure.ts";
+import { trainFolder } from "../src/train/launch.ts";
 import { World } from "./fakes.ts";
 import { CODE, evidence, slip } from "./train-fixtures.ts";
-import { MANIFEST_HEADER, rig } from "./train-guard-rig.ts";
+import { cleanup, MANIFEST_HEADER, rig } from "./train-guard-rig.ts";
 
 let world: World;
-afterEach(async () => world?.stopAll());
+afterEach(async () => { await world?.stopAll(); cleanup(); });
 const entry = { name: "web", dir: "apps/client", integration: { base: "develop", stages: ["merge"] } };
 async function fixture() {
 	world = new World();
@@ -75,6 +77,38 @@ test("the app's settings get the same pre-tab check as the project's", async () 
 	writeFileSync(join(app, ".pi", "settings.json"), "x".repeat(2 * 1024 * 1024));
 	await assert.rejects(open(), /settings\.json/);
 	assert.deepEqual(created(), []);
+});
+
+test("a symlinked project opens its real app but resolves relative evidence from the project snapshot", () => {
+	const r = rig({ apps: JSON.stringify({ apps: [{ ...entry, integration: { ...entry.integration, accept: ["e2e"] } }] }), manifest: `${MANIFEST_HEADER}\n${slip({ accept: "accept.json" })}` });
+	mkdirSync(join(r.cwd, ".git"));
+	mkdirSync(join(r.cwd, entry.dir, ".git"), { recursive: true });
+	const alias = join(r.root, "alias");
+	symlinkSync(r.cwd, alias, "dir");
+	const app = trainFolder(alias, "acme", "web");
+	assert.equal(app, join(r.cwd, entry.dir));
+	const snapshot = writeDeparture(r.stateDir, { project: "acme", code: CODE }, alias, "web");
+	assert.ok(snapshot);
+	assert.equal(JSON.parse(readFileSync(snapshot, "utf8")).file, join(alias, ".straw-boss", "apps.json"));
+	writeFileSync(join(r.cwd, "accept.json"), JSON.stringify(evidence({}, { evidence: "report.log" })));
+	writeFileSync(join(r.cwd, "report.log"), "passed");
+	const parsed = r.guard.manifestOf({ ...r.ctx, cwd: app });
+	assert.deepEqual(parsed?.leftOut, []);
+	assert.ok(parsed?.cars[0]?.evidence?.includes("report.log"));
+});
+
+test("a linked checkout keeps its own evidence root even when the main config is reached through an alias", () => {
+	const r = rig({ apps: JSON.stringify({ apps: [entry] }) });
+	const linked = join(r.root, "linked"), gitdir = join(r.cwd, ".git", "worktrees", "linked"), alias = join(r.root, "alias");
+	mkdirSync(gitdir, { recursive: true });
+	writeFileSync(join(gitdir, "commondir"), "../..\n");
+	mkdirSync(join(linked, entry.dir, ".git"), { recursive: true });
+	writeFileSync(join(linked, ".git"), `gitdir: ${gitdir}\n`);
+	symlinkSync(r.cwd, alias, "dir");
+	const app = trainFolder(linked, "acme", "web");
+	assert.equal(app, join(linked, entry.dir));
+	assert.equal(trainProjectDir(app, join(alias, ".straw-boss", "apps.json")), linked);
+	assert.equal(trainProjectDir(app, join(r.root, "unrelated", "apps.json")), app);
 });
 
 test("the guard resolves project acceptance and relative evidence above an app with its own repository", () => {

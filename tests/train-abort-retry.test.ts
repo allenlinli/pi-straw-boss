@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { createCloseMain } from "../src/closemain.ts";
 import type { Session } from "../src/herdr.ts";
+import type { Kit } from "../src/state.ts";
 import { opener, type LedgerRow } from "../src/opener.ts";
 import { CarLanding } from "../src/server/carlanding.ts";
 import { slotOf } from "../src/server/record.ts";
 import { noteTrains } from "../src/server/trainnote.ts";
-import { putLedger, readLedger } from "../src/server/towerstore.ts";
+import { putLedger, readLedger, trainOpenOf } from "../src/server/towerstore.ts";
 import { directTrain } from "../src/server/towertrain.ts";
 import { boardPath } from "../src/train/board.ts";
 import { departureFile } from "../src/train/departure.ts";
+import type { AbortProof } from "../src/train/preflight.ts";
+import { fakeClock } from "./fake-clock.ts";
 import { FakeHerdr } from "./fakes.ts";
 import { CODE, SHA_A, slip } from "./train-fixtures.ts";
 import { MANIFEST_HEADER, rig, run } from "./train-guard-rig.ts";
@@ -40,12 +44,15 @@ function fixture(t: TestContext) {
 	};
 	const book = new CarLanding({ now: Date.now } as never);
 	let remote = "https://example.com/first";
+	const clock = fakeClock();
+	const handoff = { send: async (to: string, body: string) => { delivered.push(`${to}: ${body}`); return { status: "sent" }; } };
 	const start = () => noteTrains(opener({ stateDir, cwd: dir, ledger, run: h.runFor("wA:p7"), workspaceId: "wA", tower: () => ({ id: "tower", name: "tower" }), sleep: async () => {}, sessions: async () => sessions,
-		send: async (to, body) => { delivered.push(`${to}: ${body}`); return { status: "sent" }; } }), {
+		send: (to, body) => handoff.send(to, body) }), {
 		checkout: async () => dir, error: assert.fail, cars: { noteTrain: book.noteTrain.bind(book), appNamesOf: async () => ["web"], appRemotesOf: async () => ({}), remoteOf: async () => remote },
 	});
 	const d = { identity: "tower", stateDir, open: start(), read: async () => ({ sessions, ps: h.panes }), openedAnywhere: (_id: string): string | undefined => undefined,
-		close: async (session: string, proof?: unknown) => {
+		sleep: clock.sleep,
+		close: async (session: string, proof?: AbortProof) => {
 			assert.ok(proof, "dedicated pre-assembly request, not a normal close");
 			closed.push(session);
 			const pane = old();
@@ -58,7 +65,7 @@ function fixture(t: TestContext) {
 		await directTrain(d, { ws: "wA", from, message: { id: "request", text: body }, reply: async line => { reply = line; }, seen() {}, queue: line => void queued.push(line), log() {} }, train);
 		return reply;
 	}
-	return { ledger, d, send, delivered, closed, queued, old, h, sessions, stateDir, restart: () => { d.open = start(); }, changeRemote: () => { remote = "https://example.com/later"; }, record: () => book.trainOf(train.project, CODE) };
+	return { ledger, slot, clock, handoff, d, send, delivered, closed, queued, old, h, sessions, stateDir, restart: () => { d.open = start(); }, changeRemote: () => { remote = "https://example.com/later"; }, record: () => book.trainOf(train.project, CODE) };
 }
 
 test("one acknowledged retirement, one replacement and only the original manifest, even on concurrent retries and a restart", async t => {
@@ -87,6 +94,16 @@ test("one acknowledged retirement, one replacement and only the original manifes
 	assert.equal(f.delivered.length, 2);
 	assert.deepEqual(f.closed, ["train-1"]);
 	assert.deepEqual(f.queued, []);
+});
+
+test("a retry still requires the same departure config if Herdr now spells the checkout by its real path", async t => {
+	const f = fixture(t), alias = join(f.stateDir, "alias"), workspace = f.h.workspace("wA");
+	const dir = workspace.worktree!.checkout_path!;
+	symlinkSync(dir, alias, "dir");
+	workspace.worktree = { checkout_path: alias };
+	assert.match(await f.send(), /session train-1/);
+	workspace.worktree = { checkout_path: dir };
+	assert.match(await f.send(retry()), /session train-2/);
 });
 
 test("a stale id, a different sender, a remote or non-integrator and a different byte of the manifest confer no retry", async t => {
@@ -121,6 +138,58 @@ test("a busy, missing or ambiguous train, or any board evidence, prevents retire
 	assert.equal(readFileSync(board, "utf8"), "unreadable");
 	assert.deepEqual(f.closed, []);
 	assert.equal(f.delivered.length, 1);
+});
+
+test("an accepted retirement waits for a slow session shutdown on the control channel", async t => {
+	const f = fixture(t);
+	await f.send();
+	const old = f.old();
+	const control = createCloseMain({
+		pi: { events: { emit(_key: string, reg: { onReady(c: unknown): void; onEvent(e: unknown): void }) {
+			reg.onReady({ publish: (p: { type: string; reqId: string; to: string }) => {
+				assert.equal(p.type, "retire-train");
+				reg.onEvent({ type: "message", fromSessionId: p.to, payload: { version: 1, type: "close-main-result", to: "tower", reqId: p.reqId, accepted: true } });
+			} });
+		} } },
+		cfg: { run: f.h.runFor("wA:p7"), sleep: f.clock.sleep }, me: () => "tower",
+		s: { at: { workspaceId: "wA" }, c: { listSessions: async () => f.sessions } },
+	} as unknown as Kit, { closeSelf: assert.fail, check: () => undefined });
+	control.register();
+	f.d.close = (session, retire) => control.closeMain(session, { retire });
+	f.clock.at(62_000, () => { f.sessions.pop(); f.h.panes = f.h.panes.filter(p => p !== old); });
+	assert.match(await f.send(retry()), /session train-2/);
+	assert.ok(f.clock.elapsed() >= 62_000);
+});
+
+test("the session can leave before afterExit's 60 s wait and Herdr's pane close finish", async t => {
+	const f = fixture(t);
+	await f.send();
+	const old = f.old();
+	f.d.close = async main => {
+		f.sessions.pop();
+		old.tokens = {};
+		f.clock.at(62_000, () => { f.h.panes = f.h.panes.filter(p => p !== old); });
+		return { main, closed: true };
+	};
+	assert.match(await f.send(retry()), /session train-2/);
+	assert.ok(f.clock.elapsed() >= 62_000);
+	assert.equal(f.delivered.length, 2);
+});
+
+test("a stuck pane or session alone vetoes a replacement within a bounded wait", async t => {
+	for (const stuck of ["session", "pane"]) {
+		const f = fixture(t);
+		await f.send();
+		const old = f.old();
+		f.d.close = async main => {
+			if (stuck === "pane") f.sessions.pop();
+			else f.h.panes = f.h.panes.filter(p => p !== old);
+			return { main, closed: true };
+		};
+		assert.match(await f.send(retry()), /still present/);
+		assert.ok(f.clock.elapsed() >= 62_000 && f.clock.elapsed() <= 120_000);
+		assert.equal(f.h.commands("tab", "create").length, 1);
+	}
 });
 
 test("a refusal or a close without observed exit never authorizes a second writer", async t => {
@@ -169,9 +238,60 @@ test("no new handoff on a board race or a ledger write failure, and no reuse by 
 	}
 });
 
+test("an unconfirmed replacement handoff never replays either session, even across a restart", async t => {
+	for (const failure of ["rejected", "thrown"]) {
+		const f = fixture(t);
+		await f.send();
+		const snapshot = departureFile(f.stateDir, train.project, CODE), before = readFileSync(snapshot, "utf8");
+		let during: LedgerRow | undefined;
+		f.handoff.send = async () => {
+			during = f.ledger.entries()[0];
+			if (failure === "thrown") throw new Error("disconnected");
+			return { status: "failed" };
+		};
+		const [attempt, resend] = await Promise.all([f.send(retry()), f.send()]);
+		assert.match(attempt, /no train opened/);
+		assert.match(resend, /no train opened: .*handoff/i);
+		assert.equal(during?.opened?.main, "train-2", "replacement identity durable before delivery");
+		assert.notEqual(during?.outcome, "opened", "a restart during delivery cannot confirm it");
+		for (const restart of [false, true]) {
+			if (restart) f.restart();
+			assert.equal(await f.send(), resend);
+			for (const request of [retry(), retry("train-2"), text + "\n"]) assert.match(await f.send(request), /no train opened/);
+			assert.deepEqual(f.ledger.entries()[0]?.retired?.map(r => r.session), ["train-1"]);
+			assert.equal(trainOpenOf(f.slot, train.project, CODE, Date.now()), undefined);
+		}
+		assert.equal(f.h.commands("tab", "create").length, 2);
+		assert.equal(f.h.panes.filter(p => p.tokens.sb_train).length, 0);
+		assert.deepEqual(f.closed, ["train-1"]);
+		assert.equal(f.delivered.length, 1);
+		assert.deepEqual(f.queued, []);
+		assert.equal(readFileSync(snapshot, "utf8"), before);
+	}
+});
+
+test("a confirmed handoff survives a failed final ledger write without another writer or a false success", async t => {
+	const f = fixture(t);
+	await f.send();
+	const deliver = f.handoff.send;
+	f.handoff.send = async (to, body) => {
+		f.ledger.put = () => {}; // toweridentity logs a failed write rather than throwing it
+		return deliver(to, body);
+	};
+	assert.match(await f.send(retry()), /handoff.*ledger/i);
+	assert.match(await f.send(), /no train opened: .*handoff/i);
+	f.restart();
+	assert.match(await f.send(), /no train opened: .*handoff/i);
+	assert.match(await f.send(retry("train-2")), /no train opened/);
+	assert.equal(f.h.panes.filter(p => p.tokens.sb_train).length, 1, "a train that received work must not be killed");
+	assert.equal(f.delivered.length, 2);
+	assert.deepEqual(f.queued, []);
+});
+
 test("a train can declare preflight abort only before its steps and cannot start work once it has", async () => {
 	const r = rig({ manifest: text });
 	const declare = () => r.fire("tool_call", { toolName: "call_tower", input: { ...abort } });
+	assert.equal(await r.fire("tool_call", { toolName: "call_tower", input: { ...abort, message: "startup failed: missing app skill" } }), undefined);
 	assert.equal(await declare(), undefined);
 	assert.match((await r.fire("tool_call", { toolName: "todo", input: { action: "create", subject: "assemble", metadata: { sb: run(r, { kind: "assemble" }) } } }))?.reason ?? "", /abort-before-assembly/);
 	const underway = rig({ manifest: text });

@@ -50,7 +50,7 @@ function yard(status: YardTrain["status"] = "opened") {
 const ask = (over: Partial<OwnerDeps> = {}) => lookupOwners(q, { stateDir: root, now, live: new Map(), cars: book(), ...over });
 const pending = (a: OwnerAnswer) => a.owners.filter(o => o.relation === "forwarded").map(o => [o.app, o.head, o.since]);
 function noHint(a: OwnerAnswer) {
-	assert.ok(!("resend" in a), a.resend);
+	assert.equal("resend" in a, false);
 	assert.doesNotMatch(ownerLines(a).join("\n"), /resend:/);
 }
 function unknown(a: OwnerAnswer, head = SHA_A) {

@@ -72,17 +72,20 @@ export const mainsOf = (sessions: readonly Session[], ps: readonly Pane[]): Main
 		const loc = s.herdrLocation, pane = ps.find((p) => p.pane_id === loc?.paneId);
 		return pane?.tokens?.sb_role === "main" && loc?.tab ? [{ id: s.id, name: s.name ?? s.id, tab: { id: loc.tab.id, label: loc.tab.label }, ...(pane.agent_session?.value ? { file: pane.agent_session.value } : {}) }] : [];
 	});
-/** The live mains `of` names: by an item key the one that holds the item (a session prefix after its handovers), else by exact name, tab id, or tab label. */
-export function selectMains(of: string, mains: readonly MainSeen[], handed: ReadonlyMap<string, string>, me: string, snapshot = todoSnapshot): MainSeen[] {
-	const key = itemKey(of);
+/** Item keys are reserved. Otherwise check session IDs, names and tabs together, counting distinct destinations after handovers. */
+export function selectMains(of: string, mains: readonly MainSeen[], handed: ReadonlyMap<string, string>, me: string, knownIds: () => string[], snapshot = todoSnapshot): MainSeen[] | "ambiguous" {
+	if (!of) return [];
+	const key = itemKey(of), query = of.toLowerCase();
 	if (key && "uid" in key) return mains.filter((m) => m.file && snapshot(m.file)?.tasks.some((t) => t.uid === key.uid));
-	if (key) {
-		const live = mains.filter((m) => m.id.startsWith(key.session));
-		if (live.length) return live;
-		const now = new Set([...handed.keys()].filter((id) => id.startsWith(key.session)).map((id) => successorOf(id, handed, me)));
-		return mains.filter((m) => now.has(m.id));
-	}
-	return mains.filter((m) => m.name === of || m.tab.id === of || m.tab.label === of);
+	const byId = (id: string) => key ? id.startsWith(key.session) : id.toLowerCase() === query || (query.length >= 8 && id.toLowerCase().startsWith(query));
+	const hits = new Set([...handed.keys()].filter(byId));
+	for (const m of mains) if (byId(m.id) || (!key && (m.name === of || m.tab.id === of || m.tab.label === of))) hits.add(m.id);
+	// A train, chatter or ended board row can rule out a prefix, never become a recipient or appear in the candidates.
+	if (!key && hits.size) for (const id of knownIds()) if (byId(id)) hits.add(id);
+	// Let the tool refuse self, even if the caller is the successor and the old main is still listed.
+	const now = new Set([...hits].map((id) => id === me ? me : successorOf(id, handed, "")));
+	const live = mains.filter((m) => now.has(m.id));
+	return !key && live.length === 1 && now.size > 1 ? "ambiguous" : live;
 }
 /** Up to five candidates for a refusal: name, tab, and the first 8 of the id. */
 export const candidates = (mains: readonly MainSeen[]) => mains.slice(0, 5).map((m) => `${m.name} (tab ${m.tab.label}, ${m.id.slice(0, 8)})`).join("; ") || "none";

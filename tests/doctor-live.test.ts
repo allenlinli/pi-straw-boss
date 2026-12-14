@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { LOAD_STAMP_KEY } from "../src/doctor.ts";
 import { DOCTOR_MESSAGE, registerDoctor } from "../src/doctorlive.ts";
+import { LOCAL_RUN_TOOLS } from "../src/runallow.ts";
+import { MESSAGE } from "../src/runmode.ts";
+import { type Agent, World } from "./fakes.ts";
 
 // The doctor in a process (docs/how-it-works.md#the-doctor): the self-check at the first turn after each session start, the sb_doctor tool, and /boss doctor fix.
 
@@ -45,6 +48,48 @@ test("session_start with subagent absent: one message at the next turn, none aft
 	p.fire("session_start");
 	assert.equal((p.fire("before_agent_start")[0] as { message?: unknown })?.message !== undefined, true, "a reload checks again");
 });
+
+async function firstTurn(agent: Agent) {
+	const results = await agent.fireAll("before_agent_start", { messageType: "user", prompt: "hi", systemPromptOptions: { sections: {} } });
+	return (results as { message?: { customType: string; content: string } }[]).flatMap(({ message }) => message ? [message] : []);
+}
+
+for (const inheritTower of [false, true]) {
+	test(`a claimed local run ${inheritTower ? "with" : "without"} the inherited tower role needs no doctor recovery`, async (t) => {
+		const world = new World();
+		t.after(() => world.stopAll());
+		const p = world.agent({
+			id: "local", pane: "wA:p1", tab: "wA:t1", ui: true,
+			env: { ...env, ...(inheritTower ? { STRAW_BOSS_ROLE: "tower" } : {}) },
+			deps: { runSide: { ask: async ({ cmd }) => cmd === "claim"
+				? { ok: true, token: "token", kind: "local", run: "RUN", workspace: "wA", identity: "sb-tower-wa", label: "Alpha", brief: "Claimed local run" }
+				: { ok: true } } },
+		});
+		p.flags.set("sb-run", "RUN");
+		p.active = [...LOCAL_RUN_TOOLS]; // the server starts its pi with this --tools list
+		await p.start();
+		const messages = await firstTurn(p);
+		assert.ok(messages.some((m) => m.customType === MESSAGE && m.content.includes("Claimed local run")), "the confirmed claim reached the real first-turn hook");
+		assert.ok(!p.tools.has("sb_doctor"), "the run did not get the net's doctor tool");
+		assert.deepEqual({ messages: messages.filter((m) => m.customType === DOCTOR_MESSAGE), warnings: p.notices.filter((n) => n.text.startsWith("sb self-check:")) }, { messages: [], warnings: [] });
+	});
+}
+
+for (const main of [false, true]) {
+	test(`a ${main ? "joined main" : "regular unjoined pane"} still gets a doctor warning when tools are missing`, async (t) => {
+		const world = new World();
+		t.after(() => world.stopAll());
+		const p = world.agent({ id: "normal", pane: "wA:p1", tab: "wA:t1", ui: true, env, noIntercom: !main });
+		await p.start();
+		if (main) await p.promote();
+		assert.equal(p.tokens.sb_role, main ? "main" : undefined);
+		assert.equal(p.tools.has("sb_doctor"), main);
+		const messages = (await firstTurn(p)).filter((m) => m.customType === DOCTOR_MESSAGE);
+		assert.equal(messages.length, 1);
+		assert.match(messages[0]!.content, /`subagent` is not active/);
+		assert.ok(p.notices.some((n) => n.level === "warning" && n.text === messages[0]!.content));
+	});
+}
 
 test("on reload with the tools present, no message", () => {
 	const p = fakePi(ALL);

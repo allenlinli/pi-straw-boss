@@ -1,6 +1,6 @@
 import { panes } from "../herdr.ts";
 import { OpenLimitError } from "../openlimits.ts";
-import type { OpenerEnv, Opened } from "../opener.ts";
+import type { OpenerEnv, Opened, OpenRequest } from "../opener.ts";
 import { alive } from "../remote.ts";
 import { readMaxTrains, type TrainId, trainFromToken, trainLabel, trainToken } from "../trainrole.ts";
 import { assertSettingsSafe } from "../trust/settings.ts";
@@ -9,11 +9,12 @@ import { readTrainboards } from "./board.ts";
 import { placeTrains } from "./held.ts";
 import { launchApp, trainFolder } from "./launch.ts";
 import { retryLine, unusedBoard } from "./preflight.ts";
-import { replaceTrain, type Retry } from "./retry.ts";
+import { replaceTrain } from "./retry.ts";
 import { takeBack, type TrainOpening } from "./takeback.ts";
 
 /** Under the project turn. A replacement pays for the slot it takes over, never another one. */
-export async function trainDoor(env: OpenerEnv, train: TrainId, sender: string, request: string, dir: string, retry?: Retry): Promise<{ back: Opened } | { launchDir: string; kept?: TrainOpening }> {
+export async function trainDoor(env: OpenerEnv, train: TrainId, dir: string, input: OpenRequest): Promise<{ back: Opened } | { launchDir: string; kept?: TrainOpening }> {
+	const { request, sender, retry } = input;
 	if (retryLine(request)) throw new OpenLimitError("Only the original integrator's direct call can retry before assembly");
 	const everywhere = await panes(env.run), token = trainToken(train);
 	const codes = new Set(everywhere.flatMap(p => {
@@ -41,7 +42,7 @@ export async function trainDoor(env: OpenerEnv, train: TrainId, sender: string, 
 	const launchDir = trainFolder(dir, train.project, app);
 	if (!retry) return { launchDir };
 	await assertSettingsSafe([dir, launchDir]);
-	const kept = await replaceTrain(env, train, sender, request, retry);
+	const kept = await replaceTrain(env, train, dir, input);
 	if (trainFolder(dir, train.project, app) !== launchDir) throw new OpenLimitError("The app folder changed during retirement");
 	return { launchDir, kept };
 }

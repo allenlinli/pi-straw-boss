@@ -216,7 +216,7 @@ test("preflight notice goes to the integrator; only its direct resend asks for a
 	sendManifest(`retry-before-assembly: train-1\n${manifest()}`, "t2");
 	const frame = () => tower().frames.find(f => (f.payload as { type?: string }).type === "retire-train");
 	await until(() => !!frame() || sentTo(INTEG.id).length > 2, "retire request");
-	assert.ok(frame(), sentTo(INTEG.id).at(-1));
+	assert.ok(frame(), sentTo(INTEG.id).at(-1) ?? "no retire-train request");
 	const proof = (frame()!.payload as { proof: { train: string; pane: string; sender: string } }).proof;
 	assert.equal(proof.train, `acme/${CODE}`);
 	assert.equal(proof.sender, INTEG.id);

@@ -7,7 +7,7 @@ import { clean } from "../board.ts";
 import type { LedgerRow, Opened, OpenRequest } from "../opener.ts";
 import { OpenLimitError } from "../openlimits.ts";
 import { boardPath, boardState, readBoard, readEnd } from "../train/board.ts";
-import { TRAIN, type TrainId, trainLabel } from "../trainrole.ts";
+import { TRAIN, type TrainId, trainLabel, trainToken } from "../trainrole.ts";
 import { type DirectCall, directLine } from "./towerdirect.ts";
 
 // A train's door (docs/specs/2026-11-07-train-workers.md §3.3; docs/specs/2026-12-02-tower-direct.md §7, 3.2): whose train a manifest opens, and the manifest each opened code went on. A tower run's
@@ -62,14 +62,19 @@ export interface TrainDeps {
 
 /** Recheck the sender at both sides of the close. Neither a successful close request nor a vanished pane alone suffices. */
 function retirement(d: TrainDeps, c: DirectCall, train: TrainId, session: string): Retry {
-	return { session, async retire(old, proof) {
+	return { session, async confirm(opened) {
+		const net = await d.read();
+		trainIntegrator(net, train.project, c.from.id, id => d.openedAnywhere?.(id));
+		const holders = net.ps.filter(p => p.tokens?.sb_train === trainToken(train)), owners = net.sessions.filter(s => s.id === session || s.id === opened.main || s.herdrLocation?.paneId === opened.pane);
+		if (holders.length !== 1 || holders[0]?.pane_id !== opened.pane || holders[0].tokens?.sb_role !== TRAIN || holders[0].tokens.sb_opened_by !== c.from.id || owners.length !== 1 || owners[0]?.id !== opened.main || owners[0].herdrLocation?.paneId !== opened.pane) throw new OpenLimitError("Cannot verify one replacement train before handoff");
+	}, async retire(old, proof) {
 		const read = async () => {
 			const net = await d.read();
 			trainIntegrator(net, train.project, c.from.id, id => d.openedAnywhere?.(id));
 			return { holders: net.ps.filter(p => p.tokens?.sb_train === proof.train || p.pane_id === old.pane), owners: net.sessions.filter(s => s.id === session || s.herdrLocation?.paneId === old.pane) };
 		};
 		const { holders, owners } = await read(), p = holders[0], s = owners[0];
-		if (holders.length !== 1 || owners.length !== 1 || p?.pane_id !== old.pane || p.tab_id !== old.tab || p.workspace_id !== c.ws || p.agent !== "pi" || p.tokens?.sb_role !== TRAIN || p.tokens.sb_train !== proof.train || p.tokens.sb_opened_by !== c.from.id || s?.id !== session || s.herdrLocation?.paneId !== old.pane || s.status !== "idle" || !["idle", "done"].includes(p.agent_status ?? "") || !unusedBoard(d.stateDir, train)) throw new OpenLimitError("Cannot verify one idle original train in this workspace before assembly");
+		if (holders.length !== 1 || owners.length !== 1 || p?.pane_id !== old.pane || p.tab_id !== old.tab || p.workspace_id !== c.ws || p.agent !== "pi" || p.tokens?.sb_role !== TRAIN || p.tokens.sb_train !== proof.train || p.tokens.sb_opened_by !== c.from.id || s?.id !== session || s.herdrLocation?.paneId !== old.pane || !["ok", "current"].includes(s.herdrLocation.status) || s.status !== "idle" || !["idle", "done"].includes(p.agent_status ?? "") || !unusedBoard(d.stateDir, train)) throw new OpenLimitError("Cannot verify one idle original train in this workspace before assembly");
 		const ack = await d.close(session, proof);
 		if (!ack || typeof ack !== "object" || !("closed" in ack) || ack.closed !== true || !("main" in ack) || ack.main !== session) throw new OpenLimitError("The original train has not confirmed its exit");
 		const gone = await waitFor(d.sleep ?? (async () => {}), async () => {

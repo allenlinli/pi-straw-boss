@@ -261,7 +261,8 @@ export function opener(env: OpenerEnv) {
 			turn.end = await projectTurn(integ);
 		}
 		const here = await panes(run, workspace.workspace_id);
-		const door = train ? await trainDoor(env, train, sender.id, request, dir, retry) : undefined;
+		const manifest = { sender: sender.id, request, retry, receipts };
+		const door = train ? await trainDoor(env, train, dir, manifest) : undefined;
 		if (door && "back" in door) return door.back;
 		if (integ && found) {
 			// A project that already runs integrators under names of their own (0.73: the boss's, one per app, such as integ web and integ api) keeps them: the door opens none beside them, counts none of them, and picks none, so the tower
@@ -335,9 +336,12 @@ export function opener(env: OpenerEnv) {
 			// Record before the handoff. A main with no usable topic file derives a provisional one.
 			let recorded: ReturnType<typeof openedTopic> | undefined;
 			if (decision && env.stateDir) try { recorded = openedTopic({ dir: topicsDir(env.stateDir), session: main.id, given: topic ?? prior, label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now(), pick: decision }); } catch { recorded = undefined; }
+			const opened: Opened = { tab: tabId, pane: paneId, main: main.id, sender: sender.id, ...(cwd && { cwd }), ...(line && { modelLine: line }), ...(train && departure ? { train, kept: door?.kept ?? { ...departure.kept, ...remote } } : {}), ...(integ ? { integrator: integ } : {}) };
+			// A replacement receives no work until its new identity is durable, including across a server restart during the handoff.
+			if (retry) await recordRetry(env, dir, manifest, opened);
 			const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? workerHandoff(workspace.label, peer, worker, pooledAt ? poolRequest(request, pooledAt) : request, env.tower()) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(adopted ? adoptText(adopted.record, request) : handoff(workspace.label, sender, pooledAt ? poolRequest(request, pooledAt) : request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded, line));
 			if (sent.status !== "sent") throw new Error(`The new ${train ? "train" : integ ? "integrator" : "main"} ${main.name ?? main.id} did not take the ${integ ? "handoff" : "request"}: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
-			return { tab: tabId, pane: paneId, main: main.id, sender: sender.id, ...(cwd && { cwd }), ...(line && { modelLine: line }), ...(train && departure ? { train, kept: door?.kept ?? { ...departure.kept, ...remote } } : {}), ...(integ ? { integrator: integ } : {}) };
+			return opened;
 		} catch (error) {
 			untake?.(); // an adopt that fails leaves the closed main's work for another try
 			unpool(); // a pool item whose main did not open goes back to the pool
@@ -367,11 +371,13 @@ export function opener(env: OpenerEnv) {
 			const { session } = input.retry;
 			const pending = queue.then(async () => {
 				if (input.role !== TRAIN || !input.senderId || !prior || (await prior).main !== session) throw new OpenLimitError("No matching original train session to retry");
-				const opened = await open(input);
-				seen.set(key, Promise.resolve(opened));
-				recordRetry(env, key, opened, session);
-				return opened;
+				return open(input);
 			});
+			if (prior) { // ordinary resends wait for this attempt, even during the close
+				const active = pending.catch(() => prior);
+				active.catch(() => {});
+				seen.set(key, active);
+			}
 			queue = pending.catch(() => {});
 			return pending;
 		}

@@ -66,7 +66,7 @@ test("retire-train needs the live guard's explicit declaration and the exact han
 	assert.equal(await call(train, "call_tower", { why: "blocked", reply: false, message: "abort-before-assembly" }), undefined);
 	assert.match((await ask("different", MANIFEST + " ")).reason ?? "", /no matching abort/);
 	const reply = await ask("original", MANIFEST);
-	assert.equal(reply.accepted, true, reply.reason);
+	assert.equal(reply.accepted, true, reply.reason ?? "retirement declined");
 });
 
 test("an idle train with a finished check and no onDone delivery gets one turn, never a manufactured pass", async () => {

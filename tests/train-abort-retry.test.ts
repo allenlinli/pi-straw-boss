@@ -68,7 +68,9 @@ test("one acknowledged retirement, one replacement and only the original manifes
 	f.changeRemote();
 	assert.match(await f.send(), /already opened.*session train-1/);
 	f.restart();
-	const replies = await Promise.all([f.send(retry()), f.send(retry())]);
+	const replies = await Promise.all([f.send(retry()), f.send(retry()), f.send()]);
+	assert.match(replies[2]!, /already opened.*session train-2/);
+	assert.deepEqual(f.ledger.entries()[0]!.retired?.map(r => r.session), ["train-1"]);
 	assert.deepEqual(f.closed, ["train-1"], replies.join("; "));
 	assert.equal(f.delivered.length, 2);
 	assert.ok(f.delivered[1]!.endsWith(`Request, verbatim:\n${text}`));
@@ -130,6 +132,41 @@ test("a refusal or a close without observed exit never authorizes a second write
 	assert.match(await f.send(retry()), /no train opened/);
 	assert.equal(f.delivered.length, 1);
 	assert.match(await f.send(), /already opened.*session train-1/);
+});
+
+test("a car added since departure, a mismatched snapshot or duplicate opening rules out a retry", async t => {
+	const f = fixture(t);
+	await f.send();
+	const row = f.ledger.entries()[0]!, snapshot = departureFile(f.stateDir, train.project, CODE), original = readFileSync(snapshot, "utf8");
+	writeFileSync(snapshot, JSON.stringify({ ...JSON.parse(original), project: "other" }));
+	assert.match(await f.send(retry()), /no train opened/);
+	writeFileSync(snapshot, original);
+	f.ledger.put({ ...row, opened: { ...row.opened!, kept: { ...row.opened!.kept!, joined: ["b".repeat(40)] } } });
+	assert.match(await f.send(retry()), /no train opened/);
+	f.ledger.put(row);
+	f.ledger.put({ ...row, key: "another" });
+	assert.match(await f.send(retry()), /no train opened/);
+	assert.deepEqual(f.closed, []);
+	assert.equal(f.delivered.length, 1);
+});
+
+test("no new handoff on a board race or a ledger write failure, and no reuse by a different manifest", async t => {
+	for (const race of ["board", "write"]) {
+		const f = fixture(t);
+		await f.send();
+		const close = f.d.close;
+		f.d.close = async (session, proof) => {
+			const ack = await close(session, proof);
+			if (race === "board") mkdirSync(join(boardPath(f.stateDir, train.project, CODE), ".."), { recursive: true });
+			else f.ledger.put = () => { throw new Error("disk full"); };
+			return ack;
+		};
+		assert.match(await f.send(retry()), /no train opened/);
+		assert.deepEqual(f.closed, ["train-1"]);
+		f.restart();
+		assert.match(await f.send(text.replace("develop", "next")), /no train opened/);
+		assert.equal(f.delivered.length, 1);
+	}
 });
 
 test("a train can declare preflight abort only before its steps and cannot start work once it has", async () => {

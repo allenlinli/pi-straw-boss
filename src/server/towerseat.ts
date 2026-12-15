@@ -97,7 +97,7 @@ export function createTowerSeat(core: TowersCore) {
 		}
 	};
 
-	/** The boss closed the tower, or its tab is gone: the identity leaves, the marks go, `sb_tower_quit` records how many members the base had, and the record goes. The queue stays 24 h. */
+	/** The boss closed the tower, or its tab is gone: the identity leaves, the marks go, `sb_tower_quit` records how many members the base had, and the record goes. The queue stays. A new service holds back rows older than 24 h for the local owner. */
 	const lose = async (l: Live, why: string, stranger = false) => {
 		// A look of this service that is waiting on Herdr stops at its next question: it types nothing after the service is gone.
 		voidSeat(l);

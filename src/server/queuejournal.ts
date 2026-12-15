@@ -6,21 +6,22 @@ import type { QueuedEvent } from "./towerstore.ts";
 
 // The only in-progress batch in a workspace. Publishing this file fences the entire selection
 // before the first move. Renaming it into the archive publishes the result after the last one.
-export const PENDING = "queue-hold.pending.json", ARCHIVE = "quarantine";
+export const PENDING = "queue-hold.pending.json", ARCHIVE = "quarantine", INHERITED = "queue-inherited.json";
 export const EVENT_ID = /^[a-f0-9]{16}$/, SNAPSHOT = /^(0|[1-9]\d{0,15})-[a-f0-9]{64}$/;
 export interface Entry extends Pick<QueuedEvent, "id" | "seq" | "kind" | "at"> {
 	bytes: number;
 	sha256: string;
+	legacy?: true;
 }
-export interface Selection { owner: string; rows: Entry[] }
+export interface Selection { owner: string; service: string | null; rows: Entry[] }
 export interface Journal extends Selection {
 	snapshot: string;
 	operation: "quarantine" | "restore";
 	started: string;
 }
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-export function token({ owner, rows }: Selection): string {
-	return `${rows.at(-1)?.seq ?? 0}-${digest(JSON.stringify({ owner, rows }))}`;
+export function token({ owner, service, rows }: Selection): string {
+	return `${rows.at(-1)?.seq ?? 0}-${digest(JSON.stringify({ owner, service, rows }))}`;
 }
 export const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 export function directory(path: string): boolean {
@@ -53,9 +54,36 @@ export const archives = (base: string) => {
 };
 export const entryName = (row: Pick<Entry, "seq" | "id">) => `${String(row.seq).padStart(10, "0")}-${row.id}.json`;
 
+/** A new service must not inherit the contents of an old workspace under a reused Herdr id.
+ * Leave old files in place for the offline owner, out of both the waiting and parked lists. */
+export function inherited(base: string): Set<string> {
+	const file = join(base, INHERITED);
+	if (!stat(file)) return new Set();
+	const names = parse<string[]>(owned(file));
+	if (!Array.isArray(names) || !names.every(n => typeof n === "string" && /^\d+-[\w-]+\.json$/.test(n))) throw new Error("Invalid inherited queue evidence");
+	return new Set(names);
+}
+export function olderRows(base: string, cutoff: number): string[] | undefined {
+	const held = inherited(base), before = held.size, busy = new Set(pending(base)?.rows.map(entryName));
+	for (const dir of [join(base, "queue"), join(base, "queue", "parked")]) {
+		if (!directory(dir)) continue;
+		for (const name of readdirSync(dir)) {
+			if (!name.endsWith(".json") || busy.has(name)) continue;
+			const info = stat(join(dir, name));
+			if (info && info.mtimeMs < cutoff) held.add(name);
+		}
+	}
+	if (held.size > before) return [...held];
+}
+
 /** Sender retries must not recreate a held message, even when a crash lost its ordinary receipt. */
 export function* heldMessages(base: string): Generator<QueuedEvent> {
-	const active = pending(base);
+	const active = pending(base), busy = new Set(active?.rows.map(entryName));
+	for (const name of inherited(base)) {
+		if (busy.has(name)) continue;
+		const file = join(base, "queue", name);
+		yield parse<QueuedEvent>(owned(stat(file) ? file : join(base, "queue", "parked", name)));
+	}
 	for (const snapshot of archives(base)) {
 		const folder = join(base, ARCHIVE, snapshot);
 		if (!directory(folder) || stat(join(folder, "restore.json"))) continue;

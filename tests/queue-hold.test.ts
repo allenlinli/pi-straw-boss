@@ -178,6 +178,24 @@ test("QH-F001: a reused Herdr workspace id never offers an older tower's stale q
 	assert.deepEqual(await r.restart(), { offered: [fresh.id], parked: [e.id] });
 });
 
+test("QH-F001: a reused id also hides prior parks, including legacy ones; only review copies return", async t => {
+	const r = rig(t), current = r.send("current"), legacy = r.send("legacy"), taken = r.send("taken");
+	parkEvent(r.slot, ws, current);
+	updateEvent(r.slot, ws, { ...taken, taken: { run: "owner", at } });
+	const older = join(r.queue, "parked");
+	mkdirSync(older);
+	fs.renameSync(r.file(legacy), join(older, name(legacy)));
+	for (const path of [r.file(current), join(older, name(legacy)), r.file(taken)]) fs.utimesSync(path, new Date(at), new Date(at));
+	r.close(); r.reopen();
+	assert.deepEqual(await r.restart(), { offered: [], parked: [] });
+	const p = await r.ok("--dry-run");
+	assert.deepEqual(p.rows.map(e => e.id), [current.id, legacy.id]);
+	await r.ok("--quarantine", p.snapshot);
+	await r.ok("--restore", p.snapshot);
+	assert.deepEqual(await r.restart(), { offered: [], parked: [current.id, legacy.id] });
+	assert.equal(JSON.parse(readFileSync(r.file(taken), "utf8")).taken.run, "owner");
+});
+
 test("QH-F002: a closed tower needs its own preview; a subsequent reopen preserves its archive and sequence numbers", async t => {
 	const r = rig(t), old = r.send("Alpha"), live = await r.ok("--dry-run");
 	r.close();

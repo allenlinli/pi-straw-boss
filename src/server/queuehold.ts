@@ -1,7 +1,7 @@
-import { readdirSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Slot, renameInto, towerId } from "./record.ts";
-import { ARCHIVE, PENDING, EVENT_ID, type Entry, type Journal, archives, digest, directory, entryName, journal, owned, parse, pending, stat, token } from "./queuejournal.ts";
+import { ARCHIVE, PENDING, INHERITED, EVENT_ID, type Entry, type Journal, archives, digest, directory, entryName, inherited, journal, owned, parse, pending, stat, token } from "./queuejournal.ts";
 import type { RunRecord, NoteRow } from "./towerrunstore.ts";
 import { type QueuedEvent, type ServiceRecord, MAX_QUEUE, ensureDir, headDir, safe, towerDir, towersDir, writeDurable } from "./towerstore.ts";
 
@@ -39,10 +39,16 @@ function identity(slot: Slot, workspace: string) {
 		const h = parse<ServiceRecord>(owned(head));
 		if (h?.kind !== "head" || typeof h.workspace !== "string" || h.workspace === workspace) throw new Error("Ambiguous head workspace");
 	}
-	const svc = parse<ServiceRecord>(owned(join(base, "service.json")));
+	// The directory outlives service.json. A new selection must still match the preview's
+	// service (or its absence); an already fenced batch belongs to this folder across reopens.
+	const { dev, ino } = lstatSync(base, { bigint: true });
+	const owner = digest(JSON.stringify([slot.dir, slot.hash, workspace, `${dev}:${ino}`]));
+	const file = join(base, "service.json");
+	if (!stat(file)) return { base, owner, service: null };
+	const svc = parse<ServiceRecord>(owned(file));
 	if (!svc || svc.kind !== undefined || svc.workspace !== workspace || svc.id !== towerId(slot, workspace) || typeof svc.created !== "string" || !Number.isFinite(Date.parse(svc.created)) ||
 		typeof svc.pane !== "string" || typeof svc.tab !== "string" || !Number.isSafeInteger(svc.seq) || svc.seq < 0) throw new Error("Ambiguous workspace owner");
-	return { base, owner: digest(JSON.stringify([slot.dir, slot.hash, workspace, svc.id, svc.created])) };
+	return { base, owner, service: svc.created };
 }
 
 interface Row { event: QueuedEvent; entry: Entry; legacy: boolean }
@@ -52,9 +58,10 @@ function rowAt(dir: string, name: string, legacy = false): Row {
 		!["boss", "timer", "notice", "intercom"].includes(event.kind) || typeof event.at !== "string" || !Number.isFinite(Date.parse(event.at)) || typeof event.text !== "string" ||
 		(event.kind === "intercom" && (typeof event.from?.id !== "string" || typeof event.messageId !== "string"))) throw new Error("Ambiguous queue row");
 	const { id, seq, kind, at } = event;
-	return { event, legacy, entry: { id, seq, kind, at, bytes: Buffer.byteLength(raw), sha256: digest(raw) } };
+	return { event, legacy, entry: { id, seq, kind, at, bytes: Buffer.byteLength(raw), sha256: digest(raw), ...(legacy ? { legacy: true } : {}) } };
 }
-const eligible = ({ event: e, legacy }: Row, excluded: Set<string>) => !legacy && e.taken === undefined && e.parked === undefined && e.drop === undefined && !excluded.has(e.id);
+const eligible = ({ event: e, legacy }: Row, excluded: Set<string>, held: boolean) => (!legacy || held) && e.taken === undefined &&
+	(e.parked === undefined || (held && e.parked === true)) && e.drop === undefined && !excluded.has(e.id);
 function inspect(queue: string) {
 	const legacy = join(queue, "parked"), rows = new Map<string, Row>(), sequences = new Set<number>();
 	for (const dir of [queue, legacy]) for (const name of names(dir)) {
@@ -68,15 +75,16 @@ function inspect(queue: string) {
 const stale = () => new Error("The snapshot changed or ownership is ambiguous; inspect it again");
 
 export function queueHold(slot: Slot, workspace: string, op: Operation, now: number) {
-	const { base, owner } = identity(slot, workspace), queue = join(base, "queue"), root = join(base, ARCHIVE);
+	const { base, owner, service } = identity(slot, workspace), queue = join(base, "queue"), root = join(base, ARCHIVE);
+	const earlier = inherited(base);
 	const excluded = ownership(base, workspace), active = pending(base), { rows, sequences } = inspect(queue);
 	const batches = archives(base);
 	const preview = (ids?: string[], limit = Infinity) => {
 		const chosen = new Set(ids);
-		const selected = [...rows.values()].filter(row => row.entry.seq <= limit && (!ids || chosen.has(row.entry.id)) && eligible(row, excluded))
+		const selected = [...rows.values()].filter(row => row.entry.seq <= limit && (!ids || chosen.has(row.entry.id)) && eligible(row, excluded, earlier.has(entryName(row.entry))))
 			.map(row => row.entry).sort((a, b) => a.seq - b.seq);
 		if (ids && (ids.length !== chosen.size || selected.length !== ids.length)) throw stale();
-		return { owner, rows: selected };
+		return { owner, service, rows: selected };
 	};
 	if (op.kind === "preview") {
 		if (active) return { workspace, pending: active.operation, snapshot: active.snapshot, rows: active.rows };
@@ -92,16 +100,17 @@ export function queueHold(slot: Slot, workspace: string, op: Operation, now: num
 	if (kind === "restore" && (held?.operation !== "quarantine" || held.snapshot !== snapshot)) throw stale();
 	const plan = active ?? held ?? preview(op.kind === "quarantine" ? op.ids : undefined, Number(snapshot.split("-")[0]));
 	if (!plan.rows.length || plan.owner !== owner || token(plan) !== snapshot) throw stale();
-	const batch: Journal = active ?? { owner, rows: plan.rows, operation: kind, snapshot, started: new Date(now).toISOString() };
+	const batch: Journal = active ?? { owner, service: plan.service, rows: plan.rows, operation: kind, snapshot, started: new Date(now).toISOString() };
 	const work: (() => void)[] = [];
 	// Validate the entire batch before publishing the fence. On retry, exactly one original must
 	// exist for each id, and every existing review copy must be our own byte-for-byte output.
 	for (const entry of batch.rows) {
-		const name = entryName(entry), destination = join(folder, name), source = join(queue, name);
+		const name = entryName(entry), destination = join(folder, name), source = join(queue, kind === "quarantine" && entry.legacy ? "parked" : "", name);
 		const current = rows.get(entry.id), archived = found && stat(destination) ? rowAt(folder, name) : undefined;
 		const original = archived ?? current;
-		if (!original || original.entry.seq !== entry.seq || original.entry.sha256 !== entry.sha256 || !eligible(original, excluded)) throw stale();
+		if (!original || original.entry.seq !== entry.seq || original.entry.sha256 !== entry.sha256 || !eligible(original, excluded, Boolean(archived) || earlier.has(name))) throw stale();
 		if (kind === "quarantine") {
+			if (!archived && original.legacy !== Boolean(entry.legacy)) throw stale();
 			if (archived) { if (!active || current) throw stale(); continue; }
 			if (process.platform !== "win32" && (stat(source)!.mode & 0o077)) throw new Error("Unsafe queue file permissions");
 			work.push(() => renameInto(source, destination));
@@ -121,6 +130,10 @@ export function queueHold(slot: Slot, workspace: string, op: Operation, now: num
 	if (kind === "restore" && !directory(queue)) ensureDir(queue);
 	if (!active) writeDurable(marker, batch);
 	for (const perform of work) perform();
+	if (kind === "quarantine" && earlier.size) {
+		for (const e of batch.rows) earlier.delete(entryName(e));
+		writeDurable(join(base, INHERITED), [...earlier]);
+	}
 	renameInto(marker, kind === "restore" ? review : seal);
 	return { workspace, snapshot, state: kind === "restore" ? "parked" : "quarantined", count: batch.rows.length };
 }

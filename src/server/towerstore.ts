@@ -1,7 +1,7 @@
 import type { Requester } from "../autostate.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { entryName as nameOf, pending } from "./queuejournal.ts";
+import { archives, entryName as nameOf, inherited, INHERITED, olderRows, pending } from "./queuejournal.ts";
 import { dirname, join } from "node:path";
 import { boardPath } from "../train/board.ts";
 import { HEAD_KEY } from "../headkey.ts";
@@ -138,6 +138,12 @@ export function writeService(slot: Slot, service: ServiceRecord): void {
 	if (service.kind !== "head") secretDir(towersDir(slot));
 	const dir = recordDir(slot, service.workspace, service.kind);
 	ensureDir(dir);
+	if (!service.kind && readJson<ServiceRecord>(join(dir, SERVICE))?.created !== service.created) {
+		// Publish the fence first. Even a crash just after publishing the service cannot
+		// offer rows the old 24 h purge would have removed before this reopen.
+		const created = Date.parse(service.created), held = olderRows(dir, (Number.isFinite(created) ? created : Date.now()) - KEEP_MS);
+		if (held) writeDurable(join(dir, INHERITED), held);
+	}
 	writeDurable(join(dir, SERVICE), service);
 }
 /** Deletes `service.json` only: the queue stays for a reopened tower. `kind` is the record's: the head's is in `head/`, a tower's in `tower/<id>/`. */
@@ -175,7 +181,8 @@ const rowsIn = (dir: string): [string, QueuedEvent][] => {
  * `queue/parked/` holds the rows an earlier build parked, read as parked, and the row of `queue/` wins where both have one (a crash between an earlier build's two steps, or after a transition here wrote the new row).
  */
 export function readQueue(slot: Slot, workspace: string, parked = false): QueuedEvent[] {
-	const held = new Set(pending(towerDir(slot, workspace))?.rows.map(nameOf));
+	const base = towerDir(slot, workspace), held = inherited(base);
+	for (const row of pending(base)?.rows ?? []) held.add(nameOf(row));
 	const rows = rowsIn(queueDir(slot, workspace)).filter(([name]) => !held.has(name));
 	if (!parked) return rows.flatMap(([, e]) => (e.parked ? [] : [e]));
 	const here = new Set([...held, ...rows.map(([name]) => name)]);
@@ -224,11 +231,16 @@ function admit(dir: string, max: number, unpark = false): number {
 	const legacy = join(dir, "parked"), json = (f: string) => f.endsWith(".json");
 	const files = readdirSync(dir).filter(json), all = new Set(files);
 	if (statSync(legacy, { throwIfNoEntry: false })) for (const f of readdirSync(legacy).filter(json)) all.add(f);
-	if ((!unpark && all.size >= 2 * max) || (files.length >= max && files.filter(f => !readJson<QueuedEvent>(join(dir, f))?.parked).length >= max)) {
-		throw new QueueFull(`Tower queue full (limit ${max} waiting or ${2 * max} with parked events); retry after review or settlement`);
+	const full = () => new QueueFull(`Tower queue full (limit ${max} waiting or ${2 * max} with parked events); retry after review or settlement`);
+	if (!unpark && all.size >= 2 * max) throw full();
+	if (files.length >= max) {
+		const held = inherited(dirname(dir));
+		let waiting = 0;
+		for (const f of files) if (!held.has(f) && !readJson<QueuedEvent>(join(dir, f))?.parked && ++waiting >= max) throw full();
 	}
+	// A closed tower has lost service.seq. Reserve every archived sequence for a later restore.
 	let next = 0;
-	for (const f of all) if (Number.isSafeInteger(seqOf(f))) next = Math.max(next, seqOf(f) + 1);
+	for (const f of [...all, ...archives(dirname(dir))]) if (Number.isSafeInteger(seqOf(f))) next = Math.max(next, seqOf(f) + 1);
 	return next;
 }
 /** Flush the event before returning it. A reopened service numbers past its retained queue. */
@@ -255,7 +267,7 @@ export function appendQuiet(slot: Slot, workspace: string, event: Omit<QueuedEve
 	const old = readQueue(slot, workspace).find(e => e.quiet && !e.taken && e.messageId === event.messageId);
 	const seq = old?.seq ?? Math.max(readService(slot, workspace)?.seq ?? 0, admit(dir, max));
 	const id = old?.id ?? createHash("sha256").update(`quiet\n${event.messageId}\n${seq}`).digest("hex").slice(0, 16);
-	const written: QueuedEvent = { ...old, id, seq, ...event, quiet: true };
+	const written: QueuedEvent = { id, seq, ...event, quiet: true };
 	writeDurable(join(dir, nameOf(written)), written);
 	return written;
 }
@@ -296,7 +308,7 @@ export function purgeAll(slot: Slot): number {
 	} catch { /* none */ }
 	for (const dir of [...names.map((name) => join(towersDir(slot), name)), headDir(slot)]) {
 		if (pending(dir)) continue; // an interrupted offline operation still owns originals in this directory
-		for (const entry of ["queue", "runs", SERVICE, OPENED, "notes.jsonl", "expects.json", "timer.json", "seen.jsonl", "deliveries", TOLD, ...ALLY_FILES]) {
+		for (const entry of ["queue", INHERITED, "runs", SERVICE, OPENED, "notes.jsonl", "expects.json", "timer.json", "seen.jsonl", "deliveries", TOLD, ...ALLY_FILES]) {
 			const path = join(dir, entry), stat = statSync(path, { throwIfNoEntry: false });
 			if (!stat) continue;
 			gone += stat.isDirectory() ? countFiles(path) : 1;

@@ -13,13 +13,15 @@ Run the CLI from the installed package folder, as the local owner, with the same
 node dist/server/cli.mjs queue --workspace wA --dry-run
 ```
 
-`rows` lists eligible events by ID, sequence, kind, time, byte count and SHA-256. It omits message text and senders. `skipped` counts events left alone, including parked events and those a run took or settled. An unfinished run or uncertain ownership can block the whole operation.
+`rows` lists eligible events by ID, sequence, kind, time, byte count and SHA-256. It omits message text and senders. `skipped` counts events left alone, including the current tower’s parked events and those a run took or settled. An unfinished run or uncertain ownership can block the whole operation.
+
+You can preview and quarantine a closed tower’s queue before reopening it. Herdr can reuse a workspace ID. When a new tower opens, it keeps any files last written more than 24 hours before the opening out of both its waiting and parked lists. The local owner can still select those events here. The 24-hour limit does not apply to a restart of the same service.
 
 To select fewer events, preview again with `--ids ID,ID` and use the new `snapshot` and the same `--ids` on quarantine. Without `--ids`, quarantine selects all the eligible rows in that preview. A null snapshot means there is nothing to move.
 
 ## Quarantine or restore
 
-Arrange an explicit sb server stop and wait for its process to exit. This affects all workspaces in that server. Closing the tower or disabling the service can remove its ownership record and prevent recovery. The queue command never stops or starts the server itself.
+Arrange an explicit sb server stop and wait for its process to exit. This affects all workspaces in that server. If the tower opened or closed after the preview, preview again. Do not disable tower services to stop the server: disabling them purges the queues. The queue command never stops or starts the server itself.
 
 ```sh
 node dist/server/cli.mjs queue --workspace wA --quarantine SNAPSHOT
@@ -27,7 +29,7 @@ node dist/server/cli.mjs queue --workspace wA --quarantine SNAPSHOT
 
 Replace `SNAPSHOT` with the exact value from the preview. If a selected event changed, preview again. Later arrivals stay in the queue. The originals go into `tower/wA/quarantine/SNAPSHOT/` in the server slot and stay there, including after restoration. No run receives them on restart.
 
-To return that batch to the parked list, with the same server stopped and the same tower identity:
+To return that batch to the parked list, stop the server and verify which workspace now has that ID. You can restore after reopening the tower, but only in the original workspace folder. The current tower will be able to see the review copies.
 
 ```sh
 node dist/server/cli.mjs queue --workspace wA --restore SNAPSHOT

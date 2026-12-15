@@ -13,13 +13,15 @@ description: 先把舊事件隔離起來，保留原檔，也不交給塔台執�
 node dist/server/cli.mjs queue --workspace wA --dry-run
 ```
 
-`rows` 列出可隔離事件的 ID、序號、種類、時間、位元組數和 SHA-256，不顯示訊息內容或寄件者。`skipped` 是略過的件數，包括已擱置、執行中或已結清的事件。若有執行尚未結束，或無法確認事件歸屬，整批操作都可能遭到拒絕。
+`rows` 列出可隔離事件的 ID、序號、種類、時間、位元組數和 SHA-256，不顯示訊息內容或寄件者。`skipped` 是略過的件數，包括目前塔台已擱置、執行中或已結清的事件。若有執行尚未結束，或無法確認事件歸屬，整批操作都可能遭到拒絕。
+
+塔台關閉後，不必重開就能預覽和隔離佇列。Herdr 可能把同一個工作區 ID 配給別人。新塔台開啟時，最後寫入時間距今超過 24 小時的事件不會出現在等待或擱置清單，本機擁有者仍能在這裡選取。原服務重啟不受這個時限影響。
 
 若只想隔離其中幾筆，請加上 `--ids ID,ID` 再預覽一次，隔離時用新的 `snapshot` 和同一組 `--ids`。省略 `--ids` 就會隔離預覽列出的所有事件。`snapshot` 為 `null` 表示沒有可移動的事件。
 
 ## 隔離與還原
 
-先安排停止 sb server，等程序退出。停機會影響這台 server 上的所有工作區。關閉塔台或停用服務可能清掉身分紀錄，導致無法還原。佇列指令本身不會停止或啟動 server。
+先安排停止 sb server，等程序退出。停機會影響這台 server 上的所有工作區。若預覽後曾開啟或關閉塔台，請重新預覽。不要用停用塔台服務代替停機，停用會清掉佇列。佇列指令本身不會停止或啟動 server。
 
 ```sh
 node dist/server/cli.mjs queue --workspace wA --quarantine SNAPSHOT
@@ -27,7 +29,7 @@ node dist/server/cli.mjs queue --workspace wA --quarantine SNAPSHOT
 
 把 `SNAPSHOT` 換成預覽傳回的完整值。若選取的事件有變動，請重新預覽。後來收到的事件留在原佇列。原檔移到 server 所在 slot 的 `tower/wA/quarantine/SNAPSHOT/`，還原後也保留。重啟 server 不會重送這些事件。
 
-要把整批事件放回擱置清單，請確認 server 已停止，塔台身分也沒變，再執行：
+要把整批事件放回擱置清單，請先停止 server，確認現在是哪個工作區在用這個 ID。塔台重開後仍可還原，但只能還原到原來的工作區資料夾。目前的塔台看得到還原後的副本。
 
 ```sh
 node dist/server/cli.mjs queue --workspace wA --restore SNAPSHOT

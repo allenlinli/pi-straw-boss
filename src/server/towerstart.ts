@@ -185,7 +185,7 @@ export function createTowerStart(core: TowersCore) {
 		});
 		await core.n.activation;
 	};
-	/** The flag is off: the identities leave, our token goes, and `service.json`, the queues and the ledger are purged, so no message text stays on disk with no time limit. */
+	/** The flag is off: the identities leave, our token goes, and service data goes except for quarantine archives and workspaces with an interrupted queue operation. */
 	const retire = async () => {
 		const all = await workspaces(run).catch(() => []), heads = [...services.values()].filter(isHeadL);
 		for (const l of [...services.values()]) {

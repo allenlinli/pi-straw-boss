@@ -3914,7 +3914,7 @@ server 絕不為它建立工作區或基地，不移動任何焦點，也不在�
 
 #### 塔台何時結束
 
-在 Herdr 中關閉塔台的分頁（或 pane，或工作區），或 `close-tower`，會結束服務（server 自己關掉閒置的常駐 pane 則不會：[pane 何時關閉](#pane-何時關閉)）：身分離開，token 隨著 `sb_tower_quit=<members it left>` 消失（就像結束中的塔台所寫的那樣），而 `service.json` 被刪除；佇列留給重新開啟的塔台。Herdr 沒有回應的 pane 或分頁清單是未知，不是已消失的分頁：服務留著，也不降級任何人。停止或重啟的 server 只釋放它的身分：token 與檔案留著，而守衛在它那個 slot 的 `server.json` 有開始不到 30 秒的新 `restarting` 時，會把自己 slot 的塔台身分算作存活。
+在 Herdr 中關閉塔台的分頁（或 pane，或工作區），或 `close-tower`，會結束服務（server 自己關掉閒置的常駐 pane 則不會：[pane 何時關閉](#pane-何時關閉)）：身分離開，token 隨著 `sb_tower_quit=<members it left>` 消失（就像結束中的塔台所寫的那樣），而 `service.json` 被刪除；佇列保留。Herdr 可能重複使用工作區 ID。新塔台開啟時，看不到也拿不到最後寫入已超過 24 小時的事件。本機擁有者可以在塔台關閉期間預覽和隔離原檔，重開後仍可在原資料夾還原成擱置的副本。原服務重啟不受這個時限影響。Herdr 沒有回應的 pane 或分頁清單是未知，不是已消失的分頁：服務留著，也不降級任何人。停止或重啟的 server 只釋放它的身分：token 與檔案留著，而守衛在它那個 slot 的 `server.json` 有開始不到 30 秒的新 `restarting` 時，會把自己 slot 的塔台身分算作存活。
 
 #### Herdr 重啟
 

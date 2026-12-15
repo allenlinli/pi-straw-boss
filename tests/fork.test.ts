@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -199,6 +200,64 @@ test("separate openers racing before the target joins cannot both launch it", as
 	assert.equal(world.herdr.commands("tab", "create").length, 1);
 	assert.equal(handoffs, 1);
 	assert.equal(record(id).step, "opened");
+});
+
+test("a living opener holds its claim even after a long stall, but a dead opener no longer strands the fork", async () => {
+	const { id, tower, inspect, advance } = await stalled();
+	const file = join(forks(), `${id}.json`), open = () => tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA").at(-1)!) });
+	writeFileSync(file, JSON.stringify({ ...record(id), opening: process.pid }));
+	advance(); advance(); advance();
+	assert.match(textOf(await inspect(1)), /ambiguous/i);
+	await assert.rejects(open(), /in progress/);
+	assert.equal(request("tower-wA").length, 1);
+	const exited = spawnSync(process.execPath, ["-e", "0"]);
+	assert.equal(exited.status, 0);
+	writeFileSync(file, JSON.stringify({ ...record(id), opening: exited.pid }));
+	const before = readFileSync(file, "utf8");
+	assert.match(textOf(await inspect()), /stalled/i);
+	assert.equal(readFileSync(file, "utf8"), before, "a look does not clear the claim");
+	await Promise.all([inspect(1), inspect(1)]);
+	assert.equal(request("tower-wA").length, 2);
+	await open();
+	assert.equal(record(id).step, "opened");
+	assert.equal(record(id).opening, undefined);
+	assert.equal(world.herdr.commands("tab", "create").length, 1);
+});
+
+test("a legacy topic alone blocks a racing launch, but not a deliberate pickup after the startup and trust window", async () => {
+	const { id, tower, inspect, advance } = await stalled();
+	const dir = topicsDir(world.stateDir), path = join(dir, `${id}.json`);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(path, "{}\n");
+	advance();
+	assert.match(textOf(await inspect(1)), /ambiguous/i);
+	const earlier = new Date(Date.now() - 20 * 60_000);
+	utimesSync(path, earlier, earlier);
+	assert.match(textOf(await inspect()), /stalled/i);
+	await inspect(1);
+	assert.equal(request("tower-wA").length, 2);
+	await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[1]!) });
+	assert.equal(record(id).step, "opened");
+	assert.equal(world.herdr.commands("tab", "create").length, 1);
+});
+
+test("a recycled pane id does not strand an opened fork; a matching session file still wins over a different terminal", async () => {
+	const { id, tower, inspect, advance } = await stalled();
+	const open = () => tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA").at(-1)!) });
+	await open();
+	const target = world.agents.find(a => a.id === id)!;
+	await target.stop("quit");
+	const pane = world.herdr.pane(target.pane);
+	pane.terminal_id = "replacement";
+	pane.agent_session = { value: `/sessions/date_${id}.jsonl` };
+	advance();
+	assert.match(textOf(await inspect(1)), /ambiguous/i);
+	pane.agent_session = { value: "/sessions/date_unrelated.jsonl" };
+	await inspect(1);
+	assert.equal(request("tower-wA").length, 2);
+	await open();
+	assert.notEqual(world.agents.filter(a => a.id === id).at(-1)!.pane, target.pane);
+	assert.equal(world.herdr.pane(target.pane).terminal_id, "replacement");
 });
 
 test("a disconnected pane is not a dead main, even to a delayed tower request", async () => {

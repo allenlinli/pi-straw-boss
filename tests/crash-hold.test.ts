@@ -114,6 +114,46 @@ test("a lost reconnect with a backlog waits for exit, then holds the old queue b
 	assert.deepEqual((await r.restart()).queue(r.ws), [fresh]);
 });
 
+for (const settled of ["before exit", "after exit", "nothing taken"]) test(`F004: no backlog and settled ${settled}: a restart before the next run keeps new work`, async t => {
+	const r = rig(t), { ws, slot } = r;
+	const rec = r.crash({ outcome: undefined, endedAt: undefined });
+	r.world.live.add(901);
+	const runs = r.attach(), reply = await runs.claim({ runId: rec.id, pid: 901, pane: rec.pane, started: rec.started });
+	assert.ok("token" in reply);
+	const old = settled === "nothing taken" ? undefined : r.send("handled");
+	if (old) {
+		await runs.poll({ token: reply.token, idle: true });
+		assert.equal(runs.taken({ token: reply.token, id: old.id }).ok, true);
+		if (settled === "before exit") runs.acted(rec.id, [old.id]);
+	}
+	const call = settled === "after exit" ? runs.callStarted(rec.id) : undefined;
+	r.world.live.delete(901);
+	await runs.tick(); await runs.tick();
+	assert.equal(runs.status(ws)?.lastRun?.outcome, "crashed");
+	if (call) { runs.acted(rec.id, [old!.id]); runs.callEnded(call); }
+	assert.deepEqual(readQueue(slot, ws), []);
+	const fresh = runs.boss(ws, "new"), more = r.send("also new");
+	const next = await r.restart();
+	assert.deepEqual(next.queue(ws), [fresh, more]);
+	assert.equal(next.startsWithin(ws, 60_000), true);
+	assert.deepEqual(archives(r.base), []);
+	assert.deepEqual((await r.restart()).queue(ws), [fresh, more]);
+});
+
+test("a failed probe with no backlog must still hold arrivals until the loop release", async t => {
+	const r = rig(t), { ws, slot } = r;
+	saveRecovery(slot, ws, { delay: 300_000 });
+	r.crash({ outcome: undefined, endedAt: undefined });
+	const runs = r.attach();
+	await runs.tick(); await runs.tick();
+	assert.equal(runs.status(ws)?.state, "held");
+	const old = r.send("while held"), next = await r.restart();
+	assert.equal(next.status(ws)?.state, "held");
+	const fresh = next.boss(ws, "release");
+	assert.deepEqual(next.queue(ws), [fresh]);
+	assert.ok(r.archived(old));
+});
+
 test("an empty recovery still has a boundary; a fresh event survives the next attach", async t => {
 	const r = rig(t); r.crash(); r.attach();
 	const fresh = r.send("fresh");
@@ -287,6 +327,57 @@ test("F003: a busy ally cannot prune the run that proves a pending loop release"
 	assert.ok(r.archived(old));
 	const fresh = runs.boss(ws, "ready");
 	assert.deepEqual((await r.restart()).queue(ws), [fresh]);
+});
+
+test("an exit wait keeps the crash record through ally history rotation and another restart", async t => {
+	const r = rig(t), { ws, slot } = r, old = r.send("pending"), rec = r.crash();
+	const path = join(r.base, "runs", "lost.json"), original = readFileSync(path), bytes = readFileSync(r.file(old));
+	r.world.live.add(901);
+	const runs = r.attach();
+	assert.equal(runs.status(ws)?.state, "held");
+	for (let i = 0; i < KEEP_RUNS + 5; i++) {
+		r.crash({ id: `ally${i}`, startedAt: new Date(now + i).toISOString(), kind: "ally", device: "d", outcome: "done" });
+		pruneRuns(slot, ws);
+	}
+	await runs.tick();
+	assert.equal(runs.status(ws)?.state, "held");
+	assert.equal(listRuns(slot, ws).length, KEEP_RUNS);
+	assert.deepEqual(readFileSync(path), original);
+	const next = await r.restart();
+	assert.equal(next.status(ws)?.state, "held");
+	assert.equal(next.startsWithin(ws, 60_000), false);
+	r.world.live.delete(901);
+	await next.tick();
+	assert.equal(next.status(ws)?.state, "standing");
+	assert.deepEqual(next.queue(ws), []);
+	assert.deepEqual(r.archived(old), bytes);
+	const evidence = journal(join(r.base, ARCHIVE, archives(r.base)[0]!, "quarantine.json"))!.fault;
+	assert.equal(evidence?.id, rec.id);
+	const fresh = next.boss(ws, "new");
+	assert.deepEqual((await r.restart()).queue(ws), [fresh]);
+});
+
+for (const loss of ["missing", "replaced"]) test(`an exit wait cannot fall back to a different run if the crash proof is ${loss}`, async t => {
+	const r = rig(t), old = r.send("pending"), bytes = readFileSync(r.file(old));
+	r.crash({ id: "earlier", outcome: "done", startedAt: new Date(now - 30_000).toISOString() });
+	r.crash();
+	r.world.live.add(901);
+	const runs = r.attach();
+	assert.equal(runs.status(r.ws)?.state, "held");
+	if (loss === "missing") rmSync(join(r.base, "runs", "lost.json"));
+	else r.crash({ pid: 902, started: "T-902" });
+	r.world.live.delete(901);
+	const check = async (current: Runs) => {
+		await current.tick();
+		assert.equal(current.status(r.ws)?.state, "held");
+		assert.equal(current.startsWithin(r.ws, 60_000), false);
+		assert.throws(() => current.retry(r.ws));
+		assert.throws(() => current.boss(r.ws, "must not release"));
+		assert.deepEqual(readFileSync(r.file(old)), bytes);
+		assert.deepEqual(archives(r.base), []);
+	};
+	await check(runs);
+	await check(await r.restart());
 });
 
 test("a sender retry stays suppressed in an already-open ledger after the loop and normal receipt expiry", async t => {

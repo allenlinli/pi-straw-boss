@@ -228,8 +228,16 @@ test("quiet replacement does not inherit crash, retry or stale marks", t => {
 	assert.deepEqual(appendQuiet(r.slot, ws, { ...e, text: "two" }), { ...old, text: "two" });
 });
 
-for (const reopen of [false, true]) for (const phase of ["--quarantine", "--restore"]) test(`interrupted ${phase} hides the whole snapshot on ${reopen ? "reopen" : "restart"}; retry keeps later arrivals and original bytes`, async t => {
-	const r = rig(t), pair = [r.send("a"), r.send("b")], p = await r.ok("--dry-run");
+for (const mode of ["restart", "reopen", "legacy reopen"]) for (const phase of ["--quarantine", "--restore"]) test(`interrupted ${phase} hides the whole snapshot on ${mode}; retry keeps later arrivals and original bytes`, async t => {
+	const r = rig(t), pair = [r.send("a"), r.send("b")];
+	if (mode === "legacy reopen") {
+		const dir = join(r.queue, "parked"), file = join(dir, name(pair[1]!));
+		mkdirSync(dir);
+		fs.renameSync(r.file(pair[1]!), file);
+		fs.utimesSync(file, new Date(at), new Date(at));
+		r.close(); r.reopen();
+	}
+	const p = await r.ok("--dry-run");
 	if (phase === "--restore") await r.ok("--quarantine", p.snapshot);
 	const rename = fs.renameSync;
 	let moved = 0;
@@ -241,7 +249,10 @@ for (const reopen of [false, true]) for (const phase of ["--quarantine", "--rest
 	try { await r.refuse(/interrupted/, phase, p.snapshot); } finally { fs.renameSync = rename; syncBuiltinESMExports(); }
 	assert.equal(moved, 2);
 	assert.ok(!existsSync(fileOf(r.slot, "lock")));
-	if (reopen) { r.close(); r.reopen(); }
+	if (mode !== "restart") { r.close(); r.reopen(); }
+	const seen = openSeen(r.slot, ws, () => time + 7 * KEEP_MS);
+	assert.equal(seen.check("main", "b~r1", pair[1]!.text), "seen");
+	assert.equal(seen.check("main", "later", "sensitive later"), "new");
 	const fresh = r.send("later");
 	assert.deepEqual(await r.restart(), { offered: [fresh.id], parked: [] });
 	await r.ok(phase, p.snapshot);

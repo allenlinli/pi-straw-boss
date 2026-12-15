@@ -217,6 +217,65 @@ test("a reused PID cannot reclaim or get the old run's quit keys, and two observ
 	assert.deepEqual(r.keys, []);
 });
 
+test("a PID lookup still in flight cannot race a shell sighting, nor write over a later server's recovered PID", async t => {
+	const r = rig(t, true), lookup = Promise.withResolvers<undefined>();
+	r.options.procs = () => lookup.promise;
+	const first = await r.restart();
+	await first.tick();
+	const resolving = first.attach(r.ref).run?.resolving;
+	assert.ok(resolving);
+	r.clock.advance(lost + 1);
+	r.state.pid = 0;
+	await first.tick();
+	assert.equal(first.running(), 1);
+	r.state.pid = next.pid;
+	r.options.procs = async () => undefined;
+	const second = await r.restart();
+	await second.tick();
+	await until(() => r.row().pid === next.pid, "PID recovered on the next server");
+	lookup.resolve(undefined);
+	await resolving;
+	assert.equal(r.row().pid, next.pid);
+});
+
+test("a predecessor's late success cannot drop the same event parked later by its successor", async t => {
+	const r = rig(t), { runs } = r, token = await claim(runs), id = r.send("check before acting");
+	assert.equal(await take(runs, token), id);
+	const first = runs.callStarted(owner.runId);
+	await runs.release({ token });
+	r.clock.advance(120_001);
+	await runs.tick();
+	runs.deliverAgain(ws, id);
+	const fresh = await r.successor();
+	assert.equal(await take(runs, fresh), id);
+	const second = runs.callStarted(next.runId);
+	await runs.release({ token: fresh });
+	r.clock.advance(120_001);
+	await runs.tick();
+	const before = readQueue(r.slot, ws, true);
+	assert.equal(before[0]?.id, id);
+	runs.acted(owner.runId, [id]);
+	runs.callEnded(first);
+	assert.deepEqual(readQueue(r.slot, ws, true), before);
+	runs.acted(next.runId, [id]);
+	runs.callEnded(second);
+	assert.deepEqual(readQueue(r.slot, ws, true), []);
+});
+
+test("restart after a late success was recorded but before its own grace park was removed cannot replay it", async t => {
+	const r = rig(t), token = await claim(r.runs), id = r.send("done");
+	await take(r.runs, token);
+	r.runs.callStarted(owner.runId);
+	await r.runs.release({ token });
+	r.clock.advance(120_001);
+	await r.runs.tick();
+	assert.equal(readQueue(r.slot, ws, true)[0]?.id, id);
+	writeRun(r.slot, { ...r.row(), acted: [id] }); // crash between the two writes of acted()
+	const runs = await r.restart();
+	assert.deepEqual(runs.status(ws)?.parked, []);
+	assert.throws(() => runs.deliverAgain(ws, id));
+});
+
 test("the load allowance and a measured sleep survive a restart; attaching itself grants no sleep credit", async t => {
 	const r = rig(t);
 	await claim(r.runs);

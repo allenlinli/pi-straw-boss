@@ -66,7 +66,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 				const open = new Set(list.filter((t) => t.status !== "completed").map((t) => t.id));
 				if (held.some((id) => !open.has(id))) snoozes = snoozes.filter((s) => s.todo === undefined || open.has(s.todo));
 				tickets = ticketIndex.build(todosOf(snapshot) ?? [], tickets, cfg.now()); // the owner lookup's index, built with the rest only when the list changed
-				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...indexWaits(snapshot,cfg.now()), ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))), ...(tickets.length ? { tickets } : {}) }];
+				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...indexWaits(snapshot, cfg.now(), state.saved.manualThrough), ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))), ...(tickets.length ? { tickets } : {}) }];
 				at.key = JSON.stringify(at.facts);
 			}
 			line = lineFor(id, snapshot);

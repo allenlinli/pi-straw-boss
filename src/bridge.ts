@@ -76,7 +76,7 @@ export interface LocalHub { receive(from: string, msg: ToHub): void }
 /** What the hub calls on the bridge of its own session. */
 /** A wait that auto mode ended or could not end (auto.ts): the tool whose call opened it, that call, and the dialog. */
 export interface Ended { tool: string; toolCallId?: string; dialog: Dialog }
-export interface Bridge { /** Ends the open waits for auto mode (docs/specs/2026-11-09-auto-mode.md, §5): an owner that takes a cancel gets one, the rest are `stuck` and need the turn aborted. `skip` leaves a dialog alone (the boss's own command's). */ cancelWaits?(skip?: (d: Dialog) => boolean): { cancelled: Ended[]; stuck: Ended[] }; deliver(msg: AnswerMessage, reply: (ack: Ack) => void): void; sync(): void; probe(nonce?: string, flags?: boolean): Editor; commands(prefix: string): Cmd[]; form(msg: FormMessage, reply: (r: FormReply) => void): void; close(keepPane: boolean, checkBeforeClose?: boolean): { accepted: boolean; reason?: string }; closeCheck(): string | undefined; /** What an `interrupt` of a stop uses (closemain.ts): whether a turn runs, what an abort does not end, and the abort. */ turn?: { running(): boolean; blockers(): string | undefined; abort(): void }; pull(step: "begin" | "finish", ref?: string, deadline?: number): Pull | Promise<Pull> }
+export interface Bridge { /** Ends the open waits for auto mode (docs/specs/2026-11-09-auto-mode.md, §5): an owner that takes a cancel gets one, the rest are `stuck` and need the turn aborted. `skip` leaves a dialog alone (the boss's own command's). */ cancelWaits?(skip?: (d: Dialog) => boolean): { cancelled: Ended[]; stuck: Ended[] }; deliver(msg: AnswerMessage, reply: (ack: Ack) => void): void; sync(): void; probe(nonce?: string, flags?: boolean): Editor; commands(prefix: string): Cmd[]; form(msg: FormMessage, reply: (r: FormReply) => void): void; close(keepPane: boolean, checkBeforeClose?: boolean): { accepted: boolean; reason?: string }; closeCheck(transferred?: boolean): string | undefined; /** What an `interrupt` of a stop uses (closemain.ts): whether a turn runs, what an abort does not end, and the abort. */ turn?: { running(): boolean; blockers(transferring?: boolean): string | undefined; abort(): void }; pull(step: "begin" | "finish", ref?: string, deadline?: number): Pull | Promise<Pull> }
 interface Channel { snapshot(): { connected: boolean; owner?: { sessionId: string; epoch: string } }; publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void }
 interface Rec { adapter: OwnerAdapter; d: Dialog; state: "open" | "settling" | "unknown" | "closed"; answerId?: string; accepted?: boolean; by?: string; allow?: true; won?: string; at?: number; last?: Ack; waiting: ((ack: Ack) => void)[] }
 type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string; epoch: string }; payload?: Record<string, unknown> };
@@ -227,13 +227,13 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		return { cancelled, stuck };
 	};
 	/** Why this session cannot be closed safely: a turn or a queue, a dialog, or a monitor that a resume would not bring back. */
-	const closeCheck = () => {
-		const why = [!idle() && "a turn is running", waits() && "messages wait in its queue", open().length > 0 && "a dialog is open", (monitors?.list() ?? []).some((m) => m.status === "running") && "a background monitor is running"].filter(Boolean);
+	const closeCheck = (transferred = false) => {
+		const why = [!idle() && "a turn is running", waits() && "messages wait in its queue", blockers(transferred)].filter(Boolean);
 		return why.length ? why.join(", ") : undefined;
 	};
 	/** A dialog or a monitor outlives an abort of the turn (an `interrupt` still refuses for them). */
-	const blockers = () => {
-		const why = [open().length > 0 && "a dialog is open", (monitors?.list() ?? []).some((m) => m.status === "running") && "a background monitor is running"].filter(Boolean);
+	const blockers = (transferring = false) => {
+		const why = [open().length > 0 && "a dialog is open", !transferring && (monitors?.list() ?? []).some((m) => m.status === "running") && "a background monitor is running"].filter(Boolean);
 		return why.length ? why.join(", ") : undefined;
 	};
 	/** `checkBeforeClose`: recheck for a safe close (a turn started meanwhile). */

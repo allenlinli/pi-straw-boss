@@ -98,6 +98,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		}
 		for (const w of waiters) {
 			const chain = lineage(w.session), target = chain.at(-1)!, task = taskKey(w);
+			// A stale predecessor cap may still have guesses from prose. Only explicit conditions cross the handoff.
+			if (w.inferred && target !== w.session) w.links = w.links.filter(l => l.startsWith('time:'));
 			const aliases = [...new Set([w.session, target, ...(prior.get(task) ?? [])])].filter(s => lineage(s).at(-1) === target);
 			const key = (s: string, link: string, state: string) => `wake:${s}:${task}:${link}:${state}`;
 			const held = w.item ?? w.held, claim = held?.claim;

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type Agent, World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
+import { active, adopted, manual, monitor, transferId } from './transfer-world.ts';
 import { repos } from "./topic-fixture.ts";
 import { forksDir, readFork } from "../src/fork.ts";
 import { readHolds, setHold } from "../src/link/holds.ts";
@@ -38,7 +39,7 @@ const told = (a: Agent) => a.sent.filter((m) => m.customType === "straw-boss-rot
  * pi's runtime behind ctx.newSession (dist/core/agent-session-runtime.js): an extension's session_before_switch may cancel; the old session is torn down (session_shutdown, reason new); a new session manager names
  * the new id; `setup` writes into it before anything is flushed; and the new session starts (session_start, reason new, previousSessionFile). `fail` throws before the teardown, as a runtime that cannot be built does.
  */
-function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: string; between?: () => Promise<void>; linger?: boolean; atCall?: () => void } = {}) {
+function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: string; between?: () => Promise<void>; linger?: boolean; atCall?: () => void; afterStart?: (next: Agent) => void } = {}) {
 	const calls: (string | undefined)[] = [];
 	let next: Agent | undefined;
 	Object.assign(ctxOf(old), {
@@ -60,6 +61,8 @@ function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: st
 			const sm = { getSessionId: () => n.id, getSessionFile: () => n.file, appendCustomEntry: (customType: string, data: unknown) => void n.entries.push({ customType, data }), appendSessionInfo: (name: string) => void (n.name = name) };
 			await opts.setup?.(sm);
 			await n.fire("session_start", { reason: "new", previousSessionFile: previous });
+			if (o.afterStart) { await world.quiet(); o.afterStart(n); }
+			await n.fire('resources_discover', { reason: 'startup' });
 			await world.quiet();
 			return { cancelled: false };
 		},
@@ -187,6 +190,145 @@ test("refused while anything of the session runs, and for a caller that is no pl
 	});
 });
 
+test('rotation: the offer precedes teardown, only a matching new-runtime claim spends it, even when the monitor starts last', async () => {
+	const { m, handoff } = await main();
+	m.entries.push({ customType: 'todo/v1', data: manual });
+	m.emit('monitor:started', { monitorId: '1', command: 'must not repeat' });
+	const calls = monitor(m, q => q.op === 'probe' ? active : adopted);
+	let prepared = false, markedEarly = false;
+	const claims: unknown[] = [];
+	const runtime = piRuntime(m, { atCall: () => { prepared = calls.at(-1)?.op === 'prepare'; }, afterStart: next => {
+		markedEarly = !!record(m.file!).handedOver || !!told(next).length;
+		monitor(next, q => { claims.push({ ...q }); return adopted; });
+	} });
+	await rotate(m, { handoff, reason: 'rotate' });
+	const next = runtime.next()!;
+	assert.equal(prepared, true);
+	assert.equal(markedEarly, false);
+	assert.deepEqual(calls.filter(q => q.op !== 'probe'), [{ v: 1, mode: 'rotate', op: 'prepare', from: m.id }]);
+	assert.deepEqual(claims, [{ v: 1, mode: 'rotate', op: 'claim', from: m.id, to: NEXT, transferId }]);
+	assert.equal(record(m.file!).handedOver?.to, NEXT);
+	assert.match(told(next)[0]!.content, /manual.*#1/i);
+	assert.doesNotMatch(told(next)[0]!.content, /recreate|re-arm.*monitors|must not repeat/i);
+	await next.fire('resources_discover', { reason: 'reload' });
+	assert.equal(claims.length, 1);
+	assert.equal(told(next).length, 1);
+});
+
+for (const fail of ['cancel', 'failure'] as const) test(`rotation: ${fail} aborts the exact custody before reclaiming the tab`, async () => {
+	const { m, handoff } = await main();
+	const calls = monitor(m, q => q.op === 'probe' ? active : adopted);
+	piRuntime(m, { cancel: fail === 'cancel', fail: fail === 'failure' });
+	await rotate(m, { handoff, reason: 'rotate' });
+	assert.deepEqual(calls.filter(q => q.op !== 'probe').map(q => [q.op, q.transferId, q.from, q.to]), [['prepare', undefined, m.id, undefined], ['abort', transferId, m.id, undefined]]);
+	assert.equal(m.tokens.sb_role, 'main');
+	assert.equal(record(m.file!).handedOver, undefined);
+});
+
+for (const reply of [undefined, { ok: true }, { ok: true, transferId: '354e8f04-84f2-4af2-b1f7-3b256156cc64' }]) test(`rotation: no matching claim (${JSON.stringify(reply)}) leaves the entry and recovery instructions, not a handover mark`, async () => {
+	const { m, handoff } = await main();
+	monitor(m, q => q.op === 'probe' ? active : adopted);
+	const runtime = piRuntime(m, { afterStart: next => { monitor(next, () => reply); } });
+	await rotate(m, { handoff, reason: 'rotate' });
+	const next = runtime.next()!;
+	assert.equal(record(m.file!).handedOver, undefined);
+	assert.ok(!next.entries.some(e => e.customType === ENTRY && (e.data as { rotation?: unknown }).rotation === null));
+	assert.match(told(next)[0]!.content, /unresolved.*main-1.*MonitorList.*LoopList/is);
+	assert.doesNotMatch(told(next)[0]!.content, /took over|recreate/i);
+});
+
+test('a legacy monitor installation with no active work still allows rotation', async () => {
+	const { m, handoff, runtime } = await main();
+	m.tools.set('MonitorCreate', { ...m.tools.get('todo')!, name: 'MonitorCreate' });
+	await rotate(m, { handoff, reason: 'rotate' });
+	assert.equal(runtime.next()?.id, NEXT);
+});
+
+test('a claim refusal still delivers the handoff; the next turn retries the same custody once', async () => {
+	const { m, handoff } = await main();
+	m.entries.push({ customType: 'todo/v1', data: manual });
+	monitor(m, q => q.op === 'probe' ? active : adopted);
+	let count = 0;
+	const runtime = piRuntime(m, { afterStart: next => { monitor(next, q => {
+		assert.equal(q.transferId, transferId);
+		return ++count === 1 ? { ok: false, unresolved: ['verify monitor #7'] } : adopted;
+	}); } });
+	await rotate(m, { handoff, reason: 'rotate' });
+	const next = runtime.next()!;
+	assert.match(told(next)[0]!.content, /verify monitor #7/);
+	assert.ok(told(next)[0]!.content.includes(handoff));
+	assert.match(told(next)[0]!.content, /"action":"import"/);
+	assert.equal(record(m.file!).handedOver, undefined);
+	await next.fire('turn_start');
+	await next.fire('turn_start');
+	assert.equal(count, 2);
+	assert.equal(record(m.file!).handedOver?.to, NEXT);
+	assert.equal(told(next).length, 1, 'a retry does not start another turn');
+});
+
+test('rotation: a reload cannot reproduce the first start; it does not promise a retry or drop unconfirmed custody', async () => {
+	const { m, handoff } = await main();
+	monitor(m, q => q.op === 'probe' ? active : adopted);
+	let claims = 0;
+	const runtime = piRuntime(m, { afterStart: next => { monitor(next, () => { claims++; return { ok: false, unresolved: ['destination guard missing'] }; }); } });
+	await rotate(m, { handoff, reason: 'rotate' });
+	const next = runtime.next()!;
+	assert.equal(claims, 1);
+	await next.fire('session_shutdown', { reason: 'reload' });
+	next.notices.length = 0;
+	await next.fire('session_start', { reason: 'reload' });
+	await next.fire('resources_discover', { reason: 'reload' });
+	await world.quiet();
+	await next.fire('turn_start');
+	const notice = next.notices.map(n => n.text).join(' ');
+	assert.doesNotMatch(notice, /next turn retries/i);
+	assert.match(notice, /unresolved.*main-1.*resume the original session.*unclaimed/i);
+	assert.equal(claims, 1);
+	assert.equal(told(next).length, 1);
+	assert.equal(record(m.file!).handedOver, undefined);
+	await assert.rejects(next.tool('boss_rotate', { handoff, reason: 'rotate' }), /unresolved handoff/i);
+	await next.command('close');
+	await world.quiet();
+	assert.equal(next.stopped, false);
+});
+
+test('after a crash the original can abort its exact unclaimed rotation, not a fork or another session', async () => {
+	const { m, handoff } = await main();
+	monitor(m, q => q.op === 'probe' ? active : adopted);
+	let saved = false;
+	const runtime = piRuntime(m, { atCall: () => { saved = m.entries.some(e => e.customType === ENTRY && (e.data as { pendingRotation?: { transferId: string } }).pendingRotation?.transferId === transferId); } });
+	await rotate(m, { handoff, reason: 'rotate' });
+	assert.ok(saved, 'the source saved the id before newSession');
+	await runtime.next()!.stop();
+	for (const id of ['another', m.id]) {
+		const original = world.agent({ id, pane: 'wA:p2', tab: 'wA:t2', entries: [...m.entries] });
+		original.file = m.file;
+		const calls = monitor(original, () => adopted);
+		await original.start();
+		await original.fire('resources_discover', { reason: 'startup' });
+		assert.deepEqual(calls.filter(q => q.op === 'abort').map(q => q.transferId), id === m.id ? [transferId] : []);
+		await original.stop();
+	}
+});
+
+test('rotation: a refused or malformed prepare never resigns, and a watch still blocks transferable monitors', async () => {
+	const watches: unknown[] = [{}];
+	const { m, handoff, runtime } = await main({ watches });
+	let reply: unknown = { ok: false, unresolved: ['monitor #7', 'loop #4'] };
+	const calls = monitor(m, q => q.op === 'probe' ? active : reply);
+	await assert.rejects(m.tool('boss_rotate', { handoff, reason: 'rotate' }), /watch/);
+	assert.ok(!calls.some(q => q.op === 'prepare'));
+	watches.length = 0;
+	await rotate(m, { handoff, reason: 'rotate' });
+	assert.deepEqual(runtime.calls, []);
+	assert.match(told(m).at(-1)!.content, /monitor #7.*loop #4/);
+	for (reply of [{ ok: true }, Promise.resolve(adopted), { ok: true, transferId: 'not-an-id' }]) {
+		await rotate(m, { handoff, reason: 'rotate' });
+		assert.deepEqual(runtime.calls, []);
+	}
+	assert.equal(m.tokens.sb_role, 'main');
+});
+
 test("a member, and a missing handoff or a reason that is no line, are refused", async () => {
 	const { m, handoff } = await main();
 	const member = world.agent({ id: "mem-1", pane: "wA:p2", tab: "wA:t1" });
@@ -291,6 +433,20 @@ test("F001: a member promoted in the gap keeps the tab: the new session's claim 
 	assert.equal(mem.tokens.sb_role, "main", "the member that took the tab keeps it");
 	assert.notEqual(next.tokens.sb_role, "main", "no forced promotion over another main");
 	assert.match(told(next)[0]!.content, /could not make this session the tab's main/);
+});
+
+test('a new member can claim its verified rotation without displacing the main in its tab', async () => {
+	const { m, handoff } = await main();
+	monitor(m, q => q.op === 'probe' ? active : adopted);
+	const mem = world.agent({ id: 'mem-1', pane: 'wA:p2', tab: 'wA:t1' });
+	await mem.start();
+	let claims = 0;
+	const runtime = piRuntime(m, { between: async () => { await mem.promote(); await world.quiet(); }, afterStart: next => { monitor(next, () => { claims++; return adopted; }); } });
+	await rotate(m, { handoff, reason: 'rotate' });
+	assert.equal(claims, 1);
+	assert.equal(mem.tokens.sb_role, 'main');
+	assert.notEqual(runtime.next()!.tokens.sb_role, 'main');
+	assert.match(told(runtime.next()!)[0]!.content, /call boss_promote/);
 });
 
 test("F001: a rotation entry for another tab proves nothing", async () => {

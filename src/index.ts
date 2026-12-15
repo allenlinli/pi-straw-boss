@@ -121,7 +121,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		// The doctor (doctorlive.ts): every session in a pane checks its own tools at each session start (a child never warns); /boss doctor goes to the ones that are no child, sb_doctor to the joined ones and the tower.
 		const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, env.HERDR_PANE_ID, "turn-only").takeSubmit : undefined;
 		const priorityProof = registerPriority(pi, { childSubmit, handed: c => handedTasks(guiDir, c, (file, to) => adoptedSource(guiDir, file, to)) });
-		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell };
+		const doctorDeps = { env, role: () => (env.PI_SUBAGENT_ID ? "child" as const : (kit.role() ?? "none")), tell: kit.tell, run: () => runMode?.active() === true };
 		if (env.PI_SUBAGENT_ID && linkSetUp(cfg.stateDir ?? guiDir, env)) registerJobTool({ pi, env, remote: () => false, ask: viaServer(serverAsk(kit), kit.me) }); // link_job (link/jobtool.ts): a subagent asks the server as its parent would
 		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), registerChildPoolGuard(pi), registerDelegated(pi, guiDir, env.PI_SUBAGENT_ID, env.SB_TIER), auto.attach(), registerHookGuard(kit), registerHeavy(kit, priorityProof)); // a child records its role for the net (childkind.ts); its worker launches pass the red gate (workercap.ts); its heavy commands take slots (heavyguard.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.

@@ -4,7 +4,7 @@ import { holdFault, validRun } from "./queuehold.ts";
 import { directory, pending } from "./queuejournal.ts";
 import type { RunCore } from "./runcore.ts";
 import type { Svc } from "./runtypes.ts";
-import { listRuns, type RunRecord, saveExitWait, settledOf, waitingExit, withCovers } from "./towerrunstore.ts";
+import { listRuns, type RunRecord, saveExitWait, waitingExit, withCovers } from "./towerrunstore.ts";
 import { readQueue, safe, towerDir } from "./towerstore.ts";
 
 /** The service and activation loop are shared; a bad record must stop only its own local queue. */
@@ -69,14 +69,11 @@ export function recoverQueue(c: RunCore, svc: Svc, trigger: "attach" | "release"
 			const current = last.started && c.startOf(last.pid);
 			if (!current || current === last.started) return wait();
 		}
-		// The durable no-backlog verdict and the run's acknowledgements, including
-		// late ones, prove settlement. New arrivals cannot undo that boundary.
-		if (!loop && !resuming && last.retryOwn) {
-			const settled = settledOf(last), complete = last.events.every(id => settled.has(id));
-			if (readQueue(slot, ws).every(e => e.drop || (complete && e.taken === undefined) || last.events.includes(e.id))) {
-				if (waiting) saveExitWait(slot, ws);
-				return true;
-			}
+		// No backlog at exit: an untaken row is an ordinary return or a later arrival.
+		// Neither belongs in a snapshot. A claim still needs the run's evidence.
+		if (!loop && !resuming && last.retryOwn && readQueue(slot, ws).every(e => e.drop || e.taken === undefined || last.events.includes(e.id))) {
+			if (waiting) saveExitWait(slot, ws);
+			return true;
 		}
 		if ([...c.heldRuns.values()].some(a => a.rec.workspace === ws && a.rec.kind === "local" && !a.graced)) return loop ? false : wait();
 		const batch = holdFault(slot, ws, last, c.now());

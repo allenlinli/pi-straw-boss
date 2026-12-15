@@ -36,7 +36,7 @@ test("a day cannot settle an event: waiting, taken, returned, parked, quiet and 
 	assert.deepEqual(readQueue(slot, "wA", true), held);
 });
 
-test("B4R-F007: a reopened service numbers past the events still queued, with the count cached per process", () => {
+test("B4R-F007: a reopened service numbers past the events still queued", () => {
 	const slot = slotIn();
 	appendEvent(slot, service(), event(1));
 	appendEvent(slot, service(), event(2)); // a service record that starts again at 0

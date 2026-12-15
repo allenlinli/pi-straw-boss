@@ -4,13 +4,13 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { run } from "../src/server/cli.ts";
-import { fileOf, takeLock, towerId, writeRecord } from "../src/server/record.ts";
+import { fileOf, LOCK_MAX_MS, takeLock, towerId, writeRecord } from "../src/server/record.ts";
 import { createRuns } from "../src/server/runs.ts";
 import { pruneState } from "../src/server/stateprune.ts";
-import { addNote, writeRun } from "../src/server/towerrunstore.ts";
+import { addNote, readTimer, writeRun, writeTimer } from "../src/server/towerrunstore.ts";
 import { appendEvent, KEEP_MS, parkEvent, purgeAll, purgeQueues, readQueue, type QueuedEvent, type ServiceRecord, towerDir, updateEvent, writeService } from "../src/server/towerstore.ts";
 import { openSeen } from "../src/server/towerseen.ts";
-import { ServerWorld } from "./server-world.ts";
+import { ServerWorld, until } from "./server-world.ts";
 
 const ws = "wA", at = "2026-12-01T03:05:00.000Z", time = Date.parse(at);
 const name = (e: QueuedEvent) => `${String(e.seq).padStart(10, "0")}-${e.id}.json`;
@@ -42,11 +42,13 @@ function rig(t: TestContext) {
 		assert.notEqual(result.code, 0);
 		assert.match(result.err, pattern);
 	};
-	const restart = async () => {
-		const runs = createRuns({ slot, now: () => time, enabled: () => false, log: ctx.log, max: () => 1, model: () => undefined, sleep: async () => {}, run: async () => assert.fail("no Herdr") });
+	const restart = async (during?: (runs: ReturnType<typeof createRuns>) => Promise<void>) => {
+		const runs = createRuns({ slot, now: () => time, enabled: () => false, log: ctx.log, max: () => 1, model: () => undefined, sleep: async () => {}, run: async () => assert.fail("no Herdr"),
+			append: (s, ref, event) => appendEvent(s, ref, event, 1) });
 		try {
 			runs.attach({ workspace: ws, record: () => service, live: () => true, proven: async () => true, cwd: async () => world.root, towerKey: async () => undefined,
 				yieldPane: async () => {}, freed: () => {}, brief: async () => ({ text: "", digestKeys: [] }), clearDigest: async () => {}, allyBrief: async () => ({ text: "" }), allyLine: item => item.text });
+			await during?.(runs);
 			return { offered: runs.queue(ws).map(e => e.id), parked: runs.status(ws)!.parked.map(e => e.id) };
 		} finally { await runs.stop(); }
 	};
@@ -174,6 +176,44 @@ for (const phase of ["--quarantine", "--restore"]) test(`interrupted ${phase} hi
 	if (phase === "--quarantine") await r.ok("--restore", p.snapshot);
 	assert.deepEqual(await r.restart(), { offered: [fresh.id], parked: pair.map(e => e.id) });
 	for (const e of pair) assert.equal(readFileSync(join(r.base, "quarantine", p.snapshot, name(e)), "utf8"), JSON.stringify(e));
+});
+
+test("a full queue reports notice backpressure, keeps a due follow-up and admits it after a restart with room", async t => {
+	const r = rig(t), first = r.send("waiting"), timer = { at: time - 1, asked: at };
+	writeTimer(r.slot, ws, timer);
+	await r.restart(async runs => {
+		assert.equal(runs.notice(ws, "new notice", "new"), false);
+		await until(() => existsSync(fileOf(r.slot, "log")) && /timer/.test(readFileSync(fileOf(r.slot, "log"), "utf8")), "a full queue deferred the timer");
+		assert.deepEqual(readTimer(r.slot, ws), timer);
+		assert.deepEqual(readQueue(r.slot, ws), [first]);
+	});
+	const p = await r.ok("--dry-run");
+	await r.ok("--quarantine", p.snapshot);
+	await r.restart(async () => { await until(() => !readTimer(r.slot, ws), "the due follow-up entered the queue"); });
+	assert.deepEqual(readQueue(r.slot, ws).map(e => e.kind), ["timer"]);
+});
+
+test("a live queue writer and an old but live starter cannot steal each other's lock", async t => {
+	const r = rig(t);
+	r.send("row");
+	const p = await r.ok("--dry-run"), old = { ...r.ctx.lock, now: () => time - LOCK_MAX_MS - 1 };
+	const writer = await takeLock(r.slot, "cli queue", old);
+	try { await assert.rejects(takeLock(r.slot, "cli up", r.ctx.lock), /start|lock/); } finally { writer.release(); }
+	const starter = await takeLock(r.slot, "cli up", old);
+	try { await r.refuse(/start|lock/, "--quarantine", p.snapshot); } finally { starter.release(); }
+});
+
+test("a changed archive or a same-id arrival cannot be overwritten on restore", async t => {
+	for (const fault of ["archive", "collision"]) {
+		const r = rig(t), e = r.send("before"), p = await r.ok("--dry-run");
+		await r.ok("--quarantine", p.snapshot);
+		if (fault === "archive") fs.appendFileSync(join(r.base, "quarantine", p.snapshot, name(e)), " ");
+		else r.send("before");
+		const before = readQueue(r.slot, ws);
+		await r.refuse(/changed/, "--restore", p.snapshot);
+		assert.deepEqual(readQueue(r.slot, ws), before);
+		assert.deepEqual(readQueue(r.slot, ws, true), []);
+	}
 });
 
 test("a stale workspace prune leaves queues and quarantine evidence alone", async t => {

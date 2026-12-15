@@ -35,11 +35,7 @@ import { createTowerRunTool } from "./towerruntool.ts";
 // The tower service without runs (docs/specs/2026-10-26-sb-backend.md, The tower service; build step B4), behind `towerRuns.enabled`. The server stands in for a workspace's tower:
 // it makes the tower tab with a standing pane that sits at its shell prompt, registers the tower identity (`sb-tower-<workspace>`, with a cwd of its own) with pi-intercom, writes
 // the tokens the guard, `tower_list`, the dashboard, and the sidebar find the tower by, finds the tab again after a Herdr restart, watches the head workspace for the digest, and
-// keeps the opener's ledger and the `close-main` channel. It starts no pi: what reaches the identity is queued, and nothing wakes (runs come with B5).
-//
-// One identity is one pi-intercom connection and one headless kit (the modules of a pi session get the channel and the outbox from it), so the opener, the `close-main` ask, and
-// the sender are the ones a tower session used, with the identity as their `me()`.
-
+// keeps the opener's ledger and the `close-main` channel. Each identity has one pi-intercom connection and one headless kit for opening, closing and sending.
 
 export { RUN_SEND_CAP_MS } from "./towercore.ts";
 
@@ -81,7 +77,10 @@ export function createTowers(o: TowersOptions): Towers {
 		towerHealth: async (ws, runId, state) => {
 			const l = services.get(ws), h = headLive(), key = `tower-health:${runId}:${state}`;
 			const text = `Tower ${l?.record.label ?? ws} (${ws}) ${state === "held" ? "is held after repeated run failures. Its queue is kept." : "has recovered: a run finished successfully."}`;
-			if (!h || !runs.notice(h.record.workspace, text, key)) appendQuiet(slot, HEAD_KEY, { kind: "notice", text, at: new Date(now()).toISOString(), messageId: key });
+			// A full head queue must not prevent the workspace's mains from hearing about the failure.
+			try {
+				if (!h || !runs.notice(h.record.workspace, text, key)) appendQuiet(slot, HEAD_KEY, { kind: "notice", text, at: new Date(now()).toISOString(), messageId: key });
+			} catch (cause) { error("tower-health", String(cause)); }
 			if (!l?.control || !l.reach || l.stopped) return;
 			const net = await l.reach.read();
 			const mainPanes = new Set(net.ps.filter(p => p.workspace_id === ws && p.tokens?.sb_role === "main").map(p => p.pane_id));

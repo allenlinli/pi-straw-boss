@@ -11,7 +11,7 @@ import { createRuns, type Runs } from "../src/server/runs.ts";
 import type { ServiceRef } from "../src/server/runtypes.ts";
 import { addNote, KEEP_RUNS, listRuns, pruneRuns, type RunRecord, writeRun } from "../src/server/towerrunstore.ts";
 import { openSeen } from "../src/server/towerseen.ts";
-import { appendEvent, bindDir, headDir, parkEvent, type QueuedEvent, readQueue, towerDir, unbindDir, updateEvent, writeService } from "../src/server/towerstore.ts";
+import { appendEvent, bindDir, ensureDir, headDir, parkEvent, type QueuedEvent, readQueue, towerDir, unbindDir, updateEvent, writeDurable, writeService } from "../src/server/towerstore.ts";
 import { ServerWorld } from "./server-world.ts";
 
 const at = "2026-12-01T03:05:00.000Z", now = Date.parse(at) + 10_000;
@@ -282,9 +282,18 @@ test("an exact loop boundary survives same-clock runs even if the previous run s
 	assert.deepEqual((await r.restart()).queue(r.ws), [fresh]);
 });
 
-for (const earlier of [false, true]) test(`F001: a repeated notice is a distinct file despite ${earlier ? "an earlier settlement" : "an outstanding claim"}`, async t => {
+for (const format of ["legacy", "current"]) for (const earlier of [false, true]) test(`F001 (${format}): a repeated notice is a distinct file despite ${earlier ? "an earlier settlement" : "an outstanding claim"}`, async t => {
 	const r = rig(t), { slot, ws } = r;
-	const notice = () => appendEvent(slot, r.a.record(), { kind: "notice", messageId: "send:timeout", text: "late failure", at });
+	const notice = () => {
+		const service = r.a.record(), event = { kind: "notice" as const, messageId: "send:timeout", text: "late failure", at };
+		if (format === "current") return appendEvent(slot, service, event);
+		// Before the upgrade both files carried the first 16 hex digits of SHA-256("\nsend:timeout\nlate failure").
+		const row = { id: "cebdf503c499bf90", seq: service.seq++, ...event };
+		ensureDir(join(r.base, "queue"));
+		writeDurable(r.file(row), row);
+		writeService(slot, service);
+		return row;
+	};
 	const first = notice();
 	if (earlier) {
 		r.crash({ id: "prior", outcome: "done", events: [first.id], acted: [first.id] });
@@ -294,7 +303,8 @@ for (const earlier of [false, true]) test(`F001: a repeated notice is a distinct
 	const run = r.crash({ startedAt: new Date(now - 1_000).toISOString(), events: earlier ? [] : [first.id] });
 	if (!earlier) updateEvent(slot, ws, { ...first, taken: { run: run.id, at } });
 	const second = notice();
-	assert.equal(second.id, first.id);
+	if (format === "legacy") assert.equal(second.id, first.id);
+	else assert.notEqual(second.id, first.id);
 	assert.notEqual(second.seq, first.seq);
 	const rows = earlier ? [second] : [first, second], bytes = rows.map(e => readFileSync(r.file(e)));
 	const runs = r.attach();

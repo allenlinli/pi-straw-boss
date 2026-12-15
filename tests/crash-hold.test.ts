@@ -9,7 +9,7 @@ import { ARCHIVE, archives, entryName, journal, pending } from "../src/server/qu
 import { towerId } from "../src/server/record.ts";
 import { createRuns, type Runs } from "../src/server/runs.ts";
 import type { ServiceRef } from "../src/server/runtypes.ts";
-import { addNote, type RunRecord, writeRun } from "../src/server/towerrunstore.ts";
+import { addNote, KEEP_RUNS, listRuns, pruneRuns, type RunRecord, writeRun } from "../src/server/towerrunstore.ts";
 import { openSeen } from "../src/server/towerseen.ts";
 import { appendEvent, bindDir, headDir, parkEvent, type QueuedEvent, readQueue, towerDir, unbindDir, updateEvent, writeService } from "../src/server/towerstore.ts";
 import { ServerWorld } from "./server-world.ts";
@@ -233,6 +233,60 @@ test("an exact loop boundary survives same-clock runs even if the previous run s
 	runs.retry(r.ws);
 	const fresh = runs.boss(r.ws, "new");
 	assert.deepEqual((await r.restart()).queue(r.ws), [fresh]);
+});
+
+for (const earlier of [false, true]) test(`F001: a repeated notice is a distinct file despite ${earlier ? "an earlier settlement" : "an outstanding claim"}`, async t => {
+	const r = rig(t), { slot, ws } = r;
+	const notice = () => appendEvent(slot, r.a.record(), { kind: "notice", messageId: "send:timeout", text: "late failure", at });
+	const first = notice();
+	if (earlier) {
+		r.crash({ id: "prior", outcome: "done", events: [first.id], acted: [first.id] });
+		addNote(slot, ws, { kind: "local", run: "prior", at, covers: [first.id], note: "settled" });
+		rmSync(r.file(first));
+	}
+	const run = r.crash({ startedAt: new Date(now - 1_000).toISOString(), events: earlier ? [] : [first.id] });
+	if (!earlier) updateEvent(slot, ws, { ...first, taken: { run: run.id, at } });
+	const second = notice();
+	assert.equal(second.id, first.id);
+	assert.notEqual(second.seq, first.seq);
+	const rows = earlier ? [second] : [first, second], bytes = rows.map(e => readFileSync(r.file(e)));
+	const runs = r.attach();
+	assert.equal(runs.status(ws)?.state, "standing");
+	assert.deepEqual(rows.map(r.archived), bytes);
+	const fresh = runs.boss(ws, "ready");
+	const next = await r.restart();
+	assert.deepEqual(next.queue(ws), [fresh]);
+	await next.stop();
+	const snapshot = archives(r.base)[0]!;
+	queueHold(slot, ws, { kind: "restore", snapshot }, now);
+	assert.deepEqual(readQueue(slot, ws, true).map(e => e.seq), rows.map(e => e.seq));
+	assert.deepEqual(rows.map(r.archived), bytes);
+});
+
+test("F002: a bad local queue owner cannot abandon a live ally at attach", t => {
+	const r = rig(t), e = r.send("uncertain");
+	updateEvent(r.slot, r.ws, { ...e, taken: { run: "unknown", at } });
+	r.crash({ id: "ally", kind: "ally", device: "d", pid: 902, started: "T-902", terminal: "t", outcome: undefined, endedAt: undefined });
+	r.world.live.add(902);
+	const runs = r.attach();
+	assert.equal(runs.status(r.ws)?.state, "held");
+	assert.equal(runs.running(), 1);
+	assert.equal(runs.status(r.ws)?.allyRuns[0]?.id, "ally");
+	assert.throws(() => runs.boss(r.ws, "still held"));
+});
+
+test("F003: a busy ally cannot prune the run that proves a pending loop release", async t => {
+	const r = rig(t), { slot, ws } = r, run = r.crash(), old = r.send("waiting");
+	saveRecovery(slot, ws, { ...nextHold(now), run: run.id });
+	const runs = r.attach();
+	for (let i = 0; i < KEEP_RUNS; i++) r.crash({ id: `ally${i}`, startedAt: new Date(now + i).toISOString(), kind: "ally", device: "d", outcome: "done" });
+	pruneRuns(slot, ws);
+	assert.equal(listRuns(slot, ws).length, KEEP_RUNS);
+	assert.ok(listRuns(slot, ws).some(rec => rec.id === run.id));
+	runs.retry(ws);
+	assert.ok(r.archived(old));
+	const fresh = runs.boss(ws, "ready");
+	assert.deepEqual((await r.restart()).queue(ws), [fresh]);
 });
 
 test("a sender retry stays suppressed in an already-open ledger after the loop and normal receipt expiry", async t => {

@@ -160,7 +160,7 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 	};
 	const control = createControl({ stateDir, ...(auto ? { auto } : {}), ...(asks ? { asks: { answer: async (id, json, remote) => { const done = await asks.answer(id, json, remote); await tick(); return done; } } } : {}), ...(board?.drop ? { board: { drop: async (json) => { const done = await board.drop!(json); await tick(); return done; } } } : {}), bridge: host?.bridge, grants, ...(lan ? { lan: lan.panel, overlay: lan.overlay } : {}), link, server: panel, tower: tower?.memory ? { ...tower, memory: async (ws, json) => { const done = await tower.memory!(ws, json); await tick(); return done; } } : tower, lookup: (key) => net?.lookup(key), call, csrf, canonical, pair, remoteOn: onRemote, remoteOff: onRemoteOff, paired: { on: () => Boolean(access.remote), ...access.devices, unsaved: access.unsaved }, saveFailed: onSaveFailed, spawn, close: close && (async (kind, json) => (await tick(), close(kind, json, tick))), dismiss: async (key) => typeof key === "string" && Boolean(net?.dismiss?.(key)) && (await tick(), true), dismissAll, mirrors, stop, secret: waitsForSecret, linkRequest: waitsForLinkRequest, trust: trust?.answer, answers: hub && { has: hub.has, replay: hub.replay, ended: hub.ended, send: hub.send, probe: hub.probe, commands: hub.commands, pull: hub.pull, target: async (key) => (await tick(), hub.target(key)) }, docs, answered });
 	let problem: string | undefined, inflight: Promise<void> | undefined, local: Net | undefined;
-	let poll: ReturnType<typeof setInterval> | undefined, beat: ReturnType<typeof setInterval> | undefined;
+	let poll: ReturnType<typeof setInterval> | undefined, stopPages: (() => void) | undefined, stopped = false;
 	const send = (to: ServerResponse, data: string, event?: string) => to.writableEnded || to.write(`${event ? `event: ${event}\n` : ""}data: ${data}\n\n`); // a reading in flight at stop ends after the streams
 	const push = (data: string, event?: string) => clients.forEach((_, c) => send(c, data, event));
 	const readings = createGuiReadings(send);
@@ -187,16 +187,27 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 			problem = message;
 		}
 	})().finally(() => (inflight = undefined)));
-	// The net is read every `pollMs` while a page's stream or an operate session listens, and the pings go to the pages' streams only.
+	// Operate sessions also need the poll. Only page streams need pings and the trust watch (closing an idle directory watch can stall a restart).
 	const pulse = () => {
-		const listening = clients.size + operate.size() > 0;
+		const pages = !stopped && clients.size > 0, listening = pages || (!stopped && operate.size() > 0);
 		if (listening && !poll) poll = setInterval(() => void tick(), pollMs).unref();
 		if (!listening && poll) (clearInterval(poll), (poll = undefined));
-		if (clients.size && !beat) beat = setInterval(() => push("", "ping"), pingMs).unref();
-		if (!clients.size && beat) (clearInterval(beat), (beat = undefined));
+		if (pages && !stopPages) {
+			const beat = setInterval(() => push("", "ping"), pingMs).unref();
+			let active = true, queued = false;
+			const poke = async () => {
+				if (!active || queued) return;
+				if (inflight) { queued = true; await inflight; queued = false; }
+				if (active) void tick();
+			};
+			const unwatch = trust?.watch(poke);
+			if (unwatch && inflight) void poke(); // The pending reading may predate this watch.
+			stopPages = () => { active = false; clearInterval(beat); unwatch?.(); };
+		}
+		if (!pages && stopPages) { stopPages(); stopPages = undefined; }
 	};
 	const operate = createOperate({
-		control, files, mirrors, call, active: () => pulse(),
+		control, files, mirrors, call, active: pulse,
 		net: async (fresh) => {
 			if (fresh || readings.paired === undefined) await tick();
 			if (readings.paired === undefined) throw new Error(problem ?? "The net cannot be read yet.");
@@ -334,20 +345,17 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 		readings.publish(host.merge(local));
 	});
 	hub?.start(() => void (clients.size && tick())); // a relayed dialog shows at once, not at the next poll
-	const unwatch = trust?.watch(() => void (clients.size && tick())); // and so does a trust question
-	// With no page listening the net is still read every `idleMs`, so its activity (activity.ts) is kept for the page that comes next: a phone that sleeps
-	// drops its stream, and without this everything done meanwhile was a fresh start with no events (a gap over activity.ts GAP_MS is one).
+	// Keep reading while a phone sleeps: a gap over activity.ts GAP_MS would lose the events for the next page.
 	const idle = setInterval(() => clients.size || void tick(), idleMs).unref();
 	function halt() {
 		return new Promise<void>((done) => {
+			stopped = true;
+			pulse();
 			hub?.stop();
-			unwatch?.();
 			unhost?.();
 			host?.stop();
 			operate.stop();
 			mirrors.stop();
-			clearInterval(poll);
-			clearInterval(beat);
 			clearInterval(idle);
 			clients.forEach((_, c) => c.end());
 			let open = 2;

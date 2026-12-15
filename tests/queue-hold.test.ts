@@ -8,7 +8,7 @@ import { fileOf, LOCK_MAX_MS, takeLock, towerId, writeRecord } from "../src/serv
 import { createRuns } from "../src/server/runs.ts";
 import { pruneState } from "../src/server/stateprune.ts";
 import { addNote, readTimer, writeRun, writeTimer } from "../src/server/towerrunstore.ts";
-import { appendEvent, KEEP_MS, parkEvent, purgeAll, purgeQueues, readQueue, type QueuedEvent, type ServiceRecord, towerDir, updateEvent, writeService } from "../src/server/towerstore.ts";
+import { appendEvent, appendQuiet, deleteService, KEEP_MS, parkEvent, purgeAll, purgeQueues, readQueue, type QueuedEvent, type ServiceRecord, towerDir, updateEvent, writeService } from "../src/server/towerstore.ts";
 import { openSeen } from "../src/server/towerseen.ts";
 import { ServerWorld, until } from "./server-world.ts";
 
@@ -52,7 +52,12 @@ function rig(t: TestContext) {
 			return { offered: runs.queue(ws).map(e => e.id), parked: runs.status(ws)!.parked.map(e => e.id) };
 		} finally { await runs.stop(); }
 	};
-	return { world, slot, ctx, service, server, send, base, queue, file, cli, ok, refuse, restart };
+	const close = () => deleteService(slot, ws);
+	const reopen = () => {
+		Object.assign(service, { created: new Date(time + 5 * KEEP_MS).toISOString(), label: "Beta", seq: 0 });
+		writeService(slot, service);
+	};
+	return { world, slot, ctx, service, server, send, base, queue, file, cli, ok, refuse, restart, close, reopen };
 }
 
 test("dry run is read only; quarantine matches original bytes, not a live queue, and restore only offers review", async t => {
@@ -157,7 +162,55 @@ test("unsafe links and damaged ownership evidence fail closed, not as an empty h
 	}
 });
 
-for (const phase of ["--quarantine", "--restore"]) test(`interrupted ${phase} hides the whole snapshot on restart; retry keeps later arrivals and original bytes`, async t => {
+test("QH-F001: a reused Herdr workspace id never offers an older tower's stale queue, and the owner can still recover it", async t => {
+	const r = rig(t), e = r.send("Alpha"), original = readFileSync(r.file(e));
+	r.close();
+	fs.utimesSync(r.file(e), new Date(at), new Date(at));
+	purgeQueues(r.slot, time + 5 * KEEP_MS);
+	r.reopen();
+	assert.deepEqual(await r.restart(), { offered: [], parked: [] });
+	assert.deepEqual(readFileSync(r.file(e)), original);
+	assert.equal(openSeen(r.slot, ws, () => time + 5 * KEEP_MS).check("main", "Alpha~r1", e.text), "seen");
+	const p = await r.ok("--dry-run"), fresh = r.send("Beta");
+	assert.deepEqual(p.rows.map(e => e.id), [e.id]);
+	await r.ok("--quarantine", p.snapshot);
+	await r.ok("--restore", p.snapshot);
+	assert.deepEqual(await r.restart(), { offered: [fresh.id], parked: [e.id] });
+});
+
+test("QH-F002: a closed tower needs its own preview; a subsequent reopen preserves its archive and sequence numbers", async t => {
+	const r = rig(t), old = r.send("Alpha"), live = await r.ok("--dry-run");
+	r.close();
+	await r.refuse(/snapshot|changed/, "--quarantine", live.snapshot);
+	const p = await r.ok("--dry-run");
+	assert.notEqual(p.snapshot, live.snapshot);
+	await r.ok("--quarantine", p.snapshot);
+	assert.ok(!existsSync(join(r.base, "service.json")));
+	r.reopen();
+	const fresh = r.send("Beta");
+	assert.ok(fresh.seq > old.seq);
+	await r.ok("--restore", p.snapshot);
+	assert.deepEqual(await r.restart(), { offered: [fresh.id], parked: [old.id] });
+});
+
+test("QH-F002: a copied workspace folder is not the archive owner, even under the original path", async t => {
+	const r = rig(t);
+	r.send("one");
+	const p = await r.ok("--dry-run");
+	await r.ok("--quarantine", p.snapshot);
+	fs.renameSync(r.base, `${r.base}-old`);
+	fs.cpSync(`${r.base}-old`, r.base, { recursive: true });
+	await r.refuse(/changed|owner/, "--restore", p.snapshot);
+});
+
+test("quiet replacement does not inherit crash, retry or stale marks", t => {
+	const r = rig(t), e = { kind: "notice" as const, at, text: "one", messageId: "quiet" };
+	const old = appendQuiet(r.slot, ws, e);
+	updateEvent(r.slot, ws, { ...old, flag: "crash", crashes: 1, again: true, drop: true });
+	assert.deepEqual(appendQuiet(r.slot, ws, { ...e, text: "two" }), { ...old, text: "two" });
+});
+
+for (const reopen of [false, true]) for (const phase of ["--quarantine", "--restore"]) test(`interrupted ${phase} hides the whole snapshot on ${reopen ? "reopen" : "restart"}; retry keeps later arrivals and original bytes`, async t => {
 	const r = rig(t), pair = [r.send("a"), r.send("b")], p = await r.ok("--dry-run");
 	if (phase === "--restore") await r.ok("--quarantine", p.snapshot);
 	const rename = fs.renameSync;
@@ -170,6 +223,7 @@ for (const phase of ["--quarantine", "--restore"]) test(`interrupted ${phase} hi
 	try { await r.refuse(/interrupted/, phase, p.snapshot); } finally { fs.renameSync = rename; syncBuiltinESMExports(); }
 	assert.equal(moved, 2);
 	assert.ok(!existsSync(fileOf(r.slot, "lock")));
+	if (reopen) { r.close(); r.reopen(); }
 	const fresh = r.send("later");
 	assert.deepEqual(await r.restart(), { offered: [fresh.id], parked: [] });
 	await r.ok(phase, p.snapshot);

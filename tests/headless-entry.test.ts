@@ -60,11 +60,14 @@ test("with auto off the head and live workspace main hear the hold and successfu
 	const headLines = () => readQueue(world.slot, head.workspace).filter(e => e.messageId?.startsWith("tower-health:"));
 	const mainLines = () => world.client("sb-tower-wa")!.frames.map(f => f.payload as {to?: string; key?: string; state?: string}).filter(f => f?.to === "main-1" && f.key?.startsWith("tower-health:"));
 	await until(() => headLines().length === 1 && mainLines().length === 1, "both hold notices");
-	await ask(s, { cmd: "tower-retry", workspace: "wA" });
+	assert.equal((await ask(s, { cmd: "tower-retry", workspace: "wA" })).ok, true);
+	assert.deepEqual(readQueue(world.slot, "wA"), [], "recovery does not replay the old request");
+	await ask(s, { cmd: "tower-event", workspace: "wA", text: "fresh probe" });
 	const next = () => [...world.kids.values()].find(k => !k.exited && readRun(world.slot, "wA", k.run));
 	await until(() => !!next(), "retry");
 	const k = next()!, token = await claim(s, k);
-	const event = (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string };
+	const event = (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string; text: string };
+	assert.equal(event.text, "fresh probe");
 	assert.equal((await ask(s, { cmd: "run-taken", token, id: event.id })).ok, true);
 	const done = await ask(s, { cmd: "run-done", token, note: "healthy" });
 	assert.equal(done.ok, true, JSON.stringify(done));

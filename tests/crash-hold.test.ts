@@ -167,10 +167,77 @@ for (const kind of ["head", "ally", "success", "reconnect"]) test(`${kind} does 
 	assert.deepEqual(archives(r.base), []);
 });
 
-for (const reason of ["live pid", "bad run", "missing owner", "bad row"]) test(`ambiguous ${reason} keeps only the affected tower shut, even on retry`, async t => {
+test("a crashed legacy process still alive at attach must exit before recovery, without a second restart", async t => {
+	const r = rig(t); r.crash();
+	r.world.live.add(901);
+	const old = r.send("old"), runs = r.attach();
+	await runs.tick();
+	assert.deepEqual(readQueue(r.slot, r.ws), [old]);
+	assert.equal(runs.status(r.ws)?.state, "held");
+	r.world.live.delete(901);
+	await runs.tick();
+	assert.equal(runs.status(r.ws)?.state, "standing");
+	assert.ok(r.archived(old));
+	const fresh = runs.boss(r.ws, "ready");
+	assert.deepEqual(runs.queue(r.ws), [fresh]);
+});
+
+test("a loop retry cannot take an in-flight call's events, and a late settlement still wins", async t => {
+	const r = rig(t), { slot, ws } = r, held = r.send("held"), more = r.send("untaken");
+	saveRecovery(slot, ws, { delay: 300_000 });
+	const record = r.crash({ endedAt: undefined, outcome: undefined });
+	r.world.live.add(901);
+	const runs = r.attach(), reply = await runs.claim({ runId: record.id, pid: 901, pane: record.pane, started: record.started });
+	assert.ok("token" in reply);
+	await runs.poll({ token: reply.token, idle: true });
+	assert.equal(runs.taken({ token: reply.token, id: held.id }).ok, true);
+	const bytes = readFileSync(r.file(held)), call = runs.callStarted(record.id);
+	r.world.live.delete(901);
+	await runs.tick(); await runs.tick();
+	assert.equal(runs.status(ws)?.state, "held");
+	assert.throws(() => runs.retry(ws));
+	assert.deepEqual(readFileSync(r.file(held)), bytes);
+	runs.acted(record.id, [held.id]); runs.callEnded(call);
+	runs.retry(ws);
+	assert.deepEqual(readQueue(slot, ws), []);
+	assert.ok(r.archived(more));
+	assert.throws(() => r.archived(held));
+});
+
+test("an interrupted offline restore of an automatic batch stays parked and does not block new traffic", async t => {
+	const r = rig(t), old = r.send("old"); r.crash();
+	await r.attach().stop();
+	const snapshot = archives(r.base)[0]!, rename = fs.renameSync;
+	fs.renameSync = (src, dst) => {
+		if (String(dst).endsWith("restore.json")) throw new Error("interrupted");
+		rename(src, dst);
+	};
+	syncBuiltinESMExports();
+	try { assert.throws(() => queueHold(r.slot, r.ws, { kind: "restore", snapshot }, now), /interrupted/); }
+	finally { fs.renameSync = rename; syncBuiltinESMExports(); }
+	const fresh = r.send("new"), next = await r.restart();
+	assert.deepEqual(next.queue(r.ws), [fresh]);
+	assert.equal(pending(r.base)?.operation, "restore");
+	await next.stop();
+	queueHold(r.slot, r.ws, { kind: "restore", snapshot }, now);
+	assert.deepEqual(readQueue(r.slot, r.ws, true).map(e => e.id), [old.id]);
+});
+
+test("an exact loop boundary survives same-clock runs even if the previous run sorts last", async t => {
+	const r = rig(t); r.crash({ id: "z" }); r.crash({ id: "a" });
+	saveRecovery(r.slot, r.ws, { ...nextHold(now), run: "a" });
+	r.send("old");
+	const runs = r.attach();
+	runs.retry(r.ws);
+	const fresh = runs.boss(r.ws, "new");
+	assert.deepEqual((await r.restart()).queue(r.ws), [fresh]);
+});
+
+for (const reason of ["live pid", "bad run", "lost record", "missing owner", "bad row"])  test(`ambiguous ${reason} keeps only the affected tower shut, even on retry`, async t => {
 	const r = rig(t), e = r.send("pending"), other = r.send("other", r.b); r.crash();
 	if (reason === "live pid") r.world.live.add(901);
 	if (reason === "bad run") writeFileSync(join(r.base, "runs", "bad.json"), "{");
+	if (reason === "lost record") writeFileSync(join(r.base, "runs", "lost.json"), "{");
 	if (reason === "bad row") writeFileSync(join(r.base, "queue", "bad.json"), "{");
 	if (reason === "missing owner") updateEvent(r.slot, r.ws, { ...e, taken: { run: "unknown", at } });
 	const before = readFileSync(r.file(e)), runs = r.attach();

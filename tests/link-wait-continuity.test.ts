@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import type { WaitWire } from '../src/link/kinds.ts';
 import type { InboxItem } from '../src/link/store.ts';
 import { recordPath, rolesDir } from '../src/roles.ts';
+import { addRoute } from '../src/server/allyroute.ts';
 import { createLinkWaits, readWaits, type WaitsDeps } from '../src/server/linkwaits.ts';
 import { slotOf, type Slot } from '../src/server/record.ts';
 import { loadMemory } from '../src/server/towermemory.ts';
@@ -28,14 +29,14 @@ function rotate(from: string, to: string, prefix = 'session', workspace = WS) {
 interface Main { id: string; name?: string; standing?: boolean; ws?: string; role?: string; opener?: string }
 function world(...live: Main[]) {
 	const clock = fakeClock(), sends: Parameters<WaitsDeps['send']>[1][] = [], posts: { id: string; text: string }[] = [];
-	const facts = { live, member: true, level: 'dispatch', fail: '' };
+	const facts = { live, member: true, level: 'dispatch', fail: '', offline: false, hold: undefined as Promise<void> | undefined };
 	const deps: WaitsDeps = {
 		slot, now: clock.now, log() {}, locale: () => 'en', workspaces: () => [WS], selfLabel: () => 'here', deviceId: () => HOME,
 		member: () => facts.member ? { team: 'team', label: 'peer', short: 'n2knna' } : undefined, level: () => facts.level,
 		net: async () => ({ sessions: facts.live.map((m, i) => ({ id: m.id, name: m.name ?? m.id, herdrLocation: { status: 'current', paneId: `p${i}` } })) as never,
 			ps: facts.live.map((m, i) => ({ pane_id: `p${i}`, workspace_id: m.ws ?? WS, tokens: { sb_role: m.role ?? 'main', sb_duty: m.standing ? 'standing' : 'coordinator', sb_opened_by: m.opener } })) as never }),
 		post: async (_, to, text) => { for (const id of to) if (id !== facts.fail) posts.push({ id, text }); return !to.includes(facts.fail); },
-		send: async (_, part) => (sends.push(part), { ok: true }), caps: () => ['tower.wait', 'tower.note'],
+		send: async (_, part) => (sends.push(part), await facts.hold, facts.offline ? { ok: false, code: 'no_holder' } : { ok: true }), caps: () => ['tower.wait', 'tower.note'],
 	};
 	const router = createLinkWaits(deps);
 	const receive = (wait: Partial<WaitWire> = {}, r = router) => r.take({ v: 1, team: 'team', id: '1'.repeat(32), from: PEER, fromShort: 'n2knna', fromLabel: 'peer', text: 'PRIVATE', wait: { id: wire, state: 'open', owner: '', what: 'PRIVATE', handle: '', ...wait } } as InboxItem, WS);
@@ -43,6 +44,28 @@ function world(...live: Main[]) {
 	return { clock, facts, posts, sends, router, send, receive, restart: () => createLinkWaits(deps), row: () => readWaits(slot, WS).entries[0]! };
 }
 const watch = { id: 'watch', standing: true };
+test('withdrawal before reconnection drops the queued note and progress receipts, including through restart', async () => {
+	const w = world(watch); w.facts.offline = true;
+	await w.receive(); await w.router.act(watch.id, 'L1', 'note', 'reviewing');
+	await w.receive({ state: 'cancelled' }); w.facts.offline = false; w.sends.length = 0;
+	await w.restart().tick(); assert.deepEqual(w.sends, []);
+});
+test('restart with a queued answer already in flight reports uncertainty instead of sending twice', async () => {
+	const w = world(watch); await w.receive(); w.facts.offline = true;
+	await w.router.act(watch.id, 'L1', 'done', 'answer'); w.sends.length = 0; w.posts.length = 0;
+	w.facts.offline = false; let release!: () => void;
+	w.facts.hold = new Promise<void>(r => { release = r; });
+	const oldSweep = w.router.tick();
+	assert.equal(w.sends.length, 0);
+	await new Promise<void>(r => setImmediate(r));
+	assert.equal(w.sends.length, 1);
+	w.facts.hold = undefined;
+	try {
+		await w.restart().tick();
+		assert.equal(w.sends.length, 1);
+		assert.match(w.posts[0]!.text, /uncertain/i);
+	} finally { release(); await oldSweep; }
+});
 test('31 h told is not taken: remind the actual holders once, retry only the missed main through restart; no new work or card', async () => {
 	const w = world(watch, { id: 'other', standing: true });
 	await w.receive(); w.posts.length = 0;
@@ -64,6 +87,7 @@ for (const state of ['cancelled', 'taken', 'notice'] as const) test(`no unclaime
 });
 test('board handle follows a unique local rotation chain, not a lookalike or standing main; no new identity on the wire', async () => {
 	const w = world(watch, { id: 'next', name: 'private-successor' }, { id: 'spoof', name: handle });
+	w.facts.level = 'reply'; // ordinary local wait, D2
 	rotate(old, 'mid'); rotate('mid', 'next');
 	await w.receive({ owner: handle });
 	assert.deepEqual(w.posts.map(p => p.id), ['next']);
@@ -78,7 +102,11 @@ for (const why of ['unknown', 'cycle', 'split', 'workspace', 'role', 'peer', 're
 	if (why === 'cycle') rotate('next', old);
 	if (why === 'split') rotate(old, watch.id, 'conflict');
 	if (why === 'revoked') w.facts.member = false;
-	if (why === 'trust') w.facts.level = 'reply';
+	if (why === 'trust') {
+		w.facts.live[1]!.opener = `link:${PEER}`;
+		addRoute(slot, WS, { kind: 'opened', to: 'next', device: PEER, team: 'team', teamName: 'team', label: 'peer', short: 'n2knna', name: 'next', at: w.clock.now() }, w.clock.now());
+		w.facts.level = 'reply';
+	}
 	await w.receive({ owner: handle }); await w.restart().tick();
 	assert.deepEqual([w.posts, w.sends, w.row().state, loadMemory(slot, WS).memory.entries.length], [[], [], 'open', 0]);
 	assert.match(String(w.router.view({})[0]?.reason), /unresolved/);

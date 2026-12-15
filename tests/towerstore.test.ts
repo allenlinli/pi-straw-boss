@@ -3,30 +3,37 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, u
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { appendEvent, bindDir, parkEvent, removeEvent, unparkEvent, updateEvent, deleteService, HEAD_KEY, headDir, KEEP_MS, listServices, MAX_QUEUE, purgeAll, purgeQueues, putLedger, queueLength, readLedger, readQueue, readService, type ServiceRecord, towerDir, unbindDir, writeService } from "../src/server/towerstore.ts";
+import { appendEvent, appendQuiet, bindDir, parkEvent, removeEvent, unparkEvent, updateEvent, deleteService, HEAD_KEY, headDir, KEEP_MS, listServices, MAX_QUEUE, purgeAll, purgeQueues, putLedger, queueLength, readLedger, readQueue, readService, type ServiceRecord, towerDir, unbindDir, writeService } from "../src/server/towerstore.ts";
 import type { Slot } from "../src/server/record.ts";
 
 const slotIn = () => ({ dir: mkdtempSync(join(tmpdir(), "psb-tq-")) }) as Slot;
 const service = (): ServiceRecord => ({ workspace: "wA", label: "A", id: "sb-tower-wa", name: "tower · A", pane: "wA:p1", tab: "wA:t1", created: "x", seq: 0 });
 const event = (n: number) => ({ kind: "intercom" as const, from: { id: "x" }, text: `t${n}`, at: "now", messageId: `m${n}` });
 
-test("B4R-F007: the queue keeps at most MAX_QUEUE events: the oldest go first, the sequence goes on", () => {
+test("a full queue refuses new work before acknowledgement without evicting or spending a sequence number", () => {
 	const slot = slotIn(), svc = service();
-	for (let n = 0; n < 12; n++) appendEvent(slot, svc, event(n), 10);
-	assert.equal(queueLength(slot, "wA"), 10);
-	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+	for (let n = 0; n < 10; n++) appendEvent(slot, svc, event(n), 10);
+	const waiting = readQueue(slot, "wA");
+	assert.throws(() => appendEvent(slot, svc, event(10), 10), /full/);
+	assert.deepEqual(readQueue(slot, "wA"), waiting);
+	assert.equal(readService(slot, "wA")?.seq, 10);
+	removeEvent(slot, "wA", waiting[0]!);
+	assert.equal(appendEvent(slot, svc, event(11), 10).seq, 10);
 	assert.ok(MAX_QUEUE >= 100);
 });
 
-test("B4R-F007: events older than a day go while the service lives", () => {
+test("a day cannot settle an event: waiting, taken, returned, parked, quiet and Deliver again survive", () => {
 	const slot = slotIn(), svc = service();
 	appendEvent(slot, svc, event(1));
-	appendEvent(slot, svc, event(2));
-	const dir = join(slot.dir, "tower", "wA", "queue"), [first] = readdirSync(dir).sort();
-	const old = new Date(Date.now() - KEEP_MS - 60_000);
-	utimesSync(join(dir, first!), old, old);
-	assert.equal(purgeQueues(slot, Date.now()), 1);
-	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [1]);
+	appendEvent(slot, svc, { ...event(2), taken: { run: "owner", at: "now" } });
+	appendEvent(slot, svc, { ...event(3), flag: "returned", crashes: 1 });
+	parkEvent(slot, "wA", appendEvent(slot, svc, event(4)));
+	appendQuiet(slot, "wA", { ...event(5), kind: "notice" });
+	appendEvent(slot, svc, { ...event(6), again: true });
+	const before = readQueue(slot, "wA"), held = readQueue(slot, "wA", true);
+	assert.equal(purgeQueues(slot, Date.now() + KEEP_MS + 60_000), 0);
+	assert.deepEqual(readQueue(slot, "wA"), before);
+	assert.deepEqual(readQueue(slot, "wA", true), held);
 });
 
 test("B4R-F007: a reopened service numbers past the events still queued, with the count cached per process", () => {
@@ -36,7 +43,7 @@ test("B4R-F007: a reopened service numbers past the events still queued, with th
 	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [0, 1]);
 });
 
-test("B5R-F001/F004: an old queue/parked folder does not throw; its old files age out; purgeAll removes parked, runs, notes and the rest", async () => {
+test("B5R-F001/F004: a legacy queue/parked keeps evidence; only old temp files age out; purgeAll removes parked, runs, notes and the rest", async () => {
 	const { mkdirSync, writeFileSync, existsSync } = await import("node:fs");
 	const { purgeAll } = await import("../src/server/towerstore.ts");
 	const slot = slotIn();
@@ -45,11 +52,13 @@ test("B5R-F001/F004: an old queue/parked folder does not throw; its old files ag
 	mkdirSync(parked, { recursive: true });
 	writeFileSync(join(parked, "old.json"), "{}");
 	writeFileSync(join(parked, "new.json"), "{}");
+	writeFileSync(join(parked, "old.json.42.01234567.tmp"), "partial");
 	const old = new Date(Date.now() - KEEP_MS - 60_000);
 	utimesSync(parked, old, old);
 	utimesSync(join(parked, "old.json"), old, old);
+	utimesSync(join(parked, "old.json.42.01234567.tmp"), old, old);
 	assert.equal(purgeQueues(slot, Date.now()), 1);
-	assert.deepEqual(readdirSync(parked), ["new.json"]);
+	assert.deepEqual(readdirSync(parked).sort(), ["new.json", "old.json"]);
 	mkdirSync(join(base, "runs"), { recursive: true });
 	for (const f of ["runs/r1.json", "notes.jsonl", "expects.json", "timer.json", "seen.jsonl", "ally-routes.json", "ally-answers.json", "ally-opened.json"]) writeFileSync(join(base, f), "x");
 	assert.ok(purgeAll(slot) >= 10);
@@ -93,7 +102,7 @@ test("the queue, the service record, and the ledger of a bound id are written in
 	assert.equal(existsSync(join(slot.dir, "tower", "w9")), false);
 });
 
-test("purgeQueues and purgeAll reach head/ too: the queue ages out after a day and the flag off purges service.json and the queue, but not the conversation's files", () => {
+test("purgeQueues and purgeAll reach head/ too: the queue survives a day and the flag off purges service.json and the queue, but not the conversation's files", () => {
 	const slot = slotIn(), svc = head();
 	bindDir(slot, "w9", headDir(slot));
 	writeService(slot, svc);
@@ -102,8 +111,8 @@ test("purgeQueues and purgeAll reach head/ too: the queue ages out after a day a
 	const dir = join(headDir(slot), "queue"), [first] = readdirSync(dir).sort();
 	const old = new Date(Date.now() - KEEP_MS - 60_000);
 	utimesSync(join(dir, first!), old, old);
-	assert.equal(purgeQueues(slot, Date.now()), 1);
-	assert.deepEqual(readQueue(slot, "w9").map((e) => e.seq), [1]);
+	assert.equal(purgeQueues(slot, Date.now()), 0);
+	assert.deepEqual(readQueue(slot, "w9").map((e) => e.seq), [0, 1]);
 	for (const f of ["boss-session.json", "chapters.json", "asks.json", "memory.json"]) writeFileSync(join(headDir(slot), f), "{}");
 	mkdirSync(join(headDir(slot), "runs"), { recursive: true });
 	writeFileSync(join(headDir(slot), "runs", "r1.json"), "{}");
@@ -196,32 +205,35 @@ test("MIDRUN6-F011b: the cap drops neither a row a run holds nor one Deliver aga
 	updateEvent(slot, "wA", { ...held, taken: { run: "r1", at: new Date().toISOString() } });
 	parkEvent(slot, "wA", appendEvent(slot, svc, event(1), 2));
 	appendEvent(slot, svc, event(2), 2);
+	assert.throws(() => unparkEvent(slot, "wA", readQueue(slot, "wA", true)[0]!, 2), /full/);
+	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [0, 2]);
+	removeEvent(slot, "wA", readQueue(slot, "wA")[1]!);
 	unparkEvent(slot, "wA", readQueue(slot, "wA", true)[0]!, 2);
-	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [0, 1], "the run still holds 0; 2 goes for the row put back");
-	appendEvent(slot, svc, event(3), 2);
-	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [0, 1, 3], "a new event drops neither: the queue holds more than the cap until one of them goes");
-	appendEvent(slot, svc, event(4), 2);
-	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [0, 1, 4], "an event nobody holds still goes, the oldest first");
+	assert.throws(() => appendEvent(slot, svc, event(3), 2), /full/);
+	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [0, 1]);
 });
 
-test("MIDRUN5-F011: Deliver again holds the waiting cap: the oldest other waiting rows go, never the row put back, and no parked row", () => {
+test("MIDRUN5-F011: Deliver again refuses a full waiting queue and leaves every park intact", () => {
 	const slot = slotIn(), svc = service();
 	for (const e of [appendEvent(slot, svc, event(0), 2), appendEvent(slot, svc, event(1), 2)]) parkEvent(slot, "wA", e);
 	for (let n = 2; n < 4; n++) appendEvent(slot, svc, event(n), 2);
 	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [2, 3]);
-	unparkEvent(slot, "wA", readQueue(slot, "wA", true)[0]!, 2);
-	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [0, 3], "the row put back, and the newest that waited");
-	assert.deepEqual(readQueue(slot, "wA", true).map((e) => e.seq), [1], "the other parked row stays");
+	assert.throws(() => unparkEvent(slot, "wA", readQueue(slot, "wA", true)[0]!, 2), /full/);
+	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [2, 3]);
+	assert.deepEqual(readQueue(slot, "wA", true).map((e) => e.seq), [0, 1]);
 	assert.equal(queueLength(slot, "wA"), 2);
 });
 
-test("MIDRUN4-F011: the queue cap counts and drops waiting events only: a parked row is kept for Deliver again however many events come after it", () => {
+test("MIDRUN4-F011: parked rows do not cost waiting places, but neither park nor quiet appends can grow without a bound", () => {
 	const slot = slotIn(), svc = service();
 	for (let n = 0; n < 10; n++) appendEvent(slot, svc, event(n), 10);
 	for (const e of readQueue(slot, "wA").slice(0, 2)) parkEvent(slot, "wA", e);
-	for (let n = 10; n < 25; n++) appendEvent(slot, svc, event(n), 10);
-	assert.deepEqual(readQueue(slot, "wA", true).map((e) => e.seq), [0, 1], "both parked rows are kept");
-	assert.deepEqual(readQueue(slot, "wA").map((e) => e.seq), [15, 16, 17, 18, 19, 20, 21, 22, 23, 24], "the cap holds for the events that wait");
-	unparkEvent(slot, "wA", readQueue(slot, "wA", true)[0]!);
-	assert.equal(readQueue(slot, "wA").filter((e) => e.seq === 0).length, 1, "Deliver again finds it");
+	for (let n = 10; n < 12; n++) appendEvent(slot, svc, event(n), 10);
+	assert.deepEqual(readQueue(slot, "wA", true).map((e) => e.seq), [0, 1]);
+	assert.equal(queueLength(slot, "wA"), 10);
+	assert.throws(() => appendQuiet(slot, "wA", { ...event(12), kind: "notice" }, 10), /full/);
+	for (const e of readQueue(slot, "wA")) parkEvent(slot, "wA", e);
+	for (let n = 12; n < 20; n++) parkEvent(slot, "wA", appendEvent(slot, svc, event(n), 10));
+	assert.throws(() => appendEvent(slot, svc, event(20), 10), /full/);
+	assert.equal(readQueue(slot, "wA", true).length, 20);
 });

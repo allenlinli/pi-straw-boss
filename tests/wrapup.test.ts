@@ -16,6 +16,7 @@ import { ARM_IDLE_MS, ARM_MESSAGE } from "../src/idlewake.ts";
 import { ARM_TEXT, HELD_ARM_TEXT, HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "../src/moments.ts";
 import { writeHold } from "../src/hold.ts";
 import { IDLE_MS, idleClock, WORKER_IDLE_MS, WRAP_MESSAGE } from "../src/wrapup.ts";
+import { carsAtWrap } from "../src/wrapdelivery.ts";
 import { type Agent, PROMPT_DIR, settle, until, World } from "./fakes.ts";
 import { bob, TEAM_HEX } from "./link/holder-world.ts";
 
@@ -842,4 +843,22 @@ test("RV-F002: a trainboard folder that is a link is not followed: no car under 
 	assert.match(String(r.a.dialogs[0]!.second), /sb could not read every car file: the trainboard folder is a link/);
 	r.a.dialogs[0]!.settle(false);
 	assert.deepEqual((await call).details, { wrapped: false });
+});
+
+test("RV-F003: what `tracked` names: only this session's cars, a whole first ticket, a head prefix of 12 hex digits or more, and a reworked ticket's car in flight", () => {
+	const check = (tracked: string, state: "pending" | "deployed" = "pending") => carsAtWrap(world.stateDir, "main-1", state === "pending" ? { state, evidence: "e", owner: "train", tracked } : { state, evidence: "e" });
+	carFile({ ticket: "NC-9", head: "c".repeat(40), coordinator: "someone-else" });
+	assert.deepEqual(check("NC-9"), { refusals: [], tracked: false }, "another session's car alone tracks nothing");
+	assert.deepEqual(check("x", "deployed"), { refusals: [], tracked: false }, "nor refuses deployed");
+	carFile();
+	assert.equal(check(`head ${HEAD.slice(0, 11)}`).tracked, false, "11 hex digits are no head");
+	assert.equal(check(`head ${HEAD.slice(0, 12)}`).tracked, true);
+	assert.equal(check("NC-8720").tracked, false, "a longer ticket is not this one");
+	assert.equal(check("NC-87").tracked, false, "nor a shorter one");
+	assert.equal(check("car nc-872.").tracked, true, "a whole word, case aside");
+	const rework = `${"e".repeat(12)}${"f".repeat(28)}`;
+	carFile({ ended: "returned" });
+	carFile({ head: rework });
+	assert.deepEqual(check("NC-872"), { refusals: [], tracked: true }, "the reworked car in flight wins over the returned one of the same ticket");
+	assert.match(check(`head ${HEAD.slice(0, 12)}`).refusals[0] ?? "", /^car NC-872 \(aaaaaaaaaaaa\) was returned/, "named by its own head, the returned car is refused");
 });

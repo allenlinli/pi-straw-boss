@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Slot, renameInto, towerId } from "./record.ts";
-import { ARCHIVE, PENDING, INHERITED, EVENT_ID, type Entry, type Journal, archives, digest, directory, entryName, inherited, journal, owned, parse, pending, stat, token } from "./queuejournal.ts";
+import { ARCHIVE, PENDING, INHERITED, EVENT_ID, type Entry, type Journal, archives, digest, directory, entryName, inherited, journal, originalPath, owned, parse, pending, stat, token } from "./queuejournal.ts";
 import type { RunRecord, NoteRow } from "./towerrunstore.ts";
 import { type QueuedEvent, type ServiceRecord, MAX_QUEUE, ensureDir, headDir, safe, towerDir, towersDir, writeDurable } from "./towerstore.ts";
 
@@ -105,7 +105,7 @@ export function queueHold(slot: Slot, workspace: string, op: Operation, now: num
 	// Validate the entire batch before publishing the fence. On retry, exactly one original must
 	// exist for each id, and every existing review copy must be our own byte-for-byte output.
 	for (const entry of batch.rows) {
-		const name = entryName(entry), destination = join(folder, name), source = join(queue, kind === "quarantine" && entry.legacy ? "parked" : "", name);
+		const name = entryName(entry), destination = join(folder, name), source = kind === "quarantine" ? originalPath(base, entry) : join(queue, name);
 		const current = rows.get(entry.id), archived = found && stat(destination) ? rowAt(folder, name) : undefined;
 		const original = archived ?? current;
 		if (!original || original.entry.seq !== entry.seq || original.entry.sha256 !== entry.sha256 || !eligible(original, excluded, Boolean(archived) || earlier.has(name))) throw stale();

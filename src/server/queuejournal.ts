@@ -53,6 +53,7 @@ export const archives = (base: string) => {
 	return directory(root) ? readdirSync(root).filter(n => SNAPSHOT.test(n)).sort() : [];
 };
 export const entryName = (row: Pick<Entry, "seq" | "id">) => `${String(row.seq).padStart(10, "0")}-${row.id}.json`;
+export const originalPath = (base: string, row: Entry) => join(base, "queue", row.legacy ? "parked" : "", entryName(row));
 
 /** A new service must not inherit the contents of an old workspace under a reused Herdr id.
  * Leave old files in place for the offline owner, out of both the waiting and parked lists. */
@@ -93,7 +94,7 @@ export function* heldMessages(base: string): Generator<QueuedEvent> {
 		for (const row of j.rows) {
 			if (row.kind !== "intercom") continue;
 			const file = join(folder, entryName(row));
-			const raw = owned(active === j && !stat(file) ? join(base, "queue", entryName(row)) : file);
+			const raw = owned(active === j && j.operation === "quarantine" && !stat(file) ? originalPath(base, row) : file);
 			if (digest(raw) !== row.sha256) throw new Error("Changed quarantine evidence");
 			yield parse<QueuedEvent>(raw);
 		}

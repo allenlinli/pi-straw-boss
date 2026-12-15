@@ -2,6 +2,7 @@ import { rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { advanceFork, type Fork, FORK_ENTRY, forksDir, handoffPath, readFork } from "./fork.ts";
 import { forkMilestone, forkReminder } from "./forktext.ts";
+import { importProblem } from "./forkproof.ts";
 import type { Reach } from "./reach.ts";
 import type { Kit } from "./state.ts";
 import type { LedgerChange } from "./todoledger.ts";
@@ -31,10 +32,7 @@ export const importReady = (guiDir: string, f: Fork) => readTopic(topicsDir(guiD
 /** The refusal of an append import that brings this session's fork in before the tower recorded its topic (the guard sb-fork, forkmain.ts): its tasks are known by their origin, so a copy of the move file is caught too. */
 export function importRefusal({ guiDir, me }: Pick<Kit, "guiDir" | "me">, change: LedgerChange): string | undefined {
 	const f = me() ? readFork(forksDir(guiDir), me()) : undefined;
-	if (!f || f.step === "imported" || importReady(guiDir, f) || !Array.isArray(change.after)) return undefined;
-	const had = new Set((Array.isArray(change.before) ? change.before : []).map((t) => (isObject(t) ? t.id : undefined)));
-	const ours = change.after.some((t) => isObject(t) && !had.has(t.id) && isObject(t.origin) && t.origin.session === (f.origin ?? f.source.id) && f.ids.includes(t.origin.id as number));
-	return ours ? `sb: these todos are fork ${short(f.id)}'s, and the tower has not recorded this main's topic yet: wait for its handoff, which comes once it has; nothing was imported` : undefined;
+	return f && Array.isArray(change.after) ? importProblem(f, change, importReady(guiDir, f)) : undefined;
 }
 
 export function registerForkImport(kit: Kit, d: { callTower: Reach["callTower"] }): void {
@@ -55,7 +53,7 @@ export function registerForkImport(kit: Kit, d: { callTower: Reach["callTower"] 
 	/** The import seen: the record says so with each old and new id, the move file goes, the replies that moved are owed here, and the tower gets the milestone. */
 	async function imported(f: Fork, tasks: readonly unknown[]): Promise<void> {
 		const ids = tasks.flatMap((t) => (isObject(t) && isObject(t.origin) && t.origin.session === (f.origin ?? f.source.id) && f.ids.includes(t.origin.id as number) && t.status !== "deleted" ? [{ from: t.origin.id as number, to: t.id as number }] : [])).sort((a, b) => a.from - b.from);
-		if (!ids.length) return;
+		if (!ids.length || ids.map(x => x.from).join() !== f.ids.join()) return;
 		// The replies are this main's before the import counts (fork-review-F003): a stop between the two finds the import in receivedMoves and the mark already on the branch.
 		if (f.replies.length) forkMark(kit, f, "received", () => ({ owes: f.replies }));
 		const done = advanceFork(dir, f.id, "imported", { imported: { at: cfg.now(), ids } }) ?? f;
@@ -77,6 +75,7 @@ export function registerForkImport(kit: Kit, d: { callTower: Reach["callTower"] 
 		if (event.toolName !== "todo" || event.isError || !isObject(input) || input.action !== "import" || input.append !== true || typeof input.path !== "string" || !me()) return;
 		const f = readFork(dir, me());
 		if (!f || f.step === "imported" || !f.movePath || resolve((ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd(), input.path) !== f.movePath) return;
-		await imported(f, ledgerList(ctx?.sessionManager?.getBranch() ?? s.branch())?.tasks ?? []);
+		const list = ledgerList(ctx?.sessionManager?.getBranch() ?? s.branch());
+		if (f.moveId && list?.receivedMoves?.includes(f.moveId)) await imported(f, list.tasks);
 	});
 }

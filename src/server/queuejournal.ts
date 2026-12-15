@@ -81,7 +81,7 @@ export function olderRows(base: string, cutoff: number): string[] | undefined {
 }
 
 /** Sender retries must not recreate a held message, even when a crash lost its ordinary receipt. */
-export function* heldMessages(base: string): Generator<QueuedEvent> {
+export function* heldMessages(base: string, kind: "intercom" | "notice" = "intercom"): Generator<QueuedEvent> {
 	const active = pending(base), busy = new Set(active?.rows.map(entryName));
 	for (const name of inherited(base)) {
 		if (busy.has(name)) continue;
@@ -95,7 +95,7 @@ export function* heldMessages(base: string): Generator<QueuedEvent> {
 		if (!j) continue; // interrupted before the fence was published
 		if (j.snapshot !== snapshot) throw new Error("Invalid queue hold identity");
 		for (const row of j.rows) {
-			if (row.kind !== "intercom") continue;
+			if (row.kind !== kind) continue;
 			const file = join(folder, entryName(row));
 			const raw = owned(active === j && j.operation === "quarantine" && !stat(file) ? originalPath(base, row) : file);
 			if (digest(raw) !== row.sha256) throw new Error("Changed quarantine evidence");

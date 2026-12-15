@@ -1,6 +1,7 @@
 import { appendFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ConversationInfo } from "./bossconv.ts";
+import { readRecovery } from "./crashretry.ts";
 import type { Slot } from "./record.ts";
 import { ensureDir, safe, towerDir, writeDurable, writeDurableText } from "./towerstore.ts";
 
@@ -121,7 +122,12 @@ export function listRuns(slot: Slot, workspace: string): RunRecord[] {
 /** Keeps the last KEEP_RUNS records; a run that has not ended is never removed. */
 export function pruneRuns(slot: Slot, workspace: string): void {
 	const all = listRuns(slot, workspace);
-	for (const run of all.slice(0, Math.max(0, all.length - KEEP_RUNS))) if (run.outcome) rmSync(join(runsDir(slot, workspace), `${safe(run.id)}.json`), { force: true });
+	if (all.length <= KEEP_RUNS) return;
+	// Ally runs continue during a local crash loop. Preserve the exit evidence
+	// needed for release, including a hold written before it named its run.
+	const hold = readRecovery(slot, workspace);
+	const pinned = hold?.due === undefined ? undefined : hold.run ?? all.findLast(r => r.kind === "local")?.id;
+	for (const run of all.filter(r => r.id !== pinned).slice(0, all.length - KEEP_RUNS)) if (run.outcome) rmSync(join(runsDir(slot, workspace), `${safe(run.id)}.json`), { force: true });
 }
 
 const notesFile = (slot: Slot, workspace: string) => join(towerDir(slot, workspace), "notes.jsonl");

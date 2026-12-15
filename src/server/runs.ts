@@ -12,6 +12,7 @@ import { dropParked, HEAD_KEY, type QueuedEvent, QueueFull, readQueue, readTold,
 import type { RunWho } from "./rungate.ts";
 import { readRecovery, retryText } from "./crashretry.ts";
 import { blockQueue, recoverQueue, verifiedHistory } from "./crashhold.ts";
+import { validRun } from "./queuehold.ts";
 import { type RunHub, createRunCore, onDisk, mayAppear } from "./runcore.ts";
 import { createRunConv } from "./runconv.ts";
 import { createRunEnd } from "./runend.ts";
@@ -48,8 +49,10 @@ export function createRuns(o: RunsOptions) {
 		if (due !== undefined) noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryText(due), retryAt: due });
 		services.set(ref.workspace, svc);
 		const ws = ref.workspace, live = new Set<string>(), records = withCovers(slot, ws, listRuns(slot, ws));
-		if (invalid || !verifiedHistory(c, svc, records)) { blockQueue(c, svc); return svc; }
+		if (invalid || !verifiedHistory(c, svc, records)) blockQueue(c, svc);
 		for (const rec of records.filter((r) => !r.outcome)) {
+			// A damaged local queue does not own the ally inbox or its reconnects.
+			if (svc.queueBlocked && (rec.kind !== "ally" || !rec.device || !validRun(rec, ws))) continue;
 			// A headless run was the last server's child: it drained or died with it, and nothing reconnects (its claim is refused). Its events follow the crash flag rule below.
 			// Older builds wrote the tabless start before marking it headless. No pane run starts without a pane.
 			if (rec.headless || (!rec.pane && rec.pid === undefined && !rec.claimed)) {
@@ -85,7 +88,10 @@ export function createRuns(o: RunsOptions) {
 			if (owner && settledOf(owner).has(e.id)) try { dropParked(slot, ws, e); } catch (cause) { error("run-events", (cause as Error).message); }
 		}
 		// The link inbox's messages the last server's ally runs held: a row offered to a run that is not live now is settled if its record says so, and handed back before any ally run starts, else returned (allyledger.ts `recover`).
-		ledger.recover(ws, ref.record().id, live, (run, id) => ((rec) => Boolean(rec && settledOf(rec).has(id)))(records.find((r) => r.id === run)));
+		ledger.recover(ws, ref.record().id, live, (run, id) => {
+			const rec = records.find(r => r.id === run && r.kind === "ally");
+			return !!rec && validRun(rec, ws) && settledOf(rec).has(id);
+		});
 		const timer = readTimer(slot, ws);
 		if (timer && verified) schedule(svc, timer.at, timer.asked);
 		poke(svc);

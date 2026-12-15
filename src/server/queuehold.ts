@@ -72,16 +72,21 @@ function rowAt(dir: string, name: string, legacy = false): Row {
 }
 const eligible = ({ event: e, legacy }: Row, excluded: Set<string>, held: boolean, fault?: Fault) => (!legacy || held) &&
 	(e.taken === undefined || (e.taken?.run === fault?.id && fault?.events.includes(e.id))) &&
-	(e.parked === undefined || (held && e.parked === true)) && e.drop === undefined && !excluded.has(e.id);
+	(e.parked === undefined || (held && e.parked === true)) && e.drop === undefined && (!!fault || !excluded.has(e.id));
 function inspect(queue: string) {
+	// A recurring notice can have the same id as another occurrence. Its sequence
+	// identifies its own file; only an offline selection by id needs a unique id.
 	const legacy = join(queue, "parked"), rows = new Map<string, Row>(), sequences = new Set<number>();
+	const ids = new Set<string>(), repeated = new Set<string>();
 	for (const dir of [queue, legacy]) for (const name of names(dir)) {
 		const row = rowAt(dir, name, dir === legacy), { id, seq } = row.entry;
-		if (rows.has(id) || sequences.has(seq)) throw new Error("The snapshot contains an ambiguous queue identity");
-		rows.set(id, row);
+		if (sequences.has(seq)) throw new Error("The snapshot contains an ambiguous queue identity");
+		if (ids.has(id)) repeated.add(id);
+		rows.set(name, row);
+		ids.add(id);
 		sequences.add(seq);
 	}
-	return { rows, sequences };
+	return { rows, sequences, ids, repeated };
 }
 const stale = () => new Error("The snapshot changed or ownership is ambiguous; inspect it again");
 
@@ -106,7 +111,7 @@ function execute(slot: Slot, workspace: string, op: Operation | { kind: "fault";
 		if (!idsOf(keys) || !keys.length || keys.some(k => !/^[a-f0-9]{64}$/.test(k))) throw stale();
 		if (keys.includes(keyOf(fault))) return;
 	}
-	const { unavailable: excluded, records } = ownership(base, workspace, !!fault), { rows, sequences } = inspect(queue);
+	const { unavailable: excluded, records } = ownership(base, workspace, !!fault), { rows, sequences, ids: existing, repeated } = inspect(queue);
 	// The order of equal timestamps is not a generation. Cover every ended local run
 	// already present, including ones a later pruning might leave last in the list.
 	const remember = (r: Fault) => writeDurable(receipt, [...new Set([keyOf(r), ...[...records.values()].filter(x => x.kind === "local").map(keyOf)])]);
@@ -135,6 +140,7 @@ function execute(slot: Slot, workspace: string, op: Operation | { kind: "fault";
 			return row.entry.seq <= limit && (!ids || chosen.has(e.id)) && eligible(row, excluded, held);
 		})
 			.map(row => row.entry).sort((a, b) => a.seq - b.seq);
+		if (!fault && selected.some(row => repeated.has(row.id))) throw stale();
 		if (ids && (ids.length !== chosen.size || selected.length !== ids.length)) throw stale();
 		return { owner, service, rows: selected, fault };
 	};
@@ -165,11 +171,18 @@ function execute(slot: Slot, workspace: string, op: Operation | { kind: "fault";
 	const batch: Journal = active ?? { owner, service: plan.service, rows: plan.rows, fault: plan.fault, operation: kind, snapshot, started: new Date(now).toISOString() };
 	const work: (() => void)[] = [];
 	// Validate the entire batch before publishing the fence. On retry, exactly one original must
-	// exist for each id, and every existing review copy must be our own byte-for-byte output.
+	// exist for each file, and every existing review copy must be our own byte-for-byte output.
 	for (const entry of batch.rows) {
 		const name = entryName(entry), destination = join(folder, name), source = kind === "quarantine" ? originalPath(base, entry) : join(queue, name);
-		const current = rows.get(entry.id), archived = found && stat(destination) ? rowAt(folder, name) : undefined;
+		const current = rows.get(name), archived = found && stat(destination) ? rowAt(folder, name) : undefined;
+		if (!batch.fault && (repeated.has(entry.id) || (!current && existing.has(entry.id)))) throw stale();
 		const original = archived ?? current;
+		// A settlement belongs to the copy the run took, not every future notice
+		// with the same key and text. Check again when resuming or restoring it.
+		if (batch.fault && original?.event.taken) {
+			const claim = records.get(batch.fault.id) ?? batch.fault;
+			if (claim.acted?.includes(entry.id) || claim.covered?.includes(entry.id)) throw stale();
+		}
 		if (!original || original.entry.seq !== entry.seq || original.entry.sha256 !== entry.sha256 || !eligible(original, excluded, Boolean(archived) || earlier.has(name), batch.fault)) throw stale();
 		if (kind === "quarantine") {
 			if (!archived && original.legacy !== Boolean(entry.legacy)) throw stale();

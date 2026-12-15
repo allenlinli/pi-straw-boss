@@ -30,40 +30,41 @@ export async function waitTargets(d: WaitsDeps) {
 	const moved = (id: string) => byId.get(id)?.some(r => r.record.handedOver) === true;
 	// Ordinary wait notifications are allowed at reply (D2). Only a main opened for a controller needs dispatch.
 	const trusted = (peer: Peer) => d.stillMember ? d.stillMember(peer.team, peer.device) : !d.member || d.member(peer.device)?.team === peer.team;
-	function resolve(ws: string, peer: Peer, id: string, mains: WaitMain[]): WaitMain | undefined {
+	// Only null (a valid chain with an absent terminal) permits D10 after a confirmed departure. Undefined is unverifiable.
+	function resolve(ws: string, peer: Peer, id: string, mains: WaitMain[]): WaitMain | null | undefined {
 		const seen = new Set<string>();
 		let edge;
 		while (moved(id)) {
 			if (seen.has(id)) return;
 			seen.add(id);
 			const rows = byId.get(id)!, r = rows[0]!.record;
-			if (rows.length !== 1 || r.role !== 'main' || r.workspace !== ws || (r.openedBy?.startsWith('link:') && r.openedBy !== `link:${peer.device}`)) return;
+			if (rows.length !== 1 || r.role !== 'main' || r.workspace !== ws) return;
+			if (r.openedBy?.startsWith('link:') && (r.openedBy !== `link:${peer.device}` || d.level?.(peer.device) !== 'dispatch')) return;
 			edge = r.handedOver!;
 			id = edge.to;
 		}
 		const matches = mains.filter(m => m.id === id), main = matches[0];
-		if (!main || matches.length !== 1) return;
-		if (!edge) return main;
-		if (!trusted(peer) || (edge.pane && edge.pane !== main.pane) || (edge.tab && edge.tab !== main.tab)) return;
+		if (matches.length > 1) return;
+		if (!edge) return main ?? null;
+		if (!trusted(peer) || (main && ((edge.pane && edge.pane !== main.pane) || (edge.tab && edge.tab !== main.tab)))) return;
 		const record = byId.get(id);
 		if (record && (record.length !== 1 || record[0]!.record.role !== 'main' || record[0]!.record.workspace !== ws)) return;
 		const opened = readRoutes(d.slot, ws, d.now()).filter(r => r.kind === 'opened' && r.to === id);
-		if (main.opener?.startsWith('link:') || opened.length || record?.[0]?.record.openedBy?.startsWith('link:')) {
+		const opener = record?.[0]?.record.openedBy;
+		if (main?.opener?.startsWith('link:') || opened.length || opener?.startsWith('link:')) {
 			const r = opened[0];
-			if (d.level?.(peer.device) !== 'dispatch' || opened.length !== 1 || !r || r.stop || r.team !== peer.team || r.device !== peer.device || main.opener !== `link:${peer.device}`) return;
-			if (record?.[0]?.record.openedBy?.startsWith('link:') && record[0].record.openedBy !== main.opener) return;
+			if (d.level?.(peer.device) !== 'dispatch' || opened.length !== 1 || !r || r.stop || r.team !== peer.team || r.device !== peer.device) return;
+			if ((main && main.opener !== `link:${peer.device}`) || (opener?.startsWith('link:') && opener !== `link:${peer.device}`)) return;
 		}
-		return main;
+		return main ?? null;
 	}
 	function handle(ws: string, peer: Peer, key: string, mains: WaitMain[]) {
 		const box = d.deviceId();
 		if (!box) return;
 		const candidates = [...new Set([...byId.keys(), ...mains.map(m => m.id)])].filter(id => wireId(box, id) === key);
-		// Only null (absent, no handover) permits D10 after a confirmed departure. Undefined is unverifiable.
 		if (!candidates.length) return null;
 		if (candidates.length !== 1) return;
 		const id = candidates[0]!, main = resolve(ws, peer, id, mains);
-		if (!main && !moved(id) && !mains.some(m => m.id === id)) return null;
 		return main && { main, moved: id !== main.id };
 	}
 	return { resolve, moved, handle, trusted };

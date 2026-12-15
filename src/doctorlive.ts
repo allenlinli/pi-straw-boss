@@ -17,7 +17,7 @@ const DESCRIPTION = "Before assuming a missing tool: check subagent, intercom, t
 export interface DoctorDeps {
 	env: NodeJS.ProcessEnv;
 	role: () => DoctorRole;
-	run?: () => boolean; // a pi the sb server started as a tower run: its tools are the server's `--tools` choice (runallow.ts), so no self-check
+	run?: () => boolean; // a tower run's pi: its tools are the server's `--tools` choice (runallow.ts), so no self-check
 	tell?: (text: string, level: "info" | "warning" | "error") => void;
 	/** HEAD of a checkout (git rev-parse), for the stale check; undefined when it cannot be read. */
 	headOf?: (dir: string) => string | undefined;
@@ -77,8 +77,7 @@ export function registerDoctor(pi: ExtensionAPI, d: DoctorDeps): Doctor {
 		pending = false;
 		const text = d.run?.() ? undefined : selfCheckText(report(ctx, false));
 		if (!text) return;
-		if (ctx?.hasUI) ctx.ui.notify(text, "warning");
-		else d.tell?.(text, "warning");
+		if (ctx?.hasUI) ctx.ui.notify(text, "warning"); else d.tell?.(text, "warning");
 		return { message: { customType: DOCTOR_MESSAGE, content: text, display: true } };
 	});
 	let added = false;

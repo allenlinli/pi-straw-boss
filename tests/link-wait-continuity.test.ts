@@ -85,6 +85,15 @@ for (const state of ['cancelled', 'taken', 'notice'] as const) test(`no unclaime
 	if (state === 'taken') await w.router.act(watch.id, 'L1', state);
 	w.posts.length = 0; w.clock.advance(DAY * 2); await w.restart().tick(); assert.deepEqual(w.posts, []);
 });
+for (const standing of [true, false]) test(`T30-F001: after two sweeps without a previously told board owner, no handover means ${standing ? 'standing' : 'a card'}`, async () => {
+	const w = world({ id: old }, { id: 'spoof', name: handle }, ...(standing ? [watch] : []));
+	await w.receive({ owner: handle });
+	w.facts.live.shift(); await w.router.tick();
+	assert.deepEqual([w.posts.map(p => p.id), w.row().state, w.row().card], [[old], 'told', undefined]);
+	await w.restart().tick(); await w.restart().tick();
+	assert.deepEqual(w.posts.map(p => p.id), standing ? [old, watch.id] : [old]);
+	assert.equal(!!w.row().card, !standing);
+});
 test('board handle follows a unique local rotation chain, not a lookalike or standing main; no new identity on the wire', async () => {
 	const w = world(watch, { id: 'next', name: 'private-successor' }, { id: 'spoof', name: handle });
 	w.facts.level = 'reply'; // ordinary local wait, D2

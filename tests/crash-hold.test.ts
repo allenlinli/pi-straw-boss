@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import fs, { readFileSync, writeFileSync } from "node:fs";
+import fs, { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { nextHold, saveRecovery } from "../src/server/crashretry.ts";
 import { queueHold } from "../src/server/queuehold.ts";
-import { ARCHIVE, archives, entryName, pending } from "../src/server/queuejournal.ts";
+import { ARCHIVE, archives, entryName, journal, pending } from "../src/server/queuejournal.ts";
 import { towerId } from "../src/server/record.ts";
 import { createRuns, type Runs } from "../src/server/runs.ts";
 import type { ServiceRef } from "../src/server/runtypes.ts";
@@ -62,6 +62,8 @@ test("upgrade before the first poke: keep a claimed crash and the exact unresolv
 	assert.deepEqual(readQueue(slot, ws, true), [{ ...park, parked: true }]);
 	assert.deepEqual([old, taken, after].map(r.archived), original);
 	assert.deepEqual(readFileSync(record), claim);
+	const evidence = journal(join(r.base, ARCHIVE, archives(r.base)[0]!, "quarantine.json"))!.fault;
+	assert.deepEqual([evidence?.id, evidence?.pid, evidence?.started, evidence?.claimed, evidence?.events], [dead.id, dead.pid, dead.started, true, dead.events]);
 	assert.equal(openSeen(slot, ws, () => now + 7 * 86_400_000).check("sender", "old~r1", old.text), "seen");
 	const fresh = runs.boss(ws, "new"), next = await r.restart();
 	assert.deepEqual(next.queue(ws), [fresh]);
@@ -233,13 +235,43 @@ test("an exact loop boundary survives same-clock runs even if the previous run s
 	assert.deepEqual((await r.restart()).queue(r.ws), [fresh]);
 });
 
-for (const reason of ["live pid", "bad run", "lost record", "missing owner", "bad row"])  test(`ambiguous ${reason} keeps only the affected tower shut, even on retry`, async t => {
+test("a sender retry stays suppressed in an already-open ledger after the loop and normal receipt expiry", async t => {
+	const r = rig(t); r.crash();
+	saveRecovery(r.slot, r.ws, nextHold(now));
+	let clock = now;
+	const seen = openSeen(r.slot, r.ws, () => clock);
+	r.a.quarantined = () => seen.reloadHolds();
+	const runs = r.attach(), held = r.send("delivered");
+	seen.add("sender", "delivered", held.text);
+	runs.retry(r.ws);
+	clock += 7 * 86_400_000;
+	seen.add("sender", "new", "new");
+	assert.equal(seen.size(), 1);
+	assert.equal(seen.check("sender", "delivered~r1", held.text), "seen");
+});
+
+test("an older run's settled claim is neither replayed nor a reason to block the next recovery", async t => {
+	const r = rig(t), settled = r.send("settled"), unresolved = r.send("review");
+	r.crash({ id: "earlier", outcome: "done", events: [settled.id], acted: [settled.id] });
+	updateEvent(r.slot, r.ws, { ...settled, taken: { run: "earlier", at } });
+	r.crash({ startedAt: new Date(now - 1_000).toISOString() });
+	const runs = r.attach();
+	assert.equal(runs.status(r.ws)?.state, "standing");
+	assert.ok(r.archived(unresolved));
+	assert.deepEqual(readQueue(r.slot, r.ws), []);
+});
+
+for (const reason of ["live pid", "bad run", "lost record", "missing owner", "owner pruned", "wrong kind", "invalid outcome", "same-clock success", "bad row"]) test(`ambiguous ${reason} keeps only the affected tower shut, even on retry`, async t => {
 	const r = rig(t), e = r.send("pending"), other = r.send("other", r.b); r.crash();
 	if (reason === "live pid") r.world.live.add(901);
 	if (reason === "bad run") writeFileSync(join(r.base, "runs", "bad.json"), "{");
 	if (reason === "lost record") writeFileSync(join(r.base, "runs", "lost.json"), "{");
 	if (reason === "bad row") writeFileSync(join(r.base, "queue", "bad.json"), "{");
-	if (reason === "missing owner") updateEvent(r.slot, r.ws, { ...e, taken: { run: "unknown", at } });
+	if (reason === "missing owner" || reason === "owner pruned") updateEvent(r.slot, r.ws, { ...e, taken: { run: "unknown", at } });
+	if (reason === "owner pruned") rmSync(join(r.base, "runs", "lost.json"));
+	if (reason === "wrong kind") writeFileSync(join(r.base, "runs", "lost.json"), JSON.stringify({ ...r.crash(), kind: "unknown" }));
+	if (reason === "invalid outcome") writeFileSync(join(r.base, "runs", "lost.json"), JSON.stringify({ ...r.crash(), outcome: "broken" }));
+	if (reason === "same-clock success") r.crash({ id: "z", outcome: "done" });
 	const before = readFileSync(r.file(e)), runs = r.attach();
 	assert.equal(runs.status(r.ws)?.state, "held");
 	assert.throws(() => runs.retry(r.ws));

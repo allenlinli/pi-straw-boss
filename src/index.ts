@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { retryTurns } from "./retryturn.ts";
 import { startBridge } from "./bridge.ts";
+import { registerProgress } from "./activity/progress.ts";
 import { interceptUi } from "./intercept.ts";
 import { registerDeclined } from "./declined.ts";
 import { registerDeliverySeen } from "./deliveryseen.ts";
@@ -106,7 +107,8 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const retry = retryTurns();
 		let parking: Parking | undefined; // `/boss park` (park.ts): a session's own subagents, which `/boss park all` reaches through its bridge; a subagent parks none
 		const reload = env.PI_SUBAGENT_ID ? undefined : createReloadSelf(kit, { refusal: () => (runMode.active() ? "a tower run loads the new code with its next run" : undefined), changed: () => bridge.sync() }); // the reload pass's in-process path (reloadself.ts), asked through the bridge
-		const bridge = startBridge(pi, { verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined, close: (keep) => (closeSelf ? closeSelf(keep) : "A subagent is closed by the session that launched it."), ...(env.PI_SUBAGENT_ID ? {} : { reload, park: (op: "park" | "unpark") => (parking ? parking.run(op) : Promise.reject(new Error("this session parks no subagents"))) }) });
+		const bridge = startBridge(pi, { todoChanged: () => progress.changed(), verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined, close: (keep) => (closeSelf ? closeSelf(keep) : "A subagent is closed by the session that launched it."), ...(env.PI_SUBAGENT_ID ? {} : { reload, park: (op: "park" | "unpark") => (parking ? parking.run(op) : Promise.reject(new Error("this session parks no subagents"))) }) });
+		const progress = registerProgress(kit);
 		// Auto mode (auto.ts) is registered first of the guards and holds in every pi in Herdr, subagents included: it follows auto.json, refuses what would wait for the boss, and reaches the server through the session's look, or a plain ask where it has none.
 		const declined = registerDeclined(pi); // a cancel with no words may be a slipped Esc (declined.ts), subagents included
 		let lookAsk: Ask | undefined, runKind: (() => string | undefined) | undefined; // the session's look at the server and its run's kind, assigned below once the session is no subagent

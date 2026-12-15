@@ -13,6 +13,16 @@ Every pi loads a small extension that marks its environment, so what a worker's 
 
 When the machine is overloaded, type `/boss park` in a main's pane: its running subagents are recorded and then cancelled, and their worktrees, checkouts, and commits stay. The main does not treat them as failed. `/boss unpark` resumes each one from its own session file, on the same todo, and tells it that its monitors and loops are gone, so it re-creates the ones it still needs. `/boss park all` and `/boss unpark all` do the same in every live main on this computer. See [Park and unpark](/pi-straw-boss/docs/reference/how-it-works/the-subagent-host/#park-and-unpark).
 
+## When pi keeps trying
+
+If two turns in a row hit the length limit or end in error, look in that Herdr pane for a warning and whether pi compacted between turns.
+Split a long answer into parts, or check the provider's error and retry window before asking again.
+If compaction itself keeps failing, keeps the same first entry, or produces a summary of 32,768 UTF-16 code units or more, check what pi kept and shorten the handoff.
+
+Five status checks in a minute or five wakes of the same recurring loop in five minutes can also trigger a warning when the todo summary and monitor activity stay unchanged.
+For a build, use a completion notification instead of checking its status repeatedly.
+The warning appears once per incident in that terminal only; sb does not stop the session or change the schedule.
+
 ## The stall watch
 
 A pi session can freeze: its process pegs a core, takes no keys, and drops out of the net, while its pane still looks alive.

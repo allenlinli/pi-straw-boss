@@ -85,10 +85,11 @@ test("only fast repeated status checks with unchanged todo and monitor activity 
 	const { a, warnings, turn, advance } = await pane(t);
 	const poll = async (n: number, ms = 5000, tool = "MonitorList") => { for (let i = 0; i < n; i++) { advance(ms); await turn("toolUse", undefined, tool); } };
 	await poll(8, 90_000); await poll(8, 1000, "thread_wait"); await poll(8, 1000, "edit");
-	await poll(4); a.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "test", status: "in_progress" }] } });
+	await poll(4); a.entries.push({ customType: "rpiv-todo-state", data: { nextId: 2, tasks: [{ id: 1, subject: "test", status: "in_progress" }] } });
 	await poll(4); a.emit("monitor:started", { monitorId: "1" }); await poll(4);
+	a.emit("monitor:output", { monitorId: "1", line: "progress" }); await poll(4);
 	assert.deepEqual(warnings(), []);
-	await poll(10); assert.equal(warnings().length, 1); assert.match(warnings()[0]!, /status.*monitor/i);
+	await poll(35); assert.equal(warnings().length, 1); assert.match(warnings()[0]!, /status.*monitor/i);
 	a.emit("monitor:finished", { monitorId: "1", status: "completed" }); await poll(5);
 	assert.equal(warnings().length, 2);
 });
@@ -105,8 +106,19 @@ test("recurring loop wakes count once per handled wake, not per fire; monitor co
 	for (let n = 0; n < 6; n++) { await wake("", true); await wake("write"); }
 	for (let n = 0; n < 4; n++) await wake();
 	assert.deepEqual(warnings(), []);
-	for (let n = 0; n < 6; n++) await wake();
+	for (let n = 0; n < 16; n++) await wake();
 	assert.equal(warnings().length, 1); assert.match(warnings()[0]!, /loop.*7.*interval/i);
+});
+
+test("a warning never blocks a manual request or a wait; unrelated token counts are not rate limits", async t => {
+	const { a, warnings, turn } = await pane(t);
+	await turn("error", "4290"); await turn("error", "request exceeded the context by 429 tokens");
+	assert.equal(warnings().length, 1); assert.doesNotMatch(warnings()[0]!, /rate limit/i);
+	assert.ok((await a.fireAll("input", { source: "interactive", text: "check the build" })).every(r => !r || (r as { action?: string }).action === "continue"));
+	for (const toolName of ["thread_wait", "MonitorList", "LoopUpdate"]) {
+		const results = await a.fireAll("tool_call", { toolCallId: toolName, toolName, input: { id: "1" } });
+		assert.ok(!results.some(r => (r as { block?: boolean } | undefined)?.block), toolName);
+	}
 });
 
 test("no UI notices for non-terminal sessions, even when the client can receive notifications", async t => {

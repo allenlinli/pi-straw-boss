@@ -83,7 +83,7 @@ type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string
 
 /** `close` quits the session (keeping its pane when `keepPane`), or says why it cannot. */
 /** `park`: this session's park or unpark (park.ts), which a hub asks for `/boss park all`; a subagent has none. */
-export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRetry, park, reload, platform = process.platform }: { verifyRetry?(turn: string): boolean; env: NodeJS.ProcessEnv; dir: string; local(): LocalHub | undefined; close(keepPane: boolean): string | undefined; park?(op: ParkReport["op"]): Promise<ParkReport>; /** The session's own reload (reloadself.ts), which the reload pass asks for; a subagent has none. */ reload?: ReloadSelf; platform?: string }): Bridge {
+export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRetry, park, reload, todoChanged, platform = process.platform }: { todoChanged?(): void; verifyRetry?(turn: string): boolean; env: NodeJS.ProcessEnv; dir: string; local(): LocalHub | undefined; close(keepPane: boolean): string | undefined; park?(op: ParkReport["op"]): Promise<ParkReport>; /** The session's own reload (reloadself.ts), which the reload pass asks for; a subagent has none. */ reload?: ReloadSelf; platform?: string }): Bridge {
 	const bus = pi.events as Bus, bridgeId = randomUUID(), recs = new Map<string, Rec>(), calls = new Map<string, { tool: string; signal?: AbortSignal; stop?: () => void }>();
 	const chans = new Map<string, Channel>(), me = () => env.PI_INTERCOM_SESSION_ID ?? "";
 	let g: string | undefined, gpid = 0, seen: number | undefined, poll: ReturnType<typeof setInterval> | undefined, offs: (() => void)[] = [], warned = false;
@@ -334,7 +334,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	});
 	const scanTodos = snapshotScan(), retodo = () => {
 		const next = todoOfBranch(branch(), scanTodos);
-		if (JSON.stringify(next) !== JSON.stringify(todo)) ((todo = next), push());
+		if (JSON.stringify(next) !== JSON.stringify(todo)) ((todo = next), todoChanged?.(), push());
 	};
 	pi.on("turn_end", retodo);
 	pi.on("session_tree", retodo);

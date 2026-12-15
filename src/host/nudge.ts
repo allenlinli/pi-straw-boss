@@ -16,7 +16,7 @@ import type { Locale } from "../locale.ts";
 export const NUDGE_SUFFIX = ".sb-nudge";
 /** A request with no ack this long gets none: the parent says so and stops asking. */
 export const ACK_MS = 60_000;
-/** After an ack that sent nothing (`draft`, `busy`, `stale`), the next request waits this long. */
+/** First retry after a refusal (`draft`, `busy`, `stale`) or failed write. Doubles within the same idle stretch. */
 export const RETRY_MS = 60_000;
 /** A request older than this when the child reads it is `stale`: its parent may have revoked it, or gone (F007). */
 export const REQUEST_MS = 20_000;
@@ -131,6 +131,7 @@ interface RunState {
 	/** The open request: its id, when it was written, and the idle stretch it was written for. */
 	pending?: { id: string; at: number; since: number | undefined };
 	retryAt?: number;
+	deferred?: { since: number | undefined; delay: number };
 	/** The pre-queue idle stretch's auto-exit notice, held until the first normal look. */
 	afterWait?: string;
 	done?: true;
@@ -184,6 +185,13 @@ type NoticeKind = "gave-up" | "no-ack" | "auto-exit";
 /** No child writes an ack this long after its request was written (nudge-child.ts), so a revoked request's late ack is watched for this long. */
 const LATE_MS = 2 * ACK_MS;
 const RESEND_MAX_MS = 10 * MIN;
+
+// Only the automatic request backs off. Neither a refusal nor a failed write used up a reminder.
+function defer(s: RunState, since: number | undefined, now: number) {
+	const delay = s.deferred && s.deferred.since === since ? Math.min(2 * s.deferred.delay, RESEND_MAX_MS) : RETRY_MS;
+	s.deferred = { since, delay };
+	s.retryAt = now + delay;
+}
 
 export function createNudger(deps: NudgerDeps): Nudger {
 	const store = deps.store ?? newNudgeStore();
@@ -240,10 +248,11 @@ export function createNudger(deps: NudgerDeps): Nudger {
 			if (quiet) s.afterWait = notice(run, s, now, "auto-exit"); else tell(run, s, now, "auto-exit");
 		}
 		else if (ack.outcome === "sent" || ack.outcome === "lost") {
+			delete s.deferred;
 			if (ack.outcome === "sent") s.sent++;
 			else s.lost++;
 			s.lastSentAt = typeof ack.at === "number" && Number.isFinite(ack.at) ? Math.min(ack.at, now) : now;
-		} else s.retryAt = now + RETRY_MS;
+		} else defer(s, p.since, now);
 		return true;
 	};
 
@@ -273,6 +282,10 @@ export function createNudger(deps: NudgerDeps): Nudger {
 					s.pending = undefined;
 				} else return;
 			}
+			if (s.deferred && (projection.kind !== "waiting" || projection.stateDurationSince !== s.deferred.since)) {
+				delete s.deferred;
+				delete s.retryAt;
+			}
 			if (projection.kind !== "waiting") return;
 			const cfg = settings(now);
 			if (!cfg.idleMs) return;
@@ -287,8 +300,7 @@ export function createNudger(deps: NudgerDeps): Nudger {
 				mkdirSync(dir, { recursive: true, mode: 0o700 });
 				writeAtomic(requestFile(dir, id), { v: 2, id, runId: run.id, sessionFile: run.sessionFile, at: now, idleMs: now - quietSince } satisfies NudgeRequest);
 			} catch {
-				// A request that cannot be written is tried again a minute later.
-				s.retryAt = now + RETRY_MS;
+				defer(s, projection.stateDurationSince, now);
 				return;
 			}
 			s.pending = { id, at: now, since: projection.stateDurationSince };
@@ -300,6 +312,7 @@ export function createNudger(deps: NudgerDeps): Nudger {
 			const { state, dir, run } = entry;
 			if (state.pending && !settle(dir, run, state, now, true) && close(dir, state)) state.lost++; // taken but not acked: it may already have entered the child
 			delete state.idleFrom;
+			if (state.deferred) { delete state.deferred; delete state.retryAt; }
 		},
 		outbox(now, idle) {
 			const due = queue.filter((n) => n.sentAt === undefined || (idle && now - n.sentAt >= Math.min(RESEND_MS * 2 ** Math.max(0, n.tries - 1), RESEND_MAX_MS)));

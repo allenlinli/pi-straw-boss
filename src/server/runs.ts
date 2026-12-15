@@ -47,7 +47,8 @@ export function createRuns(o: RunsOptions) {
 		const ws = ref.workspace, live = new Set<string>(), records = withCovers(slot, ws, listRuns(slot, ws));
 		for (const rec of records.filter((r) => !r.outcome)) {
 			// A headless run was the last server's child: it drained or died with it, and nothing reconnects (its claim is refused). Its events follow the crash flag rule below.
-			if (rec.headless) {
+			// Older builds wrote the tabless start before marking it headless. No pane run starts without a pane.
+			if (rec.headless || (!rec.pane && rec.pid === undefined && !rec.claimed)) {
 				try { writeRun(slot, { ...rec, outcome: "quit", endedAt: iso(now()), detail: "the sb server that started it went away" }); } catch (cause) { error("run-record", (cause as Error).message); }
 				continue;
 			}
@@ -112,7 +113,7 @@ export function createRuns(o: RunsOptions) {
 
 	const retire = () => {
 		c.n.retired = true;
-		for (const a of byRun.values()) if (a.token && a.rec.lease && a.rec.lease.at !== a.lastPoll) c.lease.checkpoint(a, true);
+		for (const a of byRun.values()) c.lease.flush(a, true);
 	};
 	const api = {
 		attach, detach, poke: (workspace: string) => { const s = services.get(workspace); if (s) poke(s); },

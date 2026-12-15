@@ -291,6 +291,7 @@ export function createRunEnd(c: RunCore) {
 			for (const a of [...byRun.values()]) {
 				if (c.n.retired) return;
 				if (a.ended) continue;
+				c.lease.flush(a);
 				const age = now() - a.started - (a.slept ?? 0);
 				const exited = gone(a) || (a.rec.pid === undefined && a.token !== undefined && (await panes(c.o.run, a.rec.workspace).catch(() => undefined))?.every((p) => p.pane_id !== a.rec.pane) === true);
 				if (!exited) a.goneSeen = false; // a sighting counts only with the next tick's (RVAE-F002)

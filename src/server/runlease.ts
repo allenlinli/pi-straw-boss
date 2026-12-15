@@ -15,11 +15,22 @@ export function createRunLease(slot: Slot, t: Timers, now: () => number, load: (
 		return last;
 	};
 	const endTick = (watching: boolean) => { lastTick = watching ? now() : undefined; };
+	// A failed checkpoint must neither abort registration halfway through attach nor move a legacy run's deadline on retry.
+	const retryAt = new WeakMap<RunRecord, number>();
+	const persist = (rec: RunRecord) => {
+		try {
+			writeRun(slot, rec);
+			retryAt.delete(rec);
+		} catch (cause) {
+			retryAt.set(rec, now() + interval);
+			error("run-record", (cause as Error).message);
+		}
+	};
 	const restore = (rec: RunRecord) => {
 		// An old build (or a start interrupted before claim) left no heartbeat. Grant its old reconnect window once.
 		if (!Number.isFinite(rec.lease?.at)) {
 			rec.lease = { at: now() };
-			writeRun(slot, rec);
+			persist(rec);
 		}
 		const { at, slept, lostAtLoad } = rec.lease!;
 		return { lastPoll: at, slept, lostAtLoad, recovering: true as const };
@@ -28,12 +39,13 @@ export function createRunLease(slot: Slot, t: Timers, now: () => number, load: (
 	// Coalesce the 1 s polls (5 s at the default lost window). A clean stop flushes the tail, never the time of the stop.
 	const checkpoint = (a: Active, force = false) => {
 		if (a.headless || a.ended || !a.rec.lease) return;
-		if (!force && a.lastPoll - a.rec.lease.at < interval) return;
-		const lease = stamp(a);
-		try {
-			writeRun(slot, { ...a.rec, lease });
-			a.rec.lease = lease;
-		} catch (cause) { error("run-record", (cause as Error).message); }
+		const retry = retryAt.get(a.rec);
+		if (!force && (retry === undefined ? a.lastPoll - a.rec.lease.at < interval : now() < retry)) return;
+		a.rec.lease = stamp(a);
+		persist(a.rec);
+	};
+	const flush = (a: Active, stopping = false) => {
+		if (retryAt.has(a.rec) || (stopping && a.token && a.rec.lease?.at !== a.lastPoll)) checkpoint(a, stopping);
 	};
 	const expired = (a: Active) => {
 		if (a.lostAtLoad !== undefined) return true;
@@ -47,5 +59,5 @@ export function createRunLease(slot: Slot, t: Timers, now: () => number, load: (
 		checkpoint(a, true); // a later restart at a higher load must not reopen a lost claim
 		return true;
 	};
-	return { restore, checkpoint, expired, stamp, sleepGap, beginTick, endTick };
+	return { restore, checkpoint, flush, expired, stamp, sleepGap, beginTick, endTick };
 }

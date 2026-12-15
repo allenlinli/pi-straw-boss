@@ -789,6 +789,21 @@ for (const how of ["a file it cannot read", "a link"] as const) test(`WD-D3: a c
 	assert.deepEqual((await call).details, { wrapped: false });
 });
 
+test("RV-F004: a cars folder left unread in another project ends car-tracking too: the boss is asked even under auto mode", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const r = await mainRig();
+	auto(true, 1);
+	carFile();
+	const other = carFile({ project: "other", ticket: "NC-9", head: "c".repeat(40), coordinator: "someone-else" });
+	writeFileSync(join(other, "web-ffffffffffff.json"), "{ not json");
+	const call = r.a.tool("boss_wrap", { summary: "Sent NC-872's car.", delivery: { state: "pending", evidence: "the train lands it", owner: "train", tracked: "NC-872" } });
+	await until(() => r.a.dialogs.length === 1 || r.a.stopped, "asked or wrapped");
+	assert.equal(r.a.stopped, false, "not car-tracked: never auto-approved");
+	assert.match(String(r.a.dialogs[0]!.second), /sb could not read every car file: the cars folder of other/);
+	r.a.dialogs[0]!.settle(false);
+	assert.deepEqual((await call).details, { wrapped: false });
+});
+
 test("WD-D3, RV-F001: the boss's yes re-runs the car checks: a car that landed while he read the dialog makes the pending wrap on it stale", async () => {
 	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
 	const r = await mainRig();

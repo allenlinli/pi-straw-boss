@@ -91,7 +91,7 @@ export function carsAtWrap(stateDir: string, session: string, d: Delivery): CarC
 		return { refusals, tracked: false, ...(unread && { unread }) };
 	}
 	const named = mine.filter((c) => names(d.tracked!, c.file)), followed = named.filter((c) => inFlight(c.file));
-	if (followed.length) return { refusals: [], tracked: followed.every((c) => c.sure), ...(unread && { unread }) };
+	if (followed.length) return { refusals: [], tracked: !unread && followed.every((c) => c.sure), ...(unread && { unread }) }; // RV-F004: any folder left unread, in any project, ends car-tracking (Behavior 5)
 	const refusals = named.flatMap((c) => { const end = endOf(c.file); return end ? [`${label(c.file)} ${NEXT[end.state]}`] : []; });
 	return { refusals, tracked: false, ...(unread && { unread }) };
 }

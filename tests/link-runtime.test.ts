@@ -10,6 +10,7 @@ import { RelayClient } from "../src/link/relay.ts";
 import { type InboxItem, LinkStore, LOCK_WAIT_MS } from "../src/link/store.ts";
 import { POST_WAIT_MS } from "../src/link/holdertypes.ts";
 import { ASK_MS, type Link, MESSAGE_TYPE, remoteTowers } from "../src/link/runtime.ts";
+import { ControlError } from "../src/server/socket.ts";
 import { chunks, Reassembler } from "../src/link/wire.ts";
 import { FakeRelay } from "./link/fake-relay.ts";
 import { alice, bob, clientFor, rosterOf, stateOf, TEAM_HEX, writeDevice, writeTeam } from "./link/holder-world.ts";
@@ -371,6 +372,38 @@ test("SLH-F003/F015: a message a busy tower holds is not sent once its inbox fil
 	await new Promise((r) => setTimeout(r, 150));
 	assert.equal(linkMessages(tb).length, 0, "the held copy is not sent after the file is gone");
 	assert.equal(tb.entries.filter((e) => e.customType === "straw-link-seen").length, 0);
+});
+
+test('60 s with no holder answer: a wait mutation has uncertain delivery, never repeated on retry or client restart', async (t) => {
+	const a = computer('a', { start: false });
+	let tries = 0;
+	const get = () => {
+		let link!: Link;
+		a.world.agent({ id: 'same-session', name: 'sender', pane: 'wA:p1', tab: 'wA:t1', deps: { link: { ...a.deps.link, created: l => { link = l; }, ask: async op => {
+			if (op.op === 'waits-read') return { ok: true, waits: [] };
+			tries++; return new Promise<never>(() => {});
+		} } } });
+		return link;
+	};
+	const link = get(), op = { op: 'wait-act', id: 'L2065', state: 'note', message: 'unique report' };
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	const result = link.waitOp(op);
+	t.mock.timers.tick(60_000);
+	await assert.rejects(result, /60 s.*delivery.*uncertain.*do not resend/i);
+	await assert.rejects(link.waitOp(op), /uncertain/i);
+	await assert.rejects(get().waitOp({ message: op.message, state: op.state, id: op.id, op: op.op }), /uncertain/i);
+	assert.equal(tries, 1);
+	assert.deepEqual((await link.waitOp({ op: 'waits-read' })).waits, []);
+});
+
+test('a control failure before write is safe to try again; a lost response after write fences the mutation', async () => {
+	const a = computer('a', { start: false }); let link!: Link, tries = 0;
+	a.world.agent({ id: 'sender', name: 'sender', pane: 'wA:p1', tab: 'wA:t1', deps: { link: { ...a.deps.link, created: l => { link = l; }, ask: async () => { throw new ControlError('timeout', 'no reply', ++tries > 1); } } } });
+	const op = { op: 'standing-send', kind: 'notice', device: 'box', message: 'news' };
+	await assert.rejects(link.waitOp(op), /no reply/);
+	await assert.rejects(link.waitOp(op), /uncertain/i);
+	await assert.rejects(link.waitOp(op), /uncertain/i);
+	assert.equal(tries, 2);
 });
 
 test("SLH-F013: a tower waits for the holder longer than the holder's worst case for a send, so it never gives up on a message that went out", () => {

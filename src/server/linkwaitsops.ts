@@ -90,6 +90,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		workspaces: () => listServices(o.slot).map((r) => r.workspace),
 		// The boss's delegate (D14): link config's (the policy file's on an unattended device), the level this device gives it, its roster entry, and the tower's notice for its answer.
 		delegate: () => o.link()?.config().delegate, level: (device) => o.link()?.levelOf(device) ?? "reply",
+		stillMember: (team, device) => !!o.link()?.holder?.member(team, device),
 		member: (device) => ((r) => (r?.ok ? { team: r.team, label: r.label, short: r.short } : undefined))(o.link()?.holder?.resolveTeammate(device)),
 		notify: (ws, text, key) => o.towers()?.runs.notice(ws, text, key) ?? false,
 		unattended: () => o.link()?.policyMode() === "unattended",

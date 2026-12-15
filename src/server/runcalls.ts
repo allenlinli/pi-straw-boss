@@ -208,7 +208,7 @@ export function createRunCalls(c: RunCore) {
 		if (!a || !fresh.length) return;
 		a.rec.acted = [...(a.rec.acted ?? []), ...fresh];
 		try { writeRun(slot, a.rec); } catch (cause) { error("run-record", (cause as Error).message); }
-		if (a.graced && a.rec.kind === "local") for (const e of readQueue(slot, a.rec.workspace, true)) if (fresh.includes(e.id)) try { dropParked(slot, a.rec.workspace, e); } catch (cause) { error("run-events", (cause as Error).message); }
+		if (a.graced && a.rec.kind === "local") for (const e of readQueue(slot, a.rec.workspace, true)) if (e.taken?.run === run && fresh.includes(e.id)) try { dropParked(slot, a.rec.workspace, e); } catch (cause) { error("run-events", (cause as Error).message); }
 	}
 	/** `tower_done`: refused while events are outstanding; otherwise the note is kept, the digest lines it showed are cleared, and the run is told to leave. */
 	async function done(req: Record<string, unknown>) {

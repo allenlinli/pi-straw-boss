@@ -176,7 +176,7 @@ export function createRunEnd(c: RunCore) {
 				// A stale event goes with the run that held it, whatever its end (AW-D21).
 				const flag = failed ? "crash" : "returned";
 				if (e.drop || !back(e)) removeEvent(slot, ws, e);
-				else if (grace) (parkEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag }), noticeOf(svc, { id: `parked-${e.id}`, level: "warning", kind: "late", text: `An event was parked: a tool call of the run that took it had not finished after ${minutes} minute${minutes === 1 ? "" : "s"}: ${e.kind} ${e.from?.name ?? e.from?.id ?? ""}`.trim() }));
+				else if (grace) (parkEvent(slot, ws, { ...e, crashes: (e.crashes ?? 0) + 1, flag }), noticeOf(svc, { id: `parked-${e.id}`, level: "warning", kind: "late", text: `An event was parked: a tool call of the run that took it had not finished after ${minutes} minute${minutes === 1 ? "" : "s"}: ${e.kind} ${e.from?.name ?? e.from?.id ?? ""}`.trim() }));
 				else if (outcome === "herdr-restart" || keepTaken) updateEvent(slot, ws, { ...withoutTaken(e), flag: "crash" });
 				else if ((e.crashes ?? 0) + 1 >= 2) (parkEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag }), noticeOf(svc, { id: `parked-${e.id}`, level: "warning", kind: "late", text: `An event was parked after two runs ${failed ? "crashed with it" : "ended without acting on it"}: ${e.kind} ${e.from?.name ?? e.from?.id ?? ""}`.trim() }));
 				else updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag });

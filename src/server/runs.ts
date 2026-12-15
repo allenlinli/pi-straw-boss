@@ -72,6 +72,11 @@ export function createRuns(o: RunsOptions) {
 			const rec = records.find((r) => r.id === e.taken!.run), settled = rec && (settledOf(rec).has(e.id) || rec.covered?.includes(e.id) === true);
 			try { settled || e.drop ? removeEvent(slot, ws, e) : updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }); } catch (cause) { error("run-events", (cause as Error).message); }
 		}
+		// A late call can commit its settlement just before the server dies while removing its own grace park.
+		for (const e of readQueue(slot, ws, true)) if (e.taken) {
+			const owner = records.find(r => r.id === e.taken!.run);
+			if (owner && settledOf(owner).has(e.id)) try { dropParked(slot, ws, e); } catch (cause) { error("run-events", (cause as Error).message); }
+		}
 		// The link inbox's messages the last server's ally runs held: a row offered to a run that is not live now is settled if its record says so, and handed back before any ally run starts, else returned (allyledger.ts `recover`).
 		ledger.recover(ws, ref.record().id, live, (run, id) => ((rec) => Boolean(rec && settledOf(rec).has(id)))(records.find((r) => r.id === run)));
 		const timer = readTimer(slot, ws);

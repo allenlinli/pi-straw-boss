@@ -194,10 +194,9 @@ export function removeEvent(slot: Slot, workspace: string, event: Pick<QueuedEve
 	const state = known.get(queueDir(slot, workspace));
 	if (state && state.count > 0) state.count--;
 }
-/** Parks an event in its own row: it is no longer offered. */
+/** Parks an event in its own row: no more offers. A call past grace retains `taken` until Deliver again or its late settlement. */
 export function parkEvent(slot: Slot, workspace: string, event: QueuedEvent): void {
-	const { taken: _taken, ...rest } = event;
-	writeDurable(join(queueDir(slot, workspace), nameOf(event)), { ...rest, parked: true });
+	writeDurable(join(queueDir(slot, workspace), nameOf(event)), { ...event, parked: true });
 	dropLegacy(slot, workspace, event);
 }
 /** Puts a parked event back in the queue (Deliver again): one rewrite of its row, so a crash leaves it parked or queued, never neither. It waits again, and the waiting cap holds as for an append (MIDRUN5-F011). */

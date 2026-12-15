@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { test } from "node:test";
+import { parseSync } from "vite";
 import { exclusive, themeMap } from "../scripts/vite-themes.ts";
 import type { ManifestMap } from "../gui/themes/manifest.ts";
 import { manifests } from "./theme-fixture.ts";
@@ -17,26 +18,49 @@ const map = JSON.parse(text("themes.json")) as ManifestMap;
 const themeViews = [...VIEWS.filter((v) => v !== "standard"), ...MODES]; // the mode Zen is built as a theme of its own
 /** What a file names through `src`/`href` attributes (the page's own tags, not the theme map's meta). */
 const tagged = [...html.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]+)"/g)].map((m) => m[1]!.replace(/^\.\//, ""));
-/** The files a script imports statically (`import "./x.js"`, `import … from "./x.js"`, `export … from "./x.js"`), resolved against its own folder. */
-const statics = (f: string) => {
-	const base = f.includes("/") ? f.slice(0, f.lastIndexOf("/") + 1) : "";
-	return [...text(f).matchAll(/(?:\bimport\s*(?:[\w*${},\s]+?\s*from\s*)?|\bexport\s*(?:\*|\{[^}]*\})\s*from\s*)["'](\.[^"']+)["']/g)].map((m) => join(base, m[1]!).split("\\").join("/"));
-};
 const mentions = (f: string, other: string) => text(f).includes(other.slice(other.lastIndexOf("/") + 1)) && !f.endsWith(".png");
+
+/** Follow declarations, never import() calls or strings in Vite's preload lists. */
+function statics(file: string, read = text) {
+	const parsed = parseSync(file, read(file));
+	assert.deepEqual(parsed.errors, [], file);
+	const paths: string[] = [];
+	for (const node of parsed.program.body) {
+		if (node.type !== "ImportDeclaration" && node.type !== "ExportNamedDeclaration" && node.type !== "ExportAllDeclaration") continue;
+		if (node.source) paths.push(posix.join(posix.dirname(file), node.source.value));
+	}
+	return paths;
+}
+
+function staticClosure(entry: string, read = text) {
+	const closure = new Set([entry]);
+	for (const file of closure) for (const next of statics(file, read)) closure.add(next);
+	return closure;
+}
+
+test("the static closure follows cycles and re-exports into a theme, not lazy imports or strings", () => {
+	const chunks: Record<string, string> = {
+		"assets/index.js": `import "./shared.js"; export const load = () => import("../themes/zen/zen.js");`,
+		"assets/shared.js": `import { load } from "./index.js"; export * as face from "../themes/geek/geek.js";`,
+		"themes/geek/geek.js": `const example = 'import "../raven/raven.js"';`,
+	};
+	assert.deepEqual(staticClosure("assets/index.js", (f) => chunks[f]!), new Set(Object.keys(chunks)));
+});
 
 test("the built page names no theme file: index.html's tags, the entry's static import closure, and its stylesheet carry none", () => {
 	assert.ok(tagged.length >= 3, "the page names its entry script, stylesheet, and boot.js");
 	assert.deepEqual(tagged.filter((f) => f.startsWith("themes/")), [], "index.html's script and link tags");
-	const entry = tagged.find((f) => /^assets\/index-.*\.js$/.test(f))!;
-	const closure = new Set<string>();
-	for (const todo = [entry]; todo.length; ) {
-		const next = todo.pop()!;
-		if (closure.has(next)) continue;
-		closure.add(next);
-		todo.push(...statics(next));
-	}
-	assert.ok(closure.size > 1, "the closure was followed");
-	assert.deepEqual([...closure].filter((f) => f.startsWith("themes/")), [], "the entry's static imports");
+	const entry = tagged.find((f) => /^assets\/index-.*\.js$/.test(f));
+	assert.ok(entry, "index.html names the entry module");
+	assert.deepEqual([...staticClosure(entry)].filter((f) => f.startsWith("themes/")), [], "the entry's static imports");
+	// Vite can inline all the entry's static dependencies. Exercise traversal on a split chunk instead.
+	const code = text(entry);
+	const lazy = parseSync(entry, code).module.dynamicImports.flatMap(({ moduleRequest: { start, end } }) => {
+		const literal = /^(["'`])(\.\.?\/[\w./-]+)\1$/.exec(code.slice(start, end));
+		return literal ? [posix.join(posix.dirname(entry), literal[2]!)] : [];
+	});
+	assert.deepEqual(lazy.filter((f) => f.startsWith("themes/")).sort(), themeViews.map((view) => map[view].module).sort(), "each theme is a dynamic import");
+	assert.ok(lazy.some((f) => staticClosure(f).size > 1), "the closure follows static imports in the built bundle");
 	const css = tagged.find((f) => f.endsWith(".css"))!;
 	assert.ok(!/data-view=["']?geek/.test(text(css)), "no Geek rule in the entry stylesheet");
 	assert.ok(!/\burl\(["']?\.?\/?themes\//.test(text(css)), "and no theme asset");

@@ -140,6 +140,26 @@ test("an ack that sent nothing (draft, busy, stale) counts nothing and is asked 
 	}
 });
 
+test("routine reminder retries double to ten minutes without consuming a try; new work starts fresh", () => {
+	const w = world({ idleMs: MIN, max: 1 });
+	let now = MIN;
+	w.nudger.look(w.run, waiting(0), now);
+	for (const wait of [1, 2, 4, 8, 10, 10]) {
+		assert.ok(w.request());
+		w.ack("busy", now);
+		w.nudger.look(w.run, waiting(0), now);
+		now += wait * MIN;
+		w.nudger.look(w.run, waiting(0), now - 1);
+		assert.equal(w.request(), undefined, `not before ${wait} min`);
+		w.nudger.look(w.run, waiting(0), now);
+	}
+	w.ack("draft", now); w.nudger.look(w.run, waiting(0), now);
+	w.nudger.look(w.run, active(now), now);
+	w.nudger.look(w.run, waiting(now + 1), now + MIN + 1);
+	assert.ok(w.request(), "a fresh idle stretch does not inherit a ten-minute delay");
+	assert.deepEqual(w.told(), []);
+});
+
 test("F006: a nudge the child sent but never saw enter is no delivery, yet one of the max tries, and the notice says so", () => {
 	const w = world({ idleMs: 10 * MIN, max: 2 });
 	w.nudger.look(w.run, waiting(0), 10 * MIN);

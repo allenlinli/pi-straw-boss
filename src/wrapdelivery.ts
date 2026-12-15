@@ -42,7 +42,10 @@ function carsOf(stateDir: string, session: string): { mine: Mine[]; unread?: str
 	const mine: Mine[] = [], code = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "error";
 	let projects: string[], unread: string | undefined, whole = true;
 	try {
-		projects = readdirSync(trainboardDir(stateDir), { withFileTypes: true }).filter((e) => e.isDirectory() && isName(e.name)).map((e) => e.name).sort();
+		const root = trainboardDir(stateDir), stat = lstatSync(root, { throwIfNoEntry: false }); // RV-F002: a link is not followed, the root's no more than a project's or a cars folder's
+		if (!stat) return { mine };
+		if (!stat.isDirectory()) return { mine, unread: `the trainboard folder is ${stat.isSymbolicLink() ? "a link" : "not a folder"}` };
+		projects = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && isName(e.name)).map((e) => e.name).sort();
 	} catch (error) { return code(error) === "ENOENT" ? { mine } : { mine, unread: `the trainboard folder cannot be listed (${code(error)})` }; }
 	if (projects.length > MAX_PROJECTS) (unread = `more than ${MAX_PROJECTS} trainboard projects`, whole = false, projects = projects.slice(0, MAX_PROJECTS));
 	const budget = { left: READ_BYTES };

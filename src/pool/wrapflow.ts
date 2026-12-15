@@ -68,6 +68,8 @@ export function wrapFlow(kit: Kit, d: Steps) {
 		const cleanup = await cleanupReport(pi.events, session); // listed, never run
 		const first = pausing ? await plan() : undefined;
 		if (first) why.push(...first.blockers);
+		// RV-F001: the cars once more after the last wait, so the approval below decides on what they say now.
+		if (!why.length) why.push(...(cars = carsAtWrap(guiDir, me(), shape)).refusals);
 		if (why.length) throw new Error(`Not ready to wrap up: ${why.join("; ")}.${cleanup ? `\n${cleanup}` : ""}`);
 		const pending = () => {
 			const held = d.flushMoves(cwd), { pool, timed } = poolRead();
@@ -82,6 +84,8 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			const current = first ? await plan() : undefined;
 			const since = await notReady(), latest = pending();
 			if (latest.pool && latest.pool !== pool) since.push("unclaimed pool work or its worktrees changed");
+			// RV-F001: an approval that is not the boss's own holds only while a car still follows a pending delivery.
+			if (auto && shape.state === "pending" && !pausing && !cars.tracked) since.push(`no car of yours follows the pending delivery any more${cars.unread ? ` (${cars.unread})` : ""}: only the boss approves it`);
 			if (current) since.push(...current.blockers);
 			if (since.length) return reply(`${auto ? "Auto mode approved" : "The boss said yes"}, but while he was asked: ${since.join("; ")}. Nothing closed and nothing was sent: handle them, then call boss_wrap again.`, { wrapped: false });
 			if (!current) return d.finish(latest.report, shape, auto, unattended, latest.notes);

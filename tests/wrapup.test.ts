@@ -801,3 +801,45 @@ test("WD-D3, RV-F001: the boss's yes re-runs the car checks: a car that landed w
 	assert.equal(world.broker.delivered.filter((d) => d.to === "tower-wA").length, 0);
 	assert.equal(r.a.stopped, false);
 });
+
+test("RV-F001: auto mode that starts while the boss reads a car-tracked wrap approves nothing once no car follows it any more: the boss must approve it", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const r = await mainRig();
+	const dir = carFile();
+	const call = r.a.tool("boss_wrap", { summary: "Sent NC-872's car.", delivery: { state: "pending", evidence: "the train lands it", owner: "train", tracked: "NC-872" } });
+	await until(() => r.a.dialogs.length === 1, "the boss is asked");
+	writeFileSync(join(dir, "web-ffffffffffff.json"), "{ not json"); // the folder can no longer be read whole: no car follows the wrap
+	auto(true, 1);
+	r.a.dialogs[0]!.settle(false);
+	assert.match(textOf(await call), /^Auto mode approved, but while he was asked: .*no car of yours follows the pending delivery any more.*Nothing closed and nothing was sent/);
+	assert.equal(world.broker.delivered.filter((d) => d.to === "tower-wA").length, 0, "no milestone");
+	assert.equal(r.a.stopped, false);
+});
+
+test("RV-F001: the cars are read again after the wrap's last wait: a car that landed meanwhile is not car-tracked under auto mode", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const r = await mainRig();
+	auto(true, 1);
+	carFile();
+	// The ledger's cleanup read (todo:branches) is the wrap's last wait before auto mode approves; the car lands while it is read.
+	r.a.bus.set("todo:branches", [(req) => { carFile({ ended: "landed" }); (req as { out?: unknown }).out = Promise.resolve({ branches: [] }); }]);
+	const why = await refusalOf(r.a, { summary: "Sent NC-872's car.", delivery: { state: "pending", evidence: "the train lands it", owner: "train", tracked: "NC-872" } });
+	assert.ok(why.startsWith("Not ready to wrap up: car NC-872 (aaaaaaaaaaaa) landed already"), why);
+	assert.equal(r.a.stopped, false);
+});
+
+test("RV-F002: a trainboard folder that is a link is not followed: no car under it makes a wrap car-tracked", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const r = await mainRig();
+	auto(true, 1);
+	carFile();
+	const root = join(world.stateDir, "trainboard"), real = join(world.stateDir, "elsewhere-board");
+	renameSync(root, real);
+	symlinkSync(real, root);
+	const call = r.a.tool("boss_wrap", { summary: "Sent NC-872's car.", delivery: { state: "pending", evidence: "the train lands it", owner: "train", tracked: "NC-872" } });
+	await until(() => r.a.dialogs.length === 1 || r.a.stopped, "asked or wrapped");
+	assert.equal(r.a.stopped, false, "not car-tracked: never auto-approved");
+	assert.match(String(r.a.dialogs[0]!.second), /sb could not read every car file: the trainboard folder is a link/);
+	r.a.dialogs[0]!.settle(false);
+	assert.deepEqual((await call).details, { wrapped: false });
+});

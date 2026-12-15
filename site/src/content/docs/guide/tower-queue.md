@@ -5,6 +5,28 @@ description: Set old events aside without deleting them or sending them to a run
 
 An unanswered event stays in the workspace queue after 24 hours. At 1,000 waiting events or 2,000 including parked events, the tower refuses new events instead of dropping the oldest. Retry a refused send after the queue has room. A due follow-up waits for room and retries automatically.
 
+## What the server sets aside after a crash
+
+When a workspace tower comes out of a crash loop, the server checks that the old run ended and saves the unresolved queue before it releases the hold.
+That includes requests received during the hold, even seconds ago.
+If a new message from the boss releases the hold, it goes into the queue **after** the snapshot.
+Retry alone does not replay the old requests. The next new event can wake a run.
+The head tower, teammate inboxes and other workspaces continue independently.
+
+On startup, including the first start after an upgrade, the server checks the last local run before the first wake.
+If the previous server recorded a crash or timeout after the run claimed its work, the new server sets the backlog aside, including requests received after the crash.
+A live run can still reconnect. If it dies before reconnecting and leaves a waiting backlog, the server sets that backlog aside too.
+An ordinary transient failure with only the run’s own work to retry keeps its usual retry rules.
+The server leaves parked events alone and waits for outstanding tool calls to settle or reach their grace limit.
+If the server cannot verify ownership or the snapshot, that workspace stays on hold.
+
+Use the preview below to see `unresolved`, the automatic batches still awaiting review.
+Each batch has a `snapshot` and a list of `rows`. The originals and the run’s claim evidence stay in the batch folder.
+An interrupted move leaves `pending`; the server resumes the same list on restart and never adds later arrivals to it.
+Use the offline restore below to put copies on the parked list.
+Older servers do not understand the pending list. Do not downgrade with a move or restore in progress.
+An upgrade cannot recover events an earlier version already deleted or undo work it already sent.
+
 ## Choose the events
 
 Run the CLI from the installed package folder, as the local owner, with the same state folder and Herdr socket as the sb server. Replace `wA` with the workspace ID. This command reads one workspace tower, never the head tower.

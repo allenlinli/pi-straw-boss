@@ -37,6 +37,12 @@ export function waitAcks(d: WaitsDeps, keepMs: number, notify: AnswerFailure) {
 	const bodies = waitBodies(d, keepMs, notify);
 	return {
 		send, deliver: bodies.deliver,
+		withdraw(ws: string, w: LinkWait) {
+			if (!w.wait) return;
+			bodies.withdraw(ws, w.team, w.device, w.wait);
+			const before = read(ws), rows = before.filter(r => r.team !== w.team || r.device !== w.device || r.wait.id !== w.wait);
+			if (rows.length !== before.length) write(ws, rows);
+		},
 		async ack(ws: string, w: LinkWait, state: WaitWireState, text: string, owner = "") {
 			if (w.wait && w.kind !== "notice") await send(ws, w.team, w.device, { id: w.wait, state, owner: waitOwner(owner), what: w.what, handle: "" }, text);
 		},

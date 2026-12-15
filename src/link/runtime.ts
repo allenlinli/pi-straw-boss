@@ -16,6 +16,7 @@ import { type InboxItem, LinkStore } from "./store.ts";
 import { type RemoteTower, remoteTowers } from "./remotelist.ts";
 import { MESSAGE_TYPE, type Pinned } from "./turn.ts";
 import { NAMESPACE } from "./wire.ts";
+import { changesWait, waitSend } from './waitsend.ts';
 
 // Straw Link inside a pi session (docs/specs/2026-10-25-straw-link.md, Architecture; docs/specs/2026-10-26-sb-backend.md, What moves out of pi sessions). The link holder is not
 // in the session any more: it runs in the primary sb server (service.ts), and a session asks it for what it needs over the server's control socket (`link`). A tower still
@@ -162,7 +163,12 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 			reply = (await callControl(record.socket, record.secret, { cmd: "link", from: sid(), body: op }, ms)).reply;
 		} catch (error) {
 			if (error instanceof ControlError) {
-				if (error.failure === "timeout") throw new HolderSlow(`The link holder did not answer within ${ms / 1000} s`);
+				if (error.failure === "timeout") {
+					const message = `The link holder did not answer within ${ms / 1000} s`;
+					if (!error.sent && changesWait(op)) throw new Error(`${message}; the request was not written`);
+					throw new HolderSlow(message);
+				}
+				if (error.sent && changesWait(op)) throw error;
 				if (error.failure === "no-server") throw new Error(NO_HOLDER);
 				throw new Error(`The sb server did not take the request: ${error.message}`);
 			}
@@ -267,7 +273,7 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 		/** A request to the server's wait router (docs/specs/2026-11-21-box-mac-waits.md): `device-resolve`, `wait-act`, `wait-cancel`, `waits-read`. Throws with the router's refusal. */
 		async waitOp(op: Record<string, unknown>): Promise<Record<string, unknown>> {
 			if (!inUse()) throw new Error("Straw Link is not set up on this computer");
-			const answer = await ask(op);
+			const answer = await waitSend(stateDir, sid(), op, () => ask(op));
 			if (!answer.ok) throw new Error(String(answer.error));
 			return answer;
 		},

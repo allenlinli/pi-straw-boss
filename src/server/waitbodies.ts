@@ -4,8 +4,8 @@ import { waitQueue } from "./waitqueue.ts";
 
 type Part = Parameters<WaitsDeps["send"]>[1] & { team: string };
 type Origin = { n: number; label: string; writer?: string };
-interface Body { at: number; parts: Part[]; origin?: Origin; failed?: true }
-export type AnswerFailure = (ws: string, origin: Origin | undefined, part: Part) => Promise<void>;
+interface Body { at: number; parts: Part[]; origin?: Origin; failed?: true; sending?: true }
+export type AnswerFailure = (ws: string, origin: Origin | undefined, part: Part, uncertain?: boolean) => Promise<void>;
 const MAX = 128;
 const destination = (p: Part) => `${p.team}/${p.device}`;
 const retryable = (code: unknown) => code === "no_tower" || code === "no_holder" || code === "no_caps";
@@ -44,15 +44,23 @@ export function waitBodies(d: Pick<WaitsDeps, "slot" | "now" | "send" | "caps" |
 			d.log("link-wait-answer-queued", { ws, device: first.device });
 			return { ok: true, queued: true };
 		},
+		withdraw(ws: string, team: string, device: string, id: string) {
+			const before = q.read(ws), keep = before.filter(r => !r.parts.some(p => p.team === team && p.device === device && p.wait?.re === id));
+			if (keep.length !== before.length) q.write(ws, keep);
+		},
 		async drain(ws: string) {
 			let rows = q.read(ws), budget = 8;
 			const blocked = new Set<string>();
 			for (const row of [...rows]) {
 				const part = row.parts[0]!, key = destination(part);
-				if (d.now() - row.at >= keepMs) row.failed = true;
+				// A restart between submitting a body and recording its result cannot establish non-delivery.
+				if (row.sending || d.now() - row.at >= keepMs) row.failed = true;
 				while (!row.failed && !blocked.has(key) && row.parts.length && budget > 0) {
 					budget--;
+					row.sending = true;
+					q.write(ws, rows);
 					const result = await send(ws, row.parts[0]!);
+					delete row.sending;
 					if (!result.ok) {
 						if (!retryable(result.code)) { row.failed = true; break; }
 						blocked.add(key);
@@ -66,7 +74,7 @@ export function waitBodies(d: Pick<WaitsDeps, "slot" | "now" | "send" | "caps" |
 				}
 				if (row.failed) {
 					q.write(ws, rows); // A failed notification retries locally, never the answer or its peer's queue.
-					try { await notify(ws, row.origin, row.parts[0]!); }
+					try { await notify(ws, row.origin, row.parts[0]!, row.sending); }
 					catch { d.log("link-wait-answer-notification-pending", { ws, device: part.device }); continue; }
 				} else if (row.parts.length) continue;
 				d.log(row.failed ? "link-wait-answer-failed" : "link-wait-answer-sent", { ws, device: part.device });

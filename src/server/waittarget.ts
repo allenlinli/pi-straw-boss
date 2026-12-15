@@ -1,0 +1,68 @@
+import { wireId } from '../board.ts';
+import { fileId } from '../peertargets.ts';
+import { roleFiles } from '../roles.ts';
+import { nameOf } from '../reach.ts';
+import { isStandingPane } from '../standing.ts';
+import { readRoutes } from './allyroute.ts';
+import type { LinkWait, WaitsDeps, Who } from './linkwaits.ts';
+
+export interface WaitMain extends Who { standing: boolean; board?: string; pane: string; tab?: string; opener?: string }
+type Peer = Pick<LinkWait, 'team' | 'device'>;
+type Net = Awaited<ReturnType<WaitsDeps['net']>>;
+export function waitMains(ws: string, net: Net, box?: string): WaitMain[] {
+	return net.sessions.flatMap(s => {
+		const p = net.ps.find(p => p.pane_id === s.herdrLocation?.paneId);
+		return p?.workspace_id === ws && p.tokens?.sb_role === 'main' ? [{ id: s.id, name: nameOf(s) || s.id, standing: isStandingPane(p), pane: p.pane_id, tab: p.tab_id, opener: p.tokens.sb_opened_by, board: box && `b:${wireId(box, s.id)}` }] : [];
+	});
+}
+export const boardHandle = (owner: string) => /^(?:b:)?([a-f0-9]{16})$/i.exec(owner.trim())?.[1]?.toLowerCase();
+
+/** A name is never evidence of succession. Keep conflicts instead of flattening them into a last-writer-wins map.
+ * A missing edge means no handover, a broken chain means no delivery (including to the old session). */
+export async function waitTargets(d: WaitsDeps) {
+	const records = await roleFiles(d.slot.stateDir);
+	const byId = new Map<string, typeof records>();
+	for (const row of records) {
+		const id = fileId(row.record.file);
+		if (!byId.has(id)) byId.set(id, []);
+		byId.get(id)!.push(row);
+	}
+	const moved = (id: string) => byId.get(id)?.some(r => r.record.handedOver) === true;
+	// Ordinary wait notifications are allowed at reply (D2). Only a main opened for a controller needs dispatch.
+	const trusted = (peer: Peer) => d.stillMember ? d.stillMember(peer.team, peer.device) : !d.member || d.member(peer.device)?.team === peer.team;
+	function resolve(ws: string, peer: Peer, id: string, mains: WaitMain[]): WaitMain | undefined {
+		const seen = new Set<string>();
+		let edge;
+		while (moved(id)) {
+			if (seen.has(id)) return;
+			seen.add(id);
+			const rows = byId.get(id)!, r = rows[0]!.record;
+			if (rows.length !== 1 || r.role !== 'main' || r.workspace !== ws || (r.openedBy?.startsWith('link:') && r.openedBy !== `link:${peer.device}`)) return;
+			edge = r.handedOver!;
+			id = edge.to;
+		}
+		const matches = mains.filter(m => m.id === id), main = matches[0];
+		if (!main || matches.length !== 1) return;
+		if (!edge) return main;
+		if (!trusted(peer) || (edge.pane && edge.pane !== main.pane) || (edge.tab && edge.tab !== main.tab)) return;
+		const record = byId.get(id);
+		if (record && (record.length !== 1 || record[0]!.record.role !== 'main' || record[0]!.record.workspace !== ws)) return;
+		const opened = readRoutes(d.slot, ws, d.now()).filter(r => r.kind === 'opened' && r.to === id);
+		if (main.opener?.startsWith('link:') || opened.length || record?.[0]?.record.openedBy?.startsWith('link:')) {
+			const r = opened[0];
+			if (d.level?.(peer.device) !== 'dispatch' || opened.length !== 1 || !r || r.stop || r.team !== peer.team || r.device !== peer.device || main.opener !== `link:${peer.device}`) return;
+			if (record?.[0]?.record.openedBy?.startsWith('link:') && record[0].record.openedBy !== main.opener) return;
+		}
+		return main;
+	}
+	function handle(ws: string, peer: Peer, key: string, mains: WaitMain[]) {
+		const box = d.deviceId();
+		if (!box) return;
+		const candidates = [...new Set([...byId.keys(), ...mains.map(m => m.id)])].filter(id => wireId(box, id) === key);
+		if (candidates.length !== 1) return;
+		const id = candidates[0]!, main = resolve(ws, peer, id, mains);
+		return main && { main, moved: id !== main.id };
+	}
+	return { resolve, moved, handle, trusted };
+}
+export type WaitTargets = Awaited<ReturnType<typeof waitTargets>>;

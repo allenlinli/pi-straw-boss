@@ -68,6 +68,15 @@ test("the coordinator section fits 60% of its previous 4,180 characters; paths e
 	for (const word of ["{{dir}}", "{{cli}}", "{{state}}"]) assert.equal(text.split(word).length, 2, word);
 });
 
+for (const duty of ["standing", "coordinator"] as const) for (const off of [false, true]) {
+	test(`${duty} limits routine Linear discovery, not required checks (off=${off})`, () => {
+		const rule = compose(duty, off).split("\n").find((line) => line.includes("Linear:"));
+		assert.ok(rule);
+		if (duty === "coordinator") assert.match(rule, /Coordinator only/);
+		for (const term of ["work open tickets/todos instead of polling", "broad refresh at most once per 4h", "rate-limited: skip, no immediate retry", "one lookup per named wait", "required claims/transitions/handoffs", "boss-requested checks"]) assert.ok(rule.includes(term), term);
+	});
+}
+
 test("{{duty}} renders the kind in the first line", () => {
 	assert.match(read("main").split("\n")[0]!, /of kind \{\{duty\}\}/);
 });

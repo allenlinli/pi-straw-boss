@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -11,6 +12,7 @@ import { owedOf } from "../src/owed.ts";
 import { sortCall } from "../src/server/towergate.ts";
 import { readTopic, topicsDir } from "../src/topic.ts";
 import { createFork, readFork } from "../src/fork.ts";
+import { opener } from "../src/opener.ts";
 
 // boss_fork (docs/specs/2026-11-30-boss-fork.md; the boss, 2026-11-30: 「fork ，可以把自己的一部分工作從現在的 topic 拉出，交給一個獨立的 main agent 處理 … 伴隨移動自己部分 todos 過去（已經派工的 todo 必須等結束）」):
 // a main moves named todos to a session id sb reserves, the tower opens the main under that id with the topic it records, and that main imports them. pi-todo-ledger is the fake of ledger-fake.ts, by its contract.
@@ -33,7 +35,7 @@ const board = async (a: Agent) => (await a.fire("turn_end"), lineEntries(join(wo
  * A world with its tower and a main whose list is pi-todo-ledger's, in a checkout of pi-straw-boss; a pi the tower opens joins under the id it was started with (`--session-id`), with a ledger of its own.
  * The main holds #1 «spec», #2 «fork code», #3 «fork tests» (blocked by #2).
  */
-async function setup(o: { name?: string } = {}) {
+async function setup(o: { name?: string; now?: () => number } = {}) {
 	const r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-fork-moves-")), ledgers = new Map<string, Ledger>();
 	world.herdr.onAgentStart = (pane, args) => {
 		const at = args.indexOf("--session-id"), id = at >= 0 ? args[at + 1]! : `opened-${pane.pane_id.replace(/:/g, "-")}`;
@@ -44,7 +46,7 @@ async function setup(o: { name?: string } = {}) {
 	};
 	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
 	await tower.start();
-	const m = world.agent({ id: "main-1", name: o.name ?? "sb work", pane: "wA:p1", tab: "wA:t1" });
+	const m = world.agent({ id: "main-1", name: o.name ?? "sb work", pane: "wA:p1", tab: "wA:t1", ...(o.now && { deps: { now: o.now } }) });
 	m.cwd = r.sb;
 	const ledger = attachLedger(m, moves);
 	await m.start();
@@ -108,6 +110,211 @@ test("a fork moves todos, the tower opens their main under the reserved id with 
 	assert.deepEqual(sortCall(milestone.message, id, gate(true)), { book: "milestone", wake: true }, "unless it answers what the tower asked that main");
 	assert.deepEqual(sortCall(milestone.message, "someone-else", gate(false)), { book: "milestone", wake: true }, "from another sender it is a plain milestone of a main the tower opened");
 	assert.equal(sortCall(asked!, "main-1", gate(false)).book, "reject", "a late request of an imported fork is refused");
+});
+
+const split = { ids: [2, 3], topic: TOPIC, why: "split" };
+async function stalled() {
+	let now = Date.now();
+	const w = await setup({ now: () => now });
+	const made = await w.m.tool("boss_fork", split), { id } = made.details as { id: string };
+	const advance = () => { now += 6 * 60_000; };
+	return { ...w, made, id, advance, inspect: (retry?: number) => w.m.tool("boss_fork", { fork: id, ...(retry !== undefined && { retry }) }) };
+}
+
+test("a delivered request is not an open: the source sees a stall and the exact next call without replaying anything", async () => {
+	const { m, made, id, inspect, advance, ledger } = await stalled();
+	const file = join(forks(), `${id}.json`), before = readFileSync(file, "utf8");
+	assert.match(textOf(made), /unconfirmed/i);
+	assert.match(textOf(await inspect()), /unconfirmed/i);
+	await inspect(1); // too soon
+	advance();
+	const status = textOf(await inspect());
+	assert.match(status, /stalled.*unconfirmed/i);
+	assert.ok(status.includes(`boss_fork {"fork":"${id}","retry":1}`), status);
+	assert.ok(status.includes(record(id).movePath!));
+	assert.match(status, /do not work/i);
+	const turn = JSON.stringify(await m.fireAll("before_agent_start", { prompt: "status?", systemPromptOptions: { sections: {} } }));
+	assert.match(turn, /stalled/i);
+	assert.ok(turn.includes(id));
+	assert.equal(readFileSync(file, "utf8"), before, "a look is read-only");
+	assert.equal(readTopic(topicsDir(world.stateDir), id), undefined);
+	assert.equal(request("tower-wA").length, 1);
+	assert.equal(ledger.changes.filter(x => x.op === "move").length, 1);
+	assert.equal(world.herdr.commands("tab", "create").length, 0);
+});
+
+test("even an old asked record with no last-ask time is not blindly sent again by the original ids", async () => {
+	const { m, id, inspect, advance } = await stalled();
+	const old = record(id);
+	delete old.lastAsk;
+	writeFileSync(join(forks(), `${id}.json`), JSON.stringify(old));
+	advance();
+	const looked = await m.tool("boss_fork", split);
+	assert.equal(request("tower-wA").length, 1);
+	assert.match(textOf(looked), /stalled/i);
+	await inspect(1);
+	assert.equal(request("tower-wA").length, 2);
+});
+
+test("one deliberate retry after recovery, a delayed original and a late duplicate give one tab and one import of the original move", async () => {
+	const { tower, id, advance, inspect, ledger, ledgers } = await stalled();
+	const original = record(id), first = request("tower-wA")[0]!;
+	advance();
+	await Promise.all([inspect(1), inspect(1)]);
+	advance();
+	await inspect(1); // old decision, even after the next stall
+	const sent = request("tower-wA");
+	assert.equal(sent.length, 2);
+	assert.equal(record(id).asks, 2);
+	assert.deepEqual([record(id).moveId, record(id).movePath], [original.moveId, original.movePath]);
+	assert.equal(ledger.changes.filter(x => x.op === "move").length, 1);
+	assert.ok(sent[1]!.includes(`why=fork fork=${id}`));
+	const open = (message: string) => tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(message) });
+	await Promise.all([open(first), open(sent[1]!)]);
+	assert.match(textOf(await inspect()), /opened.*import.*pending/i);
+	await inspect(2);
+	const target = world.agents.find(a => a.id === id)!, path = original.movePath!, copy = join(forks(), "copy");
+	writeFileSync(copy, readFileSync(path));
+	for (const file of [path, copy]) assert.equal((await target.call("todo", { action: "import", path: file, append: true })).isError, false);
+	await world.quiet();
+	assert.match(textOf(await inspect()), /imported.*#2→#1.*#3→#2/i);
+	await inspect(2);
+	await assert.rejects(open(first), /imported/);
+	assert.equal(world.herdr.commands("tab", "create").length, 1);
+	assert.equal(request("tower-wA").length, 2);
+	assert.deepEqual(ledgers.get(id)!.state.receivedMoves, [original.moveId]);
+	assert.equal(ledgers.get(id)!.state.tasks.length, 2);
+	assert.equal(world.broker.delivered.filter(x => x.to === id && x.message.includes("forked part")).length, 1);
+});
+
+test("separate openers racing before the target joins cannot both launch it", async () => {
+	const { id } = await stalled();
+	const starts = () => world.herdr.commands("agent", "start").filter(cmd => cmd.includes(id));
+	let handoffs = 0;
+	const make = () => opener({ run: world.herdr.runFor("wA:p7"), sleep: () => new Promise<void>(resolve => setImmediate(resolve)), workspaceId: "wA", cwd: world.stateDir,
+		sessions: () => world.broker.sessionList(), send: async () => { handoffs++; return { status: "sent" }; }, tower: () => ({ id: "tower-wA", name: "tower" }), stateDir: world.stateDir });
+	const args = { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) };
+	const results = await Promise.allSettled([make()(args), make()(args)]);
+	assert.ok(results.some(r => r.status === "fulfilled" && r.value.main === id), JSON.stringify(results));
+	assert.equal(starts().length, 1);
+	assert.equal(world.herdr.commands("tab", "create").length, 1);
+	assert.equal(handoffs, 1);
+	assert.equal(record(id).step, "opened");
+});
+
+test("a living opener holds its claim even after a long stall, but a dead opener no longer strands the fork", async () => {
+	const { id, tower, inspect, advance } = await stalled();
+	const file = join(forks(), `${id}.json`), open = () => tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA").at(-1)!) });
+	writeFileSync(file, JSON.stringify({ ...record(id), opening: process.pid }));
+	advance(); advance(); advance();
+	assert.match(textOf(await inspect(1)), /ambiguous/i);
+	await assert.rejects(open(), /in progress/);
+	assert.equal(request("tower-wA").length, 1);
+	const exited = spawnSync(process.execPath, ["-e", "0"]);
+	assert.equal(exited.status, 0);
+	writeFileSync(file, JSON.stringify({ ...record(id), opening: exited.pid }));
+	const before = readFileSync(file, "utf8");
+	assert.match(textOf(await inspect()), /stalled/i);
+	assert.equal(readFileSync(file, "utf8"), before, "a look does not clear the claim");
+	const opening = { pid: exited.pid, at: Date.now(), token: "interrupted" };
+	writeFileSync(file, JSON.stringify({ ...record(id), opening }));
+	await Promise.all([inspect(1), inspect(1)]);
+	assert.equal(request("tower-wA").length, 2);
+	await open();
+	assert.equal(record(id).step, "opened");
+	assert.equal(record(id).opening, undefined);
+	assert.equal(world.herdr.commands("tab", "create").length, 1);
+});
+
+test("a legacy topic alone blocks a racing launch, but not a deliberate pickup after the startup and trust window", async () => {
+	const { id, tower, inspect, advance } = await stalled();
+	const dir = topicsDir(world.stateDir), path = join(dir, `${id}.json`);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(path, "{}\n");
+	advance();
+	assert.match(textOf(await inspect(1)), /ambiguous/i);
+	const earlier = new Date(Date.now() - 20 * 60_000);
+	utimesSync(path, earlier, earlier);
+	assert.match(textOf(await inspect()), /stalled/i);
+	await inspect(1);
+	assert.equal(request("tower-wA").length, 2);
+	await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[1]!) });
+	assert.equal(record(id).step, "opened");
+	assert.equal(world.herdr.commands("tab", "create").length, 1);
+});
+
+test("a recycled pane id does not strand an opened fork; a matching session file still wins over a different terminal", async () => {
+	const { id, tower, inspect, advance } = await stalled();
+	const open = () => tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA").at(-1)!) });
+	await open();
+	const target = world.agents.find(a => a.id === id)!;
+	await target.stop("quit");
+	const pane = world.herdr.pane(target.pane);
+	const fork = readFork(forks(), id)!;
+	assert.equal(fork.launchTerminal, pane.terminal_id);
+	assert.equal(fork.opened?.terminal, pane.terminal_id);
+	pane.terminal_id = "replacement";
+	pane.agent_session = { value: `/sessions/date_${id}.jsonl` };
+	advance();
+	assert.match(textOf(await inspect(1)), /ambiguous/i);
+	pane.agent_session = { value: "/sessions/date_unrelated.jsonl" };
+	await inspect(1);
+	assert.equal(request("tower-wA").length, 2);
+	await open();
+	assert.notEqual(world.agents.filter(a => a.id === id).at(-1)!.pane, target.pane);
+	assert.equal(world.herdr.pane(target.pane).terminal_id, "replacement");
+});
+
+test("a disconnected pane is not a dead main, even to a delayed tower request", async () => {
+	const { tower, id, inspect, advance } = await stalled();
+	const open = () => tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) });
+	await open();
+	const target = world.agents.find(a => a.id === id)!;
+	world.broker.disconnect(target);
+	advance();
+	await assert.rejects(open(), /ambiguous|still.*pane/i);
+	assert.match(textOf(await inspect(1)), /ambiguous/i);
+	assert.equal(request("tower-wA").length, 1);
+	assert.equal(world.herdr.commands("tab", "create").length, 1);
+});
+
+test("when a pane alone names the reserved session or a net read fails, neither a new request nor a second tab is safe", async () => {
+	const { tower, id, inspect, advance } = await stalled();
+	advance();
+	world.herdr.failPanes = true;
+	assert.match(textOf(await inspect(1)), /ambiguous/i);
+	world.herdr.failPanes = false;
+	world.herdr.addTab("wA:t8", "boss fork", "wA:p8");
+	world.herdr.pane("wA:p8").agent_session = { value: `/sessions/date_${id}.jsonl` };
+	assert.match(textOf(await inspect(1)), /ambiguous/i);
+	await assert.rejects(tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) }), /ambiguous/i);
+	assert.equal(request("tower-wA").length, 1);
+	assert.equal(world.herdr.commands("tab", "create").length, 0);
+});
+
+test("a mismatched move cannot be asked again or opened, even if the filename and target still match", async () => {
+	const { tower, id, inspect, advance } = await stalled();
+	advance();
+	const path = record(id).movePath!, file = JSON.parse(readFileSync(path, "utf8"));
+	for (const change of [{ moveId: id }, { to: "other" }, { from: "other" }, { tasks: file.tasks.slice(1) }, { tasks: [{ ...file.tasks[0], uid: "t_aaaaaaaaaa" }, file.tasks[1]] }]) {
+		writeFileSync(path, JSON.stringify({ ...file, ...change }));
+		await assert.rejects(tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) }), /original move/i);
+		await assert.rejects(inspect(1), /original move/i);
+	}
+	assert.equal(request("tower-wA").length, 1);
+	assert.equal(world.herdr.commands("tab", "create").length, 0);
+});
+
+test("after open, a substitute batch cannot count as the fork's import or consume its move file", async () => {
+	const { tower, id, ledgers } = await stalled();
+	await tower.tool("boss_open_main", { fork: id, sender: "main-1", request: bare(request("tower-wA")[0]!) });
+	const target = world.agents.find(a => a.id === id)!, path = record(id).movePath!, file = JSON.parse(readFileSync(path, "utf8"));
+	writeFileSync(path, JSON.stringify({ ...file, moveId: id, tasks: file.tasks.slice(1) }));
+	const wrong = await target.call("todo", { action: "import", path, append: true });
+	assert.equal(wrong.isError, true);
+	assert.deepEqual(ledgers.get(id)!.state.tasks, []);
+	assert.equal(record(id).step, "opened");
+	assert.ok(existsSync(path));
 });
 
 test("a todo whose child still runs is refused, naming the todo and the child, by boss_fork and by the ledger's move; once the child ended it moves", async () => {
@@ -418,6 +625,25 @@ const handOver = async (m: Agent) => {
 	await world.quiet();
 	return { next: (handed.details as { main: string }).main, text: textOf(handed) };
 };
+
+test("only the recorded successor can inspect and retry by fork id, even when its own list reuses the old numbers", async () => {
+	const { m, id, tower } = await stalled();
+	const { next } = await handOver(m), successor = world.agents.find(a => a.id === next)!;
+	const ask = { fork: id, retry: 1 };
+	for (const call of [{ fork: id }, ask]) await assert.rejects(m.tool("boss_fork", call), /belongs to main/);
+	await successor.tool("todo", { action: "create", tasks: [{ subject: "one" }, { subject: "two" }, { subject: "three" }] });
+	await assert.rejects(successor.tool("boss_fork", { ...ask, ...split }), /alone|combine/i);
+	assert.match(textOf(await successor.tool("boss_fork", { fork: id })), /unconfirmed/i);
+	await successor.tool("boss_fork", ask);
+	assert.equal(request("tower-wA").length, 2);
+	assert.equal(world.broker.delivered.filter(d => d.from === next && d.message.includes(`why=fork fork=${id}`)).length, 1);
+	await tower.tool("boss_open_main", { fork: id, sender: next, request: bare(request("tower-wA")[1]!) });
+	const target = world.agents.find(a => a.id === id)!;
+	assert.equal((await target.call("todo", { action: "import", path: record(id).movePath!, append: true })).isError, false);
+	assert.equal(record(id).origin, m.id);
+	assert.equal(record(id).step, "imported");
+	assert.equal(readdirSync(forks()).filter(n => n.endsWith(".json")).length, 1);
+});
 
 test("a successor is told directly which forks it took over and how to pick them up, and reminded at each turn until each fork's main is opened", async () => {
 	const { tower, m } = await setup();

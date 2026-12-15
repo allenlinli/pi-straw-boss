@@ -130,14 +130,15 @@ export const forkMilestone = (f: Fork, ids: readonly { from: number; to: number 
 
 /** The call that picks up fork `f` (its record's own topic and why, which a pickup keeps). */
 export const pickCall = (f: Fork) => `boss_fork ${JSON.stringify({ ids: f.ids, topic: f.topic, why: f.why, model: f.model, thinking: f.thinking })}`;
-/** A fork a successor took over: its id, its todos with their ids in the list they moved from, and the call that picks it up. */
-const taken = (f: Fork) => `fork ${f.id} (todos ${f.tasks.map((t) => `#${t.id} «${clean(t.subject, 60)}»`).join(", ")} of session ${f.origin ?? f.source.id})${f.step === "asked" ? ", which the tower was asked to open" : ""}: ${pickCall(f)}`;
+export const statusCall = (f: Fork, retry?: number) => `boss_fork ${JSON.stringify({ fork: f.id, retry })}`;
+export const stalled = (f: Fork, now: number) => now - (f.lastAsk?.at ?? f.at) >= 5 * 60_000;
+const taken = (f: Fork) => `fork ${f.id} (todos ${f.tasks.map((t) => `#${t.id} «${clean(t.subject, 60)}»`).join(", ")} of session ${f.origin ?? f.source.id}). Check: ${statusCall(f)}. Original call (not for replay): ${pickCall(f)}`;
 /** The notice the old main sends its successor once it took the handoff: the forks that are its own now, and how to pick each up. */
 export const forkTaken = (from: { name: string; id: string }, forks: readonly Fork[]) =>
-	`sb fork: main «${clean(from.name, 40)}» (session ${from.id}) handed you ${forks.length === 1 ? "a fork" : `${forks.length} forks`} with its handover; each one's todos wait for a main the tower opens. ${forks.map(taken).join("; ")}. Call each boss_fork now: sb asks the tower and reminds you at each turn until the tower opened its main.`;
+	`sb fork: main «${clean(from.name, 40)}» (session ${from.id}) handed you ${forks.length === 1 ? "a fork" : `${forks.length} forks`}. ${forks.map(taken).join("; ")}. Check by fork id. Only retry after recovery; do not work the moved todos.`;
 /** The reminder at a source's turn while a fork of its own waits for its main: the todos are held in the move file, not its to work. */
-export const forkWaiting = (forks: readonly Fork[]) =>
-	`sb: ${forks.map((f) => `fork ${f.id} (todos ${f.tasks.map((t) => `#${t.id} «${clean(t.subject, 60)}»`).join(", ")}) waits for the tower to open its main; its todos are held in its move file ${f.movePath ?? ""}`).join("; ")}. They are off your list: do not work them or take them back. The tower opens ${forks.length === 1 ? "it" : "each"}; if it told you it could not, call boss_fork with the same ids to ask again. This reminder ends once ${forks.length === 1 ? "its main is" : "each one's main is"} opened.`;
+export const forkWaiting = (forks: readonly Fork[], now: number) =>
+	`sb: ${forks.map((f) => `fork ${f.id} (todos ${f.tasks.map((t) => `#${t.id} «${clean(t.subject, 60)}»`).join(", ")}) waits for the tower to open its main; ${stalled(f, now) ? "stalled, " : ""}opening unconfirmed. Its todos are held in its move file ${f.movePath ?? ""}. Check: ${statusCall(f)}`).join("; ")}. They are off your list: do not work them or take them back. Do not resend on a status inquiry.`;
 /** The reminder at a successor's turn while a fork it took over has no main yet. */
-export const forkTakenReminder = (forks: readonly Fork[]) =>
-	`sb: ${forks.length === 1 ? "a fork" : `${forks.length} forks`} you took over at your handover ${forks.length === 1 ? "has" : "have"} no main yet: ${forks.map(taken).join("; ")}. Call boss_fork with those ids to ask the tower (again); this reminder ends once the tower opened its main.`;
+export const forkTakenReminder = (forks: readonly Fork[], now: number) =>
+	`sb: opening unconfirmed for ${forks.map(f => `${stalled(f, now) ? "stalled " : ""}${taken(f)}`).join("; ")}. Check by fork id, do not work the moved todos or replay the original call.`;

@@ -1,8 +1,8 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clean, safeSession } from "./board.ts";
 import type { Pane, Session } from "./herdr.ts";
-import { checkTopic, entryName, repoAt, taskTargets, type Topic, type TopicInput, topicCovers, withTopicLock } from "./topic.ts";
+import { entryName, repoAt, taskTargets, type Topic, topicCovers, withTopicLock } from "./topic.ts";
 
 // A fork (docs/specs/2026-11-30-boss-fork.md): a main moves named todos to a session id sb reserves, the tower opens the main under that id with the topic it records, and that main imports them. Its record is
 // `<state>/forks/<target session id>.json`, read by the source, the opener and the target; every write takes the record's lock and never moves its step back. No pi imports: the sb server's opener reads it too.
@@ -13,6 +13,8 @@ export type ForkStep = "reserved" | "moved" | "asked" | "opened" | "imported";
 const STEPS: readonly ForkStep[] = ["reserved", "moved", "asked", "opened", "imported"];
 /** A reply the source owed that moves with the work: its asker, when it came, its first words, and whether a tower asked it (a call_tower answers that one). */
 export interface ForkReply { id: string; from: { id: string; name?: string }; at: number; text: string; tower: boolean }
+/** A process can die while it owns an asynchronous send or open. Older claims recorded only the pid. */
+export interface ForkClaim { pid: number; started?: string; at: number; token: string }
 export interface Fork {
 	v: 1;
 	id: string; // The new main's reserved session id names the record.
@@ -27,11 +29,16 @@ export interface Fork {
 	replies: ForkReply[];
 	step: ForkStep;
 	at: number;
-	/** How many times the source asked the tower. */
+	/** Count attempts before sending, so two retries of the same observation cannot both send. */
 	asks: number;
+	lastAsk?: { at: number; by: string; reason: "absent" | "joined" | "gone"; pending?: ForkClaim | number };
+	/** An opener's claim covers the asynchronous gap before its tab or session is visible. */
+	opening?: ForkClaim | number;
+	launchPane?: string;
+	launchTerminal?: string;
 	moveId?: string;
 	movePath?: string;
-	opened?: { tab: string; pane: string; at: number; tower: string };
+	opened?: { tab: string; pane: string; terminal?: string; at: number; tower: string };
 	imported?: { at: number; ids: { from: number; to: number }[]; /** When the tower took the milestone of the import. */ told?: number };
 }
 type Json = Record<string, unknown>;
@@ -67,10 +74,10 @@ const locked = <T>(dir: string, id: string, fn: () => T): T => {
 /** The first record of a fork; a record already there stands and is returned. */
 export const createFork = (dir: string, fork: Fork): Fork => locked(dir, fork.id, () => readFork(dir, fork.id) ?? (put(dir, fork), fork));
 /** Fork `id` with `patch`, under its lock: its step is the later of the record's and `step`, so a late write of an earlier step never undoes a later one. None when there is no record. */
-export function advanceFork(dir: string, id: string, step: ForkStep, patch: Partial<Omit<Fork, "v" | "id" | "step">> = {}): Fork | undefined {
+export function advanceFork(dir: string, id: string, step: ForkStep, patch: Partial<Omit<Fork, "v" | "id" | "step">> = {}, when?: (current: Fork) => boolean): Fork | undefined {
 	return locked(dir, id, () => {
 		const now = readFork(dir, id);
-		if (!now) return undefined;
+		if (!now || (when && !when(now))) return undefined;
 		const whole: Fork = { ...now, ...patch, step: stepAt(step) > stepAt(now.step) ? step : now.step };
 		put(dir, whole);
 		return whole;
@@ -183,26 +190,4 @@ export function uncovered(topic: Pick<Topic, "repos">, tasks: readonly Json[], c
 	const miss = forkTargets(tasks, cwd).filter((t) => repoAt(t.path) && !topicCovers(topic, t.path));
 	const lines = [...new Map(miss.map((m) => [`${m.task.id as number}`, `todo #${m.task.id as number} «${clean(m.task.subject, 60)}» (${entryName(m.path)})`])).values()];
 	return lines.length ? lines.join(", ") : undefined;
-}
-
-/** The checks of `boss_open_main` with `fork` (opener.ts), before anything opens: the record, its source as the sender, and a topic that covers every moved todo. The plan, or the refusal in words. */
-export function forkPlan(stateDir: string | undefined, id: string, sender: string, given: TopicInput | undefined): { fork: Fork; topic: TopicInput; tasks: Json[] } | { refusal: string } {
-	const fork = stateDir ? readFork(forksDir(stateDir), id) : undefined;
-	if (!fork) return { refusal: `No fork ${JSON.stringify(id).slice(0, 80)} is recorded on this computer: open it with the fork id its sb request names` };
-	if (fork.source.id !== sender) return { refusal: `fork ${id.slice(0, 8)} belongs to main ${fork.source.name} (session ${fork.source.id}): give it as the sender` };
-	if (fork.step === "imported") return { refusal: `fork ${id.slice(0, 8)} is done: main ${id} imported its todos` };
-	if (stepAt(fork.step) < stepAt("moved") || !fork.movePath) return { refusal: `fork ${id.slice(0, 8)} has not moved its todos yet: its main calls boss_fork again` };
-	let isDir = false;
-	try { isDir = statSync(fork.source.cwd).isDirectory(); } catch { /* gone */ }
-	if (!isDir) return { refusal: `the folder of fork ${id.slice(0, 8)} (${fork.source.cwd}) is gone, so its main has nowhere to open` };
-	let tasks: Json[];
-	try { tasks = ((JSON.parse(readFileSync(fork.movePath, "utf8")) as { tasks?: unknown }).tasks as Json[]).filter(isObject); } catch (error) { return { refusal: `the move file of fork ${id.slice(0, 8)} cannot be read (${(error as Error).message}): its main calls boss_fork again to rebuild it` }; }
-	const topic = given ?? fork.topic;
-	try {
-		const parts = checkTopic({ name: topic.name ?? fork.topic.name, scope: topic.scope ?? fork.topic.scope, repos: topic.repos ?? fork.topic.repos }), miss = uncovered(parts, tasks, fork.source.cwd);
-		if (miss) return { refusal: `The topic «${parts.name}» does not cover ${miss}, which fork ${id.slice(0, 8)} moves: its main's topic gate would refuse them. Give a topic whose repos cover them` };
-		return { fork, topic: parts, tasks };
-	} catch (error) {
-		return { refusal: (error as Error).message };
-	}
 }

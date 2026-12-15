@@ -23,9 +23,10 @@ import { readTopic, topicCovers, topicsDir, type TopicInput } from "./topic.ts";
 import { dispatchFolder, joinedFolder } from "./host/main-facts.ts";
 import { launchPick, mainFlags, type MainPick, modelLine, type PickedLaunch } from "./host/main-launch.ts";
 import { adoptPlan, adoptText, takeForAdopt } from "./closeout.ts";
-import { openedTopic, topicHandoff, topicProblem, withTopic } from "./topictower.ts";
-import { advanceFork, forkPanes, forkPlan, forksDir, handoffPath, readFork } from "./fork.ts";
-import { forkHeld, forkOpenHandoff } from "./forktext.ts";
+import { openedTopic, topicProblem, withTopic } from "./topictower.ts";
+import { forkPanes, forksDir, readFork } from "./fork.ts";
+import { forkHeld } from "./forktext.ts";
+import { claimOpen, forkPlan } from "./forkopen.ts";
 import { type PoolOpen, poolOpenFailed, poolOpenPlan, poolRequest, releaseOpening } from "./pool/open.ts";
 import { findItem, poolEnabled, poolKey } from "./pool/store.ts";
 export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest, successorPrompt } from "./reviver.ts";
@@ -200,6 +201,7 @@ export function opener(env: OpenerEnv) {
 		// A fork's record, its source as the sender, and a topic that covers what it moved, before anything opens.
 		const plan = fork === undefined ? undefined : forkPlan(env.stateDir, fork, sender.id, topic);
 		if (plan && "refusal" in plan) throw new OpenLimitError(plan.refusal);
+		const opening = plan && await claimOpen(env, plan.fork, turn);
 		const workspace = (await workspaces(run)).find((w) => w.workspace_id === env.workspaceId);
 		if (!workspace) throw new Error(`Workspace ${env.workspaceId} is not open any more`);
 		// Limits survive tower restarts: serialised opens count and mark live panes; closing a pane removes its marker, and a dead main's marker expires with its token.
@@ -224,21 +226,13 @@ export function opener(env: OpenerEnv) {
 		const explain = (decision: MainPick) => modelLine(decision, !!prior?.pick, pick?.by === "recorded" ? pick.ignored : !pick ? model : undefined);
 		// A fork retries the reserved id even after a failed start. Commit its pick before startPi; a joined but unsent fork still needs the handoff (fork-review-F001).
 		const recordFork = () => openedTopic({ dir: topicsDir(env.stateDir!), session: plan!.fork.id, given: plan!.topic, label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now(), pick: prior?.pick ?? launchPick({ model, thinking, thinkingBias, pick }) });
-		const finishFork = async (main: Pick<Session, "id" | "name">, tab: string, pane: string, recorded = recordFork()) => {
-			const fdir = forksDir(env.stateDir!);
-			const line = explain(recorded.pick!);
-			const sent = await env.send(main.id, forkOpenHandoff(workspace.label, plan!.fork, request, env.tower(), `${topicHandoff(recorded)}\n${line}`, handoffPath(fdir, plan!.fork.id)));
-			if (sent.status !== "sent") throw new Error(`The new main ${main.name ?? main.id} did not take the handoff of fork ${plan!.fork.id.slice(0, 8)}: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
-			advanceFork(fdir, plan!.fork.id, "opened", { opened: { tab, pane, at: Date.now(), tower: env.tower().id } });
-			return { tab, pane, main: main.id, sender: sender.id, modelLine: line };
-		};
-		const live = plan && (await env.sessions()).find((x) => x.id === plan.fork.id);
-		if (plan && live) {
-			const at = { tab: live.herdrLocation?.tab?.id ?? plan.fork.opened?.tab ?? "", pane: live.herdrLocation?.paneId ?? plan.fork.opened?.pane ?? "" };
-			if (plan.fork.step === "opened") return { ...at, main: live.id, sender: sender.id, repeated: true, ...(prior?.pick && { modelLine: explain(prior.pick) }) };
-			const joined = await waitPastTrust(sleep, async () => ((await panes(run)).find((p) => p.pane_id === at.pane)?.tokens?.sb_role === "main" ? live : undefined), MAIN_WAIT_MS, 500, env.trustDir ? { dir: env.trustDir, pane: at.pane } : undefined);
-			if (!joined) throw new Error(`The main of fork ${plan.fork.id.slice(0, 8)} runs in pane ${at.pane || "unknown"} and has not joined as a main within ${MAIN_WAIT_MS / 1000} s`);
-			return finishFork(joined, at.tab, at.pane);
+		const finishFork = (main: Pick<Session, "id" | "name">, tab: string, pane: string, recorded = recordFork()) =>
+			opening!.finish(main, tab, pane, request, workspace.label, recorded, explain(recorded.pick!));
+		const existing = opening && await opening.existing();
+		if (plan && existing) {
+			const { live, tab, pane } = existing;
+			if (plan.fork.step === "opened") return { tab, pane, main: live.id, sender: sender.id, repeated: true, ...(prior?.pick && { modelLine: explain(prior.pick) }) };
+			return finishFork(live, tab, pane);
 		}
 		let integ: string | undefined, found: { from: string; file: string; apps: string[] } | undefined;
 		if (role === INTEGRATOR) {
@@ -311,10 +305,12 @@ export function opener(env: OpenerEnv) {
 		const untake = adopted ? takeForAdopt(adopted) : undefined; // `taken` before its pi starts: a reopen after it is refused
 		const departure = door?.kept ? { kept: door.kept, file: undefined } : train ? keepDeparture(env.stateDir, train, dir, request, sender.id, receipts) : undefined;
 		const departed = departure?.file; // drop the snapshot again when the open fails
+		if (opening) await opening.beforeTab();
 		const { tabId, paneId } = await createTab(run, workspace.workspace_id, launchDir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label).catch((error) => (untake?.(), unpool(), dropDeparture(departed), Promise.reject(error)));
 		try {
 			// The marker counts toward the limits at once; sb_open_main authorises exactly one pi in this shell to promote itself (it consumes the token).
 			await report(run, "pane", paneId, { sb_opened_by: integ ? integMark(integ) : sender.id, sb_open_main: "1", ...(train ? { sb_train: trainToken(train) } : {}), ...(openDuty ? { sb_open_duty: openDuty } : {}) });
+			if (opening) await opening.launched(paneId);
 			const reserved = plan ? recordFork() : undefined, launch = { model: worker?.model ?? model, thinking, thinkingBias: pooledAt?.item.dispatch?.opened?.thinkingBias ?? thinkingBias, pick };
 			const decision = reserved?.pick ?? prior?.pick ?? (role === undefined ? launchPick(launch) : undefined), flags = mainFlags(decision ?? launch), line = decision && explain(decision);
 			await startPi(run, sleep, `${train ? TRAIN : integ ? "integ" : "main"}-${randomUUID().slice(0, 8)}`, paneId, ["--name", train || integ ? label! : worker ? `worker · ${worker.label}` : `main · ${label ?? workspace.label}`, ...flags, ...(plan ? ["--session-id", plan.fork.id] : adopted ? ["--session-id", adopted.id] : pooledAt ? ["--session-id", pooledAt.id] : [])]);

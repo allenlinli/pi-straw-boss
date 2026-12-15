@@ -47,6 +47,15 @@ The tower passes that same ID to `boss_open_main`, even on a retry.
 Both tools check the authenticated models available to them and suggest close matches if the ID is unknown.
 Only an open without a model uses pi’s default.
 
+### The todos moved but no tab opened
+
+In the source tab or its successor, check `boss_fork {"fork":"<id>"}` with the full session id from the original result.
+This sends nothing to the tower.
+If the request stalls, wait for the tower to recover, then run the exact retry call shown in the result once.
+If the result says `ambiguous`, check the original session and pane with the tower first.
+`opened` still leaves the import to the new main; `imported` lists its new todo numbers.
+Do not start the moved work in the source tab.
+
 ### Rotating a main's session
 
 A main that wants a fresh context rotates its session in its own pane with `boss_rotate`: the pane, tab, name, kind and topic stay, and the new session starts from the handoff file and the todo list the old one wrote.

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { Type } from "typebox";
 import { checkText, clean } from "./board.ts";
 import { advanceFork, createFork, crossings, dropFork, type Fork, FORK_IDS, forkRepos, forksDir, handoffPath, type LiveFacts, liveRefusal, readFork, readForks, runningChildren, stepAt, uncovered, handFork } from "./fork.ts";
@@ -8,7 +8,9 @@ import { modelLine } from "./host/main-launch.ts";
 import { checkMainModel } from "./host/main-model.ts";
 import { subagents } from "./netdata.ts";
 import { FORK_MESSAGE, forkMark, importRefusal, ledgerList } from "./forkimport.ts";
-import { forkHandoff, forkRequest, forkTaken, forkTakenReminder, forkWaiting } from "./forktext.ts";
+import { forkHandoff, forkTaken, forkTakenReminder, forkWaiting } from "./forktext.ts";
+import { forkDelivery } from "./forkdelivery.ts";
+import { originalMove } from "./forkproof.ts";
 import { owedOf } from "./owed.ts";
 import type { Reach } from "./reach.ts";
 import type { Kit } from "./state.ts";
@@ -19,13 +21,14 @@ import { checkTopic, readTopic, topicsDir } from "./topic.ts";
 // boss_fork (docs/specs/2026-11-30-boss-fork.md; the boss, 2026-11-30: 「fork ，可以把自己的一部分工作從現在的 topic 拉出，交給一個獨立的 main agent 處理 … 伴隨移動自己部分 todos 過去（已經派工的 todo 必須等結束）」), the source's side:
 // the tool (reserve, move, ask the tower; the same call picks up a fork that stopped) and the ledger guard `sb-fork` that refuses a move of a todo whose child still runs, whoever moves it. The new main's side is forkimport.ts.
 
-export const BOSS_FORK_DESCRIPTION = "Main only: fork todos with no running subagent to a new main. Retry same ids. Exact authenticated provider/id; thinking needs model.";
+export const BOSS_FORK_DESCRIPTION = "Main: split idle todos (ids, topic, why). Or check by fork ID alone; retry only as shown after recovery. Exact provider/id.";
 const parameters = () => Type.Object({
-	ids: Type.Array(Type.Number()),
-	topic: Type.Object({ name: Type.String(), scope: Type.String(), repos: Type.Optional(Type.Array(Type.String())) }, { description: "Your proposal; the tower decides." }),
-	why: Type.String(),
+	fork: Type.Optional(Type.String()), retry: Type.Optional(Type.Integer()),
+	ids: Type.Optional(Type.Array(Type.Number())),
+	topic: Type.Optional(Type.Object({ name: Type.String(), scope: Type.String(), repos: Type.Optional(Type.Array(Type.String())) })),
+	why: Type.Optional(Type.String()),
 	model: Type.Optional(Type.String()), thinking: Type.Optional(Type.String()),
-	replies: Type.Optional(Type.Array(Type.String(), { description: "Ids of owed replies this work answers." })),
+	replies: Type.Optional(Type.Array(Type.String())),
 });
 
 type Json = Record<string, unknown>;
@@ -56,7 +59,7 @@ export function registerForkGuard(kit: Kit): void {
 export interface ForkDeps { holds(): boolean; duty(): string | undefined; remote(): boolean; callTower: Reach["callTower"]; read: Reach["read"]; post: Reach["post"]; refresh(): void }
 
 export function createForks(kit: Kit, d: ForkDeps) {
-	const { pi, cfg, s, me, role, guiDir } = kit, dir = forksDir(guiDir);
+	const { pi, cfg, s, me, role, guiDir } = kit, dir = forksDir(guiDir), delivery = forkDelivery(kit, d);
 	const reply = ({ text, details }: { text: string; details: Fork }) => {
 		const saved = readTopic(topicsDir(guiDir), details.id)?.pick, model = details.model;
 		const line = saved ? modelLine(saved, true, model) : model ? modelLine({ by: "given", model }) : "model: pending tower pick";
@@ -81,23 +84,12 @@ export function createForks(kit: Kit, d: ForkDeps) {
 	};
 	/** The fork's handoff file, from the tasks its move file holds: written aside and renamed into place, so it is whole or the one before (fork-review-F007). */
 	const writeHandoff = (f: Fork) => {
-		const tasks = ((JSON.parse(readFileSync(f.movePath!, "utf8")) as { tasks?: unknown }).tasks as unknown[]).filter(isObject);
+		const tasks = originalMove(f);
 		const file = handoffPath(dir, f.id), temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
 		writeFileSync(temp, forkHandoff(f, tasks, f.topic), { mode: 0o600 });
 		renameSync(temp, file);
 		return ticketHandoff(pi, tasks);
 	};
-	/** Asks the tower to open the fork's main (`why=fork fork=<id>`); the record counts the ask. */
-	const ask = async (f: Fork): Promise<{ fork: Fork; refusal?: string }> => {
-		try {
-			const own = readTopic(topicsDir(guiDir), me());
-			await d.callTower(forkRequest(f, own?.by === "tower" ? own : undefined), undefined, true, "fork", { fork: f.id });
-			return { fork: advanceFork(dir, f.id, "asked", { asks: f.asks + 1 }) ?? f };
-		} catch (error) {
-			return { fork: f, refusal: (error as Error).message };
-		}
-	};
-	const askWords = (r: { refusal?: string }) => (r.refusal ? `the tower did not take the request (${clean(r.refusal, 200)}): call boss_fork again with the same ids to ask again; the todos stay held in the fork's move file meanwhile` : "asked the tower of this workspace to open its main; the tower decides the topic and tells you which main took the work");
 
 	// The tombstones must match this main, the whole batch and the recorded move (fork-review-F005).
 	// A plain `todo move` has no fork record and is never taken over.
@@ -126,15 +118,10 @@ export function createForks(kit: Kit, d: ForkDeps) {
 	async function resume(ctx: Nested, given: Fork, ids: number[], tombs: Json[], { model, thinking }: Pick<Fork, "model" | "thinking">) {
 		if (thinking !== undefined && given.thinking !== thinking) throw new Error(`Retry fork ${short(given.id)} with its original thinking: ${given.thinking ?? "omit thinking"}`);
 		if (model !== undefined && given.model !== model) throw new Error(`Retry fork ${short(given.id)} with its original model: ${given.model ?? "omit model"}`);
-		const to = given.id;
-		if (given.step === "imported") return { text: `Fork ${short(to)} is done: main ${to} holds the todos as ${(given.imported?.ids ?? []).map((m) => `#${m.to}`).join(", ")}.`, details: given };
-		const { fork: f, lost, reminder } = await restore(ctx, given, ids, tombs);
-		const live = (await d.read()).sessions.some((x) => x.id === to);
-		if (stepAt(f.step) >= stepAt("opened") && live) return { text: `Fork ${short(to)}: its main (session ${to}) is live and imports the todos${reminder ? `.${reminder}` : "; nothing more to do here."}`, details: f };
-		const what = lost ? "its move committed and its result was lost" : stepAt(f.step) >= stepAt("opened") ? "its main is not live" : "the tower has not opened its main yet";
-		const asked = await ask(f);
-		d.refresh();
-		return { text: `Picked up fork ${short(to)}: ${what}; ${asked.refusal ? askWords(asked) : "asked the tower again"}. The todos wait in ${asked.fork.movePath}.${reminder}`, details: asked.fork };
+		if (given.step === "imported") return delivery.inspect(given.id);
+		const { lost, reminder } = await restore(ctx, given, ids, tombs);
+		const result = await delivery.inspect(given.id, "pickup", lost);
+		return { ...result, text: result.text + reminder };
 	}
 
 	pi.on("before_agent_start", () => {
@@ -145,7 +132,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		// A successor's forks it took over at its handover, and the source's own forks that wait for their main (2026-12-04), until the tower opened each one's main.
 		const open = d.holds() && me() ? readForks(dir, cfg.now()).filter((f) => f.source.id === me() && stepAt(f.step) >= stepAt("moved") && stepAt(f.step) < stepAt("opened")) : [];
 		const taken = open.filter((f) => f.origin !== undefined), own = open.filter((f) => f.origin === undefined);
-		const text = [...(taken.length ? [forkTakenReminder(taken)] : []), ...(own.length ? [forkWaiting(own)] : [])].join("\n");
+		const text = [...(taken.length ? [forkTakenReminder(taken, cfg.now())] : []), ...(own.length ? [forkWaiting(own, cfg.now())] : [])].join("\n");
 		return text ? { message: { customType: FORK_MESSAGE, content: text, display: false } } : undefined;
 	});
 	return {
@@ -194,14 +181,21 @@ export function createForks(kit: Kit, d: ForkDeps) {
 				name: "boss_fork", label: "boss_fork", description: BOSS_FORK_DESCRIPTION, parameters: parameters(), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
 					refuseCaller();
+					if (!d.holds()) throw new Error("Only a topic-holding main can fork");
+					if (params.fork !== undefined || params.retry !== undefined) {
+						if (typeof params.fork !== "string" || Object.keys(params).some(k => k !== "fork" && k !== "retry") || (params.retry !== undefined && (!Number.isSafeInteger(params.retry) || params.retry < 0))) throw new Error("Use fork alone to check, or combine it only with the retry number shown");
+						return reply(await delivery.inspect(params.fork, params.retry));
+					}
+					if (!params.topic || !params.ids || params.why === undefined) throw new Error("Give ids, topic and why to split work, or just fork to check a previous request");
 					checkMainModel(ctx, params);
 					const nested = ctx as unknown as Nested & { cwd?: string };
 					if (typeof nested?.executeTool !== "function") throw new Error("This pi cannot run a tool from a tool (ctx.executeTool), which boss_fork needs to move the todos");
 					const cwd = nested.cwd ?? cfg.cwd(), now = cfg.now(), entries = s.branch(), list = ledgerList(entries), ids = [...new Set(params.ids)];
 					if (!ids.length || ids.length > FORK_IDS || ids.length !== params.ids.length || ids.some((n) => !Number.isSafeInteger(n) || n < 1)) throw new Error(`ids is a list of 1 to ${FORK_IDS} distinct todo ids`);
 					// A fork this main took over from the main it succeeded: its list holds none of the todos (a handover exports no deleted task), so the record is the proof.
-					const taken = readForks(dir, now).find((f) => f.source.id === me() && f.origin !== undefined && f.ids.join() === [...ids].sort((a, b) => a - b).join() && stepAt(f.step) >= stepAt("moved"));
-					if (taken && !list?.tasks.some((t) => ids.includes(t.id as number))) return reply(await resume(nested, taken, ids, [], params));
+					const taken = readForks(dir, now).filter((f) => f.source.id === me() && f.origin !== undefined && f.ids.join() === [...ids].sort((a, b) => a - b).join() && stepAt(f.step) >= stepAt("moved"));
+					if (taken.length > 1 || (taken.some(f => !f.imported) && list?.tasks.some(t => ids.includes(t.id as number)))) throw new Error(`Ambiguous todo ids after handover. Check by fork id: ${taken.map(f => f.id).join(", ")}`);
+					if (taken[0] && !list?.tasks.some(t => ids.includes(t.id as number))) return reply(await resume(nested, taken[0], ids, [], params));
 					if (!list) throw new Error("boss_fork moves todos with pi-todo-ledger (0.12.0 or later), and this session's list is not one (rpiv-todo, or no list yet)");
 					const batch = ids.map((id) => list.tasks.find((t) => t.id === id)), missing = ids.filter((_, i) => !batch[i]);
 					if (missing.length) throw new Error(`${missing.map((n) => `#${n}`).join(", ")} ${missing.length === 1 ? "is" : "are"} not in your list`);
@@ -245,9 +239,9 @@ export function createForks(kit: Kit, d: ForkDeps) {
 						f = advanceFork(dir, id, "moved", { movePath: out.path, ...(typeof moveId?.moveId === "string" ? { moveId: moveId.moveId } : {}) }) ?? f;
 						const reminder = writeHandoff(f);
 						d.refresh();
-						const asked = await ask(f);
+						const asked = await delivery.initial(f);
 						const list2 = f.tasks.map((t) => `#${t.id}`).join(", ");
-						return reply({ text: `Moved ${list2} to fork ${short(id)} (session id ${id}, move file ${out.path}); ${askWords(asked)}. They are off your list and board now: do not work on them.${replies.length ? ` The replies ${replies.map((r) => r.id).join(", ")} went with them.` : ""}${reminder}`, details: asked.fork });
+						return reply({ text: `Moved ${list2} to fork ${short(id)} (session id ${id}, move file ${out.path}); ${asked.text}. They are off your list and board now: do not work on them.${replies.length ? ` The replies ${replies.map((r) => r.id).join(", ")} went with them.` : ""}${reminder}`, details: asked.fork });
 					} finally {
 						busy.delete(id);
 					}

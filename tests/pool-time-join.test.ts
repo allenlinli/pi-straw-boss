@@ -90,7 +90,7 @@ test("wrap lists bound, uncertain and pending moves without retrying ticket crea
 	assert.equal((await a.call("pool", { action: "promote", item: uncertain })).isError, true);
 	await move([3]);
 	assert.deepEqual(readItems(w.stateDir, key).map(i => i.id).sort(), [bound, uncertain].sort());
-	const result = await a.tool("boss_wrap", { summary: "Handoff." });
+	const result = await a.tool("boss_wrap", { summary: "Handoff.", delivery: { state: "not-needed", evidence: "nothing ships from this test" } });
 	assert.deepEqual(result.details, { wrapped: true, auto: true });
 	const summary = w.broker.delivered.find(d => d.message.includes("why=milestone"))?.message ?? "";
 	assert.doesNotMatch(summary, /private|APP-1|abcdef1|ttt create/);

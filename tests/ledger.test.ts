@@ -176,7 +176,7 @@ test("a main's call_tower, boss_wrap, and boss_handover are events of its extens
 		await a.promote();
 		await a.tool("call_tower", { message: `MP-1 landed ${PLANT}`, why: "milestone", reply: false });
 		await a.tool("call_tower", { message: `I change the port ${PLANT}`, why: "shared", reply: false });
-		const no = a.tool("boss_wrap", { summary: `Shipped ${PLANT}` });
+		const no = a.tool("boss_wrap", { summary: `Shipped ${PLANT}`, delivery: { state: "not-needed", evidence: "nothing ships from this test" } });
 		await until(() => a.dialogs.length === 1, "the boss is asked");
 		a.dialogs[0]!.settle(false);
 		await no;
@@ -186,7 +186,7 @@ test("a main's call_tower, boss_wrap, and boss_handover are events of its extens
 		await a.tool("boss_handover", { handoff, reason: `rotate ${PLANT}` });
 		const got = rows(world.stateDir).map((r) => [r.kind, r.kind === "call_tower" ? "?" : r.id, r.session, r.workspace, ...(r.why ? [r.why] : [])]);
 		assert.deepEqual(got, [["call_tower", "?", "main-1", "wA", "milestone"], ["call_tower", "?", "main-1", "wA", "shared"], ["wrap", "main-1", "main-1", "wA", "refused"], ["wrap", "main-1", "main-1", "wA", "refused"], ["handover", "opened-wA:p101", "main-1", "wA"]]);
-		const yes = a.tool("boss_wrap", { summary: `Shipped ${PLANT}` });
+		const yes = a.tool("boss_wrap", { summary: `Shipped ${PLANT}`, delivery: { state: "not-needed", evidence: "nothing ships from this test" } });
 		await until(() => a.dialogs.length === 2, "asked again");
 		a.dialogs[1]!.settle(true);
 		await yes;

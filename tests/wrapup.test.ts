@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { endedByWrap, wrapPath } from "../src/wraprecord.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -29,6 +29,9 @@ async function reset() {
 }
 afterEach(reset);
 const textOf = (r: { content: { type: string; text?: string }[] }) => r.content.map((c) => c.text).join("");
+/** Where the wrapped goal was delivered (docs/specs/2026-12-15-wrap-delivery.md, WD-D1): the calls that test something else state it deployed. */
+const DELIVERED = { state: "deployed", evidence: "web 1.4.2 on box-01, smoke test green" };
+const TAG = "[delivery deployed: web 1.4.2 on box-01, smoke test green]", LINE = "Delivery: deployed — web 1.4.2 on box-01, smoke test green";
 
 test("the clock: due once after 30 idle minutes, the nudge's own turn is no new work, a new turn opens a new period", () => {
 	let t = 0;
@@ -202,7 +205,7 @@ test("no nudge while a monitor, a loop, or a subagent runs", async () => {
 	await r.look();
 	assert.equal(r.nudges().length, 0, "a subagent");
 	auto(true, 1);
-	await assert.rejects(r.a.tool("boss_wrap", { summary: "Done." }), /1 subagent is running/);
+	await assert.rejects(r.a.tool("boss_wrap", { summary: "Done.", delivery: DELIVERED }), /1 subagent is running/);
 	writeFileSync(join(art, "kid1.json"), JSON.stringify({ phase: "done" }));
 	world.herdr.panes = world.herdr.panes.filter((p) => p.pane_id !== "wA:p55");
 	await r.look();
@@ -314,7 +317,7 @@ test("no wake for a standing main with a watch (a link: key too), a monitor, or 
 
 test("boss_wrap refuses with an open todo, a running monitor (also under auto mode), for a standing main, a member, and a tower", async () => {
 	const r = await mainRig();
-	const wrap = (a: Agent) => a.tool("boss_wrap", { summary: "Shipped MP-1." });
+	const wrap = (a: Agent) => a.tool("boss_wrap", { summary: "Shipped MP-1.", delivery: DELIVERED });
 	r.a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 4, tasks: [{ id: 1, subject: "done", status: "completed" }, { id: 2, subject: "gone", status: "deleted" }, { id: 3, subject: "open", status: "pending" }] } });
 	auto(true, 1);
 	await assert.rejects(wrap(r.a), /Not ready to wrap up: open todos #3: complete or delete each/);
@@ -357,9 +360,9 @@ test("boss_wrap asks the boss in the pane: no closes nothing and holds the nudge
 	await r.a.fire("turn_end");
 	const entry = join(world.stateDir, "capacity", "main-1.json"); // the board line is in the capacity file (todo pool B1)
 	assert.ok(existsSync(entry));
-	const first = r.a.tool("boss_wrap", { summary: "Shipped MP-1:\n the fix and its test." });
+	const first = r.a.tool("boss_wrap", { summary: "Shipped MP-1:\n the fix and its test.", delivery: DELIVERED });
 	await until(() => r.a.dialogs.length === 1, "the boss is asked");
-	assert.deepEqual([r.a.dialogs[0]!.kind, r.a.dialogs[0]!.title, r.a.dialogs[0]!.second], ["confirm", "Wrap up main-1?", "Shipped MP-1: the fix and its test."]);
+	assert.deepEqual([r.a.dialogs[0]!.kind, r.a.dialogs[0]!.title, r.a.dialogs[0]!.second], ["confirm", "Wrap up main-1? (deployed)", `${LINE}\nShipped MP-1: the fix and its test.`]);
 	r.a.dialogs[0]!.settle(false);
 	assert.match(textOf(await first), /The boss said not now: nothing closed/);
 	assert.equal(r.a.stopped, false);
@@ -369,14 +372,14 @@ test("boss_wrap asks the boss in the pane: no closes nothing and holds the nudge
 	r.advance(2 * IDLE_MS);
 	await r.look();
 	assert.equal(r.nudges().length, 0, "no nudge this idle period after the boss's no");
-	const second = r.a.tool("boss_wrap", { summary: "Shipped MP-1." });
+	const second = r.a.tool("boss_wrap", { summary: "Shipped MP-1.", delivery: DELIVERED });
 	await until(() => r.a.dialogs.length === 2, "asked again");
 	r.a.dialogs[1]!.settle(true);
 	assert.match(textOf(await second), /Wrapped up: the tower has your summary: your board line goes with this session, which quits when this turn ends/);
 	const told = world.broker.delivered.filter((d) => d.to === "tower-wA");
 	assert.equal(told.length, 1);
 	assert.match(told[0]!.message, /why=milestone/);
-	assert.match(told[0]!.message, /main-1 \(session main-1\) wrapped up, the boss agreeing: Shipped MP-1\./);
+	assert.ok(told[0]!.message.includes(`main-1 (session main-1) wrapped up, the boss agreeing: ${TAG} Shipped MP-1.`), told[0]!.message);
 	await until(() => !existsSync(entry), "the line goes with the session");
 	await until(() => r.a.stopped, "the session quit");
 	await until(() => world.herdr.calls.some((c) => c[0] === "pane" && c[1] === "close" && c[2] === "wA:p1"), "its pane closed");
@@ -401,7 +404,7 @@ test("own unclaimed posts and same-turn moves need the boss even under auto; onl
 	writeFileSync(movePath, JSON.stringify({ kind: "todo/move-v1", moveId: "move1", from: a.id, to: "pool", tasks: [{ id: 1, subject: "Move ws02" }] }));
 	await a.fire("tool_result", { toolName: "todo", input: { action: "move", to: "pool" }, details: { movePath }, isError: false });
 	for (const yes of [false, true]) {
-		const count = a.dialogs.length, done = a.call("boss_wrap", { summary: "Handoff." });
+		const count = a.dialogs.length, done = a.call("boss_wrap", { summary: "Handoff.", delivery: DELIVERED });
 		await until(() => a.dialogs.length > count || a.stopped, "asked or wrapped");
 		assert.equal(a.stopped, false, "must not auto-approve");
 		const dialog = a.dialogs[count]!, question = String(dialog.second);
@@ -410,7 +413,7 @@ test("own unclaimed posts and same-turn moves need the boss even under auto; onl
 		dialog.settle(yes); const result = await done;
 		assert.equal((result.result.details as { wrapped: boolean }).wrapped, yes);
 	}
-	assert.ok(world.broker.delivered.some(d => d.message.includes("the boss agreeing: Handoff.")));
+	assert.ok(world.broker.delivered.some(d => d.message.includes(`the boss agreeing: ${TAG} Handoff.`)));
 	await until(() => world.gone.has(a.id), "wrap shutdown finished");
 });
 
@@ -419,7 +422,7 @@ test("after rotation the successor needs the boss for its predecessor's unclaime
 	const file = join(world.stateDir, "date_old.jsonl"); mkdirSync(join(world.stateDir, "roles"), { recursive: true });
 	writeFileSync(recordPath(world.stateDir, file), JSON.stringify({ file, role: "main", pane: "old:p", workspace: "wA", tab: "old:t", at: 1, handedOver: { to: a.id, rotated: true, at: 2 } }));
 	const it = postItem(world.stateDir, { by: "session:old", now: Date.now(), project: world.stateDir, task: { subject: "ws02" } });
-	auto(true, 1); const done = a.tool("boss_wrap", { summary: "Done." });
+	auto(true, 1); const done = a.tool("boss_wrap", { summary: "Done.", delivery: DELIVERED });
 	await until(() => a.dialogs.length || a.stopped, "asked or auto-approved"); assert.ok(a.dialogs[0]); assert.ok(String(a.dialogs[0].second).includes(it.id));
 	a.dialogs[0].settle(false); assert.deepEqual((await done).details, { wrapped: false });
 });
@@ -429,9 +432,9 @@ test("without a terminal an unclaimed post sends the question through the tower,
 	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1" });
 	await a.start(); await a.promote(); auto(true, 1);
 	const it = postItem(world.stateDir, { by: `session:${a.id}`, now: Date.now(), project: world.stateDir, task: { subject: "Check ws02" } });
-	const result = await a.tool("boss_wrap", { summary: "Handoff." });
+	const result = await a.tool("boss_wrap", { summary: "Handoff.", delivery: DELIVERED });
 	assert.equal((result.details as { wrapped: boolean }).wrapped, false);
-	const again = await a.tool("boss_wrap", { summary: "Another try." });
+	const again = await a.tool("boss_wrap", { summary: "Another try.", delivery: DELIVERED });
 	assert.equal(world.broker.delivered.filter(d => d.to === "tower-wA" && d.message.includes("why=blocked")).length, 1);
 	assert.match(textOf(again), /answer.*message.*(claim|drop).*reassign.*again/i);
 	assert.ok(world.broker.delivered.some(d => d.to === "tower-wA" && d.message.includes("why=blocked") && d.message.includes(it.id) && d.message.includes("Check ws02")));
@@ -450,7 +453,7 @@ for (const during of [false, true]) test(`auto approves wrap ${during ? "during 
 	await a.start();
 	await a.promote();
 	if (!during) auto(true, 1);
-	const done = a.tool("boss_wrap", { summary: "Done." });
+	const done = a.tool("boss_wrap", { summary: "Done.", delivery: DELIVERED });
 	if (during) {
 		await until(() => a.dialogs.length === 1, "confirm opened");
 		auto(true, 1);
@@ -458,7 +461,7 @@ for (const during of [false, true]) test(`auto approves wrap ${during ? "during 
 	}
 	assert.match(textOf(await done), /Wrapped up/);
 	assert.equal(a.dialogs.length, during ? 1 : 0);
-	assert.ok(world.broker.delivered.some((d) => d.to === "tower-wA" && d.message.includes("auto mode approving: Done.")));
+	assert.ok(world.broker.delivered.some((d) => d.to === "tower-wA" && d.message.includes(`auto mode approving: ${TAG} Done.`)));
 	assert.match(readFileSync(ledgerFile(world.stateDir, Date.now()), "utf8"), /"why":"auto-wrapped"/);
 	await until(() => world.gone.has(a.id), "session shutdown finished");
 });
@@ -470,14 +473,14 @@ test("A1: on an unattended device boss_wrap approves without a dialog (no boss s
 	await a.start();
 	await a.promote();
 	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, subject: "open", status: "pending" }] } });
-	await assert.rejects(a.tool("boss_wrap", { summary: "Done." }), /Not ready to wrap up: open todos #1/);
+	await assert.rejects(a.tool("boss_wrap", { summary: "Done.", delivery: DELIVERED }), /Not ready to wrap up: open todos #1/);
 	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, subject: "open", status: "completed" }] } });
 	let done: Awaited<ReturnType<typeof a.tool>> | undefined;
-	void a.tool("boss_wrap", { summary: "Done." }).then((r) => (done = r));
+	void a.tool("boss_wrap", { summary: "Done.", delivery: DELIVERED }).then((r) => (done = r));
 	await until(() => done !== undefined || a.dialogs.length > 0, "wrapped or asked");
 	assert.equal(a.dialogs.length, 0, "no dialog on an unattended device");
 	assert.match(textOf(done!), /Wrapped up/);
-	assert.ok(world.broker.delivered.some((d) => d.to === "tower-wA" && d.message.includes("the unattended device approving: Done.")));
+	assert.ok(world.broker.delivered.some((d) => d.to === "tower-wA" && d.message.includes(`the unattended device approving: ${TAG} Done.`)));
 	await until(() => a.stopped, "session closed");
 });
 
@@ -486,7 +489,7 @@ test("boss_wrap closes only its own pane: a sibling pane and the tab stay (boss 
 	await tower.start();
 	const r = await mainRig();
 	world.herdr.addPane("wA:p5", "wA:t1", "shell"); // the boss's split beside the main
-	const done = r.a.tool("boss_wrap", { summary: "Shipped MP-2." });
+	const done = r.a.tool("boss_wrap", { summary: "Shipped MP-2.", delivery: DELIVERED });
 	await until(() => r.a.dialogs.length === 1, "the boss is asked");
 	r.a.dialogs[0]!.settle(true);
 	assert.match(textOf(await done), /Wrapped up/);
@@ -504,15 +507,15 @@ test("RV-F001: a message queued or a monitor started while the boss was asked: h
 	await tower.start();
 	const r = await mainRig();
 	r.a.pending = true;
-	await assert.rejects(r.a.tool("boss_wrap", { summary: "Shipped MP-1." }), /Not ready to wrap up: messages wait in your queue: read them first/);
+	await assert.rejects(r.a.tool("boss_wrap", { summary: "Shipped MP-1.", delivery: DELIVERED }), /Not ready to wrap up: messages wait in your queue: read them first/);
 	r.a.pending = false;
-	const first = r.a.tool("boss_wrap", { summary: "Shipped MP-1." });
+	const first = r.a.tool("boss_wrap", { summary: "Shipped MP-1.", delivery: DELIVERED });
 	await until(() => r.a.dialogs.length === 1, "the boss is asked");
 	r.a.pending = true; // an intercom request arrived meanwhile
 	r.a.dialogs[0]!.settle(true);
 	assert.match(textOf(await first), /The boss said yes, but while he was asked: messages wait in your queue: read them first\. Nothing closed and nothing was sent/);
 	r.a.pending = false;
-	const second = r.a.tool("boss_wrap", { summary: "Shipped MP-1." });
+	const second = r.a.tool("boss_wrap", { summary: "Shipped MP-1.", delivery: DELIVERED });
 	await until(() => r.a.dialogs.length === 2, "asked again");
 	r.a.emit("monitor:started", { monitorId: "7", command: "npm test" }); // a parallel call started one
 	auto(true, 1);
@@ -528,8 +531,14 @@ test("main.md holds no wrap-up rule: the nudge carries every step, and boss_wrap
 	const main = readFileSync(join(PROMPT_DIR, "main.md"), "utf8");
 	assert.ok(!main.includes("daily memory entry")); // the receipt names boss_wrap; the wrap procedure stays in the nudge
 	assert.ok(!main.includes("leave the board cleared."), "todo pool B4: the line goes with the todos and the session");
-	for (const step of ["answer the intercom asks you owe", "remove the worktrees you made", "complete or delete every todo", "stop your monitors and loops", "write a daily memory entry if you have a memory tool", "call boss_wrap with a summary"]) assert.ok(NUDGE_TEXT.includes(step), step);
+	for (const step of ["answer the intercom asks you owe", "remove the worktrees you made", "complete finished todos", "stop your monitors and loops", "write a daily memory entry if you have a memory tool", "call boss_wrap with a summary"]) assert.ok(NUDGE_TEXT.includes(step), step);
 	assert.match(WRAP_DESCRIPTION, /auto mode approves/);
+	// WD-D8 (docs/specs/2026-12-15-wrap-delivery.md): done means the goal reached its target, and a step someone else owns goes in `delivery`, not into a deleted todo.
+	for (const text of [NUDGE_TEXT, HELD_NUDGE]) {
+		assert.ok(!text.includes("complete or delete every todo"), "no todo is deleted to get through the wrap");
+		for (const term of ["reached its target", "verify it runs there or watch what deploys it", "delete only dropped work or a task reported to its owner", "a step someone else owns", "delivery"]) assert.ok(text.includes(term), term);
+	}
+	assert.match(WRAP_DESCRIPTION, /delivery/);
 });
 
 // A worker opened for a teammate's device (docs/specs/2026-11-26-ally-workers.md): idle 15 minutes with nothing running, one nudge to finish or send its final report, under auto mode too; never the coordinator's.
@@ -553,7 +562,7 @@ test("a worker main idle 15 minutes gets the worker nudge once per idle period, 
 test("recheck-3: boss_wrap never names the main by pi-intercom's subagent-chat id", async () => {
 	const r = await mainRig();
 	(r.a as unknown as { name: string }).name = "subagent-chat-01a232a3-b2b4-7728";
-	const first = r.a.tool("boss_wrap", { summary: "Shipped." });
+	const first = r.a.tool("boss_wrap", { summary: "Shipped.", delivery: DELIVERED });
 	await until(() => r.a.dialogs.length === 1, "the boss is asked");
 	assert.doesNotMatch(r.a.dialogs[0]!.title, /subagent-chat/);
 	r.a.dialogs[0]!.settle(false);
@@ -581,13 +590,13 @@ test("boss_wrap names what each open todo lacks, by the ledger's todo:phase read
 	] }); }]);
 	const tasks = [{ id: 1, uid: "t_aaaaaaaaaa", subject: "a", status: "in_progress" }, { id: 2, uid: "t_bbbbbbbbbb", subject: "b", status: "pending" }, { id: 3, uid: "t_cccccccccc", subject: "c", status: "pending" }, { id: 4, uid: "t_dddddddddd", subject: "d", status: "completed" }];
 	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 5, tasks } });
-	const refused = await a.tool("boss_wrap", { summary: "Done." }).then(() => "", (e: Error) => e.message);
+	const refused = await a.tool("boss_wrap", { summary: "Done.", delivery: DELIVERED }).then(() => "", (e: Error) => e.message);
 	assert.match(refused, /^Not ready to wrap up: open todos #1, #2, #3: complete or delete each \(a task you reported blocked to its owner: delete it\); the ledger now: #1 lacks a green run of `npm test` on the head; a failing run first of `npm run test:one -- tests\/x\.test\.ts`; a review verdict \(fresh reviewer\) \| #2 completable now \| #3 not completable: no check on a branch with commits of its own\./);
 	assert.ok(refused.includes(`\nMerged branches of your todos, to clean up yourself (sb runs none of these; git refuses what is not merged):\n${cleanup.join("\n")}\nKept (not merged, a todo still open, or unread): feat/b (#1, unpushed).`), refused);
 	assert.deepEqual(asked.map((r) => [r.session, r.fresh, r.items]), [["main-1", true, ["t_aaaaaaaaaa", "t_bbbbbbbbbb", "t_cccccccccc"]], ["main-1", true, undefined]], "the open todos' uids, and every bound todo's branch, read afresh");
 	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 5, tasks: tasks.map((t) => ({ ...t, status: "completed" })) } });
 	let done: Awaited<ReturnType<typeof a.tool>> | undefined;
-	void a.tool("boss_wrap", { summary: "Done." }).then((r) => (done = r));
+	void a.tool("boss_wrap", { summary: "Done.", delivery: DELIVERED }).then((r) => (done = r));
 	await until(() => done !== undefined, "wrapped");
 	assert.match(textOf(done!), /Wrapped up[\s\S]*end your turn now\.\nMerged branches of your todos[\s\S]*branch -d 'feat\/a'/);
 	await until(() => a.stopped, "session closed");
@@ -605,5 +614,190 @@ test("a failed reset reports its error but leaves the next test a fresh world", 
 test("boss_wrap without a ledger answering says what it said before", async () => {
 	const r = await mainRig();
 	r.a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, uid: "t_aaaaaaaaaa", subject: "open", status: "pending" }] } });
-	await assert.rejects(r.a.tool("boss_wrap", { summary: "Done." }), (e: Error) => e.message === "Not ready to wrap up: open todos #1: complete or delete each (a task you reported blocked to its owner: delete it).");
+	await assert.rejects(r.a.tool("boss_wrap", { summary: "Done.", delivery: DELIVERED }), (e: Error) => e.message === "Not ready to wrap up: open todos #1: complete or delete each (a task you reported blocked to its owner: delete it).");
+});
+
+// Where the wrapped goal was delivered (docs/specs/2026-12-15-wrap-delivery.md; boss 2026-12-15 "sessions were being wrap up without confirming if the goal was deployed").
+const HEAD = `${"a".repeat(12)}${"b".repeat(28)}`;
+const NOT_DEPLOYED = { state: "pending", evidence: "nixos-config host installs", owner: "boss", tracked: "NC-872" };
+const refusalOf = (a: Agent, args: Record<string, unknown>) => a.tool("boss_wrap", args).then(() => "wrapped", (e: Error) => e.message);
+/** A car file as the sb server writes it (src/train/cars.ts) under the test's state folder: received, then `ended` if given. */
+function carFile(o: { ticket?: string; head?: string; project?: string; coordinator?: string; ended?: "landed" | "returned" | "dropped" } = {}) {
+	const project = o.project ?? "acme", head = o.head ?? HEAD, dir = join(world.stateDir, "trainboard", project, "cars"), by = { role: "main", name: "integrator", session: "integ-1" };
+	const end = { landed: { version: "1.2.0", commit: head }, returned: { reason: "red tests" }, dropped: { round: 1, reason: "red tests", evidence: "/e/1.json" } };
+	const states: Record<string, unknown>[] = [{ state: "received", at: "2026-12-15T01:00:00Z", by, train: "2026-12-15-a", departs: "at 3 cars" }];
+	if (o.ended) states.push({ state: o.ended, at: "2026-12-15T02:00:00Z", by, ...end[o.ended] });
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, `web-${head.slice(0, 12)}.json`), JSON.stringify({ v: 1, project, app: "web", car: { tickets: [o.ticket ?? "NC-872"], branch: "feat/x", head }, coordinator: o.coordinator ?? "main-1", states }));
+	return dir;
+}
+
+test("WD-D1, WD-D9: a wrap with no delivery or an ill-shaped one is refused, every problem named, before the boss is asked; the role is refused first", async () => {
+	const r = await mainRig();
+	auto(true, 1);
+	assert.match(await refusalOf(r.a, { summary: "Shipped MP-1." }), /delivery is required: \{state: deployed, not-needed or pending; evidence\}, and for pending also owner and tracked/);
+	const bad = await refusalOf(r.a, { summary: " ", delivery: { state: "shipped", evidence: " " } });
+	for (const p of [/summary is required/, /delivery\.state must be deployed, not-needed or pending/, /delivery\.evidence must be 1 to 300 characters/]) assert.match(bad, p);
+	assert.match(await refusalOf(r.a, { summary: "x", delivery: { state: "deployed", evidence: "y".repeat(301) } }), /delivery\.evidence must be 1 to 300/);
+	const pending = await refusalOf(r.a, { summary: "x", delivery: { state: "pending", evidence: "host installs" } });
+	assert.match(pending, /delivery pending needs owner/);
+	assert.match(pending, /delivery pending needs tracked/);
+	assert.match(await refusalOf(r.a, { summary: "x", delivery: { ...NOT_DEPLOYED, owner: "o".repeat(81) } }), /delivery pending needs owner/);
+	assert.match(await refusalOf(r.a, { summary: "x", delivery: { ...NOT_DEPLOYED, tracked: "t".repeat(121) } }), /delivery pending needs tracked/);
+	assert.deepEqual([r.a.dialogs.length, r.a.stopped], [0, false], "the boss is not asked, and nothing closed");
+	await r.a.tool("boss_duty", { duty: "standing", reason: "it minds the box" });
+	assert.match(await refusalOf(r.a, { summary: "x" }), /^A standing main has no end/);
+	const m = world.agent({ id: "mem-1", pane: "wA:p2", tab: "wA:t1" });
+	await m.start();
+	assert.match(await refusalOf(m, { summary: "x" }), /^Only a tab's main agent wraps up/);
+});
+
+test("WD-D5, WD-D7: the boss's dialog title carries the delivery state, its body starts with the delivery line, and the milestone starts with the delivery tag", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const r = await mainRig();
+	const cases = [
+		[DELIVERED, "Wrap up main-1? (deployed)", LINE],
+		[{ state: "not-needed", evidence: "a read-only answer" }, "Wrap up main-1? (no deploy needed)", "Delivery: not-needed — a read-only answer"],
+		[NOT_DEPLOYED, "Wrap up main-1? (NOT DEPLOYED: boss)", "Delivery: pending — owner boss; tracked NC-872; nixos-config host installs"],
+	] as const;
+	for (const [i, [delivery, title, line]] of cases.entries()) {
+		const call = r.a.tool("boss_wrap", { summary: "Merged PR #2100.", delivery });
+		await until(() => r.a.dialogs.length === i + 1, "the boss is asked");
+		const dialog = r.a.dialogs[i]!;
+		assert.deepEqual([dialog.title, String(dialog.second)], [title, `${line}\nMerged PR #2100.`]);
+		dialog.settle(i === cases.length - 1);
+		await call;
+	}
+	const told = world.broker.delivered.filter((d) => d.to === "tower-wA");
+	assert.equal(told.length, 1);
+	assert.ok(told[0]!.message.includes("main-1 (session main-1) wrapped up, the boss agreeing: [delivery pending: owner boss; tracked NC-872; nixos-config host installs] Merged PR #2100."), told[0]!.message);
+	assert.match(readFileSync(ledgerFile(world.stateDir, Date.now()), "utf8"), /"why":"wrapped"/, "the ledger row keeps its why values (WD-D7)");
+});
+
+test("WD-D7: the opener's copy starts with the delivery tag too", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	await world.agent({ id: "s1", pane: "wB:p50", tab: "wB:t1" }).start();
+	world.herdr.addTab("wA:t5", "opened");
+	world.herdr.addPane("wA:p5", "wA:t5").tokens = { sb_open_main: "1", sb_opened_by: "s1" };
+	const m = world.agent({ id: "opened-1", pane: "wA:p5", tab: "wA:t5", env: { STRAW_BOSS_ROLE: "main" } });
+	await m.start();
+	auto(true, 1);
+	assert.match(textOf(await m.tool("boss_wrap", { summary: "Shipped.", delivery: DELIVERED })), /so does the session that asked for this main/);
+	const copy = world.broker.delivered.find((d) => d.to === "s1")?.message ?? "";
+	assert.ok(copy.includes(`opened-1 (session opened-1) wrapped up, auto mode approving: ${TAG} Shipped.`), copy);
+	await until(() => world.gone.has(m.id), "session closed");
+});
+
+for (const mode of ["auto mode", "an unattended device"] as const) test(`WD-D4: with ${mode} a deployed wrap is approved, a pending one no car of this session follows asks the boss in the pane`, async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const unattended = { read: () => JSON.stringify({ unattended: true }), stat: () => ({ uid: 0, symlink: false }), writable: () => false };
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ui: true, ...(mode === "auto mode" ? {} : { deps: { link: { policy: unattended } } }) });
+	await a.start();
+	await a.promote();
+	if (mode === "auto mode") auto(true, 1);
+	const pending = a.tool("boss_wrap", { summary: "Merged PR #2100.", delivery: NOT_DEPLOYED });
+	await until(() => a.dialogs.length === 1 || a.stopped, "asked or wrapped");
+	assert.equal(a.stopped, false, "never approved without the boss");
+	assert.equal(a.dialogs[0]!.title, "Wrap up main-1? (NOT DEPLOYED: boss)");
+	a.dialogs[0]!.settle(false);
+	assert.deepEqual((await pending).details, { wrapped: false });
+	assert.equal(world.broker.delivered.filter((d) => d.to === "tower-wA").length, 0, "nothing sent on a no");
+	const done = await a.tool("boss_wrap", { summary: "Deployed PR #2100.", delivery: { state: "deployed", evidence: "nuc gen 565, systemctl is-active green" } });
+	assert.deepEqual(done.details, { wrapped: true, auto: true });
+	assert.equal(a.dialogs.length, 1, "no dialog for a deployed wrap");
+	assert.ok(world.broker.delivered.some((d) => d.message.includes(": [delivery deployed: nuc gen 565, systemctl is-active green] Deployed PR #2100.")));
+	await until(() => a.stopped, "session closed");
+});
+
+test("WD-D4: with no terminal a pending wrap no car follows goes to the tower once as the boss's question, the session stays open, and the nudge holds", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	let off = 0;
+	const looks: (() => Promise<void>)[] = [];
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", deps: { now: () => Date.now() + off, idleLook: (fn) => (looks.push(fn), () => {}) } });
+	await a.start();
+	await a.call("boss_promote");
+	await settle();
+	auto(true, 1);
+	const first = await a.tool("boss_wrap", { summary: "Merged PR #2100.", delivery: NOT_DEPLOYED });
+	assert.deepEqual(first.details, { wrapped: false });
+	assert.match(textOf(first), /the boss is asked about a delivery that is pending \(owner boss; tracked NC-872\)\. His answer arrives as a message: .*verify .*then call boss_wrap again\. Nothing closed\./);
+	await a.tool("boss_wrap", { summary: "Merged PR #2100 again.", delivery: NOT_DEPLOYED });
+	const asked = world.broker.delivered.filter((d) => d.to === "tower-wA" && d.message.includes("why=blocked"));
+	assert.equal(asked.length, 1, "asked once");
+	assert.ok(asked[0]!.message.includes("For the boss: Wrap up main-1? (NOT DEPLOYED: boss)\nDelivery: pending — owner boss; tracked NC-872; nixos-config host installs\nMerged PR #2100."), asked[0]!.message);
+	assert.equal(world.broker.delivered.filter((d) => d.message.includes("why=milestone")).length, 0);
+	assert.equal(a.stopped, false);
+	off += 2 * IDLE_MS;
+	await looks.at(-1)!();
+	await settle();
+	assert.equal(a.sent.filter((m) => m.customType === WRAP_MESSAGE).length, 0, "the nudge holds");
+});
+
+for (const tracked of ["car NC-872", `head ${HEAD.slice(0, 12)}`]) test(`WD-D3 b: a pending wrap whose tracked names an in-flight car of this session (${tracked}) is car-tracked: auto mode approves it`, async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const r = await mainRig();
+	auto(true, 1);
+	carFile();
+	carFile({ project: "other", head: "c".repeat(40), coordinator: "someone-else" });
+	const done = await r.a.tool("boss_wrap", { summary: "Sent NC-872's car.", delivery: { state: "pending", evidence: "the train lands it", owner: "train", tracked } });
+	assert.deepEqual(done.details, { wrapped: true, auto: true });
+	assert.ok(world.broker.delivered.some((d) => d.message.includes(`auto mode approving: [delivery pending: owner train; tracked ${tracked}; the train lands it] Sent NC-872's car.`)));
+	await until(() => r.a.stopped, "session closed");
+});
+
+test("WD-D3 a: deployed or not-needed while a car of this session rides a train is refused, naming the car and the pending form", async () => {
+	const r = await mainRig();
+	auto(true, 1);
+	carFile();
+	carFile({ ticket: "NC-9", head: "c".repeat(40), coordinator: "someone-else" });
+	carFile({ ticket: "NC-7", head: "d".repeat(40), ended: "landed" });
+	for (const state of ["deployed", "not-needed"]) {
+		const why = await refusalOf(r.a, { summary: "Done.", delivery: { state, evidence: "e" } });
+		assert.ok(why.startsWith('Not ready to wrap up: car NC-872 (aaaaaaaaaaaa) of yours was received and has not landed: wrap with delivery {state: "pending", owner: "train", tracked: "NC-872", evidence: the step that remains}'), why);
+		assert.doesNotMatch(why, /NC-9|NC-7/, "another session's car, and a landed one, are not in flight");
+	}
+	assert.deepEqual([r.a.dialogs.length, r.a.stopped], [0, false]);
+});
+
+for (const ended of ["landed", "returned", "dropped"] as const) test(`WD-D3 c: a pending wrap tracked on a ${ended} car of this session is refused with that car's next step`, async () => {
+	const r = await mainRig();
+	auto(true, 1);
+	carFile({ ended });
+	const why = await refusalOf(r.a, { summary: "Done.", delivery: { state: "pending", evidence: "the train lands it", owner: "train", tracked: "NC-872" } });
+	const words = { landed: "landed already, so no car notice follows it", returned: "was returned: rework it and send a new car slip", dropped: "was dropped from its train" }[ended];
+	assert.ok(why.startsWith(`Not ready to wrap up: car NC-872 (aaaaaaaaaaaa) ${words}`), why);
+	assert.equal(r.a.stopped, false);
+});
+
+for (const how of ["a file it cannot read", "a link"] as const) test(`WD-D3: a cars folder with ${how} never makes a wrap car-tracked: the boss is asked even under auto mode`, async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const r = await mainRig();
+	auto(true, 1);
+	const dir = carFile();
+	if (how === "a link") {
+		const real = join(world.stateDir, "elsewhere");
+		renameSync(dir, real);
+		symlinkSync(real, dir);
+	} else writeFileSync(join(dir, "web-ffffffffffff.json"), "{ not json");
+	const call = r.a.tool("boss_wrap", { summary: "Sent NC-872's car.", delivery: { state: "pending", evidence: "the train lands it", owner: "train", tracked: "NC-872" } });
+	await until(() => r.a.dialogs.length === 1 || r.a.stopped, "asked or wrapped");
+	assert.equal(r.a.stopped, false, "not car-tracked: never auto-approved");
+	assert.equal(r.a.dialogs[0]!.title, "Wrap up main-1? (NOT DEPLOYED: train)");
+	assert.match(String(r.a.dialogs[0]!.second), /sb could not read every car file: the cars folder of acme/);
+	r.a.dialogs[0]!.settle(false);
+	assert.deepEqual((await call).details, { wrapped: false });
+});
+
+test("WD-D3, RV-F001: the boss's yes re-runs the car checks: a car that landed while he read the dialog makes the pending wrap on it stale", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const r = await mainRig();
+	carFile();
+	const call = r.a.tool("boss_wrap", { summary: "Sent NC-872's car.", delivery: { state: "pending", evidence: "the train lands it", owner: "train", tracked: "NC-872" } });
+	await until(() => r.a.dialogs.length === 1, "the boss is asked");
+	assert.equal(r.a.dialogs[0]!.title, "Wrap up main-1? (NOT DEPLOYED: train)");
+	carFile({ ended: "landed" });
+	r.a.dialogs[0]!.settle(true);
+	assert.match(textOf(await call), /^The boss said yes, but while he was asked: car NC-872 \(aaaaaaaaaaaa\) landed already, so no car notice follows it.*Nothing closed and nothing was sent/);
+	assert.equal(world.broker.delivered.filter((d) => d.to === "tower-wA").length, 0);
+	assert.equal(r.a.stopped, false);
 });

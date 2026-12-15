@@ -14,6 +14,8 @@ let world = new World();
 const stop = async () => { await world.stopAll(); world = new World(); };
 afterEach(stop);
 const now = Date.parse("2031-02-03T04:05:06Z"), summary = "Sent the first batch.";
+/** The work waits on the customer (docs/specs/2026-12-15-wrap-delivery.md, WD-D6): pending, and no car follows it. Its words differ from the private wait's, which never travel. */
+const delivery = { state: "pending", evidence: "the customer confirms", owner: "customer", tracked: "this project's ttt backlog" };
 const hold = (): Task => ({ id: 1, uid: "t_aaaaaaaaaa", subject: "Check the quote", status: "in_progress", description: "Compare the totals", metadata: { waitsOn: "Mia to confirm", next: "Recheck the tax" } });
 const pair = (): Task[] => [Object.assign(hold(), { anchor: "npm test", points: 3, check: { commands: ["npm test"] }, evidence: [{ command: "npm test", result: "pass", at: new Date(now).toISOString() }] }),
 	{ id: 2, uid: "t_bbbbbbbbbb", subject: "Reply", status: "pending", blockedBy: [1] }];
@@ -47,7 +49,7 @@ async function rig(tasks = pair(), ui = false, project = repos().sb) {
 	reset(tasks);
 	const auto = () => writeFileSync(join(state, AUTO_FILE), JSON.stringify(seal({ v: 1, rev: 1, on: true, since: new Date(now).toISOString(), by: { via: "pi", name: "test" } })));
 	if (!ui) auto();
-	const wrap = (backlog?: string, line = summary) => a.tool("boss_wrap", { summary: line, ...(backlog !== undefined && { backlog }) });
+	const wrap = (backlog?: string, line = summary) => a.tool("boss_wrap", { summary: line, delivery, ...(backlog !== undefined && { backlog }) });
 	const preview = async () => {
 		const r = await wrap("preview"), token = (r.details as { backlog?: string }).backlog;
 		assert.ok(token && /^[0-9a-f]{64}$/.test(token), text(r)); return token;
@@ -203,4 +205,17 @@ test("unclaimed posts still need a person in auto; preview names the post and st
 	const result = w.wrap(await w.preview()); await until(() => w.a.dialogs.length, "pool question");
 	assert.ok(String(w.a.dialogs[0]!.second).includes(post.id)); w.a.dialogs[0]!.settle(false);
 	assert.deepEqual((await result).details, { wrapped: false }); assert.equal(w.store.list().records.length, 1); assert.equal(w.control.moves, 0);
+});
+
+test("WD-D6: a backlog wrap with delivery pending follows the backlog rules only: auto mode applies it with no dialog and no tower question, and the delivery line is shown and sent", async () => {
+	const w = await rig(pair(), true); w.auto();
+	const preview = await w.wrap("preview"), token = (preview.details as { backlog?: string }).backlog;
+	assert.ok(token, text(preview));
+	assert.ok(text(preview).includes("Delivery: pending — owner customer; tracked this project's ttt backlog; the customer confirms"), text(preview));
+	const r = await w.wrap(token);
+	assert.equal((r.details as { wrapped: boolean }).wrapped, true, text(r));
+	assert.equal(w.a.dialogs.length, 0, "the boss asked for the pause: no dialog");
+	assert.ok(!world.broker.delivered.some(d => d.message.includes("why=blocked")), "no tower question");
+	assert.ok(world.broker.delivered.some(d => d.message.includes("why=milestone") && d.message.includes(`auto mode approving: [delivery pending: owner customer; tracked this project's ttt backlog; the customer confirms] ${summary}`)));
+	await until(() => world.gone.has(w.a.id), "session closed");
 });

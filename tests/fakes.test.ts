@@ -26,7 +26,7 @@ test("stopAll waits for a wrap's quit: its marker cannot recreate the world's ro
 		if (type === "session_shutdown") await gate.promise;
 		await fire(type, event);
 	};
-	await main.tool("boss_wrap", { summary: "Done." });
+	await main.tool("boss_wrap", { summary: "Done.", delivery: { state: "not-needed", evidence: "nothing ships from this test" } });
 	await until(() => main.stopped, "wrap requested the quit");
 	await tower.stop();
 	let marked = false;

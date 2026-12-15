@@ -71,6 +71,10 @@ const NOT_IN_RUN = /is not available in a tower run/;
 /** A pi that kept the shell and the editors besides the run's tools (an extension turned them back on): only the run mode's own check stands between the model and them. */
 const WIDE = [...LOCAL_RUN_TOOLS, "bash", "write", "edit", "subagent", "subagent_resume", "intercom"];
 
+test("tool checks require a ready run before prompting the model", async () => {
+	await assert.rejects(rig(server({ ok: false, error: "fixture refusal" }), { startOf: () => "START" }), /fixture refusal/);
+});
+
 test("a run's pi is given the tower tools and read-only files and nothing else: bash, write, edit, and the other tools of the session are not even registered, and every tool the run registers is active", async () => {
 	const srv = server();
 	const r = await rig(srv, { tools: LOCAL_RUN_TOOLS });

@@ -9,7 +9,7 @@ import { allyPaneGate, proofGate } from "./typegate.ts";
 import { nestedShells, programName, programProcs } from "./standing.ts";
 import { retryGate, tableGate } from "./typegate.ts";
 import { clearTimer, type RunRecord, writeRun, writeTimer } from "./towerrunstore.ts";
-import { type QueuedEvent } from "./towerstore.ts";
+import { type QueuedEvent, QueueFull } from "./towerstore.ts";
 import { HEAD_RUN_TOOLS, LOCAL_RUN_TOOLS } from "../runallow.ts";
 import { underLoad } from "./load.ts";
 import { towerContextArgs } from "./runcontext.ts";
@@ -455,10 +455,15 @@ export function createRunStart(c: RunCore) {
 	}
 	const fire = (svc: Svc) => {
 		svc.timer = undefined;
-		clearTimer(slot, svc.ref.workspace);
 		try {
 			append(slot, svc.ref.record(), { kind: "timer", text: "The follow-up you asked for with wakeAfter is due.", at: iso(now()) });
-		} catch (cause) { return error("timer", (cause as Error).message); }
+			clearTimer(slot, svc.ref.workspace);
+		} catch (cause) {
+			// A full queue admitted nothing. Keep the original due time across a restart;
+			// another wakeAfter or a detach cancels this retry as it does a regular timer.
+			if (cause instanceof QueueFull) svc.timer = setTimeout(() => fire(svc), 60_000).unref();
+			return error("timer", (cause as Error).message);
+		}
 		poke(svc);
 	};
 	return { allyPaneHeld, release, poke, allyOurs, markAllies, handBack, claimUntil, schedule, heldUntil, pokeAlly, proveEmpty };

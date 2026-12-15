@@ -14,7 +14,7 @@ export const FILES = { record: "server.json", lock: "server.lock", stale: "serve
 /** A restart record counts as under way while its `since` is no older than this (the starting server touches it every TOUCH_MS). */
 export const FRESH_MS = 10_000;
 export const TOUCH_MS = 2000;
-/** A lock older than this is taken over even from a live holder: no start or restart may take that long (a start waits 20 s for hello, 60 s on Windows, and a restart waits up to 15 s for the old server first). */
+/** A start/restart lock may time out even with a live holder. Never time out an offline queue writer halfway through a batch. */
 export const LOCK_MAX_MS = 120_000;
 const MARKER_MAX_MS = 10_000;
 
@@ -436,7 +436,7 @@ export async function takeLock(slot: Slot, by: string, deps: LockDeps = {}, wait
 			// A lock that cannot be read was caught being written, or is garbage a crash left: it is garbage once it is a few seconds old.
 			const stale = raw === undefined ? false
 				: !held || typeof held.pid !== "number" ? now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? 0) > MARKER_MAX_MS
-				: !holderAlive(held, deps) || now() - Date.parse(held.since) > maxMs;
+				: !holderAlive(held, deps) || (by !== "cli queue" && held.by !== "cli queue" && now() - Date.parse(held.since) > maxMs);
 			if (stale && raw !== undefined && removeStale(lock, marker, raw, now)) {
 				deps.note?.("lock-taken-over", { holder: held?.pid ?? 0, by: held?.by ?? "unknown", since: held?.since ?? "unknown" });
 				continue;

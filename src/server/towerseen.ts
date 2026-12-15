@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { bodyOf, fieldsOf } from "../headerfields.ts";
 import type { Slot } from "./record.ts";
+import { heldMessages } from "./queuejournal.ts";
 import { ensureDir, readQueue, type QueuedEvent, towerDir, writeDurableText } from "./towerstore.ts";
 
 // The intercom messages a tower service has taken, for dedupe (docs/specs/2026-10-26-sb-backend.md, Queueing and concurrency, Dedupe). `seen.jsonl` keeps, per taken message, the sender id, the base
@@ -52,7 +53,16 @@ const parse = (line: string): SeenRow | undefined => {
 /** The dedupe state of one workspace: the file read, the queue's intercom events added to it, old and surplus entries dropped. */
 export function openSeen(slot: Slot, workspace: string, now: () => number): Seen {
 	const file = join(towerDir(slot, workspace), FILE);
-	const rows = new Map<string, SeenRow>();
+	const rows = new Map<string, SeenRow>(), held = new Map<string, string>();
+	// A quarantine can outlast the 48-hour receipt ledger. Keep its sender keys separate:
+	// they never evict a receipt and a restart cannot turn a retry into a new queue row.
+	const retain = (event: QueuedEvent) => {
+		if (event.kind !== "intercom" || !event.messageId || !event.from) return;
+		held.set(key(event.from.id, baseId(event.messageId)), hashOf(event.text));
+		const dlv = dlvOf(event.text);
+		if (dlv) held.set(key(event.from.id, dlv.text), "");
+	};
+	for (const event of heldMessages(towerDir(slot, workspace))) retain(event);
 	let text = "", lines = 0;
 	try {
 		text = readFileSync(file, "utf8");
@@ -65,6 +75,7 @@ export function openSeen(slot: Slot, workspace: string, now: () => number): Seen
 	let added = false;
 	for (const event of [...readQueue(slot, workspace), ...readQueue(slot, workspace, true)]) {
 		if (event.kind !== "intercom" || !event.messageId || !event.from) continue;
+		retain(event);
 		const base = baseId(event.messageId), dlv = dlvOf(event.text), at = Date.parse(event.at) || now();
 		if (dlv && !rows.has(key(event.from.id, dlv.text))) (rows.set(key(event.from.id, dlv.text), { from: event.from.id, base: dlv.text, hash: "", at }), (added = true));
 		if (rows.has(key(event.from.id, base))) continue;
@@ -89,11 +100,11 @@ export function openSeen(slot: Slot, workspace: string, now: () => number): Seen
 	}
 	return {
 		check(from, messageId, body) {
-			const found = rows.get(key(from, baseId(messageId)));
-			if (found) return found.hash === hashOf(body) ? "seen" : "conflict";
+			const k = key(from, baseId(messageId)), hash = rows.get(k)?.hash ?? held.get(k);
+			if (hash !== undefined) return hash === hashOf(body) ? "seen" : "conflict";
 			const dlv = dlvOf(body);
 			if (!dlv) return "new";
-			if (rows.has(key(from, dlv.text)) || rows.has(key(from, dlv.any))) return "seen";
+			if (rows.has(key(from, dlv.text)) || held.has(key(from, dlv.text)) || rows.has(key(from, dlv.any))) return "seen";
 			const other = key(from, `${dlv.any}:`);
 			return [...rows.keys()].some((k) => k.startsWith(other)) ? "reused" : "new";
 		},

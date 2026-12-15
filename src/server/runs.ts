@@ -8,7 +8,7 @@ import { readPointer, sessionsRoot } from "./bossconv.ts";
 import { deliveryId } from "./towerseen.ts";
 import { retryGate } from "./typegate.ts";
 import { listRuns, readNotes, readTimer, type Outcome, type RunRecord, settledOf, withCovers, writeRun } from "./towerrunstore.ts";
-import { dropParked, HEAD_KEY, type QueuedEvent, readQueue, readTold, removeEvent, unparkEvent, updateEvent } from "./towerstore.ts";
+import { dropParked, HEAD_KEY, type QueuedEvent, QueueFull, readQueue, readTold, removeEvent, unparkEvent, updateEvent } from "./towerstore.ts";
 import type { RunWho } from "./rungate.ts";
 import { readRecovery, retryText } from "./crashretry.ts";
 import { type RunHub, createRunCore, onDisk, mayAppear } from "./runcore.ts";
@@ -225,7 +225,12 @@ export function createRuns(o: RunsOptions) {
 			const svc = services.get(workspace);
 			if (c.n.stopped || !svc) return false; // a server that is stopping queues nothing (RV5-F002)
 			if (waitingOf(svc).some((e) => e.kind === "notice" && e.messageId === key)) return true;
-			append(slot, svc.ref.record(), { kind: "notice", text, at: iso(now()), messageId: key });
+			try { append(slot, svc.ref.record(), { kind: "notice", text, at: iso(now()), messageId: key }); }
+			catch (cause) {
+				if (!(cause instanceof QueueFull)) throw cause;
+				error("queue", `${workspace}: ${cause.message}`);
+				return false;
+			}
 			poke(svc);
 			return true;
 		},

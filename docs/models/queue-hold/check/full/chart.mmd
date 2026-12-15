@@ -1,0 +1,51 @@
+---
+title: "One workspace queue snapshot"
+---
+stateDiagram-v2
+  s0: Preview
+  s1: Holding the selection, 0 archived
+  s2: Snapshot invalidated
+  s3: Preview with a later arrival
+  s4: Holding the selection, 1 archived
+  s5: Holding the selection, 0 archived with a later arrival
+  s6: Holding the selection, 2 archived
+  s7: Holding the selection, 1 archived with a later arrival
+  s8: Quarantined
+  s9: Holding the selection, 2 archived with a later arrival
+  s10: Quarantined with a later arrival
+  s11: Restoring, 0 parked
+  s12: Restoring, 1 parked
+  s13: Restoring, 0 parked with a later arrival
+  s14: Restoring, 2 parked
+  s15: Restoring, 1 parked with a later arrival
+  s16: Restoring, 2 parked with a later arrival
+  s17: Awaiting review
+  s18: Awaiting review with a later arrival
+  [*] --> s0
+  s0 --> s1: confirm the snapshot
+  s0 --> s2: a selected row changes
+  s0 --> s3: another event arrives
+  s1 --> s4: archive an original
+  s1 --> s5: another event arrives
+  s3 --> s5: confirm the snapshot
+  s3 --> s2: a selected row changes
+  s4 --> s6: archive an original
+  s4 --> s7: another event arrives
+  s5 --> s7: archive an original
+  s6 --> s8: seal the archive
+  s6 --> s9: another event arrives
+  s7 --> s9: archive an original
+  s8 --> s10: another event arrives
+  s8 --> s11: request review
+  s9 --> s10: seal the archive
+  s10 --> s13: request review
+  s11 --> s12: write a parked copy
+  s11 --> s13: another event arrives
+  s12 --> s14: write a parked copy
+  s12 --> s15: another event arrives
+  s13 --> s15: write a parked copy
+  s14 --> s16: another event arrives
+  s14 --> s17: show both for review
+  s15 --> s16: write a parked copy
+  s16 --> s18: show both for review
+  s17 --> s18: another event arrives

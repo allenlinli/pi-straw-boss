@@ -18,7 +18,7 @@ import { wrapPath } from "../wraprecord.ts";
 import { fileId } from "../peertargets.ts";
 import { writerAlive } from "./traingate.ts";
 
-// Retention table: roles need 14d of inactivity, no holder, and no live/revivable successor; towers need 14d since a successful missing look;
+// Retention: roles need 14d of inactivity, no holder, and no live/revivable successor; towers need 14d missing and no pending work or archive;
 // trainboards and trains share the authoritative train end + 30d rule (train/board.ts), with live/open trains and indexed ledgers protected;
 // revive ledgers need 7d of inactivity, no role, and no lock. Head, link and procs use their own lifecycle or carry durable user state.
 const DAY = 86_400_000, ROLE_AGE = 14 * DAY, MISSING_AGE = 14 * DAY, REVIVE_AGE = 7 * DAY;
@@ -129,7 +129,7 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 					if (!dryRun) writeDurable(mark, now);
 					out.tower.newlyMissing++;
 				} else if (now - since >= MISSING_AGE) {
-					if (!stat(dir)?.isDirectory()) return;
+					if (!stat(dir)?.isDirectory() || stat(join(dir, "quarantine")) || entries(join(dir, "queue")).length) return;
 					remove(dir, true);
 					out.tower.remove++;
 				}

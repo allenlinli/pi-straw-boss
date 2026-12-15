@@ -1,0 +1,73 @@
+import { createHash } from "node:crypto";
+import { lstatSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { readOwnedText } from "./record.ts";
+import type { QueuedEvent } from "./towerstore.ts";
+
+// The only in-progress batch in a workspace. Publishing this file fences the entire selection
+// before the first move. Renaming it into the archive publishes the result after the last one.
+export const PENDING = "queue-hold.pending.json", ARCHIVE = "quarantine";
+export const EVENT_ID = /^[a-f0-9]{16}$/, SNAPSHOT = /^(0|[1-9]\d{0,15})-[a-f0-9]{64}$/;
+export interface Entry extends Pick<QueuedEvent, "id" | "seq" | "kind" | "at"> {
+	bytes: number;
+	sha256: string;
+}
+export interface Selection { owner: string; rows: Entry[] }
+export interface Journal extends Selection {
+	snapshot: string;
+	operation: "quarantine" | "restore";
+	started: string;
+}
+export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+export function token({ owner, rows }: Selection): string {
+	return `${rows.at(-1)?.seq ?? 0}-${digest(JSON.stringify({ owner, rows }))}`;
+}
+export const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+export function directory(path: string): boolean {
+	const info = stat(path);
+	if (!info) return false;
+	if (!info.isDirectory() || (process.getuid && info.uid !== process.getuid() && info.uid !== 0)) throw new Error("Unsafe tower directory");
+	return true;
+}
+export function owned(path: string): string {
+	const info = stat(path);
+	if (!info?.isFile() || info.nlink !== 1) throw new Error("Unsafe or missing tower file");
+	const raw = readOwnedText(path);
+	if (raw === undefined || info.size !== Buffer.byteLength(raw)) throw new Error("Unreadable tower file");
+	return raw;
+}
+export function parse<T>(text: string): T {
+	try { return JSON.parse(text) as T; } catch { throw new Error("Unreadable tower evidence"); }
+}
+export function journal(path: string): Journal | undefined {
+	if (!stat(path)) return;
+	const j = parse<Journal>(owned(path));
+	if (!j || !["restore", "quarantine"].includes(j.operation) || !SNAPSHOT.test(j.snapshot) || !Array.isArray(j.rows) || !j.rows.length ||
+		!j.rows.every(r => r && EVENT_ID.test(r.id) && Number.isSafeInteger(r.seq) && r.seq >= 0) || token(j) !== j.snapshot) throw new Error("Invalid queue hold evidence");
+	return j;
+}
+export const pending = (base: string) => journal(join(base, PENDING));
+export const archives = (base: string) => {
+	const root = join(base, ARCHIVE);
+	return directory(root) ? readdirSync(root).filter(n => SNAPSHOT.test(n)).sort() : [];
+};
+export const entryName = (row: Pick<Entry, "seq" | "id">) => `${String(row.seq).padStart(10, "0")}-${row.id}.json`;
+
+/** Sender retries must not recreate a held message, even when a crash lost its ordinary receipt. */
+export function* heldMessages(base: string): Generator<QueuedEvent> {
+	const active = pending(base);
+	for (const snapshot of archives(base)) {
+		const folder = join(base, ARCHIVE, snapshot);
+		if (!directory(folder) || stat(join(folder, "restore.json"))) continue;
+		const j = active?.snapshot === snapshot ? active : journal(join(folder, "quarantine.json"));
+		if (!j) continue; // interrupted before the fence was published
+		if (j.snapshot !== snapshot) throw new Error("Invalid queue hold identity");
+		for (const row of j.rows) {
+			if (row.kind !== "intercom") continue;
+			const file = join(folder, entryName(row));
+			const raw = owned(active === j && !stat(file) ? join(base, "queue", entryName(row)) : file);
+			if (digest(raw) !== row.sha256) throw new Error("Changed quarantine evidence");
+			yield parse<QueuedEvent>(raw);
+		}
+	}
+}

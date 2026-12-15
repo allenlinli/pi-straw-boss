@@ -1,0 +1,126 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { type Slot, renameInto, towerId } from "./record.ts";
+import { ARCHIVE, PENDING, EVENT_ID, type Entry, type Journal, archives, digest, directory, entryName, journal, owned, parse, pending, stat, token } from "./queuejournal.ts";
+import type { RunRecord, NoteRow } from "./towerrunstore.ts";
+import { type QueuedEvent, type ServiceRecord, MAX_QUEUE, ensureDir, headDir, safe, towerDir, towersDir, writeDurable } from "./towerstore.ts";
+
+// Only the offline CLI calls this writer, under the slot's start lock. There is no run-token,
+// remote, GUI or control-socket entry point. Never return a body, sender or path to the CLI.
+export type Operation = { kind: "preview"; ids?: string[] } | { kind: "quarantine"; snapshot: string; ids?: string[] } | { kind: "restore"; snapshot: string };
+const names = (dir: string) => directory(dir) ? readdirSync(dir).filter(n => n.endsWith(".json")) : [];
+const idsOf = (value: unknown): value is string[] => Array.isArray(value) && value.every(v => typeof v === "string");
+
+/** Unlike the status readers, maintenance cannot skip unreadable evidence. A note can outlive
+ * the run that committed it. An old record without acknowledgements cannot prove a return. */
+function ownership(base: string, workspace: string) {
+	const unavailable = new Set<string>(), runs = join(base, "runs"), notes = join(base, "notes.jsonl");
+	for (const name of names(runs)) {
+		const r = parse<RunRecord>(owned(join(runs, name)));
+		if (!r || typeof r.id !== "string" || `${safe(r.id)}.json` !== name || r.workspace !== workspace || !["local", "ally"].includes(r.kind) ||
+			!idsOf(r.events) || (r.acted !== undefined && !idsOf(r.acted)) || (r.covered !== undefined && !idsOf(r.covered))) throw new Error("Ambiguous run evidence");
+		if (!r.outcome || !["done", "timeout", "quit", "crashed", "herdr-restart"].includes(r.outcome)) throw new Error("An unfinished run may own this queue");
+		for (const id of [...(r.acted ?? r.events), ...(r.covered ?? [])]) unavailable.add(id);
+	}
+	if (stat(notes)) for (const line of owned(notes).split("\n")) {
+		if (!line.trim()) continue;
+		const n = parse<NoteRow>(line);
+		if (!n || typeof n.run !== "string" || !["local", "ally"].includes(n.kind) || (n.covers !== undefined && !idsOf(n.covers))) throw new Error("Ambiguous note evidence");
+		for (const id of n.covers ?? []) unavailable.add(id);
+	}
+	return unavailable;
+}
+
+function identity(slot: Slot, workspace: string) {
+	const base = towerDir(slot, workspace);
+	if (base !== join(towersDir(slot), workspace) || !directory(towersDir(slot)) || !directory(base)) throw new Error("Unknown workspace tower");
+	const head = join(headDir(slot), "service.json");
+	if (directory(headDir(slot)) && stat(head)) {
+		const h = parse<ServiceRecord>(owned(head));
+		if (h?.kind !== "head" || typeof h.workspace !== "string" || h.workspace === workspace) throw new Error("Ambiguous head workspace");
+	}
+	const svc = parse<ServiceRecord>(owned(join(base, "service.json")));
+	if (!svc || svc.kind !== undefined || svc.workspace !== workspace || svc.id !== towerId(slot, workspace) || typeof svc.created !== "string" || !Number.isFinite(Date.parse(svc.created)) ||
+		typeof svc.pane !== "string" || typeof svc.tab !== "string" || !Number.isSafeInteger(svc.seq) || svc.seq < 0) throw new Error("Ambiguous workspace owner");
+	return { base, owner: digest(JSON.stringify([slot.dir, slot.hash, workspace, svc.id, svc.created])) };
+}
+
+interface Row { event: QueuedEvent; entry: Entry; legacy: boolean }
+function rowAt(dir: string, name: string, legacy = false): Row {
+	const path = join(dir, name), raw = owned(path), event = parse<QueuedEvent>(raw);
+	if (!event || typeof event.id !== "string" || !EVENT_ID.test(event.id) || !Number.isSafeInteger(event.seq) || event.seq < 0 || entryName(event) !== name ||
+		!["boss", "timer", "notice", "intercom"].includes(event.kind) || typeof event.at !== "string" || !Number.isFinite(Date.parse(event.at)) || typeof event.text !== "string" ||
+		(event.kind === "intercom" && (typeof event.from?.id !== "string" || typeof event.messageId !== "string"))) throw new Error("Ambiguous queue row");
+	const { id, seq, kind, at } = event;
+	return { event, legacy, entry: { id, seq, kind, at, bytes: Buffer.byteLength(raw), sha256: digest(raw) } };
+}
+const eligible = ({ event: e, legacy }: Row, excluded: Set<string>) => !legacy && e.taken === undefined && e.parked === undefined && e.drop === undefined && !excluded.has(e.id);
+function inspect(queue: string) {
+	const legacy = join(queue, "parked"), rows = new Map<string, Row>(), sequences = new Set<number>();
+	for (const dir of [queue, legacy]) for (const name of names(dir)) {
+		const row = rowAt(dir, name, dir === legacy), { id, seq } = row.entry;
+		if (rows.has(id) || sequences.has(seq)) throw new Error("The snapshot contains an ambiguous queue identity");
+		rows.set(id, row);
+		sequences.add(seq);
+	}
+	return { rows, sequences };
+}
+const stale = () => new Error("The snapshot changed or ownership is ambiguous; inspect it again");
+
+export function queueHold(slot: Slot, workspace: string, op: Operation, now: number) {
+	const { base, owner } = identity(slot, workspace), queue = join(base, "queue"), root = join(base, ARCHIVE);
+	const excluded = ownership(base, workspace), active = pending(base), { rows, sequences } = inspect(queue);
+	const batches = archives(base);
+	const preview = (ids?: string[], limit = Infinity) => {
+		const chosen = new Set(ids);
+		const selected = [...rows.values()].filter(row => row.entry.seq <= limit && (!ids || chosen.has(row.entry.id)) && eligible(row, excluded))
+			.map(row => row.entry).sort((a, b) => a.seq - b.seq);
+		if (ids && (ids.length !== chosen.size || selected.length !== ids.length)) throw stale();
+		return { owner, rows: selected };
+	};
+	if (op.kind === "preview") {
+		if (active) return { workspace, pending: active.operation, snapshot: active.snapshot, rows: active.rows };
+		const plan = preview(op.ids);
+		return { workspace, rows: plan.rows, skipped: rows.size - plan.rows.length, snapshot: plan.rows.length ? token(plan) : null, batches };
+	}
+	const { snapshot, kind } = op, folder = join(root, snapshot), marker = join(base, PENDING);
+	if (active && (active.operation !== kind || active.snapshot !== snapshot)) throw new Error(`Resume --${active.operation} ${active.snapshot} first`);
+	const found = directory(folder), seal = join(folder, "quarantine.json"), review = join(folder, "restore.json");
+	if (found && stat(review)) throw new Error("This snapshot was already restored for review");
+	const held = found ? journal(seal) : undefined;
+	if (kind === "quarantine" && held) throw new Error("This snapshot is already quarantined");
+	if (kind === "restore" && (held?.operation !== "quarantine" || held.snapshot !== snapshot)) throw stale();
+	const plan = active ?? held ?? preview(op.kind === "quarantine" ? op.ids : undefined, Number(snapshot.split("-")[0]));
+	if (!plan.rows.length || plan.owner !== owner || token(plan) !== snapshot) throw stale();
+	const batch: Journal = active ?? { owner, rows: plan.rows, operation: kind, snapshot, started: new Date(now).toISOString() };
+	const work: (() => void)[] = [];
+	// Validate the entire batch before publishing the fence. On retry, exactly one original must
+	// exist for each id, and every existing review copy must be our own byte-for-byte output.
+	for (const entry of batch.rows) {
+		const name = entryName(entry), destination = join(folder, name), source = join(queue, name);
+		const current = rows.get(entry.id), archived = found && stat(destination) ? rowAt(folder, name) : undefined;
+		const original = archived ?? current;
+		if (!original || original.entry.seq !== entry.seq || original.entry.sha256 !== entry.sha256 || !eligible(original, excluded)) throw stale();
+		if (kind === "quarantine") {
+			if (archived) { if (!active || current) throw stale(); continue; }
+			if (process.platform !== "win32" && (stat(source)!.mode & 0o077)) throw new Error("Unsafe queue file permissions");
+			work.push(() => renameInto(source, destination));
+		} else {
+			if (!archived) throw stale();
+			const parked = { ...archived.event, parked: true };
+			if (current) {
+				if (!active || current.legacy || current.entry.sha256 !== digest(JSON.stringify(parked))) throw stale();
+			} else {
+				if (sequences.has(entry.seq) || stat(source)) throw stale();
+				work.push(() => writeDurable(source, parked));
+			}
+		}
+	}
+	if (kind === "restore" && rows.size + work.length > 2 * MAX_QUEUE) throw new Error("Queue full; keep the archive until there is room for review");
+	if (!found) ensureDir(folder);
+	if (kind === "restore" && !directory(queue)) ensureDir(queue);
+	if (!active) writeDurable(marker, batch);
+	for (const perform of work) perform();
+	renameInto(marker, kind === "restore" ? review : seal);
+	return { workspace, snapshot, state: kind === "restore" ? "parked" : "quarantined", count: batch.rows.length };
+}

@@ -8,7 +8,7 @@ import type { Kit } from "./state.ts";
 import { trainToken } from "./trainrole.ts";
 import type { MainDuty } from "./mainduty.ts";
 import { stepOf } from "./trainsign.ts";
-import { trainboardDir } from "./train/board.ts";
+import { boardPath, onBoardWrite, trainboardDir } from "./train/board.ts";
 
 const REFRESH_MS = 4 * 60_000;
 /** How long a train waits after its step changes before it writes `sb_step`: five times the subagent detection delay (`detectMs`, 1 s), so 5 s. */
@@ -47,12 +47,13 @@ export function createPresence(kit: Kit, mainDuty: MainDuty) {
 		stepSoon = setTimeout(() => ((stepSoon = undefined), void publish()), detectMs * STEP_DEBOUNCE_FACTOR);
 		stepSoon.unref();
 	};
-	// A train watches its project's trainboard folder for a change of its own board; the watch is best effort, the refresh is the safety net.
-	let watcher: FSWatcher | undefined;
+	// Subscribe before reading, even without a project folder. Keep the directory watch for other processes and the refresh as a safety net.
+	let watcher: FSWatcher | undefined, offBoard: (() => void) | undefined;
 	const watchBoard = () => {
 		if (watcher || !s.isTrain || !s.train || s.stopped) return;
 		const { project, code } = s.train;
 		try {
+			offBoard ??= onBoardWrite(boardPath(guiDir, project, code), stepChanged);
 			watcher = watch(join(trainboardDir(guiDir), project), { recursive: true }, (_event, file) => { if (file === null || String(file).split(/[\\/]/)[0] === code) stepChanged(); });
 			watcher.on("error", () => { watcher?.close(); watcher = undefined; });
 			watcher.unref();
@@ -65,11 +66,11 @@ export function createPresence(kit: Kit, mainDuty: MainDuty) {
 	const publishOnce = async (known?: Session[]) => {
 		const sbRole = s.stopped ? undefined : role();
 		if (sbRole) {
+			watchBoard();
 			s.ownName = nameOf((known ?? (await sessionList(s, s.c).catch(() => []))).find((x) => x.id === me())) || s.ownName;
 			// A failed read of Herdr leaves the subagents' tokens as they are; their TTL still runs.
 			const net = await netTokens(run, s.at, sbRole, s.ownName || me().slice(0, 8), Date.now(), world, whoAmI(sbRole)).catch(() => undefined);
 			await report(run, "pane", s.at.paneId, { sb_role: sbRole, sb_duty: sbRole === "main" ? mainDuty.now() : null, ...net?.own, ...(s.openedBy ? { sb_opened_by: s.openedBy } : {}), ...(s.isTrain && s.train ? { sb_train: trainToken(s.train) } : {}) }).catch(() => {});
-			watchBoard();
 			if (net) {
 				s.warnings?.recovered("herdr"); // this snapshot included the workspaces
 				s.kids = await markKids(run, net.kids, s.kids, net.joined);
@@ -111,11 +112,10 @@ export function createPresence(kit: Kit, mainDuty: MainDuty) {
 		/** The refresh stops. */
 		stop() {
 			clearInterval(timer);
-			timer = undefined;
 			clearTimeout(stepSoon);
-			stepSoon = undefined;
 			watcher?.close();
-			watcher = undefined;
+			offBoard?.();
+			[timer, stepSoon, watcher, offBoard] = [undefined, undefined, undefined, undefined];
 			unwatch();
 		},
 		/** The publish in flight, which shutdown waits for. */

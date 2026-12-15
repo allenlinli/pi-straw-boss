@@ -1,5 +1,5 @@
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { rowRefusal, type Risk, type Departs } from './risk.ts';
 import { FOLDER_CODE_RE, compareCodes, MAX_CAR_TICKETS, MAX_TICKET_CHARS, isCode, isObject, isoTime, jsonBytes, KINDS, MAX_SB_BYTES, type Holds, type Kind, type LoadSpec, isName, SHA_RE, kb } from "./spec.ts";
 import type { Clear, FactStep, StepStatus, TrainFacts, TrainState, Unwritten, Wait } from "./waits.ts";
@@ -291,11 +291,22 @@ const refuse = (list: string[]) => {
 	if (list.length) throw new Error(list.join("; "));
 };
 
+// Directory events can lag or coalesce. The train's own writer can nudge its pane after the rename, without passing it any unvalidated state.
+const boardWrites = new Map<string, Set<() => void>>();
+export function onBoardWrite(file: string, changed: () => void): () => void {
+	const key = resolve(file), listeners = boardWrites.get(key) ?? new Set<() => void>();
+	boardWrites.set(key, listeners.add(changed));
+	return () => { if (listeners.delete(changed) && !listeners.size) boardWrites.delete(key); };
+}
+
 /** Writes a train's board; refuses a board its readers would refuse, and leaves the old file as it was. Returns the path. */
 export function writeBoard(stateDir: string, board: Board): string {
 	refuse(validateBoard(board));
 	const file = boardPath(stateDir, board.project, board.code), folder = dirname(file);
 	writePrivate(file, `${JSON.stringify(board)}\n`, [trainboardDir(stateDir), dirname(folder), folder]);
+	for (const changed of boardWrites.get(resolve(file)) ?? []) {
+		try { changed(); } catch { /* A display failure cannot undo a committed board. */ }
+	}
 	return file;
 }
 

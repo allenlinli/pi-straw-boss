@@ -382,10 +382,12 @@ export function createLinkWaits(d: WaitsDeps) {
 		const targets = original || key ? known ?? await waitTargets(d) : undefined;
 		const raiser = original && targets?.resolve(ws, w, original, mains);
 		const addressed = key ? targets?.handle(ws, w, key, mains) : undefined;
-		const strict = !!key || !!(original && targets?.moved(original));
+		// Only D10 recorded a previously told holder gone twice. An unknown handle on first receipt stays unresolved.
+		const departed = !!w.missed?.length && addressed === null && targets?.trusted(w);
+		const strict = (!!key && !departed) || !!(original && targets?.moved(original));
 		const defer = () => { if (!w.unresolved) mark(ws, n, { unresolved: true }); };
 		if (strict && !addressed && !raiser) return defer();
-		const one = raiser || addressed?.main || (w.kind === "reply" ? undefined : ownerOf(w.owner, mains)), to = one ? [one] : mains.filter((m) => m.standing);
+		const one = raiser || addressed?.main || (w.kind === "reply" || key ? undefined : ownerOf(w.owner, mains)), to = one ? [one] : mains.filter((m) => m.standing);
 		// An approval no main here can decide goes back to its device's boss (D14): it never becomes a card on this computer's list.
 		if (!to.length) return again ? undefined : w.kind === "notice" ? (w.re !== undefined || w.noteOn ? toTower(ws, w, out) : undefined) : w.kind === "approval" ? bounce(ws, n) : toList(ws, n);
 		const told = await d.post(ws, to.map((m) => m.id), wake(w, !!one, out && { out, raiser: !!raiser }), "link_wait", { wait: `L${w.n}`, peer: peer(w) }).catch(() => false);

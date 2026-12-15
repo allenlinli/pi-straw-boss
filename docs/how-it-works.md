@@ -445,7 +445,8 @@ The reminder neither assigns the work again nor creates a card.
 
 **After rotation.** A `b:` handle names a session, not a display name.
 The router follows a unique recorded handover to a live main in the same workspace, checking the original team and the authority of a controller that opened the main.
-If it cannot verify the recipient, it keeps the wait for the next sweep instead of trying a namesake or a standing main.
+If the handle is unknown on arrival or the handover cannot be verified, the router keeps the wait for the next sweep instead of trying a namesake or a standing main.
+If a main it already notified leaves without handing over, two sweeps confirming its absence send the wait to a standing main or, failing that, the boss’s list.
 
 **A timeout after sending.** If the holder has not answered after 60 seconds, the request may still have gone through.
 Do not resend it: check `board_read {only:"waits"}` and confirm with the teammate.

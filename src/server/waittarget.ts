@@ -59,8 +59,11 @@ export async function waitTargets(d: WaitsDeps) {
 		const box = d.deviceId();
 		if (!box) return;
 		const candidates = [...new Set([...byId.keys(), ...mains.map(m => m.id)])].filter(id => wireId(box, id) === key);
+		// Only null (absent, no handover) permits D10 after a confirmed departure. Undefined is unverifiable.
+		if (!candidates.length) return null;
 		if (candidates.length !== 1) return;
 		const id = candidates[0]!, main = resolve(ws, peer, id, mains);
+		if (!main && !moved(id) && !mains.some(m => m.id === id)) return null;
 		return main && { main, moved: id !== main.id };
 	}
 	return { resolve, moved, handle, trusted };

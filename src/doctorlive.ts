@@ -17,7 +17,7 @@ const DESCRIPTION = "Before assuming a missing tool: check subagent, intercom, t
 export interface DoctorDeps {
 	env: NodeJS.ProcessEnv;
 	role: () => DoctorRole;
-	run?: () => boolean; // a tower run's pi: its tools are the server's `--tools` choice (runallow.ts), so no self-check
+	run?: () => boolean; // a tower run's pi: the server chose its tools (a local or head run's `--tools`, runallow.ts), so no self-check
 	tell?: (text: string, level: "info" | "warning" | "error") => void;
 	/** HEAD of a checkout (git rev-parse), for the stale check; undefined when it cannot be read. */
 	headOf?: (dir: string) => string | undefined;

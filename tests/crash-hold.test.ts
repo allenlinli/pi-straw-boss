@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import fs, { readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { nextHold, saveRecovery } from "../src/server/crashretry.ts";
+import { queueHold } from "../src/server/queuehold.ts";
+import { ARCHIVE, archives, entryName, pending } from "../src/server/queuejournal.ts";
+import { towerId } from "../src/server/record.ts";
+import { createRuns, type Runs } from "../src/server/runs.ts";
+import type { ServiceRef } from "../src/server/runtypes.ts";
+import { addNote, type RunRecord, writeRun } from "../src/server/towerrunstore.ts";
+import { openSeen } from "../src/server/towerseen.ts";
+import { appendEvent, bindDir, headDir, parkEvent, type QueuedEvent, readQueue, towerDir, unbindDir, updateEvent, writeService } from "../src/server/towerstore.ts";
+import { ServerWorld } from "./server-world.ts";
+
+const at = "2026-12-01T03:05:00.000Z", now = Date.parse(at) + 10_000;
+function rig(t: TestContext, ws = "wA", head = false) {
+	const world = new ServerWorld(), { slot } = world;
+	if (head) bindDir(slot, ws, headDir(slot));
+	const service = (workspace: string): ServiceRef => {
+		const record = { workspace, id: towerId(slot, workspace), created: at, label: workspace, name: "tower", pane: `${workspace}:p1`, tab: `${workspace}:t1`, seq: 0, ...(head && workspace === ws ? { kind: "head" as const } : {}) };
+		writeService(slot, record);
+		return { workspace, record: () => record, live: () => true, proven: async () => true, cwd: async () => world.root, towerKey: async () => undefined,
+			yieldPane: async () => {}, freed: () => {}, brief: async ({ events }) => ({ text: events.map(e => e.text).join(), digestKeys: [] }), clearDigest: async () => {}, allyBrief: async () => ({ text: "" }), allyLine: item => item.text };
+	};
+	const a = service(ws), b = service("wB"), base = towerDir(slot, ws);
+	const create = () => createRuns({ slot, now: () => now, enabled: () => true, max: () => 2, model: () => undefined, log: world.ctx().log, loadPerCore: () => 0,
+		timers: { wake: 60_000, watch: 60_000 }, alive: pid => world.live.has(pid), startOf: pid => `T-${pid}`, sleep: async () => {}, run: async () => assert.fail("no Herdr") });
+	let runs: Runs = create();
+	t.after(async () => { await runs.stop(); if (head) unbindDir(slot, ws); await world.close(); });
+	const attach = () => { runs.attach(a); runs.attach(b); return runs; };
+	const restart = async () => { await runs.stop(); runs = create(); return attach(); };
+	const send = (text: string, ref = a) => appendEvent(slot, ref.record(), { kind: "intercom", from: { id: "sender" }, messageId: text, text, at: new Date(now).toISOString() });
+	const crash = (extra: Partial<RunRecord> = {}) => {
+		const record: RunRecord = { workspace: ws, id: "lost", kind: "local", claimed: true, agent: "tower", pane: a.record().pane, pid: 901, started: "T-901", startedAt: at, endedAt: new Date(now - 1).toISOString(), outcome: "crashed", events: [], acted: [], ...extra };
+		writeRun(slot, record);
+		return record;
+	};
+	const file = (row: QueuedEvent) => join(base, "queue", entryName(row));
+	const preview = () => queueHold(slot, ws, { kind: "preview" }, now);
+	const archived = (row: QueuedEvent) => readFileSync(join(base, ARCHIVE, archives(base)[0]!, entryName(row)));
+	return { world, slot, ws, a, b, base, send, crash, file, attach, restart, archived, preview };
+}
+
+test("upgrade before the first poke: keep a claimed crash and the exact unresolved queue, not another tower or later arrivals", async t => {
+	const r = rig(t), { slot, ws } = r;
+	const old = r.send("old"), taken = r.send("taken"), done = r.send("done"), noted = r.send("noted"), park = r.send("park");
+	parkEvent(slot, ws, park);
+	const dead = r.crash({ events: [taken.id, done.id, noted.id], acted: [done.id] });
+	for (const e of [taken, done, noted]) updateEvent(slot, ws, { ...e, taken: { run: dead.id, at } });
+	addNote(slot, ws, { run: dead.id, at, kind: "local", note: "handled", covers: [noted.id] });
+	const after = r.send("after crash"), other = r.send("other", r.b);
+	writeFileSync(r.file(old), `  ${JSON.stringify(old)}\r\n`);
+	const original = [old, taken, after].map(e => readFileSync(r.file(e)));
+	const record = join(r.base, "runs", "lost.json"), claim = readFileSync(record);
+	const runs = r.attach();
+	assert.deepEqual(runs.queue(ws), [], "no old event, even one newer than the crash");
+	assert.equal(runs.startsWithin(ws, 60_000), false);
+	assert.deepEqual(runs.queue("wB"), [other]);
+	assert.equal(runs.startsWithin("wB", 60_000), true);
+	assert.deepEqual(readQueue(slot, ws, true), [{ ...park, parked: true }]);
+	assert.deepEqual([old, taken, after].map(r.archived), original);
+	assert.deepEqual(readFileSync(record), claim);
+	assert.equal(openSeen(slot, ws, () => now + 7 * 86_400_000).check("sender", "old~r1", old.text), "seen");
+	const fresh = runs.boss(ws, "new"), next = await r.restart();
+	assert.deepEqual(next.queue(ws), [fresh]);
+	assert.equal(next.startsWithin(ws, 60_000), true);
+	assert.equal(archives(r.base).length, 1);
+	const listing = JSON.parse(JSON.stringify(r.preview()));
+	assert.deepEqual(listing.unresolved[0].rows.map((e: { id: string }) => e.id), [old.id, taken.id, after.id]);
+	assert.doesNotMatch(JSON.stringify(listing), /sender|after crash|T-901/);
+	await next.stop();
+	queueHold(slot, ws, { kind: "restore", snapshot: archives(r.base)[0]! }, now);
+	assert.deepEqual(readQueue(slot, ws), [fresh]);
+	assert.deepEqual(readQueue(slot, ws, true).map(e => e.id), [old.id, taken.id, park.id, after.id]);
+	assert.deepEqual([old, taken, after].map(r.archived), original);
+});
+
+test("a second workspace continues polling through recovery; an ally does not own the local queue", async t => {
+	const r = rig(t), lost = r.send("lost"), healthy = r.send("work", r.b);
+	r.crash();
+	r.crash({ id: "ally", kind: "ally", device: "d", pid: 902, started: "T-902", terminal: "t", outcome: undefined, endedAt: undefined });
+	r.crash({ id: "active", workspace: "wB", pid: 903, started: "T-903", pane: r.b.record().pane, outcome: undefined, endedAt: undefined });
+	r.world.live.add(902); r.world.live.add(903);
+	const runs = r.attach();
+	assert.deepEqual(runs.queue(r.ws), []);
+	assert.ok(r.archived(lost));
+	assert.equal(runs.running(), 2);
+	const reply = await runs.claim({ runId: "active", pane: r.b.record().pane, pid: 903, started: "T-903" });
+	assert.ok("token" in reply);
+	const got = await runs.poll({ token: reply.token, idle: true });
+	assert.ok("event" in got && got.event?.id === healthy.id);
+	assert.equal(runs.taken({ token: reply.token, id: healthy.id }).ok, true);
+});
+
+test("a lost reconnect with a backlog waits for exit, then holds the old queue before any successor wakes", async t => {
+	const r = rig(t), owner = r.crash({ outcome: undefined, endedAt: undefined, lease: { at: now - 65_000 } });
+	const pending = r.send("before exit");
+	r.world.live.add(owner.pid!);
+	const runs = r.attach();
+	await runs.tick();
+	assert.equal(runs.running(), 1);
+	assert.deepEqual(archives(r.base), []);
+	r.world.live.delete(owner.pid!);
+	await runs.tick();
+	await runs.tick();
+	assert.equal(runs.running(), 0);
+	assert.deepEqual(runs.queue(r.ws), []);
+	assert.ok(r.archived(pending));
+	const fresh = runs.boss(r.ws, "new");
+	assert.deepEqual((await r.restart()).queue(r.ws), [fresh]);
+});
+
+test("an empty recovery still has a boundary; a fresh event survives the next attach", async t => {
+	const r = rig(t); r.crash(); r.attach();
+	const fresh = r.send("fresh");
+	assert.deepEqual((await r.restart()).queue(r.ws), [fresh]);
+});
+
+for (const cut of [0, 1, 2]) test(`restart after ${cut} moves resumes only the interrupted crash snapshot`, async t => {
+	const r = rig(t); r.crash();
+	const rows = [r.send("first"), r.send("second")], originals = rows.map(e => readFileSync(r.file(e)));
+	const rename = fs.renameSync;
+	let moves = 0;
+	fs.renameSync = (src, dst) => {
+		if (String(dst).includes(`/${ARCHIVE}/`) && moves++ === cut) throw new Error("interrupted");
+		rename(src, dst);
+	};
+	syncBuiltinESMExports();
+	try { r.attach(); } finally { fs.renameSync = rename; syncBuiltinESMExports(); }
+	assert.deepEqual(pending(r.base)?.rows.map(e => e.id), rows.map(e => e.id));
+	assert.deepEqual(readQueue(r.slot, r.ws), []);
+	assert.equal(openSeen(r.slot, r.ws, () => now).check("sender", "second~r2", "second"), "seen");
+	const fresh = r.send("fresh");
+	const next = await r.restart();
+	assert.deepEqual(next.queue(r.ws), [fresh]);
+	assert.equal(pending(r.base), undefined);
+	assert.deepEqual(rows.map(r.archived), originals);
+	assert.equal(archives(r.base).length, 1);
+});
+
+for (const by of ["boss", "retry", "auto"]) test(`a loop release by ${by} fences even arrivals during the hold, not the new wake`, async t => {
+	const r = rig(t); r.crash(); r.send("incident");
+	saveRecovery(r.slot, r.ws, nextHold(now - 300_000));
+	const runs = r.attach();
+	r.send("while held");
+	if (by === "auto") await runs.tick();
+	if (by === "retry") runs.retry(r.ws);
+	const fresh = runs.boss(r.ws, "new");
+	assert.deepEqual(runs.queue(r.ws), [fresh]);
+	assert.deepEqual((await r.restart()).queue(r.ws), [fresh]);
+	assert.equal(archives(r.base).length, 1);
+});
+
+for (const kind of ["head", "ally", "success", "reconnect"]) test(`${kind} does not start a workspace crash hold`, async t => {
+	const r = rig(t, "wA", kind === "head"), old = r.send("pending");
+	r.crash(kind === "ally" ? { kind: "ally", device: "device" } : {});
+	if (kind === "success") r.crash({ id: "later", startedAt: new Date(now).toISOString(), outcome: "done" });
+	if (kind === "reconnect") {
+		r.crash({ id: "live", startedAt: new Date(now).toISOString(), outcome: undefined, endedAt: undefined });
+		r.world.live.add(901);
+	}
+	const runs = r.attach();
+	if (kind === "reconnect") assert.ok("token" in await runs.claim({ runId: "live", pid: 901, pane: r.a.record().pane, started: "T-901" }));
+	assert.deepEqual(runs.queue(r.ws), [old]);
+	assert.deepEqual(archives(r.base), []);
+});
+
+for (const reason of ["live pid", "bad run", "missing owner", "bad row"]) test(`ambiguous ${reason} keeps only the affected tower shut, even on retry`, async t => {
+	const r = rig(t), e = r.send("pending"), other = r.send("other", r.b); r.crash();
+	if (reason === "live pid") r.world.live.add(901);
+	if (reason === "bad run") writeFileSync(join(r.base, "runs", "bad.json"), "{");
+	if (reason === "bad row") writeFileSync(join(r.base, "queue", "bad.json"), "{");
+	if (reason === "missing owner") updateEvent(r.slot, r.ws, { ...e, taken: { run: "unknown", at } });
+	const before = readFileSync(r.file(e)), runs = r.attach();
+	assert.equal(runs.status(r.ws)?.state, "held");
+	assert.throws(() => runs.retry(r.ws));
+	assert.throws(() => runs.boss(r.ws, "must not unlock"));
+	assert.equal(runs.startsWithin(r.ws, 60_000), false);
+	assert.deepEqual(readFileSync(r.file(e)), before);
+	assert.deepEqual(runs.queue("wB"), [other]);
+	assert.equal(runs.startsWithin("wB", 60_000), true);
+});

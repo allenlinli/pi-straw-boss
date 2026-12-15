@@ -1,0 +1,16 @@
+---
+title: "One tower recovers"
+---
+stateDiagram-v2
+  s0: Checking the old run
+  s1: Old run ended
+  s2: Snapshot fixed
+  s3: One original moved
+  s4: Both originals moved
+  s5: Ready for new events
+  [*] --> s0
+  s0 --> s1: confirm exit
+  s1 --> s2: save exact list
+  s2 --> s3: move one original
+  s3 --> s4: move one original
+  s4 --> s5: seal for review

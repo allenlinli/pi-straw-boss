@@ -1,0 +1,78 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { holdFault, validRun } from "./queuehold.ts";
+import { directory, pending } from "./queuejournal.ts";
+import type { RunCore } from "./runcore.ts";
+import type { Svc } from "./runtypes.ts";
+import { listRuns, type RunRecord, withCovers } from "./towerrunstore.ts";
+import { readQueue, safe, towerDir } from "./towerstore.ts";
+
+/** The service and activation loop are shared; a bad record must stop only its own local queue. */
+export function blockQueue(c: RunCore, svc: Svc, reason: "evidence" | "exit" = "evidence") {
+	if (svc.queueBlocked === reason) return;
+	svc.queueBlocked = reason;
+	svc.state = "held";
+	if (reason === "exit") c.hub.ensureWatcher();
+	const text = reason === "exit" ? "Waiting for the old tower process to exit." : "The server could not verify this tower's queue. Keep its files for local review.";
+	c.noticeOf(svc, { id: "queue", kind: "start", level: "error", text });
+	c.log.line("queue-recovery-blocked", { workspace: svc.ref.workspace });
+}
+
+/** Status can skip malformed files; recovery cannot assume that what remains is the
+ * last run, nor return a claim whose owner disappeared. Check before restoring leases. */
+export function verifiedHistory(c: RunCore, svc: Svc, records: RunRecord[]) {
+	if (c.isHeadSvc(svc)) return true;
+	const ws = svc.ref.workspace, dir = join(towerDir(c.slot, ws), "runs");
+	try {
+		if (records.some(r => !validRun(r, ws) || !Number.isFinite(Date.parse(r.startedAt)))) return false;
+		const names = new Set(records.map(r => `${safe(r.id)}.json`));
+		if (directory(dir) && readdirSync(dir).some(n => n.endsWith(".json") && !names.has(n))) return false;
+		const local = records.filter(r => r.kind === "local");
+		if (local.filter(r => !r.outcome).length > 1) return false;
+		const owners = new Set(local.map(r => r.id));
+		return readQueue(c.slot, ws).every(e => e.taken === undefined || e.drop || owners.has(e.taken?.run));
+	} catch { return false; }
+}
+const failedClaim = (r: RunRecord) => !!r.claimed && (r.outcome === "crashed" || r.outcome === "timeout");
+
+/** Never infer a boundary from event dates or the time a process last polled. The release
+ * of a loop includes everything received during the hold, before the boss's new message. */
+export function recoverQueue(c: RunCore, svc: Svc, trigger: "attach" | "release" | "exit", known?: RunRecord[]): boolean {
+	if (svc.queueBlocked && !(trigger === "exit" && svc.queueBlocked === "exit")) return false;
+	if (c.isHeadSvc(svc) || svc.run || (trigger === "release" && svc.recovery?.due === undefined)) return true;
+	const ws = svc.ref.workspace, slot = c.slot;
+	try {
+		const active = pending(towerDir(slot, ws));
+		const resuming = active?.operation === "quarantine" && active.fault;
+		const loop = svc.recovery?.due !== undefined;
+		if (loop && trigger === "attach" && !resuming) return true; // the load gate still holds
+		const records = (known ?? withCovers(slot, ws, listRuns(slot, ws))).filter(r => r.kind === "local");
+		const id = resuming ? resuming.id : loop ? svc.recovery?.run : undefined;
+		const last = id ? records.find(r => r.id === id) : records.at(-1);
+		if (!loop && !resuming) {
+			if (!last) return true;
+			if (records.some(r => r.startedAt === last.startedAt && failedClaim(r) !== failedClaim(last))) throw new Error("Ambiguous latest run");
+			if (!failedClaim(last)) return true;
+		}
+		if (!last || !last.outcome || !last.endedAt || !Number.isFinite(Date.parse(last.endedAt)) || !Number.isFinite(Date.parse(last.startedAt))) throw new Error("Missing exit evidence");
+		if (last.pid !== undefined && (!Number.isSafeInteger(last.pid) || last.pid <= 0)) throw new Error("Ambiguous process");
+		if (last.pid !== undefined && c.alive(last.pid)) {
+			const current = last.started && c.startOf(last.pid);
+			if (!current || current === last.started) { blockQueue(c, svc, "exit"); return false; }
+		}
+		if (!loop && !resuming && last.retryOwn && readQueue(slot, ws).every(e => e.drop || last.events.includes(e.id))) return true;
+		if ([...c.heldRuns.values()].some(a => a.rec.workspace === ws && a.rec.kind === "local" && !a.graced)) {
+			if (!loop) blockQueue(c, svc, "exit");
+			return false;
+		}
+		const batch = holdFault(slot, ws, last, c.now());
+		if (batch && "count" in batch) {
+			svc.ref.quarantined?.();
+			c.log.line("queue-recovered", { workspace: ws, count: batch.count });
+		}
+		return true;
+	} catch {
+		blockQueue(c, svc);
+		return false;
+	}
+}

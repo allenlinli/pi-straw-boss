@@ -129,6 +129,8 @@ export interface AllyPort {
 export interface ServiceRef {
 	workspace: string;
 	record(): ServiceRecord;
+	/** Pin the new archive's sender keys in the already open receipt ledger. */
+	quarantined?(): void;
 	/** Whether the identity is registered with pi-intercom: runs reply under it. */
 	live(): boolean;
 	/** Whether the standing pane is still the tower's own seat, proven on a listing read now (towerseat.ts `proven`): a run starts pi in no pane that is not. A listing that fails is no proof. */
@@ -279,6 +281,8 @@ export interface Svc {
 	allyBackoffs: Map<string, Backoff>;
 	holdReported?: boolean;
 	recovery?: CrashRetry;
+	/** The server could not verify the queue. A Retry or boss event cannot lift this hold. */
+	queueBlocked?: "evidence" | "exit";
 	/** The last local start failed because the standing pane runs a program of the boss's (its names): a held service starts again when the pane is free (standing.ts). */
 	paneBusy?: string[];
 	/** Windows: the last local start failed without pi starting, so the pane is not known to be empty, whatever `paneBusy` says (the program may not have been found: the process table did not answer, a nested shell, another Herdr code). Only a read of the process table that succeeds and finds no program clears it (`proveEmpty`); `paneBusy` empty never does. */

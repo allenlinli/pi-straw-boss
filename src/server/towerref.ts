@@ -31,6 +31,7 @@ export function createTowerRef(core: TowersCore) {
 	const refOf = (l: Live): ServiceRef => ({
 		workspace: l.record.workspace,
 		record: () => l.record,
+		quarantined: () => l.seen?.reloadHolds(),
 		live: () => l.state === "live" && l.seated && Boolean(l.client?.isConnected()),
 		proven: () => core.hub.proven(l),
 		cwd: async () => (await panes(run, l.record.workspace).catch(() => [])).find((p) => p.pane_id === l.record.pane)?.cwd ?? l.record.cwd ?? slot.stateDir,

@@ -55,6 +55,8 @@ export interface RunRecord {
 	admitted?: string[];
 	/** Claimed once: a second claim for the same run is refused (a server restart's reconnect is the one exception). */
 	claimed?: true;
+	/** A transient exit with no backlog: this server deliberately returned the run's own events. */
+	retryOwn?: true;
 	/** Pane run only. Last owner contact (epoch ms, adjusted for measured sleep), sleep credit against the run cap, and an observed loss pending process exit. Never a token. */
 	lease?: { at: number; slept?: number; lostAtLoad?: number };
 	/** A Windows stop left the run's pi alone: the next server finds the record without an outcome and records `quit` when that pi is gone. */

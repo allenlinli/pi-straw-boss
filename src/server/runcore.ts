@@ -119,7 +119,7 @@ export function createRunCore(o: RunsOptions) {
 
 	/** Events waiting for a run: not taken, not offered, not stale (`drop`), a timer only when due; the boss first, then in the order the server received them. */
 	const waitingOf = (svc: Svc, offered: ReadonlySet<string> = new Set()): QueuedEvent[] =>
-		readQueue(slot, svc.ref.workspace).filter((e) => !e.taken && !e.drop && !offered.has(e.id)).sort((a, b) => (PRIORITY[a.kind] ?? 1) - (PRIORITY[b.kind] ?? 1) || a.seq - b.seq);
+		svc.queueBlocked ? [] : readQueue(slot, svc.ref.workspace).filter((e) => !e.taken && !e.drop && !offered.has(e.id)).sort((a, b) => (PRIORITY[a.kind] ?? 1) - (PRIORITY[b.kind] ?? 1) || a.seq - b.seq);
 	const recoveryOf = (svc: Svc, value?: CrashRetry) => { saveRecovery(slot, svc.ref.workspace, value); svc.recovery = value; };
 	const reportHealth = (svc: Svc, run: string, state: "held" | "recovered") => {
 		if (Boolean(svc.holdReported) === (state === "held")) return;

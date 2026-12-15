@@ -3,6 +3,7 @@ import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { readOwnedText } from "./record.ts";
 import type { QueuedEvent } from "./towerstore.ts";
+import type { RunRecord } from "./towerrunstore.ts";
 
 // The only in-progress batch in a workspace. Publishing this file fences the entire selection
 // before the first move. Renaming it into the archive publishes the result after the last one.
@@ -13,15 +14,17 @@ export interface Entry extends Pick<QueuedEvent, "id" | "seq" | "kind" | "at"> {
 	sha256: string;
 	legacy?: true;
 }
-export interface Selection { owner: string; service: string | null; rows: Entry[] }
+/** Keep the evidence behind an automatic selection after the rolling run history expires. */
+export type Fault = Pick<RunRecord, "id" | "startedAt" | "endedAt" | "pid" | "started" | "claimed" | "outcome" | "events" | "acted" | "covered" | "lease">;
+export interface Selection { owner: string; service: string | null; rows: Entry[]; fault?: Fault }
 export interface Journal extends Selection {
 	snapshot: string;
 	operation: "quarantine" | "restore";
 	started: string;
 }
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-export function token({ owner, service, rows }: Selection): string {
-	return `${rows.at(-1)?.seq ?? 0}-${digest(JSON.stringify({ owner, service, rows }))}`;
+export function token({ owner, service, rows, fault }: Selection): string {
+	return `${rows.at(-1)?.seq ?? 0}-${digest(JSON.stringify({ owner, service, rows, fault }))}`;
 }
 export const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 export function directory(path: string): boolean {

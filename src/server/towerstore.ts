@@ -223,7 +223,10 @@ export function addTold(slot: Slot, key: string): void {
 	writeDurable(join(headDir(slot), TOLD), [...readTold(slot).filter((k) => k !== key), key].slice(-TOLD_KEPT));
 }
 /** The events that wait (taken ones too), the parked ones apart. */
-export const queueLength = (slot: Slot, workspace: string): number => readQueue(slot, workspace).length;
+export function queueLength(slot: Slot, workspace: string): number {
+	// The shared status listing must survive a workspace with a damaged queue fence.
+	try { return readQueue(slot, workspace).length; } catch { return 0; }
+}
 export class QueueFull extends Error {}
 /** The server owns the queue while running. Admission and write are synchronous: never evict an
  * acknowledged row to make room, even if its only owner is a poll's in-memory offer. */

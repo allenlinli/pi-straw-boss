@@ -36,6 +36,7 @@ export interface Seen {
 	/** Records a message as taken (after its event is on disk). */
 	add(from: string, messageId: string, text: string, at?: number): void;
 	size(): number;
+	reloadHolds(): void;
 }
 
 const key = (from: string, base: string) => `${from}\n${base}`;
@@ -62,7 +63,8 @@ export function openSeen(slot: Slot, workspace: string, now: () => number): Seen
 		const dlv = dlvOf(event.text);
 		if (dlv) held.set(key(event.from.id, dlv.text), "");
 	};
-	for (const event of heldMessages(towerDir(slot, workspace))) retain(event);
+	const reloadHolds = () => { for (const event of heldMessages(towerDir(slot, workspace))) retain(event); };
+	reloadHolds();
 	let text = "", lines = 0;
 	try {
 		text = readFileSync(file, "utf8");
@@ -99,6 +101,7 @@ export function openSeen(slot: Slot, workspace: string, now: () => number): Seen
 		} catch { /* the next add writes it again */ }
 	}
 	return {
+		reloadHolds,
 		check(from, messageId, body) {
 			const k = key(from, baseId(messageId)), hash = rows.get(k)?.hash ?? held.get(k);
 			if (hash !== undefined) return hash === hashOf(body) ? "seen" : "conflict";

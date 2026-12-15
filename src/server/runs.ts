@@ -11,6 +11,7 @@ import { listRuns, readNotes, readTimer, type Outcome, type RunRecord, settledOf
 import { dropParked, HEAD_KEY, type QueuedEvent, QueueFull, readQueue, readTold, removeEvent, unparkEvent, updateEvent } from "./towerstore.ts";
 import type { RunWho } from "./rungate.ts";
 import { readRecovery, retryText } from "./crashretry.ts";
+import { blockQueue, recoverQueue, verifiedHistory } from "./crashhold.ts";
 import { type RunHub, createRunCore, onDisk, mayAppear } from "./runcore.ts";
 import { createRunConv } from "./runconv.ts";
 import { createRunEnd } from "./runend.ts";
@@ -40,11 +41,14 @@ export function createRuns(o: RunsOptions) {
 	function attach(ref: ServiceRef): Svc {
 		const prior = services.get(ref.workspace);
 		if (prior) return (prior.ref = ref, prior);
-		const recovery = readRecovery(slot, ref.workspace), due = recovery?.due;
+		let recovery, invalid = false;
+		try { recovery = readRecovery(slot, ref.workspace); } catch { invalid = true; }
+		const due = recovery?.due;
 		const svc: Svc = { ref, recovery, holdReported: !!recovery, state: due === undefined ? "standing" : "held", crashes: [], notices: [], allies: new Map(), allyCrashes: new Map(), allyBackoffs: new Map() };
 		if (due !== undefined) noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryText(due), retryAt: due });
 		services.set(ref.workspace, svc);
 		const ws = ref.workspace, live = new Set<string>(), records = withCovers(slot, ws, listRuns(slot, ws));
+		if (invalid || !verifiedHistory(c, svc, records)) { blockQueue(c, svc); return svc; }
 		for (const rec of records.filter((r) => !r.outcome)) {
 			// A headless run was the last server's child: it drained or died with it, and nothing reconnects (its claim is refused). Its events follow the crash flag rule below.
 			// Older builds wrote the tabless start before marking it headless. No pane run starts without a pane.
@@ -68,20 +72,22 @@ export function createRuns(o: RunsOptions) {
 			live.add(rec.id);
 		}
 		if (live.size || due !== undefined) ensureWatcher();
+		const verified = recoverQueue(c, svc, "attach", records);
 		// Events a dead run held (the server was down when it ended): handled as a crash, but for those its record says it settled, which go, as its end would have sent them (`localEnd`): no run is handed one twice.
-		for (const e of readQueue(slot, ws)) if (e.taken && !live.has(e.taken.run)) {
+		if (verified) for (const e of readQueue(slot, ws)) if (e.taken && !live.has(e.taken.run)) {
 			const rec = records.find((r) => r.id === e.taken!.run), settled = rec && (settledOf(rec).has(e.id) || rec.covered?.includes(e.id) === true);
+			if (!settled && !e.drop && due !== undefined && !isHeadSvc(svc)) continue; // keep the original for recovery
 			try { settled || e.drop ? removeEvent(slot, ws, e) : updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }); } catch (cause) { error("run-events", (cause as Error).message); }
 		}
 		// A late call can commit its settlement just before the server dies while removing its own grace park.
-		for (const e of readQueue(slot, ws, true)) if (e.taken) {
+		if (verified) for (const e of readQueue(slot, ws, true)) if (e.taken) {
 			const owner = records.find(r => r.id === e.taken!.run);
 			if (owner && settledOf(owner).has(e.id)) try { dropParked(slot, ws, e); } catch (cause) { error("run-events", (cause as Error).message); }
 		}
 		// The link inbox's messages the last server's ally runs held: a row offered to a run that is not live now is settled if its record says so, and handed back before any ally run starts, else returned (allyledger.ts `recover`).
 		ledger.recover(ws, ref.record().id, live, (run, id) => ((rec) => Boolean(rec && settledOf(rec).has(id)))(records.find((r) => r.id === run)));
 		const timer = readTimer(slot, ws);
-		if (timer) schedule(svc, timer.at, timer.asked);
+		if (timer && verified) schedule(svc, timer.at, timer.asked);
 		poke(svc);
 		return svc;
 	}
@@ -207,6 +213,7 @@ export function createRuns(o: RunsOptions) {
 		boss(workspace: string, text: string, from = "the boss", opts: { present?: boolean; press?: true; door?: "pane" | "viewer" | "page"; requester?: Requester } = {}): QueuedEvent {
 			const svc = services.get(workspace);
 			if (!svc) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
+			if (!recoverQueue(c, svc, "release")) throw new Error("This tower's queue cannot be released yet");
 			const written = append(slot, svc.ref.record(), { kind: "boss", from: { id: "boss", name: from }, text, at: iso(now()), ...(opts.press ? { press: true as const } : {}), ...(opts.door ? { door: opts.door } : {}), ...(opts.requester ? { requester: opts.requester } : {}) });
 			releaseRecovery(svc);
 			if (svc.state === "held") (svc.state = svc.run ? "running" : "standing", (svc.crashes = []), (svc.paneBusy = undefined), (svc.notices = svc.notices.filter((n) => n.id !== "loop" && n.id !== "start")));
@@ -285,6 +292,10 @@ export function createRuns(o: RunsOptions) {
 			const svc = services.get(workspace);
 			if (!svc) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
 			if (who && (svc.state !== "held" || svc.recovery?.due === undefined)) throw new Error("This tower is not held by a crash loop");
+			if (!recoverQueue(c, svc, "release")) {
+				if (who?.by === "auto") return;
+				throw new Error("This tower's queue cannot be released yet");
+			}
 			if (svc.recovery?.due !== undefined) {
 				log.line("run-loop-retry", { workspace, by: who?.by ?? "boss", ...(who?.by === "main" ? { session: who.session, turn: who.turn } : {}) });
 				releaseRecovery(svc);
@@ -358,7 +369,7 @@ export function createRuns(o: RunsOptions) {
 				...(svc.lastRun ? { lastRun: svc.lastRun } : {}),
 				...(recent ? { crashes: recent } : {}),
 				notices: svc.notices,
-				parked: readQueue(slot, workspace, true).map((e) => ({ id: e.id, kind: e.kind, ...(e.from?.name ?? e.from?.id ? { from: e.from?.name ?? e.from?.id } : {}), first: phrase(e.text.split("\n").find((l) => l.trim()) ?? "", 120) })),
+				parked: svc.queueBlocked ? [] : readQueue(slot, workspace, true).map((e) => ({ id: e.id, kind: e.kind, ...(e.from?.name ?? e.from?.id ? { from: e.from?.name ?? e.from?.id } : {}), first: phrase(e.text.split("\n").find((l) => l.trim()) ?? "", 120) })),
 			};
 		},
 		/** The panes of the live ally runs, with the device each serves and its team: the units a controller dispatched (a question asked in one is that controller's). */

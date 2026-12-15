@@ -3,11 +3,12 @@ import { iso, phrase } from "./phrase.ts";
 import { panes } from "../herdr.ts";
 import { clearOrder } from "../order.ts";
 import { runEndGate } from "./typegate.ts";
-import { addNote, pruneRuns, type Outcome, settledOf, writeRun } from "./towerrunstore.ts";
+import { addNote, pruneRuns, readTimer, type Outcome, settledOf, writeRun } from "./towerrunstore.ts";
 import { addTold, parkEvent, type QueuedEvent, readQueue, removeEvent, updateEvent } from "./towerstore.ts";
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
 import { WATCH_KEY } from "./autowatch.ts";
 import { checkLoadAgain, nextHold, retryText } from "./crashretry.ts";
+import { recoverQueue } from "./crashhold.ts";
 import { infraCause, nextBackoff } from "./runinfra.ts";
 import { underLoad } from "./load.ts";
 import { type RunCore, LOOP_MAX } from "./runcore.ts";
@@ -84,6 +85,8 @@ export function createRunEnd(c: RunCore) {
 		a.rec.outcome = outcome;
 		a.rec.endedAt = iso(now());
 		if (detail) a.rec.detail = phrase(detail, 200);
+		const fault = a.rec.kind === "local" && !isHeadSvc(svc) && a.rec.claimed && (outcome === "crashed" || outcome === "timeout");
+		if (fault && !c.waitingOf(svc).length) a.rec.retryOwn = true;
 		if (outcome === "crashed" || outcome === "timeout" || outcome === "quit") c.o.signal?.({ kind: "ended", run: a.rec.id, workspace: ws, label: svc.ref.record().label, ally: a.rec.kind === "ally", outcome, ...(detail ? { detail: phrase(detail, 200) } : {}), ...(a.rec.kind === "ally" && a.rec.device ? { device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}) } : {}) });
 		try { writeRun(slot, a.rec); pruneRuns(slot, ws); } catch (cause) { error("run-record", (cause as Error).message); }
 		if (a.token) byToken.delete(a.token);
@@ -108,7 +111,11 @@ export function createRunEnd(c: RunCore) {
 		// What the run took goes back, or not, once no call of it is under way: a call that answers after the end may still settle an event, which then goes to no other run (MIDRUN-F002). Until then a local run's events stay
 		// marked as taken by it and an ally run's messages are held from its device's next run, so no run is offered them; `callGrace` later they are parked (`graceOut`). The device keeps its run until its messages are
 		// handed back or held: a run begun meanwhile would take them again (A6).
-		const settle = () => c.n.retired ? Promise.resolve() : (ally ? allyEnd(a, outcome, failed, keepTaken) : localEnd(a, outcome, failed, keepTaken));
+		const loop = !ally && failed && !backoff && !a.paneBlocked && (svc.crashes.filter(x => x > now() - t.loop).length + 1 >= LOOP_MAX || !!svc.recovery);
+		// A lost reconnect with a waiting backlog is recovery, not a transient retry of
+		// the run's own work. Snapshot before localEnd could strip its taken marks.
+		if (fault && a.recovering && !loop && !a.rec.retryOwn) recoverQueue(c, svc, "exit", [a.rec]);
+		const settle = () => c.n.retired || svc.queueBlocked && !ally ? Promise.resolve() : (ally ? allyEnd(a, outcome, failed, keepTaken) : localEnd(a, outcome, failed, keepTaken, false, loop && !isHeadSvc(svc)));
 		const hold = () => {
 			(a.heldAt = now()), (a.settle = settle), heldRuns.set(a.rec.id, a), ensureWatcher(); // the watch parks what waits too long (`graceOut`)
 			log.line("run-held", { workspace: ws, run: a.rec.id, calls: a.calls ?? 0 });
@@ -144,7 +151,7 @@ export function createRunEnd(c: RunCore) {
 			svc.crashes = [...svc.crashes.filter((x) => x > cutoff), now()];
 			if (svc.crashes.length >= LOOP_MAX || svc.recovery) {
 				svc.state = "held";
-				recoveryOf(svc, a.paneBlocked ? undefined : nextHold(now(), svc.recovery));
+				recoveryOf(svc, a.paneBlocked ? undefined : { ...nextHold(now(), svc.recovery), run: a.rec.id });
 				reportHealth(svc, a.rec.id, "held");
 				const retryAt = svc.recovery?.due;
 				if (retryAt !== undefined) ensureWatcher();
@@ -164,7 +171,7 @@ export function createRunEnd(c: RunCore) {
 	 * accepted tower_done covers it (`covered`), whatever the end; or the boss was in the run and so was told it there (a car slip or a waits-on call excepted: only what names it settles one). Any other event goes back only after
 	 * a failed run, as before, unless the note covers it. With `grace`, a call of the ended run is still under way after `callGrace`: what would go back is parked, with a notice, and a late answer drops what it settled (`acted`).
 	 */
-	async function localEnd(a: Active, outcome: Outcome, failed: boolean, keepTaken: boolean, grace = false) {
+	async function localEnd(a: Active, outcome: Outcome, failed: boolean, keepTaken: boolean, grace = false, forReview = false) {
 		const svc = a.svc, ws = svc.ref.workspace, mine = readQueue(slot, ws), taken = mine.filter((e) => e.taken?.run === a.rec.id), settled = settledOf(a.rec), covered = new Set(a.rec.covered ?? []);
 		// What the run settled never goes back, whatever its kind and its end (a call that made its todo would make it twice: review F004); the rest keeps its id, its place and its counts.
 		const back = (e: QueuedEvent) => !settled.has(e.id) && !covered.has(e.id) && (e.kind === "intercom" ? failed || outcome === "herdr-restart" || keepTaken || !bossWasIn(a) || c.o.namedOnly?.(e) === true : failed || outcome === "herdr-restart" || keepTaken);
@@ -176,6 +183,7 @@ export function createRunEnd(c: RunCore) {
 				// A stale event goes with the run that held it, whatever its end (AW-D21).
 				const flag = failed ? "crash" : "returned";
 				if (e.drop || !back(e)) removeEvent(slot, ws, e);
+				else if (forReview) continue; // leave the bytes intact through the loop hold
 				else if (grace) (parkEvent(slot, ws, { ...e, crashes: (e.crashes ?? 0) + 1, flag }), noticeOf(svc, { id: `parked-${e.id}`, level: "warning", kind: "late", text: `An event was parked: a tool call of the run that took it had not finished after ${minutes} minute${minutes === 1 ? "" : "s"}: ${e.kind} ${e.from?.name ?? e.from?.id ?? ""}`.trim() }));
 				else if (outcome === "herdr-restart" || keepTaken) updateEvent(slot, ws, { ...withoutTaken(e), flag: "crash" });
 				else if ((e.crashes ?? 0) + 1 >= 2) (parkEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag }), noticeOf(svc, { id: `parked-${e.id}`, level: "warning", kind: "late", text: `An event was parked after two runs ${failed ? "crashed with it" : "ended without acting on it"}: ${e.kind} ${e.from?.name ?? e.from?.id ?? ""}`.trim() }));
@@ -393,13 +401,22 @@ export function createRunEnd(c: RunCore) {
 			let held = false;
 			for (const svc of services.values()) {
 				const recovery = svc.recovery;
-				if (c.n.stopped || svc.run || svc.state !== "held" || recovery?.due === undefined) continue;
+				if (c.n.stopped || svc.run || svc.state !== "held") continue;
+				if (svc.queueBlocked === "exit") {
+					if (!recoverQueue(c, svc, "exit")) { held = true; continue; }
+					svc.queueBlocked = undefined;
+					svc.notices = svc.notices.filter(n => n.id !== "queue");
+					const timer = readTimer(slot, svc.ref.workspace);
+					if (timer) c.hub.schedule(svc, timer.at, timer.asked);
+					if (recovery?.due === undefined) { svc.state = "standing"; c.hub.poke(svc); continue; }
+				}
+				if (svc.queueBlocked || recovery?.due === undefined) continue;
 				held = true;
 				if (now() < recovery.due) continue;
 				if (c.o.enabled() && load() <= loadLimit()) c.hub.api.retry(svc.ref.workspace, { by: "auto" });
 				else {
 					const due = checkLoadAgain(now());
-					recoveryOf(svc, { delay: recovery.delay, due });
+					recoveryOf(svc, { ...recovery, due });
 					const notice = svc.notices.find(n => n.id === "loop");
 					if (notice) Object.assign(notice, { retryAt: due, text: retryText(due) }); // same incident; keep its timestamp and diagnostics
 				}

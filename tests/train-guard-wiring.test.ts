@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { recordPath } from "../src/roles.ts";
 import { registerTrainGuard, signsOfTrain } from "../src/trainguard.ts";
-import { World, type AgentOptions } from "./fakes.ts";
+import { until, World, type Agent, type AgentOptions } from "./fakes.ts";
 import { sb } from "./train-fixtures.ts";
 import { requestKey } from "../src/train/preflight.ts";
 
@@ -37,7 +37,14 @@ async function withTrain(deps?: AgentOptions["deps"]) {
 	const pane = world.herdr.panes.find((p) => p.tokens.sb_role === "train")!;
 	return { tower, sender, train: world.agents.find((a) => a.pane === pane.pane_id)! };
 }
-const call = (agent: { fireResult(type: string, event?: Record<string, unknown>): Promise<unknown> }, toolName: string, input: Record<string, unknown>) => agent.fireResult("tool_call", { toolName, toolCallId: "c1", input }) as Promise<Blocked>;
+async function call(agent: Agent, toolName: string, input: Record<string, unknown>) {
+	// Pi stops at the first block. A later train refusal must not mask an earlier startup refusal.
+	const replies = await agent.fireAll("tool_call", { toolName, toolCallId: "c1", input });
+	assert.ok(replies.length <= 1, `competing guards: ${JSON.stringify(replies)}`);
+	const reply = replies[0] as Blocked;
+	if (reply) assert.equal(reply.block, true);
+	return reply;
+}
 
 test("a train opened by the tower is guarded: a todo without a step is blocked, a step passes, a monitor that is no step's is blocked", async () => {
 	const { train } = await withTrain();
@@ -149,26 +156,32 @@ test("with the merge train off, nothing is registered: no handler, no guard", ()
 // ---- SB4-F001: the guard is closed while the role is unsettled (§22)
 
 const UNSETTLED = /^sb: this session's train role is not settled yet/;
-/** The train's pi runs again in its pane after a /reload, with the entries the first one saved. Nothing waits for it to go quiet. */
-async function reloading(train: { entries: unknown[]; stop(reason: string): Promise<void> }, options: { env?: Record<string, string> } = {}) {
+/** Pi awaits all session_start handlers on reload, but not the background train identity check. */
+async function reloading(train: Agent, options: { env?: Record<string, string>; paneListGate?: Promise<void> } = {}) {
 	const pane = world.herdr.panes.find((p) => p.tokens.sb_role === "train")!;
 	await train.stop("reload");
 	await world.quiet();
-	const again = world.agent({ id: "train-1b", pane: pane.pane_id, env: options.env ?? { STRAW_BOSS_ROLE: "train" }, entries: train.entries as never, deps: { couple: false } });
-	const started = again.fire("session_start", { reason: "reload" });
-	return Object.assign(again, { started });
+	const again = world.agent({ id: "train-1b", pane: pane.pane_id, env: options.env ?? { STRAW_BOSS_ROLE: "train" }, entries: train.entries, deps: { couple: false } });
+	world.herdr.paneListGate = options.paneListGate;
+	await again.fire("session_start", { reason: "reload" });
+	return again;
 }
 
 test("after a /reload the train's tools stay closed until its role is settled, in the window before Herdr answers", async () => {
 	const { train } = await withTrain();
 	await world.quiet();
-	const again = await reloading(train);
-	// pi's first tool call can come while the start is still in flight; Herdr has not answered.
-	assert.match((await call(again, "todo", { action: "create", subject: "x", metadata: { sb: sb({}, {}) } }))?.reason ?? "", UNSETTLED, "before the answer, a step cannot be made");
-	assert.match((await call(again, "todo", { action: "update", id: 1, status: "completed", metadata: { sb: sb({}, {}) } }))?.reason ?? "", UNSETTLED);
-	assert.match((await call(again, "MonitorCreate", { command: "npm test" }))?.reason ?? "", UNSETTLED);
-	assert.equal(await call(again, "bash", { command: "ls" }), undefined, "its other tools are none of the guard's");
-	await again.started;
+	const gate = Promise.withResolvers<void>();
+	const again = await reloading(train, { paneListGate: gate.promise });
+	try {
+		await until(() => world.herdr.gated > 0, "Herdr to hold the pane list");
+		assert.match((await call(again, "todo", { action: "create", subject: "x", metadata: { sb: sb({}, {}) } }))?.reason ?? "", UNSETTLED, "before the answer, a step cannot be made");
+		assert.match((await call(again, "todo", { action: "update", id: 1, status: "completed", metadata: { sb: sb({}, {}) } }))?.reason ?? "", UNSETTLED);
+		assert.match((await call(again, "MonitorCreate", { command: "npm test" }))?.reason ?? "", UNSETTLED);
+		assert.equal(await call(again, "bash", { command: "ls" }), undefined, "its other tools are none of the guard's");
+	} finally {
+		world.herdr.paneListGate = undefined;
+		gate.resolve();
+	}
 	await world.quiet();
 	assert.match((await call(again, "todo", { action: "create", subject: "plain" }))?.reason ?? "", /^sb: every todo of a train is a step/, "settled: the guard of the train");
 	assert.equal(await call(again, "todo", { action: "create", subject: "step", metadata: { sb: sb({}, {}) } }), undefined);

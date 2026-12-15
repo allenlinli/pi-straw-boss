@@ -122,10 +122,13 @@ export function registerProgress({ pi, cfg, guiDir }: Kit) {
 	pi.on("session_shutdown", clear);
 	pi.on("message_start", e => current?.message(e.message));
 	pi.on("agent_settled", () => current?.settled());
-	pi.on("turn_start", () => current?.start());
-	pi.on("after_provider_response", e => current?.response(e.status));
+	// A worker observes only events its bridge already needs. Its turn_end still reports provider errors.
+	if (!cfg.env.PI_SUBAGENT_ID) {
+		pi.on("turn_start", () => current?.start());
+		pi.on("after_provider_response", e => current?.response(e.status));
+		pi.on("session_compact_failed", e => current?.failure(e.aborted));
+	}
 	pi.on("turn_end", e => current?.end(e));
-	pi.on("session_compact_failed", e => current?.failure(e.aborted));
 	pi.on("session_compact", ({ compactionEntry: c }) => { if (c) current?.compact(c.id, c.firstKeptEntryId, c.summary?.length ?? 0); });
 	return { changed };
 }

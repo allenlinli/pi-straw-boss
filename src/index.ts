@@ -101,6 +101,8 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		if (env.PI_SUBAGENT_ID) { registerThreadTools(pi, env); if (childPool) { const child = createKit(pi, cfg); registerChildPool(child); registerTicketClaims(child); } }
 		if (!env.HERDR_PANE_ID) return void (env.STRAW_BOSS_RUN_NONCE && headlessRun(pi, cfg));
 		const kit = createKit(pi, cfg), { s, guiDir } = kit;
+		const roles = createRoles(kit);
+		if (!env.PI_SUBAGENT_ID) registerTrainSigns(kit, roles); // before even the bridge: pi awaits each session_start handler
 		// Closing is this session's own: the GUI asks its bridge, /boss close asks here, and only a session that runs this extension can (not a subagent).
 		let closeSelf: ((keepPane: boolean, normal?: import("./closing.ts").NormalEnd) => string | undefined) | undefined;
 		// Dialogs go to the GUI in the sb server, whose gui.json (in this session's slot of the state directory) names its intercom session; no hub runs in a session.
@@ -125,8 +127,6 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
 		parking = createParking(pi, { tell: kit.tell });
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it
-		const roles = createRoles(kit);
-		registerTrainSigns(kit, roles); // first of the session_start handlers: the sign of a train is held before any of them awaits
 		reload?.register(); // the reload pass's own session_start (reloadself.ts), after the train's sign
 		resultDelivery(pi); // sb's own steers whose loss leaves the model without a result or a required action are kept until pi delivers them (host/result-delivery.ts); after the train's sign, which must be the first session_start handler
 		registerPaneWarnings(kit);

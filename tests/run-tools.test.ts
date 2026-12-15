@@ -10,6 +10,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { LOCAL_RUN_TOOLS, RUN_FILE_TOOLS, RUN_TOWER_TOOLS, refusedPath, toolAllowed } from "../src/runallow.ts";
 import { LOCAL_TOOLS } from "../src/server/towerbrief.ts";
 import { type Answer, call, type Request, results, rig as makeRig, scratchRoot } from "./run-rig.ts";
+import { fakeClock } from "./fake-clock.ts";
 import { until } from "./server-world.ts";
 import { NO_CONFIRM } from "../src/autotext.ts";
 
@@ -32,7 +33,7 @@ const BRIEF = "You are a run of the tower of workspace Alpha (wA); head tower: A
 const server = (claim: Record<string, unknown> = {}) => {
 	const requests: Request[] = [];
 	return {
-		requests,
+		requests, kind: claim.kind ?? "local",
 		ask: async (request: Request): Promise<Answer> => {
 			requests.push(request);
 			if (request.cmd === "claim") return { ok: true, token: "TOKEN", kind: "local", run: "RUN", workspace: "wA", identity: "sb-tower-wa", label: "Alpha", brief: BRIEF, ...claim };
@@ -43,7 +44,15 @@ const server = (claim: Record<string, unknown> = {}) => {
 	};
 };
 type Srv = ReturnType<typeof server>;
-const rig = (srv: Srv, over: Parameters<typeof makeRig>[3] = {}) => makeRig(root, (r) => srv.ask(r), sessions, over);
+const rig = async (srv: Srv, over: Parameters<typeof makeRig>[3] = {}) => {
+	// These scripted claims answer immediately. Neither a real process lookup nor wall time belongs in their 200 ms window.
+	const r = await makeRig(root, (q) => srv.ask(q), sessions, { now: fakeClock().now, startOf: () => "START", ...over });
+	assert.equal(r.shutdowns.length, 0, `run setup requested shutdown: ${r.notes.join("; ")}`);
+	assert.equal(r.runMode.mode, "run");
+	assert.equal(r.runMode.kind, srv.kind);
+	assert.ok(srv.requests.some(q => q.cmd === "run-file" && q.token === "TOKEN"), "the claimed run reached setup");
+	return r;
+};
 const SECRET = "SECRET-VALUE-0123";
 /** The files of the sb server's state folder the rig's run mode is given (`<root>/straw-boss`), each holding the secret, and a project file a tower may read. */
 const plant = () => {
@@ -78,7 +87,6 @@ test("tool checks require a ready run before prompting the model", async () => {
 test("a run's pi is given the tower tools and read-only files and nothing else: bash, write, edit, and the other tools of the session are not even registered, and every tool the run registers is active", async () => {
 	const srv = server();
 	const r = await rig(srv, { tools: LOCAL_RUN_TOOLS });
-	await until(() => srv.requests.some((q) => q.cmd === "run-file"), "the run to be set up");
 	const active = r.session.getActiveToolNames().sort();
 	const registered = ["call_tower", "boss_server", "tower_list", "board_read", "tower_send", "boss_open_main", "boss_close_main", "boss_revive_main", "tower_topic", "tower_memory", "tower_reply", "tower_done", "link_request", "boss_wait_ask", "pool_unplaceable"];
 	for (const n of [...registered, ...RUN_FILE_TOOLS]) assert.ok(active.includes(n), `${n} is active`);
@@ -208,7 +216,6 @@ test("an ally run under auto mode is refused at the sender's gate without asking
 test("the boss's own !cmd in a run's pane still works: it is pi's own shell for the user, not a tool call, so neither the allowlist nor the run mode touches it", async () => {
 	const srv = server();
 	const r = await rig(srv, { tools: LOCAL_RUN_TOOLS });
-	await until(() => srv.requests.some((q) => q.cmd === "run-file"), "the run to be set up");
 	assert.ok(!r.session.getActiveToolNames().includes("bash"), "the model has no bash");
 	const done = await r.session.executeBash("echo BOSS-CMD-OK");
 	assert.match(done.output, /BOSS-CMD-OK/);

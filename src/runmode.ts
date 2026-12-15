@@ -112,6 +112,8 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	pi.registerFlag("sb-run", { description: "The id of the tower run this pi was started for (set by the sb server; do not pass it by hand)", type: "string" });
 
 	let mode: "unknown" | "run" | "normal" = "unknown", claim: Claim | undefined, ctx: ExtensionContext | undefined;
+	// A claim alone is not readiness: an ally still needs its sender pinned, and shutdown can be deferred.
+	let toolsReady = false;
 	let timer: ReturnType<typeof setInterval> | undefined, polling = false, ending = false, closing = false;
 	// The turn a message was sent for has not begun, or one is under way: the run is not idle for the server until it settles.
 	let inTurn = false, triggered: number | undefined, outOfReach: number | undefined;
@@ -461,6 +463,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	}
 	/** An ally claim with no peer (or a session with no link module) is never run unpinned: the server is told to let the run go and pi leaves. */
 	function refuseUnpinned() {
+		toolsReady = false;
 		end("this ally run names no sender it can be pinned to, so it cannot run");
 		void ask({ cmd: "run-release", token: claim?.token, reason: "unpinned" }).catch(() => {});
 	}
@@ -500,14 +503,14 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	pi.on("agent_settled", () => void ((inTurn = false), (turnStarter = undefined), (turnTyped = undefined), flushQuit()));
 	pi.on("message_end", (event) => void (mode === "run" && event.message.role === "assistant" && ((modelFailed = event.message.stopReason === "error"), (batch = event.message.content.flatMap((c) => (c.type === "toolCall" ? [c.id] : []))))));
 	pi.on("tool_call", (event, context) => {
-		if (mode !== "run") return;
+		if (mode === "normal") return;
+		if (!toolsReady || !claim) return { block: true, reason: "This tower run is not ready. No tool can run until startup completes." };
 		if (event.toolName === "intercom") return { block: true, reason: BLOCKED };
 		// A subagent would outlive the run (a pane and a process left behind after tower_done): a run routes work through the mains it opens.
 		if (event.toolName === "subagent" || event.toolName === "subagent_resume" || event.toolName === "subagent_steer") return { block: true, reason: NO_SUBAGENTS };
 		if (event.toolName === "tower_done" && batch.some((id) => id !== event.toolCallId)) return { block: true, reason: ALONE };
 		// A local run is started with `--tools` naming what it may call (runallow.ts), so a tool off the list is not registered at all; this refuses it again for the case an extension turned it back on, and refuses a path of the state folder or a secret folder.
 		// An ally run is held to the path denial at every trust level.
-		if (!claim) return;
 		const home = cfg.link?.home ?? homedir();
 		const why = refusedForRun(claim.kind === "head" ? "head" : claim.kind === "local", event.toolName, event.input as Record<string, unknown>, { cwd: context.cwd, home, agentDir: env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent"), stateDir: guiDir });
 		if (why) return { block: true, reason: why };
@@ -553,6 +556,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		await call({ cmd: "run-file", file: context.sessionManager.getSessionFile() ?? "", session: context.sessionManager.getSessionId() }).catch(() => {});
 		timer = setInterval(() => void tick(), pollMs);
 		timer.unref();
+		toolsReady = true;
 		void tick();
 	};
 	pi.on("session_start", async (event, context) => {
@@ -560,6 +564,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		s.ui = context.ui; // the notices of a run (a refused claim, a lost server) reach the terminal
 		epoch++;
 		if (mode === "run") return; // a /reload of a run: the claim is kept
+		mode = "unknown";
 		const record = (globalThis as Record<symbol, { claim?: Claim; briefSent?: string } | undefined>)[KEPT], kept = record?.claim;
 		const flag = pi.getFlag("sb-run"), claimAt = cfg.now();
 		section = undefined;
@@ -584,6 +589,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	});
 	pi.on("session_shutdown", async (event) => {
 		epoch++;
+		toolsReady = false;
 		if (bossTyped) ctx?.ui.setStatus("tower-autoclose", undefined);
 		bossSign = undefined;
 		clearInterval(timer);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { recordPath } from "../src/roles.ts";
 import { registerTrainGuard, signsOfTrain } from "../src/trainguard.ts";
 import { World, type AgentOptions } from "./fakes.ts";
 import { sb } from "./train-fixtures.ts";
@@ -240,6 +241,23 @@ test("a pi in a train's old shell that is no train settles as none once Herdr an
 	await world.quiet();
 	assert.equal(await call(stray, "todo", { action: "create", subject: "x" }), undefined, "settled as no train");
 	assert.equal(await call(stray, "MonitorCreate", { command: "npm test", description: "tests" }), undefined);
+});
+
+test("a reload captures the train record before the first session_start handler yields", async () => {
+	const { train } = await withTrain();
+	await world.quiet();
+	await train.stop("reload");
+	await world.quiet();
+	world.herdr.failReads = true;
+	const again = world.agent({ id: "record-only", pane: train.pane, deps: { couple: false } });
+	assert.ok(train.file);
+	again.file = train.file;
+	const path = recordPath(world.stateDir, train.file);
+	const started = again.fire("session_start", { reason: "reload" });
+	renameSync(path, `${path}.away`);
+	await started;
+	assert.match((await call(again, "todo", { action: "create", subject: "plain" }))?.reason ?? "", UNSETTLED);
+	assert.match((await call(again, "MonitorCreate", { command: "npm test" }))?.reason ?? "", UNSETTLED);
 });
 
 test("SB4R-F001: the signs are taken once at the start: moving the role record away mid-window does not open the guard", async () => {

@@ -44,6 +44,14 @@ test("consecutive failed turns include mixed failures; abort, a different tree a
 	assert.equal(warnings().length, 2); assert.doesNotMatch(warnings().join(""), /secret/);
 });
 
+test("a terminal worker reports rate-limit errors from its turns without extra provider or compaction hooks", async t => {
+	const { a, warnings, turn } = await pane(t, { child: true });
+	await turn("error", "HTTP 429"); await turn("error", "Too Many Requests");
+	assert.equal(warnings().length, 1);
+	assert.match(warnings()[0]!, /rate limit/i);
+	assert.deepEqual(a.registered.filter(name => ["turn_start", "after_provider_response", "session_compact_failed"].includes(name)), []);
+});
+
 test("provider attempts and stream-only rate limits share one episode, never double count the final error", async t => {
 	const { a, warnings, turn } = await pane(t);
 	const response = (status: number) => a.fire("after_provider_response", { status, headers: { private: "secret" } });

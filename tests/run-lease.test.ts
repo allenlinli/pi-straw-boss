@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { statSync } from "node:fs";
+import fs, { statSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { createKids } from "../src/server/runkids.ts";
 import { createRuns, type Runs } from "../src/server/runs.ts";
 import type { RunsOptions, ServiceRef } from "../src/server/runtypes.ts";
 import { readNotes, readRun, readTimer, writeRun } from "../src/server/towerrunstore.ts";
@@ -236,6 +238,69 @@ test("a PID lookup still in flight cannot race a shell sighting, nor write over 
 	lookup.resolve(undefined);
 	await resolving;
 	assert.equal(r.row().pid, next.pid);
+});
+
+test("an interrupted headless start is marked before its launch cwd read, even with a viewer pane", async t => {
+	const r = rig(t), gate = Promise.withResolvers<string>();
+	await r.runs.detach(ws);
+	const port = { on: () => true, env: {}, dir: () => towerDir(r.slot, ws), pi: () => assert.fail("no child should start") };
+	r.options.kids = createKids({ port, log: r.options.log, now: r.clock.now });
+	let reads = 0;
+	r.ref.cwd = () => ++reads === 1 ? Promise.resolve(r.slot.dir) : gate.promise;
+	r.send("after the restart");
+	r.state.enabled = true;
+	await r.restart();
+	await until(() => reads === 2, "the child start waiting on cwd");
+	r.state.enabled = false;
+	const before = readRun(r.slot, ws, next.runId);
+	const after = await r.restart();
+	gate.resolve(r.slot.dir);
+	assert.equal(before?.headless, true);
+	assert.equal(after.running(), 0);
+	assert.equal(readRun(r.slot, ws, next.runId)?.outcome, "quit");
+	assert.equal(after.queue(ws).length, 1);
+});
+
+test("old tabless starts with neither child marker nor PID occupy no workspace, device or pane after restart", async t => {
+	const r = rig(t, true), legacy = { ...r.row(), pane: "", lease: undefined };
+	writeRun(r.slot, legacy);
+	writeRun(r.slot, { ...legacy, id: next.runId, kind: "ally", device: "device" });
+	r.options.run = async args => { r.keys.push(args.join(" ")); throw new Error("no pane"); };
+	const runs = await r.restart();
+	r.clock.advance(lost + 1);
+	await runs.tick();
+	assert.deepEqual(r.keys, []);
+	assert.equal(runs.running(), 0);
+	assert.equal(r.row().outcome, "quit");
+	assert.equal(readRun(r.slot, ws, next.runId)?.outcome, "quit");
+});
+
+test("a transient legacy heartbeat write failure leaves all runs watched; retry persists the original deadline once", async t => {
+	const r = rig(t), legacy = { ...r.row(), lease: undefined }, at = r.clock.now();
+	writeRun(r.slot, { ...legacy, startedAt: new Date(Date.parse(legacy.startedAt) - 1).toISOString(), id: next.runId, kind: "ally", device: "device", pid: undefined });
+	writeRun(r.slot, legacy);
+	const rename = fs.renameSync, path = join(towerDir(r.slot, ws), "runs", `${owner.runId}.json`);
+	let failures = 0, runs: Runs;
+	fs.renameSync = (src, dst) => {
+		if (String(dst) === path) { failures++; throw new Error("disk unavailable"); }
+		rename(src, dst);
+	};
+	syncBuiltinESMExports();
+	try {
+		runs = await r.restart();
+		assert.equal(runs.running(), 2);
+		assert.equal(runs.attach(r.ref).allies.size, 1);
+		assert.equal(runs.running(), 2, "re-attaching did not double the slots");
+		assert.equal(failures, 1);
+		assert.equal(r.row().lease, undefined);
+	} finally { fs.renameSync = rename; syncBuiltinESMExports(); }
+	r.clock.advance(lost / 2);
+	await runs.tick();
+	assert.equal(r.row().lease?.at, at, "the tick retries without granting more time");
+	r.clock.advance(lost / 2 + 1);
+	const again = await r.restart();
+	assert.equal((await again.claim(owner)).ok, false);
+	assert.equal(again.running(), 2);
 });
 
 test("a predecessor's late success cannot drop the same event parked later by its successor", async t => {

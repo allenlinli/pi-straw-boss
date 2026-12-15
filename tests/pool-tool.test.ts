@@ -181,7 +181,7 @@ for (const recovery of ["agent_end", "boss_wrap", "startup sweep"]) test(`a lega
 	if (recovery === "agent_end") await w.m.fire("agent_end");
 	if (recovery === "boss_wrap") {
 		const open = postItem(world.stateDir, { project: w.r.sb, now: start, by: `session:${w.m.id}`, task: { subject: "Unclaimed" } });
-		const result = await w.m.call("boss_wrap", { summary: "Handoff." });
+		const result = await w.m.call("boss_wrap", { summary: "Handoff.", delivery: { state: "not-needed", evidence: "nothing ships from this test" } });
 		assert.equal(result.isError, false, text(result)); assert.deepEqual(result.result.details, { wrapped: false });
 		const question = world.broker.delivered.find(d => d.message.includes("why=blocked"))?.message ?? "";
 		assert.ok(question.includes(open.id) && question.includes(new Date(start + 25 * hour).toISOString()), question);
@@ -217,7 +217,7 @@ test("a held move appears in the wrap summary but does not prevent auto wrap or 
 	const w = await timedMove(), deadline = start + 72 * hour;
 	w.hold(72);
 	await w.m.fire("agent_end"); w.clock.now += 47 * hour;
-	const wrap = await w.m.call("boss_wrap", { summary: "Handoff." });
+	const wrap = await w.m.call("boss_wrap", { summary: "Handoff.", delivery: { state: "not-needed", evidence: "nothing ships from this test" } });
 	assert.equal(wrap.isError, false, text(wrap)); assert.deepEqual(wrap.result.details, { wrapped: true, auto: true }, text(wrap));
 	assert.equal(world.broker.delivered.some(d => d.message.includes("why=blocked")), false);
 	const summary = world.broker.delivered.find(d => d.message.includes("why=milestone"))?.message ?? "";

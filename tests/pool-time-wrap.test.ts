@@ -30,7 +30,7 @@ async function rig(ui = false, child = false) {
 	if (!child) await a.promote();
 	const auto = () => writeFileSync(join(state, AUTO_FILE), JSON.stringify(seal({ v: 1, rev: 1, on: true, since: iso(start), by: { via: "pi", name: "test" } })));
 	const post = (subject: string, until?: number, by = a.id, waitsOn?: string[]) => postItem(state, { by: `session:${by}`, project, now: clock.now, until, waitsOn, task: { subject } });
-	const wrap = () => a.tool("boss_wrap", { summary: "Handoff." });
+	const wrap = () => a.tool("boss_wrap", { summary: "Handoff.", delivery: { state: "not-needed", evidence: "nothing ships from this test" } });
 	const list = (tasks: Task[]) => a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: tasks.length + 1, tasks } });
 	const result = async (input: Record<string, unknown> = { action: "list" }, isError = false, error?: string) => {
 		const details = { action: input.action, partial: true, error }, content = [{ type: "text", text: "ledger reply" }];

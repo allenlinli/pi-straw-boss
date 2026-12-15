@@ -64,7 +64,7 @@ test("no growth from the fold: main.md + planning.md stays within its measured c
 
 test("the coordinator section fits 60% of its previous 4,180 characters; paths expand once", () => {
 	const text = compose("coordinator", false).trim();
-	assert.ok(text.length <= 2829 /* 2026-12-11: board-link waits, measured */, `${text.length} characters`); // 2026-12-10 (board_read levels, 0.158.2; measured): 2,702 to 2,717 // 2026-12-04 (a car's needs:, todo #254; measured): 2,669 to 2,702 // 2026-11-30 (one main per topic; measured): 2,508 to 2,550 for the topic line
+	assert.ok(text.length <= 2872 /* wrap delivery (docs/specs/2026-12-15-wrap-delivery.md WD-D8, 2026-12-15; measured, +43): the handoff line's wrap names delivery pending (owner: train, tracked: the car) */ /* 2026-12-11: board-link waits, measured */, `${text.length} characters`); // 2026-12-10 (board_read levels, 0.158.2; measured): 2,702 to 2,717 // 2026-12-04 (a car's needs:, todo #254; measured): 2,669 to 2,702 // 2026-11-30 (one main per topic; measured): 2,508 to 2,550 for the topic line
 	for (const word of ["{{dir}}", "{{cli}}", "{{state}}"]) assert.equal(text.split(word).length, 2, word);
 });
 

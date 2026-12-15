@@ -43,8 +43,8 @@ They stay there even after a deadline passes.
 No one can claim them from the pool, and sb creates no remote ticket.
 
 ```text
-boss_wrap {"summary":"Sent the quote.","backlog":"preview"}
-boss_wrap {"summary":"Sent the quote.","backlog":"<token from the preview>"}
+boss_wrap {"summary":"Sent the quote.","delivery":{"state":"pending","evidence":"the customer confirms the quote","owner":"customer","tracked":"local ttt backlog"},"backlog":"preview"}
+boss_wrap {"summary":"Sent the quote.","delivery":{"state":"pending","evidence":"the customer confirms the quote","owner":"customer","tracked":"local ttt backlog"},"backlog":"<token from the preview>"}
 ```
 
 The first call lists the destination of each todo and anything that prevents the move, without writing or closing anything.

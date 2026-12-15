@@ -96,7 +96,7 @@ test("one message per (car, state), to the coordinator's session id, under a car
 	assert.equal(sent.to, COORD, "addressed by session id");
 	const fields = fieldsOf(sent.text)!;
 	assert.deepEqual([fields.from, fields.id, fields.role, fields.kind, fields.scope, fields.reply], ["integ acme", INTEG, "main", "car_notice", "session", "none"]);
-	assert.match(sent.text, /\] received: your car T-15 \(a{12}\) rides train 1106m; it departs next train\. Complete the car todo with this receipt as evidence only if landing was its last step\..*boss_wrap.*car and head\.$/); // the next step comes with the notice (docs/specs/2026-11-26-just-in-time-prompts.md)
+	assert.match(sent.text, /\] received: your car T-15 \(a{12}\) rides train 1106m; it departs next train\. Complete the car todo with this receipt as evidence only if landing was its last step\..*boss_wrap.*car and head, delivery pending \(owner: train, tracked: the car\)\.$/); // the next step comes with the notice (docs/specs/2026-11-26-just-in-time-prompts.md)
 	const view = w.book.read("acme")[0]!;
 	assert.equal(status().kind, "delivered");
 	assert.equal(view.notice!.states.received!.attempts.length, 1);
@@ -146,7 +146,7 @@ test("queued, a failure, and an unknown outcome are not delivered: tried again a
 	const fields = fieldsOf(tower[0]!.text)!;
 	assert.deepEqual([fields.kind, fields.why, fields.reply, fields.from, fields.id], ["call_tower", "blocked", "none", "integ acme", INTEG]);
 	assert.match(tower[0]!.text, /car T-15 is received \(acme\/web\) and its coordinator sess-coord-1 could not be told: 4 sends were not delivered \(last: queued\)\. The notice: received: your car T-15/);
-	assert.match(tower[0]!.text, /\. Complete the car todo with this receipt as evidence only if landing was its last step\..*boss_wrap.*car and head\.$/, "the tower relays the notice with its next step (RV-F002)");
+	assert.match(tower[0]!.text, /\. Complete the car todo with this receipt as evidence only if landing was its last step\..*boss_wrap.*car and head, delivery pending \(owner: train, tracked: the car\)\.$/, "the tower relays the notice with its next step (RV-F002)");
 	assert.equal(status().kind, "escalated");
 	assert.deepEqual(noticeSatisfied([w.book.read("acme")[0]!], ["T-15"], "returned"), ["sb: car T-15 has no terminal state yet"]);
 	w.tick(3600 * SECOND);

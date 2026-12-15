@@ -13,9 +13,11 @@ import type { Control } from "./closemain.ts";
 import { dropWrapped, markWrapped } from "./roles.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { createProbe, type ProbeDeps } from "./stillruns.ts";
+import { type Delivery, deliveryOf, deliveryTag } from "./wrapdelivery.ts";
 
 // Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md, part 1; boss 2026-11-25): a coordinator or integrator main that entered sb's workflow (engaged.ts; boss 2026-12-05) idle 30 minutes is asked once whether its work is done (the nudge, an idle wake of idlewake.ts),
-// and `boss_wrap` asks the boss in this pane before it reports and closes the session as /boss close does. Auto mode and unattended devices approve without a dialog unless the main has unclaimed pool posts without a future deadline.
+// and `boss_wrap` asks the boss in this pane before it reports and closes the session as /boss close does. Auto mode and unattended devices approve without a dialog unless the main has unclaimed pool posts without a future deadline
+// or a `delivery` pending that no car of its own follows (wrapdelivery.ts, docs/specs/2026-12-15-wrap-delivery.md).
 // A standing main has no end, so no nudge and no boss_wrap: its own wake (idlewake.ts `armWake`) tells it to re-arm what it minds. Each call is a `wrap` event of the ledger (server/ledger.ts).
 
 export const CLOSE_WRAPPED = "boss_close_wrapped", CLOSE_WRAPPED_DESCRIPTION = "Close a main of this device, of any workspace, that sent its wrap milestone (boss_wrap) but is still open: asks it to quit as /boss close would. Refused for a main that sent none, and while it has a running turn, a queued message, an open dialog, a monitor, or a subagent.";
@@ -48,8 +50,8 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	watchEngaged(kit); // the nudge waits for the session to enter sb's workflow (engaged.ts; boss 2026-12-05)
 	const look = idleWakes(kit, [nudge, armWake(cfg.now, d.duty, probe, held), worker], d.first);
 
-	/** Why this call may not wrap up at all, in the order the checks run; `text` is the summary as one line. */
-	const refusal = (text: string): string | undefined => {
+	/** Why this call may not wrap up at all, in the order the checks run: the role (WD-D9), then the summary and the delivery's shape, all named; `text` is the summary as one line. */
+	const refusal = (text: string, delivery: unknown): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";
 		if (role() === "train") return "A train does not wrap up: it ends with its milestone report and the tower closes it";
 		if (role() !== "main") return "Only a tab's main agent wraps up; a chatter's work ends with its main's";
@@ -57,11 +59,12 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (d.duty() === "standing") return "A standing main has no end: only the boss closes it (/boss close)";
 		if (d.duty() === "worker") return "A worker ends with its one call_tower why: milestone, its final report: the tower closes it then";
 		if (s.openedBy?.startsWith("link:")) return `A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) is closed by that device's stop or the tower, not by boss_wrap`;
-		if (!text || text.length > SUMMARY_MAX) return `summary is required: one paragraph of 1 to ${SUMMARY_MAX} characters`;
+		const problems = [...(!text || text.length > SUMMARY_MAX ? [`summary is required: one paragraph of 1 to ${SUMMARY_MAX} characters`] : []), ...deliveryOf(delivery).problems];
+		if (problems.length) return problems.join("; ");
 	};
-	/** Approved and nothing runs: the milestone, the opener, the board, the close. */
-	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string, verify?: () => void) => {
-		const line = `${name()} (session ${me()}) wrapped up, ${unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
+	/** Approved and nothing runs: the milestone and the opener's copy, both led by the delivery (WD-D7), the board, the close. */
+	const finish = async (text: string, delivery: Delivery, auto: boolean, unattended = false, cleanup?: string, verify?: () => void) => {
+		const line = `${name()} (session ${me()}) wrapped up, ${unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${deliveryTag(delivery)} ${text}`;
 		try { await d.reach.callTower(line, undefined, false, "milestone"); } catch (error) {
 			return reply(`The tower did not take the wrap-up milestone (${(error as Error).message}): nothing closed. Try boss_wrap again later.`, { wrapped: false });
 		}
@@ -99,9 +102,9 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			pi.registerTool({
 				name: "boss_wrap", label: "boss_wrap", description: WRAP_DESCRIPTION,
 				executionMode: "sequential",
-				parameters: Type.Object({ summary: Type.String({ description: `One paragraph, max ${SUMMARY_MAX} chars.` }), backlog: Type.Optional(Type.String()) }),
-				execute: (_id, { summary, backlog }, signal, _update, c) => {
-					const result = wrap(c, summary, backlog, signal);
+				parameters: Type.Object({ summary: Type.String({ description: `One paragraph, max ${SUMMARY_MAX} chars.` }), delivery: DELIVERY, backlog: Type.Optional(Type.String()) }),
+				execute: (_id, { summary, delivery, backlog }, signal, _update, c) => {
+					const result = wrap(c, summary, delivery, backlog, signal);
 					return backlog === "preview" ? result : noted(result);
 				},
 			});
@@ -123,4 +126,6 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	};
 }
 const reply = (text: string, details: unknown) => ({ content: [{ type: "text" as const, text }], details });
+/** `delivery` (WD-D1): required, its types only; `refusal` checks the lengths and pending's owner and tracked, after the role. */
+const DELIVERY = Type.Object({ state: Type.Union([Type.Literal("deployed"), Type.Literal("not-needed"), Type.Literal("pending")]), evidence: Type.String(), owner: Type.Optional(Type.String()), tracked: Type.Optional(Type.String()) });
 export type WrapUp = ReturnType<typeof createWrapUp>;

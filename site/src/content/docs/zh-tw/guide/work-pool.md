@@ -42,8 +42,8 @@ pool {"action": "post", "move": "<回覆裡的 movePath>"}
 即使過了期限，待辦仍留在那裡，工作池不會開放認領，sb 也不會開遠端票。
 
 ```text
-boss_wrap {"summary":"已寄出報價單。","backlog":"preview"}
-boss_wrap {"summary":"已寄出報價單。","backlog":"<預覽回傳的確認碼>"}
+boss_wrap {"summary":"已寄出報價單。","delivery":{"state":"pending","evidence":"等客戶確認報價","owner":"客戶","tracked":"本機 ttt 看板"},"backlog":"preview"}
+boss_wrap {"summary":"已寄出報價單。","delivery":{"state":"pending","evidence":"等客戶確認報價","owner":"客戶","tracked":"本機 ttt 看板"},"backlog":"<預覽回傳的確認碼>"}
 ```
 
 第一次呼叫只列出每筆待辦要移到哪裡、哪些原因會擋住移轉，不寫入資料，也不關閉工作階段。

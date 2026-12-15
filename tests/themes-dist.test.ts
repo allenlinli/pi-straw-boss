@@ -18,23 +18,32 @@ const themeViews = [...VIEWS.filter((v) => v !== "standard"), ...MODES]; // the 
 /** What a file names through `src`/`href` attributes (the page's own tags, not the theme map's meta). */
 const tagged = [...html.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]+)"/g)].map((m) => m[1]!.replace(/^\.\//, ""));
 /** The files a script imports statically (`import "./x.js"`, `import … from "./x.js"`, `export … from "./x.js"`), resolved against its own folder. */
-const statics = (f: string) => {
+const statics = (f: string, read = text) => {
 	const base = f.includes("/") ? f.slice(0, f.lastIndexOf("/") + 1) : "";
-	return [...text(f).matchAll(/(?:\bimport\s*(?:[\w*${},\s]+?\s*from\s*)?|\bexport\s*(?:\*|\{[^}]*\})\s*from\s*)["'](\.[^"']+)["']/g)].map((m) => join(base, m[1]!).split("\\").join("/"));
+	return [...read(f).matchAll(/(?:\bimport\s*(?:[\w*${},\s]+?\s*from\s*)?|\bexport\s*(?:\*|\{[^}]*\})\s*from\s*)["'](\.[^"']+)["']/g)].map((m) => join(base, m[1]!).split("\\").join("/"));
 };
 const mentions = (f: string, other: string) => text(f).includes(other.slice(other.lastIndexOf("/") + 1)) && !f.endsWith(".png");
+
+function staticClosure(entry: string, read = text) {
+	const closure = new Set([entry]);
+	for (const file of closure) for (const next of statics(file, read)) closure.add(next);
+	return closure;
+}
+
+test("the static closure follows cycles and re-exports into a theme, not lazy imports or strings", () => {
+	const chunks: Record<string, string> = {
+		"assets/index.js": `import "./shared.js"; export const load = () => import("../themes/zen/zen.js");`,
+		"assets/shared.js": `import { load } from "./index.js"; export * as face from "../themes/geek/geek.js";`,
+		"themes/geek/geek.js": `const example = 'import "../raven/raven.js"';`,
+	};
+	assert.deepEqual(staticClosure("assets/index.js", (f) => chunks[f]!), new Set(Object.keys(chunks)));
+});
 
 test("the built page names no theme file: index.html's tags, the entry's static import closure, and its stylesheet carry none", () => {
 	assert.ok(tagged.length >= 3, "the page names its entry script, stylesheet, and boot.js");
 	assert.deepEqual(tagged.filter((f) => f.startsWith("themes/")), [], "index.html's script and link tags");
 	const entry = tagged.find((f) => /^assets\/index-.*\.js$/.test(f))!;
-	const closure = new Set<string>();
-	for (const todo = [entry]; todo.length; ) {
-		const next = todo.pop()!;
-		if (closure.has(next)) continue;
-		closure.add(next);
-		todo.push(...statics(next));
-	}
+	const closure = staticClosure(entry);
 	assert.ok(closure.size > 1, "the closure was followed");
 	assert.deepEqual([...closure].filter((f) => f.startsWith("themes/")), [], "the entry's static imports");
 	const css = tagged.find((f) => f.endsWith(".css"))!;

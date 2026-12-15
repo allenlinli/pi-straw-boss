@@ -86,11 +86,6 @@ export function createRunEnd(c: RunCore) {
 		a.rec.endedAt = iso(now());
 		if (detail) a.rec.detail = phrase(detail, 200);
 		const fault = a.rec.kind === "local" && !isHeadSvc(svc) && a.rec.claimed && (outcome === "crashed" || outcome === "timeout");
-		if (fault && !c.waitingOf(svc).length) a.rec.retryOwn = true;
-		if (outcome === "crashed" || outcome === "timeout" || outcome === "quit") c.o.signal?.({ kind: "ended", run: a.rec.id, workspace: ws, label: svc.ref.record().label, ally: a.rec.kind === "ally", outcome, ...(detail ? { detail: phrase(detail, 200) } : {}), ...(a.rec.kind === "ally" && a.rec.device ? { device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}) } : {}) });
-		try { writeRun(slot, a.rec); pruneRuns(slot, ws); } catch (cause) { error("run-record", (cause as Error).message); }
-		if (a.token) byToken.delete(a.token);
-		byRun.delete(a.rec.id);
 		// A failure outside the run's work (runinfra.ts) returns its events as a Herdr restart does, flagged and not counted, and the service backs off instead of counting a crash. A start in a pane that
 		// never claimed keeps the pane's own rules (a program of the boss's there holds the service: typegate.ts). A run the server ended for idleness is asked too (its model may have failed and left it
 		// idle), unless the boss was in it: a quit of theirs, or the end after they left, is never such a failure.
@@ -98,20 +93,26 @@ export function createRunEnd(c: RunCore) {
 		const cause = ((outcome === "crashed" || outcome === "timeout") && (a.headless || a.rec.claimed)) || idleEnd ? infraCause({ unclaimed: Boolean(a.headless && !a.rec.claimed), ...(a.reached === undefined ? {} : { reached: a.reached }), modelFailed: a.modelFailed === true || (a.headless === true && c.o.kids!.modelFailed(a.rec.id)), ...(a.lostAtLoad === undefined ? {} : { lostAtLoad: a.lostAtLoad }), loadLimit: loadLimit() }) : undefined;
 		const scope = scopeOf(a), backoff = cause && nextBackoff(now(), cause, t.backoff, backoffOf(svc, scope));
 		if (backoff) keepTaken = true;
+		// A failure outside the run's work past the free ones in a row is a crash, an idle end too: a quit would clear the count and start it over (re-review F001).
+		const ally = a.rec.kind === "ally", failed = outcome === "crashed" || outcome === "timeout" || (cause !== undefined && !backoff);
+		const loop = !ally && failed && !backoff && !a.paneBlocked && (svc.crashes.filter(x => x > now() - t.loop).length + 1 >= LOOP_MAX || !!svc.recovery);
+		// Record the empty backlog with the exit, before a new event can arrive. A
+		// loop has a later boundary, even if the server dies before saving its timer.
+		if (fault && !loop && !svc.queueBlocked && !c.waitingOf(svc).length) a.rec.retryOwn = true;
+		if (outcome === "crashed" || outcome === "timeout" || outcome === "quit") c.o.signal?.({ kind: "ended", run: a.rec.id, workspace: ws, label: svc.ref.record().label, ally, outcome, ...(detail ? { detail: phrase(detail, 200) } : {}), ...(ally && a.rec.device ? { device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}) } : {}) });
+		try { writeRun(slot, a.rec); pruneRuns(slot, ws); } catch (cause) { error("run-record", (cause as Error).message); }
+		if (a.token) byToken.delete(a.token);
+		byRun.delete(a.rec.id);
 		// A call under way keeps the run findable by its id from here, before the first wait (an ally run's pane close): what it settles then is kept (`acted`), not lost between the token and `hold` (MIDRUN-F009).
 		if (a.calls) heldRuns.set(a.rec.id, a);
 		if (a.headless) (c.o.kids!.kill(a.rec.id), c.o.kids!.forget(a.rec.id));
 		for (const [dialogId, run] of confirms) if (run === a.rec.id) confirms.delete(dialogId);
 		c.n.slots = Math.max(0, c.n.slots - 1);
 		if (svc.run === a) svc.run = undefined;
-		const ally = a.rec.kind === "ally";
 		if (ally && a.rec.device && (outcome === "done" || outcome === "crashed" || outcome === "timeout" || outcome === "quit")) try { c.o.allyEnded?.({ run: a.rec.id, workspace: ws, device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}), outcome, asks: itemsOf(a, true).flatMap((i) => (!i.local && i.awaitsReply ? [i.awaitsReply] : [])) }); } catch (cause) { error("run-receipt", (cause as Error).message); }
-		// A failure outside the run's work past the free ones in a row is a crash, an idle end too: a quit would clear the count and start it over (re-review F001).
-		const failed = outcome === "crashed" || outcome === "timeout" || (cause !== undefined && !backoff);
 		// What the run took goes back, or not, once no call of it is under way: a call that answers after the end may still settle an event, which then goes to no other run (MIDRUN-F002). Until then a local run's events stay
 		// marked as taken by it and an ally run's messages are held from its device's next run, so no run is offered them; `callGrace` later they are parked (`graceOut`). The device keeps its run until its messages are
 		// handed back or held: a run begun meanwhile would take them again (A6).
-		const loop = !ally && failed && !backoff && !a.paneBlocked && (svc.crashes.filter(x => x > now() - t.loop).length + 1 >= LOOP_MAX || !!svc.recovery);
 		// A lost reconnect with a waiting backlog is recovery, not a transient retry of
 		// the run's own work. Snapshot before localEnd could strip its taken marks.
 		if (fault && a.recovering && !loop && !a.rec.retryOwn) recoverQueue(c, svc, "exit", [a.rec]);

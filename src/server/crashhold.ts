@@ -4,7 +4,7 @@ import { holdFault, validRun } from "./queuehold.ts";
 import { directory, pending } from "./queuejournal.ts";
 import type { RunCore } from "./runcore.ts";
 import type { Svc } from "./runtypes.ts";
-import { listRuns, type RunRecord, withCovers } from "./towerrunstore.ts";
+import { listRuns, type RunRecord, saveExitWait, settledOf, waitingExit, withCovers } from "./towerrunstore.ts";
 import { readQueue, safe, towerDir } from "./towerstore.ts";
 
 /** The service and activation loop are shared; a bad record must stop only its own local queue. */
@@ -28,7 +28,8 @@ export function verifiedHistory(c: RunCore, svc: Svc, records: RunRecord[]) {
 		const names = new Set(records.map(r => `${safe(r.id)}.json`));
 		if (directory(dir) && readdirSync(dir).some(n => n.endsWith(".json") && !names.has(n))) return false;
 		const local = records.filter(r => r.kind === "local");
-		if (local.filter(r => !r.outcome).length > 1) return false;
+		const waiting = waitingExit(c.slot, ws, local);
+		if (local.filter(r => !r.outcome).length > (waiting ? 0 : 1)) return false;
 		const owners = new Set(local.map(r => r.id));
 		return readQueue(c.slot, ws).every(e => e.taken === undefined || e.drop || owners.has(e.taken?.run));
 	} catch { return false; }
@@ -47,8 +48,11 @@ export function recoverQueue(c: RunCore, svc: Svc, trigger: "attach" | "release"
 		const loop = svc.recovery?.due !== undefined;
 		if (loop && trigger === "attach" && !resuming) return true; // the load gate still holds
 		const records = (known ?? withCovers(slot, ws, listRuns(slot, ws))).filter(r => r.kind === "local");
+		const waiting = waitingExit(slot, ws, records);
+		if (svc.queueBlocked === "exit" && !waiting) throw new Error("Lost tower exit wait");
 		const id = resuming ? resuming.id : loop ? svc.recovery?.run : undefined;
 		const last = id ? records.find(r => r.id === id) : records.at(-1);
+		if (waiting && last !== waiting) throw new Error("Changed tower exit evidence");
 		if (!loop && !resuming) {
 			if (!last) return true;
 			if (records.some(r => r.startedAt === last.startedAt && failedClaim(r) !== failedClaim(last))) throw new Error("Ambiguous latest run");
@@ -56,16 +60,27 @@ export function recoverQueue(c: RunCore, svc: Svc, trigger: "attach" | "release"
 		}
 		if (!last || !last.outcome || !last.endedAt || !Number.isFinite(Date.parse(last.endedAt)) || !Number.isFinite(Date.parse(last.startedAt))) throw new Error("Missing exit evidence");
 		if (last.pid !== undefined && (!Number.isSafeInteger(last.pid) || last.pid <= 0)) throw new Error("Ambiguous process");
+		const wait = () => {
+			if (!waiting) saveExitWait(slot, ws, last);
+			blockQueue(c, svc, "exit");
+			return false;
+		};
 		if (last.pid !== undefined && c.alive(last.pid)) {
 			const current = last.started && c.startOf(last.pid);
-			if (!current || current === last.started) { blockQueue(c, svc, "exit"); return false; }
+			if (!current || current === last.started) return wait();
 		}
-		if (!loop && !resuming && last.retryOwn && readQueue(slot, ws).every(e => e.drop || last.events.includes(e.id))) return true;
-		if ([...c.heldRuns.values()].some(a => a.rec.workspace === ws && a.rec.kind === "local" && !a.graced)) {
-			if (!loop) blockQueue(c, svc, "exit");
-			return false;
+		// The durable no-backlog verdict and the run's acknowledgements, including
+		// late ones, prove settlement. New arrivals cannot undo that boundary.
+		if (!loop && !resuming && last.retryOwn) {
+			const settled = settledOf(last), complete = last.events.every(id => settled.has(id));
+			if (readQueue(slot, ws).every(e => e.drop || (complete && e.taken === undefined) || last.events.includes(e.id))) {
+				if (waiting) saveExitWait(slot, ws);
+				return true;
+			}
 		}
+		if ([...c.heldRuns.values()].some(a => a.rec.workspace === ws && a.rec.kind === "local" && !a.graced)) return loop ? false : wait();
 		const batch = holdFault(slot, ws, last, c.now());
+		if (waiting) saveExitWait(slot, ws);
 		if (batch && "count" in batch) {
 			svc.ref.quarantined?.();
 			c.log.line("queue-recovered", { workspace: ws, count: batch.count });

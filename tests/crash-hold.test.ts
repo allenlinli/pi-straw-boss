@@ -11,7 +11,7 @@ import { createRuns, type Runs } from "../src/server/runs.ts";
 import type { ServiceRef } from "../src/server/runtypes.ts";
 import { addNote, KEEP_RUNS, listRuns, pruneRuns, type RunRecord, writeRun } from "../src/server/towerrunstore.ts";
 import { openSeen } from "../src/server/towerseen.ts";
-import { appendEvent, bindDir, headDir, parkEvent, type QueuedEvent, readQueue, towerDir, unbindDir, updateEvent, writeService } from "../src/server/towerstore.ts";
+import { appendEvent, bindDir, ensureDir, headDir, parkEvent, type QueuedEvent, readQueue, towerDir, unbindDir, updateEvent, writeDurable, writeService } from "../src/server/towerstore.ts";
 import { ServerWorld } from "./server-world.ts";
 
 const at = "2026-12-01T03:05:00.000Z", now = Date.parse(at) + 10_000;
@@ -242,8 +242,8 @@ for (const format of ["legacy", "current"]) for (const earlier of [false, true])
 		if (format === "current") return appendEvent(slot, service, event);
 		// Before the upgrade both files carried the first 16 hex digits of SHA-256("\nsend:timeout\nlate failure").
 		const row = { id: "cebdf503c499bf90", seq: service.seq++, ...event };
-		fs.mkdirSync(join(r.base, "queue"), { recursive: true });
-		writeFileSync(r.file(row), JSON.stringify(row), { flag: "wx" });
+		ensureDir(join(r.base, "queue"));
+		writeDurable(r.file(row), row);
 		writeService(slot, service);
 		return row;
 	};

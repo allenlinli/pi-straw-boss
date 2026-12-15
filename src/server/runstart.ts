@@ -61,12 +61,6 @@ export function createRunStart(c: RunCore) {
 	const release = () => {
 		for (const svc of [...blocked]) (blocked.delete(svc), poke(svc));
 	};
-	// The first record must identify a child even if the server stops while launchKid is finding its cwd.
-	const recordStart = (a: Active, headless: boolean) => {
-		if (headless) a.headless = a.rec.headless = true;
-		byRun.set(a.rec.id, a);
-		writeRun(slot, a.rec);
-	};
 	const begin = async (svc: Svc) => {
 		if (c.n.stopped || svc.run || svc.state !== "standing" || !c.o.enabled() || !waitingOf(svc).some((e) => !e.quiet)) return;
 		if (!svc.ref.live()) return; // the identity registers first: runs reply under it. The service pokes again when it is live.
@@ -116,7 +110,7 @@ export function createRunStart(c: RunCore) {
 		if (active.ended || c.n.stopped) return;
 		if (resume?.info) (rec.conversation = resume.info, active.turns = resume.info.turns);
 		else if (head) active.turns = rec.chapter?.turns ?? 0;
-		recordStart(active, headlessOn());
+		byRun.set(id, active);
 		log.line("run-start", { workspace: svc.ref.workspace, run: id, kind: "local", ...(resume ? { conversation: resume.file ? "resumed" : "new" } : {}) });
 		c.hub.ensureWatcher();
 		const name = head ? (rec.conversation ? "head · boss" : `head run · ${id.slice(0, 8)}`) : resume ? `tower · boss · ${svc.ref.record().label}` : `tower run · ${svc.ref.record().label} · ${id.slice(0, 8)}`;
@@ -159,7 +153,8 @@ export function createRunStart(c: RunCore) {
 	/** Starts pi in the run's pane, finds its process, and waits for its claim; a start that fails ends the run as crashed. */
 	const launch = async (active: Active, name: string, extra: string[] = []) => {
 		const { rec, svc } = active, id = rec.id;
-		if (active.headless) return launchKid(active, [...runArgs(active, name), ...extra]);
+		if (active.headless || headlessOn()) return launchKid(active, [...runArgs(active, name), ...extra]);
+		writeRun(slot, rec);
 		for (let attempt = 1; ; attempt++) {
 			let started = false;
 			try {
@@ -262,6 +257,9 @@ export function createRunStart(c: RunCore) {
 	const claimUntil = (a: Active) => now() + (a.claimMs ?? t.claim) - (a.claimWaited ?? 0) - Math.min(5000, Math.ceil(t.claim / 10));
 	const launchKid = async (active: Active, args: string[]) => {
 		const { rec, svc } = active, kids = c.o.kids!, claimMs = (active.claimMs = underLoad(t.claim, load()));
+		// The first record must identify a child even if the server stops while finding its cwd.
+		active.headless = rec.headless = true;
+		writeRun(slot, rec);
 		try {
 			const cwd = await svc.ref.cwd();
 			if (active.ended || c.n.stopped) return;
@@ -389,8 +387,8 @@ export function createRunStart(c: RunCore) {
 			log.line("ally-gone", { workspace: svc.ref.workspace, device, run: id, n: items.length });
 			return;
 		}
-		const headless = headlessOn();
-		if (!headless) try {
+		if (headlessOn()) active.headless = true;
+		else try {
 			const lead = svc.ref.record().pane, dir = await svc.ref.cwd();
 			const made = await result(c.o.run, ["pane", "split", lead, "--direction", "right", "--cwd", dir, "--no-focus"]);
 			rec.pane = made.pane.pane_id as string;
@@ -406,7 +404,7 @@ export function createRunStart(c: RunCore) {
 			return;
 		}
 		if (active.ended || c.n.stopped) return;
-		recordStart(active, headless);
+		byRun.set(id, active);
 		log.line("run-start", { workspace: svc.ref.workspace, run: id, kind: "ally", device });
 		c.hub.ensureWatcher();
 		// The claim is waited for in the background: the next device's run starts meanwhile.

@@ -114,30 +114,37 @@ test("a lost reconnect with a backlog waits for exit, then holds the old queue b
 	assert.deepEqual((await r.restart()).queue(r.ws), [fresh]);
 });
 
-for (const settled of ["before exit", "after exit", "nothing taken"]) test(`F004: no backlog and settled ${settled}: a restart before the next run keeps new work`, async t => {
+for (const own of ["settled before exit", "settled after exit", "nothing taken", "returned", "parked"]) test(`F004: no backlog, ${own}: a restart before the next run keeps new work`, async t => {
 	const r = rig(t), { ws, slot } = r;
 	const rec = r.crash({ outcome: undefined, endedAt: undefined });
 	r.world.live.add(901);
 	const runs = r.attach(), reply = await runs.claim({ runId: rec.id, pid: 901, pane: rec.pane, started: rec.started });
 	assert.ok("token" in reply);
-	const old = settled === "nothing taken" ? undefined : r.send("handled");
+	const old = own === "nothing taken" ? undefined : r.send("original");
 	if (old) {
+		if (own === "parked") updateEvent(slot, ws, { ...old, crashes: 1 });
 		await runs.poll({ token: reply.token, idle: true });
 		assert.equal(runs.taken({ token: reply.token, id: old.id }).ok, true);
-		if (settled === "before exit") runs.acted(rec.id, [old.id]);
+		if (own === "settled before exit") runs.acted(rec.id, [old.id]);
 	}
-	const call = settled === "after exit" ? runs.callStarted(rec.id) : undefined;
+	const call = own === "settled after exit" ? runs.callStarted(rec.id) : undefined;
 	r.world.live.delete(901);
 	await runs.tick(); await runs.tick();
 	assert.equal(runs.status(ws)?.lastRun?.outcome, "crashed");
 	if (call) { runs.acted(rec.id, [old!.id]); runs.callEnded(call); }
-	assert.deepEqual(readQueue(slot, ws), []);
-	const fresh = runs.boss(ws, "new"), more = r.send("also new");
-	const next = await r.restart();
-	assert.deepEqual(next.queue(ws), [fresh, more]);
-	assert.equal(next.startsWithin(ws, 60_000), true);
-	assert.deepEqual(archives(r.base), []);
-	assert.deepEqual((await r.restart()).queue(ws), [fresh, more]);
+	const retry = own === "returned" ? [{ ...old, crashes: 1, flag: "crash" }] : [];
+	const parked = own === "parked" ? [{ ...old, crashes: 2, flag: "crash", parked: true }] : [];
+	assert.deepEqual(readQueue(slot, ws), retry);
+	assert.deepEqual(readQueue(slot, ws, true), parked);
+	const fresh = runs.boss(ws, "new"), more = r.send("also new"), expected = [fresh, ...retry, more];
+	assert.deepEqual(runs.queue(ws), expected);
+	for (let i = 0; i < 2; i++) {
+		const next = await r.restart();
+		assert.deepEqual(next.queue(ws), expected);
+		assert.equal(next.startsWithin(ws, 60_000), true);
+		assert.deepEqual(readQueue(slot, ws, true), parked);
+		assert.deepEqual(archives(r.base), []);
+	}
 });
 
 test("a failed probe with no backlog must still hold arrivals until the loop release", async t => {

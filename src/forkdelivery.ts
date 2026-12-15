@@ -2,9 +2,8 @@ import { clean } from "./board.ts";
 import { advanceFork, type Fork, forksDir, readFork } from "./fork.ts";
 import { ledgerList } from "./forkimport.ts";
 import type { ForkDeps } from "./forkmain.ts";
-import { checkTombs, forkPresence, originalMove, sameFork } from "./forkproof.ts";
+import { checkTombs, claimHeld, forkClaim, forkPresence, originalMove, sameClaim, sameFork } from "./forkproof.ts";
 import { forkRequest, statusCall, stalled } from "./forktext.ts";
-import { alive } from "./remote.ts";
 import type { Kit } from "./state.ts";
 import { readTopic, topicsDir } from "./topic.ts";
 
@@ -25,10 +24,10 @@ export function forkDelivery({ guiDir, me, cfg, s }: Kit, d: ForkDeps) {
 	}
 	const ambiguous = (f: Fork, why: string) => answer(f, "ambiguous", `Fork ${f.id}: ambiguous (${why}). Nothing sent. Check the original session and pane with the tower. ${held(f)}`);
 	async function ask(f: Fork, reason: Reason) {
-		const lastAsk = { at: cfg.now(), by: me(), reason }, asks = f.asks + 1;
+		const pending = await forkClaim(), lastAsk = { at: cfg.now(), by: me(), reason }, asks = f.asks + 1;
 		// Short synchronous compare-and-set. A delayed opener may still take either request; it claims the same reserved id.
-		const claimed = advanceFork(dir, f.id, f.step, { asks, lastAsk: { ...lastAsk, pending: process.pid } }, now =>
-			now.source.id === me() && now.asks === f.asks && !now.opening && sameFork(f, now));
+		const claimed = !claimHeld(f.opening) && advanceFork(dir, f.id, f.step, { asks, lastAsk: { ...lastAsk, pending } }, now =>
+			now.source.id === me() && now.asks === f.asks && sameClaim(f.opening, now.opening) && sameFork(f, now));
 		if (!claimed) return { fork: own(f.id), skipped: true };
 		let refusal: string | undefined;
 		try {
@@ -54,7 +53,7 @@ export function forkDelivery({ guiDir, me, cfg, s }: Kit, d: ForkDeps) {
 		f = own(id); // an opener, handover, or import may have won the wait
 		if (f.imported) return done(f);
 		if (!net) return ambiguous(f, "could not check live sessions and panes");
-		if (f.opening) return ambiguous(f, `tower open in progress or interrupted (pid ${f.opening})`);
+		if (claimHeld(f.opening)) return ambiguous(f, "tower open in progress");
 		const { live, conflict } = forkPresence(guiDir, f, net.sessions, net.ps);
 		if (conflict) return ambiguous(f, conflict);
 		if (f.opened && live) return answer(f, "opened", `Fork ${id}: opened in ${f.opened.tab}, pane ${f.opened.pane}; import pending. The destination imports the original move. Do not resend.`);
@@ -66,7 +65,7 @@ export function forkDelivery({ guiDir, me, cfg, s }: Kit, d: ForkDeps) {
 			return ambiguous(f, (error as Error).message);
 		}
 		const reason = f.opened ? "gone" : live ? "joined" : "absent";
-		const after = f.lastAsk, due = stalled(f, cfg.now()), pending = alive(after?.pending);
+		const after = f.lastAsk, due = stalled(f, cfg.now()), pending = claimHeld(after?.pending);
 		// A distinct recovery fact (a new owner, a joined but unsent main, a dead opened main) still permits one legacy pickup.
 		const changed = !f.asks || (after?.by ?? f.origin ?? f.source.id) !== me() || (reason !== "absent" && after?.reason !== reason);
 		const canRetry = !pending && (changed || due);

@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import { advanceFork, type Fork, forksDir, handoffPath, readFork, stepAt, uncovered } from "./fork.ts";
-import { forkPresence, originalMove, sameFork } from "./forkproof.ts";
+import { claimHeld, forkClaim, forkPresence, originalMove, sameClaim, sameFork } from "./forkproof.ts";
 import { forkOpenHandoff } from "./forktext.ts";
 import { panes, type Session } from "./herdr.ts";
 import type { OpenerEnv } from "./opener.ts";
@@ -28,27 +28,28 @@ export function forkPlan(stateDir: string | undefined, id: string, sender: strin
 }
 
 /** A tower queue serializes only its own calls. Claim the reserved id on disk before looking for a live main, across queues and processes. */
-export function claimOpen(env: OpenerEnv, f: Fork, turn: { end?: () => void }) {
-	const dir = forksDir(env.stateDir!), pid = process.pid;
+export async function claimOpen(env: OpenerEnv, f: Fork, turn: { end?: () => void }) {
+	const dir = forksDir(env.stateDir!), opening = await forkClaim();
 	if (env.recovering?.()) throw new OpenLimitError("Herdr may still be restoring this fork; check again after recovery");
-	const claim = advanceFork(dir, f.id, f.step, { opening: pid }, now => now.opening === undefined && sameFork(f, now));
+	const claim = !claimHeld(f.opening) && advanceFork(dir, f.id, f.step, { opening }, now => sameClaim(f.opening, now.opening) && sameFork(f, now));
 	if (!claim) throw new OpenLimitError("Fork open already in progress or its record changed. Check the original fork; do not start another tab");
-	turn.end = () => { advanceFork(dir, f.id, f.step, { opening: undefined }, now => now.opening === pid); };
+	const ours = (now: Fork) => sameClaim(opening, now.opening);
+	turn.end = () => { advanceFork(dir, f.id, f.step, { opening: undefined }, ours); };
 	const verify = () => {
 		const now = readFork(dir, f.id);
-		if (!now || now.opening !== pid || !sameFork(f, now)) throw new OpenLimitError("The fork changed while opening; check its current owner and import before continuing");
+		if (!now || !ours(now) || !sameFork(f, now)) throw new OpenLimitError("The fork changed while opening; check its current owner and import before continuing");
 		originalMove(now);
 	};
 	const look = async () => {
 		const [sessions, ps] = await Promise.all([env.sessions(), panes(env.run)]);
 		verify();
-		const { live, conflict } = forkPresence(env.stateDir!, f, sessions, ps);
-		if (conflict) throw new OpenLimitError(`Fork open ambiguous: ${conflict}; check the original session first`);
-		return live;
+		const presence = forkPresence(env.stateDir!, f, sessions, ps);
+		if (presence.conflict) throw new OpenLimitError(`Fork open ambiguous: ${presence.conflict}; check the original session first`);
+		return presence;
 	};
 	return {
 		async existing() {
-			const live = await look();
+			const { live } = await look();
 			if (!live) return;
 			const pane = live.herdrLocation!.paneId!, tab = live.herdrLocation?.tab?.id ?? f.opened?.tab ?? "";
 			if (f.step !== "opened") {
@@ -58,17 +59,21 @@ export function claimOpen(env: OpenerEnv, f: Fork, turn: { end?: () => void }) {
 			return { live, tab, pane };
 		},
 		async beforeTab() {
-			if (await look()) throw new OpenLimitError("The fork's session joined meanwhile; finish in its pane");
+			if ((await look()).live) throw new OpenLimitError("The fork's session joined meanwhile; finish in its pane");
 		},
-		launched(pane: string) {
-			if (!advanceFork(dir, f.id, f.step, { launchPane: pane }, now => now.opening === pid && sameFork(f, now))) throw new OpenLimitError("The fork changed before launch");
-			f.launchPane = pane;
+		async launched(pane: string) {
+			const target = (await panes(env.run)).find(p => p.pane_id === pane);
+			if (!target) throw new OpenLimitError("The fork's new pane is gone before launch");
+			const launch = { launchPane: pane, launchTerminal: target.terminal_id };
+			if (!advanceFork(dir, f.id, f.step, launch, now => ours(now) && sameFork(f, now))) throw new OpenLimitError("The fork changed before launch");
+			Object.assign(f, launch);
 		},
 		async finish(main: Pick<Session, "id" | "name">, tab: string, pane: string, request: string, label: string, topic: Topic, line: string) {
-			if ((await look())?.herdrLocation?.paneId !== pane) throw new OpenLimitError("Fork open ambiguous: check the session in its original pane");
+			const { live, terminal } = await look();
+			if (live?.herdrLocation?.paneId !== pane) throw new OpenLimitError("Fork open ambiguous: check the session in its original pane");
 			const sent = await env.send(main.id, forkOpenHandoff(label, f, request, env.tower(), `${topicHandoff(topic)}\n${line}`, handoffPath(dir, f.id)));
 			if (sent.status !== "sent") throw new Error(`The new main ${main.name ?? main.id} did not take the handoff of fork ${f.id.slice(0, 8)}: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
-			advanceFork(dir, f.id, "opened", { opened: { tab, pane, at: Date.now(), tower: env.tower().id } });
+			advanceFork(dir, f.id, "opened", { opened: { tab, pane, terminal, at: Date.now(), tower: env.tower().id } });
 			return { tab, pane, main: main.id, sender: f.source.id, modelLine: line };
 		},
 	};

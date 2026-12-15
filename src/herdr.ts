@@ -10,7 +10,7 @@ export { herdrSocket } from "./endpoint.ts"; // session.ts reads it here, with t
 
 
 const TTL_MS = 10 * 60_000;
-const START_MS = 30_000;
+export const START_MS = 30_000;
 const START_ATTEMPTS = 20;
 
 export const herdrRun: HerdrRun = (args, timeoutMs = 5000) =>

@@ -13,6 +13,8 @@ export type ForkStep = "reserved" | "moved" | "asked" | "opened" | "imported";
 const STEPS: readonly ForkStep[] = ["reserved", "moved", "asked", "opened", "imported"];
 /** A reply the source owed that moves with the work: its asker, when it came, its first words, and whether a tower asked it (a call_tower answers that one). */
 export interface ForkReply { id: string; from: { id: string; name?: string }; at: number; text: string; tower: boolean }
+/** A process can die while it owns an asynchronous send or open. Older claims recorded only the pid. */
+export interface ForkClaim { pid: number; started?: string; at: number; token: string }
 export interface Fork {
 	v: 1;
 	id: string; // The new main's reserved session id names the record.
@@ -29,13 +31,14 @@ export interface Fork {
 	at: number;
 	/** Count attempts before sending, so two retries of the same observation cannot both send. */
 	asks: number;
-	lastAsk?: { at: number; by: string; reason: "absent" | "joined" | "gone"; pending?: number };
+	lastAsk?: { at: number; by: string; reason: "absent" | "joined" | "gone"; pending?: ForkClaim | number };
 	/** An opener's claim covers the asynchronous gap before its tab or session is visible. */
-	opening?: number;
+	opening?: ForkClaim | number;
 	launchPane?: string;
+	launchTerminal?: string;
 	moveId?: string;
 	movePath?: string;
-	opened?: { tab: string; pane: string; at: number; tower: string };
+	opened?: { tab: string; pane: string; terminal?: string; at: number; tower: string };
 	imported?: { at: number; ids: { from: number; to: number }[]; /** When the tower took the milestone of the import. */ told?: number };
 }
 type Json = Record<string, unknown>;

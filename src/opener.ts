@@ -201,7 +201,7 @@ export function opener(env: OpenerEnv) {
 		// A fork's record, its source as the sender, and a topic that covers what it moved, before anything opens.
 		const plan = fork === undefined ? undefined : forkPlan(env.stateDir, fork, sender.id, topic);
 		if (plan && "refusal" in plan) throw new OpenLimitError(plan.refusal);
-		const opening = plan && claimOpen(env, plan.fork, turn);
+		const opening = plan && await claimOpen(env, plan.fork, turn);
 		const workspace = (await workspaces(run)).find((w) => w.workspace_id === env.workspaceId);
 		if (!workspace) throw new Error(`Workspace ${env.workspaceId} is not open any more`);
 		// Limits survive tower restarts: serialised opens count and mark live panes; closing a pane removes its marker, and a dead main's marker expires with its token.
@@ -310,7 +310,7 @@ export function opener(env: OpenerEnv) {
 		try {
 			// The marker counts toward the limits at once; sb_open_main authorises exactly one pi in this shell to promote itself (it consumes the token).
 			await report(run, "pane", paneId, { sb_opened_by: integ ? integMark(integ) : sender.id, sb_open_main: "1", ...(train ? { sb_train: trainToken(train) } : {}), ...(openDuty ? { sb_open_duty: openDuty } : {}) });
-			opening?.launched(paneId);
+			if (opening) await opening.launched(paneId);
 			const reserved = plan ? recordFork() : undefined, launch = { model: worker?.model ?? model, thinking, thinkingBias: pooledAt?.item.dispatch?.opened?.thinkingBias ?? thinkingBias, pick };
 			const decision = reserved?.pick ?? prior?.pick ?? (role === undefined ? launchPick(launch) : undefined), flags = mainFlags(decision ?? launch), line = decision && explain(decision);
 			await startPi(run, sleep, `${train ? TRAIN : integ ? "integ" : "main"}-${randomUUID().slice(0, 8)}`, paneId, ["--name", train || integ ? label! : worker ? `worker · ${worker.label}` : `main · ${label ?? workspace.label}`, ...flags, ...(plan ? ["--session-id", plan.fork.id] : adopted ? ["--session-id", adopted.id] : pooledAt ? ["--session-id", pooledAt.id] : [])]);

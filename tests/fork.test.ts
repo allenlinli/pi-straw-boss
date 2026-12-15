@@ -216,6 +216,8 @@ test("a living opener holds its claim even after a long stall, but a dead opener
 	const before = readFileSync(file, "utf8");
 	assert.match(textOf(await inspect()), /stalled/i);
 	assert.equal(readFileSync(file, "utf8"), before, "a look does not clear the claim");
+	const opening = { pid: exited.pid, at: Date.now(), token: "interrupted" };
+	writeFileSync(file, JSON.stringify({ ...record(id), opening }));
 	await Promise.all([inspect(1), inspect(1)]);
 	assert.equal(request("tower-wA").length, 2);
 	await open();
@@ -248,6 +250,9 @@ test("a recycled pane id does not strand an opened fork; a matching session file
 	const target = world.agents.find(a => a.id === id)!;
 	await target.stop("quit");
 	const pane = world.herdr.pane(target.pane);
+	const fork = readFork(forks(), id)!;
+	assert.equal(fork.launchTerminal, pane.terminal_id);
+	assert.equal(fork.opened?.terminal, pane.terminal_id);
 	pane.terminal_id = "replacement";
 	pane.agent_session = { value: `/sessions/date_${id}.jsonl` };
 	advance();

@@ -1,11 +1,16 @@
-import { existsSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import type { Fork } from "./fork.ts";
-import type { Pane, Session } from "./herdr.ts";
+import type { Fork, ForkClaim } from "./fork.ts";
+import { type Pane, type Session, START_MS } from "./herdr.ts";
 import { ownFile } from "./netdata.ts";
+import { MAIN_WAIT_MS } from "./openlimits.ts";
+import { alive, runs } from "./remote.ts";
+import { startedLater, startOf } from "./startof.ts";
 import { moveId } from "./todo/fields.ts";
 import type { LedgerChange } from "./todoledger.ts";
 import { topicsDir } from "./topic.ts";
+import { TRUST_MAX_MS } from "./trust/wait.ts";
 
 type Row = Record<string, unknown>;
 const row = (v: unknown): v is Row => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -48,17 +53,39 @@ export function checkTombs(f: Fork, tasks: Row[]): void {
 	}
 }
 
-/** A list failure or evidence on just one side is never evidence that a new tab is safe. A known failed launch can leave its model pick on disk. */
-export function forkPresence(state: string, f: Fork, sessions: Session[], panes: Pane[]): { live?: Session; conflict?: string } {
+/** Never steal a live opener's claim on age. Probe before taking the file lock; compare its token under the lock. */
+export async function forkClaim(): Promise<ForkClaim> {
+	const pid = process.pid, started = process.platform === "win32" ? startOf(pid) : await startedLater(pid);
+	return { pid, started, at: Date.now(), token: randomUUID() };
+}
+export function claimHeld(c: Fork["opening"]) {
+	if (c === undefined) return false;
+	if (typeof c === "number") return !Number.isSafeInteger(c) || c <= 0 || alive(c);
+	if (!c || !Number.isSafeInteger(c.pid) || c.pid <= 0 || !Number.isFinite(c.at) || !c.token) return true;
+	return runs(c, c.at);
+}
+export const sameClaim = (a: Fork["opening"], b: Fork["opening"]) => a === b || (!!a && !!b && typeof a === "object" && typeof b === "object" && a.token === b.token);
+
+// Before launchPane, a failed start left its model pick here. Give a concurrent legacy launch its full startup and trust window.
+function recentTopic(state: string, id: string) {
+	try {
+		const topic = statSync(join(topicsDir(state), `${id}.json`), { throwIfNoEntry: false });
+		return topic && Date.now() - topic.mtimeMs <= START_MS + MAIN_WAIT_MS + TRUST_MAX_MS;
+	} catch { return true; }
+}
+const holds = (p: Pane, pane?: string, terminal?: string) => p.pane_id === pane && (!terminal || !p.terminal_id || terminal === p.terminal_id);
+
+/** A list failure or evidence on just one side is never evidence that a new tab is safe. */
+export function forkPresence(state: string, f: Fork, sessions: Session[], panes: Pane[]): { live?: Session; conflict?: string; terminal?: string } {
 	const matches = sessions.filter(s => s.id === f.id), live = matches[0];
 	const pane = panes.find(p => p.pane_id === live?.herdrLocation?.paneId);
-	const other = panes.find(p => p !== pane && (p.pane_id === f.opened?.pane || p.pane_id === f.launchPane || ownFile(p.agent_session?.value, f.id) || p.agent_session?.value === f.id));
+	const other = panes.find(p => p !== pane && (holds(p, f.opened?.pane, f.opened?.terminal) || holds(p, f.launchPane, f.launchTerminal) || ownFile(p.agent_session?.value, f.id) || p.agent_session?.value === f.id));
 	if (other) return { conflict: `pane ${other.pane_id} may still hold this session` };
 	if (matches.length > 1 || (live && (!pane || sessions.some(s => s !== live && s.herdrLocation?.paneId === pane.pane_id)))) return { conflict: "the session and pane lists disagree" };
-	if (!live && !f.opened && !f.launchPane && existsSync(join(topicsDir(state), `${f.id}.json`))) return { conflict: "a topic exists without a confirmed tab" };
+	if (!live && !f.opened && !f.launchPane && recentTopic(state, f.id)) return { conflict: "a recent topic exists without a confirmed tab" };
 	if ((f.step === "opened") !== !!f.opened) return { conflict: "the open record is incomplete" };
-	return { live };
+	return { live, terminal: pane?.terminal_id };
 }
 
 /** Read again after an asynchronous lookup; never apply a decision to a different move, owner, or open. */
-export const sameFork = (a: Fork, b: Fork) => a.source.id === b.source.id && a.origin === b.origin && (a.step === b.step || (a.step === "moved" && b.step === "asked")) && a.moveId === b.moveId && a.movePath === b.movePath && a.ids.join() === b.ids.join() && a.opened?.at === b.opened?.at && a.launchPane === b.launchPane;
+export const sameFork = (a: Fork, b: Fork) => a.source.id === b.source.id && a.origin === b.origin && (a.step === b.step || (a.step === "moved" && b.step === "asked")) && a.moveId === b.moveId && a.movePath === b.movePath && a.ids.join() === b.ids.join() && a.opened?.at === b.opened?.at && a.launchPane === b.launchPane && a.launchTerminal === b.launchTerminal;

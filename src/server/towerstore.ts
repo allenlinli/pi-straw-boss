@@ -1,7 +1,7 @@
 import type { Requester } from "../autostate.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { entryName as nameOf, inherited, INHERITED, olderRows, pending } from "./queuejournal.ts";
+import { entryName as nameOf, inherited, INHERITED, olderRows, owned, pending } from "./queuejournal.ts";
 import { admit, planNotice } from "./queueadmission.ts";
 export { QueueFull } from "./queueadmission.ts";
 import { dirname, join } from "node:path";
@@ -253,7 +253,14 @@ export function appendQuiet(slot: Slot, workspace: string, event: Omit<QueuedEve
 	ensureDir(towerDir(slot, workspace));
 	ensureDir(dir);
 	const plan = planNotice(towerDir(slot, workspace), { ...event, quiet: true });
-	if (plan.kind === "duplicate") return plan.row;
+	if (plan.kind === "duplicate") {
+		// Re-parking renews the ask. Renew the file age olderRows checks on reopen, not the event or its claims.
+		if (plan.row.quiet && !plan.row.taken) {
+			const file = join(dir, nameOf(plan.row));
+			writeDurableText(file, owned(file));
+		}
+		return plan.row;
+	}
 	const old = plan.kind === "stale" ? plan.row : undefined;
 	const seq = old?.seq ?? Math.max(readService(slot, workspace)?.seq ?? 0, admit(dir, max, "notice"));
 	const id = old?.id ?? createHash("sha256").update(`quiet\n${event.messageId}\n${seq}`).digest("hex").slice(0, 16);

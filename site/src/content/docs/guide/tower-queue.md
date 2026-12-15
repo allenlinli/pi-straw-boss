@@ -17,7 +17,8 @@ The tower checks a notice’s key, sender, full text, note and delivery ID befor
 A retry of a parked or quarantined notice does not wake a run.
 For periodic capacity readings (`stale`, `under`, `silent`), up to 32 consecutive identical readings of the same kind for the same session or device can share a queue entry.
 The entry keeps each key and time in order, and the run sees the count and the last reading’s time.
-Once the tower offers the entry to a run, it adds no more readings to it.
+The tower adds no readings while a run has the entry or an offer to take it.
+If the head tower leaves the same quiet notice again in an empty workspace, it renews the copy’s 24 hours without changing its contents.
 The server logs `queue-notice` with `duplicate` for a retry or `coalesced` for a reading added to an entry, without the message text.
 
 ## What the server sets aside after a crash

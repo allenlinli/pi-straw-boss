@@ -86,6 +86,19 @@ test("quiet copies keep distinct senders, text, notes and delivery evidence; a r
 	assert.equal(r.rows().length, 5);
 });
 
+test("T29R-F001: parking again at hour 23 renews the quiet copy for a service opened at hour 25 without altering its bytes", t => {
+	const r = rig(t), workspace = "wB", now = Date.now(), hour = 3_600_000, first = new Date(now - 23 * hour);
+	const e = { ...notice(1), messageId: "quiet:abc", at: first.toISOString(), from: { id: "head" }, text: "[parked notice from the head · ask H1]\ncheck the worktree" };
+	const row = appendQuiet(r.slot, workspace, e), path = join(towerDir(r.slot, workspace), "queue", entryName(row));
+	const original = `  ${JSON.stringify(row)}\r\n`;
+	fs.writeFileSync(path, original);
+	fs.utimesSync(path, first, first);
+	appendQuiet(r.slot, workspace, { ...e, at: new Date(now).toISOString() });
+	writeService(r.slot, { ...r.service, workspace, id: towerId(r.slot, workspace), created: new Date(now + 2 * hour).toISOString() });
+	assert.deepEqual(readQueue(r.slot, workspace), [row]);
+	assert.equal(readFileSync(path, "utf8"), original);
+});
+
 test("interruption before aggregate rename preserves the old bytes; retry after publication does not duplicate the sample", async t => {
 	const r = rig(t);
 	r.send(key(1));

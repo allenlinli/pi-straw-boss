@@ -4239,7 +4239,8 @@ A headless run retries an unanswered hello or a held claim once a second for up 
 The head tower and the workspace’s live mains get one notice when the tower is held and another when a run finishes successfully, even with auto mode off. Failed recovery attempts do not repeat the hold notice.
 
 Before releasing a workspace tower from a crash loop, the server confirms that the old run ended and quarantines the unresolved events, including arrivals during the hold. A boss message that releases the tower comes after that snapshot. The next run waits for new work. On startup, before the first wake, the server also checks whether the previous server recorded a crash or timeout of a claimed local run. A live run can reconnect. If it dies before reconnecting and leaves a waiting backlog, the server quarantines that backlog too. A transient retry of the run’s own work alone follows the ordinary rules.
-If the run settled all its work and nothing else was waiting when it ended, later arrivals can wake the next run even after a server restart.
+If the server recorded that no other work was waiting when the run ended, later arrivals can wake the next run even after a restart.
+This holds whether the server marked the run’s own events as settled, returned them for retry or parked them.
 
 Until the old process exits, the server keeps its run record even if 50 more teammate runs finish.
 If the record disappears or no longer identifies the same process, the workspace tower stays on hold.

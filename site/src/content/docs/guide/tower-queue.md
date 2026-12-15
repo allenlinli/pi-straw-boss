@@ -17,7 +17,8 @@ On startup, including the first start after an upgrade, the server checks the la
 If the previous server recorded a crash or timeout after the run claimed its work, the new server sets the backlog aside, including requests received after the crash.
 A live run can still reconnect. If it dies before reconnecting and leaves a waiting backlog, the server sets that backlog aside too.
 An ordinary transient failure with only the run’s own work to retry keeps its usual retry rules.
-If the run settled all its work and nothing else was waiting when it ended, later requests stay in the queue even if the server restarts before the next run.
+If the server recorded that no other work was waiting when the run ended, later requests stay in the queue even if the server restarts before the next run.
+An event the server returned for retry still waits its turn, and a parked event stays parked.
 
 The server keeps the old run’s record until its process exits, even if 50 more teammate runs finish.
 The server leaves parked events alone and waits for outstanding tool calls to settle or reach their grace limit.

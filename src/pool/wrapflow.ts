@@ -39,9 +39,13 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			const active = await d.probe.wrap();
 			return [...(c.hasPendingMessages() ? ["messages wait in your queue: read them first"] : []), ...active];
 		};
-		// The car checks (WD-D3) come before the open work, and run again with every check: a car may land while the boss reads the dialog.
+		// The car checks (WD-D3) are named before the open work, and run again with every check: a car may land while the boss reads the dialog.
+		// They read the cars after the other checks' waits (T1 #5), so what an approval decides on is what the cars say now.
 		let cars: CarCheck = { refusals: [], tracked: false };
-		const notReady = async () => (cars = carsAtWrap(guiDir, me(), shape), [...cars.refusals, ...(pausing ? [] : await openAtWrap(kit, session, cwd)), ...await running()]);
+		const notReady = async () => {
+			const open = pausing ? [] : await openAtWrap(kit, session, cwd), active = await running();
+			return (cars = carsAtWrap(guiDir, me(), shape), [...cars.refusals, ...open, ...active]);
+		};
 		const check = () => {
 			signal?.throwIfAborted();
 			const why = d.refusal(text, delivery);

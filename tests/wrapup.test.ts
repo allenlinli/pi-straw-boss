@@ -862,3 +862,23 @@ test("RV-F003: what `tracked` names: only this session's cars, a whole first tic
 	assert.deepEqual(check("NC-872"), { refusals: [], tracked: true }, "the reworked car in flight wins over the returned one of the same ticket");
 	assert.match(check(`head ${HEAD.slice(0, 12)}`).refusals[0] ?? "", /^car NC-872 \(aaaaaaaaaaaa\) was returned/, "named by its own head, the returned car is refused");
 });
+
+test("RV-F001 (T1 #5): the re-check after the dialog reads the cars after its own waits: a folder that stops reading whole during them leaves auto mode nothing to approve", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	let armed = false, dir = "";
+	// The probe's watch-list read is one of the re-check's waits; the car folder stops reading whole during it.
+	const r = rig({ id: "main-1", pane: "wA:p1", tab: "wA:t1", watches: () => (armed && ((armed = false), writeFileSync(join(dir, "web-ffffffffffff.json"), "{ not json")), []) });
+	await r.a.start();
+	await r.a.call("boss_promote");
+	await settle();
+	dir = carFile();
+	const call = r.a.tool("boss_wrap", { summary: "Sent NC-872's car.", delivery: { state: "pending", evidence: "the train lands it", owner: "train", tracked: "NC-872" } });
+	await until(() => r.a.dialogs.length === 1, "the boss is asked");
+	armed = true;
+	auto(true, 1);
+	r.a.dialogs[0]!.settle(false);
+	assert.match(textOf(await call), /^Auto mode approved, but while he was asked: no car of yours follows the pending delivery any more \(the cars folder of acme holds a file sb cannot read/);
+	assert.equal(armed, false, "the change came during the re-check");
+	assert.equal(world.broker.delivered.filter((d) => d.to === "tower-wA").length, 0, "no milestone");
+	assert.equal(r.a.stopped, false);
+});

@@ -8,7 +8,8 @@ import { readPointer, sessionsRoot } from "./bossconv.ts";
 import { deliveryId } from "./towerseen.ts";
 import { retryGate } from "./typegate.ts";
 import { listRuns, readNotes, readTimer, type Outcome, type RunRecord, settledOf, withCovers, writeRun } from "./towerrunstore.ts";
-import { dropParked, HEAD_KEY, type QueuedEvent, QueueFull, readQueue, readTold, removeEvent, unparkEvent, updateEvent } from "./towerstore.ts";
+import { dropParked, HEAD_KEY, type QueuedEvent, QueueFull, readQueue, readTold, removeEvent, towerDir, unparkEvent, updateEvent } from "./towerstore.ts";
+import { NoticeHeld, planNotice } from "./queueadmission.ts";
 import type { RunWho } from "./rungate.ts";
 import { readRecovery, retryText } from "./crashretry.ts";
 import { blockQueue, recoverQueue, verifiedHistory } from "./crashhold.ts";
@@ -231,10 +232,17 @@ export function createRuns(o: RunsOptions) {
 		notice(workspace: string, text: string, key: string): boolean {
 			const svc = services.get(workspace);
 			if (c.n.stopped || !svc) return false; // a server that is stopping queues nothing (RV5-F002)
-			if (waitingOf(svc).some((e) => e.kind === "notice" && e.messageId === key)) return true;
-			try { append(slot, svc.ref.record(), { kind: "notice", text, at: iso(now()), messageId: key }); }
-			catch (cause) {
-				if (!(cause instanceof QueueFull)) throw cause;
+			const event = { kind: "notice" as const, text, at: iso(now()), messageId: key };
+			try {
+				const plan = planNotice(towerDir(slot, workspace), event, svc.queueBlocked ? undefined : { seq: svc.ref.record().seq, offered: svc.run?.offered });
+				if (plan.kind === "append") append(slot, svc.ref.record(), event);
+				else {
+					if (plan.kind === "coalesced") updateEvent(slot, workspace, plan.row);
+					log.line("queue-notice", { workspace, outcome: plan.kind, seq: plan.row.seq, count: 1 + (plan.row.repeats?.length ?? 0) });
+				}
+			} catch (cause) {
+				if (!(cause instanceof QueueFull || cause instanceof NoticeHeld)) throw cause;
+				log.line("queue-notice", { workspace, outcome: cause instanceof QueueFull ? "full" : "held" });
 				error("queue", `${workspace}: ${cause.message}`);
 				return false;
 			}

@@ -180,7 +180,8 @@ export function createRunCalls(c: RunCore) {
 		a.steeredIdle = false;
 		a.offered.set(next.id, next);
 		// `door` and `press`: where the boss's words came from, and that an event is his button, not words (`boss_wait_ask` draws a card only while his last words in the run came from this pane; runmode.ts).
-		return { ok: true as const, event: { id: next.id, kind: next.kind, text: (next.note ?? next.routeNotice) ? `${next.note ?? next.routeNotice}\n\n${next.text}` : next.text, from: next.from, at: next.at, ...(next.flag ? { flag: next.flag } : {}), ...(next.door ? { door: next.door } : {}), ...(next.press ? { press: true as const } : {}) } };
+		const text = next.kind === "notice" && next.repeats?.length ? `${next.text}\n[${1 + next.repeats.length} identical readings; last at ${next.repeats.at(-1)!.at}]` : next.text;
+		return { ok: true as const, event: { id: next.id, kind: next.kind, text: (next.note ?? next.routeNotice) ? `${next.note ?? next.routeNotice}\n\n${text}` : text, from: next.from, at: next.at, ...(next.flag ? { flag: next.flag } : {}), ...(next.door ? { door: next.door } : {}), ...(next.press ? { press: true as const } : {}) } };
 	}
 	/** The run says an event is in its session. */
 	function taken(req: Record<string, unknown>) {

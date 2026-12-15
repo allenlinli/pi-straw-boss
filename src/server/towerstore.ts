@@ -1,7 +1,9 @@
 import type { Requester } from "../autostate.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { archives, entryName as nameOf, inherited, INHERITED, olderRows, pending } from "./queuejournal.ts";
+import { entryName as nameOf, inherited, INHERITED, olderRows, pending } from "./queuejournal.ts";
+import { admit, planNotice } from "./queueadmission.ts";
+export { QueueFull } from "./queueadmission.ts";
 import { dirname, join } from "node:path";
 import { boardPath } from "../train/board.ts";
 import { HEAD_KEY } from "../headkey.ts";
@@ -55,6 +57,8 @@ export interface QueuedEvent {
 	at: string;
 	/** The broker's message id (intercom events). */
 	messageId?: string;
+	/** Later identical samples in arrival order. The first sample keeps its original key, text and time. */
+	repeats?: { messageId: string; at: string }[];
 	/** The run that has it in its session; it stays here until that run ends well, so a crash can give it back. */
 	taken?: { run: string; at: string };
 	/** Runs that ended holding it unsettled (crashed, timed out, or ended without acting on it; runend.ts `finish`): two park it. */
@@ -167,7 +171,6 @@ export function readHeadService(slot: Slot): ServiceRecord | undefined {
 }
 
 const queueDir = (slot: Slot, workspace: string) => join(towerDir(slot, workspace), "queue");
-const seqOf = (name: string) => Number(/^(\d+)-/.exec(name)?.[1] ?? NaN);
 const parkedDir = (slot: Slot, workspace: string) => join(queueDir(slot, workspace), "parked");
 const rowsIn = (dir: string): [string, QueuedEvent][] => {
 	let names: string[] = [];
@@ -206,7 +209,7 @@ export function parkEvent(slot: Slot, workspace: string, event: QueuedEvent): vo
 }
 /** Puts a parked event back in the queue (Deliver again): one rewrite of its row, so a crash leaves it parked or queued, never neither. It waits again, and the waiting cap holds as for an append (MIDRUN5-F011). */
 export function unparkEvent(slot: Slot, workspace: string, event: QueuedEvent, max = MAX_QUEUE): void {
-	admit(queueDir(slot, workspace), max, true);
+	admit(queueDir(slot, workspace), max, "unpark");
 	const { taken: _taken, crashes: _crashes, parked: _parked, ...rest } = event;
 	writeDurable(join(queueDir(slot, workspace), nameOf(event)), { ...rest, again: true });
 	dropLegacy(slot, workspace, event);
@@ -227,32 +230,14 @@ export function queueLength(slot: Slot, workspace: string): number {
 	// The shared status listing must survive a workspace with a damaged queue fence.
 	try { return readQueue(slot, workspace).length; } catch { return 0; }
 }
-export class QueueFull extends Error {}
-/** The server owns the queue while running. Admission and write are synchronous: never evict an
- * acknowledged row to make room, even if its only owner is a poll's in-memory offer. */
-function admit(dir: string, max: number, unpark = false): number {
-	const legacy = join(dir, "parked"), json = (f: string) => f.endsWith(".json");
-	const files = readdirSync(dir).filter(json), all = new Set(files);
-	if (statSync(legacy, { throwIfNoEntry: false })) for (const f of readdirSync(legacy).filter(json)) all.add(f);
-	const full = () => new QueueFull(`Tower queue full (limit ${max} waiting or ${2 * max} with parked events); retry after review or settlement`);
-	if (!unpark && all.size >= 2 * max) throw full();
-	if (files.length >= max) {
-		const held = inherited(dirname(dir));
-		let waiting = 0;
-		for (const f of files) if (!held.has(f) && !readJson<QueuedEvent>(join(dir, f))?.parked && ++waiting >= max) throw full();
-	}
-	// A closed tower has lost service.seq. Reserve every archived sequence for a later restore.
-	let next = 0;
-	for (const f of [...all, ...archives(dirname(dir))]) if (Number.isSafeInteger(seqOf(f))) next = Math.max(next, seqOf(f) + 1);
-	return next;
-}
 /** Flush the event before returning it. A reopened service numbers past its retained queue. */
 export function appendEvent(slot: Slot, service: ServiceRecord, event: Omit<QueuedEvent, "seq" | "id">, max = MAX_QUEUE): QueuedEvent {
 	const dir = queueDir(slot, service.workspace);
 	ensureDir(towerDir(slot, service.workspace));
 	ensureDir(dir);
-	const seq = Math.max(service.seq, admit(dir, max));
-	const id = createHash("sha256").update(`${event.from?.id ?? ""}\n${event.messageId ?? randomBytes(8).toString("hex")}\n${event.text}`).digest("hex").slice(0, 16);
+	const seq = Math.max(service.seq, admit(dir, max, event.kind));
+	// A notice key may recur after settlement. Old run notes must not cover a later occurrence.
+	const id = event.kind === "notice" ? randomBytes(8).toString("hex") : createHash("sha256").update(`${event.from?.id ?? ""}\n${event.messageId ?? randomBytes(8).toString("hex")}\n${event.text}`).digest("hex").slice(0, 16);
 	const written: QueuedEvent = { id, seq, ...event };
 	writeDurable(join(dir, nameOf(written)), written);
 	service.seq = seq + 1;
@@ -260,15 +245,17 @@ export function appendEvent(slot: Slot, service: ServiceRecord, event: Omit<Queu
 	return written;
 }
 /**
- * Parks a quiet event for a workspace that may have no service (headless runs): it is written to the queue folder only, never to `service.json`, so no service is made. One with the same `messageId` that waits
- * already is replaced in place (a daily sweep does not stack copies or lose the old copy on a failed write).
+ * A quiet notice opens no service. Reuse an exact copy without changing its claim, retry history or order.
+ * Only a notice explicitly marked stale can be replaced in place.
  */
 export function appendQuiet(slot: Slot, workspace: string, event: Omit<QueuedEvent, "seq" | "id" | "quiet"> & { messageId: string }, max = MAX_QUEUE): QueuedEvent {
 	const dir = queueDir(slot, workspace);
 	ensureDir(towerDir(slot, workspace));
 	ensureDir(dir);
-	const old = readQueue(slot, workspace).find(e => e.quiet && !e.taken && e.messageId === event.messageId);
-	const seq = old?.seq ?? Math.max(readService(slot, workspace)?.seq ?? 0, admit(dir, max));
+	const plan = planNotice(towerDir(slot, workspace), { ...event, quiet: true });
+	if (plan.kind === "duplicate") return plan.row;
+	const old = plan.kind === "stale" ? plan.row : undefined;
+	const seq = old?.seq ?? Math.max(readService(slot, workspace)?.seq ?? 0, admit(dir, max, "notice"));
 	const id = old?.id ?? createHash("sha256").update(`quiet\n${event.messageId}\n${seq}`).digest("hex").slice(0, 16);
 	const written: QueuedEvent = { id, seq, ...event, quiet: true };
 	writeDurable(join(dir, nameOf(written)), written);

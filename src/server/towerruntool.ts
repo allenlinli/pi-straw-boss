@@ -2,7 +2,7 @@ import { addEntry } from "./logbook.ts";
 import { closedOutLines } from "../closeout.ts";
 import type { Live } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { Control } from "../closemain.ts";
 import { panes, workspaces } from "../herdr.ts";
@@ -171,7 +171,7 @@ export function createTowerRunTool(core: TowersCore) {
 			return done;
 		} catch (cause) {
 			// The run was released while the call was under way (a /new, an end): nobody is left to read the failure, so the next run does.
-			if (!core.hub.runs.runOf(request.token) && (who.kind === "local" || who.kind === "head")) core.hub.runs.notice(ws, `${name} failed after your run ended: ${(cause as Error).message}`, `${name}:${phrase((cause as Error).message, 80)}`);
+			if (!core.hub.runs.runOf(request.token) && (who.kind === "local" || who.kind === "head")) core.hub.runs.notice(ws, `${name} failed after your run ended: ${(cause as Error).message}`, `tool-failed:${who.id}:${randomBytes(8).toString("hex")}`);
 			throw cause;
 		} finally { core.hub.runs.callEnded(call); }
 	};

@@ -5,6 +5,21 @@ description: Set old events aside without deleting them or sending them to a run
 
 An unanswered event stays in the workspace queue after 24 hours. At 1,000 waiting events or 2,000 including parked events, the tower refuses new events instead of dropping the oldest. Retry a refused send after the queue has room. A due follow-up waits for room and retries automatically.
 
+## Why a tower can still take a request after it refuses a notice
+
+The tower reserves the last 100 places for requests and due follow-ups.
+At 900 waiting events or 1,900 including parked events, it refuses notices that need another place, even quiet notices.
+Events a run has taken still count until they leave the queue.
+In `server.log`, look for `reserved` to see which limit the tower reached.
+The refusal does not remove an event or give the sender a receipt.
+
+The tower checks a notice’s key, sender, full text, note and delivery ID before it treats the notice as a retry.
+A retry of a parked or quarantined notice does not wake a run.
+For periodic capacity readings (`stale`, `under`, `silent`), up to 32 consecutive identical readings of the same kind for the same session or device can share a queue entry.
+The entry keeps each key and time in order, and the run sees the count and the last reading’s time.
+Once the tower offers the entry to a run, it adds no more readings to it.
+The server logs `queue-notice` with `duplicate` for a retry or `coalesced` for a reading added to an entry, without the message text.
+
 ## What the server sets aside after a crash
 
 When a workspace tower comes out of a crash loop, the server checks that the old run ended and saves the unresolved queue before it releases the hold.

@@ -39,6 +39,7 @@ import { USAGE } from "./cliusage.ts";
 import { runParkAll } from "./clipark.ts";
 import { runHeavy } from "./heavycli.ts";
 import { runReload } from "./reloadcli.ts";
+import { runQueue } from "./queuecli.ts";
 
 // `up --dir <folder> --label <name>` adds the desk steps (docs/specs/2026-10-26-desk-mode.md S5, S6; desk.ts): Herdr's pi integration, the home base, and its tower, which the server makes.
 // `cli.mjs` is what shells, supervisors, and the server's own start run (docs/specs/2026-10-26-sb-backend.md, Process model and lifecycle): `up`, `serve`, `stop`, `status`,
@@ -50,6 +51,7 @@ export class UsageError extends Error {}
 /** `watch` is retired in 0.83.0 (docs/specs/2026-11-23-lite-b2-d-e-f.md §3, e_cli=retire): a monitor that still starts it fails at once and says where to go. */
 export const WATCH_RETIRED = "`watch` is retired in 0.83.0: a main or a train watches with the boss_watch tool (key, quiet, idle, until), and the sb server wakes it with one message per change. Stop this monitor.";
 const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
+	queue: { value: ["workspace", "ids", "quarantine", "restore"], switch: ["dry-run"] },
 	attention: { value: [], switch: [] }, worktrees: { value: [], switch: ["json", "apply"] },
 	park: { value: [], switch: ["all", "json"] }, unpark: { value: [], switch: ["all", "json"] },
 	up: { value: ["timeout", "dir", "label", "reason"], switch: ["exact", "force"] }, serve: { value: [], switch: [] }, stop: { value: [], switch: [] }, status: { value: [], switch: [] },
@@ -90,6 +92,7 @@ export function parseArgs(argv: string[]): Args {
 	for (let i = 0; i < rest.length; i++) {
 		const flag = rest[i]!.replace(/^--/, "");
 		if (!rest[i]!.startsWith("--")) throw new UsageError(`unexpected argument ${rest[i]}\n${USAGE}`);
+		if (command === "queue" && Object.hasOwn(flags, flag)) throw new UsageError(`duplicate option --${flag}`);
 		if (allowed.switch.includes(flag)) flags[flag] = true;
 		else if (allowed.value.includes(flag)) {
 			if (rest[i + 1] === undefined || rest[i + 1]!.startsWith("--")) throw new UsageError(`--${flag} needs a value`);
@@ -200,8 +203,9 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 
 	try {
 		switch (command) {
+			case "queue": return await runQueue(ctx, flags, json, err);
 			case "worktrees": case "prune": return await prune();
-			case "status": return await status();
+			case "status": return (json(await describe(ctx)), 0);
 			case "logs": return await logs();
 			case "stop": return await stopCommand();
 			case "restart": return await restartCommand();
@@ -255,11 +259,6 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			return report.failures.length || report.problems.length ? 1 : 0;
 		}
 		json(await pruneState({ slot, env, now: ctx.now, panes: () => panes(run), workspaces: () => workspaces(run), sessions }, true));
-		return 0;
-	}
-
-	async function status() {
-		json(await describe(ctx));
 		return 0;
 	}
 

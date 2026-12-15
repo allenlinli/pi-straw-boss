@@ -9,7 +9,7 @@ import { allyPaneGate, proofGate } from "./typegate.ts";
 import { nestedShells, programName, programProcs } from "./standing.ts";
 import { retryGate, tableGate } from "./typegate.ts";
 import { clearTimer, type RunRecord, writeRun, writeTimer } from "./towerrunstore.ts";
-import { type QueuedEvent } from "./towerstore.ts";
+import { type QueuedEvent, QueueFull } from "./towerstore.ts";
 import { HEAD_RUN_TOOLS, LOCAL_RUN_TOOLS } from "../runallow.ts";
 import { underLoad } from "./load.ts";
 import { towerContextArgs } from "./runcontext.ts";
@@ -107,11 +107,10 @@ export function createRunStart(c: RunCore) {
 		// A boss event written at the tower prompt (or the GUI's composer) with no local run live starts the boss conversation: it resumes the boss session when bossconv.ts says it may, else begins a new one.
 		// The head tower's runs all resume its one conversation, the boss's word in them or not (headchapters.ts); only a run the boss's word woke is a conversation with the boss in it.
 		const head = isHeadSvc(svc), resume = head ? await c.hub.headConversationOf(svc, c.hub.bossWake(svc), rec) : c.hub.bossWake(svc) ? await c.hub.conversationOf(svc) : undefined;
-		if (active.ended) return;
+		if (active.ended || c.n.stopped) return;
 		if (resume?.info) (rec.conversation = resume.info, active.turns = resume.info.turns);
 		else if (head) active.turns = rec.chapter?.turns ?? 0;
 		byRun.set(id, active);
-		writeRun(slot, rec);
 		log.line("run-start", { workspace: svc.ref.workspace, run: id, kind: "local", ...(resume ? { conversation: resume.file ? "resumed" : "new" } : {}) });
 		c.hub.ensureWatcher();
 		const name = head ? (rec.conversation ? "head · boss" : `head run · ${id.slice(0, 8)}`) : resume ? `tower · boss · ${svc.ref.record().label}` : `tower run · ${svc.ref.record().label} · ${id.slice(0, 8)}`;
@@ -155,6 +154,7 @@ export function createRunStart(c: RunCore) {
 	const launch = async (active: Active, name: string, extra: string[] = []) => {
 		const { rec, svc } = active, id = rec.id;
 		if (active.headless || headlessOn()) return launchKid(active, [...runArgs(active, name), ...extra]);
+		writeRun(slot, rec);
 		for (let attempt = 1; ; attempt++) {
 			let started = false;
 			try {
@@ -167,19 +167,22 @@ export function createRunStart(c: RunCore) {
 					active.unstarted = true;
 					return void (await c.hub.finish(active, "herdr-restart", "the standing pane is no longer proven to be the tower's"));
 				}
+				if (active.ended || c.n.stopped) return;
 				// A local run (the boss conversation included, whose resumed session may still have had a shell) names its tools: the tower tools and read-only files, no shell or edit (runallow.ts). An ally run keeps its sender's gate.
 				await start(c.o.run, c.o.sleep, rec.agent, rec.pane, [...runArgs(active, name), ...extra], () => (rec.kind === "ally" ? allyPaneHeld(active) : svc.ref.proven()));
 				started = true;
 				const found = await procOf(rec.pane, id);
-				if (!found) throw new Error("pi's process was not found in the pane");
+				if (typeof found !== "number") throw new Error("pi's process was not found in the pane");
 				// A claim is held until the record has pi's own PID: Herdr may list the wrapper that started it.
-				Object.assign(rec, await resolve(found, id));
+				const identity = await resolve(found, id);
+				if (active.ended || c.n.retired) return;
+				Object.assign(rec, identity);
 				writeRun(slot, rec);
-				const claimed = await waitPastTrust(c.o.sleep, () => active.token || active.ended, t.claim, 200, c.o.trustDir ? { dir: c.o.trustDir, pane: rec.pane } : undefined);
+				const claimed = await waitPastTrust(c.o.sleep, () => active.token || active.ended || c.n.retired, t.claim, 200, c.o.trustDir ? { dir: c.o.trustDir, pane: rec.pane } : undefined);
 				if (!claimed) throw new Error(`pi did not claim the run within ${t.claim / 1000} s`);
 				return;
 			} catch (cause) {
-				if (active.ended) return;
+				if (active.ended || c.n.retired) return;
 				// The seat was lost while the start waited for the pane: pi started in none, and the run ends as one whose seat was lost before it.
 				if (cause instanceof StartUnproven) {
 					log.line("run-refused", { workspace: svc.ref.workspace, why: "seat", run: id });
@@ -205,7 +208,7 @@ export function createRunStart(c: RunCore) {
 					log.line("run-start-retry", { run: id, why: phrase((cause as Error).message, 120) });
 					await reap(active).catch(() => {});
 					const pane = await svc.ref.renewPane?.(id).catch(() => undefined);
-					if (pane && !active.ended) {
+					if (pane && !active.ended && !c.n.retired) {
 						active.forced = false; // the pane it was signalled in is the one just replaced
 						rec.pane = pane;
 						writeRun(slot, rec);
@@ -254,10 +257,13 @@ export function createRunStart(c: RunCore) {
 	const claimUntil = (a: Active) => now() + (a.claimMs ?? t.claim) - (a.claimWaited ?? 0) - Math.min(5000, Math.ceil(t.claim / 10));
 	const launchKid = async (active: Active, args: string[]) => {
 		const { rec, svc } = active, kids = c.o.kids!, claimMs = (active.claimMs = underLoad(t.claim, load()));
-		active.headless = true;
-		rec.headless = true;
+		// The first record must identify a child even if the server stops while finding its cwd.
+		active.headless = rec.headless = true;
+		writeRun(slot, rec);
 		try {
-			const got = kids.start({ run: rec.id, workspace: rec.workspace, kind: headRun(active) ? "head" : rec.kind, args, cwd: await svc.ref.cwd(), claimUntil: claimUntil(active), onExit: (exit) => kidExit(active, exit) });
+			const cwd = await svc.ref.cwd();
+			if (active.ended || c.n.stopped) return;
+			const got = kids.start({ run: rec.id, workspace: rec.workspace, kind: headRun(active) ? "head" : rec.kind, args, cwd, claimUntil: claimUntil(active), onExit: (exit) => kidExit(active, exit) });
 			rec.pid = got.pid;
 			writeRun(slot, rec);
 			// The claim window does not count while the run's pi waits on a dialog before its claim (pi's project-trust question, runtrust.ts): the boss has its minute to answer.
@@ -381,7 +387,8 @@ export function createRunStart(c: RunCore) {
 			log.line("ally-gone", { workspace: svc.ref.workspace, device, run: id, n: items.length });
 			return;
 		}
-		if (!headlessOn()) try {
+		if (headlessOn()) active.headless = true;
+		else try {
 			const lead = svc.ref.record().pane, dir = await svc.ref.cwd();
 			const made = await result(c.o.run, ["pane", "split", lead, "--direction", "right", "--cwd", dir, "--no-focus"]);
 			rec.pane = made.pane.pane_id as string;
@@ -396,8 +403,8 @@ export function createRunStart(c: RunCore) {
 			await c.hub.finish(active, "crashed", (cause as Error).message);
 			return;
 		}
+		if (active.ended || c.n.stopped) return;
 		byRun.set(id, active);
-		writeRun(slot, rec);
 		log.line("run-start", { workspace: svc.ref.workspace, run: id, kind: "ally", device });
 		c.hub.ensureWatcher();
 		// The claim is waited for in the background: the next device's run starts meanwhile.
@@ -448,10 +455,15 @@ export function createRunStart(c: RunCore) {
 	}
 	const fire = (svc: Svc) => {
 		svc.timer = undefined;
-		clearTimer(slot, svc.ref.workspace);
 		try {
 			append(slot, svc.ref.record(), { kind: "timer", text: "The follow-up you asked for with wakeAfter is due.", at: iso(now()) });
-		} catch (cause) { return error("timer", (cause as Error).message); }
+			clearTimer(slot, svc.ref.workspace);
+		} catch (cause) {
+			// A full queue admitted nothing. Keep the original due time across a restart;
+			// another wakeAfter or a detach cancels this retry as it does a regular timer.
+			if (cause instanceof QueueFull) svc.timer = setTimeout(() => fire(svc), 60_000).unref();
+			return error("timer", (cause as Error).message);
+		}
 		poke(svc);
 	};
 	return { allyPaneHeld, release, poke, allyOurs, markAllies, handBack, claimUntil, schedule, heldUntil, pokeAlly, proveEmpty };

@@ -13,17 +13,63 @@ export function createRunCalls(c: RunCore) {
 
 	// --- claims -----------------------------------------------------------------------------------------------------------------------------------------------------
 
-	/** Issues the run's token and its brief. */
-	const issue = async (a: Active, req: Record<string, unknown>): Promise<ClaimReply> => {
-		const svc = a.svc, ally = a.rec.kind === "ally";
-		// What the pi that claims can take is its own to say, at each claim: a run of an older build says nothing and gets the whole brief in one text.
-		a.split = req.liveBrief === true;
-		const built: { text: string; live?: string; digestKeys: string[]; expired?: string[] } = ally ? { ...(await svc.ref.allyBrief({ run: a.rec, items: () => itemsOf(a, true), thread: () => threadOf(a), woken: a.started })), digestKeys: [], expired: [] } : await svc.ref.brief({ events: waitingOf(svc), woken: a.started, run: a.rec, split: a.split });
+	const ownsRun = (a: Active) => !a.ended && byRun.get(a.rec.id) === a && services.get(a.rec.workspace) === a.svc &&
+		(a.rec.kind === "ally" ? a.svc.allies.get(a.rec.device ?? "") : a.svc.run) === a;
+
+	/** `--sb-run`: the pi the server started claims its run. */
+	async function claim(req: ClaimRequest): Promise<ClaimReply> {
+		const runId = phrase(req.runId, 64), pane = phrase(req.pane, 64), pid = req.pid, started = typeof req.started === "string" ? req.started : undefined;
+		const a = byRun.get(runId), gone = "this run is not one the server has live (it ended, or it never started)";
+		const refuse = (error: string): ClaimReply => { log.line("claim-refused", { run: a?.rec.id ?? "unknown", reason: error }); return { ok: false, error }; };
+		if (!runId || typeof pid !== "number" || !Number.isInteger(pid) || (!a?.headless && !pane)) return refuse("a claim needs the run id, the pane, and the PID");
+		if (!a) return c.n.pendingTakeovers > 0 ? heldReply() : refuse(gone);
+		const { svc } = a, ref = svc.ref, ally = a.rec.kind === "ally", split = req.liveBrief === true;
+		// The brief waits on Herdr and the broker. Check the same run and its slot before the read and again before committing anything, including the claimant's split preference.
+		const blocked = (): string | undefined => {
+			if (!ownsRun(a) || a.terminating !== undefined) return gone;
+			if (a.headless) {
+				// A headless child survives a Herdr takeover; its PID and nonce, not a pane, identify it.
+				if (!c.o.kids!.claimed(runId, pid, req.nonce)) return "the PID or the nonce are not the ones the server started this run with";
+				if (c.o.kids!.gone(runId)) return gone;
+			} else {
+				if (c.n.pendingTakeovers > 0) return "wait";
+				if (a.rec.pid === undefined) return a.rec.claimed ? "this run cannot be matched" : "wait";
+				if (a.rec.pane !== pane || a.rec.pid !== pid || (a.rec.started !== undefined && started !== undefined && started !== a.rec.started)) return "the pane, PID, or start time are not the ones the server recorded for this run";
+			}
+			if (a.token) return "this run was claimed already";
+			// A restarting server or a tower whose identity is not registered yet: ask again (B5R-F002).
+			if (c.n.stopped || svc.ref !== ref || !ref.live()) return "wait";
+			if (a.recovering && (a.closing !== undefined || c.lease.expired(a))) return gone;
+		};
+		// A claimant can echo the saved start even when the PID was recycled. Check the process itself across the brief.
+		const replaced = () => {
+			if (!a.recovering) return false;
+			if (!c.alive(pid)) return true;
+			const current = a.rec.started === undefined ? undefined : c.startOf(pid);
+			return current !== undefined && current !== a.rec.started;
+		};
+		const reply = (reason: string) => reason === "wait" ? heldReply() : refuse(reason);
+		const before = blocked();
+		if (before) return reply(before);
+		if (replaced()) return refuse(gone);
+		// The ally brief calls back after its last wait. Even reading the inbox can settle a returned message whose sender lost trust.
+		const built: { text: string; live?: string; digestKeys: string[]; expired?: string[] } = ally
+			? { ...(await ref.allyBrief({ run: a.rec, items: () => blocked() ? [] : itemsOf(a, true), thread: () => blocked() ? [] : threadOf(a), woken: a.started })), digestKeys: [] }
+			: await ref.brief({ events: waitingOf(svc), woken: a.started, run: a.rec, split });
+		if (replaced()) return refuse(gone);
+		const after = blocked();
+		if (after) return reply(after);
+		// Publish a token only after the claim is durable. A failed rename leaves the prior deadline and a retryable claim.
+		const at = now(), lease = a.headless ? undefined : { ...c.lease.stamp(a), at };
+		writeRun(slot, { ...a.rec, claimed: true, left: undefined, lease });
+		a.rec.claimed = true;
+		a.rec.lease = lease;
+		a.split = split;
 		a.digestKeys = built.digestKeys;
 		a.expired = built.expired?.length ? built.expired : undefined;
 		a.briefV = ally ? undefined : svc.ref.briefVersion?.(a.split);
 		a.token = randomBytes(24).toString("hex");
-		a.lastPoll = now();
+		a.lastPoll = at;
 		a.recovering = undefined;
 		// A pi a stop left that reclaims its run is a live run again.
 		if (a.left) {
@@ -31,8 +77,6 @@ export function createRunCalls(c: RunCore) {
 			a.pending = undefined;
 			delete a.rec.left;
 		}
-		a.rec.claimed = true;
-		writeRun(slot, a.rec);
 		byToken.set(a.token, a);
 		// A run that claims ends the notices of a start that failed before: they would offer Retry over a pane that works.
 		if (!ally) {
@@ -43,14 +87,14 @@ export function createRunCalls(c: RunCore) {
 		}
 		if (!ally && (a.rec.conversation || c.hub.bossWake(svc))) {
 			a.boss = now();
-			a.bossSince = a.boss;
+			a.bossSince ??= a.boss;
 		}
 		if (!ally) svc.bossAt = undefined;
 		log.line("run-claim", { workspace: a.rec.workspace, run: a.rec.id });
 		const r = svc.ref.record();
 		const peer: Peer | undefined = ally && a.rec.device && a.rec.team ? { device: a.rec.device, label: a.rec.deviceLabel ?? a.rec.device.slice(0, 6), short: a.rec.deviceShort ?? a.rec.device.slice(0, 6), team: a.rec.team, teamName: a.rec.teamName ?? a.rec.team.slice(0, 6) } : undefined;
 		return { ok: true, token: a.token, kind: headRun(a) ? "head" : a.rec.kind, ...(a.rec.level ? { level: a.rec.level } : {}), ...(peer ? { peer } : {}), run: a.rec.id, workspace: a.rec.workspace, identity: r.id, label: r.label, brief: built.text, ...(built.live !== undefined ? { live: built.live } : {}), ...(a.headless ? { headless: true as const } : {}) };
-	};
+	}
 	const heldReply = (): ClaimReply => ({ ok: true, wait: true });
 
 	/**
@@ -65,31 +109,6 @@ export function createRunCalls(c: RunCore) {
 		return { ok: true, trusted, claimUntil: c.hub.claimUntil(a) };
 	}
 
-	/** `--sb-run`: the pi the server started claims its run. */
-	async function claim(req: ClaimRequest): Promise<ClaimReply> {
-		const runId = phrase(req.runId, 64), pane = phrase(req.pane, 64), pid = req.pid, started = typeof req.started === "string" ? req.started : undefined;
-		const refuse = (error: string): ClaimReply => { log.line("claim-refused", { run: byRun.get(runId)?.rec.id ?? "unknown", reason: error }); return { ok: false, error }; };
-		if (!runId || typeof pid !== "number" || !Number.isInteger(pid)) return refuse("a claim needs the run id, the pane, and the PID");
-		const kid = byRun.get(runId);
-		// A headless run claims with the PID the server spawned and the nonce it was given; no pane, and no Herdr takeover holds it.
-		if (kid?.headless) {
-			if (kid.ended) return refuse("this run is not one the server has live (it ended, or it never started)");
-			if (!c.o.kids!.claimed(runId, pid, req.nonce)) return refuse("the PID or the nonce are not the ones the server started this run with");
-			if (kid.token) return refuse("this run was claimed already");
-			return kid.svc.ref.live() ? issue(kid, req) : heldReply();
-		}
-		if (!pane) return refuse("a claim needs the run id, the pane, and the PID");
-		// Until every Herdr takeover the server has seen is processed, a claim is held: a pi that Herdr's integration resumed meets a run that is already ended.
-		if (c.n.pendingTakeovers > 0) return heldReply();
-		const a = byRun.get(runId);
-		if (!a || a.ended) return refuse("this run is not one the server has live (it ended, or it never started)");
-		if (a.rec.pid === undefined) return a.rec.claimed ? refuse("this run cannot be matched") : heldReply();
-		if (a.rec.pane !== pane || a.rec.pid !== pid || (a.rec.started !== undefined && started !== undefined && started !== a.rec.started)) return refuse("the pane, PID, or start time are not the ones the server recorded for this run");
-		if (a.token) return refuse("this run was claimed already");
-		// The identity is not registered with pi-intercom yet (a server that has just started): the brief cannot be built, so the run is told to wait, not refused (B5R-F002).
-		if (!a.svc.ref.live()) return heldReply();
-		return issue(a, req);
-	}
 	/** A pi without the flag in a pane the server lists as a standing pane (or an ally pane): quit or stay a normal session. */
 	async function paneRole(req: Record<string, unknown>): Promise<{ ok: true; role: "none" | "quit" | "wait"; standing?: true; reason?: string }> {
 		const pane = phrase(req.pane, 64), pid = req.pid;
@@ -114,6 +133,7 @@ export function createRunCalls(c: RunCore) {
 		a.refreshing = true;
 		try {
 			const built = await a.svc.ref.brief({ events: [], woken: a.started, run: a.rec, refresh: true, split: a.split });
+			if (a.ended) return undefined;
 			a.briefV = version;
 			// The run reads a refreshed brief only at its next turn, which may not come before tower_done: the logbook's read mark stays where the brief it surely read left it (quiet-F005).
 			a.digestKeys = [...built.digestKeys.filter((k) => !k.startsWith(BOOK_KEY)), ...a.digestKeys.filter((k) => k.startsWith(BOOK_KEY))];
@@ -129,9 +149,11 @@ export function createRunCalls(c: RunCore) {
 	};
 	/** The run's poll: its heartbeat, and at idle the next event; or a command (steer, quit). */
 	async function poll(req: Record<string, unknown>) {
-		const a = of(req.token);
+		const a = of(req.token, true);
 		if (!a || a.ended) return unknown;
+		if (a.lostAtLoad !== undefined) return { ok: true as const, command: { type: "quit" as const } };
 		a.lastPoll = now();
+		if (a.terminating === undefined && a.closing === undefined) c.lease.checkpoint(a);
 		a.polled = true;
 		a.modelFailed = req.modelFailed === true;
 		c.hub.settlePointer(a);
@@ -143,6 +165,8 @@ export function createRunCalls(c: RunCore) {
 		if (a.terminating !== undefined || a.closing !== undefined) return { ok: true as const };
 		// A long-lived run (a conversation may last an hour) is given a new brief when what it is made of moved: it reads the newest at its next turn (runmode.ts `before_agent_start`).
 		const fresh = await refreshed(a);
+		if (a.ended || of(req.token) !== a) return unknown;
+		if (a.terminating !== undefined || a.closing !== undefined) return { ok: true as const };
 		if (fresh) return { ok: true as const, brief: fresh.text, ...(fresh.live !== undefined ? { live: fresh.live } : {}) };
 		if (req.idle !== true) return (a.idleSince = undefined, { ok: true as const });
 		// A draining server (a restart) offers nothing more: what is not taken waits for the next server.
@@ -179,16 +203,18 @@ export function createRunCalls(c: RunCore) {
 	 * A call that answers after its run ended (a /new, a quit) still counts: the run is held for it (`callEnded`), and what it settled after `callGrace` parked it leaves the parked list.
 	 */
 	function acted(run: string, ids: readonly string[]) {
+		if (c.n.retired) return;
 		const a = liveById(run) ?? heldRuns.get(run), fresh = a ? [...new Set(ids)].filter((id) => a.rec.events.includes(id) && !a.rec.acted?.includes(id)) : [];
 		if (!a || !fresh.length) return;
 		a.rec.acted = [...(a.rec.acted ?? []), ...fresh];
 		try { writeRun(slot, a.rec); } catch (cause) { error("run-record", (cause as Error).message); }
-		if (a.graced && a.rec.kind === "local") for (const e of readQueue(slot, a.rec.workspace, true)) if (fresh.includes(e.id)) try { dropParked(slot, a.rec.workspace, e); } catch (cause) { error("run-events", (cause as Error).message); }
+		if (a.graced && a.rec.kind === "local") for (const e of readQueue(slot, a.rec.workspace, true)) if (e.taken?.run === run && fresh.includes(e.id)) try { dropParked(slot, a.rec.workspace, e); } catch (cause) { error("run-events", (cause as Error).message); }
 	}
 	/** `tower_done`: refused while events are outstanding; otherwise the note is kept, the digest lines it showed are cleared, and the run is told to leave. */
 	async function done(req: Record<string, unknown>) {
-		const a = of(req.token);
+		const a = of(req.token, req.left === true);
 		if (!a || a.ended) return unknown;
+		if (a.lostAtLoad !== undefined) return { ok: true as const };
 		// pi's word that it left (runmode.ts, at every quit, the server's own included) is no call of the run's work (runinfra.ts).
 		if (req.left !== true) a.reached = (a.reached ?? 0) + 1;
 		if (a.closing !== undefined) return { ok: true as const };
@@ -203,11 +229,12 @@ export function createRunCalls(c: RunCore) {
 		const outstanding = a.rec.kind === "ally" ? allyEvents(a).length : a.offered.size + waitingOf(a.svc, new Set(a.offered.keys())).length;
 		if (outstanding) return { ok: false as const, error: `${outstanding} event${outstanding > 1 ? "s" : ""} still for you: they come to you at your next idle moment; handle them, then call tower_done again` };
 		const waits = a.rec.kind === "local" ? await c.o.unforwarded?.(a.rec.id, a.rec.workspace) : undefined;
+		if (of(req.token) !== a) return unknown;
 		if (waits) return { ok: false as const, error: `Event ${waits.id} (call_tower from ${waits.from.name ?? waits.from.id}) waits on device ${waits.short}: forward it with tower_send {device: "${waits.short}", message, waitsOn: {event: "${waits.id}"}}, or answer its raiser with tower_reply, then call tower_done again` };
 		const slip = a.rec.kind === "local" ? await c.o.unforwardedSlip?.(a.rec.id, a.rec.workspace) : undefined;
 		if (slip) return { ok: false as const, error: slip };
 		// A concurrent call can have committed the handoff during either asynchronous check.
-		if (a.ended) return unknown;
+		if (of(req.token) !== a) return unknown;
 		if (a.closing !== undefined) return { ok: true as const };
 		// The note and what it covers are one row, written before the call is answered (MIDRUN-F006): a note that could not be written covers nothing, and the run's end hands its events on as it would without it. The record
 		// keeps a copy, and a restart that finds the copy missing reads the row (`withCovers`), so it ends the run as done and hands none of them on.
@@ -232,11 +259,11 @@ export function createRunCalls(c: RunCore) {
 	/** The boss's leave, from their own pi (`/quit`) or from a command: the run ends as done with a note of the server's. */
 	async function closeBossRun(a: Active, note: string) {
 		addNote(slot, a.rec.workspace, { kind: "local", run: a.rec.id, at: iso(now()), note });
-		await a.svc.ref.clearDigest(a.digestKeys).catch(() => {});
 		a.boss = undefined;
 		a.closing = now();
 		a.svc.state = "closing";
 		a.commands.length = 0;
+		await a.svc.ref.clearDigest(a.digestKeys).catch(() => {});
 	}
 	/** The boss spoke in the run's session (its extension saw input from the keyboard): they are in the run. */
 	function present(req: Record<string, unknown>) {

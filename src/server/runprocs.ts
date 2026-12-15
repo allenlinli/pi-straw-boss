@@ -12,7 +12,7 @@ const WRAPPER_TRIES = 3, WRAPPER_WAIT_MS = 400;
 
 /** What `reap` reads and marks of a run. */
 export interface ProcRun { rec: Pick<RunRecord, "id" | "pane" | "pid" | "started" | "via">; unstarted?: true; forced?: boolean }
-export interface RunProcsDeps { run: HerdrRun; procs: Procs; sleep: Sleep; alive: (pid: number) => boolean; startOf: (pid: number) => string | undefined; startedLater: (pid: number) => Promise<string | undefined>; /** Whether a start time the table gives is remembered for `startOf` (not when a test supplies its own). */ remember: boolean; kill: (pid: number, signal: NodeJS.Signals) => void; log: Log }
+export interface RunProcsDeps { retired?: () => boolean; run: HerdrRun; procs: Procs; sleep: Sleep; alive: (pid: number) => boolean; startOf: (pid: number) => string | undefined; startedLater: (pid: number) => Promise<string | undefined>; /** Whether a start time the table gives is remembered for `startOf` (not when a test supplies its own). */ remember: boolean; kill: (pid: number, signal: NodeJS.Signals) => void; log: Log }
 
 export function createRunProcs(d: RunProcsDeps) {
 	const { procs, alive, startOf, startedLater, kill, log } = d;
@@ -46,12 +46,14 @@ export function createRunProcs(d: RunProcsDeps) {
 	 * On Linux Herdr lists pi by `name` alone (the kernel's `comm`: pi's process title) with no `argv0`, and pi's title has overwritten its argv, so the command line is just "pi" and the run id is not in it. A pi found by that name
 	 * only is taken when it is the one such process in the pane's foreground, or the foreground process group's leader among several (pi's title leaves no run id in its command line on Linux, so that rule is the only protection there).
 	 */
-	const procOf = async (pane: string, runId?: string): Promise<number | undefined> => {
-		const all = await paneInfo(pane), info = all?.foreground_processes ?? [];
+	const procOf = async (pane: string, runId?: string): Promise<number | "empty" | undefined> => {
+		const all = await paneInfo(pane), info = all?.foreground_processes;
+		if (!Array.isArray(info)) return undefined;
 		const named = piByName(all);
 		// Two pi by name and no leader: nothing is guessed, the node fallback included.
 		const pick = info.find((p) => runId && p.cmdline?.includes(runId)) ?? info.find((p) => p.argv0 === "pi") ?? named.by ?? (named.all.length > 1 ? undefined : info.filter((p) => p.name === "node")[0]);
-		return typeof pick?.pid === "number" ? pick.pid : undefined;
+		// Recovery can release a PID-less start after a positive empty read, never on a failed or ambiguous one.
+		return typeof pick?.pid === "number" ? pick.pid : info.every(isShell) ? "empty" : undefined;
 	};
 	/** A pi Herdr lists by name alone (Linux): the only one in the foreground, or the foreground process group's leader among several. */
 	const piByName = (all: { foreground_processes?: { pid?: number; name?: string }[]; foreground_process_group_id?: unknown } | undefined) => {
@@ -114,6 +116,7 @@ export function createRunProcs(d: RunProcsDeps) {
 		}
 		pids = [...new Set(pids)];
 		if (!pids.length) log.line("run-sigterm-none", { run: id, listed: listed.length, table: table ? "read" : "unreadable" });
+		if (d.retired?.()) return [];
 		for (const pid of pids) {
 			log.line("run-sigterm", { run: id, pid });
 			a.forced = true;

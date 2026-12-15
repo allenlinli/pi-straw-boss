@@ -125,8 +125,9 @@ export function runEvents(d: RunEventsDeps) {
 		took: (id: unknown): Took | undefined => {
 			if (typeof id !== "string") return undefined;
 			if (d.who.kind === "ally") return d.ally?.().includes(id) ? { id, slip: false, wait: false } : undefined;
-			// One that a call under way past `callGrace` parked is still the run's (runs.ts `graceOut`): its record names it.
-			const e = readQueue(d.slot, d.ws).find((x) => x.id === id && x.taken?.run === d.who.id) ?? (readRun(d.slot, d.ws, d.who.id)?.events.includes(id) ? readQueue(d.slot, d.ws, true).find((x) => x.id === id) : undefined), intercom = e?.kind === "intercom";
+			// A call past grace still owns its park, never a later run's park of the same event after Deliver again.
+			const mine = (e: QueuedEvent) => e.id === id && e.taken?.run === d.who.id;
+			const e = readQueue(d.slot, d.ws).find(mine) ?? readQueue(d.slot, d.ws, true).find(mine), intercom = e?.kind === "intercom";
 			return e && { id, ...(e.from ? { from: e.from.id } : {}), slip: intercom && slipCallOf(e) !== undefined, wait: intercom && waitOf(e) !== undefined };
 		},
 		/** The events this run took from the head identity whose header carries the ask `ask`: `tower_send {head: true, inReplyTo}` settles exactly these (MIDRUN-F003). */

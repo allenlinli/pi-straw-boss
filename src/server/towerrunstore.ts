@@ -1,6 +1,8 @@
 import { appendFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ConversationInfo } from "./bossconv.ts";
+import { readRecovery } from "./crashretry.ts";
+import { digest, directory, owned, parse, stat } from "./queuejournal.ts";
 import type { Slot } from "./record.ts";
 import { ensureDir, safe, towerDir, writeDurable, writeDurableText } from "./towerstore.ts";
 
@@ -55,6 +57,10 @@ export interface RunRecord {
 	admitted?: string[];
 	/** Claimed once: a second claim for the same run is refused (a server restart's reconnect is the one exception). */
 	claimed?: true;
+	/** No backlog at a transient exit. This verdict and the outcome commit together, never on a loop hold. */
+	retryOwn?: true;
+	/** Pane run only. Last owner contact (epoch ms, adjusted for measured sleep), sleep credit against the run cap, and an observed loss pending process exit. Never a token. */
+	lease?: { at: number; slept?: number; lostAtLoad?: number };
 	/** A Windows stop left the run's pi alone: the next server finds the record without an outcome and records `quit` when that pi is gone. */
 	left?: true;
 	/** Legacy records only: the boss started pi in the standing pane by hand. */
@@ -114,10 +120,34 @@ export function listRuns(slot: Slot, workspace: string): RunRecord[] {
 		return run && typeof run.id === "string" && typeof run.startedAt === "string" ? [run] : [];
 	}).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
+
+// Keep the wait apart from the run files (*.json). A restart must distinguish a
+// missing record from a tower that has never run. Late calls can still add acks.
+const exitFile = (slot: Slot, workspace: string) => join(runsDir(slot, workspace), "queue-exit");
+const exitKey = (r: RunRecord) => digest(JSON.stringify([r.workspace, r.id, r.kind, r.startedAt, r.pid, r.started, r.claimed, r.endedAt, r.outcome, r.retryOwn, r.events, r.lease]));
+export function waitingExit(slot: Slot, workspace: string, records: RunRecord[]) {
+	const file = exitFile(slot, workspace);
+	if (!directory(runsDir(slot, workspace)) || !stat(file)) return;
+	const key = parse<unknown>(owned(file));
+	const match = records.find(r => r.kind === "local" && exitKey(r) === key);
+	if (!match) throw new Error("Missing tower exit evidence");
+	return match;
+}
+export function saveExitWait(slot: Slot, workspace: string, run?: RunRecord) {
+	const file = exitFile(slot, workspace);
+	if (run) writeDurable(file, exitKey(run));
+	else rmSync(file);
+}
+
 /** Keeps the last KEEP_RUNS records; a run that has not ended is never removed. */
 export function pruneRuns(slot: Slot, workspace: string): void {
 	const all = listRuns(slot, workspace);
-	for (const run of all.slice(0, Math.max(0, all.length - KEEP_RUNS))) if (run.outcome) rmSync(join(runsDir(slot, workspace), `${safe(run.id)}.json`), { force: true });
+	if (all.length <= KEEP_RUNS) return;
+	// Ally runs continue during an exit wait or a local crash loop. Keep the
+	// evidence for both, including a hold written before it named its run.
+	const hold = readRecovery(slot, workspace), exit = waitingExit(slot, workspace, all);
+	const pinned = hold?.due === undefined ? undefined : hold.run ?? all.findLast(r => r.kind === "local")?.id;
+	for (const run of all.filter(r => r.id !== pinned && r !== exit).slice(0, all.length - KEEP_RUNS)) if (run.outcome) rmSync(join(runsDir(slot, workspace), `${safe(run.id)}.json`), { force: true });
 }
 
 const notesFile = (slot: Slot, workspace: string) => join(towerDir(slot, workspace), "notes.jsonl");

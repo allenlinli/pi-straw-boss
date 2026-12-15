@@ -233,7 +233,8 @@ test("a run that exits without tower_done crashed: its taken events return flagg
 	await sleep(150);
 	assert.equal(world.pis.size, 3, "an intercom message does not wake a held service");
 	await ask(s, { cmd: "tower-event", workspace: "wA", text: "boss: go on" });
-	await nthRun(4);
+	const fourth = await nthRun(4);
+	assert.deepEqual((await drain(s, await claimed(s, fourth))).map(e => e.text), ["boss: go on"], "only the new message wakes the recovered tower");
 	assert.equal(await crashes(), undefined, "a boss message clears the count with the hold");
 	// Deliver again puts a parked event back; Drop discards it.
 	const parked = readQueue(world.slot, "wA", true)[0]!;
@@ -273,6 +274,9 @@ test("restart mid-backoff restores the original deadline, load gate and backoff 
 	assert.equal(world.pis.size, 3);
 	world.loadPerCore = 0;
 	clock.advance(minute);
+	await until(() => !due(), "loop released on the next load check");
+	assert.deepEqual(readQueue(world.slot, "wA"), []);
+	tower().incoming(from, msg("probe", "fresh probe"));
 	await crashRun(again, 4);
 	assert.equal(due(), clock.now() + 10 * minute);
 });
@@ -295,12 +299,17 @@ test("crash recovery keeps the queue above the configured load, retries at the t
 	world.loadPerCore = 1.5;
 	clock.advance(minute);
 	for (const [index, minutes] of [10, 20, 30, 30].entries()) {
+		await until(() => !due(), "release at or below the load limit");
+		assert.deepEqual(readQueue(world.slot, "wA"), [], "no failed probe wakes its own retry");
+		tower().incoming(from, msg(`probe-${index}`, `probe ${index}`));
 		await crashRun(s, index + 4);
 		assert.equal(due(), clock.now() + minutes * minute, "one failed probe immediately re-holds");
 		clock.advance(minutes * minute);
 	}
+	await until(() => !due(), "final release");
+	tower().incoming(from, msg("fresh", "new after recovery"));
 	const id = await nthRun(8), token = await claimed(s, id);
-	assert.deepEqual((await drain(s, token)).map(e => e.text), ["keep this"]);
+	assert.deepEqual((await drain(s, token)).map(e => e.text), ["new after recovery"]);
 	assert.equal((await ask(s, { cmd: "run-done", token, note: "healthy" })).ok, true);
 	exit(id);
 	await until(() => readRun(world.slot, "wA", id)?.outcome === "done", "success");
@@ -339,6 +348,8 @@ test("a registered main retries only its own held tower from a verified local tu
 		assert.equal((await result).ok, local);
 	}
 	assert.match(readFileSync(fileOf(world.slot, "log"), "utf8"), new RegExp(`run-loop-retry.*main-1.*${req.turn}`));
+	assert.deepEqual(readQueue(world.slot, "wA"), []);
+	tower().incoming(from, msg("fresh", "new after the verified retry"));
 	const token = await claimed(s, await nthRun(4));
 	assert.match(String((await ask(s, { ...req, token })).error), /run token may not ask for main-tower-retry/);
 });
@@ -357,6 +368,8 @@ test("a boss event wakes a service the loop held, and Retry does too", async () 
 	await sleep(120);
 	assert.equal(world.pis.size, 3);
 	assert.equal((await ask(s, { cmd: "tower-retry", workspace: "wA" })).ok, true);
+	assert.deepEqual(readQueue(world.slot, "wA"), []);
+	tower().incoming(from, msg("fresh", "first after retry"));
 	await nthRun(4);
 });
 

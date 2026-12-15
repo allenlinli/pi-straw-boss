@@ -1,0 +1,22 @@
+---
+title: "One workspace queue snapshot"
+---
+stateDiagram-v2
+  s0: Preview
+  s1: Holding the selection, 0 archived
+  s2: Holding the selection, 1 archived
+  s3: Holding the selection, 2 archived
+  s4: Quarantined
+  s5: Restoring, 0 parked
+  s6: Restoring, 1 parked
+  s7: Restoring, 2 parked
+  s8: Awaiting review
+  [*] --> s0
+  s0 --> s1: confirm the snapshot
+  s1 --> s2: archive an original
+  s2 --> s3: archive an original
+  s3 --> s4: seal the archive
+  s4 --> s5: request review
+  s5 --> s6: write a parked copy
+  s6 --> s7: write a parked copy
+  s7 --> s8: show both for review

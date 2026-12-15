@@ -68,12 +68,12 @@ export function forkDelivery({ guiDir, me, cfg, s }: Kit, d: ForkDeps) {
 		const reason = f.opened ? "gone" : live ? "joined" : "absent";
 		const after = f.lastAsk, due = stalled(f, cfg.now()), pending = alive(after?.pending);
 		// A distinct recovery fact (a new owner, a joined but unsent main, a dead opened main) still permits one legacy pickup.
-		const changed = !f.asks || (after?.by ?? f.origin ?? f.source.id) !== me() || (after?.reason ?? "absent") !== reason;
+		const changed = !f.asks || (after?.by ?? f.origin ?? f.source.id) !== me() || (reason !== "absent" && after?.reason !== reason);
 		const canRetry = !pending && (changed || due);
 		const age = Math.max(0, Math.floor((cfg.now() - (after?.at ?? f.at)) / 60_000));
 		const state = reason === "gone" ? "opened, session gone; import pending" : live ? "session joined, handoff unconfirmed" : "opening and import unconfirmed";
 		const next = canRetry ? `Only after recovery, retry once: ${statusCall(f, f.asks)}` : `Check again without resending: ${statusCall(f)}`;
-		const view = answer(f, due ? "stalled" : "unconfirmed", `Fork ${id}: ${due ? "stalled; " : ""}${state}. ${f.asks} request(s), ${age} min since ${after ? "last attempt" : "reservation"}. ${held(f)} ${next}`);
+		const view = answer(f, due ? "stalled" : "unconfirmed", `${retry === "pickup" ? "Picked up fork" : "Fork"} ${id}: ${due ? "stalled; " : ""}${state}. ${f.asks} ${f.asks === 1 ? "request" : "requests"}, ${age} min since ${after ? "last attempt" : "reservation"}. ${held(f)} ${next}`);
 		if (!canRetry || !(retry === f.asks || (retry === "pickup" && changed))) return view;
 		const { fork, refusal, skipped } = await ask(f, reason);
 		if (fork.imported) return done(fork);

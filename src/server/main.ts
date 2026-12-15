@@ -414,7 +414,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			if (request.token !== undefined) return { ok: false, error: "the server is still starting" };
 		}
 		if (request.token !== undefined) {
-			run = towers?.runs.runOf(request.token);
+			run = towers?.runs.runOf(request.token, request.cmd === "run-poll" || (request.cmd === "run-done" && request.left === true));
 			const verdict = run ? gateRun({ cmd: request.cmd, workspace: request.workspace, body: request.body, role: request.role }, run) : { ok: false as const, error: "unknown_token" };
 			if (!verdict.ok) return { ok: false, error: verdict.error };
 		}

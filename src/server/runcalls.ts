@@ -39,22 +39,37 @@ export function createRunCalls(c: RunCore) {
 			if (a.token) return "this run was claimed already";
 			// A restarting server or a tower whose identity is not registered yet: ask again (B5R-F002).
 			if (c.n.stopped || svc.ref !== ref || !ref.live()) return "wait";
+			if (a.recovering && (a.closing !== undefined || c.lease.expired(a))) return gone;
+		};
+		// A claimant can echo the saved start even when the PID was recycled. Check the process itself across the brief.
+		const replaced = () => {
+			if (!a.recovering) return false;
+			if (!c.alive(pid)) return true;
+			const current = a.rec.started === undefined ? undefined : c.startOf(pid);
+			return current !== undefined && current !== a.rec.started;
 		};
 		const reply = (reason: string) => reason === "wait" ? heldReply() : refuse(reason);
 		const before = blocked();
 		if (before) return reply(before);
+		if (replaced()) return refuse(gone);
 		// The ally brief calls back after its last wait. Even reading the inbox can settle a returned message whose sender lost trust.
 		const built: { text: string; live?: string; digestKeys: string[]; expired?: string[] } = ally
 			? { ...(await ref.allyBrief({ run: a.rec, items: () => blocked() ? [] : itemsOf(a, true), thread: () => blocked() ? [] : threadOf(a), woken: a.started })), digestKeys: [] }
 			: await ref.brief({ events: waitingOf(svc), woken: a.started, run: a.rec, split });
+		if (replaced()) return refuse(gone);
 		const after = blocked();
 		if (after) return reply(after);
+		// Publish a token only after the claim is durable. A failed rename leaves the prior deadline and a retryable claim.
+		const at = now(), lease = a.headless ? undefined : { ...c.lease.stamp(a), at };
+		writeRun(slot, { ...a.rec, claimed: true, left: undefined, lease });
+		a.rec.claimed = true;
+		a.rec.lease = lease;
 		a.split = split;
 		a.digestKeys = built.digestKeys;
 		a.expired = built.expired?.length ? built.expired : undefined;
 		a.briefV = ally ? undefined : svc.ref.briefVersion?.(a.split);
 		a.token = randomBytes(24).toString("hex");
-		a.lastPoll = now();
+		a.lastPoll = at;
 		a.recovering = undefined;
 		// A pi a stop left that reclaims its run is a live run again.
 		if (a.left) {
@@ -62,8 +77,6 @@ export function createRunCalls(c: RunCore) {
 			a.pending = undefined;
 			delete a.rec.left;
 		}
-		a.rec.claimed = true;
-		writeRun(slot, a.rec);
 		byToken.set(a.token, a);
 		// A run that claims ends the notices of a start that failed before: they would offer Retry over a pane that works.
 		if (!ally) {
@@ -74,7 +87,7 @@ export function createRunCalls(c: RunCore) {
 		}
 		if (!ally && (a.rec.conversation || c.hub.bossWake(svc))) {
 			a.boss = now();
-			a.bossSince = a.boss;
+			a.bossSince ??= a.boss;
 		}
 		if (!ally) svc.bossAt = undefined;
 		log.line("run-claim", { workspace: a.rec.workspace, run: a.rec.id });
@@ -136,9 +149,11 @@ export function createRunCalls(c: RunCore) {
 	};
 	/** The run's poll: its heartbeat, and at idle the next event; or a command (steer, quit). */
 	async function poll(req: Record<string, unknown>) {
-		const a = of(req.token);
+		const a = of(req.token, true);
 		if (!a || a.ended) return unknown;
+		if (a.lostAtLoad !== undefined) return { ok: true as const, command: { type: "quit" as const } };
 		a.lastPoll = now();
+		if (a.terminating === undefined && a.closing === undefined) c.lease.checkpoint(a);
 		a.polled = true;
 		a.modelFailed = req.modelFailed === true;
 		c.hub.settlePointer(a);
@@ -151,6 +166,7 @@ export function createRunCalls(c: RunCore) {
 		// A long-lived run (a conversation may last an hour) is given a new brief when what it is made of moved: it reads the newest at its next turn (runmode.ts `before_agent_start`).
 		const fresh = await refreshed(a);
 		if (a.ended || of(req.token) !== a) return unknown;
+		if (a.terminating !== undefined || a.closing !== undefined) return { ok: true as const };
 		if (fresh) return { ok: true as const, brief: fresh.text, ...(fresh.live !== undefined ? { live: fresh.live } : {}) };
 		if (req.idle !== true) return (a.idleSince = undefined, { ok: true as const });
 		// A draining server (a restart) offers nothing more: what is not taken waits for the next server.
@@ -187,6 +203,7 @@ export function createRunCalls(c: RunCore) {
 	 * A call that answers after its run ended (a /new, a quit) still counts: the run is held for it (`callEnded`), and what it settled after `callGrace` parked it leaves the parked list.
 	 */
 	function acted(run: string, ids: readonly string[]) {
+		if (c.n.retired) return;
 		const a = liveById(run) ?? heldRuns.get(run), fresh = a ? [...new Set(ids)].filter((id) => a.rec.events.includes(id) && !a.rec.acted?.includes(id)) : [];
 		if (!a || !fresh.length) return;
 		a.rec.acted = [...(a.rec.acted ?? []), ...fresh];
@@ -195,8 +212,9 @@ export function createRunCalls(c: RunCore) {
 	}
 	/** `tower_done`: refused while events are outstanding; otherwise the note is kept, the digest lines it showed are cleared, and the run is told to leave. */
 	async function done(req: Record<string, unknown>) {
-		const a = of(req.token);
+		const a = of(req.token, req.left === true);
 		if (!a || a.ended) return unknown;
+		if (a.lostAtLoad !== undefined) return { ok: true as const };
 		// pi's word that it left (runmode.ts, at every quit, the server's own included) is no call of the run's work (runinfra.ts).
 		if (req.left !== true) a.reached = (a.reached ?? 0) + 1;
 		if (a.closing !== undefined) return { ok: true as const };
@@ -211,11 +229,12 @@ export function createRunCalls(c: RunCore) {
 		const outstanding = a.rec.kind === "ally" ? allyEvents(a).length : a.offered.size + waitingOf(a.svc, new Set(a.offered.keys())).length;
 		if (outstanding) return { ok: false as const, error: `${outstanding} event${outstanding > 1 ? "s" : ""} still for you: they come to you at your next idle moment; handle them, then call tower_done again` };
 		const waits = a.rec.kind === "local" ? await c.o.unforwarded?.(a.rec.id, a.rec.workspace) : undefined;
+		if (of(req.token) !== a) return unknown;
 		if (waits) return { ok: false as const, error: `Event ${waits.id} (call_tower from ${waits.from.name ?? waits.from.id}) waits on device ${waits.short}: forward it with tower_send {device: "${waits.short}", message, waitsOn: {event: "${waits.id}"}}, or answer its raiser with tower_reply, then call tower_done again` };
 		const slip = a.rec.kind === "local" ? await c.o.unforwardedSlip?.(a.rec.id, a.rec.workspace) : undefined;
 		if (slip) return { ok: false as const, error: slip };
 		// A concurrent call can have committed the handoff during either asynchronous check.
-		if (a.ended) return unknown;
+		if (of(req.token) !== a) return unknown;
 		if (a.closing !== undefined) return { ok: true as const };
 		// The note and what it covers are one row, written before the call is answered (MIDRUN-F006): a note that could not be written covers nothing, and the run's end hands its events on as it would without it. The record
 		// keeps a copy, and a restart that finds the copy missing reads the row (`withCovers`), so it ends the run as done and hands none of them on.

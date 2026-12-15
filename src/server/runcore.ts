@@ -11,6 +11,7 @@ import { type ConversationInfo } from "./bossconv.ts";
 import { herdrCode } from "./herdrcode.ts";
 import { createAllyLedger, lower, readDelivery } from "./allyledger.ts";
 import { createRunProcs } from "./runprocs.ts";
+import { createRunLease } from "./runlease.ts";
 import { readProcs } from "./lineage.ts";
 import type { Slot } from "./record.ts";
 import { type Outcome, type RunRecord } from "./towerrunstore.ts";
@@ -93,7 +94,7 @@ export function createRunCore(o: RunsOptions) {
 	const services = new Map<string, Svc>(), byToken = new Map<string, Active>(), byRun = new Map<string, Active>(), blocked = new Set<Svc>();
 	/** The `forward` confirms an ally run waits for: dialog id → run id, and for a headless run the call it is for (the Allow the device's yes gives, allows.ts `noteRun`). */
 	const confirms = new Map<string, string>(), confirmCalls = new Map<string, { toolCallId: string; tool: string; args: unknown }>();
-	const n = { slots: 0, pendingTakeovers: 0, herdrLostAt: undefined as number | undefined, watcher: undefined as ReturnType<typeof setInterval> | undefined, stopped: false };
+	const n = { slots: 0, pendingTakeovers: 0, herdrLostAt: undefined as number | undefined, watcher: undefined as ReturnType<typeof setInterval> | undefined, stopped: false, retired: false };
 	/** Runs that ended with tool calls under way, by id, until those calls answer: what they settle is still kept on the run's record (`acted`). */
 	const heldRuns = new Map<string, Active>();
 	/** Panes that held a live run when Herdr went away, with when a resumed pi there stops being the old run. */
@@ -149,7 +150,8 @@ export function createRunCore(o: RunsOptions) {
 	};
 	/** A Herdr agent name is lowercase, up to 32 characters, and unique per run. */
 	const agentName = (s: Slot, workspace: string, id: string, prefix = "tower") => `${prefix}-${s.primary ? "" : `${s.slot8}-`}${workspace.toLowerCase().replace(/[^a-z0-9_-]/g, "")}-${id.slice(0, 8)}`.slice(0, 32).replace(/[-_]+$/, "");
-	const { paneInfo, foreground, scanBelow, procOf, piByName, resolve, reap } = createRunProcs({ run: o.run, procs, sleep: o.sleep, alive, startOf, startedLater, remember: !o.startOf, kill, log });
+	const lease = createRunLease(slot, t, now, load, error);
+	const { paneInfo, foreground, scanBelow, procOf, piByName, resolve, reap } = createRunProcs({ run: o.run, procs, sleep: o.sleep, alive, startOf, startedLater, remember: !o.startOf, kill, log, retired: () => n.retired });
 	/** The delivery ledger of the link inbox's messages and its trust gate (allyledger.ts). */
 	const ledger = createAllyLedger({ slot, ...(o.ally ? { ally: o.ally } : {}), now, log, error: (code, text) => error(code, text) });
 	/** Whether an ally run's message would reach the next run at a lower trust than it was handed over under: its sender left the team, fell below that level, or the holder cannot tell. */
@@ -170,7 +172,11 @@ export function createRunCore(o: RunsOptions) {
 
 	// --- the run's requests -------------------------------------------------------------------------------------------------------------------------------------------
 
-	const of = (token: unknown): Active | undefined => (typeof token === "string" ? byToken.get(token) : undefined);
+	// During a drain the server still owns its runs. Once retired it may receive late replies but has no writer rights.
+	const of = (token: unknown, exiting = false): Active | undefined => {
+		const a = !n.retired && typeof token === "string" ? byToken.get(token) : undefined;
+		return a && !a.ended && (!lease.expired(a) || exiting) ? a : undefined;
+	};
 	/**
 	 * The messages an ally run was given at its start that it has not taken yet (`all`: and the ones it took), oldest first, read from the inbox each time, so a server restart loses none. This is the one read of their content for a run
 	 * (its brief, its poll, its tools, its asks), so each passes the trust gate here (docs/specs/2026-11-29-tower-delivery.md, (c)): one a run took before under a level its sender has fallen below since is dropped, never shown.
@@ -186,6 +192,6 @@ export function createRunCore(o: RunsOptions) {
 	/** The line an ally run reads for a message: the verified header (device, team, the ask it carries) and the peer's text. */
 	const allyText = (a: Active, i: AllyItem): string => a.svc.ref.allyLine(i);
 	const unknown = { ok: false as const, error: "unknown_token" };
-	return { o, n, hub, isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, win, scanBelow, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, alive, startOf, byToken, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, withoutTaken, lowered, liveById, standingOf, services, threadOf, releaseRecovery, restored, of, unknown, allyEvents, append, confirmCalls, liftBackoff, liveRun };
+	return { o, n, hub, lease, isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, win, scanBelow, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, alive, startOf, byToken, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, withoutTaken, lowered, liveById, standingOf, services, threadOf, releaseRecovery, restored, of, unknown, allyEvents, append, confirmCalls, liftBackoff, liveRun };
 }
 export type RunCore = ReturnType<typeof createRunCore>;

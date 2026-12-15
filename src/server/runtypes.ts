@@ -228,8 +228,8 @@ export interface Active {
 	expired?: string[];
 	/** Events handed to the run and not yet confirmed `taken`. */
 	offered: Map<string, QueuedEvent>;
-	/** A run found on disk after a server restart that has not reconnected yet. */
-	recovering?: number;
+	/** A run found on disk after a server restart that has not reconnected yet. Its silence still counts from lastPoll. */
+	recovering?: true;
 	ended?: boolean;
 	/** The boss is in this run: when they last showed it (they spoke in its session, or woke it from the tower prompt). Memory only: a server restart forgets it, and their next word tells it again. */
 	boss?: number;

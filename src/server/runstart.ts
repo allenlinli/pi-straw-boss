@@ -107,7 +107,7 @@ export function createRunStart(c: RunCore) {
 		// A boss event written at the tower prompt (or the GUI's composer) with no local run live starts the boss conversation: it resumes the boss session when bossconv.ts says it may, else begins a new one.
 		// The head tower's runs all resume its one conversation, the boss's word in them or not (headchapters.ts); only a run the boss's word woke is a conversation with the boss in it.
 		const head = isHeadSvc(svc), resume = head ? await c.hub.headConversationOf(svc, c.hub.bossWake(svc), rec) : c.hub.bossWake(svc) ? await c.hub.conversationOf(svc) : undefined;
-		if (active.ended) return;
+		if (active.ended || c.n.stopped) return;
 		if (resume?.info) (rec.conversation = resume.info, active.turns = resume.info.turns);
 		else if (head) active.turns = rec.chapter?.turns ?? 0;
 		byRun.set(id, active);
@@ -167,19 +167,22 @@ export function createRunStart(c: RunCore) {
 					active.unstarted = true;
 					return void (await c.hub.finish(active, "herdr-restart", "the standing pane is no longer proven to be the tower's"));
 				}
+				if (active.ended || c.n.stopped) return;
 				// A local run (the boss conversation included, whose resumed session may still have had a shell) names its tools: the tower tools and read-only files, no shell or edit (runallow.ts). An ally run keeps its sender's gate.
 				await start(c.o.run, c.o.sleep, rec.agent, rec.pane, [...runArgs(active, name), ...extra], () => (rec.kind === "ally" ? allyPaneHeld(active) : svc.ref.proven()));
 				started = true;
 				const found = await procOf(rec.pane, id);
-				if (!found) throw new Error("pi's process was not found in the pane");
+				if (typeof found !== "number") throw new Error("pi's process was not found in the pane");
 				// A claim is held until the record has pi's own PID: Herdr may list the wrapper that started it.
-				Object.assign(rec, await resolve(found, id));
+				const identity = await resolve(found, id);
+				if (active.ended || c.n.retired) return;
+				Object.assign(rec, identity);
 				writeRun(slot, rec);
-				const claimed = await waitPastTrust(c.o.sleep, () => active.token || active.ended, t.claim, 200, c.o.trustDir ? { dir: c.o.trustDir, pane: rec.pane } : undefined);
+				const claimed = await waitPastTrust(c.o.sleep, () => active.token || active.ended || c.n.retired, t.claim, 200, c.o.trustDir ? { dir: c.o.trustDir, pane: rec.pane } : undefined);
 				if (!claimed) throw new Error(`pi did not claim the run within ${t.claim / 1000} s`);
 				return;
 			} catch (cause) {
-				if (active.ended) return;
+				if (active.ended || c.n.retired) return;
 				// The seat was lost while the start waited for the pane: pi started in none, and the run ends as one whose seat was lost before it.
 				if (cause instanceof StartUnproven) {
 					log.line("run-refused", { workspace: svc.ref.workspace, why: "seat", run: id });
@@ -205,7 +208,7 @@ export function createRunStart(c: RunCore) {
 					log.line("run-start-retry", { run: id, why: phrase((cause as Error).message, 120) });
 					await reap(active).catch(() => {});
 					const pane = await svc.ref.renewPane?.(id).catch(() => undefined);
-					if (pane && !active.ended) {
+					if (pane && !active.ended && !c.n.retired) {
 						active.forced = false; // the pane it was signalled in is the one just replaced
 						rec.pane = pane;
 						writeRun(slot, rec);
@@ -257,7 +260,9 @@ export function createRunStart(c: RunCore) {
 		active.headless = true;
 		rec.headless = true;
 		try {
-			const got = kids.start({ run: rec.id, workspace: rec.workspace, kind: headRun(active) ? "head" : rec.kind, args, cwd: await svc.ref.cwd(), claimUntil: claimUntil(active), onExit: (exit) => kidExit(active, exit) });
+			const cwd = await svc.ref.cwd();
+			if (active.ended || c.n.stopped) return;
+			const got = kids.start({ run: rec.id, workspace: rec.workspace, kind: headRun(active) ? "head" : rec.kind, args, cwd, claimUntil: claimUntil(active), onExit: (exit) => kidExit(active, exit) });
 			rec.pid = got.pid;
 			writeRun(slot, rec);
 			// The claim window does not count while the run's pi waits on a dialog before its claim (pi's project-trust question, runtrust.ts): the boss has its minute to answer.
@@ -396,6 +401,7 @@ export function createRunStart(c: RunCore) {
 			await c.hub.finish(active, "crashed", (cause as Error).message);
 			return;
 		}
+		if (active.ended || c.n.stopped) return;
 		byRun.set(id, active);
 		writeRun(slot, rec);
 		log.line("run-start", { workspace: svc.ref.workspace, run: id, kind: "ally", device });

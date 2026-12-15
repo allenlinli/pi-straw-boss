@@ -51,9 +51,9 @@ export function createRuns(o: RunsOptions) {
 				try { writeRun(slot, { ...rec, outcome: "quit", endedAt: iso(now()), detail: "the sb server that started it went away" }); } catch (cause) { error("run-record", (cause as Error).message); }
 				continue;
 			}
-			// A run of a server that went away: it has `lost` to reconnect with its run id; until then it is the service's run.
-			// A conversation of the last server is still the boss's: its time counts from its start (the boss's presence is memory only, and their next word tells it again).
-			const a: Active = { rec, svc, commands: [], lastPoll: now(), started: Date.parse(rec.startedAt) || now(), digestKeys: [], offered: new Map(), polled: true, recovering: now(), ...(rec.left ? { left: true, pending: "quit" as Outcome } : {}), ...(rec.conversation ? { boss: now(), bossSince: Date.parse(rec.startedAt) || now(), turns: ((p) => (p?.run === rec.id ? p.turns : rec.turns ?? rec.conversation!.turns))(readPointer(slot, ws)), ...(rec.fresh ? { fresh: true } : {}), ...(rec.deferred && rec.file && readPointer(slot, ws)?.run !== rec.id ? { pendingFile: rec.file } : {}) } : {}) };
+			// Attach reserves the seat, not another reconnect window. A conversation keeps its original awake-time cap.
+			const lease = c.lease.restore(rec), start = Date.parse(rec.startedAt), started = Number.isFinite(start) ? start : now();
+			const a: Active = { rec, svc, commands: [], ...lease, started, digestKeys: [], offered: new Map(), polled: true, ...(rec.left ? { left: true, pending: "quit" as Outcome } : {}), ...(rec.conversation ? { boss: now(), bossSince: started + (lease.slept ?? 0), turns: ((p) => (p?.run === rec.id ? p.turns : rec.turns ?? rec.conversation!.turns))(readPointer(slot, ws)), ...(rec.fresh ? { fresh: true } : {}), ...(rec.deferred && rec.file && readPointer(slot, ws)?.run !== rec.id ? { pendingFile: rec.file } : {}) } : {}) };
 			if (rec.kind === "ally") rec.terminal ? (a.terminal = rec.terminal) : (a.unbound = true);
 			// Its tower_done was accepted before the last server went (`covered`): it is closing, and its pi's exit ends it as done (MIDRUN-F006).
 			if (rec.covered) a.closing = now();
@@ -70,7 +70,7 @@ export function createRuns(o: RunsOptions) {
 		// Events a dead run held (the server was down when it ended): handled as a crash, but for those its record says it settled, which go, as its end would have sent them (`localEnd`): no run is handed one twice.
 		for (const e of readQueue(slot, ws)) if (e.taken && !live.has(e.taken.run)) {
 			const rec = records.find((r) => r.id === e.taken!.run), settled = rec && (settledOf(rec).has(e.id) || rec.covered?.includes(e.id) === true);
-			try { settled ? removeEvent(slot, ws, e) : updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }); } catch (cause) { error("run-events", (cause as Error).message); }
+			try { settled || e.drop ? removeEvent(slot, ws, e) : updateEvent(slot, ws, { ...withoutTaken(e), crashes: (e.crashes ?? 0) + 1, flag: "crash" }); } catch (cause) { error("run-events", (cause as Error).message); }
 		}
 		// The link inbox's messages the last server's ally runs held: a row offered to a run that is not live now is settled if its record says so, and handed back before any ally run starts, else returned (allyledger.ts `recover`).
 		ledger.recover(ws, ref.record().id, live, (run, id) => ((rec) => Boolean(rec && settledOf(rec).has(id)))(records.find((r) => r.id === run)));
@@ -105,6 +105,10 @@ export function createRuns(o: RunsOptions) {
 		}));
 	};
 
+	const retire = () => {
+		c.n.retired = true;
+		for (const a of byRun.values()) if (a.token && a.rec.lease && a.rec.lease.at !== a.lastPoll) c.lease.checkpoint(a, true);
+	};
 	const api = {
 		attach, detach, poke: (workspace: string) => { const s = services.get(workspace); if (s) poke(s); },
 		/** Whether a run of this workspace starts within `ms`: its wake is due by then (the standing pane types no prompt that run would have to wait for, B6 VM F6). */
@@ -163,8 +167,9 @@ export function createRuns(o: RunsOptions) {
 		/** Writes the tokens of the service's ally panes again (the tower's publish, with its own `sb_order` as the key). */
 		markAllies: (workspace: string, towerKey?: string | null) => { const s = services.get(workspace); return s ? markAllies(s, towerKey) : Promise.resolve(); },
 		/** The run behind a token, or undefined. */
-		runOf: (token: unknown): RunWho | undefined => {
-			const a = of(token);
+		runOf: (token: unknown, exiting = false): RunWho | undefined => {
+			const a = of(token, exiting);
+			if (a?.lostAtLoad !== undefined) return { id: a.rec.id, workspace: a.rec.workspace, kind: headRun(a) ? "head" : a.rec.kind, pane: a.rec.pane };
 			if (a && !a.ended && a.rec.kind === "ally") {
 				// A sender that left the roster ends the run now, not at the next tick; the level is the lower of the claimed one and the device's now.
 				const standing = standingOf(a);
@@ -434,11 +439,12 @@ export function createRuns(o: RunsOptions) {
 		},
 		/** The server leaves: timers stop. With `quitRuns` (a stop, not a restart) every live run is told to quit and given a moment, then ended by its PID if it stays, and recorded `quit` (B5R / R-F003). */
 		async stop({ quitRuns = false }: { quitRuns?: boolean } = {}) {
+			if (c.n.retired) return;
 			c.n.stopped = true;
 			clearInterval(c.n.watcher);
 			c.n.watcher = undefined;
 			for (const svc of services.values()) (clearTimeout(svc.wake), clearTimeout(svc.allyWake), clearTimeout(svc.timer));
-			if (!quitRuns) return;
+			if (!quitRuns) return retire();
 			const live = [...byRun.values()].filter((a) => !a.ended && a.rec.pid !== undefined);
 			for (const a of live) terminate(a, "quit");
 			for (let waited = 0; waited < t.stopGrace && live.some((a) => !gone(a)); waited += 200) await c.o.sleep(200);
@@ -460,6 +466,7 @@ export function createRuns(o: RunsOptions) {
 				if (a.closing !== undefined) await finish(a, "done");
 				else await finish(a, "quit", "the sb server stopped", true);
 			}
+			retire();
 		},
 		/**
 		 * A server restart with headless runs (decision F-5): no run starts from now on; each live one gets up to `ms` to reach an idle moment, then its stdin closes, and one that has not gone after `stopGrace`

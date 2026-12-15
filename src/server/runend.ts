@@ -37,8 +37,12 @@ export function createRunEnd(c: RunCore) {
 			log.line("run-quit-keys", { run: a.rec.id });
 			// pi has not exited: Escape and /quit through Herdr, into a pane proven to be the run's: an ally's own terminal, a local run's tower seat. After a lost session the id may name a pane of the boss's own (RVSEAT6-F004); the signal below ends the run.
 			const held = a.rec.kind === "ally" ? await c.hub.allyPaneHeld(a) : await a.svc.ref.proven().catch(() => false);
-			if (!held) return void log.line("run-quit-keys-skipped", { run: a.rec.id, pane });
-			for (const args of [["pane", "send-keys", pane, "esc"], ["pane", "send-text", pane, "/quit"], ["pane", "send-keys", pane, "enter"]]) await c.o.run(args).catch(() => {});
+			const present = a.lostAtLoad === undefined || (await c.foreground(pane))?.some(p => p.pid === a.rec.pid || (p.pid !== undefined && a.rec.via?.includes(p.pid)));
+			if (!held || !present || (a.lostAtLoad !== undefined && (a.rec.pid === undefined || !alive(a.rec.pid) || (a.rec.started !== undefined && startOf(a.rec.pid) !== a.rec.started)))) return void log.line("run-quit-keys-skipped", { run: a.rec.id, pane });
+			for (const args of [["pane", "send-keys", pane, "esc"], ["pane", "send-text", pane, "/quit"], ["pane", "send-keys", pane, "enter"]]) {
+				if (a.ended || c.n.retired) return;
+				await c.o.run(args).catch(() => {});
+			}
 			return;
 		}
 		if (!a.signalled && now() - a.escalated >= t.signal) {
@@ -53,7 +57,7 @@ export function createRunEnd(c: RunCore) {
 		if (pid === undefined) return false;
 		if (!alive(pid)) return true;
 		// A PID taken by another process after pi died shows by its start time; asking costs a `ps` call, so it is asked once and then every `lost`, not at every tick (B5R-F006).
-		if (a.rec.started === undefined || (a.startChecked !== undefined && now() - a.startChecked < t.lost)) return false;
+		if (a.rec.started === undefined || (!a.goneSeen && a.startChecked !== undefined && now() - a.startChecked < t.lost)) return false;
 		a.startChecked = now();
 		const current = startOf(pid);
 		return current !== undefined && current !== a.rec.started;
@@ -73,7 +77,7 @@ export function createRunEnd(c: RunCore) {
 
 	/** Ends a run in the records: its events, its note, the crash rules, and the service goes back to standing (the next wake comes 1 s later). */
 	async function finish(a: Active, outcome: Outcome, detail?: string, keepTaken = false) {
-		if (a.ended) return;
+		if (a.ended || c.n.retired) return;
 		c.hub.settlePointer(a);
 		a.ended = true;
 		const svc = a.svc, ws = svc.ref.workspace;
@@ -104,7 +108,7 @@ export function createRunEnd(c: RunCore) {
 		// What the run took goes back, or not, once no call of it is under way: a call that answers after the end may still settle an event, which then goes to no other run (MIDRUN-F002). Until then a local run's events stay
 		// marked as taken by it and an ally run's messages are held from its device's next run, so no run is offered them; `callGrace` later they are parked (`graceOut`). The device keeps its run until its messages are
 		// handed back or held: a run begun meanwhile would take them again (A6).
-		const settle = () => (ally ? allyEnd(a, outcome, failed, keepTaken) : localEnd(a, outcome, failed, keepTaken));
+		const settle = () => c.n.retired ? Promise.resolve() : (ally ? allyEnd(a, outcome, failed, keepTaken) : localEnd(a, outcome, failed, keepTaken));
 		const hold = () => {
 			(a.heldAt = now()), (a.settle = settle), heldRuns.set(a.rec.id, a), ensureWatcher(); // the watch parks what waits too long (`graceOut`)
 			log.line("run-held", { workspace: ws, run: a.rec.id, calls: a.calls ?? 0 });
@@ -112,6 +116,7 @@ export function createRunEnd(c: RunCore) {
 		if (ally) await closeAllyPane(a, outcome).then(() => (a.calls ? hold() : settle())).finally(() => void (a.rec.device && svc.allies.get(a.rec.device) === a && svc.allies.delete(a.rec.device)));
 		else if (a.calls) hold();
 		else await settle();
+		if (c.n.retired) return;
 		if (failed) {
 			try { addNote(slot, ws, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: `(${outcome === "timeout" ? "timed out" : "crashed"}: ${detail ?? (outcome === "quit" ? "ended idle after a failed model call" : outcome)})` }); } catch (cause) { error("run-note", (cause as Error).message); }
 		}
@@ -187,8 +192,9 @@ export function createRunEnd(c: RunCore) {
 		const svc = a.svc;
 		// After a new Herdr came back the id may name a pane of the boss's own: the pane is closed and unmarked only when it is listed in the terminal the ally run's pane ran in (typegate.ts `proofGate`).
 		const ours = a.rec.pane ? await c.hub.allyOurs(svc, a, outcome === "herdr-restart") : false;
-		if (!ours) return;
+		if (!ours || c.n.retired) return;
 		await clearOrder(c.o.run, [a.rec.pane]);
+		if (c.n.retired) return;
 		await c.o.run(["pane", "close", a.rec.pane]).catch(() => {});
 		// The panes of the device's siblings move up in the order, and the branch of the last one is drawn.
 		await c.hub.markAllies(svc);
@@ -202,6 +208,7 @@ export function createRunEnd(c: RunCore) {
 	async function allyEnd(a: Active, outcome: Outcome, failed: boolean, keepTaken: boolean, grace = false) {
 		const svc = a.svc, ws = svc.ref.workspace, settled = settledOf(a.rec), minutes = Math.round(t.callGrace / 60_000);
 		for (const id of a.rec.events) {
+			if (c.n.retired) return;
 			try {
 				if (settled.has(id) || a.revoked || (!failed && outcome !== "herdr-restart" && !keepTaken && lowered(a, id))) await c.hub.handBack(svc, id, !settled.has(id));
 				else if (grace) {
@@ -226,14 +233,14 @@ export function createRunEnd(c: RunCore) {
 	/** A tool call of a run begins (towerruntool.ts `runToolFor`): the run is the call's until it answers. */
 	const callStarted = (run: string): Active | undefined => {
 		const a = liveById(run);
-		if (!a || a.ended) return undefined;
+		if (!a || a.ended || c.n.retired || c.lease.expired(a)) return undefined;
 		a.calls = (a.calls ?? 0) + 1;
 		a.reached = (a.reached ?? 0) + 1;
 		return a;
 	};
 	/** A tool call answered (it has kept what it settled, `acted`): a run that ended while it was under way ends its events now, when it was the last. */
 	const callEnded = (a: Active | undefined) => {
-		if (!a) return;
+		if (!a || c.n.retired) return;
 		a.calls = Math.max(0, (a.calls ?? 1) - 1);
 		if (a.calls || !heldRuns.has(a.rec.id)) return;
 		heldRuns.delete(a.rec.id);
@@ -256,29 +263,33 @@ export function createRunEnd(c: RunCore) {
 	 */
 	const giveBack = (a: Active, ms: number) => {
 		a.slept = (a.slept ?? 0) + ms;
-		for (const k of ["idleSince", "closing", "terminating", "escalated", "recovering", "boss", "bossSince", "graceUntil"] as const) if (a[k] !== undefined) a[k] = a[k]! + ms;
+		for (const k of ["idleSince", "closing", "terminating", "escalated", "boss", "bossSince", "graceUntil"] as const) if (a[k] !== undefined) a[k] = a[k]! + ms;
+		c.lease.checkpoint(a, true);
 	};
-	let ticking = false, lastTick: number | undefined;
+	let ticking = false;
 	const tick = async () => {
-		if (ticking) return;
+		if (ticking || c.n.retired) return;
 		ticking = true;
 		try {
 			// The computer slept (or the server stood still as long): a gap between the end of one tick and the start of the next of more than `lost` is time in which no run could poll, so no run was silent for it. Each run gets its
 			// silence counted from now, and the poll that follows is what shows it alive; a run that is really gone is still found, one `lost` later. The gap is measured from the end of the last tick: a tick that was slow
 			// (Herdr hanging, calls of 5 s one after another) is no sleep, and slow ticks in a row must not keep a hung pi from ever being lost (RV8-F002).
-			const at = now();
-			if (lastTick !== undefined && at - lastTick > Math.max(t.lost, 10 * t.watch)) {
+			const at = now(), lastTick = c.lease.beginTick();
+			if (lastTick !== undefined && at - lastTick > c.lease.sleepGap) {
 				for (const a of byRun.values()) {
 					if (a.ended) continue;
-					if (a.lastPoll < at) a.lastPoll = at;
 					// Of the gap, a run begun in it lived only its own part; one watch interval of it was awake.
 					const ms = at - Math.max(lastTick, a.started) - t.watch;
-					if (ms > 0) giveBack(a, ms);
+					if (ms > 0) {
+						a.lastPoll = a.recovering ? a.lastPoll + ms : at;
+						giveBack(a, ms);
+					}
 				}
 				log.line("run-slept", { ms: at - lastTick, runs: byRun.size });
 			}
 			for (const a of [...heldRuns.values()]) if (!a.graced && a.heldAt !== undefined && now() - a.heldAt >= t.callGrace) graceOut(a);
 			for (const a of [...byRun.values()]) {
+				if (c.n.retired) return;
 				if (a.ended) continue;
 				const age = now() - a.started - (a.slept ?? 0);
 				const exited = gone(a) || (a.rec.pid === undefined && a.token !== undefined && (await panes(c.o.run, a.rec.workspace).catch(() => undefined))?.every((p) => p.pane_id !== a.rec.pane) === true);
@@ -292,17 +303,21 @@ export function createRunEnd(c: RunCore) {
 					await finish(a, outcome, outcome === "crashed" ? crash : orphan ? "the pi left before its first poll" : a.why, a.left === true);
 					continue;
 				}
-				if (a.recovering !== undefined) {
+				if (a.recovering && a.closing === undefined) {
+					const lost = c.lease.expired(a);
 					if (a.rec.pid === undefined) {
-						// The server went away while pi was starting, before the record had its PID: the process is looked for by the run id, and a run that shows no process within `lost` is over (B5R-F003).
+						// A missing PID can mean a start still in flight. Neither a failed listing nor a pending process read proves the pane empty.
+						if (a.resolving) continue;
 						const found = await procOf(a.rec.pane, a.rec.id);
-						if (found !== undefined) {
-							// The table reads (3 at most, a PowerShell each on Windows) run beside the tick, one at a time per run.
-							a.resolving ??= resolve(found, a.rec.id).then((got) => { if (!a.ended) (Object.assign(a.rec, got), writeRun(slot, a.rec)); }).catch((cause: Error) => error("run-resolve", `${a.rec.id}: ${cause.message}`)).finally(() => { a.resolving = undefined; });
-						} else if (now() - a.recovering > t.lost) await finish(a, "crashed", "pi was not running after the server restarted");
+						if (a.ended || c.n.retired) continue;
+						if (typeof found === "number") {
+							a.resolving = resolve(found, a.rec.id).then(got => {
+								if (!a.ended && !c.n.retired && a.recovering) (Object.assign(a.rec, got), writeRun(slot, a.rec));
+							}).catch((cause: Error) => error("run-resolve", `${a.rec.id}: ${cause.message}`)).finally(() => { a.resolving = undefined; });
+						} else if (found === "empty" && lost) await finish(a, "crashed", "pi was not running after the server restarted");
 						continue;
 					}
-					if (now() - a.recovering > t.lost) (terminate(a, "crashed"), void escalate(a));
+					if (lost) (terminate(a, "crashed"), void escalate(a));
 					continue;
 				}
 				if (a.terminating !== undefined) {
@@ -332,9 +347,9 @@ export function createRunEnd(c: RunCore) {
 				a.lowSeen = low;
 				// A poll that comes late under load is waited for longer (load.ts): the run may only be waiting on a server that answers late.
 				const perCore = load();
-				if (now() - a.lastPoll > underLoad(t.lost, perCore)) {
-					a.lostAtLoad = perCore;
-					log.line("run-lost", { run: a.rec.id, load: Math.round(perCore * 100) / 100 });
+				if (a.headless ? now() - a.lastPoll > underLoad(t.lost, perCore) : c.lease.expired(a)) {
+					a.lostAtLoad ??= perCore;
+					log.line("run-lost", { run: a.rec.id, load: Math.round(a.lostAtLoad * 100) / 100 });
 					terminate(a, "crashed");
 					// A headless pi that stopped polling hangs: it is killed now (its group, or taskkill /T /F on Windows), and its exit ends the run.
 					if (a.headless) (a.escalated = a.terminating, (a.signalled = true), c.o.kids!.kill(a.rec.id));
@@ -391,7 +406,7 @@ export function createRunEnd(c: RunCore) {
 			if (!byRun.size && !held && !heldRuns.size) (clearInterval(c.n.watcher), (c.n.watcher = undefined));
 		} finally {
 			// A watcher that stops forgets its last tick: the next one starts with a run that was not live in the time between.
-			lastTick = c.n.watcher ? now() : undefined;
+			c.lease.endTick(!!c.n.watcher);
 			ticking = false;
 		}
 	};

@@ -70,7 +70,7 @@ test('31 h told is not taken: remind the actual holders once, retry only the mis
 	const w = world(watch, { id: 'other', standing: true });
 	await w.receive(); w.posts.length = 0;
 	const at = w.row().at;
-	w.clock.advance(DAY - 1); await w.router.tick(); assert.deepEqual(w.posts, []);
+	w.clock.advance(DAY - 1); await w.router.tick(); assert.equal(w.posts.length, 0);
 	w.clock.advance(7 * 3600_000 + 1); w.facts.fail = 'other'; await w.router.tick();
 	assert.deepEqual(w.posts.map(p => p.id), ['watch']);
 	w.facts.fail = ''; const next = w.restart(); await next.tick(); await w.restart().tick();
@@ -116,7 +116,7 @@ test('a rotated taker keeps the claim even while offline; the new main hears it 
 	rotate(old, 'next'); w.facts.live = [watch]; w.posts.length = 0;
 	const fresh = w.restart(); await fresh.tick(); await fresh.tick();
 	assert.deepEqual([w.posts, w.row().state], [[], 'taken']);
-	w.facts.live.push({ id: 'next' }); w.facts.member = false; await fresh.tick(); assert.deepEqual(w.posts, []);
+	w.facts.live.push({ id: 'next' }); w.facts.member = false; await fresh.tick(); assert.equal(w.posts.length, 0);
 	w.facts.member = true; await fresh.tick(); await w.restart().tick();
 	assert.deepEqual([w.posts.map(p => p.id), w.row().claimedBy?.id], [['next'], 'next']);
 });
@@ -132,7 +132,7 @@ test('offline or revoked successor does not cancel or divert a report; it is del
 	await w.receive({ state: 'told' }); await w.router.tick(); await w.router.tick();
 	assert.deepEqual([w.sends, w.posts, w.row().state], [[], [], 'told']);
 	w.facts.live.push({ id: 'next' }); w.facts.member = false;
-	await w.receive({ state: 'done' }); await w.restart().tick(); assert.deepEqual(w.posts, []);
+	await w.receive({ state: 'done' }); await w.restart().tick(); assert.equal(w.posts.length, 0);
 	w.facts.member = true; await w.restart().tick(); await w.restart().tick();
 	assert.deepEqual(w.posts.map(p => p.id), ['next']); assert.equal(w.row().text, 'PRIVATE');
 });

@@ -336,23 +336,33 @@ const specOf = (ctx: Ctx): SpawnSpec => ({
 
 /** The server a restart replaces: its record is the one the requester keeps fresh until the new server writes its own. */
 export interface Replaced { pid: number; secret: string }
+/** Neither a restart reply nor a handoff writes the mark. Count from the last write we can attribute to this restart, otherwise keep the phase's own clock. */
+function lastTouch(record: ServerRecord | undefined, old: Replaced | undefined, began: string | undefined, phase: number): number {
+	if (!old || !began || record?.pid !== old.pid || record.secret !== old.secret || record.restarting?.began !== began) return phase;
+	const { since } = record.restarting;
+	if (typeof since !== "string" || typeof began !== "string" || !restartingFresh(record, phase)) return phase;
+	const written = Date.parse(since);
+	return Date.parse(began) <= written && written <= phase ? written : phase;
+}
 /**
  * Waits until a new server (not `old`) answers hello and is ready, touching `restarting.since` while it waits (`keeps`: the record whose `restarting` it touches, `old` by default),
  * or the child exits, or `ms` pass.
  */
 export async function waitReady(ctx: Ctx, ms: number, { old, keeps = old, exited, began, deadline, pidUnknown }: { /** True while the pid of a start through the launch PowerShell is not told yet: the record's start time is then not asked for. */ pidUnknown?: () => boolean; old?: Replaced; keeps?: Replaced; exited?: Promise<number | null>; began?: string; /** The time the whole call must end by; `ms` is cut to it. */ deadline?: number } = {}): Promise<ServerRecord | { exit: number | null } | undefined> {
-	const end = Math.min(ctx.now() + ms, deadline ?? Infinity);
-	let gone: number | null | undefined, touched = ctx.now();
+	const phase = ctx.now(), end = Math.min(phase + ms, deadline ?? Infinity);
+	let gone: number | null | undefined, touched: number | undefined;
 	void exited?.then((code) => (gone = code));
 	for (;;) {
 		const found = await probe(ctx, end, pidUnknown?.() === true);
 		if (found.live && found.hello?.ready === true && found.record && found.record.pid !== old?.pid) return [readRecord(ctx.slot)].find((again) => again?.pid === found.record!.pid) ?? found.record; // read again: the one before the hello may predate the GUI token (R-F002)
 		// A child that exited is told once the probe has had a last look at the record it may have written.
 		if (gone !== undefined) return { exit: gone };
-		if (ctx.now() >= end) return undefined;
-		if (began && ctx.now() - touched >= ctx.timers.touch) {
-			touched = ctx.now();
-			touchRestarting(ctx.slot, ctx.now(), began, keeps);
+		const now = ctx.now();
+		if (now >= end) return undefined;
+		touched ??= old ? lastTouch(found.record, keeps, began, phase) : phase;
+		if (began && now - touched >= ctx.timers.touch) {
+			touched = now;
+			touchRestarting(ctx.slot, now, began, keeps);
 		}
 		await ctx.sleep(100);
 	}
@@ -579,15 +589,17 @@ async function retire(ctx: Ctx, old: ServerRecord, reason: string, counts: boole
 	// The server enforces the once-a-minute limit itself (B5): the requester's own check under the lock stays as the first line.
 	if (typeof reply?.error === "string" && reply.error.startsWith("rate:")) throw new ServerError("rate", reply.error.slice(5).trim());
 	if (!reply?.ok) throw new ServerError(reply?.error === "restarting" ? "restarting" : "unreachable", `the sb server refused the restart: ${String(reply?.error ?? "no answer")}`);
-	const began = readRecord(ctx.slot)?.restarting?.began ?? new Date(ctx.now()).toISOString();
-	const end = Math.min(ctx.now() + ctx.timers.exit, deadline ?? Infinity);
-	let touched = ctx.now(), termed = false;
+	const record = readRecord(ctx.slot), phase = ctx.now();
+	const began = record?.restarting?.began ?? new Date(phase).toISOString();
+	const end = Math.min(phase + ctx.timers.exit, deadline ?? Infinity);
+	let touched = lastTouch(record, old, began, phase), termed = false;
 	while (ctx.alive(old.pid)) {
-		if (ctx.now() - touched >= ctx.timers.touch) {
-			touched = ctx.now();
-			touchRestarting(ctx.slot, ctx.now(), began, old);
+		const now = ctx.now();
+		if (deadline !== undefined && now >= deadline) throw new ServerError("exit-timeout", `the old sb server (pid ${old.pid}) did not exit before the time given ran out`, undefined, "exit");
+		if (now - touched >= ctx.timers.touch) {
+			touched = now;
+			touchRestarting(ctx.slot, now, began, old);
 		}
-		if (deadline !== undefined && ctx.now() >= deadline) throw new ServerError("exit-timeout", `the old sb server (pid ${old.pid}) did not exit before the time given ran out`, undefined, "exit");
 		if (ctx.now() >= end) {
 			// It said it would exit within 10 s: a server that does not is stuck, and a signal is the way a supervisor would stop it too.
 			if (termed) throw new ServerError("exit-timeout", `the old sb server (pid ${old.pid}) did not exit after the restart was asked`);

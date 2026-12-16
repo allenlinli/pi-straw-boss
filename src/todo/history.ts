@@ -33,12 +33,12 @@ export function historyScan<E extends { todo?: TodoHint }>() {
 		if (!next) for (const kind of ["entry", "result"] as const) {
 			for (const e of fallback) {
 				if (e.todo !== kind) continue;
-				const d = await read(e), tasks = todosOf(kind === "entry" ? d?.data : legacyDetails(d?.message?.details));
+				const d = await read(e), tasks = todosOf(kind === "entry" ? d?.data : legacyDetails(d?.message?.details), "history");
 				if (tasks) { prior = { kind, tasks }; break; }
 			}
 			if (prior?.kind === kind) break;
 		}
 		[state, legacy, length, leaf] = [next, prior, path.length, entries[path[path.length - 1]!]];
-		return next ? todosOf(next.snapshot) ?? null : prior?.tasks ?? null;
+		return next ? todosOf(next.snapshot, "history") ?? null : prior?.tasks ?? null;
 	};
 }

@@ -3,8 +3,8 @@ import type { BoardItem, BoardText, Count } from "./board.ts";
 import { BOARD, clean } from "./boardtext.ts";
 import { type Plan, planOf } from "./boardplan.ts";
 import type { Todo } from "./items.ts";
-// The work board's auto-fill (docs/specs/2026-10-25-straw-link.md, Work board, Auto-fill): a main's todo list and name as a `BoardText`, with the text scrubbed
-// of what must not leave the computer. Pure: capfill.ts reads the session and writes the line into the capacity file.
+import { headline, orderedOpen } from "./todo/order.ts";
+// Pure board projection. capfill.ts reads the session and writes the line into the capacity file.
 
 /** What a scrubbed-out piece of text becomes. */
 export const HIDDEN = "…";
@@ -85,8 +85,8 @@ export interface AutoInput {
 	/** The session's name; empty when the user never named it (pi's default). */
 	name: string;
 	todos: readonly Todo[] | undefined;
-	/** The project: paths inside it are written relative to it. */
 	root?: string | undefined;
+	at?: number;
 	/** The first open todo the display's 200 rows cannot carry (`moreOf`): the list is not done while it is open (r3-F001). */
 	more?: More | undefined;
 }
@@ -110,24 +110,24 @@ function moreOfScan(snapshot: unknown): More | undefined {
 /** `who` is the scrubbed session name when there is one: what allies get of an auto entry, with the count. `plan`: the open todos as a graph (boardplan.ts), local only. */
 export interface Derived { text: BoardText; count?: Count; who?: string; plan?: Plan }
 
-/**
- * The entry the todo list and the name make, or undefined when there is nothing to say: no todo list (a name alone is not work, and would stay on the board after the work is gone). `now` is `<name>: <task in progress>`, else `<name>: next <first pending>`, else
- * `<name>: done (n/n)` (written once; the readers drop it 30 minutes later, boardline.ts); the items are the tasks, in progress first, then pending in id order, then completed, newest first. Text is cleaned and scrubbed, and only then cut to the board's caps.
- */
-export function deriveBoard({ name, todos, root, more }: AutoInput): Derived | undefined {
+/** The headline and the checklist share the plan's order after placement. Without one,
+ * keep the active-first, pending-by-ID checklist and the legacy overflow fallback. */
+export function deriveBoard({ name, todos, root, more, at = Date.now() }: AutoInput): Derived | undefined {
 	const text = (t: string, max: number) => allyLabel(t, max, root);
 	const who = text(name, 40), list = todos ?? [];
 	const by = (status: Todo["status"]) => list.filter((t) => t.status === status);
 	if (!list.length && !more) return undefined; // shown rows all deleted, open work past them: still a line (r4-F003)
-	const doing = by("in_progress")[0], pending = by("pending").sort((a, b) => a.id - b.id), done = by("completed").sort((a, b) => b.id - a.id);
+	const ordered = orderedOpen(list), done = by("completed").sort((a, b) => b.id - a.id);
+	const open = ordered ?? [...by("in_progress"), ...by("pending").sort((a, b) => a.id - b.id)], first = open[0];
 	const say = (words: string) => (who ? `${who}: ${words}` : words);
-	const rest = !doing && !pending[0] ? more : undefined; // all shown done, but the ledger holds open work past the display: never `done` (r3-F001)
-	const task = doing ? say(doing.activeForm || doing.subject) : pending[0] ? say(`next ${pending[0].subject}`) : rest ? say(rest.doing ? rest.activeForm || rest.subject : `next ${rest.subject}`) : say(`done (${done.length}/${list.length})`);
-	const now = text(task, BOARD.now);
+	const legacy = first ? { ...first, doing: first.status === "in_progress" } : more;
+	const task = ordered ? headline(ordered, at) : !legacy ? `done (${done.length}/${list.length})`
+		: legacy.doing ? legacy.activeForm || legacy.subject : `next ${legacy.subject}`;
+	const now = text(say(task), BOARD.now);
 	if (!now) return undefined;
 	const items: BoardItem[] = [];
 	let hidden = 0;
-	for (const t of [...by("in_progress"), ...pending, ...done]) {
+	for (const t of [...open, ...done].slice(0, 200)) {
 		const line = text(t.subject, BOARD.item);
 		if (line && !mostlyHidden(line)) items.push({ t: line, done: t.status === "completed", ...(t.ticket && { ticket: t.ticket }) });
 		else hidden += 1;
@@ -135,6 +135,6 @@ export function deriveBoard({ name, todos, root, more }: AutoInput): Derived | u
 	// The note on hidden tasks takes the last of the eight places; it counts as done, so no reader counts it among the open tasks.
 	const shown = items.slice(0, hidden ? BOARD.items - 1 : BOARD.items);
 	if (hidden) shown.push({ t: `(${hidden} hidden)`, done: true });
-	const plan = planOf(list, (t, max) => { const line = text(t, max); return line && !mostlyHidden(line) ? line : HIDDEN; }); // a node stays when its text is hidden: what waits on it still does
-	return { text: { now, items: shown }, ...(list.length && !rest ? { count: { done: done.length, total: list.length } } : {}), ...(who ? { who } : {}), ...(plan ? { plan } : {}) };
+	const plan = planOf(list, (t, max) => { const line = text(t, max); return line && !mostlyHidden(line) ? line : HIDDEN; }, ordered); // a node stays when its text is hidden: what waits on it still does
+	return { text: { now, items: shown }, ...(list.length && (first || !more) ? { count: { done: done.length, total: list.length } } : {}), ...(who ? { who } : {}), ...(plan ? { plan } : {}) };
 }

@@ -32,13 +32,13 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], tickets: TicketRow[] = [], last: string | undefined, wrote: string | undefined, restored = false;
 	const branch = (): readonly unknown[] => { try { return ctx?.sessionManager?.getBranch() ?? []; } catch { return []; } }; // a replaced session's context throws
 	// The whole ledger is projected again only when its snapshot changed (snapshotScan hands back the same one until a todo write): a refresh runs at every tool call (Performance in the stale-snooze spec).
-	let seen: { snapshot: unknown; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined, handed: typeof seen;
-	const listed = () => ((snapshot) => (seen?.snapshot === snapshot && seen ? seen : (seen = { snapshot, list: capTasksOf(snapshot) })))(snapshotOf(branch()));
+	let seen: { snapshot: unknown; view: ReturnType<typeof todosOf>; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined, handed: typeof seen;
+	const listed = () => ((snapshot) => (seen?.snapshot === snapshot && seen ? seen : (seen = { snapshot, view: todosOf(snapshot, "board"), list: capTasksOf(snapshot) })))(snapshotOf(branch()));
 	/** The name the user or the agent gave the session; pi's default (none, or the session id) is no name. */
 	const named = (id: string) => ((name) => (name === id || name === id.slice(0, 8) ? "" : name))(pi.getSessionName()?.trim() ?? "");
 	/** The board line (B1): what the auto-fill wrote to the board folder before, from the same list and name; its `at` moves only when its text does. A main that handed over has none (G4). */
-	const lineFor = (id: string, snapshot: unknown): Line | undefined => {
-		const d = state.saved.successor ? undefined : deriveBoard({ name: named(id), todos: todosOf(snapshot), more: moreOf(snapshot), root: ctx?.cwd ?? process.cwd() });
+	const lineFor = (id: string, { snapshot, view }: NonNullable<typeof seen>): Line | undefined => {
+		const d = state.saved.successor ? undefined : deriveBoard({ name: named(id), todos: view, more: view?.[0]?.orderedPage ? undefined : moreOf(snapshot), root: ctx?.cwd ?? process.cwd(), at: cfg.now() });
 		if (!d) return undefined;
 		const next = { now: d.text.now, items: d.text.items, ...(d.count ? { count: d.count } : {}), ...(d.who ? { who: d.who } : {}), ...(d.plan ? { plan: d.plan } : {}) };
 		return line && JSON.stringify((({ at: _a, ...l }) => l)(line)) === JSON.stringify(next) ? line : { at: cfg.now(), ...next };
@@ -61,7 +61,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		try {
 			restore(id);
 			if (state.saved.successor) snoozes = []; // G4 (docs/specs/2026-12-02-todo-pool.md §5): a main that handed over counts no work; its successor's file carries the list
-			const at = state.saved.successor ? (handed ??= { snapshot: undefined, list: [] }) : listed(), { snapshot, list } = at, held = snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])), keep = JSON.stringify(held);
+			const at = state.saved.successor ? (handed ??= { snapshot: undefined, view: undefined, list: [] }) : listed(), { snapshot, list } = at, held = snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])), keep = JSON.stringify(held);
 			if (at.facts === undefined || at.keep !== keep) {
 				const open = new Set(list.filter((t) => t.status !== "completed").map((t) => t.id));
 				if (held.some((id) => !open.has(id))) snoozes = snoozes.filter((s) => s.todo === undefined || open.has(s.todo));
@@ -69,7 +69,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...indexWaits(snapshot,cfg.now()), ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))), ...(tickets.length ? { tickets } : {}) }];
 				at.key = JSON.stringify(at.facts);
 			}
-			line = lineFor(id, snapshot);
+			line = lineFor(id, at);
 			const facts = at.facts, key = `${at.key}${JSON.stringify([hadTurn, background, pause ?? null, snoozes, line ?? null])}`;
 			if (key === last && wrote === id) return;
 			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(hadTurn && { turnPid: process.pid }), ...(background && { background }), ...(pause ? { pause } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };

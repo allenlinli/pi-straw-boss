@@ -177,11 +177,11 @@ function capOf(path: string, name: string): MainCap[] {
 	const snoozes = readSnoozes(raw.snoozes), line = lineOf(raw.line), background = backgroundOf(raw.background);
 	return [{ ...readWaitIndex(raw), ...(typeof raw.turnPid === "number" && raw.turnPid > 0 && { turnPid: raw.turnPid }), ...(Array.isArray(raw.tickets) && { tickets: readTickets(raw.tickets) }), v: 1, session, ...(background && { background }), updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) }];
 }
-/** The reader's check of a line: the board's caps again by cutting, a count within 0..total..200, a plan through `cleanPlan`; none without a time and a `now`. */
+/** The reader's check of a line: the board's caps again by cutting, a count within 0..total..OPEN_MAX (independent of the display cut), a plan through `cleanPlan`; none without a time and a `now`. */
 function lineOf(raw: unknown): Line | undefined {
 	const l = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>, at = num(l.at, 0, 8.64e15), text = cleanText(l), c = l.count as Partial<Count> | undefined;
 	if (at === undefined || !text.now) return undefined;
-	const count = Number.isSafeInteger(c?.done) && Number.isSafeInteger(c?.total) && c!.done! >= 0 && c!.done! <= c!.total! && c!.total! <= 200 ? { done: c!.done!, total: c!.total! } : undefined, who = clean(l.who, BOARD.label), plan = cleanPlan(l.plan);
+	const count = Number.isSafeInteger(c?.done) && Number.isSafeInteger(c?.total) && c!.done! >= 0 && c!.done! <= c!.total! && c!.total! <= OPEN_MAX ? { done: c!.done!, total: c!.total! } : undefined, who = clean(l.who, BOARD.label), plan = cleanPlan(l.plan);
 	return { at, ...text, ...(count ? { count } : {}), ...(who ? { who } : {}), ...(plan ? { plan } : {}) };
 }
 /** The files of sessions that are not live and older than a day go. */

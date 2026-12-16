@@ -248,10 +248,17 @@ test("the signs are read from the env, the saved entry and the pane's record, on
 
 test("a pi in a train's old shell that is no train settles as none once Herdr answers: its todo and monitor pass again", async () => {
 	const stray = world.agent({ id: "stray-1", name: "stray", pane: "wA:p9", tab: "wA:t9", env: { STRAW_BOSS_ROLE: "train" } });
-	// pi takes no tool call before every session_start handler has returned; the role settles in the background once Herdr answers (world.quiet).
-	await stray.fire("session_start", { reason: "startup" });
-	assert.match((await call(stray, "todo", { action: "create", subject: "x" }))?.reason ?? "", UNSETTLED, "while unsettled");
-	assert.match((await call(stray, "MonitorCreate", { command: "npm test", description: "tests" }))?.reason ?? "", UNSETTLED);
+	const gate = Promise.withResolvers<void>();
+	world.herdr.paneListGate = gate.promise;
+	try {
+		await stray.fire("session_start", { reason: "startup" });
+		await until(() => world.herdr.gated > 0, "Herdr to hold the pane list");
+		assert.match((await call(stray, "todo", { action: "create", subject: "x" }))?.reason ?? "", UNSETTLED, "while unsettled");
+		assert.match((await call(stray, "MonitorCreate", { command: "npm test", description: "tests" }))?.reason ?? "", UNSETTLED);
+	} finally {
+		world.herdr.paneListGate = undefined;
+		gate.resolve();
+	}
 	await world.quiet();
 	assert.equal(await call(stray, "todo", { action: "create", subject: "x" }), undefined, "settled as no train");
 	assert.equal(await call(stray, "MonitorCreate", { command: "npm test", description: "tests" }), undefined);

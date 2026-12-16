@@ -188,7 +188,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 				if (resume && input.autoExit === undefined && needsInteractiveResume(pi, input.sessionPath)) input.autoExit = false;
 				if (launch || resume) finish = fallback.watch(resume, id, { ...input, topicOverride }, ctx);
 				const run = () => tool.execute(id, block && block !== input[key] ? { ...input, [key]: block } : input, signal, onUpdate, ctx);
-				const result = await (permit?.start ? reviewed(permit.start, run) : run());
+				const result = await (launch || resume ? reviewed(permit?.start, run) : run());
 				outcome = { details: result.details, failed: result.isError === true };
 				if (!result.isError) ack = result.details;
 				if (brief?.link && !result.isError) noteRun(String((ack as { id?: unknown } | undefined)?.id ?? ""), brief.link.item, brief.link.session); // the widget's child rollup (rollup.ts)

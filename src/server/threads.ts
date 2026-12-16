@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { safeName, type Tie } from "./childtie.ts";
 import { ITEM, type LedgerEvent } from "./ledger.ts";
@@ -194,9 +194,13 @@ export function createThreads(d: ThreadsDeps) {
 			if (mine.length >= PER_OWNER) return no(`at most ${PER_OWNER} open threads per main: wait for one to close`);
 			const taken = mine.find((t) => memberOf(t, worker) || memberOf(t, reviewer));
 			if (taken) return no(`${memberOf(taken, worker) ? worker : reviewer} is a member of open thread ${taken.id}: give each pair new names`);
-			const n = 1 + Math.max(0, ...[...all.values()].filter((t) => t.folder === folder).map((t) => Number(t.id.slice(1))));
+			let n = 1 + Math.max(0, ...[...all.values()].filter((t) => t.folder === folder).map((t) => Number(t.id.slice(1))));
 			const t: Thread = { gate: {}, id: `T${n}`, owner: q.owner, worker, reviewer, rounds, created: d.now(), seen: {}, ...(q.item ? { item: q.item } : {}), folder, posts: [], waits: new Set() };
-			try { saveMeta(t); } catch (error) { return no(`the thread could not be written: ${(error as Error).message}`); }
+			try {
+				// A restart between removals can leave posts without their owner. Never reuse that history.
+				while (lstatSync(files(t).posts, { throwIfNoEntry: false })) t.id = `T${++n}`;
+				saveMeta(t);
+			} catch (error) { return no(`the thread could not be written: ${(error as Error).message}`); }
 			all.set(key(folder, t.id), t);
 			d.log?.("thread-paired", { thread: t.id, owner: q.owner.slice(0, 8), rounds });
 			d.note?.({ kind: "thread_open", id: t.id, session: q.owner, ...(q.item ? { item: q.item } : {}) });
@@ -268,16 +272,17 @@ export function createThreads(d: ThreadsDeps) {
 		sweep(): void {
 			const now = d.now();
 			for (const t of all.values()) {
-				const closed = closedOf(t);
-				if (closed) {
+				try {
+					const closed = closedOf(t);
+					if (!closed) { check(t); dispatch.notify(t); continue; }
 					if (now - closed.time >= KEEP_MS && !t.waits.size) {
+						// Remove the load entry before its proof of closure. Keep the closed row until both are gone.
+						const { meta, posts } = files(t);
+						rmSync(meta, { force: true });
+						rmSync(posts, { force: true });
 						all.delete(key(t.folder, t.id));
-						for (const f of Object.values(files(t))) rmSync(f, { force: true });
 					}
-					continue;
-				}
-				try { check(t); dispatch.notify(t); }
-				catch (error) { d.log?.("thread-sweep-failed", { thread: t.id, owner: t.owner.slice(0, 8), error: String(error) }); }
+				} catch (error) { d.log?.("thread-sweep-failed", { thread: t.id, owner: t.owner.slice(0, 8), error: String(error) }); }
 			}
 		},
 		start(): () => void {

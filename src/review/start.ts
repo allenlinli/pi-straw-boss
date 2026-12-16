@@ -4,8 +4,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * must see the same scope as the newly loaded tool, including in Maestro's asynchronous fallback. */
 export interface ReviewStart { current(): Promise<void>; closed?: boolean; dispatched?: boolean }
 const KEY = Symbol.for("pi-straw-boss/review-start");
-const scope = () => (globalThis as Record<symbol, AsyncLocalStorage<ReviewStart>>)[KEY] ??= new AsyncLocalStorage<ReviewStart>();
-export const reviewed = <T>(guard: ReviewStart, run: () => T) => scope().run(guard, run);
+type Scope = AsyncLocalStorage<ReviewStart | undefined>;
+const scope = () => (globalThis as Record<symbol, Scope>)[KEY] ??= new AsyncLocalStorage<ReviewStart | undefined>();
+// Supervision can wake a new turn inside an old claim. Shadow it for this invocation only;
+// asynchronous fallbacks of the original invocation must still see its gate.
+export const reviewed = <T>(guard: ReviewStart | undefined, run: () => T) => scope().run(guard, run);
 
 /** Maestro may spend time preparing a request and again acquiring the shell. Revalidate at both boundaries. */
 export async function checkReview(dispatch: boolean): Promise<void> {

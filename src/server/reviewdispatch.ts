@@ -54,7 +54,11 @@ export function reviewDispatch<T extends ReviewThread>(d: ThreadsDeps, all: Map<
 		const mine = [...all.values()].filter(t => t.owner === owner && progressOf(t, []).phase !== "closed");
 		if (q.op === "recover") {
 			const generation = typeof q.epoch === "string" && q.epoch.length <= 64 ? q.epoch : randomUUID();
-			for (const t of mine) { check(t); epoch.set(t, generation); notify(t); }
+			for (const t of mine) {
+				epoch.set(t, generation); // Keep this owner's delivery key for a retry on the next sweep.
+				try { check(t); notify(t); }
+				catch (error) { d.log?.("thread-recover-failed", { thread: t.id, owner: t.owner.slice(0, 8), error: String(error) }); }
+			}
 			return { ok: true };
 		}
 		const name = typeof q.name === "string" ? safeName(q.name) : "";

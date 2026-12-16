@@ -11,8 +11,9 @@ import { spawnBreakaway } from "./breakaway.ts";
 import { createLog, type Log } from "./log.ts";
 import {
 	adoptStarting, clearStartError, clearStopped, endStarting, fileOf, type IntercomScope, type LockDeps, LockUnreadable, markStarting, prepareSlot, readRecord, recordFileId, secretDir, readStartError, restartingFresh, type ServerRecord,
-	type Slot, type StartError, takeLock, TOUCH_MS, touchRestarting, uidGate, updateRecord,
+	type Slot, type StartError, takeLock, TOUCH_MS, uidGate, updateRecord,
 } from "./record.ts";
+import { restartTouch } from "./restart-touch.ts";
 import { forgetStarted, guarded, guardHome, guardSpawn, noteStarted } from "./testguard.ts";
 import { fileIdentity, GateTimeout, ownerGate, resetFileAcl } from "./winprep.ts";
 import { callControl, helloWhy, PROTOCOL, type Reply } from "./socket.ts";
@@ -336,21 +337,14 @@ const specOf = (ctx: Ctx): SpawnSpec => ({
 
 /** The server a restart replaces: its record is the one the requester keeps fresh until the new server writes its own. */
 export interface Replaced { pid: number; secret: string }
-/** Neither a restart reply nor a handoff writes the mark. Count from the last write we can attribute to this restart, otherwise keep the phase's own clock. */
-function lastTouch(record: ServerRecord | undefined, old: Replaced | undefined, began: string | undefined, phase: number): number {
-	if (!old || !began || record?.pid !== old.pid || record.secret !== old.secret || record.restarting?.began !== began) return phase;
-	const { since } = record.restarting;
-	if (typeof since !== "string" || typeof began !== "string" || !restartingFresh(record, phase)) return phase;
-	const written = Date.parse(since);
-	return Date.parse(began) <= written && written <= phase ? written : phase;
-}
 /**
  * Waits until a new server (not `old`) answers hello and is ready, touching `restarting.since` while it waits (`keeps`: the record whose `restarting` it touches, `old` by default),
  * or the child exits, or `ms` pass.
  */
 export async function waitReady(ctx: Ctx, ms: number, { old, keeps = old, exited, began, deadline, pidUnknown }: { /** True while the pid of a start through the launch PowerShell is not told yet: the record's start time is then not asked for. */ pidUnknown?: () => boolean; old?: Replaced; keeps?: Replaced; exited?: Promise<number | null>; began?: string; /** The time the whole call must end by; `ms` is cut to it. */ deadline?: number } = {}): Promise<ServerRecord | { exit: number | null } | undefined> {
 	const phase = ctx.now(), end = Math.min(phase + ms, deadline ?? Infinity);
-	let gone: number | null | undefined, touched: number | undefined;
+	const touch = restartTouch(ctx.slot, ctx.timers.touch, phase, began, keeps);
+	let gone: number | null | undefined;
 	void exited?.then((code) => (gone = code));
 	for (;;) {
 		const found = await probe(ctx, end, pidUnknown?.() === true);
@@ -359,11 +353,7 @@ export async function waitReady(ctx: Ctx, ms: number, { old, keeps = old, exited
 		if (gone !== undefined) return { exit: gone };
 		const now = ctx.now();
 		if (now >= end) return undefined;
-		touched ??= old ? lastTouch(found.record, keeps, began, phase) : phase;
-		if (began && now - touched >= ctx.timers.touch) {
-			touched = now;
-			touchRestarting(ctx.slot, now, began, keeps);
-		}
+		touch(now, old ? found.record : undefined);
 		await ctx.sleep(100);
 	}
 }
@@ -592,14 +582,12 @@ async function retire(ctx: Ctx, old: ServerRecord, reason: string, counts: boole
 	const record = readRecord(ctx.slot), phase = ctx.now();
 	const began = record?.restarting?.began ?? new Date(phase).toISOString();
 	const end = Math.min(phase + ctx.timers.exit, deadline ?? Infinity);
-	let touched = lastTouch(record, old, began, phase), termed = false;
+	const touch = restartTouch(ctx.slot, ctx.timers.touch, phase, began, old);
+	let termed = false;
 	while (ctx.alive(old.pid)) {
 		const now = ctx.now();
 		if (deadline !== undefined && now >= deadline) throw new ServerError("exit-timeout", `the old sb server (pid ${old.pid}) did not exit before the time given ran out`, undefined, "exit");
-		if (now - touched >= ctx.timers.touch) {
-			touched = now;
-			touchRestarting(ctx.slot, now, began, old);
-		}
+		touch(now, record);
 		if (ctx.now() >= end) {
 			// It said it would exit within 10 s: a server that does not is stuck, and a signal is the way a supervisor would stop it too.
 			if (termed) throw new ServerError("exit-timeout", `the old sb server (pid ${old.pid}) did not exit after the restart was asked`);

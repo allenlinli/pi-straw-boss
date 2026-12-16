@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { after, afterEach, mock, test } from "node:test";
 import { createBossAnswer } from "../src/bossanswer.ts";
 import { postServer } from "../src/handover.ts";
-import type { Net, Unit } from "../src/net.ts";
+import type { Net } from "../src/net.ts";
 import { guiNamespace } from "../src/bridge.ts";
 import { type Answerable, secretDigest, selectDigest } from "../src/owners.ts";
 import { newKeys, seal } from "../src/seal.ts";
-import { snapshot, unitB, waitForB } from "./answer-stream.ts";
+import { unitB, waitForB, waitForSnapshot } from "./answer-stream.ts";
 import { type Agent, until, World } from "./fakes.ts";
 import { startHosted, stopHosted } from "./gui-world.ts";
 import { assistant, call, header, lines, user } from "./sessions.ts";
@@ -84,14 +84,19 @@ function selector(b: Agent) {
 	return { got, off, terminal: () => ((by = "local"), b.emit("robot-hand:closed", { version: 1, id: "d1", by })) };
 }
 
+const waitForAnswer = (url: string, what = "B's dialog in the snapshot", matches: (a: Answerable) => unknown = () => true) =>
+	waitForSnapshot(url, what, (net) => {
+		const a = unitB(net)?.pending?.answer;
+		return a && matches(a) ? a : undefined;
+	});
+
 test("a robot_hand selector in another session is answered from the page, once, through its own owner", async () => {
 	const { b, url, csrf, hosted } = await setup();
 	assert.equal(hosted.gui().ownerSession, hosted.record().intercomId, "gui.json names the server's intercom id, not a pi session");
 	const hand = selector(b);
-	let seen: Unit | undefined;
-	await until(async () => (seen = unitB(await snapshot(url)))?.pending?.answer, "B's dialog in the snapshot");
-	assert.equal(seen!.mark, "waiting");
-	assert.deepEqual(seen!.pending!.answer, { dialog: "d1", digest: DIGEST, select: SHOWN });
+	const seen = await waitForB(url, "B's dialog in the snapshot", (unit) => unit.pending?.answer);
+	assert.equal(seen.mark, "waiting");
+	assert.deepEqual(seen.pending!.answer, { dialog: "d1", digest: DIGEST, select: SHOWN });
 	const body = { dialog: "d1", digest: DIGEST, answerId: "a".repeat(20), choice: 0 };
 	// The choice opens a pane; this world's Herdr lists none, so the page is told a pane opened that could not be told apart (then.pane null).
 	assert.deepEqual(await post(url, csrf, "sessions/B/answer", body), { status: 200, body: { outcome: "accepted", then: { pane: null } } });
@@ -110,7 +115,7 @@ test("/boss answer reads the page's own stream and answers through the page's ow
 		record: async () => hosted.gui(), post: send, why: (r) => String(r.body.reason ?? r.status), lang: () => "en",
 		confirm: async (_title, body) => (asked.push(body), true), build: async (_d, text) => ({ answer: { choice: Number(text) - 1 }, said: text }),
 	});
-	await waitForB(hosted.url, "B's dialog in the snapshot", (unit) => unit?.pending?.answer);
+	await waitForAnswer(hosted.url);
 	await answer("", false, "");
 	assert.match(told.at(-1)!.text, /\[B\]\n    Robot Hand — List it[\s\S]*\n      1\. Run it in a new Herdr pane\n         Runs it at once in a new pane\n      2\. Copy it\n      3\. No, thanks/);
 	await answer("B", false, "1");
@@ -118,7 +123,7 @@ test("/boss answer reads the page's own stream and answers through the page's ow
 	assert.equal(told.at(-1)!.level, undefined);
 	assert.equal(asked.length, 1);
 	assert.deepEqual(hand.got, [[0]], "the owner applied the choice once");
-	await waitForB(hosted.url, "B's dialog gone from the snapshot", (unit) => !unit?.pending);
+	await waitForB(hosted.url, "B's dialog gone from the snapshot", (unit) => !unit.pending);
 	await answer("B", false, "1");
 	assert.match(told.at(-1)!.text, /No other session waits on a dialog under "B"/);
 	assert.equal(asked.length, 1, "no second confirmation");
@@ -143,9 +148,8 @@ test("a pi-code hook gate on one of two open calls is answered from the page wit
 	for (const [id, callId, choice] of [["g1", "c2", 0], ["g2", "c1", 1]] as const) {
 		open = id;
 		b.emit("pi-code:dialog:pending", { version: 1, id, toolCallId: callId, digest: GATE_DIGEST, select: GATE });
-		let seen: Unit | undefined;
-		await until(async () => (seen = unitB(await snapshot(url)))?.pending?.answer?.dialog === id, `${id} in the snapshot`);
-		assert.deepEqual(seen!.pending, { callId, tool: callId === "c2" ? "edit" : "bash", answer: { dialog: id, digest: GATE_DIGEST, select: GATE } });
+		const seen = await waitForB(url, `${id} in the snapshot`, (unit) => unit.pending?.answer?.dialog === id);
+		assert.deepEqual(seen.pending, { callId, tool: callId === "c2" ? "edit" : "bash", answer: { dialog: id, digest: GATE_DIGEST, select: GATE } });
 		assert.deepEqual(await post(url, csrf, "sessions/B/answer", { dialog: id, digest: GATE_DIGEST, answerId: String(choice).repeat(20), choice }), { status: 200, body: { outcome: "accepted" } });
 	}
 	assert.deepEqual(got, [["g1", [0]], ["g2", [1]]], "Allow, then Deny");
@@ -157,15 +161,14 @@ test("two open calls with two relayed gate dialogs stay terminal-only", async ()
 	void b.fire("tool_execution_start", { toolCallId: "c1", toolName: "bash", args: {} });
 	void b.fire("tool_execution_start", { toolCallId: "c2", toolName: "edit", args: {} });
 	for (const [id, callId] of [["g1", "c1"], ["g2", "c2"]]) b.emit("pi-code:dialog:pending", { version: 1, id, toolCallId: callId, digest: GATE_DIGEST, select: GATE });
-	await until(async () => unitB(await snapshot(url))?.pending?.why, "B's dialogs in the snapshot");
-	const pending = unitB(await snapshot(url))!.pending!;
+	const pending = (await waitForB(url, "B's dialogs in the snapshot", (unit) => unit.pending?.why)).pending!;
 	assert.deepEqual([pending.answer, pending.why], [undefined, "It waits on more than one dialog."]);
 });
 
 test("the terminal answering first makes a page's answer stale, and the owner never sees a second choice", async () => {
 	const { b, url, csrf } = await setup();
 	const hand = selector(b);
-	await until(async () => unitB(await snapshot(url))?.pending?.answer, "B's dialog in the snapshot");
+	await waitForAnswer(url);
 	// The page still shows the dialog when the terminal settles it: the server's own reading is a moment behind.
 	hand.terminal();
 	// Whether the bridge still had it open (it refuses it) or had already reported it closed (the hub says so), the page hears the same.
@@ -177,7 +180,7 @@ test("the terminal answering first makes a page's answer stale, and the owner ne
 test("a subagent's dialog is answered too, and a pi outside Herdr relays nothing", async () => {
 	const { b, url, csrf } = await setup(true);
 	const hand = selector(b), kid = (n: Net) => n.bases.flatMap((x) => x.tabs.flatMap((t) => t.units.flatMap((u) => u.subs))).find((u) => u.key === "kid");
-	await until(async () => kid(await snapshot(url))?.pending?.answer, "the subagent's dialog under its launcher");
+	await waitForSnapshot(url, "the subagent's dialog under its launcher", (net) => kid(net)?.pending?.answer);
 	assert.deepEqual(await post(url, csrf, "sessions/kid/answer", { dialog: "d1", digest: DIGEST, answerId: "d".repeat(20), choice: 2 }), { status: 200, body: { outcome: "accepted" } });
 	assert.deepEqual(hand.got, [[2]]);
 	hand.off();
@@ -190,19 +193,19 @@ test("an owner that stays silent: the answer is not confirmed, Check again repla
 	const { b, url, csrf } = await setup();
 	void b.fire("tool_execution_start", { toolCallId: "c1", toolName: "robot_hand", args: {} });
 	b.emit("robot-hand:pending", { version: 1, id: "d1", toolCallId: "c1", digest: DIGEST, select: SELECT });
-	await until(async () => unitB(await snapshot(url))?.pending?.answer, "B's dialog in the snapshot");
+	await waitForAnswer(url);
 	const body = { dialog: "d1", digest: DIGEST, answerId: "e".repeat(20), choice: 2 };
 	assert.deepEqual(await post(url, csrf, "sessions/B/answer", body), { status: 200, body: { outcome: "unknown" } }, "no verdict within 2 s");
 	assert.deepEqual(await post(url, csrf, "sessions/B/answer", body), { status: 200, body: { outcome: "unknown" } }, "Check again reaches the bridge and replays, not 'changed'");
 	assert.deepEqual(await post(url, csrf, "sessions/B/answer", { ...body, answerId: "f".repeat(20), choice: 0 }), { status: 200, body: { outcome: "busy" } });
 	b.emit("robot-hand:closed", { version: 1, id: "d1", by: "remote", answerId: body.answerId });
-	await until(async () => !unitB(await snapshot(url))?.pending, "the dialog closed");
+	await waitForB(url, "the dialog closed", (unit) => !unit.pending);
 	assert.deepEqual(await post(url, csrf, "sessions/B/answer", body), { status: 200, body: { outcome: "accepted" } }, "the owner took it after all");
 });
 
 test("a close from the page reaches the session's own bridge: it answers yes, quits as /quit would, and its pane closes", async () => {
 	const { b, url, csrf } = await setup();
-	await until(async () => unitB(await snapshot(url)), "B in the snapshot");
+	await waitForB(url, "B in the snapshot");
 	// B's bridge finds the new server at its next look at gui.json (within 2 s); until then the server cannot reach it.
 	let r = await post(url, csrf, "close/unit", { key: "B" });
 	for (let i = 0; i < 60 && /did not answer/.test(String(r.body.reason)); i++) (await new Promise((done) => setTimeout(done, 50)), (r = await post(url, csrf, "close/unit", { key: "B" })));
@@ -231,16 +234,15 @@ test("a secret_drop in another session is answered from no page (SB-F001): a val
 		void b.fire("tool_execution_start", { toolCallId: "c1", toolName: "secret_drop", args: {} });
 		b.on("robot-hand:secret:answer", (raw) => got.push(raw));
 		b.emit("robot-hand:secret:pending", { version: 1, id: "s1", toolCallId: "c1", digest, secret: SECRET });
-		let unit: Unit | undefined;
-		await until(async () => (unit = unitB(await snapshot(url)))?.pending?.why, "B's secret_drop wait in the snapshot");
+		const unit = await waitForB(url, "B's secret_drop wait in the snapshot", (b) => b.pending?.why);
 		seen.push(JSON.stringify(unit));
-		assert.deepEqual(unit!.pending, { callId: "c1", tool: "secret_drop", why: "It waits for a secret." }, "read-only: no dialog, no field, nothing of what it asks for");
+		assert.deepEqual(unit.pending, { callId: "c1", tool: "secret_drop", why: "It waits for a secret." }, "read-only: no dialog, no field, nothing of what it asks for");
 		for (const body of [{ value }, { value: `${value}\u0007` }, { choice: 0, value }, {}]) {
 			const r = await post(url, csrf, "sessions/B/answer", { dialog: "s1", digest, answerId: "s".repeat(20), ...body });
 			replies.push(r);
 			assert.deepEqual([r.status, r.body.error], "value" in body || "choice" in body ? [400, "terminal_only"] : [409, "changed"], JSON.stringify(Object.keys(body)));
 		}
-		seen.push(JSON.stringify(await snapshot(url)), JSON.stringify(replies));
+		seen.push(JSON.stringify(await waitForSnapshot(url, "B in the snapshot", (net) => unitB(net) && net)), JSON.stringify(replies));
 	} finally {
 		mock.restoreAll();
 	}
@@ -259,7 +261,7 @@ test("an answer to a secret dialog sent straight to its bridge, plain or sealed,
 	void b.fire("tool_execution_start", { toolCallId: "c1", toolName: "secret_drop", args: {} });
 	b.on("robot-hand:secret:answer", (raw) => seen.push(raw));
 	b.emit("robot-hand:secret:pending", { version: 1, id: "s1", toolCallId: "c1", digest, secret: SECRET });
-	await until(async () => unitB(await snapshot(url))?.pending?.why, "B's secret_drop wait in the snapshot");
+	await waitForB(url, "B's secret_drop wait in the snapshot", (unit) => unit.pending?.why);
 	// The server's session is the only sender B accepts; the same checks run on the owner path, so drive the bridge as the server does.
 	const target = [...world.broker.published].reverse().find((p) => (p.payload as { type?: string }).type === "dialogs" && p.from === "B")!.payload as { bridgeId: string; dialogs: unknown[] };
 	assert.deepEqual(target.dialogs, [], "the secret dialog is not relayed");
@@ -276,7 +278,6 @@ test("an answer to a secret dialog sent straight to its bridge, plain or sealed,
 type Fn = (...args: unknown[]) => Promise<unknown>;
 const confirmIn = (b: Agent, title = "mp-infra command review", message = "ssh box ls -la\n\nReads a directory") => (b.ui.confirm as Fn)(title, message);
 const selectIn = (b: Agent, title: string, options: string[]) => (b.ui.select as Fn)(title, options);
-const answerOf = (n: Net) => unitB(n)?.pending?.answer;
 const sentAnswer = (url: string, csrf: string, a: { dialog: string; digest: string }, choice: number, id: string) => post(url, csrf, "sessions/B/answer", { dialog: a.dialog, digest: a.digest, answerId: id.repeat(20), choice });
 
 test("an mp-infra-like confirm inside a bash tool call is answered from this computer's page, Allow and Deny, and the terminal dialog goes", async () => {
@@ -284,17 +285,16 @@ test("an mp-infra-like confirm inside a bash tool call is answered from this com
 	await b.fire("tool_execution_start", { toolCallId: "c1", toolName: "bash", args: { command: "ssh box ls -la" } });
 	for (const [choice, verdict] of [[0, true], [1, false]] as const) {
 		const asked = confirmIn(b), dialog = b.dialogs.at(-1)!;
-		let seen: Unit | undefined;
-		await until(async () => (seen = unitB(await snapshot(url)))?.pending?.answer?.select?.confirm, "the confirm in the snapshot");
-		const a = answerOf({ bases: [{ tabs: [{ units: [seen!] }], outside: [] }] } as never)!;
-		assert.equal(seen!.mark, "waiting");
+		const seen = await waitForB(url, "the confirm in the snapshot", (unit) => unit.pending?.answer?.select?.confirm);
+		const a = seen.pending!.answer!;
+		assert.equal(seen.mark, "waiting");
 		assert.deepEqual(a.select, { title: "mp-infra command review\n\nssh box ls -la\n\nReads a directory", choices: [{ label: "Yes" }, { label: "No" }], confirm: true });
 		assert.equal(a.digest, selectDigest(a.select!));
 		assert.deepEqual(await sentAnswer(url, csrf, a, choice, String(choice)), { status: 200, body: { outcome: "accepted" } });
 		assert.equal(await asked, verdict, choice ? "Deny" : "Allow");
 		assert.equal(dialog.opts?.signal?.aborted, true, "pi's own dialog was dismissed");
 		assert.deepEqual(await sentAnswer(url, csrf, a, choice, String(choice)), { status: 200, body: { outcome: "accepted" } }, "the same answer again replays");
-		await until(async () => !answerOf(await snapshot(url)), "the closed dialog out of the snapshot");
+		await waitForB(url, "the closed dialog out of the snapshot", (unit) => !unit.pending?.answer);
 	}
 	assert.equal(b.dialogs.length, 2, "each confirm opened pi's dialog once");
 });
@@ -303,15 +303,13 @@ test("a select from any extension is answered from the page and resolves with th
 	const { b, url, csrf } = await setup(false, [["c1", "bash"]], true);
 	await b.fire("tool_execution_start", { toolCallId: "c1", toolName: "bash", args: {} });
 	const asked = selectIn(b, "Which target?", ["staging", "production", "cancel"]);
-	await until(async () => answerOf(await snapshot(url)), "the select in the snapshot");
-	let a = answerOf(await snapshot(url))!;
+	let a = await waitForAnswer(url, "the select in the snapshot");
 	assert.deepEqual(a.select, { title: "Which target?", choices: [{ label: "staging" }, { label: "production" }, { label: "cancel" }] });
 	assert.deepEqual(await sentAnswer(url, csrf, a, 1, "a"), { status: 200, body: { outcome: "accepted" } });
 	assert.equal(await asked, "production");
-	await until(async () => !answerOf(await snapshot(url)), "closed");
+	await waitForB(url, "closed", (unit) => !unit.pending?.answer);
 	const second = selectIn(b, "Again?", ["x", "y"]);
-	await until(async () => answerOf(await snapshot(url))?.select?.title === "Again?", "the second select");
-	a = answerOf(await snapshot(url))!;
+	a = await waitForAnswer(url, "the second select", (answer) => answer.select?.title === "Again?");
 	b.dialogs.at(-1)!.settle("y");
 	assert.equal(await second, "y", "the terminal's answer reaches the extension as it came");
 	assert.deepEqual(await sentAnswer(url, csrf, a, 0, "b"), { status: 200, body: { outcome: "stale", by: "local" } }, "the page hears the terminal won");
@@ -324,7 +322,7 @@ test("input, editor and custom are untouched, and a session whose only open call
 	assert.deepEqual([b.ui.input === input, b.ui.editor === editor, b.ui.custom === custom], [true, true, true]);
 	const asked = confirmIn(b);
 	await new Promise((resolve) => setTimeout(resolve, 150));
-	assert.equal(answerOf(await snapshot(url)), undefined);
+	assert.equal((await waitForB(url, "B in the snapshot")).pending?.answer, undefined);
 	assert.equal(b.dialogs.length, 1, "the terminal dialog opened as always");
 	b.dialogs[0]!.settle(true);
 	assert.equal(await asked, true);
@@ -335,8 +333,7 @@ test("a robot_hand selector is relayed by its owner only: the select the extensi
 	const hand = selector(b);
 	// robot_hand announces its dialog, then opens pi's own selector for the same call with the same words.
 	const asked = selectIn(b, SELECT.title, SELECT.choices.map((c) => c.label));
-	await until(async () => answerOf(await snapshot(url)), "B's dialog in the snapshot");
-	const a = answerOf(await snapshot(url))!;
+	const a = await waitForAnswer(url);
 	assert.deepEqual(a, { dialog: "d1", digest: DIGEST, select: SHOWN }, "the owner's dialog, with its notes and copy command: one dialog, not two");
 	assert.deepEqual(await post(url, csrf, "sessions/B/answer", { dialog: "d1", digest: DIGEST, answerId: "c".repeat(20), choice: 2 }), { status: 200, body: { outcome: "accepted" } });
 	assert.deepEqual(hand.got, [[2]], "the owner took the answer");
@@ -351,7 +348,7 @@ test("two tool calls in flight leave an intercepted dialog in the terminal", asy
 	await b.fire("tool_execution_start", { toolCallId: "c2", toolName: "edit", args: {} });
 	const asked = confirmIn(b);
 	await new Promise((resolve) => setTimeout(resolve, 150));
-	assert.equal(answerOf(await snapshot(url)), undefined);
+	assert.equal((await waitForB(url, "B in the snapshot")).pending?.answer, undefined);
 	b.dialogs[0]!.settle(false);
 	assert.equal(await asked, false);
 });
@@ -374,10 +371,9 @@ test("an rpiv questionnaire is cancelled from the page: rpiv hears {cancel: true
 		if (ok) b.emit("rpiv:ask-user:blocked", { active: false, toolCallId: x.toolCallId });
 	});
 	b.emit("rpiv:ask-user:prompt", { toolCallId: "c1", questions: QUESTIONS });
-	let a: Answerable | undefined;
-	await until(async () => (a = answerOf(await snapshot(url))), "the questionnaire in the snapshot");
-	assert.equal(a!.cancel, true, "rpiv has a cancel path: the page may offer a button");
-	const body = { dialog: a!.dialog, digest: a!.digest, answerId: "k".repeat(20), cancel: true };
+	const a = await waitForAnswer(url, "the questionnaire in the snapshot");
+	assert.equal(a.cancel, true, "rpiv has a cancel path: the page may offer a button");
+	const body = { dialog: a.dialog, digest: a.digest, answerId: "k".repeat(20), cancel: true };
 	assert.deepEqual(await post(url, csrf, "sessions/B/answer", body), { status: 200, body: { outcome: "accepted" } });
 	assert.deepEqual(heard, [{ toolCallId: "c1", requestId: "k".repeat(20), cancel: true }]);
 	assert.deepEqual(settled, { answers: [], cancelled: true }, "the tool call ends with the owner's own cancelled result");
@@ -392,16 +388,14 @@ test("a ctx.ui confirm and a select are cancelled from the page as Escape gives 
 	await b.fire("tool_execution_start", { toolCallId: "c1", toolName: "bash", args: {} });
 	const cancel = (a: { dialog: string; digest: string }, id: string) => post(url, csrf, "sessions/B/answer", { dialog: a.dialog, digest: a.digest, answerId: id.repeat(20), cancel: true });
 	const asked = confirmIn(b), confirmDialog = b.dialogs.at(-1)!;
-	await until(async () => answerOf(await snapshot(url))?.select?.confirm, "the confirm in the snapshot");
-	let a = answerOf(await snapshot(url))!;
+	let a = await waitForAnswer(url, "the confirm in the snapshot", (answer) => answer.select?.confirm);
 	assert.equal(a.cancel, true);
 	assert.deepEqual(await cancel(a, "c"), { status: 200, body: { outcome: "accepted" } });
 	assert.equal(await asked, false, "a confirm cancelled is No, as Escape gives it");
 	assert.equal(confirmDialog.opts?.signal?.aborted, true, "pi's own dialog was dismissed");
-	await until(async () => !answerOf(await snapshot(url)), "closed");
+	await waitForB(url, "closed", (unit) => !unit.pending?.answer);
 	const picked = selectIn(b, "Which target?", ["staging", "production"]);
-	await until(async () => answerOf(await snapshot(url))?.select?.title === "Which target?", "the select in the snapshot");
-	a = answerOf(await snapshot(url))!;
+	a = await waitForAnswer(url, "the select in the snapshot", (answer) => answer.select?.title === "Which target?");
 	assert.deepEqual(await cancel(a, "d"), { status: 200, body: { outcome: "accepted" } });
 	assert.equal(await picked, undefined, "a select cancelled resolves undefined, as Escape gives it");
 });
@@ -409,8 +403,7 @@ test("a ctx.ui confirm and a select are cancelled from the page as Escape gives 
 test("a robot_hand selector has no cancel path: no cancel flag on its dialog, and a cancel sent for it is refused before the owner hears anything", async () => {
 	const { b, url, csrf } = await setup();
 	const hand = selector(b);
-	await until(async () => answerOf(await snapshot(url)), "B's dialog in the snapshot");
-	assert.equal(answerOf(await snapshot(url))!.cancel, undefined);
+	assert.equal((await waitForAnswer(url)).cancel, undefined);
 	assert.deepEqual(await post(url, csrf, "sessions/B/answer", { dialog: "d1", digest: DIGEST, answerId: "n".repeat(20), cancel: true }), { status: 400, body: { error: "bad_answer", reason: "This dialog cannot be cancelled from here; cancel it in the terminal." } });
 	assert.deepEqual(hand.got, []);
 	hand.off();

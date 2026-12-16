@@ -1,4 +1,4 @@
-import { wrapFlow, type WrapRequest } from "./pool/wrapflow.ts";
+import { wrapFlow, type WrapDelivery, type WrapRequest } from "./pool/wrapflow.ts";
 import type { WrapMode } from "./pool/backlog.ts";
 import type { Here } from "./heremark.ts";
 import { mainName } from "./closeoutrule.ts";
@@ -52,33 +52,36 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const look = idleWakes(kit, [nudge, armWake(cfg.now, d.duty, probe, held), worker], d.first);
 
 	/** Why this call may not wrap up at all, in the order the checks run; `text` is the summary as one line. */
-	const refusal = (text: string): string | undefined => {
+	const refusal = (text: string, command = false): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";
 		if (role() === "train") return "A train does not wrap up: it ends with its milestone report and the tower closes it";
 		if (role() !== "main") return "Only a tab's main agent wraps up; a chatter's work ends with its main's";
 		if (s.remoteOrigin || d.remote()) return "A teammate's turn cannot wrap up this main";
 		if (d.duty() === "standing") return "A standing main has no end: only the boss closes it (/boss close)";
 		if (d.duty() === "worker") return "A worker ends with its one call_tower why: milestone, its final report: the tower closes it then";
-		if (s.openedBy?.startsWith("link:")) return `A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) is closed by that device's stop or the tower, not by boss_wrap`;
+		if (s.openedBy?.startsWith("link:")) return `A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) is closed by that device's stop or the tower, not by ${command ? "/boss wrap" : "boss_wrap"}`;
 		if (s.closing) return "This session is already closing";
 		if (!text || text.length > SUMMARY_MAX) return `summary is required: one paragraph of 1 to ${SUMMARY_MAX} characters`;
 	};
 	/** Approved and nothing runs: the milestone, the opener, the board, the close. */
-	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string, verify?: () => Promise<void>, saved?: string, command = false) => {
+	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string, delivery?: WrapDelivery) => {
+		const { saved, command } = delivery ?? {};
 		const line = `${name()} (session ${me()}) wrapped up, ${unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
 		try { await d.reach.callTower(line, undefined, false, "milestone"); } catch (error) {
-			return reply(`The tower did not take the wrap-up milestone (${(error as Error).message}): nothing closed. ${saved ? `${saved} Retry the same request.` : "Try boss_wrap again later."}`, { wrapped: false });
+			const retry = saved ? `${saved} Retry ${command ? "/boss wrap save with the same summary" : "the same request"}.` : `Try ${command ? "/boss wrap" : "boss_wrap"} again later.`;
+			return reply(`The tower did not take the wrap-up milestone (${(error as Error).message}): nothing closed. ${retry}`, { wrapped: false });
 		}
 		const sent = (reason: string) => reply(`Milestone sent to the tower, but the session did not close: ${reason}. ${saved ?? ""} Resolve the blocker and use /boss close; do not send the milestone again.`, { wrapped: false });
 		try {
-			if (verify) await verify();
+			delivery?.accepted();
+			if (delivery) await delivery.verify();
 			// Only a main whose milestone was accepted may be closed by the tower or standing main.
 			pi.appendEntry(ENTRY, { wrapped: (s.saved.wrapped = cfg.now()) });
 			if (s.file) try { markWrapped(guiDir, s.file, s.saved.wrapped); } catch { /* the entry above keeps it for the next record this session writes */ }
 			try { d.control?.register(); } catch { /* no pi-intercom channel: the close is asked and goes unanswered, and says so */ }
 			const opener = s.openedBy && !s.openedBy.includes(":") ? s.openedBy : undefined;
 			const told = opener ? (await d.reach.send(opener, line).catch(() => ({ status: "failed" }))).status === "sent" : undefined;
-			if (opener && verify) await verify();
+			if (opener && delivery) await delivery.verify();
 			const refused = d.closeSelf(false, "wrap"); // a normal end: no close-out (closing.ts)
 			if (refused) throw new Error(refused);
 			const closing = command ? ". This pane is closing." : ": your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.";

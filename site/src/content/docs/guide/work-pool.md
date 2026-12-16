@@ -67,6 +67,7 @@ If saving stops halfway, retry `save` in the same session and project with the s
 You cannot switch to `leave` while a transfer is incomplete.
 If the tower refused the report after the move, retry the same request: sb verifies the original batch and count without moving it again.
 If the tower already took the report, resolve the blocker and use `/boss close` instead of reporting twice.
+When you reopen the same session and branch, neither `save` nor `leave` counts that batch again, even if you added and finished other work since then.
 
 ## Pause work without offering it to anyone
 

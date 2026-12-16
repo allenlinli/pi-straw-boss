@@ -3227,6 +3227,7 @@ Manual approval stays in the local terminal; Escape cancels even if auto mode st
 The report includes the destination and count, not the task text or evidence.
 Retry an interrupted save with the original summary: sb checks the records and the Ledger move receipt before reporting.
 If the tower accepted the milestone but the session stayed open, resolve the blocker and use `/boss close`.
+When you reopen the same branch, sb skips the batch whose move it recorded as reported to the tower.
 
 <details>
 <summary>Details</summary>

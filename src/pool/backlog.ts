@@ -109,7 +109,7 @@ export async function backlogPlan(kit: Kit, session: string, cwd: string, summar
 	};
 	location();
 	const prefix = mode ? "backlog-save-" : "backlog-";
-	const { tasks, prior } = source(snapshot, session, prefix);
+	const { tasks, prior } = source(snapshot, session, prefix, s.branch());
 	if (mode === "leave" && prior) throw new Error("A backlog save already committed. Retry save with the original summary to verify and report it before closing.");
 	const batch = tasks.filter(open), count = batch.length;
 	const disposition = `${mode === "leave" ? "Leave in this conversation" : "Save to local ttt backlog"}: ${count} unfinished ${count === 1 ? "todo" : "todos"}.`;
@@ -135,7 +135,7 @@ export async function backlogPlan(kit: Kit, session: string, cwd: string, summar
 		};
 		unchanged();
 		const preview = batch.map(t => `#${t.id}: ${line(t.subject)}`).join("\n");
-		return { token, text, preview, blockers, check, moving: false, async apply() { unchanged(); return unchanged; } };
+		return { token, text, preview, blockers, check, moving: false, async apply() { unchanged(); return { receipt: unchanged, reportedSave: undefined }; } };
 	}
 	const capability: { v: 1; sessionId: string; out?: true } = { v: 1, sessionId: session };
 	pi.events?.emit("todo:move-capable", capability);
@@ -156,14 +156,15 @@ export async function backlogPlan(kit: Kit, session: string, cwd: string, summar
 		if (!prior) saveBacklog(store, project, rows);
 		verified(store, rows);
 		check();
-		const after = await moveBacklog(kit, snapshot, tasks, session, to).catch((error: Error) => {
+		const { after, reportedSave } = await moveBacklog(kit, snapshot, tasks, session, to).catch((error: Error) => {
 			throw new Error(`Local backlog saved (${count}); ${error.message}. Retry the same call.`);
 		});
-		return () => {
+		const receipt = () => {
 			location();
 			if (!isDeepStrictEqual(after, ledgerOfBranch(s.branch()))) throw new Error("ledger or backlog destination changed after move");
 			const ids = verified(store, rows);
 			return mode ? `Saved in local ttt backlog: ${count}${count <= 20 ? ` (${ids.join(", ")})` : ""}.` : `Paused in local ttt backlog: ${ids.join(", ")}.`;
 		};
+		return { receipt, reportedSave: mode === "save" ? reportedSave : undefined };
 	} };
 }

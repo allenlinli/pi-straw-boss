@@ -236,6 +236,7 @@ for (const mode of ["leave", "save"]) for (const later of [false, true]) test(`$
 	await stop(); const next = await rig(tasks, true, w.project, entries);
 	next.a.bus.delete("todo:move-capable");
 	if (later) {
+		await next.a.fire("agent_start");
 		await next.a.tool("todo", { action: "create", subject: "Later" });
 		await next.a.tool("todo", { action: "update", id: 4, status: "completed" });
 		assert.equal(next.ledger.state.tasks[3]?.status, "completed");
@@ -244,6 +245,20 @@ for (const mode of ["leave", "save"]) for (const later of [false, true]) test(`$
 	assert.equal(next.reports().length, 1, next.notice()); assert.match(next.reports()[0]!, /0 unfinished/);
 	assert.doesNotMatch(next.reports()[0]!, /p_[a-z2-7]{10}/); assert.equal(next.control.calls, 0);
 	assert.deepEqual(next.store.list().records, rows); await until(() => world.gone.has(next.a.id), "empty wrap after save");
+});
+
+test("only the exact save on this branch counts as reported, not a generic wrap mark", async () => {
+	const w = await rig(); await w.tool("save"); await until(() => world.gone.has(w.a.id), "saved");
+	const entries = structuredClone(w.a.entries), tasks = structuredClone(w.ledger.state.tasks);
+	const receipt = entries.find(e => e.customType === "straw-boss" && (e.data as { reportedSave?: unknown })?.reportedSave)!;
+	const { moveId, from, to } = tasks[0]!.moved!;
+	assert.deepEqual(receipt.data, { reportedSave: { moveId, from, to } });
+	await stop(); const next = await rig(tasks, true, w.project, entries.filter(e => e !== receipt));
+	for (const changes of [{ moveId: "other" }, { from: "other" }, { to: "other" }]) {
+		next.a.entries.push({ ...receipt, data: { reportedSave: { moveId, from, to, ...changes } } });
+		await assert.rejects(next.tool("leave"), /retry.*save/i);
+	}
+	assert.equal(next.control.calls, 0); assert.deepEqual(next.reports(), []);
 });
 
 test("an earlier accepted move cannot conceal a later refused save", async () => {
@@ -277,7 +292,7 @@ test("leave ignores earlier moves to another session or the legacy backlog", asy
 
 test("tower refusal reports committed save; a blocker after acceptance directs close only", async t => {
 	const w = await rig(); world.broker.failing.add("tower-wA"); await w.a.command("wrap save");
-	assert.match(w.notice(), /tower/i); assert.match(w.notice(), /saved|committed/i); assert.deepEqual(w.reports(), []); assert.equal(w.store.list().records.length, 3);
+	assert.match(w.notice(), /tower/i); assert.match(w.notice(), /\/boss wrap save/); assert.match(w.notice(), /saved|committed/i); assert.deepEqual(w.reports(), []); assert.equal(w.store.list().records.length, 3);
 	world.broker.failing.clear(); const send = world.broker.outbox.bind(world.broker);
 	t.mock.method(world.broker, "outbox", (...args: Parameters<typeof send>) => { send(...args); if (args[1].message.includes("wrapped up")) w.a.pending = true; });
 	await w.a.command("wrap save"); assert.match(w.notice(), /sent|told/i); assert.match(w.notice(), /\/boss close/); assert.match(w.reports()[0] ?? "", /3 unfinished/);

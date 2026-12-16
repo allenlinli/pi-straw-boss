@@ -200,6 +200,7 @@ export class ControlError extends Error {
 /** One authenticated exchange. Aborting closes the socket; `sent` still means the operation might have run. */
 export function callControl(endpoint: string, secret: string, request: Request | undefined, timeoutMs = 10_000, helloMs = HELLO_MS, sendBy?: { at: number; now: () => number }, signal?: AbortSignal): Promise<{ hello: Reply; reply?: Reply }> {
 	return new Promise((resolve, reject) => {
+		if (signal?.aborted) return reject(new ControlError("error", "Operation aborted"));
 		const want = request ? 2 : 1, got: Reply[] = [];
 		let buffer = "", done = false, sent = false, proven = false, lines = 0;
 		const clientNonce = randomBytes(16).toString("hex");
@@ -216,7 +217,6 @@ export function callControl(endpoint: string, secret: string, request: Request |
 		const abort = () => finish(new ControlError("error", "Operation aborted", sent));
 		const early = setTimeout(() => finish(new ControlError("timeout", `nothing answered the hello within ${Math.min(timeoutMs, helloMs) / 1000} s`)), Math.min(timeoutMs, helloMs));
 		early.unref();
-		if (signal?.aborted) return abort();
 		signal?.addEventListener("abort", abort, { once: true });
 		conn.on("connect", () => conn.write(`${JSON.stringify({ cmd: "hello", v: PROTOCOL, nonce: clientNonce })}\n`));
 		conn.on("data", (chunk: string) => {

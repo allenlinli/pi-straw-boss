@@ -179,7 +179,9 @@ test("deferred host: a note starts nothing; on review one ordinary subagent take
 	const review = ((await p.tool("board_read", { thread: "T1" })).details as { review: string }).review;
 	assert.ok(notice.includes(review));
 	assert.equal((await p.call("subagent", { ...args, review, agent: "worker" })).isError, true, "the reviewer cannot be launched as a worker");
-	assert.equal((await c.other.call("subagent", { ...args, review })).isError, true, "another main cannot launch this revision");
+	const foreign = await c.other.call("subagent", { ...args, review });
+	assert.equal(foreign.isError, true);
+	assert.match(foreign.result.content[0]!.text!, /no open review for this owner/, "another main cannot launch this revision");
 	const shown = Promise.withResolvers<string>();
 	const workerWait = worker.tool("thread_wait", { thread: "T1" }, result => shown.resolve(JSON.stringify(result)));
 	assert.match(await shown.promise, /awaiting launch.*worker waiting for a post.*0s.*next: main/);
@@ -199,6 +201,34 @@ test("deferred host: a note starts nothing; on review one ordinary subagent take
 	assert.deepEqual(heard(c, p, mark), [notice]);
 	assert.equal((await p.call("subagent", { ...args, name: "unpaired" })).isError, false);
 	assert.equal(starts.length, 2);
+});
+
+test("the host rechecks after acquiring a shell: a worker's withdrawal before dispatch stops the reviewer", async t => {
+	const c = await computer(), p = c.parent, old = hostState();
+	setHostState({ state: "active", from: "test" });
+	t.after(() => setHostState(old ?? { state: "off", from: "test" }));
+	const f = fakePi("withdrawal-test");
+	f.pi.events.emit = (channel, data) => p.emit(channel, data);
+	const api = simpleApi(f.pi, { persistentRole: () => false });
+	await p.tool("boss_pair", { worker: "w", reviewer: "r" });
+	const worker = launch(c, "P", { id: "kid-w", name: "w", agent: "worker" });
+	await worker.start();
+	await thread(worker, "thread_post", { to: ["reviewer"], tag: "review", text: "ready" });
+	const review = ((await p.tool("board_read", { thread: "T1" })).details as { review: string }).review;
+	let acquired = false, started = false;
+	api.registerTool({ name: "subagent", parameters: {}, execute: async () => {
+		await checkReview(false);
+		acquired = true;
+		await thread(worker, "thread_post", { to: ["reviewer", "main"], tag: "blocked", text: "withdrawn" });
+		await checkReview(true);
+		started = true;
+	} } as never);
+	p.tools.set("subagent", f.tools[0]!.tool as never);
+	p.cwd = process.cwd();
+	const result = await p.call("subagent", { name: "r", task: "Thread: T1", agent: "reviewer", review });
+	assert.equal(result.isError, true);
+	assert.match(result.result.content[0]!.text!, /no open review/);
+	assert.ok(acquired && !started);
 });
 
 test("only the pairing main's two children get the tools: a scout of the same main and a child of another main of the same name have them taken out; a member session cannot pair", async () => {

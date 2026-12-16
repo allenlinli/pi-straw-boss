@@ -47,6 +47,7 @@ export function registerReview(kit: Kit, ask: Ask, remote: () => boolean) {
 	const reserved = (name: string) => known.get(me())?.has(name) || reservations(dir, me()).includes(name);
 	const requireOwner = (owner: string) => {
 		if (owner !== me() || !owner || s.stopped || s.closing || s.isTower || s.remoteOrigin || remote() || !["main", "train"].includes(kit.role() ?? "")) throw new Error("Only the owning main or train can start this reviewer in a local turn");
+		if (!hostOwnsRuns()) throw new Error("Only this main's active sb host may launch the paired reviewer");
 	};
 	const send = (owner: string, op: string, data: Record<string, unknown> = {}) => ask({ cmd: "thread-launch", owner, op, ...data }, { start: "never" });
 	const live = (name: string) => hostChildren().find(r => safeName(r.name) === name);
@@ -61,7 +62,7 @@ export function registerReview(kit: Kit, ask: Ask, remote: () => boolean) {
 			const r = await send(owner, "check", { name, review: input.review });
 			if (!r.ok) throw new Error(r.error);
 			if (r.state === "unpaired") { known.get(owner)?.delete(name); return; }
-			if (resume || !hostOwnsRuns() || (dutyOfAgent(input.agent) !== "reviewer" && !(r.state === "deferred" && !input.agent)))
+			if (resume || (dutyOfAgent(input.agent) !== "reviewer" && !(r.state === "deferred" && !input.agent)))
 				throw new Error(r.state === "deferred" ? String(r.reason) : "Use the owning main's sb subagent tool with the reviewer role, not a resume or a different host");
 			if (live(name)) throw new Error("A reviewer with this name is already in the child registry");
 			admitted.set(event.toolCallId, { owner, name, review: input.review, ...(r.state === "deferred" && { deferred: r }) });
@@ -97,7 +98,7 @@ export function registerReview(kit: Kit, ask: Ask, remote: () => boolean) {
 			if (child) {
 				await report(result?.status === "started" && !result.launchFailure ? "started" : "uncertain", child);
 				if (ended.delete(child)) await report("ended", child);
-			} else if (!start.dispatched && (result?.error || start.refused)) await report("release"); // A confirmed pre-spawn refusal only.
+			} else if (!start.dispatched && (result?.error || start.entered)) await report("release"); // The provider never sent the command or Maestro refused before reaching it.
 		} };
 	};
 	pi.events.on(EVENT, data => {

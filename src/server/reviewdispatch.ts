@@ -78,6 +78,7 @@ export function reviewDispatch<T extends ReviewThread>(d: ThreadsDeps, all: Map<
 			const claim = held.claim;
 			const event = q.op === "release" ? { kind: "release" as const, claim } : child && { kind: q.op, child, claim } as const;
 			if (!event || !moveLaunch(t.gate, event, () => save(t))) return no("launch outcome not confirmed");
+			if (q.op === "release" && review !== held.review) notify(t); // A newer post arrived while the host prepared the old launch.
 			return { ok: true };
 		}
 		if (q.op !== "check" && q.op !== "claim") return no("unknown launch operation");

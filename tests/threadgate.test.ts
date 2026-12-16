@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { moveLaunch, transitions, type Gate, type LaunchEvent } from "../src/review/flow.ts";
+import { checkReview, reviewed } from "../src/review/start.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -40,6 +41,22 @@ test("the launch chart matches the table and only moveLaunch writes launch state
 		assert.equal(direct(readFileSync(new URL(file, dir), "utf8")), false, file);
 	}
 });
+test("review start rechecks each boundary, serializes concurrent dispatch and bars a replacement", async () => {
+	const ready = Promise.withResolvers<void>();
+	let checks = 0;
+	const gate = { async current() { if (++checks > 1) await ready.promise; } };
+	await reviewed(gate, async () => {
+		await checkReview(false);
+		const attempts = [checkReview(true), checkReview(true)];
+		ready.resolve();
+		const outcomes = await Promise.allSettled(attempts);
+		assert.deepEqual(outcomes.map(o => o.status).sort(), ["fulfilled", "rejected"]);
+		assert.equal(checks, 3);
+		await assert.rejects(checkReview(false), /no automatic replacement/);
+	});
+	await checkReview(true); // a different unpaired invocation is unaffected
+});
+
 test("a failed claim write cannot authorize a launch; an acquired uncertain child cannot be released", () => {
 	const gate: Gate = {};
 	assert.throws(() => moveLaunch(gate, events.claim, () => { throw new Error("disk full"); }), /disk full/);

@@ -181,18 +181,23 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			const permission = launch || resume ? reviewPermit(pi, id, input.name, resume, review, signal) : undefined;
 			const permit = permission && await permission;
 			if (permit?.deferred) return { content: [{ type: "text", text: String(permit.deferred.reason) }], details: permit.deferred };
-			if (launch || resume) noteParent(typeof input.name === "string" && input.name ? input.name : "Resume", brief?.link);
-			if (resume && input.autoExit === undefined && needsInteractiveResume(pi, input.sessionPath)) input.autoExit = false;
-			const finish = (launch || resume) ? fallback.watch(resume, id, { ...input, topicOverride }, ctx) : undefined;
-			let ack: unknown;
+			let finish: ReturnType<typeof fallback.watch>, ack: unknown;
+			let outcome: { details?: unknown; failed: boolean } = { failed: true }; // a throw, unless the engine returned
 			try {
+				if (launch || resume) noteParent(typeof input.name === "string" && input.name ? input.name : "Resume", brief?.link);
+				if (resume && input.autoExit === undefined && needsInteractiveResume(pi, input.sessionPath)) input.autoExit = false;
+				if (launch || resume) finish = fallback.watch(resume, id, { ...input, topicOverride }, ctx);
 				const run = () => tool.execute(id, block && block !== input[key] ? { ...input, [key]: block } : input, signal, onUpdate, ctx);
 				const result = await (permit?.start ? reviewed(permit.start, run) : run());
+				outcome = { details: result.details, failed: result.isError === true };
 				if (!result.isError) ack = result.details;
 				if (brief?.link && !result.isError) noteRun(String((ack as { id?: unknown } | undefined)?.id ?? ""), brief.link.item, brief.link.session); // the widget's child rollup (rollup.ts)
 				if (!list || !modelCatalog || result.isError) return result;
 				return { ...result, content: [...result.content, { type: "text", text: modelCatalog }] };
-			} finally { finish?.(ack); if (permit?.finish) await permit.finish(ack); }
+			} finally {
+				try { if (permit?.finish) await permit.finish(outcome); }
+				finally { finish?.(ack); }
+			}
 		};
 		// `/boss park` cancels through this very tool (park.ts), with no tool call of the model: Maestro's cancel reads only the run's id.
 		if (tool.name === "subagent_cancel") setHostCancel((id) => tool.execute(`sb-park-${id}`, { id } as never, undefined, undefined, undefined as never) as never);

@@ -44,7 +44,7 @@ export function reviewDispatch<T extends ReviewThread>(d: ThreadsDeps, all: Map<
 		const last = told.get(t), reminded = last?.key === key;
 		if (reminded && (uncertain || last.reminded || d.now() - last.at < 60_000)) return;
 		const text = uncertain ? `${t.id}: ${p.reason}. Check board_read {thread:"${t.id}"}; do not start a replacement.` :
-			`${t.id}: ${t.worker} requested review at #${turn}. Read board_read {thread:"${t.id}"}. If still current, write the review brief with a line "Thread: ${t.id}" and call subagent with name "${t.reviewer}", agent "reviewer", review "${review}". No further user confirmation is needed.`;
+			`${t.id}: ${t.worker} requested review at #${turn}. Read board_read {thread:"${t.id}"}. If still current, include "Thread: ${t.id}" on its own line in the brief and call subagent with name "${t.reviewer}", review "${review}" and the planned review role (agent "reader" for prose, "reviewer" for code). No further user confirmation is needed.`;
 		// A receipt only settles delivery. Give an unclaimed review one reminder; an owner restart gets a fresh notice.
 		send(t, reminded ? deliveryId(key, "pending") : key, reminded ? `Still awaiting launch. ${text}` : text, () => {
 			if (reviewOf(t) === review && told.get(t) === last) told.set(t, { key, at: d.now(), reminded });

@@ -7,7 +7,7 @@ import { registerReview } from "./review/host.ts";
 import { progressLine, type Progress } from "./review/progress.ts";
 export const PAIR_DESCRIPTION = "Reserve both names. Write both briefs with `Thread: T<n>`. Start the worker only. On review notice, use subagent with the current revision for the reviewer; don't relay repairs.";
 export function createBossPair(kit: Kit, d: { ask?: Ask; remote(): boolean }) {
-	const { pi, s, me, role } = kit;
+	const { pi, s, me, role } = kit, preflight = createPreflight();
 	const host = d.ask && kit.cfg && registerReview(kit, d.ask, d.remote);
 	const ask = async (request: Record<string, unknown>, start: "auto" | "never" = "auto") => {
 		if (!d.ask) throw new Error("No sb server answers this session");
@@ -20,7 +20,6 @@ export function createBossPair(kit: Kit, d: { ask?: Ask; remote(): boolean }) {
 		if (s.isTower || role() === "tower") throw new Error("A tower does not pair: a main pairs the worker and the reviewer it dispatches");
 		if (role() !== "main" && role() !== "train") throw new Error("Only a tab's main or a train pairs and reads review threads; call boss_promote first if your work grows");
 	};
-	const preflight = createPreflight(); // the pair's todo, looked at before the thread opens (preflight.ts)
 	return {
 		addTool() {
 			host?.recover();
@@ -33,6 +32,7 @@ export function createBossPair(kit: Kit, d: { ask?: Ask; remote(): boolean }) {
 				}),
 				execute: async (_id, { worker, reviewer, rounds, item }, _signal, _onUpdate, ctx) => {
 					refuse("open");
+					host?.requireActive();
 					const checked = preflight.check(item, ctx);
 					if (checked?.refusal) throw new Error(checked.refusal);
 					const r = await ask({ cmd: "thread-pair", owner: me(), worker, reviewer, ...(rounds !== undefined ? { rounds } : {}), ...(item !== undefined ? { item } : {}) });

@@ -13,7 +13,7 @@ import { plain } from "./safetext.ts";
 export const THREAD_TOOLS: readonly string[] = ["thread_post", "thread_wait"];
 export const MEMBER_MS = 5_000, POST_MS = 10_000;
 
-export const POST_DESCRIPTION = "Post on your review thread (your task names it: Thread: T<n>). to: whom it is for (worker, reviewer; main only with done or blocked). tag: review (worker: ready for review; give the branch, head commit, and worktree path), fix (reviewer: findings to repair; each is one repair round, the thread allows 1 to 3), done (reviewer: approved; closes the thread), blocked (either: you cannot go on, say why; closes it; post it before a caller_ping), note (anything else). The server numbers the posts #n; refs: the posts you answer.";
+export const POST_DESCRIPTION = "Post on your review thread (your task names it: Thread: T<n>). to: whom it is for (worker, reviewer; main only with done or blocked). tag: review (worker: give branch, commit and worktree; writer: give the finished draft's path, no commit needed), fix (reviewer: findings to repair; each is one repair round, the thread allows 1 to 3), done (reviewer: approved; closes the thread), blocked (either: you cannot go on, say why; closes it; post it before a caller_ping), note (anything else). The server numbers the posts #n; refs: the posts you answer.";
 export const WAIT_DESCRIPTION = "Wait for addressed posts or closure, not for a test. On guide, act instead of waiting. On closed, write your final report citing posts as #n and end.";
 
 export interface ThreadToolDeps extends Partial<HoldPollDeps> {

@@ -44,13 +44,13 @@ async function reload(p: Agent) {
 	return next;
 }
 
-for (const failure of ["throw", "isError"] as const) test(`pre-provider ${failure} lets the corrected request start exactly one reviewer`, async () => {
+for (const failure of ["throw", "isError", "isError with error status"] as const) test(`pre-provider ${failure} lets the corrected request start exactly one reviewer`, async () => {
 	const { p, args } = await ready();
 	let starts = 0;
 	engine(p, async input => {
 		if (input.model === "typo/model") {
 			if (failure === "throw") throw new Error("Unknown model: typo/model");
-			return { isError: true, content: [{ type: "text", text: "invalid launch" }], details: {} };
+			return { isError: true, content: [{ type: "text", text: "invalid launch" }], details: failure === "isError" ? {} : { status: "error" } };
 		}
 		await checkReview(false); await checkReview(true);
 		starts++;
@@ -64,6 +64,17 @@ for (const failure of ["throw", "isError"] as const) test(`pre-provider ${failur
 	assert.equal(results.filter(r => !r.isError).length, 1, JSON.stringify(results));
 	assert.equal(starts, 1);
 	assert.equal((await board(p)).progress.phase, "running");
+});
+
+test("the next owner turn reconciles a lost refusal without needing a blind subagent call", async () => {
+	const { c, p, args } = await ready(), ask = c.world.ask;
+	c.world.ask = (q, options) => q.op === "release" ? Promise.reject(new Error("lost")) : ask(q, options);
+	engine(p, async () => { throw new Error("Unknown model"); });
+	assert.equal((await p.call("subagent", args)).isError, true);
+	assert.equal((await board(p)).review, undefined);
+	c.world.ask = ask;
+	await p.run();
+	assert.equal((await board(p)).review, args.review);
 });
 
 test("a confirmed refusal survives a lost release and both restarts; its receipt cannot release the next attempt", async () => {
@@ -90,6 +101,44 @@ test("a confirmed refusal survives a lost release and both restarts; its receipt
 	assert.equal((await board(again)).review, undefined);
 	assert.match((await board(again)).progress.reason, /unconfirmed/);
 	assert.equal(starts, 1);
+});
+
+test("a lost claim response is not a refusal receipt; no release on owner or server restart", async () => {
+	const { c, p, args } = await ready(), ask = c.world.ask;
+	let starts = 0;
+	const run = async () => { starts++; return started("unexpected"); };
+	engine(p, run);
+	c.world.ask = async (q, options) => {
+		const response = await ask(q, options);
+		if (q.op === "claim" && response.ok) throw new Error("lost claim response");
+		return response;
+	};
+	assert.match((await p.call("subagent", args)).result.content[0]!.text!, /lost claim response/);
+	await c.restart();
+	const next = await reload(p);
+	engine(next, run);
+	await next.run();
+	assert.equal((await next.call("subagent", args)).isError, true);
+	assert.match((await board(next)).progress.reason, /unconfirmed/);
+	assert.equal(starts, 0);
+});
+
+test("a child in the host registry takes precedence over a failure before the engine returned its id", async t => {
+	const { c, p, args } = await ready(), key = Symbol.for("pi-subagents/runtime"), old = Object.getOwnPropertyDescriptor(globalThis, key);
+	const runs = new Map<string, { name: string; id: string; sessionFile: string }>();
+	Object.defineProperty(globalThis, key, { configurable: true, value: { runningSubagents: runs } });
+	t.after(() => { if (old) Object.defineProperty(globalThis, key, old); else Reflect.deleteProperty(globalThis, key); });
+	engine(p, async () => {
+		runs.set("kid-r", { name: args.name, id: "kid-r", sessionFile: join(c.sessions, "kid-r.jsonl") });
+		throw new Error("lost response");
+	});
+	assert.equal((await p.call("subagent", args)).isError, true);
+	const meta = JSON.parse(readFileSync(join(c.world.stateDir, "threads", p.id, "T1.json"), "utf8"));
+	assert.equal(meta.gate.launch.child, "kid-r");
+	runs.clear();
+	await c.restart();
+	assert.equal((await p.call("subagent", args)).isError, true);
+	assert.equal(runs.size, 0);
 });
 
 for (const outcome of ["abort", "isError", "uncertain", "missing ack", "child on error"] as const) test(`${outcome}: no replay from silence or an empty registry`, async () => {
@@ -183,17 +232,18 @@ test("a failed reconciliation save is visible, isolated and retried, including a
 	assert.ok(seen.includes("T2"), "another thread still gets its sweep");
 	assert.equal(saved().gate.launch.state, "claimed");
 	assert.equal(saved().seen.reviewer, undefined);
-	assert.match(JSON.stringify(server.read(owner, thread).progress), /unconfirmed|save failed/);
+	assert.match(JSON.stringify(server.read(owner, thread).progress), /save failed.*do not start/i);
 	assert.equal(server.read(owner, thread).review, undefined);
 	assert.doesNotThrow(advance, "the failed sweep rearmed its timer");
 	stop(); server = createThreads(d);
 	assert.doesNotThrow(() => { stop = server.start(); });
+	evidence = false; // a positive observation is retained for retry, not inferred from the next scan
 	rmSync(tmp, { recursive: true });
 	advance();
 	assert.deepEqual(saved().gate.launch, { state: "running", child: "kid-r" });
 	assert.equal(saved().seen.reviewer, "/r");
 	assert.equal(claim().ok, false);
-	stop(); evidence = false; server = createThreads(d); stop = server.start();
+	stop(); server = createThreads(d); stop = server.start();
 	assert.equal(claim().ok, false, "the observed start survived a restart without the original evidence");
 });
 

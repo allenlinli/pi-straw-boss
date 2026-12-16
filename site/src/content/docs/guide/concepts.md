@@ -137,10 +137,14 @@ The rules are in [Watches](/pi-straw-boss/docs/reference/how-it-works/the-role-p
 
 ### Review threads with boss_pair
 
-`boss_pair` reserves two names. The main puts `Thread: T<n>` in both briefs and launches only the worker.
+`boss_pair` needs an active sb host and reserves two names.
+The main puts `Thread: T<n>` in both briefs and launches only the worker.
 If a test is queued, the worker waits for the test's completion signal. A `note` reports progress without requesting review.
-Once verification passes, the worker uses `thread_post` to send `review` to the reviewer with the branch, commit and worktree path.
-The sb server wakes the owning main. It reads `board_read {thread:"T1"}` for thread T1 and calls `subagent` with the reserved reviewer name, `agent: "reviewer"`, its brief and the current `review` value from the thread.
+Once verification passes, the worker uses `thread_post` to send `review` to the reviewer.
+For code, include the branch, commit and worktree path.
+For prose, the `writer` gives the path to the finished draft without having to commit it.
+The sb server wakes the owning main, which reads `board_read {thread:"T1"}` for thread T1.
+It calls `subagent` with the reserved name, brief and current `review` value, using `agent: "reviewer"` for code or `agent: "reader"` in the writer's worktree for prose.
 The reviewer gets the earlier request on its first `thread_wait`. The same reviewer handles repairs directly with the worker.
 
 - `worker` and `reviewer`: the names the main then gives `subagent`;

@@ -64,7 +64,14 @@ export function createThreads(d: ThreadsDeps) {
 	};
 	const fixes = (t: Thread) => t.posts.filter((p) => p.tag === "fix").length;
 	const lastAt = (t: Thread) => t.posts.at(-1)?.at ?? t.created;
-	const summary = (t: Thread) => ({ progress: waits.status(t), review: t.gate.launch?.state === "claimed" ? undefined : reviewOf(t), thread: t.id, ref: key(t.folder, t.id), worker: t.worker, reviewer: t.reviewer, rounds: t.rounds, fixes: fixes(t), posts: t.posts.length, created: t.created, ...(t.item ? { item: t.item } : {}), ...(closedOf(t) ? { closed: closedOf(t) } : { open: true }) });
+	// Retain a positive observation for retry, even if its file disappears. Only a durable save changes the launch record.
+	const unsaved = new WeakMap<Thread, Tie>();
+	const summary = (t: Thread) => {
+		const progress = waits.status(t), pending = unsaved.has(t);
+		if (pending) progress.reason = "reviewer observed but save failed; sb will retry the save, do not start a replacement";
+		const review = pending || t.gate.launch?.state === "claimed" ? undefined : reviewOf(t);
+		return { progress, review, thread: t.id, ref: key(t.folder, t.id), worker: t.worker, reviewer: t.reviewer, rounds: t.rounds, fixes: fixes(t), posts: t.posts.length, created: t.created, ...(t.item ? { item: t.item } : {}), ...(closedOf(t) ? { closed: closedOf(t) } : { open: true }) };
+	};
 	const files = (t: Pick<Thread, "folder" | "id">) => ({ meta: join(d.dir, t.folder, `${t.id}.json`), posts: join(d.dir, t.folder, `${t.id}.jsonl`) });
 	const saveMeta = (t: Thread) => {
 		const { meta } = files(t), body: Meta = { gate: t.gate, id: t.id, owner: t.owner, worker: t.worker, reviewer: t.reviewer, rounds: t.rounds, created: t.created, seen: t.seen, ...(t.item ? { item: t.item } : {}), ...(t.closed !== undefined ? { closed: t.closed, closedAs: t.closedAs } : {}) };
@@ -110,7 +117,7 @@ export function createThreads(d: ThreadsDeps) {
 	};
 	const check = (t: Thread) => {
 		if (closedOf(t)) return;
-		const recorded = d.recorded?.(t);
+		const recorded = unsaved.get(t) ?? d.recorded?.(t);
 		if (recorded) see(t, "reviewer", recorded);
 		if (d.now() - t.created >= TTL_MS) return close(t, `open for ${span(TTL_MS)}, the thread's limit`);
 		if (d.now() - lastAt(t) >= IDLE_MS) return close(t, `no post for ${span(IDLE_MS)}`);
@@ -127,8 +134,16 @@ export function createThreads(d: ThreadsDeps) {
 		const launch = t.gate.launch;
 		if (as === "reviewer" && ((t.seen.reviewer && t.seen.reviewer !== tie.activityFile) || (launch && launch.state !== "vacant" && launch.child && launch.child !== tie.child))) return false;
 		if (t.seen[as] === tie.activityFile) return true;
-		t.seen[as] = tie.activityFile;
-		if (as !== "reviewer" || !moveLaunch(t.gate, { kind: "observed", child: tie.child }, () => saveMeta(t))) saveMeta(t);
+		const before = t.seen;
+		t.seen = { ...before, [as]: tie.activityFile };
+		try {
+			if (as !== "reviewer" || !moveLaunch(t.gate, { kind: "observed", child: tie.child }, () => saveMeta(t))) saveMeta(t);
+		} catch (error) {
+			t.seen = before; // moveLaunch rolled back the other half of the same write.
+			if (as === "reviewer") unsaved.set(t, tie);
+			throw error;
+		}
+		if (as === "reviewer") unsaved.delete(t);
 		return true;
 	};
 	const tied = (tie: Tie, thread: unknown): { t: Thread; as: Member } | Reply => {
@@ -261,8 +276,8 @@ export function createThreads(d: ThreadsDeps) {
 					}
 					continue;
 				}
-				check(t);
-				dispatch.notify(t);
+				try { check(t); dispatch.notify(t); }
+				catch (error) { d.log?.("thread-sweep-failed", { thread: t.id, owner: t.owner.slice(0, 8), error: String(error) }); }
 			}
 		},
 		start(): () => void {

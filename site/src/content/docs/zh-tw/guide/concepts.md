@@ -137,10 +137,15 @@ Straw Boss 隨附下列角色；各角色負責什麼，以它自己的定義為
 
 ### 用 boss_pair 開審查串
 
-`boss_pair` 先保留兩個名稱。主智慧體在兩份任務說明裡各寫一行 `Thread: T<n>`，先派出 worker。
+啟用 sb 宿主後，用 `boss_pair` 保留兩個名稱。
+主智慧體在兩份任務說明裡各寫一行 `Thread: T<n>`，先派出 worker。
 測試還在排隊時，worker 要等測試本身的完成通知。貼 `note` 只回報進度，不會要求審查。
-驗證通過後，worker 用 `thread_post` 貼 `review` 給 reviewer，附上分支、提交編號和工作樹路徑。
-sb server 會叫醒開串的主智慧體。以 T1 為例，主智慧體先讀 `board_read {thread:"T1"}`，再用 `subagent` 派出 reviewer，填入保留的名稱、`agent: "reviewer"`、任務說明和串上最新的 `review` 值。
+驗證通過後，worker 用 `thread_post` 貼 `review` 給 reviewer。
+送審程式碼時，附上分支、提交編號和工作樹路徑。
+送審文章時，`writer` 只要附上完稿路徑，不必先提交。
+sb server 會叫醒開串的主智慧體。以 T1 為例，主智慧體先讀 `board_read {thread:"T1"}`。
+接著用 `subagent` 派工，填入保留的名稱、任務說明和串上最新的 `review` 值。
+程式碼交給 `agent: "reviewer"`，文章則在作者的工作樹交給 `agent: "reader"`。
 reviewer 第一次呼叫 `thread_wait` 就能讀到啟動前的請求。後續修正由同一個 reviewer 直接和 worker 討論。
 
 - `worker` 與 `reviewer`：主智慧體接著交給 `subagent` 的名稱；

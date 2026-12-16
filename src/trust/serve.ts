@@ -1,9 +1,9 @@
-import { watch as fsWatch } from "node:fs";
 import type { Reply } from "../control.ts";
 import type { Pane, Workspace, World } from "../herdr.ts";
 import { ANSWER_ID, answerFile, ensureDir, listRequests, readResult, sweep, UUID, writeAtomic } from "./files.ts";
 import { clean, cleanGroup } from "./found.ts";
 import { CHOICES, type TrustAnswer, type TrustAsk, type TrustChoice, type TrustRequest } from "./types.ts";
+import { watchTrustDir } from "./watch.ts";
 
 // The server's side of the trust question (docs/specs/2026-10-26-project-trust.md): lists the requests the asking pis left in <state>/trust/, one entry per folder and digest, and
 // writes their answers. A request is listed only while its Herdr is this server's, its process lives, and Herdr lists its pane; one whose process is gone is removed (sweep).
@@ -99,9 +99,7 @@ export function createTrustServe(d: ServeDeps) {
 	function watch(poke: () => void): () => void {
 		try {
 			if (!ensureDir(d.dir)) return () => {};
-			const w = fsWatch(d.dir, () => poke());
-			w.on("error", () => {});
-			return () => w.close();
+			return watchTrustDir(d.dir, poke);
 		} catch {
 			return () => {}; // the net's own reading (every 2 s with a page) still sees it
 		}

@@ -63,10 +63,10 @@ test("the macOS watch sees the first atomic write and a replacement, then releas
 	const settle = async () => {
 		while (process.getActiveResourcesInfo().some(r => r.startsWith("FSReq"))) await new Promise<void>(resolve => setImmediate(resolve));
 	};
-	fs.utimesSync(dir, 1, 1); // Distinguish the first write even on a coarse file system.
 	const stop = trust.watch(() => seen.push(readRequest(dir, id)?.cwd ?? "gone"));
 	t.after(stop);
 	put("/first"); // No turn between registration and the rename.
+	fs.utimesSync(dir, 1, 1); // The next rename must change the timestamp even on a coarse file system.
 	t.mock.timers.tick(250);
 	await settle();
 	assert.deepEqual(seen, ["/first"]);
@@ -75,9 +75,12 @@ test("the macOS watch sees the first atomic write and a replacement, then releas
 	await settle();
 	assert.deepEqual(seen, ["/first", "/replacement"]);
 	put("/late");
+	fs.utimesSync(dir, 2, 2);
+	const before = stats.mock.callCount();
 	t.mock.timers.tick(250);
 	stop();
 	const calls = stats.mock.callCount();
+	assert.equal(calls, before + 1, "one stat in flight at close");
 	await settle();
 	t.mock.timers.tick(1000);
 	await settle();

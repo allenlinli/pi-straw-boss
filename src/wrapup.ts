@@ -64,7 +64,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (!text || text.length > SUMMARY_MAX) return `summary is required: one paragraph of 1 to ${SUMMARY_MAX} characters`;
 	};
 	/** Approved and nothing runs: the milestone, the opener, the board, the close. */
-	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string, verify?: () => Promise<void>, saved?: string) => {
+	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string, verify?: () => Promise<void>, saved?: string, command = false) => {
 		const line = `${name()} (session ${me()}) wrapped up, ${unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
 		try { await d.reach.callTower(line, undefined, false, "milestone"); } catch (error) {
 			return reply(`The tower did not take the wrap-up milestone (${(error as Error).message}): nothing closed. ${saved ? `${saved} Retry the same request.` : "Try boss_wrap again later."}`, { wrapped: false });
@@ -81,7 +81,8 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			if (opener && verify) await verify();
 			const refused = d.closeSelf(false, "wrap"); // a normal end: no close-out (closing.ts)
 			if (refused) throw new Error(refused);
-			return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}: your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.${cleanup ? `\n${cleanup}` : ""}`, { wrapped: true, ...(auto && { auto }) });
+			const closing = command ? ". This pane is closing." : ": your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.";
+			return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}${closing}${cleanup ? `\n${cleanup}` : ""}`, { wrapped: true, ...(auto && { auto }) });
 		} catch (error) {
 			if (s.saved.wrapped) dropWrapped({ pi, s, guiDir });
 			return sent((error as Error).message);

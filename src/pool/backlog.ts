@@ -109,7 +109,8 @@ export async function backlogPlan(kit: Kit, session: string, cwd: string, summar
 	};
 	location();
 	const prefix = mode ? "backlog-save-" : "backlog-";
-	const { tasks, prior } = mode === "leave" ? { tasks: snapshot.tasks, prior: undefined } : source(snapshot, session, prefix);
+	const { tasks, prior } = source(snapshot, session, prefix);
+	if (mode === "leave" && prior) throw new Error("A backlog save already committed. Retry save with the original summary to verify and report it before closing.");
 	const batch = tasks.filter(open), count = batch.length;
 	const disposition = `${mode === "leave" ? "Leave in this conversation" : "Save to local ttt backlog"}: ${count} unfinished ${count === 1 ? "todo" : "todos"}.`;
 	const text = mode ? [summary, disposition].filter(Boolean).join("\n") : summary!;

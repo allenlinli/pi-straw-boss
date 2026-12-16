@@ -19,7 +19,7 @@ interface Steps extends Pick<WrapDeps, "flushMoves" | "attended" | "reach" | "he
 	name(): string;
 	hold(): void;
 	refusal(text: string): string | undefined;
-	finish(text: string, auto: boolean, unattended: boolean, notes: string, verify?: () => Promise<void>, saved?: string): Promise<ReturnType<typeof reply>>;
+	finish(text: string, auto: boolean, unattended: boolean, notes: string, verify?: () => Promise<void>, saved?: string, command?: boolean): Promise<ReturnType<typeof reply>>;
 }
 
 /** Both entry points ask once. Only the summary, disposition and verified receipt travel. */
@@ -106,7 +106,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			const saved = await verify().catch((e: Error) => {
 				throw new Error(`${current.moving ? "Backlog move committed. " : ""}Nothing closed: ${e.message}`);
 			});
-			return d.finish([latest.report, saved].filter(Boolean).join("\n"), auto, unattended, [saved, latest.notes].filter(Boolean).join("\n"), async () => { await verify(); }, saved);
+			return d.finish([latest.report, saved].filter(Boolean).join("\n"), auto, unattended, [saved, latest.notes].filter(Boolean).join("\n"), async () => { await verify(); }, saved, command);
 		};
 		if (!pool && s.autoOn()) return approved(true, false, false);
 		if (!pool && d.attended?.() === false) return approved(true, true, false);
@@ -120,7 +120,10 @@ export function wrapFlow(kit: Kit, d: Steps) {
 		const confirm = [report, first?.preview, pool && `\n${pool}`].filter(Boolean).join("\n");
 		const ask = () => { check(); return c.ui.confirm(title, confirm, mode ? { ...terminalOnlyOpts(), signal } : undefined); };
 		const yes = mode ? await asBoss(() => d.here(ask)) : pool ? await asBoss(ask) : await ask(), auto = !mode && !pool && s.autoOn();
-		if (!yes && !auto) return (d.hold(), reply("The boss said not now: nothing closed. Keep this session open and do nothing more about wrapping up; sb does not ask again until you have worked again.", { wrapped: false }));
+		if (!yes && !auto) {
+			d.hold();
+			return reply(command ? "Wrap cancelled. Nothing closed." : "The boss said not now: nothing closed. Keep this session open and do nothing more about wrapping up; sb does not ask again until you have worked again.", { wrapped: false });
+		}
 		return approved(auto, false, true);
 	};
 }

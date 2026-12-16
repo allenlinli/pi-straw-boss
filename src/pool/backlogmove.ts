@@ -56,6 +56,10 @@ export async function moveBacklog({ pi, s }: Kit, snapshot: Snapshot, tasks: Tas
 	}
 	let file: unknown;
 	try { file = JSON.parse(readFileSync(result.movePath, "utf8")); } catch { /* missing or torn */ }
-	if (!isDeepStrictEqual(file, { kind: "todo/move-v1", moveId: move.moveId, from: session, to, tasks: batch })) throw new Error("ledger move receipt missing or changed");
+	const expected = { kind: "todo/move-v1", moveId: move.moveId, from: session, to, tasks: batch };
+	// Newer Ledger keeps source positions on tombstones only. Compare whole formats, never strip fields from the receipt.
+	if (!isDeepStrictEqual(file, expected) && !isDeepStrictEqual(file, { ...expected, tasks: batch.map(({ order: _order, ...task }) => task) })) {
+		throw new Error("ledger move receipt missing or changed");
+	}
 	return { after, reportedSave: identity(move) };
 }

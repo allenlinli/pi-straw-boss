@@ -93,7 +93,11 @@ for (const entry of ["command", "tool"]) for (const mode of ["save", "leave"]) t
 	confirm.settle(true); const reply = await result;
 	assert.equal(w.reports().length, 1, reply ?? w.notice()); const report = w.reports()[0]!;
 	assert.match(report, /3 unfinished/); assert.match(report, mode === "save" ? /local ttt backlog/i : /conversation/i); assert.doesNotMatch(report, /private/i);
-	if (entry === "tool") assert.match(report, /First batch\./);
+	if (entry === "tool") {
+		assert.match(report, /First batch\./); assert.match(reply ?? "", /end your turn now/i);
+	} else {
+		assert.match(w.notice(), /wrapped up/i); assert.doesNotMatch(w.notice(), /your turn|this turn/i);
+	}
 	await until(() => world.gone.has(a.id), "wrapped");
 	if (mode === "leave") {
 		assert.doesNotMatch(report, /p_[a-z2-7]{10}/); assert.equal(w.control.calls, 0); assert.equal(existsSync(storeDirFor(w.project).dir), false);
@@ -185,6 +189,7 @@ test("auto still needs one confirmation for unclaimed posts, including the affec
 	const result = w.a.command("wrap leave"), confirm = await w.dialog(0);
 	assert.ok(String(confirm.second).includes(post.id)); assert.match(String(confirm.second), /Private draft/); confirm.settle(false); await result;
 	assert.equal(w.a.dialogs.length, 1); assert.deepEqual(w.reports(), []);
+	assert.match(w.notice(), /nothing closed/i); assert.doesNotMatch(w.notice(), /the boss|do nothing more/i);
 });
 
 test("partial save blocks leave, preserves saved rows and retries a changed unsaved task under a new approval", async t => {
@@ -207,6 +212,31 @@ test("queue after commit: rebuild default count on restart; refuse a changed sum
 	next.control.after = path => writeFileSync(path, "{}"); await next.a.command("wrap save"); assert.match(next.notice(), /receipt|move/i); assert.deepEqual(next.reports(), []);
 	next.control.after = () => {}; await next.a.command("wrap save"); assert.match(next.reports()[0] ?? "", /3 unfinished/, next.notice());
 	assert.deepEqual(next.ledger.state.tasks, moved); assert.equal(next.store.list().records.length, 3); await until(() => world.gone.has(next.a.id), "recovered");
+});
+
+for (const entry of ["command", "tool"]) test(`${entry} leave cannot hide a committed save after the tower refused its milestone`, async () => {
+	const w = await rig(), save = () => entry === "command" ? w.tool("save") : w.a.command("wrap save");
+	world.broker.failing.add("tower-wA"); await save(); world.broker.failing.clear();
+	const moved = structuredClone(w.ledger.state.tasks), rows = w.store.list().records;
+	assert.equal(rows.length, 3); assert.ok(moved.every(t => t.moved)); assert.deepEqual(w.reports(), []);
+	if (entry === "command") {
+		await w.a.command("wrap leave"); assert.match(w.notice(), /retry.*save/i);
+	} else await assert.rejects(w.tool("leave"), /retry.*save/i);
+	assert.equal(w.a.stopped, false); assert.deepEqual(w.reports(), []); assert.equal(w.control.calls, 1);
+	await save(); assert.equal(w.reports().length, 1); assert.match(w.reports()[0]!, /local ttt backlog: 3 unfinished/i);
+	assert.deepEqual(w.ledger.state.tasks, moved); assert.equal(w.ledger.changes.filter(c => c.op === "move").length, 1);
+	for (const row of rows) assert.deepEqual(w.store.get(row.uid), row);
+	await until(() => world.gone.has(w.a.id), "recovered save");
+});
+
+test("leave ignores earlier moves to another session or the legacy backlog", async () => {
+	const w = await rig(mixed().slice(0, 2));
+	for (const [id, to] of [[1, "another-session"], [2, `backlog-${"a".repeat(64)}`]] as const) {
+		await w.a.tool("todo", { action: "move", ids: [id], to });
+	}
+	const moved = structuredClone(w.ledger.state.tasks); assert.ok(moved.every(t => t.moved));
+	await w.a.command("wrap leave"); assert.match(w.reports()[0] ?? "", /0 unfinished/, w.notice());
+	assert.deepEqual(w.ledger.state.tasks, moved); assert.equal(w.control.calls, 0); await until(() => world.gone.has(w.a.id), "ordinary leave");
 });
 
 test("tower refusal reports committed save; a blocker after acceptance directs close only", async t => {

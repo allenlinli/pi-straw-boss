@@ -119,6 +119,8 @@ test("a local uid gets the ledger's rendering once; the launcher does not infer 
 	for (const reply of [
 		{ items: { t_otherother: report } }, { ...answer(report), session: "another" }, { ...answer(report), error: "read failed" },
 		answer({ ...report, rendered: undefined, missing: empty, reason: "unreadable checkout" }),
+		answer({ ...report, phase: "shown", completable: true, rendered: undefined, missing: empty }),
+		answer({ ...report, session: "other" }), answer({ ...report, uid: "t_zyxwvutsrq" }), answer({ ...report, reason: {} }),
 		answer({ ...report, rendered: "   " }), answer({ ...report, rendered: 1 }), answer({ ...report, phase: "none" }),
 		answer({ ...report, head: undefined }), answer({ ...report, bound: false }), answer({ ...report, missing: {} }),
 		answer({ ...report, missing: { ...empty, runner: "sb" } }), answer({ ...report, error: "read failed" }),
@@ -173,13 +175,14 @@ test("the real launch and resume commands give the child's first message the cur
 	Object.assign(f.ctx.sessionManager, { getSessionId: () => parent, getSessionDir: () => dir, getSessionFile: () => file, getBranch: () => [entry(rows)] });
 	createHost({ choice: () => ({ host: "sb", from: "test" }), root })(f.pi);
 	await f.emit("session_start");
+	const checkout = mkdtempSync(join(dir, "child checkout-"));
 	const requests: unknown[] = [], checks: unknown[] = [];
 	const updates = [report, { ...report, phase: "shown", completable: true, missing: { commands: [], red: [], verdicts: [] }, rendered: "Both commands witnessed on this head." }];
 	for (const [i, tool] of (["subagent", "subagent_resume", "subagent_resume", "subagent_resume", "subagent", "subagent_resume"] as const).entries()) {
 		const fresh = tool === "subagent", instruction = fresh ? "Make the change." : "Check the fix.";
 		if (!fresh) {
 			// The intercepted pane did not start pi to create its header. Resume the actual launch policy from the first call.
-			writeFileSync(childSession, JSON.stringify({ type: "session", version: 3, id: "child", cwd: dir }) + "\n");
+			writeFileSync(childSession, JSON.stringify({ type: "session", version: 3, id: "child", cwd: i >= 4 ? checkout : dir }) + "\n");
 			if (i === 2) parent = "abcdef12-7654-4567-abcd-123456789012";
 			rows = pair.map(row => row.id === 2 ? { ...row, anchor: `join for ${parent}` } : row);
 		}
@@ -188,7 +191,7 @@ test("the real launch and resume commands give the child's first message the cur
 			f.pi.events.on("todo:phase", req => { requests.push({ ...req as object }); (req as { out?: unknown }).out = Promise.resolve(answer(updates[requests.length - 1])); });
 		}
 		if (i >= 4) rows = [bound, rows[1]!];
-		const params = fresh ? { task: instruction } : { sessionPath: childSession, message: instruction };
+		const params = fresh ? { task: instruction, cwd: i >= 4 ? checkout : dir } : { sessionPath: childSession, message: instruction };
 		const item = i === 2 ? undefined : `${parent.slice(0, 8)}#1`;
 		message = "";
 		const def = f.tools.findLast(r => r.name === tool)!.tool!;
@@ -200,9 +203,12 @@ test("the real launch and resume commands give the child's first message the cur
 		assert.ok(`\n${message}`.includes(`\n${HEADER_START}\n#1 List each worker’s checks\n${rendered ? `${rendered}\n` : ""}parent: {"session":${JSON.stringify(file)},"item":"${uid}"}\n`), message);
 		assert.match(exports ?? "", new RegExp(`export PI_SUBAGENT_PARENT_ITEM='${uid}' PI_SUBAGENT_PARENT_SESSION='${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'`), "the launch and every resume pass the link again");
 		assert.ok(message.includes(`Release checkpoint: ${rows[1]!.anchor}`) && message.includes(rule), message);
-		if (!rendered) { assert.ok(message.includes(`Your check: ${own}`), message); continue; }
-		assert.deepEqual(checks[i - 4], { v: 1, item, cwd: dir, ...(!fresh && { resume: true }) });
-		assert.deepEqual(requests[i - 4], { v: 1, session: parent, items: [uid], fresh: true, renderCwd: dir });
+		if (!rendered) {
+			await t.test(`${tool} first-message artifact (${parent})`, () => assert.ok(message.includes(`Your check: ${own}`), message));
+			continue;
+		}
+		assert.deepEqual(checks[i - 4], { v: 1, item, cwd: checkout, ...(!fresh && { resume: true }) });
+		assert.deepEqual(requests[i - 4], { v: 1, session: parent, items: [uid], fresh: true, renderCwd: checkout });
 		assert.equal(requests.length, i - 3);
 		assert.equal(message.split(rendered).length, 2, message);
 		assert.doesNotMatch(message, /Static check|Your check:/);

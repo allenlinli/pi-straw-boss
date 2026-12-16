@@ -1,7 +1,12 @@
+import { isAbsolute } from "node:path";
 import { itemKey } from "../peertargets.ts";
+import { askPhases } from "../todocontract.ts";
 import { ledgerScan } from "../todo/replay.ts";
 
-interface Row { id: number; uid?: string; subject: string; status: string; anchor?: string; metadata?: { anchor?: unknown }; blockedBy?: number[] }
+interface Row {
+	id: number; uid?: string; subject: string; status: string; anchor?: string; blockedBy?: number[];
+	metadata?: { anchor?: unknown; boundBranch?: unknown }; check?: { runner?: unknown; commands?: unknown };
+}
 interface Branch { getBranch(): readonly unknown[]; getSessionId(): string }
 const rule = "Run only what covers your diff, once after your last edit; full suites and whole-project type-checks or builds are the parent's unless your check names them.";
 const parent = "Parent runs these; do not run them:";
@@ -36,6 +41,17 @@ function render(item: Row, joins: Row[], withOwn = true): string | undefined {
 	return [...lines, rule].join("\n");
 }
 
+/** Only the ledger can narrow a check for this checkout. A missing list (even an empty one) is not a brief. */
+export async function freshCheck(events: Parameters<typeof askPhases>[0], session: string, row: Row, cwd: string): Promise<string | undefined> {
+	const { uid, status, check } = row;
+	if (!uid || !session || !isAbsolute(cwd) || !row.metadata?.boundBranch || (status !== "pending" && status !== "in_progress")) return;
+	if (check && (check.runner !== undefined || !Array.isArray(check.commands) || !check.commands.length)) return;
+	const report = (await askPhases(events, session, [uid], true, 1000, cwd))?.[uid];
+	if (!report?.bound || report.phase === "none" || report.phase === "draft" || report.missing.runner !== undefined) return;
+	if (typeof report.head !== "string" || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(report.head)) return;
+	return typeof report.rendered === "string" && report.rendered.trim() ? report.rendered : undefined;
+}
+
 /** Each call reads the launcher's current ledger branch; never look in a child's old session or match another session's local todo number. */
 export function createBriefChecks() {
 	const latest = ledgerScan();
@@ -52,5 +68,5 @@ export function createBriefChecks() {
 		return found && render(found.row, found.tasks.filter(t => t.status !== "deleted" && t.blockedBy?.includes(found.row.id)), withOwn);
 	};
 	/** The launcher's own open todo `item` names, for the parent item's header. */
-	return Object.assign(block, { row: (item: string, branch: Branch): Pick<Row, "id" | "uid" | "subject"> | undefined => find(item, branch)?.row });
+	return Object.assign(block, { row: (item: string, branch: Branch) => find(item, branch)?.row });
 }

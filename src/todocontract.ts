@@ -1,5 +1,4 @@
-// pi-todo-ledger's reply-slot events of contract version 1 (its CONTRACT.md: "Event `todo:check`", "Event `todo:phase`", "Event `todo:branches`"; docs/specs 2026-12-10-todo-anchor.md
-// in that repository): sb asks the ledger on `pi.events` and reads the answer the ledger's handler leaves in `out`, never importing the package. An `out` left undefined means no ledger answered.
+// pi-todo-ledger CONTRACT.md v1: ask on `pi.events`, never import the ledger. An empty `out` means no ledger answered.
 
 export const CHECK_EVENT = "todo:check", PHASE_EVENT = "todo:phase", BRANCHES_EVENT = "todo:branches";
 export type Phase = "none" | "draft" | "locked" | "armed" | "shown";
@@ -35,38 +34,39 @@ export function askCheck(events: Events | undefined, item: string, cwd: string, 
 
 /** What the ledger says of one todo's completion (`todo:phase`). */
 export interface PhaseReport {
-	phase: Phase; bound: boolean; head?: string; completable: boolean;
+	phase: Phase; bound: boolean; head?: string; completable: boolean; reason?: string; rendered?: string;
 	missing: { commands: string[]; red: string[]; verdicts: { index: number; kind: string; text: string }[]; runner?: string };
-	reason?: string;
 }
 /** One bound todo's branch as `todo:branches` reports it: `cleanup` holds the exact lines the main may run, empty unless its branch may go. */
 export interface BranchEntry { session: string; id: number; uid?: string; subject: string; status: string; repo: string; ref: string; worktree?: string; state?: string; head: string | null; error?: string; cleanup: string[] }
 
-/** The answer of a reply slot whose `out` is a promise, bounded by `ms` (undefined when none answered, it rejected, or it took longer). */
-async function settle<T>(out: unknown, ms: number): Promise<T | undefined> {
-	if (!out || typeof (out as Promise<unknown>).then !== "function") return undefined;
+/** A promise reply slot, bounded by `ms`. A missing, malformed, rejected or late reply counts as no answer. */
+async function settle(events: Events | undefined, event: string, session: string, fresh: boolean, ms: number, fields?: Json): Promise<unknown> {
+	const req: Json = { v: 1, session, ...(fresh && { fresh }), ...fields };
 	let timer: NodeJS.Timeout | undefined;
 	try {
-		return await Promise.race([(out as Promise<T>).catch(() => undefined), new Promise<undefined>((done) => { const t = setTimeout(() => done(undefined), ms); t.unref(); timer = t; })]);
-	} finally { if (timer) clearTimeout(timer); }
+		events?.emit(event, req);
+		const out = req.out;
+		if (!isObject(out) || typeof out.then !== "function" || typeof out.catch !== "function") return;
+		return await Promise.race([out, new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), ms).unref(); })]);
+	} catch { return undefined; } finally { if (timer) clearTimeout(timer); }
 }
-
-/** The ledger's completion report of the todos `items` (uids) of `session`, read afresh with `fresh`; undefined when no ledger answered within `ms`. */
-export async function askPhases(events: Events | undefined, session: string, items: string[], fresh = false, ms = 20_000): Promise<Record<string, PhaseReport> | undefined> {
-	if (!events || !items.length) return undefined;
-	const req: { v: 1; session: string; items: string[]; fresh?: true; out?: unknown } = { v: 1, session, items, ...(fresh ? { fresh: true as const } : {}) };
-	try { events.emit(PHASE_EVENT, req); } catch { return undefined; }
-	const got = await settle<{ items?: unknown }>(req.out, ms);
-	if (!isObject(got) || !isObject(got.items)) return undefined;
-	return Object.fromEntries(Object.entries(got.items).filter(([, r]) => isObject(r) && PHASES.includes(r.phase as string) && typeof r.completable === "boolean" && isObject(r.missing))) as Record<string, PhaseReport>;
+const matches = (r: Json, session: string) => r.error === undefined && r.ok !== false && (r.v === undefined || r.v === 1) && (r.session === undefined || r.session === session);
+function validPhase(r: unknown, session: string, uid: string): r is PhaseReport {
+	if (!isObject(r) || !matches(r, session) || (r.uid !== undefined && r.uid !== uid) || (r.reason !== undefined && typeof r.reason !== "string")) return false;
+	if (!PHASES.includes(r.phase as string) || typeof r.bound !== "boolean" || typeof r.completable !== "boolean") return false;
+	const m = r.missing;
+	return isObject(m) && strings(m.commands) && strings(m.red) && Array.isArray(m.verdicts) && m.verdicts.every(v => isObject(v) && Number.isSafeInteger(v.index) && typeof v.kind === "string" && typeof v.text === "string");
 }
-
-/** The ledger's bound todos of `session` with their branch state and cleanup lines, read afresh with `fresh`; undefined when no ledger answered within `ms`. */
+/** `renderCwd` asks for the child's brief as well as the ordinary completion report. */
+export async function askPhases(events: Events | undefined, session: string, items: string[], fresh = false, ms = 20_000, renderCwd?: string): Promise<Record<string, PhaseReport> | undefined> {
+	if (!items.length) return undefined;
+	const got = await settle(events, PHASE_EVENT, session, fresh, ms, { items, ...(renderCwd && { renderCwd }) });
+	if (!isObject(got) || !matches(got, session) || !isObject(got.items)) return undefined;
+	return Object.fromEntries(Object.entries(got.items).filter(([uid, r]) => validPhase(r, session, uid))) as Record<string, PhaseReport>;
+}
 export async function askBranches(events: Events | undefined, session: string, fresh = false, ms = 20_000): Promise<BranchEntry[] | undefined> {
-	if (!events) return undefined;
-	const req: { v: 1; session: string; fresh?: true; out?: unknown } = { v: 1, session, ...(fresh ? { fresh: true as const } : {}) };
-	try { events.emit(BRANCHES_EVENT, req); } catch { return undefined; }
-	const got = await settle<{ branches?: unknown }>(req.out, ms);
+	const got = await settle(events, BRANCHES_EVENT, session, fresh, ms);
 	if (!isObject(got) || !Array.isArray(got.branches)) return undefined;
 	return got.branches.filter((b): b is BranchEntry => isObject(b) && typeof b.ref === "string" && Number.isSafeInteger(b.id) && strings(b.cleanup));
 }

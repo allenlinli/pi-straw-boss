@@ -5,7 +5,7 @@ import { type ExtensionAPI, getAgentDir, type ToolDefinition } from "@earendil-w
 import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@weihung1017/maestro/pi/subagents/state";
 import { requestWithdrawal } from "../queue/withdraw-bus.ts";
 import { loadAgentDefaults, SubagentParams } from "@weihung1017/maestro/pi/subagents/catalog";
-import { createBriefChecks } from "./brief-checks.ts";
+import { createBriefChecks, freshCheck } from "./brief-checks.ts";
 import { noteParent, parentHeader, parentLink, type ParentLink } from "./parentlink.ts";
 import { noteRun } from "./rollup.ts";
 import { askCheck } from "../todocontract.ts";
@@ -116,12 +116,19 @@ export function childCwd(pi: ExtensionAPI, tool: string, input: { cwd?: unknown;
 /** The API Maestro registers through: drops the tools and commands above, refuses the dropped parameters before Maestro sees the call, and tells each run's end (run-end.ts). */
 export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 	const checkBlock = createBriefChecks();
-	/** What a launch or resume with `item` carries to its child: the parent item's header with the ledger's rendered check (`todo:check`, asked in the child's folder `cwd`), the link, and the joins' block. */
-	const briefOf = (item: unknown, cwd: string | undefined, resume: boolean, ctx: { sessionManager: Parameters<typeof checkBlock>[1] & { getSessionFile(): string | undefined } }): { header?: string; block?: string; link?: ParentLink } | undefined => {
+	/** The same header, parent link and joins for launch and resume. Only the check text can change after the synchronous probe. */
+	const briefOf = async (item: unknown, cwd: string | undefined, resume: boolean, ctx: { sessionManager: Parameters<typeof checkBlock>[1] & { getSessionFile(): string | undefined } }): Promise<{ header?: string; block?: string; link?: ParentLink } | undefined> => {
 		if (typeof item !== "string" || !item) return undefined;
 		const row = checkBlock.row(item, ctx.sessionManager);
 		if (!row) return undefined;
-		const reply = cwd ? askCheck(pi.events, item, cwd, resume) : undefined, rendered = reply?.ok && "rendered" in reply ? reply.rendered : undefined;
+		const reply = cwd ? askCheck(pi.events, item, cwd, resume) : undefined;
+		let rendered = reply?.ok && "rendered" in reply ? reply.rendered : undefined;
+		if (cwd && rendered) {
+			const session = ctx.sessionManager.getSessionId();
+			const fresh = await freshCheck(pi.events, session, row, cwd);
+			if (ctx.sessionManager.getSessionId() !== session || checkBlock.row(item, ctx.sessionManager)?.uid !== row.uid) return;
+			rendered = fresh ?? rendered;
+		}
 		let file: string | undefined;
 		try { file = ctx.sessionManager.getSessionFile(); } catch { /* a replaced session: no link */ }
 		const link = parentLink(row.uid ?? item, file), block = checkBlock(item, ctx.sessionManager, rendered === undefined);
@@ -175,7 +182,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 				if (q.refusal) throw new Error(q.refusal);
 			}
 			// The parent item's header before the task and its link in the child's environment (parentlink.ts), and the checks the parent runs after it (brief-checks.ts).
-			const brief = launch || resume ? briefOf(input.item, cwd, resume, ctx) : undefined, block = [brief?.header, input[key], brief?.block].filter((x) => typeof x === "string" && x).join("\n\n");
+			const brief = (launch || resume) && input.item ? await briefOf(input.item, cwd, resume, ctx) : undefined, block = [brief?.header, input[key], brief?.block].filter((x) => typeof x === "string" && x).join("\n\n");
 			if (launch || resume) noteParent(typeof input.name === "string" && input.name ? input.name : "Resume", brief?.link);
 			if (resume && input.autoExit === undefined && needsInteractiveResume(pi, input.sessionPath)) input.autoExit = false;
 			const finish = (launch || resume) ? fallback.watch(resume, id, { ...input, topicOverride }, ctx) : undefined;

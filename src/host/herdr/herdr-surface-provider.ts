@@ -48,6 +48,7 @@ import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { admittedExports, jobExports, readJobThreads } from "../jobenv.ts";
 import { parentExports } from "../parentlink.ts";
+import { checkReview } from "../../review/start.ts";
 import { agentOf, niceLine, readWorkerNice } from "../workernice.ts";
 
 export class HerdrSurfaceProvider implements SurfaceProvider {
@@ -80,7 +81,8 @@ export class HerdrSurfaceProvider implements SurfaceProvider {
 		return isHerdrAvailable();
 	}
 
-	createSurface(opts: CreateSurfaceOptions): Promise<string> {
+	async createSurface(opts: CreateSurfaceOptions): Promise<string> {
+		await checkReview(false);
 		const placement = opts.placement ?? { kind: "grouped" };
 		if (placement.kind === "grouped") {
 			return createHerdrGroupedSurface(
@@ -107,11 +109,12 @@ export class HerdrSurfaceProvider implements SurfaceProvider {
 		return sendHerdrCommand(surfaceId, command);
 	}
 
-	runScript(
+	async runScript(
 		surfaceId: string,
 		command: string,
 		options: { scriptPath: string; scriptPreamble: string },
 	): Promise<string> {
+		await checkReview(true);
 		return runScriptInPane(surfaceId, command, {
 			...options,
 			resolveShell: this.#resolveScriptShell,

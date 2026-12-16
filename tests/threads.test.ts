@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { childEnded } from "../src/server/childtie.ts";
+import { recordedReviewer } from "../src/server/reviewevidence.ts";
 import type { Reply, Request } from "../src/server/socket.ts";
 import type { LedgerEvent } from "../src/server/ledger.ts";
 import { createThreads, IDLE_MS, TTL_MS } from "../src/server/threads.ts";
@@ -42,11 +43,11 @@ function server(s = sessions(), dir = join(root, `state-${++n}`, "threads")) {
 	const clock = fakeClock(1_700_000_000_000), timers = new Set<{ at: number; fn: () => void }>();
 	const timer = (ms: number, fn: () => void) => { const t = { at: clock.now() + ms, fn }; timers.add(t); return () => void timers.delete(t); };
 	const notes: LedgerEvent[] = [];
-	const build = () => createThreads({ dir, now: clock.now, timer, ended: childEnded, holdMs: 45_000, note: (e) => void notes.push(e) });
+	const build = () => createThreads({ dir, now: clock.now, timer, ended: childEnded, recorded: t => recordedReviewer(s.dir, t), holdMs: 45_000, note: (e) => void notes.push(e) });
 	let threads = build(), stop = threads.start();
 	const ask = (request: Record<string, unknown>) => threadReply(threads, request as Request, s.dir)!;
 	return {
-		s, dir, clock, notes,
+		s, dir, clock, notes, ask,
 		/** Moves the clock, running the timers it passes in order. */
 		advance(ms: number) {
 			const end = clock.now() + ms;
@@ -106,21 +107,24 @@ test("pair opens T1, T2 … per main with the members' names as pi-herdr-agents 
 
 test("a post wakes only the members it names; a wait returns at once with the posts for it after since, and a hold ends unchanged", async () => {
 	const { sv, w, r, thread } = await paired();
-	const reviewerWaits = sv.wait(r, thread), workerWaits = sv.wait(w, thread);
+	const reviewerWaits = sv.wait(r, thread);
+	assert.equal((await sv.wait(w, thread)).state, "guide", "only the reviewer can wait before the first review");
 	assert.equal(await settled(reviewerWaits), false, "held");
 	await sv.post(w, thread, ["reviewer"], "review", "ready: head abc");
 	const got = await reviewerWaits;
 	assert.equal(got.state, "posts");
 	assert.deepEqual((got.posts as { n: number }[]).map((p) => p.n), [1]);
 	assert.equal(got.since, 1);
+	const workerWaits = sv.wait(w, thread);
+	await sv.post(w, thread, ["reviewer"], "note", "same head");
 	assert.equal(await settled(workerWaits), false, "a post that does not name the worker leaves its wait held, its own post included");
 	await sv.post(r, thread, ["worker"], "note", "reading");
-	assert.deepEqual(((await workerWaits).posts as { n: number; text: string }[]).map((p) => [p.n, p.text]), [[2, "reading"]]);
+	assert.deepEqual(((await workerWaits).posts as { n: number; text: string }[]).map((p) => [p.n, p.text]), [[3, "reading"]]);
 	// A wait with an old since gets what it missed at once; an up-to-date one is held to the hold's end.
-	assert.deepEqual(((await sv.wait(w, thread, 0)).posts as { n: number }[]).map((p) => p.n), [2]);
-	const quiet = sv.wait(w, thread, 2);
+	assert.deepEqual(((await sv.wait(w, thread, 0)).posts as { n: number }[]).map((p) => p.n), [3]);
+	const quiet = sv.wait(w, thread, 3);
 	sv.advance(45_000);
-	assert.deepEqual(await quiet, { ok: true, state: "unchanged", thread, posts: [], since: 2 });
+	assert.deepEqual(await quiet, { ok: true, state: "unchanged", thread, posts: [], since: 3, progress: { phase: "running", next: "reviewer", reason: "review #1 and post fix or done", waits: [{ as: "worker", elapsedMs: 45_000 }] } });
 });
 
 test("the round cap: the 4th fix with rounds 3 is refused and the thread closes blocked; with rounds 1, the 2nd", async () => {
@@ -149,11 +153,12 @@ test("done closes the thread for both members and refuses every later post; bloc
 	const { sv, w, r, thread } = await paired();
 	await sv.post(w, thread, ["reviewer"], "review", "ready");
 	const workerWaits = sv.wait(w, thread, 1), reviewerWaits = sv.wait(r, thread, 1);
+	assert.equal((await reviewerWaits).state, "guide", "the reviewer acts while the worker is waiting");
 	const done = await sv.post(r, thread, ["worker", "main"], "done", "approved: P0=0 P1=0", [1]);
 	assert.deepEqual(done.closed, { by: "reviewer", tag: "done", at: 2, time: sv.clock.now() });
 	assert.equal((await workerWaits).state, "closed");
 	assert.deepEqual(((await workerWaits).posts as { n: number }[]).map((p) => p.n), [2]);
-	assert.deepEqual(await reviewerWaits, { ok: true, state: "closed", thread, posts: [], since: 2, closed: done.closed }, "the member that closed it is told too, without its own post");
+	assert.deepEqual(await sv.wait(r, thread, 1), { ok: true, state: "closed", thread, posts: [], since: 2, closed: done.closed }, "the member that closed it is told too, without its own post");
 	assert.match(String((await sv.post(w, thread, ["reviewer"], "note", "thanks")).error), /^T1 is closed \(done by reviewer at #2\)/);
 	assert.equal((await sv.member(w)).member, null, "a closed thread has no members to activate");
 	const b = await paired(undefined, sv);
@@ -232,6 +237,26 @@ test("a restart keeps the threads, their posts, the round count, and the close; 
 	sv.restart();
 	assert.equal((await sv.read(owner, "T2")).posts, 1);
 	assert.ok(readFileSync(file, "utf8").startsWith("{"));
+});
+
+test("recovery accounts for a started or exited reviewer whose acknowledgement and first contact were lost", async () => {
+	for (const ended of [false, true]) {
+		const sv = server(), owner = "owner-main", thread = "T1";
+		await sv.pair(owner, "worker", "reviewer");
+		const worker = sv.s.launch(owner, "worker");
+		await sv.post(worker, thread, ["reviewer"], "review", "ready");
+		const review = (await sv.read(owner, thread)).review, request = { cmd: "thread-launch", owner, op: "claim", name: "reviewer", review };
+		assert.ok((await sv.ask(request)).claim);
+		const other = sv.s.launch("another-main", "reviewer"), child = sv.s.launch(owner, "reviewer");
+		writeFileSync(other.activityFile, JSON.stringify({ phase: "done" }));
+		if (ended) writeFileSync(child.activityFile, JSON.stringify({ phase: "done" }));
+		sv.restart();
+		const row = await sv.read(owner, thread);
+		assert.equal((row.progress as { phase: string }).phase, ended ? "closed" : "running");
+		assert.equal((await sv.ask(request)).ok, false);
+		if (ended) assert.match(JSON.stringify(row.closed), /reviewer reviewer ended without a close/);
+		else assert.equal((await sv.wait(child, thread)).state, "posts");
+	}
 });
 
 test("the ledger hears each thread open and close: done, blocked by a member or by the round cap, abandoned by the server; T<n>.json keeps closed and closedAs through a restart", async () => {

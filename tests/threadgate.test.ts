@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { moveLaunch, transitions, type Gate, type LaunchEvent } from "../src/review/flow.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -7,6 +8,47 @@ import { createThreads, HOLD_MS, type Member, type Tag } from "../src/server/thr
 import { threadReply } from "../src/server/threadsops.ts";
 import type { Reply } from "../src/server/socket.ts";
 import { fakeClock } from "./fake-clock.ts";
+
+const events: Record<LaunchEvent["kind"], LaunchEvent> = {
+	claim: { kind: "claim", claim: "a", review: "T1#1", at: 5 },
+	release: { kind: "release", claim: "a" },
+	observed: { kind: "observed", child: "r" },
+	started: { kind: "started", child: "r", claim: "a" },
+	uncertain: { kind: "uncertain", child: "r", claim: "a" },
+};
+for (const from of ["vacant", "claimed", "running"] as const) for (const event of Object.values(events)) {
+	const edge = transitions.find(([state, kind]) => state === from && kind === event.kind);
+	test(`review launch: ${from} + ${event.kind} -> ${edge?.[2] ?? "refused"}`, () => {
+		const gate: Gate = {};
+		if (from !== "vacant") assert.ok(moveLaunch(gate, from === "claimed" ? events.claim : events.observed, () => {}));
+		const before = structuredClone(gate);
+		let writes = 0;
+		assert.equal(moveLaunch(gate, event, () => void writes++), !!edge);
+		assert.equal(writes, edge ? 1 : 0);
+		if (edge) assert.equal(gate.launch?.state, edge[2]);
+		else assert.deepEqual(gate, before);
+	});
+}
+test("the launch chart matches the table and only moveLaunch writes launch state", () => {
+	const chart = ["stateDiagram-v2", "    [*] --> vacant", ...transitions.map(([a, event, b]) => `    ${a} --> ${b}: ${event}`), ""].join("\n");
+	assert.equal(readFileSync(new URL("../src/review/flow.mmd", import.meta.url), "utf8"), chart);
+	const direct = (source: string) => /\.launch(?:\.state)?\s*(?:\?\?=|=(?!=))/.test(source);
+	assert.ok(direct("t.gate.launch = { state: 'running' }"), "reject a planted direct write");
+	const dir = new URL("../src/", import.meta.url);
+	for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+		if (!file.endsWith(".ts") || file === join("review", "flow.ts")) continue;
+		assert.equal(direct(readFileSync(new URL(file, dir), "utf8")), false, file);
+	}
+});
+test("a failed claim write cannot authorize a launch; an acquired uncertain child cannot be released", () => {
+	const gate: Gate = {};
+	assert.throws(() => moveLaunch(gate, events.claim, () => { throw new Error("disk full"); }), /disk full/);
+	assert.equal(gate.launch?.state, "vacant");
+	assert.ok(moveLaunch(gate, events.claim, () => {}));
+	assert.ok(moveLaunch(gate, events.uncertain, () => {}));
+	assert.equal(moveLaunch(gate, events.release, () => {}), false);
+	assert.equal(moveLaunch(gate, { kind: "observed", child: "another" }, () => {}), false);
+});
 
 const root = mkdtempSync(join(tmpdir(), "thread-gate-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -76,11 +118,12 @@ for (const actorFirst of [true, false]) test(`both arrival orders: release the n
 		const at = Number(s.post(peer, tag).n);
 		assert.equal((await s.wait(actor, "unread", at - 1)).state, "posts");
 		for (let i = 0; i < 3; i++) {
-			const first = s.wait(actorFirst ? actor : peer, `a${i}`, at);
+			const since = Number(s.read().posts);
+			const first = s.wait(actorFirst ? actor : peer, `a${i}`, since);
 			assert.ok(await pending(first), "a lone wait proves no cycle");
 			s.clock.advance(1234);
 			assert.equal(s.progress().waits[0]?.elapsedMs, 1234);
-			const second = s.wait(actorFirst ? peer : actor, `b${i}`, at);
+			const second = s.wait(actorFirst ? peer : actor, `b${i}`, since);
 			const [wrong, right] = actorFirst ? [first, second] : [second, first];
 			assert.equal(await pending(wrong), false);
 			assert.equal((await wrong).state, "guide");
@@ -132,6 +175,7 @@ test("review alone wakes the exact owner; retries survive failed delivery, recei
 	assert.equal(s.attempts[0]!.key, s.attempts[1]!.key);
 	await s.launch("recover"); await tick();
 	assert.equal(s.attempts.length, 3, "a receipt is not a launch");
+	assert.notEqual(s.attempts[2]!.key, s.attempts[1]!.key, "the resumed owner's deduper must not hide the request");
 	const review = s.read().review;
 	assert.ok(review);
 	assert.ok(s.attempts[2]!.text.includes(String(review)));
@@ -170,6 +214,29 @@ test("one durable claim; only confirmed non-start permits retry; uncertain and s
 	s.ended.add("/reviewer"); s.sweep();
 	assert.match(JSON.stringify(s.read().closed), /reviewer r ended/);
 	assert.equal((await claim()).ok, false);
+});
+
+test("an acknowledged but unclaimed review remains visible and gets only one reminder per owner start", async () => {
+	const s = pair();
+	s.post("worker", "review"); await tick();
+	for (let n = 0; n < 3; n++) { s.clock.advance(60_000); s.sweep(); await tick(); }
+	assert.equal(s.attempts.length, 2);
+	assert.match(s.attempts[1]!.text, /Still awaiting launch/);
+	assert.equal(s.progress().phase, "awaiting launch");
+	for (let n = 0; n < 2; n++) { await s.launch("recover", { epoch: "next-load" }); await tick(); }
+	assert.equal(s.attempts.length, 3);
+});
+
+test("a claim cannot create a late pane or dispatch a child after a new request or cancellation", async () => {
+	for (const cancel of [false, true]) {
+		const s = pair();
+		s.post("worker", "review");
+		const review = s.read().review, { claim } = await s.launch("claim", { review });
+		assert.equal((await s.launch("validate", { review, claim: "wrong" })).ok, false);
+		assert.equal((await s.launch("validate", { review, claim })).ok, true);
+		if (cancel) s.ended.add("/worker"); else s.post("worker", "review", "superseding head");
+		assert.equal((await s.launch("validate", { review, claim })).ok, false);
+	}
 });
 
 test("worker cancellation before launch is checked at the claim, not just on the next sweep", async () => {

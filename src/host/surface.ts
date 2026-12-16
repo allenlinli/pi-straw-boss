@@ -4,6 +4,8 @@ import { Type } from "typebox";
 import { type ExtensionAPI, getAgentDir, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@weihung1017/maestro/pi/subagents/state";
 import { requestWithdrawal } from "../queue/withdraw-bus.ts";
+import { reviewPermit } from "../review/host.ts";
+import { reviewed } from "../review/start.ts";
 import { loadAgentDefaults, SubagentParams } from "@weihung1017/maestro/pi/subagents/catalog";
 import { createBriefChecks } from "./brief-checks.ts";
 import { noteParent, parentHeader, parentLink, type ParentLink } from "./parentlink.ts";
@@ -49,7 +51,7 @@ const REWORDED: Record<string, string> = {
 };
 
 interface Schema { properties?: Record<string, Record<string, unknown>>; required?: string[] }
-/** The one parameter sb adds to a launch: the boss's words that put work outside the main's topic here (topicgate.ts); it is stripped before Maestro. */
+/** The boss's words that put work outside the main's topic here (topicgate.ts); stripped before Maestro. */
 const TOPIC_OVERRIDE = Type.Optional(Type.String({ description: "Only when the boss said to do work outside your topic here: his words, verbatim." }));
 
 /** The schema without the dropped parameters (the model never sees them), the rest as Maestro wrote it. Symbol keys (TypeBox's kind) are kept. */
@@ -137,7 +139,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 		const parameters = resume ? {
 			...tool.parameters,
 			properties: { ...(tool.parameters as Schema).properties, item: { ...SubagentParams.properties.item, description: "Todo uid or <session8>#<id> supplying the checks for this follow-up." }, topicOverride: TOPIC_OVERRIDE },
-		} : launch ? { ...kept, properties: { ...(kept as Schema).properties, topicOverride: TOPIC_OVERRIDE } } : kept;
+		} : launch ? { ...kept, properties: { ...(kept as Schema).properties, topicOverride: TOPIC_OVERRIDE, review: Type.Optional(Type.String({ maxLength: 64, description: "Paired reviewer only: current review revision from board_read thread." })) } } : kept;
 		if (launch && !steerRegistered && !(process.env.PI_SUBAGENT_ID && process.env.PI_DENY_TOOLS?.split(",").some(n => n.trim() === "subagent_steer"))) { steerRegistered = true; deps.registerSteer?.(); }
 		const description = tool.name === "subagent_cancel" ? `${tool.description} With the name of a queued launch of this session and no running child of that name, withdraw its ticket instead.` : launch ? SUBAGENT_DESCRIPTION : resume ? RESUME_DESCRIPTION : list ? `${tool.description} See authenticated models and task-category shortlists here before choosing a model.` : tool.description;
 		let promptGuidelines = tool.promptGuidelines;
@@ -164,7 +166,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			const agent = (params as { agent?: unknown }).agent;
 			if (launch && typeof agent === "string" && agent && deps.persistentRole(agent, params as Record<string, unknown>))
 				throw new Error(`sb's subagent host runs in simple mode: role \`${agent}\` is defined as a persistent specialist, which it does not run. Launch it with a bare subagent and the role's instructions in the task, or use another role.`);
-			const { topicOverride, ...input } = params as Record<string, unknown>, key = launch ? "task" : "message";
+			const { topicOverride, review, ...input } = params as Record<string, unknown>, key = launch ? "task" : "message";
 			// The topic gate (docs/specs/2026-11-30-topic-mains.md): a main's extension refuses a writing launch outside its topic, here, after pi checked the call and before Maestro sees it; the override goes no further.
 			// It judges the folder the child starts in (F007): the call's cwd, else its role's, as Maestro resolves them; a resume is judged again under the topic of now, in the folder its session file names, as a
 			// launch of no known role (the file does not say which).
@@ -176,17 +178,21 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			}
 			// The parent item's header before the task and its link in the child's environment (parentlink.ts), and the checks the parent runs after it (brief-checks.ts).
 			const brief = launch || resume ? briefOf(input.item, cwd, resume, ctx) : undefined, block = [brief?.header, input[key], brief?.block].filter((x) => typeof x === "string" && x).join("\n\n");
+			const permission = launch || resume ? reviewPermit(pi, id, input.name, resume, review, signal) : undefined;
+			const permit = permission && await permission;
+			if (permit?.deferred) return { content: [{ type: "text", text: String(permit.deferred.reason) }], details: permit.deferred };
 			if (launch || resume) noteParent(typeof input.name === "string" && input.name ? input.name : "Resume", brief?.link);
 			if (resume && input.autoExit === undefined && needsInteractiveResume(pi, input.sessionPath)) input.autoExit = false;
 			const finish = (launch || resume) ? fallback.watch(resume, id, { ...input, topicOverride }, ctx) : undefined;
 			let ack: unknown;
 			try {
-				const result = await tool.execute(id, block && block !== input[key] ? { ...input, [key]: block } : input, signal, onUpdate, ctx);
+				const run = () => tool.execute(id, block && block !== input[key] ? { ...input, [key]: block } : input, signal, onUpdate, ctx);
+				const result = await (permit?.start ? reviewed(permit.start, run) : run());
 				if (!result.isError) ack = result.details;
 				if (brief?.link && !result.isError) noteRun(String((ack as { id?: unknown } | undefined)?.id ?? ""), brief.link.item, brief.link.session); // the widget's child rollup (rollup.ts)
 				if (!list || !modelCatalog || result.isError) return result;
 				return { ...result, content: [...result.content, { type: "text", text: modelCatalog }] };
-			} finally { finish?.(ack); }
+			} finally { finish?.(ack); if (permit?.finish) await permit.finish(ack); }
 		};
 		// `/boss park` cancels through this very tool (park.ts), with no tool call of the model: Maestro's cancel reads only the run's id.
 		if (tool.name === "subagent_cancel") setHostCancel((id) => tool.execute(`sb-park-${id}`, { id } as never, undefined, undefined, undefined as never) as never);

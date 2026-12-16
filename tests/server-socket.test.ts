@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { slotOf } from "../src/server/record.ts";
-import { callControl, type Control, ControlError, endpointFor, helloOf, listenControl, newSecret, PROTOCOL, proofOf, secretMatches } from "../src/server/socket.ts";
+import { callControl, type Control, ControlError, DISCONNECTED, endpointFor, helloOf, listenControl, newSecret, PROTOCOL, proofOf, secretMatches } from "../src/server/socket.ts";
 import { rawControl } from "./control-raw.ts";
 
 // docs/specs/2026-10-26-sb-backend.md, The control socket: the secret never crosses the wire; hello { v, nonce }, a challenge with the server's proof, and auth with the client's proof, both
@@ -49,6 +49,21 @@ test("a connection that proves the secret gets the server's facts, then an answe
 	const two = await rawControl(control.endpoint, SECRET, [{ cmd: "a", n: 1 }, { cmd: "b", n: 2 }]);
 	assert.deepEqual(two.lines.map((l) => l.echo), [undefined, undefined, "a", "b"], "the challenge, the facts, then each answer");
 	assert.equal(two.lines[0]!.proof, proofOf(SECRET, "server", "c".repeat(32), String(two.lines[0]!.nonce)), "the challenge proves the server (R8-F004)");
+});
+
+test("aborting a live thread hold disconnects its server-side waiter without a timer", async () => {
+	const started = Promise.withResolvers<void>(), removed = Promise.withResolvers<void>(), controller = new AbortController();
+	const { control } = await serve({ handle: async request => {
+		request[DISCONNECTED]!.addEventListener("abort", () => removed.resolve(), { once: true });
+		started.resolve();
+		await removed.promise;
+		return { ok: false };
+	} });
+	const live = callControl(control.endpoint, SECRET, { cmd: "thread-wait" }, 60_000, undefined, undefined, controller.signal);
+	await started.promise;
+	controller.abort();
+	await assert.rejects(live, /Operation aborted/);
+	await removed.promise;
 });
 
 test("sbr-F010: a connection that sends a few KB without a newline before hello is closed; a request after hello may be longer", async () => {

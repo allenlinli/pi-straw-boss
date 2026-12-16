@@ -398,7 +398,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	pi.on("tool_result", (event) => {
 		rescue.result(event); // a started rescue marks its offered runs rescued (host/rescue.ts)
 		if (event.toolName === "subagent") cap.ran(event.toolCallId, event.isError); // the registry holds a launched worker now; a failed launch frees its points
-		if (!SUBAGENT_TOOLS.includes(event.toolName) || s.isTower || s.barred || !role()) return;
+		if (!SUBAGENT_TOOLS.includes(event.toolName) || s.isTower || s.barred || !role() || (event.details as { state?: string } | undefined)?.state === "deferred") return;
 		for (const ms of KID_MARK_MS) setTimeout(() => void presence.publish(), ms).unref();
 		const { name, agent } = event.input as { name?: unknown; agent?: unknown };
 		if (!event.isError) note(`${who()} ${event.toolName === "subagent" ? "started" : "resumed"} subagent ${typeof name === "string" && name ? name : "unnamed"}${typeof agent === "string" && agent ? ` (${agent})` : ""}`);

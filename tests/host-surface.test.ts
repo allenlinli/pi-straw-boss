@@ -30,7 +30,7 @@ test("the real engine registers subagent, subagent_cancel, subagent_resume, suba
 	assert.deepEqual([...new Set(w.tools.map((t) => t.name))].sort(), ["subagent", "subagent_cancel", "subagent_resume", "subagent_steer", "subagents_list"]);
 	assert.deepEqual(w.commands.map((c) => c.name), ["subagent"]);
 	const props = Object.keys((w.tool("subagent").parameters as { properties: object }).properties);
-	for (const kept of ["name", "task", "agent", "model", "thinking", "cwd", "item", "solutionSpace"]) assert.ok(props.includes(kept), kept);
+	for (const kept of ["name", "task", "agent", "model", "thinking", "cwd", "item", "solutionSpace", "review"]) assert.ok(props.includes(kept), kept);
 	for (const dropped of Object.keys(DROPPED_PARAMS.subagent!)) assert.ok(!props.includes(dropped), dropped);
 	assert.deepEqual(Object.keys((w.tool("subagent_resume").parameters as { properties: object }).properties).sort(), ["autoExit", "item", "message", "name", "sessionPath", "topicOverride"], "a resume is judged by the topic gate too, so it takes the boss's words as a launch does");
 	assert.doesNotMatch(w.tool("subagent").description ?? "", /worktree|Core|persistent/i);

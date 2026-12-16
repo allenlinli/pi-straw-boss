@@ -1,0 +1,128 @@
+import { randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { dutyOfAgent } from "../duty.ts";
+import type { Ask } from "../host.ts";
+import { hostChildren } from "../host/park.ts";
+import { RUN_END_EVENT, type RunEnd } from "../host/run-end.ts";
+import { hostOwnsRuns } from "../host/state.ts";
+import { safeName } from "../server/childtie.ts";
+import { slotOf } from "../server/record.ts";
+import type { Reply } from "../server/socket.ts";
+import type { Kit } from "../state.ts";
+import type { ReviewStart } from "./start.ts";
+
+const EVENT = "straw-boss:review-launch";
+interface Attempt { id: string; name: string; resume: boolean; review?: unknown; signal?: AbortSignal; answer?: Promise<Permit | undefined> }
+interface Permit { deferred?: Reply; start?: ReviewStart; finish?(ack: unknown): Promise<void> }
+const nameOf = (name: unknown, resume: boolean) => (typeof name === "string" && safeName(name)) || (resume ? "resume" : "subagent");
+
+/** Only a negative filter for unrelated launches. An on-disk reservation never authorizes a start. */
+function reservations(dir: string, owner: string): string[] {
+	const folder = join(dir, "threads", owner.slice(0, 8).replace(/[^A-Za-z0-9_-]/g, "_") || "_");
+	let files: string[];
+	try { files = readdirSync(folder); } catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	}
+	return files.filter(f => /^T\d+\.json$/.test(f)).flatMap(f => {
+		const row = JSON.parse(readFileSync(join(folder, f), "utf8")) as { owner: string; reviewer: string; closed?: number };
+		return row.owner === owner && row.closed === undefined ? [row.reviewer] : [];
+	});
+}
+
+/** Called by the surface after Pi's admission and the topic gate, immediately before Maestro. */
+export function reviewPermit(pi: ExtensionAPI, id: string, name: unknown, resume: boolean, review: unknown, signal?: AbortSignal) {
+	const q: Attempt = { id, name: nameOf(name, resume), resume, review, signal };
+	pi.events.emit(EVENT, q);
+	if (review !== undefined && !q.answer) throw new Error("No owning main can validate this review request");
+	return q.answer;
+}
+
+export function registerReview(kit: Kit, ask: Ask, remote: () => boolean) {
+	const { pi, me, s } = kit, dir = slotOf(kit.guiDir, kit.cfg.env).dir;
+	const admitted = new Map<string, { owner: string; name: string; review: unknown; deferred?: Reply }>();
+	const known = new Map<string, Set<string>>();
+	const reserved = (name: string) => known.get(me())?.has(name) || reservations(dir, me()).includes(name);
+	const requireOwner = (owner: string) => {
+		if (owner !== me() || !owner || s.stopped || s.closing || s.isTower || s.remoteOrigin || remote() || !["main", "train"].includes(kit.role() ?? "")) throw new Error("Only the owning main or train can start this reviewer in a local turn");
+	};
+	const send = (owner: string, op: string, data: Record<string, unknown> = {}) => ask({ cmd: "thread-launch", owner, op, ...data }, { start: "never" });
+	const live = (name: string) => hostChildren().find(r => safeName(r.name) === name);
+	// This handler precedes the session's capacity admission. No reservation, ticket or run is acquired on a deferral.
+	pi.on("tool_call", async event => {
+		const resume = event.toolName === "subagent_resume";
+		if (!resume && event.toolName !== "subagent") return;
+		const input = (event.input ?? {}) as { name?: string; review?: unknown; agent?: string }, name = nameOf(input.name, resume), owner = me();
+		try {
+			if (input.review === undefined && !reserved(name)) return;
+			requireOwner(owner);
+			const r = await send(owner, "check", { name, review: input.review });
+			if (!r.ok) throw new Error(r.error);
+			if (r.state === "unpaired") { known.get(owner)?.delete(name); return; }
+			if (resume || !hostOwnsRuns() || (dutyOfAgent(input.agent) !== "reviewer" && !(r.state === "deferred" && !input.agent)))
+				throw new Error(r.state === "deferred" ? String(r.reason) : "Use the owning main's sb subagent tool with the reviewer role, not a resume or a different host");
+			if (live(name)) throw new Error("A reviewer with this name is already in the child registry");
+			admitted.set(event.toolCallId, { owner, name, review: input.review, ...(r.state === "deferred" && { deferred: r }) });
+		} catch (e) { return { block: true, reason: String((e as Error).message) }; }
+	});
+	const ended = new Set<string>();
+	const prepare = async (q: Attempt): Promise<Permit | undefined> => {
+		const a = admitted.get(q.id);
+		admitted.delete(q.id);
+		if (!a && q.review === undefined && !reserved(q.name)) return;
+		if (!a || a.name !== q.name || a.review !== q.review || q.resume) throw new Error("Review launch needs a fresh admission through the owning main");
+		requireOwner(a.owner);
+		if (a.deferred) return { deferred: a.deferred };
+		q.signal?.throwIfAborted();
+		const { owner, name, review } = a;
+		const r = await send(owner, "claim", { name, review });
+		if (!r.ok || typeof r.claim !== "string") throw new Error(r.error ?? "Review claim unconfirmed; check the thread before retrying");
+		const report = async (op: string, child?: string) => {
+			await send(owner, op, { name, review, claim: r.claim, child }).catch(() => undefined);
+		};
+		try { requireOwner(owner); q.signal?.throwIfAborted(); }
+		catch (error) { await report("release"); throw error; }
+		if (live(name)) throw new Error("Reviewer already in the child registry; reconcile this launch");
+		const start: ReviewStart = { async current() {
+			const valid = await send(owner, "validate", { name, review, claim: r.claim });
+			requireOwner(owner);
+			q.signal?.throwIfAborted();
+			if (!valid.ok) throw new Error(valid.error ?? "Review claim not confirmed");
+		} };
+		return { start, async finish(ack) {
+			const result = ack as { status?: string; id?: string; error?: string; launchFailure?: unknown } | undefined;
+			const child = result?.id ?? live(name)?.id;
+			if (child) {
+				await report(result?.status === "started" && !result.launchFailure ? "started" : "uncertain", child);
+				if (ended.delete(child)) await report("ended", child);
+			} else if (!start.dispatched && (result?.error || start.refused)) await report("release"); // A confirmed pre-spawn refusal only.
+		} };
+	};
+	pi.events.on(EVENT, data => {
+		const q = data as Attempt;
+		if (q.review !== undefined || admitted.has(q.id) || reserved(q.name)) q.answer = prepare(q);
+	});
+	pi.events.on(RUN_END_EVENT, data => {
+		const run = data as RunEnd;
+		if (!run?.id || !run.name || !reserved(safeName(run.name))) return;
+		ended.add(run.id);
+		void send(me(), "ended", { name: run.name, child: run.id }).catch(() => undefined);
+	});
+	pi.on("tool_result", e => { admitted.delete(e.toolCallId); });
+	let epoch = randomUUID();
+	pi.on("session_start", () => { epoch = randomUUID(); admitted.clear(); known.clear(); ended.clear(); });
+	pi.on("turn_end", () => admitted.clear());
+	return {
+		// At join the intercom identity is established; during session_start it may still be absent.
+		recover() {
+			const owner = me();
+			if (owner && reservations(dir, owner).length) void send(owner, "recover", { epoch }).catch(() => undefined);
+		},
+		paired(name: string) {
+			const names = known.get(me()) ?? new Set<string>();
+			names.add(name); known.set(me(), names);
+		},
+	};
+}

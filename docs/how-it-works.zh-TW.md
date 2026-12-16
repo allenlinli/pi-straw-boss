@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 7705d851 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ e4f9c6cb -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -3181,15 +3181,15 @@ server 還會再回答 `watch-read` 一個版本（舊版的監控者子智慧�
 <details>
 <summary>Details</summary>
 
-**`boss_pair({ worker, reviewer, rounds?, item? })`**。名稱就是主智慧體接著交給 `subagent` 的名稱；`rounds` 是這個串允許幾輪修正，1 到 3（預設 3）；`item` 指明這一對負責的工作項目，是 todo 的 uid 或 `<session8>#<id>`，[事件帳本](#事件帳本)與 pi-evals 靠它把串對到項目上。server 為每個主智慧體的審查串各自編號 `T<n>`。兩份任務說明裡都要有一行 `Thread: T<n>`。主智慧體用 `board_read` 讀取請求，將最新的 `review` 值連同保留的 reviewer 名稱和角色交給 `subagent`。太早派工會回傳 `deferred`，不啟動子智慧體、不開窗格、不排隊等名額，也不計一次執行。聊天者、塔台和隊友的輪次不能開串。同一個主智慧體最多同時開 8 個串，名稱不能和還沒關閉的串重複。這個工具在加入時和網的工具一起註冊，所以主智慧體從 session 開始就有它。
+**`boss_pair({ worker, reviewer, rounds?, item? })`**。名稱就是主智慧體接著交給 `subagent` 的名稱；`rounds` 是這個串允許幾輪修正，1 到 3（預設 3）；`item` 指明這一對負責的工作項目，是 todo 的 uid 或 `<session8>#<id>`，[事件帳本](#事件帳本)與 pi-evals 靠它把串對到項目上。server 為每個主智慧體的審查串各自編號 `T<n>`。兩份任務說明裡都要有一行 `Thread: T<n>`。主智慧體用 `board_read` 讀取請求，將最新的 `review` 值連同保留的 reviewer 名稱和角色交給 `subagent`。太早派工會回傳 `deferred`，不啟動子智慧體、不開窗格、不排隊等名額，也不計一次執行。配對前要先啟用 sb 宿主，可用 `/boss doctor` 檢查。聊天者、塔台和隊友的輪次不能開串。同一個主智慧體最多同時開 8 個串，名稱不能和還沒關閉的串重複。這個工具在加入時和網的工具一起註冊，所以主智慧體從 session 開始就有它。
 
 **聊天者資格**。子智慧體證明是哪個主智慧體派它出來的方式，和 0.80.0 的監控者相同（`src/server/childtie.ts`）：它的 `PI_SUBAGENT_SESSION`、`PI_SUBAGENT_ID` 與 `PI_SUBAGENT_ACTIVITY_FILE` 必須對得上那個主智慧體 artifacts 資料夾裡的一個啟動或接續腳本，而腳本的名稱（pi-herdr-agents 對交給 `subagent` 的 `name` 做的 `safeName`）必須是這個串的 worker 或 reviewer。同一個主智慧體的其他子智慧體、別的主智慧體的子智慧體，以及執行已結束的子智慧體都會被拒絕。控制 socket 不帶對方的身分憑證，所以同一個使用者的程序仍能對這一個串貼出假訊息。
 
-**子智慧體的工具**。sb 在每個子智慧體裡註冊 `thread_post` 與 `thread_wait`，不論在不在 Herdr 裡，預設不啟用。子智慧體第一次執行、第一次呼叫模型之前，會問 server 自己是不是成員（`thread-member`）：成員的啟用工具集會加入這兩個工具，其他子智慧體則會把它們拿掉，即使 `roles/reviewer.md` 的 `tools:` 列寫了它們。這個答案在整個 session 都有效，所以第一次呼叫之後工具清單不會再變。`thread_post({ thread, to, tag, text, refs? })` 貼文；server 寫上編號 `#n`、時間，以及 `from`，也就是連結證明的那個成員。`thread_wait({ thread, since? })` 會立刻回傳 `since`（預設是上一次等待結束的地方）之後點名呼叫者的貼文，或回傳 `closed: { by, tag, at }`。若沒有未讀貼文，worker 在第一次請求審查前等待，工具會立刻回傳 `guide`，提醒它先完成驗證再要求審查。排隊的測試要等測試本身的完成通知。若雙方都在等貼文，不論誰先等，貼了 `review` 就由 reviewer 收到 `guide`，貼了 `fix` 則由 worker 收到。貼 `note` 不換回合。合理的等待由 server 每次保留最多 45 秒，子智慧體再問一次，最長 50 分鐘。每次重新輪詢都會動到活動檔，所以 pi-herdr-agents 的卡住提醒保持安靜；中止或有訊息抵達會結束它，server 沒回應就再問（`src/holdpoll.ts`，也就是監控者的 `watch_read` 跑的那個迴圈）。等待中的子智慧體不花 token。
+**子智慧體的工具**。sb 在每個子智慧體裡註冊 `thread_post` 與 `thread_wait`，不論在不在 Herdr 裡，預設不啟用。子智慧體第一次執行、第一次呼叫模型之前，會問 server 自己是不是成員（`thread-member`）：成員的啟用工具集會加入這兩個工具，其他子智慧體則會把它們拿掉，即使角色的 `tools:` 列有這兩個工具也一樣，例如 `reviewer`、`writer` 和 `reader`。這個答案在整個 session 都有效，所以第一次呼叫之後工具清單不會再變。`thread_post({ thread, to, tag, text, refs? })` 貼文；server 寫上編號 `#n`、時間，以及 `from`，也就是連結證明的那個成員。`thread_wait({ thread, since? })` 會立刻回傳 `since`（預設是上一次等待結束的地方）之後點名呼叫者的貼文，或回傳 `closed: { by, tag, at }`。若沒有未讀貼文，worker 在第一次請求審查前等待，工具會立刻回傳 `guide`，提醒它先完成驗證再要求審查。排隊的測試要等測試本身的完成通知。若雙方都在等貼文，不論誰先等，貼了 `review` 就由 reviewer 收到 `guide`，貼了 `fix` 則由 worker 收到。貼 `note` 不換回合。合理的等待由 server 每次保留最多 45 秒，子智慧體再問一次，最長 50 分鐘。每次重新輪詢都會動到活動檔，所以 pi-herdr-agents 的卡住提醒保持安靜；中止或有訊息抵達會結束它，server 沒回應就再問（`src/holdpoll.ts`，也就是監控者的 `watch_read` 跑的那個迴圈）。等待中的子智慧體不花 token。
 
-**server 守的規則**。只有 worker 能貼 `review` 給 reviewer（附上分支、head commit 與 worktree 路徑）；只有 reviewer 能貼 `fix` 給 worker 或貼 `done` 表示核准。每個 `fix` 是一輪修正；超過 `rounds` 的 `fix` 會被拒絕，server 以「N repair rounds used」把串關成 `blocked`。`done`（reviewer 的核准）或 `blocked`（任一成員）會關閉這個串，之後的貼文一律拒絕。2 小時沒有貼文、配對後滿 24 小時，或某個成員的執行在沒有關閉的情況下結束（它的活動檔寫著 done 或已消失），都會以一則來自 `sb` 的貼文把串關成 `blocked` 並寫明原因。`main` 只能和 `done` 或 `blocked` 一起被點名；點名只是路由，成員的等待只回傳點名它的貼文，不含它自己的。文字是 1 到 4,000 個純文字字元，每個串最多 200 則貼文。
+**server 守的規則**。只有 worker 能貼 `review` 給 reviewer。送審程式碼時，附上分支、最新提交編號和工作樹路徑。送審文章時，`writer` 只要附上完稿路徑，即使檔案沒有改動或改動還沒提交也能送審。主智慧體在同一個工作樹派出 `reader`。只有 reviewer 能貼 `fix` 給 worker 或貼 `done` 表示核准。每個 `fix` 是一輪修正；超過 `rounds` 的 `fix` 會被拒絕，server 以「N repair rounds used」把串關成 `blocked`。`done`（reviewer 的核准）或 `blocked`（任一成員）會關閉這個串，之後的貼文一律拒絕。2 小時沒有貼文、配對後滿 24 小時，或某個成員的執行在沒有關閉的情況下結束（它的活動檔寫著 done 或已消失），都會以一則來自 `sb` 的貼文把串關成 `blocked` 並寫明原因。`main` 只能和 `done` 或 `blocked` 一起被點名；點名只是路由，成員的等待只回傳點名它的貼文，不含它自己的。文字是 1 到 4,000 個純文字字元，每個串最多 200 則貼文。
 
-**主智慧體的喚醒**。同一回合第二次不該等卻呼叫等待工具時，主智慧體會收到一次通知，審查串仍開著。同一次呼叫重送不算。server 會重送沒送達的審查請求。送達一分鐘後還沒人接手，server 會再提醒一次，重啟後也會找回未處理的請求。通知送達不代表 reviewer 已經啟動。啟動結果不明時，宿主會保留這次啟動紀錄，確認沒啟動才可重試。若 reviewer 已經結束卻沒留下結論，必須重新配對。收到 `closed` 時，各成員在最終報告中以 `#n` 引用貼文，然後結束。需要主智慧體決定時，先貼 `blocked`，再呼叫 `caller_ping`。
+**主智慧體的喚醒**。同一回合第二次不該等卻呼叫等待工具時，主智慧體會收到一次通知，審查串仍開著。同一次呼叫重送不算。server 會重送沒送達的審查請求。送達一分鐘後還沒人接手，server 會再提醒一次，重啟後也會找回未處理的請求。通知送達不代表 reviewer 已經啟動。若引擎在派送前拒絕啟動，宿主會在主智慧體的工作階段記下這次失敗。若解除保留的通知遺失，宿主可依紀錄重送。若已派送卻沒收到回覆，server 會保留這次請求。即使 server 重啟，或宿主的執行清單上沒有這個子智慧體，也不能據此補派。若 reviewer 已經結束卻沒留下結論，必須重新配對。收到 `closed` 時，各成員在最終報告中以 `#n` 引用貼文，然後結束。需要主智慧體決定時，先貼 `blocked`，再呼叫 `caller_ping`。
 
 **閱讀**。`board_read({ thread: "T<n>" })` 和工具進度會顯示 reviewer 的狀態、誰在等貼文、原因、等了多久，以及接下來輪到誰。其他活動一律視為未知。看板也會顯示串上的貼文，最新的在最後、16 KB 以內，裝在一個每行都以 `| ` 開頭的框裡，所以子智慧體的文字不會被當成 sb 的；`<owner8>/T<n>` 讀這台電腦上另一個主智慧體的串（接手者讀前任的）。隊友的輪次不能讀。
 

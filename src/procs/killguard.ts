@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
 import { inside, inTestRun, refuse, TEST_ROOT } from "../server/testguard.ts";
@@ -21,10 +21,24 @@ export interface GuardDeps {
 	cwdOf?: (pid: number) => string | undefined;
 }
 
+// Even with NUL field endings, lsof escapes the name. In the C locale it prints non-ASCII bytes as \xHH. Some names (control-A and literal ^A) print alike: only accept the directory lsof identified.
+const escapes: Record<string, string> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", "\\": "\\" };
+function darwinCwd(pid: number, text: string): string | undefined {
+	const fields = /^p(\d+)\0\nfcwd\0D(0x[\da-f]+)\0i(\d+)\0n(\/[ -~]*)\0\n$/.exec(text);
+	if (!fields || fields[1] !== String(pid)) return undefined;
+	const bytes = fields[4]!.replace(/\\(x[\da-f]{2}|[bfnrt\\])/g, (_, code: string) => code[0] === "x" ? String.fromCharCode(parseInt(code.slice(1), 16)) : escapes[code]!);
+	const path = realpathSync.native(new TextDecoder("utf8", { fatal: true }).decode(Buffer.from(bytes, "latin1")));
+	const dir = statSync(path, { bigint: true });
+	return dir.isDirectory() && dir.dev === BigInt(fields[2]!) && dir.ino === BigInt(fields[3]!) ? path : undefined;
+}
+
 const cwdOfSync = (pid: number): string | undefined => {
 	try {
 		if (process.platform === "linux") return readlinkSync(`/proc/${pid}/cwd`).replace(/ \(deleted\)$/, "");
-		return parseLsofCwd(String(execFileSyncExe("lsof", ["-a", "-d", "cwd", "-Fpfn", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000, killSignal: "SIGKILL" }))).get(pid)?.path;
+		// On macOS -b skips stat of every mount, not the lookup of this pid's cwd. -X would skip the cwd itself.
+		const mac = process.platform === "darwin", flags = mac ? ["-bw", "-FpfDni0"] : ["-Fpfn"];
+		const text = String(execFileSyncExe("lsof", ["-a", "-d", "cwd", ...flags, "-p", String(pid)], { encoding: "utf8", env: mac ? { ...process.env, LC_ALL: "C" } : process.env, stdio: ["ignore", "pipe", "ignore"], timeout: 5000, killSignal: "SIGKILL" }));
+		return mac ? darwinCwd(pid, text) : parseLsofCwd(text).get(pid)?.path;
 	} catch {
 		return undefined;
 	}
@@ -48,7 +62,7 @@ export function forgetOwned(pid: number, proc: NodeJS.ProcessEnv = process.env):
 	if (proc[TEST_ROOT]) rmSync(join(proc[TEST_ROOT], KILLS_DIR, String(pid)), { force: true });
 }
 
-/** Throws unless a signal to `target` (a pid, or `-pgid` for a group) may go out. Does nothing outside a test run. A process that is already gone passes: its signal is an ESRCH. */
+/** Throws unless a signal to `target` (a pid, or `-pgid` for a group) may go out. Does nothing outside a test run. A pid already gone is an ESRCH, not a refusal. */
 export function guardSignal(target: number, signal: string, { proc = process.env, argv = process.argv, startOf: read = startOf, cwdOf = cwdOfSync }: GuardDeps = {}): void {
 	if (!inTestRun(proc, argv)) return;
 	const root = proc[TEST_ROOT], pid = Math.abs(target), what = `${signal} to ${target < 0 ? "group" : "pid"} ${pid}`;
@@ -60,8 +74,13 @@ export function guardSignal(target: number, signal: string, { proc = process.env
 	} catch { /* not noted */ }
 	if (!noted) return refuse(`a test run would send ${what}, a process this test did not start (note it with noteOwned when it does)`, proc);
 	const now = read(pid);
-	// A process that is gone passes: its signal is an ESRCH. A group whose leader is gone does not: its other members are unchecked, and a signal to the group would reach them.
-	if (now === undefined) return target < 0 ? refuse(`a test run would send ${what}: the group leader is gone, so the other members of the group are not known to be this test's`, proc) : undefined;
+	if (now === undefined) {
+		if (target < 0) return refuse(`a test run would send ${what}: the group leader is gone, so the other members of the group are not known to be this test's`, proc);
+		// An injected reader says the pid is gone. A real ps can also fail on a live pid. Propagate ESRCH from the probe itself rather than sending an unchecked signal.
+		if (process.platform !== "darwin" || read !== startOf) return;
+		try { process.kill(pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") throw error; }
+		return refuse(`a test run would send ${what}: the start time is not readable`, proc);
+	}
 	if (now !== noted) return refuse(`a test run would send ${what}: the pid is another process now than the one this test started (start time differs)`, proc);
 	const cwd = cwdOf(pid);
 	if (cwd === undefined || !inside(cwd, root)) return refuse(`a test run would send ${what}, a process whose working folder is ${cwd === undefined ? "not readable" : "outside the run's temp root"} (${cwd ?? "?"} vs ${root})`, proc);

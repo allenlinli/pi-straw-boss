@@ -1,105 +1,24 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { afterEach, test } from "node:test";
-import { createEventBus } from "@earendil-works/pi-coding-agent";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
 import { createBossPair } from "../src/bosspair.ts";
-import { createStrawBoss } from "../src/index.ts";
 import { THREAD_TOOLS } from "../src/threadtools.ts";
-import { type Agent, World, until } from "./fakes.ts";
 import { simpleApi } from "../src/host/surface.ts";
 import { checkReview } from "../src/review/start.ts";
-import { hostState, setHostState } from "../src/host/state.ts";
+import { until } from "./fakes.ts";
 import { fakePi } from "./host-fake.ts";
-import { type Hosted, startHosted } from "./gui-world.ts";
+import { type Tool, computer, heard, launch, thread, toolsFor } from "./thread-world.ts";
 
-// A review thread end to end (docs/specs/2026-11-23-lite-b2-d-e-f.md §2, §2.7 test 2): a main pairs a worker and a reviewer with `boss_pair`; each child's own module (src/threadtools.ts, loaded as pi loads it, through src/index.ts) asks
-// the running sb server over its real control socket (`callServer`: the record, the hello secret), which ties the child to its dispatcher by pi-herdr-agents' files laid out here, and the two go through two repair rounds and an
-// approval. Already live pairs need no launch notice. A fresh pair below starts its reviewer only after the worker asks.
-
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), "psb-thread-")));
-process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
-let world: World | undefined, hosted: Hosted | undefined, n = 0;
-afterEach(async () => { await hosted?.stop(); await world?.stopAll(); hosted = world = undefined; });
-
-/** The reviewer role's own tool list as pi-herdr-agents passes it to a child: the `tools:` line of roles/reviewer.md, and `caller_ping`. */
-const REVIEWER_TOOLS = [...(/^tools: (.+)$/m.exec(readFileSync(new URL("../roles/reviewer.md", import.meta.url), "utf8"))?.[1] ?? "").split(",").map((t) => t.trim()), "caller_ping"];
-
-/** A computer: an sb server over a fake Herdr and broker, a main `P` and a member `M` in one tab, a main `Q` in another, and pi's agent folder, where the server's state folder is the one a child's `callServer` looks in. */
-async function computer() {
-	const agent = join(scratch, `agent-${++n}`), env = { HOME: join(scratch, `home-${n}`), PI_CODING_AGENT_DIR: agent };
-	world = new World();
-	world.stateDir = join(agent, "straw-boss");
-	mkdirSync(world.stateDir, { recursive: true });
-	writeFileSync(join(world.stateDir, "config.json"), JSON.stringify({ towerRuns: { enabled: false } }));
-	world.herdr.addTab("wA:t1", "work");
-	world.herdr.addTab("wA:t2", "other");
-	hosted = await startHosted(world, { pid: process.pid, env, options: { threads: { holdMs: 20_000 } } });
-	const parent = world.agent({ id: "P", name: "auth", pane: "wA:p1", tab: "wA:t1" }), member = world.agent({ id: "M", name: "helper", pane: "wA:p2", tab: "wA:t1" }), other = world.agent({ id: "Q", name: "billing", pane: "wA:p3", tab: "wA:t2" });
-	await parent.start();
-	await member.start();
-	await other.start();
-	await parent.promote();
-	await other.promote();
-	return { env, parent, member, other, sessions: join(agent, "sessions", "--Users-me-proj--") };
-}
-type Computer = Awaited<ReturnType<typeof computer>>;
-
-interface Tool { name: string; defaultActive?: boolean; execute?: (id: string, params: never, signal: AbortSignal | undefined, onUpdate: ((partial: unknown) => void) | undefined, ctx: unknown) => Promise<{ content: { text: string }[]; details: Record<string, unknown> }> }
-/**
- * A child pi that pi-herdr-agents launched from `parent` under `name`, with the files it leaves (the launch script, the activity file, the session file) and no pane (a Core-launched child). Its tool registry follows pi 1.3.0
- * (agent-session.js `_refreshToolRegistry`): with `--tools` (`allow`), a tool the list does not name stays out of the registry and every registered one is active; without, a tool is active unless it says `defaultActive: false`.
- */
-function launch(c: Computer, parent: string, o: { id: string; name: string; agent: string; allow?: string[] }) {
-	const art = join(c.sessions, "artifacts", parent), session = join(c.sessions, `2026-11-23T00-00-00-000Z_${o.id}-1a2b-3c4d-5e6f.jsonl`), activity = join(art, "subagent-activity", `${o.id}.json`);
-	mkdirSync(join(art, "subagent-scripts"), { recursive: true });
-	mkdirSync(dirname(activity), { recursive: true });
-	writeFileSync(activity, JSON.stringify({ version: 1, id: o.id, phase: "active", updatedAt: Date.now() }));
-	writeFileSync(join(art, "subagent-scripts", `${o.name}-${o.id}.sh`), `#!/bin/sh\nexport PI_SUBAGENT_ID='${o.id}'\nexport PI_SUBAGENT_NAME='${o.name}'\nexport PI_SUBAGENT_SESSION='${session}'\nexport PI_SUBAGENT_AGENT='${o.agent}'\nexec pi\n`);
-	const env = { ...c.env, PI_SUBAGENT_ID: o.id, PI_SUBAGENT_NAME: o.name, PI_SUBAGENT_SESSION: session, PI_SUBAGENT_ACTIVITY_FILE: activity, PI_SUBAGENT_AGENT: o.agent };
-	const handlers = new Map<string, ((event: unknown, ctx: unknown) => unknown)[]>(), registry = new Map<string, Tool>(), state = { active: [] as string[] };
-	let calls = 0;
-	const register = (tool: Tool) => {
-		if (o.allow && !o.allow.includes(tool.name)) return;
-		registry.set(tool.name, tool);
-		state.active = o.allow ? [...registry.keys()] : [...new Set([...state.active, ...(tool.defaultActive === false ? [] : [tool.name])])];
-	};
-	const pi = {
-		events: createEventBus(),
-		on: (type: string, handler: (event: unknown, ctx: unknown) => unknown) => void handlers.set(type, [...(handlers.get(type) ?? []), handler]),
-		registerTool: register,
-		getAllTools: () => [...registry.values()].map((tool) => ({ name: tool.name })),
-		getActiveTools: () => [...state.active],
-		setActiveTools: (names: string[]) => void (state.active = names.filter((name) => registry.has(name))),
-		appendEntry: () => {},
-	};
-	const ctx = { hasPendingMessages: () => false, abort: () => {}, shutdown: () => {}, sessionManager: { getEntries: () => [] } };
-	for (const name of ["read", "bash", "write", "grep", "find", "ls", "show_doc", "caller_ping"]) register({ name }); // pi's own tools and the other extensions'
-	createStrawBoss({ env })(pi as never);
-	const fire = async (type: string, event: Record<string, unknown> = {}) => { for (const handler of handlers.get(type) ?? []) await handler({ type, ...event }, ctx); };
-	return {
-		state, registry, activity,
-		start: async () => (await fire("session_start", { reason: "startup" }), await fire("before_agent_start", { prompt: "task" })),
-		tool: async (name: string, params: Record<string, unknown>, update?: (progress: unknown) => void) => {
-			assert.ok(registry.get(name)?.execute, `${o.name} has the tool ${name}`);
-			return registry.get(name)!.execute!(`c${++calls}`, params as never, undefined, update, ctx);
-		},
-		/** pi-herdr-agents marks the run done as the child ends (auto-exit). */
-		end: () => writeFileSync(activity, JSON.stringify({ version: 1, id: o.id, phase: "done", updatedAt: Date.now() })),
-	};
-}
-const thread = (c: { tool(name: string, params: Record<string, unknown>): Promise<{ details: Record<string, unknown> }> }, name: string, params: Record<string, unknown>) => c.tool(name, { thread: "T1", ...params }).then((r) => r.details);
-/** What reached the main after `from`: messages over the broker, and messages sb handed its pi. */
-const heard = (c: Computer, p: Agent, from: { delivered: number; sent: number }) => [...world!.broker.delivered.slice(from.delivered).filter((d) => d.to === p.id).map((d) => d.message), ...p.sent.slice(from.sent).map((m) => m.customType)];
+const REVIEWER_TOOLS = toolsFor("reviewer");
 
 test("a legacy live pair goes through two repair rounds and approval; no redundant launch notice, only the two results", async () => {
-	const c = await computer(), p = c.parent;
+	const c = await computer(), p = c.parent, { world } = c;
 	assert.ok(p.tools.has("boss_pair"), "registered with the net tools, so the main has it from its session start");
 	const paired = await p.tool("boss_pair", { worker: "fix-auth", reviewer: "fix-auth-review" });
 	assert.deepEqual(paired.details, { thread: "T1", worker: "fix-auth", reviewer: "fix-auth-review", rounds: 3 });
 	assert.match((paired.content[0] as { text: string }).text, /Dispatch only the worker now with subagent.*line "Thread: T1"/);
-	const mark = { delivered: world!.broker.delivered.length, sent: p.sent.length };
+	const mark = { delivered: world.broker.delivered.length, sent: p.sent.length };
 
 	const worker = launch(c, "P", { id: "kid-w", name: "fix-auth", agent: "worker" }), reviewer = launch(c, "P", { id: "kid-r", name: "fix-auth-review", agent: "reviewer", allow: REVIEWER_TOOLS });
 	assert.deepEqual(THREAD_TOOLS.map((t) => worker.registry.get(t)?.defaultActive), [false, false], "registered inactive in every child");
@@ -140,10 +59,8 @@ test("a legacy live pair goes through two repair rounds and approval; no redunda
 	assert.match(JSON.stringify((await p.tool('board_read',{only:'threads'})).details), /T<n>/);
 });
 
-test("deferred host: a note starts nothing; on review one ordinary subagent takes the current request and gets the pre-start post", async t => {
-	const c = await computer(), p = c.parent, old = hostState();
-	setHostState({ state: "active", from: "test" });
-	t.after(() => setHostState(old ?? { state: "off", from: "test" }));
+test("deferred host: a note starts nothing; on review one ordinary subagent takes the current request and gets the pre-start post", async () => {
+	const c = await computer(), p = c.parent, { world } = c;
 	const f = fakePi("thread-test");
 	f.pi.events.emit = (channel, data) => p.emit(channel, data);
 	const api = simpleApi(f.pi, { persistentRole: () => false });
@@ -166,7 +83,7 @@ test("deferred host: a note starts nothing; on review one ordinary subagent take
 	assert.match(early.result.content[0]!.text!, /next: worker/);
 	const worker = launch(c, "P", { id: "kid-w", name: "work", agent: "worker" });
 	await worker.start();
-	const mark = { delivered: world!.broker.delivered.length, sent: p.sent.length };
+	const mark = { delivered: world.broker.delivered.length, sent: p.sent.length };
 	const note = await worker.tool("thread_post", { thread: "T1", to: ["reviewer"], tag: "note", text: "test queued" });
 	assert.doesNotMatch(note.content[0]!.text, /Call thread_wait/);
 	assert.equal((await thread(worker, "thread_wait", {})).state, "guide");
@@ -203,10 +120,8 @@ test("deferred host: a note starts nothing; on review one ordinary subagent take
 	assert.equal(starts.length, 2);
 });
 
-test("the host rechecks after acquiring a shell: a worker's withdrawal before dispatch stops the reviewer", async t => {
-	const c = await computer(), p = c.parent, old = hostState();
-	setHostState({ state: "active", from: "test" });
-	t.after(() => setHostState(old ?? { state: "off", from: "test" }));
+test("the host rechecks after acquiring a shell: a worker's withdrawal before dispatch stops the reviewer", async () => {
+	const c = await computer(), p = c.parent;
 	const f = fakePi("withdrawal-test");
 	f.pi.events.emit = (channel, data) => p.emit(channel, data);
 	const api = simpleApi(f.pi, { persistentRole: () => false });
@@ -244,7 +159,7 @@ test("only the pairing main's two children get the tools: a scout of the same ma
 	await assert.rejects(stranger.tool("thread_post", { thread: "T1", to: ["worker"], tag: "fix", text: "x" }), /^Error: no thread T1 of the session that dispatched you$/);
 	await assert.rejects(c.member.tool("boss_pair", { worker: "a", reviewer: "b" }), /Only a tab's main or a train pairs/);
 	await assert.rejects(c.member.tool("board_read", { thread: "T1" }), /Only a tab's main or a train/);
-	assert.ok(existsSync(join(world!.stateDir, "threads", "P", "T1.json")), "the thread is the server's, in its own folder");
+	assert.ok(existsSync(join(c.world.stateDir, "threads", "P", "T1.json")), "the thread is the server's, in its own folder");
 });
 
 test("boss_pair is refused in a teammate's turn and in a tower; board_read thread too", async () => {

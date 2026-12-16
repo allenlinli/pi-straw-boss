@@ -81,8 +81,8 @@ test("each role carries the tools: line of §9's table (worker and adversarial-r
 	assert.equal(toolsOf("isolated"), undefined);
 	assert.match(text("isolated").split("\n---\n")[0]!, /^isolated: true$/m);
 	assert.doesNotMatch(text("isolated"), /^(skills:|session-mode: fork)/m);
-	assert.deepEqual(toolsOf("reader"), ["read", "bash"]);
-	assert.deepEqual(toolsOf("writer"), ["read", "write", "edit", "bash"]);
+	assert.deepEqual(toolsOf("reader"), ["read", "bash", "thread_post", "thread_wait"]);
+	assert.deepEqual(toolsOf("writer"), ["read", "write", "edit", "bash", "thread_post", "thread_wait"]);
 	assert.equal(toolsOf("adversarial-reviewer"), undefined);
 	assert.deepEqual(toolsOf("scout"), ["read", "grep", "find", "ls", "bash", "mcp"]);
 	assert.deepEqual(toolsOf("planner"), ["read", "grep", "find", "ls", "bash", "write", "edit", "subagent", "ask_user_question", "show_doc", "mcp", "caller_ping"]);
